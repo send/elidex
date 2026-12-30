@@ -46,6 +46,7 @@ pub(super) fn resolve_font_and_text_properties(
     winners: &PropertyMap<'_>,
     parent_style: &ComputedStyle,
     ctx: &ResolveContext,
+    subject: super::StyleSubject,
 ) {
     resolve_font_weight(style, winners, parent_style);
     style.font_style = resolve_inherited_keyword_enum(
@@ -64,12 +65,22 @@ pub(super) fn resolve_font_and_text_properties(
         parent_style.text_transform,
         TextTransform::from_keyword,
     );
+    style.text_indent = match winners.get("text-indent").copied() {
+        None | Some(CssValue::Inherit | CssValue::Unset) => parent_style.text_indent.clone(),
+        Some(CssValue::Initial) => elidex_plugin::TextIndent::default(),
+        Some(value) => elidex_plugin::TextIndent::resolve(value, ctx),
+    };
     style.text_align = resolve_inherited_keyword_enum(
         "text-align",
         winners,
         parent_style,
         parent_style.text_align,
-        TextAlign::from_keyword,
+        |k| {
+            TextAlign::from_specified(
+                k,
+                (subject != super::StyleSubject::DocumentElement).then_some(parent_style),
+            )
+        },
     );
     style.white_space = resolve_inherited_keyword_enum(
         "white-space",

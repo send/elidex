@@ -15,6 +15,22 @@ use crate::ipc::BrowserToContent;
 use super::message_dispatch::handle_message;
 use super::{frame_clock, iframe, ContentState, DEFAULT_POLL_INTERVAL};
 
+// Borrow only active receivers. An old document can still be in the registry
+// after its element was removed and reinserted, until the next rescan.
+fn image_work(
+    state: &ContentState,
+) -> impl Iterator<Item = &elidex_navigation::BackgroundRequests> {
+    let page = state.pipeline.backgrounds.as_deref().filter(|b| b.busy());
+    page.into_iter()
+        .chain(state.iframes.iter().filter_map(|(&entity, entry)| {
+            let iframe::IframeHandle::InProcess(ip) = &entry.handle else {
+                return None;
+            };
+            let requests = ip.pipeline.backgrounds.as_deref()?;
+            (requests.busy() && entry.is_current(&state.pipeline.dom, entity)).then_some(requests)
+        }))
+}
+
 pub(super) fn run_event_loop(state: &mut ContentState) {
     // One `pump_turn` per event-loop turn; `Break` stops the loop (the document has
     // ended / channel disconnect). Extracted so a test can drive turns one at a time and
@@ -56,11 +72,7 @@ pub(super) fn idle_wait_timeout(state: &mut ContentState, now: Instant) -> Durat
         let timer_timeout = [
             state.pipeline.runtime.next_timer_deadline(),
             iframe::next_iframe_timer_deadline(state),
-            state
-                .pipeline
-                .backgrounds
-                .as_ref()
-                .and_then(|b| b.deadline(now)),
+            image_work(state).filter_map(|b| b.deadline(now)).min(),
         ]
         .into_iter()
         .flatten()
@@ -84,6 +96,15 @@ pub(super) fn idle_wait_timeout(state: &mut ContentState, now: Instant) -> Durat
     }
 }
 
+fn wait_sources(state: &ContentState) -> (Select<'_>, usize) {
+    let mut select = Select::new();
+    let browser = state.channel.register(&mut select);
+    for requests in image_work(state) {
+        requests.register(&mut select);
+    }
+    (select, browser)
+}
+
 // A wake consumes nothing. Hold exactly one message, even when the deadline
 // is already due. A spurious wake never restarts the timeout.
 fn wait_for_browser(
@@ -99,11 +120,7 @@ fn wait_for_browser(
             }
             Err(TryRecvError::Empty) => {}
         }
-        let mut select = Select::new();
-        let browser = state.channel.register(&mut select);
-        if let Some(requests) = &state.pipeline.backgrounds {
-            requests.register(&mut select);
-        }
+        let (mut select, browser) = wait_sources(state);
         if select
             .ready_deadline(deadline)
             .is_ok_and(|index| index != browser)
@@ -669,13 +686,11 @@ mod tests {
     /// while the DOM version is unchanged, and that peeking does NOT consume.
     #[test]
     fn scroll_only_turn_flags_render_without_dom_version_bump() {
-        let mut pipeline = build_pipeline_interactive(
-            "<body><div id='a'>hi</div><script>window.scrollTo(0, 100);</script></body>",
-            "",
-        );
+        let mut pipeline = build_pipeline_interactive("<body><div id='a'>hi</div></body>", "");
         let doc = pipeline.document;
-        // The scrollTo ran during build; its request is pending (undrained — the
-        // build path never calls take_pending_scroll).
+        // After the build, whose own list takes the request of an initial script.
+        let result = pipeline.eval_script("window.scrollTo(0, 100)");
+        assert!(result.outcome.is_ok(), "{:?}", result.error);
         let version_after_scroll = pipeline.dom.inclusive_descendants_version(doc);
 
         // The event-loop render-dirty peek picks it up...

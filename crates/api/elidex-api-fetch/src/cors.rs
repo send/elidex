@@ -1,4 +1,4 @@
-//! CORS filtered responses (Fetch §2.2.6).
+//! Basic and CORS filtered responses (Fetch §2.2.6).
 
 /// Select the response headers exposed by a CORS filtered response.
 /// `include` denotes the request credentials mode "include" (Fetch §4.1,
@@ -11,9 +11,12 @@ pub fn filter_headers_for_cors_response(
         .iter()
         .filter(|(name, _)| name.eq_ignore_ascii_case("access-control-expose-headers"))
         .flat_map(|(_, value)| value.split(','))
-        .map(|tok| tok.trim().to_ascii_lowercase())
+        .map(|tok| tok.trim_matches([' ', '\t']))
         .filter(|tok| !tok.is_empty())
-        .collect();
+        // Fetch §§2.2.2 and 4.1 step 14.1: extraction fails for the whole list.
+        .map(|tok| elidex_plugin::is_http_token(tok).then(|| tok.to_ascii_lowercase()))
+        .collect::<Option<_>>()
+        .unwrap_or_default();
     // Fetch §4.1 steps 14.1.1–3. With Include, * is a literal field name.
     let has_star = exposed.contains("*");
     let expand = has_star && !include;
@@ -38,8 +41,9 @@ pub fn filter_headers_for_cors_response(
 }
 
 /// Match the forbidden response-header names from WHATWG Fetch §2.2.2.
-fn is_forbidden_response_header(name_lowercase: &str) -> bool {
-    matches!(name_lowercase, "set-cookie" | "set-cookie2")
+#[must_use]
+pub fn is_forbidden_response_header(name: &str) -> bool {
+    name.eq_ignore_ascii_case("set-cookie") || name.eq_ignore_ascii_case("set-cookie2")
 }
 
 /// Fetch §2.2.2, CORS-safelisted response-header names.
@@ -59,6 +63,29 @@ fn is_cors_safelisted_response_header(name_lowercase: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn filter_field_lists() {
+        for (first, second, visible) in [
+            ("X-Example", " \tX-Other\t", true),
+            ("*", "bad name", false),
+            ("X-Example", "X-Other, bad/name", false),
+            ("*, bad name", "X-Example", false),
+        ] {
+            let headers = vec![
+                ("Access-Control-Expose-Headers".into(), first.into()),
+                ("access-control-expose-headers".into(), second.into()),
+                ("x-example".into(), "one".into()),
+                ("content-type".into(), "text/plain".into()),
+            ];
+            let filtered = filter_headers_for_cors_response(false, headers);
+            assert!(filtered.iter().any(|(name, _)| name == "content-type"));
+            assert_eq!(
+                filtered.iter().any(|(name, _)| name == "x-example"),
+                visible
+            );
+        }
+    }
 
     #[test]
     fn filter_drops_non_safelisted_when_no_expose_header() {

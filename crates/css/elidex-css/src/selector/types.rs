@@ -94,12 +94,17 @@ pub struct SelectorName {
 
 impl From<&str> for SelectorName {
     fn from(name: &str) -> Self {
-        let uppercase = name.bytes().any(|b| b.is_ascii_uppercase());
         Self {
             original: name.into(),
-            folded: uppercase.then(|| name.to_ascii_lowercase().into()),
+            folded: folded(name).map(Into::into),
         }
     }
+}
+
+/// `name` in lowercase, where that is another name.
+pub(super) fn folded(name: &str) -> Option<String> {
+    let uppercase = name.bytes().any(|b| b.is_ascii_uppercase());
+    uppercase.then(|| name.to_ascii_lowercase())
 }
 
 impl SelectorName {

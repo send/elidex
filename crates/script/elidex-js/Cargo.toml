@@ -36,11 +36,13 @@ default = []
 # so the method and the `ElidexJsEngine` impl (compat-webapi-gated in
 # `src/engine.rs`) always appear together.
 compat-webapi = [
+    "dep:elidex-api-xhr",
     "elidex-storage-core?/web-storage",
     "elidex-script-session?/web-storage",
 ]
 engine = [
     "elidex-script-session",
+    "elidex-script-element",
     "elidex-ecs",
     "elidex-plugin",
     "elidex-css",
@@ -68,6 +70,7 @@ engine = [
 ]
 
 [dependencies]
+elidex-stack.workspace = true
 allocator-api2 = "0.2"
 hashbrown = "0.17"
 num-bigint = "0.4"
@@ -82,11 +85,13 @@ url = { workspace = true }
 # `ElementKind` and `ErrorName`, which the value model names with or without
 # `engine`.
 elidex-serialized-value = { workspace = true }
+elidex-script-element = { workspace = true, optional = true }
 elidex-script-session = { workspace = true, optional = true }
 elidex-ecs = { workspace = true, optional = true }
 elidex-css = { workspace = true, optional = true }
 elidex-plugin = { workspace = true, optional = true }
 elidex-api-fetch = { workspace = true, optional = true }
+elidex-api-xhr = { workspace = true, optional = true }
 # Network transport — consumed by the `fetch()` host global
 # (Fetch API `Window.fetch`).  Optional + engine-gated because
 # the Fetch surface itself is engine-only.
@@ -199,14 +204,11 @@ elidex-api-crypto = { workspace = true, optional = true }
 getrandom = { workspace = true, optional = true }
 uuid = { workspace = true, optional = true }
 
-# The bounds of the running thread's stack (`src/stack_guard.rs`).
-[target.'cfg(any(target_os = "macos", target_os = "linux"))'.dependencies]
-libc = "0.2"
-
-[target.'cfg(target_os = "windows")'.dependencies]
+[target.'cfg(target_os = "windows")'.dev-dependencies]
 windows-sys = { version = "0.61", features = ["Win32_System_Threading"] }
 
 [dev-dependencies]
+elidex-stack = { workspace = true, features = ["fixtures"] }
 wat.workspace = true
 elidex-css = { workspace = true, features = ["fixtures"] }
 elidex-ecs = { workspace = true, features = ["fixtures"] }

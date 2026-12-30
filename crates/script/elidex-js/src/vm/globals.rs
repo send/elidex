@@ -138,6 +138,8 @@ impl VmInner {
 
         // Object.prototype and Array.prototype
         self.register_prototypes();
+        #[cfg(all(feature = "engine", feature = "compat-webapi"))]
+        self.install_annex_b_escape();
 
         // Error constructors
         self.register_error_constructors();
@@ -506,6 +508,13 @@ impl VmInner {
             // whole install so worker VMs skip the registry allocation
             // and prototype methods too.
             if matches!(self.global_scope_kind, super::GlobalScopeKind::Window) {
+                // DOM §4.9 and Web IDL §3.7.1. Only Window exposes Element.
+                let node = self.node_prototype.expect("Node registered");
+                let element = self
+                    .element_prototype
+                    .expect("Element prototype registered");
+                let ctor = self.create_illegal_interface("Element", node);
+                self.wire_constructor_global("Element", ctor, element);
                 self.register_custom_element_registry_global();
                 // D-17b `#11-html-element-constructor-base-vm`
                 // (HTML §3.2.3). MUST run after the CE registry is
@@ -513,7 +522,7 @@ impl VmInner {
                 // before any user-defined subclass invokes
                 // `new HTMLElement()` via super()). Window scope
                 // only — Worker scope has no HTMLElement.
-                self.register_html_element_constructor();
+                self.register_html_element_constructor(ctor);
                 self.register_foreign_element_prototypes();
             }
             // D-12 `#11-net-ws-sse` — realtime constructors
@@ -524,6 +533,15 @@ impl VmInner {
             // matter relative to each other or to crypto.
             self.register_websocket_global();
             self.register_event_source_global();
+            #[cfg(feature = "compat-webapi")]
+            if self.installs(elidex_plugin::WebApiSpecLevel::Legacy)
+                && !matches!(
+                    self.global_scope_kind,
+                    GlobalScopeKind::ServiceWorker { .. }
+                )
+            {
+                self.register_xhr();
+            }
         }
 
         // Window.prototype — prototype for the `globalThis` `HostObject`
@@ -599,7 +617,7 @@ impl VmInner {
                 self.register_worker_location_global(&script_url);
                 // `self` / `name` / `isSecureContext` (WHATWG HTML §10.2.1.1),
                 // `origin` / `crossOriginIsolated`.
-                self.register_worker_shared_members(is_secure_context, &script_url);
+                self.register_worker_shared_members(is_secure_context, &self.document_origin());
                 self.register_dedicated_worker_name(&name);
             }
             GlobalScopeKind::ServiceWorker {
@@ -631,7 +649,10 @@ impl VmInner {
                 // `self === globalThis` + `isSecureContext` (SW §4.1; no
                 // `name` — `ServiceWorkerGlobalScope` has no `name` member),
                 // `origin` / `crossOriginIsolated`.
-                self.register_worker_shared_members(is_secure_context, &script_url);
+                self.register_worker_shared_members(
+                    is_secure_context,
+                    &elidex_plugin::SecurityOrigin::from_url(&script_url),
+                );
             }
         }
 

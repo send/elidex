@@ -207,12 +207,8 @@ impl VmInner {
     /// `crossOriginIsolated` (HTML §8.2, WindowOrWorkerGlobalScope), the members
     /// both kinds of worker share.
     ///
-    /// `origin` is that of `script_url`: a `data:` worker's is opaque, and any
-    /// other worker's is its creator's (HTML, set up a worker environment
-    /// settings object) or, for a service worker, that of the client that
-    /// registered it (Service Workers, Setup ServiceWorkerGlobalScope). Neither
-    /// can name a script of another origin. The engine reads neither COOP nor
-    /// COEP, so no worker is cross-origin isolated.
+    /// HTML §8.2 serializes the settings origin for the origin getter.
+    /// The engine reads neither COOP nor COEP, so no worker is cross-origin isolated.
     /// `is_secure_context` is inherited from the **creator's** environment —
     /// NOT derived from the worker script URL, so a `data:` / `blob:` worker
     /// spawned by a secure parent is itself secure.
@@ -222,7 +218,7 @@ impl VmInner {
     pub(in crate::vm) fn register_worker_shared_members(
         &mut self,
         is_secure_context: bool,
-        script_url: &url::Url,
+        origin: &elidex_plugin::SecurityOrigin,
     ) {
         let self_sid = self.strings.intern("self");
         self.define_scope_member(
@@ -236,7 +232,7 @@ impl VmInner {
             PropertyValue::Data(JsValue::Boolean(is_secure_context)),
             PropertyAttrs::DATA,
         );
-        let origin = elidex_plugin::SecurityOrigin::from_url(script_url).serialize();
+        let origin = origin.serialize();
         let origin_value = JsValue::String(self.strings.intern(&origin));
         for (name, value) in [
             ("origin", origin_value),
@@ -457,7 +453,14 @@ pub(in crate::vm) fn native_import_scripts(
     };
     // Elidex restricts importScripts to same-origin URLs throughout.
     // HTML, fetch a classic worker-imported script, permits no-cors.
-    let worker_origin = elidex_plugin::SecurityOrigin::from_url(&base);
+    let worker_origin = if matches!(
+        ctx.vm.global_scope_kind,
+        GlobalScopeKind::DedicatedWorker { .. }
+    ) {
+        ctx.vm.document_origin()
+    } else {
+        elidex_plugin::SecurityOrigin::from_url(&base)
+    };
     // HTML, fetch a classic worker-imported script, step 7. Keep transport
     // details and the final URL out of the exception visible to script.
     let network_error = ctx.vm.well_known.dom_exc_network_error;
@@ -488,6 +491,7 @@ pub(in crate::vm) fn native_import_scripts(
             mode: elidex_net::RequestMode::SameOrigin,
             ..Default::default()
         };
+        let mode = request.mode;
         let response = handle.fetch_blocking(request).map_err(|_| failed())?;
         let source = elidex_api_workers::validate_fetched_script(
             elidex_api_workers::ScriptKind::Imported,
@@ -498,10 +502,33 @@ pub(in crate::vm) fn native_import_scripts(
         )
         .map_err(|_| failed())?;
 
-        ctx.vm.evaluate_classic_script(&source, false)?;
+        let muted_errors = response.is_cors_cross_origin(&worker_origin, &resolved, mode);
+        ctx.vm
+            .run_imported_script(elidex_script_element::ClassicScript {
+                source: &source,
+                muted_errors,
+            })?;
     }
 
     Ok(JsValue::Undefined)
+}
+
+impl VmInner {
+    /// HTML §8.1.4.4, run a classic script, steps 8.1–8.2. Only
+    /// importScripts requests rethrowing here.
+    pub(in crate::vm) fn run_imported_script(
+        &mut self,
+        script: elidex_script_element::ClassicScript<'_>,
+    ) -> Result<(), VmError> {
+        match self.evaluate_classic_script(script.source, script.muted_errors) {
+            Ok(_) => Ok(()),
+            Err(_) if script.muted_errors => Err(VmError::dom_exception(
+                self.well_known.dom_exc_network_error,
+                "Imported script failed",
+            )),
+            Err(error) => Err(error),
+        }
+    }
 }
 
 /// `WorkerLocation.prototype.toString()` / stringifier (WHATWG HTML §10.3.3):

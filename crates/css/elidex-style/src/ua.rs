@@ -41,8 +41,6 @@ ul, ol {
     padding-left: 40px;
 }
 
-li { display: list-item; }
-
 ol { list-style-type: decimal; }
 
 dl { margin-top: 1em; margin-bottom: 1em; }
@@ -109,7 +107,7 @@ mark { background-color: yellow; color: black; }
 
 /* Form-control default rendering (WHATWG HTML §15.3.10; the fieldset/legend
    rules below are §15.3.12). */
-input, textarea, select, button { display: inline-block; }
+input, textarea, select, button { display: inline-block; text-indent: initial; }
 input, button, textarea { letter-spacing: initial; word-spacing: initial; }
 input:not([type=checkbox]):not([type=radio]), textarea {
     border-top-width: 1px; border-right-width: 1px;
@@ -181,6 +179,9 @@ legend {
 /// pipeline supplies the setting before the first style resolution.
 pub struct ScriptingDisabled;
 
+/// HTML §15.3.7 Lists.
+const LISTS: &str = "li { display: list-item; text-align: match-parent; }";
+
 /// HTML §15.3.1. The default namespace applies to every subject, including
 /// the implicit universal selector of `[hidden]`. CV-core owns the
 /// content-visibility property for until-found (2026-10-content-visibility).
@@ -210,10 +211,9 @@ dialog {
 ";
 
 /// HTML §15.3.8. Keep `[hidden]` out of the table until track collapse
-/// (#11-table-visibility-collapse-tracks). The text-indent reset belongs
-/// with #11-text-indent-not-implemented.
+/// (#11-table-visibility-collapse-tracks).
 const TABLES: &str = r"
-table { display: table; box-sizing: border-box; border-collapse: separate; border-spacing: 2px; }
+table { display: table; text-indent: initial; box-sizing: border-box; border-collapse: separate; border-spacing: 2px; }
 caption { display: table-caption; text-align: center; }
 thead { display: table-header-group; }
 tbody { display: table-row-group; }
@@ -270,12 +270,12 @@ fn stylesheet(disabled: bool) -> &'static Stylesheet {
             &mut next_rule_id,
         );
         let html = parse_stylesheet_with_registry(
-            &format!("{HIDDEN_ELEMENTS}{noscript}{DIALOG}{TABLES}"),
+            &format!("{LISTS}{HIDDEN_ELEMENTS}{noscript}{DIALOG}{TABLES}"),
             Origin::UserAgent,
             crate::default_css_property_registry(),
         );
-        for mut rule in html.rules {
-            rule.source_order = u32::try_from(sheet.rules.len()).expect("bounded UA sheet");
+        for mut rule in html.rules().iter().cloned() {
+            rule.source_order = u32::try_from(sheet.rules().len()).expect("bounded UA sheet");
             for selector in &mut rule.selectors {
                 use elidex_css::SelectorComponent::{Child, HtmlNamespace};
                 // Each compound in these HTML rules is joined by a child combinator.
@@ -287,7 +287,7 @@ fn stylesheet(disabled: bool) -> &'static Stylesheet {
                 }
                 parts.push(HtmlNamespace);
             }
-            sheet.insert_style(sheet.rules.len(), rule, &mut next_rule_id);
+            sheet.insert_style(sheet.rules().len(), rule, &mut next_rule_id);
         }
         sheet
     })
@@ -307,7 +307,7 @@ mod tests {
 
     /// Find a rule that matches a tag and has a declaration for the given property.
     fn find_tag_rule<'a>(ss: &'a Stylesheet, tag: &str, property: &str) -> Option<&'a CssRule> {
-        ss.rules.iter().find(|r| {
+        ss.rules().iter().find(|r| {
             r.selectors.iter().any(|sel| {
                 sel.components
                     .iter()
@@ -370,7 +370,7 @@ mod tests {
     #[test]
     fn ua_parses_without_error() {
         let ss = ua_stylesheet();
-        assert!(!ss.rules.is_empty());
+        assert!(!ss.rules().is_empty());
         assert_eq!(ss.origin, Origin::UserAgent);
     }
 
@@ -418,7 +418,7 @@ mod tests {
     fn li_display_list_item() {
         // Find the dedicated `li` rule (not the group rule with display:block).
         let ss = ua_stylesheet();
-        let rule = ss.rules.iter().find(|r| {
+        let rule = ss.rules().iter().find(|r| {
             r.selectors.iter().any(|sel| {
                 sel.components
                     .iter()
@@ -454,7 +454,7 @@ mod tests {
     #[test]
     fn a_link_has_blue_color_and_underline() {
         let ss = ua_stylesheet();
-        let rule = ss.rules.iter().find(|r| {
+        let rule = ss.rules().iter().find(|r| {
             r.selectors.iter().any(|sel| {
                 sel.components
                     .iter()
@@ -477,7 +477,7 @@ mod tests {
     #[test]
     fn a_visited_has_purple_color() {
         let ss = ua_stylesheet();
-        let rule = ss.rules.iter().find(|r| {
+        let rule = ss.rules().iter().find(|r| {
             r.selectors.iter().any(|sel| {
                 sel.components
                     .iter()
@@ -534,7 +534,7 @@ mod tests {
     #[test]
     fn bdo_dir_rtl_rule() {
         let ss = ua_stylesheet();
-        let rule = ss.rules.iter().find(|r| {
+        let rule = ss.rules().iter().find(|r| {
             r.selectors.iter().any(|sel| {
                 sel.components
                     .iter()
@@ -558,5 +558,65 @@ mod tests {
             find_tag_rule(ss, "code", "white-space").is_none(),
             "code should not have white-space in UA stylesheet"
         );
+    }
+}
+
+#[cfg(test)]
+mod indent_tests {
+    use elidex_ecs::{Attributes, EcsDom};
+    use elidex_plugin::{ComputedStyle, Size, TextIndent};
+
+    #[test]
+    fn text_indent_cascade_resets_controls_and_tables() {
+        let mut dom = EcsDom::new();
+        let document = dom.create_document_root();
+        let body = dom.create_element_ownerless_fixture("body", Attributes::default());
+        assert!(dom.append_child(document, body));
+        assert!(dom.set_attribute(body,"style","font-size:20px;--i:calc(10% - 1em);text-indent:each-line var(--i) hanging !important").did_set);
+        let nodes = [
+            ("input", ""),
+            ("select", ""),
+            ("button", ""),
+            ("textarea", ""),
+            ("table", ""),
+            ("div", "text-indent:initial"),
+            ("span", "display:inline-block;font-size:10px"),
+            ("div", "text-indent:unset"),
+            ("button", "text-indent:inherit"),
+            ("table", "text-indent:7px"),
+            ("input", "text-indent:-2px"),
+        ]
+        .map(|(tag, style)| {
+            let node = dom.create_element_ownerless_fixture(tag, Attributes::default());
+            assert!(dom.append_child(body, node));
+            if !style.is_empty() {
+                assert!(dom.set_attribute(node, "style", style).did_set);
+            }
+            node
+        });
+        let td = dom.create_element_ownerless_fixture("td", Attributes::default());
+        assert!(dom.append_child(nodes[4], td));
+        assert!(dom.set_attribute(td, "style", "text-indent:3px").did_set);
+        crate::resolve_styles(&mut dom, &[], Size::new(800., 600.));
+        let indent = |node| {
+            dom.world()
+                .get::<&ComputedStyle>(node)
+                .unwrap()
+                .text_indent
+                .clone()
+        };
+        let parent = indent(body);
+        assert!(parent.hanging && parent.each_line);
+        assert_eq!(parent.amount.used_value(Some(100.)), Some(-10.));
+        assert_eq!(parent.amount.used_value(Some(200.)), Some(0.));
+        for &node in &nodes[..6] {
+            assert_eq!(indent(node), TextIndent::default());
+        }
+        for &node in &nodes[6..9] {
+            assert_eq!(indent(node), parent);
+        }
+        for (node, px) in [(nodes[9], 7.), (nodes[10], -2.), (td, 3.)] {
+            assert_eq!(indent(node).amount.used_value(None), Some(px));
+        }
     }
 }

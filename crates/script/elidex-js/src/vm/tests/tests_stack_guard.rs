@@ -1,5 +1,6 @@
 //! Recursion that nests the interpreter on the Rust stack ends in a
-//! `RangeError` (`src/stack_guard.rs`, checked by `resource_limit::check_entry`).
+//! `RangeError` (`elidex_stack::ensure_stack`, checked by `resource_limit::check_entry`).
+//! The recursion of the compiler asks the same guard.
 //!
 //! A missing check overflows the stack, which aborts the test process.  Each
 //! body therefore runs on a thread of its own with a known stack size: 2 MiB,
@@ -8,8 +9,9 @@
 use super::super::error::STACK_EXHAUSTED_MSG;
 use super::super::resource_limit::MAX_JS_FRAMES;
 use super::super::value::JsValue;
-use super::super::Vm;
-use crate::stack_guard::test_seam;
+use super::super::{CompileOptions, Vm};
+use crate::compiler::{CompileError, CompileStep};
+use elidex_stack::test_seam;
 
 const PAGE_THREAD: usize = 2 * 1024 * 1024;
 
@@ -233,4 +235,72 @@ fn the_bound_is_above_the_windows_guarantee() {
         );
         assert_eq!(guarantee(), before);
     });
+}
+
+fn compile(source: &str) -> Result<(), CompileError> {
+    let options = CompileOptions::not_installed();
+    let output = crate::parse_script_with(source, options);
+    assert!(output.errors.is_empty(), "{:?}", output.errors);
+    let analysis = crate::analyze_scopes(&output.program);
+    assert!(analysis.errors.is_empty(), "{:?}", analysis.errors);
+    crate::compiler::compile(&output.program, &analysis, source, options).map(|_| ())
+}
+
+fn assert_limit(result: Result<(), CompileError>, what: &str) {
+    let error = result.expect_err(what);
+    assert!(error.is_resource_limit(), "{what}: {error}");
+    assert_eq!(error.message, STACK_EXHAUSTED_MSG, "{what}");
+}
+
+/// Each source reaches its function a second time from inside the first.  The
+/// failure is injected into one check of that function after the other.
+#[test]
+fn every_recursion_of_the_compiler_asks_for_stack() {
+    use super::super::resource_limit::{count, inject, CheckKind, InjectAt};
+    for (step, source) in [
+        (CompileStep::Expr, "a.b;"),
+        (CompileStep::Stmt, "{ { } }"),
+        (CompileStep::Pattern, "let [[a]] = [[1]];"),
+        (CompileStep::Callee, "(a?.b?.().b)?.();"),
+        (CompileStep::Class, "(class { x = (class { x = 1; }); });"),
+        (CompileStep::Function, "function f() { function g() {} }"),
+        (CompileStep::ObjectLiteral, "({...{...{}}} = {});"),
+    ] {
+        let (_, checks) = count(CheckKind::CompileStep(step), || compile(source));
+        assert!(checks >= 2, "{step:?}: {checks}");
+        for n in 1..=checks {
+            let armed = inject(InjectAt::CompileStep(step, n));
+            assert_limit(compile(source), &format!("{step:?} {n}"));
+            assert!(armed.fired(), "{step:?} {n}");
+        }
+    }
+}
+
+#[test]
+fn a_step_of_the_compiler_fails_without_stack() {
+    on_thread(PAGE_THREAD, || {
+        compile("1;").unwrap();
+        test_seam::set_bound(usize::MAX);
+        assert_limit(compile("1;"), "no stack left");
+    });
+}
+
+/// The error of a refused script is a `RangeError`, and the VM goes on.
+#[test]
+fn the_vm_goes_on_after_a_script_that_was_not_compiled() {
+    use super::super::resource_limit::{inject, InjectAt};
+    let mut vm = Vm::new();
+    let armed = inject(InjectAt::CompileStep(CompileStep::Expr, 1));
+    let error = vm.eval("globalThis.ran = true;").unwrap_err();
+    assert!(armed.fired());
+    drop(armed);
+    assert!(error.is_resource_limit(), "{error:?}");
+    assert_eq!(
+        error.to_string(),
+        format!("RangeError: {STACK_EXHAUSTED_MSG}")
+    );
+    assert!(matches!(
+        vm.eval("globalThis.ran === undefined;").unwrap(),
+        JsValue::Boolean(true)
+    ));
 }

@@ -240,7 +240,7 @@ fn build_sse_request(
         }
     };
     let mut req_buf = format!(
-        "GET {path_and_query} HTTP/1.1\r\nHost: {host_header}\r\nAccept: text/event-stream\r\nCache-Control: no-cache\r\n"
+        "GET {path_and_query} HTTP/1.1\r\nHost: {host_header}\r\nAccept: text/event-stream\r\nAccept-Encoding: identity\r\nCache-Control: no-cache\r\n"
     );
     if let Some(orig) = origin {
         use std::fmt::Write;
@@ -248,6 +248,9 @@ fn build_sse_request(
     }
     for (name, value) in headers {
         use std::fmt::Write;
+        if name.eq_ignore_ascii_case("accept-encoding") {
+            continue;
+        }
         // Prevent header injection by stripping CR/LF from header values.
         let sanitized = value.replace(['\r', '\n'], "");
         let _ = write!(req_buf, "{name}: {sanitized}\r\n");
@@ -332,6 +335,7 @@ async fn validate_sse_response<R: AsyncRead + Unpin>(
     let is_redirect = matches!(status, 301 | 302 | 303 | 307 | 308);
 
     let fields = read_sse_fields(&mut reader).await?;
+    let mut encoded = false;
     let mut content_types = Vec::new();
     let mut location: Option<String> = None;
     let mut cors_headers = Vec::new();
@@ -339,6 +343,12 @@ async fn validate_sse_response<R: AsyncRead + Unpin>(
         if let Some((name, value)) = line.split_once(':') {
             let name_lower = name.to_ascii_lowercase();
             match name_lower.as_str() {
+                "content-encoding" => {
+                    encoded |= value.split(',').any(|token| {
+                        let name = token.trim_matches([' ', '\t']);
+                        !name.is_empty() && !name.eq_ignore_ascii_case("identity")
+                    });
+                }
                 "content-type" => content_types.push(value),
                 "location" => {
                     location = Some(value.trim().to_string());
@@ -359,6 +369,14 @@ async fn validate_sse_response<R: AsyncRead + Unpin>(
         // when retry is futile. Elidex applies this to CORS failure.
         crate::cors::cors_check(sent_origin, &cors_headers, cors.with_credentials)
             .map_err(|error| SseConnectError::Fatal(error.message))?;
+    }
+
+    // RFC 9110 §12.5.3. The line reader only accepts identity. Reject
+    // unsupported encodings before following a redirect or opening a stream.
+    if encoded {
+        return Err(SseConnectError::Fatal(
+            "SSE: unsupported content encoding".into(),
+        ));
     }
 
     if is_redirect {
@@ -545,9 +563,15 @@ mod tests {
         let url = url::Url::parse("http://example.com/stream").unwrap();
         let headers = vec![
             ("Last-Event-ID".to_string(), "99".to_string()),
+            ("AcCept-Encoding".into(), "gzip".into()),
             ("Cookie".to_string(), "session=abc".to_string()),
         ];
         let req = build_sse_request(&url, "example.com", &headers, None);
+        assert_eq!(
+            req.to_ascii_lowercase().matches("accept-encoding:").count(),
+            1
+        );
+        assert!(req.contains("Accept-Encoding: identity\r\n"));
         assert!(req.contains("Last-Event-ID: 99\r\n"));
         assert!(req.contains("Cookie: session=abc\r\n"));
     }

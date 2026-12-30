@@ -1,11 +1,13 @@
-//! Admission consumes wait time only while blocked. The request deadline
-//! still bounds every phase, including the dial between two waits.
+//! Only blocked admission consumes wait time. Image requests pause their
+//! transfer clock during those intervals, across all hops and attempts.
 use crate::error::{NetError, NetErrorKind};
 use std::time::Duration;
 use tokio::time::Instant;
 
 pub(crate) struct WaitBudget {
     request: Option<Instant>,
+    separate: bool,
+    paused: Option<Duration>,
     remaining: Option<Duration>,
     until: Option<Instant>,
     #[cfg(test)]
@@ -14,12 +16,44 @@ pub(crate) struct WaitBudget {
 
 impl WaitBudget {
     pub(crate) fn new(request: Option<Instant>) -> Self {
+        Self::with_wait(
+            request,
+            request.map(|end| end.saturating_duration_since(Instant::now())),
+            false,
+        )
+    }
+
+    fn with_wait(request: Option<Instant>, remaining: Option<Duration>, separate: bool) -> Self {
         Self {
             request,
-            remaining: request.map(|end| end.saturating_duration_since(Instant::now())),
+            separate,
+            paused: None,
+            remaining,
             until: None,
             #[cfg(test)]
             departures: [None; 2],
+        }
+    }
+
+    pub(crate) fn image(at: std::time::Instant) -> Self {
+        let limit = Duration::from_secs(30);
+        Self::with_wait(Some(Instant::from_std(at) + limit), Some(limit), true)
+    }
+
+    pub(crate) fn transfer_end(&self) -> Option<Instant> {
+        self.request.filter(|_| self.separate)
+    }
+
+    pub(crate) async fn transfer<T>(
+        &self,
+        operation: impl std::future::Future<Output = T>,
+    ) -> Result<T, NetError> {
+        if let Some(end) = self.transfer_end() {
+            tokio::time::timeout_at(end, operation)
+                .await
+                .map_err(|_| self.timeout())
+        } else {
+            Ok(operation.await)
         }
     }
 
@@ -34,12 +68,16 @@ impl WaitBudget {
         self.departures = [None, Some(at)];
     }
 
-    pub(super) fn start(&mut self) {
+    pub(super) fn start(&mut self) -> Result<(), NetError> {
         if self.until.is_none() {
-            self.until = self
-                .remaining
-                .and_then(|left| Instant::now().checked_add(left));
+            let now = Instant::now();
+            if self.separate {
+                self.check_at(now)?;
+                self.paused = self.request.take().map(|end| end - now);
+            }
+            self.until = self.remaining.and_then(|left| now.checked_add(left));
         }
+        Ok(())
     }
 
     fn deadline(&self) -> Option<Instant> {
@@ -54,20 +92,25 @@ impl WaitBudget {
             Some(end) => tokio::time::sleep_until(end).await,
             None => std::future::pending().await,
         }
-        Self::timeout()
+        self.timeout()
     }
 
-    fn timeout() -> NetError {
-        NetError::new(NetErrorKind::Timeout, "connection checkout timed out")
+    fn timeout(&self) -> NetError {
+        let message = if self.separate {
+            "network request timed out"
+        } else {
+            "connection checkout timed out"
+        };
+        NetError::new(NetErrorKind::Timeout, message)
     }
 
-    pub(super) fn check(&self) -> Result<(), NetError> {
+    pub(crate) fn check(&self) -> Result<(), NetError> {
         self.check_at(Instant::now())
     }
 
     fn check_at(&self, now: Instant) -> Result<(), NetError> {
         if self.deadline().is_some_and(|end| now >= end) {
-            return Err(Self::timeout());
+            return Err(self.timeout());
         }
         Ok(())
     }
@@ -81,6 +124,9 @@ impl WaitBudget {
         self.check_at(now)?;
         if let Some(end) = self.until.take() {
             self.remaining = Some(end.saturating_duration_since(now));
+            if let Some(left) = self.paused.take() {
+                self.request = Some(now + left);
+            }
         }
         Ok(())
     }

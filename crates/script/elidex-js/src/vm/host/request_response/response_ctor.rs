@@ -27,7 +27,7 @@ pub(super) fn native_response_constructor(
     let init_arg = args.get(1).copied().unwrap_or(JsValue::Undefined);
     // Web IDL §3.2.25 and §3.2.17 convert both arguments before
     // Fetch §5.5, Response constructor step 4, extracts the body.
-    let body = BodyInit::convert(ctx, body_arg)?;
+    let body = BodyInit::convert_fetch(ctx, body_arg)?;
     let init = parse_response_init(ctx, init_arg)?;
     let (body_bytes, body_default_content_type) = match body {
         Some(body) => {

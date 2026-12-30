@@ -7,23 +7,26 @@ fn append_element(dom: &mut EcsDom, parent: Entity, tag: &str) -> Entity {
 }
 
 fn style_visits(dom: &mut EcsDom, subject: Entity) -> usize {
+    let _off = style_path::off();
     let visits = std::cell::Cell::new(0);
     resolve_styles_with_compat(
         dom,
-        &[],
-        &[],
-        &|node, _| {
-            if node == subject {
-                visits.set(visits.get() + 1);
-            }
-            vec![]
+        &StyleInputs {
+            author_stylesheets: &[],
+            extra_ua_sheets: &[],
+            hint_generator: &|node, _| {
+                if node == subject {
+                    visits.set(visits.get() + 1);
+                }
+                vec![]
+            },
+            viewport: Size::new(800.0, 600.0),
+            media: elidex_css::media::MediaEnvironment::for_viewport(
+                Size::new(800.0, 600.0),
+                elidex_css::media::Medium::Screen,
+            ),
+            base: None,
         },
-        Size::new(800.0, 600.0),
-        elidex_css::media::MediaEnvironment::for_viewport(
-            Size::new(800.0, 600.0),
-            elidex_css::media::Medium::Screen,
-        ),
-        None,
     );
     visits.get()
 }
@@ -185,7 +188,6 @@ fn assert_competing_display_rules(
             host,
             depth,
             sheet,
-            previous: None,
         };
         let (slot, host, depth, sheet) = next;
         let current = SlotRuleScope {
@@ -193,8 +195,8 @@ fn assert_competing_display_rules(
             host,
             depth,
             sheet,
-            previous: Some(&previous),
         };
+        let slots = [current, previous];
         let entries = collect_and_cascade(
             leaf,
             dom,
@@ -202,7 +204,7 @@ fn assert_competing_display_rules(
             &[],
             &[],
             &ShadowCascade {
-                slot: Some(&current),
+                slots: &slots,
                 host: None,
             },
             &MediaEnvironment::default(),
@@ -296,6 +298,7 @@ fn nested_slot_display_matches_umbrella_cells() {
 
 #[test]
 fn prepared_fallback_chain_visits_each_slot_and_leaf_once() {
+    let _off = style_path::off();
     for (depth, width) in [(16, 16), (32, 16), (16, 32)] {
         let (mut dom, _, _, body) = build_simple_dom();
         let host = append_element(&mut dom, body, "section");
@@ -316,20 +319,22 @@ fn prepared_fallback_chain_visits_each_slot_and_leaf_once() {
             let visits = std::cell::RefCell::new(Vec::new());
             resolve_styles_with_compat(
                 &mut dom,
-                &[],
-                &[],
-                &|node, dom| {
-                    if dom.has_tag(node, "li") {
-                        visits.borrow_mut().push(node);
-                    }
-                    vec![]
+                &StyleInputs {
+                    author_stylesheets: &[],
+                    extra_ua_sheets: &[],
+                    hint_generator: &|node, dom| {
+                        if dom.has_tag(node, "li") {
+                            visits.borrow_mut().push(node);
+                        }
+                        vec![]
+                    },
+                    viewport: Size::new(800.0, 600.0),
+                    media: elidex_css::media::MediaEnvironment::for_viewport(
+                        Size::new(800.0, 600.0),
+                        elidex_css::media::Medium::Screen,
+                    ),
+                    base: None,
                 },
-                Size::new(800.0, 600.0),
-                elidex_css::media::MediaEnvironment::for_viewport(
-                    Size::new(800.0, 600.0),
-                    elidex_css::media::Medium::Screen,
-                ),
-                None,
             );
             assert_eq!(*visits.borrow(), leaves);
             // Cascade and the subsequent generated-content walk each read every slot.
@@ -362,7 +367,8 @@ fn same_name_sibling_cannot_supply_the_origin_selector() {
     let leaf = append_element(&mut dom, host, "li");
     assert_eq!(dom.assigned_nodes(first, true), [leaf]);
     assert!(dom.assigned_nodes(other, true).is_empty());
-    let selector = &parse_stylesheet(css, Origin::Author).rules[0].selectors[0];
+    let sheet = parse_stylesheet(css, Origin::Author);
+    let selector = &sheet.rules()[0].selectors[0];
     let mut matches = 0;
     dom.visit_flattened_slot(first, |node, path| {
         matches += path
@@ -402,5 +408,66 @@ fn slotted_negation_matches_the_forwarded_leaf() {
                 "{argument}, class={class}"
             );
         }
+    }
+}
+
+// CSS Cascade 5 §§6.1, 6.5: compare the hint origin before encapsulation.
+#[test]
+fn shadow_author_rules_override_outer_hints_even_through_forwarding() {
+    use elidex_plugin::{Direction, TextAlign};
+    for forward in [false, true] {
+        let (mut dom, _, _, body) = build_simple_dom();
+        let host = append_element(&mut dom, body, "div");
+        let child = append_element(&mut dom, host, "p");
+        let root = setup_shadow_with_style(
+            &mut dom,
+            host,
+            ":host {text-align:right} ::slotted(p){direction:rtl}",
+        );
+        if forward {
+            let bridge = append_element(&mut dom, root, "section");
+            append_element(&mut dom, bridge, "slot");
+            let inner = setup_shadow_with_style(&mut dom, bridge, "::slotted(p){color:blue}");
+            append_element(&mut dom, inner, "slot");
+        } else {
+            append_element(&mut dom, root, "slot");
+        }
+        let hints = |entity, _: &EcsDom| {
+            if entity == host {
+                vec![Declaration::new(
+                    "text-align",
+                    CssValue::Keyword("left".into()),
+                )]
+            } else if entity == child {
+                vec![
+                    Declaration::new("direction", CssValue::Keyword("ltr".into())),
+                    Declaration::new("color", CssValue::Color(CssColor::RED)),
+                ]
+            } else {
+                Vec::new()
+            }
+        };
+        resolve_styles_with_compat(
+            &mut dom,
+            &StyleInputs {
+                author_stylesheets: &[],
+                extra_ua_sheets: &[],
+                hint_generator: &hints,
+                viewport: Size::new(800., 600.),
+                media: elidex_css::media::MediaEnvironment::default(),
+                base: None,
+            },
+        );
+        assert_eq!(get_style(&dom, host).text_align, TextAlign::Right);
+        let style = get_style(&dom, child);
+        assert_eq!(style.direction, Direction::Rtl);
+        assert_eq!(
+            style.color,
+            if forward {
+                CssColor::BLUE
+            } else {
+                CssColor::RED
+            }
+        );
     }
 }

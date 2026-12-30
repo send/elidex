@@ -87,6 +87,23 @@ fn matching_specificity(
     specificity
 }
 
+// CSS Page 3 §6 and CSS Text 3 §6.1: the page is the inheritance
+// parent of the margin box. Leave absent properties to the box defaults.
+fn margin_property(name: &str, value: &CssValue, page: &ComputedStyle) -> CssValue {
+    if let Some(computed) = crate::resolve::helpers::resolve_keyword(name, value, page) {
+        return computed;
+    }
+    if name == "text-align" {
+        if let Some(align) = value
+            .as_keyword()
+            .and_then(|key| elidex_plugin::TextAlign::from_specified(key, Some(page)))
+        {
+            return elidex_plugin::css_resolve::keyword_from(&align);
+        }
+    }
+    value.clone()
+}
+
 fn prepare_geometry(
     sheets: &[&Stylesheet],
     device: PageGeometry,
@@ -165,13 +182,7 @@ fn prepare_geometry(
                 .unwrap_or_default();
             let mut properties: Vec<_> = winners
                 .into_iter()
-                .map(|(k, v)| {
-                    PropertyDeclaration::new(
-                        k,
-                        crate::resolve::helpers::resolve_keyword(k, v, &parent)
-                            .unwrap_or_else(|| v.clone()),
-                    )
-                })
+                .map(|(k, v)| PropertyDeclaration::new(k, margin_property(k, v, &parent)))
                 .collect();
             properties.sort_by(|a, b| a.property.cmp(&b.property));
             (
@@ -355,7 +366,6 @@ pub fn prepare_print_style_at_scale(
     device: PageGeometry,
     resolution_dppx: f64,
 ) -> PreparedPages {
-    let sheets = crate::style_sheets(dom, authors, extra);
     let mut media = MediaEnvironment::for_viewport(device.sheet, elidex_css::media::Medium::Print);
     media.resolution_dppx = resolution_dppx;
     let ctx = ResolveContext {
@@ -363,10 +373,20 @@ pub fn prepare_print_style_at_scale(
         resolution_dppx,
         ..ResolveContext::default()
     };
+    let inputs = crate::StyleInputs {
+        author_stylesheets: authors,
+        extra_ua_sheets: extra,
+        hint_generator: hints,
+        viewport: ctx.viewport,
+        media,
+        base: None,
+    };
+    let sheets = inputs.sheets(dom);
     let root = crate::walk::preliminary_root(dom, &sheets, &ctx, &media, hints);
     let (mut first, font) = prepare_geometry(&sheets, device, media, &root, 1, false, ctx.viewport);
     let viewport = first.geometry.area().size;
-    crate::apply_document_style(dom, &sheets, hints, viewport, media, None);
+    let inputs = crate::StyleInputs { viewport, ..inputs };
+    crate::resolve_styles_with_compat(dom, &inputs);
     let final_font = dom
         .document_root()
         .and_then(|r| dom.first_element_child(r))

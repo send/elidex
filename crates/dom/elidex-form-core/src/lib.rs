@@ -4,7 +4,9 @@
 //! `impl` (the value model — Rust coherence E0116 binds it to the type's
 //! crate), plus the pure derivation closure that reads that state:
 //! constraint validation ([`validate_control`] / [`ValidityState`]), the
-//! label association ([`find_label_target`]), the fieldset disabled-ancestry predicate ([`is_fieldset_disabled`]), value
+//! label association ([`find_label_target`]), the fieldset disabled-ancestry predicate ([`is_fieldset_disabled`]), the
+//! form owner ([`resolve_form_owner`]) and the radio button group
+//! ([`find_radio_group_scoped`]), value
 //! sanitization, the step-grid + datetime primitives, the `value` IDL
 //! value-mode cluster ([`ValueMode`] / [`ValueSetAction`]), and the
 //! selection / clipboard value-model helpers ([`select_all`] /
@@ -22,8 +24,11 @@ mod button;
 mod clipboard;
 mod datetime;
 mod fieldset;
+mod form_owner;
 mod input;
 mod label;
+mod pseudo_class;
+mod radio_group;
 mod reflect;
 mod sanitize;
 mod selection;
@@ -35,6 +40,7 @@ mod value_mode;
 pub use button::{button_type_keyword, is_submit_button};
 pub use clipboard::{clipboard_copy, clipboard_cut, clipboard_paste};
 pub use fieldset::{first_legend_child, is_fieldset_disabled, is_in_first_legend};
+pub use form_owner::{find_form_ancestor, resolve_form_owner};
 pub use input::{
     apply_step, form_control_key_input_action, resolve_input_list, sanitize_for_type_change,
     KeyAction, StepError,
@@ -43,13 +49,13 @@ pub use label::{
     ensure_label_index, find_label_target, is_label, is_labelable_element, labels_for_control,
     resolve_label_for,
 };
+pub use pseudo_class::{is_checked, is_indeterminate};
+pub use radio_group::{checked_radio_group_members, find_radio_group_scoped};
 pub use reflect::{
     input_visible_size, parse_nonnegative_integer, parse_positive_with_fallback,
     reflected_nonnegative, MAX_PATTERN_LENGTH,
 };
-pub use selection::{
-    collapse_selection, delete_selection, extend_selection, select_all, SetRangeTextError,
-};
+pub use selection::{delete_selection, extend_selection, select_all, SetRangeTextError};
 pub use validation::{is_constraint_validation_candidate, validate_control, ValidityState};
 pub use value_mode::{ValueMode, ValueSetAction};
 
@@ -186,9 +192,9 @@ impl FormControlKind {
     /// type-specific input subtypes that accept user editing (`number`,
     /// `date`, `datetime-local`, `time`, `week`, `month`).  For
     /// non-applicable kinds (`checkbox`, `radio`, `range`, `color`,
-    /// `file`, `hidden`, button-typed) the attribute exists but has
-    /// no effect — including for the constraint-validation barring
-    /// rule.
+    /// `file`, `hidden`, button-typed) the attribute does not make the
+    /// control immutable, but it still bars an input from constraint
+    /// validation (`is_constraint_validation_candidate`).
     #[must_use]
     pub fn readonly_applies(self) -> bool {
         matches!(
@@ -405,6 +411,9 @@ pub struct FormControlState {
     pub dirty_value: bool,
     /// Default checked state (for form reset).
     pub default_checked: bool,
+    /// The dirty checkedness flag (HTML §4.10.5): a script or the user has set
+    /// the checkedness, so the `checked` attribute no longer does.
+    pub dirty_checkedness: bool,
     /// Whether the control is required.
     pub required: bool,
     /// Minimum length constraint (`minlength` attribute).
@@ -430,7 +439,7 @@ pub struct FormControlState {
     /// Selection end (byte offset, for text controls).
     pub(crate) selection_end: usize,
     /// Selection direction.
-    pub selection_direction: SelectionDirection,
+    pub(crate) selection_direction: SelectionDirection,
     /// Composition text from IME (if active).
     pub composition_text: Option<String>,
     /// Selected index for `<select>` controls (-1 = no selection).
@@ -466,6 +475,15 @@ pub struct FormControlState {
     pub indeterminate: bool,
 }
 
+/// Box classification, containment and column lookup with the same control component.
+pub type BoxTree = elidex_ecs::column::BoxTree<FormControlState>;
+
+impl elidex_ecs::column::InlineControl for FormControlState {
+    fn is_atomic_inline(&self) -> bool {
+        !matches!(self.kind, FormControlKind::Output | FormControlKind::Hidden)
+    }
+}
+
 impl Default for FormControlState {
     fn default() -> Self {
         Self {
@@ -482,6 +500,7 @@ impl Default for FormControlState {
             default_value: elidex_plugin::DomString::default(),
             dirty_value: false,
             default_checked: false,
+            dirty_checkedness: false,
             required: false,
             minlength: None,
             maxlength: None,
@@ -572,6 +591,12 @@ impl FormControlState {
         self.selection_end
     }
 
+    /// Returns the selection direction.
+    #[must_use]
+    pub fn selection_direction(&self) -> SelectionDirection {
+        self.selection_direction
+    }
+
     // ---- High-level editing methods ----
 
     /// Settle a freshly-established `self.value`: run the §4.10.5.1.x
@@ -583,7 +608,7 @@ impl FormControlState {
     /// **Policy-free** — it never moves the cursor to a spec-defined
     /// position; that is the caller's job at the two normative sites
     /// (HTML §4.10.5.4 `value`-setter step 5 → end, §4.10.5 type-change
-    /// step 9 → beginning) via `move_text_cursor_to`.  The clamp
+    /// step 9 → beginning) via [`Self::set_cursor`].  The clamp
     /// runs UNCONDITIONALLY (not only when sanitization changes the
     /// value), because a value-establishment that shortens `value`
     /// without sanitization further changing it would otherwise leave a
@@ -607,20 +632,6 @@ impl FormControlState {
         self.cursor_pos = util::snap_to_char_boundary(&self.value(), self.cursor_pos);
         self.selection_start = util::snap_to_char_boundary(&self.value(), self.selection_start);
         self.selection_end = util::snap_to_char_boundary(&self.value(), self.selection_end);
-    }
-
-    /// Move the text entry cursor to `pos`, unselect any selection, and
-    /// reset the selection direction to "none".
-    ///
-    /// Implements the cursor move shared by HTML §4.10.5.4 `value`-setter
-    /// step 5 (`pos = value.len()`, the end) and the §4.10.5 type-change
-    /// step 9 (`pos = 0`, the beginning).  `pos` is assumed in-bounds and
-    /// char-aligned (callers pass `value.len()` or `0`).
-    pub(crate) fn move_text_cursor_to(&mut self, pos: usize) {
-        self.cursor_pos = pos;
-        self.selection_start = pos;
-        self.selection_end = pos;
-        self.selection_direction = SelectionDirection::None;
     }
 
     /// Set the value via the IDL `value` setter (marks the control dirty).
@@ -653,7 +664,7 @@ impl FormControlState {
                              // cursor even though their `selectionStart` getter does not apply, so
                              // a stale `cursor_pos` would mis-place the next typed character.
         if self.kind.has_selectable_text() && self.api_value() != old_api_value {
-            self.move_text_cursor_to(self.value().len());
+            self.set_cursor(self.value().len());
         }
     }
 
@@ -676,16 +687,14 @@ impl FormControlState {
 
     /// Reset to default value (form reset behavior).
     ///
-    /// Restores `default_value`, clears the dirty flag, and restores
-    /// checked / indeterminate.
+    /// Restores `default_value` and clears the dirty value flag. The
+    /// checkedness and its dirty flag are not touched here: a write of them can
+    /// uncheck a radio button group.
     ///
     /// HTML §4.10.5 resets an input's value and checkedness from its
     /// attributes, clears the file list and runs any value sanitization.
-    /// It clears user validity (`#11-focus-change-user-validity`) and
-    /// both dirty flags. Only the dirty value flag is modeled here
-    /// (`#11-input-dirty-checkedness-flag`). Reset leaves indeterminateness
-    /// unchanged, but this helper clears it
-    /// (`#11-input-reset-preserve-indeterminate`).
+    /// It also clears user validity (`#11-focus-change-user-validity`).
+    /// Reset leaves indeterminateness unchanged.
     ///
     /// `settle_value` sanitizes the value and snaps the stored cursor and
     /// selection byte offsets to character boundaries, preserving direction.
@@ -701,8 +710,6 @@ impl FormControlState {
             self.value.clone_from(&self.default_value);
         }
         self.dirty_value = false;
-        self.checked = self.default_checked;
-        self.indeterminate = false;
         self.settle_value();
     }
 
@@ -753,7 +760,7 @@ impl FormControlState {
     pub fn insert_at_cursor(&mut self, text: &str) {
         let pos = self.safe_cursor_pos();
         self.edit_value(pos..pos, &text.into());
-        self.cursor_pos = pos + text.len();
+        self.set_cursor(pos + text.len());
         self.update_char_count();
     }
 
@@ -763,7 +770,7 @@ impl FormControlState {
         if pos > 0 {
             let prev = util::prev_char_boundary(&self.value(), pos);
             self.edit_value(prev..pos, &elidex_plugin::DomString::default());
-            self.cursor_pos = prev;
+            self.set_cursor(prev);
             self.update_char_count();
             true
         } else {
@@ -777,6 +784,7 @@ impl FormControlState {
         if pos < self.value().len() {
             let next = util::next_char_boundary(&self.value(), pos);
             self.edit_value(pos..next, &elidex_plugin::DomString::default());
+            self.set_cursor(pos);
             self.update_char_count();
             true
         } else {
@@ -808,31 +816,9 @@ impl FormControlState {
             scalar
         };
         self.edit_value(start..end, text);
-        self.cursor_pos = start + insert.len();
-        self.selection_start = self.cursor_pos;
-        self.selection_end = self.cursor_pos;
+        let cursor = start + insert.len();
+        self.set_cursor(cursor);
         self.update_char_count();
-    }
-
-    /// Set the cursor position (snapped to char boundary).
-    pub fn set_cursor(&mut self, pos: usize) {
-        self.cursor_pos = util::snap_to_char_boundary(&self.value(), pos);
-    }
-
-    /// Set the selection range (snapped to char boundaries).
-    pub fn set_selection(&mut self, start: usize, end: usize) {
-        self.selection_start = util::snap_to_char_boundary(&self.value(), start);
-        self.selection_end = util::snap_to_char_boundary(&self.value(), end);
-    }
-
-    /// Set the selection start (snapped to char boundary).
-    pub fn set_selection_start(&mut self, pos: usize) {
-        self.selection_start = util::snap_to_char_boundary(&self.value(), pos);
-    }
-
-    /// Set the selection end (snapped to char boundary).
-    pub fn set_selection_end(&mut self, pos: usize) {
-        self.selection_end = util::snap_to_char_boundary(&self.value(), pos);
     }
 
     /// Create a `FormControlState` from an element's tag name and attributes.

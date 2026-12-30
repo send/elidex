@@ -100,8 +100,8 @@ pub(super) struct GcRoots<'a> {
     /// signal object survives.  Out-of-band `HashMap` so
     /// `ObjectKind::AbortSignal` stays payload-free; tracing visits
     /// every entry whose key was marked, marking the `reason` JsValue
-    /// (the dependent-signal `links` are weak, not traced — see step (k) of
-    /// `mark_roots`).  Sweep tail prunes entries whose key was collected
+    /// and any §3.2.1 candidates linked from this live source (see
+    /// `mark_roots` (k)). Sweep tail prunes entries whose key was collected
     /// and dead handles from the surviving rows' link sets.
     #[cfg(feature = "engine")]
     pub(super) abort_signal_states:
@@ -114,6 +114,9 @@ pub(super) struct GcRoots<'a> {
     #[cfg(feature = "engine")]
     pub(super) request_states:
         &'a std::collections::HashMap<ObjectId, super::super::host::request_response::RequestState>,
+    #[cfg(feature = "engine")]
+    pub(super) attr_states:
+        &'a std::collections::HashMap<ObjectId, super::super::host::attr_proto::AttrState>,
     #[cfg(feature = "engine")]
     pub(super) response_states: &'a std::collections::HashMap<
         ObjectId,
@@ -223,7 +226,8 @@ pub(super) struct GcRoots<'a> {
     /// fetch(url)` whose `p` is never stored elsewhere would let
     /// the Promise be collected before its settlement target lands.
     #[cfg(feature = "engine")]
-    pub(super) pending_fetches: &'a HashMap<elidex_net::broker::FetchId, ObjectId>,
+    pub(super) pending_fetches:
+        &'a HashMap<elidex_net::broker::FetchId, super::super::host::fetch::FetchDestination>,
     /// Which rows of the two tables below can be roots.
     #[cfg(feature = "engine")]
     pub(super) idb_unfinished: &'a super::super::host::indexeddb::schedule::IdbUnfinished,
@@ -450,9 +454,18 @@ pub(super) fn mark_roots(
     let mark_timer_entry = |entry: &super::super::natives_timer::TimerEntry,
                             obj_marks: &mut [u64],
                             work: &mut Vec<u32>| {
-        mark_object(entry.callback, obj_marks, work);
-        for &v in &entry.args {
-            mark_value(v, obj_marks, work);
+        use super::super::natives_timer::TimerOperation;
+        match &entry.operation {
+            TimerOperation::Callback { function, args, .. } => {
+                mark_object(*function, obj_marks, work);
+                for &v in args {
+                    mark_value(v, obj_marks, work);
+                }
+            }
+            #[cfg(feature = "engine")]
+            TimerOperation::AbortSignal => {} // Rooted via keepalive (j).
+            #[cfg(all(feature = "engine", feature = "compat-webapi"))]
+            TimerOperation::Xhr(..) => {}
         }
     };
     for entry in roots.timer_queue {
@@ -483,6 +496,8 @@ pub(super) fn mark_roots(
     #[cfg(feature = "engine")]
     for task in roots.pending_tasks.iter().chain(roots.deferred_tasks) {
         match task {
+            #[cfg(feature = "compat-webapi")]
+            super::super::host::pending_tasks::PendingTask::Xhr(_) => {}
             super::super::host::pending_tasks::PendingTask::PostMessage {
                 target_window_id,
                 data,
@@ -551,7 +566,8 @@ pub(super) fn mark_roots(
             }
             // The target document entity carries no JS references.
             #[cfg(feature = "engine")]
-            super::super::host::pending_tasks::PendingTask::SelectionChange(_) => {}
+            super::super::host::pending_tasks::PendingTask::SelectionChange(_)
+            | super::super::host::pending_tasks::PendingTask::ScriptError(_) => {}
             // The enqueued hashchange (§7.4.6.2) carries only interned
             // `StringId`s (permanent StringPool entries), never a GC object —
             // nothing to trace between enqueue and drain.
@@ -597,14 +613,16 @@ pub(super) fn mark_roots(
     // whose Promise the user never stored (e.g. `fetch(url).then(...)`
     // where `.then` returns a derived Promise reachable only via
     // its own reaction queue) could be collected mid-flight.  The
-    // Signal back-refs map (`fetch_signal_back_refs`) is *not*
-    // rooted here: a signal is kept alive only by a JS reference to it
-    // (its `abort_signal_states` row is reached through the signal's own
-    // ObjectId, see (k)) — collecting a signal whose user references are
-    // gone is the correct outcome (its abort handler can never fire again).
+    // Fetch back-references do not root signals. See (k).
     #[cfg(feature = "engine")]
-    for &promise_id in roots.pending_fetches.values() {
-        mark_object(promise_id, obj_marks, work);
+    for destination in roots.pending_fetches.values() {
+        use super::super::host::fetch::FetchDestination;
+        match destination {
+            FetchDestination::Script(_) => {}
+            FetchDestination::Promise(id) => mark_object(*id, obj_marks, work),
+            #[cfg(feature = "compat-webapi")]
+            FetchDestination::Xhr(_) => {}
+        }
     }
 
     // (j.4) In-flight dispatched events.  Any allocation triggered
@@ -617,22 +635,6 @@ pub(super) fn mark_roots(
         mark_object(event_id, obj_marks, work);
     }
 
-    // (k) The DOM §3.2 source signals / dependent signals of an
-    // `AbortSignal` (`AbortSignalState::links`) are weak sets — NOT GC
-    // roots.  Marking a dependent from its source's set would retain every
-    // `any([...])` result until every input signal also dies, letting a
-    // caller that discards the result (e.g. `AbortSignal.any([a, b])` in a
-    // loop without storing results) accumulate unreachable dependents
-    // indefinitely.
-    //
-    // `abort_signal_states` is not a root either: a row is reached only
-    // through the signal's own ObjectId, so a dependent is kept alive only
-    // by a JS reference to it (stack frame, global, upvalue, etc.), and one
-    // with no such reference is collected even if it has an `'abort'`
-    // listener or `onabort` handler; the sweep tail prunes it from every
-    // set (`DependentLinks::retain_live`).  The DOM §3.2.1 requirement that
-    // a *listenered* unreferenced dependent must not be collected is not
-    // met yet: it is the keepalive arm of slot
-    // `#11-abort-signal-dependent-keepalive` — a new arm on the keepalive
-    // seam (`gc/keepalive.rs`), never a divergent root pass here.
+    // (k) DOM §3.2: both sets are weak. Only a live source can retain
+    // a §3.2.1 candidate (gc/keepalive.rs and gc/trace/host.rs).
 }

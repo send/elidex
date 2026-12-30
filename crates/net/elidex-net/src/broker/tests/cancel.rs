@@ -50,7 +50,10 @@ fn cancel_fetch_delivers_aborted_reply() {
     }
 
     let err = got.expect("aborted reply not delivered").unwrap_err();
-    assert!(err.contains("aborted"), "expected 'aborted' got: {err}");
+    assert!(
+        err == crate::broker::FetchFailure::Cancelled,
+        "expected 'aborted' got: {err}"
+    );
 
     np.shutdown();
 }
@@ -116,7 +119,7 @@ fn cancel_fetch_releases_inflight_slot_promptly() {
     while std::time::Instant::now() < deadline && !saw_aborted {
         for ev in renderer.drain_events() {
             if let NetworkToRenderer::FetchResponse(rid, Err(msg)) = ev {
-                if rid == stall_id && msg.contains("aborted") {
+                if rid == stall_id && msg == crate::broker::FetchFailure::Cancelled {
                     saw_aborted = true;
                 }
             }
@@ -445,7 +448,7 @@ fn fetch_after_cancel_ack_is_not_refused_while_aborted_worker_lingers() {
     while !saw_aborted && std::time::Instant::now() < deadline {
         for ev in renderer.drain_events() {
             if let NetworkToRenderer::FetchResponse(rid, Err(msg)) = ev {
-                if rid == a_id && msg.contains("aborted") {
+                if rid == a_id && msg == crate::broker::FetchFailure::Cancelled {
                     saw_aborted = true;
                 }
             }
@@ -472,7 +475,7 @@ fn fetch_after_cancel_ack_is_not_refused_while_aborted_worker_lingers() {
     };
     match next_reply() {
         NetworkToRenderer::FetchResponse(id, Err(reason)) if id == marker => {
-            assert_eq!(reason, "aborted");
+            assert_eq!(reason, crate::broker::FetchFailure::Cancelled);
         }
         reply => panic!("expected marker acknowledgement while B was pending, got {reply:?}"),
     }

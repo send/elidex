@@ -697,3 +697,18 @@ fn text_decoration_line_overline_resolved() {
     assert!(!style.text_decoration_line.underline);
     assert!(!style.text_decoration_line.line_through);
 }
+
+#[test]
+fn text_indent_inherits_percentage_and_both_keywords() {
+    use elidex_plugin::{Dimension, TextIndent};
+    let mut parent = ComputedStyle::default();
+    assert_eq!(parent.text_indent.amount, Dimension::ZERO);
+    assert!(!parent.text_indent.each_line && !parent.text_indent.hanging);
+    parent.text_indent = TextIndent {
+        amount: Dimension::Percentage(-12.),
+        each_line: true,
+        hanging: true,
+    };
+    let child = build_computed_style(&PropertyMap::new(), &parent, &default_ctx());
+    assert_eq!(child.text_indent, parent.text_indent);
+}

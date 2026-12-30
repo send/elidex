@@ -183,7 +183,7 @@ pub(super) fn load_iframe<'a>(
             Candidate::Blank(url) => Ok((
                 std::borrow::Cow::Borrowed(""),
                 Some(url),
-                Some(ctx.creator_base_url.clone()),
+                Some((ctx.creator_base_url.clone(), ctx.initiator_csp_list.clone())),
                 None,
             )),
             // HTML §4.8.5 *process the iframe attributes* step 1.3. The iframe
@@ -192,7 +192,7 @@ pub(super) fn load_iframe<'a>(
             Candidate::Srcdoc(html) => Ok((
                 html.to_scalar(),
                 Some(elidex_ecs::about_srcdoc_url()),
-                Some(ctx.creator_base_url.clone()),
+                Some((ctx.creator_base_url.clone(), ctx.parent_csp_list.clone())),
                 ctx.parent_referrer_source.clone(),
             )),
         };
@@ -200,7 +200,7 @@ pub(super) fn load_iframe<'a>(
         if ctx.network_handle.retirement().retired() {
             return None;
         }
-        let (content, document_url, about_base_url, srcdoc_referrer_source) =
+        let (content, document_url, taken, srcdoc_referrer_source) =
             match local.unwrap_or(Err((LoadFailure::NoResponse, None))) {
                 Ok(document) => document,
                 Err((failure, host)) => {
@@ -223,7 +223,7 @@ pub(super) fn load_iframe<'a>(
             referrer_policy,
             ctx,
         );
-        state.about_base_url = about_base_url;
+        (state.about_base_url, state.csp_list) = taken.unzip();
         state.srcdoc_referrer_source = srcdoc_referrer_source;
         let pipeline = build_iframe_pipeline(&content, document_url, network, input, ctx, state);
 
@@ -292,7 +292,12 @@ fn publish_url(
         // `network` served the load and ends here. The thread's document has
         // a disconnected handle (`#11-oop-iframe-has-no-network-handle`).
         let input = crate::DocumentInput::offline();
-        let loaded = elidex_navigation::publish_document(accepted, &network.handle, sandbox_flags);
+        let loaded = elidex_navigation::publish_document(
+            accepted,
+            &network.handle,
+            sandbox_flags,
+            &state.origin,
+        );
         if ctx.network_handle.retirement().retired() {
             return None;
         }
@@ -300,6 +305,7 @@ fn publish_url(
             try_make_out_of_process_entry(
                 loaded,
                 state,
+                ctx.viewport,
                 ctx.device_facts,
                 ctx.transition_generation.clone(),
                 input,
@@ -325,31 +331,19 @@ fn publish_url(
             ctx,
         ));
     };
-    let loaded = elidex_navigation::publish_document(accepted, &network.handle, sandbox_flags);
+    let loaded =
+        elidex_navigation::publish_document(accepted, &network.handle, sandbox_flags, &origin);
     if ctx.network_handle.retirement().retired() {
         return None;
     }
-    // iframe initial build: the sub-browsing-context box is not yet known
-    // (the parent lays out the <iframe> element + delivers it via
-    // SetViewport later), so build at DEFAULT *size*. NOTE C1's
-    // `prepare_script_runtime` now also seeds the JS bridge from this
-    // viewport before initial scripts run (the same cascade/bridge
-    // unification F1 applies to top-level), so iframe initial-script
-    // `innerWidth` observes DEFAULT — where pre-C1 the bridge
-    // stayed at its 800x600 default while the cascade used DEFAULT. The
-    // size is a placeholder for the real iframe box; the correct box-at-build
-    // is deferred → slot #11-iframe-build-viewport.
     let mut pipeline = crate::pipeline::build_pipeline_from_loaded_for_activation(
         loaded,
         input,
-        ctx.font_db.clone(),
+        &ctx.font_db,
         network.cookie_jar,
         network.web_storage,
-        elidex_plugin::Size::new(
-            crate::DEFAULT_VIEWPORT_WIDTH,
-            crate::DEFAULT_VIEWPORT_HEIGHT,
-        ),
-        // Device facts, unlike the size, ARE known at build: dppx/color-scheme/geometry
+        ctx.viewport,
+        // Device facts are known at build too: dppx/color-scheme/geometry
         // are window/display facts the sub-frame shares with its parent (C3), so
         // seed the parent's real facts (`IframeLoadContext::device_facts`) — the
         // iframe's `devicePixelRatio`/`matchMedia` are correct from birth instead
@@ -386,8 +380,8 @@ pub(super) fn make_in_process_entry(pipeline: crate::PipelineResult) -> IframeEn
     IframeEntry {
         handle: IframeHandle::InProcess(Box::new(InProcessIframe {
             pipeline,
+            pixels: false,
             nav_controller: NavigationController::new(),
-            scroll_state: elidex_ecs::ScrollState::default(),
         })),
         // The caller supplies the connection and the loaded attributes.
         navigable: None,
@@ -413,6 +407,7 @@ pub(super) fn make_in_process_entry(pipeline: crate::PipelineResult) -> IframeEn
 pub(super) fn try_make_out_of_process_entry(
     loaded: elidex_navigation::LoadedDocument,
     state: crate::PreEvalFrameState,
+    viewport: elidex_plugin::Size,
     device_facts: crate::ipc::DeviceFacts,
     transition_generation: std::sync::Arc<std::sync::atomic::AtomicU64>,
     input: crate::DocumentInput,
@@ -430,11 +425,7 @@ pub(super) fn try_make_out_of_process_entry(
             }
         };
         let activation = crate::DocumentActivation::new(visible).after_publication();
-        let font_db = std::sync::Arc::clone(elidex_text::FontDatabase::system());
-        // OOP iframe initial build at DEFAULT *size* — box delivered later via
-        // SetViewport (slot #11-iframe-build-viewport, same as the in-process path). As
-        // there, C1 now seeds the bridge from this DEFAULT size before initial scripts
-        // (was the boa 800x600 bridge default pre-C1); a placeholder pending the real box.
+        let font_db = elidex_text::FontDatabase::system();
         let mut oop_pipeline = crate::pipeline::build_pipeline_from_loaded_for_activation(
             loaded,
             input,
@@ -442,10 +433,7 @@ pub(super) fn try_make_out_of_process_entry(
             None,
             // A frame on its own thread keeps Web Storage in its document's VM.
             None,
-            elidex_plugin::Size::new(
-                crate::DEFAULT_VIEWPORT_WIDTH,
-                crate::DEFAULT_VIEWPORT_HEIGHT,
-            ),
+            viewport,
             // Device facts inherited from the parent (C3) — `DeviceFacts` is `Copy + Send`,
             // captured into this thread. They are window/display facts shared
             // across origins on the same display, so a cross-origin OOP frame inherits them
@@ -480,6 +468,7 @@ pub(super) fn try_make_out_of_process_entry(
         handle: IframeHandle::OutOfProcess(OutOfProcessIframe {
             generation,
             needs_animation_frame: true,
+            sent_viewport: viewport,
             channel: parent_chan,
             thread: Some(thread),
         }),
@@ -531,15 +520,11 @@ fn error_entry(
         },
         failure,
         host,
-        ctx.font_db.clone(),
+        &ctx.font_db,
         input,
         ctx.registry.clone(),
         network.cookie_jar,
-        // iframe build at DEFAULT *size* — box not yet known (slot #11-iframe-build-viewport).
-        elidex_plugin::Size::new(
-            crate::DEFAULT_VIEWPORT_WIDTH,
-            crate::DEFAULT_VIEWPORT_HEIGHT,
-        ),
+        ctx.viewport,
         ctx.device_facts,
         ctx.activation,
     );
@@ -585,6 +570,7 @@ fn pre_eval_state(
         credentialless,
         referrer: same_origin_referrer(referrer_policy, ctx),
         about_base_url: None,
+        csp_list: None,
         top_level_creation_url: Some(ctx.top_level_creation_url.clone()),
         srcdoc_referrer_source: None,
     }
@@ -631,16 +617,12 @@ fn build_iframe_pipeline(
     let mut pipeline = crate::build_pipeline_interactive_shared(
         html,
         url,
-        ctx.font_db.clone(),
+        &ctx.font_db,
         input,
         ctx.registry.clone(),
         network.cookie_jar,
         network.web_storage,
-        // iframe build at DEFAULT *size* — box not yet known (slot #11-iframe-build-viewport).
-        elidex_plugin::Size::new(
-            crate::DEFAULT_VIEWPORT_WIDTH,
-            crate::DEFAULT_VIEWPORT_HEIGHT,
-        ),
+        ctx.viewport,
         // Device facts ARE known: window/display facts inherited from the parent (C3),
         // not box facts — so seed the real ones, not the 1×/Light/no-window placeholder.
         ctx.device_facts,
@@ -775,6 +757,7 @@ impl crate::PreEvalFrameInputs {
             credentialless: self.credentialless,
             referrer: self.referrer,
             about_base_url: None,
+            csp_list: None,
             top_level_creation_url: self.top_level_creation_url,
             srcdoc_referrer_source: None,
         }
@@ -864,6 +847,14 @@ mod tests {
             ),
             (&[(CSP, "frame-ancestors")], &same, false),
             (&[(CSP, "default-src 'self'"), (XFO, "DENY")], &same, false),
+            (
+                &[
+                    ("content-security-policy-report-only", "frame-ancestors *"),
+                    (XFO, "DENY"),
+                ],
+                &same,
+                false,
+            ),
             (&[(XFO, "SAMEORIGIN")], &cross, false),
             (&[(XFO, "SAMEORIGIN"), (XFO, "SAMEORIGIN")], &cross, false),
         ];

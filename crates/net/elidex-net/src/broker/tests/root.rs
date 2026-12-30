@@ -166,7 +166,13 @@ fn ending_root_inside_visit_replaces_only_unread_successes() {
         owner.end();
         true
     });
-    assert_eq!(seen, [(first, Ok(200)), (second, Err("aborted".into()))]);
+    assert_eq!(
+        seen,
+        [
+            (first, Ok(200)),
+            (second, Err(crate::broker::FetchFailure::Retired))
+        ]
+    );
     renderer.visit_fetches(|_, _| panic!("duplicate terminal"));
 }
 
@@ -217,7 +223,7 @@ fn subscriber_consumption_after_renderer_drop_sees_only_one_abort() {
             drop(renderer);
             assert!(sub.submit(Request::default(), None).is_err());
             assert!(
-                matches!(sub.try_recv(), Ok(FetchEvent::Response(key, Err(e))) if key == id && e == "aborted")
+                matches!(sub.try_recv(), Ok(FetchEvent::Response(key, Err(e))) if key == id && e == crate::broker::FetchFailure::Retired)
             );
         } else {
             assert!(

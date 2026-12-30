@@ -434,7 +434,8 @@ builtin_properties! {
     "opacity" => |_, input| misc::parse_opacity(input),
 
     // --- Text alignment ---
-    "text-align" => |_, input| misc::parse_text_align(input),
+    "text-indent" => |name, input| parse_value_property(input, name, |i| elidex_plugin::TextIndent::parse(i).map_err(|_| ())),
+    "text-align" => |name, input| parse_value_property(input, name, |i| elidex_plugin::parse_text_align(i).map_err(|_| ())),
 
     // --- Text transform ---
     "text-transform" => |name, input| {

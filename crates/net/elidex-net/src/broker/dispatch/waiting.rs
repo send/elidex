@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::time::{Duration, Instant};
 
 pub(super) struct Pending {
+    pub image: Option<crate::broker::admission::ImageStart>,
     pub blocking: Option<super::super::cancel::Blocking>,
     pub charge: Option<(
         crate::runtime::budget::Count<'static>,
@@ -16,10 +17,19 @@ pub(super) struct Pending {
     pub deadline: Option<Instant>,
 }
 
+impl Pending {
+    fn reserved(&self) -> bool {
+        self.charge
+            .as_ref()
+            .is_some_and(|(count, _)| count.reserved())
+    }
+}
+
 #[derive(Default)]
 struct ClientQueue {
     turn: Option<u64>,
     body_bytes: u64,
+    ordinary: usize,
     order: BTreeMap<u64, Pending>,
     by_id: HashMap<FetchId, u64>,
 }
@@ -49,7 +59,7 @@ impl Waiting {
         const BODY_BYTES: u64 = 64 * 1024 * 1024;
         self.clients
             .get(&cid)
-            .is_some_and(|q| q.order.len() >= REQUESTS || q.body_bytes >= BODY_BYTES)
+            .is_some_and(|q| q.ordinary >= REQUESTS || q.body_bytes >= BODY_BYTES)
     }
 
     pub fn push(&mut self, item: Pending) {
@@ -63,7 +73,10 @@ impl Waiting {
         if let Some(at) = item.deadline {
             self.deadlines.insert((at, seq), (item.client, item.id));
         }
-        q.body_bytes += item.request.body.len() as u64;
+        if !item.reserved() {
+            q.ordinary += 1;
+            q.body_bytes += item.request.body.len() as u64;
+        }
         q.by_id.insert(item.id, seq);
         q.order.insert(seq, item);
     }
@@ -72,7 +85,10 @@ impl Waiting {
         let q = self.clients.get_mut(&cid)?;
         let seq = q.by_id.remove(&id)?;
         let item = q.order.remove(&seq).expect("indexed request");
-        q.body_bytes -= item.request.body.len() as u64;
+        if !item.reserved() {
+            q.ordinary -= 1;
+            q.body_bytes -= item.request.body.len() as u64;
+        }
         if let Some(at) = item.deadline {
             self.deadlines.remove(&(at, seq));
         }

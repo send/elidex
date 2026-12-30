@@ -704,8 +704,7 @@ fn relevant_value_change_clamps_without_resetting_direction() {
     let mut state = FormControlState::default();
     state.set_value("a long value".to_string()); // text input → IDL setter
     state.default_value = "hi".into();
-    state.set_selection(5, 9);
-    state.selection_direction = SelectionDirection::Backward;
+    state.set_selection_range(5, 9, SelectionDirection::Backward);
     state.reset_value(); // value → "hi" (len 2), a relevant-value change
     assert_eq!(state.value(), "hi");
     assert_eq!(state.selection_start(), 2, "clamped to new length");
@@ -819,7 +818,7 @@ fn delete_forward_at_end() {
 fn replace_selection_with_text() {
     let mut state = FormControlState::default();
     state.set_value("hello world".to_string());
-    state.set_selection(5, 11);
+    state.set_selection_range(5, 11, SelectionDirection::None);
     state.replace_selection("!");
     assert_eq!(state.value(), "hello!");
     assert_eq!(state.cursor_pos(), 6);
@@ -831,7 +830,7 @@ fn replace_selection_empty_inserts_at_cursor() {
     let mut state = FormControlState::default();
     state.set_value("ab".to_string());
     state.set_cursor(1);
-    state.set_selection(1, 1);
+    state.set_selection_range(1, 1, SelectionDirection::None);
     state.replace_selection("X");
     assert_eq!(state.value(), "aXb");
 }

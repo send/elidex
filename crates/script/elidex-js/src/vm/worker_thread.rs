@@ -32,10 +32,9 @@ use crossbeam_channel::RecvTimeoutError;
 use elidex_api_workers::{ParentToWorker, WorkerToParent};
 use elidex_ecs::EcsDom;
 use elidex_net::broker::NetworkHandle;
-use elidex_plugin::{ClosingFlag, LocalChannel};
+use elidex_plugin::{ClosingFlag, LocalChannel, SecurityOrigin};
 use elidex_script_session::SessionCore;
 
-use super::host_data::HostData;
 use super::{Vm, VmInner};
 
 /// 16 ms frame interval for the recv-timeout / timer-drain cadence (matches the
@@ -43,6 +42,23 @@ use super::{Vm, VmInner};
 const FRAME_INTERVAL: Duration = Duration::from_millis(16);
 
 type WorkerChannel = LocalChannel<WorkerToParent, ParentToWorker>;
+
+pub(crate) struct WorkerSettings {
+    pub(crate) script_url: url::Url,
+    pub(crate) origin: SecurityOrigin,
+}
+
+impl WorkerSettings {
+    /// HTML §10.2.6.2 steps 3–4, before the script fetch (§10.2.4).
+    pub(crate) fn new(script_url: url::Url, outside: &SecurityOrigin) -> Self {
+        let origin = if script_url.scheme() == "data" {
+            SecurityOrigin::opaque()
+        } else {
+            outside.clone()
+        };
+        Self { script_url, origin }
+    }
+}
 
 /// Worker thread entry (WHATWG HTML §10.2.4 "run a worker", from the "fetch a
 /// classic worker script" step). Runs **on the worker thread** as the
@@ -60,7 +76,8 @@ type WorkerChannel = LocalChannel<WorkerToParent, ParentToWorker>;
 /// `elidex_api_workers` (it is what the main-side ctor passes to `spawn_worker`).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn run_worker(
-    script_url: &url::Url,
+    script_url: url::Url,
+    outside: &SecurityOrigin,
     name: String,
     is_secure_context: bool,
     credentials: elidex_net::CredentialsMode,
@@ -69,17 +86,26 @@ pub(crate) fn run_worker(
     channel: &WorkerChannel,
     closing: ClosingFlag,
 ) {
-    let source = match obtain_worker_source(script_url, credentials, network_handle.as_ref()) {
+    let settings = WorkerSettings::new(script_url, outside);
+    let (source, muted_errors) = match obtain_worker_source(
+        &settings.script_url,
+        outside,
+        credentials,
+        network_handle.as_ref(),
+    ) {
         Ok(source) => source,
         Err(message) => {
-            send_error(channel, message, script_url.as_str());
+            send_error(channel, message, settings.script_url.as_str());
             let _ = channel.send(WorkerToParent::Closed);
             return;
         }
     };
     run_worker_with_source(
-        &source,
-        script_url,
+        elidex_script_element::ClassicScript {
+            source: &source,
+            muted_errors,
+        },
+        settings,
         name,
         is_secure_context,
         credentials,
@@ -91,19 +117,17 @@ pub(crate) fn run_worker(
 }
 
 /// Fetch (or inline-decode) the worker script source (WHATWG HTML §10.2.4
-/// "fetch a classic worker script"). Returns the decoded source text or a
+/// "fetch a classic worker script"). Returns the decoded source text and muted errors or a
 /// human-readable error message for the parent's `error` event.
 ///
-/// The fetch carries the worker's own origin (the script URL's origin — the
-/// top-level script is same-origin), `RequestMode::SameOrigin`, and the
-/// `WorkerOptions.credentials` mode, so the broker gates cookie attachment
-/// correctly (a bare `..Default::default()` would leave `origin = None` and
-/// attach cookies unconditionally).
+/// HTML §8.1.4.2, fetch a classic worker script, step 1 uses the
+/// outside settings object as client and same-origin mode.
 fn obtain_worker_source(
     script_url: &url::Url,
+    outside: &SecurityOrigin,
     credentials: elidex_net::CredentialsMode,
     network_handle: Option<&NetworkHandle>,
-) -> Result<String, String> {
+) -> Result<(String, bool), String> {
     if script_url.scheme() == "data" {
         let data = elidex_net::data_url::parse_data_url(script_url)
             .map_err(|e| format!("NetworkError: invalid worker data: URL: {e}"))?;
@@ -114,6 +138,7 @@ fn obtain_worker_source(
             &data.body,
             script_url,
         )
+        .map(|source| (source, false))
         .map_err(|e| format!("NetworkError: {e}"));
     }
 
@@ -123,11 +148,12 @@ fn obtain_worker_source(
     let request = elidex_net::Request {
         method: "GET".to_string(),
         url: script_url.clone(),
-        origin: Some(elidex_plugin::SecurityOrigin::from_url(script_url)),
+        origin: Some(outside.clone()),
         credentials,
         mode: elidex_net::RequestMode::SameOrigin,
         ..Default::default()
     };
+    let mode = request.mode;
     let response = handle
         .fetch_blocking(request)
         .map_err(|e| format!("NetworkError: failed to fetch worker script: {e}"))?;
@@ -138,6 +164,12 @@ fn obtain_worker_source(
         &response.body,
         &response.url,
     )
+    .map(|source| {
+        (
+            source,
+            response.is_cors_cross_origin(outside, script_url, mode),
+        )
+    })
     .map_err(|e| format!("NetworkError: {e}"))
 }
 
@@ -153,8 +185,8 @@ fn obtain_worker_source(
 /// thread-local `Rc` here.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn run_worker_with_source(
-    source: &str,
-    script_url: &url::Url,
+    script: elidex_script_element::ClassicScript<'_>,
+    settings: WorkerSettings,
     name: String,
     is_secure_context: bool,
     credentials: elidex_net::CredentialsMode,
@@ -171,15 +203,16 @@ pub(crate) fn run_worker_with_source(
     let document = dom.create_document_root();
     let mut session = SessionCore::new();
 
-    let mut vm = Vm::new_worker(
+    let WorkerSettings { script_url, origin } = settings;
+    let mut vm = Vm::new_worker_with_origin(
         name,
         script_url.clone(),
+        origin,
         is_secure_context,
         credentials,
         engine_mode,
     );
     vm.inner.worker_closing = closing;
-    vm.install_host_data(HostData::new());
     if let Some(handle) = network_handle {
         vm.install_network_handle(Rc::new(handle));
     }
@@ -198,7 +231,12 @@ pub(crate) fn run_worker_with_source(
         );
     }
 
-    if let Err(e) = vm.eval(source) {
+    // HTML §10.2.4, terminate a worker. Script acquisition can block.
+    if vm.inner.worker_closing.is_set() {
+        let _ = channel.send(WorkerToParent::Closed);
+        return;
+    }
+    if let Err(e) = vm.inner.run_initial_worker_script(script, || {}) {
         let message = uncaught_error_message(&mut vm, &e);
         send_error(channel, message, script_url.as_str());
         let _ = channel.send(WorkerToParent::Closed);
@@ -235,6 +273,20 @@ pub(crate) fn run_worker_with_source(
 }
 
 impl VmInner {
+    /// HTML §10.2.4, terminate a worker. Observe termination between
+    /// ParseScript and ScriptEvaluation, before any script code runs.
+    pub(super) fn run_initial_worker_script(
+        &mut self,
+        script: elidex_script_element::ClassicScript<'_>,
+        registered: impl FnOnce(),
+    ) -> Result<super::value::JsValue, super::value::VmError> {
+        let result = self.evaluate_classic_script_if(script.source, script.muted_errors, |vm| {
+            registered();
+            !vm.worker_closing.is_set()
+        });
+        self.finish_classic_script(result)
+    }
+
     /// One event-loop iteration of a non-window realm: drain queued tasks
     /// (completions settled via `pending_tasks` — IndexedDB, FileReader, Cache
     /// API `settle_async`) + microtask checkpoint + timer drain + network tick.
@@ -309,11 +361,17 @@ fn fetch_redirect_classic_worker_request_shape() {
     let url = url::Url::parse("https://example.test/worker.js").unwrap();
     let handle =
         NetworkHandle::mock_with_responses(vec![(url.clone(), Err("network error".into()))]);
-    assert!(
-        obtain_worker_source(&url, elidex_net::CredentialsMode::SameOrigin, Some(&handle)).is_err()
-    );
+    let outside = SecurityOrigin::from_url(&url::Url::parse("https://outside.test/").unwrap());
+    assert!(obtain_worker_source(
+        &url,
+        &outside,
+        elidex_net::CredentialsMode::SameOrigin,
+        Some(&handle)
+    )
+    .is_err());
     let requests = handle.drain_recorded_requests();
     assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].origin, Some(outside));
     assert_eq!(requests[0].mode, elidex_net::RequestMode::SameOrigin);
     assert_eq!(requests[0].redirect, elidex_net::RedirectMode::Follow);
 }
@@ -328,11 +386,18 @@ fn fetch_redirect_steps_worker_status() {
         version: elidex_net::HttpVersion::H1,
         status: 302,
         body: bytes::Bytes::from_static(b"postMessage(1)"),
+        encoded_size: None,
+        status_message: std::borrow::Cow::Borrowed(&[]),
         is_redirect_tainted: false,
+        checked_cors: None,
     };
     let handle = NetworkHandle::mock_with_responses(vec![(url.clone(), Ok(response))]);
-    assert!(
-        obtain_worker_source(&url, elidex_net::CredentialsMode::SameOrigin, Some(&handle)).is_err()
-    );
+    assert!(obtain_worker_source(
+        &url,
+        &SecurityOrigin::from_url(&url),
+        elidex_net::CredentialsMode::SameOrigin,
+        Some(&handle)
+    )
+    .is_err());
     assert_eq!(handle.drain_recorded_requests().len(), 1);
 }

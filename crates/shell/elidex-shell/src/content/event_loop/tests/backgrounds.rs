@@ -129,7 +129,7 @@ fn first_wheel_observes_a_new_extent_and_an_open_read_is_enough() {
         assert!(state.pipeline.eval_script(script).outcome.is_ok());
         let before = SCREEN_PASSES.get();
         crate::content::scroll::handle_wheel(&mut state, Vector::new(0., 100.), Point::new(1., 1.));
-        assert!(state.viewport_scroll.scroll_offset.y > 0.);
+        assert!(state.pipeline.scroll_offset().y > 0.);
         assert_eq!(SCREEN_PASSES.get() - before, u32::from(!read));
         assert!(state.pipeline.background_current());
     }
@@ -271,15 +271,284 @@ fn live_background_reuses_selection_until_a_release() {
     state.pipeline.backgrounds = Some(Box::default());
     state.page_changed();
     let p = &mut state.pipeline;
-    assert!(p.background_frame.as_ref().unwrap().selected);
+    let generation = p.dom.published_screen_generation().unwrap();
+    let selected =
+        |p: &crate::PipelineResult| p.background_frame.as_ref().unwrap().selected_generation;
+    assert_eq!(selected(p), Some(generation));
     p.rebuild_screen_list();
-    assert!(p.background_frame.as_ref().unwrap().selected);
+    assert_eq!(selected(p), Some(generation));
     let x = p.dom.find_by_id(p.document, "x").unwrap();
     assert!(p.dom.despawn_subtree(x));
     assert!(p.dom.has_background_releases(p.document));
-    state.page_changed();
-    assert!(!state
+    assert_eq!(p.dom.published_screen_generation(), Some(generation));
+    assert_eq!(selected(p), Some(generation));
+    p.select_backgrounds();
+    assert!(!p.dom.has_background_releases(p.document));
+}
+
+fn live_child_page() -> (ContentState, crate::content::test_support::Browser) {
+    live_frames(image_frame())
+}
+
+fn image_frame() -> &'static str {
+    static FRAME: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    FRAME.get_or_init(|| format!(r#"<iframe id="frame" srcdoc="<div style='height:20px;background:url({RED})'></div>"></iframe>"#))
+}
+
+fn live_frames(html: &'static str) -> (ContentState, crate::content::test_support::Browser) {
+    use crate::content::test_support::{base, build_test_content_state_with_url, send, serve_page};
+    let (mut state, browser) = build_test_content_state_with_url("", base());
+    state.nav_controller.push(base());
+    let next = base().join("with-frame").unwrap();
+    serve_page(&mut state, &next, html);
+    send(&mut state, BrowserToContent::Navigate(next));
+    crate::content::test_support::fire_frame_loads(&mut state);
+    state.update_documents();
+    state.send_picture();
+    drain_browser(&browser);
+    (state, browser)
+}
+
+#[test]
+fn live_child_background_wakes_and_ships_only_child_pixels() {
+    use crate::content::test_support::{in_process_entry, sent};
+    let _off = check_off();
+    let (mut state, browser) = live_child_page();
+    let busy = |s: &ContentState| {
+        in_process_entry(s)
+            .pipeline
+            .backgrounds
+            .as_ref()
+            .expect("registered child")
+            .busy()
+    };
+    assert!(busy(&state));
+    let start = Instant::now();
+    let mut last = start;
+    assert!(idle_wait_timeout(&mut state, last, start).is_zero());
+    let before = (SCREEN_PASSES.get(), SNAPSHOTS.get());
+    while busy(&state) {
+        assert!(start.elapsed() < Duration::from_secs(10));
+        assert!(pump_turn_within(&mut state, &mut last, Duration::from_millis(100)).is_continue());
+    }
+    assert_eq!(last, start);
+    assert_eq!(before, (SCREEN_PASSES.get(), SNAPSHOTS.get()));
+    let pictures = sent(&browser);
+    assert_eq!(pictures.len(), 1);
+    assert!(pictures[0].page.is_none());
+    let [(_, elidex_render::FrameChange::Shows(display))] = &pictures[0].frames[..] else {
+        panic!("expected one frame")
+    };
+    assert!(display.iter().any(|item|matches!(item,elidex_render::DisplayItem::Image{pixels,..} if pixels.data()==[255,0,0,255])));
+}
+
+#[test]
+fn live_child_background_disconnect_excludes_pending_work_before_rescan() {
+    use crate::content::iframe;
+    use crate::content::test_support::{entity, eval, in_process_entry, sent};
+    let _off = check_off();
+    let (mut state, browser) = live_child_page();
+    let frame = entity(&state, "frame");
+    let old = state.pipeline.dom.iframe_navigable(frame).unwrap();
+    assert_eq!(super::super::image_work(&state).count(), 1);
+    eval(
+        &mut state.pipeline,
+        "const f = document.getElementById('frame'); f.remove(); document.body.appendChild(f);",
+    );
+    assert_ne!(state.pipeline.dom.iframe_navigable(frame).unwrap(), old);
+    assert_eq!(super::super::image_work(&state).count(), 0);
+    iframe::run_frame_turns(&mut state);
+    assert!(!iframe::render_frames(&mut state));
+    state.send_picture();
+    assert!(sent(&browser).is_empty());
+    let child = &in_process_entry(&state).pipeline;
+    assert_eq!(child.dom.image_paint_revision(child.document), 0);
+    assert!(child.backgrounds.as_ref().unwrap().busy());
+    state.update_documents();
+    state.send_picture();
+    for picture in sent(&browser) {
+        assert!(!picture.frames.iter().any(
+            |(id, change)| id == &old && matches!(change, elidex_render::FrameChange::Shows(_))
+        ));
+    }
+}
+
+#[test]
+fn live_child_background_and_page_can_ship_together() {
+    use crate::content::{
+        iframe,
+        test_support::{in_process_entry, sent},
+    };
+    let _off = check_off();
+    let (mut state, browser) = live_child_page();
+    let start = Instant::now();
+    while in_process_entry(&state)
         .pipeline
-        .dom
-        .has_background_releases(state.pipeline.document));
+        .backgrounds
+        .as_ref()
+        .unwrap()
+        .busy()
+    {
+        assert!(start.elapsed() < Duration::from_secs(10));
+        iframe::run_frame_turns(&mut state);
+        std::thread::yield_now();
+    }
+    state.page_changed();
+    state.send_picture();
+    let updates = sent(&browser);
+    assert_eq!(updates.len(), 1);
+    assert!(updates[0].page.is_some());
+    assert!(updates[0].frames.iter().any(|(_, change)| matches!(change,elidex_render::FrameChange::Shows(list) if list.iter().any(|item| matches!(item,elidex_render::DisplayItem::Image{pixels,..} if pixels.data()==[255,0,0,255])))));
+}
+
+#[test]
+fn live_child_background_offscreen_in_a_hidden_tab_wakes_among_idle_siblings() {
+    use crate::content::test_support::{entity, send, sent};
+    static PAGE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    let _off = check_off();
+    let page = PAGE.get_or_init(|| {
+        let mut page = r#"<iframe srcdoc="idle"></iframe>"#.repeat(99);
+        page.push_str("<div style='height:10000px'></div>");
+        page.push_str(image_frame());
+        page
+    });
+    let (mut state, browser) = live_frames(page);
+    assert_eq!(state.iframes.len(), 100);
+    let frame = entity(&state, "frame");
+    let current = state.pipeline.dom.iframe_navigable(frame).unwrap();
+    send(
+        &mut state,
+        BrowserToContent::VisibilityChanged { visible: false },
+    );
+    state.update_documents();
+    state.send_picture();
+    drain_browser(&browser);
+    assert_eq!(super::super::image_work(&state).count(), 1);
+    let start = Instant::now();
+    let before = start.checked_sub(Duration::from_secs(1)).unwrap();
+    let mut last = before;
+    while super::super::image_work(&state).next().is_some() {
+        assert!(start.elapsed() < Duration::from_secs(10));
+        assert!(pump_turn_within(&mut state, &mut last, Duration::from_millis(100)).is_continue());
+    }
+    assert_eq!(last, before);
+    let pictures = sent(&browser);
+    assert_eq!(pictures.len(), 1);
+    assert!(pictures[0].page.is_none());
+    assert!(
+        matches!(&pictures[0].frames[..], [(id, elidex_render::FrameChange::Shows(_))] if *id == current)
+    );
+}
+
+#[test]
+fn live_child_background_later_batches_keep_the_registration_lifetime() {
+    use crate::content::{iframe::IframeHandle, test_support::entity};
+    let _off = check_off();
+    let (mut state, _browser) = live_frames(
+        r#"<iframe id="frame" srcdoc="<div id='x' style='height:20px;background:url(https://example.test/a)'></div>"></iframe>"#,
+    );
+    let frame = entity(&state, "frame");
+    let IframeHandle::InProcess(ip) = &mut state.iframes.get_mut(frame).unwrap().handle else {
+        panic!("expected same-thread frame");
+    };
+    let child = &mut ip.pipeline;
+    let x = child.dom.find_by_id(child.document, "x").unwrap();
+    let requests = child.backgrounds.as_mut().unwrap();
+    let _ = child.network_handle.drain_recorded_requests();
+    requests.step(&mut child.dom, &child.network_handle);
+    assert_eq!(child.network_handle.drain_recorded_requests().len(), 1);
+    assert!(!requests.busy());
+
+    requests.update(child.dom.reconcile_backgrounds(child.document, []));
+    requests.update(child.dom.reconcile_backgrounds(child.document, [(x, 0)]));
+    assert!(requests.busy());
+    let dom = &mut state.pipeline.dom;
+    let parent = dom.get_parent(frame).unwrap();
+    assert!(dom.remove_child(parent, frame));
+    assert!(dom.append_child(parent, frame));
+    // Exercise admission directly, without the shell's own current-frame check.
+    requests.step(&mut child.dom, &child.network_handle);
+    assert!(child.network_handle.drain_recorded_requests().is_empty());
+    assert!(!requests.busy());
+}
+
+#[test]
+fn live_child_background_does_not_move_the_animation_deadline_on_a_timer_paint() {
+    use crate::content::test_support::{entity, eval};
+    let _off = check_off();
+    let (mut state, _browser) = live_frames(
+        r#"<style>@keyframes a {from {opacity:0} to {opacity:1}} #x {animation:a 4s linear infinite}</style><div id=x>x</div><iframe srcdoc="<div style='height:20px;background:url(data:,bad)'></div>"></iframe>"#,
+    );
+    assert!(state.pipeline.needs_animation_frame());
+    assert_eq!(super::super::image_work(&state).count(), 1);
+    eval(
+        &mut state.pipeline,
+        "setTimeout(() => document.getElementById('x').setAttribute('tick','yes'), 0)",
+    );
+    // Keep this turn before the deadline even on a slow test host.
+    let before = Instant::now() + Duration::from_secs(10);
+    let mut last = before;
+    assert!(pump_turn_within(&mut state, &mut last, Duration::ZERO).is_continue());
+    assert_eq!(
+        state
+            .pipeline
+            .dom
+            .get_attribute(entity(&state, "x"), "tick"),
+        Some("yes".into())
+    );
+    assert_eq!(last, before);
+}
+
+#[test]
+fn live_child_background_reply_is_in_the_browser_wait_set() {
+    use crate::content::{
+        iframe::IframeHandle,
+        test_support::{entity, eval},
+    };
+    use std::io::{BufRead, BufReader, Write};
+    let _off = check_off();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let address = listener.local_addr().unwrap();
+    let process = elidex_net::broker::spawn_network_process(crate::net_test_support::client(true));
+    let (_owner, network) = process.create_root();
+    let (mut state, _browser) =
+        live_frames(r#"<iframe id="frame" srcdoc="<div id='x'>x</div>"></iframe>"#);
+    let frame = entity(&state, "frame");
+    let IframeHandle::InProcess(ip) = &mut state.iframes.get_mut(frame).unwrap().handle else {
+        panic!("expected same-thread frame");
+    };
+    ip.pipeline.network_handle = std::rc::Rc::new(network);
+    eval(&mut ip.pipeline, &format!("document.getElementById('x').setAttribute('style','height:20px;background:url(http://{address}/image)')"));
+    state.update_documents();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut stream = loop {
+        assert!(Instant::now() < deadline);
+        crate::content::iframe::run_frame_turns(&mut state);
+        match listener.accept() {
+            Ok((stream, _)) => break stream,
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => std::thread::yield_now(),
+            Err(e) => panic!("{e}"),
+        }
+    };
+    // Accepted sockets can inherit the listener’s nonblocking mode.
+    stream.set_nonblocking(false).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    let mut request = BufReader::new(&stream);
+    let mut header = String::new();
+    while !header.ends_with("\r\n\r\n") {
+        assert_ne!(request.read_line(&mut header).unwrap(), 0);
+    }
+    crate::content::iframe::run_frame_turns(&mut state);
+    {
+        let (mut wait, browser) = super::super::wait_sources(&state);
+        assert!(wait.try_ready().is_err());
+        stream
+            .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            .unwrap();
+        assert_ne!(wait.ready_deadline(deadline).unwrap(), browser);
+    }
+    process.shutdown();
 }

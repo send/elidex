@@ -25,34 +25,8 @@ use super::{
 /// atomics and the inline boxes that got their box in this call; there is a list only for a run
 /// that breaks between columns, and not in a probe.
 ///
-/// **The probe universal in the body below is scoped to THIS function.** The
-/// body states that "a probe neither PUSHes … SHIFTs … CLEARs … nor WRITEs
-/// persisted render state", and gates its own `clear_inline_flows` call on
-/// `!env.is_probe`. Every other removal of either component is ungated, and the
-/// two components are removed differently from *this* function — one through that
-/// gated call, one directly and ungated — so the facts are stated per component
-/// rather than tallied:
-///
-/// * **`InlineFlow`** — within layout, removed only via `clear_inline_flows`
-///   (entity `despawn` drops it too, outside this concern). Gated here; ungated
-///   at `layout_inline_context_fragmented`'s two early returns (no items / no
-///   usable font).
-/// * **`ColumnFlowSlice`** — removed ungated at all three in-crate sites: those
-///   same two early returns, and the carrier reconcile below
-///   (entity `despawn` drops it too, outside this concern, exactly as above).
-///   `elidex-layout-multicol` removes it twice more, also ungated.
-///
-/// The remove **fires during a probe**, which writes no carrier. **What separates the two components here is the
-/// remove, not the write** — both writes reached from this function are
-/// `!env.is_probe`-gated, and both components are removed ungated at the early
-/// returns. Here, `InlineFlow`'s remove is gated and `ColumnFlowSlice`'s is not.
-/// `block/children/shift.rs` states the opposite for `InlineFlow`'s write; the
-/// successor slot owns the correction.
-///
-/// **Behaviour is not at risk**, and that claim is scoped to the two early
-/// returns: they are reached on `items.is_empty()` / no-usable-font, inputs that
-/// do not depend on `is_probe`, so a probe and the definitive pass reach them
-/// identically. It says nothing about the carrier reconcile.
+/// Probes leave both the previous InlineFlow and its column carrier alone.
+/// This also applies to the empty-run and missing-font exits before reconciliation.
 ///
 /// **A carrier left behind needs more than "render never reads it".** Render
 /// does not read [`elidex_ecs::ColumnFlowSlice`] *directly*, but
@@ -298,7 +272,7 @@ pub(super) fn reconcile_flows(
             laid_out,
         };
         dom.put_output(parent_entity, slice, env.placement());
-    } else {
+    } else if !env.is_probe {
         dom.take_output::<ColumnFlowSlice>(parent_entity, env.placement());
     }
     // Invariant: every persisted key must be a candidate (else it could never be

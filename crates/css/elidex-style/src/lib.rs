@@ -292,7 +292,12 @@ pub fn serialize_resolved_value(property: &str, style: &ComputedStyle) -> String
 /// the aspect-ratio property, boxes with a preferred ratio must also keep
 /// auto. Flex and grid items keep the keyword on both axes, even
 /// when blockification changed their display (Flexbox §4, Grid 2 §6).
-fn keeps_auto_minimum(dom: &EcsDom, target: Entity, style: &ComputedStyle) -> bool {
+fn keeps_auto_minimum(
+    dom: &EcsDom,
+    target: Entity,
+    style: &ComputedStyle,
+    ancestors: Ancestors<'_>,
+) -> bool {
     use elidex_plugin::{Display, Position};
     if matches!(style.display, Display::None | Display::Contents) {
         return false;
@@ -301,6 +306,7 @@ fn keeps_auto_minimum(dom: &EcsDom, target: Entity, style: &ComputedStyle) -> bo
     let mut needs_parent =
         !keeps && !matches!(style.position, Position::Absolute | Position::Fixed);
     let mut node = target;
+    let mut above = ancestors.above_target();
     // CSS Display 3 §2.5. Skip contents when finding the box parent, but
     // keep checking for an ancestor suppressing the entire subtree.
     for _ in 0..=elidex_ecs::MAX_ANCESTOR_DEPTH {
@@ -310,14 +316,14 @@ fn keeps_auto_minimum(dom: &EcsDom, target: Entity, style: &ComputedStyle) -> bo
         if dom.is_document_root(parent) {
             return keeps;
         }
-        let Ok(ancestor) = dom.world().get::<&ComputedStyle>(parent) else {
+        let Some(display) = above(dom, parent) else {
             return false;
         };
-        if ancestor.display == Display::None {
+        if display == Display::None {
             return false;
         }
-        if needs_parent && ancestor.display != Display::Contents {
-            keeps = resolve::is_item_container(ancestor.display);
+        if needs_parent && display != Display::Contents {
+            keeps = resolve::is_item_container(display);
             needs_parent = false;
         }
         if !keeps && !needs_parent {
@@ -334,6 +340,36 @@ pub fn needs_screen_geometry(property: &str) -> bool {
     matches!(property, "width" | "transform-origin")
 }
 
+/// Where a resolved value that depends on the ancestors finds their styles.
+#[derive(Clone, Copy)]
+pub enum Ancestors<'a> {
+    /// The published ones, for a published style.
+    Published,
+    /// Those of the path that gave the style ([`resolve_style_path`]).
+    Path(&'a [(Entity, ComputedStyle)]),
+}
+
+impl<'a> Ancestors<'a> {
+    /// The `display` of each ancestor of the target, asked for from its parent upwards.
+    fn above_target(self) -> impl FnMut(&EcsDom, Entity) -> Option<elidex_plugin::Display> + 'a {
+        let mut path = match self {
+            Self::Published => None,
+            Self::Path(path) => Some(path.iter().rev().skip(1)),
+        };
+        move |dom, ancestor| match &mut path {
+            None => dom
+                .world()
+                .get::<&ComputedStyle>(ancestor)
+                .ok()
+                .map(|style| style.display),
+            Some(path) => path
+                .next()
+                .filter(|(entity, _)| *entity == ancestor)
+                .map(|(_, style)| style.display),
+        }
+    }
+}
+
 /// Read the target's current screen box after a rendering owner has refreshed it.
 /// `applies` says whether `property` applies to the target's box — `width`: CSS 2 §10.2 (not
 /// to non-replaced inline boxes, table rows and row groups); `transform-origin`: CSS
@@ -348,12 +384,13 @@ pub fn resolved_value_for_element(
     dom: &EcsDom,
     target: Entity,
     applies: Option<bool>,
+    ancestors: Ancestors<'_>,
 ) -> String {
     use elidex_plugin::{BoxModel, BoxSizing, Display, LengthUnit};
     if (property == "min-width" && style.min_width.is_auto())
         || (property == "min-height" && style.min_height.is_auto())
     {
-        return if keeps_auto_minimum(dom, target, style) {
+        return if keeps_auto_minimum(dom, target, style, ancestors) {
             "auto"
         } else {
             "0px"
@@ -398,7 +435,7 @@ pub fn resolved_value_for_element(
 }
 
 use resolve::ResolveContext;
-use walk::{walk_tree, WalkState};
+use walk::{resolve_path, walk_tree, WalkState};
 
 /// No-op hint generator: produces no extra declarations.
 fn no_hints(_entity: Entity, _dom: &EcsDom) -> Vec<Declaration> {
@@ -418,12 +455,14 @@ pub fn resolve_styles(
 ) -> ViewportOverflow {
     resolve_styles_with_compat(
         dom,
-        author_stylesheets,
-        &[],
-        &no_hints,
-        viewport,
-        MediaEnvironment::for_viewport(viewport, Medium::Screen),
-        None,
+        &StyleInputs {
+            author_stylesheets,
+            extra_ua_sheets: &[],
+            hint_generator: &no_hints,
+            viewport,
+            media: MediaEnvironment::for_viewport(viewport, Medium::Screen),
+            base: None,
+        },
     )
 }
 
@@ -435,77 +474,39 @@ pub fn uses_document_base(dom: &EcsDom, document: Entity) -> bool {
     dom.world().get::<&UsesDocumentBase>(document).is_ok()
 }
 
+/// What a cascade takes from outside the tree.
+#[derive(Clone, Copy)]
+pub struct StyleInputs<'a> {
+    pub author_stylesheets: &'a [&'a Stylesheet],
+    /// Additional UA-origin stylesheets (e.g. legacy tag rules).
+    pub extra_ua_sheets: &'a [&'a Stylesheet],
+    /// Per-entity function producing presentational hint declarations
+    /// (e.g. HTML `bgcolor`, `width` attributes → CSS declarations). Normal hints rank
+    /// between normal UA and author declarations (CSS Cascade 5 §§6.1, 6.5).
+    /// Custom important declarations retain author-important precedence with
+    /// zero specificity, before stylesheet rules in source order.
+    pub hint_generator: &'a dyn Fn(Entity, &EcsDom) -> Vec<Declaration>,
+    pub viewport: Size,
+    pub media: MediaEnvironment,
+    /// Resolves winning image URLs without a sheet location (CSS Values 4 §4.5.4).
+    pub base: Option<&'a url::Url>,
+}
+
 /// Extended style resolution accepting compat layer data.
-///
-/// `base` resolves winning image URLs without a sheet location (CSS Values 4 §4.5.4).
-///
-/// - `extra_ua_sheets`: additional UA-origin stylesheets (e.g. legacy tag rules).
-/// - `hint_generator`: per-entity function producing presentational hint declarations
-///   (e.g. HTML `bgcolor`, `width` attributes → CSS declarations). These participate
-///   in the cascade at author-origin, specificity (0,0,0), ordered before all author
-///   rules.
-pub fn resolve_styles_with_compat(
-    dom: &mut EcsDom,
-    author_stylesheets: &[&Stylesheet],
-    extra_ua_sheets: &[&Stylesheet],
-    hint_generator: &dyn Fn(Entity, &EcsDom) -> Vec<Declaration>,
-    viewport: Size,
-    media: MediaEnvironment,
-    base: Option<&url::Url>,
-) -> ViewportOverflow {
+pub fn resolve_styles_with_compat(dom: &mut EcsDom, inputs: &StyleInputs<'_>) -> ViewportOverflow {
     dom.prepare_slot_projections();
-    let sheets = style_sheets(dom, author_stylesheets, extra_ua_sheets);
-    apply_document_style(dom, &sheets, hint_generator, viewport, media, base)
-}
-
-fn style_sheets<'a>(
-    dom: &EcsDom,
-    authors: &[&'a Stylesheet],
-    extra: &[&'a Stylesheet],
-) -> Vec<&'a Stylesheet> {
-    std::iter::once(ua::for_document(dom))
-        .chain(extra.iter().copied())
-        .chain(authors.iter().copied())
-        .collect()
-}
-
-fn apply_document_style(
-    dom: &mut EcsDom,
-    all_sheets: &[&Stylesheet],
-    hint_generator: &dyn Fn(Entity, &EcsDom) -> Vec<Declaration>,
-    viewport: Size,
-    media_env: MediaEnvironment,
-    base: Option<&url::Url>,
-) -> ViewportOverflow {
     let Some(document) = dom.document_root() else {
         return ViewportOverflow::default();
     };
-    let ctx = ResolveContext {
-        viewport,
-        resolution_dppx: media_env.resolution_dppx,
-        ..ResolveContext::default()
-    };
-    let default_parent = ctx.initial_style();
-
+    let sheets = inputs.sheets(dom);
     let mut total_shadow_css = 0;
-    let mut state = WalkState {
-        ctx,
-        media_env,
-        hint_generator,
-        depth: 0,
-        active_slots: std::collections::HashSet::new(),
-        effective_parent: None,
-        document_element: dom.first_element_child(document),
-        total_shadow_css: &mut total_shadow_css,
-    };
+    let mut state = inputs.walk_state(dom, document, &mut total_shadow_css);
+    let default_parent = state.ctx.initial_style();
     let used = std::cell::Cell::new(false);
     walk_tree(
         dom,
         document,
-        cascade::ElementSheets {
-            base: base.map(|url| (url, &used)),
-            ..cascade::ElementSheets::document(all_sheets)
-        },
+        inputs.element_sheets(&sheets, &used),
         &default_parent,
         &mut state,
     );
@@ -525,5 +526,106 @@ fn apply_document_style(
     generated_content::resolve_document(dom, document);
 
     // Propagate root overflow to viewport (CSS Overflow L3 §3.1).
-    walk::propagate_root_overflow(dom, document)
+    let overflow = walk::propagate_root_overflow(dom, document);
+    #[cfg(test)]
+    tests::style_path::compare_with_pass(dom, inputs);
+    overflow
+}
+
+/// The styles that a pass with `inputs` would give now to the nodes from the document down to
+/// `target`, `target` last, without writing one. Values that animations write over the
+/// cascade are not in them.
+///
+/// Two exceptions: where the shadow trees of the page together reach the limit on their CSS,
+/// a pass leaves out rules that the path may still have; and in a damaged tree the path can
+/// give a style to a node that a pass does not enter.
+///
+/// `None` where `target` is no element of the document's flat tree.
+pub fn resolve_style_path(
+    dom: &mut EcsDom,
+    inputs: &StyleInputs<'_>,
+    target: Entity,
+) -> Option<Vec<(Entity, ComputedStyle)>> {
+    if !dom.is_element(target) || !dom.in_document_flat_tree(target) {
+        return None;
+    }
+    dom.prepare_slot_projections();
+    let document = dom.document_root()?;
+    let mut path = vec![target];
+    while path[path.len() - 1] != document {
+        path.push(dom.flat_tree_parent(path[path.len() - 1])?);
+    }
+
+    let sheets = inputs.sheets(dom);
+    let mut total_shadow_css = 0;
+    let mut state = inputs.walk_state(dom, document, &mut total_shadow_css);
+    let default_parent = state.ctx.initial_style();
+    let mut styles = resolve_path(
+        dom,
+        path.into_iter().rev(),
+        inputs.element_sheets(&sheets, &std::cell::Cell::new(false)),
+        &default_parent,
+        &mut state,
+    )?;
+
+    let source = walk::overflow_source(dom, document, |entity| {
+        let (_, style) = styles.iter().find(|(node, _)| *node == entity)?;
+        Some(walk::overflow_of(style))
+    });
+    if let Some((entity, ..)) = source {
+        for (node, style) in &mut styles {
+            if *node == entity {
+                walk::reset_overflow(style);
+            }
+        }
+    }
+    Some(styles)
+}
+
+impl<'a> StyleInputs<'a> {
+    fn sheets(&self, dom: &EcsDom) -> Vec<&'a Stylesheet> {
+        std::iter::once(ua::for_document(dom))
+            .chain(self.extra_ua_sheets.iter().copied())
+            .chain(self.author_stylesheets.iter().copied())
+            .collect()
+    }
+
+    /// `used` is set where a relative image resolves against the document's base.
+    fn element_sheets<'s>(
+        &self,
+        list: &'s [&'s Stylesheet],
+        used: &'s std::cell::Cell<bool>,
+    ) -> cascade::ElementSheets<'s>
+    where
+        'a: 's,
+    {
+        cascade::ElementSheets {
+            base: self.base.map(|url| (url, used)),
+            ..cascade::ElementSheets::document(list)
+        }
+    }
+
+    fn walk_state<'s>(
+        &self,
+        dom: &EcsDom,
+        document: Entity,
+        total_shadow_css: &'s mut usize,
+    ) -> WalkState<'s>
+    where
+        'a: 's,
+    {
+        WalkState {
+            ctx: ResolveContext {
+                viewport: self.viewport,
+                resolution_dppx: self.media.resolution_dppx,
+                ..ResolveContext::default()
+            },
+            media_env: self.media,
+            hint_generator: self.hint_generator,
+            active_slots: std::collections::HashSet::new(),
+            effective_parent: None,
+            document_element: dom.first_element_child(document),
+            total_shadow_css,
+        }
+    }
 }

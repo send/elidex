@@ -46,6 +46,13 @@ impl VmInner {
         muted_errors: bool,
     ) -> Result<JsValue, VmError> {
         let result = self.evaluate_classic_script(source, muted_errors);
+        self.finish_classic_script(result)
+    }
+
+    pub(super) fn finish_classic_script(
+        &mut self,
+        result: Result<JsValue, VmError>,
+    ) -> Result<JsValue, VmError> {
         // The result value crosses the drains below, which run user JS (and
         // so may collect): the root keeps it (GC safety) — the `Ok` value and
         // a thrown value (`ThrowValue`, read later through `exception_text`)
@@ -123,7 +130,7 @@ impl VmInner {
     }
 
     /// Web IDL "invoke a callback function" / "call a user object's operation"
-    /// as far as running it goes (§3.12): the call, `convert`, then "clean up
+    /// as far as running it goes (§§3.12 and 3.11 respectively): the call, `convert`, then "clean up
     /// after running script" (HTML §8.1.4.4), which performs a microtask
     /// checkpoint if the JavaScript execution context stack is empty.
     ///
@@ -144,13 +151,23 @@ impl VmInner {
         args: &[JsValue],
         convert: impl FnOnce(&mut Self, JsValue) -> Result<JsValue, VmError>,
     ) -> Result<JsValue, VmError> {
-        // The conversion and the microtasks run page code, which may collect:
-        // the scope keeps the value that each of them must not lose.
+        self.with_callback_cleanup(|vm| {
+            let value = vm.call(callback, this, args)?;
+            // The cleanup scope keeps the result alive while conversion runs page code.
+            vm.stack.push(value);
+            convert(vm, value)
+        })
+    }
+
+    /// Web IDL §3.11 step 14 and §3.12: the cleanup covers abrupt completion during operation
+    /// lookup as well as during the call and return conversion.
+    #[cfg(any(test, feature = "engine"))]
+    pub(crate) fn with_callback_cleanup(
+        &mut self,
+        run: impl FnOnce(&mut Self) -> Result<JsValue, VmError>,
+    ) -> Result<JsValue, VmError> {
         let mut roots = self.push_stack_scope();
-        let result = roots.call(callback, this, args).and_then(|value| {
-            roots.stack.push(value);
-            convert(&mut roots, value)
-        });
+        let result = run(&mut roots);
         if roots.execution_context_stack_is_empty() {
             let kept = result.as_ref().map_or_else(VmError::thrown_value, |v| *v);
             roots.stack.push(kept);

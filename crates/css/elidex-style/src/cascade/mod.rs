@@ -6,7 +6,7 @@
 //! source order.
 
 use elidex_css::media::MediaEnvironment;
-use elidex_css::{Declaration, Origin, PseudoElement, Specificity, Stylesheet};
+use elidex_css::{CssRule, Declaration, Origin, PseudoElement, Specificity, Stylesheet};
 use elidex_css::{ImageBlock, SheetLocation};
 use elidex_ecs::{Attributes, EcsDom, Entity};
 use elidex_plugin::CssValue;
@@ -22,67 +22,48 @@ pub(crate) struct CascadeEntry<'a> {
     priority: CascadePriority,
 }
 
-/// Cascade priority for comparing declarations.
-///
-/// Comparison priority: `importance_layer` > `encapsulation_context` > `is_inline`
-/// > `specificity` > `stylesheet_index` > `source_order`.
-///
-/// Per CSS Cascading L4 §6.1 + CSS Scoping §3.1:
-/// - Normal declarations: outer context wins over inner (`:host`/`::slotted()`)
-/// - `!important` declarations: inner context wins over outer (reversed)
-///
-/// Manual `Ord` implementation handles the `!important` reversal.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+/// Supported origins in increasing precedence (CSS Cascade 5 §§6.1, 6.5).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum CascadeBand {
+    Ua,
+    Hint,
+    Author,
+    AuthorImportant,
+    UaImportant,
+}
+
+#[derive(Clone, Copy)]
+enum CascadeOrigin {
+    Sheet(Origin),
+    Hint,
+}
+
+impl CascadeOrigin {
+    fn band(self, important: bool) -> CascadeBand {
+        match (self, important) {
+            (Self::Sheet(Origin::UserAgent), false) => CascadeBand::Ua,
+            (Self::Sheet(Origin::UserAgent), true) => CascadeBand::UaImportant,
+            (Self::Hint, false) => CascadeBand::Hint,
+            (Self::Sheet(_), false) => CascadeBand::Author,
+            // Preserve the public callback's non-HTML important declarations.
+            (_, true) => CascadeBand::AuthorImportant,
+        }
+    }
+}
+
+/// CSS Cascade 5 §6.4.3. All current sources belong to the implicit final layer.
+const UNLAYERED: u32 = u32::MAX;
+
+/// CSS Cascade 5 §6.1. Store ranks in winning order so derived comparison
+/// works across property names. Neither rule identity nor root identity is a rank.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct CascadePriority {
-    /// 0 = UA normal, 1 = Author normal, 2 = Author !important, 3 = UA !important.
-    importance_layer: u8,
-    context: usize,
-    /// Inline styles beat selector-based styles at the same layer.
+    band: CascadeBand,
+    context_rank: usize,
     is_inline: bool,
-    /// Selector specificity.
+    layer_rank: u32,
     specificity: Specificity,
-    /// Index of the stylesheet in the list (later stylesheet = higher index = wins).
-    stylesheet_index: u32,
-    /// Position in source order within a stylesheet (higher = later = wins ties).
-    source_order: u32,
-}
-
-impl Ord for CascadePriority {
-    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        self.importance_layer
-            .cmp(&other.importance_layer)
-            .then_with(|| {
-                // CSS Cascading L4 §6.1: For !important (importance_layer >= 2),
-                // inner context wins over outer (reversed from normal).
-                if self.importance_layer >= 2 {
-                    // Important declarations favor inner contexts.
-                    self.context.cmp(&other.context)
-                } else {
-                    // Normal declarations favor outer contexts.
-                    other.context.cmp(&self.context)
-                }
-            })
-            .then_with(|| self.is_inline.cmp(&other.is_inline))
-            .then_with(|| self.specificity.cmp(&other.specificity))
-            .then_with(|| self.stylesheet_index.cmp(&other.stylesheet_index))
-            .then_with(|| self.source_order.cmp(&other.source_order))
-    }
-}
-
-impl PartialOrd for CascadePriority {
-    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
-        Some(self.cmp(other))
-    }
-}
-
-fn importance_layer(origin: Origin, important: bool) -> u8 {
-    match (origin, important) {
-        (Origin::UserAgent, false) => 0,
-        (Origin::UserAgent, true) => 3,
-        // Author + any future origins default to author-level.
-        (_, false) => 1,
-        (_, true) => 2,
-    }
+    occurrence: u64,
 }
 
 /// Source location metadata for cascade ordering.
@@ -90,12 +71,32 @@ fn importance_layer(origin: Origin, important: bool) -> u8 {
 /// Groups the cascade source fields that are invariant per-declaration within
 /// a rule, reducing the argument count of [`push_block`].
 struct CascadeSource {
-    origin: Origin,
+    origin: CascadeOrigin,
     context: usize,
     is_inline: bool,
     specificity: Specificity,
     stylesheet_index: u32,
     source_order: u32,
+}
+
+impl CascadeSource {
+    fn priority(&self, important: bool, layer: u32) -> CascadePriority {
+        // Normal declarations favor outer contexts and later layers.
+        // Important declarations reverse both ranks (CSS Cascade 5 §6.1).
+        CascadePriority {
+            band: self.origin.band(important),
+            context_rank: if important {
+                self.context
+            } else {
+                !self.context
+            },
+            is_inline: self.is_inline,
+            layer_rank: if important { !layer } else { layer },
+            specificity: self.specificity,
+            // Keep the original local sheet and rule order, including gaps.
+            occurrence: (u64::from(self.stylesheet_index) << 32) | u64::from(self.source_order),
+        }
+    }
 }
 
 /// Push a cascade entry for a declaration with the given source metadata.
@@ -114,14 +115,7 @@ fn push_block<'a>(
             registry,
             location,
             declaration: decl,
-            priority: CascadePriority {
-                importance_layer: importance_layer(source.origin, decl.important),
-                context: source.context,
-                is_inline: source.is_inline,
-                specificity: source.specificity,
-                stylesheet_index: source.stylesheet_index,
-                source_order: source.source_order,
-            },
+            priority: source.priority(decl.important, UNLAYERED),
         });
     }
 }
@@ -153,7 +147,7 @@ pub(crate) fn collect_th_alignment(
         None,
         None,
         &CascadeSource {
-            origin: Origin::UserAgent,
+            origin: CascadeOrigin::Sheet(Origin::UserAgent),
             context: depth,
             is_inline: false,
             specificity: Specificity {
@@ -184,7 +178,7 @@ pub(crate) fn push_page_block<'a>(
             .as_deref()
             .map(|link| (link, ImageBlock::Page(rule_order, margin))),
         &CascadeSource {
-            origin: sheet.origin,
+            origin: CascadeOrigin::Sheet(sheet.origin),
             context: 0,
             is_inline: false,
             specificity,
@@ -204,7 +198,9 @@ impl CascadeEntry<'_> {
                 other.position,
             )
         } else {
-            self.priority >= other.priority
+            // Distinct blocks can tie (e.g. margin boxes or separate roots).
+            // Their offsets preserve collection order, regardless of block size.
+            (self.priority, self.block) >= (other.priority, other.block)
         }
     }
 }
@@ -236,7 +232,6 @@ pub(crate) struct SlotRuleScope<'a> {
     pub host: Entity,
     pub depth: usize,
     pub sheet: &'a Stylesheet,
-    pub previous: Option<&'a Self>,
 }
 
 /// Shadow cascade context for `:host` and `::slotted()` rule participation.
@@ -245,7 +240,7 @@ pub(crate) struct SlotRuleScope<'a> {
 /// for a given element (CSS Scoping Module §3).
 #[derive(Default)]
 pub(crate) struct ShadowCascade<'a> {
-    pub(crate) slot: Option<&'a SlotRuleScope<'a>>,
+    pub(crate) slots: &'a [SlotRuleScope<'a>],
     pub(crate) host: Option<&'a Stylesheet>,
 }
 
@@ -254,8 +249,7 @@ pub(crate) struct ShadowCascade<'a> {
 /// Keep every candidate until pending shorthands expand in the producer’s grammar.
 ///
 /// `extra_declarations` are presentational hints (e.g. HTML attributes mapped to CSS).
-/// They participate at author-origin, specificity (0,0,0), ordered before all author
-/// rules so that any selector-based rule or inline style overrides them.
+/// Normal hints precede all author contexts (CSS Cascade 5 §§6.1, 6.5).
 ///
 /// `shadow_cascade` controls how shadow-internal rules participate for the entity
 /// being styled (CSS Scoping Module §3).
@@ -270,10 +264,8 @@ pub(crate) fn collect_and_cascade<'a>(
 ) -> Vec<CascadeEntry<'a>> {
     let mut entries: Vec<CascadeEntry<'a>> = Vec::new();
 
-    // Collect presentational hints first — author origin, lowest specificity and
-    // source_order=0 so any author stylesheet rule overrides them.
     let hint_source = CascadeSource {
-        origin: Origin::Author,
+        origin: CascadeOrigin::Hint,
         context: stylesheets.depth,
         is_inline: false,
         specificity: Specificity::default(),
@@ -307,7 +299,7 @@ pub(crate) fn collect_and_cascade<'a>(
     // Inline styles use a synthetic source_order of u32::MAX to ensure they
     // come after any stylesheet declarations at the same priority.
     let inline_source = CascadeSource {
-        origin: Origin::Author,
+        origin: CascadeOrigin::Sheet(Origin::Author),
         context: stylesheets.depth,
         is_inline: true,
         specificity: Specificity::default(),
@@ -347,9 +339,10 @@ fn collect_matching_rules<'a>(
         } else {
             None
         };
-        for rule in &stylesheet.rules {
+        let rules = stylesheet.rules();
+        let collect = |entries: &mut Vec<CascadeEntry<'a>>, rule: &'a CssRule| {
             if !stylesheet.tree.active(rule.parent, env) {
-                continue;
+                return;
             }
             // Single-pass: find max specificity among matching selectors
             // filtered by pseudo-element.
@@ -368,11 +361,11 @@ fn collect_matching_rules<'a>(
                 .map(|sel| sel.specificity)
                 .max();
             let Some(max_specificity) = max_specificity else {
-                continue;
+                return;
             };
 
             let source = CascadeSource {
-                origin: stylesheet.origin,
+                origin: CascadeOrigin::Sheet(stylesheet.origin),
                 context,
                 is_inline: false,
                 specificity: max_specificity,
@@ -389,8 +382,51 @@ fn collect_matching_rules<'a>(
                     .map(|link| (link, ImageBlock::Rule(rule.rule_id))),
                 &source,
             );
+        };
+        // Both ways visit the rules in the order of the sheet, so that they give the same
+        // entries in the same order.
+        let every_rule = |entries: &mut Vec<CascadeEntry<'a>>| {
+            for rule in rules {
+                collect(entries, rule);
+            }
+        };
+        let candidates = |entries: &mut Vec<CascadeEntry<'a>>| {
+            stylesheet.visit_candidates(entity, dom, |at| collect(entries, &rules[at]));
+        };
+        #[cfg(test)]
+        {
+            let (mut tried, mut found) = (entries.clone(), entries.clone());
+            every_rule(&mut tried);
+            candidates(&mut found);
+            assert_same_entries(&found, &tried);
+        }
+        if rules.len() <= FEW_RULES {
+            every_rule(entries);
+        } else {
+            candidates(entries);
         }
     }
+}
+
+/// Up to so many rules, trying each costs less than asking the index of the sheet, which
+/// reads every word of `class`.
+const FEW_RULES: usize = 16;
+
+/// The index only spares work.
+#[cfg(test)]
+fn assert_same_entries(found: &[CascadeEntry<'_>], every_rule: &[CascadeEntry<'_>]) {
+    let row = |entry: &CascadeEntry<'_>| {
+        (
+            std::ptr::from_ref(entry.declaration),
+            entry.block,
+            entry.position,
+            entry.priority,
+        )
+    };
+    assert!(
+        found.iter().map(row).eq(every_rule.iter().map(row)),
+        "the candidates leave out a rule that matches, or change the order"
+    );
 }
 
 /// Collect and cascade declarations for a pseudo-element.
@@ -441,23 +477,21 @@ fn collect_shadow_contexts<'a>(
     pseudo: Option<&PseudoElement>,
     env: &MediaEnvironment,
 ) {
-    let mut next = shadow.slot;
-    while let Some(first) = next {
-        next = first.previous;
-        while let Some(peer) = next.filter(|peer| peer.host == first.host) {
-            next = peer.previous;
-        }
+    for group in shadow.slots.chunk_by(|a, b| a.host == b.host) {
+        let first = &group[0];
         collect_shadow_rules(entries, first.sheet, first.depth, pseudo, env, |sel| {
             sel.has_slotted()
-                && std::iter::successors(Some(first), |scope| scope.previous)
-                    .take_while(|scope| scope.host == first.host)
+                && group
+                    .iter()
                     .any(|scope| sel.matches_slot_leaf(entity, dom, scope.host, scope.slot))
         });
     }
     if let Some(sheet) = shadow.host {
         // In shadow-including tree order the subject's own root follows the
         // exposing hosts' roots, even when their physical depths coincide.
-        let host_rank = std::iter::successors(shadow.slot, |scope| scope.previous)
+        let host_rank = shadow
+            .slots
+            .iter()
             .fold(depth, |rank, scope| rank.max(scope.depth))
             + 1;
         collect_shadow_rules(entries, sheet, host_rank, pseudo, env, |sel| {
@@ -476,7 +510,7 @@ fn collect_shadow_rules<'a>(
     env: &MediaEnvironment,
     matches: impl Fn(&elidex_css::Selector) -> bool,
 ) {
-    for rule in &shadow_sheet.rules {
+    for rule in shadow_sheet.rules() {
         if !shadow_sheet.tree.active(rule.parent, env) {
             continue;
         }
@@ -491,7 +525,7 @@ fn collect_shadow_rules<'a>(
         };
 
         let source = CascadeSource {
-            origin: shadow_sheet.origin,
+            origin: CascadeOrigin::Sheet(shadow_sheet.origin),
             context,
             is_inline: false,
             specificity: max_specificity,

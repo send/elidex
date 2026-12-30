@@ -32,7 +32,11 @@ impl Vm {
     /// `Vm::new_with_mode` (test-only).
     pub fn new() -> Self {
         #[cfg(feature = "engine")]
-        let vm = Self::new_with_scope(super::GlobalScopeKind::Window, EngineMode::BrowserCompat);
+        let vm = Self::new_with_scope(
+            super::GlobalScopeKind::Window,
+            EngineMode::BrowserCompat,
+            None,
+        );
         #[cfg(not(feature = "engine"))]
         let vm = Self::new_with_scope();
         vm
@@ -55,7 +59,26 @@ impl Vm {
     #[cfg(all(test, feature = "engine"))]
     #[must_use]
     pub fn new_with_mode(engine_mode: EngineMode) -> Self {
-        Self::new_with_scope(super::GlobalScopeKind::Window, engine_mode)
+        Self::new_with_scope(super::GlobalScopeKind::Window, engine_mode, None)
+    }
+
+    #[cfg(all(test, feature = "engine"))]
+    pub(crate) fn new_worker(
+        name: String,
+        script_url: url::Url,
+        is_secure_context: bool,
+        credentials: elidex_net::CredentialsMode,
+        engine_mode: EngineMode,
+    ) -> Self {
+        let origin = elidex_plugin::SecurityOrigin::from_url(&script_url);
+        Self::new_worker_with_origin(
+            name,
+            script_url,
+            origin,
+            is_secure_context,
+            credentials,
+            engine_mode,
+        )
     }
 
     /// Create a new dedicated-worker VM (WHATWG HTML §10.2.1.1).
@@ -87,9 +110,10 @@ impl Vm {
     /// the explicit-mode capability.
     #[cfg(feature = "engine")]
     #[must_use]
-    pub(crate) fn new_worker(
+    pub(crate) fn new_worker_with_origin(
         name: String,
         script_url: url::Url,
+        origin: elidex_plugin::SecurityOrigin,
         is_secure_context: bool,
         credentials: elidex_net::CredentialsMode,
         engine_mode: EngineMode,
@@ -102,6 +126,7 @@ impl Vm {
                 credentials,
             },
             engine_mode,
+            Some(origin),
         )
     }
 
@@ -126,7 +151,7 @@ impl Vm {
     /// this path is exercised by elidex-js tests, which pass `BrowserCompat`).
     ///
     /// **`pub(crate)` — not a production embedder surface (F10).** Like
-    /// [`Vm::new_worker`], the explicit `engine_mode` is restricted to the crate so
+    /// [`Vm::new_worker_with_origin`], the explicit `engine_mode` is restricted to the crate so
     /// a production embedder cannot select [`EngineMode::BrowserCore`] /
     /// [`EngineMode::App`] for a SW realm and create the no-storage realm the
     /// test-only gate on `Vm::new_with_mode` prevents on the main thread. The
@@ -153,6 +178,7 @@ impl Vm {
                 credentials,
             },
             engine_mode,
+            None,
         )
     }
 
@@ -170,6 +196,7 @@ impl Vm {
     fn new_with_scope(
         #[cfg(feature = "engine")] global_scope_kind: super::GlobalScopeKind,
         #[cfg(feature = "engine")] engine_mode: EngineMode,
+        #[cfg(feature = "engine")] worker_origin: Option<elidex_plugin::SecurityOrigin>,
     ) -> Self {
         let mut strings = StringPool::new();
 
@@ -205,6 +232,7 @@ impl Vm {
                 bigints: BigIntPool::new(),
                 objects: Vec::new(),
                 free_objects: Vec::new(),
+                private_elements: Vec::new(),
                 compiled_functions: Vec::new(),
                 scripts: Vec::new(),
                 job_script: None,
@@ -422,6 +450,8 @@ impl Vm {
                 websocket_prototype: None,
                 #[cfg(feature = "engine")]
                 event_source_prototype: None,
+                #[cfg(all(feature = "engine", feature = "compat-webapi"))]
+                xhr: super::host::xhr::Registry::default(),
                 #[cfg(feature = "engine")]
                 screen_prototype: None,
                 #[cfg(feature = "engine")]
@@ -774,6 +804,8 @@ impl Vm {
                 #[cfg(feature = "engine")]
                 network_handle: None,
                 #[cfg(feature = "engine")]
+                standalone_client: None,
+                #[cfg(feature = "engine")]
                 idb_backend: None,
                 #[cfg(feature = "engine")]
                 idb_request_states: HashMap::new(),
@@ -903,6 +935,7 @@ impl Vm {
                 timer_queue: BinaryHeap::new(),
                 current_timer: None,
                 next_timer_id: 1,
+                timer_order: 0,
                 active_timer_ids: HashSet::new(),
                 cancelled_timers: HashSet::new(),
                 #[cfg(feature = "engine")]
@@ -933,6 +966,12 @@ impl Vm {
         };
 
         vm.inner.install_function_shapes();
+        #[cfg(feature = "engine")]
+        if let Some(origin) = worker_origin {
+            let mut host = super::host_data::HostData::new();
+            host.set_origin(origin);
+            vm.install_host_data(host);
+        }
         vm.inner.register_globals();
         vm.inner.shape_transition_limit = Some(shape::TRANSITION_LIMIT);
         vm.inner.gc_enabled = true;

@@ -44,18 +44,9 @@ pub fn clipboard_paste(state: &mut FormControlState, text: &str) {
     if state.readonly {
         return;
     }
-    // Ensure cursor_pos is valid before insertion.
-    state.cursor_pos = state.safe_cursor_pos();
-
     // Only the scalars outside the selection count against the budget for new text.
-    let selection_chars = if selection::has_selection(state) {
-        let (s, e) = state.safe_selection_range();
-        state.value()[s..e].chars().count()
-    } else {
-        0
-    };
     let limit = state.maxlength.unwrap_or(MAX_PASTE_CHARS);
-    let available = limit.saturating_sub(state.char_count.saturating_sub(selection_chars));
+    let available = limit.saturating_sub(selection::chars_outside_selection(state));
     if available == 0 {
         return;
     }
@@ -64,13 +55,8 @@ pub fn clipboard_paste(state: &mut FormControlState, text: &str) {
     if selection::has_selection(state) {
         selection::replace_selection(state, &truncated);
     } else {
-        state.edit_value(
-            state.cursor_pos..state.cursor_pos,
-            &truncated.as_str().into(),
-        );
-        state.cursor_pos += truncated.len();
+        state.insert_at_cursor(&truncated);
     }
-    state.update_char_count();
 }
 
 #[cfg(test)]

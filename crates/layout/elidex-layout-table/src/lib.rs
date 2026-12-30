@@ -36,7 +36,6 @@ use elidex_ecs::{EcsDom, Entity};
 use elidex_layout_block::{
     block::{inline_geometry, AxisSizing, InlineGeometry},
     block_pb, inline_pb, sanitize_border, BreakTokenData, FormattingDispatch, LayoutInput,
-    MAX_LAYOUT_DEPTH,
 };
 use elidex_plugin::{
     BorderCollapse, CaptionSide, ComputedStyle, CssSize, Direction, Display, LayoutBox, Point,
@@ -170,8 +169,8 @@ pub fn layout_table(
     let offset_y = input.offset.y;
     let font_db = input.font_db;
     let depth = input.depth;
-    if depth >= MAX_LAYOUT_DEPTH && input.assigned == elidex_layout_block::UsedAssignment::default()
-    {
+    let limited = elidex_layout_block::limit::reached(depth);
+    if limited && input.assigned == elidex_layout_block::UsedAssignment::default() {
         return LayoutBox::default().into();
     }
 
@@ -226,7 +225,7 @@ pub fn layout_table(
         }
     };
 
-    if depth >= MAX_LAYOUT_DEPTH {
+    if limited {
         let lb = build_table_layout_box(
             &padding,
             &border,
@@ -376,7 +375,9 @@ pub fn layout_table(
             let mut outcome = elidex_layout_block::LayoutOutcome::from(lb);
             if !input.is_probe
                 && (dom.get_parent(entity).is_none()
-                    || elidex_layout_block::positioned::owns_positioned_descendants(&style))
+                    || elidex_layout_block::helpers::BoxTree::owns_positioned_descendants(
+                        dom, entity, &style,
+                    ))
             {
                 let env = elidex_layout_block::LayoutEnv::from_input(input, dispatch);
                 elidex_layout_block::positioned::layout_positioned_children(
@@ -804,7 +805,11 @@ pub fn layout_table(
             for point in positions.values_mut() {
                 *point += delta;
             }
-            if elidex_layout_block::positioned::owns_positioned_descendants(&cell_styles[i]) {
+            if elidex_layout_block::helpers::BoxTree::owns_positioned_descendants(
+                dom,
+                cell.entity,
+                &cell_styles[i],
+            ) {
                 let env =
                     elidex_layout_block::LayoutEnv::from_input(&cell_relayout_input, dispatch);
                 elidex_layout_block::positioned::layout_positioned_children(

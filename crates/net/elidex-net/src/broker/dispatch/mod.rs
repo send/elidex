@@ -10,6 +10,7 @@ use std::sync::Arc;
 #[cfg(test)]
 use std::time::Duration;
 use std::time::Instant;
+mod enqueue;
 mod events;
 #[cfg(feature = "test-hooks")]
 mod test_hooks;
@@ -311,9 +312,10 @@ impl NetworkProcessState {
             BrokerRequest::Subscribe(tx) => {
                 self.subscribers.insert(cid, Arc::new(tx));
             }
-            BrokerRequest::Scheduled(id, request, deadline, blocking) => {
+            BrokerRequest::Scheduled(id, request, deadline, blocking, image, navigation) => {
                 self.enqueue(
                     Pending {
+                        image,
                         blocking,
                         charge: None,
                         client: cid,
@@ -321,6 +323,7 @@ impl NetworkProcessState {
                         request,
                         deadline,
                     },
+                    navigation,
                     client,
                 );
             }
@@ -441,23 +444,37 @@ impl NetworkProcessState {
             running.token.cancel();
             running.blocking
         };
-        self.fail_fetch(cid, fetch_id, "aborted", blocking.as_ref());
+        self.fail_fetch(
+            cid,
+            fetch_id,
+            super::FetchFailure::Cancelled,
+            blocking.as_ref(),
+        );
     }
 
-    fn fail_fetch(&self, cid: u64, fetch_id: FetchId, reason: &str, blocking: Option<&Blocking>) {
+    fn fail_fetch(
+        &self,
+        cid: u64,
+        fetch_id: FetchId,
+        reason: super::FetchFailure,
+        blocking: Option<&Blocking>,
+    ) {
         if let Some(tx) = blocking {
-            let _ = tx.try_send(Err(reason.into()));
+            let message = match reason {
+                super::FetchFailure::Retired => "renderer unregistered".into(),
+                other => other.to_string(),
+            };
+            let _ = tx.try_send(Err(message));
             return;
         }
         if let Some(events) = self.subscribers.get(&cid) {
-            let _ = events.send(FetchEvent::Response(fetch_id, Err(reason.into())));
+            let _ = events.send(FetchEvent::Response(fetch_id, Err(reason)));
             return;
         }
         if let Some(client) = self.clients.get(&cid) {
-            let _ = client.response_tx.send(NetworkToRenderer::FetchResponse(
-                fetch_id,
-                Err(reason.into()),
-            ));
+            let _ = client
+                .response_tx
+                .send(NetworkToRenderer::FetchResponse(fetch_id, Err(reason)));
         }
     }
 
@@ -470,6 +487,7 @@ impl NetworkProcessState {
     ) {
         self.enqueue(
             Pending {
+                image: None,
                 blocking: None,
                 charge: None,
                 client: cid,
@@ -477,73 +495,9 @@ impl NetworkProcessState {
                 request,
                 deadline: None,
             },
+            None,
             client,
         );
-    }
-
-    fn enqueue(&mut self, mut item: Pending, client: &Arc<NetClient>) {
-        let key = (item.client, item.id);
-        if self.waiting.contains(item.client, item.id)
-            || self
-                .cancel_tokens
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .contains_key(&key)
-        {
-            tracing::warn!(?key, "discarding duplicate fetch admission");
-            return;
-        }
-        // Reclaim expired entries first. A missed start deadline takes
-        // precedence over queue pressure, even for a new arrival.
-        let now = Instant::now();
-        self.expire_waiting(now);
-        if item.deadline.is_some_and(|deadline| now >= deadline) {
-            self.not_started(&item);
-            return;
-        }
-        if self.waiting.full(item.client) {
-            self.fail_fetch(
-                item.client,
-                item.id,
-                "too many concurrent fetches",
-                item.blocking.as_ref(),
-            );
-            return;
-        }
-        let id = item.client;
-        item.charge = crate::runtime::budget::PROCESS.admit(id, item.request.body.len() as u64);
-        if item.charge.is_none() {
-            self.fail_fetch(
-                id,
-                item.id,
-                "too many concurrent fetches",
-                item.blocking.as_ref(),
-            );
-            return;
-        }
-        self.waiting.push(item);
-        if self.clients[&id].started >= self.max_concurrent_fetches {
-            self.waiting.pause(id);
-        }
-        self.start_waiting_fetches(client);
-    }
-
-    fn not_started(&self, item: &Pending) {
-        if let Some(tx) = &item.blocking {
-            let _ = tx.try_send(Err("fetch timeout (30s)".into()));
-            return;
-        }
-        if let Some(events) = self.subscribers.get(&item.client) {
-            let _ = events.send(FetchEvent::NotStarted(item.id));
-        }
-    }
-
-    // The broker processes retirement, cancellation and expiry in order.
-    // A cancel processed before the sweep wins even after the deadline.
-    fn expire_waiting(&mut self, now: Instant) {
-        while let Some(item) = self.waiting.expired(now) {
-            self.not_started(&item);
-        }
     }
 
     fn release_start(&mut self, id: u64) {
@@ -564,7 +518,12 @@ impl NetworkProcessState {
                 break;
             };
             let at = Instant::now();
-            if item.deadline.is_some_and(|deadline| at >= deadline) {
+            if item.deadline.is_some_and(|deadline| at >= deadline)
+                || item
+                    .image
+                    .as_ref()
+                    .is_some_and(super::admission::ImageStart::expired)
+            {
                 self.not_started(&item);
                 continue;
             }
@@ -580,7 +539,7 @@ impl NetworkProcessState {
                 self.fail_fetch(
                     item.client,
                     item.id,
-                    "renderer unregistered",
+                    super::FetchFailure::Retired,
                     item.blocking.as_ref(),
                 );
                 continue;
@@ -603,13 +562,14 @@ impl NetworkProcessState {
                         blocking: item.blocking.take(),
                     },
                 );
-            self.spawn_fetch_worker(item, cancel, Arc::clone(client));
+            self.spawn_fetch_worker(item, at, cancel, Arc::clone(client));
         }
     }
 
     fn spawn_fetch_worker(
         &self,
         item: Pending,
+        at: Instant,
         cancel: crate::CancelHandle,
         client: Arc<NetClient>,
     ) {
@@ -617,6 +577,7 @@ impl NetworkProcessState {
             client: cid,
             id: fetch_id,
             request,
+            image,
             charge,
             ..
         } = item;
@@ -646,7 +607,11 @@ impl NetworkProcessState {
             worker.result = Some(
                 crate::runtime::scoped(
                     worker.slot.clone(),
-                    client.send_cancellable(request, Some(&worker.token)),
+                    client.send_assigned(
+                        request,
+                        Some(&worker.token),
+                        image.is_some().then_some(at),
+                    ),
                 )
                 .await
                 .map_err(|error| format!("{error:#}")),
@@ -743,7 +708,7 @@ mod tests {
     fn admitted_fetch_stays_queued_until_worker_slot_is_released() {
         let mut state = NetworkProcessState::new(1);
         let client = Arc::new(NetClient::default());
-        let cid = 1;
+        let cid = crate::broker::issuer::test_client_id();
         let a = FetchId::next();
         let b = FetchId::next();
         let (tx, _rx) = crossbeam_channel::unbounded();
@@ -791,7 +756,7 @@ mod tests {
         // Model two workers winding down with their admission slots released.
         state.active_workers = 2;
         let (tx, rx) = crossbeam_channel::unbounded();
-        let cid = 1;
+        let cid = crate::broker::issuer::test_client_id();
         let id = FetchId::next();
         state.clients.insert(
             cid,

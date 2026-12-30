@@ -142,6 +142,13 @@ impl VmInner {
             };
 
             for msg in messages {
+                // A listener can have terminated this worker, which empties the queue of its
+                // port (WHATWG HTML §10.2.4 "terminate a worker" step 4). An `Error` comes
+                // from no port, but a worker sends one only when its script did not start
+                // or threw at once, with no message before it. The end of the document empties the live set too.
+                if !self.worker_entities.contains_key(&worker_id) {
+                    break;
+                }
                 match msg {
                     // origin = "" per the message-port post-message steps —
                     // see `elidex_api_workers::ParentToWorker`.
@@ -354,7 +361,8 @@ fn native_worker_constructor(
     let engine_mode = ctx.vm.engine_mode;
     let handle = spawn_worker(name, move |channel, closing| {
         crate::vm::worker_thread::run_worker(
-            &resolved,
+            resolved,
+            &origin,
             worker_name,
             is_secure_context,
             credentials,

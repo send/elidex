@@ -435,12 +435,8 @@ fn transaction_store_names_are_deduplicated() {
 }
 
 #[test]
-fn remove_event_listener_rejects_non_callable_argument() {
+fn remove_event_listener_rejects_primitives_but_accepts_objects() {
     with_vm(|vm| {
-        // R14 #2 / WebIDL `EventListener? callback`: a non-callable, non-null
-        // argument throws TypeError (matching the shared
-        // `EventTarget.removeEventListener`), not a silent no-op; `null` is the
-        // documented no-op.
         vm.eval("globalThis.__o = indexedDB.open('db_rel', 1);")
             .unwrap();
         assert!(eval_bool(
@@ -450,8 +446,8 @@ fn remove_event_listener_rejects_non_callable_argument() {
         ));
         assert!(eval_bool(
             vm,
-            "(() => { try { globalThis.__o.removeEventListener('x', {}); return false; } \
-             catch (e) { return e instanceof TypeError; } })()"
+            "(() => { try { globalThis.__o.removeEventListener('x', {}); return true; } \
+             catch (e) { return false; } })()"
         ));
         // null callback is a silent no-op (no throw).
         assert!(eval_bool(
@@ -568,11 +564,9 @@ fn get_all_with_null_query_returns_all_records() {
 //     zero-request transaction is only `Active` *inside* `drain_tasks` (before
 //     the auto-commit sweep), a window not reachable between `Vm::eval` calls,
 //     so it cannot be set up deterministically from the test harness.
-//   (Post `#11-eventtarget-dispatch-core`: the once-listener / callback rooting
-//    that the deleted `dispatch_idb_event` did via `push_stack_scope` is now
-//    inherited from the shared core — IDB callbacks live in
-//    `HostData::listener_store`, a GC root, and the event object is rooted via
-//    `dispatched_events` for the dispatch window.)
+//   A live IDB target retains its callbacks. The shared dispatch core
+//   protects a detached once callback during invocation and keeps the
+//   event in `dispatched_events` throughout dispatch.
 
 // ---------------------------------------------------------------------------
 // #11-eventtarget-dispatch-core — facets the pre-migration in-VM copy lacked,

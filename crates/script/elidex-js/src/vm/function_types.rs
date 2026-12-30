@@ -126,8 +126,9 @@ pub struct JsCalleeInfo {
 ///   TypeError").  Every Interface-object ctor that DOES declare a
 ///   constructor operation, plus the core-VM Promise ctor (ECMA-262
 ///   §27.5.3.1 step 1).
-/// * [`CallShape::IllegalConstructor`] — neither `[[Call]]` nor
-///   `[[Construct]]`; BOTH modes throw TypeError per the WebIDL §3.7.1
+/// * [`CallShape::IllegalConstructor`] — has `[[Call]]` and
+///   `[[Construct]]` (so `IsConstructor` (§7.2.4) is true and it is valid
+///   class heritage); BOTH throw TypeError per the WebIDL §3.7.1
 ///   (Interface object) creation algorithm step 1.1 ("If I was not
 ///   declared with a constructor operation, then throw a TypeError" — the prose adds
 ///   "Interface objects whose interfaces are not declared with a

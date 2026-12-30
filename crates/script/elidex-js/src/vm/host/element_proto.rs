@@ -112,8 +112,44 @@ impl VmInner {
         self.install_parent_node_mixin(proto_id);
         self.install_parent_node_readers(proto_id);
         self.install_element_matches(proto_id);
+        if matches!(
+            self.global_scope_kind,
+            super::super::GlobalScopeKind::Window
+        ) {
+            self.install_adjacent_html_and_has_attributes(proto_id);
+        }
         self.install_element_shadow_dom(proto_id);
         self.install_element_inner_html(proto_id);
+        // CSSOM View §6, Web IDL #es-operations.
+        let sid = self.strings.intern("getBoundingClientRect");
+        let method =
+            self.create_native_with_arity("getBoundingClientRect", bounding_client_rect, 0);
+        self.define_shaped_property(
+            proto_id,
+            super::super::value::PropertyKey::String(sid),
+            super::super::value::PropertyValue::Data(JsValue::Object(method)),
+            shape::PropertyAttrs::DATA,
+        );
+
+        self.install_ro_accessors(
+            proto_id,
+            &[
+                ("clientWidth", |ctx, this, _| {
+                    let size = ctx.vm.viewport.inner_width;
+                    client_metric(ctx, this, "clientWidth.get", &[JsValue::Number(size)])
+                }),
+                ("clientHeight", |ctx, this, _| {
+                    let size = ctx.vm.viewport.inner_height;
+                    client_metric(ctx, this, "clientHeight.get", &[JsValue::Number(size)])
+                }),
+                ("clientTop", |ctx, this, _| {
+                    client_metric(ctx, this, "clientTop.get", &[])
+                }),
+                ("clientLeft", |ctx, this, _| {
+                    client_metric(ctx, this, "clientLeft.get", &[])
+                }),
+            ],
+        );
     }
 
     /// Install `attachShadow` method + `shadowRoot` accessor on
@@ -451,4 +487,40 @@ pub(super) fn native_element_get_elements_by_class_name(
         elidex_dom_api::CollectionKind::HtmlCollection,
     ));
     Ok(JsValue::Object(id))
+}
+
+// CSSOM View §6. Pass the host dimension, never the replaceable JS innerWidth/Height.
+fn client_metric(
+    ctx: &mut NativeContext<'_>,
+    this: JsValue,
+    name: &'static str,
+    args: &[JsValue],
+) -> Result<JsValue, VmError> {
+    let entity = super::event_target::require_receiver(ctx, this, "Element", name, |k| {
+        k == elidex_ecs::NodeKind::Element
+    })?
+    .ok_or_else(|| VmError::type_error("Illegal invocation"))?;
+    invoke_dom_api(ctx, name, entity, args)
+}
+
+fn bounding_client_rect(
+    ctx: &mut NativeContext<'_>,
+    this: JsValue,
+    _args: &[JsValue],
+) -> Result<JsValue, VmError> {
+    let entity = super::event_target::require_receiver(
+        ctx,
+        this,
+        "Element",
+        "getBoundingClientRect",
+        |kind| kind == NodeKind::Element,
+    )?
+    .ok_or_else(|| VmError::type_error("Illegal invocation"))?;
+    let coords = ctx
+        .host()
+        .with_session_and_dom(|session, dom| {
+            elidex_dom_api::element::bounding_client_rect(session, dom, entity)
+        })
+        .map_err(|err| super::dom_bridge::dom_api_error_to_vm_error(ctx.vm, err))?;
+    Ok(ctx.vm.build_dom_rect(coords))
 }

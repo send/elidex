@@ -16,6 +16,7 @@ mod closing_flag;
 mod color;
 pub mod component_values;
 mod computed_style;
+mod csp;
 mod css_keywords;
 pub mod css_resolve;
 pub mod css_serialization;
@@ -59,10 +60,11 @@ pub use computed_style::{
     GridAutoFlow, GridLine, GridTemplateAreas, GridTrackList, JustifyContent, JustifyItems,
     JustifySelf, LineHeight, ListStylePosition, ListStyleType, MarginBoxContent, MulticolInfo,
     NamedPageSize, Overflow, PageGeometry, PageSelector, PointerEvents, Position, PreparedPage,
-    PreparedPages, TableLayout, TextAlign, TextDecorationLine, TextDecorationStyle,
+    PreparedPages, TableLayout, TextAlign, TextDecorationLine, TextDecorationStyle, TextIndent,
     TextOrientation, TextTransform, TrackBreadth, TrackRepeat, TrackSection, TrackSize,
     UnicodeBidi, VerticalAlign, ViewportOverflow, Visibility, WhiteSpace, WritingMode,
 };
+pub use csp::{is_framing_allowed, parse_frame_ancestors, CspList, FrameAncestorsPolicy};
 pub use css_keywords::{is_css_wide_keyword, is_excluded_custom_ident};
 pub use dom_string::DomString;
 pub use error::ParseError;
@@ -86,8 +88,7 @@ pub use mime::{is_http_token, split_header_value, MimeType};
 pub use navigable::NavigableId;
 pub use numeric_interpolation::weighted_sum;
 pub use origin::{
-    can_have_url_rewritten, check_x_frame_options, is_framing_allowed, parse_frame_ancestors,
-    parse_iframe_allow_attribute, AllowList, FrameAncestorSource, FrameAncestorsPolicy,
+    can_have_url_rewritten, check_x_frame_options, parse_iframe_allow_attribute, AllowList,
     PermissionsPolicy, SecurityOrigin, MAX_IFRAME_DEPTH,
 };
 pub use platform_interface::PlatformInterface;
@@ -264,17 +265,28 @@ pub fn register_css_handler<H: CssPropertyHandler + Clone + 'static>(
 pub fn parse_list_style_type(
     input: &mut cssparser::Parser<'_, '_>,
 ) -> Result<CssValue, ParseError> {
-    parse_marker_keyword(input, ListStyleType::from_keyword)
+    parse_decoded_keyword(input, ListStyleType::from_keyword)
 }
 
 /// Parse one marker position identifier (CSS Lists 3 §3.5).
 pub fn parse_list_style_position(
     input: &mut cssparser::Parser<'_, '_>,
 ) -> Result<CssValue, ParseError> {
-    parse_marker_keyword(input, ListStylePosition::from_keyword)
+    parse_decoded_keyword(input, ListStylePosition::from_keyword)
 }
 
-fn parse_marker_keyword<T: AsRef<str>>(
+/// Parse a specified alignment, retaining match-parent until the cascade (CSS Text 3 §6.1).
+pub fn parse_text_align(input: &mut cssparser::Parser<'_, '_>) -> Result<CssValue, ParseError> {
+    if input
+        .try_parse(|i| i.expect_ident_matching("match-parent"))
+        .is_ok()
+    {
+        return Ok(CssValue::Keyword("match-parent".into()));
+    }
+    parse_decoded_keyword(input, TextAlign::from_keyword)
+}
+
+fn parse_decoded_keyword<T: AsRef<str>>(
     input: &mut cssparser::Parser<'_, '_>,
     decode: fn(&str) -> Option<T>,
 ) -> Result<CssValue, ParseError> {

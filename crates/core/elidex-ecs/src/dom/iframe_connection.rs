@@ -44,24 +44,24 @@ impl EcsDom {
         &self,
         entity: Entity,
     ) -> impl Fn() -> bool + Send + Sync + 'static {
-        let token = self
-            .world
-            .get::<&IframeConnection>(entity)
-            .ok()
-            .and_then(|connection| connection.0.as_ref().map(Arc::downgrade));
-        move || token.as_ref().is_some_and(|weak| weak.strong_count() != 0)
+        let token = self.iframe_connection_lifetime(entity);
+        move || token.strong_count() != 0
     }
 
-    fn document_is_root_of_connection(&self, mut node: Entity) -> bool {
-        loop {
-            if let Some(parent) = self.get_parent(node) {
-                node = parent;
-            } else if let Ok(shadow) = self.world.get::<&crate::ShadowRoot>(node) {
-                node = shadow.host;
-            } else {
-                return self.world.get::<&NavigableDocument>(node).is_ok();
-            }
-        }
+    /// A weak observation of this connection for queued work. Only inspect
+    /// the strong count. Upgrading would keep an obsolete connection alive.
+    #[must_use]
+    pub fn iframe_connection_lifetime(&self, entity: Entity) -> std::sync::Weak<dyn Send + Sync> {
+        self.world
+            .get::<&IframeConnection>(entity)
+            .ok()
+            .and_then(|connection| connection.0.as_ref().map(Arc::downgrade))
+            .unwrap_or_default()
+    }
+
+    fn document_is_root_of_connection(&self, node: Entity) -> bool {
+        let root = self.find_tree_root_composed(node);
+        self.world.get::<&NavigableDocument>(root).is_ok()
     }
 
     pub(super) fn update_iframe_connections(&mut self, root: Entity, connected: bool) {
@@ -129,6 +129,8 @@ mod tests {
         let (mut dom, doc, frame) = connected_frame();
         let first = dom.iframe_navigable(frame).unwrap();
         let connected = dom.iframe_connection_check(frame);
+        let original = dom.iframe_connection_lifetime(frame);
+        assert_eq!(original.strong_count(), 1);
         for (name, value) in [("srcdoc", "child"), ("src", "/one"), ("src", "/two")] {
             let _ = dom.set_attribute(frame, name, value);
             assert_eq!(dom.iframe_navigable(frame).as_ref(), Some(&first));
@@ -139,6 +141,8 @@ mod tests {
         assert!(dom.iframe_navigable(frame).is_none());
         assert!(dom.append_child(doc, frame));
         assert_ne!(dom.iframe_navigable(frame).unwrap(), first);
+        assert_eq!(original.strong_count(), 0);
+        assert_eq!(dom.iframe_connection_lifetime(frame).strong_count(), 1);
         assert!(!connected());
     }
 

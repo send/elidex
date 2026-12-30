@@ -599,7 +599,7 @@ fn new_pixels_of_the_same_size_keep_layout() {
 
 fn holds(p: &PipelineResult, screen: &Screen) -> bool {
     let last = p.dom.world().get::<&Published>(p.document).unwrap();
-    last.layout_inputs_hold(&p.dom, screen)
+    last.layout_inputs_hold(&p.dom, screen, elidex_layout::LayoutEntry::capture())
 }
 
 /// L8b: each input but the states refuses by itself, without a change of style.
@@ -764,4 +764,82 @@ fn a_checked_kept_layout_disturbs_nothing() {
     );
     assert!(reusable(&p), "initial pass: the duties");
     runs(&mut p, [0, 0], "the first frame", re_render);
+}
+
+#[test]
+fn changing_only_a_float_width_reflows_the_next_blocks_line() {
+    const HTML: &str = "<body><div id=x></div><div id=next><span id=atom></span></div>";
+    const CSS: &str = "body{margin:0;width:100px;font-size:12px;line-height:16px}
+        #x{float:left;width:20px;height:32px} #x:hover{width:40px}
+        #atom{display:inline-block;width:70px;height:16px;vertical-align:top}";
+    fn geometry(p: &PipelineResult) -> [Rect; 2] {
+        let screen = p.dom.screen_geometry().unwrap();
+        ["atom", "next"].map(|id| screen.union_border_boxes(by_id(p, id)).unwrap())
+    }
+    check_off_and_on(|| {
+        let mut p = build_pipeline_interactive(HTML, CSS);
+        ready(&mut p, "initial");
+        let initial = geometry(&p);
+        assert_eq!(initial[0], Rect::new(20., 0., 70., 16.));
+        hover(&mut p);
+        lays_out(&mut p, "wider float");
+        let wide = geometry(&p);
+        assert_eq!(wide[0], Rect::new(0., 32., 70., 16.));
+        assert_eq!(wide[1].size.height, 48.);
+        let fresh = build_pipeline_interactive(HTML, &format!("{CSS} #x{{width:40px}}"));
+        assert_eq!(wide, geometry(&fresh));
+        set_state(&mut p, "x", 0);
+        lays_out(&mut p, "original float");
+        assert_eq!(initial, geometry(&p));
+    });
+}
+
+#[test]
+fn changing_only_a_float_width_rewraps_text_like_a_fresh_document() {
+    const HTML: &str =
+        "<body><div id=x></div><div id=next>aa aa aa aa aa aa aa aa aa aa aa aa</div>";
+    const CSS: &str =
+        "body{margin:0;width:100px;font:16px/20px Arial,Liberation Sans,DejaVu Sans,Noto Sans}
+        #x{float:left;width:20px;height:80px} #x:hover{width:60px}";
+    fn geometry(p: &PipelineResult) -> (Vec<elidex_plugin::Point>, f32) {
+        let starts = p
+            .display_list
+            .ungrouped_items()
+            .filter_map(|item| match item {
+                elidex_render::DisplayItem::Text { glyphs, .. } => Some(glyphs[0].position),
+                _ => None,
+            })
+            .collect();
+        (
+            starts,
+            p.dom
+                .screen_geometry()
+                .unwrap()
+                .union_border_boxes(by_id(p, "next"))
+                .unwrap()
+                .size
+                .height,
+        )
+    }
+    check_off_and_on(|| {
+        let mut p = build_pipeline_interactive(HTML, CSS);
+        ready(&mut p, "initial");
+        let first = geometry(&p);
+        hover(&mut p);
+        lays_out(&mut p, "wider");
+        let wide = geometry(&p);
+        assert!(wide.0.len() > first.0.len() && wide.1 > first.1);
+        assert_eq!(
+            wide,
+            geometry(&build_pipeline_interactive(
+                HTML,
+                &format!("{CSS} #x{{width:60px}}")
+            ))
+        );
+        runs(&mut p, [0, 0], "read again", re_render);
+        assert_eq!(wide, geometry(&p));
+        set_state(&mut p, "x", 0);
+        lays_out(&mut p, "restored");
+        assert_eq!(first, geometry(&p));
+    });
 }

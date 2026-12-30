@@ -52,7 +52,7 @@ pub fn collect_sc_participants(
 ) -> StackingContextLayers {
     let mut layers = StackingContextLayers::new();
     let mut ordered = std::borrow::Cow::Borrowed(children);
-    if parent_display.is_some_and(orders_items) {
+    if parent_display.is_some_and(crate::items::is_item_container) {
         order_items(dom, &mut ordered);
     }
     for &child in ordered.iter() {
@@ -63,6 +63,8 @@ pub fn collect_sc_participants(
             continue;
         }
 
+        let is_sc = style
+            .creates_stacking_context(|| crate::helpers::transformable_box(dom, child, &style));
         if style.position == Position::Static {
             // Non-positioned
             if style.float != Float::None {
@@ -71,10 +73,10 @@ pub fn collect_sc_participants(
                 layers.in_flow_blocks.push(child);
             }
             // Bubble up through non-SC static elements.
-            if !style.creates_stacking_context() {
+            if !is_sc {
                 bubble_up(dom, child, style.display, &mut layers, 0);
             }
-        } else if style.creates_stacking_context() {
+        } else if is_sc {
             classify_by_z(&style, child, &mut layers);
         } else {
             // z-index: auto → Layer 6
@@ -88,13 +90,6 @@ pub fn collect_sc_participants(
     layers.positive_z.sort_by_key(|&e| get_z_index(dom, e));
 
     layers
-}
-
-fn orders_items(display: Display) -> bool {
-    matches!(
-        display,
-        Display::Flex | Display::InlineFlex | Display::Grid | Display::InlineGrid
-    )
 }
 
 // CSS Display 3 §3, Flexbox 1 §4.3 and Grid 1 §6.5. Sort siblings before
@@ -113,23 +108,7 @@ fn order_items(dom: &EcsDom, children: &mut std::borrow::Cow<'_, [Entity]>) {
     }
 }
 
-/// Direct box children for stacking contexts. Preserve the generated pair
-/// around projected content, including when a contents slot is transparent.
-#[must_use]
-pub fn paint_children(dom: &EcsDom, parent: Entity) -> Vec<Entity> {
-    fn direct(dom: &EcsDom, parent: Entity) -> Vec<Entity> {
-        if elidex_form::is_drop_down_select(dom, parent) {
-            Vec::new()
-        } else {
-            crate::positioned::children_with_generated(dom, parent, |child| {
-                is_positioned(dom, child)
-            })
-            .collect()
-        }
-    }
-    let raw = direct(dom, parent);
-    crate::helpers::flatten_with(dom, &raw, 0, direct)
-}
+pub use crate::items::item_children as paint_children;
 
 /// Classify a stacking context entity by z-index into the appropriate layer.
 fn classify_by_z(style: &ComputedStyle, entity: Entity, layers: &mut StackingContextLayers) {
@@ -155,7 +134,7 @@ fn bubble_up(
     if depth >= MAX_ANCESTOR_DEPTH || elidex_form::is_drop_down_select(dom, entity) {
         return;
     }
-    if orders_items(display) {
+    if crate::items::is_item_container(display) {
         let mut children = std::borrow::Cow::Owned(paint_children(dom, entity));
         order_items(dom, &mut children);
         bubble_children(dom, children.iter().copied(), layers, depth);
@@ -187,15 +166,17 @@ fn bubble_children(
             bubble_up(dom, child, style.display, layers, depth + 1);
             continue;
         }
+        let is_sc = style
+            .creates_stacking_context(|| crate::helpers::transformable_box(dom, child, &style));
         if style.position != Position::Static {
-            if style.creates_stacking_context() {
+            if is_sc {
                 classify_by_z(&style, child, layers);
                 // SC isolates — don't descend further.
             } else {
                 layers.layer6.push(child);
                 bubble_up(dom, child, style.display, layers, depth + 1);
             }
-        } else if !style.creates_stacking_context() {
+        } else if !is_sc {
             bubble_up(dom, child, style.display, layers, depth + 1);
         }
     }

@@ -60,7 +60,11 @@ async fn pool_deadline_wakes_without_resource_notification() {
     advance(SECOND).await;
     tokio::task::yield_now().await;
     assert!(count.0.load(Ordering::Relaxed) > 0);
-    expired(next.now_or_never());
+    let Some(Err(error)) = next.now_or_never() else {
+        panic!("expected checkout timeout");
+    };
+    assert_eq!(error.kind, NetErrorKind::Timeout);
+    assert_eq!(error.message, "connection checkout timed out");
     assert_eq!(pool.waiting(), 0);
 }
 
@@ -171,7 +175,7 @@ async fn pool_deadline_excludes_dial_time_from_stream_wait() {
     for elapsed in [9, 10] {
         let mut budget = WaitBudget::new(Some(Time::now() + 60 * SECOND));
         budget.set_wait(30 * SECOND, None);
-        budget.start();
+        budget.start().unwrap();
         advance(20 * SECOND).await;
         budget.leave().unwrap();
         advance(15 * SECOND).await;
@@ -289,4 +293,59 @@ async fn pool_deadline_at_first_stream_closes_unpublished_connection() {
         while tcp.read(&mut buf).await.unwrap() != 0 {}
     })
     .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn image_deadlines_first_and_permit_share_wait_time() {
+    let (_peer, url) = endpoint().await;
+    let pool = make_pool(1, 1);
+    let permit = pool.global_semaphore.acquire().await.unwrap();
+    let flow = streams::Flow::new();
+    flow.publish(0, false);
+    let mut budget = WaitBudget::image(Time::now().into_std());
+    let mut opening = Box::pin(flow.first(&mut budget));
+    assert!(opening.as_mut().now_or_never().is_none());
+    advance(20 * SECOND).await;
+    flow.publish(1, false);
+    opening.now_or_never().unwrap().unwrap();
+    budget.leave().unwrap();
+    advance(12 * SECOND).await;
+    budget.leave().unwrap();
+    assert_eq!(budget.transfer_end(), Some(Time::now() + 18 * SECOND));
+    let mut next = Box::pin(pool.acquire(&url, true, false, &mut budget));
+    assert!(next.as_mut().now_or_never().is_none());
+    advance(10 * SECOND).await;
+    drop(permit);
+    expired(next.now_or_never());
+    assert_eq!(pool.waiting(), 0);
+    assert_eq!(pool.global_semaphore.available_permits(), 1);
+    assert!(pool.pools.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn image_deadlines_dial_returns_both_slots_on_timeout() {
+    let (peer, url) = endpoint().await;
+    let mut pool = make_pool(1, 1);
+    let gate = Arc::new(tokio::sync::Semaphore::new(0));
+    pool.connect_gate = Some(gate.clone());
+    let mut budget = WaitBudget::image(Time::now().into_std());
+    let end = budget.transfer_end().unwrap();
+    let mut dial = Box::pin(pool.acquire(&url, true, false, &mut budget));
+    let _held = tokio::select! {
+        accepted = peer.accept() => accepted.unwrap(),
+        _ = &mut dial => panic!("dial crossed a closed gate")
+    };
+    tokio::time::pause();
+    // A timer registered before pause can wake on the next millisecond tick.
+    let result = tokio::time::timeout_at(end + Duration::from_millis(2), dial)
+        .await
+        .expect("dial exceeded its transfer deadline");
+    assert!(Time::now() >= end);
+    expired(Some(result));
+    tokio::time::resume();
+    assert_eq!(pool.global_semaphore.available_permits(), 1);
+    assert!(pool.pools.lock().unwrap().is_empty());
+    gate.add_permits(2);
+    let _next = bounded(pool.unbounded(&url, true, false)).await.unwrap();
+    pool.release_h1(&url);
 }

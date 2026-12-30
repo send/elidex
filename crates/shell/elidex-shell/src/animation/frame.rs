@@ -347,19 +347,28 @@ impl PipelineResult {
     ) -> Vec<(u64, AnimationEvent)> {
         let mut events = Vec::new();
         let mut empty = Vec::new();
+        let mut last_sample = false;
         for (entity, target) in &mut self.dom.world().query::<(Entity, &mut ActiveAnimations)>() {
             if !super::can_sample(&self.dom, entity, self.document, target) {
                 continue;
             }
             #[cfg(test)]
             super::frame_tests::visit(entity, "tick");
+            let moving = target.needs_frame_sample();
             sample(target, entity.to_bits().get(), &mut events);
+            last_sample |= moving && !target.needs_frame_sample();
             if !target.has_active() && !target.has_transition_history() {
                 empty.push(entity);
             }
         }
         for entity in empty {
             let _ = self.dom.world_mut().remove_one::<ActiveAnimations>(entity);
+        }
+        // While an effect moves, no pass is reused. A pass published before the sample at which
+        // it stops does not hold that sample. The effects of a new document start after its
+        // first pass, and one can be past its end at once.
+        if last_sample {
+            crate::screen::unpublish(&mut self.dom);
         }
         events
     }

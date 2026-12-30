@@ -225,7 +225,7 @@ pub(super) fn get_selection_direction(ctx: &mut NativeContext<'_>, entity: Entit
     let dir = dom
         .world()
         .get::<&FormControlState>(entity)
-        .map(|s| s.selection_direction)
+        .map(|s| s.selection_direction())
         .unwrap_or(SelectionDirection::None);
     let s = match dir {
         SelectionDirection::Forward => "forward",
@@ -246,7 +246,7 @@ pub(super) fn set_selection_direction(
     });
     let dom = ctx.host().dom();
     if let Ok(mut state) = dom.world_mut().get::<&mut FormControlState>(entity) {
-        state.selection_direction = dir;
+        state.set_selection_direction(dir);
     }
 }
 
@@ -288,8 +288,7 @@ pub(super) fn set_selection_range(
     if let Ok(mut state) = dom.world_mut().get::<&mut FormControlState>(entity) {
         let byte_start = utf16_to_byte_offset(&state.value(), start);
         let byte_end = utf16_to_byte_offset(&state.value(), end);
-        state.set_selection(byte_start, byte_end);
-        state.selection_direction = dir;
+        state.set_selection_range(byte_start, byte_end, dir);
     }
     Ok(())
 }

@@ -17,6 +17,11 @@ use crate::wtf16::Wtf16Interner;
 pub struct StringPool(Wtf16Interner);
 
 impl StringPool {
+    #[cfg(all(test, feature = "engine"))]
+    pub(crate) fn simulate_full_pool(&mut self) {
+        self.0.full_for_test = true;
+    }
+
     pub(crate) fn new() -> Self {
         Self(Wtf16Interner::new())
     }

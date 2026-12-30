@@ -1,6 +1,6 @@
-//! `fetch(input, init?)` host global (WHATWG Fetch §5.1).
+//! `fetch(input, init?)` host global (WHATWG Fetch §5.6).
 //!
-//! Routes a JS-level fetch request through the embedding-supplied
+//! Routes a JS-level fetch request through the installed or disconnected
 //! [`elidex_net::broker::NetworkHandle`] (see
 //! `Vm::install_network_handle`) and returns a Promise that
 //! settles when the broker reply lands on a subsequent
@@ -20,11 +20,11 @@
 //!    [`super::super::VmInner::fetch_signal_back_refs`] for O(1)
 //!    prune on broker reply.
 //! 3. The shell event loop later calls `vm.tick_network()`, which
-//!    drains [`elidex_net::broker::NetworkHandle::drain_events`].
+//!    drains [`elidex_net::broker::NetworkHandle::visit_fetches`].
 //!    For each `FetchResponse(id, result)`, the matching entry is
 //!    removed from `pending_fetches`; the Promise is fulfilled with
 //!    a fresh `Response` (success path) or rejected with a
-//!    `TypeError("Failed to fetch: ...")` (broker error / abort).
+//!    `TypeError("Failed to fetch")` (broker error / abort).
 //! 4. Mid-flight `controller.abort()` settles the Promise
 //!    synchronously via [`super::abort::abort_signal`] (see that
 //!    module for the fan-out).  The eventual broker reply for
@@ -35,11 +35,8 @@
 //!
 //! - Request construction follows the same path as `new Request`.
 //!   The fetch binding also converts init.signal and checks for abort.
-//! - Errors map per WHATWG §5.2: network failures / missing
-//!   handle / bad URL / bad body all reject with **`TypeError`**
-//!   (not `DOMException`).  Spec-prescribed text is
-//!   `"Failed to fetch"`; the broker's error message is appended
-//!   for diagnostics.
+//! - Fetch §5.6 #dom-global-fetch step 12.3 rejects a network error
+//!   with a `TypeError`. Broker diagnostics stay internal.
 //! - Response is converted via the VM's existing Response
 //!   scaffolding: new `ObjectKind::Response`, companion `Headers`
 //!   with `Immutable` guard, body bytes in the shared
@@ -62,9 +59,15 @@
 
 #![cfg(feature = "engine")]
 
+mod delivery;
 mod dispatch;
+#[cfg(feature = "compat-webapi")]
+pub(super) use delivery::FilteredResponse;
+#[cfg(feature = "compat-webapi")]
+pub(super) use dispatch::prepare_delivery;
 mod response_install;
 
+pub(super) use delivery::filter_reply;
 pub(super) use response_install::create_response_from_net;
 
 use super::super::natives_promise::reject_with_error;
@@ -74,7 +77,17 @@ use super::super::VmInner;
 use super::blob::reject_promise_sync;
 use super::request_response::{prepare_request, Operation};
 use dispatch::build_net_request;
+pub(super) use dispatch::submit;
 use elidex_dom_api::abort::AbortSignalGraph;
+
+/// The receiver determines how to filter the broker reply.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum FetchDestination {
+    Script(elidex_ecs::Entity),
+    Promise(super::super::value::ObjectId),
+    #[cfg(feature = "compat-webapi")]
+    Xhr(super::xhr::Route),
+}
 
 // ---------------------------------------------------------------------------
 // Registration
@@ -140,35 +153,17 @@ fn native_fetch(
         }
     }
 
-    // Build the broker-level Request.  Any validation failure
-    // settles the Promise directly — no synchronous throw.
-    let (request, cors_meta) = match build_net_request(ctx, prepared) {
-        Ok(pair) => pair,
+    let destination = FetchDestination::Promise(promise);
+    let submission = build_net_request(ctx, prepared)
+        .map(|(request, meta)| submit(ctx.vm, request, meta, destination));
+    let fetch_id = match submission {
+        Ok(id) => id,
         Err(err) => {
             let _ = reject_with_error(ctx.vm, promise, &err);
             return Ok(JsValue::Object(promise));
         }
     };
-
-    // No handle installed → reject immediately.  Matches
-    // `NetworkHandle::disconnected()` semantics for callers that
-    // never wired up a broker.
-    let Some(handle) = ctx.vm.network_handle.clone() else {
-        let err = VmError::type_error("Failed to fetch: no NetworkHandle installed on this VM");
-        let _ = reject_with_error(ctx.vm, promise, &err);
-        return Ok(JsValue::Object(promise));
-    };
-
-    // Async broker dispatch.  Returns a `FetchId` immediately; the
-    // reply lands on a future `vm.tick_network()` invocation.  The
-    // pending Promise is registered in `pending_fetches` so the
-    // tick handler can find it; if `signal` was supplied, the
-    // fetch_id is also added to the abort fan-out so a
-    // `controller.abort()` can route a CancelFetch to the broker
-    // and reject the Promise synchronously.
-    let fetch_id = handle.fetch_async(request);
-    ctx.vm.pending_fetches.insert(fetch_id, promise);
-    ctx.vm.pending_fetch_cors.insert(fetch_id, cors_meta);
+    // Register both signal indices before any script can run.
     if let Some(signal_id) = signal {
         ctx.vm
             .fetch_abort_observers

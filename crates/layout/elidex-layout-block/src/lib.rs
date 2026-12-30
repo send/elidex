@@ -11,9 +11,12 @@ mod dispatch;
 pub mod helpers;
 pub mod inline;
 pub mod intrinsic;
+pub mod items;
+pub mod limit;
 mod no_probe;
 pub mod paint_order;
 pub mod positioned;
+pub mod slice;
 pub mod source_progress;
 pub mod table_parts;
 

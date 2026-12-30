@@ -26,6 +26,7 @@ use std::cell::{Cell, RefCell};
 mod checks;
 mod counts;
 mod grid_item;
+mod indent;
 mod no_wrap;
 mod no_wrap_ancestor;
 mod values_a;

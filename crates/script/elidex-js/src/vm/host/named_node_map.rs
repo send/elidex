@@ -189,14 +189,18 @@ fn native_nnm_length_get(
     let (_, owner) = require_named_node_map_receiver(ctx, this, "length")?;
     // Post-unbind access returns `0` — `HostData::dom()` would
     // otherwise assert `is_bound()` and panic.
-    let count = ctx.host_if_bound().map_or(0, |host| {
+    let count = attribute_count_if_bound(ctx, owner);
+    #[allow(clippy::cast_precision_loss)]
+    Ok(JsValue::Number(count as f64))
+}
+
+pub(super) fn attribute_count_if_bound(ctx: &mut NativeContext<'_>, owner: Entity) -> usize {
+    ctx.host_if_bound().map_or(0, |host| {
         host.dom()
             .world()
             .get::<&Attributes>(owner)
             .map_or(0, |a| a.len())
-    });
-    #[allow(clippy::cast_precision_loss)]
-    Ok(JsValue::Number(count as f64))
+    })
 }
 
 // -------------------------------------------------------------------------

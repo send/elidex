@@ -327,3 +327,197 @@ fn long_line_shapes_linear_bytes() {
         }
     }
 }
+
+#[test]
+fn line_band_descent_never_repeats_a_step_or_measurement() {
+    use crate::block::float::{FloatContext, FloatFrame};
+    use crate::inline::{atomic::ATOMIC_LAYOUTS, measure::PACK_BYTES, pack::beside::TOTALS};
+    use std::cell::{Cell, RefCell};
+    const STEPS: usize = 8;
+    let db = FontDatabase::from_fixture(include_bytes!(
+        "../../../../../../text/elidex-shaping/tests/fixtures/kana.ttf"
+    ));
+    let text = "あ".repeat(1000);
+    let mut dom = EcsDom::new();
+    let parent = dom.create_element_ownerless_fixture("p", Attributes::default());
+    let atom = dom.create_element_ownerless_fixture("span", Attributes::default());
+    let key = dom.create_text_ownerless_fixture(&text);
+    dom.world_mut()
+        .insert_one(
+            parent,
+            ComputedStyle {
+                font_family: vec!["Kana".into()],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    dom.world_mut()
+        .insert_one(
+            atom,
+            ComputedStyle {
+                display: Display::InlineBlock,
+                width: Dimension::Length(90.),
+                height: Dimension::Length(16.),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert!(dom.append_child(parent, atom));
+    assert!(dom.append_child(parent, key));
+    let ctx = RefCell::new(FloatContext::default());
+    let frame = FloatFrame::new(&ctx);
+    let mut ordinary = None;
+    for stair in [false, true] {
+        if stair {
+            for y in 0..STEPS {
+                ctx.borrow_mut().place_float(
+                    elidex_plugin::Float::Left,
+                    70.,
+                    16.,
+                    f32::from(u16::try_from(y).unwrap()) * 16.,
+                    [0., 100.],
+                );
+            }
+        }
+        TOTALS.with(|n| n.set((0, 0, 0)));
+        PACK_BYTES.with(|n| n.set(0));
+        ATOMIC_LAYOUTS.with(|n| n.set(0));
+        let result = crate::inline::layout_with_floats(
+            &mut dom,
+            &[atom, key],
+            100.,
+            Some(100.),
+            parent,
+            None,
+            None,
+            Point::ZERO,
+            &env(&db),
+            None,
+            Some(frame),
+        );
+        let (lines, steps, drops) = TOTALS.with(Cell::get);
+        assert_eq!(ATOMIC_LAYOUTS.with(Cell::get), 1);
+        assert_eq!(lines, result.line_count);
+        assert_eq!(drops, if stair { STEPS } else { 0 });
+        let observed = (lines, steps, PACK_BYTES.with(Cell::get));
+        assert_eq!(observed, *ordinary.get_or_insert(observed));
+    }
+}
+
+#[test]
+fn line_band_staircase_takes_at_most_two_steps_per_box() {
+    use crate::block::float::{FloatContext, FloatFrame};
+    use crate::inline::pack::beside::TOTALS;
+    use std::cell::RefCell;
+    const W: u16 = 64;
+    let width = f32::from(W);
+    let db = FontDatabase::from_fixtures(&[], "");
+    let mut dom = EcsDom::new();
+    let parent = dom.create_element_ownerless_fixture("p", Attributes::default());
+    dom.world_mut()
+        .insert_one(parent, ComputedStyle::default())
+        .unwrap();
+    let mut children = Vec::new();
+    for i in 0..W {
+        let atom = dom.create_element_ownerless_fixture("span", Attributes::default());
+        dom.world_mut()
+            .insert_one(
+                atom,
+                ComputedStyle {
+                    display: Display::InlineBlock,
+                    width: Dimension::Length(1.),
+                    height: Dimension::Length(if i == 0 { 16. } else { 20. + f64::from(i) }),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert!(dom.append_child(parent, atom));
+        children.push(atom);
+    }
+    let ctx = RefCell::new(FloatContext::default());
+    ctx.borrow_mut().place_float(
+        elidex_plugin::Float::Left,
+        width - 1.,
+        10000.,
+        20.,
+        [0., width],
+    );
+    TOTALS.set((0, 0, 0));
+    let result = crate::inline::layout_with_floats(
+        &mut dom,
+        &children,
+        width,
+        Some(width),
+        parent,
+        None,
+        None,
+        Point::ZERO,
+        &env(&db),
+        None,
+        Some(FloatFrame::new(&ctx)),
+    );
+    assert_eq!(result.line_count, usize::from(W));
+    let (lines, steps, drops) = TOTALS.get();
+    assert_eq!((lines, drops), (usize::from(W), 0));
+    assert!(steps <= 2 * usize::from(W));
+}
+
+#[test]
+fn float_band_regression_counts_both_accepted_heights_before_wrap() {
+    use crate::block::float::{FloatContext, FloatFrame};
+    use elidex_plugin::{LineHeight, WhiteSpace};
+    let db = FontDatabase::from_fixture(include_bytes!(
+        "../../../../../../text/elidex-shaping/tests/fixtures/kana.ttf"
+    ));
+    let mut dom = EcsDom::new();
+    let mut make = |style: ComputedStyle| {
+        let node = dom.create_element_ownerless_fixture("span", Attributes::default());
+        dom.world_mut().insert_one(node, style).unwrap();
+        node
+    };
+    let parent = make(ComputedStyle::default());
+    let group = make(ComputedStyle {
+        white_space: WhiteSpace::NoWrap,
+        ..Default::default()
+    });
+    let normal = make(ComputedStyle {
+        font_family: vec!["Kana".into()],
+        line_height: LineHeight::Px(16.),
+        ..Default::default()
+    });
+    let atomic = |w, h| ComputedStyle {
+        display: Display::InlineBlock,
+        width: Dimension::Length(w),
+        height: Dimension::Length(h),
+        ..Default::default()
+    };
+    let short = make(atomic(10., 32.));
+    let tall = make(atomic(200., 48.));
+    let text = dom.create_text_ownerless_fixture("あ あ");
+    for (p, c) in [
+        (parent, group),
+        (group, normal),
+        (normal, text),
+        (group, short),
+        (parent, tall),
+    ] {
+        assert!(dom.append_child(p, c));
+    }
+    let ctx = std::cell::RefCell::new(FloatContext::default());
+    ctx.borrow_mut()
+        .place_float(elidex_plugin::Float::Left, 20., 100., 0., [0., 200.]);
+    let result = crate::inline::layout_with_floats(
+        &mut dom,
+        &[group, tall],
+        200.,
+        Some(200.),
+        parent,
+        None,
+        None,
+        Point::ZERO,
+        &env(&db),
+        None,
+        Some(FloatFrame::new(&ctx)),
+    );
+    assert_eq!(result.line_count, 2);
+}

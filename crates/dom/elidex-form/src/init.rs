@@ -130,9 +130,6 @@ fn apply_element_state_flags(dom: &mut EcsDom, entity: Entity, state: &FormContr
     if state.disabled {
         elem_state.insert(ElementState::DISABLED);
     }
-    if state.checked {
-        elem_state.insert(ElementState::CHECKED);
-    }
     if state.required {
         elem_state.insert(ElementState::REQUIRED);
     }

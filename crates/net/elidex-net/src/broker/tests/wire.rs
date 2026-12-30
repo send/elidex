@@ -61,7 +61,7 @@ async fn receive(requester: &NetworkHandle, id: FetchId) -> Result<crate::Respon
         panic!("expected fetch response");
     };
     assert_eq!(received, id);
-    result
+    result.map_err(|failure| failure.to_string())
 }
 
 #[tokio::test]
@@ -79,7 +79,7 @@ async fn broker_delivers_the_serialized_request_to_its_origin_and_reply_to_its_c
     });
     let head = read_head(&mut stream).await;
     stream
-        .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
+        .write_all(b"HTTP/1.1 200 Via broker\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
         .await
         .unwrap();
     assert_eq!(head[0], "GET /item?q=1 HTTP/1.1");
@@ -88,6 +88,7 @@ async fn broker_delivers_the_serialized_request_to_its_origin_and_reply_to_its_c
         .any(|line| line.eq_ignore_ascii_case("host: first.example.test:8443")));
     let response = receive(&requester, id).await.unwrap();
     assert_eq!(response.status, 200);
+    assert_eq!(response.status_message.as_ref(), b"Via broker");
     assert_eq!(response.body.as_ref(), b"ok");
     broker.shutdown();
     for handle in [requester, other] {
@@ -222,6 +223,11 @@ async fn redirect_chain(
     let result = receive(&requester, id).await;
     broker.shutdown();
     assert_eq!(result.is_ok(), allowed, "{hosts:?}");
+    if let Ok(response) = result {
+        let sanitized: Vec<_> = urls.iter().map(crate::display_url).collect();
+        assert_eq!(response.url_list, sanitized);
+        assert_eq!(response.url, *sanitized.last().unwrap());
+    }
     for (i, peer) in peers.into_iter().rev().enumerate() {
         let received = tokio::time::timeout(TIMEOUT, peer).await.unwrap().unwrap();
         assert_eq!(
@@ -247,7 +253,7 @@ async fn fetch_redirect_response_tainting() {
 async fn fetch_redirect_step_9() {
     use crate::RedirectMode::Follow;
     use crate::RequestMode::{Cors, NoCors};
-    redirect_chain(Cors, Follow, &["a", "user@a"], true, true).await;
+    redirect_chain(Cors, Follow, &["a", "user:secret@a"], true, true).await;
     redirect_chain(NoCors, Follow, &["a", "user@b"], true, true).await;
     redirect_chain(Cors, Follow, &["a", "user@b"], false, true).await;
 }
@@ -269,8 +275,8 @@ async fn fetch_redirect_script_modes() {
     redirect_case(SameOrigin, crate::RedirectMode::Follow, &["a", "b"], false).await;
 }
 
-async fn redirected_options(cached: bool) {
-    use crate::preflight::{PreflightAllowance, PreflightCacheKey};
+#[tokio::test]
+async fn fetch_redirect_preflight_entry() {
     let client = scripted_client();
     let first = Url::parse("https://a.example.test/").unwrap();
     let last = Url::parse("https://b.example.test/").unwrap();
@@ -282,22 +288,6 @@ async fn redirected_options(cached: bool) {
         origin: Some(elidex_plugin::SecurityOrigin::from_url(&first)),
         ..Default::default()
     };
-    if cached {
-        let key = PreflightCacheKey::from_request(&Request {
-            url: last.clone(),
-            ..request.clone()
-        })
-        .unwrap();
-        client.preflight_cache().store(
-            key,
-            PreflightAllowance {
-                allowed_methods: vec!["PUT".into()],
-                allowed_headers: vec![],
-                allow_credentials: false,
-                max_age: Duration::from_mins(1),
-            },
-        );
-    }
     let redirect = format!("HTTP/1.1 307 Temporary Redirect\r\nLocation: {last}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
     let options = "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\n\
                    Access-Control-Allow-Methods: PUT\r\nConnection: close\r\n\r\n";
@@ -331,13 +321,7 @@ async fn redirected_options(cached: bool) {
 }
 
 #[tokio::test]
-async fn fetch_redirect_preflight_entry() {
-    redirected_options(true).await;
-    redirected_options(false).await;
-}
-
-#[tokio::test]
-async fn fetch_redirect_preflight_lists_and_reuse() {
+async fn fetch_redirect_preflight_lists() {
     let client = scripted_client();
     let first = Url::parse("https://a.example.test/").unwrap();
     let last = Url::parse("https://b.example.test/").unwrap();
@@ -383,25 +367,25 @@ async fn fetch_redirect_preflight_lists_and_reuse() {
                 .status,
             200
         );
-        let key = crate::preflight::PreflightCacheKey::from_request(&next).unwrap();
-        let entry = client.preflight_cache().lookup(&key).unwrap();
-        assert_eq!(entry.allowed_headers, ["*"]);
-        assert!(!entry.allow_credentials);
         assert!(start.await.unwrap().unwrap().starts_with("PUT "));
         assert!(probe.await.unwrap().unwrap().starts_with("OPTIONS "));
         assert!(actual.await.unwrap().unwrap().starts_with("PUT "));
     }
-    let cached = tokio::time::timeout(TIMEOUT, async {
-        let cached = tokio::spawn(serve_once(
+    tokio::time::timeout(TIMEOUT, async {
+        let actual = tokio::spawn(serve_once(
             client.transport.script_http1(&last, false).await,
             ok,
         ));
+        let probe = tokio::spawn(serve_once(
+            client.transport.script_http1(&last, false).await,
+            options,
+        ));
         assert_eq!(client.send(next).await.unwrap().status, 200);
-        cached.await.unwrap()
+        assert!(probe.await.unwrap().unwrap().starts_with("OPTIONS "));
+        assert!(actual.await.unwrap().unwrap().starts_with("PUT "));
     })
     .await
     .unwrap();
-    assert!(cached.unwrap().starts_with("PUT "));
 }
 
 #[tokio::test]
@@ -612,3 +596,5 @@ async fn cors_redirect_uses_original_include_for_connection_selection() {
     assert_eq!(result.unwrap().status, 200);
     assert!(selected);
 }
+
+mod image_deadlines;

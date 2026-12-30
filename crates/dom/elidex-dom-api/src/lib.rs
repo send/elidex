@@ -88,7 +88,7 @@ pub use document_environment::{
     top_level_creation_url, url_is_potentially_trustworthy,
 };
 pub use element::document_base::{
-    api_base_url, compute_frozen_url, initialize_base_url_for_document, set_about_base_url,
+    api_base_url, finish_parsed_document, initialize_base_url_for_document, set_about_base_url,
     BaseUrlMaintainer,
 };
 pub use element::href_accessor::{
@@ -106,7 +106,7 @@ pub use element::{
     DatasetKeys, DatasetSet, GetAttribute, GetAttributeNames, GetBoundingClientRect, GetClassName,
     GetClientHeight, GetClientLeft, GetClientRects, GetClientTop, GetClientWidth, GetId,
     GetInnerHtml, GetOffsetHeight, GetOffsetLeft, GetOffsetParent, GetOffsetTop, GetOffsetWidth,
-    GetScrollHeight, GetScrollLeft, GetScrollTop, GetScrollWidth, HasAttribute,
+    GetScrollHeight, GetScrollLeft, GetScrollTop, GetScrollWidth, HasAttribute, HasAttributes,
     InsertAdjacentElement, InsertAdjacentHtml, InsertAdjacentText, InsertBefore, OptionsAdd,
     OptionsRemove, OptionsSetIndex, OptionsSetLength, RemoveAttribute, RemoveChild, ReplaceChild,
     ScrollIntoView, SerializeOptions, SetAttribute, SetClassName, SetId, SetInnerHtml,

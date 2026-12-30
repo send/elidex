@@ -414,3 +414,163 @@ fn abort_err_does_not_skip_dependents() {
         "d1.aborted && d2.aborted && c.signal.aborted && ran1 && ran2;"
     ));
 }
+
+#[test]
+fn any_keeps_abort_callbacks_through_source_dispatch_gc() {
+    let mut vm = new_vm();
+    let collect = vm.inner.create_native_function("collect", |ctx, _, _| {
+        ctx.vm.collect_garbage();
+        Ok(JsValue::Boolean(true))
+    });
+    vm.set_global("collect", JsValue::Object(collect));
+    vm.eval(
+        r"
+        globalThis.c = new AbortController();
+        globalThis.hits = 0;
+        c.signal.onabort = () => { globalThis.collected = collect(); };
+        (() => {
+            const d = AbortSignal.any([new AbortController().signal, c.signal]);
+            d.onabort = () => hits += 100;
+            d.onabort = () => { if (d.aborted) hits++; };
+            AbortSignal.any([c.signal]).addEventListener('abort', () => hits++);
+        })();
+    ",
+    )
+    .unwrap();
+    vm.inner.collect_garbage();
+    assert_eq!(vm.inner.abort_signal_states.len(), 3);
+    assert!(eval_bool(
+        &mut vm,
+        "c.abort(); c.abort(); collected && hits === 2"
+    ));
+    vm.inner.collect_garbage();
+    assert_eq!(vm.inner.abort_signal_states.len(), 1);
+}
+
+#[test]
+fn timeout_dependency_reactivates_weak_map_and_another_dependency() {
+    let mut vm = new_vm();
+    vm.eval(
+        r"
+        globalThis.m = new WeakMap();
+        globalThis.hit = 0;
+        (() => {
+            const d = AbortSignal.any([AbortSignal.any([AbortSignal.timeout(0)])]);
+            const c = new AbortController();
+            m.set(d, c);
+            d.onabort = function () { m.get(this).abort(); };
+            AbortSignal.any([c.signal]).onabort = () => hit++;
+        })();
+    ",
+    )
+    .unwrap();
+    vm.inner.collect_garbage();
+    assert_eq!(
+        vm.inner.abort_signal_states.len(),
+        4,
+        "flattened intermediate dies"
+    );
+    vm.inner
+        .drain_timers(Instant::now() + Duration::from_millis(10));
+    assert!(eval_bool(&mut vm, "hit === 1"));
+}
+
+#[test]
+fn any_keeps_bound_removal_until_abort_or_explicit_detach() {
+    let mut vm = new_vm();
+    vm.eval(
+        r"
+        globalThis.c = new AbortController();
+        globalThis.t = new EventTarget();
+        globalThis.f = () => globalThis.hit = true;
+        globalThis.hit = false;
+        t.addEventListener('x', f, {signal: AbortSignal.any([c.signal])});
+        t.addEventListener('y', f, {signal: AbortSignal.any([c.signal])});
+        t.removeEventListener('y', f);
+    ",
+    )
+    .unwrap();
+    vm.inner.collect_garbage();
+    assert_eq!(vm.inner.abort_signal_states.len(), 2);
+    assert!(eval_bool(
+        &mut vm,
+        "c.abort(); t.dispatchEvent(new Event('x')); !hit"
+    ));
+    assert!(vm.inner.abort_listener_back_refs.is_empty());
+}
+
+#[test]
+fn any_does_not_keep_isolated_cycles_or_unobserved_dependents() {
+    let mut vm = new_vm();
+    vm.eval(
+        r"
+        globalThis.c = new AbortController();
+        (() => {
+            const a = new AbortController();
+            const d = AbortSignal.any([a.signal]);
+            d.onabort = () => a.abort(d);
+            const empty = AbortSignal.any([]);
+            empty.onabort = () => empty.aborted;
+            AbortSignal.any([c.signal]).addEventListener('other', () => {});
+            const detached = AbortSignal.any([c.signal]);
+            detached.onabort = () => detached.aborted;
+            detached.onabort = null;
+        })();
+    ",
+    )
+    .unwrap();
+    vm.inner.collect_garbage();
+    assert_eq!(vm.inner.abort_signal_states.len(), 1);
+    assert!(vm.inner.vm_event_listeners.is_empty());
+}
+
+// A once listener has already left the target list, but its id is still
+// resolvable until the driver prunes it after the callback's checkpoint.
+fn check_once_slot(
+    ctx: &mut NativeContext<'_>,
+    _this: JsValue,
+    _args: &[JsValue],
+) -> Result<JsValue, VmError> {
+    ctx.vm.collect_garbage();
+    let host = ctx.vm.host_data.as_ref().unwrap();
+    let id = *host.listener_store.keys().next().expect("before prune");
+    let callback = host.get_listener(id).unwrap();
+    assert!(ctx.vm.objects[callback.0 as usize].is_some());
+    Ok(JsValue::Boolean(true))
+}
+
+#[test]
+fn once_slot_survives_getter_call_and_microtask_gc() {
+    for listener in ["run", "{get handleEvent() { checkSlot(); return run; }}"] {
+        let mut vm = new_vm();
+        let check = vm
+            .inner
+            .create_native_function("checkSlot", check_once_slot);
+        vm.set_global("checkSlot", JsValue::Object(check));
+        vm.eval(&format!(
+            r"
+            globalThis.ran = false;
+            globalThis.checkpoint = () => globalThis.ran = checkSlot();
+            (() => {{
+                function run() {{
+                    checkSlot();
+                    queueMicrotask(checkpoint);
+                    throw 'test';
+                }}
+                AbortSignal.timeout(0).addEventListener('abort', {listener}, {{once:true}});
+            }})();
+        "
+        ))
+        .unwrap();
+        vm.inner
+            .drain_timers(Instant::now() + Duration::from_millis(10));
+        assert!(eval_bool(&mut vm, "ran"));
+        assert!(vm
+            .inner
+            .host_data
+            .as_ref()
+            .unwrap()
+            .listener_store
+            .is_empty());
+    }
+}

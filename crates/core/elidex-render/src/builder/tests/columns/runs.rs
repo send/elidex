@@ -366,8 +366,8 @@ fn a_fixed_box_in_a_broken_box_with_an_identity_transform() {
     };
     let [x, p] = ["X", "P"].map(|name| page.named(name));
     assert_eq!([3.0, 21.0, 23.0].map(hit), [Some(x), Some(x), Some(p)]);
-    // A box that is whole paints it as if the viewport contained it.
-    let want = "no clip: P 0,-3 200x60; t 0: -3 17 37; X 5,5 20x20;";
+    // The same in a box that is whole.
+    let want = "no clip: P 0,-3 200x60; t 0: -3 17 37; X 5,2 20x20;";
     assert_eq!(painted(&laid_out(3)), [want]);
 }
 
@@ -492,5 +492,90 @@ fn shared_inline_opacity_preserves_text_positions() {
         let opaque = positions("");
         assert_eq!(opaque.len(), 3);
         assert_eq!(positions("opacity:.5"), opaque);
+    }
+}
+
+/// CSS Transforms 1 #transformable-element. A positioned span paints its
+/// own background but only the transform of the containing block applies.
+#[test]
+fn transforms_on_inline_boxes() {
+    let css = "position:relative;transform-origin:0 0;transform:scale(2)";
+    let check = |page: Page, width| {
+        let painted = page.paint();
+        let item = painted.iter().find(|item| item.what == "X").unwrap();
+        assert_eq!(rect(item.rect), format!("0,0 {width}x{width}"));
+        assert_eq!(page.hit(10., 10.), "X");
+        assert_eq!(page.hit(30., 10.) == "X", width == 40);
+    };
+    let plain = || span("X", css, text("11"));
+    check(Page::laid_out("", plain()), 20);
+    check(Page::laid_out(css, plain()), 40);
+    check(Page::laid_out("", atomic("X", css, Tree::new())), 40);
+    check(
+        Page::laid_out(
+            "",
+            node(
+                "img",
+                "X",
+                "display:inline;position:relative;transform-origin:0 0;transform:scale(2)",
+                Tree::new(),
+            ),
+        ),
+        40,
+    );
+    let content = [plain(), text("\n"), lines(9)].concat();
+    check(Page::laid_out(&filled(2), p(CLIPS, content)), 20);
+}
+
+#[test]
+fn ordinary_inline_transform_does_not_isolate_positioned_children() {
+    let square = "position:absolute;left:0;top:0;width:20px;height:20px";
+    for (effect, top) in [
+        ("transform:scale(1)", "X"),
+        ("perspective:100px", "X"),
+        ("will-change:transform", "X"),
+        ("will-change:perspective,opacity", "Y"),
+        ("transform:scale(1);opacity:0.8", "Y"),
+    ] {
+        let x = div("X", &format!("{square};z-index:2"), Tree::new());
+        let inline = span(
+            "P",
+            &format!("position:relative;{effect}"),
+            [text("1"), x].concat(),
+        );
+        let y = div("Y", &format!("{square};z-index:1"), Tree::new());
+        let page = Page::laid_out("position:relative", [inline, y].concat());
+        let painted = page.paint();
+        let last = painted
+            .iter()
+            .rev()
+            .find(|item| item.what == "X" || item.what == "Y")
+            .unwrap();
+        assert_eq!(last.what, top, "{effect}");
+        assert_eq!(page.hit(5., 5.), top, "{effect}");
+    }
+}
+
+#[test]
+fn transformed_inline_button_contains_positioned_children() {
+    for position in ["absolute", "fixed"] {
+        let css = format!("position:{position};left:0;top:0;width:20px;height:20px");
+        let x = div("X", &css, Tree::new());
+        let button = node(
+            "button",
+            "P",
+            "display:inline;margin-left:80px;padding:0;border:0;transform:translateX(0)",
+            [text("1"), x].concat(),
+        );
+        let mut page = Page::new(&div("M", "", button));
+        let p = page.named("P");
+        let control =
+            elidex_form::FormControlState::from_element("button", &Attributes::default()).unwrap();
+        page.dom.world_mut().insert_one(p, control).unwrap();
+        page.lay_out();
+        let painted = page.paint();
+        let x = painted.iter().find(|item| item.what == "X").unwrap();
+        assert_eq!(rect(x.rect), "80,0 20x20", "{position}");
+        assert_eq!(page.hit(85., 5.), "X", "{position}");
     }
 }

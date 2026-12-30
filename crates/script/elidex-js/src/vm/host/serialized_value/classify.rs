@@ -66,6 +66,7 @@ pub(in crate::vm::host) fn classify(kind: &ObjectKind) -> CloneKind {
         | ObjectKind::NativeFunction(_)
         | ObjectKind::BoundFunction { .. }
         | ObjectKind::ThisEnvironment(..)
+        | ObjectKind::PrivateName { .. }
         | ObjectKind::ReadableStreamStartStep { .. }
         | ObjectKind::ReadableStreamPullStep { .. }
         | ObjectKind::ReadableStreamCancelStep { .. } => CloneKind::Unclonable("Function"),
@@ -148,6 +149,8 @@ pub(in crate::vm::host) fn classify(kind: &ObjectKind) -> CloneKind {
         // attribute); both throw DataCloneError (StructuredSerializeInternal step 21).
         ObjectKind::DomParser => CloneKind::Unclonable("DOMParser"),
         ObjectKind::XmlSerializer => CloneKind::Unclonable("XMLSerializer"),
+        // DOM §2.7 EventTarget has no [Serializable] declaration.
+        ObjectKind::EventTarget => CloneKind::Unclonable("EventTarget"),
         // CSSOM-View §4.3 — `Screen` is a live per-window singleton, not
         // [Serializable]; StructuredSerializeInternal step 21 throws DataCloneError. Without
         // this arm the accessor-only Ordinary object would clone to `{}`
@@ -250,6 +253,8 @@ pub(in crate::vm::host) fn classify(kind: &ObjectKind) -> CloneKind {
         // with StructuredSerializeInternal step 21.
         ObjectKind::WebSocket => CloneKind::Unclonable("WebSocket"),
         ObjectKind::EventSource => CloneKind::Unclonable("EventSource"),
+        #[cfg(feature = "compat-webapi")]
+        ObjectKind::Xhr(_) => CloneKind::Unclonable("XMLHttpRequest"),
         // D-17 `#11-custom-elements-vm` — `CustomElementRegistry` is a
         // per-realm singleton (HTML §4.13.4); cloning would require
         // duplicating registered constructor `ObjectId`s + the

@@ -207,3 +207,16 @@ fn the_update_after_a_refused_prompt_calls_the_observer() {
     assert_eq!(take_updates(&mut state).0, 1);
     assert_eq!(number(&mut state.pipeline, "n"), 2.0);
 }
+
+#[test]
+fn bounding_rect_is_local_to_the_child_viewport() {
+    let (mut state, _browser) = page(
+        r#"<iframe id=f style="margin-left:100px; transform:scale(2)"
+            srcdoc="<body style='margin:0'><div id=d style='width:20px;height:10px'></div>"></iframe>"#,
+    );
+    eval(
+        child(&mut state, "f"),
+        "const rect = document.getElementById('d').getBoundingClientRect();
+         if (rect.x !== 0 || rect.width !== 20) throw Error('wrong viewport')",
+    );
+}

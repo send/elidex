@@ -806,3 +806,46 @@ fn no_microtask_runs_between_listeners_of_a_dispatch_made_by_script() {
     );
     assert_eq!(log, "a,b,end");
 }
+
+#[test]
+fn closed_slot_snapshot_survives_gc_and_exception() {
+    let mut vm = Vm::new();
+    let mut session = SessionCore::new();
+    let mut dom = EcsDom::new();
+    build_simple_tree(&mut vm, &mut session, &mut dom);
+    super::tests_eval_result_root_gc::install_arm_gc(&mut vm);
+    let out = vm
+        .eval(
+            r"
+        const h=document.createElement('div'), x=document.createTextNode('hello');
+        const r=h.attachShadow({mode:'closed'}), s=document.createElement('slot');
+        body.appendChild(h); r.appendChild(s); h.appendChild(x);
+        const e=new Event('check',{bubbles:true}), log=[];
+        let saved;
+        s.addEventListener('check',ev=>{
+            saved=ev.composedPath();
+            ev.composedPath().length=0;
+            __armGc();
+            globalThis.probe={};
+            throw Error('listener');
+        });
+        r.addEventListener('check',ev=>log.push(ev.composedPath()[1]===s));
+        h.addEventListener('check',ev=>log.push(ev.composedPath()[1]===h));
+        x.dispatchEvent(e);
+        log.push(e.composedPath().length,saved[0]===x,saved[1]===s);
+        h.dispatchEvent(e);
+        log.push(e.composedPath().length);
+        log.join(',');
+    ",
+        )
+        .unwrap();
+    let JsValue::String(id) = out else {
+        panic!("expected log")
+    };
+    assert_eq!(
+        vm.inner.strings.get_utf8(id),
+        "true,true,0,true,true,false,0"
+    );
+    assert!(!vm.inner.force_gc_before_next_alloc);
+    vm.unbind();
+}

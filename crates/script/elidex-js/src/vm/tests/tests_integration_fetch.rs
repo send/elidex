@@ -43,7 +43,10 @@ fn json_response(url: &str, body: &'static str) -> NetResponse {
         url: parsed.clone(),
         version: HttpVersion::H1,
         url_list: vec![parsed],
+        encoded_size: None,
+        status_message: std::borrow::Cow::Borrowed(&[]),
         is_redirect_tainted: false,
+        checked_cors: None,
     }
 }
 
@@ -422,7 +425,10 @@ fn fetch_response_headers_go_through_normalisation() {
         url: parsed.clone(),
         version: HttpVersion::H1,
         url_list: vec![parsed],
+        encoded_size: None,
+        status_message: std::borrow::Cow::Borrowed(&[]),
         is_redirect_tainted: false,
+        checked_cors: None,
     };
     let mut vm = mock_vm(vec![(url, Ok(response))]);
     vm.eval(
@@ -531,6 +537,11 @@ fn fetch_unhandled_rejection_drained_by_vm() {
     let mut vm = Vm::new();
     vm.eval("globalThis.p = fetch('http://example.com/no-handle');")
         .unwrap();
+    assert!(vm.has_deliveries());
+    vm.tick_network();
+    // HTML §8.1.4.7 queues the notification task at the network
+    // checkpoint. Reporting runs when the host drains that task.
+    vm.inner.settle_tasks_and_reactions();
     let JsValue::Object(id) = vm.get_global("p").expect("p must be defined") else {
         panic!("p must be a Promise Object");
     };
@@ -613,10 +624,33 @@ fn fetch_rejects_null_headers() {
 }
 
 #[test]
+fn fetch_method_selection_for_request_mode() {
+    let mut vm = mock_vm(vec![]);
+    vm.eval(r"
+        const url = 'http://example.com/';
+        const init = {mode:'no-cors'};
+        const base = new Request(url,{method:'PUT'});
+        const methods = ['get','head','post'].map(method=>new Request(url,{mode:'no-cors',method}).method);
+        globalThis.valid = methods.join(',') === 'GET,HEAD,POST';
+        try { new Request(base,init); } catch (e) { globalThis.inherited = e instanceof TypeError; }
+        fetch(url,{mode:'no-cors',method:'patch'}).catch(e=>{globalThis.rejected=e instanceof TypeError;});
+    ").unwrap();
+    drain_fetch_replies(&mut vm);
+    assert!(vm
+        .inner
+        .network_handle
+        .as_ref()
+        .unwrap()
+        .drain_recorded_requests()
+        .is_empty());
+    for key in ["valid", "inherited", "rejected"] {
+        assert_eq!(vm.get_global(key), Some(JsValue::Boolean(true)), "{key}");
+    }
+}
+
+#[test]
 fn request_method_canonical_uppercase_is_normalised() {
-    // WHATWG Fetch §5.3 step 24: a case-insensitive match against
-    // the seven canonical methods is uppercased to the canonical
-    // form.  `get` → `"GET"`, `post` → `"POST"`, etc.
+    // Fetch §2.2.1 normalizes six methods, including POST.
     let mut vm = Vm::new();
     vm.eval(
         "globalThis.m = ''; \
@@ -631,13 +665,34 @@ fn request_method_canonical_uppercase_is_normalised() {
 }
 
 #[test]
+fn normalize_method_preserves_patch_in_request_and_outbound_fetch() {
+    let mut vm = Vm::new();
+    let url = url::Url::parse("http://example.com/").unwrap();
+    vm.inner.navigation.current_url = url.clone();
+    let handle = Rc::new(NetworkHandle::mock_with_responses(vec![(
+        url,
+        Ok(json_response("http://example.com/", "ok")),
+    )]));
+    vm.install_network_handle(Rc::clone(&handle));
+    vm.eval(
+        r#"
+        globalThis.m = new Request("http://example.com/", {method: "PaTcH"}).method;
+        fetch("http://example.com/", {method: "patch"});
+    "#,
+    )
+    .unwrap();
+    let Some(JsValue::String(id)) = vm.get_global("m") else {
+        panic!("expected method")
+    };
+    assert_eq!(vm.get_string(id), "PaTcH");
+    let sent = handle.drain_recorded_requests();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].method, "patch");
+}
+
+#[test]
 fn request_method_unknown_extension_preserves_case() {
-    // WHATWG Fetch §5.3 step 24 only canonicalises the seven
-    // byte-case-insensitive methods.  Unknown tokens (WebDAV's
-    // `MKCOL`, custom RPC verbs like `CustomOperation`) must
-    // pass through *verbatim* without uppercasing.  Regression:
-    // before R6, `{method: 'CustomOperation'}` stored the
-    // all-uppercase `CUSTOMOPERATION`, diverging from browsers.
+    // Fetch §2.2.1 preserves extension method spelling.
     let mut vm = Vm::new();
     vm.eval(
         "globalThis.m1 = ''; \
@@ -906,4 +961,27 @@ fn request_init_detach_during_conversion() {
         vm.get_global("empty"),
         Some(JsValue::Boolean(true))
     ));
+}
+
+#[test]
+fn body_init_fetch_stream_rejection_precedes_string_and_dictionary_getters() {
+    let mut vm = mock_vm(vec![]);
+    vm.eval(
+        r"
+        const url = 'http://example.com/';
+        const stream = new ReadableStream();
+        globalThis.reads = 0;
+        stream.toString = () => { reads++; return 'unexpected'; };
+        const init = {body: stream, get cache(){ reads++; }, method: 'POST'};
+        try { new Request(url, init); } catch(e) { globalThis.req = e instanceof TypeError; }
+        try { new Response(stream, {get status(){ reads++; return 200; }}); }
+        catch(e) { globalThis.res = e instanceof TypeError; }
+        fetch(url, init).catch(e => { globalThis.call = e instanceof TypeError; });
+    ",
+    )
+    .unwrap();
+    for key in ["req", "res", "call"] {
+        assert_eq!(vm.get_global(key), Some(JsValue::Boolean(true)), "{key}");
+    }
+    assert_eq!(vm.get_global("reads"), Some(JsValue::Number(0.0)));
 }

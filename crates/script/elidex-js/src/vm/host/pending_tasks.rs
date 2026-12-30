@@ -66,9 +66,14 @@ use elidex_script_session::{TargetOrigin, WindowMessage};
 /// the caller synchronously.
 #[derive(Clone, Debug)]
 pub(crate) enum PendingTask {
+    #[cfg(feature = "compat-webapi")]
+    Xhr(super::xhr::Task),
     /// Selection API §6.2.1 document task.
     #[cfg(feature = "engine")]
     SelectionChange(elidex_ecs::Entity),
+    /// HTML §4.12.1.1, prepare 35.3 and 35.6.
+    #[cfg(feature = "engine")]
+    ScriptError(elidex_ecs::Entity),
     /// HTML §9.3.3 step 8.1 checks the receiving document at dispatch.
     PostMessage {
         target_origin: TargetOrigin,
@@ -209,6 +214,10 @@ impl TaskTurn {
             return false;
         }
         #[cfg(feature = "engine")]
+        if matches!(task, PendingTask::ScriptError(_)) {
+            return true;
+        }
+        #[cfg(feature = "engine")]
         if matches!(task, PendingTask::SelectionChange(_)) {
             // Deliver listener edits while the selection is still bound, but
             // yield after a VM-defined limit to bound self-triggering listeners.
@@ -301,18 +310,17 @@ impl VmInner {
         true
     }
 
-    /// False when tasks cannot run now.
-    fn enter_task_turn(&mut self) -> bool {
-        if self.task_turn != TaskTurn::Idle {
-            return false;
-        }
-        // An embedder may read a global between bind brackets. A Window
-        // without its DOM cannot dispatch events. Workers have no Window.
-        if self
-            .host_data
+    /// An embedder may read a global between bind brackets. A Window
+    /// without its DOM cannot dispatch events. Workers have no Window.
+    pub(super) fn window_is_unbound(&self) -> bool {
+        self.host_data
             .as_deref()
             .is_some_and(|host| !host.is_bound() && host.window_entity().is_some())
-        {
+    }
+
+    /// False when tasks cannot run now.
+    fn enter_task_turn(&mut self) -> bool {
+        if self.task_turn != TaskTurn::Idle || self.window_is_unbound() {
             return false;
         }
         self.selectionchange_count = 0;
@@ -420,6 +428,8 @@ impl VmInner {
     #[allow(clippy::needless_pass_by_value)] // task is destructured then dropped; ownership matches a one-shot run
     fn execute_task(&mut self, task: PendingTask) {
         match task {
+            #[cfg(feature = "compat-webapi")]
+            PendingTask::Xhr(task) => self.run_xhr_task(task),
             PendingTask::PostMessage {
                 target_origin,
                 target_window_id,
@@ -488,6 +498,10 @@ impl VmInner {
                 outcome,
             } => {
                 super::cache::dispatch_cache_deliver(self, promise_id, outcome);
+            }
+            #[cfg(feature = "engine")]
+            PendingTask::ScriptError(element) => {
+                elidex_script_element::ScriptHost::fire(self, element, "error");
             }
             #[cfg(feature = "engine")]
             PendingTask::SelectionChange(document) => {

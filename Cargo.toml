@@ -6,6 +6,7 @@ members = [
     "crates/core/elidex-render",
     "crates/core/elidex-sandbox",
     "crates/core/elidex-serialized-value",
+    "crates/core/elidex-stack",
     "crates/css/elidex-css",
     "crates/css/elidex-css-box",
     "crates/css/elidex-css-text",
@@ -32,6 +33,7 @@ members = [
     "crates/api/elidex-api-sw",
     "crates/api/elidex-api-fetch",
     "crates/api/elidex-api-ws",
+    "crates/api/elidex-api-xhr",
     "crates/api/elidex-api-canvas",
     "crates/dom/elidex-custom-elements",
     "crates/dom/elidex-indexeddb",
@@ -116,8 +118,10 @@ fontdb = "0.24"
 linebender_resource_handle = "0.1.1"
 futures-util = { version = "0.3", default-features = false, features = ["sink"] }
 rustybuzz = "0.20"
+self_cell = "1.2.2"
 bytes = "1"
 cookie = "0.18"
+flate2 = "1.1.9"
 crossbeam-channel = "0.5"
 rayon = "1.12"
 psl = "2"
@@ -194,6 +198,7 @@ elidex-ecs = { path = "crates/core/elidex-ecs" }
 elidex-render = { path = "crates/core/elidex-render" }
 elidex-sandbox = { path = "crates/core/elidex-sandbox" }
 elidex-serialized-value = { path = "crates/core/elidex-serialized-value" }
+elidex-stack = { path = "crates/core/elidex-stack" }
 elidex-html-parser = { path = "crates/dom/elidex-html-parser" }
 elidex-html-parser-strict = { path = "crates/dom/elidex-html-parser-strict" }
 elidex-css = { path = "crates/css/elidex-css" }
@@ -236,6 +241,7 @@ elidex-cache-api = { path = "crates/api/elidex-cache-api" }
 elidex-api-crypto = { path = "crates/api/elidex-api-crypto" }
 elidex-api-sw = { path = "crates/api/elidex-api-sw" }
 elidex-api-fetch = { path = "crates/api/elidex-api-fetch" }
+elidex-api-xhr = { path = "crates/api/elidex-api-xhr" }
 elidex-api-ws = { path = "crates/api/elidex-api-ws" }
 elidex-api-canvas = { path = "crates/api/elidex-api-canvas" }
 elidex-custom-elements = { path = "crates/dom/elidex-custom-elements" }

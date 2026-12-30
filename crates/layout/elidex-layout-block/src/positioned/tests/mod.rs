@@ -3,6 +3,7 @@ use elidex_ecs::Attributes;
 use elidex_plugin::{Direction, LayoutBox, Point, Size};
 
 mod absolute_fixed;
+mod column;
 mod resolve_relative;
 mod writing_mode;
 

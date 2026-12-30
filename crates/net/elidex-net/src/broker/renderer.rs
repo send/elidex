@@ -6,7 +6,7 @@ use crossbeam_channel::{Receiver, Sender};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Weak};
 
-type Value = Result<Response, String>;
+type Value = Result<Response, super::FetchFailure>;
 #[derive(Default, Debug)]
 pub(super) struct Slots {
     fetch: std::collections::BTreeMap<u64, Option<Value>>,
@@ -46,21 +46,39 @@ impl Output {
     }
 
     pub(super) fn stage(&self, event: NetworkToRenderer) -> Result<Option<Batch>, ()> {
+        self.stage_pending(&mut Some(event))
+    }
+
+    /// On refusal the caller owns the event until it releases the cancellation map.
+    pub(super) fn stage_pending(
+        &self,
+        pending: &mut Option<NetworkToRenderer>,
+    ) -> Result<Option<Batch>, ()> {
         match self {
             #[cfg(test)]
-            Self::Probe(tx) => tx.send(event).map(|()| None).map_err(|_| ()),
+            Self::Probe(tx) => match tx.send(pending.take().ok_or(())?) {
+                Ok(()) => Ok(None),
+                Err(error) => {
+                    *pending = Some(error.0);
+                    Err(())
+                }
+            },
             Self::Renderer { tx, rows } => outbox::stage(rows, tx, |slots, queue| {
-                queue.push_back(match event {
-                    NetworkToRenderer::FetchResponse(id, result) => {
-                        let slot = slots.fetch.get_mut(&id.0).ok_or(())?;
-                        if slot.is_some() {
-                            return Err(());
-                        }
-                        *slot = Some(result);
-                        Notice::Fetch(id)
+                let notice = if let Some(NetworkToRenderer::FetchResponse(id, _)) = pending.as_ref()
+                {
+                    let slot = slots.fetch.get_mut(&id.0).ok_or(())?;
+                    if slot.is_some() {
+                        return Err(());
                     }
-                    other => Notice::Event(other),
-                });
+                    let Some(NetworkToRenderer::FetchResponse(id, result)) = pending.take() else {
+                        unreachable!("checked fetch reply");
+                    };
+                    *slot = Some(result);
+                    Notice::Fetch(id)
+                } else {
+                    Notice::Event(pending.take().ok_or(())?)
+                };
+                queue.push_back(notice);
                 Ok(())
             }),
         }
@@ -84,7 +102,7 @@ impl Output {
                         Some(Ok(_)) => {}
                         None => queue.push_back(Notice::Fetch(FetchId(id))),
                     }
-                    if let Some(Ok(body)) = slot.replace(Err("aborted".into())) {
+                    if let Some(Ok(body)) = slot.replace(Err(super::FetchFailure::Retired)) {
                         discard.push(body);
                     }
                 }
@@ -161,6 +179,39 @@ impl Drop for FetchBatch<'_> {
 }
 
 impl NetworkHandle {
+    /// Queue local script responses through the same delivery path as broker replies.
+    #[must_use]
+    pub fn fetch_script(&self, request: crate::Request) -> FetchId {
+        if request.url.scheme() != "data" || self.scope.offline() {
+            return self.fetch_async(request);
+        }
+        let id = FetchId::next();
+        let result = crate::data_url::response(&request.url)
+            .map_err(|e| super::FetchFailure::Network(e.to_string()));
+        self.local_reply(id, result);
+        id
+    }
+
+    /// Replace an outstanding delivery without retrying its request.
+    /// Preserve retirement across successive client replacements.
+    #[must_use]
+    pub fn replace_delivery(&self, old: FetchId, next: &Self) -> FetchId {
+        let retired = self.retirement().retired()
+            || matches!(
+                self.pending.lock().rows.fetch.get(&old.0),
+                Some(Some(Err(super::FetchFailure::Retired)))
+            );
+        let _ = self.cancel_fetch(old);
+        let failure = if retired {
+            super::FetchFailure::Retired
+        } else {
+            super::FetchFailure::Network("network client replaced".into())
+        };
+        let id = FetchId::next();
+        next.local_reply(id, Err(failure));
+        id
+    }
+
     pub(super) fn stage_local(&self, id: FetchId, value: Value) -> Option<Batch> {
         let output = self.local_output.as_ref()?;
         self.pending.reserve(id);
@@ -200,8 +251,8 @@ impl NetworkHandle {
     // Call only after releasing the delivery lock. Retirement holds the
     // registry lock across the sweep of every client in this branch.
     pub(super) fn checked_result(&self, result: Value) -> Value {
-        if result.is_ok() && self.client_id != 0 && !self.scope.registry().live(self.client_id) {
-            Err("aborted".into())
+        if self.retirement().retired() {
+            Err(super::FetchFailure::Retired)
         } else {
             result
         }
@@ -237,7 +288,7 @@ impl NetworkHandle {
     /// If a callback unwinds, the next drain receives the unvisited replies.
     pub fn visit_fetches(
         &self,
-        mut visit: impl FnMut(FetchId, Result<Response, String>) -> bool,
+        mut visit: impl FnMut(FetchId, Result<Response, super::FetchFailure>) -> bool,
     ) -> super::RealtimeBatch<'_> {
         self.collect_arrivals();
         let mut batch = Vec::new();
@@ -289,17 +340,41 @@ mod tests {
     use super::*;
 
     #[test]
+    fn late_success_stays_with_the_sender_after_retirement() {
+        let id = FetchId::next();
+        let pending = Pending::default();
+        let (output, _rx) = pending.channel();
+        pending.reserve(id);
+        outbox::flush(output.retire(&mut Vec::new(), &mut Vec::new())).unwrap();
+        let mut late = Some(NetworkToRenderer::FetchResponse(
+            id,
+            Ok(super::super::tests::ok_response()),
+        ));
+        assert!(output.stage_pending(&mut late).is_err());
+        assert!(matches!(
+            late,
+            Some(NetworkToRenderer::FetchResponse(_, Ok(_)))
+        ));
+    }
+
+    #[test]
     fn a_panic_preserves_unvisited_replies_in_order() {
         let handle = NetworkHandle::disconnected();
         let [a, b, c, later] = std::array::from_fn(|_| FetchId::next());
         for id in [a, b, c] {
-            handle.local_reply(id, Err("queued".into()));
+            handle.local_reply(
+                id,
+                Err(crate::broker::FetchFailure::Network("queued".into())),
+            );
         }
         let mut seen = Vec::new();
         let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             handle.visit_fetches(|id, _| {
                 seen.push(id);
-                handle.local_reply(later, Err("new".into()));
+                handle.local_reply(
+                    later,
+                    Err(crate::broker::FetchFailure::Network("new".into())),
+                );
                 panic!("visitor stopped");
             });
         }));

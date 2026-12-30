@@ -36,22 +36,56 @@ impl Bp {
 
 impl Parser<'_> {
     // ── Public entry points ──────────────────────────────────────────
+    //
+    // The `In` parameter of the grammar (ECMA-262 §13.10) is `!context.no_in`.
+    // `parse_assignment_expression`, `parse_expression` and `parse_sequence`
+    // are `[+In]`, also inside the head of a `for`. The few productions that
+    // pass the parameter on (`[?In]`) use `parse_assignment_expression_same_in`.
 
-    /// Parse an expression (assignment level, no comma).
+    /// Parse an expression (assignment level, no comma) in which `in` is an
+    /// operator.
     pub(crate) fn parse_assignment_expression(&mut self) -> NodeId<Expr> {
+        self.parse_assignment_expression_with(false)
+    }
+
+    fn parse_assignment_expression_with(&mut self, no_in: bool) -> NodeId<Expr> {
+        let outer = std::mem::replace(&mut self.context.no_in, no_in);
+        let expr = self.parse_assignment_expression_same_in();
+        self.context.no_in = outer;
+        expr
+    }
+
+    /// `AssignmentExpression[?In]`: `in` is an operator if it is one around
+    /// this expression.
+    pub(super) fn parse_assignment_expression_same_in(&mut self) -> NodeId<Expr> {
         self.parse_expr_bp(Bp::ASSIGN)
     }
 
-    /// Parse an expression including comma sequences.
+    /// Parse an expression including comma sequences, in which `in` is an
+    /// operator.
     pub(crate) fn parse_expression(&mut self) -> NodeId<Expr> {
         self.parse_sequence(false).0
+    }
+
+    /// The expression that a `for` head starts with: `Expression[~In]` of
+    /// §14.7.4, or the target of §14.7.5, which the caller checks.
+    pub(super) fn parse_expression_no_in(&mut self) -> NodeId<Expr> {
+        self.parse_sequence_with(true, false).0
     }
 
     /// The comma sequence of `parse_expression`. With `before_paren`, a comma
     /// directly before `)` ends the sequence and its span is returned; the
     /// caller decides whether that comma is allowed.
     pub(super) fn parse_sequence(&mut self, before_paren: bool) -> (NodeId<Expr>, Option<Span>) {
-        let first = self.parse_assignment_expression();
+        self.parse_sequence_with(false, before_paren)
+    }
+
+    fn parse_sequence_with(
+        &mut self,
+        no_in: bool,
+        before_paren: bool,
+    ) -> (NodeId<Expr>, Option<Span>) {
+        let first = self.parse_assignment_expression_with(no_in);
         if !matches!(self.at(), TokenKind::Comma) {
             return (first, None);
         }
@@ -65,7 +99,15 @@ impl Parser<'_> {
                 trailing_comma = Some(comma);
                 break;
             }
-            exprs.push(self.parse_assignment_expression());
+            // The parameter list of an arrow function, and the arguments of
+            // `async(..)`, take a `...` here; the caller checks which it was.
+            exprs.push(
+                if before_paren && matches!(self.at(), TokenKind::Ellipsis) {
+                    self.parse_spread_in_parens()
+                } else {
+                    self.parse_assignment_expression_with(no_in)
+                },
+            );
             if self.check_list_limit(exprs.len(), "sequence expressions") {
                 break;
             }
@@ -84,13 +126,28 @@ impl Parser<'_> {
         (sequence, trailing_comma)
     }
 
+    /// `... element` after a comma inside parentheses
+    /// (CoverParenthesizedExpressionAndArrowParameterList, or the Arguments
+    /// of CoverCallExpressionAndAsyncArrowHead). `...` is no expression of its
+    /// own: every production that allows it reads the token itself.
+    fn parse_spread_in_parens(&mut self) -> NodeId<Expr> {
+        let start = self.span();
+        self.advance();
+        let arg = self.parse_assignment_expression();
+        let end = self.exprs.get(arg).span;
+        self.exprs.alloc(Expr {
+            kind: ExprKind::Spread(arg),
+            span: start.merge(end),
+        })
+    }
+
     // ── Pratt parser core ────────────────────────────────────────────
 
     fn parse_expr_bp(&mut self, min_bp: Bp) -> NodeId<Expr> {
         if !self.enter_recursion() {
             return self.error_expr(self.span());
         }
-        let lhs = self.parse_prefix();
+        let lhs = self.parse_prefix(min_bp);
         // ECMA-262 §13.15: an arrow function is not an operand of an operator.
         if min_bp > Bp::ASSIGN && self.is_arrow_function(lhs) {
             self.reject_arrow_operand(lhs);
@@ -172,7 +229,7 @@ impl Parser<'_> {
     /// Parse a prefix expression (unary, primary, or prefix update).
     #[allow(clippy::too_many_lines)]
     // Single match dispatcher over token/AST variants.
-    fn parse_prefix(&mut self) -> NodeId<Expr> {
+    fn parse_prefix(&mut self, min_bp: Bp) -> NodeId<Expr> {
         let start = self.span();
 
         match *self.at() {
@@ -248,14 +305,25 @@ impl Parser<'_> {
             }
             // S3: yield is a reserved keyword in strict mode; parse as expression in generators
             TokenKind::Keyword(Keyword::Yield) if self.context.in_generator => {
+                // §13.15: a YieldExpression is a whole AssignmentExpression,
+                // so it is not an operand of an operator.
+                if min_bp > Bp::ASSIGN {
+                    self.error(
+                        JsParseErrorKind::UnexpectedToken,
+                        "A 'yield' expression here must be in parentheses".into(),
+                    );
+                }
                 self.parse_yield_expression(start)
             }
             // B5: #x in obj — private field membership test (ES2022)
             TokenKind::PrivateIdentifier(name) => {
                 self.advance();
-                if !self.context.no_in && self.at_keyword(Keyword::In) {
+                // §13.10: `PrivateIdentifier in ShiftExpression` is a
+                // RelationalExpression, so no tighter operator takes it.
+                if min_bp <= Bp::RELATIONAL && !self.context.no_in && self.at_keyword(Keyword::In) {
+                    self.note_private_reference(name, start);
                     self.advance();
-                    let right = self.parse_expr_bp(Bp::RELATIONAL);
+                    let right = self.parse_expr_bp(Bp::SHIFT);
                     let end = self.exprs.get(right).span;
                     self.exprs.alloc(Expr {
                         kind: ExprKind::PrivateIn { name, right },
@@ -268,16 +336,6 @@ impl Parser<'_> {
                     );
                     self.error_expr(start)
                 }
-            }
-            // Spread (in arguments/array context)
-            TokenKind::Ellipsis => {
-                self.advance();
-                let arg = self.parse_assignment_expression();
-                let end = self.exprs.get(arg).span;
-                self.exprs.alloc(Expr {
-                    kind: ExprKind::Spread(arg),
-                    span: start.merge(end),
-                })
             }
             _ => self.parse_primary_and_suffix(),
         }
@@ -308,7 +366,7 @@ impl Parser<'_> {
                     | TokenKind::Colon
                     | TokenKind::Eof
             ) {
-            Some(self.parse_assignment_expression())
+            Some(self.parse_assignment_expression_same_in())
         } else if delegate {
             self.error(
                 JsParseErrorKind::UnexpectedToken,
@@ -375,7 +433,7 @@ impl Parser<'_> {
             | TokenKind::LtEq
             | TokenKind::GtEq
             | TokenKind::Keyword(Keyword::Instanceof) => Some((Bp::RELATIONAL, Assoc::Left)),
-            // `in` operator — suppressed in no_in context (for-in disambiguation)
+            // `in` operator: not where the head of a `for` can be a for-in
             TokenKind::Keyword(Keyword::In) if !self.context.no_in => {
                 Some((Bp::RELATIONAL, Assoc::Left))
             }
@@ -455,7 +513,7 @@ impl Parser<'_> {
                 self.advance();
                 let consequent = self.parse_assignment_expression();
                 let _ = self.expect(&TokenKind::Colon);
-                let alternate = self.parse_assignment_expression();
+                let alternate = self.parse_assignment_expression_same_in();
                 let end = self.exprs.get(alternate).span;
                 self.exprs.alloc(Expr {
                     kind: ExprKind::Conditional {

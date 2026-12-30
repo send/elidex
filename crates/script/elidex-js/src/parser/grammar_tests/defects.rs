@@ -8,24 +8,11 @@ pub(super) const KNOWN_DEFECTS: &[Defect] = &[
     (Module, "export default async () => 1", ParseError),
     (Module, "export default async x => x", ParseError),
     (Module, "export default async (x) => x", ParseError),
-    // `in` inside a bracket in a for head is refused
-    (Script, "for (var i = (a in b); ; ) ;", ParseError),
-    (Script, "for (var i = [a in b]; ; ) ;", ParseError),
-    (Script, "for (var i = {x: a in b}; ; ) ;", ParseError),
-    (Script, "for (var i = f(a in b); ; ) ;", ParseError),
-    (Script, "for (var i = x[a in b]; ; ) ;", ParseError),
-    (Script, "for (var i = `${a in b}`; ; ) ;", ParseError),
-    (Script, "for (var i = c ? a in b : d; ; ) ;", ParseError),
-    (Script, "for (var i = function(){ a in b }; ; ) ;", ParseError),
-    (Script, "for (var i = () => { a in b }; ; ) ;", ParseError),
-    (Script, "for ((a in b) ; ; ) ;", ParseError),
-    (Script, "for (var a = (b in c);;) ;", ParseError),
     // `new.target` in a static block is refused
     (Script, "class C { static { new.target } }", ParseError),
     // `new.target` in an arrow at script level is accepted
     (Script, "() => new.target", Accepted),
-    // `super.#a` and `new super()` are accepted
-    (Script, "class C extends B { m(){ super.#a } }", Accepted),
+    // `new super()` is accepted
     (Script, "class C extends B { constructor(){ new super() } }", Accepted),
     // `using` and `await using` declarations are refused (#11-vm-explicit-resource-management)
     (Script, "{ using a = b }", ParseError),
@@ -34,12 +21,6 @@ pub(super) const KNOWN_DEFECTS: &[Defect] = &[
     (Script, "{ for (using a of b) ; }", ParseError),
     (Script, "async function f(){ for (await using a of b) ; }", ParseError),
     (Script, "async function f(){ for await (await using a of b) ; }", ParseError),
-    // `yield` or `await` is taken as a tighter operand
-    (Script, "function* f(){ x = 1 + yield }", Accepted),
-    (Script, "function* f(){ x = !yield }", Accepted),
-    (Script, "function* f(){ x = a || yield }", Accepted),
-    (Script, "function* f(){ x = -yield }", Accepted),
-    (Script, "function* f(){ x = typeof yield }", Accepted),
     // a call of `async` with a spread or trailing comma is refused
     (Script, "x = async(...f())", ParseError),
     (Script, "x = async(...a,)", ParseError),
@@ -63,11 +44,7 @@ pub(super) const KNOWN_DEFECTS: &[Defect] = &[
     (Script, "class C { async *a = 1 }", Accepted),
     // a module export name with a lone surrogate is accepted
     (Module, "import {\"\\uD800\" as a} from \"a\"", Accepted),
-    // a private getter and setter that differ in `static` are accepted
-    (Script, "class C { get #a(){ return 1 } static set #a(v){} }", Accepted),
-    // a spread, `delete` of a name or private member, and `#a` as a property key are not rejected
-    (Script, "x = (a, ...b)", Accepted),
-    (Script, "x = [... ...a]", Accepted),
+    // `delete` of a name or private member, and `#a` as a property key are not rejected
     (Script, "x = {#a: 1}", Accepted),
     (Script, "x = {#a(){}}", Accepted),
     (Script, "delete (a)", Accepted),
@@ -75,7 +52,6 @@ pub(super) const KNOWN_DEFECTS: &[Defect] = &[
     (Script, "class C { #x; m(){ delete this.#x } }", Accepted),
     (Script, "class C { #x; m(){ delete (this.#x) } }", Accepted),
     (Script, "class C { #x; m(a){ delete a?.#x } }", Accepted),
-    (Script, "class C { m(){ delete this.a.#b } }", Accepted),
     // a string name exported without `from` is accepted
     (Module, "export { \"x\" as y }", Accepted),
     // an escaped contextual keyword is accepted
@@ -116,7 +92,6 @@ pub(super) const KNOWN_DEFECTS: &[Defect] = &[
     // optional chains, import() and `new` are combined as the grammar does not allow
     (Script, "new a?.b", Accepted),
     (Script, "new a?.()", Accepted),
-    (Script, "import(...a)", Accepted),
     (Script, "new import(\"a\")", Accepted),
     // parameters are read in the enclosing function's context
     (Script, "async function f(){ (function(await){}) }", ParseError),
@@ -185,12 +160,4 @@ pub(super) const KNOWN_DEFECTS: &[Defect] = &[
     (Script, "x = async await => 1", Accepted),
     (Script, "x = async function await(){}", Accepted),
     (Script, "class C { static { await } }", Accepted),
-    // undeclared and misplaced private names are accepted (#11-vm-private-name-early-errors)
-    (Script, "a.#b", Accepted),
-    (Script, "class C { m(){ this.#b } }", Accepted),
-    (Script, "#a in b", Accepted),
-    (Script, "class C { m(o){ return #a in o } }", Accepted),
-    (Script, "class C { #a; m(o){ return #a in #a in o } }", Accepted),
-    (Script, "class C { m(){ #b in this } }", Accepted),
-    (Script, "class C extends this.#a { #a }", Accepted),
 ];

@@ -18,7 +18,7 @@ use elidex_text::FontDatabase;
 
 use elidex_plugin::ViewportOverflow;
 
-use elidex_plugin::{EngineMode, SandboxingFlagSet, Size, Vector};
+use elidex_plugin::{CspList, EngineMode, SandboxingFlagSet, SecurityOrigin, Size};
 
 use crate::animation::initialize_document_animations;
 use crate::{
@@ -83,6 +83,11 @@ pub struct PreEvalFrameState {
     /// 6.4 and 25.5.2). `Some` for an `about:blank` or `about:srcdoc` document
     /// only.
     pub about_base_url: Option<url::Url>,
+    /// The CSP list that a local document takes (HTML §7.1.7 *determine navigation
+    /// params policy container* steps 2 and 3): the parent's for `about:srcdoc`, the
+    /// initiator's for `about:blank`. `None` for every other document; one that was
+    /// loaded has the list of its response already.
+    pub csp_list: Option<CspList>,
     /// The top-level creation URL of the frame's Document (HTML §7.5.1 *create
     /// and initialize a Document object* steps 11.7 and 11.9.2). `Some` for
     /// every frame.
@@ -353,7 +358,7 @@ impl PipelineResult {
         {
             let mut ctx = ScriptContext::new(session, dom, document);
             // SAFETY: `ctx` outlives the bracket; the loop body only drives the
-            // assume-bound trait methods (run_microtasks / eval / drain_timers), never touching
+            // assume-bound trait methods (run_microtasks / execute_script_element / drain_timers), never touching
             // `ctx.session` / `ctx.dom` directly — the `with_bound` contract.
             unsafe {
                 runtime.with_bound(&mut ctx, |engine, ctx| {
@@ -361,7 +366,7 @@ impl PipelineResult {
                     // preparation. Parsing currently finishes before this batch.
                     engine.run_microtasks(ctx);
                     for script in scripts {
-                        engine.eval(&script.source_for_vm(), ctx);
+                        engine.execute_script_element(&script);
                     }
                     engine.drain_timers(ctx);
                 });
@@ -378,7 +383,13 @@ impl PipelineResult {
         flush_with_ce_reactions(runtime, session, dom, document);
 
         // Dispatch lifecycle events.
-        dispatch_lifecycle_events(runtime, session, dom, document);
+        dispatch_lifecycle_events(
+            runtime,
+            session,
+            dom,
+            document,
+            std::mem::take(&mut self.stylesheet_completions),
+        );
         flush_with_ce_reactions(runtime, session, dom, document);
 
         // Initial scripts can edit the live sheets before the first frame.
@@ -389,6 +400,7 @@ impl PipelineResult {
         if run == crate::LayoutRun::Kept && crate::screen::check::enabled() {
             crate::screen::check::rerun_initial(self);
         }
+        self.settle_scroll();
         self.rebuild_screen_list();
         // Initial layout establishes the first frame baseline.
         let _ = crate::animation::take_before_change(&mut self.dom, document);
@@ -401,6 +413,7 @@ impl PipelineResult {
             &mut self.dom,
             &mut self.animation_engine,
             crate::FrameDuties::Done,
+            elidex_layout::LayoutEntry::capture(),
         );
         self.viewport_overflow = pass.overflow;
         pass.finish(&mut self.dom)
@@ -481,6 +494,22 @@ fn html_with_author_style<'a>(html: &'a str, css: &str) -> std::borrow::Cow<'a, 
     }
 }
 
+/// Write the CSP list of a document that was parsed from a string, with its root:
+/// `taken`, or an empty one with the origin of the document's URL.
+fn write_csp_list(
+    dom: &mut EcsDom,
+    document: Entity,
+    taken: Option<CspList>,
+    url: Option<&url::Url>,
+) {
+    let list = taken.unwrap_or_else(|| {
+        CspList::new(url.map_or_else(SecurityOrigin::opaque, SecurityOrigin::from_url))
+    });
+    let _ = dom
+        .world_mut()
+        .insert_one(document, elidex_ecs::DocumentCspList(list));
+}
+
 /// Execute the rendering pipeline and return all state for interactive use.
 ///
 /// Like `build_pipeline`, but returns the full `PipelineResult` instead
@@ -497,18 +526,21 @@ pub fn build_pipeline_interactive(html: &str, css: &str) -> PipelineResult {
     }
     let mut dom = parse_result.dom;
     let document = parse_result.document;
+    write_csp_list(&mut dom, document, None, None);
+    elidex_dom_api::finish_parsed_document(&mut dom, document, &elidex_ecs::about_blank_url());
 
     elidex_form::init_form_controls(&mut dom);
 
     let registry = Arc::new(create_css_property_registry());
 
-    let font_db = Arc::clone(FontDatabase::system());
+    let font_db = FontDatabase::system();
 
     let scripts = prepare_inline_scripts(
         &mut dom,
         document,
         &parse_result.scripts,
         SandboxingFlagSet::unsandboxed(),
+        None,
     );
 
     let device_facts = crate::ipc::DeviceFacts::default();
@@ -535,6 +567,7 @@ pub fn build_pipeline_interactive(html: &str, css: &str) -> PipelineResult {
 
     let mut result = PipelineResult {
         retry_source: None,
+        stylesheet_completions: Vec::new(),
         pending_initial_scripts: Some(scripts),
         generation,
         display_list: Arc::default(),
@@ -544,7 +577,7 @@ pub fn build_pipeline_interactive(html: &str, css: &str) -> PipelineResult {
         document,
         session,
         runtime,
-        font_db,
+        font_db: Arc::new(font_db.for_document()),
         url: None,
         redirected: false,
         network_handle,
@@ -558,7 +591,6 @@ pub fn build_pipeline_interactive(html: &str, css: &str) -> PipelineResult {
         device_facts,
         caret_visible: true,
         viewport_overflow,
-        scroll_offset: Vector::<f32>::ZERO,
         broker_keepalive: None,
         engine_mode: EngineMode::BrowserCompat,
         listed_version: None,
@@ -592,7 +624,7 @@ pub(crate) fn build_pipeline_interactive_with_network(
         return crate::document_activation::registration_failure(
             input,
             network_handle,
-            Arc::clone(FontDatabase::system()),
+            FontDatabase::system(),
             Some(cookie_jar),
             viewport,
             device_facts,
@@ -608,16 +640,19 @@ pub(crate) fn build_pipeline_interactive_with_network(
     }
     let mut dom = parse_result.dom;
     let document = parse_result.document;
+    write_csp_list(&mut dom, document, None, None);
+    elidex_dom_api::finish_parsed_document(&mut dom, document, &elidex_ecs::about_blank_url());
 
     elidex_form::init_form_controls(&mut dom);
 
     let registry = Arc::new(create_css_property_registry());
-    let font_db = Arc::clone(FontDatabase::system());
+    let font_db = FontDatabase::system();
     let scripts = prepare_inline_scripts(
         &mut dom,
         document,
         &parse_result.scripts,
         SandboxingFlagSet::unsandboxed(),
+        None,
     );
 
     let (session, runtime, viewport_overflow, animation_engine) = prepare_script_runtime(
@@ -640,6 +675,7 @@ pub(crate) fn build_pipeline_interactive_with_network(
 
     let mut result = PipelineResult {
         retry_source: None,
+        stylesheet_completions: Vec::new(),
         pending_initial_scripts: Some(scripts),
         generation,
         display_list: Arc::default(),
@@ -649,7 +685,7 @@ pub(crate) fn build_pipeline_interactive_with_network(
         document,
         session,
         runtime,
-        font_db,
+        font_db: Arc::new(font_db.for_document()),
         url: None,
         redirected: false,
         network_handle,
@@ -663,7 +699,6 @@ pub(crate) fn build_pipeline_interactive_with_network(
         device_facts,
         caret_visible: true,
         viewport_overflow,
-        scroll_offset: Vector::<f32>::ZERO,
         broker_keepalive: None,
         engine_mode: EngineMode::BrowserCompat,
         listed_version: None,
@@ -690,7 +725,7 @@ pub(crate) fn build_pipeline_interactive_with_network(
 pub(crate) fn build_pipeline_interactive_shared(
     html: &str,
     url: Option<url::Url>,
-    font_db: Arc<FontDatabase>,
+    font_db: &FontDatabase,
     input: crate::DocumentInput,
     registry: Arc<elidex_plugin::CssPropertyRegistry>,
     cookie_jar: Option<Arc<elidex_net::CookieJar>>,
@@ -698,7 +733,7 @@ pub(crate) fn build_pipeline_interactive_shared(
     viewport: Size,
     device_facts: crate::ipc::DeviceFacts,
     activation: crate::DocumentActivation,
-    pre_eval_state: Option<PreEvalFrameState>,
+    mut pre_eval_state: Option<PreEvalFrameState>,
 ) -> PipelineResult {
     let (generation, network_handle) = input.into_parts();
     let parse_result = parse_progressive_str(html);
@@ -707,6 +742,19 @@ pub(crate) fn build_pipeline_interactive_shared(
     }
     let mut dom = parse_result.dom;
     let document = parse_result.document;
+    let taken = pre_eval_state
+        .as_mut()
+        .and_then(|state| state.csp_list.take());
+    write_csp_list(&mut dom, document, taken, url.as_ref());
+    // `prepare_script_runtime` finishes the parse of a document with an about base
+    // URL, by `set_about_base_url`.
+    let has_about_base = pre_eval_state
+        .as_ref()
+        .is_some_and(|state| state.about_base_url.is_some());
+    if !has_about_base {
+        let fallback = url.clone().unwrap_or_else(elidex_ecs::about_blank_url);
+        elidex_dom_api::finish_parsed_document(&mut dom, document, &fallback);
+    }
 
     elidex_form::init_form_controls(&mut dom);
 
@@ -717,6 +765,11 @@ pub(crate) fn build_pipeline_interactive_shared(
         pre_eval_state
             .as_ref()
             .map_or(SandboxingFlagSet::unsandboxed(), |s| s.sandbox_flags),
+        // HTML §2.4.3, fallback base URL step 1 for srcdoc.
+        pre_eval_state
+            .as_ref()
+            .and_then(|state| state.about_base_url.as_ref())
+            .or(url.as_ref()),
     );
 
     // Shell-owned frame config (no VM getter — B19): capture off `pre_eval_state`
@@ -745,6 +798,7 @@ pub(crate) fn build_pipeline_interactive_shared(
 
     let mut result = PipelineResult {
         retry_source: None,
+        stylesheet_completions: Vec::new(),
         pending_initial_scripts: Some(scripts),
         generation,
         display_list: Arc::default(),
@@ -754,7 +808,7 @@ pub(crate) fn build_pipeline_interactive_shared(
         document,
         session,
         runtime,
-        font_db,
+        font_db: Arc::new(font_db.for_document()),
         url,
         redirected: false,
         network_handle,
@@ -768,7 +822,6 @@ pub(crate) fn build_pipeline_interactive_shared(
         device_facts,
         caret_visible: true,
         viewport_overflow,
-        scroll_offset: Vector::<f32>::ZERO,
         broker_keepalive: None,
         engine_mode: EngineMode::BrowserCompat,
         listed_version: None,
@@ -804,7 +857,7 @@ pub(crate) fn build_pipeline_interactive_shared(
 pub(crate) fn build_pipeline_from_loaded_for_activation(
     loaded: elidex_navigation::LoadedDocument,
     input: crate::DocumentInput,
-    font_db: Arc<FontDatabase>,
+    font_db: &FontDatabase,
     cookie_jar: Option<Arc<elidex_net::CookieJar>>,
     web_storage: Option<Arc<elidex_storage_core::WebStorageManager>>,
     viewport: Size,
@@ -818,6 +871,7 @@ pub(crate) fn build_pipeline_from_loaded_for_activation(
         mut dom,
         document,
         scripts,
+        stylesheet_completions,
         url,
         redirected,
         manifest_url: _, // Handled by content thread → IPC → browser thread.
@@ -851,6 +905,7 @@ pub(crate) fn build_pipeline_from_loaded_for_activation(
 
     let mut result = PipelineResult {
         retry_source: None,
+        stylesheet_completions,
         pending_initial_scripts: Some(scripts),
         generation,
         display_list: Arc::default(),
@@ -860,7 +915,7 @@ pub(crate) fn build_pipeline_from_loaded_for_activation(
         document,
         session,
         runtime,
-        font_db,
+        font_db: Arc::new(font_db.for_document()),
         url: Some(url),
         redirected,
         network_handle,
@@ -874,7 +929,6 @@ pub(crate) fn build_pipeline_from_loaded_for_activation(
         device_facts,
         caret_visible: true,
         viewport_overflow,
-        scroll_offset: Vector::<f32>::ZERO,
         broker_keepalive: None,
         engine_mode: EngineMode::BrowserCompat,
         listed_version: None,

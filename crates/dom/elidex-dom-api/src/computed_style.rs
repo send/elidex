@@ -2,7 +2,7 @@
 
 use elidex_ecs::{EcsDom, Entity};
 use elidex_plugin::{ComputedStyle, JsValue};
-use elidex_script_session::{DomApiError, DomApiErrorKind, DomApiHandler, SessionCore};
+use elidex_script_session::{DomApiError, DomApiHandler, SessionCore};
 #[cfg(test)]
 use elidex_style::serialize_resolved_value;
 
@@ -37,25 +37,37 @@ impl DomApiHandler for GetComputedStyle {
         dom: &mut EcsDom,
     ) -> Result<JsValue, DomApiError> {
         let property = require_string_arg(args, 0)?;
-        // The document base of a winning background can change within this task.
-        let applies = if matches!(property.as_str(), "background" | "background-image")
-            || elidex_style::needs_screen_geometry(&property)
-        {
-            session.refresh_layout(dom, this, &property)
+        let in_flat_tree = dom.in_document_flat_tree(this);
+        // The background base URL can change within a task.
+        let needs_pass = matches!(property.as_str(), "background" | "background-image")
+            || elidex_style::needs_screen_geometry(&property);
+        let applies = if needs_pass {
+            session.refresh_layout(dom, this, &property)?
         } else {
             None
         };
-        // CSSOM §7.2 step 5 requires flat-tree participation at the time of the read.
-        if !dom.in_document_flat_tree(this) {
+        // CSSOM §7.2 steps 4–6: a detached read still refreshes geometry
+        // when requested above, but has no declarations of its own.
+        if !in_flat_tree {
             return Ok(JsValue::String(String::new().into()));
         }
-        let style = dom
-            .world()
-            .get::<&ComputedStyle>(this)
-            .map_err(|_| DomApiError {
-                kind: DomApiErrorKind::NotFoundError,
-                message: "element has no computed style".into(),
-            })?;
+        // A new element may need its first style before the next rendering update.
+        if !needs_pass {
+            if let Some(path) = session.style_path(dom, this)? {
+                let style = &path.last().expect("the path ends at its target").1;
+                let ancestors = elidex_style::Ancestors::Path(&path);
+                return Ok(JsValue::String(
+                    elidex_style::resolved_value_for_element(
+                        &property, style, dom, this, None, ancestors,
+                    )
+                    .into(),
+                ));
+            }
+        }
+        let Ok(style) = dom.world().get::<&ComputedStyle>(this) else {
+            // A session without a renderer may have no style to serialize.
+            return Ok(JsValue::String(String::new().into()));
+        };
 
         // Selectors 4 §8.2 (:link/:visited privacy): the restricted
         // color properties (color / background-color / border-*-color /
@@ -70,7 +82,15 @@ impl DomApiHandler for GetComputedStyle {
         // resolved-value transform and reconstructs the background shorthand
         // from resolved longhands (CSSOM §6.7.2).
         Ok(JsValue::String(
-            elidex_style::resolved_value_for_element(&property, &style, dom, this, applies).into(),
+            elidex_style::resolved_value_for_element(
+                &property,
+                &style,
+                dom,
+                this,
+                applies,
+                elidex_style::Ancestors::Published,
+            )
+            .into(),
         ))
     }
 }
@@ -340,9 +360,78 @@ mod tests {
     }
 
     #[test]
-    fn no_computed_style_errors() {
+    fn a_deeply_nested_element_answers_from_its_path() {
+        #[derive(Debug)]
+        struct StyleReader;
+        impl elidex_script_session::LayoutReader for StyleReader {
+            fn document_url_changed(&mut self, _: &url::Url) {}
+
+            fn refresh(&mut self, _: &mut EcsDom, _: Entity, _: &str) -> Result<bool, DomApiError> {
+                unreachable!()
+            }
+
+            fn style_path(
+                &mut self,
+                dom: &mut EcsDom,
+                target: Entity,
+            ) -> Result<Option<Vec<(Entity, ComputedStyle)>>, DomApiError> {
+                let viewport = elidex_plugin::Size::new(800., 600.);
+                let inputs = elidex_style::StyleInputs {
+                    author_stylesheets: &[],
+                    extra_ua_sheets: &[],
+                    hint_generator: &|_, _| vec![],
+                    viewport,
+                    media: elidex_css::media::MediaEnvironment::for_viewport(
+                        viewport,
+                        elidex_css::media::Medium::Screen,
+                    ),
+                    base: None,
+                };
+                Ok(elidex_style::resolve_style_path(dom, &inputs, target))
+            }
+
+            fn refresh_boxes(&mut self, _: &mut EcsDom, _: Entity) -> Result<(), DomApiError> {
+                unreachable!()
+            }
+
+            fn rendered_text(
+                &mut self,
+                _: &mut EcsDom,
+                _: Entity,
+            ) -> Result<Option<Vec<elidex_plugin::RenderedTextItem>>, DomApiError> {
+                unreachable!()
+            }
+        }
+
+        let mut dom = EcsDom::new();
+        let doc = dom.create_document_root();
+        let owner = dom.node_document_for_new_nodes(doc);
+        let leaf = dom.create_element_with_owner("div", Attributes::default(), owner);
+        let mut root = leaf;
+        for _ in 0..=elidex_ecs::MAX_ANCESTOR_DEPTH {
+            let parent = dom.create_element_with_owner("div", Attributes::default(), owner);
+            assert!(dom.append_child(parent, root));
+            root = parent;
+        }
+        assert!(dom.append_child(doc, root));
+        dom.set_attribute(leaf, "style", "display:flex");
+        let mut session = SessionCore::new();
+        session.set_layout_reader(StyleReader);
+        let result = GetComputedStyle.invoke(
+            leaf,
+            &[JsValue::String("display".into())],
+            &mut session,
+            &mut dom,
+        );
+        assert!(!dom.world().satisfies::<&ComputedStyle>(leaf));
+        assert_eq!(result.unwrap(), JsValue::String("flex".into()));
+    }
+
+    #[test]
+    fn missing_style_without_a_renderer_returns_an_empty_value() {
         let mut dom = EcsDom::new();
         let elem = connected_element(&mut dom, "div");
+        assert!(dom.in_document_flat_tree(elem));
         let mut session = SessionCore::new();
         let result = GetComputedStyle.invoke(
             elem,
@@ -350,7 +439,7 @@ mod tests {
             &mut session,
             &mut dom,
         );
-        assert!(result.is_err());
+        assert_eq!(result.unwrap(), JsValue::String(String::new().into()));
     }
 
     #[test]

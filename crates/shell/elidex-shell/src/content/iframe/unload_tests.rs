@@ -79,6 +79,7 @@ pub(super) fn stub_frame(
         handle: IframeHandle::OutOfProcess(OutOfProcessIframe {
             generation: crate::DocumentGeneration::fresh(),
             needs_animation_frame: false,
+            sent_viewport: elidex_plugin::Size::ZERO,
             channel: parent,
             thread: Some(std::thread::spawn(move || run(child))),
         }),
@@ -412,6 +413,7 @@ fn posting_thread(script: &str) -> IframeEntry {
             credentialless: false,
             referrer: None,
             about_base_url: None,
+            csp_list: None,
             top_level_creation_url: Some(base()),
             srcdoc_referrer_source: None,
         },

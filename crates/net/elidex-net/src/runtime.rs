@@ -190,7 +190,7 @@ pub(crate) enum Probe {
 impl Drop for Reservation {
     fn drop(&mut self) {
         let count = self.count.take().expect("live reservation");
-        let id = count.id;
+        let id = count.client();
         drop(count);
         let _ = self.released.send(id);
     }

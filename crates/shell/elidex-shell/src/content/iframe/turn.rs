@@ -6,11 +6,16 @@ use crate::task_turn::TurnRender;
 use crate::PipelineResult;
 
 /// Run one turn ([`PipelineResult::run_turn`]) of a frame's document. An update is due if
-/// the turn changed something that is painted. Both kinds of frame take their turns here.
-pub(in crate::content) fn run_frame_turn(pipeline: &mut PipelineResult) {
+/// script changed something that is painted. Return whether only image pixels
+/// changed, so the host can repaint without advancing its frame clock.
+pub(in crate::content) fn run_frame_turn(pipeline: &mut PipelineResult) -> bool {
     let mut render = TurnRender::default();
     pipeline.run_turn(&mut render);
+    if matches!(render, TurnRender::Pixels(_)) {
+        return true;
+    }
     pipeline.update_due |= render.needs_render(pipeline);
+    false
 }
 
 /// Run one turn of each frame on the content thread.
@@ -26,7 +31,7 @@ pub(in crate::content) fn run_frame_turns(state: &mut ContentState) {
             continue;
         }
         if let IframeHandle::InProcess(ref mut ip) = entry.handle {
-            run_frame_turn(&mut ip.pipeline);
+            ip.pixels |= run_frame_turn(&mut ip.pipeline);
         }
     }
 }

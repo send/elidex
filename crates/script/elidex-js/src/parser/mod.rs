@@ -20,9 +20,10 @@ use crate::arena::{Arena, NodeId};
 use crate::ast::*;
 use crate::atom::{Atom, WellKnownAtoms};
 use crate::error::{JsParseError, JsParseErrorKind, ParseOutput, MAX_ERRORS, MAX_NESTING_DEPTH};
-use crate::lexer::Lexer;
+use crate::lexer::{HtmlLikeComments, Lexer};
 use crate::span::Span;
 use crate::token::{Keyword, Token, TokenKind};
+use crate::vm::CompileOptions;
 
 /// Maximum number of items in parser-collected lists (args, params, cases, etc.).
 /// Prevents unbounded `Vec` growth on pathological input.
@@ -38,6 +39,8 @@ pub(crate) struct ParseContext {
     pub(crate) in_loop: bool,
     pub(crate) in_switch: bool,
     pub(crate) is_module: bool,
+    /// The grammar's `[~In]`: `in` is not an operator here. Only the start of a
+    /// `for` head sets it.
     pub(crate) no_in: bool,
     /// A7: true when inside a class constructor (allows `super()` calls).
     pub(crate) in_constructor: bool,
@@ -101,6 +104,9 @@ pub(crate) struct Parser<'a> {
     /// whether each literal covers a pattern. Keyed by the literal's node;
     /// only literals with an error occupy space.
     cover_errors: std::collections::BTreeMap<u32, CoverErrors>,
+    /// Private names read as references that no class body read so far
+    /// declares.
+    private_references: Vec<(Atom, Span)>,
     aborted: bool,
     /// Recursion depth counter for stack overflow prevention.
     depth: u32,
@@ -110,8 +116,8 @@ impl<'a> Parser<'a> {
     /// Maximum source size (`u32::MAX` bytes) to prevent span truncation.
     const MAX_SOURCE_LEN: usize = u32::MAX as usize;
 
-    pub(crate) fn new(source: &'a str, kind: ProgramKind) -> Self {
-        let mut lexer = Lexer::new(source);
+    pub(crate) fn new(source: &'a str, kind: ProgramKind, options: CompileOptions) -> Self {
+        let mut lexer = Lexer::new(source, HtmlLikeComments::of(kind, options));
         let atoms = WellKnownAtoms::new(&mut lexer.interner);
         let (first_token, had_newline) = lexer.next_token();
         let mut parser = Self {
@@ -132,6 +138,7 @@ impl<'a> Parser<'a> {
             patterns: Arena::new(),
             labels: Vec::new(),
             cover_errors: std::collections::BTreeMap::new(),
+            private_references: Vec::new(),
             aborted: false,
             depth: 0,
         };
@@ -194,6 +201,19 @@ impl<'a> Parser<'a> {
                     span,
                 );
             }
+        }
+
+        // ECMA-262 §16.1.1, §16.2.1.1: what no enclosing class declared.
+        for (name, span) in std::mem::take(&mut self.private_references) {
+            if self.aborted {
+                break;
+            }
+            let name = self.resolve(name);
+            self.error_at(
+                JsParseErrorKind::UnexpectedToken,
+                format!("Private name '{name}' is not declared in an enclosing class"),
+                span,
+            );
         }
 
         // Move lexer errors into parser errors
@@ -507,6 +527,7 @@ impl<'a> Parser<'a> {
         self.context.in_generator = is_generator;
         self.context.in_loop = false;
         self.context.in_switch = false;
+        self.context.no_in = false;
         self.context.in_constructor = false;
         self.context.in_static_block = false;
         self.context.in_method = false;

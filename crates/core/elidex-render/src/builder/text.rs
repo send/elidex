@@ -7,25 +7,6 @@ use elidex_text::{
     ShapedTextWithFonts, TextMeasureParams,
 };
 
-/// Resolve `text-align: start/end` to physical `left/right` based on direction.
-///
-/// `Start` → `Left` (LTR) or `Right` (RTL).
-/// `End` → `Right` (LTR) or `Left` (RTL).
-/// Other values pass through unchanged.
-pub(crate) fn resolve_text_align(align: TextAlign, direction: Direction) -> TextAlign {
-    match align {
-        TextAlign::Start => match direction {
-            Direction::Ltr => TextAlign::Left,
-            Direction::Rtl => TextAlign::Right,
-        },
-        TextAlign::End => match direction {
-            Direction::Ltr => TextAlign::Right,
-            Direction::Rtl => TextAlign::Left,
-        },
-        other => other,
-    }
-}
-
 /// Compute the alignment offset for a given resolved text-align and free space.
 ///
 /// `Left` → 0, `Center` → half, `Right` → full free space.
@@ -41,7 +22,7 @@ fn align_offset(resolved: TextAlign, free_space: f32) -> f32 {
 pub(crate) struct TextAlignResult {
     /// Horizontal offset from the line start.
     pub offset: f32,
-    /// Extra word spacing for `text-align: justify` (CSS Text 3 §7.1).
+    /// Extra word spacing for `text-align: justify` (CSS Text 3 §6.1).
     /// Added on top of the CSS `word-spacing` property.
     pub justify_extra_word_spacing: f32,
 }
@@ -60,7 +41,7 @@ pub(crate) fn compute_text_align_offset(
     segments: &[StyledTextSegment],
     font_db: &FontDatabase,
 ) -> TextAlignResult {
-    let resolved = resolve_text_align(align, direction);
+    let resolved = align.resolve_direction(direction);
     match resolved {
         TextAlign::Left | TextAlign::Start => TextAlignResult {
             offset: 0.0,

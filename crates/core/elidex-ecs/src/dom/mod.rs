@@ -30,6 +30,7 @@ mod iframe_connection;
 mod layout_output;
 mod mutation_event;
 mod node_document;
+mod selector_state;
 pub mod shadow;
 mod slot;
 mod style_output;
@@ -42,6 +43,7 @@ mod tree_clone;
 mod world_binding;
 
 pub use attribute::AttributeWrite;
+pub use classify::ElementNameQuery;
 pub use dispatcher_take::DispatcherTake;
 pub use geometry::{FragmentView, ScreenGeometry};
 pub use global_root::TRANSIENT_ACTIVATION_DURATION;
@@ -145,6 +147,7 @@ pub struct EcsDom {
     fragment_tree: crate::FragmentTree,
     /// The number of the layout pass that runs, or ran last.
     layout_pass: u64,
+    partial_screen_entry: Option<usize>,
     last_sweep: SweepCounts,
     versions: TreeVersions,
     last_dispatch_edit: u64,
@@ -242,6 +245,7 @@ impl EcsDom {
             dispatch_depth: 0,
             fragment_tree: crate::FragmentTree::default(),
             layout_pass: 0,
+            partial_screen_entry: None,
             last_sweep: SweepCounts::default(),
             versions: TreeVersions::default(),
             last_dispatch_edit: 0,
@@ -748,7 +752,7 @@ impl EcsDom {
         self.versions.generated
     }
 
-    /// Identity of the last complete screen pass. Geometry writers invalidate it.
+    /// Identity of the last published screen pass, including a partial layout. Geometry writers invalidate it.
     #[must_use]
     pub fn published_screen_generation(&self) -> Option<u64> {
         self.screen_geometry().map(|_| self.layout_pass)
@@ -965,3 +969,23 @@ mod tests;
 /// Delivered visibility of a Document. HTML §6.2 initializes it to hidden.
 #[derive(Default)]
 struct DocumentVisibility(bool);
+
+#[cfg(feature = "fixtures")]
+thread_local! {
+    static ANCESTOR_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static TEXT_CHILDREN: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static TEXT_UNITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(feature = "fixtures")]
+impl EcsDom {
+    /// Reset and return connectedness hops, child text visits and UTF-16 units on this thread.
+    #[must_use]
+    pub fn take_walk_counts_fixture() -> (usize, usize, usize) {
+        (
+            ANCESTOR_STEPS.take(),
+            TEXT_CHILDREN.take(),
+            TEXT_UNITS.take(),
+        )
+    }
+}

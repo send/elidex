@@ -91,8 +91,8 @@ impl VmInner {
                     //   * `ConstructorOnly` IS constructable, so it guards on
                     //     `!mode.is_construct()` — only the bare-call is rejected;
                     //     `new` falls through to run the ctor body.
-                    //   * `IllegalConstructor` has no `[[Construct]]` at all, so
-                    //     it throws UNCONDITIONALLY in both modes. (A direct
+                    //   * `IllegalConstructor` throws UNCONDITIONALLY: the
+                    //     first step of both modes is the throw. (A direct
                     //     `new X()` and `super()` are in practice rejected
                     //     upstream by the construct admission
                     //     (`VmInner::admit_construct`, called by `do_new` and
@@ -130,7 +130,7 @@ impl VmInner {
                     self.active_bound_key = nf.bound_key;
                     self.gc_enabled = false;
                     #[cfg(feature = "engine")]
-                    let mark = self.element_queue_length();
+                    let mark = self.native_mark();
                     let call_args = owned_args.as_deref().unwrap_or(args);
                     // Primary native dispatch site: bake `mode` from
                     // the outer [`Self::with_call_mode`] boundary into
@@ -308,7 +308,7 @@ impl VmInner {
                 ObjectKind::WasmExportedFunction => {
                     let saved_gc = self.gc_enabled;
                     self.gc_enabled = false;
-                    let mark = self.element_queue_length();
+                    let mark = self.native_mark();
                     let call_args = owned_args.as_deref().unwrap_or(args);
                     let mut ctx = match mode {
                         super::value::CallMode::Construct { new_target } => {

@@ -13,7 +13,7 @@ pub enum ScriptSource {
     Inline(DomString),
     /// The value of the `src` attribute (`href` for an SVG element), not yet
     /// parsed as a URL.
-    External(DomString),
+    External(DomString, Box<crate::ScriptOptions>),
 }
 
 /// When a prepared script runs (steps 37 and 38).
@@ -46,8 +46,8 @@ pub struct PreparedScript {
 /// decide whether scripting is disabled for the element (step 20). Without a
 /// browsing context there is no `active_document`, and scripting is disabled.
 ///
-/// Steps 21 to 23 and 25 to 34 (`nomodule`, the inline check of Content
-/// Security Policy, the fetch options) are not implemented. Module scripts,
+/// Steps 21 to 23 (`nomodule`, the inline check of Content
+/// Security Policy) are not implemented. Module scripts,
 /// import maps and speculation rules count as started and do not run.
 pub fn prepare(
     dom: &mut EcsDom,
@@ -117,7 +117,8 @@ fn prepare_state(
     if intended_document.is_some() && intended_document != dom.node_document(element) {
         return None;
     }
-    if scripting_disabled_for_platform_object(dom, element, active_document?, sandbox_flags) {
+    let document = active_document?;
+    if scripting_disabled_for_platform_object(dom, element, document, sandbox_flags) {
         return None;
     }
     if kind != ScriptType::Classic {
@@ -144,7 +145,7 @@ fn prepare_state(
             schedule: ScriptSchedule::Immediately,
         });
     };
-    if src.is_empty() {
+    if src.is_empty() && dom.namespace_of(element) == Namespace::Svg {
         return None;
     }
     let schedule = if is_async || state.force_async {
@@ -157,7 +158,16 @@ fn prepare_state(
         ScriptSchedule::BlocksParser
     };
     Some(PreparedScript {
-        source: ScriptSource::External(src),
+        // Step 25. Only an external script consumes the fallback encoding.
+        source: ScriptSource::External(
+            src,
+            Box::new(crate::ScriptOptions::capture(
+                dom,
+                document,
+                element,
+                parser_document.is_some(),
+            )),
+        ),
         schedule,
     })
 }

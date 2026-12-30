@@ -75,7 +75,7 @@ pub(super) fn spawn_test_content_sized(
     let viewport_cell = crate::ipc::ViewportCell::new(viewport);
     spawn_content_thread(
         content,
-        nh,
+        (nh, None),
         jar,
         test_web_storage(),
         html,
@@ -182,7 +182,7 @@ pub(super) fn build_test_content_state_with_storage(
     let pipeline = crate::build_pipeline_interactive_shared(
         html,
         Some(url),
-        std::sync::Arc::clone(elidex_text::FontDatabase::system()),
+        elidex_text::FontDatabase::system(),
         crate::DocumentInput::for_test(nh),
         std::sync::Arc::new(crate::create_css_property_registry()),
         None,
@@ -223,7 +223,6 @@ fn finalize_test_content_state(
         0,
         0,
     );
-    super::scroll::update_viewport_scroll_dimensions(&mut state);
     super::iframe::scan_initial_iframes(&mut state);
     // The first opportunity is left for the test, whose listeners are not there yet.
     let clock = TestClock::start();
@@ -442,17 +441,20 @@ pub(super) fn in_process_entry(state: &ContentState) -> &InProcessIframe {
 /// parses a fetched document.
 pub(super) fn synth_loaded(html: &str, url: &str) -> elidex_navigation::LoadedDocument {
     let mut parsed = elidex_html_parser::parse_progressive_str(html);
+    let document_url = url::Url::parse(url).expect("test URL should parse");
     let scripts = elidex_navigation::prepare_inline_scripts(
         &mut parsed.dom,
         parsed.document,
         &parsed.scripts,
         elidex_plugin::SandboxingFlagSet::unsandboxed(),
+        Some(&document_url),
     );
     elidex_navigation::LoadedDocument {
         dom: parsed.dom,
         document: parsed.document,
         scripts,
-        url: url::Url::parse(url).expect("test URL should parse"),
+        stylesheet_completions: Vec::new(),
+        url: document_url,
         redirected: false,
         manifest_url: None,
     }
@@ -542,7 +544,7 @@ pub(super) fn build_main_document(
     let pipeline = crate::build_pipeline_from_loaded(
         synth_loaded(html, "https://example.com/"),
         std::rc::Rc::new(nh),
-        std::sync::Arc::clone(elidex_text::FontDatabase::system()),
+        elidex_text::FontDatabase::system(),
         Some(jar),
         None,
         elidex_plugin::Size::new(
@@ -560,7 +562,7 @@ pub(super) fn build_main_document(
 /// Read attribute `attr` of the document's `<body>` element — a Rust-side
 /// read of `pipeline.dom`, opening no script bracket. Test support: no spec
 /// step.
-pub(super) fn probe_body_attr(pipeline: &crate::PipelineResult, attr: &str) -> Option<String> {
+pub(crate) fn probe_body_attr(pipeline: &crate::PipelineResult, attr: &str) -> Option<String> {
     let body = pipeline.dom.query_by_tag("body").into_iter().next()?;
     read_attr(pipeline, body, attr)
 }

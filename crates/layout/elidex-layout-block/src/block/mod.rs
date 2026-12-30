@@ -25,7 +25,7 @@ use elidex_plugin::{
 };
 use elidex_text::FontDatabase;
 
-use crate::{sanitize_border, LayoutInput, MAX_LAYOUT_DEPTH};
+use crate::{sanitize_border, LayoutInput};
 
 pub use children::{flow_child, shift_descendants, stack_block_children, FlowChild, StackResult};
 pub use inline_geometry::{inline_geometry, InlineGeometry};
@@ -35,31 +35,7 @@ use children::shift_block_children;
 use margin::collapse_margins;
 pub(crate) use replaced::{used_replaced_size, ContentAxis};
 
-/// Returns `true` if the display value establishes a block-level box.
-///
-/// Atomic inline-level boxes (`inline-block`, `inline-flex`, `inline-grid`,
-/// `inline-table`) are NOT block-level — they participate in inline
-/// formatting context (CSS 2.1 §9.2.2) and are laid out as atomic units
-/// within inline flow.
-pub fn is_block_level(display: Display) -> bool {
-    matches!(
-        display,
-        Display::Block
-            | Display::FlowRoot
-            | Display::Flex
-            | Display::Grid
-            | Display::ListItem
-            | Display::Table
-            | Display::TableCaption
-            | Display::TableRowGroup
-            | Display::TableHeaderGroup
-            | Display::TableFooterGroup
-            | Display::TableRow
-            | Display::TableCell
-            | Display::TableColumn
-            | Display::TableColumnGroup
-    )
-}
+pub use elidex_ecs::column::is_block_level;
 
 /// Returns `true` if any child is block-level (block formatting context).
 ///
@@ -335,9 +311,24 @@ pub fn layout_block_inner(
         }
     };
     let replaced_block = replaced.map(block_extent);
+    // HTML §15.5.3: a button establishes a new formatting context for its contents.
+    let is_bfc = matches!(input.item_context, crate::ItemContext::Independent)
+        || establishes_bfc(&style, input.basis.flow.writing_mode)
+        || lays_out_children;
+    let content_frame = input.float_ctx.map(|floats| {
+        // From the physical start, the side `content_x` and `content_y` are
+        // measured from, also in vertical-rl.
+        let left = margin.left + border.left + padding.left;
+        let top = margin.top + border.top + padding.top;
+        if is_horizontal {
+            floats.moved_by(left, top)
+        } else {
+            floats.moved_by(top, left)
+        }
+    });
     let content_block = if let Some(size) = replaced_block.filter(|_| !lays_out_children) {
         size
-    } else if children.is_empty() || depth >= MAX_LAYOUT_DEPTH {
+    } else if children.is_empty() || crate::limit::reached(depth) {
         0.0
     } else if children_are_block(dom, &children) {
         let child_bt_for_stack = input.break_token;
@@ -364,17 +355,7 @@ pub fn layout_block_inner(
             offset: Point::new(content_x, content_y),
             font_db,
             depth: depth + 1,
-            float_ctx: input.float_ctx.map(|floats| {
-                // From the physical start, the side `content_x` and `content_y` are
-                // measured from, also in vertical-rl.
-                let left = margin.left + border.left + padding.left;
-                let top = margin.top + border.top + padding.top;
-                if is_horizontal {
-                    floats.moved_by(left, top)
-                } else {
-                    floats.moved_by(top, left)
-                }
-            }),
+            float_ctx: content_frame,
             scroll_limits: input.scroll_limits,
             viewport: input.viewport,
             fragmentainer: child_fragmentainer.as_ref(),
@@ -383,10 +364,6 @@ pub fn layout_block_inner(
             layout_generation: input.layout_generation,
             is_probe: input.is_probe,
         };
-        // HTML §15.5.3: a button establishes a new formatting context for its contents.
-        let is_bfc = matches!(input.item_context, crate::ItemContext::Independent)
-            || establishes_bfc(&style, input.basis.flow.writing_mode)
-            || lays_out_children;
         let mut result = stack_block_children(
             dom,
             &children,
@@ -502,7 +479,7 @@ pub fn layout_block_inner(
                     fragmentation_type: frag.fragmentation_type,
                 });
         let env = crate::LayoutEnv::from_input(input, dispatch);
-        let inline_result = crate::inline::layout_inline_context_fragmented(
+        let inline_result = crate::inline::layout_with_floats(
             dom,
             &children,
             inline_size,
@@ -513,6 +490,7 @@ pub fn layout_block_inner(
             Point::new(content_x, content_y),
             &env,
             inline_frag_constraint.as_ref(),
+            content_frame.filter(|_| !is_bfc),
         );
         static_positions_stash = inline_result.static_positions;
         block_first_baseline = inline_result.first_baseline;
@@ -591,35 +569,19 @@ pub fn layout_block_inner(
 
     dom.put_output(entity, lb.clone(), input.placement());
 
-    if let Some(natural) = intrinsic {
-        let mut outcome = crate::LayoutOutcome::from(lb);
-        // CSS Sizing 3 §5.1 and Flexbox §4.5. A stated block size is
-        // the flex base, not the content size suggestion. Solve with
-        // that axis open, retaining the inline size and natural ratio.
-        if !lays_out_children && assigned_block.is_none() {
-            outcome.natural_block_size = Some(if axis.specified(containing_block, pb).is_some() {
-                let content_axis = if is_horizontal {
-                    ContentAxis::Height
-                } else {
-                    ContentAxis::Width
-                };
-                block_extent(solve(natural, Some(content_axis)))
-            } else {
-                content_block
-            });
-        }
-        return outcome;
-    }
-
     // Layout positioned descendants owned by this containing block.
     // Screen and paged document entries with a viewport finish in the
     // orchestrator. A width-only block entry has no such caller.
     let root = input.depth == 0 && dom.get_parent(entity).is_none();
     let document = root && dom.is_document_root(entity);
     let standalone = root && (!document || input.viewport.is_none());
-    if !input.is_probe
+    // A button uses intrinsic sizing but still places its children (HTML §15.5.3).
+    if (intrinsic.is_none() || lays_out_children)
+        && !input.is_probe
         && !matches!(input.item_context, crate::ItemContext::TableCell)
-        && (standalone || (!document && crate::positioned::owns_positioned_descendants(&style)))
+        && (standalone
+            || (!document
+                && crate::helpers::BoxTree::owns_positioned_descendants(dom, entity, &style)))
     {
         let pb = if document {
             Rect::new(
@@ -643,6 +605,26 @@ pub fn layout_block_inner(
             &pos_env,
         );
         static_positions_stash = std::collections::HashMap::new();
+    }
+
+    if let Some(natural) = intrinsic {
+        let mut outcome = crate::LayoutOutcome::from(lb);
+        // CSS Sizing 3 §5.1 and Flexbox §4.5. A stated block size is
+        // the flex base, not the content size suggestion. Solve with
+        // that axis open, retaining the inline size and natural ratio.
+        if !lays_out_children && assigned_block.is_none() {
+            outcome.natural_block_size = Some(if axis.specified(containing_block, pb).is_some() {
+                let content_axis = if is_horizontal {
+                    ContentAxis::Height
+                } else {
+                    ContentAxis::Width
+                };
+                block_extent(solve(natural, Some(content_axis)))
+            } else {
+                content_block
+            });
+        }
+        return outcome;
     }
 
     // If there is a break: where this box ends before it. A cloned edge is repeated there.

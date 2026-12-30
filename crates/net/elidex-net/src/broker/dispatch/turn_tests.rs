@@ -108,6 +108,7 @@ fn turns_advance_fetch_with_ready_sockets() {
     replies.reserve(expire);
     state.waiting.push(Pending {
         blocking: None,
+        image: None,
         charge: None,
         client: cid,
         id: expire,
@@ -128,7 +129,7 @@ fn turns_advance_fetch_with_ready_sockets() {
     }
     assert!(state.turn(&control, &client));
     assert!(
-        matches!(replies.try_recv(),Ok(FetchEvent::Response(id,Err(e))) if id==cancel && e=="aborted")
+        matches!(replies.try_recv(),Ok(FetchEvent::Response(id,Err(e))) if id==cancel && e == crate::broker::FetchFailure::Cancelled)
     );
     assert!(matches!(replies.try_recv(),Ok(FetchEvent::NotStarted(id)) if id==expire));
     assert!(matches!(replies.try_recv(),Ok(FetchEvent::Started(id,_)) if id==start));

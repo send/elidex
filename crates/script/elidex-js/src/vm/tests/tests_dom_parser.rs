@@ -487,7 +487,7 @@ fn dom_parser_relative_href_resolves_against_parsed_base() {
 
 #[test]
 fn dom_parser_no_base_href_falls_back_to_caller_document_url() {
-    // R3-F1 regression: per HTML §8.5.1 step 2 the new Document's URL is the
+    // R3-F1 regression: per HTML §8.5.1 step 3 the new Document's URL is the
     // CALLER document's URL, so a parsed document with NO `<base href>` must
     // resolve relative URLs against the calling page — NOT `about:blank`. This
     // pins the caller-URL base fallback threaded through
@@ -685,7 +685,6 @@ fn dom_parser_xml_serializer_not_exposed_in_worker_scope() {
         elidex_net::CredentialsMode::SameOrigin,
         elidex_plugin::EngineMode::BrowserCompat,
     );
-    vm.install_host_data(super::super::host_data::HostData::new());
     assert_true(
         &mut vm,
         "typeof DOMParser === 'undefined' && typeof XMLSerializer === 'undefined';",

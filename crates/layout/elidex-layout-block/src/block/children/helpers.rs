@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use elidex_ecs::{EcsDom, Entity};
 use elidex_plugin::{BoxSizing, Display, EdgeSizes, Float, LayoutBox, Point, WritingModeContext};
 
+use crate::inline::IndentLine;
 use crate::LayoutInput;
 
 use super::super::float::FloatFrame;
@@ -48,6 +49,7 @@ pub(super) fn flush_inline_run(
     inline_children: &[Entity],
     parent_entity: Entity,
     input: &LayoutInput<'_>,
+    floats: FloatFrame<'_>,
     known_block: Option<f32>,
     wm: WritingModeContext,
     cursor_block: f32,
@@ -55,6 +57,7 @@ pub(super) fn flush_inline_run(
     static_positions: &mut HashMap<Entity, Point>,
     progress: Option<crate::source_progress::SourceProgress>,
     column_runs: &mut elidex_ecs::ColumnFlowSlice,
+    line: &mut crate::inline::IndentLine,
 ) -> InlineRunResult {
     let parent_style = crate::get_style(dom, parent_entity);
     let is_horizontal = wm.is_horizontal();
@@ -75,7 +78,7 @@ pub(super) fn flush_inline_run(
         }
     });
 
-    let result = crate::inline::layout_inline_context_fragmented(
+    let result = crate::inline::layout_styled_context(
         dom,
         inline_children,
         inline_size,
@@ -90,6 +93,9 @@ pub(super) fn flush_inline_run(
         content_origin,
         env,
         frag_constraint.as_ref(),
+        &parent_style,
+        Some(floats.moved_by(0., cursor_block)),
+        line,
     );
     // Collect each anonymous run's independently keyed groups before the next
     // flush uses the same block owner for its transient carrier.
@@ -123,7 +129,7 @@ pub(crate) fn max_content_width(
     font_db: &elidex_text::FontDatabase,
     depth: u32,
 ) -> f32 {
-    if depth >= crate::MAX_LAYOUT_DEPTH {
+    if crate::limit::reached(depth) {
         return 0.0;
     }
     let style = crate::get_style(dom, entity);
@@ -137,6 +143,7 @@ pub(crate) fn max_content_width(
         .iter()
         .any(|&c| crate::try_get_style(dom, c).is_some_and(|s| is_block_level(s.display)));
 
+    let mut line = IndentLine::First;
     if has_block {
         // Mixed or all-block children: take max of each child's contribution.
         let mut max_w = 0.0_f32;
@@ -159,9 +166,13 @@ pub(crate) fn max_content_width(
             }
             // Flush inline run before block child.
             if !inline_run.is_empty() {
-                let inline_w = run_max_content(dom, &inline_run, &style, entity, font_db);
+                let inline_w =
+                    run_max_content(dom, &inline_run, &style, entity, font_db, &mut line);
                 max_w = max_w.max(inline_w);
                 inline_run.clear();
+            }
+            if super::flow_child(child_style.as_ref()) == super::FlowChild::InFlow {
+                line = IndentLine::AfterForcedBreak;
             }
             let cs = child_style.unwrap();
             let cp = crate::sanitize_padding(&cs);
@@ -181,13 +192,13 @@ pub(crate) fn max_content_width(
         }
         // Flush trailing inline run.
         if !inline_run.is_empty() {
-            let inline_w = run_max_content(dom, &inline_run, &style, entity, font_db);
+            let inline_w = run_max_content(dom, &inline_run, &style, entity, font_db, &mut line);
             max_w = max_w.max(inline_w);
         }
         max_w
     } else {
         // All inline children — sum of text widths without line breaking.
-        run_max_content(dom, &children, &style, entity, font_db)
+        run_max_content(dom, &children, &style, entity, font_db, &mut line)
     }
 }
 
@@ -201,6 +212,7 @@ fn run_max_content(
     style: &elidex_plugin::ComputedStyle,
     entity: Entity,
     font_db: &elidex_text::FontDatabase,
+    line: &mut IndentLine,
 ) -> f32 {
     let (items, ..) =
         crate::inline::collect_inline_items(dom, children, style, entity, None, false);
@@ -210,6 +222,8 @@ fn run_max_content(
         font_db,
         axis,
         crate::inline::Wanted::Max,
+        &style.text_indent,
+        line,
         &mut |_| crate::IntrinsicSizes::default(),
     )
     .max_content

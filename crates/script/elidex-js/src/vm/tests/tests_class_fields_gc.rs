@@ -49,7 +49,7 @@ fn the_record_survives_a_collection() {
     );
     vm.inner.collect_garbage();
     assert_eq!(recorded_keys(&vm, ctor), ["1"]);
-    let initializer = record(&vm, ctor).initializer;
+    let initializer = record(&vm, ctor).initializer.expect("an initializer");
     let receiver = constructor(&mut vm, "globalThis.o = {}; o;");
     let key = JsValue::String(vm.inner.strings.intern("1"));
     vm.inner
@@ -79,7 +79,7 @@ fn a_dropped_class_is_collected_with_its_initializer() {
         &mut vm,
         "(function () { class D { ['k' + 1] = D; } return D; })();",
     );
-    let initializer = record(&vm, ctor).initializer;
+    let initializer = record(&vm, ctor).initializer.expect("an initializer");
     // The value of the script that made the class no longer holds it.
     vm.eval("0;").unwrap();
     vm.inner.collect_garbage();

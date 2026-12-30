@@ -6,6 +6,7 @@ use elidex_ecs::{
 
 use elidex_script_session::{apply_replace_all_checked, MutationRecord};
 
+use crate::checkedness::reset_checkedness;
 use crate::{is_submit_button, FormControlKind, FormControlState};
 
 /// The outcome of running the form submission algorithm
@@ -138,8 +139,10 @@ pub fn read_form_attrs(dom: &EcsDom, form_entity: Entity) -> FormAttrs {
 ///   value as the result. **Returns `None`** when the form has no
 ///   ancestor `<dialog>` (step 11.1 silent return — the sole `None`).
 /// - otherwise (steps 12+): returns [`FormSubmission::Navigate`] with the
-///   collected entry list, the submitter's `formaction` override (if a
-///   non-empty submit-button `formaction`), and the normalized method.
+///   collected entry list, the action (§attr-fs-action: a submit button's
+///   `formaction` if it has one, even an empty one, else the form's `action`)
+///   and the normalized method. An empty action names the document's URL
+///   (step 13), which the caller supplies.
 ///
 /// HTML §4.10.22.3 step 7 passes the submitter to entry-list construction.
 /// Section 4.10.22.4 step 5.1 skips buttons other than the submitter.
@@ -193,11 +196,8 @@ pub fn build_form_submission(
         }
     }
 
-    // §4.10.22.3 step 12 (action) with the submit button's `formaction`
-    // override (a non-empty `formaction` on a submit-button submitter
-    // wins over the form's `action`).
+    // §4.10.22.3 step 12.
     let action = submit_button_attr(dom, submitter, "formaction")
-        .filter(|fa| !fa.is_empty())
         .map_or(attrs.action, |v| v.to_scalar().into_owned());
 
     Some(FormSubmission::Navigate {
@@ -248,10 +248,9 @@ fn resolve_effective_method(
 }
 
 /// Find the nearest `<dialog>` ancestor of `entity` (WHATWG HTML
-/// §4.10.22.3 step 11.2 "nearest ancestor dialog element"). Mirrors
-/// [`find_form_ancestor`]'s bounded `TagType` walk, but seeds from the
-/// parent (step 11.2 is a *strict* ancestor), whereas `find_form_ancestor`
-/// includes the element itself.
+/// §4.10.22.3 step 11.2 "nearest ancestor dialog element"). It starts at the
+/// parent (step 11.2 is a *strict* ancestor), whereas
+/// [`find_form_ancestor`](crate::find_form_ancestor) includes the element itself.
 #[must_use]
 pub fn find_dialog_ancestor(dom: &EcsDom, entity: Entity) -> Option<Entity> {
     let mut current = dom.get_parent(entity);
@@ -278,34 +277,13 @@ pub struct FormDataEntry {
     pub value: elidex_plugin::DomString,
 }
 
-/// Find the nearest `<form>` ancestor of an entity.
-#[must_use]
-pub fn find_form_ancestor(dom: &EcsDom, entity: Entity) -> Option<Entity> {
-    let mut current = Some(entity);
-    for _ in 0..MAX_ANCESTOR_DEPTH {
-        let e = current?;
-        let is_form = dom.world().get::<&TagType>(e).is_ok_and(|t| t.0 == "form");
-        if is_form {
-            return Some(e);
-        }
-        current = dom.get_parent(e);
-    }
-    None
-}
-
 /// WHATWG HTML §4.10.3 The form element, `requestSubmit(submitter?)` step 1.2:
-/// the submitter's form owner must be `form`.  Delegates to the
-/// canonical §4.10.18.3 form-owner resolution path
-/// (`crate::radio::resolve_form_owner`),
-/// which combines the `form="..."` IDREF lookup with the tree-ancestor
-/// fallback.  The empty-id edge case (`form` has no `id` or `id=""`)
-/// is handled by `find_form_by_id`'s WHATWG DOM §4.2.5 / HTML §3.2.5
-/// empty-IDREF short-circuit.
+/// the submitter's form owner ([`crate::resolve_form_owner`]) must be `form`.
 ///
 /// Caller maps `false` to `NotFoundError` `DOMException` per spec.
 #[must_use]
 pub fn is_form_owner(dom: &EcsDom, submitter: Entity, form: Entity) -> bool {
-    crate::radio::resolve_form_owner(dom, submitter) == Some(form)
+    crate::resolve_form_owner(dom, submitter) == Some(form)
 }
 
 /// Collect form data from all submittable controls in a form.
@@ -483,8 +461,7 @@ fn walk_form_descendants(
 
 /// HTML §4.10.23 step 2 calls each resettable element's own reset
 /// algorithm if this form is its owner. Callers handle the event first.
-/// This walk collects descendants with FormControlState, so it can miss
-/// external controls and include controls owned elsewhere
+/// `owned_form_descendants` can miss external controls
 /// (`#11-form-owner-ecs-component`). It also visits non-resettable kinds
 /// such as buttons (HTML §4.10.2).
 ///
@@ -498,7 +475,7 @@ fn walk_form_descendants(
 #[must_use]
 pub fn reset_form(dom: &mut EcsDom, form_entity: Entity) -> Vec<MutationRecord> {
     let mut records = Vec::new();
-    let controls: Vec<Entity> = collect_form_entities(dom, form_entity);
+    let controls: Vec<Entity> = owned_form_descendants(dom, form_entity);
     for entity in controls {
         // Distinguish `<output>` controls before borrowing the
         // FormControlState mutably so the same source-of-truth
@@ -513,6 +490,7 @@ pub fn reset_form(dom: &mut EcsDom, form_entity: Entity) -> Vec<MutationRecord> 
         if let Ok(mut fcs) = dom.world_mut().get::<&mut FormControlState>(entity) {
             fcs.reset_value();
         }
+        reset_checkedness(dom, entity);
         if is_output {
             records.extend(reset_output_value_mode(dom, entity));
         }
@@ -552,16 +530,20 @@ fn reset_output_value_mode(dom: &mut EcsDom, entity: Entity) -> Vec<MutationReco
     records
 }
 
-fn collect_form_entities(dom: &EcsDom, entity: Entity) -> Vec<Entity> {
+/// The descendants of `form` that have a [`FormControlState`] and whose form
+/// owner is `form` (HTML §4.10.18.3), in tree order.
+///
+/// A control outside of `form` that names it in its `form` attribute is missing
+/// (`#11-form-owner-ecs-component`).
+fn owned_form_descendants(dom: &EcsDom, form: Entity) -> Vec<Entity> {
     let mut result = Vec::new();
-    walk_form_descendants(
-        dom,
-        entity,
-        &mut |c| {
-            result.push(c);
-        },
-        0,
-    );
+    dom.traverse_descendants(form, |node| {
+        let is_control = dom.world().get::<&FormControlState>(node).is_ok();
+        if is_control && is_form_owner(dom, node, form) {
+            result.push(node);
+        }
+        true
+    });
     result
 }
 

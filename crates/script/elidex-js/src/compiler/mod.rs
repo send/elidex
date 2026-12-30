@@ -2,6 +2,10 @@
 //!
 //! Compiles a parsed and scope-analyzed ES2020+ program into bytecode
 //! that can be executed by the elidex-js interpreter (M4-10).
+//!
+//! The compiler recurses along the syntax tree.  Every cycle of its functions
+//! goes through one of those that `CompileStep` names, and each of these
+//! calls `check_step` first.
 
 #[cfg(test)]
 mod bytecode_pins;
@@ -27,7 +31,9 @@ use crate::ast::Program;
 use crate::ast::{ExprKind, StmtKind};
 use crate::bytecode::compiled::CompiledScript;
 use crate::scope::ScopeAnalysis;
+use crate::vm::value::STACK_EXHAUSTED_MSG;
 use crate::vm::CompileOptions;
+use elidex_stack::{ensure_stack, StackExhausted};
 
 use expr_function::{compile_body, initialize_var_slots};
 use function::FunctionCompiler;
@@ -69,6 +75,44 @@ impl CompileError {
     }
 }
 
+/// The functions of the compiler that ask for stack.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CompileStep {
+    /// `compile_expr`.
+    Expr,
+    /// `compile_stmt`.
+    Stmt,
+    /// `compile_pattern`.
+    Pattern,
+    /// `compile_callee`.
+    Callee,
+    /// `compile_class`.
+    Class,
+    /// `compile_nested_function`.
+    Function,
+    /// `open_object_literal`.
+    ObjectLiteral,
+}
+
+/// Fails when the Rust stack has too little room left for one more step.
+#[inline]
+#[cfg_attr(not(test), allow(unused_variables))]
+fn check_step(step: CompileStep) -> Result<(), CompileError> {
+    #[cfg(test)]
+    crate::vm::resource_limit::compile_step_hook(step)?;
+    ensure_stack()?;
+    Ok(())
+}
+
+impl From<StackExhausted> for CompileError {
+    fn from(_: StackExhausted) -> Self {
+        Self {
+            kind: CompileErrorKind::ResourceLimit,
+            message: STACK_EXHAUSTED_MSG.to_string(),
+        }
+    }
+}
+
 impl std::fmt::Display for CompileError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.message)
@@ -80,7 +124,7 @@ impl std::error::Error for CompileError {}
 /// Compile a parsed program into bytecode.
 ///
 /// # Arguments
-/// * `program` — The parsed AST (from [`parse_script`](crate::parse_script) or [`parse_module`](crate::parse_module))
+/// * `program` — The parsed AST (from [`parse_script_with`](crate::parse_script_with))
 /// * `analysis` — Scope analysis result (from [`analyze_scopes`](crate::analyze_scopes))
 /// * `source` — Original source text (kept for error messages)
 /// * `options` — What the realm that compiles the program has installed
@@ -164,7 +208,7 @@ fn compile_script_if(
 ) -> Result<CompiledScript, CompileError> {
     #[cfg(test)]
     crate::vm::resource_limit::compile_hook()?;
-    let mut output = crate::parse_script(source);
+    let mut output = crate::parse_script_with(source, options);
     if !output.errors.is_empty() {
         return Err(CompileError {
             kind: CompileErrorKind::Syntax,

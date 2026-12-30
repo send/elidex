@@ -30,6 +30,7 @@ mod associated_document;
 mod attribute_reconcile;
 mod checked_membership;
 mod clone;
+mod connectivity;
 mod creation;
 mod destroy;
 mod dispatch_guard;

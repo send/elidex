@@ -112,11 +112,11 @@ pub(crate) fn layout_lines(
 
 /// Take the collapsed items out of `items` after the first round, and note their struts.
 /// Their main size is 0, without margins that move them from the main-start edge.
-pub(crate) fn take_collapsed(
-    items: &mut Vec<FlexItem>,
+pub(crate) fn take_collapsed<'a>(
+    items: &mut Vec<FlexItem<'a>>,
     first: &LineGeometry,
     ctx: &FlexContext,
-) -> (Vec<FlexItem>, Vec<Strut>) {
+) -> (Vec<FlexItem<'a>>, Vec<Strut>) {
     let (mut collapsed, mut struts) = (Vec::new(), Vec::new());
     let line_sizes = first
         .line_ranges

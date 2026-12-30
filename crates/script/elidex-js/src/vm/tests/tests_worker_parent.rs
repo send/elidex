@@ -368,6 +368,75 @@ fn a_worker_whose_thread_ends_is_released_by_the_next_delivery() {
     });
 }
 
+/// `terminate()` empties the queue of the port (WHATWG HTML §10.2.4 "terminate a worker"
+/// step 4), so what arrived together with the message in delivery does not come any more. The
+/// other listeners of that message still have the one `Worker` object as target.
+#[test]
+fn a_listener_that_terminates_its_worker_gets_no_further_message() {
+    use super::super::host::worker::WorkerRef;
+    with_main_vm(|vm| {
+        let collect = vm.inner.create_native_function("collect", |ctx, _, _| {
+            ctx.vm.collect_garbage();
+            Ok(JsValue::Undefined)
+        });
+        vm.set_global("collect", JsValue::Object(collect));
+        vm.eval(
+            r#"globalThis.seen = [];
+               (() => {
+                   const w = new Worker("data:text/javascript,self.onmessage=function(){}");
+                   w.mark = "first";
+               })();"#,
+        )
+        .unwrap();
+        let entity = *vm.inner.worker_entities.values().next().unwrap();
+        vm.inner.collect_garbage();
+        let wrapper = vm.inner.create_element_wrapper(entity);
+        vm.set_global("w", JsValue::Object(wrapper));
+        vm.eval(
+            r"w.onmessage = function (e) {
+                  seen.push(e.data + ':' + e.target.mark);
+                  if (e.data === 1) this.terminate();
+              };
+              w.addEventListener('message', (e) => {
+                  collect();
+                  seen.push(e.data + ':' + e.target.mark + ':2');
+              });
+              w.onmessageerror = () => seen.push('messageerror');
+              w = null;",
+        )
+        .unwrap();
+
+        let (sent, both_sent) = std::sync::mpsc::channel();
+        let batch = vm.inner.worker_registry.register(spawn_worker(
+            String::new(),
+            move |channel, _closing| {
+                for data in ["1", "2"] {
+                    let data = data.to_owned();
+                    channel.send(WorkerToParent::PostMessage { data }).unwrap();
+                }
+                channel.send(WorkerToParent::MessageError).unwrap();
+                sent.send(()).unwrap();
+            },
+        ));
+        vm.inner.worker_entities.clear();
+        vm.inner.worker_entities.insert(batch, entity);
+        // `terminate()` finds the worker by it.
+        let dom = vm.host_data().unwrap().dom();
+        dom.world_mut()
+            .insert_one(entity, WorkerRef(batch))
+            .unwrap();
+        both_sent.recv_timeout(Duration::from_secs(10)).unwrap();
+        vm.drain_worker_messages();
+
+        assert_eq!(eval_str_on(vm, "seen.join()"), "1:first,1:first:2");
+        vm.inner.collect_garbage();
+        assert!(
+            vm.inner.objects[wrapper.0 as usize].is_none(),
+            "the delivery does not keep the object afterwards"
+        );
+    });
+}
+
 #[test]
 fn drain_live_set_drops_terminated_workers() {
     with_main_vm(|vm| {

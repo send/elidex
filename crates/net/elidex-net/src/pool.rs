@@ -315,6 +315,28 @@ impl ConnectionPool {
         permit: tokio::sync::SemaphorePermit<'_>,
         budget: &mut WaitBudget,
     ) -> Result<PooledConnection, NetError> {
+        let connection = budget.transfer(self.dial(key, credentials)).await??;
+        if let PooledConnection::H2(sender) = &connection {
+            #[cfg(test)]
+            if self
+                .wait_for_zero_once
+                .swap(false, std::sync::atomic::Ordering::Relaxed)
+            {
+                sender.flow.wait_for_zero().await;
+            }
+            let _opening =
+                wait::Opening::begin(self, key, credentials, sender.id.clone(), &mut slot, permit);
+            sender.flow.first(budget).await?;
+            self.update(key, |pool| {
+                pool.h2_sender[usize::from(credentials)] = Some(sender.clone());
+            });
+        } else {
+            slot.disarm();
+        }
+        Ok(connection)
+    }
+
+    async fn dial(&self, key: &OriginKey, credentials: bool) -> Result<PooledConnection, NetError> {
         let runtime = crate::runtime::acquire().await?;
         self.cleanup.get_or_init(|| {
             // A quiet origin might never be checked out again. Stop
@@ -357,27 +379,14 @@ impl ConnectionPool {
             },
         ));
         let _abort = AbortConnect(task.abort_handle());
-        let connection = task.await.map_err(|e| {
+        task.await.map_err(|e| {
             NetError::with_source(NetErrorKind::Other, "HTTP connection task failed", e)
-        })??;
-        if let PooledConnection::H2(sender) = &connection {
-            #[cfg(test)]
-            if self
-                .wait_for_zero_once
-                .swap(false, std::sync::atomic::Ordering::Relaxed)
-            {
-                sender.flow.wait_for_zero().await;
-            }
-            let _opening =
-                wait::Opening::begin(self, key, credentials, sender.id.clone(), &mut slot, permit);
-            sender.flow.first(budget).await?;
-            self.update(key, |pool| {
-                pool.h2_sender[usize::from(credentials)] = Some(sender.clone());
-            });
-        } else {
-            slot.disarm();
-        }
-        Ok(connection)
+        })?
+    }
+
+    #[cfg(test)]
+    pub(crate) fn occupy_dial_slot(&self) {
+        self.global_semaphore.try_acquire().unwrap().forget();
     }
 
     #[cfg(test)]
@@ -388,6 +397,21 @@ impl ConnectionPool {
         };
         h1.sender.ready().await.unwrap();
         self.checkin(url, h1, true);
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn seed_http2(&self, url: &url::Url, io: tokio::io::DuplexStream) {
+        let stream = crate::connector::ConnectedStream::Duplex(io);
+        let PooledConnection::H2(mut h2) = Self::handshake(stream, true).await.unwrap() else {
+            unreachable!()
+        };
+        h2.sender.ready().await.unwrap();
+        let mut origin = OriginPool::new();
+        origin.h2_sender[1] = Some(h2);
+        self.pools
+            .lock()
+            .unwrap()
+            .insert(OriginKey::from_url(url).unwrap(), origin);
     }
 
     async fn handshake(

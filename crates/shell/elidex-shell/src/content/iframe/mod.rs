@@ -154,8 +154,11 @@ impl IframeRegistry {
     }
 
     /// Record that the frame at `entity` shows `list`.
-    fn show(&mut self, entity: Entity, list: Arc<DisplayList>) {
-        let entry = self.entries.get(&entity);
+    fn show(&mut self, dom: &elidex_ecs::EcsDom, entity: Entity, list: Arc<DisplayList>) {
+        let entry = self
+            .entries
+            .get(&entity)
+            .filter(|entry| entry.is_current(dom, entity));
         if let Some(navigable) = entry.and_then(|entry| entry.navigable.clone()) {
             self.changes.push((navigable, FrameChange::Shows(list)));
         }
@@ -323,7 +326,6 @@ mod unload_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use elidex_ecs::ScrollState;
     use elidex_navigation::NavigationController;
 
     fn make_test_entry() -> (Entity, IframeEntry) {
@@ -331,8 +333,8 @@ mod tests {
         let entity = pipeline.document;
         let handle = IframeHandle::InProcess(Box::new(InProcessIframe {
             pipeline,
+            pixels: false,
             nav_controller: NavigationController::new(),
-            scroll_state: ScrollState::default(),
         }));
         (
             entity,

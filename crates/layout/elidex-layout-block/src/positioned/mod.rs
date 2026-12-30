@@ -15,6 +15,7 @@ mod layout;
 use std::collections::HashMap;
 
 use elidex_ecs::{EcsDom, Entity};
+use elidex_form::BoxTree;
 use elidex_plugin::{
     ComputedStyle, Dimension, Display, Point, Position, Vector, WritingModeContext,
 };
@@ -24,13 +25,12 @@ pub(crate) use crate::LayoutInput;
 #[cfg(test)]
 pub(crate) use elidex_plugin::Rect;
 
-use crate::{sanitize, try_get_style, MAX_LAYOUT_DEPTH};
+use crate::{sanitize, try_get_style};
 
-pub use column::{column_of, prepare_parents_in_columns, ColumnPart, ColumnPlace};
+pub use column::{column_of, fragment_flow, prepare_parents_in_columns, ColumnPart, ColumnPlace};
 pub(crate) use layout::descendant_shift;
 pub use layout::{
-    containing_box_of, layout_absolutely_positioned, layout_positioned_children,
-    lays_out_fixed_descendants, nodes_inside_containing_box,
+    layout_absolutely_positioned, layout_positioned_children, lays_out_fixed_descendants,
 };
 
 // Re-export constraint types for tests.
@@ -54,26 +54,7 @@ pub fn resolve_offset(dim: &Dimension, containing: f32) -> Option<f32> {
         .map(sanitize)
 }
 
-/// Returns `true` if the element is absolutely positioned (absolute or fixed).
-#[must_use]
-pub fn is_absolutely_positioned(style: &ComputedStyle) -> bool {
-    matches!(style.position, Position::Absolute | Position::Fixed)
-}
-
-/// Whether this box owns the positioned descendants collected below it.
-/// Replaced boxes have no participating descendants. CSS Transforms 1
-/// #transformable-element excludes ordinary inline boxes and table columns.
-#[must_use]
-pub fn owns_positioned_descendants(style: &ComputedStyle) -> bool {
-    !matches!(
-        style.display,
-        Display::None
-            | Display::Contents
-            | Display::Inline
-            | Display::TableColumn
-            | Display::TableColumnGroup
-    ) && (style.position != Position::Static || style.has_transform)
-}
+pub use elidex_ecs::column::is_absolutely_positioned;
 
 /// Build a static-position map for absolutely positioned children.
 ///
@@ -236,7 +217,7 @@ fn collect_inner(
     fixed: &mut Vec<Entity>,
     depth: u32,
 ) {
-    if depth >= MAX_LAYOUT_DEPTH || crate::helpers::is_replaced(dom, parent) {
+    if crate::limit::reached(depth) || crate::helpers::is_replaced(dom, parent) {
         return;
     }
     for child in positioned_children(dom, parent) {
@@ -256,7 +237,7 @@ fn collect_inner(
             Position::Absolute => abs.push(child),
             Position::Fixed => fixed.push(child),
             Position::Relative | Position::Sticky | Position::Static => {
-                if !owns_positioned_descendants(&style) {
+                if !BoxTree::owns_positioned_descendants(dom, child, &style) {
                     collect_inner(dom, child, abs, fixed, depth + 1);
                 }
             }

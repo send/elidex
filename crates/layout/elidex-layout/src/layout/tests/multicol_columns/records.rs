@@ -4,7 +4,8 @@
 use super::atomics::run;
 use super::*;
 use elidex_ecs::InColumn;
-use elidex_layout_block::positioned::{column_of, containing_box_of, ColumnPart};
+use elidex_layout_block::helpers::BoxTree;
+use elidex_layout_block::positioned::{column_of, ColumnPart};
 use ColumnPart::Node as At;
 
 fn laid_out(css: &str, content: Tree) -> Page {
@@ -58,7 +59,7 @@ impl Page {
     }
 
     fn containing_block(&self, name: &str) -> &str {
-        let block = containing_box_of(&self.dom, self.named(name));
+        let block = BoxTree::containing_box_of(&self.dom, self.named(name));
         block.map_or("viewport", |block| self.label(block))
     }
 

@@ -53,11 +53,11 @@ fn full_worker_expires_cancels_and_retires_without_another_wakeup() {
     assert!(sub.cancel(waiting));
     assert!(sub.cancel(waiting));
     assert!(
-        matches!(sub.recv_timeout(WAIT),Ok(FetchEvent::Response(id,Err(reason))) if id==waiting && reason=="aborted")
+        matches!(sub.recv_timeout(WAIT),Ok(FetchEvent::Response(id,Err(reason))) if id==waiting && reason==crate::broker::FetchFailure::Cancelled)
     );
     assert!(sub.cancel(gate));
     assert!(
-        matches!(sub.recv_timeout(WAIT),Ok(FetchEvent::Response(id,Err(reason))) if id==gate && reason=="aborted")
+        matches!(sub.recv_timeout(WAIT),Ok(FetchEvent::Response(id,Err(reason))) if id==gate && reason==crate::broker::FetchFailure::Cancelled)
     );
     sub.submit(Request::default(), Some(Instant::now() + WAIT))
         .unwrap();
@@ -179,12 +179,12 @@ fn panic_after_assignment_finishes_once_and_releases_the_only_slot() {
     let id = sub.submit(request.clone(), None).unwrap();
     assert!(matches!(sub.recv_timeout(WAIT),Ok(FetchEvent::Started(actual,_)) if actual==id));
     assert!(
-        matches!(sub.recv_timeout(WAIT),Ok(FetchEvent::Response(actual,Err(reason))) if actual==id && reason=="fetch worker stopped")
+        matches!(sub.recv_timeout(WAIT),Ok(FetchEvent::Response(actual,Err(reason))) if actual==id && reason == crate::broker::FetchFailure::Network("fetch worker stopped".into()))
     );
     assert!(sub.cancel(id));
     let ordinary = root.fetch_async(request);
     assert!(
-        matches!(root.recv_test(WAIT),Ok(NetworkToRenderer::FetchResponse(actual,Err(reason))) if actual==ordinary && reason=="fetch worker stopped")
+        matches!(root.recv_test(WAIT),Ok(NetworkToRenderer::FetchResponse(actual,Err(reason))) if actual==ordinary && reason == crate::broker::FetchFailure::Network("fetch worker stopped".into()))
     );
     assert!(root.cancel_fetch(ordinary));
     let barrier = root.fetch_async(Request::default());
@@ -223,7 +223,7 @@ fn blocking_timeout_withdraws_a_queued_post() {
     };
     let id = FetchId::next();
     assert!(root
-        .submit_blocking(id, request, Duration::from_millis(100))
+        .submit_blocking(id, request, Duration::from_millis(100), None)
         .unwrap_err()
         .contains("timeout"));
     assert!(root.cancel_fetch(gate));
@@ -232,7 +232,7 @@ fn blocking_timeout_withdraws_a_queued_post() {
     gate_ready.recv(&root.response_rx);
     gate_ready.ready_timeout(WAIT).unwrap();
     assert!(
-        matches!(root.drain_fetch_responses_only().as_slice(),[(actual, Err(e))] if *actual==gate && e=="aborted")
+        matches!(root.drain_fetch_responses_only().as_slice(),[(actual, Err(e))] if *actual==gate && *e==crate::broker::FetchFailure::Cancelled)
     );
     let barrier = root.fetch_async(Request::default());
     release.send(()).unwrap();
@@ -268,7 +268,7 @@ fn subscribed_mock_shares_the_response_and_request_log() {
     ] {
         assert!(matches!(sub.try_recv(),Ok(FetchEvent::Started(id,_)) if id==wanted));
         assert!(
-            matches!(sub.try_recv(),Ok(FetchEvent::Response(id,Err(reason))) if id==wanted && reason==message)
+            matches!(sub.try_recv(),Ok(FetchEvent::Response(id,Err(reason))) if id==wanted && reason == crate::broker::FetchFailure::Network(message))
         );
     }
     assert_eq!(root.drain_recorded_requests().len(), 2);
@@ -300,6 +300,8 @@ fn running_timeout_has_no_second_terminal_event() {
             request,
             None,
             Some(tx),
+            None,
+            None,
         ))
         .unwrap();
     entered.recv_timeout(WAIT).unwrap();
@@ -413,7 +415,9 @@ fn shutdown_waits_for_parent_after_disconnect() {
     let thread = std::thread::spawn(move || broker.shutdown());
     assert!(matches!(events.recv_timeout(WAIT), Ok(Probe::Joining)));
     assert!(matches!(sub.try_recv(), Ok(FetchEvent::Started(..))));
-    assert!(matches!(sub.try_recv(),Ok(FetchEvent::Response(_,Err(e))) if e=="aborted"));
+    assert!(
+        matches!(sub.try_recv(),Ok(FetchEvent::Response(_,Err(e))) if e == crate::broker::FetchFailure::Retired)
+    );
     assert!(matches!(sub.try_recv(), Err(TryRecvError::Disconnected)));
     release.send(()).unwrap();
     assert!(matches!(events.recv_timeout(WAIT), Ok(Probe::Joined)));
@@ -462,7 +466,9 @@ fn lookup_keeps_the_slot_and_wakes_the_waiting_broker() {
                 let _ = done.send(());
             });
             observed.recv_timeout(WAIT).unwrap();
-            assert!(matches!(sub.try_recv(),Ok(FetchEvent::Response(_,Err(e))) if e=="aborted"));
+            assert!(
+                matches!(sub.try_recv(),Ok(FetchEvent::Response(_,Err(e))) if e == crate::broker::FetchFailure::Retired)
+            );
             assert!(matches!(sub.try_recv(), Err(TryRecvError::Disconnected)));
             release.send(()).unwrap();
         } else {
@@ -647,7 +653,7 @@ fn residual_dns_counts_across_real_brokers() {
         .collect();
     let rejected = next.submit(Request::default(), None).unwrap();
     assert!(
-        matches!(next.recv_timeout(WAIT),Ok(FetchEvent::Response(key,Err(e))) if key==rejected && e=="too many concurrent fetches")
+        matches!(next.recv_timeout(WAIT),Ok(FetchEvent::Response(key,Err(e))) if key==rejected && e == crate::broker::FetchFailure::Network("too many concurrent fetches".into()))
     );
     release.send(()).unwrap();
     let end = Instant::now() + WAIT;
@@ -660,4 +666,43 @@ fn residual_dns_counts_across_real_brokers() {
     b.shutdown();
     drop(held);
     assert_eq!(PROCESS.usage(), (0, 0));
+}
+
+#[test]
+fn queued_image_checks_lifetime_at_assignment() {
+    use crate::broker::StartVeto;
+    let (broker, _owner, _root, sub, gate, release) = blocked();
+    let images = sub.into_images();
+    let next = || {
+        let mut select = crossbeam_channel::Select::new();
+        images.register(&mut select);
+        select.ready_timeout(WAIT).unwrap();
+        images.try_recv().unwrap().unwrap()
+    };
+    let submit = |owner: &std::sync::Arc<()>| {
+        let lifetime = std::sync::Arc::downgrade(owner);
+        let veto = StartVeto::new(lifetime);
+        images
+            .submit_with_veto(Request::default(), Instant::now() + WAIT, Some(veto))
+            .unwrap()
+    };
+    let old = std::sync::Arc::new(());
+    let current = std::sync::Arc::new(());
+    let stale = submit(&old);
+    let live = submit(&current);
+    // An expired request behind both is a FIFO barrier while the worker is busy.
+    let barrier = images.submit(Request::default(), Instant::now()).unwrap();
+    assert!(matches!(next(), FetchEvent::NotStarted(id) if id == barrier));
+    drop(old);
+    release.send(()).unwrap();
+    // The worker limit in blocked() is per client. All three jobs
+    // share one subscription, including the gate's terminal notice.
+    let mut events = (0..4)
+        .map(|_| next())
+        .filter(|event| !matches!(event, FetchEvent::Response(id, _) if *id == gate));
+    assert!(matches!(events.next(), Some(FetchEvent::NotStarted(id)) if id == stale));
+    assert!(matches!(events.next(), Some(FetchEvent::Started(id, _)) if id == live));
+    assert!(matches!(events.next(), Some(FetchEvent::Response(id, _)) if id == live));
+    assert!(events.next().is_none());
+    broker.shutdown();
 }

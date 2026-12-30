@@ -8,6 +8,48 @@ use elidex_plugin::{
 
 use super::MAX_LAYOUT_DEPTH;
 
+/// CSS Display 3 §1 (anonymous boxes) and CSS 2 §17.2.1. Anonymous
+/// flex/grid text items and table wrappers inherit the same properties.
+/// Other properties take their initial values, including item sizing.
+#[must_use]
+pub fn inherit_for_anonymous(parent_style: &ComputedStyle, display: Display) -> ComputedStyle {
+    ComputedStyle {
+        display,
+        // Inherited text properties
+        color: parent_style.color,
+        font_size: parent_style.font_size,
+        font_weight: parent_style.font_weight,
+        font_style: parent_style.font_style,
+        font_family: parent_style.font_family.clone(),
+        line_height: parent_style.line_height,
+        text_transform: parent_style.text_transform,
+        text_align: parent_style.text_align,
+        text_indent: parent_style.text_indent.clone(),
+        white_space: parent_style.white_space,
+        list_style_type: parent_style.list_style_type,
+        list_style_position: parent_style.list_style_position,
+        writing_mode: parent_style.writing_mode,
+        text_orientation: parent_style.text_orientation,
+        direction: parent_style.direction,
+        visibility: parent_style.visibility,
+        pointer_events: parent_style.pointer_events,
+        letter_spacing: parent_style.letter_spacing,
+        word_spacing: parent_style.word_spacing,
+        // Inherited table properties
+        empty_cells: parent_style.empty_cells,
+        border_collapse: parent_style.border_collapse,
+        border_spacing_h: parent_style.border_spacing_h,
+        border_spacing_v: parent_style.border_spacing_v,
+        caption_side: parent_style.caption_side,
+        // Inherited fragmentation properties
+        orphans: parent_style.orphans,
+        widows: parent_style.widows,
+        // Inherited custom properties
+        custom_properties: parent_style.custom_properties.clone(),
+        ..Default::default()
+    }
+}
+
 /// Whether adjacent unstyled text nodes contribute an anonymous item.
 /// CSS Flexbox 1 §4 and CSS Grid 2 §6 discard whitespace-only sequences
 /// regardless of the container's white-space property.
@@ -18,7 +60,7 @@ pub fn text_sequence_has_content(dom: &EcsDom, text: &[Entity]) -> bool {
             .get::<&elidex_ecs::TextContent>(node)
             .is_ok_and(|t| {
                 !t.0.to_scalar()
-                    .trim_matches([' ', '\t', '\r', '\n', '\x0c'])
+                    .trim_matches([' ', '\t', '\r', '\n'])
                     .is_empty()
             })
     })
@@ -57,9 +99,7 @@ pub fn sanitize_edge_values(top: f32, right: f32, bottom: f32, left: f32) -> Edg
 }
 
 /// Whether the box of `style` is laid out as a table whose borders collapse. Its padding and
-/// border are zero for the table and for every box around it. Layout chooses the table formatter
-/// by `display` alone, so this holds for a replaced element too
-/// (`#11-replaced-element-with-table-display`).
+/// border are zero. Wrong for a replaced box (`#11-collapsed-border-half-used-inconsistently`).
 fn is_collapsed_table(style: &ComputedStyle) -> bool {
     matches!(style.display, Display::Table | Display::InlineTable)
         && style.border_collapse == BorderCollapse::Collapse
@@ -321,23 +361,8 @@ pub fn resolve_explicit_height(
         .specified(containing_height, vertical_pb(padding, border))
 }
 
-/// The parent of a node reached through composed children, after flattening
-/// boxless ancestors (CSS Shadow 1 §4.1, CSS Display 3 §2.5). Like
-/// [`EcsDom::parent_of_reached_child`], this assumes the walk verified membership.
-#[must_use]
-pub fn box_parent_of_reached_child(dom: &EcsDom, mut node: Entity) -> Option<Entity> {
-    for _ in 0..elidex_ecs::MAX_ANCESTOR_DEPTH {
-        node = dom.parent_of_reached_child(node)?;
-        if !dom
-            .world()
-            .get::<&ComputedStyle>(node)
-            .is_ok_and(|s| s.display == Display::Contents)
-        {
-            return Some(node);
-        }
-    }
-    None
-}
+pub use elidex_ecs::containing_box::box_parent_of_reached_child;
+pub use elidex_form::BoxTree;
 
 /// Children for box generation, painting and hit testing. A drop-down
 /// substitutes its label for the options (HTML §15.5.16). Even an inline
@@ -386,6 +411,9 @@ pub(crate) fn flatten_with(
 ) -> Vec<Entity> {
     let mut result = Vec::with_capacity(children.len());
     if depth >= MAX_LAYOUT_DEPTH {
+        if !children.is_empty() {
+            crate::limit::record_stop(false);
+        }
         return result;
     }
     for &child in children {
@@ -538,21 +566,28 @@ pub fn is_replaced(dom: &EcsDom, entity: Entity) -> bool {
     with_replaced_content(dom, entity, |content| content.substitutes()).unwrap_or(false)
 }
 
-/// Whether an element with `display: inline` is one atomic item on its line (CSS Display 3
-/// §A, *atomic inline*): a replaced element ([`is_replaced`]), or a widget HTML §15.5
-/// renders as an `inline-block` box — an `<input>` of any type but hidden (§15.5.6–12), a
-/// `<button>` (§15.5.3–4, button layout), a `<meter>` (§15.5.14), a `<progress>` (§15.5.15),
-/// a `<select>` (§15.5.16) and a `<textarea>` (§15.5.17). A widget whose content is not
-/// substituted lays out its children inside the atomic box. `<output>` (HTML §4.10.12) and a
-/// hidden `<input>` are ordinary inline elements: a hidden `<input>` is sized as a replaced
-/// box of natural size zero where it is laid out as a box, but takes no room on a line.
+/// Whether the element is a replaced element (CSS Display 3 §A): an image with its picture, a
+/// drawn canvas or an iframe. Unlike [`is_replaced`] this leaves out the controls that the engine
+/// draws.
+#[must_use]
+pub fn is_replaced_element(dom: &EcsDom, entity: Entity) -> bool {
+    with_replaced_content(dom, entity, |content| {
+        !matches!(content, ReplacedContent::Control { .. })
+    })
+    .unwrap_or(false)
+}
+
+/// Whether this inline element occupies one item on its line.
 #[must_use]
 pub fn is_atomic_inline_element(dom: &EcsDom, entity: Entity) -> bool {
-    use elidex_form::FormControlKind as Kind;
-    match dom.world().get::<&elidex_form::FormControlState>(entity) {
-        Ok(control) => !matches!(control.kind, Kind::Output | Kind::Hidden),
-        Err(_) => is_replaced(dom, entity),
-    }
+    elidex_form::BoxTree::is_atomic_inline_element(dom, entity)
+}
+
+/// CSS Transforms 1 #transformable-element, using the same atomic
+/// inline classification as line layout and column selection.
+#[must_use]
+pub fn transformable_box(dom: &EcsDom, entity: Entity, style: &ComputedStyle) -> bool {
+    BoxTree::transformable_box(dom, entity, style)
 }
 
 /// Whether rule 3 of CSS Sizing 3 §5.2.1 (*compressible replaced elements*) applies to the

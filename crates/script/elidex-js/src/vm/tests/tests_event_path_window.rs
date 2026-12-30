@@ -107,12 +107,13 @@ fn only_composed_click_crosses_shadow_root() {
     );
 }
 
-// Characterize the current exposure independently of order. DOM §2.2
-// composedPath steps 7–16 still need to hide closed internals from this
-// outside listener (#11-shadow-slot-assignment-flat-tree).
+// DOM §2.2 composedPath steps 7–16.
 #[test]
-fn shadow_path_membership_before_closed_tree_filtering() {
-    for mode in ["open", "closed"] {
+fn outside_listener_sees_only_open_internals() {
+    for (mode, expected) in [
+        ("open", "true,true,true,true"),
+        ("closed", "true,false,false,true"),
+    ] {
         assert_eq!(
             eval_tree_string(&format!(
                 r"
@@ -128,7 +129,7 @@ fn shadow_path_membership_before_closed_tree_filtering() {
                 result;
             "
             )),
-            "true,true,true,true",
+            expected,
             "{mode}"
         );
     }
@@ -620,4 +621,90 @@ fn ui_and_custom_detail_have_independent_brands_and_values() {
         ),
         "true,true,true,true,true,true,true"
     );
+}
+
+#[test]
+fn slotted_path_is_frozen_before_capture() {
+    assert_eq!(
+        eval_tree_string(
+            r"
+        const h=document.createElement('div'); body.appendChild(h);
+        const r=h.attachShadow({mode:'closed'}), b=document.createElement('button');
+        const s=document.createElement('slot'), x=document.createElement('i');
+        r.appendChild(b); b.appendChild(s); h.appendChild(x);
+        const names=[x,s,b,r,h,body,html,document,window], log=[];
+        const e=new Event('check',{bubbles:true});
+        function read(ev) {
+            const p=ev.composedPath();
+            log.push(names.indexOf(ev.currentTarget)+':'+ev.eventPhase+':'+names.indexOf(ev.target)+':'+p.map(n=>names.indexOf(n)).join(''));
+            p.length=0;
+        }
+        h.addEventListener('check',()=>{s.remove();},true);
+        for (const n of [x,s,b,r,h,window]) n.addEventListener('check',read);
+        x.dispatchEvent(e);
+        log.push(e.composedPath().length);
+        log.join(' ');
+    "
+        ),
+        "0:2:0:045678 1:3:0:012345678 2:3:0:012345678 3:3:0:012345678 4:3:0:045678 8:3:0:045678 0"
+    );
+}
+
+#[test]
+fn historical_slot_cycles_visit_each_invocation_once() {
+    for (edit, start, order, outside) in [
+        ("x.appendChild(s)", "x", "xsh", "xsh"),
+        ("x.appendChild(s)", "s", "sxh", "sxh"),
+        ("r.appendChild(x)", "x", "xsrh", "xh"),
+        ("x.appendChild(s);r.appendChild(x)", "x", "xsrh", "xh"),
+        (
+            "h.appendChild(y);y.appendChild(s);x.appendChild(t)",
+            "x",
+            "xsyth",
+            "xsyth",
+        ),
+    ] {
+        let got = eval_tree_string(&format!(
+            r"
+            const nodes={{h:document.createElement('div'), x:el, y:document.createElement('i'),
+                s:document.createElement('slot'), t:document.createElement('slot'),
+                b:body,a:html,d:document,w:window}};
+            const {{h,x,y,s,t}}=nodes;
+            const r=nodes.r=h.attachShadow({{mode:'closed'}});
+            t.setAttribute('name','second'); y.setAttribute('slot','second');
+            body.appendChild(h); r.appendChild(s); r.appendChild(t); h.appendChild(x);
+            {edit};
+            let visits='', path='';
+            for(const name of Object.keys(nodes)) nodes[name].addEventListener('check',e=>{{
+                visits+=name;
+                if(name==='w') path=e.composedPath().map(n=>Object.keys(nodes).find(k=>nodes[k]===n)).join('');
+            }});
+            {start}.dispatchEvent(new Event('check',{{bubbles:true,composed:true}}));
+            visits+' '+path;
+        "
+        ));
+        assert_eq!(
+            got,
+            format!("{order}badw {outside}badw"),
+            "{edit} from {start}"
+        );
+    }
+}
+
+#[test]
+fn two_closed_slots_hide_only_the_crossed_interiors() {
+    assert_eq!(eval_tree_string(r"
+        const h=document.createElement('div'); body.appendChild(h);
+        const a=h.attachShadow({mode:'closed'}), g=document.createElement('div');
+        a.appendChild(g);
+        const b=g.attachShadow({mode:'closed'}), t=document.createElement('slot');
+        const s=document.createElement('slot');
+        b.appendChild(t); g.appendChild(s); h.appendChild(el);
+        const nodes=[el,s,t,b,g,a,h,body,html,document,window], log=[];
+        for(const n of nodes) n.addEventListener('check',e=>{
+            log.push(e.composedPath().map(x=>nodes.indexOf(x)).join(''));
+        });
+        el.dispatchEvent(new Event('check',{bubbles:true}));
+        log.join(' ');
+    "), "0678910 0145678910 012345678910 012345678910 0145678910 0145678910 0678910 0678910 0678910 0678910 0678910");
 }

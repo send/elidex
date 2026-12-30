@@ -22,13 +22,13 @@ pub mod url_components;
 pub use attrs::{camel_to_data_attr, data_attr_to_camel, decode_dataset_keys};
 pub use attrs::{
     DatasetDelete, DatasetGet, DatasetKeys, DatasetSet, GetAttributeNames, GetClassName, GetId,
-    HasAttribute, SetClassName, SetId, ToggleAttribute,
+    HasAttribute, HasAttributes, SetClassName, SetId, ToggleAttribute,
 };
 pub use inheritance::is_content_editable;
 pub use layout_query::{
-    GetBoundingClientRect, GetClientHeight, GetClientLeft, GetClientRects, GetClientTop,
-    GetClientWidth, GetOffsetHeight, GetOffsetLeft, GetOffsetParent, GetOffsetTop, GetOffsetWidth,
-    GetScrollHeight, GetScrollLeft, GetScrollTop, GetScrollWidth, ScrollIntoView,
+    bounding_client_rect, GetBoundingClientRect, GetClientHeight, GetClientLeft, GetClientRects,
+    GetClientTop, GetClientWidth, GetOffsetHeight, GetOffsetLeft, GetOffsetParent, GetOffsetTop,
+    GetOffsetWidth, GetScrollHeight, GetScrollLeft, GetScrollTop, GetScrollWidth, ScrollIntoView,
 };
 pub use markup::{
     serialize_inner_html, serialize_inner_html_with_options, serialize_node_to_string,

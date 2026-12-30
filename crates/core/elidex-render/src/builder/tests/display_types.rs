@@ -659,3 +659,41 @@ fn bidi_reorder_empty() {
     let order = super::super::bidi_visual_order(&collapsed, elidex_plugin::Direction::Ltr);
     assert!(order.is_empty());
 }
+
+#[test]
+fn direct_text_hidden_children_never_rebuild_inline_runs() {
+    use crate::builder::inline::LEGACY_CALLS;
+    use elidex_plugin::{ComputedStyle, Display, LayoutBox};
+    let fonts = elidex_text::FontDatabase::new();
+    for display in [Display::Grid, Display::Flex] {
+        for opacity in [1., 0.8] {
+            let (mut dom, parent) = setup_block_element(
+                ComputedStyle {
+                    display,
+                    opacity,
+                    ..Default::default()
+                },
+                LayoutBox {
+                    content: Rect::new(0., 0., 800., 20.),
+                    ..Default::default()
+                },
+            );
+            for _ in 0..4 {
+                let hidden = dom.create_element_ownerless_fixture("i", Attributes::default());
+                assert!(dom.append_child(parent, hidden));
+                dom.world_mut()
+                    .insert_one(
+                        hidden,
+                        ComputedStyle {
+                            display: Display::None,
+                            ..Default::default()
+                        },
+                    )
+                    .unwrap();
+            }
+            LEGACY_CALLS.set(0);
+            let _ = build_display_list(&dom, &fonts);
+            assert_eq!(LEGACY_CALLS.get(), 0, "{display:?} {opacity}");
+        }
+    }
+}

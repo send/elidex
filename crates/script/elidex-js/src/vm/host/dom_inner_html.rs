@@ -36,6 +36,14 @@ fn brand_element(vm: &VmInner, entity: Entity) -> bool {
         .is_some_and(|hd| hd.is_element_entity(entity))
 }
 
+pub(super) fn require_element_receiver(
+    ctx: &mut NativeContext<'_>,
+    this: JsValue,
+    method: &'static str,
+) -> Result<Option<Entity>, VmError> {
+    require_brand(ctx, this, method, "Element", brand_element)
+}
+
 fn brand_shadow_root(vm: &VmInner, entity: Entity) -> bool {
     vm.host_data
         .as_deref()

@@ -223,49 +223,13 @@ pub(super) fn handle_message(msg: BrowserToContent, state: &mut ContentState) ->
                 return true;
             }
 
+            let mut size = state.pipeline.viewport;
             if size_changed {
-                state.pipeline.viewport = elidex_plugin::Size::new(width, height);
+                size = elidex_plugin::Size::new(width, height);
             }
 
-            // Push the new size + the facts `apply_device_facts` already folded into
-            // `state.pipeline.device_facts` to the engine (B20 model inversion — the shell owns
-            // the facts SoT, the VM evaluates). Setter form: survives unbind, called
-            // OUTSIDE any bracket. `matchMedia().matches` DERIVES live from this stored
-            // environment on every get, so right after this push a `resize` listener
-            // reads the post-change `matches` with no cache to refresh (C3 R2 atomicity
-            // is preserved by pushing size + facts in one call before any event fires).
-            state.pipeline.runtime.set_media_environment(
-                f64::from(state.pipeline.viewport.width),
-                f64::from(state.pipeline.viewport.height),
-                state.pipeline.device_facts.dppx,
-                state.pipeline.device_facts.color_scheme,
-                state.pipeline.device_facts.reduced_motion,
-            );
-
-            // HTML "update the rendering" (§8.1.7.3 Processing model): step 8 "run the
-            // resize steps" runs **before** step 10 "evaluate media queries and report
-            // changes". Fire `resize` first (iff the size changed) — its listener reads
-            // the current (already-pushed) `matchMedia` — then report the MQL `change`
-            // flips (CSSOM View §4.2) in one batch bracket.
-            if size_changed {
-                // `resize` fires on Window (CSSOM-View §13.1) — target the VM's
-                // dedicated Window entity, NOT the Document: `window.addEventListener
-                // ('resize', …)` records its listener against the Window entity
-                // (window.rs), so a document-targeted dispatch misses it. Falls back
-                // to the document entity pre-bind (window_entity == None).
-                let window_target = state
-                    .pipeline
-                    .runtime
-                    .window_entity()
-                    .unwrap_or(state.pipeline.document);
-                let mut resize_event =
-                    elidex_script_session::DispatchEvent::new_composed("resize", window_target);
-                resize_event.bubbles = false;
-                resize_event.cancelable = false;
-                state.pipeline.dispatch_event(&mut resize_event);
-            }
-
-            state.pipeline.deliver_media_query_changes();
+            state.pipeline.set_viewport(size);
+            state.pipeline.report_viewport();
 
             state.page_changed();
             state.send_picture();
@@ -285,18 +249,9 @@ pub(super) fn handle_message(msg: BrowserToContent, state: &mut ContentState) ->
             // value guards live in the shared `apply_device_facts`; a change of dppx or the
             // scheme needs one re-eval + repaint (no `resize` — the size is unchanged).
             if apply_device_facts(state, color_scheme, dppx, facts_seq, geometry) {
-                // Push the settled facts (viewport unchanged — carry the current size)
-                // to the engine, then report MQL `change` flips (CSSOM View §4.2) in one
-                // batch bracket. No `resize` — the size did not change. `matchMedia`
-                // derives live from the pushed environment (B20).
-                state.pipeline.runtime.set_media_environment(
-                    f64::from(state.pipeline.viewport.width),
-                    f64::from(state.pipeline.viewport.height),
-                    state.pipeline.device_facts.dppx,
-                    state.pipeline.device_facts.color_scheme,
-                    state.pipeline.device_facts.reduced_motion,
-                );
-                state.pipeline.deliver_media_query_changes();
+                // The facts go to the engine with the size, which did not change.
+                state.pipeline.set_viewport(state.pipeline.viewport);
+                state.pipeline.report_viewport();
                 state.page_changed();
                 state.send_picture();
             }
@@ -334,6 +289,8 @@ pub(super) fn handle_message(msg: BrowserToContent, state: &mut ContentState) ->
             }
             if changed {
                 state.pipeline.dispatch_event(&mut event);
+                // What it was not told while it was hidden.
+                state.pipeline.report_viewport();
             }
             state.page_changed();
             state.send_picture();

@@ -56,7 +56,9 @@ async fn h2_stream_survives_the_first_caller() {
         let driver =
             tokio::spawn(async move { while let Some(Ok(_)) = connection.accept().await {} });
         a.send_response(http::Response::new(()), true).unwrap();
-        assert_eq!(first.await.unwrap().unwrap().status, 200);
+        let first = first.await.unwrap().unwrap();
+        assert_eq!(first.status, 200);
+        assert!(first.status_message.is_empty());
         // The first runtime is gone. Only now can the second response arrive.
         let _ = b.send_response(http::Response::new(()), true);
         assert_eq!(second.await.unwrap().unwrap().status, 200);
@@ -166,4 +168,38 @@ async fn credentialless_client_releases_socket_and_table() {
     })
     .await
     .unwrap();
+}
+
+#[tokio::test]
+async fn h1_status_message() {
+    let client = transport(false);
+    for (line, expected) in [
+        ("200 OK", Some("OK")),
+        ("200 Custom", Some("Custom")),
+        ("200 A\tB", Some("A\tB")),
+        ("200 ", Some("")),
+        ("599 Strange", Some("Strange")),
+        ("599 ", Some("")),
+        ("200 A\0B", None),
+    ] {
+        let wire = format!("HTTP/1.1 {line}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        let (port, _) =
+            crate::preflight_integration_tests::spawn_scripted_server(vec![wire.into_bytes()])
+                .await;
+        let request = Request {
+            method: "GET".into(),
+            url: format!("http://127.0.0.1:{port}/").parse().unwrap(),
+            ..Request::default()
+        };
+        let response = client.send(&request, None).await;
+        if let Some(phrase) = expected {
+            assert_eq!(
+                response.unwrap().status_message.as_ref(),
+                phrase.as_bytes(),
+                "{line:?}"
+            );
+        } else {
+            assert!(response.is_err());
+        }
+    }
 }

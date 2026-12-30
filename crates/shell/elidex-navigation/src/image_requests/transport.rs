@@ -5,7 +5,8 @@ use std::time::{Duration, Instant};
 
 use crate::loader::make_get_request;
 use elidex_net::broker::{
-    FetchEvent, FetchId, FetchSubscription, NetworkHandle, PendingSubscription, RegistrationError,
+    FetchEvent, FetchId, FetchSubscription, ImageSubscription, NetworkHandle, PendingSubscription,
+    RegistrationError,
 };
 use url::Url;
 
@@ -54,12 +55,15 @@ impl Opening {
 
 #[derive(Default)]
 pub(super) struct Transport {
-    pub(super) subscription: Option<FetchSubscription>,
+    pub(super) veto: Option<elidex_net::broker::StartVeto>,
+    pub(super) subscription: Option<ImageSubscription>,
     opening: Option<Opening>,
     waits: HashMap<FetchId, (usize, Deadline)>,
     closed: bool,
     deferred: VecDeque<usize>,
     peer_settled: bool,
+    #[cfg(test)]
+    pub(super) cancelled: Vec<FetchId>,
 }
 
 impl Transport {
@@ -142,7 +146,7 @@ impl Transport {
             }
             Err(RegistrationError::Disconnected) => self.closed = true,
             Err(RegistrationError::Timeout) => {}
-            Ok(Some(sub)) => self.subscription = Some(sub),
+            Ok(Some(sub)) => self.subscription = Some(sub.into_images()),
         }
         let Opening {
             row, url, start_by, ..
@@ -161,7 +165,8 @@ impl Transport {
             return false;
         }
         let sub = self.subscription.as_ref().expect("registered");
-        let Ok(id) = sub.submit(make_get_request(url), Some(start_by)) else {
+        let Ok(id) = sub.submit_with_veto(make_get_request(url), start_by, self.veto.clone())
+        else {
             return self.defer(row);
         };
         self.waits
@@ -173,14 +178,14 @@ impl Transport {
         let (id, body, refusal) = match event {
             FetchEvent::Started(id, at) => {
                 if let Some((_, deadline @ Deadline::Silent(_))) = self.waits.get_mut(&id) {
-                    *deadline = Deadline::Response(at + TIMEOUT);
+                    *deadline = Deadline::Response(at + 2 * TIMEOUT);
                 }
                 return None;
             }
             FetchEvent::NotStarted(id) => (id, Err("start timed out".into()), false),
             FetchEvent::Response(id, reply) => {
                 let refused = reply.is_err();
-                (id, reply, refused)
+                (id, reply.map_err(|failure| failure.to_string()), refused)
             }
         };
         let (row, deadline) = self.waits.remove(&id)?;
@@ -223,7 +228,43 @@ impl Transport {
             .collect()
     }
 
-    // Called only after an empty poll. Freeze the entire set before cancelling.
+    #[cfg(test)]
+    pub(super) fn force_expiry(&mut self, id: FetchId, silent: bool) {
+        let deadline = &mut self.waits.get_mut(&id).unwrap().1;
+        assert_eq!(matches!(deadline, Deadline::Silent(_)), silent);
+        *deadline = if silent {
+            Deadline::Silent(Instant::now())
+        } else {
+            Deadline::Response(Instant::now())
+        };
+    }
+
+    // Claim every staged response in one snapshot before a silent
+    // neighbour can disconnect the subscription.
+    pub(super) fn reconcile(&mut self, now: Instant, jobs: &super::cpu::Jobs) -> bool {
+        let ids: Vec<_> = self
+            .waits
+            .iter()
+            .filter_map(|(&id, (_, deadline))| {
+                matches!(deadline, Deadline::Response(at) if *at <= now).then_some(id)
+            })
+            .collect();
+        if ids.is_empty() {
+            return false;
+        }
+        let events = self
+            .subscription
+            .as_mut()
+            .expect("assigned fetch")
+            .take_finished(&ids);
+        for event in events {
+            if let Some(delivery) = self.apply(event) {
+                jobs.stage(delivery);
+            }
+        }
+        true
+    }
+
     pub(super) fn expire(&mut self, now: Instant) -> Vec<usize> {
         if self
             .waits
@@ -245,6 +286,8 @@ impl Transport {
         }
         if let Some(sub) = &self.subscription {
             for (id, _) in &expired {
+                #[cfg(test)]
+                self.cancelled.push(*id);
                 let _ = sub.cancel(*id);
             }
         }

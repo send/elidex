@@ -1,5 +1,5 @@
 //! Inline alignment & `text-align: justify` math for [`LinePacker`](super::LinePacker):
-//! `text-align` resolution (`resolve_align`/`align_offset`), justification opportunity
+//! `text-align` resolution (`align_offset`), justification opportunity
 //! counting (`separators`/`justify_opportunity_counts`), the between-run expansion bake
 //! (`bake_justify`), and the [`FlushReason`] that gates last-line / forced-break
 //! justification. Split out of `pack.rs` to keep the line packer under the repo's
@@ -7,7 +7,7 @@
 //! module.
 
 use elidex_ecs::InlineFlowRun;
-use elidex_plugin::{Direction, TextAlign};
+use elidex_plugin::TextAlign;
 use elidex_text::is_word_separator;
 
 /// Why a line was flushed — drives the `text-align: justify` last-line / forced-break
@@ -25,24 +25,6 @@ pub(super) enum FlushReason {
     Forced,
     /// The block's final line (`finish`) — §6.3 `text-align-last: auto` start-aligns it.
     LastLine,
-}
-
-/// Resolve `text-align: start/end` to the corresponding edge for the given inline
-/// base direction (`Left`/`Right` here name the inline-start/inline-end edge — for
-/// vertical writing modes these are the block-flow-relative inline edges, matching
-/// render's `compute_vertical_text_align_offset`).
-pub(super) fn resolve_align(align: TextAlign, direction: Direction) -> TextAlign {
-    match align {
-        TextAlign::Start => match direction {
-            Direction::Ltr => TextAlign::Left,
-            Direction::Rtl => TextAlign::Right,
-        },
-        TextAlign::End => match direction {
-            Direction::Ltr => TextAlign::Right,
-            Direction::Rtl => TextAlign::Left,
-        },
-        other => other,
-    }
 }
 
 /// Inline-start offset for a resolved alignment given the line's free space

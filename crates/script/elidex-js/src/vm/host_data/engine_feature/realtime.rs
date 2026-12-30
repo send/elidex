@@ -133,16 +133,6 @@ impl HostData {
         self.sse_conn_to_object.get(&conn_id) == Some(&target)
     }
 
-    pub(crate) fn realtime_client<'a>(
-        &'a self,
-        installed: Option<&'a elidex_net::broker::NetworkHandle>,
-    ) -> &'a elidex_net::broker::NetworkHandle {
-        installed.unwrap_or_else(|| {
-            self.standalone_realtime
-                .get_or_init(|| std::rc::Rc::new(elidex_net::broker::NetworkHandle::disconnected()))
-        })
-    }
-
     /// Return the current routes for document teardown and clear wrapper state.
     pub(crate) fn drain_realtime_for_unbind(&mut self) -> (Vec<u64>, Vec<u64>) {
         let ws_conns: Vec<u64> = self.ws_conn_to_object.keys().copied().collect();

@@ -16,10 +16,12 @@ use std::fmt::Write as _;
 mod blocks;
 mod changes;
 mod clips;
+mod overflow;
 mod paper;
 
 mod records;
 mod runs;
+mod viewport;
 
 const VIEWPORT: Size = Size {
     width: 800.0,
@@ -323,13 +325,19 @@ impl Page {
         node.map_or("-", |node| if node.0 == "M" { "-" } else { &node.0 })
     }
 
-    /// Hit testing finds at each point the box whose background is on top there. It reads no
-    /// clip; and a box that has no background in the display list, as a plain inline one,
-    /// stands for the box around it.
+    /// Hit testing finds at each point the box whose background is on top there, as far as its
+    /// clip shows it (CSS 2 §11.1.1). A box that has no background in the display list, as a
+    /// plain inline one, stands for the box around it.
     fn wrong_hits(&self, painted: &[Painted]) -> Vec<String> {
         let painted: Vec<_> = painted
             .iter()
-            .filter_map(|item| Some((item.rect, item.background?)))
+            .filter_map(|item| {
+                Some((
+                    item.clip
+                        .map_or(item.rect, |clip| intersection(item.rect, clip)),
+                    item.background?,
+                ))
+            })
             .collect();
         let mut wrong = Vec::new();
         let mut points = Vec::new();

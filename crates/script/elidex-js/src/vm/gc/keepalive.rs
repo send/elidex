@@ -4,25 +4,15 @@
 //! `WebSocket` / `EventSource` / the observers) lives in a side-store keyed
 //! by its own `ObjectId`, with its listeners in
 //! [`VmInner::vm_event_listeners`](super::super::VmInner::vm_event_listeners)
-//! (callbacks rooted via `HostData::listener_store`).  The callback being a
-//! root does NOT root the **target** — so a target anchored *only* by a
-//! listener (e.g. `matchMedia(q).addEventListener('change', cb)` with no
-//! retained reference) used to be swept, and its out-of-band state row pruned
-//! with it (the `deliver_*` producer then silently skips the collected
-//! target).
+//! and callback values traced from the target. Some targets must also
+//! survive without a JS reference, while they can still deliver events.
 //!
 //! ## The mechanism — a per-registrant predicate, NOT an any-listener root
 //!
-//! DOM §2.8 ("Observing event listeners") states that listener presence must
-//! not be a general keepalive: there is **no** "an EventTarget with a listener
-//! stays alive" rule.  Keepalive is a **per-interface opt-in**, and every real
-//! GC-note gates on `<active/in-flight state> AND <type-restricted listener
-//! subset>` (XHR §3.2 / WebSockets §7 / HTML §9.2.9 / DOM §3.2.1), never "any
-//! listener of any type".  So the seam is a **keepalive PREDICATE**: one GC
-//! mark pass ([`keepalive_survivors`]) that asks each registrant *its own*
-//! spec-faithful question via [`KeepaliveClass`], and marks only the survivors.
-//! An any-listener root would be over-rooting (a §2.8 violation in the leak
-//! direction).
+//! Each interface defines its own liveness rule. DOM §3.2.1 also
+//! allows an abort algorithm in place of an abort listener. Evaluate
+//! these predicates before tracing, then follow conditional edges
+//! only from live sources.
 //!
 //! ## Layering + ECS-native home
 //!
@@ -76,23 +66,8 @@ use super::super::VmInner;
 /// `#11-eventtarget-keepalive-registrant-coverage` is retired — every non-Node
 /// EventTarget keepalive is now on this seam, so no divergent construct-time /
 /// force-close root remains for the S5-6 flip.
-/// A future `AbortSignalDependent` arm (slot
-/// `#11-abort-signal-dependent-keepalive`) would root an `AbortSignal.any()`
-/// result under the full DOM §3.2.1 predicate — "A non-aborted dependent
-/// AbortSignal object must not be garbage collected while its source signals
-/// is non-empty and it has registered event listeners for its abort event or
-/// its abort algorithms is non-empty": non-aborted ∧ dependent ∧
-/// source-signals-non-empty ∧ (an `abort` listener registered ∨ abort
-/// algorithms non-empty).  The fields it reads are `AbortSignalState::links`
-/// (`is_dependent()` / `source_signals()`), the `abort` listener home, and the
-/// two abort-algorithm stores.  That is a **behavior change** (the dependent
-/// sets are deliberate non-roots today, `mark_roots` note (k)), so it is NOT
-/// part of behavior-neutral S5-3a.  Likewise the
-/// `AbortController`-internal signal stays a **trace** edge (`gc/trace.rs`,
-/// reachable-from-the-controller), not a keepalive root — a root pass would
-/// over-root a signal whose controller is already dead.  Adding a client is a
-/// new arm here + its registrant loop in [`keepalive_survivors`], never a new
-/// divergent root pass.
+/// Dependent signals are conditional: only a reachable source can
+/// retain a candidate (DOM §3.2.1). The trace loop checks that edge.
 #[derive(Clone, Copy)]
 enum KeepaliveClass {
     /// `MediaQueryList` (CSSOM-View §4.2).  The interface has **no** GC-note;
@@ -129,6 +104,7 @@ enum KeepaliveClass {
     /// that is collected is closed: without its state it is no longer among the
     /// connections that an upgrade or a deletion waits for.
     IdbDatabase,
+    AbortSignalDependent,
 }
 
 impl KeepaliveClass {
@@ -141,6 +117,18 @@ impl KeepaliveClass {
     /// scope; this is the pure per-registrant rule.
     fn keepalive(self, vm: &VmInner, target: ObjectId) -> bool {
         match self {
+            KeepaliveClass::AbortSignalDependent => {
+                let state = &vm.abort_signal_states[&target];
+                state.links.keepalive_from_source(
+                    state.reason.is_some(),
+                    vm_path_has_listener(vm, target, "abort", false),
+                    !state.bound_listener_removals.is_empty()
+                        || vm
+                            .fetch_abort_observers
+                            .get(&target)
+                            .is_some_and(|ids| !ids.is_empty()),
+                )
+            }
             KeepaliveClass::MediaQueryList => vm_path_has_listener(vm, target, "change", false),
             KeepaliveClass::WebSocket => {
                 // KNOWN divergence (deferred — slot `#11-keepalive-event-loop-step1-snapshot`,
@@ -205,7 +193,8 @@ impl KeepaliveClass {
 /// Collect every non-Node `EventTarget` `ObjectId` that this GC must keep
 /// alive by its spec keepalive rule — the keepalive-predicate seam's mark set.
 ///
-/// Returns an owned `Vec` (rather than marking in place) so the caller
+/// Returns direct roots and a separate set of candidates that require
+/// a live source (DOM §3.2.1). Both are owned so the caller
 /// ([`VmInner::collect_garbage`](super::super::VmInner::collect_garbage)) can
 /// run it as an immutable `&VmInner` borrow that coexists with the live
 /// `GcRoots` snapshot, then mark the survivors under the disjoint `&mut`
@@ -218,7 +207,7 @@ impl KeepaliveClass {
 ///
 /// - **listener-predicate** registrants ([`KeepaliveClass`]) — survival is the
 ///   interface's own type-restricted rule.  `MediaQueryList` + `WebSocket` /
-///   `EventSource` (S5-3a/b) + `IDBDatabase`.
+///   `EventSource` (S5-3a/b), `IDBDatabase` and dependent `AbortSignal`.
 ///   `WebSocket` / `EventSource` are state-tiered (WebSockets §7 / HTML §9.2.9,
 ///   delegated to `elidex-api-ws`) over the per-VM `HostData::websocket_states` /
 ///   `event_source_states` side-stores; a kept connection survives the
@@ -240,7 +229,9 @@ impl KeepaliveClass {
 ///   membership registrants: kept with ≥1 active observation — OR,
 ///   MutationObserver only, ≥1 queued undelivered record (the inline observer
 ///   notes below are the full statement).
-pub(super) fn keepalive_survivors(vm: &VmInner) -> Vec<ObjectId> {
+pub(super) fn keepalive_survivors(
+    vm: &VmInner,
+) -> (Vec<ObjectId>, std::collections::HashSet<ObjectId>) {
     let current_document = vm
         .host_data
         .as_deref()
@@ -268,6 +259,8 @@ pub(super) fn keepalive_survivors(vm: &VmInner) -> Vec<ObjectId> {
     // only via this map until the timer fires; the sweep tail
     // (`gc/prune.rs`) prunes any entry whose signal was somehow collected.
     keep.extend(vm.pending_timeout_signals.values().copied());
+    #[cfg(feature = "compat-webapi")]
+    keep.extend(vm.xhr.survivors(vm));
 
     // WebSocket / EventSource — state-tiered listener predicate (WebSockets §7 /
     // HTML §9.2.9), delegated to `elidex-api-ws`. A listener-held non-CLOSED WS
@@ -434,5 +427,12 @@ pub(super) fn keepalive_survivors(vm: &VmInner) -> Vec<ObjectId> {
         }
     }
 
-    keep
+    // Evaluate once per registrant even if it has many live sources.
+    let dependents = vm
+        .abort_signal_states
+        .keys()
+        .copied()
+        .filter(|&id| KeepaliveClass::AbortSignalDependent.keepalive(vm, id))
+        .collect();
+    (keep, dependents)
 }

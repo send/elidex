@@ -2,20 +2,22 @@
 
 use elidex_ecs::ElementState as DomElementState;
 use elidex_form::{FormControlKind, FormControlState, KeyAction};
-use elidex_layout::HitTestQuery;
+use elidex_layout::HitTestResult;
 use elidex_navigation::DrainCoordinator;
 use elidex_plugin::{EventPayload, KeyboardEventInit, MouseEventInit, Point};
 use elidex_script_session::DispatchEvent;
 
 use crate::app::hover::{apply_hover_diff, collect_hover_chain, update_element_state};
 use crate::ipc::ModifierState;
+use crate::screen_list::ShowCursor;
 
 use elidex_dom_api::focus::current_focus;
 
+use super::caret;
 use super::focus::set_focus;
 use super::form_input::{
     dispatch_input_event, dispatch_input_event_typed, dispatch_state_change_events,
-    handle_form_reset, handle_form_submit, handle_label_click, toggle_checkbox_if_needed,
+    handle_form_reset, handle_form_submit, handle_label_click, pressed_control,
 };
 use super::user_activation::{key_activates, InputDocument};
 use super::ContentState;
@@ -34,41 +36,20 @@ fn clear_active_chain(state: &mut ContentState) {
 
 #[allow(clippy::too_many_lines)]
 pub(super) fn handle_click(state: &mut ContentState, click: &crate::ipc::MouseClickEvent) {
-    let query = HitTestQuery {
-        point: click.point,
-        scroll: state.viewport_scroll.scroll_offset,
-    };
-    let Some(hit) = state.pipeline.hit_test(&query) else {
+    let Some(hit) = state.pipeline.hit_test(click.point) else {
         return;
     };
     let hit_entity = hit.entity;
 
     // Route clicks on iframe elements to the iframe's own DOM.
     // Events do not bubble out of iframe boundaries (WHATWG HTML).
-    if try_route_click_to_iframe(state, hit_entity, click) {
+    if try_route_click_to_iframe(state, &hit, click) {
         state.update_documents();
         state.send_picture();
         return;
     }
 
     state.notify_user_activation(InputDocument::Top);
-
-    // Focus moved to a top-level element — the parent document holds focus.
-    // Blur any iframe that previously held focus: its separate `EcsDom` is
-    // unreachable from the parent `set_focus` below, so without this its control
-    // keeps `:focus` / caret and the iframe's `activeElement` stays stale (the
-    // cross-frame counterpart of the parent blur in `try_route_click_to_iframe`).
-    // `take()` also clears key routing so `try_route_key_to_iframe` stops
-    // sending keystrokes into the now-unfocused iframe.
-    if let Some(prev) = state.focused_iframe.take() {
-        blur_iframe_focus(state, prev);
-    }
-    // Update focus from the raw click hit. `set_focus` runs the WHATWG HTML §6.6.4
-    // focusing-steps step-1 resolution (a `delegatesFocus` shadow host → its
-    // delegate; a §6.6.2 criterion-2-aware focusable-area gate, overlay-gated) and
-    // blurs when the hit resolves to no focusable area — the "click a non-focusable
-    // area → blur" rule.
-    set_focus(&mut state.pipeline, hit_entity);
 
     // Set ACTIVE state on press. Per UI Events spec, :active applies from
     // mousedown to mouseup — cleared in handle_mouse_release().
@@ -103,7 +84,13 @@ pub(super) fn handle_click(state: &mut ContentState, click: &crate::ipc::MouseCl
     };
 
     let mut click_prevented = false;
+    let mut control = hit_entity;
     for event_type in event_types {
+        if *event_type == "click" {
+            // DOM §2.9 *dispatch* finds the activation target before a listener runs.
+            control = pressed_control(&state.pipeline.dom, hit_entity);
+            elidex_form::click_dirties_checkedness(&mut state.pipeline.dom, hit_entity);
+        }
         let mut event = DispatchEvent::new_composed(*event_type, hit_entity);
         // UI Events §3.5: auxclick is not cancelable.
         if *event_type == "auxclick" {
@@ -113,24 +100,63 @@ pub(super) fn handle_click(state: &mut ContentState, click: &crate::ipc::MouseCl
         let prevented = state.pipeline.dispatch_event(&mut event);
         if *event_type == "click" {
             click_prevented = prevented;
+        } else if *event_type == "mousedown"
+            && caret::follows_mousedown(&state.pipeline, hit_entity, prevented)
+        {
+            let placed = caret::place_on_mousedown(&mut state.pipeline, &hit, click);
+            // Focus moves to a top-level element — the parent document holds focus.
+            // Blur any iframe that previously held focus: its separate `EcsDom` is
+            // unreachable from the parent `set_focus` below, so without this its control
+            // keeps `:focus` / caret and the iframe's `activeElement` stays stale (the
+            // cross-frame counterpart of the parent blur in `try_route_click_to_iframe`).
+            // `take()` also clears key routing so `try_route_key_to_iframe` stops
+            // sending keystrokes into the now-unfocused iframe.
+            if let Some(prev) = state.focused_iframe.take() {
+                blur_iframe_focus(state, prev);
+            }
+            // Update focus from the raw click hit. `set_focus` runs the WHATWG HTML §6.6.4
+            // focusing-steps step-1 resolution (a `delegatesFocus` shadow host → its
+            // delegate; a §6.6.2 criterion-2-aware focusable-area gate, overlay-gated) and
+            // blurs when the hit resolves to no focusable area — the "click a non-focusable
+            // area → blur" rule.
+            set_focus(&mut state.pipeline, hit_entity);
+            if placed {
+                state.reset_caret_blink();
+            }
         }
     }
 
+    click_defaults(
+        state,
+        hit_entity,
+        control,
+        click.button == 0 && !click_prevented,
+    );
+}
+
+/// The default actions of a click at `hit_entity`, whose activation target is `control`,
+/// and the end of its turn: the navigations it staged and the picture. No action is taken
+/// unless `performs`, which is false for a canceled click and for another button.
+fn click_defaults(
+    state: &mut ContentState,
+    hit_entity: elidex_ecs::Entity,
+    control: elidex_ecs::Entity,
+    performs: bool,
+) {
     // Checkbox toggle on click (if not prevented).
-    let checkbox_toggled = click.button == 0
-        && !click_prevented
-        && toggle_checkbox_if_needed(&mut state.pipeline.dom, hit_entity);
+    let checkbox_toggled =
+        performs && elidex_form::toggle_checkbox(&mut state.pipeline.dom, hit_entity).is_some();
     if checkbox_toggled {
         dispatch_state_change_events(state, hit_entity);
     }
 
     // HTML §4.10.6: click listeners can change submit status without changing kind.
-    if click.button == 0 && !click_prevented {
+    if performs {
         let control_kind = state
             .pipeline
             .dom
             .world()
-            .get::<&FormControlState>(hit_entity)
+            .get::<&FormControlState>(control)
             .ok()
             .filter(|fcs| !fcs.disabled)
             .map(|fcs| fcs.kind);
@@ -151,11 +177,11 @@ pub(super) fn handle_click(state: &mut ContentState, click: &crate::ipc::MouseCl
                     fcs.dropdown_open = !fcs.dropdown_open;
                 }
             }
-            Some(_) if elidex_form::is_submit_button(&state.pipeline.dom, hit_entity) => {
-                handle_form_submit(state, hit_entity);
+            Some(_) if elidex_form::is_submit_button(&state.pipeline.dom, control) => {
+                handle_form_submit(state, control);
             }
             Some(FormControlKind::ResetButton) => {
-                handle_form_reset(state, hit_entity);
+                handle_form_reset(state, control);
             }
             _ => {}
         }
@@ -164,7 +190,7 @@ pub(super) fn handle_click(state: &mut ContentState, click: &crate::ipc::MouseCl
     // Label click → focus associated control.
     // Skip label-triggered toggle if the hit entity itself was already toggled
     // (prevents double-toggle when clicking a checkbox inside a <label>).
-    if click.button == 0 && !click_prevented {
+    if performs {
         handle_label_click(state, hit_entity, checkbox_toggled);
     }
 
@@ -197,11 +223,7 @@ pub(super) fn handle_click(state: &mut ContentState, click: &crate::ipc::MouseCl
     // `_top` / `_parent` / named-frame sandbox gates + navigate) is a cohesive
     // unit carved into `link_nav` (touch-time split). It owns the click turn's
     // remaining frame shipping, so this handler does NOT ship again.
-    super::link_nav::perform_link_default_navigation(
-        state,
-        hit_entity,
-        click.button == 0 && !click_prevented,
-    );
+    super::link_nav::perform_link_default_navigation(state, hit_entity, performs);
 }
 
 /// Handle mouse button release — clear `:active` state.
@@ -220,10 +242,7 @@ pub(super) fn handle_mouse_move(state: &mut ContentState, point: Point) {
     let new_chain = if point.x >= 0.0 && point.y >= 0.0 {
         state
             .pipeline
-            .hit_test(&HitTestQuery {
-                point,
-                scroll: state.viewport_scroll.scroll_offset,
-            })
+            .hit_test(point)
             .map(|hit| collect_hover_chain(&state.pipeline.dom, hit.entity))
             .unwrap_or_default()
     } else {
@@ -296,7 +315,13 @@ pub(super) fn handle_key(
         focused,
         dispatched,
         default_prevented,
+        used,
     } = state.pipeline.dispatch_key_event(event_type, init);
+
+    if let Some(click) = used {
+        click_defaults(state, click.target, click.target, !click.default_prevented);
+        return;
+    }
 
     // Tab/Shift+Tab: move focus to next/previous focusable element.
     if event_type == "keydown" && !default_prevented && key == "Tab" {
@@ -343,12 +368,11 @@ pub(super) fn handle_key(
 
         if control_info.is_some_and(FormControlKind::is_text_control) {
             handle_key_text(state, target, key, code, mods);
+            let world = state.pipeline.dom.world_mut();
+            let _ = world.insert_one(target, ShowCursor);
         } else {
             handle_key_widget(state, target, key, control_info);
         }
-
-        // Update scroll_offset_x to keep caret visible in single-line text inputs (M-12).
-        update_scroll_offset(state, target);
     }
 
     state.page_changed();
@@ -364,55 +388,6 @@ pub(super) fn handle_key(
     let drained = DrainCoordinator::drain_synchronous_phase(state);
     if !drained.shipped {
         state.send_picture();
-    }
-}
-
-/// Update `scroll_offset_x` so the caret stays within the visible content area.
-///
-/// Uses `font_size * 0.6` as an approximation of average character width.
-/// This is a rough estimate; accurate measurement would require text shaping
-/// per keystroke which is expensive. Acceptable for Phase 4 caret tracking.
-fn update_scroll_offset(state: &mut ContentState, target: elidex_ecs::Entity) {
-    use elidex_plugin::{ComputedStyle, LayoutBox};
-
-    // Only applies to single-line text controls.
-    let info = {
-        let w = state.pipeline.dom.world();
-        w.get::<&LayoutBox>(target).ok().and_then(|lb| {
-            let content_w = lb.content.size.width;
-            w.get::<&ComputedStyle>(target)
-                .ok()
-                .map(|cs| (content_w, cs.font_size))
-        })
-    };
-
-    if let (Some((content_w, font_size)), Ok(mut fcs)) = (
-        info,
-        state
-            .pipeline
-            .dom
-            .world_mut()
-            .get::<&mut FormControlState>(target),
-    ) {
-        if !fcs.kind.is_single_line_text() {
-            return;
-        }
-        // Estimate caret x by counting chars up to cursor_pos.
-        // Approximate average char width as font_size * 0.6 (P8/R13).
-        let caret_pos = fcs.safe_cursor_pos();
-        let before_cursor = &fcs.value()[..caret_pos];
-        let char_width = font_size * 0.6;
-        #[allow(clippy::cast_precision_loss)]
-        let estimated_caret_x = (before_cursor.chars().count() as f32) * char_width;
-
-        // If caret is past the right edge, scroll right.
-        if estimated_caret_x > fcs.scroll_offset_x + content_w {
-            fcs.scroll_offset_x = estimated_caret_x - content_w;
-        }
-        // If caret is before the left edge, scroll left.
-        if estimated_caret_x < fcs.scroll_offset_x {
-            fcs.scroll_offset_x = estimated_caret_x;
-        }
     }
 }
 
@@ -549,10 +524,6 @@ fn handle_key_text(
             .world_mut()
             .get::<&mut FormControlState>(target)
         {
-            if fcs.selection_start() == fcs.selection_end() {
-                let pos = fcs.cursor_pos();
-                fcs.set_selection(pos, pos);
-            }
             elidex_form::extend_selection(&mut fcs, key == "ArrowRight");
         }
         state.reset_caret_blink();
@@ -602,14 +573,19 @@ fn handle_key_widget(
     control_info: Option<FormControlKind>,
 ) {
     match control_info {
-        Some(FormControlKind::Checkbox)
-            if key == " " && toggle_checkbox_if_needed(&mut state.pipeline.dom, target) =>
-        {
+        Some(FormControlKind::Checkbox) if key == " " => {
+            let dom = &mut state.pipeline.dom;
+            let Some(replaced) = elidex_form::toggle_checkbox(dom, target) else {
+                return;
+            };
             // S15: Checkbox Space fires a synthetic click event.
             let mut click_event = DispatchEvent::new_composed("click", target);
             click_event.payload = EventPayload::Mouse(MouseEventInit::default());
-            state.pipeline.dispatch_event(&mut click_event);
-            dispatch_state_change_events(state, target);
+            if state.pipeline.dispatch_event(&mut click_event) {
+                elidex_form::undo_checkbox_toggle(&mut state.pipeline.dom, target, replaced);
+            } else {
+                dispatch_state_change_events(state, target);
+            }
         }
         Some(FormControlKind::Radio) => {
             if key == " " {
@@ -794,13 +770,14 @@ pub(super) fn reconcile_focused_iframe(state: &mut ContentState) {
 /// event boundary).
 pub(super) fn try_route_click_to_iframe(
     state: &mut ContentState,
-    hit_entity: elidex_ecs::Entity,
+    hit: &HitTestResult,
     click: &crate::ipc::MouseClickEvent,
 ) -> bool {
     use super::iframe::{click_event_types, mouse_event_init_from_click};
     use super::iframe::{BrowserToIframe, IframeHandle};
 
-    let offset = state
+    let hit_entity = hit.entity;
+    let origin = state
         .pipeline
         .dom
         .world()
@@ -809,17 +786,17 @@ pub(super) fn try_route_click_to_iframe(
         .map(|lb| lb.content.origin)
         .unwrap_or_default();
 
+    // The content box of the element is the viewport of the frame.
+    let (at, origin) = (hit.point.to_f64(), origin.to_f64());
+    let point = elidex_plugin::Point::new(at.x - origin.x, at.y - origin.y);
     let local_click = crate::ipc::MouseClickEvent {
-        point: elidex_plugin::Point::new(click.point.x - offset.x, click.point.y - offset.y),
-        client_point: elidex_plugin::Point::new(
-            click.client_point.x - f64::from(offset.x),
-            click.client_point.y - f64::from(offset.y),
-        ),
+        point: point.to_f32(),
+        // The same mapping, but what `click.point` lost by its rounding to f32 stays.
+        client_point: point + (click.client_point - click.point.to_f64()),
         button: click.button,
         mods: click.mods,
-        // Pass through the parent's placement seq. The child iframe is a separate
-        // viewport mechanism (its own `BrowserToIframe::SetViewport`, builds at
-        // DEFAULT — slot #11-iframe-build-viewport) and does not act on this seq;
+        // Pass through the parent's placement seq. The frame gets its viewport from the box
+        // of its element (`iframe::render_frames`) and does not act on this seq;
         // the field is carried only to satisfy the shared `MouseClickEvent` shape.
         placement_seq: click.placement_seq,
     };
@@ -829,11 +806,8 @@ pub(super) fn try_route_click_to_iframe(
     };
     let (frame_hit, activates) = match &mut entry.handle {
         IframeHandle::InProcess(iframe) => {
-            let hit = iframe.pipeline.hit_test(&HitTestQuery {
-                point: local_click.point,
-                scroll: iframe.scroll_state.scroll_offset,
-            });
-            (hit.map(|hit| hit.entity), hit.is_some())
+            let hit = iframe.pipeline.hit_test(local_click.point);
+            (hit, hit.is_some())
         }
         // The frame thread does its own hit test.
         IframeHandle::OutOfProcess(_) => (None, true),
@@ -876,21 +850,29 @@ pub(super) fn try_route_click_to_iframe(
 
     match &mut entry.handle {
         IframeHandle::InProcess(iframe) => {
-            if let Some(target) = frame_hit {
-                // Move focus within the iframe through the same reconciler the
-                // top-level document uses (operating on the iframe's own
-                // `PipelineResult`) — one focusing-steps path for every
-                // document, and the FOCUS bit `try_route_key_to_iframe` reads.
-                super::focus::set_focus(&mut iframe.pipeline, target);
+            if let Some(hit) = frame_hit {
                 // Shared helpers for MouseEventInit + event type selection (B3/B4 fix).
                 let mouse_init = mouse_event_init_from_click(&local_click);
                 for &event_type in click_event_types(local_click.button) {
-                    let mut event = DispatchEvent::new_composed(event_type, target);
+                    let mut event = DispatchEvent::new_composed(event_type, hit.entity);
                     if event_type == "auxclick" {
                         event.cancelable = false;
                     }
+                    if event_type == "click" {
+                        let dom = &mut iframe.pipeline.dom;
+                        elidex_form::click_dirties_checkedness(dom, hit.entity);
+                    }
                     event.payload = elidex_plugin::EventPayload::Mouse(mouse_init.clone());
-                    iframe.pipeline.dispatch_event(&mut event);
+                    let prevented = iframe.pipeline.dispatch_event(&mut event);
+                    if event_type == "mousedown"
+                        && caret::follows_mousedown(&iframe.pipeline, hit.entity, prevented)
+                    {
+                        caret::place_on_mousedown(&mut iframe.pipeline, &hit, &local_click);
+                        // Move focus within the iframe through the same reconciler the
+                        // top-level document uses (operating on the iframe's own
+                        // `PipelineResult`) — one focusing-steps path for every document.
+                        super::focus::set_focus(&mut iframe.pipeline, hit.entity);
+                    }
                 }
                 iframe.pipeline.update_due = true;
             }
@@ -971,6 +953,14 @@ pub(super) fn try_route_key_to_iframe(
     }
     true
 }
+
+#[cfg(test)]
+#[path = "check_click_tests.rs"]
+mod check_click_tests;
+
+#[cfg(test)]
+#[path = "key_click_tests.rs"]
+mod key_click_tests;
 
 #[cfg(test)]
 #[path = "event_handlers_tests.rs"]

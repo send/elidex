@@ -99,6 +99,13 @@ struct Driver {
     events: Option<Receiver<FetchEvent>>,
 }
 
+#[cfg_attr(
+    target_pointer_width = "64",
+    expect(
+        clippy::large_enum_variant,
+        reason = "receive hands one stack value directly to apply. Boxing would allocate on every fetch notification."
+    )
+)]
 enum Notice {
     Fetch(FetchEvent),
     Disconnected,
@@ -132,7 +139,7 @@ impl Driver {
     }
 
     fn enqueue(&mut self, row: usize, input: Input) {
-        let Some(task) = Task::new(&self.jobs, input, row) else {
+        let Some(task) = Task::new(&self.jobs, input, row, self.transport.veto.clone()) else {
             return;
         };
         #[cfg(test)]
@@ -153,12 +160,13 @@ impl Driver {
             let sub = net?;
             #[cfg(test)]
             if let Some(events) = &self.events {
-                return Some(events.try_recv());
+                return Some(events.try_recv().map(Some));
             }
             Some(sub.try_recv())
         };
         let fetch = || match poll_fetch()? {
-            Ok(event) => Some(Notice::Fetch(event)),
+            Ok(Some(event)) => Some(Notice::Fetch(event)),
+            Ok(None) => Some(Notice::Wake),
             Err(TryRecvError::Disconnected) => Some(Notice::Disconnected),
             Err(TryRecvError::Empty) => None,
         };
@@ -222,6 +230,20 @@ impl Driver {
         dom.complete_image(&self.rows[row].attempt, None);
     }
 
+    fn deliver(&mut self, row: usize, body: Result<elidex_net::Response, String>) {
+        let response = match body {
+            Ok(response) => response,
+            Err(reason) => {
+                self.failures.push((row, reason));
+                return;
+            }
+        };
+        if !is_ok_status(response.status) {
+            self.rows[row].http_error = Some(response.status);
+        }
+        self.enqueue(row, Input::Body(response.body));
+    }
+
     fn apply(&mut self, dom: &mut EcsDom, notice: Notice) {
         match notice {
             Notice::Wake | Notice::Cpu(Event::Retired) => {}
@@ -232,17 +254,7 @@ impl Driver {
             }
             Notice::Fetch(event) => {
                 if let Some((row, body)) = self.transport.apply(event) {
-                    let response = match body {
-                        Ok(response) => response,
-                        Err(reason) => {
-                            self.failures.push((row, reason));
-                            return;
-                        }
-                    };
-                    if !is_ok_status(response.status) {
-                        self.rows[row].http_error = Some(response.status);
-                    }
-                    self.enqueue(row, Input::Body(response.body));
+                    self.deliver(row, body);
                 }
             }
             Notice::Cpu(Event::Started(row)) => {
@@ -321,6 +333,10 @@ impl Driver {
                 }
                 return Progress::Done;
             }
+            if let Some((row, body)) = self.jobs.take_staged() {
+                self.deliver(row, body);
+                continue;
+            }
             if let Some((row, reason)) = self.failures.pop() {
                 self.fail_fetch(dom, row, reason);
                 input.settled(row);
@@ -343,8 +359,13 @@ impl Driver {
             }
             // Freeze at most WINDOW mappings at the empty poll. Late
             // notices cannot change this set, even across a budget cut.
+            #[cfg(test)]
+            let real = self.events.is_none();
+            #[cfg(not(test))]
+            let real = true;
+            let reconciled = real && self.transport.reconcile(before_poll, &self.jobs);
             let expired = self.transport.expire(before_poll);
-            if !expired.is_empty() {
+            if reconciled || !expired.is_empty() {
                 self.failures.extend(
                     expired
                         .into_iter()

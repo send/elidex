@@ -6,13 +6,14 @@
 //! border-box form of the contribution on the box's own inline axis.
 
 mod block;
+pub(crate) use block::text_sizes;
 mod floats;
 mod own;
 
 #[cfg(test)]
 pub(crate) use block::DIRECT_ATOMIC_CHECKS;
 
-use crate::{composed_children_flat, get_style, IntrinsicSizes, LayoutEnv, MAX_LAYOUT_DEPTH};
+use crate::{composed_children_flat, get_style, IntrinsicSizes, LayoutEnv};
 use elidex_ecs::{EcsDom, Entity};
 
 use elidex_plugin::{ComputedStyle, Display, Size, WritingModeContext};
@@ -47,9 +48,15 @@ fn count_measure(entity: Entity) {
 pub struct ContentQuestion<'a> {
     entity: Entity,
     style: &'a ComputedStyle,
-    children: &'a [Entity],
+    children: ChildList<'a>,
     beside_blocks: bool,
     reference: Size<Option<f32>>,
+}
+
+#[derive(Clone, Copy)]
+enum ChildList<'a> {
+    Participating(&'a [Entity]),
+    Items(&'a [Entity]),
 }
 
 impl<'a> ContentQuestion<'a> {
@@ -66,8 +73,24 @@ impl<'a> ContentQuestion<'a> {
     /// The box's children that can contribute in-flow boxes or inline text
     /// (`participating_children`).
     #[must_use]
-    pub fn children(&self) -> &'a [Entity] {
-        self.children
+    pub fn children(&self, dom: &EcsDom) -> std::borrow::Cow<'a, [Entity]> {
+        match self.children {
+            ChildList::Participating(list) => std::borrow::Cow::Borrowed(list),
+            ChildList::Items(list) => std::borrow::Cow::Owned(
+                list.iter()
+                    .copied()
+                    .filter(|&child| participates(dom, child))
+                    .collect(),
+            ),
+        }
+    }
+
+    /// Flex and grid must see element boundaries before box filtering.
+    #[must_use]
+    pub fn item_children(&self) -> &'a [Entity] {
+        match self.children {
+            ChildList::Items(list) | ChildList::Participating(list) => list,
+        }
     }
 
     /// The same question about some of the box's children. `beside_blocks`: the box has a
@@ -82,7 +105,7 @@ impl<'a> ContentQuestion<'a> {
         'a: 'b,
     {
         ContentQuestion {
-            children,
+            children: ChildList::Participating(children),
             beside_blocks,
             ..*self
         }
@@ -106,7 +129,7 @@ pub fn compute_intrinsic_sizes(
     entity: Entity,
     env: &LayoutEnv<'_>,
 ) -> IntrinsicSizes {
-    if env.depth >= MAX_LAYOUT_DEPTH {
+    if crate::limit::reached(env.depth) {
         return IntrinsicSizes::default();
     }
     #[cfg(test)]
@@ -132,7 +155,7 @@ pub fn content_sizes(
     reference: Size<Option<f32>>,
     env: &LayoutEnv<'_>,
 ) -> IntrinsicSizes {
-    if env.depth >= MAX_LAYOUT_DEPTH {
+    if crate::limit::reached(env.depth) {
         return IntrinsicSizes::default();
     }
     #[cfg(test)]
@@ -166,7 +189,7 @@ fn contribution(
     room: Room,
     floats: Option<&mut Floats>,
 ) -> IntrinsicSizes {
-    if env.depth >= MAX_LAYOUT_DEPTH {
+    if crate::limit::reached(env.depth) {
         return IntrinsicSizes::default();
     }
     #[cfg(test)]
@@ -228,10 +251,8 @@ fn content_sizes_of(
     }
     // A replaced box: the solver's answer on the asked axis, with the other axis's stated size
     // and limits resolved against `reference` as layout resolves them (CSS 2 §10.4).
-    // Layout picks the formatter by `display` alone, so the two differ on a replaced box with
-    // a flex, grid, table or multicol formatter. For a `<button>` with flex or grid the
-    // measure is the wrong side, otherwise layout is (`#11-button-layout`,
-    // `#11-replaced-element-with-table-display`).
+    // For a control with a flex, grid, table or multicol formatter, layout differs from this. For
+    // a `<button>` with flex or grid the measure is the wrong side (`#11-button-layout`).
     if let Some(natural) = crate::helpers::replaced_size(dom, entity, None) {
         let axis = if horizontal {
             crate::block::ContentAxis::Width
@@ -254,11 +275,20 @@ fn content_sizes_of(
         };
     }
 
-    let children = participating_children(dom, entity);
+    let items = crate::items::is_item_container(style.display);
+    let children = if items {
+        crate::items::item_children(dom, entity)
+    } else {
+        participating_children(dom, entity)
+    };
     let question = ContentQuestion {
         entity,
         style,
-        children: &children,
+        children: if items {
+            ChildList::Items(&children)
+        } else {
+            ChildList::Participating(&children)
+        },
         beside_blocks: false,
         reference,
     };
@@ -271,16 +301,17 @@ fn content_sizes_of(
 /// Composed children that can contribute in-flow boxes or inline text.
 fn participating_children(dom: &EcsDom, entity: Entity) -> Vec<Entity> {
     let mut children = composed_children_flat(dom, entity);
-    children.retain(|&child| {
-        dom.world().get::<&ComputedStyle>(child).map_or_else(
-            |_| dom.world().get::<&elidex_ecs::TextContent>(child).is_ok(),
-            |style| {
-                style.display != Display::None
-                    && !crate::positioned::is_absolutely_positioned(&style)
-            },
-        )
-    });
+    children.retain(|&child| participates(dom, child));
     children
+}
+
+fn participates(dom: &EcsDom, child: Entity) -> bool {
+    dom.world().get::<&ComputedStyle>(child).map_or_else(
+        |_| dom.world().get::<&elidex_ecs::TextContent>(child).is_ok(),
+        |style| {
+            style.display != Display::None && !crate::positioned::is_absolutely_positioned(&style)
+        },
+    )
 }
 
 /// The content sizes of a table cell on the inline axis of its table (for an orthogonal cell the
@@ -294,7 +325,7 @@ pub fn cell_content_sizes(
     let style = get_style(dom, entity);
     let horizontal = parent_flow.is_horizontal();
     let own = own::own_sizing_of(dom, entity, &style, horizontal, None);
-    if env.depth >= MAX_LAYOUT_DEPTH {
+    if crate::limit::reached(env.depth) {
         return (IntrinsicSizes::default(), own);
     }
     if style.writing_mode.is_horizontal() == horizontal {

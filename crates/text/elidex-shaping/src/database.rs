@@ -1,5 +1,7 @@
 //! Font database wrapping [`fontdb`] for font discovery and metric queries.
 
+mod answers;
+pub(crate) use answers::Probe;
 mod font_data;
 mod matcher;
 
@@ -14,9 +16,10 @@ use std::sync::{Arc, OnceLock};
 
 /// Wraps [`fontdb::Database`] for font lookup and metric extraction.
 pub struct FontDatabase {
-    db: fontdb::Database,
-    index: Index,
-    files: FontFiles,
+    db: Arc<fontdb::Database>,
+    index: Arc<Index>,
+    files: Arc<FontFiles>,
+    pub(crate) shapes: Option<crate::shaping::Memo>,
 }
 
 impl std::fmt::Debug for FontDatabase {
@@ -59,9 +62,8 @@ impl FontMetrics {
 impl FontDatabase {
     /// The system fonts, read once per process.
     ///
-    /// The database is a shared resource of the process, not a fact of one
-    /// document. Every document and frame thread gets this one, so the font list,
-    /// the matching caches and the font files exist once.
+    /// Document handles share the font list, matching caches and font files
+    /// from this original. Each handle starts with its own empty shaping table.
     /// A font installed later is found after a restart.
     #[must_use]
     pub fn system() -> &'static Arc<Self> {
@@ -77,17 +79,51 @@ impl FontDatabase {
         Self::load_system()
     }
 
+    /// Share the immutable font set and start an empty table for one rendering owner.
+    #[must_use]
+    pub fn for_document(&self) -> Self {
+        Self {
+            db: Arc::clone(&self.db),
+            index: Arc::clone(&self.index),
+            files: Arc::clone(&self.files),
+            shapes: Some(crate::shaping::Memo::default()),
+        }
+    }
+
+    /// Stop retaining family selections and shaped text even if a layout reader still holds the handle.
+    pub fn retire_document(&self) {
+        if let Some(memo) = &self.shapes {
+            memo.retire();
+        }
+    }
+
+    /// Successful shaped text reads by this rendering owner.
+    #[cfg(any(test, feature = "fixtures"))]
+    #[must_use]
+    pub fn shaping_hits(&self) -> usize {
+        self.shapes.as_ref().map_or(0, crate::shaping::Memo::hits)
+    }
+
     fn load_system() -> Self {
         let mut db = fontdb::Database::new();
         db.load_system_fonts();
         Self::from_db(db)
     }
 
-    fn from_db(db: fontdb::Database) -> Self {
+    fn from_db(mut db: fontdb::Database) -> Self {
+        let shared: Vec<_> = db
+            .faces()
+            .filter(|face| matches!(face.source, fontdb::Source::SharedFile(..)))
+            .map(|face| face.id)
+            .collect();
+        for id in shared {
+            db.make_face_data_unshared(id);
+        }
         Self {
-            index: Index::new(&db),
-            files: FontFiles::new(&db),
-            db,
+            index: Arc::new(Index::new(&db)),
+            files: Arc::new(FontFiles::new(&db)),
+            db: Arc::new(db),
+            shapes: None,
         }
     }
 
@@ -134,19 +170,20 @@ impl FontDatabase {
         weight: u16,
         style: fontdb::Style,
     ) -> Option<fontdb::ID> {
-        families
-            .iter()
-            .find_map(|name| self.index.family(&self.db, name, weight, style))
+        families.iter().find_map(|&name| {
+            let select = || self.index.family(&self.db, name, weight, style);
+            match &self.shapes {
+                Some(memo) => memo.family(name, weight, style, select),
+                None => select(),
+            }
+        })
     }
 
     /// Check whether the font with the given ID contains a glyph for `ch`.
     #[must_use]
     pub fn has_glyph(&self, id: fontdb::ID, ch: char) -> bool {
-        self.probe_face_data(id, |data, face_index| {
-            rustybuzz::Face::from_slice(data, face_index)
-                .is_some_and(|face| face.glyph_index(ch).is_some())
-        })
-        .unwrap_or(false)
+        self.probe_face(id, |face| face.has(ch, None))
+            .unwrap_or(false)
     }
 
     /// Returns pixel-scaled font metrics for the given font and size.
@@ -154,10 +191,11 @@ impl FontDatabase {
     /// Pixel conversion: `pixel = design_units * font_size / units_per_em`
     #[must_use]
     pub fn font_metrics(&self, id: fontdb::ID, font_size: f32) -> Option<FontMetrics> {
-        self.with_face_data(id, |data, face_index| {
-            let face = rustybuzz::Face::from_slice(data, face_index)?;
-            FontMetrics::from_face(&face, font_size)
-        })?
+        FontMetrics::from_face(self.face(id)?, font_size)
+    }
+
+    pub(crate) fn face(&self, id: fontdb::ID) -> Option<&rustybuzz::Face<'_>> {
+        self.files.selected(&self.db, id)
     }
 
     /// The face's font file and its index in it, for painting.
@@ -185,6 +223,7 @@ impl FontDatabase {
     /// font collection. Returns `None` for an invalid ID or unreadable file.
     #[must_use]
     pub fn with_face_data<R>(&self, id: fontdb::ID, f: impl FnOnce(&[u8], u32) -> R) -> Option<R> {
+        // Tests also detect shaping paths that bypass the prepared face.
         #[cfg(test)]
         READS.with_borrow_mut(|ids| ids.push(id));
         let (data, index) = self.font_file(id)?;
@@ -192,14 +231,12 @@ impl FontDatabase {
     }
 
     /// Inspect a candidate without retaining the files of every fallback.
-    pub(crate) fn probe_face_data<R>(
+    pub(crate) fn probe_face<R>(
         &self,
         id: fontdb::ID,
-        f: impl FnOnce(&[u8], u32) -> R,
+        f: impl FnMut(&mut Probe<'_, '_>) -> Option<R>,
     ) -> Option<R> {
-        #[cfg(test)]
-        READS.with_borrow_mut(|ids| ids.push(id));
-        self.files.probe(&self.db, id, f)
+        self.files.probe(&self.db, id, false, f)
     }
 }
 

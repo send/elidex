@@ -139,15 +139,19 @@ pub(crate) fn positioned_row_owners(
     rows: &[RowInfo],
     num_rows: usize,
 ) -> Vec<RowOwner> {
-    let owns = |style: &elidex_plugin::ComputedStyle, range: &std::ops::Range<usize>| {
-        elidex_layout_block::positioned::owns_positioned_descendants(style)
+    let owns = |entity, style: &elidex_plugin::ComputedStyle, range: &std::ops::Range<usize>| {
+        elidex_layout_block::helpers::BoxTree::owns_positioned_descendants(dom, entity, style)
             && range.start < range.end
             && range.end <= num_rows
     };
     let mut owners = Vec::new();
     for (index, row) in rows.iter().enumerate() {
         let range = index..index + 1;
-        if owns(&elidex_layout_block::get_style(dom, row.entity), &range) {
+        if owns(
+            row.entity,
+            &elidex_layout_block::get_style(dom, row.entity),
+            &range,
+        ) {
             owners.push(RowOwner {
                 entity: row.entity,
                 rows: range,
@@ -156,10 +160,11 @@ pub(crate) fn positioned_row_owners(
     }
     for group in crate::collect_row_group_infos(dom, rows) {
         let range = group.start_row..group.end_row;
-        if !owns(&group.style, &range) {
-            continue;
-        }
-        if let Some(entity) = rows[group.start_row].group {
+        if let Some(entity) = rows
+            .get(group.start_row)
+            .and_then(|row| row.group)
+            .filter(|&e| owns(e, &group.style, &range))
+        {
             owners.push(RowOwner {
                 entity,
                 rows: range,

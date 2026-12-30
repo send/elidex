@@ -13,7 +13,7 @@ use super::function::{with_scope, FunctionCompiler};
 use super::resolve::FunctionScope;
 use super::stmt_destructure::{compile_destructure_pattern, compile_pattern_store};
 use super::stmt_loop;
-use super::{CompileError, CompileErrorKind};
+use super::{check_step, CompileError, CompileErrorKind, CompileStep};
 
 // VM-defined per-function budget, sampled at statement boundaries. Inlined
 // finally bodies can otherwise expand exponentially before PC validation.
@@ -28,6 +28,7 @@ pub fn compile_stmt(
     func_scopes: &mut [FunctionScope],
     stmt_id: NodeId<Stmt>,
 ) -> Result<(), CompileError> {
+    check_step(CompileStep::Stmt)?;
     if fc.pc() > STATEMENT_BYTECODE_LIMIT {
         return Err(CompileError {
             kind: CompileErrorKind::ResourceLimit,

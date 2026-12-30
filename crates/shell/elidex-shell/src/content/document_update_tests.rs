@@ -183,6 +183,7 @@ fn an_intersection_in_a_frame_with_its_own_thread_calls_the_observer_of_the_fram
             credentialless: false,
             referrer: None,
             about_base_url: None,
+            csp_list: None,
             top_level_creation_url: None,
             srcdoc_referrer_source: None,
         },
