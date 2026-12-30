@@ -155,16 +155,13 @@ async fn repeat_after_final_response_error() {
     .await;
     let location = format!("Location: http://127.0.0.1:{target}/end\r\n");
     let redirect = reply("307 Temporary Redirect", origin, &location);
-    let (start, sent) = spawn_scripted_server(vec![
-        reply(
-            "204 No Content",
-            origin,
-            &format!("{PUT}Access-Control-Max-Age: 60\r\n"),
-        ),
-        redirect.clone(),
-        redirect,
-    ])
-    .await;
+    let options = reply(
+        "204 No Content",
+        origin,
+        &format!("{PUT}Access-Control-Max-Age: 60\r\n"),
+    );
+    let (start, sent) =
+        spawn_scripted_server(vec![options.clone(), redirect.clone(), options, redirect]).await;
     let mut request = cors_request("PUT", start, vec![]);
     request.body = Bytes::from_static(b"data");
     let client = test_client();
@@ -174,8 +171,12 @@ async fn repeat_after_final_response_error() {
             NetErrorKind::CorsBlocked
         );
     }
-    assert_eq!(client.preflight_cache().access_counts(), (2, 1));
-    assert_eq!(sent.lock().unwrap().len(), 3);
+    assert!(sent
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|s| s.split_ascii_whitespace().next().unwrap())
+        .eq(["OPTIONS", "PUT", "OPTIONS", "PUT"]));
     let received = received.lock().unwrap();
     assert_eq!(received.len(), 3);
     check_request(&received[0], "OPTIONS", "null");

@@ -56,8 +56,7 @@ pub use error::{NetError, NetErrorKind};
 pub use fetch_handle::FetchHandle;
 pub use middleware::MiddlewareChain;
 pub use preflight::{
-    build_preflight_request, requires_preflight, run_preflight, validate_actual_against_allowance,
-    validate_preflight_response, PreflightAllowance, PreflightCache, PreflightCacheKey,
+    build_preflight_request, requires_preflight, run_preflight, validate_preflight_response,
 };
 pub use resource_loader::{ResourceLoader, ResourceResponse, SchemeDispatcher};
 pub use transport::{HttpTransport, HttpVersion, TransportConfig};
@@ -391,9 +390,6 @@ pub struct NetClient {
     /// When `true`, Cookie headers are not sent and `Set-Cookie` headers are
     /// not stored. Used for iframe `credentialless` attribute (WHATWG HTML §4.8.5).
     credentialless: bool,
-    /// CORS preflight cache (WHATWG Fetch §4.9) shared
-    /// across all requests routed through this client.
-    preflight_cache: Arc<PreflightCache>,
 }
 
 impl std::fmt::Debug for NetClient {
@@ -448,7 +444,6 @@ impl NetClient {
             dispatcher,
             config,
             credentialless: false,
-            preflight_cache: Arc::new(PreflightCache::new()),
         }
     }
 
@@ -564,16 +559,12 @@ impl NetClient {
         // returns the **post-redirect** credentials so any
         // elidex CORS redirect limit (`Include` →
         // `SameOrigin`) is honoured by the Set-Cookie storage
-        // gate below — Copilot R1 PR #134.  The shared
-        // [`PreflightCache`] is threaded so cross-origin
-        // CORS redirects can re-issue OPTIONS preflights
-        // against the redirect target (§4.4 step 14).
+        // gate below.
         let max_redirects = self.transport.config().max_redirects;
         let (mut response, credentials_for_store, cors) = redirect::follow_timed(
             &self.transport,
             request,
             max_redirects,
-            Some(&self.preflight_cache),
             cancel,
             !self.credentialless,
             image.as_mut(),
@@ -611,12 +602,6 @@ impl NetClient {
 
         response.checked_cors = cors.finish(&response)?;
         Ok(response)
-    }
-
-    /// Access the shared preflight cache (for embedder reset /
-    /// tests).
-    pub fn preflight_cache(&self) -> &Arc<PreflightCache> {
-        &self.preflight_cache
     }
 
     /// Load a resource by URL (http/https, data:, file://).
