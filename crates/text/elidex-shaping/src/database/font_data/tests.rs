@@ -301,7 +301,7 @@ fn reading_the_file_first_does_not_publish_a_malformed_face() {
 fn a_repaired_second_candidate_is_not_filtered_by_an_empty_page_summary() {
     let latin = TempFont::new("repair-first", LATIN);
     let kana = TempFont::new("repair-second", KANA);
-    let db = two_files(&latin, &kana);
+    let db = two_files(&latin, &kana).for_document();
     let families = &["Straße Å", "Kana"];
     std::fs::write(&kana.0, b"invalid").unwrap();
     assert_eq!(shape(&db, families, "あ").runs[0].glyphs[0].glyph_id, 0);
