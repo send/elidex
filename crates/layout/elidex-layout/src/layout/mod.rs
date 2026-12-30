@@ -159,7 +159,12 @@ fn shrink_to_fit_input<'a>(
     ) || (style.display == Display::Inline
         && elidex_layout_block::helpers::is_atomic_inline_element(dom, entity));
     let fits = match input.assigned.fit {
-        elidex_layout_block::FitTarget::None => inline_level,
+        // HTML §15.5.3: the `auto` inline size of a button is its fit-content size, also where
+        // it is block-level.
+        elidex_layout_block::FitTarget::None => {
+            inline_level
+                || elidex_layout_block::helpers::is_button_with_formatter(dom, entity, style)
+        }
         elidex_layout_block::FitTarget::FitContent => true,
         _ => false,
     };

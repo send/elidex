@@ -307,7 +307,11 @@ pub(super) fn area_input<'a>(
         width: width.unwrap_or(0.),
         height,
     };
+    // HTML §15.5.3: for `normal` a button is as a replaced element, whatever sizes it.
     let natural = elidex_layout_block::get_intrinsic_size(dom, item.entity);
+    let item_style = item.style(dom);
+    let fits_content =
+        elidex_layout_block::helpers::is_button_with_formatter(dom, item.entity, &item_style);
     let inline_stretch = item.justify == AlignItems::Stretch
         || (item.justify == AlignItems::Normal && natural.is_none());
     let block_stretch = item.align == AlignItems::Stretch
@@ -330,14 +334,13 @@ pub(super) fn area_input<'a>(
         stretch: physical_axes(inline_stretch, block_stretch),
         subgridded: item.subgridded(is_horizontal_wm),
         inner_inline: elidex_layout_block::IntrinsicSizes::default(),
-        replaced: natural.is_some(),
+        replaced: natural.is_some() && !fits_content,
         measured: Size {
             width: None,
             height: None,
         },
     };
     // The content is measured only where `resolve` reads it.
-    let item_style = item.style(dom);
     if let Some(text) = &item.text {
         sizing.inner_inline = text.sizes;
     } else if sizing.uses_inner_inline(&item_style, &basis) {
