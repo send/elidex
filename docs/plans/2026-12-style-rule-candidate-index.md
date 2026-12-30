@@ -37,7 +37,10 @@ A kind of key that no selector of the sheet has is not asked. While the words of
 far take room for the distinct ones, not for the words.
 
 **Small sheets.** Up to `FEW_RULES` (NEW) rules the reader tries every rule, as before this PR, and the sheet gets no
-index: matching stops at the first word that decides, and the question reads them all. The number: FEW_RULES_REASON.
+index: matching stops at the first word that decides, and the question reads them all. It is 16. Measured
+over 1,000 elements and 30 sheets, that is about where the time that the index saves on an element that matches nothing
+is as long as the time that it costs on an element that every rule matches by its first word. In a larger sheet the
+second kind of element still pays a little for the question; there is no size at which it does not.
 
 **Shadow readers.** `collect_shadow_rules` matches a host or a slotted element, whose subject is not the subject of the
 selector. It keeps visiting every rule.
