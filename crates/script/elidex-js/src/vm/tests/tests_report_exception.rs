@@ -12,6 +12,9 @@ use super::super::Vm;
 mod listeners;
 #[cfg(feature = "engine")]
 mod records;
+#[cfg(feature = "engine")]
+mod rejection;
+mod script;
 
 /// Run `script` with `mark(text)` defined, and forget what it marked.
 fn set_up(vm: &mut Vm, script: &str) {
@@ -73,4 +76,22 @@ fn a_thrown_object_survives_a_collection_in_the_microtasks_before_the_report() {
         .inner
         .drain_timers(Instant::now() + Duration::from_secs(1));
     assert_eq!(results, [Err("Uncaught Kept: value".to_owned())]);
+}
+
+/// HTML *run a classic script*: *clean up after running script* also follows a
+/// script that does not parse, so a pending microtask runs then.
+#[test]
+fn a_script_that_does_not_parse_is_followed_by_a_microtask_checkpoint() {
+    let mut vm = Vm::new();
+    set_up(&mut vm, "0");
+    let pending = crate::compiler::compile_script(
+        "queueMicrotask(() => mark('micro'))",
+        crate::vm::CompileOptions::not_installed(),
+    )
+    .unwrap();
+    // `run_script` performs no checkpoint.
+    vm.run_script(pending).unwrap();
+    assert!(vm.inner.take_console_lines().is_empty());
+    vm.eval("let let").unwrap_err();
+    assert_eq!(vm.inner.take_console_lines(), ["micro"]);
 }

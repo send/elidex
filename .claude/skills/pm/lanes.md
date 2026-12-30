@@ -36,5 +36,5 @@ lane が自分の lane SSoT 冒頭に書く (項目は `/drive` §9)。PM は書
 - Claude の budget で plan-review の gate が翌日に延びる時 (PM 948): PM は別の Codex session (読み取り専用の指示、新しい terminal) を起こし、`/elidex-plan-review` と同じ 5 軸で memo を下見させる。下見は advisory で gate に数えない。lane はその指摘を待ち時間のうちに直し、拘束力のある review は直した後の head に、独立 Codex session (PM 994) で回す。gate の規則は変えない。
 - architect の second opinion (`/architect` §8、PM 1355): architect が question を書いたら、PM が新しい Codex session を **PM 1355 が指定する model (Astra)** で起こす。起こし方 (Orca の worker-start、spec は PM が書く) は上の gate 依頼の項と同じだが、gate でも下見でもない。session に書かせる answer file の置き場と中身は `/architect` §8 が正。PM は answer を architect に返す。
 - PM → Codex lane の返事・go・中継は `codex_relay.py` で送る。`orca orchestration reply` だけでは lane は起きないので、道具が `send` も送り、lane が動き出したかを `orca terminal read` で確かめる (PM 1732)。`idle` と返ったら PM が lane の画面を見る。
-- Codex lane に push go を出す前に `codex_gate.py --merge-check <sha>` を回す。conflict があれば push go を出さず、lane に origin/main を merge させ、解決の差分を gate する (2026-12-11 の DOM 55f4f248、PM 1732)。
+- Codex lane の gate が clean で終わったら、結果を送る前に `codex_gate.py --merge-check <sha>` を回す。conflict があれば push させず、lane に origin/main を merge させ、解決の差分を gate する (2026-12-11 の DOM 55f4f248、PM 1732)。
 - Codex lane に関わる turn の終わりに `codex_lanes_idle.py` を回す。exit 3 なら idle / blocked の lane の画面を見て、PM 待ちなら同じ turn で答える (PM 1732)。この道具は PM の mail を `--peek` で読み、既読にしない。

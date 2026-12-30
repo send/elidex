@@ -58,10 +58,10 @@ const GRID: Outcome = Outcome {
     measure: (31., 31.),
     ..BLOCK
 };
-/// An auto-width table fills its container (`#11-auto-width-table-fills-container`). The
-/// measure runs table fixup, so the children are in a cell when it is asked.
+/// An `auto` table is as wide as its columns (CSS Tables 3 §3.9.1): one, with both children in
+/// its anonymous cell, so the wider of them.
 const TABLE: Outcome = Outcome {
-    size: (200., 30.),
+    size: (50., 30.),
     wrapped: true,
     measure: (50., 50.),
     ..BLOCK

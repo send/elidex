@@ -333,7 +333,8 @@ fn table_dispatches_to_table_layout() {
     assert!(dom.world().get::<&LayoutBox>(table).is_ok());
     assert!(dom.world().get::<&LayoutBox>(td).is_ok());
     let table_lb = get_layout(&dom, table);
-    assert!(approx_eq(table_lb.content.size.width, 600.0));
+    // CSS Tables 3 §3.9.1: as wide as its columns, and the cell is empty. A block has the 600.
+    assert!(approx_eq(table_lb.content.size.width, 0.0));
 }
 
 #[test]
@@ -375,7 +376,8 @@ fn table_nested_in_block() {
 
     let table_lb = get_layout(&dom, table);
     assert!(approx_eq(table_lb.content.origin.x, 8.0));
-    assert!(approx_eq(table_lb.content.size.width, 784.0));
+    // CSS Tables 3 §3.9.1: as wide as its columns, and the cell is empty. A block has the 784.
+    assert!(approx_eq(table_lb.content.size.width, 0.0));
 }
 
 #[test]

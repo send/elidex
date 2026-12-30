@@ -158,6 +158,7 @@ fn horizontal_tb_table_regression() {
             ..Default::default()
         },
     );
+    fill_cells(&mut dom, &cells, 40.0);
     let font_db = FontDatabase::new();
     let lb = do_layout_table(
         &mut dom,

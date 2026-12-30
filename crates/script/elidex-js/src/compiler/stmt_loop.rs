@@ -59,10 +59,9 @@ pub(super) fn compile_for_in(
 pub(super) fn emit_iterator_cleanup(fc: &mut FunctionCompiler, patch: u32) {
     let normal = fc.emit_jump(Op::Jump);
     let catch = fc.pc();
-    fc.emit(Op::PushException);
-    fc.emit(Op::Swap);
+    fc.emit(Op::HoldException);
     fc.emit(Op::IteratorCloseThrow);
-    fc.emit(Op::Throw);
+    fc.emit(Op::EndFinally);
     let returning = fc.pc();
     fc.emit(Op::IteratorClose);
     fc.emit(Op::EndFinally);
@@ -153,16 +152,20 @@ pub(super) fn compile_for_await(
     fc.emit(Op::PopExceptionHandler);
     fc.emit_jump_to(Op::Jump, start);
 
-    // §7.4.15 step 5. Keep the original throw below the awaited close,
-    // including while a rejection overwrites current_exception.
+    // §7.4.15 step 5. The frame holds the original throw over the awaited
+    // close, whose own failure is dropped.
     let failed = fc.pc();
     fc.patch_exception_handler(protected, Some(failed), None);
-    fc.emit(Op::PushException);
+    fc.emit(Op::HoldException);
     let closing = fc.emit_exception_handler();
     emit_async_close(fc, iter);
     fc.emit(Op::PopExceptionHandler);
+    let closed = fc.emit_jump(Op::Jump);
     fc.patch_exception_handler(closing, Some(fc.pc()), None);
-    fc.emit(Op::Throw);
+    fc.emit(Op::PushException);
+    fc.emit(Op::Pop);
+    fc.patch_jump(closed);
+    fc.emit(Op::EndFinally);
     fc.patch_jump(done);
     fc.finish_target();
     Ok(())

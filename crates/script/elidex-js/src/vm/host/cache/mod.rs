@@ -44,7 +44,8 @@
 
 use std::sync::Arc;
 
-use super::super::value::{JsValue, ObjectId, VmError};
+use super::super::natives_promise::{reject_with_error, settle_promise};
+use super::super::value::{JsValue, ObjectId, ThrowScript, VmError};
 use super::super::VmInner;
 
 mod backend;
@@ -67,15 +68,15 @@ pub(crate) struct CacheHandleState {
 /// Owned outcome staged in
 /// [`super::pending_tasks::PendingTask::CacheDeliver`] (DR-A.1).  Built
 /// synchronously at the native call site; settled at drain.  `Copy` (its
-/// only payload is a `Copy` `JsValue`) so the deferred task hands it off
+/// payload is a `Copy` `JsValue` and script) so the deferred task hands it off
 /// without a move-vs-borrow dance.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum CacheDelivery {
     /// Fulfill the Promise with this already-marshalled value (a
     /// `Response` / `Request` / `Array` / boolean / `undefined`).
     Resolve(JsValue),
-    /// Reject the Promise with this reason (a `TypeError` thrown value).
-    Reject(JsValue),
+    /// Reject the Promise with this exception and its script.
+    Reject(JsValue, ThrowScript),
 }
 
 impl VmInner {
@@ -111,7 +112,7 @@ pub(super) fn settle_async(vm: &mut VmInner, outcome: CacheDelivery) -> JsValue 
     // Rust local, so root it across the allocation window (else GC could
     // recycle the id before the task captures it).
     let staged = match &outcome {
-        CacheDelivery::Resolve(v) | CacheDelivery::Reject(v) => *v,
+        CacheDelivery::Resolve(v) | CacheDelivery::Reject(v, _) => *v,
     };
     let mut g = vm.push_temp_root(staged);
     let promise = super::super::natives_promise::create_promise(&mut g);
@@ -129,9 +130,13 @@ pub(crate) fn dispatch_cache_deliver(
     promise_id: ObjectId,
     outcome: CacheDelivery,
 ) {
-    let (is_reject, value) = match outcome {
-        CacheDelivery::Resolve(v) => (false, v),
-        CacheDelivery::Reject(v) => (true, v),
-    };
-    let _ = super::super::natives_promise::settle_promise(vm, promise_id, is_reject, value);
+    match outcome {
+        CacheDelivery::Resolve(value) => {
+            let _ = settle_promise(vm, promise_id, false, value);
+        }
+        CacheDelivery::Reject(reason, script) => {
+            let error = VmError::throw(reason).or_script(script.get());
+            let _ = reject_with_error(vm, promise_id, &error);
+        }
+    }
 }
