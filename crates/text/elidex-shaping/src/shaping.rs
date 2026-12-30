@@ -1,5 +1,8 @@
 //! Text shaping via [`rustybuzz`] (HarfBuzz-compatible OpenType shaping).
 
+mod memo;
+pub(crate) use memo::{Memo, SelectedFace};
+
 use crate::database::{pixel_scale, FontDatabase};
 
 /// A single shaped glyph with positioning information.
@@ -101,12 +104,11 @@ fn shape_with_options(
     text: &str,
     vertical: bool,
 ) -> Option<ShapedText> {
-    let mut face = db.face(font_id)?.clone();
-    shape_span(&mut face, font_size, text, vertical, None)
+    SelectedFace::new(db, font_id, text.len(), 1)?.shape(font_size, text, vertical, None)
 }
 
 /// Face boundaries must not reset segment direction or joining context.
-pub(crate) fn shape_span(
+fn shape_span(
     face: &mut rustybuzz::Face<'_>,
     font_size: f32,
     text: &str,
