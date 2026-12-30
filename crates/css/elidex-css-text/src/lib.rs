@@ -18,6 +18,7 @@ const PROPERTY_NAMES: &[&str] = &[
     "font-family",
     "line-height",
     "text-align",
+    "text-indent",
     "text-transform",
     "white-space",
     "letter-spacing",
@@ -60,6 +61,7 @@ impl CssPropertyHandler for TextHandler {
             "font-style" => parse_keyword(input, &["normal", "italic", "oblique"])?,
             "font-family" => parse_font_family(input)?,
             "line-height" => parse_line_height(input)?,
+            "text-indent" => elidex_plugin::TextIndent::parse(input)?,
             "text-align" => elidex_plugin::parse_text_align(input)?,
             "text-transform" => {
                 parse_keyword(input, &["none", "uppercase", "lowercase", "capitalize"])?
@@ -115,6 +117,7 @@ impl CssPropertyHandler for TextHandler {
             "line-height" => {
                 resolve_line_height(value, style, ctx);
             }
+            "text-indent" => style.text_indent = elidex_plugin::TextIndent::resolve(value, ctx),
             "text-align" => {
                 if let CssValue::Keyword(keyword) = value {
                     if let Some(align) = TextAlign::from_specified(keyword, Some(style)) {
@@ -185,6 +188,7 @@ impl CssPropertyHandler for TextHandler {
             "font-style" | "line-height" | "white-space" | "letter-spacing" | "word-spacing"
             | "unicode-bidi" => CssValue::Keyword("normal".to_string()),
             "font-family" => CssValue::List(vec![CssValue::Keyword("serif".to_string())]),
+            "text-indent" => CssValue::Length(0., LengthUnit::Px),
             "text-align" => CssValue::Keyword("start".to_string()),
             "text-transform" | "text-decoration-line" => CssValue::Keyword("none".to_string()),
             "text-decoration-style" => CssValue::Keyword("solid".to_string()),
@@ -209,6 +213,7 @@ impl CssPropertyHandler for TextHandler {
                 | "line-height"
                 | "text-transform"
                 | "text-align"
+                | "text-indent"
                 | "white-space"
                 | "list-style-type"
                 | "list-style-position"
@@ -250,6 +255,7 @@ impl CssPropertyHandler for TextHandler {
             "text-align" => keyword_from(&style.text_align),
             "text-transform" => keyword_from(&style.text_transform),
             "white-space" => keyword_from(&style.white_space),
+            "text-indent" => style.text_indent.to_css_value(),
             "letter-spacing" => match style.letter_spacing {
                 None => CssValue::Keyword("normal".to_string()),
                 Some(px) => CssValue::Length(px, LengthUnit::Px),

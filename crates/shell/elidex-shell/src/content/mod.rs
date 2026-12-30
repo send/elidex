@@ -708,6 +708,9 @@ pub(crate) mod test_support;
 mod content_tests;
 
 #[cfg(test)]
+mod indent_tests;
+
+#[cfg(test)]
 #[path = "../content_key_target_tests.rs"]
 mod key_target_tests;
 
