@@ -19,6 +19,7 @@ use super::form_input::{
     dispatch_input_event, dispatch_input_event_typed, dispatch_state_change_events,
     handle_form_reset, handle_form_submit, handle_label_click, pressed_control,
 };
+use super::scroll::handle_scroll_key;
 use super::user_activation::{key_activates, InputDocument};
 use super::ContentState;
 use crate::key_dispatch::KeyDispatch;
@@ -350,7 +351,12 @@ pub(super) fn handle_key(
         return;
     }
 
+    let can_scroll = event_type == "keydown" && !default_prevented;
     if !dispatched {
+        // No script ran, so the page is as it was.
+        if can_scroll && handle_scroll_key(state, focused, key, mods) {
+            state.send_picture();
+        }
         return;
     }
 
@@ -376,6 +382,11 @@ pub(super) fn handle_key(
     }
 
     state.page_changed();
+    // After the update: the listeners can have changed the content and the offset. The drain,
+    // or the send below, has the new list.
+    if can_scroll {
+        let _ = handle_scroll_key(state, focused, key, mods);
+    }
 
     // Phase 1 (in-task) — same phase-separated drain as the click path. Ship the
     // keyboard turn's updated frame whenever the drain did not already ship

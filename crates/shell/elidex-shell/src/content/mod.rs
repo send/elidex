@@ -762,6 +762,8 @@ mod frame_opportunity_tests;
 mod frame_render_timing_tests;
 
 #[cfg(test)]
+mod key_scroll_tests;
+#[cfg(test)]
 mod loading_navigation_tests;
 #[cfg(test)]
 mod location_replace_tests;

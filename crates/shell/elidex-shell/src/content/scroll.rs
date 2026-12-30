@@ -10,6 +10,7 @@ use elidex_ecs::{Attributes, EcsDom, Entity};
 use elidex_plugin::{LayoutBox, Point, Vector};
 
 use super::ContentState;
+use crate::ipc::ModifierState;
 
 /// Scroll chain walk result.
 enum ScrollTarget {
@@ -37,6 +38,52 @@ pub(super) fn handle_wheel(state: &mut ContentState, delta: Vector<f64>, point: 
     if moved || refreshed {
         state.send_picture();
     }
+}
+
+/// Scroll the viewport for a `keydown` of `key` that was not canceled. `focused` is the
+/// element that had focus before its dispatch. Returns whether there is a new picture, which
+/// the caller sends.
+pub(super) fn handle_scroll_key(
+    state: &mut ContentState,
+    focused: Option<Entity>,
+    key: &str,
+    mods: ModifierState,
+) -> bool {
+    let Some(delta) = key_scroll_delta(key, mods, state.pipeline.viewport.height) else {
+        return false;
+    };
+    let dom = &state.pipeline.dom;
+    if focused.is_some_and(|element| elidex_form::uses_scroll_key(dom, element, key)) {
+        return false;
+    }
+    let refreshed = state.refresh_backgrounds();
+    scroll_viewport_by(state, delta) || refreshed
+}
+
+/// How far `key` scrolls a viewport of `height`, `None` for a key that scrolls nothing. A
+/// page is less than the height by one line, so that the last line that was read stays
+/// visible. Home and End go past the content, and the commit clamps the offset. Shift has a
+/// meaning with Space only: with the other keys it extends a selection.
+fn key_scroll_delta(key: &str, mods: ModifierState, height: f32) -> Option<Vector<f64>> {
+    if mods.ctrl || mods.alt || mods.meta || (mods.shift && key != " ") {
+        return None;
+    }
+    let height = f64::from(height);
+    let page = (height - LINE_SCROLL_PX).max(height / 2.);
+    let past_the_content = f64::from(f32::MAX);
+    Some(match key {
+        "ArrowUp" => Vector::new(0., -LINE_SCROLL_PX),
+        "ArrowDown" => Vector::new(0., LINE_SCROLL_PX),
+        "ArrowLeft" => Vector::new(-LINE_SCROLL_PX, 0.),
+        "ArrowRight" => Vector::new(LINE_SCROLL_PX, 0.),
+        "PageUp" => Vector::new(0., -page),
+        "PageDown" => Vector::new(0., page),
+        " " if mods.shift => Vector::new(0., -page),
+        " " => Vector::new(0., page),
+        "Home" => Vector::new(0., -past_the_content),
+        "End" => Vector::new(0., past_the_content),
+        _ => return None,
+    })
 }
 
 /// Scroll the viewport by `delta`, on the axes on which the user can scroll it, and put the
