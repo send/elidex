@@ -208,7 +208,7 @@ fn dispatch_inner(
     input: &LayoutInput<'_>,
     style: &ComputedStyle,
 ) -> elidex_layout_block::LayoutOutcome {
-    let _measuring = elidex_plugin::tally::measuring(input.is_probe);
+    let _measuring = elidex_plugin::tally::measuring(input.probe.is_probe());
     elidex_plugin::tally::laid_out(entity.to_bits().get());
     let adjusted_input = shrink_to_fit_input(dom, entity, input, style);
     let effective_input = adjusted_input.as_ref().unwrap_or(input);
