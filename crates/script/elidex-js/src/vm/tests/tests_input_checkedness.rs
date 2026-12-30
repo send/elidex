@@ -205,3 +205,24 @@ fn the_checked_attribute_counts_until_the_checkedness_is_dirty() {
          out.join();");
     assert_eq!(out, "true,true,false,false,true,true,true");
 }
+
+// HTML §4.10.23 step 2: a reset leaves a control alone that another form owns, and
+// so the group of that control.
+#[test]
+fn a_reset_leaves_the_radio_of_another_form_alone() {
+    let out = run("function form(id) { \
+             var f = document.createElement('form'); f.id = id; \
+             document.body.appendChild(f); return f; \
+         } \
+         function radio(parent) { \
+             var r = document.createElement('input'); \
+             r.type = 'radio'; r.name = 'g'; parent.appendChild(r); return r; \
+         } \
+         var a = form('A'), b = form('B'); \
+         var x = radio(a); x.setAttribute('form', 'B'); x.defaultChecked = true; \
+         var y = radio(b); y.checked = true; \
+         var before = [x.checked, y.checked]; \
+         a.reset(); \
+         before.concat(x.checked, y.checked).join();");
+    assert_eq!(out, "false,true,false,true");
+}

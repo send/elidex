@@ -462,8 +462,7 @@ fn walk_form_descendants(
 
 /// HTML §4.10.23 step 2 calls each resettable element's own reset
 /// algorithm if this form is its owner. Callers handle the event first.
-/// This walk collects descendants with FormControlState, so it can miss
-/// external controls and include controls owned elsewhere
+/// [`owned_form_descendants`] can miss external controls
 /// (`#11-form-owner-ecs-component`). It also visits non-resettable kinds
 /// such as buttons (HTML §4.10.2).
 ///
@@ -477,7 +476,7 @@ fn walk_form_descendants(
 #[must_use]
 pub fn reset_form(dom: &mut EcsDom, form_entity: Entity) -> Vec<MutationRecord> {
     let mut records = Vec::new();
-    let controls: Vec<Entity> = collect_form_entities(dom, form_entity);
+    let controls: Vec<Entity> = owned_form_descendants(dom, form_entity);
     for entity in controls {
         // Distinguish `<output>` controls before borrowing the
         // FormControlState mutably so the same source-of-truth
@@ -536,16 +535,16 @@ fn reset_output_value_mode(dom: &mut EcsDom, entity: Entity) -> Vec<MutationReco
     records
 }
 
-fn collect_form_entities(dom: &EcsDom, entity: Entity) -> Vec<Entity> {
+/// The descendants of `form` that have a [`FormControlState`] and whose form
+/// owner is `form` (HTML §4.10.18.3), in tree order.
+///
+/// A control outside of `form` that names it in its `form` attribute is missing
+/// (`#11-form-owner-ecs-component`).
+#[must_use]
+pub fn owned_form_descendants(dom: &EcsDom, form: Entity) -> Vec<Entity> {
     let mut result = Vec::new();
-    walk_form_descendants(
-        dom,
-        entity,
-        &mut |c| {
-            result.push(c);
-        },
-        0,
-    );
+    walk_form_descendants(dom, form, &mut |c| result.push(c), 0);
+    result.retain(|&control| is_form_owner(dom, control, form));
     result
 }
 

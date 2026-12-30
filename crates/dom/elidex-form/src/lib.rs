@@ -67,6 +67,7 @@ pub use select::{
 pub use sizing::form_intrinsic_size;
 pub use submit::{
     build_form_submission, collect_form_data, encode_form_urlencoded, find_dialog_ancestor,
-    is_form_owner, read_form_attrs, reset_form, FormAttrs, FormDataEntry, FormSubmission,
+    is_form_owner, owned_form_descendants, read_form_attrs, reset_form, FormAttrs, FormDataEntry,
+    FormSubmission,
 };
 pub use user_edit::{apply_user_edit, UserEdit};
