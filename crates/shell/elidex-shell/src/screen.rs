@@ -342,7 +342,10 @@ impl Screen {
         elidex_plugin::tally::stage(&format!(
             "style begin: {} sheets, {} rules, {} elements, {} nodes",
             sheets.len(),
-            sheets.iter().map(|sheet| sheet.rules.len()).sum::<usize>(),
+            sheets
+                .iter()
+                .map(|sheet| sheet.rules().len())
+                .sum::<usize>(),
             dom.world().query::<&elidex_ecs::TagType>().iter().count(),
             dom.world().query::<&elidex_ecs::NodeKind>().iter().count(),
         ));
@@ -356,6 +359,7 @@ impl Screen {
             self.mode,
         );
         elidex_plugin::tally::stage("style end");
+        elidex_plugin::tally::index_sums();
         #[cfg(test)]
         if check::enabled() {
             check::compare_paths(self, dom, 64);

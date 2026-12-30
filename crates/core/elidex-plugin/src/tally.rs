@@ -223,3 +223,60 @@ pub fn layout_pass(kind: impl Fn(u64) -> String) {
         ));
     }
 }
+
+/// What the rule index did for a sample of the collections of a pass.
+#[derive(Default)]
+struct Index {
+    calls: u64,
+    samples: u64,
+    /// Every rule tried, and the index asked.
+    times: [Duration; 2],
+    /// Samples of a sheet by the share of its rules that are candidates, in tenths.
+    shares: [u64; 10],
+    most: f64,
+}
+
+thread_local!(static INDEX: RefCell<Index> = RefCell::default());
+
+/// Whether to time this collection: one of 32.
+#[must_use]
+pub fn index_sample() -> bool {
+    INDEX.with_borrow_mut(|index| {
+        index.calls += 1;
+        index.calls % 32 == 1
+    })
+}
+
+pub fn index_share(candidates: usize, rules: usize) {
+    INDEX.with_borrow_mut(|index| {
+        index.shares[(candidates * 10 / rules.max(1)).min(9)] += 1;
+        #[allow(clippy::cast_precision_loss)]
+        let share = candidates as f64 / rules.max(1) as f64;
+        index.most = index.most.max(share);
+    });
+}
+
+/// Times both ways, the first of them in turn.
+pub fn index_times(time: impl Fn(bool) -> Duration) {
+    let first = INDEX.with_borrow(|index| index.samples % 2 == 1);
+    let (a, b) = (time(first), time(!first));
+    INDEX.with_borrow_mut(|index| {
+        index.samples += 1;
+        index.times[usize::from(first)] += a;
+        index.times[usize::from(!first)] += b;
+    });
+}
+
+pub fn index_sums() {
+    let index = INDEX.take();
+    stage(&format!(
+        "rule index: {} collections, {} timed, every rule {:.3} ms, index {:.3} ms; \
+         candidates by tenths of a sheet {:?}, most {:.1}%",
+        index.calls,
+        index.samples,
+        index.times[0].as_secs_f64() * 1e3,
+        index.times[1].as_secs_f64() * 1e3,
+        index.shares,
+        index.most * 100.0
+    ));
+}

@@ -331,6 +331,59 @@ fn collect_matching_rules<'a>(
     context: usize,
     env: &MediaEnvironment,
 ) {
+    if elidex_plugin::tally::index_sample() {
+        // The first question builds the index: not a part of the times.
+        for sheet in stylesheets.list {
+            let rules = sheet.rules().len();
+            if rules > FEW_RULES && sheet.origin == Origin::Author {
+                let mut found = 0;
+                sheet.visit_candidates(entity, dom, |_| found += 1);
+                elidex_plugin::tally::index_share(found, rules);
+            }
+        }
+        let time = |few: usize| {
+            let mut scratch = Vec::new();
+            let begun = std::time::Instant::now();
+            collect_by(
+                few,
+                &mut scratch,
+                entity,
+                dom,
+                stylesheets,
+                pseudo,
+                context,
+                env,
+            );
+            let took = begun.elapsed();
+            std::hint::black_box(&scratch);
+            took
+        };
+        elidex_plugin::tally::index_times(|index| time(if index { FEW_RULES } else { usize::MAX }));
+    }
+    collect_by(
+        FEW_RULES,
+        entries,
+        entity,
+        dom,
+        stylesheets,
+        pseudo,
+        context,
+        env,
+    );
+}
+
+/// The same with the number of rules up to which each is tried.
+#[allow(clippy::too_many_arguments)]
+fn collect_by<'a>(
+    few: usize,
+    entries: &mut Vec<CascadeEntry<'a>>,
+    entity: Entity,
+    dom: &EcsDom,
+    stylesheets: ElementSheets<'a>,
+    pseudo: Option<&PseudoElement>,
+    context: usize,
+    env: &MediaEnvironment,
+) {
     for (sheet_idx, stylesheet) in stylesheets.list.iter().enumerate() {
         #[allow(clippy::cast_possible_truncation)] // Stylesheet count won't exceed u32::MAX.
         let sheet_index = sheet_idx as u32;
@@ -400,7 +453,7 @@ fn collect_matching_rules<'a>(
             candidates(&mut found);
             assert_same_entries(&found, &tried);
         }
-        if rules.len() <= FEW_RULES {
+        if rules.len() <= few {
             every_rule(entries);
         } else {
             candidates(entries);
