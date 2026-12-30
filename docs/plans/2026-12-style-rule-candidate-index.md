@@ -28,10 +28,14 @@ looked into: `:is()`, `:where()`, `:not()`, `:nth-child(… of S)`, attributes, 
 the namespace condition of the user agent rules. A selector without a key puts its rule in the list that is always a
 candidate; so does one with `:host`, `:host()` or `::slotted()` anywhere. Each selector of a list is registered.
 
-**Question.** `Stylesheet::candidates(entity, dom)` (NEW) returns the positions of the rules, ascending and without repeats:
-the always list and the lists of the element's id, each of its classes, and its type, each list once however often `class` repeats a
-word. The loop in
-`collect_matching_rules` runs over them, with the media, pseudo-element, host and slot conditions where they are now.
+**Question.** `Stylesheet::visit_candidates(entity, dom, visit)` (NEW) gives the positions of the rules, ascending and
+without repeats: the always list and the lists of the element's id, each of its classes, and its type, each list once
+however often `class` repeats a word. The body of the loop in `collect_matching_rules` runs for each, with the media,
+pseudo-element, host and slot conditions where they are now.
+
+**Small sheets.** A sheet of one rule gives that rule and builds no index. A kind of key that no selector of the sheet
+has is not asked, so an element's `class` is not read for a sheet of types only. While the words of `class` are read,
+the lists found so far take room for the distinct ones, not for the words.
 
 **Shadow readers.** `collect_shadow_rules` matches a host or a slotted element, whose subject is not the subject of the
 selector. It keeps visiting every rule.
@@ -42,7 +46,7 @@ selector. It keeps visiting every rule.
 |---|---|---|
 | A | The candidates include every rule that matches | the key is a conjunct of the subject compound; no key means always |
 | B | The index is that of the present rule list | `Rules` has one way to write, which drops the index |
-| C | A key compares as the matcher compares | key and question live beside `match_simple`: the folded type name against the stored name, exact id, the matcher's own split of `class` |
+| C | A key compares as the matcher compares | key and question live beside `match_simple`: exact id, the matcher's own split of `class`, and the type name folded on both sides, so that the question gives at least what the matcher takes, and the matcher decides |
 | D | A shadow reader never asks | it uses the slice |
 
 - A × B: the `selectorText` setter exchanges the selectors of a rule in place, attached or removed. It goes through the
@@ -89,13 +93,16 @@ one position per selector and one copy of each distinct key.
 2. Rules (elidex-css): for one table of selectors, the key or the always list. Direct id, class, type; `.a:not(.b)`; only `:is()`, `:where()`, `:not()`, `:nth-child(of)`, attribute, universal, host, slotted; compound after a
    combinator; list with two keys; type in capitals; class in capitals.
 3. Edits: append, insert in the middle, insert a group, remove (both parts), `selectorText`; after each, the candidates.
-4. Values: several words, tabs and newlines, repeated words, capitals that must not be found, a word beside an unpaired surrogate, no attributes, text.
+4. Small sheets: no index for one rule; a long `class` of repeated words gives each rule once. Type names in mixed case
+   (`linearGradient`) are found under either spelling.
+5. Values: several words, tabs and newlines, repeated words, capitals that must not be found, a word beside an unpaired surrogate, no attributes, text.
 
 Each must fail when: the always list is not read; a key is taken from an argument; only the first selector of a list is
 registered; an edit keeps the old index; class keys fold case.
 
 **Speed.** `resolve_styles` before and after: the existing benches (one rule; 100 and 1,000 class rules, the sheet parsed
-each time) and a sheet of 3,000 class rules with 1,000 elements. A real page that spent 20 seconds in its first pass,
+each time), a sheet of 3,000 class rules with 1,000 elements, 300 sheets of two type rules with 1,000 elements, and a
+`class` of 1,000 repeated words. A real page that spent 20 seconds in its first pass,
 before and after on the same machine, and there also the comparison of test 1. No factor is promised.
 
 ## §5. Not here

@@ -6,7 +6,7 @@ use std::sync::OnceLock;
 
 use elidex_ecs::{EcsDom, Entity};
 
-use crate::selector::{visit_keys, Key};
+use crate::selector::{visit_keys, Key, Kinds};
 use crate::{CssRule, GroupId, Stylesheet};
 
 /// The rules of a sheet in source order. [`Self::edit`] is the only way to write them, and
@@ -47,30 +47,59 @@ impl Index {
         index
     }
 
-    fn candidates(&self, entity: Entity, dom: &EcsDom) -> Vec<usize> {
+    fn visit(&self, entity: Entity, dom: &EcsDom, visit: impl FnMut(usize)) {
         let mut lists: Vec<&[usize]> = Vec::new();
-        visit_keys(entity, dom, |key| {
-            lists.extend(
-                match key {
-                    Key::Id(name) => self.ids.get(name),
-                    Key::Class(name) => self.classes.get(name),
-                    Key::Type(name) => self.types.get(name),
-                }
-                .map(Vec::as_slice),
-            );
+        if !self.always.is_empty() {
+            lists.push(&self.always);
+        }
+        let kinds = Kinds {
+            ids: !self.ids.is_empty(),
+            classes: !self.classes.is_empty(),
+            types: !self.types.is_empty(),
+        };
+        visit_keys(entity, dom, kinds, |key| {
+            let list = match key {
+                Key::Id(name) => self.ids.get(name),
+                Key::Class(name) => self.classes.get(name),
+                Key::Type(name) => self.types.get(name),
+            };
+            let Some(list) = list else {
+                return;
+            };
+            if lists.len() == lists.capacity() {
+                // Repeated words take no more room than the lists that they find. The room
+                // for as many again keeps the sorts to a constant number for each word.
+                keep_one_of_each(&mut lists);
+                lists.reserve(lists.len());
+            }
+            lists.push(list);
         });
-        // A word that `class` repeats finds the same list, and no list is empty.
-        lists.sort_unstable_by_key(|list| list.as_ptr());
-        lists.dedup_by_key(|list| list.as_ptr());
-        lists.push(&self.always);
-        let mut found = lists.concat();
-        found.sort_unstable();
-        found.dedup();
-        found
+        keep_one_of_each(&mut lists);
+        match lists.as_slice() {
+            [] => {}
+            [list] => list.iter().copied().for_each(visit),
+            _ => {
+                let mut found = lists.concat();
+                found.sort_unstable();
+                found.dedup();
+                found.into_iter().for_each(visit);
+            }
+        }
     }
 }
 
+/// A word that `class` repeats finds the same list again. No list is empty, so each has an
+/// address of its own.
+fn keep_one_of_each(lists: &mut Vec<&[usize]>) {
+    lists.sort_unstable_by_key(|list| list.as_ptr());
+    lists.dedup_by_key(|list| list.as_ptr());
+}
+
 impl Rules {
+    fn index(&self) -> &Index {
+        self.index.get_or_init(|| Index::of(&self.list))
+    }
+
     fn edit(&mut self) -> &mut Vec<CssRule> {
         self.index.take();
         &mut self.list
@@ -131,16 +160,17 @@ impl Stylesheet {
         &self.rules
     }
 
-    /// The positions in [`Self::rules`], ascending, of every rule with a selector whose
-    /// subject can be `entity`. A rule that is not among them does not match it. A selector
-    /// for a shadow host or a slotted element has another subject: its rule is always among
-    /// them.
-    #[must_use]
-    pub fn candidates(&self, entity: Entity, dom: &EcsDom) -> Vec<usize> {
-        self.rules
-            .index
-            .get_or_init(|| Index::of(&self.rules))
-            .candidates(entity, dom)
+    /// Visits the positions in [`Self::rules`], ascending, of every rule with a selector
+    /// whose subject can be `entity`. A rule that is not among them does not match it. A
+    /// selector for a shadow host or a slotted element has another subject: its rule is
+    /// always among them.
+    pub fn visit_candidates(&self, entity: Entity, dom: &EcsDom, mut visit: impl FnMut(usize)) {
+        match self.rules.len() {
+            0 => {}
+            // The question would cost what the one rule does.
+            1 => visit(0),
+            _ => self.rules.index().visit(entity, dom, visit),
+        }
     }
 
     /// CSSOM §6.4.3 selectorText setter. Returns whether the rule is here and changed.

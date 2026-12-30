@@ -19,6 +19,13 @@ fn element(dom: &mut EcsDom, tag: &str, attrs: &[(&str, DomString)]) -> Entity {
     dom.create_element_ownerless_fixture(tag, list)
 }
 
+/// What the index answers, also for a sheet so small that nobody asks it.
+fn candidates(sheet: &Stylesheet, entity: Entity, dom: &EcsDom) -> Vec<usize> {
+    let mut found = Vec::new();
+    sheet.rules.index().visit(entity, dom, |at| found.push(at));
+    found
+}
+
 #[test]
 fn a_key_is_a_condition_on_the_subject_itself() {
     let table = [
@@ -56,8 +63,8 @@ fn every_selector_of_a_list_is_registered() {
     let mut dom = EcsDom::new();
     let b = element(&mut dom, "p", &[("class", "b".into())]);
     let y = element(&mut dom, "p", &[("id", "y".into())]);
-    assert_eq!(sheet.candidates(b, &dom), [0, 1, 2]);
-    assert_eq!(sheet.candidates(y, &dom), [2, 3]);
+    assert_eq!(candidates(&sheet, b, &dom), [0, 1, 2]);
+    assert_eq!(candidates(&sheet, y, &dom), [2, 3]);
 }
 
 #[test]
@@ -66,7 +73,7 @@ fn the_question_reads_values_as_the_matcher_does() {
     let mut dom = EcsDom::new();
     let mut ask = |tag: &str, attrs: &[(&str, DomString)]| {
         let entity = element(&mut dom, tag, attrs);
-        let found = sheet.candidates(entity, &dom);
+        let found = candidates(&sheet, entity, &dom);
         for (position, rule) in sheet.rules.iter().enumerate() {
             assert_eq!(
                 found.contains(&position),
@@ -92,7 +99,40 @@ fn the_question_reads_values_as_the_matcher_does() {
     assert_eq!(ask("p", &[("class", unpaired.clone())]), [0, 1, 6, 7]);
     assert_eq!(ask("p", &[("id", unpaired)]), [6, 7]);
     let text = dom.create_text_ownerless_fixture("a");
-    assert_eq!(sheet.candidates(text, &dom), [7]);
+    assert_eq!(candidates(&sheet, text, &dom), [7]);
+}
+
+#[test]
+fn type_names_that_differ_in_case_are_asked_together() {
+    let sheet = sheet(&["linearGradient", "lineargradient", "p"]);
+    let mut dom = EcsDom::new();
+    for name in ["linearGradient", "lineargradient"] {
+        let entity = element(&mut dom, name, &[]);
+        assert_eq!(candidates(&sheet, entity, &dom), [0, 1], "{name}");
+    }
+}
+
+#[test]
+fn many_repeated_words_give_each_rule_once() {
+    let sheet = sheet(&[".a", ".b, p", ".c", ".d", ".e", ".f", ".g", ".a.b", "*"]);
+    let mut dom = EcsDom::new();
+    let words = "a b x c d e a a f g b ".repeat(100);
+    let p = element(&mut dom, "p", &[("class", words.as_str().into())]);
+    let all: Vec<usize> = (0..9).collect();
+    assert_eq!(candidates(&sheet, p, &dom), all);
+}
+
+#[test]
+fn a_sheet_of_one_rule_has_no_index() {
+    let mut dom = EcsDom::new();
+    let p = element(&mut dom, "p", &[]);
+    for (css, asked) in [("", false), (".a {}", false), (".a {} .b {}", true)] {
+        let sheet = parse_stylesheet(css, Origin::Author);
+        let mut found = Vec::new();
+        sheet.visit_candidates(p, &dom, |at| found.push(at));
+        assert_eq!(sheet.rules.index.get().is_some(), asked, "{css}");
+        assert_eq!(found.len(), usize::from(sheet.rules.len() == 1), "{css}");
+    }
 }
 
 #[test]
@@ -101,25 +141,28 @@ fn an_edit_moves_the_candidates() {
     let mut dom = EcsDom::new();
     let a = element(&mut dom, "p", &[("class", "a".into())]);
     let mut next = 100;
-    assert!(sheet.candidates(a, &dom).is_empty());
+    assert!(candidates(&sheet, a, &dom).is_empty());
 
     let rule = |css| parse_single_rule(css).unwrap();
     sheet.insert_style(1, rule(".a {}"), &mut next);
-    assert_eq!(sheet.candidates(a, &dom), [1], "append");
+    assert_eq!(candidates(&sheet, a, &dom), [1], "append");
     sheet.insert_style(0, rule(".b {}"), &mut next);
-    assert_eq!(sheet.candidates(a, &dom), [2], "insert before");
+    assert_eq!(candidates(&sheet, a, &dom), [2], "insert before");
     sheet
         .insert_rule_at(None, 0, "@media all { .a {} .b {} }", &mut next)
         .unwrap();
-    assert_eq!(sheet.candidates(a, &dom), [0, 4], "insert a group");
-    let group = sheet.remove_rule_at(None, 0).unwrap();
-    assert_eq!(sheet.candidates(a, &dom), [2], "remove");
-    assert_eq!(group.candidates(a, &dom), [0], "the part removed");
+    assert_eq!(candidates(&sheet, a, &dom), [0, 4], "insert a group");
+    let mut group = sheet.remove_rule_at(None, 0).unwrap();
+    assert_eq!(candidates(&sheet, a, &dom), [2], "remove");
+    assert_eq!(candidates(&group, a, &dom), [0], "the part removed");
+    let removed = group.rules()[1].rule_id;
+    assert!(group.set_selector_text(removed, "p"));
+    assert_eq!(candidates(&group, a, &dom), [0, 1], "selectorText there");
 
     let b = sheet.rules()[0].rule_id;
     assert!(sheet.set_selector_text(b, ".x, .a"));
-    assert_eq!(sheet.candidates(a, &dom), [0, 2], "selectorText");
+    assert_eq!(candidates(&sheet, a, &dom), [0, 2], "selectorText");
     assert!(!sheet.set_selector_text(b, ".x, .a"));
     assert!(!sheet.set_selector_text(u64::MAX, ".a"));
-    assert_eq!(sheet.clone().candidates(a, &dom), [0, 2]);
+    assert_eq!(candidates(&sheet.clone(), a, &dom), [0, 2]);
 }

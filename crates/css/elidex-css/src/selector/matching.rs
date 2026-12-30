@@ -681,18 +681,41 @@ impl Selector {
     }
 }
 
-/// Every key that `entity` satisfies. A word can come more than once.
-pub(crate) fn visit_keys(entity: Entity, dom: &EcsDom, mut visit: impl FnMut(Key<'_>)) {
-    if let Ok(tag) = dom.world().get::<&TagType>(entity) {
-        visit(Key::Type(&tag.0));
+/// The kinds of [`Key`] that are asked for.
+#[derive(Clone, Copy)]
+pub(crate) struct Kinds {
+    pub(crate) ids: bool,
+    pub(crate) classes: bool,
+    pub(crate) types: bool,
+}
+
+/// Every key of `kinds` that `entity` can satisfy. A word can come more than once. A type is
+/// folded as [`Selector::key`] folds it, so that names which differ in case only are asked
+/// together; which of them match is for [`match_simple`] to say.
+pub(crate) fn visit_keys(
+    entity: Entity,
+    dom: &EcsDom,
+    kinds: Kinds,
+    mut visit: impl FnMut(Key<'_>),
+) {
+    if kinds.types {
+        if let Ok(tag) = dom.world().get::<&TagType>(entity) {
+            let folded = super::types::folded(&tag.0);
+            visit(Key::Type(folded.as_deref().unwrap_or(&tag.0)));
+        }
+    }
+    if !kinds.ids && !kinds.classes {
+        return;
     }
     let Ok(attrs) = dom.world().get::<&Attributes>(entity) else {
         return;
     };
-    if let Some(id) = attrs.get("id").and_then(DomString::as_scalar) {
-        visit(Key::Id(id));
+    if kinds.ids {
+        if let Some(id) = attrs.get("id").and_then(DomString::as_scalar) {
+            visit(Key::Id(id));
+        }
     }
-    let Some(class) = attrs.get("class") else {
+    let Some(class) = attrs.get("class").filter(|_| kinds.classes) else {
         return;
     };
     if let Some(class) = class.as_scalar() {

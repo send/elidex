@@ -62,6 +62,35 @@ fn bench_style_resolve(c: &mut Criterion) {
         });
     });
 
+    c.bench_function("resolve_1000_with_300_sheets_of_two_types", |b| {
+        let (mut dom, _) = build_flat_dom(1000);
+        let sheets: Vec<_> = (0..300)
+            .map(|_| parse_stylesheet("p { color: red } i { color: blue }", Origin::Author))
+            .collect();
+        let sheets: Vec<_> = sheets.iter().collect();
+        b.iter(|| {
+            resolve_styles(&mut dom, &sheets, elidex_plugin::Size::new(1024.0, 768.0));
+        });
+    });
+
+    c.bench_function("resolve_100_with_1000_repeated_words", |b| {
+        let mut dom = EcsDom::new();
+        let root = dom.create_document_root();
+        let html = dom.create_element_ownerless_fixture("html", Attributes::default());
+        dom.append_child(root, html);
+        for _ in 0..100 {
+            let mut attrs = Attributes::default();
+            attrs.set("class", "a b ".repeat(500));
+            let div = dom.create_element_ownerless_fixture("div", attrs);
+            dom.append_child(html, div);
+        }
+        let css = ".a { color: red } .b { color: blue } .c { color: lime }";
+        let sheet = parse_stylesheet(css, Origin::Author);
+        b.iter(|| {
+            resolve_styles(&mut dom, &[&sheet], elidex_plugin::Size::new(1024.0, 768.0));
+        });
+    });
+
     c.bench_function("resolve_100_flat", |b| {
         b.iter_batched(
             || {

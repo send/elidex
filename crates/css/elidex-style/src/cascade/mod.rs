@@ -339,60 +339,58 @@ fn collect_matching_rules<'a>(
         } else {
             None
         };
-        // `positions` ascend, so the entries come in the order of the rules.
-        let collect = |entries: &mut Vec<CascadeEntry<'a>>, positions: Vec<usize>| {
-            for position in positions {
-                let rule = &stylesheet.rules()[position];
-                if !stylesheet.tree.active(rule.parent, env) {
-                    continue;
-                }
-                // Single-pass: find max specificity among matching selectors
-                // filtered by pseudo-element.
-                // B2: Skip :host/:host()/ ::slotted() selectors in outer context —
-                // they must only participate via ShadowCascade.
-                let max_specificity = rule
-                    .selectors
-                    .iter()
-                    .filter(|sel| {
-                        sel.pseudo_element.as_ref() == pseudo
-                            // Nested filter branches do not change the outer subject's scope.
-                            && !sel.has_host()
-                            && !sel.has_slotted()
-                            && sel.matches_in_context(entity, dom, host)
-                    })
-                    .map(|sel| sel.specificity)
-                    .max();
-                let Some(max_specificity) = max_specificity else {
-                    continue;
-                };
-
-                let source = CascadeSource {
-                    origin: CascadeOrigin::Sheet(stylesheet.origin),
-                    context,
-                    is_inline: false,
-                    specificity: max_specificity,
-                    stylesheet_index: sheet_index,
-                    source_order: rule.source_order,
-                };
-                push_block(
-                    entries,
-                    &rule.declarations,
-                    stylesheet.grammar_registry.as_deref(),
-                    stylesheet
-                        .location
-                        .as_deref()
-                        .map(|link| (link, ImageBlock::Rule(rule.rule_id))),
-                    &source,
-                );
+        let collect = |entries: &mut Vec<CascadeEntry<'a>>, position: usize| {
+            let rule = &stylesheet.rules()[position];
+            if !stylesheet.tree.active(rule.parent, env) {
+                return;
             }
+            // Single-pass: find max specificity among matching selectors
+            // filtered by pseudo-element.
+            // B2: Skip :host/:host()/ ::slotted() selectors in outer context —
+            // they must only participate via ShadowCascade.
+            let max_specificity = rule
+                .selectors
+                .iter()
+                .filter(|sel| {
+                    sel.pseudo_element.as_ref() == pseudo
+                        // Nested filter branches do not change the outer subject's scope.
+                        && !sel.has_host()
+                        && !sel.has_slotted()
+                        && sel.matches_in_context(entity, dom, host)
+                })
+                .map(|sel| sel.specificity)
+                .max();
+            let Some(max_specificity) = max_specificity else {
+                return;
+            };
+
+            let source = CascadeSource {
+                origin: CascadeOrigin::Sheet(stylesheet.origin),
+                context,
+                is_inline: false,
+                specificity: max_specificity,
+                stylesheet_index: sheet_index,
+                source_order: rule.source_order,
+            };
+            push_block(
+                entries,
+                &rule.declarations,
+                stylesheet.grammar_registry.as_deref(),
+                stylesheet
+                    .location
+                    .as_deref()
+                    .map(|link| (link, ImageBlock::Rule(rule.rule_id))),
+                &source,
+            );
         };
         #[cfg(test)]
         let every_rule = {
             let mut entries = entries.clone();
-            collect(&mut entries, (0..stylesheet.rules().len()).collect());
+            (0..stylesheet.rules().len()).for_each(|at| collect(&mut entries, at));
             entries
         };
-        collect(entries, stylesheet.candidates(entity, dom));
+        // The positions ascend, so the entries come in the order of the rules.
+        stylesheet.visit_candidates(entity, dom, |at| collect(entries, at));
         #[cfg(test)]
         assert_same_entries(entries, &every_rule);
     }
