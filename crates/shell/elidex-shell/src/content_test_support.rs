@@ -6,6 +6,7 @@
 
 use elidex_script_session::HostDriver;
 
+use super::frame_clock::test_clock::TestClock;
 use super::iframe::{BrowserToIframe, IframeEntry, IframeHandle, IframeToBrowser, InProcessIframe};
 use super::{spawn_content_thread, ContentState};
 use crate::ipc::{BrowserToContent, ContentToBrowser, LocalChannel};
@@ -223,8 +224,20 @@ fn finalize_test_content_state(
         0,
     );
     super::iframe::scan_initial_iframes(&mut state);
+    // The first opportunity is left for the test, whose listeners are not there yet.
+    let clock = TestClock::start();
+    state.frame_clock.last_opportunity = Some(super::frame_clock::now());
     state.page_changed();
+    state.frame_clock.last_opportunity = None;
+    drop(clock);
     state
+}
+
+/// The wait of a loop that took an opportunity just now.
+pub(super) fn wait_after_opportunity(state: &mut ContentState) -> std::time::Duration {
+    let _clock = TestClock::start();
+    state.frame_clock.last_opportunity = Some(super::frame_clock::now());
+    super::event_loop::idle_wait_timeout(state, std::time::Instant::now())
 }
 
 /// Serve one HTML response and record requests issued by this content state.
@@ -429,12 +442,13 @@ pub(super) fn in_process_entry(state: &ContentState) -> &InProcessIframe {
 pub(super) fn synth_loaded(html: &str, url: &str) -> elidex_navigation::LoadedDocument {
     let mut parsed = elidex_html_parser::parse_progressive_str(html);
     let document_url = url::Url::parse(url).expect("test URL should parse");
+    elidex_dom_api::finish_parsed_document(&mut parsed.dom, parsed.document, None, &document_url);
     let scripts = elidex_navigation::prepare_inline_scripts(
         &mut parsed.dom,
         parsed.document,
         &parsed.scripts,
         elidex_plugin::SandboxingFlagSet::unsandboxed(),
-        Some(&document_url),
+        &document_url,
     );
     elidex_navigation::LoadedDocument {
         dom: parsed.dom,

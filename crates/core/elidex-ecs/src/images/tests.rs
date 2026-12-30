@@ -25,6 +25,7 @@ fn collision_does_not_alias_distinct_urls() {
     let document = dom.create_document_root();
     let mut table = DocumentImages::default();
     let base = base();
+    let cohort = Arc::new(());
     for (src, new) in [
         ("a", true),
         ("b", true),
@@ -36,7 +37,8 @@ fn collision_does_not_alias_distinct_urls() {
             None,
         );
         let url = base.join(src).unwrap();
-        assert_eq!(table.bind(document, user, &base, Some(src), &url, 0).1, new);
+        let source = Some((&cohort, src));
+        assert_eq!(table.bind(document, user, &base, source, &url, 0).1, new);
     }
     assert_eq!(table.buckets[&0][0].users.len(), 2);
 }
@@ -50,7 +52,7 @@ fn attempts_are_document_local_and_cannot_overwrite_a_new_binding() {
     let second = add(&mut dom, other, "img");
     let base = base();
     let bind = |dom: &mut EcsDom, doc, img, src: &str| {
-        dom.bind_parsed_image(&ParsedImageBatch::new(doc, &base), img, src)
+        dom.bind_parsed_image(&ParsedImageBatch::new(doc), img, &base, src)
             .unwrap()
             .unwrap()
             .0
@@ -111,7 +113,7 @@ fn cloning_and_moving_a_parent_never_transfers_its_descendant_requests() {
     let img = add(&mut dom, group, "img");
     let pending = add(&mut dom, group, "img");
     let (work, _) = dom
-        .bind_parsed_image(&ParsedImageBatch::new(doc, &base()), pending, "pending")
+        .bind_parsed_image(&ParsedImageBatch::new(doc), pending, &base(), "pending")
         .unwrap()
         .unwrap();
     dom.set_image_fixture(img, Some(picture(1)));
@@ -167,28 +169,29 @@ fn a_new_batch_may_retry_without_reviving_failed_uses() {
     let root = add(&mut dom, doc, "div");
     let [first_img, joined, late, retried, distinct] =
         std::array::from_fn(|_| add(&mut dom, root, "img"));
-    let batch = ParsedImageBatch::new(doc, &base());
+    let batch = ParsedImageBatch::new(doc);
     let (first, _) = dom
-        .bind_parsed_image(&batch, first_img, "tile")
+        .bind_parsed_image(&batch, first_img, &base(), "tile")
         .unwrap()
         .unwrap();
     assert!(dom
-        .bind_parsed_image(&batch, joined, "./tile")
+        .bind_parsed_image(&batch, joined, &base(), "./tile")
         .unwrap()
         .is_none());
     dom.complete_image(&first, None);
     assert!(dom
-        .bind_parsed_image(&batch, late, "tile")
+        .bind_parsed_image(&batch, late, &base(), "tile")
         .unwrap()
         .is_none());
-    let retry = ParsedImageBatch::new(doc, &base());
+    let retry = ParsedImageBatch::new(doc);
     let (work, _) = dom
-        .bind_parsed_image(&retry, retried, "tile")
+        .bind_parsed_image(&retry, retried, &base(), "tile")
         .unwrap()
         .unwrap();
-    let other = ParsedImageBatch::new(doc, &base().join("../b/").unwrap());
+    let other = ParsedImageBatch::new(doc);
+    let other_base = Arc::new(base().join("../b/").unwrap());
     let (separate, _) = dom
-        .bind_parsed_image(&other, distinct, "tile")
+        .bind_parsed_image(&other, distinct, &other_base, "tile")
         .unwrap()
         .unwrap();
     dom.complete_image(&work, Some(picture(4)));
@@ -217,10 +220,13 @@ fn adopting_one_pending_consumer_keeps_the_other_subscribed() {
     let group = add(&mut dom, doc, "div");
     let moved = add(&mut dom, group, "img");
     let stayed = add(&mut dom, group, "img");
-    let batch = ParsedImageBatch::new(doc, &base());
-    let (attempt, _) = dom.bind_parsed_image(&batch, moved, "a").unwrap().unwrap();
+    let batch = ParsedImageBatch::new(doc);
+    let (attempt, _) = dom
+        .bind_parsed_image(&batch, moved, &base(), "a")
+        .unwrap()
+        .unwrap();
     assert!(dom
-        .bind_parsed_image(&batch, stayed, "./a")
+        .bind_parsed_image(&batch, stayed, &base(), "./a")
         .unwrap()
         .is_none());
     let next = dom.create_document_node();
@@ -246,8 +252,11 @@ fn an_attempt_cannot_publish_into_the_same_entity_numbers_in_another_world() {
         let mut dom = EcsDom::new();
         let doc = dom.create_document_root();
         let img = add(&mut dom, doc, "img");
-        let batch = ParsedImageBatch::new(doc, &base());
-        let (attempt, _) = dom.bind_parsed_image(&batch, img, "a").unwrap().unwrap();
+        let batch = ParsedImageBatch::new(doc);
+        let (attempt, _) = dom
+            .bind_parsed_image(&batch, img, &base(), "a")
+            .unwrap()
+            .unwrap();
         (dom, img, attempt)
     };
     let (old, previous, mut stale) = pending();
@@ -455,22 +464,25 @@ fn moving_pending_background_releases_once_even_across_fixture_updates() {
 fn only_requests_started_by_backgrounds_emit_release_notices() {
     let mut dom = EcsDom::new();
     let doc = dom.create_document_root();
-    let batch = ParsedImageBatch::new(doc, &base());
+    let batch = ParsedImageBatch::new(doc);
     let img = add(&mut dom, doc, "img");
     let tile = add(&mut dom, doc, "div");
     background(&mut dom, tile, &["https://example.test/a/tile"]);
     let _ = dom
-        .bind_parsed_image(&batch, img, "first")
+        .bind_parsed_image(&batch, img, &base(), "first")
         .unwrap()
         .unwrap();
-    let _ = dom.bind_parsed_image(&batch, img, "tile").unwrap().unwrap();
+    let _ = dom
+        .bind_parsed_image(&batch, img, &base(), "tile")
+        .unwrap()
+        .unwrap();
     let shared = dom.reconcile_backgrounds(doc, [(tile, 0)]);
     assert!(shared.pending.is_empty() && shared.released.is_empty());
     dom.release_parsed(img);
     assert!(dom.reconcile_backgrounds(doc, []).released.is_empty());
     let started = dom.reconcile_backgrounds(doc, [(tile, 0)]);
     assert!(dom
-        .bind_parsed_image(&batch, img, "tile")
+        .bind_parsed_image(&batch, img, &base(), "tile")
         .unwrap()
         .is_none());
     assert!(dom.reconcile_backgrounds(doc, []).released.is_empty());
@@ -550,10 +562,13 @@ fn two_background_completions_in_a_turn_publish_one_revision() {
 fn only_existing_pixels_need_a_second_list_on_first_selection() {
     let mut dom = EcsDom::new();
     let doc = dom.create_document_root();
-    let batch = ParsedImageBatch::new(doc, &base());
+    let batch = ParsedImageBatch::new(doc);
     let img = add(&mut dom, doc, "img");
     let tile = add(&mut dom, doc, "div");
-    let (attempt, _) = dom.bind_parsed_image(&batch, img, "tile").unwrap().unwrap();
+    let (attempt, _) = dom
+        .bind_parsed_image(&batch, img, &base(), "tile")
+        .unwrap()
+        .unwrap();
     dom.complete_image(&attempt, Some(picture(2)));
     background(&mut dom, tile, &["https://example.test/a/fresh"]);
     let fresh = dom.reconcile_backgrounds(doc, [(tile, 0)]);
@@ -594,4 +609,34 @@ fn live_background_failed_generations_have_linear_paint_cost() {
         assert!(dom.resolve_image((*node, None), attempt).is_none());
     }
     assert!(CHECKS.get() <= nodes.len(), "{} comparisons", CHECKS.get());
+}
+
+/// The batch, and not the base allocation, tells whose failure a source shares.
+#[test]
+fn a_failure_is_shared_by_the_batch_whatever_the_base() {
+    let mut dom = EcsDom::new();
+    let doc = dom.create_document_root();
+    let [first, other_base, next_batch] = std::array::from_fn(|_| add(&mut dom, doc, "img"));
+    let base = base();
+    let parent = Arc::new(Url::parse("https://example.test/").unwrap());
+    let failed_rows = |dom: &EcsDom| {
+        let table = dom.world().get::<&DocumentImages>(doc).unwrap();
+        (table.failed.len(), table.cohorts.len())
+    };
+
+    let batch = ParsedImageBatch::new(doc);
+    let work = dom.bind_parsed_image(&batch, first, &base, "tile").unwrap();
+    dom.complete_image(&work.unwrap().0, None);
+    let joined = dom.bind_parsed_image(&batch, other_base, &parent, "a/tile");
+    assert!(joined.unwrap().is_none());
+    assert_eq!(failed_rows(&dom), (1, 1));
+
+    let batch = ParsedImageBatch::new(doc);
+    let again = dom.bind_parsed_image(&batch, next_batch, &base, "tile");
+    assert!(again.unwrap().is_some());
+
+    dom.release_parsed(first);
+    assert_eq!(failed_rows(&dom), (1, 1));
+    dom.release_parsed(other_base);
+    assert_eq!(failed_rows(&dom), (0, 0));
 }

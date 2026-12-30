@@ -84,6 +84,7 @@ impl VmInner {
     /// "advance the event loop one beat" hook for embedders that
     /// only use the VM's microtask queue (R4.1).
     pub(in crate::vm) fn tick_network(&mut self) {
+        use elidex_net::broker::FetchUpdate;
         if self.window_is_unbound() {
             return;
         }
@@ -96,12 +97,26 @@ impl VmInner {
                         .realtime_handle()
                         .is_some_and(|current| std::rc::Rc::ptr_eq(current, &handle))
             };
-            let batch = handle.visit_fetches(|fetch_id, result| {
+            let batch = handle.visit_fetch_updates(|fetch_id, update| {
                 if !active(self) {
                     return false;
                 }
-                self.settle_fetch(fetch_id, result);
-                self.drain_microtasks();
+                match update {
+                    FetchUpdate::Upload(progress) => {
+                        #[cfg(feature = "compat-webapi")]
+                        if let Some(FetchDestination::Xhr(route)) =
+                            self.pending_fetches.get(&fetch_id)
+                        {
+                            self.receive_upload(*route, fetch_id, progress);
+                        }
+                        #[cfg(not(feature = "compat-webapi"))]
+                        let _ = progress;
+                    }
+                    FetchUpdate::Response(result) => {
+                        self.settle_fetch(fetch_id, result);
+                        self.drain_microtasks();
+                    }
+                }
                 active(self)
             });
             while active(self) {

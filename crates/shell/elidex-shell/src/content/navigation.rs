@@ -384,7 +384,7 @@ fn replace_document(
         .pipeline
         .unload_with_frames(|page| super::iframe::unload_frames(&mut state.iframes, page));
     state.focused_iframe = None;
-    super::event_loop::send_queued_for_others(state, queued);
+    super::queued_for_others::send_queued_for_others(state, queued);
     let Some(crate::document_activation::PublishedDocument {
         input,
         loaded,
@@ -792,14 +792,13 @@ pub(crate) fn route_window_opens(
     intents: Vec<elidex_script_session::WindowOpenIntent>,
 ) -> WindowOpenOutcome {
     use elidex_script_session::WindowOpenIntent;
-    let base = state.pipeline.url.clone();
     let mut navigated_iframe = false;
     let mut any_effect = false;
     for intent in intents {
         match intent {
             WindowOpenIntent::Popup(req) => {
                 state.consume_user_activation();
-                if let Some(url) = resolve_nav_url(base.as_ref(), &req.url) {
+                if let Some(url) = resolve_nav_url(&req.url) {
                     state.notify_browser(crate::ipc::ContentToBrowser::OpenNewTab(url));
                     any_effect = true;
                 }
@@ -810,11 +809,7 @@ pub(crate) fn route_window_opens(
                 {
                     // HIT — existing navigable: navigate only for a non-null
                     // urlRecord (§7.2.2.1 step 16.1); an empty-url open is a no-op.
-                    if let Some(url) = nav
-                        .url
-                        .as_deref()
-                        .and_then(|u| resolve_nav_url(base.as_ref(), u))
-                    {
+                    if let Some(url) = nav.url.as_deref().and_then(resolve_nav_url) {
                         super::iframe::navigate_iframe(state, iframe_entity, &url);
                         navigated_iframe = true;
                         any_effect = true;
@@ -824,7 +819,7 @@ pub(crate) fn route_window_opens(
                     // MISS — new navigable: a null urlRecord defaults to
                     // about:blank (§7.2.2.1 step 15.3).
                     let url_str = nav.url.as_deref().unwrap_or("about:blank");
-                    if let Some(url) = resolve_nav_url(base.as_ref(), url_str) {
+                    if let Some(url) = resolve_nav_url(url_str) {
                         state.notify_browser(crate::ipc::ContentToBrowser::OpenNewTab(url));
                         any_effect = true;
                     }
@@ -900,7 +895,7 @@ fn apply_push_replace_state(
     serialized_state: Option<Vec<u8>>,
 ) {
     if let Some(url_str) = url_str {
-        let Some(resolved_url) = resolve_nav_url(state.pipeline.url.as_ref(), url_str) else {
+        let Some(resolved_url) = resolve_nav_url(url_str) else {
             return;
         };
         // Same-origin check (scheme + host + port).

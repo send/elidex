@@ -27,7 +27,7 @@ pub struct OwnSizing {
     pub min: f32,
     /// The maximum size; `Auto` is no maximum.
     pub max: Stated,
-    /// Whether `replaced_size` answers for the box: its content sizes are the replaced-size
+    /// Whether `sizing_natural_size` answers for the box: its content sizes are the replaced-size
     /// solver's answer on the asked axis (`content_sizes`).
     pub replaced: bool,
     /// Whether rule 3 of CSS Sizing 3 §5.2.1 applies (`is_compressible_replaced`). Not implied
@@ -209,7 +209,7 @@ pub(super) fn own_sizing_of(
         }
     };
     let min = content_box(min.used_value(Some(basis)).unwrap_or_default(), edges);
-    let natural = crate::helpers::replaced_size(dom, entity, None);
+    let natural = crate::helpers::sizing_natural_size(dom, entity, style, None);
     let transferred_min = natural.and_then(|natural| natural.ratio).and_then(|ratio| {
         other_min.used_value(Some(0.)).map(|px| {
             let other = content_box(px, other_edges);

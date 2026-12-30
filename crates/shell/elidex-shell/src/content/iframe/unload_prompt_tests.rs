@@ -4,7 +4,7 @@
 
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use elidex_ecs::Entity;
 use elidex_plugin::CssColor;
@@ -48,7 +48,7 @@ fn navigate() -> BrowserToContent {
 }
 
 fn turn(state: &mut ContentState) {
-    assert!(pump_turn(state, &mut Instant::now()).is_continue());
+    assert!(pump_turn(state).is_continue());
 }
 
 /// A frame thread that wants a prompt at its first `beforeunload`.

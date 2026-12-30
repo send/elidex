@@ -313,9 +313,9 @@ fn content_sizes_of(
     }
     // A replaced box: the solver's answer on the asked axis, with the other axis's stated size
     // and limits resolved against `reference` as layout resolves them (CSS 2 §10.4).
-    // For a control with a flex, grid, table or multicol formatter, layout differs from this. For
-    // a `<button>` with flex or grid the measure is the wrong side (`#11-button-layout`).
-    if let Some(natural) = crate::helpers::replaced_size(dom, entity, None) {
+    // For an `<input>`, `<select>` or `<textarea>` with a flex, grid, table or multicol
+    // formatter, layout differs from this (`sizing_natural_size`).
+    if let Some(natural) = crate::helpers::sizing_natural_size(dom, entity, style, None) {
         let axis = if horizontal {
             crate::block::ContentAxis::Width
         } else {

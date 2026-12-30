@@ -2,9 +2,10 @@
 
 use std::time::Instant;
 
-use super::super::event_loop::idle_wait_timeout;
 use super::super::message_dispatch::handle_message;
-use super::super::test_support::{eval, glyphs, sent, take_updates, Browser};
+use super::super::test_support::{
+    eval, glyphs, sent, take_updates, wait_after_opportunity as wait, Browser,
+};
 use super::super::{ContentState, DEFAULT_POLL_INTERVAL, FRAME_INTERVAL};
 use super::{child, number, page, settle, turn, FONT};
 use crate::ipc::BrowserToContent;
@@ -13,12 +14,6 @@ use crate::screen::check::SCREEN_PASSES;
 fn visibility(state: &mut ContentState, visible: bool) {
     let message = BrowserToContent::VisibilityChanged { visible };
     assert!(handle_message(message, state));
-}
-
-/// The wait of a loop whose last frame was now.
-fn wait(state: &mut ContentState) -> std::time::Duration {
-    let now = Instant::now();
-    idle_wait_timeout(state, now, now)
 }
 
 /// T5: the page calls `observe()` in the `load` listener of an `<iframe>` and changes
@@ -66,14 +61,13 @@ fn an_observer_that_always_changes_its_target_updates_once_a_frame_interval() {
         assert_eq!(take_updates(&mut state), (0, 1));
     }
     let now = Instant::now();
-    let wait = idle_wait_timeout(&mut state, now, now);
+    let wait = wait(&mut state);
     assert!(
         wait > std::time::Duration::ZERO && wait <= FRAME_INTERVAL,
         "{wait:?}"
     );
     // Nothing else wakes: the loop comes back when the interval ends, and updates then.
-    let mut last = now;
-    assert!(super::super::event_loop::pump_turn(&mut state, &mut last).is_continue());
+    assert!(super::super::event_loop::pump_turn(&mut state).is_continue());
     assert!(Instant::now() >= now + wait);
     assert_eq!(take_updates(&mut state), (0, 1));
 }

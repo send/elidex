@@ -61,6 +61,7 @@ pub(crate) mod realtime;
 mod register;
 mod registry;
 mod renderer;
+pub use renderer::upload::{FetchUpdate, UploadProgress};
 mod requests;
 #[cfg(test)]
 mod visits;

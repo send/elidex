@@ -159,7 +159,8 @@ impl App {
                 };
                 let pipeline = &interactive.pipeline;
                 find_link_ancestor(&pipeline.dom, hit_entity).and_then(|href| {
-                    super::navigation::resolve_nav_url(pipeline.url.as_ref(), &href)
+                    super::navigation::parse_nav_url(&pipeline.api_base_url(), &href)
+                        .filter(super::navigation::nav_scheme_allowed)
                 })
             };
             if let Some(target_url) = nav_target {
