@@ -8,7 +8,7 @@
 //! [`super::inline::emit_inline_run`] routes between the two on `InlineFlow` presence.
 
 use elidex_ecs::containing_box::perspective_for_child;
-use elidex_ecs::{EcsDom, Entity, InlineFlow, InlineFlowRun, InlineFragment};
+use elidex_ecs::{Entity, InlineFlow, InlineFlowRun, InlineFragment};
 use elidex_layout_block::positioned::ColumnPart;
 use elidex_plugin::transform_math::Perspective;
 use elidex_plugin::{

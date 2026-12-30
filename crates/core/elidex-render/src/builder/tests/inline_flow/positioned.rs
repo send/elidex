@@ -211,7 +211,7 @@ fn margin_text(fonts: &elidex_text::FontDatabase, margin: f32, anchor: Anchor) -
     let (mut dom, parent) = setup_block_element(
         ComputedStyle {
             display: Display::Block,
-            margin_top: Dimension::Length(margin),
+            margin_top: Dimension::Length(f64::from(margin)),
             ..Default::default()
         },
         LayoutBox::default(),
@@ -221,7 +221,7 @@ fn margin_text(fonts: &elidex_text::FontDatabase, margin: f32, anchor: Anchor) -
         parent,
         ComputedStyle {
             display: Display::Block,
-            margin_top: Dimension::Length(2. * margin),
+            margin_top: Dimension::Length(2. * f64::from(margin)),
             ..Default::default()
         },
     );
