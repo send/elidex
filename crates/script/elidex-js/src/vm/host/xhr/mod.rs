@@ -44,6 +44,7 @@ struct Instance {
 
 // Fetch completion and reader completion are independent (XHR §3.5.6).
 struct Transfer {
+    upload: Option<elidex_net::broker::UploadProgress>,
     // None while a handle replacement error awaits its task.
     key: Option<elidex_net::broker::FetchId>,
     order: Option<u64>,

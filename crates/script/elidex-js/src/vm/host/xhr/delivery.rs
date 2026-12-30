@@ -29,6 +29,27 @@ pub(crate) enum Task {
 }
 
 impl VmInner {
+    // XHR §3.5.6 steps 11.7–8. Keep the last delivered position with its send.
+    pub(in crate::vm::host) fn receive_upload(
+        &mut self,
+        route: Route,
+        key: elidex_net::broker::FetchId,
+        progress: elidex_net::broker::UploadProgress,
+    ) {
+        if !self.owns_xhr(route) {
+            return;
+        }
+        if let Some(transfer) = self
+            .xhr
+            .get(route.target)
+            .routes
+            .get_mut(&route.send)
+            .filter(|t| t.key == Some(key))
+        {
+            transfer.upload = Some(progress);
+        }
+    }
+
     fn owns_xhr(&self, route: Route) -> bool {
         self.xhr
             .rows
@@ -159,6 +180,7 @@ impl VmInner {
             send,
             head: request.method == "HEAD",
         };
+        let observe_upload = request.body.is_some();
         let net = elidex_net::Request {
             method: request.method,
             url: request.url,
@@ -172,6 +194,7 @@ impl VmInner {
             origin: None,
             mode: RequestMode::Cors,
             redirect: RedirectMode::Follow,
+            use_cors_preflight: false,
             cache: elidex_net::RequestCache::Default,
             credentials: if request.with_credentials {
                 CredentialsMode::Include
@@ -180,12 +203,19 @@ impl VmInner {
             },
         };
         let (req, meta) = fetch::prepare_delivery(&NativeContext::new_call(self), net)?;
-        let key = fetch::submit(self, req, meta, FetchDestination::Xhr(route));
+        let key = fetch::submit(
+            self,
+            req,
+            meta,
+            FetchDestination::Xhr(route),
+            observe_upload,
+        );
         let now = self.xhr.now();
         let timer = self.xhr.get(id).machine.submitted(send, now);
         self.xhr.get(id).routes.insert(
             send,
             Transfer {
+                upload: None,
                 key: Some(key),
                 order: None,
                 reading: false,
@@ -294,7 +324,9 @@ impl VmInner {
         mut reply: Option<(Route, Option<bytes::Bytes>)>,
     ) -> Result<(), VmError> {
         // Host input may change the bytes or response metadata without a state transition.
-        self.xhr.get(id).text = None;
+        let row = self.xhr.get(id);
+        row.text = None;
+        let serial = row.serial;
         let mut vm = self.push_temp_root(JsValue::Object(id));
         while let Some((action, next)) = step.take() {
             match action {
@@ -334,7 +366,6 @@ impl VmInner {
                 Action::Reschedule => {
                     vm.cancel_xhr_timer(id, None);
                     let row = &vm.xhr.rows[&id];
-                    let serial = row.serial;
                     let timers: Vec<_> = row.machine.timers().collect();
                     for timer in timers {
                         vm.schedule_xhr(
@@ -350,7 +381,11 @@ impl VmInner {
                 }
                 Action::Capacity => vm.write_to_console("XMLHttpRequest capacity exceeded"),
             }
-            step = vm.xhr.get(id).machine.resume(next);
+            // A listener can retire the wrapper before dispatch returns.
+            let Some(row) = vm.xhr.rows.get_mut(&id).filter(|row| row.serial == serial) else {
+                break;
+            };
+            step = row.machine.resume(next);
         }
         Ok(())
     }

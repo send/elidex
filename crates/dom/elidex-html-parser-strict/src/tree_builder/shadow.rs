@@ -118,6 +118,7 @@ impl TreeBuilder<'_> {
         let template = self
             .dom
             .create_element_with_owner("template", attributes, owner);
+        self.element_created(template);
         self.state.open_elements.push(template);
 
         // "Attach a shadow root" to the host. Any failure

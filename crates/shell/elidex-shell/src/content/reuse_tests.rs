@@ -64,7 +64,9 @@ fn a_parent_reuses_its_pass_when_a_child_repaints() {
             "document.getElementById('c').setAttribute('style','height:20px;background:red')",
         );
         // The child's own pass, before the parent's frame is counted.
-        assert!(render_frames(&mut state));
+        assert!(in_process_entry(&state).pipeline.needs_update());
+        render_frames(&mut state);
+        assert!(!in_process_entry(&state).pipeline.needs_update());
 
         reused_frame(&mut state);
         let after = child_lists(&mut state, &browser, &mut shown);

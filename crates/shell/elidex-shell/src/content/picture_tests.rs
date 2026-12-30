@@ -7,12 +7,12 @@ use elidex_ecs::NavigableId;
 use elidex_plugin::{CssColor, Point, Vector};
 use elidex_render::{DisplayItem, DisplayList, FrameChange, Picture, PictureUpdate};
 
-use super::event_loop::{idle_wait_timeout, pump_turn};
+use super::event_loop::pump_turn;
 use super::iframe::{BrowserToIframe, IframeHandle, IframeToBrowser, OutOfProcessIframe};
 use super::navigation::{handle_navigate, HistoryCursorOp};
 use super::test_support::{
     base, build_test_content_state_with_url, entity, eval, glyphs, iframe_entity, sent, serve_page,
-    take_send_calls, url, Browser,
+    take_send_calls, url, wait_after_opportunity, Browser,
 };
 use super::{
     iframe, message_dispatch, scroll, ContentState, DEFAULT_POLL_INTERVAL, FRAME_INTERVAL,
@@ -44,7 +44,7 @@ fn shown(html: &str) -> (ContentState, Browser, Picture) {
 }
 
 fn turn(state: &mut ContentState) {
-    assert!(pump_turn(state, &mut Instant::now()).is_continue());
+    assert!(pump_turn(state).is_continue());
 }
 
 pub(super) fn id_of(state: &ContentState, element: elidex_ecs::Entity) -> NavigableId {
@@ -435,12 +435,6 @@ fn the_end_of_a_frame_comes_before_the_list_with_what_an_observer_changed() {
     assert_eq!(glyphs(&sent_once(&browser).page.unwrap()), 4);
 }
 
-/// How long the page waits for a message if nothing happens.
-fn idle_wait(state: &mut ContentState) -> Duration {
-    let now = Instant::now();
-    idle_wait_timeout(state, now, now)
-}
-
 /// T3
 #[test]
 fn a_frame_thread_that_is_gone_asks_for_no_animation_frame() {
@@ -451,6 +445,8 @@ fn a_frame_thread_that_is_gone_asks_for_no_animation_frame() {
     entry.handle = IframeHandle::OutOfProcess(OutOfProcessIframe {
         generation: crate::DocumentGeneration::fresh(),
         needs_animation_frame: true,
+        frame_requested: None,
+        admitted: false,
         sent_viewport: elidex_plugin::Size::ZERO,
         channel: parent,
         thread: None,
@@ -460,7 +456,7 @@ fn a_frame_thread_that_is_gone_asks_for_no_animation_frame() {
         .insert(element, entry, true, &mut state.pipeline);
     state.page_changed();
     state.iframes.drain_frames(&state.pipeline.dom, true);
-    assert_eq!(idle_wait(&mut state), FRAME_INTERVAL);
+    assert_eq!(wait_after_opportunity(&mut state), FRAME_INTERVAL);
 
     // What was sent before the end does not outlive it.
     child
@@ -468,7 +464,7 @@ fn a_frame_thread_that_is_gone_asks_for_no_animation_frame() {
         .unwrap();
     drop(child);
     state.iframes.drain_frames(&state.pipeline.dom, true);
-    assert_eq!(idle_wait(&mut state), DEFAULT_POLL_INTERVAL);
+    assert_eq!(wait_after_opportunity(&mut state), DEFAULT_POLL_INTERVAL);
 }
 
 /// R17
@@ -499,11 +495,10 @@ fn a_frame_thread_tells_each_change_of_its_wish_once() {
         let (page_end, relay) = crate::ipc::channel_pair();
         let thread_end = std::mem::replace(&mut oop.channel, page_end);
         let thread = oop.thread.take().unwrap();
-        assert_eq!(idle_wait(&mut state), FRAME_INTERVAL);
+        assert_eq!(wait_after_opportunity(&mut state), FRAME_INTERVAL);
 
         let mut told = Vec::new();
         let mut lists_after = 0;
-        let mut last_frame = Instant::now();
         let deadline = Instant::now() + Duration::from_secs(20);
         // Lists that follow the last change show that it is not told again.
         while lists_after < 5 {
@@ -530,13 +525,13 @@ fn a_frame_thread_tells_each_change_of_its_wish_once() {
                 }
                 relay.send(message).unwrap();
             }
-            assert!(pump_turn(&mut state, &mut last_frame).is_continue());
+            assert!(pump_turn(&mut state).is_continue());
             while let Ok(answer) = relay.try_recv() {
                 thread_end.send(answer).unwrap();
             }
         }
         assert_eq!(told, expected);
-        assert_eq!(idle_wait(&mut state), DEFAULT_POLL_INTERVAL);
+        assert_eq!(wait_after_opportunity(&mut state), DEFAULT_POLL_INTERVAL);
 
         thread_end.send(BrowserToIframe::Shutdown).unwrap();
         thread.join().unwrap();

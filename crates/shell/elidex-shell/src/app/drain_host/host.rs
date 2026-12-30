@@ -213,17 +213,17 @@ impl DrainHost for App {
         };
         // Resolve BEFORE branching on `suppress`, so both legs drop an unresolvable /
         // blocked-scheme request identically, and so a reinstated request navigates to
-        // exactly the URL the unsuppressed leg would have — resolved against the
-        // Phase-1c document URL, not a Phase-2-mutated one.
-        let Some(target_url) = resolve_nav_url(interactive.pipeline.url.as_ref(), &nav_req.url)
-        else {
+        // exactly the URL the unsuppressed leg would have.
+        let Some(target_url) = resolve_nav_url(&nav_req.url) else {
             return false;
         };
+        let now = interactive.pipeline.runtime.current_url();
+        let nav_type = elidex_navigation::script_history_handling(&nav_req, &target_url, now);
         if suppress {
-            interactive.deferred_navigation = Some((target_url, nav_req.nav_type));
+            interactive.deferred_navigation = Some((target_url, nav_type));
             return false;
         }
-        self.navigate(&target_url, nav_req.nav_type);
+        self.navigate(&target_url, nav_type);
         true
     }
 

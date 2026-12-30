@@ -155,7 +155,7 @@ fn native_fetch(
 
     let destination = FetchDestination::Promise(promise);
     let submission = build_net_request(ctx, prepared)
-        .map(|(request, meta)| submit(ctx.vm, request, meta, destination));
+        .map(|(request, meta)| submit(ctx.vm, request, meta, destination, false));
     let fetch_id = match submission {
         Ok(id) => id,
         Err(err) => {

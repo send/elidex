@@ -10,13 +10,13 @@ use markup5ever_rcdom::{Handle, NodeData};
 use elidex_html_parser_strict::{ParseFragmentOptions, ParseResult, ParseTier, ParsedScripts};
 
 use crate::element_init::attach_derived;
-use crate::recover::{ConvertedScripts, Tree};
+use crate::recover::{Converted, Tree};
 use crate::Transport;
 
 pub(crate) fn convert_document(tree: Tree, mode: Transport) -> ParseResult {
     let mut dom = EcsDom::new();
     let document = dom.create_document_root();
-    let mut converted = ConvertedScripts::default();
+    let mut converted = Converted::of_document(&tree);
     convert_children(
         &tree.rc_dom.document,
         document,
@@ -29,6 +29,7 @@ pub(crate) fn convert_document(tree: Tree, mode: Transport) -> ParseResult {
         mode,
         &mut converted,
     );
+    converted.mark_before_base(&mut dom, document);
     let mut scripts = ParsedScripts::of_document(document);
     converted.report(&tree, &mut dom, &mut scripts);
     let errors = tree
@@ -72,18 +73,18 @@ pub(crate) fn convert_children(
     dom: &mut EcsDom,
     opts: ParseFragmentOptions,
     transport: Transport,
-    scripts: &mut ConvertedScripts,
+    converted: &mut Converted,
 ) {
     let owner = dom.node_document_for_new_nodes(parent);
     for child in &*rc_handle.children.borrow() {
         if opts.allow_declarative_shadow
-            && try_attach_declarative_shadow(child, parent, dom, opts, transport, scripts)
+            && try_attach_declarative_shadow(child, parent, dom, opts, transport, converted)
         {
             // Template was consumed as declarative shadow root markup;
             // the host entity already received the new shadow tree.
             continue;
         }
-        if let Some(entity) = convert_node(child, owner, dom, opts, transport, scripts) {
+        if let Some(entity) = convert_node(child, owner, dom, opts, transport, converted) {
             let ok = dom.append_child(parent, entity);
             debug_assert!(ok, "append_child failed during RcDom conversion");
         }
@@ -110,11 +111,11 @@ pub(crate) fn convert_fragment_top_level(
     dom: &mut EcsDom,
     opts: ParseFragmentOptions,
     transport: Transport,
-    scripts: &mut ConvertedScripts,
+    converted: &mut Converted,
 ) {
     let owner = dom.node_document_for_new_nodes(root);
     for child in &*rc_handle.children.borrow() {
-        if let Some(entity) = convert_node(child, owner, dom, opts, transport, scripts) {
+        if let Some(entity) = convert_node(child, owner, dom, opts, transport, converted) {
             let ok = dom.append_child(root, entity);
             debug_assert!(ok, "append_child failed during RcDom conversion");
         }
@@ -137,7 +138,7 @@ fn try_attach_declarative_shadow(
     dom: &mut EcsDom,
     opts: ParseFragmentOptions,
     transport: Transport,
-    scripts: &mut ConvertedScripts,
+    converted: &mut Converted,
 ) -> bool {
     let NodeData::Element {
         name,
@@ -174,7 +175,7 @@ fn try_attach_declarative_shadow(
     // DocumentFragment-like handle), not its direct `children`, per
     // html5ever's RcDom representation.
     if let Some(contents) = template_contents.borrow().clone() {
-        convert_children(&contents, shadow_root, dom, opts, transport, scripts);
+        convert_children(&contents, shadow_root, dom, opts, transport, converted);
     }
     true
 }
@@ -239,7 +240,7 @@ fn convert_node(
     dom: &mut EcsDom,
     opts: ParseFragmentOptions,
     transport: Transport,
-    scripts: &mut ConvertedScripts,
+    converted: &mut Converted,
 ) -> Option<Entity> {
     match &handle.data {
         NodeData::Element {
@@ -266,7 +267,7 @@ fn convert_node(
             // `parse_strict` (it is DOM-semantics-free and cannot reach this
             // crate's deps). All paths share the one `attach_derived` impl.
             attach_derived(dom, entity);
-            scripts.converted(dom, handle, entity);
+            converted.converted(dom, handle, entity);
             // HTML §4.12.3: an HTML `<template>` holds its children in a
             // detached content `DocumentFragment`, not as light children.
             // html5ever stores those children in `template_contents` (its RcDom
@@ -286,10 +287,10 @@ fn convert_node(
                 let contents_owner = dom.node_document_for_new_nodes(entity);
                 let fragment = dom.attach_template_contents(entity, contents_owner);
                 if let Some(contents) = template_contents.borrow().clone() {
-                    convert_children(&contents, fragment, dom, opts, transport, scripts);
+                    convert_children(&contents, fragment, dom, opts, transport, converted);
                 }
             } else {
-                convert_children(handle, entity, dom, opts, transport, scripts);
+                convert_children(handle, entity, dom, opts, transport, converted);
             }
             Some(entity)
         }
@@ -709,7 +710,7 @@ mod tests {
                 ..ParseFragmentOptions::default()
             },
             Transport::Scalar,
-            &mut ConvertedScripts::default(),
+            &mut Converted::default(),
         ));
         assert!(dom.get_shadow_root(host).is_none());
     }

@@ -16,27 +16,17 @@ use crate::error::{NetError, NetErrorKind};
 use crate::transport::HttpTransport;
 use crate::{Request, RequestMode};
 
-/// Decide whether a request requires a CORS preflight per
-/// WHATWG Fetch §4.4 HTTP fetch step 4.1 (the makeCORSPreflight
-/// condition).
-///
-/// Returns `true` iff:
-/// - request is `Cors` mode AND
-/// - request is cross-origin AND
-/// - method is **not** in `{GET, HEAD, POST}`, OR
-/// - any author-specified header is **not**
-///   CORS-safelisted-request-header (§2.2.2).
+/// Fetch §4.1 step 12 and §4.4 step 4.1 for the initial request.
+/// Redirects use the CORS state of the chain to select the CORS path.
 pub fn requires_preflight(request: &Request) -> bool {
-    if request.mode != RequestMode::Cors {
-        return false;
-    }
-    if is_same_origin(request) {
-        return false;
-    }
-    if !is_cors_safelisted_method(&request.method) {
-        return true;
-    }
-    !unsafe_names(&request.headers).is_empty()
+    request.mode == RequestMode::Cors
+        && !is_same_origin(request)
+        && (preflight_without_headers(request) || !unsafe_names(&request.headers).is_empty())
+}
+
+/// Fetch §4.4 step 4.1, independent of CORS-unsafe request-header names.
+fn preflight_without_headers(request: &Request) -> bool {
+    request.use_cors_preflight || !is_cors_safelisted_method(&request.method)
 }
 
 /// Same-origin check between `request.origin` and
@@ -199,6 +189,9 @@ fn is_safelisted_range(value: &str) -> bool {
 }
 
 /// Run the OPTIONS exchange when required by Fetch §4.4 step 4.1.
+///
+/// For the initial request, call this only when [`requires_preflight`]
+/// returns true (Fetch §4.1 step 12).
 pub async fn run_preflight(
     transport: &HttpTransport,
     request: &Request,
@@ -221,7 +214,7 @@ pub(crate) async fn run_preflight_timed(
         ));
     }
     let names = unsafe_names(&request.headers);
-    if is_cors_safelisted_method(&request.method) && names.is_empty() {
+    if !preflight_without_headers(request) && names.is_empty() {
         return Ok(());
     }
     let preflight_req = builder::build_with_names(request, &names);
@@ -232,7 +225,15 @@ pub(crate) async fn run_preflight_timed(
         false,
     );
     let preflight_resp = transport
-        .send_timed(&preflight_req, cancel, include, image)
+        .send_observed(
+            &preflight_req,
+            cancel,
+            include,
+            crate::upload::Hop {
+                image,
+                upload: None,
+            },
+        )
         .await?;
     validator::validate_with_names(request, &preflight_resp, &names)
 }
@@ -260,6 +261,39 @@ pub(super) fn req_with(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn request_preflight_modes() {
+        let origin = "https://example.com/";
+        for mode in [
+            RequestMode::Cors,
+            RequestMode::NoCors,
+            RequestMode::SameOrigin,
+            RequestMode::Navigate,
+        ] {
+            for url in [origin, "https://api.other.com/"] {
+                for method in ["GET", "HEAD", "POST", "PUT"] {
+                    for custom in [false, true] {
+                        let mut r = req_with(method, url, origin, vec![]);
+                        assert!(!r.use_cors_preflight);
+                        r.mode = mode;
+                        if custom {
+                            r.headers.push(("X-Test".into(), "1".into()));
+                        }
+                        for flag in [false, true] {
+                            r.use_cors_preflight = flag;
+                            assert_eq!(
+                                requires_preflight(&r),
+                                mode == RequestMode::Cors
+                                    && url != origin
+                                    && (flag || custom || method == "PUT")
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn requires_preflight_simple_get_returns_false() {

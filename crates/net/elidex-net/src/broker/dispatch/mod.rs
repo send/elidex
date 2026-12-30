@@ -586,6 +586,10 @@ impl NetworkProcessState {
             Some(events) => Reply::Subscriber(Arc::downgrade(events)),
             None => Reply::Renderer(self.clients[&cid].response_tx.clone()),
         };
+        let upload = match &reply {
+            Reply::Renderer(output) => output.observe(fetch_id, &cancel),
+            Reply::Subscriber(_) => None,
+        };
         let guard = CancelMapEntryGuard {
             work: self.clients[&cid].work.clone(),
             token: cancel,
@@ -611,6 +615,7 @@ impl NetworkProcessState {
                         request,
                         Some(&worker.token),
                         image.is_some().then_some(at),
+                        upload.as_ref(),
                     ),
                 )
                 .await

@@ -498,10 +498,13 @@ const IMAGE_PAGE: &str = "<body><div id=x>ok</div><img id=i>";
 #[test]
 fn an_image_that_arrives_lays_out() {
     let request = |p: &mut PipelineResult| {
-        let base = url::Url::parse("https://a.test/").unwrap();
-        let batch = elidex_ecs::ParsedImageBatch::new(p.document, &base);
+        let base = Arc::new(url::Url::parse("https://a.test/").unwrap());
+        let batch = elidex_ecs::ParsedImageBatch::new(p.document);
         let node = by_id(p, "i");
-        let work = p.dom.bind_parsed_image(&batch, node, "i.png").unwrap();
+        let work = p
+            .dom
+            .bind_parsed_image(&batch, node, &base, "i.png")
+            .unwrap();
         work.expect("a new request").0
     };
     for (name, size) in [("arrives", Some((2, 1))), ("fails", None)] {

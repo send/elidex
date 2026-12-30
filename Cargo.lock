@@ -1928,6 +1928,7 @@ dependencies = [
  "criterion",
  "elidex-css",
  "elidex-ecs",
+ "elidex-form",
  "elidex-layout-block",
  "elidex-layout-flex",
  "elidex-layout-grid",

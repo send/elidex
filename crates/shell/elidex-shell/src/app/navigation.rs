@@ -12,8 +12,8 @@ use crate::pipeline::error_document::{error_document, LoadFailure, NavigableFact
 /// primitive, parameterized over the two consumers (a fresh fragment navigation
 /// vs a same-document traversal); NOT a fork.
 enum AppSameDocStep {
-    /// A fresh fragment navigation (HTML §7.4.2.3.3). App mode replaces an
-    /// identical URL and otherwise follows the navigation type. The target
+    /// A fresh fragment navigation (HTML §7.4.2.3.3). It follows the
+    /// navigation type. The target
     /// fragment determines the scroll position and popstate carries null state.
     FragmentNav(NavigationType),
     /// A same-document traversal (§7.4.6.2 step 7.4): commit the cursor to the
@@ -28,16 +28,29 @@ enum AppSameDocStep {
 }
 
 impl App {
+    /// The page or the address bar asks now for a navigation to `url`.
+    pub(super) fn navigate_to(&mut self, url: &url::Url) {
+        let document_url = self
+            .interactive
+            .as_ref()
+            .and_then(|page| page.pipeline.runtime.current_url());
+        let nav_type =
+            elidex_navigation::history_handling(NavigationType::Push, url, document_url.as_ref());
+        self.navigate(url, nav_type);
+    }
+
     /// Navigate to a new URL, rebuilding the current pipeline.
     ///
     /// The [`NavigationType`] decides what happens to the session history:
-    /// - `Push` (`href=`/`assign`/`<a href>`) pushes a new history entry;
-    /// - `Replace` (`location.replace()`) replaces the current entry in place;
+    /// - `Push` pushes a new history entry;
+    /// - `Replace` replaces the current entry in place;
     /// - `Reload` (`location.reload()`) rebuilds with **no** cursor move — a
     ///   fragment-URL reload must neither push an entry nor (Phase 2b) take the
     ///   fragment no-rebuild path (§7.4.3 reload, `isSameDocument = false`). The
     ///   enum distinguishes `Reload` from `Replace`, which a `replace: bool`
     ///   could not.
+    ///
+    /// It is the resolved type: [`Self::navigate_to`] resolves the one of a request.
     pub(super) fn navigate(&mut self, url: &url::Url, nav_type: NavigationType) {
         // Capture the departing entry's scroll BEFORE any same-document gate or
         // rebuild (WHATWG HTML §7.4.6.1 *activate history entry* step 1 — the common
@@ -136,38 +149,27 @@ impl App {
             .pipeline
             .runtime
             .set_current_url(Some(target.clone()));
-        // For fresh fragment navigations, app mode replaces on URL equality
-        // (including the fragment) regardless of nav_type. Otherwise it follows
-        // nav_type. A traversal commits the peeked entry.
-        // HTML §7.4.2.2 step 14.1 applies only to automatic history handling.
-        // It requires a match with the active document's URL plus either
-        // browser UI involvement or an initiator of the same origin as that
-        // document. An explicit push skips step 14.
+        // A fresh fragment navigation follows nav_type. A traversal commits the peeked
+        // entry.
         match &step {
             AppSameDocStep::FragmentNav(nav_type) => {
                 // A fragment navigation stays in the CURRENT document → inherit its
                 // `document_sequence` (same-document push/replace).
-                if current == target {
-                    interactive
-                        .nav_controller
-                        .replace_same_document(target.clone());
-                } else {
-                    match nav_type {
-                        NavigationType::Push => {
-                            interactive
-                                .nav_controller
-                                .push_same_document(target.clone());
-                        }
-                        NavigationType::Replace => {
-                            interactive
-                                .nav_controller
-                                .replace_same_document(target.clone());
-                        }
-                        NavigationType::Reload => {
-                            unreachable!(
-                                "reload never takes the same-document fragment path (excluded by `navigate`)"
-                            )
-                        }
+                match nav_type {
+                    NavigationType::Push => {
+                        interactive
+                            .nav_controller
+                            .push_same_document(target.clone());
+                    }
+                    NavigationType::Replace => {
+                        interactive
+                            .nav_controller
+                            .replace_same_document(target.clone());
+                    }
+                    NavigationType::Reload => {
+                        unreachable!(
+                            "reload never takes the same-document fragment path (excluded by `navigate`)"
+                        )
                     }
                 }
                 // A fragment push sets `history.state` to null (§7.4.2.3.3 step
@@ -533,7 +535,7 @@ impl App {
                 match parsed {
                     // navigate() calls chrome.set_url() at the commit.
                     Ok(url) if nav_scheme_allowed(&url) => {
-                        self.navigate(&url, NavigationType::Push);
+                        self.navigate_to(&url);
                     }
                     Ok(_) => {}
                     Err(e) => eprintln!("Invalid URL: {e}"),
@@ -661,13 +663,13 @@ pub(super) fn handle_history_action(app: &mut App, action: &elidex_script_sessio
 /// Per the History API spec, `pushState`/`replaceState` must not change the
 /// origin. Returns `None` if the URL is cross-origin or cannot be parsed.
 /// If `url_str` is `None`, returns the current URL (no URL change).
-fn resolve_state_url(base: Option<&url::Url>, url_str: Option<&str>) -> Option<url::Url> {
+fn resolve_state_url(document_url: Option<&url::Url>, url_str: Option<&str>) -> Option<url::Url> {
     let Some(url_str) = url_str else {
-        return base.cloned();
+        return document_url.cloned();
     };
-    let resolved = resolve_nav_url(base, url_str)?;
+    let resolved = resolve_nav_url(url_str)?;
     // Same-origin check: scheme + host + port must match.
-    if let Some(current) = base {
+    if let Some(current) = document_url {
         if current.origin() != resolved.origin() {
             eprintln!(
                 "SecurityError: pushState/replaceState URL {} has different origin than {}",
@@ -741,20 +743,19 @@ fn apply_state_change(
 /// rather than navigating. Allowing them would bypass security boundaries.
 pub(crate) const BLOCKED_NAV_SCHEMES: &[&str] = &["javascript", "vbscript"];
 
-/// Resolve a navigation URL string against the current page URL.
+/// Parse a navigation URL that the VM gives. The VM resolved it at the step of the call
+/// that asked for it, so there is no base here.
 ///
 /// Returns `None` if the URL cannot be parsed or has a blocked scheme
 /// (e.g. `javascript:`, `vbscript:`).
-pub(crate) fn resolve_nav_url(base: Option<&url::Url>, url_str: &str) -> Option<url::Url> {
-    parse_nav_url(base, url_str).filter(nav_scheme_allowed)
+pub(crate) fn resolve_nav_url(url_str: &str) -> Option<url::Url> {
+    url::Url::parse(url_str).ok().filter(nav_scheme_allowed)
 }
 
-/// Parse a navigation URL string against the current page URL.
-pub(crate) fn parse_nav_url(base: Option<&url::Url>, url_str: &str) -> Option<url::Url> {
-    match base {
-        Some(base_url) => base_url.join(url_str).ok(),
-        None => url::Url::parse(url_str).ok(),
-    }
+/// Parse the reference of a link or of a form's action against `base`, the base URL of
+/// its document (HTML §4.6.5, §4.10.22.3).
+pub(crate) fn parse_nav_url(base: &url::Url, reference: &str) -> Option<url::Url> {
+    base.join(reference).ok()
 }
 
 /// Whether the shell navigates to the scheme of `url`. Logs a refusal.

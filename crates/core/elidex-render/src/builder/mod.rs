@@ -47,7 +47,7 @@ pub use backgrounds::{BackgroundSite, BackgroundUse, BackgroundUses};
 pub(super) use bidi::bidi_visual_order;
 pub use form::{text_field_caret, text_field_position_at, FieldCaret};
 pub(super) use glyph::{families_as_refs, place_glyphs_vertical};
-pub(super) use inline::{emit_inline_run, StyledTextSegment};
+pub(super) use inline::{emit_inline_runs, StyledTextSegment};
 pub use paged::{build_paged_display_lists, build_paged_display_lists_interleaved};
 pub(super) use paint::{
     emit_background, emit_borders, emit_list_marker_with_counter, find_nearest_layout_box,

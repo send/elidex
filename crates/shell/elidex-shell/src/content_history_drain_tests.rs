@@ -41,9 +41,10 @@ use super::test_support::{
 use super::ContentState;
 use crate::ipc::ContentToBrowser;
 
+/// The action that the VM gives for a `pushState` to `path`: its URL is resolved.
 fn push_state(path: &str) -> HistoryAction {
     HistoryAction::PushState {
-        url: Some(path.to_string()),
+        url: Some(base().join(path).unwrap().into()),
         title: String::new(),
         serialized_state: None,
     }

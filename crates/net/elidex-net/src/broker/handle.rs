@@ -474,6 +474,17 @@ impl NetworkHandle {
     /// registration ends, the registry settles outstanding fetches,
     /// including requests the broker has not read yet.
     pub fn fetch_async(&self, request: Request) -> FetchId {
+        self.start_fetch(request, false)
+    }
+
+    /// Observe consumption of an explicit HTTP body via [`Self::visit_fetch_updates`].
+    /// An empty body completes at handoff. This does not imply peer acceptance.
+    #[must_use]
+    pub fn fetch_async_with_upload(&self, request: Request) -> FetchId {
+        self.start_fetch(request, true)
+    }
+
+    fn start_fetch(&self, request: Request, observe: bool) -> FetchId {
         let fetch_id = FetchId::next();
 
         #[cfg(feature = "test-hooks")]
@@ -507,13 +518,17 @@ impl NetworkHandle {
             return fetch_id;
         }
 
-        self.submit_async(fetch_id, request);
+        self.submit_async(fetch_id, request, observe);
         fetch_id
     }
 
-    fn submit_async(&self, fetch_id: FetchId, request: Request) {
+    fn submit_async(&self, fetch_id: FetchId, request: Request, observe: bool) {
         let submit = || {
-            self.pending.reserve(fetch_id);
+            if observe {
+                self.pending.reserve_upload(fetch_id, request.body.len());
+            } else {
+                self.pending.reserve(fetch_id);
+            }
             self.request_tx
                 .send(BrokerRequest::Fetch(fetch_id, request))
         };
@@ -862,7 +877,7 @@ mod ordering_tests {
         assert!(!handle.check_unregistered());
         root.end();
         let second = FetchId::next();
-        handle.submit_async(second, Request::default());
+        handle.submit_async(second, Request::default(), false);
         // Join the broker in case it claimed the outbox while sending the marker.
         broker.shutdown();
         let replies = handle.drain_fetch_responses_only();

@@ -1,8 +1,11 @@
 //! Form control interaction: checkbox toggle, label click, and event dispatch.
 
 use elidex_ecs::Entity;
+use elidex_navigation::DrainCoordinator;
 use elidex_plugin::{EventPayload, MouseEventInit};
-use elidex_script_session::{DispatchEvent, HostDriver};
+use elidex_script_session::{DispatchEvent, HostDriver, NavigationType};
+
+use crate::app::navigation::{nav_scheme_allowed, parse_nav_url};
 
 use super::focus::set_focus;
 use super::ContentState;
@@ -176,40 +179,31 @@ fn navigate_submission(
     enctype: &str,
     data: &[elidex_form::FormDataEntry],
 ) {
-    // The VM's URL: a `pushState` of a listener of this submission changes it at
-    // once, the shell's copy only when the history work is drained.
     let Some(document_url) = state.pipeline.runtime.current_url() else {
         return;
     };
-    // §4.10.22.3 step 13: empty action → the document's URL.
+    // §4.10.22.3 step 13: empty action → the document's URL. Step 14 parses any other
+    // one relative to the form's document.
     let action = if action.is_empty() {
-        document_url.as_str()
+        Some(document_url)
     } else {
-        action
+        parse_nav_url(&state.pipeline.api_base_url(), action)
     };
-    if let Some(target_url) = build_submission_url(&document_url, method, data, action) {
-        execute_submission(state, method, enctype, data, &target_url);
-    }
-}
-
-/// Resolve and build the submission target URL.
-///
-/// HTML §4.10.22.3 "Mutate action URL": GET replaces the query, also with an empty one.
-/// "Submit as entity body": POST goes to the action as it is. Both keep the fragment.
-fn build_submission_url(
-    document_url: &url::Url,
-    method: &str,
-    data: &[elidex_form::FormDataEntry],
-    action: &str,
-) -> Option<url::Url> {
-    let mut url = crate::app::navigation::resolve_nav_url(Some(document_url), action)?;
+    let Some(mut target_url) = action.filter(nav_scheme_allowed) else {
+        return;
+    };
+    // "Mutate action URL": GET replaces the query, also with an empty one. "Submit as
+    // entity body": POST goes to the action as it is. Both keep the fragment.
     if method == "get" {
-        url.set_query(Some(&elidex_form::encode_form_urlencoded(data)));
+        target_url.set_query(Some(&elidex_form::encode_form_urlencoded(data)));
     }
-    Some(url)
+    execute_submission(state, method, enctype, data, &target_url);
 }
 
 /// Execute the form submission (navigate with GET or POST).
+///
+/// The request and its history handling are decided here, before anything else of the turn
+/// runs. Only the navigation comes after the history updates of the listeners.
 fn execute_submission(
     state: &mut ContentState,
     method: &str,
@@ -219,38 +213,47 @@ fn execute_submission(
 ) {
     // §4.10.22.3 steps 24 and 25.
     let pipeline = &state.pipeline;
-    let cursor_op = if pipeline.dom.is_completely_loaded(pipeline.document) {
-        super::navigation::HistoryCursorOp::Push
+    let requested = if pipeline.dom.is_completely_loaded(pipeline.document) {
+        NavigationType::Push
     } else {
-        super::navigation::HistoryCursorOp::Replace
+        NavigationType::Replace
     };
-    if method == "get" {
-        super::navigation::handle_navigate(state, target_url, cursor_op, None);
-    } else if method == "post" {
-        if enctype == "multipart/form-data" {
-            tracing::warn!(
+    let cursor_op = super::navigation::HistoryCursorOp::for_request(
+        requested,
+        target_url,
+        pipeline.runtime.current_url().as_ref(),
+    );
+    let request = match method {
+        "get" => None,
+        "post" => {
+            if enctype == "multipart/form-data" {
+                tracing::warn!(
+                    url = %elidex_net::display_url(target_url),
+                    "multipart/form-data enctype not yet supported, falling back to urlencoded"
+                );
+            }
+            let encoded = elidex_form::encode_form_urlencoded(data);
+            tracing::debug!(
                 url = %elidex_net::display_url(target_url),
-                "multipart/form-data enctype not yet supported, falling back to urlencoded"
+                entries = data.len(),
+                "POST form submission"
             );
+            Some(elidex_net::Request {
+                method: "POST".to_string(),
+                url: target_url.clone(),
+                headers: vec![(
+                    "Content-Type".to_string(),
+                    "application/x-www-form-urlencoded".to_string(),
+                )],
+                body: bytes::Bytes::from(encoded),
+                ..Default::default()
+            })
         }
-        let encoded = elidex_form::encode_form_urlencoded(data);
-        tracing::debug!(
-            url = %elidex_net::display_url(target_url),
-            entries = data.len(),
-            "POST form submission"
-        );
-        let request = elidex_net::Request {
-            method: "POST".to_string(),
-            url: target_url.clone(),
-            headers: vec![(
-                "Content-Type".to_string(),
-                "application/x-www-form-urlencoded".to_string(),
-            )],
-            body: bytes::Bytes::from(encoded),
-            ..Default::default()
-        };
-        super::navigation::handle_navigate(state, target_url, cursor_op, Some(request));
-    }
+        _ => return,
+    };
+    DrainCoordinator::navigate_after_updates(state, |state| {
+        super::navigation::handle_navigate(state, target_url, cursor_op, request)
+    });
 }
 
 /// Reset button path. HTML §4.10.23 fires a bubbling, cancelable reset

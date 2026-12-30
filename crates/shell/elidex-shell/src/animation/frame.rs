@@ -273,10 +273,14 @@ impl PipelineResult {
                 .is_ok_and(|queue| !queue.pending.is_empty())
     }
 
-    pub(crate) fn advance_animation_frame(&mut self, now: std::time::Instant) -> bool {
+    /// Move the timeline of this document to `now` and send the animation events that are
+    /// due. `None`: the timeline took no sample, because the document is hidden or was never
+    /// rendered, or `now` is not later than its last sample. `Some`: it took one, and
+    /// whether the document has to be painted for it.
+    pub(crate) fn advance_animation_frame(&mut self, now: std::time::Instant) -> Option<bool> {
         // HTML update the rendering, step 3 excludes hidden documents before step 11.
         if !self.is_visible() {
-            return false;
+            return None;
         }
         let time = self
             .dom
@@ -286,10 +290,7 @@ impl PipelineResult {
             .and_then(|mut timeline| {
                 timeline.sample_frame(now)?;
                 timeline.current_time()
-            });
-        let Some(time) = time else {
-            return false;
-        };
+            })?;
         let running = self.has_running_animations();
         self.produce_animation_events(time);
         #[cfg(test)]
@@ -326,7 +327,7 @@ impl PipelineResult {
         for record in &events {
             dispatch_anim_event(record.target, &record.event, self);
         }
-        running || !events.is_empty()
+        Some(running || !events.is_empty())
     }
 
     pub(super) fn produce_animation_events(&mut self, time: f64) {
@@ -398,7 +399,7 @@ pub(crate) fn initialize_document_animations(result: &mut PipelineResult) {
     result.dom.set_before_despawn(prepare_effect_destruction);
     let mut timeline =
         elidex_css_anim::timeline::DocumentTimeline::new(result.runtime.time_origin());
-    timeline.sample_frame(std::time::Instant::now());
+    timeline.sample_frame(crate::content::frame_clock::now());
     result
         .dom
         .world_mut()
