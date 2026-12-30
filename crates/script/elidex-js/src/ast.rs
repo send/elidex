@@ -22,6 +22,9 @@ pub struct Program {
     pub interner: StringInterner,
     /// Pre-interned atoms for frequently used names.
     pub atoms: WellKnownAtoms,
+    /// Whether the top level of a module has an `await` or a `for await`
+    /// (`HasTLA`, §16.2.1.7.1). False for a script.
+    pub has_top_level_await: bool,
 }
 
 /// Script or Module.

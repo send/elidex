@@ -79,8 +79,9 @@ impl Parser<'_> {
         // for await (x of y) — async iteration (also allowed at module top-level per ES2022)
         // B2: not allowed inside sync functions even in module mode
         let is_await =
-            self.at_contextual_atom(self.atoms.r#await) && self.context.await_is_keyword();
+            self.at_contextual_atom(self.atoms.r#await) && self.context.code.grammar.awaits;
         if is_await {
+            self.note_await(self.span());
             self.advance();
         }
 
@@ -319,7 +320,7 @@ impl Parser<'_> {
 
     pub(super) fn parse_return_statement(&mut self) -> NodeId<Stmt> {
         let start = self.span();
-        if !self.context.in_function {
+        if !self.context.code.grammar.returns {
             self.error(
                 JsParseErrorKind::IllegalReturn,
                 "'return' outside function".into(),
