@@ -603,9 +603,9 @@ mod image_deadlines;
 async fn request_preflight_delivery() {
     use crate::preflight_integration_tests::{cors_reply, spawn_scripted_server, test_client};
     let options = cors_reply("204 No Content", "");
-    let post = cors_reply("200 OK", "");
+    let success = cors_reply("200 OK", "");
     let (port, recorded) =
-        spawn_scripted_server(vec![options.clone(), post.clone(), options, post]).await;
+        spawn_scripted_server(vec![options.clone(), success.clone(), options, success]).await;
     let broker = spawn_network_process(test_client());
     let requester = broker.create_renderer_handle();
     for _ in 0..2 {
@@ -625,7 +625,7 @@ async fn request_preflight_delivery() {
     broker.shutdown();
     let wire = recorded.lock().unwrap();
     assert_eq!(wire.len(), 4);
-    for pair in wire.chunks_exact(2) {
+    for pair in wire.as_chunks::<2>().0 {
         assert!(pair[0].starts_with("OPTIONS "));
         assert!(pair[1].starts_with("POST "));
         assert!(pair[1].ends_with("\r\n\r\ndata"));
