@@ -962,7 +962,7 @@ pub(crate) fn settle_before_paint(result: &mut PipelineResult) {
     // frame fires nothing (no holder, or a focusable one). Every pipeline
     // funnels through this function, so the parent document, in-process iframes
     // (`content::iframe::render::render_frames`) and OOP iframes
-    // (`content::iframe::thread::iframe_thread_main`) each run their own fixup.
+    // (`content::iframe::thread::FrameThread`) each run their own fixup.
     //
     // Position: after this frame's observer delivery above, so a
     // `MutationObserver` callback for the frame's earlier mutations sees the

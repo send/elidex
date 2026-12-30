@@ -380,13 +380,19 @@ fn idle_time_midpoint_publication_and_reentry_share_the_document_clock() {
         "",
     );
     let origin = clock(&mut p);
-    assert!(!p.advance_animation_frame(origin + Duration::from_secs(3)));
+    assert_eq!(
+        p.advance_animation_frame(origin + Duration::from_secs(3)),
+        Some(false)
+    );
     eval(&mut p, "var t=document.getElementById('t'); t.setAttribute('class','run'); t.setAttribute('trace',''); t.addEventListener('animationstart',()=>{t.setAttribute('trace',t.getAttribute('trace')+'s')}); t.addEventListener('animationiteration',()=>{t.setAttribute('trace',t.getAttribute('trace')+'i')}); t.addEventListener('animationend',()=>{t.setAttribute('trace',t.getAttribute('trace')+'e')});");
     re_render(&mut p);
     let target = p.dom.query_by_tag("div")[0];
     let frame = origin + Duration::from_millis(4500);
-    assert!(p.advance_animation_frame(origin + Duration::from_millis(3500)));
-    assert!(p.advance_animation_frame(frame));
+    assert_eq!(
+        p.advance_animation_frame(origin + Duration::from_millis(3500)),
+        Some(true)
+    );
+    assert_eq!(p.advance_animation_frame(frame), Some(true));
     eval(&mut p, "var t=document.getElementById('t'); var trace=t.getAttribute('trace'); if(trace!=='si') throw Error(trace); new MutationObserver(records=>{document.body.setAttribute('operations',records.map(r=>r.attributeName).join(','))}).observe(t,{attributes:true,attributeFilter:['data-first','title']}); t.setAttribute('data-first','1'); t.setAttribute('title','sample'); if(t.getAttribute('title')!=='sample') throw Error('not synchronous');");
     assert_eq!(p.dom.get_attribute(target, "title"), Some("sample".into()));
     re_render(&mut p);
@@ -412,8 +418,11 @@ fn idle_time_midpoint_publication_and_reentry_share_the_document_clock() {
         p.dom.world().get::<&ComputedStyle>(target).unwrap().opacity,
         0.5
     );
-    assert!(!p.advance_animation_frame(frame));
-    assert!(p.advance_animation_frame(origin + Duration::from_secs(5)));
+    assert_eq!(p.advance_animation_frame(frame), None);
+    assert_eq!(
+        p.advance_animation_frame(origin + Duration::from_secs(5)),
+        Some(true)
+    );
     eval(&mut p, "var t=document.getElementById('t'); var trace=t.getAttribute('trace'); if(trace!=='sie') throw Error(trace);");
 }
 
@@ -452,7 +461,10 @@ fn direct_and_subtree_destruction_deliver_original_generation_once() {
         assert!(p.dom.append_child(body, replacement));
         p.dom.set_attribute(replacement, "id", "replacement");
         eval(&mut p, "var r=document.getElementById('replacement'); for(const kind of ['transitioncancel','animationcancel']) r.addEventListener(kind,()=>r.setAttribute('delivered','yes'));");
-        assert!(p.advance_animation_frame(origin + Duration::from_secs(1)));
+        assert_eq!(
+            p.advance_animation_frame(origin + Duration::from_secs(1)),
+            Some(true)
+        );
         let events = frames(&p);
         assert_eq!(events.len(), 2);
         assert!(
@@ -621,7 +633,10 @@ fn selected_document_ticks_and_publishes_only_its_own_targets() {
     capture_before_change(&mut p.dom, first);
     let before = take_before_change(&mut p.dom, first);
     sync_css_animations(&mut p, &before);
-    assert!(p.advance_animation_frame(origin + Duration::from_millis(500)));
+    assert_eq!(
+        p.advance_animation_frame(origin + Duration::from_millis(500)),
+        Some(true)
+    );
     assert!(p
         .dom
         .world()
@@ -731,7 +746,10 @@ fn rejection_at_the_frame_checkpoint_is_reported_by_the_next_task_run() {
     let origin = clock(&mut p);
     eval(&mut p, "var m=document.querySelector('main'); globalThis.setup=()=>{Promise.reject(1);queueMicrotask(()=>m.setAttribute('checkpoint','1'))}; window.addEventListener('unhandledrejection',e=>{e.preventDefault();m.setAttribute('reported','1')});");
     p.after_animation_production(call_setup_function);
-    assert!(!p.advance_animation_frame(origin + Duration::from_millis(16)));
+    assert_eq!(
+        p.advance_animation_frame(origin + Duration::from_millis(16)),
+        Some(false)
+    );
     let m = p.dom.query_by_tag("main")[0];
     assert_eq!(p.dom.get_attribute(m, "checkpoint"), Some("1".into()));
     assert_eq!(p.dom.get_attribute(m, "reported"), None, "a later task");
@@ -767,7 +785,7 @@ fn checkpoint_production_joins_snapshot_and_listener_production_waits_for_next_f
     p.dom.set_before_despawn(capture);
     p.after_animation_production(call_setup_function);
     let end = origin + Duration::from_secs(1);
-    assert!(p.advance_animation_frame(end));
+    assert_eq!(p.advance_animation_frame(end), Some(true));
     let first = frames(&p);
     assert_eq!(
         first.len(),
@@ -776,8 +794,11 @@ fn checkpoint_production_joins_snapshot_and_listener_production_waits_for_next_f
     );
     let t = p.dom.query_by_tag("main")[0];
     assert_eq!(p.dom.get_attribute(t, "ended"), Some("1".into()));
-    assert!(!p.advance_animation_frame(end));
-    assert!(p.advance_animation_frame(end + Duration::from_millis(10)));
+    assert_eq!(p.advance_animation_frame(end), None);
+    assert_eq!(
+        p.advance_animation_frame(end + Duration::from_millis(10)),
+        Some(true)
+    );
     let next = frames(&p);
     assert_eq!(
         next.len(),
@@ -1057,7 +1078,10 @@ fn document_initialization_preserves_a_running_clock_and_clear_is_scoped() {
         .is_err());
     assert_eq!(identity(&pipeline), original);
     pipeline.document = first;
-    assert!(pipeline.advance_animation_frame(origin + Duration::from_secs(4)));
+    assert_eq!(
+        pipeline.advance_animation_frame(origin + Duration::from_secs(4)),
+        Some(true)
+    );
     assert_eq!(
         pipeline
             .dom
@@ -1102,7 +1126,10 @@ fn completed_transition_stays_complete_across_publication() {
         p.dom.world().get::<&ComputedStyle>(target).unwrap().opacity,
         0.0
     );
-    assert!(!p.advance_animation_frame(origin + Duration::from_secs(2)));
+    assert_eq!(
+        p.advance_animation_frame(origin + Duration::from_secs(2)),
+        Some(false)
+    );
     p.dom.remove_attribute(target, "class");
     re_render(&mut p);
     assert!(p.has_running_animations());

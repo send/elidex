@@ -625,8 +625,7 @@ fn hidden_repaint_keeps_page_timer_script_and_ipc_running() {
     browser
         .send(BrowserToContent::VisibilityChanged { visible: false })
         .unwrap();
-    let mut last_frame = std::time::Instant::now();
-    assert!(super::event_loop::pump_turn(&mut state, &mut last_frame).is_continue());
+    assert!(super::event_loop::pump_turn(&mut state).is_continue());
     assert!(!state.system_visible);
     super::test_support::drain_browser(&browser);
     let result = state.pipeline.eval_script(
@@ -637,7 +636,7 @@ fn hidden_repaint_keeps_page_timer_script_and_ipc_running() {
         if state.pipeline.runtime.next_timer_deadline().is_none() {
             break;
         }
-        assert!(super::event_loop::pump_turn(&mut state, &mut last_frame).is_continue());
+        assert!(super::event_loop::pump_turn(&mut state).is_continue());
     }
     assert_eq!(
         probe_attr(&state.pipeline, "probe", "data-fired").as_deref(),

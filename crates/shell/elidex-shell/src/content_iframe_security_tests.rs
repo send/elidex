@@ -726,7 +726,7 @@ fn hidden_parent_updates_child_visibility_and_suppresses_animation() {
             crate::ipc::BrowserToContent::VisibilityChanged { visible },
             &mut state,
         );
-        super::iframe::advance_document_animation_frames(&mut state, std::time::Instant::now());
+        super::iframe::run_document_frames(&mut state, std::time::Instant::now());
         let child = &in_process_entry(&state).pipeline;
         assert_eq!(child.is_visible(), visible);
         assert_eq!(probe_attr(child, "x", "visibility-event"), None);

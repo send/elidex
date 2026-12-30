@@ -93,12 +93,12 @@ async fn send_hop(
     tainted: bool,
     allow_credentials: bool,
     cancel: Option<&crate::CancelHandle>,
-    image: Option<&mut crate::pool::WaitBudget>,
+    hop: crate::upload::Hop<'_>,
 ) -> Result<Response, NetError> {
     // Fetch §4.6 steps 8.3–4. Select the connection for this hop.
     let include = allow_credentials
         && crate::include_credentials(original, request.origin.as_ref(), &request.url, tainted);
-    transport.send_timed(request, cancel, include, image).await
+    transport.send_observed(request, cancel, include, hop).await
 }
 
 /// Follow redirects for a request, returning the final response.
@@ -140,7 +140,7 @@ pub async fn follow_redirects(
         max_redirects,
         cancel,
         allow_credentials,
-        None,
+        crate::upload::Hop::default(),
     )
     .await?;
     cors.check(&response)?;
@@ -153,7 +153,7 @@ pub(crate) async fn follow_timed(
     max_redirects: u32,
     cancel: Option<&crate::CancelHandle>,
     allow_credentials: bool,
-    mut image: Option<&mut crate::pool::WaitBudget>,
+    mut hop: crate::upload::Hop<'_>,
 ) -> Result<(Response, CredentialsMode, CorsState), NetError> {
     let skip_ssrf = transport.config().allow_private_ips;
     let mut redirects = 0u32;
@@ -168,7 +168,14 @@ pub(crate) async fn follow_timed(
 
     let mut response = loop {
         state.attach(&mut request);
-        preflight_hop(transport, &request, &state, cancel, image.as_deref_mut()).await?;
+        preflight_hop(
+            transport,
+            &request,
+            &state,
+            cancel,
+            hop.image.as_deref_mut(),
+        )
+        .await?;
         let response = send_hop(
             transport,
             &request,
@@ -176,7 +183,10 @@ pub(crate) async fn follow_timed(
             tainted,
             allow_credentials,
             cancel,
-            image.as_deref_mut(),
+            crate::upload::Hop {
+                image: hop.image.as_deref_mut(),
+                upload: hop.upload,
+            },
         )
         .await?;
 
@@ -217,7 +227,8 @@ pub(crate) async fn follow_timed(
             .filter(|_| state.origin.is_some())
             .map(|source| (source, state.cors));
         let crosses = check_next_hop(&request, cors, &mut next_url)?;
-        let (method, body, headers) = prepare_next_hop_request(&request, &response, &next_url);
+        let (method, body, headers) =
+            prepare_next_hop_request(&request, &response, &next_url, &mut hop.upload);
         let wire_credentials = match (request.mode, crosses, request.credentials) {
             (RequestMode::Cors, true, CredentialsMode::Include) => CredentialsMode::SameOrigin,
             _ => request.credentials,
@@ -355,10 +366,12 @@ fn prepare_next_hop_request(
     request: &Request,
     response: &Response,
     next_url: &url::Url,
+    upload: &mut Option<&crate::upload::Observer>,
 ) -> (String, Bytes, Vec<(String, String)>) {
     let changes_method = (matches!(response.status, 301 | 302) && request.method == "POST")
         || (response.status == 303 && !matches!(request.method.as_str(), "GET" | "HEAD"));
     let (method, body) = if changes_method {
+        *upload = None;
         ("GET".to_string(), Bytes::new())
     } else {
         (request.method.clone(), request.body.clone())

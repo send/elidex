@@ -27,7 +27,15 @@ async fn image_deadlines_six_slots_with_an_unrelated_request() {
             Box::pin(async {
                 let mut budget = crate::pool::WaitBudget::image(Instant::now().into_std());
                 transport
-                    .send_timed(&request, None, true, Some(&mut budget))
+                    .send_observed(
+                        &request,
+                        None,
+                        true,
+                        crate::upload::Hop {
+                            image: Some(&mut budget),
+                            upload: None,
+                        },
+                    )
                     .await
             })
         };
@@ -87,7 +95,15 @@ async fn image_deadlines_final_bytes_ready_at_expiry_win() {
     transport.pool.seed_http1(&request.url, io).await;
     let start = Instant::now();
     let mut budget = crate::pool::WaitBudget::image(start.into_std());
-    let mut pending = Box::pin(transport.send_timed(&request, None, true, Some(&mut budget)));
+    let mut pending = Box::pin(transport.send_observed(
+        &request,
+        None,
+        true,
+        crate::upload::Hop {
+            image: Some(&mut budget),
+            upload: None,
+        },
+    ));
     tokio::select! {
         result = &mut pending => panic!("{result:?}"),
         _ = head(&mut peer) => {}
@@ -131,7 +147,15 @@ async fn image_deadlines_retry_keeps_transfer_time_but_excludes_pool_wait() {
     };
     let start = Instant::now();
     let mut budget = crate::pool::WaitBudget::image(start.into_std());
-    let mut pending = Box::pin(transport.send_timed(&request, None, true, Some(&mut budget)));
+    let mut pending = Box::pin(transport.send_observed(
+        &request,
+        None,
+        true,
+        crate::upload::Hop {
+            image: Some(&mut budget),
+            upload: None,
+        },
+    ));
     assert!(pending.as_mut().now_or_never().is_none());
     assert_eq!(transport.waiting(), 1);
     advance(5 * SECOND).await;

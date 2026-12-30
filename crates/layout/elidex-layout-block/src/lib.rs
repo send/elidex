@@ -8,6 +8,7 @@ pub mod block;
 pub mod column_effects;
 pub mod content_alignment;
 mod dispatch;
+pub mod formatting;
 pub mod helpers;
 pub mod inline;
 pub mod intrinsic;

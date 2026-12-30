@@ -9,7 +9,7 @@ use elidex_plugin::{SandboxingFlagSet, SecurityOrigin};
 use elidex_script_session::HostDriver;
 
 use super::referrer::{compute_referrer, iframe_referrer_policy};
-use super::thread::iframe_thread_main;
+use super::thread::FrameThread;
 use super::types::{
     BrowserToIframe, IframeEntry, IframeHandle, IframeLoadContext, IframeToBrowser,
     InProcessIframe, OutOfProcessIframe,
@@ -454,13 +454,7 @@ pub(super) fn try_make_out_of_process_entry(
         oop_pipeline.runtime.install_window_routes(routes.clone());
         oop_pipeline.run_initial_scripts();
         let _ = iframe_chan.send(IframeToBrowser::DocumentLoaded(oop_pipeline.generation));
-        iframe_thread_main(
-            oop_pipeline,
-            &iframe_chan,
-            activation.visible,
-            &routes,
-            &parent_origin,
-        );
+        FrameThread::new(oop_pipeline, iframe_chan, routes, parent_origin).run();
     };
     let thread = super::spawn_frame(body)?;
 
@@ -468,6 +462,8 @@ pub(super) fn try_make_out_of_process_entry(
         handle: IframeHandle::OutOfProcess(OutOfProcessIframe {
             generation,
             needs_animation_frame: true,
+            frame_requested: None,
+            admitted: false,
             sent_viewport: viewport,
             channel: parent_chan,
             thread: Some(thread),

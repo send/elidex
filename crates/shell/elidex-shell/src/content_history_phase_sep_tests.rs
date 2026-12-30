@@ -444,14 +444,13 @@ fn pump_turn_applies_enqueued_traversal_on_a_later_turn() {
     seed_same_document_pair(&mut state); // [base, /a], cursor on /a → back() in-range
     state.page_changed();
     drain_browser(&browser);
-    let mut last_frame = std::time::Instant::now();
 
     // Turn N: deliver the click through the full pump. The top-drain runs FIRST on an
     // empty queue (no-op), THEN `handle_message` → `handle_click` enqueues the back().
     browser
         .send(BrowserToContent::MouseClick(click_at(50.0, 50.0)))
         .unwrap();
-    let flow = super::event_loop::pump_turn(&mut state, &mut last_frame);
+    let flow = super::event_loop::pump_turn(&mut state);
     assert!(flow.is_continue(), "a click turn continues the loop");
     assert!(
         state.traversal_queue().has_pending_traversal(),
@@ -471,7 +470,7 @@ fn pump_turn_applies_enqueued_traversal_on_a_later_turn() {
     // BEFORE the step-3 Phase-2 apply (plan §4 :49), so it would NOT apply the deferred
     // back() this turn.
     browser.send(BrowserToContent::CursorLeft).unwrap();
-    let flow = super::event_loop::pump_turn(&mut state, &mut last_frame);
+    let flow = super::event_loop::pump_turn(&mut state);
     assert!(flow.is_continue(), "a non-shutdown turn continues the loop");
     assert_eq!(
         state.nav_controller.current_url().map(url::Url::as_str),
@@ -523,8 +522,7 @@ fn pump_drains_popstate_staged_pushstate_this_turn() {
     // history or shutting down, so the bottom-of-turn Phase-1 drain is what must
     // pick up the staged pushState.
     browser.send(BrowserToContent::CursorLeft).unwrap();
-    let mut last_frame = std::time::Instant::now();
-    let flow = super::event_loop::pump_turn(&mut state, &mut last_frame);
+    let flow = super::event_loop::pump_turn(&mut state);
     assert!(
         flow.is_continue(),
         "a non-shutdown pump turn continues the loop"
@@ -579,8 +577,7 @@ fn pump_enqueues_popstate_staged_traversal_for_next_turn_not_same_turn() {
     // `history.back()` (in-range from /a). The bottom-of-turn Phase-1 drain ENQUEUES
     // it (does NOT apply it — I1).
     browser.send(BrowserToContent::CursorLeft).unwrap();
-    let mut last_frame = std::time::Instant::now();
-    let flow = super::event_loop::pump_turn(&mut state, &mut last_frame);
+    let flow = super::event_loop::pump_turn(&mut state);
     assert!(flow.is_continue());
     assert!(
         state.traversal_queue().has_pending_traversal(),
@@ -603,7 +600,7 @@ fn pump_enqueues_popstate_staged_traversal_for_next_turn_not_same_turn() {
     // stages a back() from `base` (out of range → a no-op that enqueues nothing), so
     // the loop self-terminates.
     browser.send(BrowserToContent::CursorLeft).unwrap();
-    let flow = super::event_loop::pump_turn(&mut state, &mut last_frame);
+    let flow = super::event_loop::pump_turn(&mut state);
     assert!(flow.is_continue());
     assert_eq!(
         state.nav_controller.current_url().map(url::Url::as_str),
@@ -717,8 +714,7 @@ fn interim_guard_buffered_nav_redelivers_on_later_pump_turn() {
     // A later pump turn re-delivers the buffered message through its single
     // buffer-first intake (step 1), dispatching it at step 4 after the (empty) Phase-2
     // apply. A same-document fragment nav signals no exit, so the turn Continues.
-    let mut last_frame = std::time::Instant::now();
-    let flow = super::event_loop::pump_turn(&mut state, &mut last_frame);
+    let flow = super::event_loop::pump_turn(&mut state);
     assert!(
         flow.is_continue(),
         "a buffered non-Shutdown nav re-delivered by the pump does not signal exit"
@@ -872,8 +868,7 @@ fn interim_guard_nested_shutdown_in_sw_wait_breaks_the_pump() {
         .unwrap();
     browser.send(BrowserToContent::Shutdown).unwrap();
 
-    let mut last_frame = std::time::Instant::now();
-    let flow = super::event_loop::pump_turn(&mut state, &mut last_frame);
+    let flow = super::event_loop::pump_turn(&mut state);
 
     assert!(
         flow.is_break(),

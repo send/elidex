@@ -29,6 +29,27 @@ pub(crate) enum Task {
 }
 
 impl VmInner {
+    // XHR §3.5.6 steps 11.7–8. Keep the last delivered position with its send.
+    pub(in crate::vm::host) fn receive_upload(
+        &mut self,
+        route: Route,
+        key: elidex_net::broker::FetchId,
+        progress: elidex_net::broker::UploadProgress,
+    ) {
+        if !self.owns_xhr(route) {
+            return;
+        }
+        if let Some(transfer) = self
+            .xhr
+            .get(route.target)
+            .routes
+            .get_mut(&route.send)
+            .filter(|t| t.key == Some(key))
+        {
+            transfer.upload = Some(progress);
+        }
+    }
+
     fn owns_xhr(&self, route: Route) -> bool {
         self.xhr
             .rows
@@ -159,6 +180,7 @@ impl VmInner {
             send,
             head: request.method == "HEAD",
         };
+        let observe_upload = request.body.is_some();
         let net = elidex_net::Request {
             method: request.method,
             url: request.url,
@@ -181,12 +203,19 @@ impl VmInner {
             },
         };
         let (req, meta) = fetch::prepare_delivery(&NativeContext::new_call(self), net)?;
-        let key = fetch::submit(self, req, meta, FetchDestination::Xhr(route));
+        let key = fetch::submit(
+            self,
+            req,
+            meta,
+            FetchDestination::Xhr(route),
+            observe_upload,
+        );
         let now = self.xhr.now();
         let timer = self.xhr.get(id).machine.submitted(send, now);
         self.xhr.get(id).routes.insert(
             send,
             Transfer {
+                upload: None,
                 key: Some(key),
                 order: None,
                 reading: false,

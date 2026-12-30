@@ -45,7 +45,7 @@ fn log(state: &ContentState) -> String {
 }
 
 fn turn(state: &mut ContentState) {
-    assert!(pump_turn(state, &mut Instant::now()).is_continue());
+    assert!(pump_turn(state).is_continue());
 }
 
 fn drain_frames(state: &mut ContentState) {
@@ -90,6 +90,8 @@ fn threaded_frame(state: &mut ContentState) -> (FrameEnd, crate::DocumentGenerat
         handle: IframeHandle::OutOfProcess(OutOfProcessIframe {
             generation,
             needs_animation_frame: false,
+            frame_requested: None,
+            admitted: false,
             sent_viewport: elidex_plugin::Size::ZERO,
             channel: parent,
             thread: None,
@@ -170,7 +172,7 @@ fn a_navigated_frame_loads_in_the_next_turn() {
         // Only the event that waits can shorten the wait.
         update_frame(&mut state);
         assert_eq!(
-            idle_wait_timeout(&mut state, Instant::now(), Instant::now()),
+            idle_wait_timeout(&mut state, Instant::now()),
             Duration::ZERO
         );
         turn(&mut state);
