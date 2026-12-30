@@ -525,7 +525,7 @@ fn content_thread_viewport_resize_updates_scroll() {
     handle.join().unwrap();
 }
 
-#[path = "content_tests/iframe_lifecycle.rs"]
+#[path = "content_tests/iframe_lifecycle_tests.rs"]
 mod iframe_lifecycle;
 
 /// C1 (F1): a pipeline built at a non-default viewport must seed BOTH the CSS
