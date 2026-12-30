@@ -1,12 +1,13 @@
 //! Inline content measurement (min/max content, segment widths).
 
 use elidex_ecs::Entity;
+use elidex_plugin::WhiteSpace;
 use elidex_text::{
     measure_on_axis, trim_mandatory_break, BreakOpportunity, FontDatabase, ShapeAxis,
     TextMeasureParams,
 };
 
-use super::{indent::Indents, kept_at_line_end, IndentLine, InlineItem};
+use super::{indent::Indents, IndentLine, InlineItem};
 use crate::IntrinsicSizes;
 
 /// A min-content piece or a max-content forced line. Accumulate signed
@@ -140,15 +141,19 @@ pub(crate) fn inline_content_sizes(
                     if want_min {
                         #[cfg(test)]
                         WORD_MEASURES.set(WORD_MEASURES.get() + 1);
-                        let kept = kept_at_line_end(shown, run.white_space);
-                        let trimmed = (!kept.is_empty()).then(|| width(kept));
+                        // What layout asks for at the end of a line, except that a line
+                        // advances by the spaces of `pre` there.
+                        let pre = run.white_space == WhiteSpace::Pre;
+                        let kept = shown.trim_end_matches(super::is_collapsible_space);
                         // Nothing follows on a piece that ends here: the rest has no use.
-                        let full = match trimmed {
-                            Some(trimmed) if soft || kept.len() == shown.len() => trimmed,
-                            None if soft => 0.,
-                            _ => width(shown),
+                        let used = if soft && !pre { kept } else { shown };
+                        let (full, trimmed) = measure_segment_widths(font_db, &params, used, axis);
+                        let at_end = if pre {
+                            Some(full)
+                        } else {
+                            (!kept.is_empty()).then_some(trimmed)
                         };
-                        piece.add(full, trimmed, occupies(shown));
+                        piece.add(full, at_end, occupies(shown));
                     }
                     if soft {
                         piece.finish(indents, false);
@@ -231,6 +236,8 @@ thread_local! {
     pub(super) static PACK_BYTES:std::cell::Cell<usize>=const{std::cell::Cell::new(0)};
     /// Calls of [`inline_content_sizes`] (plan §7.7 case 17).
     pub(crate) static MEASURE_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// The most that a line asked room for ([`super::pack`]), from the start of the line.
+    pub(crate) static ASKED: std::cell::Cell<f32> = const { std::cell::Cell::new(0.) };
     /// Pieces of text [`inline_content_sizes`] measures for min-content.
     pub(crate) static WORD_MEASURES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
