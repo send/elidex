@@ -258,6 +258,13 @@ fn the_last_message_of_a_closing_tab_is_read_before_the_tab_goes() {
         };
         let _ = endpoint.send(change);
     });
+    assert!(
+        matches!(
+            page.try_recv(),
+            Ok(BrowserToContent::VisibilityChanged { visible: false })
+        ),
+        "the new tab hides this one"
+    );
 
     app.request_close(closing.id, Instant::now());
     closing.end();
