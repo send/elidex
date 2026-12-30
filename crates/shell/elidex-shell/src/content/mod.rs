@@ -378,7 +378,10 @@ impl ContentState {
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn spawn_content_thread(
     channel: LocalChannel<ContentToBrowser, BrowserToContent>,
-    network_handle: elidex_net::broker::NetworkHandle,
+    (network_handle, navigation): (
+        elidex_net::broker::NetworkHandle,
+        Option<elidex_net::broker::RootNavigation>,
+    ),
     cookie_jar: std::sync::Arc<elidex_net::CookieJar>,
     web_storage: std::sync::Arc<elidex_storage_core::WebStorageManager>,
     html: String,
@@ -386,7 +389,8 @@ pub(crate) fn spawn_content_thread(
     viewport_cell: std::sync::Arc<crate::ipc::ViewportCell>,
     wake: crate::WakeHandle,
 ) -> JoinHandle<()> {
-    let channel = BrowserChannel::new(channel, wake);
+    let mut channel = BrowserChannel::new(channel, wake);
+    channel.navigation = navigation;
     elidex_plugin::spawn_script_thread(move || {
         content_thread_main(
             channel,
@@ -405,14 +409,18 @@ pub(crate) fn spawn_content_thread(
 /// Returns a `JoinHandle` for the thread.
 pub(crate) fn spawn_content_thread_url(
     channel: LocalChannel<ContentToBrowser, BrowserToContent>,
-    network_handle: elidex_net::broker::NetworkHandle,
+    (network_handle, navigation): (
+        elidex_net::broker::NetworkHandle,
+        Option<elidex_net::broker::RootNavigation>,
+    ),
     cookie_jar: std::sync::Arc<elidex_net::CookieJar>,
     web_storage: std::sync::Arc<elidex_storage_core::WebStorageManager>,
     url: url::Url,
     viewport_cell: std::sync::Arc<crate::ipc::ViewportCell>,
     wake: crate::WakeHandle,
 ) -> JoinHandle<()> {
-    let channel = BrowserChannel::new(channel, wake);
+    let mut channel = BrowserChannel::new(channel, wake);
+    channel.navigation = navigation;
     elidex_plugin::spawn_script_thread(move || {
         content_thread_main_url(
             channel,
@@ -430,13 +438,17 @@ pub(crate) fn spawn_content_thread_url(
 /// Renders a minimal "New Tab" page.
 pub(crate) fn spawn_content_thread_blank(
     channel: LocalChannel<ContentToBrowser, BrowserToContent>,
-    network_handle: elidex_net::broker::NetworkHandle,
+    (network_handle, navigation): (
+        elidex_net::broker::NetworkHandle,
+        Option<elidex_net::broker::RootNavigation>,
+    ),
     cookie_jar: std::sync::Arc<elidex_net::CookieJar>,
     web_storage: std::sync::Arc<elidex_storage_core::WebStorageManager>,
     viewport_cell: std::sync::Arc<crate::ipc::ViewportCell>,
     wake: crate::WakeHandle,
 ) -> JoinHandle<()> {
-    let channel = BrowserChannel::new(channel, wake);
+    let mut channel = BrowserChannel::new(channel, wake);
+    channel.navigation = navigation;
     elidex_plugin::spawn_script_thread(move || {
         content_thread_main(
             channel,
@@ -557,7 +569,7 @@ fn load_initial_document(
     if elidex_navigation::document_scheme(url) == elidex_navigation::DocumentScheme::NoDocument {
         return None;
     }
-    let accepted = elidex_navigation::receive_document(url, None, nh)
+    let accepted = elidex_navigation::receive_navigation(url, None, nh, channel.navigation)
         .and_then(|response| response.accept(elidex_navigation::Embedding::TopLevel))
         .transpose()?;
     let crate::document_activation::PublishedDocument {
@@ -739,6 +751,9 @@ mod worker_end_tests;
 
 #[cfg(test)]
 mod no_document_answer_tests;
+
+#[cfg(test)]
+mod base_element_tests;
 
 #[cfg(test)]
 mod iframe_about_base_url_tests;

@@ -206,7 +206,7 @@ pub(crate) struct PreEvalFrameInputs {
 /// What a URL is loaded into.
 pub(crate) enum UrlLoadTarget {
     /// A top-level document: URL-derived origin, unsandboxed, no framing check.
-    TopLevel,
+    TopLevel(Option<elidex_net::broker::RootNavigation>),
     /// The document of a frame with these facts.
     Framed(Box<PreEvalFrameInputs>),
 }
@@ -273,7 +273,7 @@ pub fn build_pipeline_from_url(
         url,
         viewport,
         DocumentActivation::new(true),
-        UrlLoadTarget::TopLevel,
+        UrlLoadTarget::TopLevel(None),
         web_storage,
     )
     .map(|candidate| candidate.map(|publish| publish()))
@@ -290,18 +290,21 @@ pub(crate) fn prepare_url_with_handle(
     cookie_jar: Arc<elidex_net::CookieJar>,
     web_storage: Option<Arc<elidex_storage_core::WebStorageManager>>,
 ) -> Result<Option<impl FnOnce() -> PipelineResult>, elidex_navigation::LoadError> {
-    let (embedding, sandbox_flags) = match &target {
-        UrlLoadTarget::TopLevel => (Embedding::TopLevel, SandboxingFlagSet::unsandboxed()),
-        UrlLoadTarget::Framed(inputs) => (inputs.embedding(), inputs.sandbox_flags),
+    let (embedding, sandbox_flags, navigation) = match &target {
+        UrlLoadTarget::TopLevel(key) => {
+            (Embedding::TopLevel, SandboxingFlagSet::unsandboxed(), *key)
+        }
+        UrlLoadTarget::Framed(inputs) => (inputs.embedding(), inputs.sandbox_flags, None),
     };
     let Some(accepted) =
-        elidex_navigation::receive_document(url, None, &network_handle)?.accept(embedding)?
+        elidex_navigation::receive_navigation(url, None, &network_handle, navigation)?
+            .accept(embedding)?
     else {
         return Ok(None);
     };
     Ok(Some(move || {
         let pre_eval_state = match target {
-            UrlLoadTarget::TopLevel => None,
+            UrlLoadTarget::TopLevel(_) => None,
             UrlLoadTarget::Framed(inputs) => Some(inputs.into_pre_eval_state(accepted.url())),
         };
         let (input, candidate) = DocumentInput::issue(&network_handle, accepted);
@@ -368,6 +371,12 @@ pub(crate) fn prepare_url_for_activation(
     // we create a temporary broker for standalone URL loading.
     let np = elidex_net::broker::spawn_network_process(elidex_net::NetClient::new());
     let network_handle = Rc::new(np.create_renderer_handle());
+    let target = match target {
+        UrlLoadTarget::TopLevel(_) => {
+            UrlLoadTarget::TopLevel(np.standalone_navigation(&network_handle))
+        }
+        framed @ UrlLoadTarget::Framed(_) => framed,
+    };
     let result = prepare_url_with_handle(
         url,
         viewport,

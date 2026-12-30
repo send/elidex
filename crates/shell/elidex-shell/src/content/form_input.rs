@@ -110,13 +110,18 @@ pub(super) fn handle_form_submit(state: &mut ContentState, target: Entity) {
     let Some(form_entity) = elidex_form::resolve_form_owner(&state.pipeline.dom, target) else {
         return;
     };
+    // §4.10.22.3 step 1.
+    if cannot_navigate(state, form_entity) {
+        return;
+    }
 
     // Dispatch the "submit" event on the form element.
     let mut submit_event = DispatchEvent::new("submit", form_entity);
     submit_event.cancelable = true;
     let prevented = state.pipeline.dispatch_event(&mut submit_event);
 
-    if prevented {
+    // §4.10.22.3 steps 5.8 and 5.9: a listener can have removed the form.
+    if prevented || cannot_navigate(state, form_entity) {
         return;
     }
 
@@ -153,6 +158,13 @@ pub(super) fn handle_form_submit(state: &mut ContentState, target: Entity) {
             }
         }
     }
+}
+
+/// Whether `form` cannot navigate (HTML §4.6.5): it is not connected, or not in the
+/// document that is shown.
+fn cannot_navigate(state: &ContentState, form: Entity) -> bool {
+    let pipeline = &state.pipeline;
+    !pipeline.dom.is_connected(form) || pipeline.dom.node_document(form) != Some(pipeline.document)
 }
 
 /// Navigate-branch submission (§4.10.22.3 steps 12+): resolve the action

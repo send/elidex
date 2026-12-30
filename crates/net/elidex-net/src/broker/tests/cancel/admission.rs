@@ -223,7 +223,7 @@ fn blocking_timeout_withdraws_a_queued_post() {
     };
     let id = FetchId::next();
     assert!(root
-        .submit_blocking(id, request, Duration::from_millis(100))
+        .submit_blocking(id, request, Duration::from_millis(100), None)
         .unwrap_err()
         .contains("timeout"));
     assert!(root.cancel_fetch(gate));
@@ -300,6 +300,7 @@ fn running_timeout_has_no_second_terminal_event() {
             request,
             None,
             Some(tx),
+            None,
             None,
         ))
         .unwrap();

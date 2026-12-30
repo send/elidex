@@ -9,7 +9,7 @@ pub(super) fn register(
     RequestSender,
     crossbeam_channel::Receiver<NetworkToRenderer>,
 ) {
-    register_with_work(state, client_id, Arc::default())
+    register_with_work(state, client_id, Arc::new(ClientWork::new(client_id)))
 }
 
 fn register_with_work(
@@ -43,11 +43,12 @@ fn fetch(sender: &RequestSender) -> FetchId {
 
 #[test]
 fn full_capacity_keeps_all_requests_for_client_turns() {
+    let (first_id, second_id) = (test_client_id(), test_client_id());
     let mut state = NetworkProcessState::new(2);
     // Occupy the workers without starting I/O, so all requests wait.
     state.active_workers = 2;
-    let (a, replies_a) = register(&mut state, 1);
-    let (b, replies_b) = register(&mut state, 2);
+    let (a, replies_a) = register(&mut state, first_id);
+    let (b, replies_b) = register(&mut state, second_id);
     let first = fetch(&a);
     let last = fetch(&a);
     let second = fetch(&b);
@@ -55,17 +56,21 @@ fn full_capacity_keeps_all_requests_for_client_turns() {
     let order: Vec<_> = std::iter::from_fn(|| state.waiting.pop())
         .map(|p| (p.client, p.id))
         .collect();
-    assert_eq!(order, [(1, first), (2, second), (1, last)]);
+    assert_eq!(
+        order,
+        [(first_id, first), (second_id, second), (first_id, last)]
+    );
     assert!(replies_a.is_empty());
     assert!(replies_b.is_empty());
 }
 
 #[test]
 fn connection_close_retires_only_its_own_receiver() {
+    let (first_id, second_id) = (test_client_id(), test_client_id());
     let mut state = NetworkProcessState::new(1);
     state.active_workers = 1;
-    let (a, replies) = register(&mut state, 1);
-    let (b, _live) = register(&mut state, 2);
+    let (a, replies) = register(&mut state, first_id);
+    let (b, _live) = register(&mut state, second_id);
     drop(a);
     let id = fetch(&b);
     state.drain_requests(&Arc::new(NetClient::default()));
@@ -73,39 +78,44 @@ fn connection_close_retires_only_its_own_receiver() {
         replies.try_recv(),
         Ok(NetworkToRenderer::RendererUnregistered)
     ));
-    assert!(!state.clients.contains_key(&1));
-    assert_eq!(state.waiting.ids(2).next(), Some(id));
+    assert!(!state.clients.contains_key(&first_id));
+    assert_eq!(state.waiting.ids(second_id).next(), Some(id));
 }
 
 #[test]
 fn connection_turn_budget_is_shared_and_includes_retired_requests() {
+    let (first_id, second_id) = (test_client_id(), test_client_id());
     let mut state = NetworkProcessState::new(1);
     state.active_workers = 1;
-    let (a, _old) = register(&mut state, 1);
-    let (b, _live) = register(&mut state, 2);
+    let (a, _old) = register(&mut state, first_id);
+    let (b, _live) = register(&mut state, second_id);
     for _ in 0..32 {
         fetch(&a);
         b.send(BrokerRequest::Message(RendererToNetwork::WebSocketClose(0)))
             .unwrap();
     }
     let id = fetch(&b);
-    state.handle_control(NetworkProcessControl::UnregisterRenderer { client_id: 1 });
+    state.handle_control(NetworkProcessControl::UnregisterRenderer {
+        client_id: first_id,
+    });
     let client = Arc::new(NetClient::default());
     state.drain_requests(&client);
     assert!(state.waiting.is_empty());
     state.drain_requests(&client);
-    assert_eq!(state.waiting.ids(2).next(), Some(id));
+    assert_eq!(state.waiting.ids(second_id).next(), Some(id));
 }
 
 #[test]
 fn retirement_removes_waiting_and_pending_requests_in_order() {
+    let (first_id, second_id) = (test_client_id(), test_client_id());
     let mut state = NetworkProcessState::new(4);
     state.active_workers = 4;
     let client = Arc::new(NetClient::default());
     let work = Arc::new(ClientWork::default());
-    let (a, _ra) = register_with_work(&mut state, 1, work.clone());
-    let (b, _rb) = register_with_work(&mut state, 2, work.clone());
-    let (other, _rc) = register(&mut state, 3);
+    let (a, _ra) = register_with_work(&mut state, first_id, work.clone());
+    let (b, _rb) = register_with_work(&mut state, second_id, work.clone());
+    let other_id = test_client_id();
+    let (other, _rc) = register(&mut state, other_id);
     fetch(&a);
     fetch(&b);
     state.drain_requests(&client);
@@ -117,7 +127,7 @@ fn retirement_removes_waiting_and_pending_requests_in_order() {
     }
     let second = fetch(&other);
     drop(work.detach());
-    for client_id in [1, 2] {
+    for client_id in [first_id, second_id] {
         state.handle_control(NetworkProcessControl::UnregisterRenderer { client_id });
     }
     state.handle_control(NetworkProcessControl::PruneRetired);
@@ -129,7 +139,7 @@ fn retirement_removes_waiting_and_pending_requests_in_order() {
     }
     let third = fetch(&other);
     state.drain_requests(&client);
-    let order: Vec<_> = state.waiting.ids(3).collect();
+    let order: Vec<_> = state.waiting.ids(other_id).collect();
     assert_eq!(order, [first, second, third]);
     assert!(state.requests.next().is_none());
 }
@@ -155,13 +165,14 @@ fn retired_client_declines_registration_without_a_receiver() {
 
 #[test]
 fn unregister_publishes_marker_before_retiring_inbox() {
+    let cid = test_client_id();
     let mut state = NetworkProcessState::new(1);
-    let (sender, _) = register(&mut state, 1);
+    let (sender, _) = register(&mut state, cid);
     // Wait for the real unregister path to offer the marker. A zero-capacity
     // channel keeps send blocked until recv, and ready does not consume it.
     let (tx, rx) = crossbeam_channel::bounded(0);
-    state.clients.get_mut(&1).unwrap().response_tx = tx.into();
-    let broker = std::thread::spawn(move || state.unregister_client(1));
+    state.clients.get_mut(&cid).unwrap().response_tx = tx.into();
+    let broker = std::thread::spawn(move || state.unregister_client(cid));
     let mut select = crossbeam_channel::Select::new();
     select.recv(&rx);
     select.ready_timeout(Duration::from_secs(5)).unwrap();
@@ -178,10 +189,11 @@ fn unregister_publishes_marker_before_retiring_inbox() {
 
 #[test]
 fn simultaneous_release_and_start_deadline_expire_exactly_once() {
+    let cid = test_client_id();
     let mut state = NetworkProcessState::new(1);
-    let (_sender, ordinary) = register(&mut state, 1);
+    let (_sender, ordinary) = register(&mut state, cid);
     let (tx, rx) = crate::broker::delivery::channel();
-    state.subscribers.insert(1, Arc::new(tx));
+    state.subscribers.insert(cid, Arc::new(tx));
     let id = FetchId::next();
     rx.reserve(id);
     let now = Instant::now();
@@ -189,7 +201,7 @@ fn simultaneous_release_and_start_deadline_expire_exactly_once() {
         blocking: None,
         image: None,
         charge: None,
-        client: 1,
+        client: cid,
         id,
         request: Request::default(),
         deadline: Some(now),
@@ -198,7 +210,7 @@ fn simultaneous_release_and_start_deadline_expire_exactly_once() {
     assert_eq!(state.parents, 0);
     state.expire_waiting(now);
     state.start_waiting_fetches(&Arc::new(NetClient::default()));
-    state.handle_cancel_fetch(1, id);
+    state.handle_cancel_fetch(cid, id);
     assert_eq!(state.active_workers, 0);
     assert!(matches!(rx.try_recv(),Ok(FetchEvent::NotStarted(actual)) if actual==id));
     assert!(rx.try_recv().is_err() && ordinary.is_empty());
@@ -238,6 +250,53 @@ fn cancellation_and_retirement_drop_all_deadline_entries() {
 }
 
 #[test]
+fn only_the_matching_root_can_enter_and_reuse_a_full_queue() {
+    use crate::broker::{issuer::Scope, registry::ClientRegistry};
+    let owner = Scope::new(ClientRegistry::default());
+    let root = owner.child();
+    let other = owner.child();
+    let navigation = root.standalone_navigation(&owner).unwrap();
+    let mut state = NetworkProcessState::new(1);
+    state.active_workers = 1;
+    let id = test_client_id();
+    let (_sender, replies) = register_with_work(
+        &mut state,
+        id,
+        Arc::new(ClientWork::new(navigation.tree_for_test())),
+    );
+    let client = Arc::new(NetClient::default());
+    let pending = || Pending {
+        blocking: None,
+        image: None,
+        charge: None,
+        client: id,
+        id: FetchId::next(),
+        request: Request::default(),
+        deadline: None,
+    };
+    for _ in 0..1024 {
+        state.waiting.push(pending());
+    }
+    for key in [None, other.standalone_navigation(&owner)] {
+        let item = pending();
+        let fetch = item.id;
+        state.enqueue(item, key, &client);
+        assert!(
+            matches!(replies.try_recv(), Ok(NetworkToRenderer::FetchResponse(k, Err(_))) if k == fetch)
+        );
+    }
+    for _ in 0..2 {
+        let item = pending();
+        let fetch = item.id;
+        state.enqueue(item, Some(navigation), &client);
+        assert!(state.waiting.contains(id, fetch));
+        assert_eq!(state.waiting.len(), 1025);
+        state.handle_cancel_fetch(id, fetch);
+        assert_eq!(state.waiting.len(), 1024);
+    }
+}
+
+#[test]
 fn waiting_limits_are_per_client_and_release_on_removal() {
     let mut state = NetworkProcessState::new(1);
     state.active_workers = 1;
@@ -260,28 +319,28 @@ fn waiting_limits_are_per_client_and_release_on_removal() {
         deadline: None,
     };
     for _ in 0..1024 {
-        state.enqueue(pending(first, bytes::Bytes::new()), &client);
+        state.enqueue(pending(first, bytes::Bytes::new()), None, &client);
     }
     let mut late = pending(first, bytes::Bytes::new());
     late.deadline = Some(Instant::now());
-    state.enqueue(late, &client);
+    state.enqueue(late, None, &client);
     assert!(ordinary.is_empty());
     let excess = pending(first, bytes::Bytes::new());
     let count_id = excess.id;
-    state.enqueue(excess, &client);
+    state.enqueue(excess, None, &client);
     let big = pending(second, bytes::Bytes::from(vec![0; 64 * 1024 * 1024 + 1]));
     let big_id = big.id;
-    state.enqueue(big, &client);
+    state.enqueue(big, None, &client);
     let mut late = pending(second, bytes::Bytes::new());
     let late_id = late.id;
     rx.reserve(late_id);
     late.deadline = Some(Instant::now());
-    state.enqueue(late, &client);
+    state.enqueue(late, None, &client);
     assert!(matches!(rx.try_recv(),Ok(FetchEvent::NotStarted(id)) if id == late_id));
     let excess = pending(second, bytes::Bytes::new());
     let body_id = excess.id;
     rx.reserve(body_id);
-    state.enqueue(excess, &client);
+    state.enqueue(excess, None, &client);
     assert!(
         matches!(ordinary.try_recv(),Ok(NetworkToRenderer::FetchResponse(id,Err(e))) if id==count_id && e == crate::broker::FetchFailure::Network("too many concurrent fetches".into()))
     );
@@ -291,7 +350,7 @@ fn waiting_limits_are_per_client_and_release_on_removal() {
     state.waiting.remove(second, big_id).unwrap();
     state.waiting.pop().unwrap();
     for cid in [first, second] {
-        state.enqueue(pending(cid, bytes::Bytes::new()), &client);
+        state.enqueue(pending(cid, bytes::Bytes::new()), None, &client);
     }
     assert_eq!(state.waiting.len(), 1025);
     assert!(ordinary.is_empty() && rx.try_recv().is_err());
@@ -301,15 +360,16 @@ fn waiting_limits_are_per_client_and_release_on_removal() {
 fn blocking_deadline_and_cancel_follow_broker_order() {
     let id = FetchId::next();
     for cancel_first in [false, true] {
+        let cid = test_client_id();
         let mut state = NetworkProcessState::new(1);
-        let (_sender, replies) = register(&mut state, 1);
+        let (_sender, replies) = register(&mut state, cid);
         let (tx, rx) = crossbeam_channel::bounded(1);
         state.active_workers = 1;
         state.waiting.push(Pending {
             blocking: Some(tx),
             image: None,
             charge: None,
-            client: 1,
+            client: cid,
             id,
             request: Request {
                 method: "POST".into(),
@@ -318,11 +378,11 @@ fn blocking_deadline_and_cancel_follow_broker_order() {
             deadline: Some(Instant::now()),
         });
         if cancel_first {
-            state.handle_cancel_fetch(1, id);
+            state.handle_cancel_fetch(cid, id);
         }
         state.active_workers = 0;
         state.start_waiting_fetches(&Arc::new(NetClient::default()));
-        state.handle_cancel_fetch(1, id);
+        state.handle_cancel_fetch(cid, id);
         assert_eq!(state.active_workers, 0);
         assert!(state.waiting.is_empty());
         let expected = if cancel_first {
@@ -342,10 +402,11 @@ fn first_broker_action_settles_a_waiting_subscription() {
     let id = FetchId::next();
     for retire in [false, true] {
         for cancel_first in [false, true] {
+            let cid = test_client_id();
             let mut state = NetworkProcessState::new(1);
-            let (_sender, _ordinary) = register(&mut state, 1);
+            let (_sender, _ordinary) = register(&mut state, cid);
             let (tx, rx) = crate::broker::delivery::channel();
-            state.subscribers.insert(1, Arc::new(tx));
+            state.subscribers.insert(cid, Arc::new(tx));
             // The smaller ID would arrive first if retirement relied
             // entirely on the disconnected receiver's ordered fallback.
             if retire {
@@ -357,20 +418,20 @@ fn first_broker_action_settles_a_waiting_subscription() {
                 blocking: None,
                 image: None,
                 charge: None,
-                client: 1,
+                client: cid,
                 id,
                 request: Request::default(),
                 deadline: Some(now),
             });
             if cancel_first {
-                state.handle_cancel_fetch(1, id);
+                state.handle_cancel_fetch(cid, id);
             }
             if retire {
-                state.unregister_client(1);
+                state.unregister_client(cid);
             } else {
                 state.expire_waiting(now);
             }
-            state.handle_cancel_fetch(1, id);
+            state.handle_cancel_fetch(cid, id);
             if cancel_first || retire {
                 assert!(
                     matches!(rx.try_recv(), Ok(FetchEvent::Response(actual, Err(e))) if actual == id && e == if cancel_first { crate::broker::FetchFailure::Cancelled } else { crate::broker::FetchFailure::Retired })
@@ -530,6 +591,7 @@ fn full_broker_resumes_in_client_order_after_retirement() {
             request: Request::default(),
             deadline: Some(deadline),
         },
+        None,
         &client,
     );
     assert!(state.waiting.contains(ids[4], expired));
@@ -573,6 +635,7 @@ fn retirement_aborts_an_unread_blocking_request() {
                     Request::default(),
                     None,
                     Some(tx),
+                    None,
                     None,
                 ))
                 .unwrap();

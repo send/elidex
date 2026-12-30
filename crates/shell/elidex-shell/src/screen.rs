@@ -13,15 +13,15 @@
 //! screen until something else changes. In tests, `check` runs the full pass on every
 //! reuse, whole or of the boxes alone, and compares.
 use super::{
-    screen_cascade, screen_sheets, AnimationEngine, EcsDom, EngineMode, Entity, FontDatabase,
-    PipelineResult, Size, ViewportOverflow,
+    legacy_ua_stylesheet, screen_cascade, screen_sheets, style_inputs, AnimationEngine, EcsDom,
+    EngineMode, Entity, FontDatabase, PipelineResult, Size, ViewportOverflow,
 };
 use elidex_css::media::MediaEnvironment;
 use elidex_css_anim::engine::ActiveAnimations;
 use elidex_custom_elements::CustomElementState;
 use elidex_ecs::{ElementState, IframeData, ImageData, ImageRef, LinkStylesheet};
 use elidex_form::{FormControlKind, FormControlState};
-use elidex_plugin::CssPropertyRegistry;
+use elidex_plugin::{ComputedStyle, CssPropertyRegistry};
 use std::sync::Arc;
 
 #[derive(Clone)]
@@ -205,6 +205,16 @@ impl Published {
     }
 }
 
+/// On the document: since the last pass of a frame, a style was answered from its path
+/// ([`Screen::style_path`]). An answer that ran a pass would have renewed every style, so a
+/// published one may be older than what script was told. Then every element answers from its
+/// path. A pass for boxes leaves it: it can style an element that script then changes.
+pub(super) struct AnsweredByPath;
+
+/// On the document: a style was answered for an element that no pass has laid out, so the
+/// boxes may be older than what script was told. Any pass takes it away.
+pub(super) struct BoxesOwed;
+
 /// Whether a pass laid out, or kept the boxes of the last publication.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[must_use = "a kept layout is for the check"]
@@ -245,6 +255,27 @@ impl Screen {
         Some(dom.world().get::<&Published>(self.document).ok()?.overflow)
     }
 
+    /// The styles that a pass would now give to the nodes from the document down to `target`,
+    /// animations left out, `target` last. The sheets are collected as for a pass.
+    pub fn style_path(
+        &self,
+        dom: &mut EcsDom,
+        target: Entity,
+    ) -> Option<Vec<(Entity, ComputedStyle)>> {
+        let sheets = screen_sheets(dom, self.document, &self.registry);
+        let refs: Vec<_> = sheets.iter().map(AsRef::as_ref).collect();
+        let legacy_ua = [legacy_ua_stylesheet()];
+        let inputs = style_inputs(
+            &refs,
+            &legacy_ua,
+            Some(&self.base),
+            self.viewport,
+            self.media,
+            self.mode,
+        );
+        elidex_style::resolve_style_path(dom, &inputs, target)
+    }
+
     pub fn begin(
         &self,
         dom: &mut EcsDom,
@@ -254,6 +285,10 @@ impl Screen {
         #[cfg(test)]
         check::SCREEN_PASSES.set(check::SCREEN_PASSES.get() + 1);
         let last = dom.world_mut().remove_one::<Published>(self.document).ok();
+        let _ = dom.world_mut().remove_one::<BoxesOwed>(self.document);
+        if duties == FrameDuties::Done {
+            let _ = dom.world_mut().remove_one::<AnsweredByPath>(self.document);
+        }
         let before = Inputs::read(dom, self.document);
         let sheets = screen_sheets(dom, self.document, &self.registry);
         animations.sync_stylesheets(&sheets, &self.media);
@@ -265,6 +300,10 @@ impl Screen {
             self.media,
             self.mode,
         );
+        #[cfg(test)]
+        if check::enabled() {
+            check::compare_paths(self, dom, 64);
+        }
         Pass {
             screen: self.clone(),
             last,
@@ -342,5 +381,7 @@ mod frame_reuse_tests;
 mod layout_keep_tests;
 #[cfg(test)]
 mod reuse_tests;
+#[cfg(test)]
+mod style_read_tests;
 #[cfg(test)]
 mod tests;

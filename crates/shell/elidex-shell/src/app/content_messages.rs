@@ -377,7 +377,7 @@ impl App {
                 let wake = Self::wake_or_noop(self.wake_proxy.as_ref());
                 let thread = crate::content::spawn_content_thread_url(
                     content_chan,
-                    nh,
+                    (nh, Some(network_root.navigation())),
                     jar,
                     web_storage,
                     url,
