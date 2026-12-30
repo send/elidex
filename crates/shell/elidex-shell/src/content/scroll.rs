@@ -6,7 +6,7 @@
 
 use std::sync::Arc;
 
-use elidex_ecs::{Attributes, EcsDom, Entity};
+use elidex_ecs::{EcsDom, ElementNameQuery, Entity};
 use elidex_plugin::{LayoutBox, Point, Vector};
 
 use super::ContentState;
@@ -222,11 +222,10 @@ fn find_indicated_element(dom: &EcsDom, root: Entity, fragment: &str) -> Option<
     }
     let mut result = None;
     dom.traverse_descendants(root, |entity| {
-        let is_named_anchor = dom.with_tag_name(entity, |t| t == Some("a"))
-            && dom
-                .world()
-                .get::<&Attributes>(entity)
-                .is_ok_and(|a| a.get("name").is_some_and(|name| name == fragment));
+        let is_named_anchor = dom.matches_element_name(entity, ElementNameQuery::Html("a"))
+            && dom.with_attribute(entity, "name", |name| {
+                name.is_some_and(|name| name == fragment)
+            });
         if is_named_anchor {
             result = Some(entity);
             return false;
@@ -282,9 +281,10 @@ fn inline_nearest(target_left: f32, target_width: f32, current_x: f32, viewport_
 
 #[cfg(test)]
 mod tests {
-    use elidex_ecs::ScrollState;
+    use elidex_ecs::{ElementNameQuery, ScrollState};
     use elidex_layout::screen_content_extent;
 
+    use super::find_indicated_element;
     use crate::content::test_support::build_test_content_state;
     use crate::content::ContentState;
 
@@ -370,6 +370,17 @@ mod tests {
         scroll.scroll_offset.x += 200.0;
         scroll.clamp_scroll();
         assert!((scroll.scroll_offset.x - 200.0).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn a_fragment_names_an_html_anchor() {
+        let html = "<svg><a name=x></a></svg><a name=x></a>";
+        let parsed = elidex_html_parser::parse_progressive_str(html);
+        let found = find_indicated_element(&parsed.dom, parsed.document, "x").unwrap();
+        let is_html = parsed
+            .dom
+            .matches_element_name(found, ElementNameQuery::Html("a"));
+        assert!(is_html);
     }
 
     #[test]

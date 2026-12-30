@@ -7,10 +7,12 @@ mod request;
 mod response;
 pub use response::ResponseValue;
 mod transfer;
+mod upload;
 pub use request::Body;
 pub use request::{Global, Headers, Open, Request};
 use transfer::Flight;
 pub use transfer::Timer;
+pub use upload::{UploadInput, UploadNext};
 use url::Url;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -79,6 +81,7 @@ impl Progress {
 #[derive(Debug)]
 pub enum Action {
     Dispatch(Event, Progress),
+    DispatchUpload(Event, Progress),
     Start {
         id: u64,
         request: Request,
@@ -102,7 +105,12 @@ pub struct Continuation(Next);
 enum Next {
     End,
     Opened(bool),
+    UploadStart(u64, Request),
     Start(u64, Request),
+    UploadError(Failure, bool),
+    UploadErrorEnd(Failure, bool),
+    UploadLoad(Progress),
+    UploadEnd(Progress),
     Body(u64, bool),
     CapacityFailure,
     StartFailed,
@@ -151,6 +159,7 @@ pub struct Machine {
     timeout: u32,
     controller: Option<u64>,
     sending: bool,
+    upload: upload::UploadFlags,
     timed_out: bool,
     flights: Vec<Flight>,
     response: Option<CurrentResponse>,
@@ -237,22 +246,33 @@ impl Machine {
         &mut self,
         extract: impl FnOnce() -> Result<Option<Body>, E>,
     ) -> Result<Step, E> {
+        self.send_with_upload(|| extract().map(|body| body.map(|body| (body, false))))
+    }
+
+    /// XHR §3.5.6 steps 3–6. Sample upload listeners after extracting a non-null body.
+    pub fn send_with_upload<E: From<Error>>(
+        &mut self,
+        extract: impl FnOnce() -> Result<Option<(Body, bool)>, E>,
+    ) -> Result<Step, E> {
         let credentials = self.credentials;
         let request = self.editable()?;
         if !matches!(request.method.as_str(), "GET" | "HEAD") {
-            if let Some(body) = extract()? {
+            if let Some((body, listening)) = extract()? {
+                request.use_cors_preflight = listening;
                 request.apply_body(body);
             }
         }
         request.with_credentials = credentials;
         // XHR §3.5.6 step 6 fixes req before loadstart can reenter.
         let request = self.request.take().ok_or(Error::InvalidState)?;
+        self.upload.listener = request.use_cors_preflight;
+        self.upload.complete = request.body.is_none();
         self.header_index.clear();
         self.timed_out = false;
         self.sending = true;
         Ok(Step::event(
             Event::LoadStart,
-            Next::Start(self.generation, request),
+            Next::UploadStart(self.generation, request),
         ))
     }
 

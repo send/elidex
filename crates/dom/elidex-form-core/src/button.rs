@@ -1,7 +1,7 @@
 //! HTML §4.10.6. The display kind can stay constant while submit status changes.
 
 use crate::{FormControlKind, FormControlState};
-use elidex_ecs::{EcsDom, Entity};
+use elidex_ecs::{EcsDom, ElementNameQuery, Entity};
 use elidex_plugin::DomString;
 
 #[derive(Clone, Copy)]
@@ -38,17 +38,14 @@ fn button_type(dom: &EcsDom, button: Entity) -> ButtonType {
 /// §4.10.3 requestSubmit step 1.1. Disabledness and ownership are separate.
 #[must_use]
 pub fn is_submit_button(dom: &EcsDom, entity: Entity) -> bool {
-    if !dom.is_html_namespace(entity) {
-        return false;
-    }
-    if dom.has_tag(entity, "input") {
+    if dom.matches_element_name(entity, ElementNameQuery::Html("input")) {
         // Preserve the input mapping until #11-input-image-state.
         return dom
             .world()
             .get::<&FormControlState>(entity)
             .is_ok_and(|state| state.kind == FormControlKind::SubmitButton);
     }
-    if !dom.has_tag(entity, "button") {
+    if !dom.matches_element_name(entity, ElementNameQuery::Html("button")) {
         return false;
     }
     match button_type(dom, entity) {
@@ -58,7 +55,7 @@ pub fn is_submit_button(dom: &EcsDom, entity: Entity) -> bool {
             !dom.has_attribute(entity, "command")
                 && !dom.has_attribute(entity, "commandfor")
                 && !dom.get_parent(entity).is_some_and(|parent| {
-                    dom.is_html_namespace(parent) && dom.has_tag(parent, "select")
+                    dom.matches_element_name(parent, ElementNameQuery::Html("select"))
                 })
         }
     }
