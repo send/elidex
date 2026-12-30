@@ -569,6 +569,109 @@ pub(crate) fn apply_active_animations(result: &mut PipelineResult) {
     );
 }
 
+type SampleHashes = HashMap<(Entity, Entity), HashMap<String, u64>>;
+
+thread_local! {
+    static LAST_SAMPLES: std::cell::RefCell<SampleHashes> = std::cell::RefCell::default();
+}
+
+fn measured_property(name: &str) -> &str {
+    if name.starts_with("--") {
+        "--*"
+    } else {
+        name
+    }
+}
+
+/// Says which effects there are and which samples moved since the last pass, by element
+/// name and property name, for measurement. Values are kept as hashes only.
+fn say_effects(
+    dom: &elidex_ecs::EcsDom,
+    document: Entity,
+    engine: &elidex_css_anim::engine::AnimationEngine,
+    samples: &[(Entity, Vec<(String, elidex_plugin::CssValue)>)],
+) {
+    use std::collections::{BTreeMap, BTreeSet};
+    use std::hash::{Hash, Hasher};
+
+    let (mut elements, mut need_sample) = (0_u32, 0_u32);
+    let mut kinds = BTreeMap::<String, u32>::new();
+    for (entity, effects) in &mut dom.world().query::<(Entity, &ActiveAnimations)>() {
+        if !effects.has_active() {
+            continue;
+        }
+        elements += 1;
+        need_sample += u32::from(effects.needs_frame_sample());
+        let tag = dom.get_tag_name(entity).unwrap_or_default();
+        let tag = if tag.contains('-') { "custom" } else { &tag };
+        for animation in effects.active_animations() {
+            let properties: BTreeSet<&str> = engine
+                .get_keyframes(animation.name())
+                .into_iter()
+                .flat_map(|rule| &rule.keyframes)
+                .flat_map(|keyframe| &keyframe.declarations)
+                .map(|declaration| measured_property(&declaration.property))
+                .collect();
+            let properties: Vec<_> = properties.into_iter().collect();
+            let state = animation.state_name();
+            let kind = format!("{tag} animation {state} {}", properties.join("+"));
+            *kinds.entry(kind).or_default() += 1;
+        }
+        for transition in effects.active_transitions() {
+            let state = transition.state_name();
+            let property = measured_property(&transition.property);
+            *kinds
+                .entry(format!("{tag} transition {state} {property}"))
+                .or_default() += 1;
+        }
+    }
+    let (mut new, mut moved) = (0_u32, 0_u32);
+    let mut moved_properties = BTreeSet::new();
+    LAST_SAMPLES.with_borrow_mut(|last| {
+        let mut now = SampleHashes::new();
+        for (entity, values) in samples {
+            let hashes: HashMap<String, u64> = values
+                .iter()
+                .map(|(property, value)| {
+                    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+                    format!("{value:?}").hash(&mut hasher);
+                    (property.clone(), hasher.finish())
+                })
+                .collect();
+            match last.get(&(document, *entity)) {
+                None => new += 1,
+                Some(before) if *before != hashes => {
+                    moved += 1;
+                    moved_properties.extend(
+                        hashes
+                            .iter()
+                            .filter(|(property, hash)| before.get(*property) != Some(*hash))
+                            .map(|(property, _)| measured_property(property).to_owned()),
+                    );
+                }
+                Some(_) => {}
+            }
+            now.insert((document, *entity), hashes);
+        }
+        last.retain(|(owner, _), _| *owner != document);
+        last.extend(now);
+    });
+    if elements == 0 {
+        return;
+    }
+    let kinds: Vec<_> = kinds
+        .iter()
+        .take(24)
+        .map(|(kind, n)| format!("{kind} {n}"))
+        .collect();
+    elidex_plugin::tally::stage(&format!(
+        "effects: {elements} elements, {need_sample} need a sample, {} sampled, {new} new, \
+         {moved} moved {moved_properties:?}: {}",
+        samples.len(),
+        kinds.join("; ")
+    ));
+}
+
 pub(crate) fn apply_samples(
     dom: &mut elidex_ecs::EcsDom,
     document: Entity,
@@ -678,6 +781,7 @@ pub(crate) fn apply_samples(
             samples.push((entity, animated_values));
         }
     }
+    say_effects(dom, document, engine, &samples);
     // All reference fonts and underlying endpoints come from this frame's cascade.
     for (entity, animated_values) in samples {
         dom.edit_style_output(entity, |style: &mut ComputedStyle| {

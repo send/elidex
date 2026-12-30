@@ -40,3 +40,22 @@ fn counts_on_nested_boxes() {
         }
     }
 }
+
+#[test]
+fn effects_are_said() {
+    let _off = check_off();
+    let css = "@keyframes fade { from { opacity: 0 } to { opacity: 1 } }
+        @keyframes grow { from { width: 10px } to { width: 90px } }
+        p { animation: fade 1ms forwards }
+        i { animation: grow 5s infinite }
+        b { animation: fade 5s infinite paused }
+        u { animation: fade 5s 1000s }";
+    let html = "<p>held</p><i>runs</i><b>paused</b><u>waits</u>";
+    let mut result = build_pipeline_interactive(html, css);
+    let begun = std::time::Instant::now();
+    for step in 1..5 {
+        eprintln!("FRAME {step}");
+        let _ = result.advance_animation_frame(begun + std::time::Duration::from_millis(step * 50));
+        crate::re_render(&mut result);
+    }
+}

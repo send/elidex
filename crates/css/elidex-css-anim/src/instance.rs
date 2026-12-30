@@ -156,6 +156,23 @@ impl AnimationInstance {
         self.last_frame_phase == Some(AnimationPhase::After)
     }
 
+    /// Where the effect is, in a word, for measurement.
+    #[must_use]
+    pub fn state_name(&self) -> &'static str {
+        if self.play_state() == PlayState::Paused {
+            "paused"
+        } else if self.is_finished() {
+            match self.fill_mode() {
+                AnimationFillMode::Forwards | AnimationFillMode::Both => "held-at-end",
+                _ => "ended",
+            }
+        } else if self.start_time.is_none() || self.elapsed < f64::from(self.delay()) {
+            "before-start"
+        } else {
+            "running"
+        }
+    }
+
     pub(crate) fn active_duration(&self) -> f64 {
         match self.iteration_count() {
             _ if self.duration() == 0.0 => 0.0,
@@ -354,6 +371,18 @@ impl TransitionInstance {
             end_event_dispatched: false,
             run_event_dispatched: false,
             start_event_dispatched: false,
+        }
+    }
+
+    /// Where the effect is, in a word, for measurement.
+    #[must_use]
+    pub fn state_name(&self) -> &'static str {
+        if self.finished {
+            "ended"
+        } else if self.elapsed < f64::from(self.delay) {
+            "before-start"
+        } else {
+            "running"
         }
     }
 

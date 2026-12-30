@@ -107,44 +107,6 @@ struct Inputs {
     links: Snapshot<LinkStylesheet, LinkStylesheet>,
 }
 
-/// Which effects are there, by element name and property name, for measurement.
-fn effects(dom: &EcsDom) -> String {
-    let mut elements = [0_u32; 2];
-    let mut kinds = std::collections::BTreeMap::<String, u32>::new();
-    let mut query = dom.world().query::<(Entity, &ActiveAnimations)>();
-    for (entity, effects) in query.iter().filter(|(_, effects)| effects.has_active()) {
-        let running = effects.has_running();
-        elements[usize::from(!running)] += 1;
-        let state = if running { "running" } else { "settled" };
-        let tag = dom.get_tag_name(entity).unwrap_or_default();
-        let tag = if tag.contains('-') { "custom" } else { &tag };
-        for _ in effects.active_animations() {
-            *kinds.entry(format!("{state} {tag} animation")).or_default() += 1;
-        }
-        for transition in effects.active_transitions() {
-            let property = &transition.property;
-            let property = if property.starts_with("--") {
-                "--*"
-            } else {
-                property
-            };
-            let kind = format!("{state} {tag} transition {property}");
-            *kinds.entry(kind).or_default() += 1;
-        }
-    }
-    let kinds: Vec<_> = kinds
-        .iter()
-        .take(24)
-        .map(|(kind, n)| format!("{kind} {n}"))
-        .collect();
-    format!(
-        "{} elements running, {} settled: {}",
-        elements[0],
-        elements[1],
-        kinds.join("; ")
-    )
-}
-
 impl Inputs {
     /// Why this pass cannot be kept for the next, for measurement.
     fn why_not_kept(before: Option<&Self>, dom: &EcsDom, document: Entity) -> String {
@@ -154,8 +116,12 @@ impl Inputs {
         let revision = before.map_or(0, |before| dom.authored_revision() - before.revision);
         format!(
             "root {root}, could be kept at the begin {at_begin}, revision +{revision}, \
-             differ {differ:?}, {}",
-            effects(dom)
+             differ {differ:?}, {} elements with effects",
+            dom.world()
+                .query::<&ActiveAnimations>()
+                .iter()
+                .filter(|effects| effects.has_active())
+                .count()
         )
     }
 
