@@ -130,7 +130,7 @@ pub fn size_child_of_measured_cell(
 ) {
     if !(style.overflow_x.is_scroll_container() || style.overflow_y.is_scroll_container())
         || matches!(style.display, Display::Table | Display::InlineTable)
-        || crate::helpers::replaced_size(dom, child, None).is_some()
+        || crate::helpers::sizing_natural_size(dom, child, style, None).is_some()
     {
         return;
     }

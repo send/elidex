@@ -431,7 +431,8 @@ pub fn stack_block_children(
             crate::block::size_child_of_measured_cell(dom, child, &child_style, &mut child_input);
         }
         // Resolve both physical axes together before handing the box to its formatter.
-        if let Some(natural) = crate::helpers::replaced_size(dom, child, None) {
+        let natural = crate::helpers::sizing_natural_size(dom, child, &child_style, None);
+        if let Some(natural) = natural {
             let padding = crate::resolve_padding(&child_style, inline_containing);
             let border = crate::sanitize_border(&child_style);
             let used = crate::block::used_replaced_size(
