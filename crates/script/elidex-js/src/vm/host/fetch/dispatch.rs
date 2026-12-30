@@ -50,10 +50,12 @@ pub(super) fn build_net_request(
 }
 
 /// Fetch §4.1. Capture the policy inputs from the same request we submit.
-fn prepare_delivery(
+pub(in crate::vm::host) fn prepare_delivery(
     ctx: &NativeContext<'_>,
     mut request: elidex_net::Request,
 ) -> Result<(elidex_net::Request, super::super::cors::FetchCorsMeta), VmError> {
+    // #11-http-authentication-missing. Keep userinfo out of network records and replies.
+    elidex_net::strip_url_credentials(&mut request.url);
     let doc_origin = fetch_request_origin(ctx);
     reject_same_origin_cross_origin(&doc_origin, &request.url, request.mode)?;
     request.origin = Some(doc_origin);
@@ -71,7 +73,7 @@ fn prepare_delivery(
 
 /// Register both entries together. Submission errors from a disconnected
 /// broker or a standalone client arrive on a later tick.
-pub(super) fn submit(
+pub(in crate::vm::host) fn submit(
     vm: &mut super::VmInner,
     request: elidex_net::Request,
     meta: super::super::cors::FetchCorsMeta,
@@ -313,8 +315,7 @@ fn compute_default_referer(source: &Url, target: &Url) -> Option<String> {
         // calls all clear data without re-parsing.
         let mut clean = source.clone();
         clean.set_fragment(None);
-        let _ = clean.set_username("");
-        let _ = clean.set_password(None);
+        elidex_net::strip_url_credentials(&mut clean);
         Some(clean.to_string())
     } else {
         // Cross-origin: serialise the source's origin only.  Opaque

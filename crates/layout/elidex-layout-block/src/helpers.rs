@@ -361,23 +361,8 @@ pub fn resolve_explicit_height(
         .specified(containing_height, vertical_pb(padding, border))
 }
 
-/// The parent of a node reached through composed children, after flattening
-/// boxless ancestors (CSS Shadow 1 §4.1, CSS Display 3 §2.5). Like
-/// [`EcsDom::parent_of_reached_child`], this assumes the walk verified membership.
-#[must_use]
-pub fn box_parent_of_reached_child(dom: &EcsDom, mut node: Entity) -> Option<Entity> {
-    for _ in 0..elidex_ecs::MAX_ANCESTOR_DEPTH {
-        node = dom.parent_of_reached_child(node)?;
-        if !dom
-            .world()
-            .get::<&ComputedStyle>(node)
-            .is_ok_and(|s| s.display == Display::Contents)
-        {
-            return Some(node);
-        }
-    }
-    None
-}
+pub use elidex_ecs::containing_box::box_parent_of_reached_child;
+pub use elidex_form::BoxTree;
 
 /// Children for box generation, painting and hit testing. A drop-down
 /// substitutes its label for the options (HTML §15.5.16). Even an inline
@@ -592,7 +577,14 @@ pub fn is_replaced_element(dom: &EcsDom, entity: Entity) -> bool {
 /// Whether this inline element occupies one item on its line.
 #[must_use]
 pub fn is_atomic_inline_element(dom: &EcsDom, entity: Entity) -> bool {
-    elidex_form::ColumnSelection::is_atomic_inline_element(dom, entity)
+    elidex_form::BoxTree::is_atomic_inline_element(dom, entity)
+}
+
+/// CSS Transforms 1 #transformable-element, using the same atomic
+/// inline classification as line layout and column selection.
+#[must_use]
+pub fn transformable_box(dom: &EcsDom, entity: Entity, style: &ComputedStyle) -> bool {
+    BoxTree::transformable_box(dom, entity, style)
 }
 
 /// Whether rule 3 of CSS Sizing 3 §5.2.1 (*compressible replaced elements*) applies to the

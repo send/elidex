@@ -9,7 +9,7 @@ use crate::bytecode::opcode::Op;
 
 use super::function::{in_scope, FunctionCompiler};
 use super::resolve::FunctionScope;
-use super::{CompileError, CompileErrorKind};
+use super::{check_step, CompileError, CompileErrorKind, CompileStep};
 use crate::scope::{ScopeAnalysis, ScopeKind};
 use crate::span::Span;
 
@@ -132,6 +132,7 @@ pub fn compile_expr(
     func_scopes: &mut [FunctionScope],
     expr_id: NodeId<Expr>,
 ) -> Result<(), CompileError> {
+    check_step(CompileStep::Expr)?;
     let expr = prog.exprs.get(expr_id);
     let span = expr.span;
     fc.source_map.add(fc.pc(), span);
