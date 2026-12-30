@@ -10,15 +10,34 @@ use std::fmt;
 
 use elidex_ecs::{EcsDom, Entity, LinkStylesheet};
 use elidex_net::broker::NetworkHandle;
+pub(super) use elidex_net::make_get_request;
 use elidex_net::NetError;
 #[cfg(test)]
 use elidex_plugin::DomString;
 use elidex_plugin::{SandboxingFlagSet, SecurityOrigin};
+use elidex_script_element::{response_mime, ScriptOptions};
 use elidex_script_element::{ScriptEncoding, ScriptSchedule, ScriptSource};
 
 use crate::document_scheme::{document_scheme, DocumentScheme};
 use crate::image_requests::load_images;
 use crate::resource::{extract_style_sources, StyleSource};
+
+/// Outcome of an initial stylesheet fetch, awaiting the document's script runtime.
+pub struct StylesheetCompletion {
+    /// Link and original request attribute, before redirects.
+    pub source: StyleSource,
+    /// Whether the loader attached a stylesheet to this link.
+    pub loaded: bool,
+    alternate: bool,
+}
+
+impl StylesheetCompletion {
+    /// Initial scripts or an earlier link handler can detach or repurpose this link.
+    #[must_use]
+    pub fn is_current(&self, dom: &EcsDom, document: Entity) -> bool {
+        self.source.is_current(dom, document, self.alternate)
+    }
+}
 
 /// A fully loaded document with parsed DOM and resolved sub-resources.
 pub struct LoadedDocument {
@@ -28,6 +47,8 @@ pub struct LoadedDocument {
     pub document: Entity,
     /// Resolved scripts (inline source + fetched external source), in the order they run.
     pub scripts: Vec<ResolvedScript>,
+    /// Initial link outcomes in fetch order.
+    pub stylesheet_completions: Vec<StylesheetCompletion>,
     /// The final URL after redirects. The document and its history entry take it
     /// (HTML §7.4.5 create navigation params by fetching, step 21.21-21.22).
     pub url: url::Url,
@@ -53,7 +74,7 @@ fn resolve_scripts(
     document: Entity,
     scripts: &[Entity],
     sandbox_flags: SandboxingFlagSet,
-    mut fetch: impl FnMut(&str, ScriptEncoding) -> Option<(ScriptResult, bool)>,
+    mut fetch: impl FnMut(&str, &ScriptOptions) -> Option<(ScriptResult, bool)>,
 ) -> Vec<ResolvedScript> {
     let mut resolved = Vec::new();
     let mut deferred = Vec::new();
@@ -69,8 +90,8 @@ fn resolve_scripts(
             ScriptSource::External(src, _) if src.is_empty() => {
                 (ScriptResult::PreparationError, false)
             }
-            ScriptSource::External(src, encoding) => {
-                let Some(result) = fetch(&src.to_scalar(), encoding) else {
+            ScriptSource::External(src, options) => {
+                let Some(result) = fetch(&src.to_scalar(), &options) else {
                     continue;
                 };
                 result
@@ -162,17 +183,6 @@ impl From<NetError> for LoadError {
     }
 }
 
-/// Create a GET request with no headers or body for the given URL.
-pub(super) fn make_get_request(url: url::Url) -> elidex_net::Request {
-    elidex_net::Request {
-        method: "GET".to_string(),
-        url,
-        headers: Vec::new(),
-        body: bytes::Bytes::new(),
-        ..Default::default()
-    }
-}
-
 /// Parse a fetched response body with design doc §11.3 progressive
 /// degradation, logging which tier produced the tree.
 ///
@@ -247,13 +257,28 @@ pub fn receive_document(
     request: Option<elidex_net::Request>,
     network_handle: &NetworkHandle,
 ) -> Result<DocumentResponse, LoadError> {
+    receive_navigation(url, request, network_handle, None)
+}
+
+/// Receive a document using the authority supplied by its top-level owner.
+///
+/// # Errors
+/// See [`receive_document`] for scheme and transport errors.
+pub fn receive_navigation(
+    url: &url::Url,
+    request: Option<elidex_net::Request>,
+    network_handle: &NetworkHandle,
+    navigation: Option<elidex_net::broker::RootNavigation>,
+) -> Result<DocumentResponse, LoadError> {
     if document_scheme(url) != DocumentScheme::Fetched {
         return Err(LoadError::UnsupportedScheme(url.scheme().to_owned()));
     }
     let req = request.unwrap_or_else(|| make_get_request(url.clone()));
-    let response = network_handle
-        .fetch_blocking(req)
-        .map_err(|e| NetError::new(elidex_net::NetErrorKind::Other, e))?;
+    let response = match navigation {
+        Some(key) => network_handle.fetch_root_document(req, key),
+        None => network_handle.fetch_blocking(req),
+    }
+    .map_err(|e| NetError::new(elidex_net::NetErrorKind::Other, e))?;
     if !is_ok_status(response.status) {
         tracing::warn!("HTTP {}: {}", response.status, elidex_net::display_url(url));
     }
@@ -325,11 +350,19 @@ pub fn publish_document(
     if let Some(label) = parse_result.encoding {
         ScriptEncoding::set_document(&mut dom, document, label);
     }
+    elidex_dom_api::freeze_parsed_base(&mut dom, document, &response.url);
 
     // 3. Extract and fetch stylesheets.
     // The cascade parses the attached sources with its own property registry.
-    for StyleSource { href, entity } in &extract_style_sources(&dom, document) {
-        match resolve_and_fetch_text(&response.url, href, network_handle, TextDestination::Style) {
+    let mut stylesheet_completions = Vec::new();
+    for source in extract_style_sources(&dom, document) {
+        let StyleSource { href, entity } = &source;
+        let loaded = match resolve_and_fetch_text(
+            &response.url,
+            href,
+            network_handle,
+            TextDestination::Style,
+        ) {
             Ok(FetchedText {
                 text: css_text,
                 url: sheet_url,
@@ -356,14 +389,28 @@ pub fn publish_document(
                         "Failed to attach loaded stylesheet for {}: {e}",
                         display_reference(&response.url, href)
                     );
+                    false
+                } else {
+                    true
                 }
             }
+            // HTML §4.2.4.3: create a link request step 3 returns null,
+            // so default fetch and process stops at step 3 without an event.
+            Err(LoadError::InvalidUrl(_)) => continue,
             Err(e) => {
                 tracing::warn!(
                     "Failed to fetch stylesheet {}: {e}",
                     display_reference(&response.url, href)
                 );
+                false
             }
+        };
+        if let Some(alternate) = source.notification_alternate(&dom) {
+            stylesheet_completions.push(StylesheetCompletion {
+                source,
+                loaded,
+                alternate,
+            });
         }
     }
 
@@ -373,11 +420,11 @@ pub fn publish_document(
         document,
         &parse_result.scripts,
         sandbox_flags,
-        |src, encoding| match resolve_and_fetch_text(
+        |src, options| match resolve_and_fetch_text(
             &response.url,
             src,
             network_handle,
-            TextDestination::Script(encoding, origin),
+            TextDestination::Script(options, origin),
         ) {
             Ok(script) => Some((
                 ScriptResult::External(script.text.into()),
@@ -404,6 +451,7 @@ pub fn publish_document(
         dom,
         document,
         scripts,
+        stylesheet_completions,
         url: response.url,
         redirected: response.redirected,
         manifest_url,
@@ -462,25 +510,21 @@ fn resolve_and_fetch(
     let resolved = base
         .join(href)
         .map_err(|e| LoadError::InvalidUrl(e.to_string()))?;
+    fetch_url(make_get_request(resolved), network_handle)
+}
+
+fn fetch_url(
+    request: elidex_net::Request,
+    network_handle: &NetworkHandle,
+) -> Result<(elidex_net::Response, url::Url, elidex_net::RequestMode), LoadError> {
+    let resolved = request.url.clone();
     if resolved.scheme() == "data" {
-        let parsed = elidex_net::data_url::parse_data_url(&resolved)?;
         return Ok((
-            elidex_net::Response {
-                status: 200,
-                headers: vec![("content-type".into(), parsed.media_type)],
-                body: parsed.body,
-                url: resolved.clone(),
-                version: elidex_net::HttpVersion::H1,
-                url_list: vec![resolved.clone()],
-                encoded_size: None,
-                status_message: std::borrow::Cow::Borrowed(&[]),
-                is_redirect_tainted: false,
-            },
+            elidex_net::data_url::response(&resolved)?,
             resolved,
             elidex_net::RequestMode::NoCors,
         ));
     }
-    let request = make_get_request(resolved.clone());
     let mode = request.mode;
     network_handle
         .fetch_blocking(request)
@@ -498,45 +542,16 @@ pub(super) fn display_reference(base: &url::Url, reference: &str) -> String {
     )
 }
 
-fn response_mime(headers: &[(String, String)]) -> Option<elidex_plugin::MimeType> {
-    elidex_plugin::MimeType::extract(
-        headers
-            .iter()
-            .filter(|(name, _)| name.eq_ignore_ascii_case("content-type"))
-            .map(|(_, value)| value),
-    )
-}
-
 #[derive(Clone, Copy)]
 enum TextDestination<'a> {
     Style,
-    Script(ScriptEncoding, &'a SecurityOrigin),
+    Script(&'a ScriptOptions, &'a SecurityOrigin),
 }
 
 struct FetchedText {
     text: String,
     url: url::Url,
     muted_errors: bool,
-}
-
-/// Fetch §4.1 steps 20 and 22, §2.10 and §3.6.1. A 200 response with
-/// zero bytes still has a body, unlike a response with a null body status.
-fn blocked_script(response: &elidex_net::Response, mime: Option<&elidex_plugin::MimeType>) -> bool {
-    if matches!(response.status, 204 | 205) {
-        return true;
-    }
-    let essence = mime.map_or("", elidex_plugin::MimeType::essence);
-    let nosniff = response
-        .headers
-        .iter()
-        .find(|(name, _)| name.eq_ignore_ascii_case("x-content-type-options"))
-        .and_then(|(_, value)| elidex_api_fetch::split_header_value(value).next())
-        .is_some_and(|v| v.eq_ignore_ascii_case("nosniff"));
-    (nosniff && !elidex_api_fetch::is_javascript_mime_essence(essence))
-        || essence == "text/csv"
-        || ["image/", "audio/", "video/"]
-            .iter()
-            .any(|prefix| essence.starts_with(prefix))
 }
 
 /// Resolve a potentially relative URL against a base and fetch its text
@@ -551,7 +566,15 @@ fn resolve_and_fetch_text(
     network_handle: &NetworkHandle,
     destination: TextDestination<'_>,
 ) -> Result<FetchedText, LoadError> {
-    let (response, request_url, mode) = resolve_and_fetch(base, href, network_handle)?;
+    let (response, request_url, mode) = match destination {
+        TextDestination::Style => resolve_and_fetch(base, href, network_handle)?,
+        TextDestination::Script(options, _) => {
+            let url = options
+                .resolve(base, href)
+                .map_err(|e| LoadError::InvalidUrl(e.to_string()))?;
+            fetch_url(options.request(url), network_handle)?
+        }
+    };
     // HTML §8.1.4.2 fetch a classic script, step 5.2, and §4.2.4.3
     // default fetch and process the linked resource, step 6.2.
     if !is_ok_status(response.status) {
@@ -561,19 +584,16 @@ fn resolve_and_fetch_text(
         )
         .into());
     }
-    if let TextDestination::Script(encoding, origin) = destination {
-        let mime = response_mime(&response.headers);
-        if blocked_script(&response, mime.as_ref()) {
-            return Err(NetError::new(
+    if let TextDestination::Script(options, origin) = destination {
+        let text = options.decode(&response).ok_or_else(|| {
+            NetError::new(
                 elidex_net::NetErrorKind::Other,
                 "unusable classic script response",
             )
-            .into());
-        }
-        let charset = mime.as_ref().and_then(|m| m.parameter("charset"));
+        })?;
         return Ok(FetchedText {
             muted_errors: response.is_cors_cross_origin(origin, &request_url, mode),
-            text: encoding.decode(&response.body, charset),
+            text,
             url: response.url,
         });
     }
@@ -593,375 +613,11 @@ fn resolve_and_fetch_text(
 }
 
 #[cfg(test)]
+mod base_tests;
+#[cfg(test)]
 mod classic_tests;
 #[cfg(test)]
 mod resource_wide_tests;
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use elidex_ecs::{Attributes, ScriptState};
-
-    // HTML §7.4.5, attempt to populate the history entry's document.
-    #[test]
-    fn fetch_redirect_steps_document_status() {
-        let url = url::Url::parse("https://example.test/").unwrap();
-        let response = elidex_net::Response {
-            url: url.clone(),
-            url_list: vec![url.clone()],
-            headers: vec![("Content-Type".into(), "text/html".into())],
-            version: elidex_net::HttpVersion::H1,
-            status: 302,
-            body: bytes::Bytes::from_static(b"<!doctype html><script>42</script>"),
-            encoded_size: None,
-            status_message: std::borrow::Cow::Borrowed(&[]),
-            is_redirect_tainted: false,
-        };
-        let handle = NetworkHandle::mock_with_responses(vec![(url.clone(), Ok(response))]);
-        let accepted = receive_document(&url, None, &handle)
-            .unwrap()
-            .accept(Embedding::TopLevel)
-            .unwrap()
-            .unwrap();
-        let doc = publish_document(
-            accepted,
-            &handle,
-            SandboxingFlagSet::unsandboxed(),
-            &SecurityOrigin::from_url(&url),
-        );
-        assert!(!doc.redirected);
-        assert_eq!(doc.url, url);
-        assert_eq!(doc.scripts[0].result, ScriptResult::Inline("42".into()));
-    }
-
-    /// Parse `html` and resolve its scripts; `src` values stand for their text.
-    fn resolved(html: &str, sandbox_flags: SandboxingFlagSet) -> Vec<DomString> {
-        let parsed = elidex_html_parser::parse_progressive_str(html);
-        let mut dom = parsed.dom;
-        resolve_scripts(
-            &mut dom,
-            parsed.document,
-            &parsed.scripts,
-            sandbox_flags,
-            |src, _| {
-                Some((
-                    if src == "missing" {
-                        ScriptResult::FetchError
-                    } else {
-                        ScriptResult::External(src.into())
-                    },
-                    false,
-                ))
-            },
-        )
-        .into_iter()
-        .filter_map(|script| match script.result {
-            ScriptResult::Inline(text) | ScriptResult::External(text) => Some(text),
-            ScriptResult::FetchError | ScriptResult::PreparationError => None,
-        })
-        .collect()
-    }
-
-    /// The same body for the strict and the tolerant parser.
-    fn both_tiers(body: &str) -> [String; 2] {
-        [
-            format!("<!DOCTYPE html><html><head></head><body>{body}</body></html>"),
-            body.to_owned(),
-        ]
-    }
-
-    #[test]
-    fn deferred_scripts_run_last() {
-        for html in both_tiers(
-            "<script src=one defer></script><script src=two></script>\
-             <script src=three defer></script><script>four</script>",
-        ) {
-            assert_eq!(
-                resolved(&html, SandboxingFlagSet::unsandboxed()),
-                ["two", "four", "one", "three"]
-            );
-        }
-    }
-
-    #[test]
-    fn a_logged_reference_has_no_username_or_password() {
-        let base = url::Url::parse("https://user:pw@example.com/a/").unwrap();
-        let shown = |reference: &str| display_reference(&base, reference);
-        assert_eq!(shown("b.css?q"), "https://example.com/a/b.css?q");
-        assert_eq!(shown("//u:p@cdn.example/c.js"), "https://cdn.example/c.js");
-        assert_eq!(shown("https://u:secret@[/x"), "an invalid URL");
-    }
-
-    #[test]
-    fn the_error_for_a_reference_that_does_not_parse_does_not_repeat_it() {
-        let base = url::Url::parse("https://example.com/").unwrap();
-        let handle = elidex_net::broker::NetworkHandle::mock_with_responses(Vec::new());
-        let error = resolve_and_fetch(&base, "https://u:secret@[/x", &handle).unwrap_err();
-        assert!(!error.to_string().contains("secret"), "{error}");
-    }
-
-    #[test]
-    fn only_external_scripts_are_deferred_and_async_wins() {
-        for html in both_tiers(
-            "<script defer>1</script><script src=2 async defer></script>\
-             <script src=5 defer></script><script async>3</script><script>4</script>",
-        ) {
-            assert_eq!(
-                resolved(&html, SandboxingFlagSet::unsandboxed()),
-                ["1", "2", "3", "4", "5"]
-            );
-        }
-    }
-
-    #[test]
-    fn svg_script_is_fetched_by_href_and_its_text_ignored() {
-        for html in both_tiers(
-            "<svg><script href=one>x</script><script xlink:href=two>x</script>\
-             <script href=three /><script href=missing>x</script>\
-             <script href=four xlink:href=no /><script xlink:href=no href=five />\
-             <script href='' xlink:href=no /></svg>",
-        ) {
-            assert_eq!(
-                resolved(&html, SandboxingFlagSet::unsandboxed()),
-                ["one", "two", "three", "four", "five"]
-            );
-        }
-    }
-
-    #[test]
-    fn adjacent_html_prepares_only_the_document_script() {
-        for markup in ["<script>b</script>", "<script>b</script></stray>"] {
-            let parsed = elidex_html_parser::parse_progressive_str(
-                "<!DOCTYPE html><html><head></head><body><script>a</script></body></html>",
-            );
-            let (mut dom, document) = (parsed.dom, parsed.document);
-            let original = parsed.scripts[0];
-            let body = dom.query_by_tag("body")[0];
-            let record = elidex_script_session::apply_insert_adjacent_html(
-                &mut dom,
-                body,
-                "beforeend",
-                &markup.into(),
-            )
-            .unwrap()
-            .unwrap();
-            let [inserted] = record.added_nodes[..] else {
-                panic!("expected one script");
-            };
-            assert!(dom.is_connected(inserted));
-            assert_eq!(
-                *dom.world().get::<&ScriptState>(inserted).unwrap(),
-                ScriptState::parsed_in_fragment()
-            );
-            let scripts = prepare_inline_scripts(
-                &mut dom,
-                document,
-                &[original, inserted],
-                SandboxingFlagSet::unsandboxed(),
-                None,
-            );
-            assert_eq!(scripts.len(), 1);
-            assert_eq!(scripts[0].entity, original);
-        }
-    }
-
-    /// A script of a template is prepared with the page, and starts once it or
-    /// a clone of it is in the document.
-    #[test]
-    fn template_script_runs_once_for_each_clone_and_once_itself() {
-        for html in both_tiers("<template><script>a</script></template>") {
-            let parsed = elidex_html_parser::parse_progressive_str(&html);
-            let (mut dom, document) = (parsed.dom, parsed.document);
-            let run = |dom: &mut EcsDom, script| {
-                let flags = SandboxingFlagSet::unsandboxed();
-                prepare_inline_scripts(dom, document, &[script], flags, None).len()
-            };
-            let [script] = parsed.scripts[..] else {
-                panic!("one script")
-            };
-            assert_eq!(run(&mut dom, script), 0);
-            let state = (*dom.world().get::<&ScriptState>(script).unwrap()).clone();
-            assert_eq!(state, ScriptState::default());
-
-            let template = dom.query_by_tag("template")[0];
-            let contents = dom.template_contents_fragment(template).unwrap();
-            let body = dom.query_by_tag("body")[0];
-            for _ in 0..2 {
-                let owner = dom.node_document_for_new_nodes(body);
-                let clone = dom.clone_subtree(contents, &mut Vec::new(), owner).unwrap();
-                let clone = dom.children(clone)[0];
-                assert!(dom.append_child(body, clone));
-                assert_eq!(run(&mut dom, clone), 1);
-                assert_eq!(run(&mut dom, clone), 0);
-            }
-            assert!(dom.append_child(body, script));
-            assert_eq!(run(&mut dom, script), 1);
-        }
-    }
-
-    #[test]
-    fn scripts_of_declarative_shadow_trees_run_in_markup_order() {
-        for html in both_tiers(
-            "<div><script>one</script><template shadowrootmode=open>\
-             <script>two</script></template><script>three</script></div>",
-        ) {
-            assert_eq!(
-                resolved(&html, SandboxingFlagSet::unsandboxed()),
-                ["one", "two", "three"]
-            );
-        }
-    }
-
-    #[test]
-    fn parser_script_fetch_failure_keeps_its_place() {
-        let parsed = elidex_html_parser::parse_progressive_str(
-            "<script>a</script><script src=missing></script><script>b</script>",
-        );
-        let mut dom = parsed.dom;
-        let scripts = resolve_scripts(
-            &mut dom,
-            parsed.document,
-            &parsed.scripts,
-            SandboxingFlagSet::unsandboxed(),
-            |_, _| Some((ScriptResult::FetchError, false)),
-        );
-        assert_eq!(scripts.len(), 3);
-        assert_eq!(scripts[1].entity, parsed.scripts[1]);
-        assert_eq!(scripts[1].result, ScriptResult::FetchError);
-    }
-
-    #[test]
-    fn only_successful_scripts_supply_source_text() {
-        for html in both_tiers(
-            "<template><script>a</script></template><script type=x>b</script>\
-             <script src=missing></script><script></script><script>c</script>",
-        ) {
-            assert_eq!(resolved(&html, SandboxingFlagSet::unsandboxed()), ["c"]);
-        }
-    }
-
-    #[test]
-    fn script_without_end_tag_neither_runs_nor_is_fetched() {
-        for html in [
-            "<script>a</script><script>b",
-            "<script>a</script><script src=b>",
-        ] {
-            assert_eq!(resolved(html, SandboxingFlagSet::unsandboxed()), ["a"]);
-        }
-    }
-
-    #[test]
-    fn sandboxed_document_runs_and_fetches_nothing() {
-        let parsed =
-            elidex_html_parser::parse_progressive_str("<script src=a></script><script>b</script>");
-        let mut dom = parsed.dom;
-        let flags = elidex_plugin::parse_sandboxing_directive("");
-        let scripts = resolve_scripts(
-            &mut dom,
-            parsed.document,
-            &parsed.scripts,
-            flags,
-            |src, _| panic!("fetched {src}"),
-        );
-        assert!(scripts.is_empty());
-    }
-
-    #[test]
-    fn inline_source_keeps_dom_units_until_vm_input() {
-        let mut dom = EcsDom::new();
-        let doc = dom.create_document_root();
-        let script = dom.create_element_ownerless_fixture("script", Attributes::default());
-        assert!(dom.append_child(doc, script));
-        for units in [vec![39, 0xd83d], vec![0xde00, 0xd800, 39]] {
-            let text = dom.create_text_ownerless_fixture(DomString::from_units(units));
-            assert!(dom.append_child(script, text));
-        }
-        let scripts = prepare_inline_scripts(
-            &mut dom,
-            doc,
-            &[script],
-            SandboxingFlagSet::unsandboxed(),
-            None,
-        );
-        let ScriptResult::Inline(text) = &scripts[0].result else {
-            panic!()
-        };
-        assert_eq!(
-            text.units().collect::<Vec<_>>(),
-            [39, 0xd83d, 0xde00, 0xd800, 39]
-        );
-        assert_eq!(text.to_scalar(), "'😀�'");
-    }
-
-    fn mime_record_document(content_type: &str, body: &'static [u8]) {
-        let url = url::Url::parse("https://example.test/").unwrap();
-        let response = elidex_net::Response {
-            url: url.clone(),
-            url_list: vec![url.clone()],
-            headers: vec![("Content-Type".into(), content_type.into())],
-            version: elidex_net::HttpVersion::H1,
-            status: 200,
-            body: bytes::Bytes::from_static(body),
-            encoded_size: None,
-            status_message: std::borrow::Cow::Borrowed(&[]),
-            is_redirect_tainted: false,
-        };
-        let handle = NetworkHandle::mock_with_responses(vec![(url.clone(), Ok(response))]);
-        let accepted = receive_document(&url, None, &handle)
-            .unwrap()
-            .accept(Embedding::TopLevel)
-            .unwrap()
-            .unwrap();
-        let doc = publish_document(
-            accepted,
-            &handle,
-            SandboxingFlagSet::unsandboxed(),
-            &SecurityOrigin::from_url(&url),
-        );
-        assert_eq!(
-            doc.scripts[0].result,
-            ScriptResult::Inline("あ".into()),
-            "{content_type}"
-        );
-    }
-
-    const UTF8_PAGE: &[u8] = "<!doctype html><meta charset=utf-8><script>あ</script>".as_bytes();
-
-    #[test]
-    fn mime_record_html_parameter_names() {
-        mime_record_document("text/html;1234567é", UTF8_PAGE);
-    }
-
-    #[test]
-    fn mime_record_html_charset() {
-        for value in [
-            r#"text/html;x="a;charset=shift_jis;b""#,
-            r#"text/html; CHARSET="UTF-8""#,
-            "text/html;boundary=something;Charset=utf-8",
-            "text/html;charset=shift_jis, text/html;charset=utf-8",
-        ] {
-            mime_record_document(value, UTF8_PAGE);
-        }
-    }
-
-    #[test]
-    fn mime_record_html_header_precedes_meta() {
-        mime_record_document(
-            "text/html; Charset=\"Shift_JIS\", text/html",
-            b"<!doctype html><meta charset=utf-8><script>\x82\xa0</script>",
-        );
-    }
-
-    #[test]
-    fn load_error_display() {
-        let err = LoadError::InvalidUrl("bad url".to_string());
-        assert!(err.to_string().contains("bad url"));
-    }
-
-    #[test]
-    fn load_error_from_net_error() {
-        let net_err = NetError::new(elidex_net::NetErrorKind::Timeout, "timed out");
-        let err: LoadError = net_err.into();
-        assert!(matches!(err, LoadError::Network(_)));
-    }
-}
+mod tests;

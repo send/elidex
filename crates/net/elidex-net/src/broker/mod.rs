@@ -74,7 +74,7 @@ pub use buffered::RealtimeBatch;
 pub use handle::{
     spawn_network_process, try_spawn_network_process, NetworkHandle, NetworkProcessHandle,
 };
-pub use issuer::NetworkRoot;
+pub use issuer::{NetworkRoot, RootNavigation};
 pub use registry::{NetworkRetirement, RetirementRegistration, RetirementTable};
 
 // ---------------------------------------------------------------------------
@@ -92,7 +92,7 @@ pub use registry::{NetworkRetirement, RetirementRegistration, RetirementTable};
 /// use elidex_net::broker::FetchId;
 /// let id = FetchId::next();
 /// ```
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Ord, PartialOrd)]
 pub struct FetchId(u64);
 
 /// Monotonic counter for fetch request IDs.
@@ -121,6 +121,7 @@ enum BrokerRequest {
         Option<std::time::Instant>,
         Option<cancel::Blocking>,
         Option<admission::ImageStart>,
+        Option<RootNavigation>,
     ),
     Open(RendererToNetwork, Box<realtime::Completion>),
     Message(RendererToNetwork),

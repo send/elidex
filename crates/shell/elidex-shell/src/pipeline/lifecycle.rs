@@ -56,7 +56,23 @@ pub(super) fn dispatch_lifecycle_events(
     session: &mut SessionCore,
     dom: &mut EcsDom,
     document: Entity,
+    completions: Vec<elidex_navigation::loader::StylesheetCompletion>,
 ) {
+    // HTML §4.6.8.23, process a linked resource steps 2, 4.2 and 5.
+    // Synchronous fetches finish before a runtime exists. Deliver once
+    // after initial scripts, before releasing the document's load event.
+    for completion in completions {
+        if !completion.is_current(dom, document) {
+            continue;
+        }
+        let name = if completion.loaded { "load" } else { "error" };
+        let mut event = DispatchEvent::new(name, completion.source.entity);
+        event.bubbles = false;
+        event.cancelable = false;
+        dispatch_event_bracketed(runtime, session, dom, document, &mut event);
+        flush_with_ce_reactions(runtime, session, dom, document);
+    }
+
     // 1. Transition to "interactive" and fire readystatechange.
     transition_ready_state(
         runtime,

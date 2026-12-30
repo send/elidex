@@ -278,7 +278,7 @@ fn native_dom_parser_parse_from_string(
     // borrow conflicts with the `&mut EcsDom` borrow held inside
     // `with_session_and_dom`.
     let markup = elidex_plugin::DomString::from_units(ctx.get_u16(markup_sid).to_vec());
-    // HTML §8.5.1 step 2: the new Document's URL is the URL of the CALLER
+    // HTML §8.5.1 step 3: the new Document's URL is the URL of the CALLER
     // document, used as the base-URL fallback when the markup has no
     // `<base href>`. Read the bound document's current URL from the VM
     // navigation state (the same accessor `document.URL` / fetch Referer

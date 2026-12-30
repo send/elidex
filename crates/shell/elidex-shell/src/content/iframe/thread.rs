@@ -89,6 +89,7 @@ pub(super) fn iframe_thread_main(
                     if generation == pipeline.generation {
                         system_visible = visible;
                         pipeline.set_visible(visible);
+                        pipeline.report_viewport();
                     }
                 }
                 BrowserToIframe::FrameAdmission {
@@ -114,8 +115,9 @@ pub(super) fn iframe_thread_main(
                 } => {
                     dispatch_key_in_pipeline(&mut pipeline, &event_type, &key, &code, repeat, mods);
                 }
-                BrowserToIframe::SetViewport { width, height } => {
-                    pipeline.viewport = Size::new(width, height);
+                BrowserToIframe::SetViewport(size) => {
+                    pipeline.set_viewport(size);
+                    pipeline.report_viewport();
                 }
                 BrowserToIframe::ConsumeUserActivation => pipeline.consume_user_activation(),
                 #[cfg(test)]
@@ -272,6 +274,9 @@ pub(in crate::content) fn dispatch_click_in_pipeline(
         if event_type == "auxclick" {
             event.cancelable = false;
         }
+        if event_type == "click" {
+            elidex_form::click_dirties_checkedness(&mut pipeline.dom, hit.entity);
+        }
         event.payload = elidex_plugin::EventPayload::Mouse(mouse_init.clone());
         let prevented = pipeline.dispatch_event(&mut event);
         if event_type == "mousedown"
@@ -419,7 +424,7 @@ pub(in crate::content) fn handle_navigate<P: FnOnce() -> crate::PipelineResult>(
                 },
                 failure.unwrap_or(LoadFailure::NoResponse),
                 url.host_str(),
-                pipeline.font_db.clone(),
+                &pipeline.font_db,
                 input,
                 pipeline.registry.clone(),
                 pipeline.cookie_jar.clone(),

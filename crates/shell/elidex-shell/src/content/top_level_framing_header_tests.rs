@@ -85,7 +85,7 @@ fn standalone_document_loads() {
         &page,
         default_viewport(),
         crate::DocumentActivation::new(true),
-        UrlLoadTarget::TopLevel,
+        UrlLoadTarget::TopLevel(None),
         Rc::clone(&network),
         std::sync::Arc::default(),
         Some(crate::content::test_support::test_web_storage()),

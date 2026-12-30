@@ -9,14 +9,14 @@
 //! cohesion unit from the CSSOM API surface): `cssom_sheet` keeps the
 //! session sheet cache, the rule handlers, and the `document.styleSheets`
 //! walker; this module consumes its shared owner-source primitives
-//! (`parse_owner_source` / `sheet_version` / `collect_stylesheet_owners`).
+//! (`with_owner_source` / `sheet_version` / `owns_sheet`).
 
 use std::sync::Arc;
 
 use elidex_css::Stylesheet;
 use elidex_ecs::{EcsDom, Entity};
 
-use crate::cssom_sheet::{collect_stylesheet_owners, sheet_version, with_owner_source};
+use crate::cssom_sheet::{can_own_sheet, owns_sheet, sheet_version, with_owner_source};
 
 /// Per-owner parsed-stylesheet cache backing
 /// [`collect_document_stylesheets`] — derived data stamped on the owner
@@ -47,6 +47,48 @@ pub struct CollectedStylesheet {
     registry: Option<Arc<elidex_plugin::CssPropertyRegistry>>,
 }
 
+/// On a document: its elements that can own a sheet, in tree order, as of a version of the
+/// tree. Which of them has one is asked at each collection, because the load of a `<link>`
+/// moves no version. Derived data, written like [`CollectedStylesheet`].
+struct SheetElements {
+    /// [`EcsDom::inclusive_descendants_version`] of the document.
+    version: u64,
+    elements: Arc<[Entity]>,
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Nodes that [`sheet_elements`] visited on this thread.
+    static VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+fn sheet_elements(document: Entity, dom: &mut EcsDom) -> Arc<[Entity]> {
+    let version = dom.inclusive_descendants_version(document);
+    if let Ok(last) = dom.world().get::<&SheetElements>(document) {
+        if last.version == version {
+            return Arc::clone(&last.elements);
+        }
+    }
+    let mut elements = Vec::new();
+    dom.traverse_descendants(document, |entity| {
+        #[cfg(test)]
+        VISITS.set(VISITS.get() + 1);
+        if can_own_sheet(entity, dom) {
+            elements.push(entity);
+        }
+        true
+    });
+    let elements: Arc<[Entity]> = elements.into();
+    let _ = dom.world_mut().insert_one(
+        document,
+        SheetElements {
+            version,
+            elements: Arc::clone(&elements),
+        },
+    );
+    elements
+}
+
 /// Assemble the document's cascade-input stylesheets from the DOM —
 /// the DOM-as-truth replacement for the shell's stylesheet shadow-sync
 /// (S5-6 §4.2): a document-order, connectedness-filtered tree walk from
@@ -64,8 +106,9 @@ pub struct CollectedStylesheet {
 /// cache miss shares the parsed sheet between the cascade-input `Vec` and the
 /// per-owner stamp with a single allocation.
 ///
-/// Designed to be called every frame: the no-change path is O(#owners)
-/// stamp checks (including href text) plus `Arc` bumps and the walk. The returned sheets
+/// Designed to be called every frame and at every style read of a new element: the no-change
+/// path is O(#owners) stamp checks (including href text) plus `Arc` bumps, and the walk only
+/// after the tree has changed. The returned sheets
 /// are `Arc`-shared with the per-owner stamps, so assembly is pointer
 /// copies and the S5-6b caller can take a fresh `Vec` on every `re_render`
 /// without deep-cloning a stylesheet. Removal needs no dedicated signal —
@@ -90,9 +133,12 @@ pub fn collect_with_registry(
     registry: Option<&Arc<elidex_plugin::CssPropertyRegistry>>,
     parse_fn: impl Fn(&str) -> Arc<Stylesheet>,
 ) -> Vec<Arc<Stylesheet>> {
-    let owners = collect_stylesheet_owners(document, dom);
-    let mut sheets = Vec::with_capacity(owners.len());
-    for owner in owners {
+    let elements = sheet_elements(document, dom);
+    let mut sheets = Vec::with_capacity(elements.len());
+    for &owner in &*elements {
+        if !owns_sheet(owner, dom) {
+            continue;
+        }
         let version = sheet_version(owner, dom);
         let link = dom.world().get::<&elidex_ecs::LinkStylesheet>(owner).ok();
         let source = link.as_ref().map(|l| &l.source);
@@ -191,6 +237,67 @@ mod tests {
             },
         );
         link
+    }
+
+    /// Read again and again, a tree is walked once for each of its versions. The list follows
+    /// an owner that is added, moved or removed, and a link whose sheet arrives.
+    #[test]
+    fn the_tree_is_walked_once_for_a_version() {
+        let (mut dom, root) = dom_with_root();
+        let html = dom.create_element_ownerless_fixture("html", Attributes::default());
+        assert!(dom.append_child(root, html));
+        for _ in 0..500 {
+            let node = dom.create_element_ownerless_fixture("p", Attributes::default());
+            assert!(dom.append_child(html, node));
+        }
+        let first = append_style(&mut dom, html, "a{}");
+        let link = dom.create_element_ownerless_fixture("LINK", Attributes::default());
+        assert!(dom.append_child(html, link));
+        let read = |dom: &mut EcsDom, visits: usize| {
+            super::VISITS.set(0);
+            let mut names = Vec::new();
+            for _ in 0..100 {
+                names = collect_document_stylesheets(root, dom, parse_author)
+                    .iter()
+                    .map(|sheet| sheet.rules[0].selector_text.clone())
+                    .collect();
+            }
+            assert_eq!(super::VISITS.get(), visits);
+            names
+        };
+        // `html`, the paragraphs, `style` with its text, and the link.
+        assert_eq!(read(&mut dom, 504), ["a"]);
+        let sheet = LinkStylesheet {
+            source: "b{}".into(),
+            href: String::new(),
+            version: 1,
+        };
+        dom.world_mut().insert_one(link, sheet).unwrap();
+        assert_eq!(read(&mut dom, 0), ["a", "b"]);
+        assert!(dom.append_child(html, first));
+        assert_eq!(read(&mut dom, 504), ["b", "a"]);
+        append_style(&mut dom, html, "c{}");
+        assert_eq!(read(&mut dom, 506), ["b", "a", "c"]);
+        assert!(dom.remove_child(html, first));
+        assert_eq!(read(&mut dom, 504), ["b", "c"]);
+    }
+
+    /// The walk keeps its own stack.
+    #[test]
+    fn a_deep_tree_is_walked() {
+        let (mut dom, root) = dom_with_root();
+        let mut top = dom.create_element_ownerless_fixture("p", Attributes::default());
+        append_style(&mut dom, top, "a{}");
+        for _ in 0..9_000 {
+            let node = dom.create_element_ownerless_fixture("p", Attributes::default());
+            assert!(dom.append_child(node, top));
+            top = node;
+        }
+        assert!(dom.append_child(root, top));
+        assert_eq!(
+            collect_document_stylesheets(root, &mut dom, parse_author).len(),
+            1
+        );
     }
 
     fn set_selector(

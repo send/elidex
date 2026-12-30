@@ -24,7 +24,7 @@
 //!    For each `FetchResponse(id, result)`, the matching entry is
 //!    removed from `pending_fetches`; the Promise is fulfilled with
 //!    a fresh `Response` (success path) or rejected with a
-//!    `TypeError("Failed to fetch: ...")` (broker error / abort).
+//!    `TypeError("Failed to fetch")` (broker error / abort).
 //! 4. Mid-flight `controller.abort()` settles the Promise
 //!    synchronously via [`super::abort::abort_signal`] (see that
 //!    module for the fan-out).  The eventual broker reply for
@@ -36,8 +36,7 @@
 //! - Request construction follows the same path as `new Request`.
 //!   The fetch binding also converts init.signal and checks for abort.
 //! - Fetch §5.6 #dom-global-fetch step 12.3 rejects a network error
-//!   with a `TypeError`. The VM defines the diagnostic message,
-//!   including the "Failed to fetch" prefix and the broker detail.
+//!   with a `TypeError`. Broker diagnostics stay internal.
 //! - Response is converted via the VM's existing Response
 //!   scaffolding: new `ObjectKind::Response`, companion `Headers`
 //!   with `Immutable` guard, body bytes in the shared
@@ -81,9 +80,10 @@ use dispatch::build_net_request;
 pub(super) use dispatch::submit;
 use elidex_dom_api::abort::AbortSignalGraph;
 
-/// The receiver of a classified, filtered broker reply.
+/// The receiver determines how to filter the broker reply.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum FetchDestination {
+    Script(elidex_ecs::Entity),
     Promise(super::super::value::ObjectId),
     #[cfg(feature = "compat-webapi")]
     Xhr(super::xhr::Route),

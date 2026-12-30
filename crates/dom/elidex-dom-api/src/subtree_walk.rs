@@ -48,34 +48,3 @@ pub(crate) fn walk_inclusive(dom: &EcsDom, root: Entity, mut visit: impl FnMut(E
         ControlFlow::<()>::Continue(())
     });
 }
-
-/// Filtered + early-exit variant: invokes `visit` on `root` and each
-/// inclusive descendant; `should_recurse(node)` returning `false`
-/// means "visit this node but DO NOT recurse into its children" —
-/// the subtree below the rejected node is excluded from the walk.
-///
-/// `visit` returns [`ControlFlow::Break`] to abort and return the
-/// carried value.  Used for spec algorithms with subtree-skip
-/// semantics (e.g. WHATWG HTML §2.4.3 "first base element in the
-/// document" — template contents form a separate document and are
-/// skipped via `should_recurse = |n| !dom.is_template_element(n)`).
-pub(crate) fn walk_inclusive_filtered_until<B>(
-    dom: &EcsDom,
-    root: Entity,
-    should_recurse: impl Fn(Entity) -> bool,
-    mut visit: impl FnMut(Entity) -> ControlFlow<B>,
-) -> Option<B> {
-    let mut stack: Vec<Entity> = vec![root];
-    while let Some(entity) = stack.pop() {
-        if let ControlFlow::Break(b) = visit(entity) {
-            return Some(b);
-        }
-        if !should_recurse(entity) {
-            continue;
-        }
-        for child in dom.children_iter_rev(entity) {
-            stack.push(child);
-        }
-    }
-    None
-}

@@ -391,7 +391,11 @@ pub fn stack_block_children(
         // --- Fragmentation: check monolithic overflow before layout ---
         if let Some(frag) = frag_ctx {
             let child_has_intrinsic = crate::get_intrinsic_size(dom, child).is_some();
-            if fragmentation::is_monolithic(&child_style, child_has_intrinsic) {
+            if fragmentation::is_monolithic(
+                &child_style,
+                child_has_intrinsic,
+                crate::helpers::transformable_box(dom, child, &child_style),
+            ) {
                 let consumed = cursor_block.max(0.0);
                 // CSS Frag §4: if prior content exists and no remaining space,
                 // defer monolithic child to next fragmentainer.

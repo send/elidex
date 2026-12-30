@@ -5,7 +5,7 @@ use encoding_rs::{Encoding, UTF_8};
 
 /// A classic script's fallback encoding. Documents parsed from strings default to UTF-8.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ScriptEncoding(&'static Encoding);
+pub struct ScriptEncoding(pub(crate) &'static Encoding);
 
 impl ScriptEncoding {
     /// Preserve the parser's choice for scripts prepared later in this document.

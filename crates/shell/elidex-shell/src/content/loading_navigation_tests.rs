@@ -120,7 +120,7 @@ fn a_form_submission_while_loading_replaces_the_entry() {
                      <button id=b>go</button></form>"
                 ),
                 Some(base()),
-                state.pipeline.font_db.clone(),
+                &state.pipeline.font_db,
                 crate::DocumentInput::for_test(&state.pipeline.network_handle),
                 state.pipeline.registry.clone(),
                 None,

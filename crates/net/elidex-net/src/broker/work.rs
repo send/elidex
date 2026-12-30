@@ -14,17 +14,27 @@ pub(super) enum Operation {
 }
 
 #[derive(Debug)]
-pub(super) struct ClientWork(Mutex<Option<HashMap<Operation, CancelHandle>>>);
+pub(super) struct ClientWork {
+    pub(super) tree: u64,
+    operations: Mutex<Option<HashMap<Operation, CancelHandle>>>,
+}
 
 impl Default for ClientWork {
     fn default() -> Self {
-        Self(Mutex::new(Some(HashMap::new())))
+        Self::new(0)
     }
 }
 
 impl ClientWork {
+    pub(super) fn new(tree: u64) -> Self {
+        Self {
+            tree,
+            operations: Mutex::new(Some(HashMap::new())),
+        }
+    }
+
     fn lock(&self) -> std::sync::MutexGuard<'_, Option<HashMap<Operation, CancelHandle>>> {
-        self.0
+        self.operations
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }

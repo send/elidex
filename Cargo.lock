@@ -2007,7 +2007,7 @@ version = "0.1.0"
 dependencies = [
  "bytes",
  "crossbeam-channel",
- "elidex-api-fetch",
+ "elidex-dom-api",
  "elidex-ecs",
  "elidex-html-parser",
  "elidex-net",
@@ -2056,6 +2056,7 @@ dependencies = [
  "crossbeam-channel",
  "cssparser",
  "num-bigint",
+ "percent-encoding",
  "url",
 ]
 
@@ -2092,10 +2093,13 @@ dependencies = [
 name = "elidex-script-element"
 version = "0.1.0"
 dependencies = [
+ "elidex-api-fetch",
  "elidex-ecs",
+ "elidex-net",
  "elidex-plugin",
  "elidex-script-session",
  "encoding_rs",
+ "url",
 ]
 
 [[package]]

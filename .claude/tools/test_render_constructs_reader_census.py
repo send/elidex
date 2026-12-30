@@ -44,7 +44,7 @@ RETIRED_POSITIONED_READS = (
 )
 # The eight remaining lines added in section 1.4, keyed by path and masked text so they can move.
 WIDENING = (
-    ("crates/css/elidex-style/src/walk/traversal.rs", "match dom.slot_expansion(entity) {"),
+    ("crates/css/elidex-style/src/walk/traversal.rs", "match visit.dom_mut().slot_expansion(entity) {"),
     ("crates/css/elidex-style/src/walk/traversal.rs", "if let Some(root) = dom.get_shadow_root(entity) {"),
     ("crates/shell/elidex-shell/src/animation.rs", "if let Some(slot) = dom.current_assigned_slot(entity, false) {"),
     ("crates/shell/elidex-shell/src/animation.rs", "Some(dom.shadow_host(parent).unwrap_or(parent))"),
@@ -119,10 +119,11 @@ def c_census_repo(case, m=census, an=None):
     # the eight remaining widening lines of section 1.4
     for path, text in WIDENING:
         base.chk(len(by_key.get((path, text), [])) == 1, "widening line %s %r: %r" % (path, text, by_key.get((path, text))))
-    # the one way out of a box, for every reader of the containing box
+    # The direct box parent for perspective, followed by the containing-block walk.
     for path in m.CENSUS_FILES:
         shared = [(r[2], r[3], r[5]) for r in rows if r[0] == path]
-        base.chk(shared == [("current_assigned_slot", "parent", "layout"), ("get_parent", "parent", "layout"),
+        base.chk(shared == [("parent_of_reached_child", "parent", "layout"),
+                            ("current_assigned_slot", "parent", "layout"), ("get_parent", "parent", "layout"),
                             ("shadow_host", "parent", "layout"), ("get_parent", "parent", "layout")], shared)
     # no line of a `#[cfg(test)]` item: hit_test.rs's test module is the named case
     ht = an.srcs[HIT_TEST]

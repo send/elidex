@@ -365,10 +365,10 @@ impl Vm {
             // D-31 init pass: pre-bind tree state (e.g. parser-
             // created `<base href>`) never went through
             // `MutationEvent::Insert`, so the `BaseUrlMaintainer`
-            // consumer never attached `BaseFrozenUrl` to those
-            // entities and `DocumentBaseUrl` is stuck at
-            // `about_blank`.  Walk the existing tree once BEFORE
-            // installing the dispatcher so post-bind reads of
+            // consumer has not attached `BaseFrozenUrl` to those
+            // entities. The parse has frozen at most the first one
+            // (`freeze_parsed_base`), which keeps its value.  Walk the
+            // existing tree BEFORE installing the dispatcher so post-bind reads of
             // `document.baseURI` / `Node.baseURI` and relative URL
             // resolution see the real `<base href>` immediately
             // (rather than waiting for the next mutation), and so
@@ -614,7 +614,7 @@ impl Vm {
     /// and dispatch them to the JS side.  For each reply, settles
     /// the associated pending Promise — fulfil with a
     /// freshly-constructed `Response` on success, reject with a
-    /// `TypeError("Failed to fetch: ...")` on broker-side failure.
+    /// `TypeError("Failed to fetch")` on broker-side failure.
     /// Late replies for fetches whose Promise was already settled by
     /// an abort fan-out (`controller.abort()` between dispatch and
     /// reply) are silently dropped because their entry in
@@ -875,16 +875,7 @@ impl super::VmInner {
                 "close WebSockets and EventSources before replacing the network handle"
             );
         }
-        if self
-            .realtime_handle()
-            .is_some_and(|old| old.retirement().retired())
-        {
-            self.take_and_cancel_pending_fetches();
-        } else {
-            self.reject_pending_fetches_with_error(
-                "NetworkHandle replaced while request in flight",
-            );
-        }
+        self.replace_fetch_client(&handle);
         // Retain closed wrapper state for getters. Only the installed client
         // owns routes, including when it takes over from standalone mode.
         if let Some(host) = self.host_data.as_deref_mut() {
