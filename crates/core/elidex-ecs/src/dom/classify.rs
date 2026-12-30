@@ -8,6 +8,7 @@
 //! - kind: [`EcsDom::node_kind`], [`EcsDom::is_element`],
 //!   [`EcsDom::is_document_fragment`], [`EcsDom::is_document_type`]
 //! - namespace: [`EcsDom::namespace_of`], [`EcsDom::is_html_namespace`]
+//! - exact names: [`EcsDom::matches_element_name`]
 //! - HTML tag-name predicates: [`EcsDom::is_base_element`],
 //!   [`EcsDom::is_template_element`]
 //!
@@ -23,7 +24,33 @@ use hecs::Entity;
 use super::EcsDom;
 use crate::components::{Namespace, NodeKind, TagType};
 
+/// Which parts of an element name to compare (DOM §4.9).
+/// All variants compare the local name exactly, without case folding.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ElementNameQuery<'a> {
+    /// An HTML element with this local name.
+    Html(&'a str),
+    /// A namespace and local name, independent of prefix.
+    Expanded(Namespace, &'a str),
+    /// The local spelling alone, in any namespace.
+    Local(&'a str),
+}
+
 impl EcsDom {
+    /// Match an element by name. Non-elements never match, even though
+    /// [`Self::namespace_of`] defaults to HTML for an absent component.
+    #[must_use]
+    pub fn matches_element_name(&self, entity: Entity, query: ElementNameQuery<'_>) -> bool {
+        let (namespace, local) = match query {
+            ElementNameQuery::Html(local) => (Some(Namespace::Html), local),
+            ElementNameQuery::Expanded(namespace, local) => (Some(namespace), local),
+            ElementNameQuery::Local(local) => (None, local),
+        };
+        self.is_element(entity)
+            && self.with_tag_name(entity, |tag| tag == Some(local))
+            && namespace.is_none_or(|ns| self.namespace_of(entity) == ns)
+    }
+
     /// HTML tag-name predicate: returns `true` iff `entity` is an
     /// `<base>` element (HTML §4.2.3).  Used by event consumers (e.g.
     /// `BaseUrlMaintainer` in `elidex-dom-api`) to filter

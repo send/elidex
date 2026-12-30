@@ -201,3 +201,33 @@ fn is_base_element_html_namespace_only() {
         "foreign-namespace <base> is not the document base element"
     );
 }
+
+#[test]
+fn element_name_queries_separate_html_expanded_and_local_matches() {
+    use crate::ElementNameQuery::{Expanded, Html, Local};
+
+    let mut dom = EcsDom::new();
+    for ns in [Namespace::Html, Namespace::Svg, Namespace::MathMl] {
+        let link = dom.create_element_ns("a", ns, Attributes::default(), NewNodeOwner::NONE);
+        assert_eq!(
+            dom.matches_element_name(link, Html("a")),
+            ns == Namespace::Html
+        );
+        assert!(dom.matches_element_name(link, Expanded(ns, "a")));
+        assert_eq!(
+            dom.matches_element_name(link, Expanded(Namespace::Svg, "a")),
+            ns == Namespace::Svg
+        );
+        assert!(dom.matches_element_name(link, Local("a")));
+        assert!(!dom.matches_element_name(link, Local("A")));
+        assert!(!dom.matches_element_name(link, Expanded(ns, "A")));
+    }
+    let upper = elem(&mut dom, "BASE");
+    assert!(dom.matches_element_name(upper, Html("BASE")));
+    assert!(!dom.matches_element_name(upper, Html("base")));
+
+    let text = dom.create_text_ownerless_fixture("a");
+    for query in [Html("a"), Expanded(Namespace::Html, "a"), Local("a")] {
+        assert!(!dom.matches_element_name(text, query));
+    }
+}
