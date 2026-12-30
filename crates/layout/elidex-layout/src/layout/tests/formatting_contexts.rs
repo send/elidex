@@ -205,7 +205,7 @@ fn outcome(display: Display, columns: bool, replaced: bool) -> Outcome {
         break_token: None,
         subgrid: None,
         layout_generation: 0,
-        is_probe: false,
+        probe: elidex_layout_block::Probe::No,
     };
     // Layout runs table fixup, which changes the answer for a table: measure another DOM.
     let (mut dom, owner, _) = build(display, columns, replaced);

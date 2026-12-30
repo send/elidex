@@ -313,7 +313,7 @@ pub fn fill_columns_balanced(
     // columns, the surplus spills into overflow columns (§8.2) instead of being
     // dropped, and no child keeps the box of a probe (see the function doc).
     // Definitive pass: probe=false. (It still inherits an ANCESTOR's probe via
-    // `env.input.is_probe` inside `build_column_input` — this `false` only says
+    // `env.input.probe` inside `build_column_input` — this `false` only says
     // "not a balanced search probe of THIS multicol".)
     let best_frags = fill_columns_sequential(dom, children, env, high, u32::MAX, false);
 
@@ -420,7 +420,7 @@ fn column_position(ctx: &ColumnLayoutCtx, geom: &ColumnGeometry, column: u32) ->
 /// Build a `LayoutInput` for a single column.
 ///
 /// `probe` marks a balanced-fill **search** probe (a throwaway feasibility pass);
-/// it is OR'd with the ancestor's `input.is_probe` so a multicol nested in this
+/// without it the ancestor's `input.probe` holds, so a multicol nested in this
 /// column inherits the throwaway flag and suppresses its own fragment-tree store
 /// write (P1).
 fn build_column_input<'a>(
@@ -468,6 +468,10 @@ fn build_column_input<'a>(
         layout_generation: input.layout_generation,
         // Throwaway iff this is a search probe OR an ancestor is already probing
         // — so a nested multicol suppresses its store write (P1).
-        is_probe: probe || input.is_probe,
+        probe: if probe {
+            input.probe.start()
+        } else {
+            input.probe
+        },
     }
 }

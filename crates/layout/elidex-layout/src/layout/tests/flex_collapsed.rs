@@ -559,7 +559,7 @@ fn breaks(css: &str, items: &[&str]) -> Vec<Option<(usize, usize)>> {
         break_token: None,
         subgrid: None,
         layout_generation: 0,
-        is_probe: false,
+        probe: elidex_layout_block::Probe::No,
     };
     let room = FragmentainerContext {
         available_block_size: 100.,

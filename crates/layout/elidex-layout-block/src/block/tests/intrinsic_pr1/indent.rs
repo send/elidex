@@ -291,8 +291,8 @@ fn indent_empty_box_alone_counts_for_both_widths() {
 
 #[test]
 fn indent_empty_box_before_out_of_flow_current_auto_width() {
-    // Intrinsic contribution PR 3 replaces the old walk, which ends a
-    // run before the out-of-flow child. Then both widths should be 50.
+    // The walk that measures an absolutely positioned box ends a run before the out-of-flow
+    // child (`#11-intrinsic-contribution-producer`, PR 3b). Then both widths should be 50.
     for absolute in [false, true] {
         let mut fx = fixture();
         let parent = fx.d_with(|s| s.position = Position::Relative);
@@ -314,7 +314,7 @@ fn indent_empty_box_before_out_of_flow_current_auto_width() {
         fx.text(d, "1234");
         assert_eq!(fx.measure(d), (50., 50.));
         fx.layout(parent, 100.);
-        assert_eq!(fx.width_of(d), 40.);
+        assert_eq!(fx.width_of(d), if absolute { 40. } else { 50. });
     }
 }
 

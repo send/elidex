@@ -74,7 +74,7 @@ fn env(fonts: &FontDatabase) -> elidex_layout_block::LayoutEnv<'_> {
         scroll_limits: elidex_layout_block::ScrollLimits::default(),
         viewport: None,
         layout_generation: 0,
-        is_probe: false,
+        probe: elidex_layout_block::Probe::No,
         no_probe: elidex_layout_block::NoProbe::Off,
         in_cell_question: false,
         measures_cell: false,
@@ -689,7 +689,7 @@ fn form_feed_counts_as_an_item_but_document_white_space_does_not() {
 #[test]
 fn direct_text_probe_preserves_old_keys_until_definitive_rejoin() {
     use elidex_ecs::{ColumnFlowSlice, Placement};
-    use elidex_layout_block::{LayoutInput, PercentageBasis};
+    use elidex_layout_block::{LayoutInput, PercentageBasis, Probe};
     use elidex_plugin::CssSize;
     let fonts = FontDatabase::new();
     let empty = FontDatabase::from_fixtures(&[], "");
@@ -701,15 +701,15 @@ fn direct_text_probe_preserves_old_keys_until_definitive_rejoin() {
         let separator = el(&mut dom, Some(parent), "i", st(Display::None));
         let second = dom.create_text_ownerless_fixture("B");
         assert!(dom.append_child(parent, second));
-        let run = |dom: &mut EcsDom, db: &FontDatabase, is_probe| {
+        let run = |dom: &mut EcsDom, db: &FontDatabase, probe| {
             let basis = PercentageBasis::horizontal(CssSize::width_only(300.));
             let input = LayoutInput {
-                is_probe,
+                probe,
                 ..LayoutInput::probe(&env(db), basis, 300.)
             };
             DISPATCH.layout(dom, parent, &input);
         };
-        run(&mut dom, &fonts, false);
+        run(&mut dom, &fonts, Probe::No);
         let flow = |dom: &EcsDom, key| {
             dom.world()
                 .get::<&InlineFlow>(key)
@@ -728,7 +728,7 @@ fn direct_text_probe_preserves_old_keys_until_definitive_rejoin() {
             Placement::Definitive,
         );
         for db in [&empty, &fonts] {
-            run(&mut dom, db, true);
+            run(&mut dom, db, Probe::Layout);
             assert_eq!(
                 dom.output::<ColumnFlowSlice>(parent).unwrap().laid_out,
                 [first]
@@ -736,13 +736,13 @@ fn direct_text_probe_preserves_old_keys_until_definitive_rejoin() {
             assert_eq!(flow(&dom, first).as_ref(), Some(&a));
             assert_eq!(flow(&dom, second).as_ref(), Some(&b));
         }
-        run(&mut dom, &fonts, false);
+        run(&mut dom, &fonts, Probe::No);
         assert!(flow(&dom, first).is_some());
         assert!(flow(&dom, second).is_none());
         assert!(dom.output::<ColumnFlowSlice>(parent).is_none());
         let joined = flow(&dom, first).unwrap();
         assert!(dom.insert_before(parent, separator, second));
-        run(&mut dom, &fonts, false);
+        run(&mut dom, &fonts, Probe::No);
         assert_eq!(flow(&dom, second).unwrap(), b);
         assert!(dom.remove_child(parent, separator));
         for kind in [Display::Block, display, Display::Block, display] {
@@ -750,9 +750,9 @@ fn direct_text_probe_preserves_old_keys_until_definitive_rejoin() {
                 .get::<&mut ComputedStyle>(parent)
                 .unwrap()
                 .display = kind;
-            run(&mut dom, &fonts, false);
+            run(&mut dom, &fonts, Probe::No);
             let once = flow(&dom, first).unwrap();
-            run(&mut dom, &fonts, false);
+            run(&mut dom, &fonts, Probe::No);
             assert_eq!(flow(&dom, first).unwrap(), once);
             assert!(flow(&dom, second).is_none());
             if kind == display {
@@ -761,16 +761,16 @@ fn direct_text_probe_preserves_old_keys_until_definitive_rejoin() {
         }
         dom.set_text_data(first, " ");
         dom.set_text_data(second, "\t");
-        run(&mut dom, &fonts, true);
+        run(&mut dom, &fonts, Probe::Layout);
         assert_eq!(flow(&dom, first).as_ref(), Some(&joined));
-        run(&mut dom, &fonts, false);
+        run(&mut dom, &fonts, Probe::No);
         assert!(flow(&dom, first).is_none());
         dom.set_text_data(second, "B");
-        run(&mut dom, &fonts, false);
+        run(&mut dom, &fonts, Probe::No);
         assert!(flow(&dom, first).is_some());
         assert!(flow(&dom, second).is_none());
         assert!(dom.remove_child(parent, first));
-        run(&mut dom, &fonts, false);
+        run(&mut dom, &fonts, Probe::No);
         assert!(flow(&dom, second).is_some());
         for key in [first, second] {
             assert!(!dom.world().satisfies::<&LayoutBox>(key));

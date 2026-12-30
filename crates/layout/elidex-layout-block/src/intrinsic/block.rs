@@ -2,13 +2,16 @@
 
 use crate::{inline, total_gap, IntrinsicSizes, LayoutEnv};
 use elidex_ecs::{EcsDom, Entity};
-use elidex_plugin::{ComputedStyle, FlexDirection, FlexWrap, Float, Size, WritingModeContext};
+use elidex_plugin::WritingModeContext;
+use elidex_plugin::{ComputedStyle, Dimension, Display, FlexDirection, FlexWrap, Float, Size};
 use elidex_text::ShapeAxis;
 
 use super::floats::Floats;
-use super::{contribution, intrinsic_contribution, ContentQuestion};
+use super::own::{own_sizing_of, Stated};
+use super::{contribution, intrinsic_contribution, participating_children};
+use super::{ContentQuestion, ContentSizes, SizingInput};
 use crate::block::{flow_child, FlowPiece, FlowPieces};
-use crate::inline::IndentLine;
+use crate::inline::{IndentLine, Wanted};
 use crate::items::{next_item, Item};
 
 #[cfg(test)]
@@ -19,28 +22,49 @@ thread_local! {
         const { std::cell::Cell::new(0) };
 }
 
-/// The inline measure of `children` as one run of `parent` (CSS Sizing 3 §5.1), each atomic
-/// giving `atomic`'s contribution.
+/// `children` as one run of `parent`, and the sizes wanted of it.
+pub(super) struct Run<'a> {
+    pub(super) children: &'a [Entity],
+    pub(super) parent: Entity,
+    pub(super) parent_style: &'a ComputedStyle,
+    pub(super) wanted: Wanted,
+}
+
+/// The inline measure of `run` (CSS Sizing 3 §5.1), each atomic giving `atomic`'s contribution
+/// of the sizes it is asked for.
 pub(super) fn run_content_sizes(
     dom: &mut EcsDom,
-    children: &[Entity],
-    parent_style: &ComputedStyle,
-    parent: Entity,
+    run: &Run<'_>,
     env: &LayoutEnv<'_>,
     line: &mut IndentLine,
-    atomic: &mut dyn FnMut(&mut EcsDom, Entity) -> IntrinsicSizes,
-) -> IntrinsicSizes {
+    atomic: &mut dyn FnMut(&mut EcsDom, Entity, Wanted) -> ContentSizes,
+) -> ContentSizes {
+    let parent_style = run.parent_style;
     let (items, ..) =
-        inline::collect_inline_items(dom, children, parent_style, parent, None, false);
+        inline::collect_inline_items(dom, run.children, parent_style, run.parent, None, false);
     let axis = ShapeAxis::from_mode(parent_style.writing_mode, parent_style.text_orientation);
+    let horizontal = parent_style.writing_mode.is_horizontal();
+    let wanted = inline::wanted_of_run(&items, run.wanted, &parent_style.text_indent, |atomic| {
+        dom.world()
+            .get::<&ComputedStyle>(atomic)
+            .is_ok_and(|style| {
+                let margin = crate::resolve_margins(&style, 0.0);
+                let sum = if horizontal {
+                    margin.horizontal()
+                } else {
+                    margin.vertical()
+                };
+                sum < 0.0
+            })
+    });
     inline::inline_content_sizes(
         &items,
         env.font_db,
         axis,
-        inline::Wanted::Both,
+        wanted,
         &parent_style.text_indent,
         line,
-        &mut |entity| atomic(dom, entity),
+        &mut |entity| atomic(dom, entity, wanted),
     )
 }
 
@@ -88,19 +112,20 @@ pub(super) fn child_reference(
 ///   asked (`Floats::inside`);
 /// - `clear` sets its sides to zero.
 ///
-/// It is an estimate from above: a measure knows no heights, so a float counts as beside
-/// everything up to the next `clear` of its side. The min-content stays the largest child.
+/// It is an estimate from above: a measure knows no heights but a stated one, so a float counts
+/// as beside everything up to the next `clear` of its side, and one of no height (`is_flat`) as
+/// beside nothing. The min-content stays the largest child.
 ///
 /// The children get the percentage reference the box gives them (`child_reference`).
 pub fn compute_block_intrinsic(
     dom: &mut EcsDom,
     question: &ContentQuestion<'_>,
     env: &LayoutEnv<'_>,
-) -> IntrinsicSizes {
+) -> ContentSizes {
     let mut floats = Floats::default();
     let mut sizes = block_sizes(dom, question, env, &mut floats);
     // The one place that keeps a sum of finite sizes finite.
-    sizes.max_content = sizes.max_content.max(floats.widest).min(f32::MAX);
+    sizes.max = sizes.max.max(floats.widest).min(f32::MAX);
     sizes
 }
 
@@ -110,7 +135,7 @@ pub(super) fn block_sizes(
     question: &ContentQuestion<'_>,
     env: &LayoutEnv<'_>,
     floats: &mut Floats,
-) -> IntrinsicSizes {
+) -> ContentSizes {
     let (style, children) = (question.style(), question.children(dom));
     let child_reference = child_reference(style, question.reference());
     let has_block_child = question.beside_blocks
@@ -125,10 +150,11 @@ pub(super) fn block_sizes(
             .scroll_limits
             .flow_for_children(dom, question.entity(), style),
         reference: child_reference,
+        wanted: question.wanted,
         env,
         has_block_child,
     };
-    let mut total = IntrinsicSizes::default();
+    let mut total = ContentSizes::ZERO;
     let mut line = IndentLine::First;
     let mut pieces = FlowPieces::default();
     while let Some(piece) = pieces.next(dom, &children) {
@@ -141,17 +167,41 @@ pub(super) fn block_sizes(
                 walk.block(dom, child, floats)
             }
         };
-        total = largest(total, sizes);
+        total = total.largest(sizes);
     }
     total
 }
 
-/// The larger of two pairs of sizes, each size apart.
-fn largest(a: IntrinsicSizes, b: IntrinsicSizes) -> IntrinsicSizes {
-    IntrinsicSizes {
-        min_content: a.min_content.max(b.min_content),
-        max_content: a.max_content.max(b.max_content),
+/// Whether the outer block size of a float is zero or less by its style alone. Such a float has no
+/// line box and no float next to it (CSS 2 §9.5). A percentage that is not known here, or a table,
+/// which can be larger than its stated size, answers no.
+fn is_flat(dom: &EcsDom, float: Entity, flow: WritingModeContext) -> bool {
+    let style = crate::get_style(dom, float);
+    let horizontal = !flow.is_horizontal();
+    let [margin, padding, min] = if horizontal {
+        [
+            [&style.margin_left, &style.margin_right],
+            [&style.padding.left, &style.padding.right],
+            [&style.min_width; 2],
+        ]
+    } else {
+        [
+            [&style.margin_top, &style.margin_bottom],
+            [&style.padding.top, &style.padding.bottom],
+            [&style.min_height; 2],
+        ]
+    };
+    let mut sides = [margin, padding, min].into_iter().flatten();
+    let mut own = own_sizing_of(dom, float, &style, horizontal, None);
+    if own.table || sides.any(Dimension::depends_on_percentage) {
+        return false;
     }
+    let block = matches!(style.display, Display::Block | Display::FlowRoot) && !own.replaced;
+    if block && own.preferred == Stated::Auto && participating_children(dom, float).is_empty() {
+        own.preferred = Stated::Length(0.0);
+    }
+    own.content_limit_in(None)
+        .is_some_and(|size| size + own.edges + own.margins <= 0.0)
 }
 
 /// What the children of one block measure share.
@@ -161,6 +211,9 @@ struct BlockWalk<'s, 'e> {
     /// The flow the box has as its children's containing block.
     flow: WritingModeContext,
     reference: Size<Option<f32>>,
+    /// What the box reads of the block-level children and the runs: what is asked of it, as each
+    /// of its sizes is made of the same sizes of theirs.
+    wanted: Wanted,
     env: &'s LayoutEnv<'e>,
     has_block_child: bool,
 }
@@ -173,19 +226,24 @@ impl BlockWalk<'_, '_> {
         run: &[Entity],
         floats: &Floats,
         line: &mut IndentLine,
-    ) -> IntrinsicSizes {
+    ) -> ContentSizes {
         if floats.skips(None) {
-            return IntrinsicSizes::default();
+            return ContentSizes::ZERO;
         }
         let mut sizes = self.run(dom, run, line);
-        sizes.max_content += floats.width();
+        sizes.max += floats.width();
         sizes
     }
 
     /// The contribution of a block-level child beside `floats`, which then has the floats
     /// beside what follows it.
-    fn block(&self, dom: &mut EcsDom, child: Entity, floats: &mut Floats) -> IntrinsicSizes {
-        let (flow, reference, room) = (self.flow, self.reference, floats.room);
+    fn block(&self, dom: &mut EcsDom, child: Entity, floats: &mut Floats) -> ContentSizes {
+        let (flow, room) = (self.flow, floats.room);
+        let input = SizingInput {
+            reference: self.reference,
+            room,
+            wanted: self.wanted,
+        };
         // A child without a style is in a run (`flow_child`).
         let Ok((clear, float, establishes_bfc)) =
             dom.world().get::<&ComputedStyle>(child).map(|style| {
@@ -193,18 +251,18 @@ impl BlockWalk<'_, '_> {
                 (style.clear, style.float, establishes_bfc)
             })
         else {
-            return IntrinsicSizes::default();
+            return ContentSizes::ZERO;
         };
         floats.clear(clear);
         let mut env = self.env.deeper();
         // CSS 2 §9.5: a box that establishes a block formatting context and a replaced one may
         // not overlap a float.
         if !establishes_bfc && crate::helpers::replaced_size(dom, child, None).is_none() {
-            return contribution(dom, child, flow, reference, &env, room, Some(floats));
+            return contribution(dom, child, flow, input, &env, Some(floats));
         }
         let side = (float != Float::None).then(|| usize::from(float == Float::Right));
         if floats.skips(side) {
-            return IntrinsicSizes::default();
+            return ContentSizes::ZERO;
         }
         if room.size.is_some() {
             // The size of this box did not need the float. The question adds no way into a
@@ -216,12 +274,16 @@ impl BlockWalk<'_, '_> {
             // Layout lays a float out one deeper than a block.
             env = env.deeper();
         }
-        let mut sizes = contribution(dom, child, flow, reference, &env, room, None);
+        let mut sizes = contribution(dom, child, flow, input, &env, None);
         if let Some(side) = side {
-            floats.place(side, sizes.max_content);
-            sizes.max_content = 0.0;
+            if is_flat(dom, child, flow) {
+                floats.place_flat(side, sizes.max);
+                return sizes;
+            }
+            floats.place(side, sizes.max);
+            sizes.max = 0.0;
         }
-        sizes.max_content += floats.width();
+        sizes.max += floats.width();
         sizes
     }
 
@@ -231,7 +293,7 @@ impl BlockWalk<'_, '_> {
     /// element floors the run's sizes by its own edges plus its own items with atomics
     /// counted zero. Both keep what main's child loop gave such a child; the floor goes with
     /// the edges of an inline box in the run's sizes (the line-box memo's PR-1b).
-    fn run(&self, dom: &mut EcsDom, run: &[Entity], line: &mut IndentLine) -> IntrinsicSizes {
+    fn run(&self, dom: &mut EcsDom, run: &[Entity], line: &mut IndentLine) -> ContentSizes {
         let flow = self.flow;
         let direct_atomics: Vec<Entity> = if self.has_block_child {
             run.iter()
@@ -253,16 +315,22 @@ impl BlockWalk<'_, '_> {
         };
         let marked = env.deeper_for_atomics();
         let full = env.deeper();
-        let reference = self.reference;
         let mut next_direct = 0;
         let mut sizes = run_content_sizes(
             dom,
-            run,
-            self.style,
-            self.parent,
+            &Run {
+                children: run,
+                parent: self.parent,
+                parent_style: self.style,
+                wanted: self.wanted,
+            },
             self.env,
             line,
-            &mut |dom, atomic| {
+            &mut |dom, atomic, wanted| {
+                let input = SizingInput {
+                    wanted,
+                    ..SizingInput::new(self.reference)
+                };
                 // The collector emits each direct atomic once, in child order, with the
                 // atomics nested in a run's inline boxes between them; so the next direct
                 // atomic is the only one this atomic can be.
@@ -274,13 +342,13 @@ impl BlockWalk<'_, '_> {
                 } else {
                     &marked
                 };
-                intrinsic_contribution(dom, atomic, flow, reference, env)
+                contribution(dom, atomic, flow, input, env, None)
             },
         );
         if self.has_block_child {
             for &child in run {
                 if let Some(floor) = self.inline_box_floor(dom, child) {
-                    sizes = largest(sizes, floor);
+                    sizes = sizes.largest(floor);
                 }
             }
         }
@@ -290,7 +358,7 @@ impl BlockWalk<'_, '_> {
     /// The floor a direct inline-level element that is not atomic (`inline_child`) gives its
     /// run: its padding, border and margins on the run's inline axis plus the sizes of its own
     /// items with atomics counted zero. It reads no sizing property of the element.
-    fn inline_box_floor(&self, dom: &mut EcsDom, child: Entity) -> Option<IntrinsicSizes> {
+    fn inline_box_floor(&self, dom: &mut EcsDom, child: Entity) -> Option<ContentSizes> {
         let mut style = crate::try_get_style(dom, child)?;
         if inline::inline_child(dom, child, &style) == inline::InlineChild::Atomic {
             return None;
@@ -310,17 +378,17 @@ impl BlockWalk<'_, '_> {
         let mut first = IndentLine::First;
         let content = run_content_sizes(
             dom,
-            &own,
-            &style,
-            child,
+            &Run {
+                children: &own,
+                parent: child,
+                parent_style: &style,
+                wanted: self.wanted,
+            },
             self.env,
             &mut first,
-            &mut |_, _| IntrinsicSizes::default(),
+            &mut |_, _, _| ContentSizes::ZERO,
         );
-        Some(IntrinsicSizes {
-            min_content: content.min_content + edges,
-            max_content: content.max_content + edges,
-        })
+        Some(content.plus(edges))
     }
 }
 
@@ -392,9 +460,13 @@ pub(crate) fn text_sizes(
     env: &LayoutEnv<'_>,
 ) -> IntrinsicSizes {
     let mut line = IndentLine::First;
-    run_content_sizes(dom, text, style, parent, env, &mut line, &mut |_, _| {
-        IntrinsicSizes::default()
-    })
+    let run = Run {
+        children: text,
+        parent,
+        parent_style: style,
+        wanted: Wanted::Both,
+    };
+    run_content_sizes(dom, &run, env, &mut line, &mut |_, _, _| ContentSizes::ZERO).both()
 }
 
 /// Collect per-child outer contributions (`intrinsic_contribution`), and the sizes of each

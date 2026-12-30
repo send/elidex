@@ -3,8 +3,8 @@
 //! A formatter lays out boxes whose formatter it does not know. The choice is the
 //! orchestrator's (`elidex-layout`), which hands it down as one [`FormattingDispatch`].
 
-use crate::intrinsic::{compute_block_intrinsic, ContentQuestion};
-use crate::{block, IntrinsicSizes, LayoutEnv, LayoutInput, LayoutOutcome};
+use crate::intrinsic::{compute_block_intrinsic, ContentQuestion, ContentSizes};
+use crate::{block, LayoutEnv, LayoutInput, LayoutOutcome};
 use elidex_ecs::{EcsDom, Entity};
 
 /// Lays out one box, by the formatting context of its contents.
@@ -13,7 +13,7 @@ pub type LayoutFn = fn(&mut EcsDom, Entity, &LayoutInput<'_>) -> LayoutOutcome;
 /// Measures the content of one box, by its formatting context. Only `content_sizes_of` builds
 /// the question, so a content measure cannot be asked past the depth limit, the box rule and
 /// the replaced branch.
-pub type ContentSizesFn = fn(&mut EcsDom, &ContentQuestion<'_>, &LayoutEnv<'_>) -> IntrinsicSizes;
+pub type ContentSizesFn = fn(&mut EcsDom, &ContentQuestion<'_>, &LayoutEnv<'_>) -> ContentSizes;
 
 /// How a formatting context reaches the others: the layout of a box and its content sizes, as
 /// one value, so that a formatter that can lay a box out can also measure it.
@@ -51,7 +51,7 @@ impl FormattingDispatch {
         dom: &mut EcsDom,
         question: &ContentQuestion<'_>,
         env: &LayoutEnv<'_>,
-    ) -> IntrinsicSizes {
+    ) -> ContentSizes {
         let _at = elidex_plugin::tally::at(("content sizes", 0), true);
         (self.content_sizes)(dom, question, env)
     }

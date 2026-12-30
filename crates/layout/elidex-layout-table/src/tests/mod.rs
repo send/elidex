@@ -72,7 +72,7 @@ fn do_layout_table(
         break_token: None,
         subgrid: None,
         layout_generation: 0,
-        is_probe: false,
+        probe: elidex_layout_block::Probe::No,
     };
     layout_table(dom, entity, &input, dispatch).layout_box
 }

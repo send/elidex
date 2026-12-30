@@ -108,14 +108,12 @@ fn orphan_cells_in(container: ComputedStyle, item: bool) -> [Vec<f32>; 2] {
     widths_twice(&mut p, &[outer, parent, a, b])
 }
 
-// A float and an absolutely positioned box are 70px wide where the anonymous table they
-// hold is 100px: their shrink-to-fit measure, `max_content_width`, reads no table
-// structure (`#11-intrinsic-contribution-producer`, row 9 of its plan).
+// An absolutely positioned box is 70px wide where the anonymous table it holds is 100px: its
+// shrink-to-fit measure, `max_content_width`, reads no table structure
+// (`#11-intrinsic-contribution-producer`, row 9 of its plan).
 
 #[test]
 fn orphan_cells_in_a_float_are_measured_after_fixup() {
-    // Cannot be red before the walk: `max_content_width` gives the same width whether the
-    // cells are wrapped or not, and the float wraps them before laying them out.
     let [first, second] = orphan_cells_in(
         ComputedStyle {
             float: Float::Left,
@@ -123,6 +121,7 @@ fn orphan_cells_in_a_float_are_measured_after_fixup() {
         },
         false,
     );
+    assert_eq!(first[0], 100.0);
     assert_eq!(first, second);
 }
 

@@ -223,7 +223,7 @@ fn multicol_nested_in_paged_stamps_page_generation() {
         scroll_limits: crate::ScrollLimits::default(),
         viewport: None,
         layout_generation: 2, // multicol on page 2
-        is_probe: false,
+        probe: crate::Probe::No,
         no_probe: crate::NoProbe::Off,
         in_cell_question: false,
         measures_cell: false,

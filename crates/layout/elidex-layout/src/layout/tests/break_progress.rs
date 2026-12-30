@@ -115,7 +115,7 @@ fn fragments_of(formatter: ComputedStyle) -> usize {
         break_token: None,
         subgrid: None,
         layout_generation: 0,
-        is_probe: false,
+        probe: elidex_layout_block::Probe::No,
     };
     let fragmentainer = elidex_layout_block::FragmentainerContext {
         available_block_size: 500.0,
