@@ -704,6 +704,13 @@ pub(super) fn parse_value_property(
 
 // --- Shorthand expansion helpers ---
 
+/// CSS Backgrounds 3 §3.4: each physical side resets the same three components.
+fn border_side_longhands(side: &str) -> impl Iterator<Item = String> + '_ {
+    ["width", "style", "color"]
+        .into_iter()
+        .map(move |component| format!("border-{side}-{component}"))
+}
+
 /// The longhand properties a shorthand expands to, in canonical order
 /// (empty when `name` is not a shorthand). Single source for both the
 /// global-keyword expansion below and CSSOM §6.6.1 `removeProperty`
@@ -734,18 +741,11 @@ pub fn shorthand_longhands(name: &str) -> Vec<String> {
         }
         "border" => box_model::SIDES
             .iter()
-            .flat_map(|s| {
-                ["width", "style", "color"]
-                    .iter()
-                    .map(move |prop| format!("border-{s}-{prop}"))
-            })
+            .copied()
+            .flat_map(border_side_longhands)
             .collect(),
         "border-top" | "border-right" | "border-bottom" | "border-left" => {
-            let side = &name["border-".len()..];
-            ["width", "style", "color"]
-                .iter()
-                .map(|prop| format!("border-{side}-{prop}"))
-                .collect()
+            border_side_longhands(&name["border-".len()..]).collect()
         }
         "flex" => vec![
             "flex-grow".to_string(),
