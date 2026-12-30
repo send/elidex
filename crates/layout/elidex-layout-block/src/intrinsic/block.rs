@@ -204,11 +204,11 @@ fn is_flat(dom: &EcsDom, float: Entity, flow: WritingModeContext) -> bool {
     if own.table || sides.any(Dimension::depends_on_percentage) {
         return false;
     }
-    let block = style.display == Display::Block && !own.replaced;
+    let block = matches!(style.display, Display::Block | Display::FlowRoot) && !own.replaced;
     if block && own.preferred == Stated::Auto && participating_children(dom, float).is_empty() {
         own.preferred = Stated::Length(0.0);
     }
-    own.content_size_in(None)
+    own.content_limit_in(None)
         .is_some_and(|size| size + own.edges + own.margins <= 0.0)
 }
 
