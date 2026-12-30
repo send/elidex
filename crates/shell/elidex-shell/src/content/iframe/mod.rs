@@ -334,7 +334,6 @@ mod unload_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use elidex_ecs::ScrollState;
     use elidex_navigation::NavigationController;
 
     fn make_test_entry() -> (Entity, IframeEntry) {
@@ -344,7 +343,6 @@ mod tests {
             pipeline,
             pixels: false,
             nav_controller: NavigationController::new(),
-            scroll_state: ScrollState::default(),
         }));
         (
             entity,

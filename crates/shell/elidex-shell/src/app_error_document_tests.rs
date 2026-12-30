@@ -192,25 +192,25 @@ fn app_a_failed_load_keeps_the_scroll_offset_of_the_entry() {
     // A reload fails.
     let mut app = app_at(TALL, base());
     no_answers(&mut app);
-    pipeline(&mut app).scroll_offset = scrolled;
+    pipeline(&mut app).commit_page_scroll(Some(scrolled));
     app.handle_chrome_action(ChromeAction::Reload);
     serve_page(&mut app, &base(), TALL);
     app.handle_chrome_action(ChromeAction::Reload);
     assert!(!pipeline(&mut app).is_error_document());
-    assert_eq!(pipeline(&mut app).scroll_offset, scrolled);
+    assert_eq!(pipeline(&mut app).scroll_offset(), scrolled);
 
     // The way back to the page fails.
     let mut app = app_at(TALL, base());
-    pipeline(&mut app).scroll_offset = scrolled;
+    pipeline(&mut app).commit_page_scroll(Some(scrolled));
     serve_page(&mut app, &url(MISSING), "<p>next</p>");
     app.navigate(&url(MISSING), NavigationType::Push);
     app.handle_chrome_action(ChromeAction::Back);
     assert_eq!(current_index(&app), 0);
-    assert_eq!(pipeline(&mut app).scroll_offset, Vector::new(0.0, 0.0));
+    assert_eq!(pipeline(&mut app).scroll_offset(), Vector::new(0.0, 0.0));
     serve_page(&mut app, &base(), TALL);
     app.handle_chrome_action(ChromeAction::Reload);
     assert!(!pipeline(&mut app).is_error_document());
-    assert_eq!(pipeline(&mut app).scroll_offset, scrolled);
+    assert_eq!(pipeline(&mut app).scroll_offset(), scrolled);
 }
 
 /// Handle the messages of the one tab until its address is `address`.
