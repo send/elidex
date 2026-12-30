@@ -463,12 +463,11 @@ impl BaseUrlMaintainer {
                 // maintain).
                 let doc = dom.node_document(node);
                 let fallback = doc.map_or_else(about_blank_url, |doc| fallback_base_url(dom, doc));
-                match dom.get_attribute(node, "href") {
-                    Some(href) => freeze_base(dom, node, &href, &fallback),
-                    None => {
-                        let _ = dom.world_mut().remove_one::<BaseFrozenUrl>(node);
-                        let _ = dom.world_mut().remove_one::<BaseFrozenAtParse>(node);
-                    }
+                if let Some(href) = dom.get_attribute(node, "href") {
+                    freeze_base(dom, node, &href, &fallback);
+                } else {
+                    let _ = dom.world_mut().remove_one::<BaseFrozenUrl>(node);
+                    let _ = dom.world_mut().remove_one::<BaseFrozenAtParse>(node);
                 }
                 if let Some(doc) = doc {
                     recompute_document_base(dom, doc, &fallback);
