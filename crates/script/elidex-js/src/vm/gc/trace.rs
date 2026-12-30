@@ -933,7 +933,9 @@ pub(super) fn trace_work_list(
             #[cfg(all(feature = "engine", feature = "compat-webapi"))]
             ObjectKind::Xhr { upload, response } => {
                 mark_object(*upload, obj_marks, work);
-                mark_value(response.unwrap_or(JsValue::Undefined), obj_marks, work);
+                if let Some(value) = response {
+                    mark_value(*value, obj_marks, work);
+                }
             }
             #[cfg(all(feature = "engine", feature = "compat-webapi"))]
             ObjectKind::XhrUpload => {}
