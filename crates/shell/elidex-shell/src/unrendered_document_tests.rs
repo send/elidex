@@ -2,7 +2,7 @@
 //! or moves into another Document, is not, and neither is a Document that no page shows.
 
 use elidex_ecs::Entity;
-use elidex_plugin::{LayoutBox, Point, Vector};
+use elidex_plugin::{LayoutBox, Point};
 
 use super::{build_pipeline_interactive, re_render, PipelineResult};
 
@@ -37,11 +37,7 @@ fn tree_root(pipeline: &PipelineResult, mut entity: Entity) -> Entity {
 }
 
 fn hit(pipeline: &mut PipelineResult, x: f32, y: f32) -> Option<Entity> {
-    let query = elidex_layout::HitTestQuery {
-        point: Point::new(x, y),
-        scroll: Vector::<f32>::ZERO,
-    };
-    pipeline.hit_test(&query).map(|hit| hit.entity)
+    pipeline.hit_test(Point::new(x, y)).map(|hit| hit.entity)
 }
 
 fn layout_box(pipeline: &PipelineResult, entity: Entity) -> Option<String> {

@@ -121,8 +121,6 @@ struct ContentState {
     caret_last_toggle: Instant,
     /// Cached list of focusable entities for Tab navigation (invalidated on DOM changes).
     focusable_cache: Option<Vec<Entity>>,
-    /// Viewport-level scroll state (not attached to a DOM entity).
-    viewport_scroll: elidex_ecs::ScrollState,
     /// Registry of child iframes (same-origin in-process + cross-origin out-of-process).
     iframes: iframe::IframeRegistry,
     /// Which iframe currently has focus (`None` = parent document has focus).
@@ -282,7 +280,6 @@ impl ContentState {
             caret_visible: true,
             caret_last_toggle: Instant::now(),
             focusable_cache: None,
-            viewport_scroll: elidex_ecs::ScrollState::default(),
             system_visible: pipeline.is_visible(),
             #[cfg(test)]
             on_top_publication: None,
@@ -302,36 +299,6 @@ impl ContentState {
         };
         state.pipeline.run_initial_scripts();
         state
-    }
-
-    /// Echo the committed viewport scroll offset to the two JS-observable
-    /// consumers: the document-root `ScrollState` component (read by
-    /// `getBoundingClientRect` via `accumulated_scroll_offset`, CSSOM View §5)
-    /// and the script bridge (`window.scrollX` / `scrollY`).
-    ///
-    /// Both viewport-scroll commit paths route through this single sink so they
-    /// cannot diverge: the `re_render` path (JS `scrollTo` / `scrollBy` applied
-    /// via `take_pending_scroll`) and the wheel fast path
-    /// (`scroll::handle_wheel`), which patches the display list in place without
-    /// re-rendering and would otherwise leave `scrollX` / `scrollY` and
-    /// `getBoundingClientRect` stale after user wheel scrolling until some
-    /// unrelated render happened.
-    fn echo_viewport_scroll(&mut self) {
-        // Store viewport scroll on the document root so getBoundingClientRect
-        // includes it via accumulated_scroll_offset (CSSOM View §5).
-        let _ = self
-            .pipeline
-            .dom
-            .world_mut()
-            .insert_one(self.pipeline.document, self.viewport_scroll.clone());
-        // Sync scroll offset to the script bridge so scrollX/scrollY reflect
-        // current state.
-        // The `HostDriver` scroll surface is f64 (DOM coordinates); the shell's
-        // `viewport_scroll` is f32 (render space) — widen at the seam.
-        self.pipeline.runtime.set_scroll_offset(
-            self.viewport_scroll.scroll_offset.x.into(),
-            self.viewport_scroll.scroll_offset.y.into(),
-        );
     }
 
     /// Reset caret blink timer (call on key input to keep caret visible).
@@ -512,7 +479,6 @@ fn content_thread_main(
         build_seq,
         build_facts_seq,
     );
-    scroll::update_viewport_scroll_dimensions(&mut state);
     // Scan for <iframe> elements present in the initial parsed DOM.
     // Mutation-based detection only catches dynamically added iframes;
     // statically parsed iframes need an explicit initial scan.
@@ -643,7 +609,6 @@ fn load_initial_document(
         build_seq,
         build_facts_seq,
     );
-    scroll::update_viewport_scroll_dimensions(&mut state);
 
     // Notify browser thread of manifest discovery.
     if let Some(manifest) = manifest_url {
@@ -777,6 +742,8 @@ mod top_level_framing_header_tests;
 mod iframe_message_tests;
 #[cfg(test)]
 mod iframe_viewport_tests;
+#[cfg(test)]
+pub(crate) mod page_scroll_tests;
 #[cfg(test)]
 mod reuse_tests;
 

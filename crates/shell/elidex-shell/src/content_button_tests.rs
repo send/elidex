@@ -5,7 +5,6 @@ use super::test_support::{
 };
 use super::{event_handlers, ContentState};
 use crate::ipc::{ModifierState, MouseClickEvent};
-use elidex_layout::HitTestQuery;
 use elidex_plugin::{LayoutBox, Point};
 
 fn page(attrs: &str) -> String {
@@ -41,10 +40,7 @@ fn press(state: &mut ContentState, target: elidex_ecs::Entity) {
     let point = bounds.center();
     let hit = state
         .pipeline
-        .hit_test(&HitTestQuery {
-            point,
-            scroll: state.viewport_scroll.scroll_offset,
-        })
+        .hit_test(point)
         .expect("hit the centre of the target");
     assert_eq!(hit.entity, target);
     event_handlers::handle_click(

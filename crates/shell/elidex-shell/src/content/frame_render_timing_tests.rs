@@ -236,7 +236,7 @@ fn frame_render_timing() {
                 &p.dom,
                 &p.font_db,
                 p.caret_visible,
-                p.scroll_offset,
+                p.scroll_offset(),
             );
             start.elapsed()
         })
