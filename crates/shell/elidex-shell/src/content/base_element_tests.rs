@@ -98,6 +98,25 @@ fn frames_and_inline_styles_resolve_against_a_relative_base() {
 }
 
 #[test]
+fn a_background_image_is_asked_for_once_below_a_relative_base() {
+    let mut state = loaded(
+        "<!DOCTYPE html><html><head><base href=\"b/\"></head>\
+         <body><div style=\"height:9px;background:url(i.png)\"></div>\
+         <script>getComputedStyle(document.body).color</script></body></html>",
+    );
+    let page = &mut state.pipeline;
+    let _ = sent_requests(&page.network_handle);
+    let images = page.backgrounds.as_mut().unwrap();
+    while images.busy() {
+        images.step(&mut page.dom, &page.network_handle);
+    }
+    assert_eq!(
+        sent_requests(&page.network_handle),
+        ["GET https://example.com/old/b/i.png"]
+    );
+}
+
+#[test]
 fn a_base_that_becomes_the_first_answers_with_the_present_url() {
     let push = "history.pushState(null, '', 'https://example.com/new/p')";
     let remove = "document.getElementById('a').remove()";

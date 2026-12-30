@@ -594,6 +594,8 @@ fn resolve_and_fetch_text(
 }
 
 #[cfg(test)]
+mod base_tests;
+#[cfg(test)]
 mod classic_tests;
 #[cfg(test)]
 mod resource_wide_tests;

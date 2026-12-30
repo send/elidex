@@ -3,7 +3,7 @@
 A slice of the landed umbrella `docs/plans/2026-12-document-base-url-umbrella.md` (program `#11-document-base-url`).
 
 - Lane: DOM/form (L3). One PR. Base for code cites: `a47ac18ee`. Everything here was read, not run.
-- What a page gets: in a page with a relative `<base href="/app/">`, the URLs that its scripts give to `fetch()`, `Worker`, `EventSource` and `history`, the `src` of its frames the `href` that a script reads from a link, and the images of its inline style resolve against that base. With an absolute HTTP(S) `base` they do so already. This is about documents loaded from an HTTP(S) URL.
+- What a page gets: in a page with a relative `<base href="/app/">`, the URLs that its scripts give to `fetch()`, `Worker`, `EventSource` and `history`, the `src` of its frames, the `href` that a script reads from a link, and the images of its inline style resolve against that base, as long as the `base` that was the first one after the parse still is and its `href` is not changed. With an absolute HTTP(S) `base` they do so already. This is about documents loaded from an HTTP(S) URL. How the navigation of a link resolves its `href` is PR d's.
 - Closes no slot. No new reader: style sheets, scripts, images, the navigation of a link and forms stay as they are until PR d.
 
 ## §0. What this decides
@@ -61,13 +61,13 @@ The `href` comes from the page and goes to the same URL parser as before, with a
 | Piece | Where |
 |---|---|
 | `freeze_parsed_base(dom, doc, fallback)` (NEW): finds the first `base` with `href` in the document's tree, not in a `template`; if there is one, writes its `BaseFrozenUrl` and derives `DocumentBaseUrl` | `crates/dom/elidex-dom-api/src/element/document_base.rs` |
-| `initialize_base_url_for_document` keeps a `BaseFrozenUrl` that is there. Its rustdoc says so today | the same file |
+| `initialize_base_url_for_document`, which the bind calls, touches no `BaseFrozenUrl` that is there: it freezes the ones without a value and derives `DocumentBaseUrl`. Its rustdoc says so today | the same file |
 | the Insert arm of `BaseUrlMaintainer::handle` still writes always: an inserted element is a new candidate | the same file |
 | the AttributeChange arm returns if the name is not `href` | the same file |
-| `recompute_document_base`, the one place that finds the first `base`, freezes every other `base` with a `BaseFrozenUrl` again against `fallback_base_url`, as the bind does. That is the value they have, except for one that was the first (D7). It leaves a `DOMParser` document alone: its URL never changes, so no value of it is out of date | the same file |
+| `recompute_document_base`, which the arms of `BaseUrlMaintainer::handle` call after a change of the tree or of an `href`, freezes every other `base` with a `BaseFrozenUrl` again against `fallback_base_url`. That is the value they have, except for one that was the first (D7). It leaves a `DOMParser` document alone: its URL never changes, so no value of it is out of date | the same file |
 | the two calls of §1 | `loader.rs`, `pipeline.rs` |
 
-- *Is base allowed for Document?* belongs in `compute_frozen_url`, which every write goes through, after the parse and the test of the scheme. PR e-min puts it there.
+- *Is base allowed for Document?* is called in `compute_frozen_url`, which every write goes through, after the parse and the test of the scheme. PR e-min gives it the policies.
 - `elidex-navigation` gets a dependency on `elidex-dom-api`: the algorithm has one home. `elidex-dom-api` does not depend on `elidex-navigation`.
 - State: the components that exist. No new one. `vm/host/` changes only in one comment.
 - The step number of *parseFromString* in the comments of `document_base.rs` (twice), `crates/script/elidex-js/src/vm/host/dom_parser.rs` and `crates/script/elidex-js/src/vm/tests/tests_dom_parser.rs` becomes 3. The comments in these files that name `#11-csp-base-uri` or `#11-document-url-real-navigation` name this program.
@@ -80,13 +80,13 @@ The `href` comes from the page and goes to the same URL parser as before, with a
 | 2 | After a redirect to another directory, `<base href="b/">` is parsed against the final URL, whose directory differs | red |
 | 3 | The first `base` has no `href` and one is in a `template`: the next one counts | red |
 | 4 | `base.target = "_blank"` keeps the value; `base.href = <absolute URL>` replaces it | red in its first half |
-| 5 | A frame's `src` and an inline `background-image` take the relative `base`, and the image is asked for once; the computed value of the first cascade has the URL | red |
-| 6 | `<base id=a href="/b/"><base href="">`: `a` is removed after `pushState` to another directory; the document's present URL answers | green, stays |
+| 5 | A frame's `src` and an inline `background-image` take the relative `base`, and the image is asked for once; `DocumentBaseUrl` has the frozen URL right after the parse, before the first cascade | red |
+| 6 | `<base id=a href="/b/"><base href="">`: `a` is removed after `pushState` to another directory; the document's present URL answers. After the parse the second one has no `BaseFrozenUrl` | green, stays; its last part is red |
 | 7 | No `base`: `DocumentBaseUrl` is as before right after the parse, before the bind; a relative URL follows `pushState` | green, stays |
 | 9 | `<base id=a target=_blank><base href="">` in `/old/p`: a script gives `a` an absolute `href`, calls `pushState` to `/new/p` and removes `a`; `new Request("x").url` is `/new/x`. The same with a `base` inserted before the first one and removed | green, stays |
 | 8 | A `base` on another origin: `location.origin` is as without it; `pushState` takes an absolute URL of the document's origin and refuses a relative one, which is on the other origin | red in its last part for a relative-scheme `base` |
 
-Mutants: the bind overwrites (1 red); every `base` is frozen after the parse (6 red); a write without `base` (7 red before the bind); the old first `base` keeps its value (9 red); any attribute freezes again (4 red).
+Mutants: the bind overwrites (1 red); every `base` is frozen after the parse (6 red in its last part); a write without `base` (7 red before the bind); the old first `base` keeps its value (9 red); any attribute freezes again (4 red).
 
 ## §6. Known differences that stay
 

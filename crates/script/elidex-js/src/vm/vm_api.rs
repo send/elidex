@@ -365,9 +365,9 @@ impl Vm {
             // D-31 init pass: pre-bind tree state (e.g. parser-
             // created `<base href>`) never went through
             // `MutationEvent::Insert`, so the `BaseUrlMaintainer`
-            // consumer never attached `BaseFrozenUrl` to those
-            // entities and `DocumentBaseUrl` is stuck at
-            // `about_blank`.  Walk the existing tree once BEFORE
+            // consumer has not attached `BaseFrozenUrl` to those
+            // entities. The parse has frozen at most the first one
+            // (`freeze_parsed_base`), which keeps its value.  Walk the existing tree once BEFORE
             // installing the dispatcher so post-bind reads of
             // `document.baseURI` / `Node.baseURI` and relative URL
             // resolution see the real `<base href>` immediately

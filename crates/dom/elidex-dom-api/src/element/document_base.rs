@@ -33,19 +33,21 @@ use crate::subtree_walk::walk_inclusive_filtered_until;
 ///    URL to the fallback and return:
 ///    - 3.1: urlRecord is failure (parse error)
 ///    - 3.2: urlRecord's scheme is `data` or `javascript`
-///    - 3.3: `Is base allowed for Document?` (CSP `base-uri`
-///      directive) returns "Blocked" — currently always-allow stub,
-///      CSP wiring deferred to `#11-document-base-url` defer slot
+///    - 3.3: `Is base allowed for Document?` returns "Blocked"
 /// 3. Otherwise set the frozen base URL to urlRecord and return.
 ///
-/// Disjuncts 3.1 and 3.2 are implemented inline; 3.3 is stubbed.
 #[must_use]
 pub fn compute_frozen_url(href: &str, fallback: &Url) -> Url {
     match fallback.join(href).ok() {
-        Some(url) if matches!(url.scheme(), "data" | "javascript") => fallback.clone(),
-        Some(url) => url,
-        None => fallback.clone(),
+        Some(url) if !matches!(url.scheme(), "data" | "javascript") && is_base_allowed(&url) => url,
+        _ => fallback.clone(),
     }
+}
+
+/// *Is base allowed for Document?* (CSP3 §6.3.1.1): every base is, as the
+/// policies of a document are not at hand (`#11-document-base-url`).
+fn is_base_allowed(_base: &Url) -> bool {
+    true
 }
 
 /// The fallback base URL of `doc` (HTML §2.4.3): its [`AboutBaseUrl`], or
@@ -202,15 +204,16 @@ pub fn freeze_parsed_base(dom: &mut EcsDom, doc: Entity, fallback: &Url) {
     let href = dom.get_attribute(first, "href").unwrap_or_default();
     let frozen = compute_frozen_url(&href.to_scalar(), fallback);
     let _ = dom.world_mut().insert_one(first, BaseFrozenUrl(frozen));
-    recompute_document_base(dom, doc, fallback);
+    derive_document_base(dom, doc, Some(first), fallback);
 }
 
 /// Freeze again each `<base>` element of the live Document `doc` that is not
 /// `first`, against [`fallback_base_url`].
 ///
 /// The value of [`freeze_parsed_base`] belongs to its element for as long as it
-/// is the first one. This takes it away from one that is the first no more; the
-/// others have the value that they get here. The URL of a `DOMParser` document
+/// is the first one. After a mutation that can change which one is first, this
+/// takes it away from one that is the first no more; the others have the value
+/// that they get here. The URL of a `DOMParser` document
 /// never changes, so nothing of it is out of date.
 fn refreeze_all_but(dom: &mut EcsDom, doc: Entity, first: Option<Entity>) {
     if dom.document_root() != Some(doc) {
@@ -232,34 +235,26 @@ fn refreeze_all_but(dom: &mut EcsDom, doc: Entity, first: Option<Entity>) {
     }
 }
 
-/// Recompute the [`DocumentBaseUrl`] for `doc` based on the current
-/// tree state rooted at `doc` itself — locates the first `<base href>`
-/// in tree order (WHATWG HTML §2.4.3 step 1 — "the first base element
-/// ... that has an href attribute, in tree order") and adopts its
-/// frozen URL, or falls back to `fallback`.  Idempotent no-op
-/// when the resolved URL is unchanged.
-///
-/// `fallback` is the fallback base URL, used when no `<base href>` is
-/// present (HTML §2.4.3 *document base URL* step 3). The live-page
-/// [`BaseUrlMaintainer`] arms pass [`fallback_base_url`];
-/// the inert-`DOMParser` path passes the CALLER document's URL (HTML
-/// §8.5.1 step 3 — the new Document's URL is the caller's), so a
-/// `<base>`-less parsed document resolves relative URLs against the
-/// calling page, not `about:blank`.
-///
-/// Walks the subtree rooted at `doc` (not the EcsDom's cached document
-/// root), keeping the function self-consistent: callers pick the
-/// document the recompute is for, the function uses that same tree
-/// to derive `<base>` candidates and writes back to that document.
-/// Today the only multi-document context is per-EcsDom (single
-/// `document_root`), so in production `doc == dom.document_root()`,
-/// but multi-document / DocumentFragment owner-document support would
-/// hit a write/walk mismatch under the old `dom.document_root()`-
-/// only formulation.
+/// A mutation of `doc` may have changed which `<base href>` is the first one:
+/// take the value of the parse from one that no longer is, and derive the
+/// [`DocumentBaseUrl`].
 fn recompute_document_base(dom: &mut EcsDom, doc: Entity, fallback: &Url) {
-    let new_first = first_base_with_href(dom, doc);
-    refreeze_all_but(dom, doc, new_first);
-    let new_url = match new_first {
+    let first = first_base_with_href(dom, doc);
+    refreeze_all_but(dom, doc, first);
+    derive_document_base(dom, doc, first, fallback);
+}
+
+/// Write the [`DocumentBaseUrl`] of `doc` (WHATWG HTML §2.4.3): the frozen URL of
+/// `first`, its first `<base>` element with an `href` attribute, or `fallback`
+/// without one. Does not write a value that is there.
+///
+/// `fallback` is the fallback base URL. The live-page [`BaseUrlMaintainer`] arms
+/// pass [`fallback_base_url`]; the inert-`DOMParser` path passes the CALLER
+/// document's URL (HTML §8.5.1 step 3 — the new Document's URL is the caller's),
+/// so a `<base>`-less parsed document resolves relative URLs against the calling
+/// page, not `about:blank`.
+fn derive_document_base(dom: &mut EcsDom, doc: Entity, first: Option<Entity>, fallback: &Url) {
+    let new_url = match first {
         Some(base) => dom
             .world()
             .get::<&BaseFrozenUrl>(base)
@@ -297,11 +292,11 @@ fn recompute_document_base(dom: &mut EcsDom, doc: Entity, fallback: &Url) {
 /// base-url finalizer, not a per-call-site reimplementation).
 /// Idempotent — re-running on an already-initialized subtree is a no-op
 /// (each `<base href>` already carries [`BaseFrozenUrl`];
-/// `recompute_document_base`'s `unchanged` short-circuit absorbs the
-/// [`DocumentBaseUrl`] re-write).
+/// [`DocumentBaseUrl`] is not written again).
 pub fn initialize_base_url_for_document(dom: &mut EcsDom, doc: Entity, fallback: &Url) {
     let _ = attach_frozen_urls_in_subtree(dom, doc, fallback, true);
-    recompute_document_base(dom, doc, fallback);
+    let first = first_base_with_href(dom, doc);
+    derive_document_base(dom, doc, first, fallback);
 }
 
 /// Returns `true` iff `entity`'s tree root is a **`Document`** — i.e.
@@ -356,17 +351,16 @@ impl BaseUrlMaintainer {
     /// dispatcher was installed (e.g. parser-created `<base href>`
     /// prior to first `Vm::bind`): pre-bind nodes never went through
     /// [`MutationEvent::Insert`] dispatch, so [`BaseFrozenUrl`] was
-    /// never attached and [`DocumentBaseUrl`] does not reflect them.  The
-    /// fallback is `fallback_base_url`.  Without this initialization
+    /// not attached, except to the one that [`freeze_parsed_base`] froze, which
+    /// keeps its value.  The fallback is `fallback_base_url`.  Without this initialization
     /// `document.baseURI` / `Node.baseURI` / relative URL resolution
     /// stay stuck on the fallback until a subsequent mutation fires,
     /// and removing a pre-bind `<base>` would not trigger recompute
     /// (no [`BaseFrozenUrl`] to detach).
     ///
     /// Idempotent: re-running on an already-initialized tree is a
-    /// no-op (each `<base href>` already has [`BaseFrozenUrl`];
-    /// recompute's `unchanged` short-circuit absorbs the
-    /// [`DocumentBaseUrl`] re-write).  Keyed on the bound `document` (not
+    /// no-op (each `<base href>` already has [`BaseFrozenUrl`], and
+    /// [`DocumentBaseUrl`] is not written again).  Keyed on the bound `document` (not
     /// `document_root()`), matching the Insert / AttributeChange / Remove
     /// arms.  Invoked by `ConsumerDispatcher::initialize_consumers` from the
     /// bind path.
