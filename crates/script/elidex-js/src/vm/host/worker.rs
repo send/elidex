@@ -143,8 +143,9 @@ impl VmInner {
 
             for msg in messages {
                 // A listener can have terminated this worker, which empties the queue of its
-                // port (WHATWG HTML §10.2.4 "terminate a worker" step 4). The end of the
-                // document empties the live set too.
+                // port (WHATWG HTML §10.2.4 "terminate a worker" step 4). An `Error` comes
+                // from no port, but a worker sends one only when its script did not start
+                // or threw at once, with no message before it. The end of the document empties the live set too.
                 if !self.worker_entities.contains_key(&worker_id) {
                     break;
                 }

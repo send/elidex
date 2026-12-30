@@ -375,11 +375,11 @@ fn a_worker_whose_thread_ends_is_released_by_the_next_delivery() {
 fn a_listener_that_terminates_its_worker_gets_no_further_message() {
     use super::super::host::worker::WorkerRef;
     with_main_vm(|vm| {
-        let collect_soon = vm.inner.create_native_function("collectSoon", |ctx, _, _| {
-            ctx.vm.force_gc_before_next_alloc = true;
+        let collect = vm.inner.create_native_function("collect", |ctx, _, _| {
+            ctx.vm.collect_garbage();
             Ok(JsValue::Undefined)
         });
-        vm.set_global("collectSoon", JsValue::Object(collect_soon));
+        vm.set_global("collect", JsValue::Object(collect));
         vm.eval(
             r#"globalThis.seen = [];
                (() => {
@@ -395,9 +395,12 @@ fn a_listener_that_terminates_its_worker_gets_no_further_message() {
         vm.eval(
             r"w.onmessage = function (e) {
                   seen.push(e.data + ':' + e.target.mark);
-                  if (e.data === 1) { this.terminate(); collectSoon(); }
+                  if (e.data === 1) this.terminate();
               };
-              w.addEventListener('message', (e) => seen.push(e.data + ':' + e.target.mark + ':2'));
+              w.addEventListener('message', (e) => {
+                  collect();
+                  seen.push(e.data + ':' + e.target.mark + ':2');
+              });
               w.onmessageerror = () => seen.push('messageerror');
               w = null;",
         )
@@ -426,7 +429,6 @@ fn a_listener_that_terminates_its_worker_gets_no_further_message() {
         vm.drain_worker_messages();
 
         assert_eq!(eval_str_on(vm, "seen.join()"), "1:first,1:first:2");
-        assert!(!vm.inner.force_gc_before_next_alloc, "a collection ran");
         vm.inner.collect_garbage();
         assert!(
             vm.inner.objects[wrapper.0 as usize].is_none(),
