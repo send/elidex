@@ -68,7 +68,7 @@ fn check(mut dom: EcsDom, order: &[Entity]) {
                 .background_color
         })
         .collect();
-    let hit = elidex_layout::hit_test(&dom, Point::new(20., 20.)).map(|r| r.entity);
+    let hit = elidex_layout::hit_test(&dom, Point::new(20., 20.)).map(|r| r.target.entity());
     assert_eq!((actual, hit), (expected, order.last().copied()));
 }
 

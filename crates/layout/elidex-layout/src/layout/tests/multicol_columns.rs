@@ -268,7 +268,7 @@ impl Page {
     }
 
     fn hit(&self, x: f32, y: f32) -> String {
-        let hit = crate::hit_test(&self.dom, Point::new(x, y)).map(|hit| hit.entity);
+        let hit = crate::hit_test(&self.dom, Point::new(x, y)).map(|hit| hit.target.entity());
         let entry = self.entries.iter().find(|entry| Some(entry.entity) == hit);
         let label = entry.map_or("outside", |entry| &entry.label);
         format!("hit {x},{y}: {label}")

@@ -300,26 +300,27 @@ pub(in crate::content) fn dispatch_click_in_pipeline(
     let Some(hit) = pipeline.hit_test(click.point) else {
         return;
     };
+    let target = hit.target.entity();
     pipeline.notify_user_activation();
     let mouse_init = mouse_event_init_from_click(click);
     for &event_type in click_event_types(click.button) {
-        let mut event = elidex_script_session::DispatchEvent::new_composed(event_type, hit.entity);
+        let mut event = elidex_script_session::DispatchEvent::new_composed(event_type, target);
         if event_type == "auxclick" {
             event.cancelable = false;
         }
         if event_type == "click" {
-            elidex_form::click_dirties_checkedness(&mut pipeline.dom, hit.entity);
+            elidex_form::click_dirties_checkedness(&mut pipeline.dom, target);
         }
         event.payload = elidex_plugin::EventPayload::Mouse(mouse_init.clone());
         let prevented = pipeline.dispatch_event(&mut event);
         if event_type == "mousedown"
-            && crate::content::caret::follows_mousedown(pipeline, hit.entity, prevented)
+            && crate::content::caret::follows_mousedown(pipeline, target, prevented)
         {
             crate::content::caret::place_on_mousedown(pipeline, &hit, click);
             // The frame owns its own `EcsDom`, so it moves its focus itself, in the
             // order of the parent's `handle_click` (a non-focusable target blurs the
             // current focus inside `set_focus`).
-            crate::content::focus::set_focus(pipeline, hit.entity);
+            crate::content::focus::set_focus(pipeline, target);
         }
     }
 }

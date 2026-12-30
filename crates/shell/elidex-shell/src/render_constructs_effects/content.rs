@@ -35,16 +35,7 @@ pub(crate) fn input(click: bool) {
     state.page_changed();
     let point = Point::new(4., 10.);
     if click {
-        event_handlers::handle_click(
-            &mut state,
-            &crate::ipc::MouseClickEvent {
-                point,
-                client_point: Point::new(4., 10.),
-                button: 0,
-                mods: crate::ipc::ModifierState::default(),
-                placement_seq: 0,
-            },
-        );
+        click_at(&mut state, point);
         assert_eq!(
             read(
                 &mut state.pipeline,
@@ -54,6 +45,7 @@ pub(crate) fn input(click: bool) {
         );
     } else {
         event_handlers::handle_mouse_move(&mut state, point);
+        assert_eq!(state.hover_chain.first(), Some(&id(&state.pipeline, "p")));
         for name in ["p", "main"] {
             assert!(state.hover_chain.contains(&id(&state.pipeline, name)));
             assert_eq!(
@@ -69,4 +61,76 @@ pub(crate) fn input(click: bool) {
 
 pub(crate) fn height(p: &crate::PipelineResult) -> f32 {
     elidex_layout::screen_content_extent(&p.dom).height
+}
+
+#[test]
+fn inline_generated_click_recipient() {
+    let (mut state, _browser) = build_test_content_state(
+        "<main id='main'><p id='p'></p></main>",
+        &fixture_css("body,p{margin:0}p::before{content:'x';font-size:20px;line-height:24px}"),
+    );
+    eval(
+        &mut state.pipeline,
+        r"
+        var calls = [];
+        for (const n of ['p', 'main']) {
+            document.getElementById(n).addEventListener('click', e => {
+                let closest;
+                try { closest = e.target.closest('main').id; }
+                catch (err) { closest = err.name; }
+                calls.push([e.currentTarget.id, e.target.nodeName,
+                    e.target === document.getElementById('p'), closest].join('/'));
+            });
+        }
+    ",
+    );
+    state.page_changed();
+    let point = Point::new(4., 10.);
+    let hit = state.pipeline.hit_test(point).unwrap();
+    assert!(state
+        .pipeline
+        .dom
+        .world()
+        .satisfies::<&elidex_ecs::PseudoElementMarker>(hit.box_entity));
+    click_at(&mut state, point);
+    assert_eq!(
+        read(&mut state.pipeline, "calls.join(',')"),
+        "p/P/true/main,main/P/true/main"
+    );
+}
+
+fn click_at(state: &mut super::ContentState, point: Point) {
+    event_handlers::handle_click(
+        state,
+        &crate::ipc::MouseClickEvent {
+            point,
+            client_point: point,
+            button: 0,
+            mods: crate::ipc::ModifierState::default(),
+            placement_seq: 0,
+        },
+    );
+}
+
+#[test]
+fn a_click_in_nested_anonymous_table_boxes_reaches_the_table() {
+    let (mut state, _browser) = build_test_content_state(
+        "<div id='table'><div id='inner'>x</div></div>",
+        &fixture_css("body{margin:0}#table{display:table;border-spacing:0}#inner{margin-left:20px;width:40px;height:30px}"),
+    );
+    eval(&mut state.pipeline, "var clicks=[]; document.getElementById('table').addEventListener('click', e => clicks.push(e.target === e.currentTarget))");
+    state.page_changed();
+    let point = Point::new(4., 10.);
+    let hit = state.pipeline.hit_test(point).unwrap();
+    let dom = &state.pipeline.dom;
+    let cell = hit.box_entity;
+    let row = dom.get_parent(cell).unwrap();
+    for node in [cell, row] {
+        assert!(dom
+            .world()
+            .satisfies::<&elidex_ecs::AnonymousTableMarker>(node));
+    }
+    assert_eq!(dom.get_parent(row), Some(id(&state.pipeline, "table")));
+    click_at(&mut state, point);
+    assert_eq!(read(&mut state.pipeline, "clicks.join(',')"), "true");
 }

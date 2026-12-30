@@ -5,7 +5,7 @@
 //! later DOM-order entities win (painter's order = front-most).
 
 use elidex_ecs::containing_box::perspective_for_child;
-use elidex_ecs::{EcsDom, Entity};
+use elidex_ecs::{AnonymousTableMarker, EcsDom, Entity, PseudoElementMarker};
 use elidex_layout_block::column_effects::{
     is_clipped_away, overflow_clip, point_in_drawn, BoxEffects, ColumnEffects, InColumns,
 };
@@ -16,14 +16,45 @@ use elidex_plugin::transform_math::{
 };
 use elidex_plugin::{ComputedStyle, Display, LayoutBox, Point, Vector, Visibility};
 
+/// The node a hit is reported for, before event dispatch and shadow retargeting.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PublicTarget(Entity);
+
+impl PublicTarget {
+    /// A hit on a `::before` or `::after` box is reported on its originating element.
+    /// Table fixup can put anonymous rows and cells between the two. Both kinds
+    /// of generated node are attached by physical edges, even under a slot.
+    fn from_box(dom: &EcsDom, mut node: Entity) -> Option<Self> {
+        while dom.world().satisfies::<&PseudoElementMarker>(node)
+            || dom.world().satisfies::<&AnonymousTableMarker>(node)
+        {
+            node = dom.get_parent(node)?;
+        }
+        Some(Self(node))
+    }
+
+    /// The node for input, focus and scrolling.
+    #[must_use]
+    pub fn entity(self) -> Entity {
+        self.0
+    }
+}
+
 /// Result of a hit test.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct HitTestResult {
-    /// The entity at the hit point (front-most in painter's order).
-    pub entity: Entity,
-    /// The hit point in the coordinates of the entity's `LayoutBox`: without the scroll
-    /// and the transforms under which it is drawn.
+    /// The node to which the hit is reported.
+    pub target: PublicTarget,
+    /// The front-most box, for geometry and the cursor style.
+    pub box_entity: Entity,
+    /// The hit point in the coordinates of that box, without scroll or transforms.
     pub point: Point,
+}
+
+#[derive(Clone, Copy)]
+struct BoxHit {
+    entity: Entity,
+    point: Point,
 }
 
 /// Immutable query parameters for a hit test.
@@ -104,12 +135,17 @@ pub fn hit_test_with_scroll(dom: &EcsDom, query: &HitTestQuery) -> Option<HitTes
     if let Some(document) = dom.document_root() {
         hit_test_subtree(dom, document, query, &mut pass, 0, ctx);
     }
-    pass.result
+    let hit = pass.result?;
+    Some(HitTestResult {
+        target: PublicTarget::from_box(dom, hit.entity)?,
+        box_entity: hit.entity,
+        point: hit.point,
+    })
 }
 
 #[derive(Default)]
 struct HitTestPass {
-    result: Option<HitTestResult>,
+    result: Option<BoxHit>,
     /// The boxes around the current one that are broken over columns. Their matrices are not
     /// in [`TransformContext::cumulative`].
     columns: ColumnEffects,
@@ -243,7 +279,7 @@ fn hit_test_box(
             && !is_clipped(dom, entity, &pass.missed)
             && !(is_table_row_track(display) && cell_is_hit(dom, entity, pass))
     }) {
-        pass.result = Some(HitTestResult { entity, point });
+        pass.result = Some(BoxHit { entity, point });
     }
     let around = outside.map_or(pass.missed.len(), |(_, missed)| missed);
     pass.missed.truncate(around);

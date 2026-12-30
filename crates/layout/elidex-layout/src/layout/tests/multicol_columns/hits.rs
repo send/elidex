@@ -50,7 +50,8 @@ fn a_click_on_text_hits_the_box_around_it() {
     layout_tree(&mut page.dom, VIEWPORT, &page.fonts);
     let before = page.dom.get_first_child(page.named("P"));
     let hit = crate::hit_test(&page.dom, Point::new(5.0, 10.0));
-    assert_eq!(hit.map(|hit| hit.entity), before);
+    assert_eq!(hit.map(|hit| hit.box_entity), before);
+    assert_eq!(hit.map(|hit| hit.target.entity()), Some(page.named("P")));
     assert_eq!(page.hit(5.0, 30.0), "hit 5,30: P");
     assert_eq!(page.hit(25.0, 30.0), "hit 25,30: S");
     assert_eq!(page.hit(45.0, 30.0), "hit 45,30: P");

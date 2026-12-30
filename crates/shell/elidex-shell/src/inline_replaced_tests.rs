@@ -99,7 +99,7 @@ fn an_image_stays_between_the_words_around_it() {
     assert_eq!(image.size, Size::new(20., 10.));
     assert_eq!(pictures(&p.display_list), vec![image]);
     let hit = elidex_layout::hit_test(&p.dom, image.center()).expect("a hit");
-    assert_eq!(hit.entity, node(&p, "i"));
+    assert_eq!(hit.target.entity(), node(&p, "i"));
 }
 
 #[test]

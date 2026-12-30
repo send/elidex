@@ -24,7 +24,7 @@ fn set_style(dom: &mut EcsDom, entity: Entity, display: Display) {
 
 /// The front-most entity at `point`, without scroll.
 fn entity_at(dom: &EcsDom, point: Point) -> Option<Entity> {
-    hit_test(dom, point).map(|hit| hit.entity)
+    hit_test(dom, point).map(|hit| hit.target.entity())
 }
 
 #[test]
@@ -350,7 +350,7 @@ fn scroll_offset_shifts_hit() {
                 scroll: Vector::new(0.0, 80.0)
             }
         )
-        .map(|hit| hit.entity),
+        .map(|hit| hit.target.entity()),
         Some(e)
     );
 }
@@ -415,7 +415,7 @@ fn fixed_ignores_scroll() {
                 scroll: Vector::new(0.0, 500.0)
             }
         )
-        .map(|hit| hit.entity),
+        .map(|hit| hit.target.entity()),
         Some(fixed)
     );
 }
@@ -458,7 +458,7 @@ fn fixed_inside_transform_scrolls() {
             scroll: Vector::new(0.0, 200.0),
         },
     );
-    assert_eq!(result.map(|hit| hit.entity), Some(parent));
+    assert_eq!(result.map(|hit| hit.target.entity()), Some(parent));
 
     // Without scroll, (50, 25) hits the fixed child (front-most).
     let result = hit_test_with_scroll(
@@ -468,7 +468,7 @@ fn fixed_inside_transform_scrolls() {
             scroll: Vector::<f32>::ZERO,
         },
     );
-    assert_eq!(result.map(|hit| hit.entity), Some(fixed));
+    assert_eq!(result.map(|hit| hit.target.entity()), Some(fixed));
 }
 
 #[test]
@@ -511,7 +511,7 @@ fn negative_scroll_offset_clamps_hit() {
                 scroll: Vector::new(-10.0, -10.0),
             }
         )
-        .map(|hit| hit.entity),
+        .map(|hit| hit.target.entity()),
         Some(e)
     );
 }
@@ -585,7 +585,7 @@ fn multiple_fixed_elements_z_order_with_scroll() {
             scroll: Vector::new(0.0, 800.0),
         },
     );
-    assert_eq!(result.map(|hit| hit.entity), Some(high_z));
+    assert_eq!(result.map(|hit| hit.target.entity()), Some(high_z));
 }
 
 #[test]
@@ -636,4 +636,32 @@ fn z_hit_test_respects_order() {
     // high-z should win
     let result = entity_at(&dom, Point::new(50.0, 50.0));
     assert_eq!(result, Some(high));
+}
+
+#[test]
+fn generated_boxes_report_the_first_author_node_in_either_order() {
+    let mut dom = EcsDom::new();
+    let doc = dom.create_document_root();
+    let origin = elem(&mut dom, "table");
+    assert!(dom.append_child(doc, origin));
+    let row = elem(&mut dom, "tr");
+    let pseudo = dom.create_text_ownerless_fixture("x");
+    let cell = elem(&mut dom, "td");
+    for node in [row, cell] {
+        dom.world_mut()
+            .insert_one(node, AnonymousTableMarker)
+            .unwrap();
+    }
+    dom.world_mut()
+        .insert_one(pseudo, PseudoElementMarker::After)
+        .unwrap();
+    assert!(dom.append_child(origin, row));
+    assert!(dom.append_child(row, pseudo));
+    assert!(dom.append_child(pseudo, cell));
+    for node in [origin, row, pseudo, cell] {
+        assert_eq!(
+            PublicTarget::from_box(&dom, node).map(PublicTarget::entity),
+            Some(origin)
+        );
+    }
 }

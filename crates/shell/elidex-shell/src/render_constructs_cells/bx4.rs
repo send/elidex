@@ -221,7 +221,6 @@ fn c_reach_script() {
 }
 
 #[test]
-#[ignore = "#11-render-constructs-in-dom-tree C-hit: passes once BX-4 lands"]
 fn c_hit() {
     let mut p = hit_fixture("T");
     assert_eq!(hit(&mut p, 4., 10.), Some(id(&p, "row")));
