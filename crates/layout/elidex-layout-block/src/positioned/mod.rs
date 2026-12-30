@@ -54,11 +54,7 @@ pub fn resolve_offset(dim: &Dimension, containing: f32) -> Option<f32> {
         .map(sanitize)
 }
 
-/// Returns `true` if the element is absolutely positioned (absolute or fixed).
-#[must_use]
-pub fn is_absolutely_positioned(style: &ComputedStyle) -> bool {
-    matches!(style.position, Position::Absolute | Position::Fixed)
-}
+pub use elidex_ecs::column::is_absolutely_positioned;
 
 /// Build a static-position map for absolutely positioned children.
 ///

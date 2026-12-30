@@ -35,31 +35,7 @@ use children::shift_block_children;
 use margin::collapse_margins;
 pub(crate) use replaced::{used_replaced_size, ContentAxis};
 
-/// Returns `true` if the display value establishes a block-level box.
-///
-/// Atomic inline-level boxes (`inline-block`, `inline-flex`, `inline-grid`,
-/// `inline-table`) are NOT block-level — they participate in inline
-/// formatting context (CSS 2.1 §9.2.2) and are laid out as atomic units
-/// within inline flow.
-pub fn is_block_level(display: Display) -> bool {
-    matches!(
-        display,
-        Display::Block
-            | Display::FlowRoot
-            | Display::Flex
-            | Display::Grid
-            | Display::ListItem
-            | Display::Table
-            | Display::TableCaption
-            | Display::TableRowGroup
-            | Display::TableHeaderGroup
-            | Display::TableFooterGroup
-            | Display::TableRow
-            | Display::TableCell
-            | Display::TableColumn
-            | Display::TableColumnGroup
-    )
-}
+pub use elidex_ecs::column::is_block_level;
 
 /// Returns `true` if any child is block-level (block formatting context).
 ///

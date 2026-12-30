@@ -246,9 +246,7 @@ impl BoxEffects {
 
     /// Those in this column, or the last ones if the box has none there.
     fn at(&self, column: Option<u32>) -> &FragmentEffects {
-        let index = column.and_then(|column| column.checked_sub(self.first_column));
-        let fragment = index.and_then(|index| self.fragments.get(index as usize));
-        fragment.unwrap_or_else(|| &self.fragments[self.fragments.len() - 1])
+        elidex_ecs::column::fragment_in_column_or_last(&self.fragments, self.first_column, column)
     }
 }
 
