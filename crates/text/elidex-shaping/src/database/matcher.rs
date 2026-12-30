@@ -102,6 +102,7 @@ impl Index {
         weight: u16,
         style: Style,
     ) -> Option<ID> {
+        elidex_plugin::tally::family();
         let key = Self::generic(name)
             .map_or_else(|| fold(name), |generic| fold(db.family_name(&generic)));
         choose(db, self.names.get(&key)?, weight, style)

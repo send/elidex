@@ -1,6 +1,8 @@
 mod animation;
 mod hidden_elements;
+mod layout_counts;
 mod mutation_records;
+mod overlap_places;
 mod rendered_text;
 mod resolved_geometry;
 mod script_this;

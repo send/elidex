@@ -1,6 +1,9 @@
 //! Counts by name, written to standard error every five seconds. For measurement.
 
-use std::collections::BTreeMap;
+use std::cell::RefCell;
+use std::collections::hash_map::DefaultHasher;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::hash::{Hash, Hasher};
 use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -54,4 +57,113 @@ pub fn stage(text: &str) {
     static BEGUN: OnceLock<Instant> = OnceLock::new();
     let at = BEGUN.get_or_init(Instant::now).elapsed().as_secs_f32();
     eprintln!("STAGE {at:.2} {text}");
+}
+
+/// What one layout pass did, on its own thread. Texts are kept as hashes only.
+#[derive(Default)]
+struct Pass {
+    measuring: u32,
+    laid_out: HashMap<u64, [u32; 2]>,
+    asked: HashMap<u64, u32>,
+    shaped: [u64; 2],
+    shape_time: Duration,
+    texts: HashSet<u64>,
+    families: u64,
+}
+
+thread_local! {
+    static PASS: RefCell<Pass> = RefCell::default();
+}
+
+/// While it lives, the work belongs to a measurement and not to the final layout.
+pub struct Measuring(bool);
+
+#[must_use]
+pub fn measuring(is: bool) -> Measuring {
+    if is {
+        PASS.with_borrow_mut(|pass| pass.measuring += 1);
+    }
+    Measuring(is)
+}
+
+impl Drop for Measuring {
+    fn drop(&mut self) {
+        if self.0 {
+            PASS.with_borrow_mut(|pass| pass.measuring = pass.measuring.saturating_sub(1));
+        }
+    }
+}
+
+pub fn laid_out(entity: u64) {
+    PASS.with_borrow_mut(|pass| {
+        let measuring = usize::from(pass.measuring > 0);
+        pass.laid_out.entry(entity).or_default()[measuring] += 1;
+    });
+}
+
+pub fn asked(entity: u64) {
+    PASS.with_borrow_mut(|pass| *pass.asked.entry(entity).or_default() += 1);
+}
+
+pub fn family() {
+    PASS.with_borrow_mut(|pass| pass.families += 1);
+}
+
+pub fn shaped(text: impl Hash, took: Duration) {
+    let mut hasher = DefaultHasher::new();
+    text.hash(&mut hasher);
+    PASS.with_borrow_mut(|pass| {
+        pass.shaped[usize::from(pass.measuring > 0)] += 1;
+        pass.shape_time += took;
+        pass.texts.insert(hasher.finish());
+    });
+}
+
+fn spread(counts: impl Iterator<Item = u32>) -> String {
+    let (mut all, mut most, mut elements) = (0_u64, 0, 0_u64);
+    let mut bins = [0_u64; 12];
+    for n in counts {
+        all += u64::from(n);
+        most = most.max(n);
+        elements += 1;
+        bins[(n.max(1).ilog2() as usize).min(11)] += 1;
+    }
+    format!("{all} on {elements} elements, most {most}, by power of two {bins:?}")
+}
+
+/// Ends the count of a pass and starts the next. `kind` names an element for the few that
+/// were laid out the most.
+pub fn layout_pass(kind: impl Fn(u64) -> String) {
+    let pass = PASS.take();
+    let sum = |[last, measured]: &[u32; 2]| last + measured;
+    stage(&format!(
+        "layout in place: {}",
+        spread(pass.laid_out.values().map(|n| n[0]).filter(|n| *n > 0))
+    ));
+    stage(&format!(
+        "layout to measure: {}",
+        spread(pass.laid_out.values().map(|n| n[1]).filter(|n| *n > 0))
+    ));
+    stage(&format!(
+        "min and max asked: {}",
+        spread(pass.asked.values().copied())
+    ));
+    stage(&format!(
+        "shaped: {} in place, {} to measure, {} distinct, {:.2} seconds, {} family look-ups",
+        pass.shaped[0],
+        pass.shaped[1],
+        pass.texts.len(),
+        pass.shape_time.as_secs_f32(),
+        pass.families
+    ));
+    let mut most: Vec<_> = pass.laid_out.iter().collect();
+    most.sort_by_key(|(entity, n)| (std::cmp::Reverse(sum(n)), **entity));
+    for (entity, n) in most.into_iter().take(12) {
+        stage(&format!(
+            "most: {} in place, {} to measure, {}",
+            n[0],
+            n[1],
+            kind(*entity)
+        ));
+    }
 }

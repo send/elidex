@@ -134,6 +134,8 @@ pub fn compute_intrinsic_sizes(
     }
     #[cfg(test)]
     count_measure(entity);
+    let _measuring = elidex_plugin::tally::measuring(true);
+    elidex_plugin::tally::asked(entity.to_bits().get());
     let style = get_style(dom, entity);
     let horizontal = style.writing_mode.is_horizontal();
     let indefinite = Size {
@@ -160,6 +162,8 @@ pub fn content_sizes(
     }
     #[cfg(test)]
     count_measure(entity);
+    let _measuring = elidex_plugin::tally::measuring(true);
+    elidex_plugin::tally::asked(entity.to_bits().get());
     let style = get_style(dom, entity);
     content_sizes_of(dom, entity, &style, reference, env, None)
 }
@@ -194,6 +198,8 @@ fn contribution(
     }
     #[cfg(test)]
     count_measure(child);
+    let _measuring = elidex_plugin::tally::measuring(true);
+    elidex_plugin::tally::asked(child.to_bits().get());
     let style = get_style(dom, child);
     let horizontal = container_flow.is_horizontal();
     let mut own = own::own_sizing_of(dom, child, &style, horizontal, room.size);

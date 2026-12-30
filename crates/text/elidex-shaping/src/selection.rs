@@ -386,6 +386,25 @@ pub fn shape_runs(
     text: &str,
     axis: ShapeAxis,
 ) -> Option<ShapedTextWithFonts> {
+    let begun = std::time::Instant::now();
+    let shaped = shape_runs_now(db, p, text, axis);
+    let key = (
+        text,
+        p.families,
+        p.weight,
+        [p.font_size, p.letter_spacing, p.word_spacing].map(f32::to_bits),
+        format!("{:?}{axis:?}", p.style),
+    );
+    elidex_plugin::tally::shaped(key, begun.elapsed());
+    shaped
+}
+
+fn shape_runs_now(
+    db: &FontDatabase,
+    p: &TextMeasureParams<'_>,
+    text: &str,
+    axis: ShapeAxis,
+) -> Option<ShapedTextWithFonts> {
     if !p.font_size.is_finite() || p.font_size < 0.0 {
         return None;
     }

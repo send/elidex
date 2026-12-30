@@ -201,6 +201,8 @@ fn dispatch_inner(
     input: &LayoutInput<'_>,
     style: &ComputedStyle,
 ) -> elidex_layout_block::LayoutOutcome {
+    let _measuring = elidex_plugin::tally::measuring(input.is_probe);
+    elidex_plugin::tally::laid_out(entity.to_bits().get());
     let adjusted_input = shrink_to_fit_input(dom, entity, input, style);
     let effective_input = adjusted_input.as_ref().unwrap_or(input);
 
@@ -632,6 +634,21 @@ pub fn layout_tree(dom: &mut EcsDom, viewport: Size, font_db: &FontDatabase) {
         let flow = principal_flow(dom);
         layout_document(dom, document, viewport, font_db, flow);
         positioned::prepare_parents_in_columns(dom);
+    });
+    elidex_plugin::tally::layout_pass(|bits| {
+        let Some(entity) = elidex_ecs::Entity::from_bits(bits) else {
+            return String::new();
+        };
+        let tag = dom.get_tag_name(entity).unwrap_or_default();
+        let tag = if tag.contains('-') { "custom" } else { &tag };
+        let mut depth = 0;
+        let mut node = entity;
+        while let Some(parent) = dom.get_parent(node) {
+            depth += 1;
+            node = parent;
+        }
+        let display = elidex_layout_block::get_style(dom, entity).display;
+        format!("{tag} {display:?} at depth {depth}")
     });
     // After the pass, when only the boxes it placed are left.
     let extent = content_extent(dom);
