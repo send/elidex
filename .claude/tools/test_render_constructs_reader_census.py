@@ -44,7 +44,7 @@ RETIRED_POSITIONED_READS = (
 )
 # The eight remaining lines added in section 1.4, keyed by path and masked text so they can move.
 WIDENING = (
-    ("crates/css/elidex-style/src/walk/traversal.rs", "match dom.slot_expansion(entity) {"),
+    ("crates/css/elidex-style/src/walk/traversal.rs", "match visit.dom_mut().slot_expansion(entity) {"),
     ("crates/css/elidex-style/src/walk/traversal.rs", "if let Some(root) = dom.get_shadow_root(entity) {"),
     ("crates/shell/elidex-shell/src/animation.rs", "if let Some(slot) = dom.current_assigned_slot(entity, false) {"),
     ("crates/shell/elidex-shell/src/animation.rs", "Some(dom.shadow_host(parent).unwrap_or(parent))"),

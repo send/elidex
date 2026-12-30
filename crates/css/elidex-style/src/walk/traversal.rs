@@ -5,7 +5,6 @@ use super::{
     ComputedStyle, Display, EcsDom, ElementSheets, Entity, ResolveContext, ShadowCascade,
     SlotRuleScope, Stylesheet, WalkState,
 };
-use elidex_ecs::{SlotExpansion, StructuralStop};
 
 /// What entering a node does with its style. Everything else about entering is the same for
 /// a pass and for a path, so that both resolve one style.
@@ -13,8 +12,8 @@ trait Visit {
     /// Whether the children of an entered node are asked for.
     const DESCENDS: bool;
     fn dom(&self) -> &EcsDom;
-    /// May renew the slot projections, which are derived from the tree.
-    fn expand(&mut self, slot: Entity) -> Result<Option<SlotExpansion>, StructuralStop>;
+    /// For the slot projections, which are derived from the tree and may be renewed.
+    fn dom_mut(&mut self) -> &mut EcsDom;
     /// The style that children inherit, and their font context.
     fn style(
         &mut self,
@@ -34,8 +33,8 @@ impl Visit for Publish<'_> {
     fn dom(&self) -> &EcsDom {
         self.0
     }
-    fn expand(&mut self, slot: Entity) -> Result<Option<SlotExpansion>, StructuralStop> {
-        self.0.slot_expansion(slot)
+    fn dom_mut(&mut self) -> &mut EcsDom {
+        self.0
     }
     fn style(
         &mut self,
@@ -56,8 +55,8 @@ impl Visit for Resolve<'_> {
     fn dom(&self) -> &EcsDom {
         self.0
     }
-    fn expand(&mut self, slot: Entity) -> Result<Option<SlotExpansion>, StructuralStop> {
-        self.0.slot_expansion(slot)
+    fn dom_mut(&mut self) -> &mut EcsDom {
+        self.0
     }
     fn style(
         &mut self,
@@ -273,7 +272,7 @@ fn enter<V: Visit>(
         let shadow = stack[index].shadow();
         // Reacquire after pseudo generation. A failed child cuts off origins
         // for later siblings, but the expansion status applies only on exit.
-        match visit.expand(entity) {
+        match visit.dom_mut().slot_expansion(entity) {
             Ok(Some(step)) if step.origin.root == shadow.root => {
                 frame.forwarding = origins + 1;
                 if !step.origin.fallback {
