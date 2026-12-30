@@ -1048,3 +1048,37 @@ fn border_four_sides_only_replace_the_selected_component() {
         "2px/solid/#0000ff #008000/dotted dashed double/inherit/#008000"
     );
 }
+
+#[test]
+fn border_four_sides_computed_values_use_resolved_colors() {
+    use elidex_plugin::{BorderSide, BorderStyle, ComputedStyle, CssColor};
+    let out = run_with_body(
+        "var s = window.getComputedStyle(document.body);
+         s.borderWidth + '/' + s.borderStyle + '/' + s.borderColor;",
+        |dom, body| {
+            let horizontal = BorderSide {
+                width: 1.,
+                style: BorderStyle::Solid,
+                color: CssColor::RED,
+            };
+            let vertical = BorderSide {
+                width: 2.,
+                style: BorderStyle::Dashed,
+                color: CssColor::BLACK,
+            };
+            dom.world_mut()
+                .insert_one(
+                    body,
+                    ComputedStyle {
+                        border_top: horizontal,
+                        border_right: vertical,
+                        border_bottom: horizontal,
+                        border_left: vertical,
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+        },
+    );
+    assert_eq!(out, "1px 2px/solid dashed/rgb(255, 0, 0) rgb(0, 0, 0)");
+}
