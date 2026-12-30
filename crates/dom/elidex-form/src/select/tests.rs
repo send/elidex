@@ -408,7 +408,7 @@ fn finds_select_through(between: &[(&str, Namespace)]) -> bool {
             tag,
             namespace,
             Attributes::default(),
-            NewNodeOwner::DocumentlessFixture,
+            NewNodeOwner::ownerless_fixture(),
         );
         assert!(dom.append_child(parent, node));
         parent = node;
@@ -455,7 +455,7 @@ fn a_foreign_select_has_no_options() {
         "select",
         Namespace::Svg,
         Attributes::default(),
-        NewNodeOwner::DocumentlessFixture,
+        NewNodeOwner::ownerless_fixture(),
     );
     let opt = dom.create_element_ownerless_fixture("option", Attributes::default());
     assert!(dom.append_child(sel, opt));
