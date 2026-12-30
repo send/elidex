@@ -382,7 +382,7 @@ pub fn publish_document(
             Ok(FetchedText {
                 text: css_text,
                 url: sheet_url,
-                ..
+                cors_cross_origin,
             }) => {
                 // HTML §4.6.8.23: a successfully fetched stylesheet
                 // resource becomes the link's associated CSS style
@@ -396,6 +396,7 @@ pub fn publish_document(
                 if let Err(e) = dom.world_mut().insert_one(
                     *entity,
                     LinkStylesheet {
+                        origin_clean: !cors_cross_origin,
                         source: css_text.into(),
                         href: sheet_url.to_string(),
                         version: 1,
@@ -442,7 +443,7 @@ pub fn publish_document(
             match resolve_and_fetch_text(base, src, network_handle, destination) {
                 Ok(script) => Some((
                     ScriptResult::External(script.text.into()),
-                    script.muted_errors,
+                    script.cors_cross_origin,
                 )),
                 Err(LoadError::InvalidUrl(_)) => Some((ScriptResult::PreparationError, false)),
                 Err(e) => {
@@ -553,7 +554,7 @@ enum TextDestination<'a> {
 struct FetchedText {
     text: String,
     url: url::Url,
-    muted_errors: bool,
+    cors_cross_origin: bool,
 }
 
 /// Resolve a potentially relative URL against a base and fetch its text
@@ -588,7 +589,9 @@ fn resolve_and_fetch_text(
         )
         .into());
     }
-    if let TextDestination::Script(options, origin) = destination {
+    let (TextDestination::Script(_, origin) | TextDestination::Style(_, origin)) = destination;
+    let cors_cross_origin = response.is_cors_cross_origin(origin, &request_url, mode);
+    if let TextDestination::Script(options, _) = destination {
         let text = options.decode(&response).ok_or_else(|| {
             NetError::new(
                 elidex_net::NetErrorKind::Other,
@@ -596,7 +599,7 @@ fn resolve_and_fetch_text(
             )
         })?;
         return Ok(FetchedText {
-            muted_errors: response.is_cors_cross_origin(origin, &request_url, mode),
+            cors_cross_origin,
             text,
             url: response.url,
         });
@@ -612,7 +615,7 @@ fn resolve_and_fetch_text(
     Ok(FetchedText {
         text: body,
         url: response.url,
-        muted_errors: false,
+        cors_cross_origin,
     })
 }
 
