@@ -8,8 +8,8 @@ use crate::pipeline::QueuedForOthers;
 
 impl ContentState {
     /// Hand on what the page asked of others since the last call. A turn calls this before
-    /// its update, while a frame that a task named still exists, and after it, for what
-    /// script of the update asked.
+    /// its update, while a frame that a task named still exists, in it after the animation
+    /// events, for the same reason, and after it, for what the rest of its script asked.
     pub(super) fn collect_for_others(&mut self) {
         let queued = self.pipeline.take_queued_for_others();
         send_queued_for_others(self, queued);
@@ -18,7 +18,7 @@ impl ContentState {
         // disk.
         self.web_storage.flush_dirty();
 
-        // The same ordered routing as in the drains, for the opens that a task made. A
+        // The same ordered routing as in the drains, for the opens that script made. A
         // frame that a named open navigated has a new document, which was never listed and
         // so needs an update.
         let window_opens = self.pipeline.runtime.take_pending_window_opens();

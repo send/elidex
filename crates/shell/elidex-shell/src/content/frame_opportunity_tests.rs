@@ -393,6 +393,33 @@ fn a_hidden_tab_takes_no_opportunity() {
 }
 
 #[test]
+fn a_frame_that_is_shown_again_gets_its_new_size_before_its_events() {
+    let mut page = Page::with_frame();
+    page.tick(true, "trace.push('event')");
+    eval(
+        page.document(true),
+        "window.addEventListener('resize', () => trace.push('resize'));
+         const wide = matchMedia('(min-width: 250px)');
+         wide.addEventListener('change', () => trace.push('change'))",
+    );
+    page.send(BrowserToContent::VisibilityChanged { visible: false });
+    page.step(FRAME_INTERVAL);
+    eval(
+        page.page(),
+        "document.getElementById('f').style.width = '300px'",
+    );
+    page.step(FRAME_INTERVAL);
+    assert_eq!(page.document(true).viewport.width, 300.0);
+    eval(page.document(true), "trace = []");
+
+    page.send(BrowserToContent::VisibilityChanged { visible: true });
+    page.turn();
+
+    assert!(page.taken_now());
+    assert_eq!(trace(page.document(true)), "resize,change,event");
+}
+
+#[test]
 fn a_new_viewport_size_is_an_opportunity_at_once() {
     let mut page = Page::new("");
     page.tick(false, "trace.push('event')");
@@ -472,29 +499,36 @@ fn a_frames_listener_message_reaches_the_parent_in_the_next_turn() {
 
 #[test]
 fn a_named_frame_that_disappears_in_the_update_was_navigated_before() {
-    let mut page = Page::with_frame();
-    let next = url("https://example.com/next");
-    serve_page(&mut page.state, &next, "<p>next</p>");
-    page.timer(
-        false,
-        "window.open('https://example.com/next', 'f');
-         const f = document.getElementById('f');
-         new ResizeObserver(() => { if (f.parentNode) f.parentNode.removeChild(f) }).observe(x)",
-    );
+    const OPEN: &str = "const f = document.getElementById('f');
+        if (f && !trace.length) {
+            trace.push('opened');
+            window.open('https://example.com/next', 'f');
+            new ResizeObserver(() => { if (f.parentNode) f.parentNode.removeChild(f) }).observe(x);
+        }";
+    for by_animation in [false, true] {
+        let mut page = Page::with_frame();
+        let next = url("https://example.com/next");
+        serve_page(&mut page.state, &next, "<p>next</p>");
+        if by_animation {
+            page.tick(false, OPEN);
+        } else {
+            page.timer(false, OPEN);
+        }
 
-    page.step(FRAME_INTERVAL);
+        page.step(FRAME_INTERVAL);
 
-    let page_document = &page.state.pipeline;
-    assert!(page_document
-        .dom
-        .find_by_id(page_document.document, "f")
-        .is_none());
-    let requests = page_document.network_handle.drain_recorded_requests();
-    assert_eq!(requests.len(), 1, "the frame was navigated");
-    assert!(!page
-        .messages()
-        .iter()
-        .any(|message| matches!(message, ContentToBrowser::OpenNewTab(_))));
+        let page_document = &page.state.pipeline;
+        assert!(page_document
+            .dom
+            .find_by_id(page_document.document, "f")
+            .is_none());
+        let requests = page_document.network_handle.drain_recorded_requests();
+        assert_eq!(requests.len(), 1, "navigated; by animation: {by_animation}");
+        assert!(!page
+            .messages()
+            .iter()
+            .any(|message| matches!(message, ContentToBrowser::OpenNewTab(_))));
+    }
 }
 
 #[test]

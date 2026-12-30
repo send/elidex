@@ -292,7 +292,10 @@ pub(super) fn handle_message(msg: BrowserToContent, state: &mut ContentState) ->
                 // What it was not told while it was hidden.
                 state.pipeline.report_viewport();
             }
-            state.page_changed();
+            // The turn takes the opportunity after this message, so that a frame that is
+            // shown again gets its `resize` here, before its animation events.
+            state.pipeline.update_due = true;
+            state.paint_documents();
             state.send_picture();
         }
 
