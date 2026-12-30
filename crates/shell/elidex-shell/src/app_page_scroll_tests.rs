@@ -26,6 +26,7 @@ fn scrolled() -> App {
     app
 }
 
+/// That the `popstate` listener wins is a defect (`#11-popstate-scroll-overrides-restored-offset`).
 #[test]
 fn a_fragment_and_history_are_clamped_and_a_listener_wins() {
     for (script, expected) in [

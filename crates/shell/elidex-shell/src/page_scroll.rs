@@ -22,7 +22,10 @@ impl PipelineResult {
     }
 
     /// Commit the offset that is wanted, for the layout as it is now. Returns whether the
-    /// committed offset changed. The request of a script wins over a [`WantedScroll`].
+    /// committed offset changed. The request of a script wins over a [`WantedScroll`]. That is
+    /// right for a new document, whose scripts run after the restore (HTML §7.4.6.2 steps 7.5.2
+    /// and 9.4). A defect: a `popstate` listener wins too, though the restore follows the event
+    /// (steps 7.4.3 and 7.4.4, `#11-popstate-scroll-overrides-restored-offset`).
     ///
     /// The VM keeps the request of a script, and a copy of the offset, because `scrollY` has
     /// to answer right after `scrollTo`, without a layout
@@ -37,7 +40,8 @@ impl PipelineResult {
         moved
     }
 
-    /// Commit `wanted`, or else the offset that the viewport has, clamped to the content.
+    /// Commit `wanted`, or else the offset that the viewport has, clamped to the content
+    /// (CSSOM View §4, `scroll()` steps 7 and 8).
     /// Returns whether the committed offset changed. If not, the copy in the VM stays: it can
     /// hold a request of script that is not settled yet.
     pub(crate) fn commit_page_scroll(&mut self, wanted: Option<Vector>) -> bool {
