@@ -186,14 +186,22 @@ fn kept(text: &str, white_space: WhiteSpace) -> &str {
     }
 }
 
-/// Where the content of a line ends: its last member of which something counts there. A line of
+/// What layout counts of `text` today when it asks whether a line has room for it.
+fn asked(text: &str, _: WhiteSpace) -> &str {
+    text.trim_end_matches([' ', '\t'])
+}
+
+/// [`kept`] or [`asked`].
+type Counts = fn(&str, WhiteSpace) -> &str;
+
+/// Where the content of a line ends: its last member of which something `counts` there. A line of
 /// white space alone ends where it starts.
-fn line_end(fx: &Fx, runs: &[InlineFlowRun]) -> f32 {
+fn line_end(fx: &Fx, runs: &[InlineFlowRun], counts: Counts) -> f32 {
     for run in runs.iter().rev() {
         match run {
             InlineFlowRun::Text { entity, text, .. } => {
                 let style = crate::get_style(&fx.dom, *entity);
-                let text = kept(text, style.white_space);
+                let text = counts(text, style.white_space);
                 if text.is_empty() {
                     continue;
                 }
@@ -219,18 +227,23 @@ fn line_end(fx: &Fx, runs: &[InlineFlowRun]) -> f32 {
     runs.first().map_or(0.0, InlineFlowRun::inline_start)
 }
 
-/// The furthest end of a line of `d`, from the start of its content box.
-fn furthest_end(fx: &Fx, d: Entity) -> f32 {
+/// Where each line of `d` ends, from the start of its content box.
+fn line_ends(fx: &Fx, d: Entity, counts: Counts) -> Vec<f32> {
     let start = fx.dom.output::<LayoutBox>(d).unwrap().content.origin.x;
     let mut ends = Vec::new();
     for child in fx.dom.composed_children(d) {
         if let Some(flow) = fx.dom.output::<InlineFlow>(child) {
             let lines = flow.fragments.iter().flat_map(|f| &f.lines);
-            ends.extend(lines.map(|line| line_end(fx, &line.runs) - start));
+            ends.extend(lines.map(|line| line_end(fx, &line.runs, counts) - start));
         }
     }
     assert!(!ends.is_empty(), "lines");
-    ends.into_iter().fold(0.0, f32::max)
+    ends
+}
+
+/// The furthest end of a line of `d`.
+fn furthest_end(fx: &Fx, d: Entity) -> f32 {
+    line_ends(fx, d, kept).into_iter().fold(0.0, f32::max)
 }
 
 /// A box of its min-content width has no line that is wider, and a narrower box has one: the
@@ -275,6 +288,51 @@ fn the_min_content_width_is_the_smallest_that_holds_every_line() {
         }
     }
     case.done();
+}
+
+/// The width that layout asks for in a box of the min-content width, with nothing taken off by the
+/// test, and the number of lines. They differ from the measure at the end of a line only
+/// (`#11-line-end-space-in-align-justify-decoration`): layout asks for room for an ideographic space
+/// there, which hangs, and not for the spaces of `pre`, which count.
+#[test]
+fn layout_asks_for_the_min_content_width_but_for_the_spaces_at_a_line_end() {
+    let mut case = Case::new("min-content and what layout asks for");
+    for text in TEXTS {
+        for white_space in MODES {
+            for indent in [0.0, 5.0] {
+                let more = match (text, white_space) {
+                    ("日本 AB\u{3000}", Normal | NoWrap | PreWrap | PreLine)
+                    | ("AB\u{3000}日本", Normal | PreWrap | PreLine) => 10.0,
+                    ("日 AB ", Pre) => -10.0,
+                    _ => 0.0,
+                };
+                let mut fx = fixture();
+                let d = div(&mut fx, white_space, indent, text);
+                let min = fx.measure(d).0;
+                fx.layout(d, min);
+                let ends = line_ends(&fx, d, asked);
+                let end = ends.iter().copied().fold(0.0, f32::max);
+                let what = format!("{white_space:?} {indent} {text:?}");
+                case.eq1(&what, end - min, more);
+                fx.layout(d, min + more.max(0.0));
+                let lines = line_ends(&fx, d, asked).len();
+                case.holds(&format!("{what} lines"), end, ends.len() == lines);
+            }
+        }
+    }
+    case.done();
+}
+
+/// Both lines of 20 have room in 20, as the ideographic space hangs (CSS Text 3 §4.1.2 step 4).
+/// Layout asks for room for it and makes one line more, on main too
+/// (`#11-line-end-space-in-align-justify-decoration`; the specification has 3 lines).
+#[test]
+fn an_ideographic_space_before_a_forced_break_still_takes_room_in_layout() {
+    let mut fx = fixture();
+    let d = div(&mut fx, PreLine, 0.0, "日本\u{3000}\n中国語");
+    assert_eq!(fx.measure(d), (10.0, 30.0));
+    fx.layout(d, 20.0);
+    assert_eq!(line_ends(&fx, d, kept), [10.0, 10.0, 20.0, 10.0]);
 }
 
 /// `(text-indent, each-line, hanging)`, CSS Text 3 §8.1.
