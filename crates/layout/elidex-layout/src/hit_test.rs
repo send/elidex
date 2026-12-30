@@ -46,7 +46,7 @@ impl PublicTarget {
 pub struct HitTestResult {
     /// The node to which the hit is reported.
     pub target: PublicTarget,
-    /// The front-most box, for geometry and the cursor style.
+    /// The front-most box, for geometry.
     pub box_entity: Entity,
     /// The hit point in the coordinates of that box, without scroll or transforms.
     pub point: Point,
