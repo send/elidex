@@ -340,7 +340,7 @@ impl App {
             Ok(loaded) => crate::pipeline::build_pipeline_from_loaded_for_activation(
                 loaded,
                 input,
-                font_db,
+                &font_db,
                 cookie_jar,
                 Some(web_storage),
                 viewport,
@@ -361,7 +361,7 @@ impl App {
                 NavigableFacts::top_level(),
                 LoadFailure::from(&e),
                 url.host_str(),
-                font_db,
+                &font_db,
                 input,
                 std::sync::Arc::clone(&interactive.pipeline.registry),
                 cookie_jar,

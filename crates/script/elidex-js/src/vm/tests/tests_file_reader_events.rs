@@ -84,3 +84,31 @@ fn a_read_started_by_an_abort_listener_takes_over_loadend() {
         "progress:null,abort:null,progress:null,load:two,loadend:two"
     );
 }
+
+/// A read that waits keeps its reader, also when only its own listener refers to it.
+#[test]
+fn a_waiting_read_keeps_its_reader_through_a_collection() {
+    let mut vm = Vm::new();
+    vm.install_host_data(HostData::new());
+    let collect = vm.inner.create_native_function("collect", |ctx, _, _| {
+        ctx.vm.collect_garbage();
+        Ok(JsValue::Undefined)
+    });
+    vm.set_global("collect", JsValue::Object(collect));
+    vm.eval(
+        "globalThis.log = [];
+         (() => {
+             const r = new FileReader();
+             r.onload = () => log.push(r.result);
+             r.readAsText(new Blob(['one']));
+         })();
+         collect();",
+    )
+    .unwrap();
+    assert_eq!(
+        vm.eval("log.join() === 'one'").unwrap(),
+        JsValue::Boolean(true)
+    );
+    vm.inner.collect_garbage();
+    assert!(vm.inner.vm_event_listeners.is_empty());
+}

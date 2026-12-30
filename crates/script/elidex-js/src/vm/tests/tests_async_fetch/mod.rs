@@ -33,6 +33,7 @@ mod abort;
 mod basic;
 mod cors;
 mod lifecycle;
+mod scripts;
 mod tasks;
 
 use std::rc::Rc;

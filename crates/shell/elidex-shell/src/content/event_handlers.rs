@@ -94,6 +94,7 @@ pub(super) fn handle_click(state: &mut ContentState, click: &crate::ipc::MouseCl
         if *event_type == "click" {
             // DOM §2.9 *dispatch* finds the activation target before a listener runs.
             control = pressed_control(&state.pipeline.dom, hit_entity);
+            elidex_form::click_dirties_checkedness(&mut state.pipeline.dom, hit_entity);
         }
         let mut event = DispatchEvent::new_composed(*event_type, hit_entity);
         // UI Events §3.5: auxclick is not cancelable.
@@ -797,9 +798,8 @@ pub(super) fn try_route_click_to_iframe(
         client_point: point + (click.client_point - click.point.to_f64()),
         button: click.button,
         mods: click.mods,
-        // Pass through the parent's placement seq. The child iframe is a separate
-        // viewport mechanism (its own `BrowserToIframe::SetViewport`, builds at
-        // DEFAULT — slot #11-iframe-build-viewport) and does not act on this seq;
+        // Pass through the parent's placement seq. The frame gets its viewport from the box
+        // of its element (`iframe::render_frames`) and does not act on this seq;
         // the field is carried only to satisfy the shared `MouseClickEvent` shape.
         placement_seq: click.placement_seq,
     };
@@ -863,6 +863,10 @@ pub(super) fn try_route_click_to_iframe(
                     let mut event = DispatchEvent::new_composed(event_type, hit.entity);
                     if event_type == "auxclick" {
                         event.cancelable = false;
+                    }
+                    if event_type == "click" {
+                        let dom = &mut iframe.pipeline.dom;
+                        elidex_form::click_dirties_checkedness(dom, hit.entity);
                     }
                     event.payload = elidex_plugin::EventPayload::Mouse(mouse_init.clone());
                     let prevented = iframe.pipeline.dispatch_event(&mut event);
@@ -955,6 +959,10 @@ pub(super) fn try_route_key_to_iframe(
     }
     true
 }
+
+#[cfg(test)]
+#[path = "check_click_tests.rs"]
+mod check_click_tests;
 
 #[cfg(test)]
 #[path = "key_click_tests.rs"]

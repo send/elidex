@@ -111,6 +111,6 @@ Commits, each of which builds: (1) `PipelineResult::display_list` as an `Arc`; (
 
 ## §7. What stays open
 
-- The page renders when only a frame changed: PR 3. A frame in its own thread is not painted: PR 4. Every frame is laid out for 1024 x 768: `#11-iframe-build-viewport`.
+- The page renders when only a frame changed: PR 3. A frame in its own thread is not painted: PR 4.
 - `unload 3b` (L3; `docs/plans/2026-12-beforeunload-prompt.md`) splits `ContentState::re_render` into `settle_before_paint` and `paint`, moves the clamp and `update_scroll_offset` into `paint`, and sends the list from `ask_user`. Here that send is `send_picture`; during the rescan it carries the recorded changes and the page's list in one message. The order of the two PRs is free; the later one merges the other. This PR has no mark: `render_owed` is that plan's.
 - The umbrella's lines that name the outbox (§0 to §7) are changed to the registry's record in this PR.

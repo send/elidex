@@ -14,6 +14,39 @@ pub struct StyleSource {
     pub entity: Entity,
 }
 
+fn has_rel(attrs: &Attributes, keyword: &str) -> bool {
+    attrs.get("rel").is_some_and(|rel| {
+        rel.ascii_whitespace_tokens().any(|token| {
+            token
+                .as_scalar()
+                .is_some_and(|s| s.eq_ignore_ascii_case(keyword))
+        })
+    })
+}
+
+fn stylesheet_href(dom: &EcsDom, entity: Entity) -> Option<String> {
+    let attrs = dom.world().get::<&Attributes>(entity).ok()?;
+    let href = attrs.get("href")?;
+    (has_rel(&attrs, "stylesheet") && !href.is_empty()).then(|| href.to_scalar().into_owned())
+}
+
+impl StyleSource {
+    /// HTML §4.6.8.23, fetch setup step 1 and process a linked resource
+    /// step 2. Only an enabled HTML link can receive this notification.
+    /// Changing the alternate keyword would require another fetch.
+    pub(crate) fn notification_alternate(&self, dom: &EcsDom) -> Option<bool> {
+        let attrs = dom.world().get::<&Attributes>(self.entity).ok()?;
+        (dom.is_html_namespace(self.entity) && attrs.get("disabled").is_none())
+            .then(|| has_rel(&attrs, "alternate"))
+    }
+
+    pub(crate) fn is_current(&self, dom: &EcsDom, document: Entity, alternate: bool) -> bool {
+        dom.is_light_tree_ancestor_or_self(document, self.entity)
+            && self.notification_alternate(dom) == Some(alternate)
+            && stylesheet_href(dom, self.entity).as_ref() == Some(&self.href)
+    }
+}
+
 /// Extract external stylesheet links in document order.
 pub fn extract_style_sources(dom: &EcsDom, document: Entity) -> Vec<StyleSource> {
     let mut sources = Vec::new();
@@ -26,24 +59,8 @@ fn collect_styles(dom: &EcsDom, entity: Entity, sources: &mut Vec<StyleSource>) 
         match tag.0.as_str() {
             "style" => return,
             "link" => {
-                if let Ok(attrs) = dom.world().get::<&Attributes>(entity) {
-                    let is_stylesheet = attrs.get("rel").is_some_and(|r| {
-                        r.ascii_whitespace_tokens().any(|token| {
-                            token
-                                .as_scalar()
-                                .is_some_and(|s| s.eq_ignore_ascii_case("stylesheet"))
-                        })
-                    });
-                    if is_stylesheet {
-                        if let Some(href) = attrs.get("href") {
-                            if !href.is_empty() {
-                                sources.push(StyleSource {
-                                    href: href.to_scalar().into_owned(),
-                                    entity,
-                                });
-                            }
-                        }
-                    }
+                if let Some(href) = stylesheet_href(dom, entity) {
+                    sources.push(StyleSource { href, entity });
                 }
                 return; // <link> is void element, no children.
             }

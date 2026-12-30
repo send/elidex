@@ -1,6 +1,5 @@
 //! Column selection for painting, hit testing and geometry after layout.
 
-use crate::containing_box::containing_box_of;
 use crate::{EcsDom, Entity, InColumn, PseudoElementMarker, MAX_ANCESTOR_DEPTH};
 use elidex_plugin::{ComputedStyle, Display, Position};
 
@@ -14,7 +13,7 @@ pub enum ColumnPart {
     Line(Entity, Option<u32>),
 }
 
-/// What [`ColumnSelection::column_of`] answers.
+/// What [`BoxTree::column_of`] answers.
 #[derive(Clone, Copy, Debug)]
 pub struct ColumnPlace {
     /// The innermost broken block box that contains the part.
@@ -138,10 +137,10 @@ pub fn fragment_in_column_or_last<T>(
     fragment.unwrap_or_else(|| &fragments[fragments.len() - 1])
 }
 
-/// Column lookup and inline classification with a single choice of control component.
-pub struct ColumnSelection<C>(std::marker::PhantomData<C>);
+/// Box classification, containment and column lookup with a single choice of control component.
+pub struct BoxTree<C>(std::marker::PhantomData<C>);
 
-impl<C: InlineControl> ColumnSelection<C> {
+impl<C: InlineControl> BoxTree<C> {
     /// The innermost broken block box of the multicol `container` that contains `part`, and the
     /// column in which the part lies. `None` if no such box contains it: then no effect of a
     /// fragment reaches it.
@@ -155,7 +154,7 @@ impl<C: InlineControl> ColumnSelection<C> {
         for _ in 0..MAX_ANCESTOR_DEPTH {
             let current = *way.last()?;
             if is_absolute(dom, current) {
-                let block = containing_box_of(dom, current)?;
+                let block = Self::containing_box_of(dom, current)?;
                 if is_broken_block(dom, block, container) {
                     return place_in(dom, block, container, None);
                 }

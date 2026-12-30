@@ -16,7 +16,7 @@ use super::expr_assign::{
 use super::function::FunctionCompiler;
 use super::pattern_node::{syntax_error, Element, Opened, PatternNode};
 use super::resolve::FunctionScope;
-use super::CompileError;
+use super::{check_step, CompileError, CompileStep};
 
 // ── Held targets ─────────────────────────────────────────────
 
@@ -276,6 +276,7 @@ fn compile_pattern(
     func_scopes: &mut [FunctionScope],
     pattern: &Opened<'_>,
 ) -> Result<(), CompileError> {
+    check_step(CompileStep::Pattern)?;
     match pattern {
         Opened::Array { elements, rest } => {
             compile_array_pattern(fc, prog, analysis, func_scopes, elements, *rest)
