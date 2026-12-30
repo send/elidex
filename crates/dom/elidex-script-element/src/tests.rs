@@ -516,3 +516,108 @@ fn script_options_and_query_encoding_are_fixed_at_preparation() {
         assert_eq!(options.parser_inserted, parser_inserted);
     }
 }
+
+#[test]
+fn a_nested_delivery_does_not_pass_the_executing_script() {
+    check_ordered_delivery(false);
+}
+
+#[test]
+fn destroying_the_first_script_releases_the_ready_second_script() {
+    check_ordered_delivery(true);
+}
+
+fn check_ordered_delivery(destroy_before_reply: bool) {
+    use crate::ScriptHost;
+    use elidex_ecs::ScriptLists;
+    use elidex_plugin::SecurityOrigin;
+
+    struct Host {
+        dom: EcsDom,
+        document: Entity,
+        second: Entity,
+        log: String,
+    }
+
+    impl Host {
+        fn deliver(&mut self, entity: Entity, name: &str) {
+            let url = url::Url::parse(&format!("data:text/javascript,{name}")).unwrap();
+            let response = elidex_net::data_url::response(&url).unwrap();
+            let document = self.document;
+            crate::settle(
+                self,
+                document,
+                entity,
+                &SecurityOrigin::opaque(),
+                Ok(response),
+            );
+        }
+    }
+
+    impl ScriptHost for Host {
+        fn dom(&mut self) -> &mut EcsDom {
+            &mut self.dom
+        }
+        fn run_classic(&mut self, script: crate::ClassicScript<'_>) {
+            self.log.push_str(script.source);
+            if script.source == "a" {
+                let active = crate::current_script(&self.dom, self.document).unwrap();
+                assert!(self.dom.destroy_entity(active));
+                self.deliver(self.second, "b");
+                self.log.push('!');
+            }
+        }
+        fn base_url(&self) -> url::Url {
+            url::Url::parse("https://example.test/").unwrap()
+        }
+        fn fetch_script(&mut self, _: Entity, _: elidex_net::Request) {}
+        fn queue_error(&mut self, _: Entity) {
+            unreachable!()
+        }
+        fn fire(&mut self, _: Entity, event: &'static str) {
+            assert_eq!(event, "load");
+            self.log.push('L');
+        }
+    }
+
+    let (mut dom, document, first) = script(&[], "");
+    let second = detached(&mut dom, document, &[], "");
+    dom.world_mut()
+        .insert_one(document, ScriptLists::default())
+        .unwrap();
+    let mut host = Host {
+        dom,
+        document,
+        second,
+        log: String::new(),
+    };
+    for entity in [first, second] {
+        set(&mut host.dom, entity, ScriptState::default());
+        let options = crate::ScriptOptions::capture(&host.dom, document, entity, false);
+        crate::external::start(
+            &mut host,
+            document,
+            entity,
+            &"script.js".into(),
+            Box::new(options),
+            ScriptSchedule::InOrderAsSoonAsPossible,
+        );
+    }
+    if destroy_before_reply {
+        host.deliver(second, "b");
+        assert!(host.log.is_empty());
+        assert!(host.dom.destroy_entity(first));
+        host.deliver(first, "a");
+        assert_eq!(host.log, "bL");
+    } else {
+        host.deliver(first, "a");
+        assert_eq!(host.log, "a!LbL");
+    }
+    assert!(host
+        .dom
+        .world()
+        .get::<&ScriptLists>(document)
+        .unwrap()
+        .in_order
+        .is_empty());
+}

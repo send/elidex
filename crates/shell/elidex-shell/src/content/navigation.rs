@@ -445,7 +445,7 @@ fn replace_document(
         Ok(loaded) => crate::pipeline::build_pipeline_from_loaded_for_activation(
             loaded,
             input,
-            font_db,
+            &font_db,
             cookie_jar,
             // Re-install the SAME process-wide manager into the rebuilt
             // document so a cross-document nav keeps same-origin localStorage
@@ -462,7 +462,7 @@ fn replace_document(
             NavigableFacts::top_level(),
             LoadFailure::from(&e),
             requested.host_str(),
-            font_db,
+            &font_db,
             input,
             Arc::clone(&state.pipeline.registry),
             cookie_jar,

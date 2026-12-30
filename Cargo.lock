@@ -2055,6 +2055,7 @@ dependencies = [
  "crossbeam-channel",
  "cssparser",
  "num-bigint",
+ "percent-encoding",
  "url",
 ]
 
