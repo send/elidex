@@ -219,7 +219,14 @@ fn hit_test_box(
             let Some(affine) = affine else { return };
             child_cumulative = mul_affine(ctx.cumulative, affine);
         }
-        border_box.and_then(|area| point_in_drawn(&area, child_cumulative, point))
+        // Invert the transform once. A multi-line inline can have gaps in
+        // the union of its line fragments (CSS 2 §9.5, CSSOM View §6).
+        border_box
+            .and_then(|area| point_in_drawn(&area, child_cumulative, point))
+            .filter(|local| {
+                dom.output::<elidex_plugin::InlineClientRects>(entity)
+                    .is_none_or(|rects| rects.0.iter().any(|rect| rect.contains(*local)))
+            })
     };
     if let Some((matrix, _)) = outside {
         // Without fragments its content can be in other columns than the box.

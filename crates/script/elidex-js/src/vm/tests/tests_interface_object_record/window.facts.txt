@@ -538,6 +538,7 @@ Document.prototype .createNodeIterator W-C function "createNodeIterator" absent
 Document.prototype .createRange W-C function "createRange" absent
 Document.prototype .createTextNode W-C function "createTextNode" absent
 Document.prototype .createTreeWalker W-C function "createTreeWalker" absent
+Document.prototype .currentScript aEC get "get currentScript" absent
 Document.prototype .defaultView aEC get "get defaultView" absent
 Document.prototype .doctype aEC get "get doctype" absent
 Document.prototype .documentElement aEC get "get documentElement" absent

@@ -177,3 +177,45 @@ fn remove_absent_attribute_fires_no_mutation_record() {
         "phantom AttributeChange fired for an absent removeAttribute"
     );
 }
+
+struct BatchHook {
+    log: Arc<Mutex<DescendantSnapshotLog>>,
+    invalidate: Option<Entity>,
+}
+
+impl MutationDispatcher for BatchHook {
+    fn dispatch(&mut self, event: &MutationEvent<'_>, dom: &mut EcsDom) {
+        match *event {
+            MutationEvent::Insert { .. } => {
+                if let Some(next) = self.invalidate.take() {
+                    dom.world_mut().despawn(next).unwrap();
+                }
+            }
+            MutationEvent::InsertionFinished { parent, roots } => {
+                self.log.lock().unwrap().push((parent, roots.to_vec()));
+            }
+            _ => {}
+        }
+    }
+}
+
+#[test]
+fn insertion_finished_reports_the_linked_prefix_once_and_includes_replacement() {
+    for interrupt in [false, true] {
+        let mut dom = EcsDom::new();
+        let parent = elem(&mut dom, "div");
+        let [a, b, c] = ["a", "b", "c"].map(|name| elem(&mut dom, name));
+        let log = Arc::new(Mutex::new(Vec::new()));
+        dom.set_mutation_dispatcher(Box::new(BatchHook {
+            log: Arc::clone(&log),
+            invalidate: interrupt.then_some(b),
+        }));
+        assert_eq!(
+            dom.insert_children_before(parent, &[a, b], None),
+            !interrupt
+        );
+        assert!(dom.replace_child(parent, c, a));
+        let linked = if interrupt { vec![a] } else { vec![a, b] };
+        assert_eq!(*log.lock().unwrap(), [(parent, linked), (parent, vec![c])]);
+    }
+}

@@ -175,7 +175,10 @@ fn attributes_choose_when_an_external_script_runs() {
         let mut all = vec![("src", "a.js")];
         all.extend_from_slice(attributes);
         let prepared = prepare_parsed(&all, "ignored").0.unwrap();
-        assert_eq!(prepared.source, ScriptSource::External("a.js".into()));
+        assert_eq!(
+            prepared.source,
+            ScriptSource::External("a.js".into(), crate::ScriptEncoding::default())
+        );
         prepared.schedule
     };
     assert_eq!(parsed(&[]), ScriptSchedule::BlocksParser);
@@ -185,7 +188,10 @@ fn attributes_choose_when_an_external_script_runs() {
         parsed(&[("async", ""), ("defer", "")]),
         ScriptSchedule::AsSoonAsPossible
     );
-    assert_eq!(prepare_parsed(&[("src", "")], "x").0, None);
+    assert_eq!(
+        prepare_parsed(&[("src", "")], "x").0.unwrap().source,
+        ScriptSource::External("".into(), crate::ScriptEncoding::default())
+    );
     // `defer` has no effect on an inline script.
     assert_eq!(
         prepare_parsed(&[("defer", "")], "x").0.unwrap().schedule,
@@ -202,7 +208,12 @@ fn svg_script_takes_its_source_from_href() {
             .unwrap();
         prepare(&mut dom, script, Some(document), UNSANDBOXED).map(|script| script.source)
     };
-    let external = |url: &str| Some(ScriptSource::External(url.into()));
+    let external = |url: &str| {
+        Some(ScriptSource::External(
+            url.into(),
+            crate::ScriptEncoding::default(),
+        ))
+    };
     assert_eq!(prepare_svg(&[("href", "a.js")]), external("a.js"));
     assert_eq!(prepare_svg(&[("xlink:href", "b.js")]), external("b.js"));
     assert_eq!(
@@ -235,4 +246,196 @@ fn script_made_by_a_script_is_async_unless_force_async_is_off() {
     };
     assert_eq!(schedule(true), ScriptSchedule::AsSoonAsPossible);
     assert_eq!(schedule(false), ScriptSchedule::InOrderAsSoonAsPossible);
+}
+
+#[test]
+fn current_script_restores_the_outer_element_after_a_nested_script() {
+    use crate::{current_script, ResolvedScript, ScriptHost, ScriptResult};
+
+    struct Host {
+        dom: EcsDom,
+        inner: ResolvedScript,
+        log: Vec<Option<Entity>>,
+    }
+    impl ScriptHost for Host {
+        fn dom(&mut self) -> &mut EcsDom {
+            &mut self.dom
+        }
+        fn run_classic(&mut self, source: &str) {
+            let document = self.inner.document;
+            self.log.push(current_script(&self.dom, document));
+            if source == "destroy" {
+                self.dom.mark_destroyed(document);
+            }
+            if source == "outer" {
+                ResolvedScript {
+                    result: ScriptResult::Inline("inner".into()),
+                    ..self.inner
+                }
+                .execute(self);
+                self.log.push(current_script(&self.dom, document));
+            }
+        }
+        fn queue_error(&mut self, _: Entity) {
+            panic!("inline script task")
+        }
+        fn fire(&mut self, _: Entity, _: &'static str) {
+            panic!("inline script event")
+        }
+    }
+    let (mut dom, document, outer) = script(&[], "outer");
+    let inner = detached(&mut dom, document, &[], "inner");
+    let other = dom.create_document_node();
+    let run = ResolvedScript {
+        document,
+        entity: outer,
+        result: ScriptResult::Inline("outer".into()),
+    };
+    let mut host = Host {
+        dom,
+        inner: ResolvedScript {
+            document,
+            entity: inner,
+            result: ScriptResult::Inline("inner".into()),
+        },
+        log: vec![],
+    };
+    run.execute(&mut host);
+    assert_eq!(host.log, [Some(outer), Some(inner), Some(outer)]);
+    assert_eq!(current_script(&host.dom, document), None);
+    let owner = host.dom.node_document_for_new_nodes(document);
+    let div = host
+        .dom
+        .create_element_with_owner("div", Attributes::default(), owner);
+    let root = host
+        .dom
+        .attach_shadow(div, elidex_ecs::ShadowRootMode::Open)
+        .unwrap();
+    assert!(host.dom.append_child(root, inner));
+    host.log.clear();
+    run.execute(&mut host);
+    assert_eq!(host.log, [Some(outer), None, Some(outer)]);
+    host.log.clear();
+    ResolvedScript {
+        document: other,
+        entity: outer,
+        result: ScriptResult::Inline("moved".into()),
+    }
+    .execute(&mut host);
+    assert!(host.log.is_empty());
+    ResolvedScript {
+        document,
+        entity: outer,
+        result: ScriptResult::External("destroy".into()),
+    }
+    .execute(&mut host);
+    assert_eq!(current_script(&host.dom, document), None);
+    run.execute(&mut host);
+    assert_eq!(host.log, [Some(outer)]);
+}
+
+#[test]
+fn clone_attribute_steps_preserve_already_started() {
+    use elidex_ecs::{CloneScope, CreationCause, MutationEvent};
+    let (mut dom, _, node) = script(&[("async", "")], "x");
+    dom.world_mut()
+        .insert_one(node, ScriptState::started())
+        .unwrap();
+    crate::handle_mutation(
+        &MutationEvent::SubtreeCreated {
+            root: node,
+            cause: CreationCause::Clone(CloneScope::SelfOnly),
+        },
+        &mut dom,
+    );
+    let state = dom.world().get::<&ScriptState>(node).unwrap();
+    assert!(state.already_started);
+    assert!(!state.force_async);
+}
+
+#[test]
+fn insertion_walk_cost_tracks_depth_width_and_surviving_child_text() {
+    use crate::consumer::VISITS;
+    use elidex_ecs::MutationEvent;
+
+    struct Host(EcsDom);
+    impl crate::ScriptHost for Host {
+        fn dom(&mut self) -> &mut EcsDom {
+            &mut self.0
+        }
+        fn run_classic(&mut self, _: &str) {
+            panic!("inert type")
+        }
+        fn queue_error(&mut self, _: Entity) {
+            panic!("unexpected task")
+        }
+        fn fire(&mut self, _: Entity, _: &'static str) {
+            panic!("unexpected event")
+        }
+    }
+    const N: usize = 256;
+    let (mut dom, doc, root) = script(&[("type", "x")], "");
+    let owner = dom.node_document_for_new_nodes(doc);
+    let mut parent = root;
+    for _ in 1..N {
+        let child = dom.create_element_with_owner("div", Attributes::default(), owner);
+        assert!(dom.append_child(parent, child));
+        parent = child;
+    }
+    let mut roots = Vec::new();
+    for _ in 0..N {
+        let child = dom.create_text_with_owner("🌲", owner);
+        assert!(dom.append_child(parent, child));
+        roots.push(child);
+    }
+    let mut host = Host(dom);
+    let queue = crate::Insertions::default();
+    let _ = EcsDom::take_walk_counts_fixture();
+    VISITS.set(0);
+    queue.collect(
+        &MutationEvent::InsertionFinished {
+            parent,
+            roots: &roots,
+        },
+        &mut host.0,
+        doc,
+    );
+    let changes = queue.take(&host.0, doc, 0);
+    crate::run_insertions(&mut host, doc, UNSANDBOXED, changes);
+    assert_eq!(VISITS.take(), N);
+    assert_eq!(EcsDom::take_walk_counts_fixture(), (N, 0, 0));
+
+    let mut removed = Vec::new();
+    for _ in 0..N {
+        let child = host.0.create_comment_with_owner("", owner);
+        assert!(host.0.append_child(root, child));
+        removed.push(child);
+    }
+    for _ in 0..N {
+        let child = host.0.create_text_with_owner("🌲", owner);
+        assert!(host.0.append_child(root, child));
+    }
+    for &node in &removed {
+        assert!(host.0.remove_child(root, node));
+    }
+    let _ = EcsDom::take_walk_counts_fixture();
+    for node in removed {
+        queue.collect(
+            &MutationEvent::Remove {
+                parent: root,
+                node,
+                removed_index: 1,
+                descendants: &[],
+                was_connected: true,
+            },
+            &mut host.0,
+            doc,
+        );
+    }
+    let changes = queue.take(&host.0, doc, 0);
+    assert_eq!(changes.len(), N);
+    crate::run_insertions(&mut host, doc, UNSANDBOXED, changes);
+    assert_eq!(VISITS.take(), 0);
+    // Each removal checks the parent. The exit and prepare each check it once more.
+    assert_eq!(EcsDom::take_walk_counts_fixture(), (N + 2, N + 1, 2 * N));
 }

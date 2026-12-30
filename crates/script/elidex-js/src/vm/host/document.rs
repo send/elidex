@@ -534,6 +534,10 @@ const DOCUMENT_RO_ACCESSORS: &[(&str, super::super::NativeFn)] = &[
     ("compatMode", native_document_get_compat_mode),
     ("defaultView", native_document_get_default_view),
     ("doctype", native_document_get_doctype),
+    (
+        "currentScript",
+        super::document_accessors::native_document_get_current_script,
+    ),
     // `referrer` / `forms` / `images` / `links` — see the native-fn docstrings.
     ("referrer", native_document_get_referrer),
     ("forms", native_document_get_forms),

@@ -150,8 +150,9 @@ fn native_runs(
 }
 
 fn load_page(vm: &mut Vm) {
-    let natives: [(&str, NativeFn); 6] = [
+    let natives: [(&str, NativeFn); 7] = [
         ("__return", native_return),
+        ("__insert", native_insert),
         ("__throw", native_throw),
         ("__call", native_call),
         ("__arm", native_arm),
@@ -843,3 +844,117 @@ fn range_contents_reactions_on_one_connected_element() {
         "x.out"
     );
 }
+
+fn native_insert(
+    ctx: &mut NativeContext<'_>,
+    _this: JsValue,
+    args: &[JsValue],
+) -> Result<JsValue, VmError> {
+    let parent = entity_of(ctx.vm, args[0]);
+    for &value in &args[1..] {
+        let node = entity_of(ctx.vm, value);
+        assert!(ctx.host().dom().append_child(parent, node));
+    }
+    let result = new_marked_object(ctx.vm);
+    if args.len() == 2 {
+        return Err(VmError::throw(result));
+    }
+    Ok(result)
+}
+
+#[test]
+fn inserted_inline_script_sees_both_insertions_of_one_native() {
+    // #11-multi-insert-native-runs-scripts-after-the-last
+    assert_eq!(
+        during(
+            "globalThis.a = document.createElement('script');
+         globalThis.b = document.createElement('script');
+         a.textContent = 'say(b.isConnected)';
+         b.textContent = 'say(2)';",
+            "say(__insert(document.body,a,b).marker);"
+        ),
+        "true,2,kept"
+    );
+}
+
+#[test]
+fn inserted_inline_script_keeps_a_return_or_throw_alive() {
+    for call in [
+        "globalThis.v = __insert(document.body,s,y);",
+        "try { __insert(document.body,s); } catch (e) { globalThis.v = e; }",
+    ] {
+        assert_v_kept_at_every_collection(&format!(
+            "globalThis.s = document.createElement('script'); s.textContent = 'fill()'; ARM; {call} v.marker"
+        ));
+    }
+}
+
+#[test]
+fn inserted_inline_script_observes_the_current_replace_record_timing() {
+    // #11-replace-record-queued-before-inserted-scripts
+    assert_eq!(
+        during(
+            "globalThis.obs = new MutationObserver(() => {});
+         obs.observe(x,{childList:true});
+         globalThis.a = document.createElement('script');
+         a.textContent = 'say(obs.takeRecords().length)';
+         globalThis.b = a.cloneNode(true);",
+            "x.append(a); x.replaceChildren(b); say(obs.takeRecords().length);"
+        ),
+        "1,1,0"
+    );
+}
+
+#[test]
+fn inserted_inline_script_from_the_host_obeys_the_sandbox_at_the_checkpoint() {
+    for sandbox in [false, true] {
+        on_page(|vm| {
+            let parent = page_entity(vm, "document.body");
+            let script = page_entity(
+                vm,
+                "const s = document.createElement('script'); s.textContent = 'say(1)'; s",
+            );
+            let host = vm.host_data().unwrap();
+            if sandbox {
+                host.set_sandbox_flags(elidex_plugin::SandboxingFlagSet::all_represented());
+            }
+            assert!(host.dom().append_child(parent, script));
+            assert!(vm.host_data().unwrap().insertions.pending_since(0));
+            vm.inner.settle_tasks_and_reactions();
+            assert!(!vm.host_data().unwrap().insertions.pending_since(0));
+            assert_eq!(read(vm, "log.join()"), if sandbox { "" } else { "1" });
+        });
+    }
+}
+
+#[test]
+fn inserted_inline_script_refused_at_entry_preserves_result_and_reactions() {
+    on_page(|vm| {
+        vm.eval("globalThis.s = document.createElement('script'); s.textContent = 'say(1)'; globalThis.p = document.body;").unwrap();
+        // Outer evaluation, the native, then the nested script.
+        let armed = inject(InjectAt::Entry(EntryKind::Call, 3));
+        let got = read(vm, "__insert(p, s, y).marker");
+        assert!(armed.fired());
+        drop(armed);
+        assert_eq!(got, "kept");
+        assert_eq!(
+            read(vm, "log.join() + ':' + document.currentScript"),
+            "y.in:null"
+        );
+        assert_nothing_pending(vm, "y");
+    });
+}
+
+#[test]
+fn inserted_inline_script_list_is_not_read_by_a_native_without_changes() {
+    on_page(|vm| {
+        let before = VmInner::insertion_reads();
+        vm.eval("x.getAttribute('b'); x.hasAttribute('b'); [1, 2].map(String)")
+            .unwrap();
+        assert_eq!(VmInner::insertion_reads(), before);
+        vm.eval("document.body.append(y)").unwrap();
+        assert_eq!(VmInner::insertion_reads(), before + 1);
+    });
+}
+
+mod inserted;

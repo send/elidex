@@ -1,11 +1,23 @@
 //! CSS Flexbox 1 §4 and CSS Grid 2 §6: runs of text form anonymous items.
 
+mod text;
+pub use text::{layout_children, layout_item, next_in_flow, TextItem};
+
 use std::borrow::Cow;
 
 use elidex_ecs::{EcsDom, Entity};
-use elidex_plugin::ComputedStyle;
+use elidex_plugin::{ComputedStyle, Display};
 
 use crate::helpers::{is_text_node, text_sequence_has_content};
+
+/// Whether children are grouped into flex or grid items.
+#[must_use]
+pub fn is_item_container(display: Display) -> bool {
+    matches!(
+        display,
+        Display::Flex | Display::InlineFlex | Display::Grid | Display::InlineGrid
+    )
+}
 
 /// Box children for flex/grid item grouping and stacking contexts. Preserve the generated pair
 /// around projected content, including when a contents slot is transparent.

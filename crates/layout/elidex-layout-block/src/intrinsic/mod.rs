@@ -6,6 +6,7 @@
 //! border-box form of the contribution on the box's own inline axis.
 
 mod block;
+pub(crate) use block::text_sizes;
 mod floats;
 mod own;
 
@@ -47,9 +48,15 @@ fn count_measure(entity: Entity) {
 pub struct ContentQuestion<'a> {
     entity: Entity,
     style: &'a ComputedStyle,
-    children: &'a [Entity],
+    children: ChildList<'a>,
     beside_blocks: bool,
     reference: Size<Option<f32>>,
+}
+
+#[derive(Clone, Copy)]
+enum ChildList<'a> {
+    Participating(&'a [Entity]),
+    Items(&'a [Entity]),
 }
 
 impl<'a> ContentQuestion<'a> {
@@ -66,8 +73,24 @@ impl<'a> ContentQuestion<'a> {
     /// The box's children that can contribute in-flow boxes or inline text
     /// (`participating_children`).
     #[must_use]
-    pub fn children(&self) -> &'a [Entity] {
-        self.children
+    pub fn children(&self, dom: &EcsDom) -> std::borrow::Cow<'a, [Entity]> {
+        match self.children {
+            ChildList::Participating(list) => std::borrow::Cow::Borrowed(list),
+            ChildList::Items(list) => std::borrow::Cow::Owned(
+                list.iter()
+                    .copied()
+                    .filter(|&child| participates(dom, child))
+                    .collect(),
+            ),
+        }
+    }
+
+    /// Flex and grid must see element boundaries before box filtering.
+    #[must_use]
+    pub fn item_children(&self) -> &'a [Entity] {
+        match self.children {
+            ChildList::Items(list) | ChildList::Participating(list) => list,
+        }
     }
 
     /// The same question about some of the box's children. `beside_blocks`: the box has a
@@ -82,7 +105,7 @@ impl<'a> ContentQuestion<'a> {
         'a: 'b,
     {
         ContentQuestion {
-            children,
+            children: ChildList::Participating(children),
             beside_blocks,
             ..*self
         }
@@ -252,11 +275,20 @@ fn content_sizes_of(
         };
     }
 
-    let children = participating_children(dom, entity);
+    let items = crate::items::is_item_container(style.display);
+    let children = if items {
+        crate::items::item_children(dom, entity)
+    } else {
+        participating_children(dom, entity)
+    };
     let question = ContentQuestion {
         entity,
         style,
-        children: &children,
+        children: if items {
+            ChildList::Items(&children)
+        } else {
+            ChildList::Participating(&children)
+        },
         beside_blocks: false,
         reference,
     };
@@ -269,16 +301,17 @@ fn content_sizes_of(
 /// Composed children that can contribute in-flow boxes or inline text.
 fn participating_children(dom: &EcsDom, entity: Entity) -> Vec<Entity> {
     let mut children = composed_children_flat(dom, entity);
-    children.retain(|&child| {
-        dom.world().get::<&ComputedStyle>(child).map_or_else(
-            |_| dom.world().get::<&elidex_ecs::TextContent>(child).is_ok(),
-            |style| {
-                style.display != Display::None
-                    && !crate::positioned::is_absolutely_positioned(&style)
-            },
-        )
-    });
+    children.retain(|&child| participates(dom, child));
     children
+}
+
+fn participates(dom: &EcsDom, child: Entity) -> bool {
+    dom.world().get::<&ComputedStyle>(child).map_or_else(
+        |_| dom.world().get::<&elidex_ecs::TextContent>(child).is_ok(),
+        |style| {
+            style.display != Display::None && !crate::positioned::is_absolutely_positioned(&style)
+        },
+    )
 }
 
 /// The content sizes of a table cell on the inline axis of its table (for an orthogonal cell the

@@ -339,6 +339,8 @@ pub(super) mod resize_observer;
 #[cfg(feature = "engine")]
 pub(super) mod screen;
 #[cfg(feature = "engine")]
+mod script_execution;
+#[cfg(feature = "engine")]
 pub(super) mod selection_api;
 #[cfg(feature = "engine")]
 pub(super) mod serialized_value;

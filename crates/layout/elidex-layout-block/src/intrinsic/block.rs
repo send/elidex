@@ -8,6 +8,7 @@ use elidex_text::ShapeAxis;
 use super::floats::Floats;
 use super::{contribution, intrinsic_contribution, ContentQuestion};
 use crate::block::FlowChild;
+use crate::inline::IndentLine;
 use crate::items::{next_item, Item};
 
 #[cfg(test)]
@@ -26,6 +27,7 @@ pub(super) fn run_content_sizes(
     parent_style: &ComputedStyle,
     parent: Entity,
     env: &LayoutEnv<'_>,
+    line: &mut IndentLine,
     atomic: &mut dyn FnMut(&mut EcsDom, Entity) -> IntrinsicSizes,
 ) -> IntrinsicSizes {
     let (items, ..) =
@@ -36,6 +38,8 @@ pub(super) fn run_content_sizes(
         env.font_db,
         axis,
         inline::Wanted::Both,
+        &parent_style.text_indent,
+        line,
         &mut |entity| atomic(dom, entity),
     )
 }
@@ -107,7 +111,7 @@ pub(super) fn block_sizes(
     env: &LayoutEnv<'_>,
     floats: &mut Floats,
 ) -> IntrinsicSizes {
-    let (style, children) = (question.style(), question.children());
+    let (style, children) = (question.style(), question.children(dom));
     let child_reference = child_reference(style, question.reference());
     let kinds: Vec<FlowChild> = children
         .iter()
@@ -131,19 +135,23 @@ pub(super) fn block_sizes(
         has_block_child,
     };
     let mut total = IntrinsicSizes::default();
+    let mut line = IndentLine::First;
     let mut run: Vec<Entity> = Vec::new();
     for (&child, kind) in children.iter().zip(kinds) {
         match kind {
             FlowChild::Hidden | FlowChild::OutOfFlow => {}
             FlowChild::Inline => run.push(child),
             FlowChild::InFlow | FlowChild::Float => {
-                total = largest(total, walk.run_beside(dom, &run, floats));
+                total = largest(total, walk.run_beside(dom, &run, floats, &mut line));
                 run.clear();
+                if kind == FlowChild::InFlow {
+                    line = IndentLine::AfterForcedBreak;
+                }
                 total = largest(total, walk.block(dom, child, floats));
             }
         }
     }
-    largest(total, walk.run_beside(dom, &run, floats))
+    largest(total, walk.run_beside(dom, &run, floats, &mut line))
 }
 
 /// The larger of two pairs of sizes, each size apart.
@@ -167,11 +175,17 @@ struct BlockWalk<'s, 'e> {
 
 impl BlockWalk<'_, '_> {
     /// The sizes of one run, which may be empty, beside `floats`.
-    fn run_beside(&self, dom: &mut EcsDom, run: &[Entity], floats: &Floats) -> IntrinsicSizes {
+    fn run_beside(
+        &self,
+        dom: &mut EcsDom,
+        run: &[Entity],
+        floats: &Floats,
+        line: &mut IndentLine,
+    ) -> IntrinsicSizes {
         if run.is_empty() || floats.skips(None) {
             return IntrinsicSizes::default();
         }
-        let mut sizes = self.run(dom, run);
+        let mut sizes = self.run(dom, run, line);
         sizes.max_content += floats.width();
         sizes
     }
@@ -225,7 +239,7 @@ impl BlockWalk<'_, '_> {
     /// element floors the run's sizes by its own edges plus its own items with atomics
     /// counted zero. Both keep what main's child loop gave such a child; the floor goes with
     /// the edges of an inline box in the run's sizes (the line-box memo's PR-1b).
-    fn run(&self, dom: &mut EcsDom, run: &[Entity]) -> IntrinsicSizes {
+    fn run(&self, dom: &mut EcsDom, run: &[Entity], line: &mut IndentLine) -> IntrinsicSizes {
         let flow = self.flow;
         let direct_atomics: Vec<Entity> = if self.has_block_child {
             run.iter()
@@ -255,6 +269,7 @@ impl BlockWalk<'_, '_> {
             self.style,
             self.parent,
             self.env,
+            line,
             &mut |dom, atomic| {
                 // The collector emits each direct atomic once, in child order, with the
                 // atomics nested in a run's inline boxes between them; so the next direct
@@ -284,7 +299,7 @@ impl BlockWalk<'_, '_> {
     /// run: its padding, border and margins on the run's inline axis plus the sizes of its own
     /// items with atomics counted zero. It reads no sizing property of the element.
     fn inline_box_floor(&self, dom: &mut EcsDom, child: Entity) -> Option<IntrinsicSizes> {
-        let style = crate::try_get_style(dom, child)?;
+        let mut style = crate::try_get_style(dom, child)?;
         if inline::inline_child(dom, child, &style) == inline::InlineChild::Atomic {
             return None;
         }
@@ -297,9 +312,19 @@ impl BlockWalk<'_, '_> {
             padding.vertical() + border.vertical() + margin.vertical()
         };
         let own = crate::composed_children_flat(dom, child);
-        let content = run_content_sizes(dom, &own, &style, child, self.env, &mut |_, _| {
-            IntrinsicSizes::default()
-        });
+        // The floor measures the inline's own content without the block's
+        // indentation. Line-box PR-1b will replace it with edge advances.
+        style.text_indent = elidex_plugin::TextIndent::default();
+        let mut first = IndentLine::First;
+        let content = run_content_sizes(
+            dom,
+            &own,
+            &style,
+            child,
+            self.env,
+            &mut first,
+            &mut |_, _| IntrinsicSizes::default(),
+        );
         Some(IntrinsicSizes {
             min_content: content.min_content + edges,
             max_content: content.max_content + edges,
@@ -367,6 +392,19 @@ pub fn compute_flex_intrinsic(
     }
 }
 
+pub(crate) fn text_sizes(
+    dom: &mut EcsDom,
+    text: &[Entity],
+    style: &ComputedStyle,
+    parent: Entity,
+    env: &LayoutEnv<'_>,
+) -> IntrinsicSizes {
+    let mut line = IndentLine::First;
+    run_content_sizes(dom, text, style, parent, env, &mut line, &mut |_, _| {
+        IntrinsicSizes::default()
+    })
+}
+
 /// Collect per-child outer contributions (`intrinsic_contribution`), and the sizes of each
 /// group of adjacent text nodes.
 fn collect_child_intrinsic_sizes(
@@ -379,10 +417,17 @@ fn collect_child_intrinsic_sizes(
         .scroll_limits
         .flow_for_children(dom, question.entity(), parent_style);
     let mut result = Vec::new();
-    let mut remaining = question.children();
+    let mut remaining = question.item_children();
     while let Some(item) = next_item(dom, &mut remaining) {
         result.push(match item {
             // No percentage reference until PR 5 hands the flex container's (plan §7.1(b)).
+            Item::Element(child)
+                if !crate::helpers::is_container_item(
+                    crate::try_get_style(dom, child).as_ref(),
+                ) =>
+            {
+                continue
+            }
             Item::Element(child) => intrinsic_contribution(
                 dom,
                 child,
@@ -393,14 +438,7 @@ fn collect_child_intrinsic_sizes(
                 },
                 &env.deeper(),
             ),
-            Item::Text(text) => run_content_sizes(
-                dom,
-                &text,
-                parent_style,
-                question.entity(),
-                env,
-                &mut |_, _| IntrinsicSizes::default(),
-            ),
+            Item::Text(text) => text_sizes(dom, &text, parent_style, question.entity(), env),
         });
     }
     result

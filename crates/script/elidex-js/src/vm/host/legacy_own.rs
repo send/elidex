@@ -391,7 +391,7 @@ fn set_option(
         }
         _ => return Err(VmError::type_error("Expected an HTMLOptionElement")),
     };
-    let mark = vm.element_queue_length();
+    let mark = vm.native_mark();
     let result = super::dom_bridge::invoke_dom_api(
         &mut NativeContext::new_call(vm),
         "options.index.set",

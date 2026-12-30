@@ -41,7 +41,7 @@ impl VmInner {
         );
         let script = self.foreign_element_interface("SVGScriptElement", svg);
         self.svg_script_prototype = Some(script);
-        self.install_script_members(script);
+        self.install_script_members::<true>(script);
         self.install_svg_strings(svg, anchor, script);
     }
 

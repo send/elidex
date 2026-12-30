@@ -71,6 +71,9 @@ pub(crate) enum PendingTask {
     /// Selection API §6.2.1 document task.
     #[cfg(feature = "engine")]
     SelectionChange(elidex_ecs::Entity),
+    /// HTML §4.12.1.1, prepare 35.3 and 35.6.
+    #[cfg(feature = "engine")]
+    ScriptError(elidex_ecs::Entity),
     /// HTML §9.3.3 step 8.1 checks the receiving document at dispatch.
     PostMessage {
         target_origin: TargetOrigin,
@@ -492,6 +495,10 @@ impl VmInner {
                 outcome,
             } => {
                 super::cache::dispatch_cache_deliver(self, promise_id, outcome);
+            }
+            #[cfg(feature = "engine")]
+            PendingTask::ScriptError(element) => {
+                elidex_script_element::ScriptHost::fire(self, element, "error");
             }
             #[cfg(feature = "engine")]
             PendingTask::SelectionChange(document) => {

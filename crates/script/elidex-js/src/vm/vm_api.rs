@@ -355,6 +355,8 @@ impl Vm {
                 );
             hd.handler_removals = removals;
             let mut dispatcher = crate::vm::consumer_dispatcher::ConsumerDispatcher::new(
+                document,
+                std::sync::Arc::clone(&hd.insertions),
                 live_range,
                 node_iter,
                 custom_elements,

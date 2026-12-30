@@ -566,7 +566,8 @@ pub(super) fn mark_roots(
             }
             // The target document entity carries no JS references.
             #[cfg(feature = "engine")]
-            super::super::host::pending_tasks::PendingTask::SelectionChange(_) => {}
+            super::super::host::pending_tasks::PendingTask::SelectionChange(_)
+            | super::super::host::pending_tasks::PendingTask::ScriptError(_) => {}
             // The enqueued hashchange (§7.4.6.2) carries only interned
             // `StringId`s (permanent StringPool entries), never a GC object —
             // nothing to trace between enqueue and drain.

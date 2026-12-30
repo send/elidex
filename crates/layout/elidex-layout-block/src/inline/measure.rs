@@ -7,8 +7,52 @@ use elidex_text::{
     FontDatabase, ShapeAxis, TextMeasureParams,
 };
 
-use super::{allows_soft_wraps, is_collapsible_space, InlineItem};
+use super::{allows_soft_wraps, indent::Indents, is_collapsible_space, IndentLine, InlineItem};
 use crate::IntrinsicSizes;
+
+/// A min-content piece or a max-content forced line. Accumulate signed
+/// contributions before applying the indent and flooring the result at zero.
+/// An empty piece does not consume the first line (CSS Text 3 §8.1).
+struct MeasureLine {
+    kind: IndentLine,
+    full: f32,
+    trimmed: f32,
+    occupied: bool,
+    widest: f32,
+}
+
+impl MeasureLine {
+    fn new(kind: IndentLine) -> Self {
+        Self {
+            kind,
+            full: 0.,
+            trimmed: 0.,
+            occupied: false,
+            widest: 0.,
+        }
+    }
+
+    fn add(&mut self, width: f32, trimmed: f32, occupied: bool) {
+        self.trimmed = self.full + trimmed;
+        self.full += width;
+        self.occupied |= occupied;
+    }
+
+    fn finish(&mut self, indents: Option<Indents>, forced: bool) {
+        let indent = indents
+            .filter(|_| self.occupied)
+            .map_or(0., |values| values.for_line(self.kind));
+        self.widest = self.widest.max(self.trimmed + indent);
+        if forced {
+            self.kind = IndentLine::AfterForcedBreak;
+        } else if self.occupied {
+            self.kind = IndentLine::Continuation;
+        }
+        self.full = 0.;
+        self.trimmed = 0.;
+        self.occupied = false;
+    }
+}
 
 /// Min-content and max-content inline sizes of the items of one inline run (CSS Sizing 3
 /// §5.1), on the inline axis `axis` of the run's formatting context.
@@ -26,27 +70,44 @@ use crate::IntrinsicSizes;
 /// result's max is floored by its min, and both by zero, at the end and not per item, so a
 /// negative margin takes from its line as it does in layout.
 ///
-/// `wanted` says which sizes the caller reads. With [`Wanted::Max`] no word is measured for
-/// min-content: the result's `min_content` is 0 and its max is floored by zero alone.
+/// A run ends a line. Only the collected line-making items decide whether
+/// that line exists (CSS 2 §9.4.2), including a decorated empty inline.
+/// Forced breaks close lines within a run. A soft break closes only a piece.
+/// [`Wanted::Max`] skips word measurement unless wrapping can increase indentation.
 pub(crate) fn inline_content_sizes(
     items: &[InlineItem],
     font_db: &FontDatabase,
     axis: ShapeAxis,
     wanted: Wanted,
+    indent: &elidex_plugin::TextIndent,
+    start: &mut IndentLine,
     atomic: &mut dyn FnMut(Entity) -> IntrinsicSizes,
 ) -> IntrinsicSizes {
     #[cfg(test)]
     MEASURE_CALLS.set(MEASURE_CALLS.get() + 1);
-    let want_min = wanted == Wanted::Both;
-    let mut min = 0.0_f32;
-    // The piece being added up: its width, and that without the white space at its end, which
-    // the end of a line removes (CSS Text 3 §4.1.2).
-    let mut piece = (0.0_f32, 0.0_f32);
-    let mut widest = 0.0_f32;
-    let mut line = 0.0_f32;
+    // CSS Text 3 §8.1: percentage indentation contributes zero to intrinsic
+    // sizes, including the percentage term of a mixed length.
+    let values = Indents::resolve(indent, 0.);
+    let first = values.for_line(IndentLine::First);
+    let continuation = values.for_line(IndentLine::Continuation);
+    let indents = (first != 0. || continuation != 0.).then_some(values);
+    // CSS Sizing 3 §2.1: even a max-only request needs the min-content
+    // floor when a soft wrap can increase the indent.
+    let want_min = wanted == Wanted::Both || continuation > first;
+    let mut piece = MeasureLine::new(*start);
+    let mut line = MeasureLine::new(*start);
+    // A decorated empty box alone counts in both measures, but never
+    // consumes the first piece before a word on the same forced line.
+    let mut empty_box = false;
+    let finish_line = |line: &mut MeasureLine, piece: &mut MeasureLine, empty: bool, forced| {
+        piece.occupied |= empty && !line.occupied;
+        line.occupied |= empty;
+        line.finish(indents, forced);
+        piece.finish(indents, forced);
+    };
     for (index, item) in items.iter().enumerate() {
         if item.can_start_line() {
-            min = min.max(std::mem::take(&mut piece).1);
+            piece.finish(indents, false);
         }
         match item {
             InlineItem::Text(run) => {
@@ -61,7 +122,9 @@ pub(crate) fn inline_content_sizes(
                 let mut measure = |text: &str| {
                     let shown = trim_mandatory_break(text);
                     let full = width(shown);
-                    line += full;
+                    let occupied =
+                        indents.is_some() && !super::collapses_away(shown, run.white_space);
+                    line.add(full, full, occupied);
                     if want_min && allows_soft_wraps(run.white_space) {
                         // Min-content: each word is measured on its own. The first joins the
                         // open piece if no space is before it.
@@ -70,27 +133,24 @@ pub(crate) fn inline_content_sizes(
                             #[cfg(test)]
                             WORD_MEASURES.set(WORD_MEASURES.get() + 1);
                             if !std::mem::take(&mut joins) {
-                                min = min.max(std::mem::take(&mut piece).1);
+                                piece.finish(indents, false);
                             }
-                            piece.0 += width(word);
-                            piece.1 = piece.0;
+                            let advance = width(word);
+                            piece.add(advance, advance, true);
                         }
                         // The space after the last word counts if an item joins that word.
                         if next_joins {
-                            piece.0 += width(&shown[shown.trim_end().len()..]);
+                            piece.full += width(&shown[shown.trim_end().len()..]);
                         }
                     } else if want_min && !shown.is_empty() {
                         // Preserved spaces stay at the end of a line.
                         let kept = shown.trim_end_matches(is_collapsible_space);
                         let trims = kept.len() < shown.len() && run.white_space != WhiteSpace::Pre;
-                        piece.1 = piece.0 + if trims { width(kept) } else { full };
-                        piece.0 += full;
+                        piece.add(full, if trims { width(kept) } else { full }, occupied);
                     }
                     // A forced line ends here: only now is its sum final.
                     if shown.len() < text.len() {
-                        widest = widest.max(line);
-                        line = 0.0;
-                        min = min.max(std::mem::take(&mut piece).1);
+                        finish_line(&mut line, &mut piece, std::mem::take(&mut empty_box), true);
                     }
                 };
                 let mut start = 0;
@@ -101,24 +161,24 @@ pub(crate) fn inline_content_sizes(
                     }
                 }
                 measure(&run.text[start..]);
+                empty_box |= run.empty_box.is_some();
             }
             InlineItem::Atomic { entity, .. } => {
                 let sizes = atomic(*entity);
                 if want_min {
-                    piece.0 += sizes.min_content;
-                    piece.1 = piece.0;
+                    piece.add(sizes.min_content, sizes.min_content, true);
                 }
-                line += sizes.max_content;
+                line.add(sizes.max_content, sizes.max_content, true);
             }
             InlineItem::Placeholder(_) => {}
         }
     }
     // The end of content ends the last forced line.
-    let widest = widest.max(line);
-    let min = min.max(piece.1);
+    finish_line(&mut line, &mut piece, empty_box, false);
+    *start = line.kind;
     IntrinsicSizes {
-        min_content: min,
-        max_content: widest.max(min),
+        min_content: piece.widest,
+        max_content: line.widest.max(piece.widest),
     }
 }
 

@@ -11,6 +11,7 @@ keywords = ["browser-engine", "navigation"]
 categories = ["web-programming"]
 
 [dependencies]
+elidex-api-fetch.workspace = true
 elidex-ecs.workspace = true
 elidex-html-parser.workspace = true
 elidex-net.workspace = true

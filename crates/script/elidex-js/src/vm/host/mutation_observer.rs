@@ -452,6 +452,7 @@ impl VmInner {
                 self.queue_mutation_record(record);
             }
         }
+        self.run_pending_scripts(0);
         self.drain_microtasks();
     }
 

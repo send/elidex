@@ -184,6 +184,24 @@ impl EcsDom {
         reference: Option<Entity>,
         detached: bool,
     ) -> usize {
+        let linked = self.link_children(parent, children, reference, detached);
+        self.finish_insertion(parent, &children[..linked]);
+        linked
+    }
+
+    fn finish_insertion(&mut self, parent: Entity, roots: &[Entity]) {
+        if !roots.is_empty() && matches!(self.dispatcher, DispatcherSlot::Installed(_)) {
+            self.dispatch_event(&MutationEvent::InsertionFinished { parent, roots });
+        }
+    }
+
+    fn link_children(
+        &mut self,
+        parent: Entity,
+        children: &[Entity],
+        reference: Option<Entity>,
+        detached: bool,
+    ) -> usize {
         let mut has_real_child = false;
         // Preserve the dispatch re-entry check even while the dispatcher is taken.
         let fire_insert =
@@ -477,6 +495,7 @@ impl EcsDom {
         }
 
         self.slot_children_changed(parent, new_child);
+        self.finish_insertion(parent, &[new_child]);
         (true, true)
     }
 
