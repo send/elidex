@@ -684,7 +684,10 @@ fn inline_content(dom: &EcsDom, node: Entity) -> Option<(bool, usize)> {
     }
     match style.display {
         Display::Inline if !is_replaced_element(dom, node) => {
-            let mut all = (false, 0);
+            // A `::before` holds its text itself.
+            let own = dom.world().get::<&elidex_ecs::TextContent>(node);
+            let units = own.map_or(0, |text| visible_units(&text.0));
+            let mut all = (units > 0, units);
             for child in elidex_layout_block::helpers::composed_children_flat(dom, node) {
                 let (some, units) = inline_content(dom, child).unwrap_or_default();
                 all = (all.0 || some, all.1 + units);
@@ -698,6 +701,77 @@ fn inline_content(dom: &EcsDom, node: Entity) -> Option<(bool, usize)> {
         | Display::InlineTable => Some((true, 0)),
         _ => None,
     }
+}
+
+/// Whether the node itself is `display: none`.
+fn is_hidden(dom: &EcsDom, node: Entity) -> bool {
+    dom.world()
+        .get::<&ComputedStyle>(node)
+        .is_ok_and(|style| style.display == Display::None)
+}
+
+/// Whether something above the node is `display: none`.
+fn in_hidden(dom: &EcsDom, node: Entity) -> bool {
+    std::iter::successors(dom.get_parent(node), |&node| dom.get_parent(node))
+        .any(|node| is_hidden(dom, node))
+}
+
+/// How many `::before` and `::after` with text are in an element without a child of its own
+/// that is displayed, by their position, with the characters. An element whose children are
+/// only white space is counted apart. For measurement.
+fn generated_text_in_empty(dom: &EcsDom) -> String {
+    let names = ["relative", "absolute", "fixed", "sticky"];
+    let mut counts = [[(0_usize, 0_usize); 4]; 2];
+    for (entity, _, style, text) in &mut dom.world().query::<(
+        Entity,
+        &elidex_ecs::PseudoElementMarker,
+        &ComputedStyle,
+        &elidex_ecs::TextContent,
+    )>() {
+        let at = match style.position {
+            Position::Relative => 0,
+            Position::Absolute => 1,
+            Position::Fixed => 2,
+            Position::Sticky => 3,
+            Position::Static => continue,
+        };
+        let units = visible_units(&text.0);
+        let Some(parent) = dom.get_parent(entity) else {
+            continue;
+        };
+        if units == 0 || style.display == Display::None || in_hidden(dom, entity) {
+            continue;
+        }
+        let (mut empty, mut spaces) = (true, false);
+        for child in dom.composed_children(parent) {
+            let world = dom.world();
+            if world.get::<&elidex_ecs::PseudoElementMarker>(child).is_ok() || is_hidden(dom, child)
+            {
+                continue;
+            }
+            if world.get::<&ComputedStyle>(child).is_ok() {
+                empty = false;
+            } else if let Ok(text) = world.get::<&elidex_ecs::TextContent>(child) {
+                empty &= visible_units(&text.0) == 0;
+                spaces = true;
+            }
+        }
+        if empty {
+            let count = &mut counts[usize::from(spaces)][at];
+            count.0 += 1;
+            count.1 += units;
+        }
+    }
+    let say = |counts: &[(usize, usize); 4]| {
+        let parts = names.iter().zip(counts);
+        let parts = parts.map(|(name, (boxes, units))| format!("{name} {boxes} ({units})"));
+        parts.collect::<Vec<_>>().join(", ")
+    };
+    format!(
+        "generated text in empty elements, boxes (characters): {}; with white space only: {}",
+        say(&counts[0]),
+        say(&counts[1])
+    )
 }
 
 /// How many blocks have inline content, then a relatively or stickily positioned block, then
@@ -733,13 +807,7 @@ fn inline_after_positioned(dom: &EcsDom) -> String {
                 }
             }
         }
-        let hidden = |node: Entity| {
-            dom.world()
-                .get::<&ComputedStyle>(node)
-                .is_ok_and(|style| style.display == Display::None)
-        };
-        let mut above = std::iter::successors(dom.get_parent(entity), |&node| dom.get_parent(node));
-        if after && !above.any(hidden) {
+        if after && !in_hidden(dom, entity) {
             blocks += 1;
             characters += units;
         }
@@ -902,6 +970,7 @@ impl LayoutEntry {
         elidex_plugin::tally::stage(&blocks_in_inlines(dom));
         elidex_plugin::tally::stage(&text_in_columns(dom));
         elidex_plugin::tally::stage(&inline_after_positioned(dom));
+        elidex_plugin::tally::stage(&generated_text_in_empty(dom));
         // After the pass, when only the boxes it placed are left.
         let extent = content_extent(dom);
         let _ = dom

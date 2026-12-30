@@ -161,3 +161,33 @@ fn inline_after_a_positioned_block_is_said() {
         let _ = build_pipeline_interactive(&html, "");
     }
 }
+
+#[test]
+fn generated_text_in_an_empty_element_is_said() {
+    let _off = check_off();
+    let css = "i::before { content: 'ab'; position: relative } b::after { content: 'c'; position: absolute }
+        u::before { content: 'def'; position: fixed } s::before { content: 'g'; position: sticky }
+        em::before { content: 'h' } q::before { content: ''; position: relative }
+        p::after { content: 'jk' }";
+    for (said, html) in [
+        ("relative 1 (2)", "<i></i>"),
+        ("absolute 1 (1)", "<b></b>"),
+        ("fixed 1 (3)", "<u></u>"),
+        ("sticky 1 (1)", "<s></s>"),
+        ("0", "<em></em><q></q>"),
+        (
+            "relative 1 (2)",
+            "<i><span style='display:none'>x</span></i>",
+        ),
+        ("white space, relative 1 (2)", "<i> </i>"),
+        ("0", "<i>x</i><i><span></span></i>"),
+        ("0", "<div style='display:none'><i></i></div>"),
+        (
+            "AFTER 1 with 2",
+            "<p>a<span style='display:block;position:relative'>x</span></p>",
+        ),
+    ] {
+        eprintln!("EMPTY {said}");
+        let _ = build_pipeline_interactive(html, css);
+    }
+}
