@@ -89,6 +89,7 @@ async fn internal_encoding_does_not_change_preflight() {
         .zip(["deflate", "gzip, deflate"])
     {
         assert!(options.starts_with("OPTIONS "));
+        assert_eq!(header(options, "accept"), ["*/*"]);
         assert_eq!(
             header(options, "access-control-request-headers"),
             ["x-custom"]

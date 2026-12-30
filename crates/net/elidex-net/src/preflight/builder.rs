@@ -22,7 +22,7 @@ use std::collections::BTreeSet;
 ///   gates the **actual** request)
 /// - redirect = `Error` (3xx responses to a preflight fail the
 ///   §4.8 step 7 ok-status requirement → step 8 network error)
-/// - headers = `Access-Control-Request-Method` (ACRM) +
+/// - headers = `Accept: */*` + `Access-Control-Request-Method` (ACRM) +
 ///   `Access-Control-Request-Headers` (ACRH, lowercased + sorted
 ///   non-safelisted header names) + `Origin`
 pub fn build_preflight_request(orig: &Request) -> Request {
@@ -30,10 +30,14 @@ pub fn build_preflight_request(orig: &Request) -> Request {
 }
 
 pub(super) fn build_with_names(orig: &Request, names: &BTreeSet<String>) -> Request {
-    let mut headers = vec![(
-        "Access-Control-Request-Method".to_string(),
-        orig.method.clone(),
-    )];
+    // Fetch §4.8 step 3.
+    let mut headers = vec![
+        ("Accept".to_string(), "*/*".to_string()),
+        (
+            "Access-Control-Request-Method".to_string(),
+            orig.method.clone(),
+        ),
+    ];
 
     let acrh = names
         .iter()
@@ -85,6 +89,7 @@ mod tests {
         );
         let p = build_preflight_request(&r);
         assert_eq!(p.method, "OPTIONS");
+        assert_eq!(header_value(&p.headers, "accept").as_deref(), Some("*/*"));
         assert_eq!(p.credentials, CredentialsMode::Omit);
         assert_eq!(p.redirect, RedirectMode::Error);
         assert_eq!(p.mode, RequestMode::NoCors);
