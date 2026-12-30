@@ -337,13 +337,17 @@ impl VmInner {
     /// It needs no bound VM.  The returned Promises are not rooted any more:
     /// a caller that allocates roots them first.
     pub(in crate::vm) fn take_and_cancel_pending_fetches(&mut self) -> Vec<ObjectId> {
+        #[cfg(feature = "compat-webapi")]
+        self.retire_xhr_transfers(false);
+        self.cancel_fetch_destinations()
+    }
+
+    fn cancel_fetch_destinations(&mut self) -> Vec<ObjectId> {
         self.pending_fetch_cors.clear();
         self.fetch_signal_back_refs.clear();
         self.fetch_abort_observers.clear();
         let mut promises = Vec::with_capacity(self.pending_fetches.len());
         let client = self.realtime_handle().cloned();
-        #[cfg(feature = "compat-webapi")]
-        self.retire_xhr_transfers();
         for (fetch_id, destination) in self.pending_fetches.drain() {
             // Best effort: `false` from a handle without a broker.
             if let Some(handle) = &client {
@@ -358,19 +362,17 @@ impl VmInner {
         promises
     }
 
-    /// Cancel every pending fetch
-    /// ([`Self::take_and_cancel_pending_fetches`]) and reject its Promise
-    /// with a `TypeError` carrying `msg`.
+    /// Cancel old fetches, queue errors for active XHRs (including
+    /// readers), and reject fetch Promises with a `TypeError` carrying `msg`.
     /// Used by [`super::super::Vm::install_network_handle`] before
     /// a handle swap (R3.3): the old handle's broker-reply channel
     /// becomes unreachable, so otherwise-pending Promises would be
     /// permanently un-settleable from the user's perspective, and this
     /// is the last chance to cancel through the old handle (R6.3).
-    /// No-op when `pending_fetches` is empty (the common case —
-    /// production embedders install the handle once at VM
-    /// construction).
     pub(in crate::vm) fn reject_pending_fetches_with_error(&mut self, msg: &str) {
-        let promises = self.take_and_cancel_pending_fetches();
+        #[cfg(feature = "compat-webapi")]
+        self.retire_xhr_transfers(true);
+        let promises = self.cancel_fetch_destinations();
         let mut roots = self.root_promise_batch(promises.iter().copied());
         for promise in promises {
             let err = VmError::type_error(format!("Failed to fetch: {msg}"));

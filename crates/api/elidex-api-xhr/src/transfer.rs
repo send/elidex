@@ -52,6 +52,13 @@ impl Machine {
         Some(id)
     }
 
+    /// Only the current send can be failed by loss of its transport.
+    /// Older flights may still own independent Fetch completion tasks.
+    #[must_use]
+    pub fn active_controller(&self) -> Option<u64> {
+        self.controller.filter(|_| self.sending)
+    }
+
     /// Host bookkeeping after the last Fetch task, including done and
     /// any reader tasks. No XHR event or controller change is implied.
     pub fn release(&mut self, id: u64) {
