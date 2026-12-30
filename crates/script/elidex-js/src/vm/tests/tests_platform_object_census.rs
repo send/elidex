@@ -208,6 +208,7 @@ fn is_ordinary(vm: &Vm, id: ObjectId) -> bool {
 }
 
 /// The constructors of ECMA-262 and the error classes of `WebAssembly`.
+#[cfg(feature = "compat-webapi")]
 pub(super) fn ecmascript_names() -> impl Iterator<Item = &'static str> {
     ECMASCRIPT.iter().map(|(name, _)| *name)
 }
