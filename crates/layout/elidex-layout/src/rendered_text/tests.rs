@@ -410,3 +410,51 @@ fn indexed_inline_text_matches_scoped_collection_in_tree_order() {
         assert_eq!(rendered_text_items(&mut dom, e).unwrap(), items);
     }
 }
+
+#[test]
+fn a_partial_inline_collection_is_not_cached() {
+    let (mut dom, root) = fixture();
+    let child = element(&mut dom, root, "span", Display::Inline);
+    text(&mut dom, child, "read again");
+    dom.screen_layout_pass(|_| ());
+    let generation = dom.published_screen_generation();
+    elidex_stack::test_seam::with_rendering_space(0, 0, || {
+        let _ = rendered_text_items(&mut dom, child);
+    });
+    assert!(dom.world().get::<&super::InlineText>(root).is_err());
+    assert_eq!(
+        rendered_text_items(&mut dom, child).unwrap(),
+        [Text("read again".into())]
+    );
+    assert!(dom.world().get::<&super::InlineText>(root).is_ok());
+    assert_eq!(dom.published_screen_generation(), generation);
+}
+
+#[test]
+fn a_depth_stop_in_contents_before_inline_runs_prevents_caching() {
+    // The count limit is intentionally reached before stack space runs out.
+    std::thread::Builder::new()
+        .stack_size(16 * 1024 * 1024)
+        .spawn(|| {
+            let (mut dom, root) = fixture();
+            let child = element(&mut dom, root, "span", Display::Inline);
+            text(&mut dom, child, "visible");
+            let mut parent = root;
+            for _ in 0..crate::MAX_LAYOUT_DEPTH {
+                parent = element(&mut dom, parent, "i", Display::Contents);
+            }
+            text(&mut dom, parent, "omitted");
+            dom.screen_layout_pass(|_| ());
+            let stops = elidex_layout_block::limit::Stops::now();
+            assert_eq!(
+                rendered_text_items(&mut dom, child).unwrap(),
+                [Text("visible".into())]
+            );
+            assert!(stops.interrupted());
+            assert!(!stops.short_of_space());
+            assert!(dom.world().get::<&super::InlineText>(root).is_err());
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}

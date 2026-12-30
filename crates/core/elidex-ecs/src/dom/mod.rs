@@ -146,6 +146,7 @@ pub struct EcsDom {
     fragment_tree: crate::FragmentTree,
     /// The number of the layout pass that runs, or ran last.
     layout_pass: u64,
+    partial_screen_entry: Option<usize>,
     last_sweep: SweepCounts,
     versions: TreeVersions,
     last_dispatch_edit: u64,
@@ -243,6 +244,7 @@ impl EcsDom {
             dispatch_depth: 0,
             fragment_tree: crate::FragmentTree::default(),
             layout_pass: 0,
+            partial_screen_entry: None,
             last_sweep: SweepCounts::default(),
             versions: TreeVersions::default(),
             last_dispatch_edit: 0,
@@ -749,7 +751,7 @@ impl EcsDom {
         self.versions.generated
     }
 
-    /// Identity of the last complete screen pass. Geometry writers invalidate it.
+    /// Identity of the last published screen pass, including a partial layout. Geometry writers invalidate it.
     #[must_use]
     pub fn published_screen_generation(&self) -> Option<u64> {
         self.screen_geometry().map(|_| self.layout_pass)

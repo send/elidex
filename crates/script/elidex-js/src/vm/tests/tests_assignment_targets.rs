@@ -300,21 +300,13 @@ fn a_head_with_no_store_yet_throws_when_it_is_assigned() {
              var r = ''; try {{ new D().m() }} catch (e) {{ r = e.message }} r"
         )
     };
-    for (head, message) in [
-        (
-            "this.#p",
-            "assignment to a private name is not yet supported",
-        ),
-        (
-            "super.x",
-            "assignment to a super property is not yet supported",
-        ),
-    ] {
-        let run = |values: &str| eval_string(&in_class(&format!("for ({head} of {values}) {{}}")));
-        assert_eq!(run("[1]"), message, "{head}");
-        // An empty iterable assigns nothing, so it does not throw.
-        assert_eq!(run("[]"), "", "{head}");
-    }
+    let run = |values: &str| eval_string(&in_class(&format!("for (super.x of {values}) {{}}")));
+    assert_eq!(
+        run("[1]"),
+        "assignment to a super property is not yet supported"
+    );
+    // An empty iterable assigns nothing, so it does not throw.
+    assert_eq!(run("[]"), "");
 }
 
 // ── A6: early errors ─────────────────────────────────────────

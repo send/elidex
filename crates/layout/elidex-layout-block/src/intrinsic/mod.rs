@@ -13,7 +13,7 @@ mod own;
 #[cfg(test)]
 pub(crate) use block::DIRECT_ATOMIC_CHECKS;
 
-use crate::{composed_children_flat, get_style, IntrinsicSizes, LayoutEnv, MAX_LAYOUT_DEPTH};
+use crate::{composed_children_flat, get_style, IntrinsicSizes, LayoutEnv};
 use elidex_ecs::{EcsDom, Entity};
 
 use elidex_plugin::{ComputedStyle, Display, Size, WritingModeContext};
@@ -129,7 +129,7 @@ pub fn compute_intrinsic_sizes(
     entity: Entity,
     env: &LayoutEnv<'_>,
 ) -> IntrinsicSizes {
-    if env.depth >= MAX_LAYOUT_DEPTH {
+    if crate::limit::reached(env.depth) {
         return IntrinsicSizes::default();
     }
     #[cfg(test)]
@@ -157,7 +157,7 @@ pub fn content_sizes(
     reference: Size<Option<f32>>,
     env: &LayoutEnv<'_>,
 ) -> IntrinsicSizes {
-    if env.depth >= MAX_LAYOUT_DEPTH {
+    if crate::limit::reached(env.depth) {
         return IntrinsicSizes::default();
     }
     #[cfg(test)]
@@ -193,7 +193,7 @@ fn contribution(
     room: Room,
     floats: Option<&mut Floats>,
 ) -> IntrinsicSizes {
-    if env.depth >= MAX_LAYOUT_DEPTH {
+    if crate::limit::reached(env.depth) {
         return IntrinsicSizes::default();
     }
     #[cfg(test)]
@@ -331,7 +331,7 @@ pub fn cell_content_sizes(
     let style = get_style(dom, entity);
     let horizontal = parent_flow.is_horizontal();
     let own = own::own_sizing_of(dom, entity, &style, horizontal, None);
-    if env.depth >= MAX_LAYOUT_DEPTH {
+    if crate::limit::reached(env.depth) {
         return (IntrinsicSizes::default(), own);
     }
     if style.writing_mode.is_horizontal() == horizontal {

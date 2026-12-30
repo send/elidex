@@ -612,7 +612,7 @@ fn typing_caret_and_scroll_reuse_the_pass() {
                 <div style='position:sticky;top:0;height:10px;background:blue'></div>\
                 <div style='height:3000px'></div>",
             setup: "",
-            act: |p| p.scroll_offset = Vector::new(0., 50.),
+            act: |p| p.want_scroll(Some(Vector::new(0., 50.))),
             shown: |before, after| {
                 let offset = Vector::new(0., 50.);
                 !scrolled_to(before, offset) && scrolled_to(after, offset)
@@ -931,4 +931,61 @@ fn a_frame_after_a_checked_read_hit_is_reused() {
     assert_eq!(SCREEN_PASSES.get(), passes, "control: a read hit");
     frame(&mut p, 0, "the frame after the read hit");
     assert!(reusable(&p), "the check keeps the duties of the pass");
+}
+
+#[test]
+fn a_later_pass_with_more_room_revisits_the_layout() {
+    use elidex_stack::test_seam::with_rendering_space;
+    let _off = check_off();
+    let mut p = build_pipeline_interactive("<div id=x>one</div>", "");
+    ready(&mut p, "initial");
+    eval(&mut p, "document.getElementById('x').style.width='47px'");
+    with_rendering_space(0, 0, || {
+        frame(&mut p, 1, "changed");
+        assert!(elidex_layout::partial_layout(&p.dom));
+        assert!(p.dom.published_screen_generation().is_some());
+        frame(&mut p, 0, "same entry");
+    });
+    frame(&mut p, 1, "more room");
+    assert!(!elidex_layout::partial_layout(&p.dom));
+    assert_eq!(
+        p.dom
+            .world()
+            .get::<&elidex_plugin::LayoutBox>(x(&p))
+            .unwrap()
+            .content
+            .size
+            .width,
+        47.
+    );
+    with_rendering_space(0, 0, || frame(&mut p, 0, "keep complete layout"));
+}
+
+#[test]
+fn a_partial_pass_uses_the_update_entry_across_a_bucket_boundary() {
+    const UNIT: usize = 64 * 1024;
+    use elidex_stack::test_seam::with_rendering_space;
+    let _off = check_off();
+    let mut p = build_pipeline_interactive("<div id=x>one</div>", "");
+    ready(&mut p, "initial");
+    eval(&mut p, "document.getElementById('x').style.width='47px'");
+    let screen = Screen::from(&p);
+    let entry = with_rendering_space(0, UNIT, elidex_layout::LayoutEntry::capture);
+    with_rendering_space(0, UNIT - 1, || {
+        assert_eq!(
+            crate::style_and_layout(&mut p, &screen, entry),
+            LayoutRun::Ran
+        );
+    });
+    assert!(elidex_layout::partial_layout(&p.dom));
+    with_rendering_space(0, 2 * UNIT, || {
+        assert!(screen.current_at(&p.dom, FrameDuties::Done, entry));
+        assert_eq!(
+            crate::style_and_layout(&mut p, &screen, entry),
+            LayoutRun::Kept
+        );
+        assert!(!Screen::from(&p).current(&p.dom, FrameDuties::Done));
+    });
+    with_rendering_space(0, 2 * UNIT - 1, || frame(&mut p, 0, "same bucket"));
+    frame(&mut p, 1, "recovered");
 }

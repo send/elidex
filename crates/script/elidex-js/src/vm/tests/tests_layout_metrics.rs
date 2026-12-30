@@ -212,7 +212,7 @@ fn retained_wrapper_reads_the_next_layout_after_rebinding() {
                 assert_eq!(
                     eval_str(
                         vm,
-                        "var saved=document.documentElement; String(saved.offsetWidth)"
+                        "var saved=document.documentElement; var before=saved.getBoundingClientRect(); String(saved.offsetWidth)"
                     ),
                     "10"
                 );
@@ -223,10 +223,48 @@ fn retained_wrapper_reads_the_next_layout_after_rebinding() {
             assert_eq!(
                 eval_str(
                     vm,
-                    "[saved===document.documentElement,saved.offsetWidth].join(',')"
+                    "[saved===document.documentElement,saved.offsetWidth,before.width,saved.getBoundingClientRect().width].join(',')"
                 ),
-                "true,30"
+                "true,30,10,30"
             );
+        },
+    );
+}
+
+#[test]
+fn bounding_rect_is_a_fresh_mutable_snapshot() {
+    with_layout(
+        |_, dom, doc| {
+            let html = dom.create_element_ownerless_fixture("html", Attributes::default());
+            assert!(dom.append_child(doc, html));
+            dom.screen_layout_pass(|d| {
+                assert!(d.put_output(
+                    html,
+                    LayoutBox {
+                        content: Rect::new(1.25, 2.5, 10.75, 3.5),
+                        ..Default::default()
+                    },
+                    elidex_ecs::Placement::Definitive
+                ));
+            });
+        },
+        |vm| {
+            assert_eq!(eval_str(vm, "
+            var e=document.documentElement, proto=DOMRect.prototype, f=e.getBoundingClientRect;
+            e.getClientRects=function(){throw Error('unexpected')};
+            window.DOMRect=function(){throw Error('unexpected')};
+            var a=f.call(e), b=e.getBoundingClientRect();
+            a.width=42;
+            [f.length,Object.getPrototypeOf(a)===proto,a!==b,a.width,b.x,b.y,b.width,b.height,b.bottom,b.right].join(',')"),
+            "0,true,true,42,1.25,2.5,10.75,3.5,6,12");
+            vm.inner.collect_garbage();
+            assert_eq!(eval_str(vm, "
+            var errors='';
+            for (var bad of [document, document.createTextNode('x'), {}, null]) {
+                try { f.call(bad) } catch(ex) { errors+=ex.name }
+            }
+            [a.width,b.width,errors,document.createElement('i').getBoundingClientRect().width].join(',')"),
+            "42,10.75,TypeErrorTypeErrorTypeErrorTypeError,0");
         },
     );
 }

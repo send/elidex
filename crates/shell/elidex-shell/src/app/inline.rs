@@ -105,10 +105,7 @@ impl App {
             let new_chain = if content_pos.y >= 0.0 {
                 interactive
                     .pipeline
-                    .hit_test(&elidex_layout::HitTestQuery {
-                        point: content_pos,
-                        scroll: elidex_plugin::Vector::<f32>::ZERO,
-                    })
+                    .hit_test(content_pos)
                     .map(|hit| hover::collect_hover_chain(&interactive.pipeline.dom, hit.entity))
                     .unwrap_or_default()
             } else {

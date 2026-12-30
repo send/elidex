@@ -35,11 +35,7 @@ fn h2_records() {
 }
 
 pub(crate) fn hit(p: &mut PipelineResult, x: f32, y: f32) -> Option<Entity> {
-    p.hit_test(&elidex_layout::HitTestQuery {
-        point: Point::new(x, y),
-        scroll: p.scroll_offset,
-    })
-    .map(|h| h.entity)
+    p.hit_test(Point::new(x, y)).map(|h| h.entity)
 }
 
 pub(crate) fn hit_fixture(f: &str) -> PipelineResult {

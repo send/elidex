@@ -13,6 +13,7 @@ mod column_flex_main;
 mod containing_flow;
 mod dialog;
 mod document_root;
+mod entry;
 mod fixup_walk;
 mod fixup_walk_sets;
 mod flex_assignment;

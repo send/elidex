@@ -105,7 +105,7 @@ K の scope から変える点は二つ。
 初期化式に直接書かれた `yield` / `await` は、K の `throw_if_suspending_in_field_initializer` が scope の種別で判定するので、同じ TypeError になる (VM-defined)。
 違いは時で、static は class の評価、instance は `new` の時に出る。
 
-private の instance field は定義しない。いまと同じく、初期化式は走らず `this.#x` は undefined のまま (実測)。
+(この PR の時点。private fields の PR で定義するようになり、P1 は緑。) private の instance field は定義しない。いまと同じく、初期化式は走らず `this.#x` は undefined のまま (実測)。
 公開の名前で置くと `x` と `#x` が混ざるので、暫定の値は作らない。受け側は `#11-step9-class-extras` の private の作業。試験 P1 が記録する。
 
 仕様は field ごとに関数を作るが、差は見えない。初期化式は自分の束縛を持たず、関数は script に渡らず、`this` は同じ object で、最初の例外で止まる。
@@ -168,9 +168,9 @@ constructor が arrow を返し、その後に呼び出されても、親の返�
   それまでは二度走る (いまは二度目の `super()` 自体が通る)。
   同 plan が置く予定の Rust の関数 initialize_instance_elements と二つの呼び出しは要らなくなる。contract の E-10 と同 plan の §4.3.1、§4.3.3、
   DoD の grep を、この PR でこの命令を指すように直す (PM 2172。E-10 の所に「PM 2172 で文を改めた」と書く)。
-- **private**: 同じ記録と同じ開始点を使う。足すのは、記録の private method の list と、それを field の前に付ける処理 (§7.3.33 step 1–2)、
-  class ごとの private name を key と同じく引数で渡すこと、PrivateFieldAdd (§7.3.27) の定義の命令。private method だけの class のために
-  `initializer` は無くてもよくなる。
+- **private**: 同じ記録と同じ開始点を使う。field の名前は引数でなく捕捉で渡し、PrivateFieldAdd (§7.3.27) の定義の命令を足す
+  (`2026-12-vm-class-private-names-pr1-fields.md`)。private method の分は記録に brand を足し、field の前に付ける (§7.3.33 step 1–2、
+  private names の PR 2)。private method だけの class のために `initializer` は無くてもよくなる。
 
 ## §5. file
 
@@ -264,7 +264,7 @@ constructor が arrow を返し、その後に呼び出されても、親の返�
 
 | # | 形 | 期待 | いま |
 |---|---|---|---|
-| P1 | `class A { #x = log('x'); y = 1; m(){ return this.#x } }` | 仕様は log が x、m() は初期化式の値 | 記録 (`#11-step9-class-extras`)。log は空、m() は undefined、y は 1 |
+| P1 | `class A { #x = log('x'); y = 1; m(){ return this.#x } }` | 仕様は log が x、m() は初期化式の値 | 緑 (private fields の PR から)。それまでは log は空、m() は undefined、y は 1 |
 
 **custom element**
 

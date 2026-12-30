@@ -292,6 +292,12 @@ pub enum ObjectKind {
     /// created in it that observe it (`vm/frame.rs`).  Internal: never a
     /// `JsValue`, reached only through a `ThisEnvId` handle.
     ThisEnvironment(ThisEnvironment, Option<(ObjectId, ObjectId)>),
+    /// A private name (ECMA-262 §6.2.12): its identity is this object's, and
+    /// `description` is the name with its `#`.  Internal: script never gets
+    /// it (`vm/private_elements.rs`).
+    PrivateName {
+        description: StringId,
+    },
     /// Per-item fulfill/reject step for a combinator.  Stores the shared
     /// state handle + the index the callback should write, so the native
     /// function pointer itself stays stateless.

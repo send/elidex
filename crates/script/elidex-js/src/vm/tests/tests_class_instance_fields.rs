@@ -512,15 +512,12 @@ fn yield_in_an_instance_initializer_throws_at_construction() {
 
 // ── Private fields ─────────────────────────────────────────────────────
 
-/// Defect against the specification: the private field's initializer runs
-/// and `m()` reads its value (ECMA-262 §7.3.32 DefineField step 5,
-/// `#11-step9-class-extras`).  Today it is not defined; the public field is.
 #[test]
-fn an_instance_private_field_is_not_defined_today() {
+fn an_instance_private_field_is_defined() {
     check_with_helpers(&[(
         "class A { #x = log('x'); y = 1; m() { return this.#x; } } const a = new A; \
-         return [r.length, a.m() === undefined, a.y].join();",
-        "0,true,1",
+         return [r.length, a.m(), a.y].join();",
+        "1,x,1",
     )]);
 }
 

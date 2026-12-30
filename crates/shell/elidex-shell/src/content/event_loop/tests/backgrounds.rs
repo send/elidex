@@ -130,7 +130,7 @@ fn first_wheel_observes_a_new_extent_and_an_open_read_is_enough() {
         assert!(state.pipeline.eval_script(script).outcome.is_ok());
         let before = SCREEN_PASSES.get();
         crate::content::scroll::handle_wheel(&mut state, Vector::new(0., 100.), Point::new(1., 1.));
-        assert!(state.viewport_scroll.scroll_offset.y > 0.);
+        assert!(state.pipeline.scroll_offset().y > 0.);
         assert_eq!(SCREEN_PASSES.get() - before, u32::from(!read));
         assert!(state.pipeline.background_current());
     }
@@ -274,17 +274,19 @@ fn live_background_reuses_selection_until_a_release() {
     state.pipeline.backgrounds = Some(Box::default());
     state.page_changed();
     let p = &mut state.pipeline;
-    assert!(p.background_frame.as_ref().unwrap().selected);
+    let generation = p.dom.published_screen_generation().unwrap();
+    let selected =
+        |p: &crate::PipelineResult| p.background_frame.as_ref().unwrap().selected_generation;
+    assert_eq!(selected(p), Some(generation));
     p.rebuild_screen_list();
-    assert!(p.background_frame.as_ref().unwrap().selected);
+    assert_eq!(selected(p), Some(generation));
     let x = p.dom.find_by_id(p.document, "x").unwrap();
     assert!(p.dom.despawn_subtree(x));
     assert!(p.dom.has_background_releases(p.document));
-    state.page_changed();
-    assert!(!state
-        .pipeline
-        .dom
-        .has_background_releases(state.pipeline.document));
+    assert_eq!(p.dom.published_screen_generation(), Some(generation));
+    assert_eq!(selected(p), Some(generation));
+    p.select_backgrounds();
+    assert!(!p.dom.has_background_releases(p.document));
 }
 
 fn live_child_page() -> (ContentState, crate::content::test_support::Browser) {
