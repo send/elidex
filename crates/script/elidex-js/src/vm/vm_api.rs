@@ -614,7 +614,7 @@ impl Vm {
     /// and dispatch them to the JS side.  For each reply, settles
     /// the associated pending Promise — fulfil with a
     /// freshly-constructed `Response` on success, reject with a
-    /// `TypeError("Failed to fetch: ...")` on broker-side failure.
+    /// `TypeError("Failed to fetch")` on broker-side failure.
     /// Late replies for fetches whose Promise was already settled by
     /// an abort fan-out (`controller.abort()` between dispatch and
     /// reply) are silently dropped because their entry in

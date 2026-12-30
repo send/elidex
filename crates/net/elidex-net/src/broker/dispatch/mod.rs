@@ -708,7 +708,7 @@ mod tests {
     fn admitted_fetch_stays_queued_until_worker_slot_is_released() {
         let mut state = NetworkProcessState::new(1);
         let client = Arc::new(NetClient::default());
-        let cid = 1;
+        let cid = crate::broker::issuer::test_client_id();
         let a = FetchId::next();
         let b = FetchId::next();
         let (tx, _rx) = crossbeam_channel::unbounded();
@@ -756,7 +756,7 @@ mod tests {
         // Model two workers winding down with their admission slots released.
         state.active_workers = 2;
         let (tx, rx) = crossbeam_channel::unbounded();
-        let cid = 1;
+        let cid = crate::broker::issuer::test_client_id();
         let id = FetchId::next();
         state.clients.insert(
             cid,

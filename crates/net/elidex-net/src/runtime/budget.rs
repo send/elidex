@@ -162,6 +162,9 @@ impl Budget {
         waiting_full: bool,
         document: bool,
     ) -> Option<(Count<'_>, Body<'_>)> {
+        if waiting_full && !document {
+            return None;
+        }
         self.reserve(id, tree, Usage::request(request)?, waiting_full, document)
     }
 
@@ -276,24 +279,44 @@ mod tests {
     use super::*;
 
     #[test]
-    fn sibling_pressure_leaves_another_tree_admissible() {
+    fn sibling_count_leaves_another_tree_admissible() {
         let budget = Budget::new(1, 128);
-        let request = Request {
-            body: bytes::Bytes::from(vec![0; 513]),
-            ..Request::default()
-        };
-        let held: Vec<_> = (1..=3)
-            .map(|id| {
-                budget
-                    .admit_request(id, 10, &request, false, false)
-                    .unwrap()
-            })
-            .collect();
-        assert_eq!(budget.usage(), (3, 384));
         let get = Request::default();
+        let held: Vec<_> = (1..=3)
+            .map(|id| budget.admit_request(id, 10, &get, false, false).unwrap())
+            .collect();
+        assert_eq!(budget.usage(), (3, 0));
         assert!(budget.admit_request(4, 10, &get, false, false).is_none());
         assert!(budget.admit_request(5, 11, &get, false, false).is_some());
         drop(held);
+        assert_eq!(budget.usage(), (0, 0));
+        assert!(budget.ledger.lock().unwrap().trees.is_empty());
+    }
+
+    #[test]
+    fn sibling_bodies_contribute_only_up_to_the_tree_limit() {
+        let budget = Budget::new(4, 128);
+        let hold = |id, bytes| {
+            let request = Request {
+                body: bytes::Bytes::from(vec![0; bytes]),
+                ..Request::default()
+            };
+            budget
+                .admit_request(id, 10, &request, false, false)
+                .unwrap()
+        };
+        let before = [hold(1, 128), hold(2, 128), hold(3, 127)];
+        assert_eq!(budget.usage(), (3, 383));
+        let last = hold(4, 513);
+        assert_eq!(budget.usage(), (4, 384));
+        let get = Request::default();
+        assert!(budget.admit_request(5, 10, &get, false, false).is_none());
+        assert!(budget.admit_request(6, 11, &get, false, false).is_some());
+        drop(last);
+        assert_eq!(budget.usage(), (3, 383));
+        assert!(budget.admit_request(5, 10, &get, false, false).is_some());
+        drop(before);
+        assert_eq!(budget.usage(), (0, 0));
         assert!(budget.ledger.lock().unwrap().trees.is_empty());
     }
 
