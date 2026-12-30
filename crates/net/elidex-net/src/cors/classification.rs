@@ -1,27 +1,6 @@
-//! WHATWG Fetch CORS (Cross-Origin Resource Sharing) classifier.
+//! Fetch §2.2.6 filtered response types and §4.10 CORS checks.
 //!
-//! Lives between the broker (which is mode-agnostic — it just
-//! delivers an HTTP exchange) and the JS-facing Response object
-//! (which surfaces a `.type` IDL attribute and gates header
-//! visibility by the chosen filter).
-//!
-//! ## Spec mapping
-//!
-//! WHATWG Fetch §3.1.4-§3.1.7 describe the four filtered-response
-//! kinds; this module supplies the per-fetch decision that selects
-//! one:
-//!
-//! - `Basic` — same-origin response.
-//! - `Cors` — cross-origin response that satisfied the CORS check
-//!   (`Access-Control-Allow-Origin` matched the request's origin
-//!   or was `*`).
-//! - `Opaque` — `mode: "no-cors"` cross-origin response (always
-//!   succeeds at the network level but body / headers / url
-//!   are stripped from JS).
-//! - `OpaqueRedirect` — `redirect: "manual"` redirect response
-//!   (a redirect surfaced as if it had no body and no headers).
-//! - Network error — `mode: "cors"` cross-origin response without
-//!   ACAO; the JS Promise rejects with `TypeError`.
+//! Classify a reply before the caller constructs the exposed response.
 
 use elidex_plugin::SecurityOrigin;
 use url::Url;
@@ -45,28 +24,13 @@ pub enum ResponseType {
     OpaqueRedirect,
 }
 
-/// Per-pending-fetch metadata captured at dispatch time so the
-/// `tick_network` settlement step can run the CORS classifier
-/// without re-deriving any of these values from the broker reply.
+/// Request metadata captured at dispatch and retained until classification.
 #[derive(Debug, Clone)]
 pub struct FetchCorsMeta {
-    /// Original request URL — used for the same-origin check and
-    /// for `response.url` rewriting under opaque shapes.
+    /// Original request URL for the same-origin chain check.
     pub request_url: Url,
-    /// Document origin that initiated the fetch.  Script-
-    /// initiated VM-side fetches **always** carry
-    /// `Some(vm.document_origin())` — including the opaque origin
-    /// of a sandboxed iframe / `data:` / `about:blank` initiator
-    /// (which serialises as `"null"` and never matches a tuple
-    /// origin, so they always fall through to the cors path).
-    /// `None` is reserved for **embedder-driven callers** that
-    /// bypass the VM fetch path entirely (initial navigation
-    /// pipeline, favicon prefetch); those paths don't construct
-    /// `FetchCorsMeta` in practice but the option preserves the
-    /// contract.  Stored as an engine [`SecurityOrigin`] so the
-    /// broker and classifier speak one origin type end to end and
-    /// so the classifier never sees the initiator's path / query
-    /// / fragment (S5-4d).
+    /// Initiating origin. An opaque origin is still present. Only callers
+    /// without an origin context use `None`.
     pub request_origin: Option<SecurityOrigin>,
     /// `init.mode` (or the source `Request`'s mode for the
     /// Request-input path).
@@ -89,9 +53,7 @@ pub struct CorsClassification {
     pub opaque_shape: bool,
 }
 
-/// Outcome of [`classify_response_type`]: either a successful
-/// classification, or a network error.  The latter rejects the
-/// Promise with `TypeError("Failed to fetch")`.
+/// Fetch response classification or a network error.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CorsOutcome {
     Ok(CorsClassification),
@@ -138,62 +100,8 @@ fn manual_redirect(mode: RedirectMode, status: u16) -> Option<CorsOutcome> {
     )
 }
 
-/// Classify a broker response per WHATWG Fetch §4.10 / §4.4.
-///
-/// - **Same-origin → `Basic`** when the final response URL
-///   matches the initiator origin AND the broker's
-///   *redirect-tainted origin flag* is unset (`response.is_redirect_tainted == false`).
-///   The spec tracks the flag across redirect hops in §4.4 step
-///   14.3: any chain that crossed origin even once stays
-///   tainted forever, so a chain that briefly hopped to a
-///   different origin and landed back same-origin must still
-///   run the cors path (and is therefore subject to ACAO).
-///   Without the flag we'd silently expose cross-origin
-///   responses through a redirect-loop attack; with it the
-///   classifier matches the WHATWG algorithm (PR-cors-redirect-
-///   preflight).
-/// - `mode = "no-cors"` cross-origin → `Opaque` (body / headers
-///   / url stripped).
-/// - `redirect = "manual"` returning a redirect status (regardless of
-///   origin) → `OpaqueRedirect`.
-/// - `mode = "cors"` cross-origin:
-///   - For non-credentialed requests:
-///     `Access-Control-Allow-Origin` matches request origin or
-///     is `*` → `Cors`; else `NetworkError`.
-///   - For credentialed requests (`credentials: "include"`):
-///     `*` is rejected (spec §4.10); ACAO must match the
-///     request origin **exactly** AND `Access-Control-Allow-
-///     Credentials: true` must be present (Copilot R3 finding
-///     5).
-/// - `mode = "navigate"` is internal and cannot be reached from
-///   JS-facing fetch (parser rejects it).
-///
-/// `request_origin` is the initiator document's
-/// [`SecurityOrigin`] (the value populated by
-/// `fetch::dispatch::fetch_request_origin` from
-/// `vm.document_origin()`).  Script-initiated fetches always
-/// carry `Some(origin)` — including the opaque origin of a
-/// sandboxed iframe / `data:` / `about:blank` initiator (the
-/// classifier compares the opaque origin against the response
-/// origin and proceeds through the cors path because opaque
-/// equals no tuple origin).  `None` is reserved for
-/// **embedder-driven callers** that bypass the VM fetch path
-/// entirely (initial document load, favicon prefetch); those
-/// genuinely have no script-origin context against which to
-/// compute "cross-origin" so the classifier falls through to
-/// `Basic`.
-///
-/// `is_redirect_tainted` is the broker's accumulated tainted
-/// flag — see [`crate::Response::is_redirect_tainted`].
-///
-/// `check_include` reflects the original credentials mode (Fetch §4.10).
-///
-/// The initiator origin is threaded through verbatim from
-/// `fetch_request_origin` (never coerced to `None` for a
-/// non-HTTP(S) initiator), so an opaque-origin script runs the
-/// cross-origin cors path rather than short-circuiting to
-/// `Basic`; this function's `None` path is unreachable from
-/// VM-side fetch and only serves the embedder fallback contract.
+/// Classify a reply without a network verdict (Fetch §§2.2.6, 4.4, 4.10).
+/// The original credentials mode controls the header check.
 #[allow(clippy::too_many_arguments)] // CORS classifier inputs are spec-mandated, not refactorable
 fn classify_response_type(
     request_origin: Option<&SecurityOrigin>,
