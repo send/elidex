@@ -348,3 +348,69 @@ fn a_vertical_container_places_its_floats_down_the_page() {
         }
     }
 }
+
+/// CSS 2 §9.5.1, rule 5: a float is not placed above the top of an earlier float, also where
+/// there is room beside the floats above that one.
+#[test]
+fn a_float_is_not_placed_above_an_earlier_float() {
+    let sized = |css: &str, width: u32, height: u32| {
+        wrap(
+            &format!("float:{css};width:{width}px;height:{height}px"),
+            [],
+        )
+    };
+    let two = || [sized("left", 600, 100), sized("left", 300, 50)];
+    let beside = |third: Node| {
+        let [first, second] = two();
+        vec![first, second, third]
+    };
+    check(
+        "width:800px",
+        &[
+            (
+                "a left float after one that went down",
+                beside(sized("left", 100, 10)),
+                &[[0., 0.], [0., 100.], [300., 100.]],
+            ),
+            (
+                "a right float after one that went down",
+                beside(sized("right", 100, 10)),
+                &[[0., 0.], [0., 100.], [700., 100.]],
+            ),
+            (
+                "the earlier floats in another block",
+                vec![wrap("", two()), wrap("", [sized("left", 100, 10)])],
+                &[[0., 0.], [0., 100.], [300., 100.]],
+            ),
+            (
+                "a formatting context of its own",
+                beside(wrap(
+                    "float:left;width:150px;height:30px",
+                    [sized("left", 100, 10)],
+                )),
+                &[[0., 0.], [0., 100.], [300., 100.], [300., 100.]],
+            ),
+            (
+                "after a float with clear",
+                vec![
+                    sized("left", 100, 100),
+                    sized("left;clear:left", 100, 100),
+                    sized("right", 10, 10),
+                ],
+                &[[0., 0.], [0., 100.], [790., 100.]],
+            ),
+        ],
+    );
+    check(
+        "writing-mode:vertical-lr;width:300px;height:800px",
+        &[(
+            "in a vertical container",
+            vec![
+                sized("left", 100, 600),
+                sized("left", 50, 300),
+                sized("left", 10, 100),
+            ],
+            &[[0., 0.], [100., 0.], [100., 300.]],
+        )],
+    );
+}

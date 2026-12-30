@@ -930,7 +930,7 @@ fn tolerant_parser_insertion_updates_declared_summary_slots() {
         &mut dom,
         ParseFragmentOptions::default(),
         Transport::Scalar,
-        &mut ConvertedScripts::default(),
+        &mut Converted::default(),
     );
     let children = dom.children(host);
     assert_eq!(children.len(), 3);

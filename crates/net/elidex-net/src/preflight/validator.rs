@@ -36,16 +36,30 @@ pub(super) fn validate_with_names(
     // Fetch §4.8 steps 8.1–8.7, 8.11. Validate both lists before matching.
     let methods = parse_allow_list(&resp.headers, "access-control-allow-methods")?;
     let headers = parse_allow_list(&resp.headers, "access-control-allow-headers")?;
-    method_must_be_allowed(&orig.method, &methods, !credentialed)?;
-    headers_must_be_allowed(names, &headers, !credentialed)
+    // Fetch §4.8 step 8.4 applies only to a missing field.
+    let methods = match methods.as_deref() {
+        Some(list) => list,
+        None if orig.use_cors_preflight => std::slice::from_ref(&orig.method),
+        None => &[],
+    };
+    method_must_be_allowed(&orig.method, methods, !credentialed)?;
+    headers_must_be_allowed(names, headers.as_deref().unwrap_or_default(), !credentialed)
 }
 
 /// Fetch §4.8 steps 8.1–8.3. Combine list fields and check every token
 /// before matching. Ignore empty list elements per RFC 9110 §5.6.1.2.
-fn parse_allow_list(headers: &[(String, String)], name: &str) -> Result<Vec<String>, NetError> {
-    headers
+fn parse_allow_list(
+    headers: &[(String, String)],
+    name: &str,
+) -> Result<Option<Vec<String>>, NetError> {
+    let mut fields = headers
         .iter()
         .filter(|(field, _)| field.eq_ignore_ascii_case(name))
+        .peekable();
+    if fields.peek().is_none() {
+        return Ok(None);
+    }
+    fields
         .flat_map(|(_, value)| value.split(','))
         .map(|item| item.trim_matches([' ', '\t']))
         .filter(|item| !item.is_empty())
@@ -59,7 +73,8 @@ fn parse_allow_list(headers: &[(String, String)], name: &str) -> Result<Vec<Stri
                 ))
             }
         })
-        .collect()
+        .collect::<Result<_, _>>()
+        .map(Some)
 }
 
 /// Fetch §4.8 step 8.5.
@@ -126,6 +141,39 @@ mod tests {
             is_redirect_tainted: false,
             checked_cors: None,
         }
+    }
+
+    #[test]
+    fn request_preflight_permissions() {
+        let origin = "https://example.com";
+        let mut r = req_with("PUT", "https://api.other.com/", origin, vec![]);
+        let check = |r: &Request, methods: Option<&str>| {
+            let mut fields = vec![
+                ("Access-Control-Allow-Origin", origin),
+                ("Access-Control-Allow-Credentials", "true"),
+                ("Access-Control-Allow-Headers", "*"),
+            ];
+            if let Some(value) = methods {
+                fields.push(("Access-Control-Allow-Methods", value));
+            }
+            validate_preflight_response(r, &resp(204, fields)).is_ok()
+        };
+        assert!(!check(&r, None));
+        r.use_cors_preflight = true;
+        assert!(check(&r, None));
+        for value in ["", ",", "GET", "put", "PUT, bad token"] {
+            assert!(!check(&r, Some(value)));
+        }
+        assert!(check(&r, Some("*")));
+        r.credentials = CredentialsMode::Include;
+        assert!(!check(&r, Some("*")));
+        assert!(check(&r, None));
+        r.method = "POST".into();
+        assert!(check(&r, Some("GET")));
+        assert!(!check(&r, Some("bad token")));
+        r.credentials = CredentialsMode::Omit;
+        r.headers.push(("Authorization".into(), "test".into()));
+        assert!(!check(&r, None));
     }
 
     #[test]

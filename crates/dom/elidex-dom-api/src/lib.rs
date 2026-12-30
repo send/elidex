@@ -88,8 +88,7 @@ pub use document_environment::{
     top_level_creation_url, url_is_potentially_trustworthy,
 };
 pub use element::document_base::{
-    api_base_url, finish_parsed_document, initialize_base_url_for_document, set_about_base_url,
-    BaseUrlMaintainer,
+    api_base_url, finish_parsed_document, initialize_base_url_for_document, BaseUrlMaintainer,
 };
 pub use element::href_accessor::{
     HyperlinkHashGet, HyperlinkHashSet, HyperlinkHostGet, HyperlinkHostSet, HyperlinkHostnameGet,
@@ -99,6 +98,7 @@ pub use element::href_accessor::{
     HyperlinkSearchGet, HyperlinkSearchSet, HyperlinkToString, HyperlinkUsernameGet,
     HyperlinkUsernameSet,
 };
+pub use element::parser_bases::ParserBases;
 pub use element::{
     camel_to_data_attr, collect_text_content, data_attr_to_camel, decode_dataset_keys,
     serialize_inner_html, serialize_inner_html_with_options, serialize_node_to_string,

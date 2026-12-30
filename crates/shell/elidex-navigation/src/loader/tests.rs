@@ -34,16 +34,24 @@ fn fetch_redirect_steps_document_status() {
     assert_eq!(doc.scripts[0].result, ScriptResult::Inline("42".into()));
 }
 
+/// The base URLs of a parsed document at `https://example.test/`.
+fn bases(parsed: &elidex_html_parser::ParseResult) -> ParserBases {
+    let url = url::Url::parse("https://example.test/").unwrap();
+    ParserBases::new(&parsed.dom, parsed.document, &url)
+}
+
 /// Parse `html` and resolve its scripts; `src` values stand for their text.
 fn resolved(html: &str, sandbox_flags: SandboxingFlagSet) -> Vec<DomString> {
     let parsed = elidex_html_parser::parse_progressive_str(html);
+    let bases = bases(&parsed);
     let mut dom = parsed.dom;
     resolve_scripts(
         &mut dom,
         parsed.document,
         &parsed.scripts,
         sandbox_flags,
-        |src, _| {
+        &bases,
+        |_, src, _| {
             Some((
                 if src == "missing" {
                     ScriptResult::FetchError
@@ -163,7 +171,7 @@ fn adjacent_html_prepares_only_the_document_script() {
             document,
             &[original, inserted],
             SandboxingFlagSet::unsandboxed(),
-            None,
+            &elidex_ecs::about_blank_url(),
         );
         assert_eq!(scripts.len(), 1);
         assert_eq!(scripts[0].entity, original);
@@ -179,7 +187,14 @@ fn template_script_runs_once_for_each_clone_and_once_itself() {
         let (mut dom, document) = (parsed.dom, parsed.document);
         let run = |dom: &mut EcsDom, script| {
             let flags = SandboxingFlagSet::unsandboxed();
-            prepare_inline_scripts(dom, document, &[script], flags, None).len()
+            prepare_inline_scripts(
+                dom,
+                document,
+                &[script],
+                flags,
+                &elidex_ecs::about_blank_url(),
+            )
+            .len()
         };
         let [script] = parsed.scripts[..] else {
             panic!("one script")
@@ -222,13 +237,15 @@ fn parser_script_fetch_failure_keeps_its_place() {
     let parsed = elidex_html_parser::parse_progressive_str(
         "<script>a</script><script src=missing></script><script>b</script>",
     );
+    let bases = bases(&parsed);
     let mut dom = parsed.dom;
     let scripts = resolve_scripts(
         &mut dom,
         parsed.document,
         &parsed.scripts,
         SandboxingFlagSet::unsandboxed(),
-        |_, _| Some((ScriptResult::FetchError, false)),
+        &bases,
+        |_, _, _| Some((ScriptResult::FetchError, false)),
     );
     assert_eq!(scripts.len(), 3);
     assert_eq!(scripts[1].entity, parsed.scripts[1]);
@@ -259,6 +276,7 @@ fn script_without_end_tag_neither_runs_nor_is_fetched() {
 fn sandboxed_document_runs_and_fetches_nothing() {
     let parsed =
         elidex_html_parser::parse_progressive_str("<script src=a></script><script>b</script>");
+    let bases = bases(&parsed);
     let mut dom = parsed.dom;
     let flags = elidex_plugin::parse_sandboxing_directive("");
     let scripts = resolve_scripts(
@@ -266,7 +284,8 @@ fn sandboxed_document_runs_and_fetches_nothing() {
         parsed.document,
         &parsed.scripts,
         flags,
-        |src, _| panic!("fetched {src}"),
+        &bases,
+        |_, src, _| panic!("fetched {src}"),
     );
     assert!(scripts.is_empty());
 }
@@ -286,7 +305,7 @@ fn inline_source_keeps_dom_units_until_vm_input() {
         doc,
         &[script],
         SandboxingFlagSet::unsandboxed(),
-        None,
+        &elidex_ecs::about_blank_url(),
     );
     let ScriptResult::Inline(text) = &scripts[0].result else {
         panic!()

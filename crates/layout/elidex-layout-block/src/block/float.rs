@@ -49,10 +49,11 @@ impl FloatContext {
 
     /// Place a float and return its margin-box position.
     ///
-    /// The float is placed at or below `cursor_y`, at the left or right one of `edges`, the
-    /// content edges of its containing block, or beside the floats that reach past that edge
-    /// (CSS 2 §9.5.1, rules 1 and 2). It goes down only for a float that is in its way
-    /// (rules 3, 7 and 8), so one that is wider than its containing block can pass the far edge.
+    /// The float is placed at or below `cursor_y` and the top of every float placed before it
+    /// (CSS 2 §9.5.1, rule 5), at the left or right one of `edges`, the content edges of its
+    /// containing block, or beside the floats that reach past that edge (rules 1 and 2). From
+    /// there it goes down only for a float that is in its way (rules 3, 7 and 8), so one that is
+    /// wider than its containing block can pass the far edge.
     ///
     /// The positions given and returned are distances from the content start of the box that
     /// owns this context.
@@ -64,7 +65,8 @@ impl FloatContext {
         cursor_y: f32,
         [left, right]: [f32; 2],
     ) -> Point {
-        let mut y = cursor_y;
+        let earlier = self.left_floats.iter().chain(&self.right_floats);
+        let mut y = earlier.map(|float| float.origin.y).fold(cursor_y, f32::max);
         let x = loop {
             let (lefts, rights) = self.ends_beside(y, margin_box_height);
             // Rule 3: the float may not pass a float of the other side.
@@ -452,6 +454,24 @@ mod tests {
         // Second float doesn't fit beside the first (250 + 250 > 400).
         let pos = ctx.place_float(Float::Left, 250.0, 100.0, 0.0, [0.0, 400.0]);
         assert_eq!(pos.y, 100.0); // Drops below the first float
+    }
+
+    /// CSS 2 §9.5.1, rule 5.
+    #[test]
+    fn a_float_is_not_placed_above_an_earlier_one() {
+        for (side, x) in [(Float::Left, 300.0), (Float::Right, 700.0)] {
+            let mut ctx = FloatContext::default();
+            ctx.place_float(Float::Left, 600.0, 100.0, 0.0, [0.0, 800.0]);
+            let lower = ctx.place_float(Float::Left, 300.0, 50.0, 0.0, [0.0, 800.0]);
+            assert_eq!(lower, Point::new(0.0, 100.0));
+            let pos = ctx.place_float(side, 100.0, 10.0, 0.0, [0.0, 800.0]);
+            assert_eq!(pos, Point::new(x, 100.0), "{side:?}");
+        }
+        // A top above the start of the context holds nothing down.
+        let mut ctx = FloatContext::default();
+        ctx.place_float(Float::Left, 100.0, 50.0, -20.0, [0.0, 800.0]);
+        let pos = ctx.place_float(Float::Left, 100.0, 50.0, 0.0, [0.0, 800.0]);
+        assert_eq!(pos, Point::new(100.0, 0.0));
     }
 
     #[test]

@@ -272,7 +272,7 @@ impl DrainHost for ContentState {
         if suppress {
             return false;
         }
-        let Some(target_url) = resolve_nav_url(self.pipeline.url.as_ref(), &nav_req.url) else {
+        let Some(target_url) = resolve_nav_url(&nav_req.url) else {
             return false;
         };
         // Pre-send the current display list (the pushState+nav common case's
