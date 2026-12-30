@@ -509,8 +509,8 @@ mod tests {
 
     /// Every construct that the compiler resolves names in, apart from those
     /// that are marked without being compiled: a tagged template, a dynamic
-    /// import, the body of a private method, and a function declaration that a
-    /// later one of the same name replaces.
+    /// import, and a function declaration that a later one of the same name
+    /// replaces.
     #[test]
     fn the_marked_bindings_are_the_captured_ones() {
         let sources = [
@@ -551,6 +551,15 @@ mod tests {
             "let y; (class { #x = y; static #z = 1; static #w; m() { return this.#x; } });",
             "(class C { #x = 1; static has(o) { return #x in o; } });",
             "(class { #x; m() { this.#x++; this.#x += 1; delete this.#x; return () => this.#x; } });",
+            "(class { #m() {} f(o) { return () => o.#m(); } });",
+            "(class { get #g() { return 1 } f() { return this.#g; } });",
+            "(class { get #a() { return 1 } set #a(v) {} f() { return this.#a; } });",
+            "(class { get #a() { return 1 } set #a(v) {} f() { this.#a = 1; this.#a++; } });",
+            "(class { #m() {} static has(o) { return #m in o; } });",
+            "(class { static #m() {} static f() { return () => this.#m(); } });",
+            "(class { #m() { return this.#m; } #n() {} });",
+            "(class { #m() {} f() { return class { #n() {} g(o) { o.#m(); this.#n(); } }; } });",
+            "(class { #x; #m() {} f() { return this.#x; } });",
         ];
         let mut wrong = Vec::new();
         for source in sources {

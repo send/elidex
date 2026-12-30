@@ -44,8 +44,6 @@ pub(super) const KNOWN_DEFECTS: &[Defect] = &[
     (Script, "class C { async *a = 1 }", Accepted),
     // a module export name with a lone surrogate is accepted
     (Module, "import {\"\\uD800\" as a} from \"a\"", Accepted),
-    // a private getter and setter that differ in `static` are accepted
-    (Script, "class C { get #a(){ return 1 } static set #a(v){} }", Accepted),
     // `delete` of a name or private member, and `#a` as a property key are not rejected
     (Script, "x = {#a: 1}", Accepted),
     (Script, "x = {#a(){}}", Accepted),

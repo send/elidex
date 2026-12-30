@@ -1,5 +1,10 @@
-//! Private fields of objects (ECMA-262 §6.2.10 PrivateElement, §6.2.12 Private
-//! Names) and the ops that add, read and write them.
+//! Private elements of objects (ECMA-262 §6.2.10 PrivateElement, §6.2.12 Private
+//! Names): the fields, and the brands that stand for methods and accessors, with
+//! the ops that add, check, read and write them.
+//!
+//! An object has one element for all the methods and accessors of a class and
+//! placement, keyed by the class's brand, a name cell, with the value
+//! undefined.  Their functions are in bindings of the class body.
 //!
 //! A private name is an object of kind [`ObjectKind::PrivateName`], so it has
 //! identity and a lifetime.  Script never gets it: it is on the operand stack,
@@ -22,7 +27,8 @@ use super::value::{
 use super::VmInner;
 use crate::bytecode::opcode::Op;
 
-/// A private field of one object (the spec's PrivateElement of kind field).
+/// A private element of one object: a field with its value, or a brand (the
+/// spec's PrivateElements of kind method and accessor, together).
 pub(crate) struct PrivateElement {
     /// The cell of the private name.
     key: ObjectId,
@@ -181,6 +187,11 @@ impl VmInner {
             Op::GetPrivateRef => self.op_private_get_ref(),
             Op::IncPrivate => self.op_private_update(true),
             Op::DecPrivate => self.op_private_update(false),
+            Op::SetInstanceBrand => self.op_set_instance_brand(),
+            Op::AddPrivateBrand => self.op_add_private_brand(),
+            Op::CheckPrivateBrand => self.op_check_private_brand(func_id, false),
+            Op::CheckPrivateBrandRef => self.op_check_private_brand(func_id, true),
+            Op::SetPrivateAccessor => self.op_set_private_accessor(func_id),
             _ => Err(VmError::internal("not a private element op")),
         }
     }
@@ -260,6 +271,13 @@ impl VmInner {
                 String::from_utf16_lossy(self.strings.get(description))
             )));
         }
+        self.append_private_element(obj, key, value);
+        self.stack.truncate(base + 1);
+        Ok(())
+    }
+
+    /// Add an element to `obj`, which has none under `key`, and charge it.
+    fn append_private_element(&mut self, obj: ObjectId, key: ObjectId, value: JsValue) {
         let index = obj.0 as usize;
         if self.private_elements.len() <= index {
             self.private_elements
@@ -271,7 +289,97 @@ impl VmInner {
         self.gc_bytes_since_last = self
             .gc_bytes_since_last
             .saturating_add(std::mem::size_of::<PrivateElement>());
+    }
+
+    /// PrivateMethodOrAccessorAdd (ECMA-262 §7.3.28), for all the methods and
+    /// accessors of the brand's class at once.
+    pub(super) fn add_private_brand(
+        &mut self,
+        obj: ObjectId,
+        brand: ObjectId,
+    ) -> Result<(), VmError> {
+        self.private_name_description(brand)?;
+        // Step 2.
+        self.can_add_private_element(obj)?;
+        // Steps 3-4.
+        if self.private_element(obj, brand).is_some() {
+            return Err(VmError::type_error(
+                "Cannot add the private methods of a class to the same object twice",
+            ));
+        }
+        // Step 5.
+        self.append_private_element(obj, brand, JsValue::Undefined);
+        Ok(())
+    }
+
+    /// `AddPrivateBrand` — `[obj brand -- obj]`.
+    fn op_add_private_brand(&mut self) -> Result<(), VmError> {
+        let base = self.private_operands(2)?;
+        let JsValue::Object(obj) = self.stack[base] else {
+            return Err(VmError::internal("AddPrivateBrand: not an object"));
+        };
+        let brand = self.private_name_at(base + 1)?;
+        self.add_private_brand(obj, brand)?;
         self.stack.truncate(base + 1);
+        Ok(())
+    }
+
+    /// Whether the value at `base` has the brand above it, else the TypeError
+    /// of a use of the private name in the constant `name`.
+    fn require_private_brand(
+        &mut self,
+        base: usize,
+        func_id: FuncId,
+        name: u32,
+    ) -> Result<(), VmError> {
+        let brand = self.private_name_at(base + 1)?;
+        if let JsValue::Object(obj) = self.stack[base] {
+            if self.private_element(obj, brand).is_some() {
+                return Ok(());
+            }
+        }
+        let name = self.private_name_text(func_id, name)?;
+        Err(VmError::type_error(format!(
+            "Cannot access private method or accessor '{name}' of a value that does not have it"
+        )))
+    }
+
+    /// The text of the private name in the constant `idx`.
+    fn private_name_text(&mut self, func_id: FuncId, idx: u32) -> Result<String, VmError> {
+        let name = self.constant_to_string_id(func_id, idx)?;
+        Ok(String::from_utf16_lossy(self.strings.get(name)))
+    }
+
+    /// `CheckPrivateBrand` — `[obj brand -- obj]`, and with `keep`
+    /// `CheckPrivateBrandRef` — `[obj brand -- obj brand obj]`; plus the
+    /// constant index of the name.
+    fn op_check_private_brand(&mut self, func_id: FuncId, keep: bool) -> Result<(), VmError> {
+        let name = self.read_u32_op();
+        let base = self.private_operands(2)?;
+        self.require_private_brand(base, func_id, name)?;
+        if keep {
+            self.stack.push(self.stack[base]);
+        } else {
+            self.stack.truncate(base + 1);
+        }
+        Ok(())
+    }
+
+    /// `SetPrivateAccessor` — `[obj brand value setter -- value]`, plus the
+    /// constant index of the name (PrivateSet, ECMA-262 §7.3.31).  The
+    /// operands stay on the stack while the setter runs.
+    fn op_set_private_accessor(&mut self, func_id: FuncId) -> Result<(), VmError> {
+        let name = self.read_u32_op();
+        let base = self.private_operands(4)?;
+        self.require_private_brand(base, func_id, name)?;
+        let value = self.stack[base + 2];
+        let JsValue::Object(setter) = self.stack[base + 3] else {
+            return Err(VmError::internal("SetPrivateAccessor: no setter"));
+        };
+        // Step 5.d: the setter's result is dropped.
+        self.call(setter, self.stack[base], &[value])?;
+        self.stack.truncate(base);
+        self.stack.push(value);
         Ok(())
     }
 

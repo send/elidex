@@ -698,6 +698,10 @@ pub enum ClassMemberKind {
     /// Private method (ES2022).
     PrivateMethod {
         name: Atom,
+        /// The `name` of its function object (ECMA-262 §10.2.9
+        /// SetFunctionName): `#m`, `get #a` or `set #a`.  The parser makes it,
+        /// because later steps cannot intern.
+        function_name: Atom,
         function: Function,
         kind: MethodKind,
         is_static: bool,

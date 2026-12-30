@@ -3,6 +3,7 @@
 use crate::arena::NodeId;
 #[allow(clippy::wildcard_imports)]
 use crate::ast::*;
+use crate::atom::Atom;
 use crate::bytecode::compiled::{Constant, FunctionName};
 use crate::bytecode::opcode::Op;
 
@@ -102,7 +103,7 @@ fn synthesize_default_class_ctor(
 /// Compile a class declaration or expression.
 ///
 /// Desugars the class into existing opcodes, after the heritage and the cells of
-/// the private names of its fields:
+/// the private names of its fields and of its brands:
 /// 1. Compile the constructor (or create a default one) as a function →
 ///    `Closure`, which also makes the prototype object
 /// 2. Link both to the superclass
@@ -190,9 +191,10 @@ fn compile_heritage(
     Ok(super_slot)
 }
 
-/// Make the private name of each private field of the current scope, the class
-/// body's, and store it in its binding (ECMA-262 §15.7.14 steps 4-6).  A name
-/// of a method or accessor has no cell: its uses throw.  Stack: `[]`.
+/// Make the name cell of each private field and each brand of the current
+/// scope, the class body's, and store it in its binding (ECMA-262 §15.7.14
+/// steps 4-6).  The functions of methods and accessors are stored when their
+/// elements are evaluated.  Stack: `[]`.
 fn emit_private_names(
     fc: &mut FunctionCompiler,
     prog: &Program,
@@ -201,7 +203,14 @@ fn emit_private_names(
 ) -> Result<(), CompileError> {
     let scope = fc.current_scope_idx;
     for binding in &analysis.scopes[scope].bindings {
-        if binding.kind != BindingKind::PrivateName(PrivateKind::Field) {
+        let cell = matches!(
+            binding.kind,
+            BindingKind::PrivateName {
+                kind: PrivateKind::Field,
+                ..
+            } | BindingKind::PrivateBrand
+        );
+        if !cell {
             continue;
         }
         if let Some(info) = func_scopes[fc.func_scope_idx]
@@ -219,6 +228,80 @@ fn emit_private_names(
     Ok(())
 }
 
+/// Make the function of the private method or accessor half `function` and
+/// store it in its binding: it touches neither the class nor its prototype
+/// (ECMA-262 §15.7.14 step 26).  `[ -- ]`
+#[allow(clippy::too_many_arguments)]
+fn define_private_method(
+    fc: &mut FunctionCompiler,
+    prog: &Program,
+    analysis: &ScopeAnalysis,
+    func_scopes: &mut [FunctionScope],
+    name: Atom,
+    function_name: Atom,
+    kind: MethodKind,
+    function: &Function,
+) -> Result<(), CompileError> {
+    let scope = fc.current_scope_idx;
+    let declared = &analysis.scopes[scope];
+    let pair = declared.binding_index.get(&name).is_some_and(|&index| {
+        matches!(
+            declared.bindings[index].kind,
+            BindingKind::PrivateName {
+                kind: PrivateKind::Pair { .. },
+                ..
+            }
+        )
+    });
+    // The setter of a pair has a binding of its own, named as its function.
+    let binding = if pair && kind == MethodKind::Set {
+        function_name
+    } else {
+        name
+    };
+    let slot = func_scopes[fc.func_scope_idx]
+        .locals
+        .get(&(scope, binding))
+        .map(|info| info.slot)
+        .ok_or_else(|| CompileError {
+            kind: CompileErrorKind::Syntax,
+            message: format!(
+                "private name {} has no binding",
+                prog.interner.get_utf8(name)
+            ),
+        })?;
+    let mut child = compile_nested_function(
+        fc,
+        prog,
+        analysis,
+        func_scopes,
+        function,
+        FunctionCreation::Method,
+    )?;
+    child.name = FunctionName::Source(prog.interner.get(function_name).to_vec());
+    let idx = fc.add_constant(Constant::Function(Box::new(child)))?;
+    fc.emit_u32(Op::Closure, idx); //                      [function]
+    fc.emit_u16(Op::SetLocal, slot);
+    fc.emit_u16(Op::InitLocal, slot);
+    fc.emit(Op::Pop); //                                   []
+    Ok(())
+}
+
+/// `[ -- brand]`: load `brand` of the class body scope, the current one.
+/// `false`, and nothing is emitted, if the class has no method or accessor of
+/// that placement.
+fn load_brand(fc: &mut FunctionCompiler, func_scopes: &[FunctionScope], brand: Atom) -> bool {
+    let Some(slot) = func_scopes[fc.func_scope_idx]
+        .locals
+        .get(&(fc.current_scope_idx, brand))
+        .map(|info| info.slot)
+    else {
+        return false;
+    };
+    fc.emit_u16(Op::GetLocal, slot);
+    true
+}
+
 /// The rest of `compile_class`, in the scope of the class body.  `super_slot`
 /// is the local that holds the value of a heritage expression.
 #[allow(clippy::too_many_lines, clippy::too_many_arguments)]
@@ -233,7 +316,8 @@ fn compile_class_body(
     heritage: &ClassHeritage,
     super_slot: Option<u16>,
 ) -> Result<(), CompileError> {
-    // Before any closure of the class: each captures the names it uses.
+    // Before any closure of the class: each captures the names and brands it
+    // uses.
     emit_private_names(fc, prog, analysis, func_scopes)?;
 
     // 1. Find and compile the constructor method, or create a default one.
@@ -264,6 +348,9 @@ fn compile_class_body(
                     is_static: false,
                     ..
                 } | ClassMemberKind::PrivateField {
+                    is_static: false,
+                    ..
+                } | ClassMemberKind::PrivateMethod {
                     is_static: false,
                     ..
                 }
@@ -431,16 +518,33 @@ fn compile_class_body(
     for member in &class.body {
         let key_slot = match &member.kind {
             // Nothing to define in this walk: the constructor was made in
-            // step 1, private fields and static blocks wait for the second, and
-            // the body of a private method is not compiled.
+            // step 1, and private fields and static blocks wait for the second.
             ClassMemberKind::Method {
                 kind: MethodKind::Constructor,
                 ..
             }
             | ClassMemberKind::PrivateField { .. }
-            | ClassMemberKind::PrivateMethod { .. }
             | ClassMemberKind::StaticBlock(_)
             | ClassMemberKind::Empty => None,
+            ClassMemberKind::PrivateMethod {
+                name,
+                function_name,
+                function,
+                kind,
+                ..
+            } => {
+                define_private_method(
+                    fc,
+                    prog,
+                    analysis,
+                    func_scopes,
+                    *name,
+                    *function_name,
+                    *kind,
+                    function,
+                )?;
+                None
+            }
             ClassMemberKind::Method {
                 key,
                 function,
@@ -521,9 +625,19 @@ fn compile_class_body(
         }
     }
 
-    // §15.7.14 step 30: record the instance fields before any static element
-    // runs (one can construct an instance).
+    // §15.7.14 steps 29 and 30: record the brand of the instance methods and
+    // the instance fields before any static element runs (one can construct an
+    // instance).
+    if load_brand(fc, func_scopes, prog.atoms.instance_brand) {
+        fc.emit(Op::SetInstanceBrand); //                  [ctor]
+    }
     set_instance_elements(fc, prog, analysis, func_scopes, class, &key_slots)?;
+
+    // Step 31: the class gets its static methods and accessors before any
+    // static element runs.
+    if load_brand(fc, func_scopes, prog.atoms.static_brand) {
+        fc.emit(Op::AddPrivateBrand); //                   [ctor]
+    }
 
     // 4. Second walk, in source order (§15.7.14 step 32): the static fields
     // and static blocks, each with the class as `this`.

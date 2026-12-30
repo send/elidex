@@ -368,10 +368,11 @@ pub enum Op {
     /// instance fields on its constructor (ECMA-262 §15.7.14
     /// ClassDefinitionEvaluation step 30). `[ctor key1..keyN init -- ctor]`
     SetInstanceElements,
-    /// Define the active class constructor's public instance fields on its
-    /// `this` (ECMA-262 §7.3.33 InitializeInstanceElements step 4), by calling
-    /// the function `SetInstanceElements` recorded.  Does nothing for a class
-    /// without one. `[ -- undefined]`
+    /// Add the active class constructor's instance elements to its `this`
+    /// (ECMA-262 §7.3.33 InitializeInstanceElements): the brand that
+    /// `SetInstanceBrand` recorded, then the fields, by calling the function
+    /// `SetInstanceElements` recorded.  Does nothing for a class without
+    /// either. `[ -- undefined]`
     InitializeFields,
     /// Operand: u8 (argc). `[arg0..argN -- this]`
     ///
@@ -461,6 +462,24 @@ pub enum Op {
     IncPrivate,
     /// Operand: u8 (1 for prefix). `[object name -- numeric]`
     DecPrivate,
+    /// `[ctor brand -- ctor]`  Record on a class's constructor the brand that
+    /// its instances get (ECMA-262 §15.7.14 ClassDefinitionEvaluation step
+    /// 29).
+    SetInstanceBrand,
+    /// `[object brand -- object]`  PrivateMethodOrAccessorAdd (ECMA-262
+    /// §7.3.28); `brand` is the name cell of a brand, one element for all the
+    /// methods and accessors of a class and placement.
+    AddPrivateBrand,
+    /// Operand: u32 (constant index, the private name). `[object brand --
+    /// object]`  TypeError unless the object has the brand (PrivateGet,
+    /// ECMA-262 §7.3.30 steps 1-2).
+    CheckPrivateBrand,
+    /// Operand: u32 (constant index, the private name). `[object brand --
+    /// object brand object]`  The same check, for a read before a write.
+    CheckPrivateBrandRef,
+    /// Operand: u32 (constant index, the private name). `[object brand value
+    /// setter -- value]`  PrivateSet of an accessor (ECMA-262 §7.3.31).
+    SetPrivateAccessor,
     /// Operands: u32 (constant index for name), u32 (inline cache slot).
     /// `[reference value -- value]`  PutValue (ECMA-262 §6.2.5.6) through what
     /// `ResolveGlobal` answered, for a reference that is not strict. An
@@ -489,7 +508,7 @@ const _: () = assert!(Op::LegacySetGlobalRef as u8 == Op::LAST_CORE as u8 + 1);
 
 impl Op {
     /// The core instruction with the largest number, named here for every build.
-    const LAST_CORE: Self = Self::DecPrivate;
+    const LAST_CORE: Self = Self::SetPrivateAccessor;
     /// The instruction with the largest number.
     #[cfg(all(feature = "engine", feature = "compat-webapi"))]
     const LAST: Self = Self::LegacySetGlobalRef;
@@ -693,7 +712,12 @@ impl Op {
             | Self::DefinePrivateField
             | Self::GetPrivateRef
             | Self::IncPrivate
-            | Self::DecPrivate => ThisEnvRead::No,
+            | Self::DecPrivate
+            | Self::SetInstanceBrand
+            | Self::AddPrivateBrand
+            | Self::CheckPrivateBrand
+            | Self::CheckPrivateBrandRef
+            | Self::SetPrivateAccessor => ThisEnvRead::No,
             #[cfg(all(feature = "engine", feature = "compat-webapi"))]
             Self::LegacySetGlobalRef => ThisEnvRead::No,
         }
@@ -803,7 +827,9 @@ impl Op {
             | Self::SetPrivate
             | Self::PrivateIn
             | Self::DefinePrivateField
-            | Self::GetPrivateRef => 0,
+            | Self::GetPrivateRef
+            | Self::SetInstanceBrand
+            | Self::AddPrivateBrand => 0,
 
             // 1-byte operand (u8 or i8)
             Self::PushI8
@@ -836,6 +862,9 @@ impl Op {
             | Self::GlobalDeclarationInstantiation
             | Self::DeleteProp
             | Self::NewPrivateName
+            | Self::CheckPrivateBrand
+            | Self::CheckPrivateBrandRef
+            | Self::SetPrivateAccessor
             | Self::GetSuperProp
             | Self::SetSuperProp
             | Self::TypeOfGlobal

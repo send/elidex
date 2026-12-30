@@ -432,7 +432,9 @@ pub(super) fn emit_scope_entry(
             BindingKind::Let
             | BindingKind::Const
             | BindingKind::Class
-            | BindingKind::PrivateName(_) => Op::FreshLocal,
+            | BindingKind::PrivateName { .. }
+            | BindingKind::PrivateBrand
+            | BindingKind::PrivateSetter => Op::FreshLocal,
             BindingKind::Function | BindingKind::CatchParam => {
                 if !scope.is_captured(binding.name) {
                     continue;

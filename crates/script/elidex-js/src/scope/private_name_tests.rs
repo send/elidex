@@ -40,8 +40,13 @@ fn bindings(
         .collect()
 }
 
-fn private(name: &str, kind: PrivateKind, captured: bool) -> (String, BindingKind, bool) {
-    (name.to_string(), BindingKind::PrivateName(kind), captured)
+/// A field's binding, of an instance field unless `is_static`.
+fn private(name: &str, is_static: bool, captured: bool) -> (String, BindingKind, bool) {
+    let kind = BindingKind::PrivateName {
+        kind: PrivateKind::Field,
+        is_static,
+    };
+    (name.to_string(), kind, captured)
 }
 
 #[test]
@@ -59,19 +64,55 @@ fn one_binding_per_spelling() {
         .into_iter()
         .map(|(name, kind, _)| (name, kind))
         .collect();
+    let name_of = |kind, is_static| BindingKind::PrivateName { kind, is_static };
+    let pair = |setter| PrivateKind::Pair {
+        setter: program.interner.lookup(setter),
+    };
     let expected: Vec<_> = [
-        ("#f", PrivateKind::Field),
-        ("#s", PrivateKind::Field),
-        ("#m", PrivateKind::Method),
-        ("#g", PrivateKind::Method),
-        ("#r", PrivateKind::Getter),
-        ("#w", PrivateKind::Setter),
-        ("#p", PrivateKind::Pair),
-        ("#q", PrivateKind::Pair),
+        ("#f", name_of(PrivateKind::Field, false)),
+        ("#s", name_of(PrivateKind::Field, true)),
+        ("#m", name_of(PrivateKind::Method, false)),
+        ("instance brand", BindingKind::PrivateBrand),
+        ("#g", name_of(PrivateKind::Method, true)),
+        ("static brand", BindingKind::PrivateBrand),
+        ("#r", name_of(PrivateKind::Getter, false)),
+        ("#w", name_of(PrivateKind::Setter, false)),
+        ("#p", name_of(pair("set #p"), false)),
+        ("set #p", BindingKind::PrivateSetter),
+        ("#q", name_of(pair("set #q"), false)),
+        ("set #q", BindingKind::PrivateSetter),
     ]
-    .map(|(name, kind)| (name.to_string(), BindingKind::PrivateName(kind)))
+    .map(|(name, kind)| (name.to_string(), kind))
     .to_vec();
     assert_eq!(kinds, expected);
+}
+
+/// A body has the brand of a placement exactly when it has a method or accessor
+/// of that placement.
+#[test]
+fn a_brand_is_made_for_its_placement() {
+    for (members, brands) in [
+        ("#x; static #y", &[][..]),
+        ("#m() {} static #y", &["instance brand"]),
+        ("static #m() {} #x", &["static brand"]),
+        ("get #a() {} set #a(v) {}", &["instance brand"]),
+        ("static set #a(v) {}", &["static brand"]),
+        (
+            "#m() {} static get #a() {}",
+            &["instance brand", "static brand"],
+        ),
+    ] {
+        let (program, analysis) = analyze_source(&format!("class C {{ {members} }}"));
+        let [body] = class_bodies(&analysis)[..] else {
+            panic!("one class body");
+        };
+        let found: Vec<_> = bindings(&program, &analysis, body)
+            .into_iter()
+            .filter(|(_, kind, _)| *kind == BindingKind::PrivateBrand)
+            .map(|(name, _, _)| name)
+            .collect();
+        assert_eq!(found, brands, "{members}");
+    }
 }
 
 /// A class body scope is a child of the class's own scope, and every class
@@ -100,7 +141,7 @@ fn a_parameter_with_the_same_letters() {
     };
     assert_eq!(
         bindings(&program, &analysis, body),
-        [private("#x", PrivateKind::Field, true)]
+        [private("#x", false, true)]
     );
     let x = program.interner.lookup("x");
     let method = analysis
@@ -136,12 +177,12 @@ fn references_are_recorded() {
         };
         assert_eq!(
             bindings(&program, &analysis, outer),
-            [private("#x", PrivateKind::Field, true)],
+            [private("#x", true, true)],
             "{reference}"
         );
         assert_eq!(
             bindings(&program, &analysis, inner),
-            [private("#y", PrivateKind::Field, false)],
+            [private("#y", true, false)],
             "{reference}"
         );
     }
@@ -164,7 +205,7 @@ fn a_field_initializer_function_captures_the_name() {
         };
         assert_eq!(
             bindings(&program, &analysis, body),
-            [private("#x", PrivateKind::Field, captured)],
+            [private("#x", member.starts_with("static"), captured)],
             "{member}"
         );
         let initializers = analysis

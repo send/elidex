@@ -5,12 +5,12 @@ use crate::arena::NodeId;
 use crate::ast::*;
 use crate::atom::Atom;
 use crate::bytecode::opcode::Op;
-use crate::scope::{BindingKind, PrivateKind, ScopeAnalysis};
+use crate::scope::{private_key, BindingKind, PrivateKind, ScopeAnalysis};
 
 use super::expr::compile_expr;
-use super::expr_assign::{compile_identifier_load, emit_type_error};
+use super::expr_assign::emit_type_error;
 use super::function::FunctionCompiler;
-use super::resolve::FunctionScope;
+use super::resolve::{resolve_identifier, FunctionScope, VarLocation};
 use super::{check_step, CompileError, CompileErrorKind, CompileStep};
 
 /// The expression inside any number of parentheses.
@@ -22,20 +22,108 @@ pub(super) fn peel_paren(prog: &Program, mut expr: NodeId<Expr>) -> NodeId<Expr>
 }
 
 /// The operands of a member Reference on the stack: `[object]` for a named
-/// member, `[object key]` for a computed one, `[object name]` for a private one,
-/// whose name is the cell that [`compile_private_name`] loads.
+/// member, `[object key]` for a computed one, `[object key]` for a private one,
+/// whose key is the cell that [`compile_private_name`] loads.
 #[derive(Clone, Copy)]
 pub(super) enum MemberRef {
     Prop { name: Atom },
     Elem,
-    Private,
+    Private(PrivateRef),
 }
 
-/// `[ -- name]`: load the private name `name`, the key of a private Reference
-/// or of a field's definition (ResolvePrivateIdentifier, ECMA-262 §9.2.1.2).
-///
-/// A name of a method or accessor is refused where it runs; the push that
-/// follows the throw is never executed and keeps the stack effect.
+/// What a private name is declared as, with the places of its functions.
+#[derive(Clone, Copy)]
+pub(super) enum PrivateRef {
+    Field,
+    Method {
+        name: Atom,
+        closure: VarLocation,
+    },
+    /// At least one of the halves is there.
+    Accessor {
+        name: Atom,
+        getter: Option<VarLocation>,
+        setter: Option<VarLocation>,
+    },
+}
+
+/// What a class body declares a private name as.
+struct Declared {
+    /// The class body scope.
+    scope: usize,
+    kind: PrivateKind,
+    is_static: bool,
+}
+
+/// ResolvePrivateIdentifier (ECMA-262 §9.2.1.2): the declaration of `name`
+/// seen from the current scope.
+fn resolve_private(
+    fc: &FunctionCompiler,
+    prog: &Program,
+    analysis: &ScopeAnalysis,
+    name: Atom,
+) -> Result<Declared, CompileError> {
+    analysis
+        .binding_scope(name, fc.current_scope_idx)
+        .and_then(|scope| {
+            let declaring = &analysis.scopes[scope];
+            let index = declaring.binding_index.get(&name)?;
+            let BindingKind::PrivateName { kind, is_static } = declaring.bindings[*index].kind
+            else {
+                return None;
+            };
+            Some(Declared {
+                scope,
+                kind,
+                is_static,
+            })
+        })
+        // The parser refuses an undeclared name; one that the analysis did not
+        // see must not reach a global lookup.
+        .ok_or_else(|| no_binding(prog, name))
+}
+
+fn no_binding(prog: &Program, name: Atom) -> CompileError {
+    CompileError {
+        kind: CompileErrorKind::Syntax,
+        message: format!(
+            "private name {} has no binding",
+            prog.interner.get_utf8(name)
+        ),
+    }
+}
+
+/// Where the current function finds the binding `atom` of the class body scope
+/// `scope`.  The search starts at that scope: from the current one it could
+/// find the brand of an inner class.
+fn locate(
+    fc: &FunctionCompiler,
+    prog: &Program,
+    analysis: &ScopeAnalysis,
+    func_scopes: &mut [FunctionScope],
+    scope: usize,
+    atom: Atom,
+) -> Result<VarLocation, CompileError> {
+    let location = resolve_identifier(atom, fc.func_scope_idx, scope, func_scopes, analysis)?;
+    match location {
+        VarLocation::Local(_) | VarLocation::Upvalue(_) => Ok(location),
+        VarLocation::Global | VarLocation::Module(_) => Err(no_binding(prog, atom)),
+    }
+}
+
+/// `[ -- value]`: load what [`locate`] found.
+fn emit_load_at(fc: &mut FunctionCompiler, location: VarLocation) {
+    match location {
+        VarLocation::Local(slot) => fc.emit_u16(Op::GetLocal, slot),
+        VarLocation::Upvalue(index) => fc.emit_u16(Op::GetUpvalue, index),
+        VarLocation::Global | VarLocation::Module(_) => {
+            unreachable!("`locate` gives a local or an upvalue")
+        }
+    }
+}
+
+/// `[ -- key]`: load the key of the element of the private name `name`, the
+/// name's cell for a field and else the brand of the class that declares it.
 pub(super) fn compile_private_name(
     fc: &mut FunctionCompiler,
     prog: &Program,
@@ -43,32 +131,161 @@ pub(super) fn compile_private_name(
     func_scopes: &mut [FunctionScope],
     name: Atom,
 ) -> Result<(), CompileError> {
-    let kind = analysis
-        .binding_scope(name, fc.current_scope_idx)
-        .and_then(|scope| {
-            let scope = &analysis.scopes[scope];
-            let index = scope.binding_index.get(&name)?;
-            Some(scope.bindings[*index].kind)
-        });
-    match kind {
-        Some(BindingKind::PrivateName(PrivateKind::Field)) => {
-            compile_identifier_load(fc, prog, analysis, func_scopes, name)
+    let declared = resolve_private(fc, prog, analysis, name)?;
+    emit_private_key(fc, prog, analysis, func_scopes, name, &declared)
+}
+
+/// `[ -- key]`: [`compile_private_name`] for a name that is resolved.
+fn emit_private_key(
+    fc: &mut FunctionCompiler,
+    prog: &Program,
+    analysis: &ScopeAnalysis,
+    func_scopes: &mut [FunctionScope],
+    name: Atom,
+    declared: &Declared,
+) -> Result<(), CompileError> {
+    let key = private_key(&prog.atoms, name, declared.kind, declared.is_static);
+    let location = locate(fc, prog, analysis, func_scopes, declared.scope, key)?;
+    emit_load_at(fc, location);
+    Ok(())
+}
+
+/// `[ -- key]` as [`compile_private_name`], with the places of the functions of
+/// the name, which a read or a write of the Reference calls.
+fn compile_private_ref(
+    fc: &mut FunctionCompiler,
+    prog: &Program,
+    analysis: &ScopeAnalysis,
+    func_scopes: &mut [FunctionScope],
+    name: Atom,
+) -> Result<PrivateRef, CompileError> {
+    let declared = resolve_private(fc, prog, analysis, name)?;
+    emit_private_key(fc, prog, analysis, func_scopes, name, &declared)?;
+    let [read, write] = declared.kind.closures(name).map(|closure| {
+        closure
+            .map(|atom| locate(fc, prog, analysis, func_scopes, declared.scope, atom))
+            .transpose()
+    });
+    Ok(match (declared.kind, read?, write?) {
+        (PrivateKind::Field, ..) => PrivateRef::Field,
+        (PrivateKind::Method, Some(closure), _) => PrivateRef::Method { name, closure },
+        (_, getter, setter) => PrivateRef::Accessor {
+            name,
+            getter,
+            setter,
+        },
+    })
+}
+
+/// `[object brand -- object]` with `Op::CheckPrivateBrand`, and `[object brand
+/// -- object brand object]` with `Op::CheckPrivateBrandRef`.
+fn emit_brand_check(
+    fc: &mut FunctionCompiler,
+    prog: &Program,
+    op: Op,
+    name: Atom,
+) -> Result<(), CompileError> {
+    let idx = fc.add_name_u16(prog.interner.get(name))?;
+    fc.emit_u32(op, idx);
+    Ok(())
+}
+
+/// `[object getter -- value]`
+fn emit_getter_call(fc: &mut FunctionCompiler) -> Result<(), CompileError> {
+    let ic = fc.alloc_call_ic_slot()?;
+    fc.emit_u8_u32(Op::CallMethod, 0, ic);
+    Ok(())
+}
+
+impl PrivateRef {
+    /// `[object key -- value]`, and with `keep` `[object key -- object key
+    /// value]`, a read before a write.  A use that must fail for every object throws
+    /// without a brand check: each failure is a TypeError (ECMA-262 §7.3.30
+    /// steps 2 and 5).  What follows such a throw is never executed and keeps
+    /// the stack effect.
+    fn emit_get(
+        self,
+        fc: &mut FunctionCompiler,
+        prog: &Program,
+        keep: bool,
+    ) -> Result<(), CompileError> {
+        let check = if keep {
+            Op::CheckPrivateBrandRef
+        } else {
+            Op::CheckPrivateBrand
+        };
+        match self {
+            Self::Field if keep => fc.emit(Op::GetPrivateRef),
+            Self::Field => fc.emit(Op::GetPrivate),
+            Self::Method { name, closure } => {
+                emit_brand_check(fc, prog, check, name)?;
+                fc.emit(Op::Pop);
+                emit_load_at(fc, closure);
+            }
+            Self::Accessor {
+                name,
+                getter: Some(getter),
+                ..
+            } => {
+                emit_brand_check(fc, prog, check, name)?;
+                emit_load_at(fc, getter);
+                emit_getter_call(fc)?;
+            }
+            Self::Accessor {
+                name, getter: None, ..
+            } => {
+                emit_missing_half(fc, prog, name, "getter")?;
+                fc.emit(if keep { Op::PushUndefined } else { Op::Pop });
+            }
         }
-        Some(BindingKind::PrivateName(_)) => {
-            emit_type_error(fc, "private methods are not supported yet")?;
-            fc.emit(Op::PushUndefined);
-            Ok(())
-        }
-        // The parser refuses an undeclared name; one that the analysis did not
-        // see must not reach a global lookup.
-        _ => Err(CompileError {
-            kind: CompileErrorKind::Syntax,
-            message: format!(
-                "private name {} has no binding",
-                String::from_utf16_lossy(prog.interner.get(name))
-            ),
-        }),
+        Ok(())
     }
+
+    /// `[object key value -- value]` (PrivateSet, ECMA-262 §7.3.31; steps 2, 3
+    /// and 5.b are the throws).
+    fn emit_set(self, fc: &mut FunctionCompiler, prog: &Program) -> Result<(), CompileError> {
+        match self {
+            Self::Field => fc.emit(Op::SetPrivate),
+            Self::Method { name, .. } => {
+                let message = format!(
+                    "Cannot write to private method '{}'",
+                    prog.interner.get_utf8(name)
+                );
+                emit_type_error(fc, &message)?;
+                fc.emit_u8(Op::PopUnder, 2);
+            }
+            Self::Accessor {
+                name,
+                setter: Some(setter),
+                ..
+            } => {
+                emit_load_at(fc, setter);
+                let idx = fc.add_name_u16(prog.interner.get(name))?;
+                fc.emit_u32(Op::SetPrivateAccessor, idx);
+            }
+            Self::Accessor {
+                name, setter: None, ..
+            } => {
+                emit_missing_half(fc, prog, name, "setter")?;
+                fc.emit_u8(Op::PopUnder, 2);
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Throw for the use of an accessor that has no `half`.
+fn emit_missing_half(
+    fc: &mut FunctionCompiler,
+    prog: &Program,
+    name: Atom,
+    half: &str,
+) -> Result<(), CompileError> {
+    let message = format!(
+        "Private accessor '{}' has no {half}",
+        prog.interner.get_utf8(name)
+    );
+    emit_type_error(fc, &message)
 }
 
 impl MemberRef {
@@ -76,7 +293,7 @@ impl MemberRef {
     pub(super) fn ref_slots(self) -> u8 {
         match self {
             Self::Prop { .. } => 1,
-            Self::Elem | Self::Private => 2,
+            Self::Elem | Self::Private(_) => 2,
         }
     }
 
@@ -94,7 +311,7 @@ impl MemberRef {
             // Converts the key once, for this read and the write (ECMA-262
             // §6.2.5.5 step 3.c.i).
             Self::Elem => fc.emit(Op::GetElemRef),
-            Self::Private => fc.emit(Op::GetPrivateRef),
+            Self::Private(private) => private.emit_get(fc, prog, true)?,
         }
         Ok(())
     }
@@ -112,7 +329,7 @@ impl MemberRef {
                 fc.emit_u32_u32(Op::SetProp, idx, ic);
             }
             Self::Elem => fc.emit(Op::SetElem),
-            Self::Private => fc.emit(Op::SetPrivate),
+            Self::Private(private) => private.emit_set(fc, prog)?,
         }
         Ok(())
     }
@@ -130,7 +347,7 @@ impl MemberRef {
                 fc.emit_u32_u32(Op::GetProp, idx, ic);
             }
             Self::Elem => fc.emit(Op::GetElem),
-            Self::Private => fc.emit(Op::GetPrivate),
+            Self::Private(private) => private.emit_get(fc, prog, false)?,
         }
         Ok(())
     }
@@ -149,7 +366,7 @@ impl MemberRef {
             Self::Elem => fc.emit(Op::DeleteElem),
             // Defect against ECMA-262 §13.5.1.1: `delete o.#x` is an early error,
             // which the parser does not report yet.
-            Self::Private => {
+            Self::Private(_) => {
                 fc.emit(Op::Pop);
                 fc.emit(Op::Pop);
                 fc.emit(Op::PushTrue);
@@ -159,7 +376,8 @@ impl MemberRef {
     }
 }
 
-/// `[object -- object key?]`; a private member's key is its name.
+/// `[object -- object key?]`; a private member's key is the cell of a field's
+/// name or a brand.
 pub(super) fn compile_member_key(
     fc: &mut FunctionCompiler,
     prog: &Program,
@@ -181,8 +399,7 @@ pub(super) fn compile_member_key(
             MemberRef::Elem
         }
         MemberProp::PrivateIdentifier(name) => {
-            compile_private_name(fc, prog, analysis, func_scopes, *name)?;
-            MemberRef::Private
+            MemberRef::Private(compile_private_ref(fc, prog, analysis, func_scopes, *name)?)
         }
     })
 }
