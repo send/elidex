@@ -147,7 +147,8 @@ impl InlineBackgrounds {
         output: &mut Output<'_>,
         dl: &mut DisplayList,
     ) {
-        let (vertical, reversed) = inline_axes(writing_mode, style.direction);
+        // CSS Break 3 §5.4.1 orders the joined image by the inline itself.
+        let (vertical, image_reversed) = inline_axes(writing_mode, style.direction);
         let boxes = self
             .lines
             .get_or_insert_with(|| fragment_boxes(fragment, vertical));
@@ -162,10 +163,23 @@ impl InlineBackgrounds {
             ..Default::default()
         };
         let slice = lines.len() > 1 && style.box_decoration_break == BoxDecorationBreak::Slice;
-        let radii = if slice {
+        let radii = if slice && style.border_radii.iter().any(|&radius| radius > 0.) {
+            // CSS Break 3 §5.4 takes the cut edges from the immediate parent's
+            // inline progression, even when the containing block differs.
+            let (cut_vertical, cut_reversed) = dom
+                .parent_of_reached_child(element)
+                .and_then(|parent| {
+                    dom.world()
+                        .get::<&elidex_plugin::ComputedStyle>(parent)
+                        .ok()
+                })
+                .map_or_else(
+                    || inline_axes(writing_mode, Direction::Ltr),
+                    |parent| inline_axes(parent.writing_mode, parent.direction),
+                );
             square_broken_corners(
                 style.border_radii,
-                inline_break_edges(index, lines.len(), vertical, reversed),
+                inline_break_edges(index, lines.len(), cut_vertical, cut_reversed),
             )
         } else {
             style.border_radii
@@ -180,7 +194,7 @@ impl InlineBackgrounds {
             self.joined
                 .entry(element)
                 .or_insert_with(|| Joined::new(lines, vertical))
-                .part(content, index, vertical, reversed)
+                .part(content, index, vertical, image_reversed)
         });
         let mut layers = if self.recorded.insert(element) {
             output.layers(BackgroundSite::Fragment(0), element)
