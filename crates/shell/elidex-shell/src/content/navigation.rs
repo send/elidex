@@ -345,8 +345,13 @@ pub(super) fn handle_navigate(
     }
 
     let network_handle = state.pipeline.navigation_source();
-    let accepted = elidex_navigation::receive_document(url, request, network_handle)
-        .and_then(|response| response.accept(elidex_navigation::Embedding::TopLevel));
+    let accepted = elidex_navigation::receive_navigation(
+        url,
+        request,
+        network_handle,
+        state.channel.navigation,
+    )
+    .and_then(|response| response.accept(elidex_navigation::Embedding::TopLevel));
     // The answer makes no document: as for a scheme that makes none, nothing is replaced.
     let Some(accepted) = accepted.transpose() else {
         return false;

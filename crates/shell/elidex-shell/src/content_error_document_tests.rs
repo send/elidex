@@ -335,7 +335,7 @@ fn the_thread_of_a_failed_first_load_runs_until_shutdown() {
     let (browser, content) = crate::ipc::channel_pair();
     let thread = super::spawn_content_thread_url(
         content,
-        NetworkHandle::mock_with_responses(Vec::new()),
+        (NetworkHandle::mock_with_responses(Vec::new()), None),
         std::sync::Arc::new(elidex_net::CookieJar::new()),
         test_web_storage(),
         url(MISSING),

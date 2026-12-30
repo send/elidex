@@ -23,9 +23,10 @@ impl DomApiHandler for GetBoundingClientRect {
         &self,
         this: Entity,
         _args: &[JsValue],
-        _session: &mut SessionCore,
+        session: &mut SessionCore,
         dom: &mut EcsDom,
     ) -> Result<JsValue, DomApiError> {
+        session.refresh_boxes(dom, this);
         let Some(bb) = border_box(dom, this) else {
             return Ok(dom_rect_value(0.0, 0.0, 0.0, 0.0));
         };
@@ -56,10 +57,11 @@ macro_rules! impl_layout_handler {
                 &self,
                 this: Entity,
                 $args: &[JsValue],
-                _session: &mut SessionCore,
+                session: &mut SessionCore,
                 $dom: &mut EcsDom,
             ) -> Result<JsValue, DomApiError> {
                 let $entity = this;
+                session.refresh_boxes($dom, $entity);
                 Ok($body)
             }
         }
@@ -131,6 +133,7 @@ impl DomApiHandler for GetOffsetParent {
         session: &mut SessionCore,
         dom: &mut EcsDom,
     ) -> Result<JsValue, DomApiError> {
+        session.refresh_boxes(dom, this);
         match find_offset_parent(dom, this) {
             Some(parent) => Ok(JsValue::ObjectRef(
                 session
@@ -146,7 +149,8 @@ impl DomApiHandler for GetOffsetParent {
 // client* properties
 // ---------------------------------------------------------------------------
 
-// CSSOM View §§6–7 read the last layout until #11-forced-style-layout-flush-on-script-read.
+// CSSOM View §§6–7 read the last layout until #11-forced-style-layout-flush-on-script-read,
+// which `SessionCore::refresh_boxes` renews only after a style read of a new element.
 // elidex paints no scrollbars, so the scrollbar contribution on every edge is zero.
 fn is_document_body(dom: &EcsDom, entity: Entity) -> bool {
     dom.has_tag(entity, "body")
@@ -277,9 +281,10 @@ impl DomApiHandler for GetClientRects {
         &self,
         this: Entity,
         _args: &[JsValue],
-        _session: &mut SessionCore,
+        session: &mut SessionCore,
         dom: &mut EcsDom,
     ) -> Result<JsValue, DomApiError> {
+        session.refresh_boxes(dom, this);
         let (scroll_x, scroll_y) = accumulated_scroll_offset(dom, this);
 
         // Check for per-line rects (inline elements spanning multiple lines).
@@ -335,9 +340,10 @@ impl DomApiHandler for ScrollIntoView {
         &self,
         this: Entity,
         args: &[JsValue],
-        _session: &mut SessionCore,
+        session: &mut SessionCore,
         dom: &mut EcsDom,
     ) -> Result<JsValue, DomApiError> {
+        session.refresh_boxes(dom, this);
         let block = match args.first() {
             Some(JsValue::String(s)) => s.to_scalar(),
             _ => "start".into(),
