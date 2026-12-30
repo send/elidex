@@ -617,6 +617,7 @@ fn each_input_but_the_states_refuses_the_old_layout() {
         let html = "<link rel=stylesheet id=l><body><x-box id=x>ok</x-box>";
         let mut p = build_pipeline_interactive(html, "");
         let sheet = LinkStylesheet {
+            origin_clean: true,
             source: "div{width:17px}".into(),
             href: "sheet.css".into(),
             version: 1,

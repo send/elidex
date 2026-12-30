@@ -217,6 +217,8 @@ pub enum DomApiErrorKind {
     InvalidStateError,
     /// A string argument does not match the expected pattern (`SyntaxError`).
     SyntaxError,
+    /// The operation is not permitted by the security policy.
+    SecurityError,
     /// A value is not of the expected type (`TypeError`).
     TypeError,
     /// An index is out of the allowed range (`IndexSizeError`).
@@ -246,6 +248,7 @@ impl fmt::Display for DomApiErrorKind {
             Self::NotFoundError => f.write_str("NotFoundError"),
             Self::HierarchyRequestError => f.write_str("HierarchyRequestError"),
             Self::InvalidStateError => f.write_str("InvalidStateError"),
+            Self::SecurityError => f.write_str("SecurityError"),
             Self::SyntaxError => f.write_str("SyntaxError"),
             Self::TypeError => f.write_str("TypeError"),
             Self::IndexSizeError => f.write_str("IndexSizeError"),
