@@ -153,6 +153,54 @@ fn private_field_in_ok() {
     assert!(out.errors.is_empty(), "{:?}", out.errors);
 }
 
+/// §13.10: `PrivateIdentifier in ShiftExpression` is a RelationalExpression,
+/// so a relational or equality operator takes it whole.
+#[test]
+fn private_in_precedence() {
+    let out = parse_script(
+        "class C { #x; m(o) { #x in this < 2; false == #x in {}; #x in o in {}; #x in o << 1 } }",
+    );
+    assert!(out.errors.is_empty(), "{:?}", out.errors);
+    let program = &out.program;
+    let StmtKind::ClassDeclaration(class) = &program.stmts.get(program.body[0]).kind else {
+        panic!("expected a class");
+    };
+    let ClassMemberKind::Method { function, .. } = &class.body[1].kind else {
+        panic!("expected a method");
+    };
+    let exprs: Vec<_> = function
+        .body
+        .iter()
+        .map(|&stmt| match program.stmts.get(stmt).kind {
+            StmtKind::Expression(e) => &program.exprs.get(e).kind,
+            _ => panic!("expected an expression statement"),
+        })
+        .collect();
+    let is_private_in = |id| matches!(program.exprs.get(id).kind, ExprKind::PrivateIn { .. });
+    assert!(matches!(
+        *exprs[0],
+        ExprKind::Binary { op: BinaryOp::Lt, left, .. } if is_private_in(left)
+    ));
+    assert!(matches!(
+        *exprs[1],
+        ExprKind::Binary { op: BinaryOp::Eq, right, .. } if is_private_in(right)
+    ));
+    assert!(matches!(
+        *exprs[2],
+        ExprKind::Binary { op: BinaryOp::In, left, .. } if is_private_in(left)
+    ));
+    let ExprKind::PrivateIn { right, .. } = *exprs[3] else {
+        panic!("expected `#x in`");
+    };
+    assert!(matches!(
+        program.exprs.get(right).kind,
+        ExprKind::Binary {
+            op: BinaryOp::Shl,
+            ..
+        }
+    ));
+}
+
 #[test]
 fn private_identifier_without_in_error() {
     let out = parse_script("function f() { return #x; }");

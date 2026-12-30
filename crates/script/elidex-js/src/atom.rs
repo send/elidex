@@ -97,6 +97,11 @@ pub struct WellKnownAtoms {
     pub meta: Atom,
     pub target: Atom,
     pub constructor: Atom,
+    pub private_constructor: Atom,
+    /// The bindings of a class body that hold its brands.  No identifier has a
+    /// space, so no source name is either of them.
+    pub instance_brand: Atom,
+    pub static_brand: Atom,
     pub proto: Atom,
     pub prototype: Atom,
     pub default: Atom,
@@ -119,6 +124,9 @@ impl WellKnownAtoms {
             meta: interner.intern("meta"),
             target: interner.intern("target"),
             constructor: interner.intern("constructor"),
+            private_constructor: interner.intern("#constructor"),
+            instance_brand: interner.intern("instance brand"),
+            static_brand: interner.intern("static brand"),
             proto: interner.intern("__proto__"),
             prototype: interner.intern("prototype"),
             default: interner.intern("default"),

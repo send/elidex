@@ -259,7 +259,7 @@ mod tests {
             for _ in 0..100 {
                 names = collect_document_stylesheets(root, dom, parse_author)
                     .iter()
-                    .map(|sheet| sheet.rules[0].selector_text.clone())
+                    .map(|sheet| sheet.rules()[0].selector_text.clone())
                     .collect();
             }
             assert_eq!(super::VISITS.get(), visits);
@@ -323,7 +323,7 @@ mod tests {
         let mut session = SessionCore::new();
         let old = sync_and_get_state(owner, &mut session, &mut dom)
             .parsed
-            .rules[0]
+            .rules()[0]
             .rule_id;
         let first = collect_document_stylesheets(root, &mut dom, parse_author);
         dom.world_mut()
@@ -336,7 +336,7 @@ mod tests {
         assert_eq!(sheet_version(owner, &dom), 1);
         let latest = &sync_and_get_state(owner, &mut session, &mut dom)
             .parsed
-            .rules[0];
+            .rules()[0];
         assert_ne!(latest.rule_id, old);
         assert_eq!(latest.selector_text, "a");
     }
@@ -356,7 +356,7 @@ mod tests {
             let mut session = SessionCore::new();
             let id = sync_and_get_state(owner, &mut session, &mut dom)
                 .parsed
-                .rules[0]
+                .rules()[0]
                 .rule_id;
             let colors = |dom: &mut EcsDom, sheet: &Stylesheet| {
                 elidex_style::resolve_styles(dom, &[sheet], elidex_plugin::Size::new(800., 600.));
@@ -385,7 +385,7 @@ mod tests {
             assert_eq!(
                 sync_and_get_state(owner, &mut session, &mut dom)
                     .parsed
-                    .rules[0]
+                    .rules()[0]
                     .rule_id,
                 id
             );
@@ -483,7 +483,7 @@ mod tests {
 
         let sheets = collect_document_stylesheets(root, &mut dom, parse_author);
         assert_eq!(sheets.len(), 1);
-        assert_eq!(sheets[0].rules.len(), 1);
+        assert_eq!(sheets[0].rules().len(), 1);
 
         write_back(
             style,
@@ -494,7 +494,7 @@ mod tests {
         let sheets = collect_document_stylesheets(root, &mut dom, parse_author);
         assert_eq!(sheets.len(), 1);
         assert_eq!(
-            sheets[0].rules.len(),
+            sheets[0].rules().len(),
             2,
             "the <style> write-back must be re-collected into cascade input"
         );
@@ -508,7 +508,7 @@ mod tests {
 
         let sheets = collect_document_stylesheets(root, &mut dom, parse_author);
         assert_eq!(sheets.len(), 1);
-        assert_eq!(sheets[0].rules.len(), 1);
+        assert_eq!(sheets[0].rules().len(), 1);
 
         write_back(
             link,
@@ -519,7 +519,7 @@ mod tests {
         let sheets = collect_document_stylesheets(root, &mut dom, parse_author);
         assert_eq!(sheets.len(), 1);
         assert_eq!(
-            sheets[0].rules.len(),
+            sheets[0].rules().len(),
             2,
             "the LinkStylesheet write-back must be re-collected into cascade input"
         );
@@ -548,7 +548,7 @@ mod tests {
         let idle = collect_document_stylesheets(root, &mut dom, parse_author);
         assert_eq!(idle.len(), 2);
         assert!(
-            idle.iter().all(|s| s.rules.is_empty()),
+            idle.iter().all(|s| s.rules().is_empty()),
             "an idle collect must hit the cache (zero re-parse), got: {idle:?}"
         );
         for owner in [s1, s2] {
@@ -583,11 +583,11 @@ mod tests {
         let sheets = collect_document_stylesheets(root, &mut dom, parse_author);
         assert_eq!(sheets.len(), 2);
         assert!(
-            !sheets[0].rules.is_empty(),
+            !sheets[0].rules().is_empty(),
             "the changed owner must re-parse"
         );
         assert!(
-            sheets[1].rules.is_empty(),
+            sheets[1].rules().is_empty(),
             "the untouched owner must stay cached (sentinel returned, no re-parse)"
         );
     }
@@ -611,7 +611,7 @@ mod tests {
         let sheets = collect_document_stylesheets(root, &mut dom, parse_author);
         assert_eq!(sheets.len(), 1, "the detached owner drops out");
         // The survivor is `_kept`'s two-rule sheet, not the removed one-rule one.
-        assert_eq!(sheets[0].rules.len(), 2);
+        assert_eq!(sheets[0].rules().len(), 2);
         assert!(
             dom.world().get::<&CollectedStylesheet>(removed).is_ok(),
             "detach keeps the entity (and its stamp) alive — reclaimed only at teardown"

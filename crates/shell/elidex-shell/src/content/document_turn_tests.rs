@@ -322,15 +322,24 @@ const ADD_TEXT: &str = "document.body.appendChild(document.createTextNode('paint
 /// painted.
 const FIELD: &str = "<body><input id=x \
     style='font-family:Arial,Liberation Sans,DejaVu Sans,Noto Sans'></body>";
+/// Controls whose state an arrival changes. The check box `d` differs from its default.
+const CONTROLS: &str = "<body><form id=f><input type=checkbox id=c>\
+    <input type=checkbox id=d checked></form>\
+    <script>document.getElementById('d').checked = false</script></body>";
 
 /// Runs `effect` in the callback `by` of the top document or of its frame, and says
 /// whether the display list of that document has changed by the end of the loop turn
 /// that runs it.
 fn is_painted(by: &str, effect: &str, in_frame: bool) -> bool {
+    is_painted_on(FIELD, by, effect, in_frame)
+}
+
+/// [`is_painted`] on another document than [`FIELD`].
+fn is_painted_on(html: &str, by: &str, effect: &str, in_frame: bool) -> bool {
     let page = if in_frame {
-        format!("<body><iframe srcdoc=\"{FIELD}\"></iframe></body>")
+        format!("<body><iframe srcdoc=\"{html}\"></iframe></body>")
     } else {
-        FIELD.to_owned()
+        html.to_owned()
     };
     let (mut state, _browser) =
         build_test_content_state_with_network(&page, base(), &network(Vec::new()));
@@ -385,6 +394,20 @@ fn what_an_arrival_changes_in_a_frame_is_painted() {
         }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[test]
+fn a_control_state_that_an_answer_sets_is_painted() {
+    for (effect, painted) in [
+        ("document.getElementById('c').checked = true;", true),
+        ("document.getElementById('f').reset();", true),
+        ("", false),
+    ] {
+        for in_frame in [false, true] {
+            let got = is_painted_on(CONTROLS, ON_ANSWER, effect, in_frame);
+            assert_eq!(got, painted, "{effect} in a frame: {in_frame}");
+        }
+    }
 }
 
 #[test]

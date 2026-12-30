@@ -19,6 +19,8 @@ elidex-plugin.workspace = true
 elidex-ecs.workspace = true
 cssparser.workspace = true
 url.workspace = true
+# The state of a control for `:checked` and `:indeterminate` (HTML §4.16.3).
+elidex-form-core.workspace = true
 # `CustomElementState` + `CEState` for the `:defined` selector
 # matcher (Selectors Level 4 §5.4 / HTML §4.16.3).
 elidex-custom-elements.workspace = true

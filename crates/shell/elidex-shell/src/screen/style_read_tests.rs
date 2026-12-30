@@ -312,6 +312,17 @@ fn a_box_after_a_style_read_is_of_the_tree_of_now() {
     );
 }
 
+#[test]
+fn bounding_rect_refreshes_boxes_after_a_style_read_of_a_new_element() {
+    let _off = check_off();
+    let mut p = page();
+    let display = style("e).display", "'inline-block'");
+    runs(&mut p, [0, 0], &format!("{ADD}{display}"));
+    let width = is("e.getBoundingClientRect().width", "44");
+    runs(&mut p, [1, 1], &width);
+    runs(&mut p, [0, 0], &width);
+}
+
 /// Without the read in between, the passes and layouts are those of a page that ran a pass
 /// at the first read of each new element.
 #[test]

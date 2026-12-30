@@ -204,20 +204,27 @@ fn parenthesized_patterns_are_syntax_errors() {
     }
 }
 
+/// `code` evaluated in the body of a class that declares `#m` and `#x`.
+fn in_class(code: &str) -> String {
+    format!("(class {{ #m; #x; static t() {{ return {code}; }} }}).t()")
+}
+
 #[test]
 fn private_member_forms() {
-    assert_values(&[
+    for (expr, expected) in [
         ("o?.#m()", "threw TypeError"),
         ("(o.#m)()", "threw TypeError"),
-        ("o.#m?.()", "undefined"),
-        ("o?.#m?.()", "undefined"),
+        ("o.#m?.()", "threw TypeError"),
+        ("o?.#m?.()", "threw TypeError"),
         // A defect: §13.5.1.1 makes these early errors, the parser accepts them.
         ("delete o.#x", "true"),
         ("delete o?.#x", "true"),
         ("delete (o?.#x)", "true"),
-    ]);
-    assert_short("o = V;", "o?.#m(c(1))");
-    assert_short("o = V;", "o?.#m?.(c(1))");
+    ] {
+        assert_values(&[(&in_class(expr), expected)]);
+    }
+    assert_short("o = V;", &in_class("o?.#m(c(1))"));
+    assert_short("o = V;", &in_class("o?.#m?.(c(1))"));
 }
 
 /// §13.3.6.1, §13.3.9.1: the base, the key, the read of the callee and the
@@ -255,6 +262,17 @@ function a() { log += 'a'; return 1; }
 /// arguments. A value left behind or taken away changes a neighbour, the
 /// count or the callee.
 fn assert_balanced(wrong: &mut Vec<String>, setup: &str, expr: &str, value: &str) {
+    assert_balanced_in(wrong, setup, expr, value, in_class);
+}
+
+/// [`assert_balanced`] with the class that declares the private names of `expr`.
+pub(super) fn assert_balanced_in(
+    wrong: &mut Vec<String>,
+    setup: &str,
+    expr: &str,
+    value: &str,
+    class: fn(&str) -> String,
+) {
     let source = format!(
         "{setup} function h(...r) {{ return 'h ' + r.map(function (v) {{ return String(v); }}).join(' '); }}"
     );
@@ -265,6 +283,12 @@ fn assert_balanced(wrong: &mut Vec<String>, setup: &str, expr: &str, value: &str
         ),
         (format!("h(1, {expr}, 2)"), format!("h 1 {value} 2")),
     ] {
+        // A private name is declared only inside a class.
+        let shape = if expr.contains('#') {
+            class(&shape)
+        } else {
+            shape
+        };
         // A fresh VM per shape: `delete` changes its target.
         let actual = run(&format!(
             "{source} var out; try {{ out = {shape}; }} catch (e) {{ out = 'threw ' + e.name; }} out"
@@ -344,8 +368,8 @@ fn every_form_leaves_one_value() {
         (NONE, "delete o?.m()", "true"),
         (NO_O, "delete o?.m()", "true"),
         (NO_O, "o?.#m()", "undefined"),
-        (NONE, "o.#m?.()", "undefined"),
-        (NONE, "o?.#m?.()", "undefined"),
+        (NONE, "new this().#m?.()", "undefined"),
+        (NONE, "new this()?.#m?.()", "undefined"),
         (NO_O, "o?.#m?.()", "undefined"),
         // Early errors by §13.5.1.1 that the parser accepts.
         (NONE, "delete o.#x", "true"),
@@ -486,16 +510,16 @@ const BYTECODE: &[(&str, &str)] = &[
   0051: ReturnUndefined
 "#,
     ),
-    // An early error by §13.5.1.1 that the parser accepts.
-    (
-        "delete this.#x;",
-        r"=== Script ===
---- <script> (locals=0, params=0, upvalues=0) ---
-  0000: PushThis
-  0001: Pop
-  0002: PushTrue
-  0003: PopCompletion
-  0004: ReturnUndefined
-",
-    ),
 ];
+
+/// An early error by §13.5.1.1 that the parser accepts: `delete` of a private
+/// member drops the object and the name and gives `true`.
+#[test]
+fn delete_of_a_private_member_keeps_its_lowering() {
+    let source = "class C { #x; m() { delete this.#x; } }";
+    let actual =
+        disassemble_script(&compile_script(source, CompileOptions::not_installed()).unwrap());
+    let body = "0000: PushThis\n    0001: GetUpvalue 0\n    0004: Pop\n    0005: Pop\n    \
+                0006: PushTrue\n    0007: PopCompletion\n";
+    assert!(actual.contains(body), "{actual}");
+}

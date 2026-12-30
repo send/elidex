@@ -47,7 +47,7 @@ pub enum TokenKind {
 
     // === Identifiers & Keywords ===
     Identifier(Atom),
-    /// Private identifier `#name` (ES2022)
+    /// Private identifier `#name` (ES2022). The atom includes the `#`.
     PrivateIdentifier(Atom),
     Keyword(Keyword),
 

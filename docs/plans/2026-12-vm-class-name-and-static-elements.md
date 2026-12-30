@@ -38,7 +38,7 @@ compile_class (compiler/expr_class.rs) は、要素ごとに key と値を続け
    static は 1 member に 1 scope (member.span)、instance は class に 1 scope (class.span、次の PR が使う)。
    本体は `PushThis; key; 式; DefineField; Pop; ReturnUndefined`。計算された key は引数で受け、add_param_placeholder で slot を取る。
    呼び出しは static block と同じ `Op::CallMethod` で、receiver は constructor。初期化式の無い field は関数を作らず、その場で定義する。
-   `static #x = …` の腕も同じ関数を通す。値の置き場 (名前付きの普通の property) は親表の 5 まで変えない。
+   `static #x = …` の腕も同じ関数を通す。値の置き場 (名前付きの普通の property) は親表の 5 まで変えない (終了: private fields の PR で private 要素になった)。
 4. **`Op::DefineField` に中身を入れる** (いまは誰も出さない stub)。`[obj key value -- obj]`、operand なし、CreateDataPropertyOrThrow (§7.3.6)。
    この操作は tree に無い。`upsert_data_property` は、拡張できない object を黙って飛ばし、configurable でない property を黙って書き換える。
    `native_object_define_property` の後半 (検査、`globals` への反映、書き込み) を `VmInner::define_own_property_or_throw` (NEW) に移し、

@@ -1,6 +1,6 @@
 //! Function, arrow, and class declarations/expressions.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use crate::arena::NodeId;
 #[allow(clippy::wildcard_imports)]
@@ -276,40 +276,85 @@ impl Parser<'_> {
 
     /// E8/§15.7.1: Check for duplicate private names in a class.
     /// `sets[0]` = general, `sets[1]` = getters, `sets[2]` = setters.
-    /// Allows matching get/set pairs for the same private name.
-    fn check_private_name_dup(&mut self, member: &ClassMember, sets: &mut [HashSet<Atom>; 3]) {
-        let (name, accessor_idx) = match &member.kind {
-            ClassMemberKind::PrivateField { name, .. } => (*name, 0),
-            ClassMemberKind::PrivateMethod { name, kind, .. } => {
-                let idx = match kind {
-                    MethodKind::Get => 1,
-                    MethodKind::Set => 2,
-                    _ => 0,
-                };
-                (*name, idx)
-            }
-            _ => return,
+    /// Allows matching get/set pairs for the same private name, both static or
+    /// both not: `first_static` keeps the `static` of the first half.
+    fn check_private_name_dup(
+        &mut self,
+        member: &ClassMember,
+        sets: &mut [HashSet<Atom>; 3],
+        first_static: &mut HashMap<Atom, bool>,
+    ) {
+        let Some((name, method)) = member.private_name() else {
+            return;
+        };
+        let accessor_idx = match method {
+            Some(MethodKind::Get) => 1,
+            Some(MethodKind::Set) => 2,
+            _ => 0,
         };
         let name_str = self.resolve(name);
         if accessor_idx == 0 {
             if !sets[0].insert(name) {
                 self.error(
                     JsParseErrorKind::DuplicateBinding,
-                    format!("Duplicate private name '#{name_str}'"),
+                    format!("Duplicate private name '{name_str}'"),
                 );
             }
         } else {
             let other_idx = 3 - accessor_idx;
-            let is_dup = !sets[accessor_idx].insert(name)
+            let is_static = matches!(
+                member.kind,
+                ClassMemberKind::PrivateMethod {
+                    is_static: true,
+                    ..
+                }
+            );
+            let differs = *first_static.entry(name).or_insert(is_static) != is_static;
+            let is_dup = differs
+                || !sets[accessor_idx].insert(name)
                 || (sets[0].contains(&name) && !sets[other_idx].contains(&name));
             if is_dup {
                 self.error(
                     JsParseErrorKind::DuplicateBinding,
-                    format!("Duplicate private name '#{name_str}'"),
+                    format!("Duplicate private name '{name_str}'"),
                 );
             }
             sets[0].insert(name);
         }
+    }
+
+    // ── Private names ────────────────────────────────────────────────
+
+    /// The function name of a private method or accessor (ECMA-262 §10.2.9
+    /// SetFunctionName steps 3 and 5).
+    fn private_function_name(&mut self, name: Atom, kind: MethodKind) -> Atom {
+        let prefix = match kind {
+            MethodKind::Get => "get",
+            MethodKind::Set => "set",
+            MethodKind::Method | MethodKind::Constructor => return name,
+        };
+        let full = format!("{prefix} {}", self.resolve(name));
+        self.intern(&full)
+    }
+
+    /// Note a private name read as a reference. A declaration and a property
+    /// key are not references.
+    pub(super) fn note_private_reference(&mut self, name: Atom, span: Span) {
+        self.private_references.push((name, span));
+    }
+
+    /// At the end of a class body, drop the references from `mark` on that the
+    /// body declares (ECMA-262 §15.7.7 AllPrivateIdentifiersValid). The rest
+    /// belongs to the class around it.
+    fn resolve_private_references(&mut self, mark: usize, names: &HashSet<Atom>) {
+        let mut kept = mark;
+        for index in mark..self.private_references.len() {
+            if !names.contains(&self.private_references[index].0) {
+                self.private_references.swap(kept, index);
+                kept += 1;
+            }
+        }
+        self.private_references.truncate(kept);
     }
 
     // ── Class Declaration / Expression ────────────────────────────────
@@ -365,6 +410,10 @@ impl Parser<'_> {
             None
         };
 
+        // The references of the heritage stay before the mark: it sees the
+        // names around the class only (§15.7.14 step 8).
+        let references_mark = self.private_references.len();
+
         let _ = self.expect(&TokenKind::LBrace);
         let mut body = Vec::new();
         let mut seen_constructor = false;
@@ -372,6 +421,7 @@ impl Parser<'_> {
         // Indexed by: 0 = general, 1 = getter, 2 = setter
         let mut private_names: [HashSet<Atom>; 3] =
             [HashSet::new(), HashSet::new(), HashSet::new()];
+        let mut accessor_static = HashMap::new();
 
         while !matches!(self.at(), TokenKind::RBrace | TokenKind::Eof) && !self.aborted {
             if matches!(self.at(), TokenKind::Semicolon) {
@@ -385,7 +435,7 @@ impl Parser<'_> {
             }
             let member = self.parse_class_member(&mut seen_constructor, super_class.is_some());
             // E8: check duplicate private names
-            self.check_private_name_dup(&member, &mut private_names);
+            self.check_private_name_dup(&member, &mut private_names, &mut accessor_static);
             body.push(member);
             if self.check_list_limit(body.len(), "class members") {
                 break;
@@ -393,6 +443,8 @@ impl Parser<'_> {
         }
 
         let _ = self.expect(&TokenKind::RBrace);
+        // The first set holds every declared name.
+        self.resolve_private_references(references_mark, &private_names[0]);
 
         Class {
             name,
@@ -451,7 +503,7 @@ impl Parser<'_> {
         // Private field/method
         if let TokenKind::PrivateIdentifier(name) = *self.at() {
             // B15: #constructor is not allowed
-            if name == self.atoms.constructor {
+            if name == self.atoms.private_constructor {
                 self.error(
                     JsParseErrorKind::UnexpectedToken,
                     "Class cannot have a private member named '#constructor'".into(),
@@ -464,9 +516,11 @@ impl Parser<'_> {
                     self.parse_method_function(method_start, is_async, is_generator, false, false);
                 self.validate_accessor_params(method_kind, &func.params);
                 let end = func.span;
+                let function_name = self.private_function_name(name, method_kind);
                 return ClassMember {
                     kind: ClassMemberKind::PrivateMethod {
                         name,
+                        function_name,
                         function: func,
                         kind: method_kind,
                         is_static,

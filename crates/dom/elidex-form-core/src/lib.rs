@@ -27,6 +27,7 @@ mod fieldset;
 mod form_owner;
 mod input;
 mod label;
+mod pseudo_class;
 mod radio_group;
 mod reflect;
 mod sanitize;
@@ -48,6 +49,7 @@ pub use label::{
     ensure_label_index, find_label_target, is_label, is_labelable_element, label_form_owner,
     labels_for_control, resolve_label_for,
 };
+pub use pseudo_class::{is_checked, is_indeterminate};
 pub use radio_group::{checked_radio_group_members, find_radio_group_scoped};
 pub use reflect::{
     input_visible_size, parse_nonnegative_integer, parse_positive_with_fallback,
