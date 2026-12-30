@@ -19,6 +19,7 @@
 //! (which `is_document_fragment` calls) and `has_tag` (a case-sensitive
 //! tag-name match, unlike the ASCII case-insensitive ones above).
 
+use elidex_plugin::DomString;
 use hecs::Entity;
 
 use super::EcsDom;
@@ -30,8 +31,13 @@ use crate::components::{Namespace, NodeKind, TagType};
 pub enum ElementNameQuery<'a> {
     /// An HTML element with this local name.
     Html(&'a str),
-    /// A namespace and local name, independent of prefix.
-    Expanded(Namespace, &'a str),
+    /// An SVG element with this local name.
+    Svg(&'a str),
+    /// A MathML element with this local name.
+    MathMl(&'a str),
+    /// Exact namespace URI and local name, independent of prefix.
+    /// None denotes the null namespace, never a wildcard.
+    Expanded(Option<&'a DomString>, &'a DomString),
     /// The local spelling alone, in any namespace.
     Local(&'a str),
 }
@@ -41,14 +47,27 @@ impl EcsDom {
     /// [`Self::namespace_of`] defaults to HTML for an absent component.
     #[must_use]
     pub fn matches_element_name(&self, entity: Entity, query: ElementNameQuery<'_>) -> bool {
-        let (namespace, local) = match query {
-            ElementNameQuery::Html(local) => (Some(Namespace::Html), local),
-            ElementNameQuery::Expanded(namespace, local) => (Some(namespace), local),
-            ElementNameQuery::Local(local) => (None, local),
-        };
-        self.is_element(entity)
-            && self.with_tag_name(entity, |tag| tag == Some(local))
-            && namespace.is_none_or(|ns| self.namespace_of(entity) == ns)
+        if !self.is_element(entity) {
+            return false;
+        }
+        self.with_tag_name(entity, |tag| {
+            let Some(tag) = tag else { return false };
+            match query {
+                ElementNameQuery::Html(local) => {
+                    tag == local && self.namespace_of(entity) == Namespace::Html
+                }
+                ElementNameQuery::Svg(local) => {
+                    tag == local && self.namespace_of(entity) == Namespace::Svg
+                }
+                ElementNameQuery::MathMl(local) => {
+                    tag == local && self.namespace_of(entity) == Namespace::MathMl
+                }
+                ElementNameQuery::Expanded(uri, local) => {
+                    local == tag && uri.is_some_and(|uri| uri == self.namespace_of(entity).uri())
+                }
+                ElementNameQuery::Local(local) => tag == local,
+            }
+        })
     }
 
     /// HTML tag-name predicate: returns `true` iff `entity` is an
