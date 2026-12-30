@@ -148,3 +148,91 @@ fn parsed_images_share_a_decode_and_survive_failure() {
     assert!(pixels("failed").is_none());
     assert_eq!(pixels("a").unwrap().id(), pixels("b").unwrap().id());
 }
+
+#[test]
+fn stylesheet_events_precede_window_load_and_skip_obsolete_links() {
+    let url = Url::parse("https://example.test/index.html").unwrap();
+    let html = r#"<!doctype html>
+        <body>
+        <link id="ok" rel="stylesheet" href="ok.css" media="print"
+          onload="this.media='all'; record(this,event); document.getElementById('later').remove()">
+        <link id="bad" rel="stylesheet" href="bad.css" onerror="record(this,event)">
+        <link id="later" rel="stylesheet" href="later.css">
+        <link id="gone" rel="stylesheet" href="gone.css">
+        <link id="changed" rel="stylesheet" href="changed.css">
+        <link id="disabled" rel="stylesheet" href="disabled.css" disabled>
+        <link id="alt" rel="stylesheet" title="theme" href="theme.css">
+        <link rel="stylesheet" href="http://[">
+        <svg><link id="s" rel="stylesheet" href="svg.css"/></svg>
+        <link id="toggle" rel="stylesheet" href="toggle.css">
+        <link rel="stylesheet" href="">
+        <link rel="stylesheet">
+        <link rel="other" href="other.css">
+        <div id="out"></div>
+        <script>
+          var trace = '';
+          function record(link, e) {
+            if (!e.isTrusted || e.target !== link || e.bubbles || e.cancelable) trace += 'flags';
+            trace += link.id + ':' + e.type + ':' + !!link.sheet + ';';
+          }
+          var links = document.querySelectorAll('link');
+          for (var i = 0; i < links.length; ++i) {
+            links[i].addEventListener('load', function() {
+              trace += this.id + ':listener-load;';
+              queueMicrotask(function() { trace += 'micro;'; });
+            });
+            links[i].addEventListener('error', function() {
+              trace += this.id + ':listener-error;';
+            });
+          }
+          document.getElementById('disabled').removeAttribute('disabled');
+          document.getElementById('alt').setAttribute('rel', 'Alternate stylesheet');
+          document.getElementById('toggle').setAttribute('disabled', '');
+          document.getElementById('gone').remove();
+          document.getElementById('changed').setAttribute('href', 'new.css');
+          window.addEventListener('load', function() {
+            trace += document.getElementById('ok').getAttribute('media');
+            document.getElementById('out').setAttribute('data-trace', trace);
+          });
+        </script>"#;
+    let handle = NetworkHandle::mock_with_responses(vec![
+        response(&url, "text/html", html),
+        response(
+            &url.join("ok.css").unwrap(),
+            "text/css",
+            r#"link[media="all"] ~ #out { column-count: 7 }"#,
+        ),
+        (url.join("bad.css").unwrap(), Err("offline".into())),
+        response(&url.join("later.css").unwrap(), "text/css", ""),
+        response(&url.join("gone.css").unwrap(), "text/css", ""),
+        response(&url.join("changed.css").unwrap(), "text/css", ""),
+        response(&url.join("disabled.css").unwrap(), "text/css", ""),
+        response(&url.join("theme.css").unwrap(), "text/css", ""),
+        response(&url.join("svg.css").unwrap(), "text/css", ""),
+        response(&url.join("toggle.css").unwrap(), "text/css", ""),
+    ]);
+    let mut page = crate::build_pipeline_from_loaded(
+        load(&url, &handle),
+        std::rc::Rc::new(handle),
+        std::sync::Arc::clone(elidex_text::FontDatabase::system()),
+        None,
+        None,
+        Size::new(800., 600.),
+        crate::ipc::DeviceFacts::default(),
+        None,
+        None,
+    );
+    page.run_initial_scripts();
+    let out = page.dom.find_by_id(page.document, "out").unwrap();
+    let attrs = page
+        .dom
+        .world()
+        .get::<&elidex_ecs::Attributes>(out)
+        .unwrap();
+    assert_eq!(
+        attrs.get("data-trace").and_then(|value| value.as_scalar()),
+        Some("ok:load:true;ok:listener-load;micro;bad:error:false;bad:listener-error;all")
+    );
+    let style = page.dom.world().get::<&ComputedStyle>(out).unwrap();
+    assert_eq!(style.column_count, Some(7));
+}

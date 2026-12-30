@@ -89,6 +89,7 @@ pub(super) fn iframe_thread_main(
                     if generation == pipeline.generation {
                         system_visible = visible;
                         pipeline.set_visible(visible);
+                        pipeline.report_viewport();
                     }
                 }
                 BrowserToIframe::FrameAdmission {
@@ -114,8 +115,9 @@ pub(super) fn iframe_thread_main(
                 } => {
                     dispatch_key_in_pipeline(&mut pipeline, &event_type, &key, &code, repeat, mods);
                 }
-                BrowserToIframe::SetViewport { width, height } => {
-                    pipeline.viewport = Size::new(width, height);
+                BrowserToIframe::SetViewport(size) => {
+                    pipeline.set_viewport(size);
+                    pipeline.report_viewport();
                 }
                 BrowserToIframe::ConsumeUserActivation => pipeline.consume_user_activation(),
                 #[cfg(test)]
