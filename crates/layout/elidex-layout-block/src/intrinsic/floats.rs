@@ -64,6 +64,11 @@ impl Floats {
         self.widest = self.widest.max(both[0] + both[1]);
     }
 
+    /// A float of the outer size `outer` that no box is beside: it only has to fit itself.
+    pub(super) fn place_flat(&mut self, side: usize, outer: f32) {
+        self.widest = self.widest.max(self.edges[side] + outer);
+    }
+
     /// The same floats in a child that shares them, `own` its sizing on the inline axis of
     /// `flow`.
     ///

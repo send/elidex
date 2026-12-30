@@ -52,6 +52,7 @@ mod tests {
     use crate::formatting::DISPATCH;
     use elidex_ecs::{Attributes, Entity};
     use elidex_layout_block::intrinsic::{compute_intrinsic_sizes, shrink_to_fit_width};
+    use elidex_layout_block::IntrinsicSizes;
     use elidex_plugin::{ComputedStyle, Dimension, FlexDirection, FlexWrap};
     use elidex_plugin::{Display, WritingMode};
     use elidex_text::FontDatabase;

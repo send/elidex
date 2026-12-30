@@ -2,11 +2,14 @@
 
 use crate::{inline, total_gap, IntrinsicSizes, LayoutEnv};
 use elidex_ecs::{EcsDom, Entity};
-use elidex_plugin::{ComputedStyle, FlexDirection, FlexWrap, Float, Size, WritingModeContext};
+use elidex_plugin::WritingModeContext;
+use elidex_plugin::{ComputedStyle, Dimension, Display, FlexDirection, FlexWrap, Float, Size};
 use elidex_text::ShapeAxis;
 
 use super::floats::Floats;
-use super::{contribution, intrinsic_contribution, ContentQuestion, ContentSizes, SizingInput};
+use super::own::{own_sizing_of, Stated};
+use super::{contribution, intrinsic_contribution, participating_children};
+use super::{ContentQuestion, ContentSizes, SizingInput};
 use crate::block::FlowChild;
 use crate::inline::{IndentLine, Wanted};
 use crate::items::{next_item, Item};
@@ -109,8 +112,9 @@ pub(super) fn child_reference(
 ///   asked (`Floats::inside`);
 /// - `clear` sets its sides to zero.
 ///
-/// It is an estimate from above: a measure knows no heights, so a float counts as beside
-/// everything up to the next `clear` of its side. The min-content stays the largest child.
+/// It is an estimate from above: a measure knows no heights but a stated one, so a float counts
+/// as beside everything up to the next `clear` of its side, and one of no height (`is_flat`) as
+/// beside nothing. The min-content stays the largest child.
 ///
 /// The children get the percentage reference the box gives them (`child_reference`).
 pub fn compute_block_intrinsic(
@@ -174,6 +178,38 @@ pub(super) fn block_sizes(
         }
     }
     total.largest(walk.run_beside(dom, &run, floats, &mut line))
+}
+
+/// Whether the outer block size of a float is zero or less by its style alone. Such a float has no
+/// line box and no float next to it (CSS 2 §9.5). A percentage that is not known here, or a table,
+/// which can be larger than its stated size, answers no.
+fn is_flat(dom: &EcsDom, float: Entity, flow: WritingModeContext) -> bool {
+    let style = crate::get_style(dom, float);
+    let horizontal = !flow.is_horizontal();
+    let [margin, padding, min] = if horizontal {
+        [
+            [&style.margin_left, &style.margin_right],
+            [&style.padding.left, &style.padding.right],
+            [&style.min_width; 2],
+        ]
+    } else {
+        [
+            [&style.margin_top, &style.margin_bottom],
+            [&style.padding.top, &style.padding.bottom],
+            [&style.min_height; 2],
+        ]
+    };
+    let mut sides = [margin, padding, min].into_iter().flatten();
+    let mut own = own_sizing_of(dom, float, &style, horizontal, None);
+    if own.table || sides.any(Dimension::depends_on_percentage) {
+        return false;
+    }
+    let block = style.display == Display::Block && !own.replaced;
+    if block && own.preferred == Stated::Auto && participating_children(dom, float).is_empty() {
+        own.preferred = Stated::Length(0.0);
+    }
+    own.content_size_in(None)
+        .is_some_and(|size| size + own.edges + own.margins <= 0.0)
 }
 
 /// What the children of one block measure share.
@@ -248,6 +284,10 @@ impl BlockWalk<'_, '_> {
         }
         let mut sizes = contribution(dom, child, flow, input, &env, None);
         if let Some(side) = side {
+            if is_flat(dom, child, flow) {
+                floats.place_flat(side, sizes.max);
+                return sizes;
+            }
             floats.place(side, sizes.max);
             sizes.max = 0.0;
         }

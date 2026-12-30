@@ -146,6 +146,60 @@ fn a_float_across_the_writing_mode_of_its_container() {
     ]);
 }
 
+/// CSS 2 §9.5: a float shortens the line boxes next to it, and none is next to one of no height.
+/// The box is then as wide as the wider of the two, and as both together if the float has a height
+/// or if the measure cannot tell.
+#[test]
+fn a_float_of_no_height_is_beside_nothing() {
+    const IB_60: Node = Node("display:inline-block;width:60px;height:20px", &[]);
+    let cases: [(&'static str, f32); 11] = [
+        ("height:0", 60.),
+        ("", 60.),
+        ("height:10px", 100.),
+        ("height:10px;margin-bottom:-10px", 60.),
+        ("height:10px;margin-bottom:-5px", 100.),
+        ("height:10px;max-height:0", 60.),
+        ("height:0;min-height:5px", 100.),
+        ("height:0;border-top:1px solid", 100.),
+        ("height:0;padding-top:5%", 100.),
+        ("height:0;display:table", 100.),
+        ("height:0;width:90px", 90.),
+    ];
+    let mut wrong = String::new();
+    for (css, want) in cases {
+        let mut page = Page::new();
+        let float = page.add(page.body, "float:left");
+        page.add(float, &format!("float:left;width:40px;{css}"));
+        add(&mut page, float, &[IB_60]);
+        page.layout();
+        let got = get_layout(&page.dom, float).content.size.width;
+        if (got - want).abs() > 0.05 {
+            write!(wrong, "\n  {css}: got {got}, want {want}").unwrap();
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong}");
+}
+
+/// Not the value of the specification, which is 40 for the first: the `auto` block size of a
+/// vertical flex container is the width it is given (`#11-vertical-flex-auto-block-size`).
+#[test]
+fn a_vertical_flex_float_takes_the_width_of_its_container() {
+    check(&[
+        (
+            "flex",
+            "width:300px",
+            Node("display:flex;writing-mode:vertical-rl", &[ITEM_40]),
+            [300., 20.],
+        ),
+        (
+            "grid",
+            "width:300px",
+            Node("display:grid;writing-mode:vertical-rl", &[ITEM_40]),
+            [40., 20.],
+        ),
+    ]);
+}
+
 /// Two floats, each 40 wide and 20 high, in a box of 60: the second is below the first (CSS 2
 /// §9.5.1, rule 7), so the box is 40 high. The first is as wide as the vertical box in it, which
 /// only a layout can tell. The box around takes its height from a throwaway layout.
