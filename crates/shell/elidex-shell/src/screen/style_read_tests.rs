@@ -194,11 +194,11 @@ fn a_new_element_answers_with_the_rules_of_now() {
             "document.styleSheets[0].insertRule('span.y{color:blue}', 0); e.className = 'y';",
             blue,
         ),
-        (
-            "document.styleSheets[0].cssRules[0].style.color = 'blue';",
-            blue,
-        ),
         // Without its rule the element has the inherited color.
+        (
+            "document.styleSheets[0].cssRules[0].selectorText = 'b';",
+            "'rgb(0, 0, 0)'",
+        ),
         ("document.styleSheets[0].deleteRule(0);", "'rgb(0, 0, 0)'"),
     ] {
         let mut p = page();
@@ -336,11 +336,11 @@ fn a_read_costs_no_pass_later() {
 
     // A state that changed after the answer is in the pass for the box.
     let mut p = page_of(&format!(
-        "<style>:checked + p{{color:lime}}</style>{}<input type=checkbox id=c><p>w</p>",
+        "<style>:focus + p{{color:lime}}</style>{}<input id=c><p>w</p>",
         PAGE.replace("#x::before{content:'a'}", "")
     ));
-    let check = "document.getElementById('c').checked = true;";
-    runs(&mut p, [1, 1], &format!("{ADD}{read}{check}e.offsetWidth;"));
+    let focus = "document.getElementById('c').focus();";
+    runs(&mut p, [1, 1], &format!("{ADD}{read}{focus}e.offsetWidth;"));
     let lime = {
         let world = p.dom.world();
         let mut styles = world.query::<(Entity, &ComputedStyle)>();

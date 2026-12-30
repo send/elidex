@@ -411,6 +411,8 @@ fn generated_links_leave_summary_assignment_and_publication_untouched() {
 
 #[test]
 fn style_pass_scans_shadow_wrappers_and_named_children_linearly() {
+    let _off = style_path::off();
+    let mut paths = Vec::new();
     for (names, wrappers) in [(16, 16), (32, 32), (16, 32)] {
         let (mut dom, _, _, body) = build_simple_dom();
         let host = dom.create_element_ownerless_fixture("section", Attributes::default());
@@ -447,7 +449,14 @@ fn style_pass_scans_shadow_wrappers_and_named_children_linearly() {
             edges >= wrappers + names * 2 && edges <= 6 * (wrappers + names * 2 + 5),
             "{names} slots, {wrappers} wrappers: {edges} edges"
         );
+        paths.push(style_path::most_edges_of_a_path(&mut dom));
+        assert_eq!(dom.slot_work_fixture()[1..], after[1..]);
     }
+    // Twice the page: a path that looked at every pair would take four times the edges.
+    assert!(
+        paths[0] > 0 && paths[1] <= 3 * paths[0],
+        "edges of the longest path: {paths:?}"
+    );
 }
 
 #[test]
@@ -664,6 +673,7 @@ fn second_pass_replaces_after_beyond_wide_slot_fallback() {
 
 #[test]
 fn generated_slot_content_preserves_prepared_assignment_between_style_reads() {
+    let _off = style_path::off();
     for n in [16, 32] {
         let (mut dom, _, _, body) = build_simple_dom();
         let host = dom.create_element_ownerless_fixture("section", Attributes::default());

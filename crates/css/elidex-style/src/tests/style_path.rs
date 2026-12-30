@@ -79,6 +79,18 @@ fn compare(dom: &mut EcsDom, inputs: &StyleInputs<'_>) -> usize {
     compared
 }
 
+/// How many physical edges the path that needs the most of them walks, without sheets.
+pub(super) fn most_edges_of_a_path(dom: &mut EcsDom) -> usize {
+    let mut most = 0;
+    for entity in elements(dom) {
+        let before = dom.slot_work_fixture()[0];
+        if resolve_style_path(dom, &inputs(&[]), entity).is_some() {
+            most = most.max(dom.slot_work_fixture()[0] - before);
+        }
+    }
+    most
+}
+
 const SIZE: Size = Size {
     width: 800.,
     height: 600.,
@@ -241,8 +253,12 @@ fn the_path_follows_the_scopes_of_shadow_trees() {
             "{tag}"
         );
     };
+    // CSS Cascade 5 §6.1, Context: both trees have a normal rule for the forwarded element,
+    // and that of the outer tree wins. The inner tree alone sets the indent.
     em("i", 20.);
-    em("b", 30.);
+    em("b", 20.);
+    let indent = |tag: &str| get_style(&dom, elements_with_tag(&dom, tag)).text_indent;
+    assert_ne!(indent("b"), indent("i"));
 }
 
 fn elements_with_tag(dom: &EcsDom, tag: &str) -> Entity {
