@@ -22,6 +22,7 @@
 
 use elidex_ecs::{CreationCause, EcsDom, Entity, MutationEvent, TagType};
 
+use crate::radio::uncheck_other_members;
 use crate::value_mode::apply_type_change_value_migration;
 use crate::{create_form_control_state, parse_positive_with_fallback, sanitize_for_type_change};
 use crate::{FormControlKind, FormControlState};
@@ -367,9 +368,7 @@ fn reconcile_type_change(
     // non-dispatching primitive (re-entry contract — see fn docs).
     apply_type_change_value_migration(old_kind, new_kind, dom, node);
     // Set the kind (step 4), settle the value (step 6), and move the cursor
-    // when the input becomes selectable (steps 7–9). Step 5 is incomplete:
-    // a checked input becoming a radio must uncheck its peers (§4.10.5.1.16).
-    // Only this control is updated here (#11-input-type-change-radio-group).
+    // when the input becomes selectable (steps 7–9).
     {
         let Ok(mut state) = dom.world_mut().get::<&mut FormControlState>(node) else {
             return;
@@ -377,6 +376,8 @@ fn reconcile_type_change(
         state.kind = new_kind;
         sanitize_for_type_change(&mut state, old_kind);
     }
+    // Step 5 signals the type change to the radio button group (§4.10.5.1.16).
+    uncheck_other_members(dom, node);
 }
 
 #[cfg(test)]

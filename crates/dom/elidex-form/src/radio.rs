@@ -27,17 +27,6 @@ pub fn toggle_radio(dom: &mut EcsDom, entity: Entity) -> bool {
         return false;
     }
 
-    // Uncheck all radios in the same radio button group.
-    let group = find_radio_group_scoped(dom, entity);
-    for member in &group {
-        if let Ok(mut fcs) = dom.world_mut().get::<&mut FormControlState>(*member) {
-            fcs.checked = false;
-        }
-        if let Ok(mut es) = dom.world_mut().get::<&mut ElementState>(*member) {
-            es.remove(ElementState::CHECKED);
-        }
-    }
-
     // Check this one.
     if let Ok(mut fcs) = dom.world_mut().get::<&mut FormControlState>(entity) {
         fcs.checked = true;
@@ -45,7 +34,31 @@ pub fn toggle_radio(dom: &mut EcsDom, entity: Entity) -> bool {
     if let Ok(mut es) = dom.world_mut().get::<&mut ElementState>(entity) {
         es.insert(ElementState::CHECKED);
     }
+    uncheck_other_members(dom, entity);
     true
+}
+
+/// If `entity` is a checked radio button, set the checkedness of the other
+/// members of its group to false (HTML §4.10.5.1.16).
+pub(crate) fn uncheck_other_members(dom: &mut EcsDom, entity: Entity) {
+    let is_checked_radio = dom
+        .world()
+        .get::<&FormControlState>(entity)
+        .is_ok_and(|fcs| fcs.kind == FormControlKind::Radio && fcs.checked);
+    if !is_checked_radio {
+        return;
+    }
+    for member in find_radio_group_scoped(dom, entity) {
+        if member == entity {
+            continue;
+        }
+        if let Ok(mut fcs) = dom.world_mut().get::<&mut FormControlState>(member) {
+            fcs.checked = false;
+        }
+        if let Ok(mut es) = dom.world_mut().get::<&mut ElementState>(member) {
+            es.remove(ElementState::CHECKED);
+        }
+    }
 }
 
 /// Navigate within a radio group (ArrowUp/ArrowDown).

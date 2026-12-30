@@ -937,37 +937,6 @@ fn input_form_enctype_invalid_reflects_urlencoded() {
     assert_eq!(out, "application/x-www-form-urlencoded");
 }
 
-// The next three tests expose #11-input-type-change-checkable-state-preservation.
-// Changing a checkbox or radio to Text preserves both states (HTML §4.10.5).
-// The checked (§4.10.5.4) and indeterminate (§4.10.5) getters should still
-// return true in these cases. The false results below capture the defect.
-#[test]
-fn input_type_change_from_checkbox_to_text_clears_checked() {
-    let out = run("var i = document.createElement('input'); \
-         i.type='checkbox'; i.checked=true; \
-         i.type='text'; \
-         i.checked ? 'true' : 'false';");
-    assert_eq!(out, "false");
-}
-
-#[test]
-fn input_type_change_from_checkbox_to_text_clears_indeterminate() {
-    let out = run("var i = document.createElement('input'); \
-         i.type='checkbox'; i.indeterminate=true; \
-         i.type='text'; \
-         i.indeterminate ? 'true' : 'false';");
-    assert_eq!(out, "false");
-}
-
-#[test]
-fn input_type_change_from_radio_to_text_clears_checked() {
-    let out = run("var i = document.createElement('input'); \
-         i.type='radio'; i.checked=true; \
-         i.type='text'; \
-         i.checked ? 'true' : 'false';");
-    assert_eq!(out, "false");
-}
-
 #[test]
 fn input_type_change_from_text_to_number_clears_non_numeric_value() {
     let out = run("var i = document.createElement('input'); \

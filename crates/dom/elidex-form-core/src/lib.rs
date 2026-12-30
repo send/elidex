@@ -672,16 +672,15 @@ impl FormControlState {
 
     /// Reset to default value (form reset behavior).
     ///
-    /// Restores `default_value`, clears the dirty flag, and restores
-    /// checked / indeterminate.
+    /// Restores `default_value` and the default checkedness, and clears the
+    /// dirty flag.
     ///
     /// HTML §4.10.5 resets an input's value and checkedness from its
     /// attributes, clears the file list and runs any value sanitization.
     /// It clears user validity (`#11-focus-change-user-validity`) and
     /// both dirty flags. Only the dirty value flag is modeled here
     /// (`#11-input-dirty-checkedness-flag`). Reset leaves indeterminateness
-    /// unchanged, but this helper clears it
-    /// (`#11-input-reset-preserve-indeterminate`).
+    /// unchanged.
     ///
     /// `settle_value` sanitizes the value and snaps the stored cursor and
     /// selection byte offsets to character boundaries, preserving direction.
@@ -698,7 +697,6 @@ impl FormControlState {
         }
         self.dirty_value = false;
         self.checked = self.default_checked;
-        self.indeterminate = false;
         self.settle_value();
     }
 
