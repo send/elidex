@@ -26,7 +26,7 @@ impl DomApiHandler for GetBoundingClientRect {
         session: &mut SessionCore,
         dom: &mut EcsDom,
     ) -> Result<JsValue, DomApiError> {
-        session.refresh_boxes(dom, this);
+        session.refresh_boxes(dom, this)?;
         let Some(bb) = border_box(dom, this) else {
             return Ok(dom_rect_value(0.0, 0.0, 0.0, 0.0));
         };
@@ -61,7 +61,7 @@ macro_rules! impl_layout_handler {
                 $dom: &mut EcsDom,
             ) -> Result<JsValue, DomApiError> {
                 let $entity = this;
-                session.refresh_boxes($dom, $entity);
+                session.refresh_boxes($dom, $entity)?;
                 Ok($body)
             }
         }
@@ -133,7 +133,7 @@ impl DomApiHandler for GetOffsetParent {
         session: &mut SessionCore,
         dom: &mut EcsDom,
     ) -> Result<JsValue, DomApiError> {
-        session.refresh_boxes(dom, this);
+        session.refresh_boxes(dom, this)?;
         match find_offset_parent(dom, this) {
             Some(parent) => Ok(JsValue::ObjectRef(
                 session
@@ -284,7 +284,7 @@ impl DomApiHandler for GetClientRects {
         session: &mut SessionCore,
         dom: &mut EcsDom,
     ) -> Result<JsValue, DomApiError> {
-        session.refresh_boxes(dom, this);
+        session.refresh_boxes(dom, this)?;
         let (scroll_x, scroll_y) = accumulated_scroll_offset(dom, this);
 
         // Check for per-line rects (inline elements spanning multiple lines).
@@ -343,7 +343,7 @@ impl DomApiHandler for ScrollIntoView {
         session: &mut SessionCore,
         dom: &mut EcsDom,
     ) -> Result<JsValue, DomApiError> {
-        session.refresh_boxes(dom, this);
+        session.refresh_boxes(dom, this)?;
         let block = match args.first() {
             Some(JsValue::String(s)) => s.to_scalar(),
             _ => "start".into(),

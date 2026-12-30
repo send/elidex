@@ -82,14 +82,17 @@ impl ContentState {
     /// images, for a caller outside an update that needs the new boxes at once. Returns
     /// whether the list was not current.
     pub(super) fn refresh_backgrounds(&mut self) -> bool {
-        if self.pipeline.backgrounds.is_none() || self.pipeline.background_current() {
+        if self.pipeline.backgrounds.is_none() {
             return false;
         }
+        let Some(entry) = self.pipeline.background_update_entry() else {
+            return false;
+        };
         // The scroll that is taken here is still a reason for an update: the layout observers
         // and the lazy frames have to see it.
         self.pipeline.update_due |=
             self.pipeline.background_inputs_changed() || self.pipeline.runtime.has_pending_scroll();
-        self.pipeline.refresh_background_layout();
+        self.pipeline.refresh_background_layout(entry);
         self.pipeline.settle_scroll();
         self.pipeline.rebuild_screen_list();
         self.pipeline.select_backgrounds();
