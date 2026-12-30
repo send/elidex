@@ -33,9 +33,11 @@ without repeats: the always list and the lists of the element's id, each of its 
 however often `class` repeats a word. The body of the loop in `collect_matching_rules` runs for each, with the media,
 pseudo-element, host and slot conditions where they are now.
 
-**Small sheets.** A sheet of one rule gives that rule and builds no index. A kind of key that no selector of the sheet
-has is not asked, so an element's `class` is not read for a sheet of types only. While the words of `class` are read,
-the lists found so far take room for the distinct ones, not for the words.
+A kind of key that no selector of the sheet has is not asked. While the words of `class` are read, the lists found so
+far take room for the distinct ones, not for the words.
+
+**Small sheets.** Up to `FEW_RULES` (NEW) rules the reader tries every rule, as before this PR, and the sheet gets no
+index: matching stops at the first word that decides, and the question reads them all. The number: FEW_RULES_REASON.
 
 **Shadow readers.** `collect_shadow_rules` matches a host or a slotted element, whose subject is not the subject of the
 selector. It keeps visiting every rule.
@@ -93,7 +95,7 @@ one position per selector and one copy of each distinct key.
 2. Rules (elidex-css): for one table of selectors, the key or the always list. Direct id, class, type; `.a:not(.b)`; only `:is()`, `:where()`, `:not()`, `:nth-child(of)`, attribute, universal, host, slotted; compound after a
    combinator; list with two keys; type in capitals; class in capitals.
 3. Edits: append, insert in the middle, insert a group, remove (both parts), `selectorText`; after each, the candidates.
-4. Small sheets: no index for one rule; a long `class` of repeated words gives each rule once. Type names in mixed case
+4. A long `class` of repeated words gives each rule once. Type names in mixed case
    (`linearGradient`) are found under either spelling.
 5. Values: several words, tabs and newlines, repeated words, capitals that must not be found, a word beside an unpaired surrogate, no attributes, text.
 
@@ -101,8 +103,9 @@ Each must fail when: the always list is not read; a key is taken from an argumen
 registered; an edit keeps the old index; class keys fold case.
 
 **Speed.** `resolve_styles` before and after: the existing benches (one rule; 100 and 1,000 class rules, the sheet parsed
-each time), a sheet of 3,000 class rules with 1,000 elements, 300 sheets of two type rules with 1,000 elements, and a
-`class` of 1,000 repeated words. A real page that spent 20 seconds in its first pass,
+each time), a sheet of 3,000 class rules with 1,000 elements, 300 sheets of two type rules with 1,000 elements, 300
+sheets of two class rules that match every element by the first words of its `class`, and a `class` of 1,000 repeated
+words. A real page that spent 20 seconds in its first pass,
 before and after on the same machine, and there also the comparison of test 1. No factor is promised.
 
 ## §5. Not here

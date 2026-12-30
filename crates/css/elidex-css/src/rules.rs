@@ -163,14 +163,9 @@ impl Stylesheet {
     /// Visits the positions in [`Self::rules`], ascending, of every rule with a selector
     /// whose subject can be `entity`. A rule that is not among them does not match it. A
     /// selector for a shadow host or a slotted element has another subject: its rule is
-    /// always among them.
-    pub fn visit_candidates(&self, entity: Entity, dom: &EcsDom, mut visit: impl FnMut(usize)) {
-        match self.rules.len() {
-            0 => {}
-            // The question would cost what the one rule does.
-            1 => visit(0),
-            _ => self.rules.index().visit(entity, dom, visit),
-        }
+    /// always among them. The first question builds the index.
+    pub fn visit_candidates(&self, entity: Entity, dom: &EcsDom, visit: impl FnMut(usize)) {
+        self.rules.index().visit(entity, dom, visit);
     }
 
     /// CSSOM §6.4.3 selectorText setter. Returns whether the rule is here and changed.

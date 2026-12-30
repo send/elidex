@@ -73,6 +73,30 @@ fn bench_style_resolve(c: &mut Criterion) {
         });
     });
 
+    c.bench_function(
+        "resolve_1000_with_300_sheets_of_two_classes_that_match",
+        |b| {
+            let mut dom = EcsDom::new();
+            let root = dom.create_document_root();
+            let html = dom.create_element_ownerless_fixture("html", Attributes::default());
+            dom.append_child(root, html);
+            for _ in 0..1000 {
+                let mut attrs = Attributes::default();
+                attrs.set("class", "card item wide dark first shown");
+                let div = dom.create_element_ownerless_fixture("div", attrs);
+                dom.append_child(html, div);
+            }
+            let css = ".card { color: red } .item { color: blue }";
+            let sheets: Vec<_> = (0..300)
+                .map(|_| parse_stylesheet(css, Origin::Author))
+                .collect();
+            let sheets: Vec<_> = sheets.iter().collect();
+            b.iter(|| {
+                resolve_styles(&mut dom, &sheets, elidex_plugin::Size::new(1024.0, 768.0));
+            });
+        },
+    );
+
     c.bench_function("resolve_100_with_1000_repeated_words", |b| {
         let mut dom = EcsDom::new();
         let root = dom.create_document_root();

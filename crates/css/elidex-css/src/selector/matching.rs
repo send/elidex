@@ -715,7 +715,10 @@ pub(crate) fn visit_keys(
             visit(Key::Id(id));
         }
     }
-    let Some(class) = attrs.get("class").filter(|_| kinds.classes) else {
+    if !kinds.classes {
+        return;
+    }
+    let Some(class) = attrs.get("class") else {
         return;
     };
     if let Some(class) = class.as_scalar() {

@@ -19,10 +19,9 @@ fn element(dom: &mut EcsDom, tag: &str, attrs: &[(&str, DomString)]) -> Entity {
     dom.create_element_ownerless_fixture(tag, list)
 }
 
-/// What the index answers, also for a sheet so small that nobody asks it.
 fn candidates(sheet: &Stylesheet, entity: Entity, dom: &EcsDom) -> Vec<usize> {
     let mut found = Vec::new();
-    sheet.rules.index().visit(entity, dom, |at| found.push(at));
+    sheet.visit_candidates(entity, dom, |at| found.push(at));
     found
 }
 
@@ -120,19 +119,6 @@ fn many_repeated_words_give_each_rule_once() {
     let p = element(&mut dom, "p", &[("class", words.as_str().into())]);
     let all: Vec<usize> = (0..9).collect();
     assert_eq!(candidates(&sheet, p, &dom), all);
-}
-
-#[test]
-fn a_sheet_of_one_rule_has_no_index() {
-    let mut dom = EcsDom::new();
-    let p = element(&mut dom, "p", &[]);
-    for (css, asked) in [("", false), (".a {}", false), (".a {} .b {}", true)] {
-        let sheet = parse_stylesheet(css, Origin::Author);
-        let mut found = Vec::new();
-        sheet.visit_candidates(p, &dom, |at| found.push(at));
-        assert_eq!(sheet.rules.index.get().is_some(), asked, "{css}");
-        assert_eq!(found.len(), usize::from(sheet.rules.len() == 1), "{css}");
-    }
 }
 
 #[test]

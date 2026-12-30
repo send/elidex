@@ -383,18 +383,32 @@ fn collect_matching_rules<'a>(
                 &source,
             );
         };
-        #[cfg(test)]
-        let every_rule = {
-            let mut entries = entries.clone();
-            (0..stylesheet.rules().len()).for_each(|at| collect(&mut entries, at));
-            entries
+        // Both ways visit the positions in ascending order, so that they give the same
+        // entries in the same order.
+        let every_rule = |entries: &mut Vec<CascadeEntry<'a>>| {
+            (0..stylesheet.rules().len()).for_each(|at| collect(entries, at));
         };
-        // The positions ascend, so the entries come in the order of the rules.
-        stylesheet.visit_candidates(entity, dom, |at| collect(entries, at));
+        let candidates = |entries: &mut Vec<CascadeEntry<'a>>| {
+            stylesheet.visit_candidates(entity, dom, |at| collect(entries, at));
+        };
         #[cfg(test)]
-        assert_same_entries(entries, &every_rule);
+        {
+            let (mut tried, mut found) = (entries.clone(), entries.clone());
+            every_rule(&mut tried);
+            candidates(&mut found);
+            assert_same_entries(&found, &tried);
+        }
+        if stylesheet.rules().len() <= FEW_RULES {
+            every_rule(entries);
+        } else {
+            candidates(entries);
+        }
     }
 }
+
+/// Up to so many rules, trying each costs less than asking the index of the sheet, which
+/// reads every word of `class`.
+const FEW_RULES: usize = 16;
 
 /// The index only spares work.
 #[cfg(test)]
