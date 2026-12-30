@@ -1,5 +1,7 @@
 //! Inline run collection and emission.
 
+use std::ops::Range;
+
 use elidex_ecs::{EcsDom, Entity, InlineFlow, PseudoElementMarker, TextContent};
 use elidex_layout_block::positioned::ColumnPart;
 use elidex_plugin::transform_math::Perspective;
@@ -79,28 +81,45 @@ pub(crate) struct InlineRunContext<'a> {
 /// Maximum recursion depth for inline text collection.
 const MAX_INLINE_DEPTH: u32 = 100;
 
-/// Collect styled text segments from an inline run and render them.
+/// Paint the inline runs of `parent` between two block-level children that are not positioned.
+/// A positioned one can be between two runs. `members` are those of all the runs, after the
+/// hidden child if they begin with one; `runs` are their places in it, each from its key.
 ///
-/// An inline run is a sequence of non-block children (text nodes and
-/// inline elements). Each text segment preserves its element's style
-/// (color, font, etc.), allowing `<span style="color:red">` to render
-/// in the correct color.
-pub(crate) fn emit_inline_run(
+/// A run with a flow is painted from it, and it does so too if the flow has nothing on this
+/// page. A run without one but with text goes to the legacy route, which puts everything on
+/// one line, so all of them go together, those with a flow too. But if `members` begin with a
+/// flow, the text of the others is not painted (`#11-block-in-inline-anonymous-block-split`).
+pub(super) fn emit_inline_runs(
     ctx: &mut PaintContext,
     parent: Entity,
-    run: &[Entity],
+    members: &[Entity],
+    runs: &[Range<usize>],
     depth: usize,
     child_perspective: &Perspective,
     in_transform: bool,
 ) {
-    if emit_persisted_run(ctx, parent, run, depth, child_perspective, in_transform) {
+    let dom = ctx.dom;
+    let has_flow = |run: &Range<usize>| dom.world().satisfies::<&InlineFlow>(members[run.start]);
+    let has_text = |run: &Range<usize>| {
+        let style = dom.world().get::<&ComputedStyle>(parent);
+        style.is_ok_and(|style| legacy_text(dom, parent, &members[run.clone()], &style).is_some())
+    };
+    let begins_with_flow = runs
+        .first()
+        .is_some_and(|run| run.start == 0 && has_flow(run));
+    if !begins_with_flow
+        && (!runs.iter().any(has_flow) || runs.iter().any(|run| !has_flow(run) && has_text(run)))
+    {
+        emit_legacy_run(ctx, parent, members);
         return;
     }
-    emit_legacy_run(ctx, parent, run);
+    for run in runs {
+        let run = &members[run.clone()];
+        emit_persisted_run(ctx, parent, run, depth, child_perspective, in_transform);
+    }
 }
 
-/// Anonymous items only have a persisted representation. Other inline
-/// contexts can also reconstruct the run when layout did not store one.
+/// Paint a run from its flow, if it has one.
 pub(super) fn emit_persisted_run(
     ctx: &mut PaintContext,
     parent: Entity,
@@ -108,9 +127,9 @@ pub(super) fn emit_persisted_run(
     depth: usize,
     child_perspective: &Perspective,
     in_transform: bool,
-) -> bool {
-    // Converged path: if layout persisted an `InlineFlow` on this run's start
-    // entity (`run[0]`, the same key both passes derive), consume its collapsed +
+) {
+    // Converged path: if layout persisted an `InlineFlow` on this run's key
+    // (`run[0]`, positioned members are left out), consume its collapsed +
     // positioned members instead of re-collecting/re-collapsing/re-measuring the
     // DOM. The generation check reads each fragment's OWN `generation`; off the
     // paged path (`expected_generation == None`) it is a no-op and presence alone
@@ -158,11 +177,8 @@ pub(super) fn emit_persisted_run(
                 child_perspective,
                 in_transform,
             );
-            return true;
         }
     }
-
-    false
 }
 
 fn emit_legacy_run(ctx: &mut PaintContext, parent: Entity, run: &[Entity]) {
@@ -178,16 +194,9 @@ fn emit_legacy_run(ctx: &mut PaintContext, parent: Entity, run: &[Entity]) {
         return;
     };
 
-    let segments = collect_styled_inline_text(ctx.dom, parent, run, &parent_style, 0);
-    if segments.is_empty() {
+    let Some((segments, collapsed)) = legacy_text(ctx.dom, parent, run, &parent_style) else {
         return;
-    }
-
-    // Check if all segments are whitespace-only after cross-segment collapsing.
-    let collapsed = collapse_segments(&segments, parent_style.white_space);
-    if collapsed.is_empty() {
-        return;
-    }
+    };
 
     if !ctx.columns.effects.is_empty() {
         // This text is painted at the box it is in, so it goes with that box.
@@ -209,6 +218,18 @@ fn emit_legacy_run(ctx: &mut PaintContext, parent: Entity, run: &[Entity]) {
         parent_style: &parent_style,
     };
     emit_styled_segments(&run_ctx, fonts, ctx.dl);
+}
+
+/// The text that the legacy route paints for a run, `None` if all of it collapses away.
+fn legacy_text(
+    dom: &EcsDom,
+    parent: Entity,
+    run: &[Entity],
+    parent_style: &ComputedStyle,
+) -> Option<(Vec<StyledTextSegment>, Vec<(String, usize)>)> {
+    let segments = collect_styled_inline_text(dom, parent, run, parent_style, 0);
+    let collapsed = collapse_segments(&segments, parent_style.white_space);
+    (!collapsed.is_empty()).then_some((segments, collapsed))
 }
 
 /// Recursively collect styled text segments from inline entities.

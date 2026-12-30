@@ -192,13 +192,9 @@ fn get_z_index(dom: &EcsDom, entity: Entity) -> i32 {
 /// Check if an entity is positioned (CSS `position` is not `static`).
 #[must_use]
 pub fn is_positioned(dom: &EcsDom, entity: Entity) -> bool {
-    try_get_style(dom, entity).is_some_and(|s| s.position != Position::Static)
-}
-
-/// Check if an entity is a float.
-#[must_use]
-pub fn is_float_entity(dom: &EcsDom, entity: Entity) -> bool {
-    try_get_style(dom, entity).is_some_and(|s| s.float != Float::None)
+    dom.world()
+        .get::<&ComputedStyle>(entity)
+        .is_ok_and(|style| style.position != Position::Static)
 }
 
 // ---------------------------------------------------------------------------

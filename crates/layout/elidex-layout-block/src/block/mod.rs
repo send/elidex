@@ -34,6 +34,7 @@ pub use children::{
 pub use inline_geometry::{inline_geometry, InlineGeometry};
 pub use margin::resolve_margin;
 
+pub(crate) use children::run_key;
 use children::shift_block_children;
 use margin::collapse_margins;
 pub(crate) use replaced::{used_replaced_size, ContentAxis};

@@ -28,8 +28,9 @@ pub struct NonAtomicInlineBox;
 /// render's display-list builder — the single source of inline-text geometry
 /// (One-issue-one-way: render no longer re-collects / re-collapses / re-measures
 /// / re-positions the DOM text). Stored on each GROUP's own run-start entity: the
-/// top-level group keys on `run[0]`, while a relpos/sticky sub-flow keys on
-/// `positioned_subflow_key`'s first eligible child — a descendant, not a top-level one.
+/// top-level group keys on the run's first member that is not positioned (`InlineRun::key`
+/// in `elidex-layout-block`), while a relpos/sticky sub-flow keys on that of its own run — a
+/// descendant, not a top-level one.
 ///
 /// Lives in `elidex-ecs` (not `elidex-plugin`, where `LayoutBox` lives) because
 /// `InlineFlowRun` references the style-owning `Entity` and `elidex-plugin` does

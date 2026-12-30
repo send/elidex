@@ -4,6 +4,7 @@ use elidex_ecs::{EcsDom, Entity};
 use elidex_plugin::ComputedStyle;
 
 use super::{flow_child, FlowChild};
+use crate::paint_order::is_positioned;
 
 /// A part of the children of a block container, with the place in the list of its first child.
 #[derive(Debug, PartialEq, Eq)]
@@ -22,6 +23,29 @@ pub enum FlowPiece<'a> {
 pub struct InlineRun<'a> {
     pub first_index: usize,
     pub members: &'a [Entity],
+}
+
+impl InlineRun<'_> {
+    /// The member that has the [`InlineFlow`](elidex_ecs::InlineFlow) of the run: layout writes
+    /// it there, and the painter reads it there. The first one that is painted with the run; a
+    /// positioned member is painted in its own layer.
+    #[must_use]
+    pub fn key(&self, dom: &EcsDom) -> Option<Entity> {
+        let mut members = self.members.iter().copied();
+        members.find(|&member| !is_positioned(dom, member))
+    }
+}
+
+/// The key of the run that `children` are, or begin with.
+pub(crate) fn run_key(dom: &EcsDom, children: &[Entity]) -> Option<Entity> {
+    let mut pieces = FlowPieces::default();
+    loop {
+        match pieces.next(dom, children)? {
+            FlowPiece::OutOfFlow(_) => {}
+            FlowPiece::Run(run) => return run.key(dom),
+            FlowPiece::Float(..) | FlowPiece::InFlow(..) => return None,
+        }
+    }
 }
 
 /// Goes over a child list whose `display: contents` elements are flattened. It borrows neither
