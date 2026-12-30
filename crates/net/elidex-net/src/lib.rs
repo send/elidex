@@ -273,7 +273,8 @@ pub struct Response {
 }
 
 impl Response {
-    /// Fetch §4.4, HTTP-redirect fetch. A redirect back to the request
+    /// Fetch §4.1, Main fetch, and §4.5, HTTP-redirect fetch.
+    /// A redirect back to the request
     /// origin cannot restore a basic response once the chain is tainted.
     #[must_use]
     pub fn same_origin_chain(
