@@ -12,6 +12,7 @@ keywords = ["browser-engine", "window", "event-loop"]
 categories = ["web-programming"]
 
 [dependencies]
+elidex-stack.workspace = true
 arboard.workspace = true
 bytes.workspace = true
 elidex-api-fetch.workspace = true
@@ -54,6 +55,7 @@ egui-winit.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+elidex-stack = { workspace = true, features = ["fixtures"] }
 static_assertions.workspace = true
 elidex-render = { workspace = true, features = ["fixtures"] }
 elidex-shaping = { path = "../../text/elidex-shaping", features = ["fixtures"] }

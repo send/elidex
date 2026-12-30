@@ -432,6 +432,7 @@ pub(super) fn dom_api_error_to_vm_error(vm: &VmInner, err: DomApiError) -> VmErr
     let wk = &vm.well_known;
     match kind {
         // ECMA exception (call-site coercion failures, etc.)
+        DomApiErrorKind::StackExhausted => VmError::resource_limit(),
         DomApiErrorKind::TypeError => VmError::type_error(message),
         // DOMException variants — `SyntaxError` is a DOMException
         // name (WHATWG DOM §4.7), NOT the ECMA SyntaxError class.

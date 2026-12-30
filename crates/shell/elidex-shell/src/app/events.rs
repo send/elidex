@@ -34,10 +34,7 @@ impl App {
             }
 
             let pipeline = &mut interactive.pipeline;
-            let Some(hit) = pipeline.hit_test(&elidex_layout::HitTestQuery {
-                point: content_pos,
-                scroll: elidex_plugin::Vector::<f32>::ZERO,
-            }) else {
+            let Some(hit) = pipeline.hit_test(content_pos) else {
                 return;
             };
             let hit_entity = hit.entity;
