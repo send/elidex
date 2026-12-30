@@ -102,7 +102,7 @@ impl<'a> RegExpParser<'a> {
     pub(super) fn parse_disjunction(&mut self) -> Result<RegExpNode, RegExpError> {
         // This is the recursive entry for groups and lookarounds. The
         // compiler's stack estimate covers regress, not this parser.
-        if self.validate_core && crate::stack_guard::ensure_stack().is_err() {
+        if self.validate_core && elidex_stack::ensure_stack().is_err() {
             self.limit_reached = true;
             return Err(self.err("Insufficient stack for RegExp validation"));
         }

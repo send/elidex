@@ -233,6 +233,8 @@ pub enum DomApiErrorKind {
     WrongDocumentError,
     /// The node cannot serve as a boundary or has no parent.
     InvalidNodeTypeError,
+    /// A synchronous host call cannot enter the renderer on this stack.
+    StackExhausted,
     /// An unclassified error.
     #[default]
     Other,
@@ -253,6 +255,7 @@ impl fmt::Display for DomApiErrorKind {
             Self::NotSupportedError => f.write_str("NotSupportedError"),
             Self::WrongDocumentError => f.write_str("WrongDocumentError"),
             Self::InvalidNodeTypeError => f.write_str("InvalidNodeTypeError"),
+            Self::StackExhausted => f.write_str("RangeError"),
             Self::Other => f.write_str("Error"),
         }
     }
