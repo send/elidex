@@ -35,6 +35,8 @@ fn loaded(html: &'static str) -> ContentState {
     state
 }
 
+const MAKERS: [fn(&'static str) -> ContentState; 2] = [page, loaded];
+
 /// Runs `script`, then gives the value of `expression` as a string.
 fn after(state: &mut ContentState, script: &str, expression: &str) -> String {
     eval(
@@ -47,7 +49,8 @@ fn after(state: &mut ContentState, script: &str, expression: &str) -> String {
 #[test]
 fn a_relative_base_is_frozen_against_the_url_of_the_response() {
     const HTML: &str = "<!DOCTYPE html><html><head><base href=\"b/\"></head><body></body></html>";
-    for mut state in [page(HTML), loaded(HTML)] {
+    for make in MAKERS {
+        let mut state = make(HTML);
         assert_eq!(after(&mut state, "", X), "https://example.com/old/b/x");
         let push = "history.pushState(null, '', 'https://example.com/new/p')";
         assert_eq!(after(&mut state, push, X), "https://example.com/old/b/x");
@@ -148,7 +151,8 @@ fn a_base_that_was_the_first_does_not_get_its_value_back() {
 #[test]
 fn a_page_without_a_base_follows_its_url() {
     const HTML: &str = "<!DOCTYPE html><html><head></head><body></body></html>";
-    for mut state in [page(HTML), loaded(HTML)] {
+    for make in MAKERS {
+        let mut state = make(HTML);
         assert_eq!(after(&mut state, "", X), "https://example.com/old/x");
         let push = "history.pushState(null, '', 'https://example.com/new/p')";
         assert_eq!(after(&mut state, push, X), "https://example.com/new/x");

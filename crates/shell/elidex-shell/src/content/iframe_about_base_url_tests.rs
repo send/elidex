@@ -227,17 +227,19 @@ fn a_frame_takes_the_base_element_of_the_creator() {
 }
 
 /// A relative `<base href>` of a creator that was loaded from a URL is frozen
-/// against `about:blank`, so its frames take its URL. Changes with the
-/// document-base-url umbrella's PR c2.
+/// against that URL, and its frames take the result.
 #[test]
 fn a_creator_with_a_relative_base_hands_down_its_url() {
     let mut parent = Parent::new("<head><base href='sub/'></head><body></body>");
     parent.append("a", "");
-    assert_eq!(parent.read("a", "document.baseURI"), PARENT);
+    assert_eq!(
+        parent.read("a", "document.baseURI"),
+        "https://parent.example/dir/sub/"
+    );
     parent.append("b", "f.src = 'f.html';");
     assert_eq!(
         sent_requests(&parent.network),
-        ["GET https://parent.example/dir/f.html"]
+        ["GET https://parent.example/dir/sub/f.html"]
     );
 }
 
