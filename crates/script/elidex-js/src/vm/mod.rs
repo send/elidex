@@ -88,6 +88,7 @@ mod ops;
 mod ops_element;
 mod ops_property;
 pub mod pools;
+mod private_elements;
 mod regexp_compile;
 pub(crate) mod resource_limit;
 mod script_table;
@@ -230,6 +231,9 @@ pub(crate) struct VmInner {
     pub(crate) bigints: BigIntPool,
     pub(crate) objects: Vec<Option<Object>>,
     pub(crate) free_objects: Vec<u32>,
+    /// The private elements of objects, indexed like `objects`; shorter than it
+    /// until an element is added to a higher index (`private_elements.rs`).
+    pub(crate) private_elements: Vec<Option<Box<private_elements::PrivateElements>>>,
     pub(crate) compiled_functions: Vec<CompiledFunction>,
     /// One row for each registered script. Rows are never removed.
     pub(crate) scripts: Vec<script_table::ScriptRecord>,

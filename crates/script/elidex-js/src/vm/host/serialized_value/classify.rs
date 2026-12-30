@@ -66,6 +66,7 @@ pub(in crate::vm::host) fn classify(kind: &ObjectKind) -> CloneKind {
         | ObjectKind::NativeFunction(_)
         | ObjectKind::BoundFunction { .. }
         | ObjectKind::ThisEnvironment(..)
+        | ObjectKind::PrivateName { .. }
         | ObjectKind::ReadableStreamStartStep { .. }
         | ObjectKind::ReadableStreamPullStep { .. }
         | ObjectKind::ReadableStreamCancelStep { .. } => CloneKind::Unclonable("Function"),

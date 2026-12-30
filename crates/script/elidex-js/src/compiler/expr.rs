@@ -17,8 +17,8 @@ use super::expr_assign::{compile_assignment, compile_identifier_load};
 use super::expr_class_field::throw_if_suspending_in_field_initializer;
 use super::expr_function::find_func_scope_for_span;
 use super::expr_member::{
-    compile_arguments, compile_call_expr, compile_member_ref, compile_optional_chain, CallSite,
-    ChainUse,
+    compile_arguments, compile_call_expr, compile_member_ref, compile_optional_chain,
+    compile_private_name, CallSite, ChainUse,
 };
 use super::expr_object::compile_object_expr;
 use super::expr_ops::{binary_op_to_opcode, compile_unary_expr, compile_update_expr};
@@ -368,9 +368,8 @@ pub fn compile_expr(
 
         ExprKind::PrivateIn { name, right } => {
             compile_expr(fc, prog, analysis, func_scopes, *right)?;
-            let name_u16 = prog.interner.get(*name);
-            let idx = fc.add_name_u16(name_u16)?;
-            fc.emit_u32(Op::PrivateIn, idx);
+            compile_private_name(fc, prog, analysis, func_scopes, *name)?;
+            fc.emit(Op::PrivateIn);
         }
 
         ExprKind::Class(class) => {

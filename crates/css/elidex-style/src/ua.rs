@@ -274,8 +274,8 @@ fn stylesheet(disabled: bool) -> &'static Stylesheet {
             Origin::UserAgent,
             crate::default_css_property_registry(),
         );
-        for mut rule in html.rules {
-            rule.source_order = u32::try_from(sheet.rules.len()).expect("bounded UA sheet");
+        for mut rule in html.rules().iter().cloned() {
+            rule.source_order = u32::try_from(sheet.rules().len()).expect("bounded UA sheet");
             for selector in &mut rule.selectors {
                 use elidex_css::SelectorComponent::{Child, HtmlNamespace};
                 // Each compound in these HTML rules is joined by a child combinator.
@@ -287,7 +287,7 @@ fn stylesheet(disabled: bool) -> &'static Stylesheet {
                 }
                 parts.push(HtmlNamespace);
             }
-            sheet.insert_style(sheet.rules.len(), rule, &mut next_rule_id);
+            sheet.insert_style(sheet.rules().len(), rule, &mut next_rule_id);
         }
         sheet
     })
@@ -307,7 +307,7 @@ mod tests {
 
     /// Find a rule that matches a tag and has a declaration for the given property.
     fn find_tag_rule<'a>(ss: &'a Stylesheet, tag: &str, property: &str) -> Option<&'a CssRule> {
-        ss.rules.iter().find(|r| {
+        ss.rules().iter().find(|r| {
             r.selectors.iter().any(|sel| {
                 sel.components
                     .iter()
@@ -370,7 +370,7 @@ mod tests {
     #[test]
     fn ua_parses_without_error() {
         let ss = ua_stylesheet();
-        assert!(!ss.rules.is_empty());
+        assert!(!ss.rules().is_empty());
         assert_eq!(ss.origin, Origin::UserAgent);
     }
 
@@ -418,7 +418,7 @@ mod tests {
     fn li_display_list_item() {
         // Find the dedicated `li` rule (not the group rule with display:block).
         let ss = ua_stylesheet();
-        let rule = ss.rules.iter().find(|r| {
+        let rule = ss.rules().iter().find(|r| {
             r.selectors.iter().any(|sel| {
                 sel.components
                     .iter()
@@ -454,7 +454,7 @@ mod tests {
     #[test]
     fn a_link_has_blue_color_and_underline() {
         let ss = ua_stylesheet();
-        let rule = ss.rules.iter().find(|r| {
+        let rule = ss.rules().iter().find(|r| {
             r.selectors.iter().any(|sel| {
                 sel.components
                     .iter()
@@ -477,7 +477,7 @@ mod tests {
     #[test]
     fn a_visited_has_purple_color() {
         let ss = ua_stylesheet();
-        let rule = ss.rules.iter().find(|r| {
+        let rule = ss.rules().iter().find(|r| {
             r.selectors.iter().any(|sel| {
                 sel.components
                     .iter()
@@ -534,7 +534,7 @@ mod tests {
     #[test]
     fn bdo_dir_rtl_rule() {
         let ss = ua_stylesheet();
-        let rule = ss.rules.iter().find(|r| {
+        let rule = ss.rules().iter().find(|r| {
             r.selectors.iter().any(|sel| {
                 sel.components
                     .iter()

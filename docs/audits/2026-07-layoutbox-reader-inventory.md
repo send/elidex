@@ -123,12 +123,14 @@ and keep only the coordinates for assertions. Neither test retains a fragment ac
 
 | file | reader-kind | feeds | CLASS | slice |
 |---|---|---|---|---|
-| `element/layout_query.rs` `get_border_box` | get<&LayoutBox> → `.border_box()` | gBCR, getClientRects fallback, scrollIntoView | pending-migration | C-3b |
+| `element/layout_query.rs` `get_border_box` | get<&LayoutBox> → `.border_box()` | scrollIntoView | pending-migration | C-3b |
 | `element/layout_query.rs` `get_padding_box` | get<&LayoutBox> → `.padding_box()` | scrollW/H | pending-migration | C-3b |
 
 `client*` uses the principal screen fragment and the host viewport for the standards root.
 `offset*` uses screen fragments and the line rectangles, with the first border/padding edges for
-coordinates and the union for dimensions. The `BoxModel` import serves projected fragments.
+coordinates and the union for dimensions. The `BoxModel` imports in `layout_query.rs` and
+`layout_query/rects.rs` serve projected fragments. The latter maps each completed screen fragment's
+border box into viewport coordinates for client rectangles and retains no raw layout references.
 Split block descendants remain open (axis 6). `getClientRects` still has a line source (seed 3).
 
 ### `elidex-a11y` + `elidex-layout` (hit-test) + flex·grid·inline baseline → **C-3c** (3 store readers, 3 migrated)

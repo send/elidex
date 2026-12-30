@@ -65,7 +65,7 @@ impl Stylesheet {
                 url,
                 images: HashMap::new(),
             };
-            for rule in &self.rules {
+            for rule in self.rules() {
                 linked.register(ImageBlock::Rule(rule.rule_id), &rule.declarations);
             }
             for (index, page) in self.page_rules.iter().enumerate() {

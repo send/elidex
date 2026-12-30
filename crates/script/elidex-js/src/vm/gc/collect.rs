@@ -1476,6 +1476,7 @@ impl VmInner {
         let weak = trace_work_list(
             roots.objects,
             roots.upvalues,
+            &self.private_elements,
             #[cfg(feature = "engine")]
             roots.abort_signal_states,
             #[cfg(feature = "engine")]
@@ -1575,6 +1576,7 @@ impl VmInner {
         let live_count = sweep_objects(
             &mut self.objects,
             &mut self.free_objects,
+            &mut self.private_elements,
             &self.gc_object_marks,
         );
         sweep_upvalues(

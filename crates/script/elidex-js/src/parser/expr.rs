@@ -99,7 +99,15 @@ impl Parser<'_> {
                 trailing_comma = Some(comma);
                 break;
             }
-            exprs.push(self.parse_assignment_expression_with(no_in));
+            // The parameter list of an arrow function, and the arguments of
+            // `async(..)`, take a `...` here; the caller checks which it was.
+            exprs.push(
+                if before_paren && matches!(self.at(), TokenKind::Ellipsis) {
+                    self.parse_spread_in_parens()
+                } else {
+                    self.parse_assignment_expression_with(no_in)
+                },
+            );
             if self.check_list_limit(exprs.len(), "sequence expressions") {
                 break;
             }
@@ -118,13 +126,28 @@ impl Parser<'_> {
         (sequence, trailing_comma)
     }
 
+    /// `... element` after a comma inside parentheses
+    /// (CoverParenthesizedExpressionAndArrowParameterList, or the Arguments
+    /// of CoverCallExpressionAndAsyncArrowHead). `...` is no expression of its
+    /// own: every production that allows it reads the token itself.
+    fn parse_spread_in_parens(&mut self) -> NodeId<Expr> {
+        let start = self.span();
+        self.advance();
+        let arg = self.parse_assignment_expression();
+        let end = self.exprs.get(arg).span;
+        self.exprs.alloc(Expr {
+            kind: ExprKind::Spread(arg),
+            span: start.merge(end),
+        })
+    }
+
     // ── Pratt parser core ────────────────────────────────────────────
 
     fn parse_expr_bp(&mut self, min_bp: Bp) -> NodeId<Expr> {
         if !self.enter_recursion() {
             return self.error_expr(self.span());
         }
-        let lhs = self.parse_prefix();
+        let lhs = self.parse_prefix(min_bp);
         // ECMA-262 §13.15: an arrow function is not an operand of an operator.
         if min_bp > Bp::ASSIGN && self.is_arrow_function(lhs) {
             self.reject_arrow_operand(lhs);
@@ -206,7 +229,7 @@ impl Parser<'_> {
     /// Parse a prefix expression (unary, primary, or prefix update).
     #[allow(clippy::too_many_lines)]
     // Single match dispatcher over token/AST variants.
-    fn parse_prefix(&mut self) -> NodeId<Expr> {
+    fn parse_prefix(&mut self, min_bp: Bp) -> NodeId<Expr> {
         let start = self.span();
 
         match *self.at() {
@@ -282,14 +305,25 @@ impl Parser<'_> {
             }
             // S3: yield is a reserved keyword in strict mode; parse as expression in generators
             TokenKind::Keyword(Keyword::Yield) if self.context.in_generator => {
+                // §13.15: a YieldExpression is a whole AssignmentExpression,
+                // so it is not an operand of an operator.
+                if min_bp > Bp::ASSIGN {
+                    self.error(
+                        JsParseErrorKind::UnexpectedToken,
+                        "A 'yield' expression here must be in parentheses".into(),
+                    );
+                }
                 self.parse_yield_expression(start)
             }
             // B5: #x in obj — private field membership test (ES2022)
             TokenKind::PrivateIdentifier(name) => {
                 self.advance();
-                if !self.context.no_in && self.at_keyword(Keyword::In) {
+                // §13.10: `PrivateIdentifier in ShiftExpression` is a
+                // RelationalExpression, so no tighter operator takes it.
+                if min_bp <= Bp::RELATIONAL && !self.context.no_in && self.at_keyword(Keyword::In) {
+                    self.note_private_reference(name, start);
                     self.advance();
-                    let right = self.parse_expr_bp(Bp::RELATIONAL);
+                    let right = self.parse_expr_bp(Bp::SHIFT);
                     let end = self.exprs.get(right).span;
                     self.exprs.alloc(Expr {
                         kind: ExprKind::PrivateIn { name, right },
@@ -302,16 +336,6 @@ impl Parser<'_> {
                     );
                     self.error_expr(start)
                 }
-            }
-            // Spread (in arguments/array context)
-            TokenKind::Ellipsis => {
-                self.advance();
-                let arg = self.parse_assignment_expression_same_in();
-                let end = self.exprs.get(arg).span;
-                self.exprs.alloc(Expr {
-                    kind: ExprKind::Spread(arg),
-                    span: start.merge(end),
-                })
             }
             _ => self.parse_primary_and_suffix(),
         }

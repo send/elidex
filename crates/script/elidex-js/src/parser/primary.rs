@@ -53,6 +53,7 @@ impl Parser<'_> {
                     self.advance();
                     let start = self.exprs.get(expr).span;
                     if let Some((prop, end)) = self.try_parse_dot_property() {
+                        self.check_super_property(expr, &prop, end);
                         expr = self.exprs.alloc(Expr {
                             kind: ExprKind::Member {
                                 object: expr,
@@ -147,6 +148,24 @@ impl Parser<'_> {
         expr
     }
 
+    /// §13.3.7: SuperProperty has no private form.
+    fn check_super_property(
+        &mut self,
+        object: NodeId<Expr>,
+        property: &MemberProp,
+        span: crate::span::Span,
+    ) {
+        if matches!(property, MemberProp::PrivateIdentifier(_))
+            && matches!(self.exprs.get(object).kind, ExprKind::Super)
+        {
+            self.error_at(
+                JsParseErrorKind::UnexpectedToken,
+                "'super' has no private members".into(),
+                span,
+            );
+        }
+    }
+
     /// Parse an optional chain starting from `?.` (already peeked).
     fn parse_optional_chain(&mut self, base: NodeId<Expr>) -> NodeId<Expr> {
         let start = self.exprs.get(base).span;
@@ -211,6 +230,7 @@ impl Parser<'_> {
                 Some((MemberProp::Identifier(name), span))
             }
             TokenKind::PrivateIdentifier(name) => {
+                self.note_private_reference(name, span);
                 self.advance();
                 Some((MemberProp::PrivateIdentifier(name), span))
             }

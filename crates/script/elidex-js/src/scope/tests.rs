@@ -769,14 +769,16 @@ fn computed_class_key_is_visited_in_the_class_scope() {
         assert!(sa.errors.is_empty(), "{member}: {:?}", sa.errors);
         let arrow = sa.scopes.iter().find(|s| s.is_arrow);
         let parent = arrow.expect("the arrow of the key").parent.unwrap();
+        assert_eq!(sa.scopes[parent].kind, ScopeKind::ClassBody, "{member}");
+        let class = sa.scopes[parent].parent.expect("the class scope");
         assert!(
-            sa.scopes[parent]
+            sa.scopes[class]
                 .bindings
                 .iter()
                 .any(|b| r(&out.program, b.name) == "C" && b.kind == BindingKind::Const),
             "{member}"
         );
-        assert_eq!(sa.scopes[parent].kind, ScopeKind::Block, "{member}");
+        assert_eq!(sa.scopes[class].kind, ScopeKind::Block, "{member}");
     }
 }
 

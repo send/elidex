@@ -16,7 +16,7 @@ use crate::arena::NodeId;
 #[allow(clippy::wildcard_imports)]
 // AST module exports 50+ node types used pervasively in scope analysis.
 use crate::ast::*;
-use crate::atom::Atom;
+use crate::atom::{Atom, WellKnownAtoms};
 use crate::error::{JsParseError, JsParseErrorKind, MAX_ERRORS, MAX_NESTING_DEPTH};
 use crate::span::Span;
 
@@ -114,6 +114,11 @@ pub enum ScopeKind {
     /// member's span), the instance fields one per class (keyed by the class's
     /// span).  The computed keys are the function's parameters.
     FieldInitializer,
+    /// The body of a class, keyed by the class's span: it holds the class's
+    /// private names, one new set per evaluation of the class (ECMA-262
+    /// §15.7.14 steps 4-6).  Every element is inside it and the ClassHeritage
+    /// is not.  Not a `var` boundary.
+    ClassBody,
 }
 
 impl ScopeKind {
@@ -171,6 +176,76 @@ pub enum BindingKind {
     /// Not subject to the restriction on `eval`/`arguments` as binding names,
     /// which holds in all code.
     Implicit,
+    /// A private name of a class body.  Its atom starts with `#`, so no
+    /// identifier refers to it.
+    PrivateName {
+        kind: PrivateKind,
+        is_static: bool,
+    },
+    /// The brand of a class body's methods and accessors of one placement
+    /// (ECMA-262 §7.3.28 PrivateMethodOrAccessorAdd): the key of the element
+    /// that an object with them has.
+    PrivateBrand,
+    /// The setter's function of a [`PrivateKind::Pair`].
+    PrivateSetter,
+}
+
+/// What a private name is declared as.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PrivateKind {
+    Field,
+    Method,
+    Getter,
+    Setter,
+    /// A getter and a setter of one name.  `setter` is the atom of the
+    /// [`BindingKind::PrivateSetter`], the setter's function name.
+    Pair {
+        setter: Atom,
+    },
+}
+
+// What a use of a private name loads.  The scope analysis marks captured
+// bindings and the compiler emits loads by these two.
+impl PrivateKind {
+    /// The bindings that hold the functions of the private name `name`: the one
+    /// a read calls or gives, and the one a write calls.
+    #[must_use]
+    pub(crate) fn closures(self, name: Atom) -> [Option<Atom>; 2] {
+        match self {
+            Self::Field => [None, None],
+            Self::Method | Self::Getter => [Some(name), None],
+            Self::Setter => [None, Some(name)],
+            Self::Pair { setter } => [Some(name), Some(setter)],
+        }
+    }
+}
+
+/// The binding that holds the key of the element of the private name `name`: the
+/// name's own for a field, else the brand of its placement.
+#[must_use]
+pub(crate) fn private_key(
+    atoms: &WellKnownAtoms,
+    name: Atom,
+    kind: PrivateKind,
+    is_static: bool,
+) -> Atom {
+    match (kind, is_static) {
+        (PrivateKind::Field, _) => name,
+        (
+            PrivateKind::Method
+            | PrivateKind::Getter
+            | PrivateKind::Setter
+            | PrivateKind::Pair { .. },
+            true,
+        ) => atoms.static_brand,
+        (
+            PrivateKind::Method
+            | PrivateKind::Getter
+            | PrivateKind::Setter
+            | PrivateKind::Pair { .. },
+            false,
+        ) => atoms.instance_brand,
+    }
 }
 
 impl From<VarKind> for BindingKind {
@@ -188,8 +263,7 @@ impl ScopeAnalysis {
     /// nearest one, outward, that declares it (GetIdentifierReference,
     /// ECMA-262 §9.1.2.1).  `None` if no scope does.
     pub(crate) fn binding_scope(&self, name: Atom, scope: usize) -> Option<usize> {
-        std::iter::successors(Some(scope), |&idx| self.scopes[idx].parent)
-            .find(|&idx| self.scopes[idx].binding_index.contains_key(&name))
+        binding_scope(&self.scopes, name, scope)
     }
 
     /// Whether what `scope` declares is in the global environment: it is the
@@ -245,6 +319,13 @@ impl ScopeAnalysis {
         }
         looked_at
     }
+}
+
+/// [`ScopeAnalysis::binding_scope`], also for the walk that is still making
+/// the scopes.
+fn binding_scope(scopes: &[Scope], name: Atom, scope: usize) -> Option<usize> {
+    std::iter::successors(Some(scope), |&idx| scopes[idx].parent)
+        .find(|&idx| scopes[idx].binding_index.contains_key(&name))
 }
 
 /// Analyze scopes of a parsed program.
@@ -394,6 +475,20 @@ impl ScopeState {
         }
     }
 
+    /// Note that the current scope loads the binding `atom` of the class body
+    /// scope `scope`.  All the bindings of that scope are made before any of
+    /// its elements is visited, so the binding is marked at once: a search by
+    /// name from here could find the brand of an inner class.
+    pub(super) fn mark_private_captured(&mut self, scope: usize, atom: Atom) {
+        if self.scope_to_func[scope] == self.scope_to_func[self.current_scope()] {
+            return;
+        }
+        let scope = &mut self.scopes[scope];
+        if let Some(&index) = scope.binding_index.get(&atom) {
+            scope.bindings[index].captured = true;
+        }
+    }
+
     /// Enter a recursive visit level.  Returns false at the maximum depth, in
     /// which case nothing was entered and there is no level to leave, and the
     /// current scope is noted as having an unvisited part.
@@ -514,8 +609,12 @@ impl ScopeState {
                 }
                 // CatchParam only conflicts with existing import
                 BindingKind::CatchParam => existing.kind == BindingKind::Import,
-                // Implicit (e.g. `arguments`) is silently overridden by any explicit binding
-                BindingKind::Implicit => false,
+                // Implicit (e.g. `arguments`) is silently overridden by any explicit binding.
+                // The parser has refused the duplicate private names of §15.7.1.
+                BindingKind::Implicit
+                | BindingKind::PrivateName { .. }
+                | BindingKind::PrivateBrand
+                | BindingKind::PrivateSetter => false,
             };
             if conflict {
                 self.duplicate_binding(prog, name, span);
@@ -619,6 +718,8 @@ impl ScopeState {
     }
 }
 
+#[cfg(test)]
+mod private_name_tests;
 #[cfg(test)]
 mod strictness_tests;
 #[cfg(test)]
