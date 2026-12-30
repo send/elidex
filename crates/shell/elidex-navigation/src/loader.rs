@@ -12,16 +12,25 @@ use elidex_dom_api::{api_base_url, finish_parsed_document, ParserBases};
 use elidex_ecs::{DocumentCspList, EcsDom, Entity, LinkStylesheet};
 use elidex_net::broker::NetworkHandle;
 pub(super) use elidex_net::make_get_request;
-use elidex_net::NetError;
+use elidex_net::{CredentialsMode, NetError, RequestMode};
 #[cfg(test)]
 use elidex_plugin::DomString;
 use elidex_plugin::{CspList, SandboxingFlagSet, SecurityOrigin};
-use elidex_script_element::{response_mime, ScriptOptions};
+use elidex_script_element::{response_mime, CrossOrigin, ScriptOptions};
 use elidex_script_element::{ScriptEncoding, ScriptSchedule, ScriptSource};
 
 use crate::document_scheme::{document_scheme, DocumentScheme};
 use crate::image_requests::load_images;
 use crate::resource::{extract_style_sources, StyleSource};
+
+/// HTML §2.5.1, create a potential-CORS request, steps 1–4.
+pub(crate) fn potential_cors_settings(state: CrossOrigin) -> (RequestMode, CredentialsMode) {
+    match state {
+        CrossOrigin::Missing => (RequestMode::NoCors, CredentialsMode::Include),
+        CrossOrigin::Anonymous => (RequestMode::Cors, CredentialsMode::SameOrigin),
+        CrossOrigin::UseCredentials => (RequestMode::Cors, CredentialsMode::Include),
+    }
+}
 
 /// Outcome of an initial stylesheet fetch, awaiting the document's script runtime.
 pub struct StylesheetCompletion {
@@ -368,50 +377,50 @@ pub fn publish_document(
     for source in extract_style_sources(&dom, document) {
         let StyleSource { href, entity } = &source;
         let base = bases.for_element(&dom, *entity);
-        let loaded =
-            match resolve_and_fetch_text(base, href, network_handle, TextDestination::Style) {
-                Ok(FetchedText {
-                    text: css_text,
-                    url: sheet_url,
-                    ..
-                }) => {
-                    // HTML §4.6.8.23: a successfully fetched stylesheet
-                    // resource becomes the link's associated CSS style
-                    // sheet — store it on the `<link>` entity so the VM
-                    // CSSOM surface (`document.styleSheets` / `link.sheet`)
-                    // can reach it. Failed fetches attach nothing, so
-                    // component presence == associated sheet exists.
-                    // Warn (rather than `let _`) if the attach fails so a
-                    // dropped component — which would make `link.sheet`
-                    // wrongly read null — is not lost silently.
-                    if let Err(e) = dom.world_mut().insert_one(
-                        *entity,
-                        LinkStylesheet {
-                            source: css_text.into(),
-                            href: sheet_url.to_string(),
-                            version: 1,
-                        },
-                    ) {
-                        tracing::warn!(
-                            "Failed to attach loaded stylesheet for {}: {e}",
-                            display_reference(base, href)
-                        );
-                        false
-                    } else {
-                        true
-                    }
-                }
-                // HTML §4.2.4.3: create a link request step 3 returns null,
-                // so default fetch and process stops at step 3 without an event.
-                Err(LoadError::InvalidUrl(_)) => continue,
-                Err(e) => {
+        let destination = TextDestination::Style(source.crossorigin(&dom), origin);
+        let loaded = match resolve_and_fetch_text(base, href, network_handle, destination) {
+            Ok(FetchedText {
+                text: css_text,
+                url: sheet_url,
+                ..
+            }) => {
+                // HTML §4.6.8.23: a successfully fetched stylesheet
+                // resource becomes the link's associated CSS style
+                // sheet — store it on the `<link>` entity so the VM
+                // CSSOM surface (`document.styleSheets` / `link.sheet`)
+                // can reach it. Failed fetches attach nothing, so
+                // component presence == associated sheet exists.
+                // Warn (rather than `let _`) if the attach fails so a
+                // dropped component — which would make `link.sheet`
+                // wrongly read null — is not lost silently.
+                if let Err(e) = dom.world_mut().insert_one(
+                    *entity,
+                    LinkStylesheet {
+                        source: css_text.into(),
+                        href: sheet_url.to_string(),
+                        version: 1,
+                    },
+                ) {
                     tracing::warn!(
-                        "Failed to fetch stylesheet {}: {e}",
+                        "Failed to attach loaded stylesheet for {}: {e}",
                         display_reference(base, href)
                     );
                     false
+                } else {
+                    true
                 }
-            };
+            }
+            // HTML §4.2.4.3: create a link request step 3 returns null,
+            // so default fetch and process stops at step 3 without an event.
+            Err(LoadError::InvalidUrl(_)) => continue,
+            Err(e) => {
+                tracing::warn!(
+                    "Failed to fetch stylesheet {}: {e}",
+                    display_reference(base, href)
+                );
+                false
+            }
+        };
         if let Some(alternate) = source.notification_alternate(&dom) {
             stylesheet_completions.push(StylesheetCompletion {
                 source,
@@ -506,19 +515,7 @@ pub(super) fn is_ok_status(status: u16) -> bool {
     (200..=299).contains(&status)
 }
 
-/// Resolve a potentially relative URL against a base and fetch the response.
-///
-/// Supports `http:`, `https:`, and `data:` schemes.
-fn resolve_and_fetch(
-    base: &url::Url,
-    href: &str,
-    network_handle: &NetworkHandle,
-) -> Result<(elidex_net::Response, url::Url, elidex_net::RequestMode), LoadError> {
-    let resolved = base
-        .join(href)
-        .map_err(|e| LoadError::InvalidUrl(e.to_string()))?;
-    fetch_url(make_get_request(resolved), network_handle)
-}
+mod link;
 
 fn fetch_url(
     request: elidex_net::Request,
@@ -551,7 +548,7 @@ pub(super) fn display_reference(base: &url::Url, reference: &str) -> String {
 
 #[derive(Clone, Copy)]
 enum TextDestination<'a> {
-    Style,
+    Style(CrossOrigin, &'a SecurityOrigin),
     Script(&'a ScriptOptions, &'a SecurityOrigin),
 }
 
@@ -574,7 +571,9 @@ fn resolve_and_fetch_text(
     destination: TextDestination<'_>,
 ) -> Result<FetchedText, LoadError> {
     let (response, request_url, mode) = match destination {
-        TextDestination::Style => resolve_and_fetch(base, href, network_handle)?,
+        TextDestination::Style(state, origin) => {
+            fetch_url(link::request(base, href, state, origin)?, network_handle)?
+        }
         TextDestination::Script(options, origin) => {
             let url = options
                 .resolve(base, href)
@@ -628,3 +627,6 @@ mod resource_wide_tests;
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod link_tests;

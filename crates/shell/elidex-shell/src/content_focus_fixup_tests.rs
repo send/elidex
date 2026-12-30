@@ -370,7 +370,6 @@ fn in_process_iframe_timer_disabled_runs_focus_fixup_with_idle_parent() {
     }
 
     // Pump turns until the child timer has been drained (bounded).
-    let mut last_frame = std::time::Instant::now();
     for _ in 0..10 {
         let pending = super::test_support::in_process_entry(&state)
             .pipeline
@@ -380,7 +379,7 @@ fn in_process_iframe_timer_disabled_runs_focus_fixup_with_idle_parent() {
         if !pending {
             break;
         }
-        assert!(super::event_loop::pump_turn(&mut state, &mut last_frame).is_continue());
+        assert!(super::event_loop::pump_turn(&mut state).is_continue());
     }
 
     assert_eq!(
@@ -412,14 +411,13 @@ fn a_frame_that_needs_an_update_waits_for_the_next_frame() {
     let (mut state, _browser) =
         build_test_content_state(r#"<iframe id=f srcdoc="<p id=p>x</p>"></iframe>"#, "");
     let entity = super::test_support::iframe_entity(&state);
-    let mut last_frame = std::time::Instant::now();
     // Settle: drain whatever the load left pending.
     for _ in 0..3 {
-        assert!(super::event_loop::pump_turn(&mut state, &mut last_frame).is_continue());
+        assert!(super::event_loop::pump_turn(&mut state).is_continue());
     }
     let now = std::time::Instant::now();
     assert_eq!(
-        super::event_loop::idle_wait_timeout(&mut state, last_frame, now),
+        super::event_loop::idle_wait_timeout(&mut state, now),
         super::DEFAULT_POLL_INTERVAL,
         "control: nothing pending => the idle poll interval"
     );
@@ -427,12 +425,12 @@ fn a_frame_that_needs_an_update_waits_for_the_next_frame() {
         super::iframe::IframeHandle::InProcess(ip) => ip.pipeline.update_due = true,
         super::iframe::IframeHandle::OutOfProcess(_) => panic!("expected in-process"),
     }
-    let wait = super::event_loop::idle_wait_timeout(&mut state, last_frame, now);
+    let wait = super::event_loop::idle_wait_timeout(&mut state, now);
     assert!(
         wait > std::time::Duration::ZERO && wait <= super::FRAME_INTERVAL,
         "{wait:?}"
     );
-    assert!(super::event_loop::pump_turn(&mut state, &mut last_frame).is_continue());
+    assert!(super::event_loop::pump_turn(&mut state).is_continue());
     assert!(
         !super::iframe::any_iframe_needs_update(&state),
         "the child rendering update ran this turn"
@@ -464,7 +462,7 @@ fn in_process_iframe_timer_deadline_wakes_idle_wait() {
     let now = deadline.checked_sub(near).expect("instant underflow");
     assert!(near < super::DEFAULT_POLL_INTERVAL);
     assert_eq!(
-        super::event_loop::idle_wait_timeout(&mut state, std::time::Instant::now(), now),
+        super::event_loop::idle_wait_timeout(&mut state, now),
         near,
         "the child deadline must bound the idle wait"
     );
@@ -485,7 +483,7 @@ fn in_process_iframe_far_timer_does_not_extend_idle_wait() {
         .checked_sub(std::time::Duration::from_secs(59))
         .expect("instant underflow");
     assert_eq!(
-        super::event_loop::idle_wait_timeout(&mut state, std::time::Instant::now(), now),
+        super::event_loop::idle_wait_timeout(&mut state, now),
         super::DEFAULT_POLL_INTERVAL,
         "a distant child deadline must not extend the idle wait"
     );
@@ -505,7 +503,7 @@ fn parent_far_timer_does_not_extend_idle_wait() {
         .checked_sub(std::time::Duration::from_secs(59))
         .expect("instant underflow");
     assert_eq!(
-        super::event_loop::idle_wait_timeout(&mut state, std::time::Instant::now(), now),
+        super::event_loop::idle_wait_timeout(&mut state, now),
         super::DEFAULT_POLL_INTERVAL,
         "a distant parent deadline must not extend the idle wait"
     );

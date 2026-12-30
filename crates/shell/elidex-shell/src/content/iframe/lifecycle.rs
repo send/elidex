@@ -360,7 +360,8 @@ fn try_load_iframe_entity(
         return;
     }
     if matches!(request, FrameLoad::Navigate(_)) {
-        // This is outside an update, and script can have changed the box of the frame.
+        // This is before the layout of an update, and script can have changed the box of the
+        // frame.
         state.pipeline.refresh_layout(LayoutEntry::capture());
     }
     let ctx = build_load_context(

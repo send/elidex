@@ -3,7 +3,7 @@
 //! document commits nothing.
 
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use elidex_navigation::TraversalKind;
 use elidex_net::broker::NetworkHandle;
@@ -587,7 +587,7 @@ fn a_storage_change_of_the_click_that_leaves_is_sent_once() {
     );
 
     click(&mut state, "link");
-    let _ = super::event_loop::pump_turn(&mut state, &mut Instant::now());
+    let _ = super::event_loop::pump_turn(&mut state);
 
     assert_eq!(sent(&browser).storage_keys, [Some("key".to_owned())]);
     assert_eq!(stored(&state, "key").as_deref(), Some("value"));

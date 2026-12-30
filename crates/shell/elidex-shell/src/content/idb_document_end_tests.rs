@@ -5,11 +5,9 @@
 //! last one from it. A change that adds a way to replace the document adds the test that
 //! pins this for that way, in the same PR.
 
-use std::rc::Rc;
-use std::time::Instant;
-
 use elidex_indexeddb::IdbBackend;
 use elidex_script_session::HostDriver;
+use std::rc::Rc;
 
 use super::event_loop::pump_turn;
 use super::iframe::rescan_iframes_by_diff;
@@ -58,7 +56,7 @@ fn install(pipeline: &mut PipelineResult, backend: &Rc<IdbBackend>) {
 
 fn turns(state: &mut ContentState) {
     for _ in 0..5 {
-        assert!(pump_turn(state, &mut Instant::now()).is_continue());
+        assert!(pump_turn(state).is_continue());
     }
 }
 

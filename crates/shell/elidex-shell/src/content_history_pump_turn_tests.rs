@@ -76,8 +76,7 @@ fn queued_traversal_applies_before_a_held_direct_navigate() {
             url::Url::parse("https://example.com/a#c").unwrap(),
         ));
 
-    let mut last_frame = std::time::Instant::now();
-    let flow = super::event_loop::pump_turn(&mut state, &mut last_frame);
+    let flow = super::event_loop::pump_turn(&mut state);
     assert!(flow.is_continue(), "a non-shutdown turn continues the loop");
     assert!(
         state.traversal_queue().is_empty(),
@@ -142,13 +141,12 @@ fn popstate_staged_pushstate_applied_with_held_navigate_fresh_and_buffered() {
 
         let held =
             BrowserToContent::Navigate(url::Url::parse("https://example.com/frompop#nav").unwrap());
-        let mut last_frame = std::time::Instant::now();
         let flow = if buffered {
             state.deferred_reentrant_messages.push_back(held);
-            super::event_loop::pump_turn(&mut state, &mut last_frame)
+            super::event_loop::pump_turn(&mut state)
         } else {
             browser.send(held).unwrap();
-            super::event_loop::pump_turn(&mut state, &mut last_frame)
+            super::event_loop::pump_turn(&mut state)
         };
         assert!(
             flow.is_continue(),
@@ -193,8 +191,7 @@ fn queued_shutdown_preempts_the_phase2_apply() {
     drain_browser(&browser);
 
     browser.send(BrowserToContent::Shutdown).unwrap();
-    let mut last_frame = std::time::Instant::now();
-    let flow = super::event_loop::pump_turn(&mut state, &mut last_frame);
+    let flow = super::event_loop::pump_turn(&mut state);
 
     assert!(flow.is_break(), ":49 — a queued Shutdown breaks the pump");
     assert!(
@@ -395,8 +392,7 @@ fn channel_shutdown_preempts_a_buffer_drain_turn() {
     // A Shutdown arrives on the channel while the buffer is non-empty.
     browser.send(BrowserToContent::Shutdown).unwrap();
 
-    let mut last_frame = std::time::Instant::now();
-    let flow = super::event_loop::pump_turn(&mut state, &mut last_frame);
+    let flow = super::event_loop::pump_turn(&mut state);
 
     assert!(
         flow.is_break(),
@@ -441,8 +437,7 @@ fn buffer_drain_preserves_a_probed_non_shutdown_message_in_fifo_order() {
         .send(BrowserToContent::MouseRelease { button: 0 })
         .unwrap();
 
-    let mut last_frame = std::time::Instant::now();
-    let flow = super::event_loop::pump_turn(&mut state, &mut last_frame);
+    let flow = super::event_loop::pump_turn(&mut state);
     assert!(flow.is_continue(), "a non-shutdown turn continues the loop");
 
     // A was delivered (removed from the front); B was probed off the channel and pushed
@@ -490,8 +485,7 @@ fn channel_shutdown_behind_normal_message_still_preempts() {
         .unwrap();
     browser.send(BrowserToContent::Shutdown).unwrap();
 
-    let mut last_frame = std::time::Instant::now();
-    let flow = super::event_loop::pump_turn(&mut state, &mut last_frame);
+    let flow = super::event_loop::pump_turn(&mut state);
 
     assert!(
         flow.is_break(),
@@ -556,8 +550,7 @@ fn buffer_drain_is_bounded_under_channel_flood() {
             .unwrap();
     }
 
-    let mut last_frame = std::time::Instant::now();
-    let flow = super::event_loop::pump_turn(&mut state, &mut last_frame);
+    let flow = super::event_loop::pump_turn(&mut state);
 
     assert!(
         flow.is_continue(),

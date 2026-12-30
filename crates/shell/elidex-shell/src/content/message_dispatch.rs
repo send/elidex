@@ -109,7 +109,7 @@ pub(super) fn handle_message(msg: BrowserToContent, state: &mut ContentState) ->
             let queued = state
                 .pipeline
                 .unload_with_frames(|page| super::iframe::unload_frames(&mut state.iframes, page));
-            super::event_loop::send_queued_for_others(state, queued);
+            super::queued_for_others::send_queued_for_others(state, queued);
             // No turn follows that would write `localStorage` to disk.
             state.web_storage.flush_dirty();
             return false;
@@ -298,7 +298,10 @@ pub(super) fn handle_message(msg: BrowserToContent, state: &mut ContentState) ->
                 // What it was not told while it was hidden.
                 state.pipeline.report_viewport();
             }
-            state.page_changed();
+            // The turn takes the opportunity after this message, so that a frame that is
+            // shown again gets its `resize` here, before its animation events.
+            state.pipeline.update_due = true;
+            state.paint_documents();
             state.send_picture();
         }
 

@@ -50,7 +50,7 @@ fn classic_script_response_filters_preserve_permissive_and_data_cases() {
         &url,
         "data:text/css;charset=windows-1252,%E9",
         &handle,
-        TextDestination::Style,
+        TextDestination::Style(CrossOrigin::Missing, &origin),
     )
     .unwrap();
     assert_eq!(style.text, "�");
@@ -70,7 +70,8 @@ fn classic_script_response_filters_preserve_permissive_and_data_cases() {
         (200, "", true, false),
         (200, "Text/JavaScript; charset=utf-8", true, true),
     ] {
-        let (mut response, _, _) = resolve_and_fetch(&url, "data:,ok", &handle).unwrap();
+        let mut response =
+            elidex_net::data_url::response(&url::Url::parse("data:,ok").unwrap()).unwrap();
         response.status = status;
         response.headers.clear();
         if !mime.is_empty() {

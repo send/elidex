@@ -153,7 +153,6 @@ fn typed_endpoints_are_synchronous_and_redraw_on_tree_changes() {
             &mut state,
             "for (const id of ['p','q','a','b','c','d','e']) window[id] = document.getElementById(id);",
         );
-        let mut frame = std::time::Instant::now();
         let doc = state.pipeline.document;
         for (edit, results, first) in STEPS {
             let expected = results[index];
@@ -195,7 +194,7 @@ fn typed_endpoints_are_synchronous_and_redraw_on_tree_changes() {
                 assert!(state.pipeline.runtime.next_timer_deadline().is_none());
                 assert!(!state.pipeline.runtime.has_pending_scroll());
                 UPDATE_DUE.with(|sample| sample.set(None));
-                assert!(pump_turn_within(&mut state, &mut frame, Duration::ZERO).is_continue());
+                assert!(pump_turn_within(&mut state, Duration::ZERO).is_continue());
                 assert_eq!(UPDATE_DUE.with(std::cell::Cell::get), Some(false));
                 assert_eq!(take_sends(&mut state), 1);
                 assert_eq!(state.pipeline.listed_version, Some(after));
@@ -207,7 +206,7 @@ fn typed_endpoints_are_synchronous_and_redraw_on_tree_changes() {
                 edit == REMOVE,
                 results[1].contains('c'),
             );
-            assert!(pump_turn_within(&mut state, &mut frame, Duration::ZERO).is_continue());
+            assert!(pump_turn_within(&mut state, Duration::ZERO).is_continue());
             assert_eq!(take_sends(&mut state), 0);
         }
     }

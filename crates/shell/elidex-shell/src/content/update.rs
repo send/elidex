@@ -7,12 +7,25 @@ use super::{event_handlers, iframe, ContentState};
 
 impl ContentState {
     /// Update the documents of this thread that need it: the page, then its frames in tree
-    /// order (HTML §8.1.7.3 "update the rendering" step 2). Returns whether one was updated.
-    /// It sends nothing. The caller does ([`Self::send_picture`]), when its other work for
-    /// the message is done.
-    pub(super) fn update_documents(&mut self) -> bool {
-        let page = self.pipeline.needs_update();
-        if page {
+    /// order (HTML §8.1.7.3 "update the rendering" step 2). It sends no
+    /// picture. The caller does ([`Self::send_picture`]), when its other work for the message
+    /// is done.
+    ///
+    /// If this update is a rendering opportunity, the animations of all documents take its
+    /// time and send their events first (step 11), so that style and paint see that time
+    /// and what the listeners changed. A frame that a listener named is navigated before a
+    /// layout observer can remove it.
+    pub(super) fn update_documents(&mut self) {
+        if let Some(now) = self.take_frame_opportunity() {
+            iframe::run_document_frames(self, now);
+            self.hand_on_requests();
+        }
+        self.paint_documents();
+    }
+
+    /// The update without the question whether it is a rendering opportunity.
+    pub(super) fn paint_documents(&mut self) {
+        if self.pipeline.needs_update() {
             self.re_render();
         } else if self.wheel_scrolled {
             self.after_list(false);
@@ -23,7 +36,7 @@ impl ContentState {
         // back the focus that a click in a frame moved. The frame loses its focus here,
         // before its update, so its list in the same message is without it.
         event_handlers::reconcile_focused_iframe(self);
-        iframe::render_frames(self) | page
+        iframe::render_frames(self);
     }
 
     /// The page changed in a way that its version does not show.
@@ -33,7 +46,7 @@ impl ContentState {
     }
 
     /// The update of the page: script gets what is due before the paint, the list is built,
-    /// and [`Self::after_list`] follows. [`Self::update_documents`] is the only caller.
+    /// and [`Self::after_list`] follows. [`Self::paint_documents`] is the only caller.
     ///
     /// Canvas `ImageData` sync is deferred to this point (once per frame)
     /// instead of per-draw-call for efficiency.
