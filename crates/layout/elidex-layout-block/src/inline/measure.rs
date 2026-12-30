@@ -70,9 +70,10 @@ impl MeasureLine {
 /// piece, a piece being a stretch in which layout starts no line: a piece of text
 /// ([`super::StyledRun::pieces`]) or an atomic, and what joins it because it cannot start a
 /// line ([`InlineItem::can_start_line`]). An atomic adds its max-content contribution to a
-/// line and its min-content contribution to its piece; a placeholder adds nothing. The
-/// result's max is floored by its min, and both by zero, at the end and not per item, so a
-/// negative margin takes from its line as it does in layout.
+/// line and its min-content contribution to its piece; a placeholder adds nothing. Both are
+/// floored by zero at the end and not per item, so a negative margin takes from its line as it
+/// does in layout. The max returned is the larger of the widest forced line and the min, which
+/// can be larger where only the lines after a soft break have the indent (CSS Text 3 §8.1).
 ///
 /// A run ends a line. Only the collected line-making items decide whether
 /// that line exists (CSS 2 §9.4.2), including a decorated empty inline.
