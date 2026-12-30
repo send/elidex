@@ -5,6 +5,7 @@ use super::{
     ComputedStyle, Display, EcsDom, ElementSheets, Entity, ResolveContext, ShadowCascade,
     SlotRuleScope, Stylesheet, WalkState,
 };
+use elidex_ecs::{SlotExpansion, StructuralStop};
 
 /// What entering a node does with its style. Everything else about entering is the same for
 /// a pass and for a path, so that both resolve one style.
@@ -12,6 +13,8 @@ trait Visit {
     /// Whether the children of an entered node are asked for.
     const DESCENDS: bool;
     fn dom(&self) -> &EcsDom;
+    /// May renew the slot projections, which are derived from the tree.
+    fn expand(&mut self, slot: Entity) -> Result<Option<SlotExpansion>, StructuralStop>;
     /// The style that children inherit, and their font context.
     fn style(
         &mut self,
@@ -31,6 +34,9 @@ impl Visit for Publish<'_> {
     fn dom(&self) -> &EcsDom {
         self.0
     }
+    fn expand(&mut self, slot: Entity) -> Result<Option<SlotExpansion>, StructuralStop> {
+        self.0.slot_expansion(slot)
+    }
     fn style(
         &mut self,
         entity: Entity,
@@ -43,12 +49,15 @@ impl Visit for Publish<'_> {
     }
 }
 
-struct Resolve<'d>(&'d EcsDom);
+struct Resolve<'d>(&'d mut EcsDom);
 
 impl Visit for Resolve<'_> {
     const DESCENDS: bool = false;
     fn dom(&self) -> &EcsDom {
         self.0
+    }
+    fn expand(&mut self, slot: Entity) -> Result<Option<SlotExpansion>, StructuralStop> {
+        self.0.slot_expansion(slot)
     }
     fn style(
         &mut self,
@@ -157,14 +166,14 @@ pub(crate) fn walk_tree(
 }
 
 /// Resolve the styles of `path`, which leads from the document to an element along the flat
-/// tree, without writing any. `None` where the walk could not enter a node.
+/// tree, without writing any of them. `None` where the walk could not enter a node.
 ///
 /// Each is the one that [`walk_tree`] gives to the node, because a node takes its context from
 /// the frames above it, but for two things that the walk carries from node to node: the limit
 /// on the CSS of all shadow trees together, which here counts the trees on the path only, and
 /// in a damaged tree whether an earlier node of a slot could be entered.
 pub(crate) fn resolve_path(
-    dom: &EcsDom,
+    dom: &mut EcsDom,
     path: impl Iterator<Item = Entity>,
     sheets: ElementSheets<'_>,
     parent: &ComputedStyle,
@@ -264,7 +273,7 @@ fn enter<V: Visit>(
         let shadow = stack[index].shadow();
         // Reacquire after pseudo generation. A failed child cuts off origins
         // for later siblings, but the expansion status applies only on exit.
-        match dom.slot_expansion(entity) {
+        match visit.expand(entity) {
             Ok(Some(step)) if step.origin.root == shadow.root => {
                 frame.forwarding = origins + 1;
                 if !step.origin.fallback {

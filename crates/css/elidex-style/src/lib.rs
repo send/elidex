@@ -550,7 +550,6 @@ pub fn resolve_style_path(
         return None;
     }
     dom.prepare_slot_projections();
-    let dom = &*dom;
     let document = dom.document_root()?;
     let mut path = vec![target];
     while path[path.len() - 1] != document {
