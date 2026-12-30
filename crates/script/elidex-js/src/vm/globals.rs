@@ -533,6 +533,15 @@ impl VmInner {
             // matter relative to each other or to crypto.
             self.register_websocket_global();
             self.register_event_source_global();
+            #[cfg(feature = "compat-webapi")]
+            if self.installs(elidex_plugin::WebApiSpecLevel::Legacy)
+                && !matches!(
+                    self.global_scope_kind,
+                    GlobalScopeKind::ServiceWorker { .. }
+                )
+            {
+                self.register_xhr();
+            }
         }
 
         // Window.prototype — prototype for the `globalThis` `HostObject`

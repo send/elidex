@@ -66,6 +66,8 @@ use elidex_script_session::{TargetOrigin, WindowMessage};
 /// the caller synchronously.
 #[derive(Clone, Debug)]
 pub(crate) enum PendingTask {
+    #[cfg(feature = "compat-webapi")]
+    Xhr(super::xhr::Task),
     /// Selection API §6.2.1 document task.
     #[cfg(feature = "engine")]
     SelectionChange(elidex_ecs::Entity),
@@ -210,6 +212,10 @@ impl TaskTurn {
     fn defers(self, task: &PendingTask, selectionchange_count: u8) -> bool {
         if !matches!(self, Self::Draining | Self::Notifying) {
             return false;
+        }
+        #[cfg(feature = "engine")]
+        if matches!(task, PendingTask::ScriptError(_)) {
+            return true;
         }
         #[cfg(feature = "engine")]
         if matches!(task, PendingTask::SelectionChange(_)) {
@@ -422,6 +428,8 @@ impl VmInner {
     #[allow(clippy::needless_pass_by_value)] // task is destructured then dropped; ownership matches a one-shot run
     fn execute_task(&mut self, task: PendingTask) {
         match task {
+            #[cfg(feature = "compat-webapi")]
+            PendingTask::Xhr(task) => self.run_xhr_task(task),
             PendingTask::PostMessage {
                 target_origin,
                 target_window_id,

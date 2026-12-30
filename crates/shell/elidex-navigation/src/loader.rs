@@ -10,10 +10,12 @@ use std::fmt;
 
 use elidex_ecs::{EcsDom, Entity, LinkStylesheet};
 use elidex_net::broker::NetworkHandle;
+pub(super) use elidex_net::make_get_request;
 use elidex_net::NetError;
 #[cfg(test)]
 use elidex_plugin::DomString;
 use elidex_plugin::{SandboxingFlagSet, SecurityOrigin};
+use elidex_script_element::{response_mime, ScriptOptions};
 use elidex_script_element::{ScriptEncoding, ScriptSchedule, ScriptSource};
 
 use crate::document_scheme::{document_scheme, DocumentScheme};
@@ -53,7 +55,7 @@ fn resolve_scripts(
     document: Entity,
     scripts: &[Entity],
     sandbox_flags: SandboxingFlagSet,
-    mut fetch: impl FnMut(&str, ScriptEncoding) -> Option<(ScriptResult, bool)>,
+    mut fetch: impl FnMut(&str, &ScriptOptions) -> Option<(ScriptResult, bool)>,
 ) -> Vec<ResolvedScript> {
     let mut resolved = Vec::new();
     let mut deferred = Vec::new();
@@ -69,8 +71,8 @@ fn resolve_scripts(
             ScriptSource::External(src, _) if src.is_empty() => {
                 (ScriptResult::PreparationError, false)
             }
-            ScriptSource::External(src, encoding) => {
-                let Some(result) = fetch(&src.to_scalar(), encoding) else {
+            ScriptSource::External(src, options) => {
+                let Some(result) = fetch(&src.to_scalar(), &options) else {
                     continue;
                 };
                 result
@@ -159,17 +161,6 @@ impl std::error::Error for LoadError {
 impl From<NetError> for LoadError {
     fn from(err: NetError) -> Self {
         Self::Network(err)
-    }
-}
-
-/// Create a GET request with no headers or body for the given URL.
-pub(super) fn make_get_request(url: url::Url) -> elidex_net::Request {
-    elidex_net::Request {
-        method: "GET".to_string(),
-        url,
-        headers: Vec::new(),
-        body: bytes::Bytes::new(),
-        ..Default::default()
     }
 }
 
@@ -374,11 +365,11 @@ pub fn publish_document(
         document,
         &parse_result.scripts,
         sandbox_flags,
-        |src, encoding| match resolve_and_fetch_text(
+        |src, options| match resolve_and_fetch_text(
             &response.url,
             src,
             network_handle,
-            TextDestination::Script(encoding, origin),
+            TextDestination::Script(options, origin),
         ) {
             Ok(script) => Some((
                 ScriptResult::External(script.text.into()),
@@ -463,25 +454,21 @@ fn resolve_and_fetch(
     let resolved = base
         .join(href)
         .map_err(|e| LoadError::InvalidUrl(e.to_string()))?;
+    fetch_url(make_get_request(resolved), network_handle)
+}
+
+fn fetch_url(
+    request: elidex_net::Request,
+    network_handle: &NetworkHandle,
+) -> Result<(elidex_net::Response, url::Url, elidex_net::RequestMode), LoadError> {
+    let resolved = request.url.clone();
     if resolved.scheme() == "data" {
-        let parsed = elidex_net::data_url::parse_data_url(&resolved)?;
         return Ok((
-            elidex_net::Response {
-                status: 200,
-                headers: vec![("content-type".into(), parsed.media_type)],
-                body: parsed.body,
-                url: resolved.clone(),
-                version: elidex_net::HttpVersion::H1,
-                url_list: vec![resolved.clone()],
-                encoded_size: None,
-                status_message: std::borrow::Cow::Borrowed(&[]),
-                is_redirect_tainted: false,
-            },
+            elidex_net::data_url::response(&resolved)?,
             resolved,
             elidex_net::RequestMode::NoCors,
         ));
     }
-    let request = make_get_request(resolved.clone());
     let mode = request.mode;
     network_handle
         .fetch_blocking(request)
@@ -499,45 +486,16 @@ pub(super) fn display_reference(base: &url::Url, reference: &str) -> String {
     )
 }
 
-fn response_mime(headers: &[(String, String)]) -> Option<elidex_plugin::MimeType> {
-    elidex_plugin::MimeType::extract(
-        headers
-            .iter()
-            .filter(|(name, _)| name.eq_ignore_ascii_case("content-type"))
-            .map(|(_, value)| value),
-    )
-}
-
 #[derive(Clone, Copy)]
 enum TextDestination<'a> {
     Style,
-    Script(ScriptEncoding, &'a SecurityOrigin),
+    Script(&'a ScriptOptions, &'a SecurityOrigin),
 }
 
 struct FetchedText {
     text: String,
     url: url::Url,
     muted_errors: bool,
-}
-
-/// Fetch §4.1 steps 20 and 22, §2.10 and §3.6.1. A 200 response with
-/// zero bytes still has a body, unlike a response with a null body status.
-fn blocked_script(response: &elidex_net::Response, mime: Option<&elidex_plugin::MimeType>) -> bool {
-    if matches!(response.status, 204 | 205) {
-        return true;
-    }
-    let essence = mime.map_or("", elidex_plugin::MimeType::essence);
-    let nosniff = response
-        .headers
-        .iter()
-        .find(|(name, _)| name.eq_ignore_ascii_case("x-content-type-options"))
-        .and_then(|(_, value)| elidex_api_fetch::split_header_value(value).next())
-        .is_some_and(|v| v.eq_ignore_ascii_case("nosniff"));
-    (nosniff && !elidex_api_fetch::is_javascript_mime_essence(essence))
-        || essence == "text/csv"
-        || ["image/", "audio/", "video/"]
-            .iter()
-            .any(|prefix| essence.starts_with(prefix))
 }
 
 /// Resolve a potentially relative URL against a base and fetch its text
@@ -552,7 +510,15 @@ fn resolve_and_fetch_text(
     network_handle: &NetworkHandle,
     destination: TextDestination<'_>,
 ) -> Result<FetchedText, LoadError> {
-    let (response, request_url, mode) = resolve_and_fetch(base, href, network_handle)?;
+    let (response, request_url, mode) = match destination {
+        TextDestination::Style => resolve_and_fetch(base, href, network_handle)?,
+        TextDestination::Script(options, _) => {
+            let url = options
+                .resolve(base, href)
+                .map_err(|e| LoadError::InvalidUrl(e.to_string()))?;
+            fetch_url(options.request(url), network_handle)?
+        }
+    };
     // HTML §8.1.4.2 fetch a classic script, step 5.2, and §4.2.4.3
     // default fetch and process the linked resource, step 6.2.
     if !is_ok_status(response.status) {
@@ -562,19 +528,16 @@ fn resolve_and_fetch_text(
         )
         .into());
     }
-    if let TextDestination::Script(encoding, origin) = destination {
-        let mime = response_mime(&response.headers);
-        if blocked_script(&response, mime.as_ref()) {
-            return Err(NetError::new(
+    if let TextDestination::Script(options, origin) = destination {
+        let text = options.decode(&response).ok_or_else(|| {
+            NetError::new(
                 elidex_net::NetErrorKind::Other,
                 "unusable classic script response",
             )
-            .into());
-        }
-        let charset = mime.as_ref().and_then(|m| m.parameter("charset"));
+        })?;
         return Ok(FetchedText {
             muted_errors: response.is_cors_cross_origin(origin, &request_url, mode),
-            text: encoding.decode(&response.body, charset),
+            text,
             url: response.url,
         });
     }

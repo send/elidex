@@ -8,6 +8,7 @@
 // aliasing itself (only miri does).
 #![forbid(unsafe_code)]
 
+pub mod column;
 mod components;
 pub mod containing_box;
 mod dom;
@@ -62,9 +63,9 @@ pub use dom::equality::{
 pub use dom::shadow::{ShadowAttachError, ShadowInit, SlotAssignError};
 pub use dom::{
     layout_output_types, AdoptedContents, AttributeWrite, CloneScope, CreationCause,
-    DespawnCapture, DispatcherTake, EcsDom, FragmentInsertion, FragmentView, LayoutOutput,
-    MutationDispatcher, MutationEvent, NewNodeOwner, Placement, ScreenGeometry, SinceLayout,
-    SlotExpansion, SlotOrigin, StructuralStop, StyleOutput, SummarySlots, SweepCounts,
+    DespawnCapture, DispatcherTake, EcsDom, ElementNameQuery, FragmentInsertion, FragmentView,
+    LayoutOutput, MutationDispatcher, MutationEvent, NewNodeOwner, Placement, ScreenGeometry,
+    SinceLayout, SlotExpansion, SlotOrigin, StructuralStop, StyleOutput, SummarySlots, SweepCounts,
     TemplateContentsWalk, WorldBinding, MAX_ANCESTOR_DEPTH, TRANSIENT_ACTIVATION_DURATION,
 };
 pub use fragment_tree::{BoxFragment, FragmentContent, FragmentId, FragmentNode, FragmentTree};

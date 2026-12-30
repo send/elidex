@@ -62,6 +62,10 @@
 
 mod delivery;
 mod dispatch;
+#[cfg(feature = "compat-webapi")]
+pub(super) use delivery::FilteredResponse;
+#[cfg(feature = "compat-webapi")]
+pub(super) use dispatch::prepare_delivery;
 mod response_install;
 
 pub(super) use delivery::filter_reply;
@@ -73,13 +77,17 @@ use super::super::value::{JsValue, NativeContext, VmError};
 use super::super::VmInner;
 use super::blob::reject_promise_sync;
 use super::request_response::{prepare_request, Operation};
-use dispatch::{build_net_request, submit};
+use dispatch::build_net_request;
+pub(super) use dispatch::submit;
 use elidex_dom_api::abort::AbortSignalGraph;
 
-/// The receiver of a classified, filtered broker reply.
+/// The receiver determines how to filter the broker reply.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum FetchDestination {
+    Script(elidex_ecs::Entity),
     Promise(super::super::value::ObjectId),
+    #[cfg(feature = "compat-webapi")]
+    Xhr(super::xhr::Route),
 }
 
 // ---------------------------------------------------------------------------

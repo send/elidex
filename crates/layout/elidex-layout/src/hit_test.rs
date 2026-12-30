@@ -4,7 +4,7 @@
 //! higher z-index elements are hit first. Within each layer,
 //! later DOM-order entities win (painter's order = front-most).
 
-use elidex_ecs::containing_box::containing_nodes;
+use elidex_ecs::containing_box::{containing_nodes, perspective_for_child};
 use elidex_ecs::{EcsDom, Entity};
 use elidex_layout_block::column_effects::{
     is_clipped_away, overflow_clip, point_in_drawn, BoxEffects, ColumnEffects, InColumns,
@@ -143,7 +143,7 @@ fn hit_test_subtree(
     let point = query.point_in(ctx.in_fixed);
     pass.missed.extend(part.clips_without(outside, point));
     ctx.cumulative = part.matrix(outside);
-    ctx.perspective = part.perspective;
+    ctx.perspective = part.child_perspective(&ctx.perspective);
     if part.is_open {
         let columns = columns.map(|columns| (columns, (outside, missed)));
         hit_test_box(dom, entity, query, pass, depth, ctx, columns);
@@ -337,31 +337,35 @@ fn hit_test_sc_layers(
     let parent_display = elidex_layout_block::try_get_style(dom, entity).map(|s| s.display);
     let layers = collect_sc_participants(dom, &children, parent_display);
 
+    let child_context = |child| TransformContext {
+        perspective: perspective_for_child(dom, entity, child, ctx.perspective),
+        ..ctx
+    };
     // Layer 2: negative z (z ascending → last wins for same z).
     for &child in &layers.negative_z {
-        hit_test_subtree(dom, child, query, pass, depth + 1, ctx);
+        hit_test_subtree(dom, child, query, pass, depth + 1, child_context(child));
     }
     // Layer 3: in-flow blocks.
     for &child in &layers.in_flow_blocks {
-        hit_test_subtree(dom, child, query, pass, depth + 1, ctx);
+        hit_test_subtree(dom, child, query, pass, depth + 1, child_context(child));
     }
     // Layer 4: floats.
     for &child in &layers.floats {
-        hit_test_subtree(dom, child, query, pass, depth + 1, ctx);
+        hit_test_subtree(dom, child, query, pass, depth + 1, child_context(child));
     }
     // Layer 5: inline (DOM order, non-positioned).
     for &child in &children {
         if !is_positioned(dom, child) && !is_block_or_float(dom, child) {
-            hit_test_subtree(dom, child, query, pass, depth + 1, ctx);
+            hit_test_subtree(dom, child, query, pass, depth + 1, child_context(child));
         }
     }
     // Layer 6: collection already interleaves auto and zero in box order.
     for &child in &layers.layer6 {
-        hit_test_subtree(dom, child, query, pass, depth + 1, ctx);
+        hit_test_subtree(dom, child, query, pass, depth + 1, child_context(child));
     }
     // Layer 7: positive z (z ascending).
     for &child in &layers.positive_z {
-        hit_test_subtree(dom, child, query, pass, depth + 1, ctx);
+        hit_test_subtree(dom, child, query, pass, depth + 1, child_context(child));
     }
 }
 

@@ -4,7 +4,10 @@
 //! and continuations after cancelling the active transfer.
 
 mod request;
+mod response;
+pub use response::ResponseValue;
 mod transfer;
+pub use request::Body;
 pub use request::{Global, Headers, Open, Request};
 use transfer::Flight;
 pub use transfer::Timer;
@@ -79,7 +82,6 @@ pub enum Action {
     Start {
         id: u64,
         request: Request,
-        timer: Option<Timer>,
     },
     /// Cancel any timer together with its controller.
     Stop(u64),
@@ -132,19 +134,28 @@ impl Step {
     }
 }
 
+#[derive(Debug)]
+struct CurrentResponse {
+    metadata: Response,
+    null_body: bool,
+}
+
 #[derive(Debug, Default)]
 pub struct Machine {
     state: State,
     generation: u64,
     request: Option<Request>,
     header_bytes: usize,
+    header_index: std::collections::HashMap<String, usize>,
     credentials: bool,
     timeout: u32,
     controller: Option<u64>,
     sending: bool,
     timed_out: bool,
     flights: Vec<Flight>,
-    response: Option<Response>,
+    response: Option<CurrentResponse>,
+    response_type: &'static str,
+    override_mime: Option<elidex_plugin::MimeType>,
     received: Vec<u8>,
     // Tests inject usize::MAX to exercise actual try_reserve failures.
     #[cfg(test)]
@@ -182,7 +193,7 @@ impl Machine {
     }
     #[must_use]
     pub fn response(&self) -> Option<&Response> {
-        self.response.as_ref()
+        self.response.as_ref().map(|current| &current.metadata)
     }
     #[must_use]
     pub fn received(&self) -> &[u8] {
@@ -210,14 +221,33 @@ impl Machine {
         &mut self,
         extract: impl FnOnce() -> Result<Option<Vec<u8>>, E>,
     ) -> Result<Step, E> {
+        self.send_body(|| {
+            extract().map(|body| {
+                body.map(|bytes| Body {
+                    bytes,
+                    content_type: None,
+                    text: false,
+                })
+            })
+        })
+    }
+
+    /// XHR §3.5.6 steps 1–4 precede loadstart and any reentrancy.
+    pub fn send_body<E: From<Error>>(
+        &mut self,
+        extract: impl FnOnce() -> Result<Option<Body>, E>,
+    ) -> Result<Step, E> {
         let credentials = self.credentials;
         let request = self.editable()?;
         if !matches!(request.method.as_str(), "GET" | "HEAD") {
-            request.body = extract()?;
+            if let Some(body) = extract()? {
+                request.apply_body(body);
+            }
         }
         request.with_credentials = credentials;
         // XHR §3.5.6 step 6 fixes req before loadstart can reenter.
         let request = self.request.take().ok_or(Error::InvalidState)?;
+        self.header_index.clear();
         self.timed_out = false;
         self.sending = true;
         Ok(Step::event(

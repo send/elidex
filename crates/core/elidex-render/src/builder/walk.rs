@@ -1,6 +1,6 @@
 //! Pre-order tree walk for display list building.
 
-use elidex_ecs::containing_box::owns_positioned_descendants;
+use elidex_ecs::containing_box::{owns_positioned_descendants, perspective_for_child};
 use elidex_ecs::{EcsDom, Entity, FragmentContent, ListItemMarker, MAX_ANCESTOR_DEPTH};
 use elidex_form::FormControlState;
 use elidex_layout_block::column_effects::{
@@ -626,17 +626,17 @@ fn paint_stacking_context_layers(
 
     // Layer 2: negative z stacking contexts (z ascending).
     for &child in &layers.negative_z {
-        walk_child_with_fixed_check(ctx, child, depth, child_perspective, in_transform);
+        walk_child_with_fixed_check(ctx, entity, child, depth, child_perspective, in_transform);
     }
 
     // Layer 3: in-flow non-positioned blocks (DOM order).
     for &child in &layers.in_flow_blocks {
-        walk_child_with_fixed_check(ctx, child, depth, child_perspective, in_transform);
+        walk_child_with_fixed_check(ctx, entity, child, depth, child_perspective, in_transform);
     }
 
     // Layer 4: non-positioned floats (DOM order).
     for &child in &layers.floats {
-        walk_child_with_fixed_check(ctx, child, depth, child_perspective, in_transform);
+        walk_child_with_fixed_check(ctx, entity, child, depth, child_perspective, in_transform);
     }
 
     // Layer 5: inline content (DOM order, positioned excluded).
@@ -693,12 +693,12 @@ fn paint_stacking_context_layers(
 
     // Layer 6: collection already interleaves auto and zero in box order.
     for &child in &layers.layer6 {
-        walk_child_with_fixed_check(ctx, child, depth, child_perspective, in_transform);
+        walk_child_with_fixed_check(ctx, entity, child, depth, child_perspective, in_transform);
     }
 
     // Layer 7: positive z stacking contexts (z ascending).
     for &child in &layers.positive_z {
-        walk_child_with_fixed_check(ctx, child, depth, child_perspective, in_transform);
+        walk_child_with_fixed_check(ctx, entity, child, depth, child_perspective, in_transform);
     }
 }
 
@@ -806,6 +806,7 @@ pub(crate) fn is_block_child(dom: &EcsDom, entity: Entity) -> bool {
 /// and `walk()` never early-returns after the Pop has been emitted.
 fn walk_child_with_fixed_check(
     ctx: &mut PaintContext,
+    source: Entity,
     child: Entity,
     depth: usize,
     child_perspective: &Perspective,
@@ -819,7 +820,8 @@ fn walk_child_with_fixed_check(
     // In a viewport-fixed box the scroll offset is closed already, so a fixed box in it does
     // not close it again.
     let in_transform = in_transform || is_fixed_vp;
-    ctx.paint_child(child, child_perspective, |ctx, perspective, columns| {
+    let perspective = perspective_for_child(ctx.dom, source, child, *child_perspective);
+    ctx.paint_child(child, &perspective, |ctx, perspective, columns| {
         let left = match position {
             Position::Absolute | Position::Fixed => ctx.leave_clips(child, position),
             _ => Vec::new(),

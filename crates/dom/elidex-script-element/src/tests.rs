@@ -177,7 +177,13 @@ fn attributes_choose_when_an_external_script_runs() {
         let prepared = prepare_parsed(&all, "ignored").0.unwrap();
         assert_eq!(
             prepared.source,
-            ScriptSource::External("a.js".into(), crate::ScriptEncoding::default())
+            ScriptSource::External(
+                "a.js".into(),
+                Box::new(crate::ScriptOptions {
+                    parser_inserted: true,
+                    ..Default::default()
+                })
+            )
         );
         prepared.schedule
     };
@@ -190,7 +196,13 @@ fn attributes_choose_when_an_external_script_runs() {
     );
     assert_eq!(
         prepare_parsed(&[("src", "")], "x").0.unwrap().source,
-        ScriptSource::External("".into(), crate::ScriptEncoding::default())
+        ScriptSource::External(
+            "".into(),
+            Box::new(crate::ScriptOptions {
+                parser_inserted: true,
+                ..Default::default()
+            })
+        )
     );
     // `defer` has no effect on an inline script.
     assert_eq!(
@@ -208,12 +220,7 @@ fn svg_script_takes_its_source_from_href() {
             .unwrap();
         prepare(&mut dom, script, Some(document), UNSANDBOXED).map(|script| script.source)
     };
-    let external = |url: &str| {
-        Some(ScriptSource::External(
-            url.into(),
-            crate::ScriptEncoding::default(),
-        ))
-    };
+    let external = |url: &str| Some(ScriptSource::External(url.into(), Box::default()));
     assert_eq!(prepare_svg(&[("href", "a.js")]), external("a.js"));
     assert_eq!(prepare_svg(&[("xlink:href", "b.js")]), external("b.js"));
     assert_eq!(
@@ -277,6 +284,12 @@ fn current_script_restores_the_outer_element_after_a_nested_script() {
                 .execute(self);
                 self.log.push(current_script(&self.dom, document));
             }
+        }
+        fn base_url(&self) -> url::Url {
+            unreachable!()
+        }
+        fn fetch_script(&mut self, _: Entity, _: elidex_net::Request) {
+            unreachable!()
         }
         fn queue_error(&mut self, _: Entity) {
             panic!("inline script task")
@@ -372,6 +385,12 @@ fn insertion_walk_cost_tracks_depth_width_and_surviving_child_text() {
         fn run_classic(&mut self, _: crate::ClassicScript<'_>) {
             panic!("inert type")
         }
+        fn base_url(&self) -> url::Url {
+            unreachable!()
+        }
+        fn fetch_script(&mut self, _: Entity, _: elidex_net::Request) {
+            unreachable!()
+        }
         fn queue_error(&mut self, _: Entity) {
             panic!("unexpected task")
         }
@@ -444,4 +463,56 @@ fn insertion_walk_cost_tracks_depth_width_and_surviving_child_text() {
     assert_eq!(VISITS.take(), 0);
     // Each removal checks the parent. The exit and prepare each check it once more.
     assert_eq!(EcsDom::take_walk_counts_fixture(), (N + 2, N + 1, 2 * N));
+}
+
+#[test]
+fn script_options_and_query_encoding_are_fixed_at_preparation() {
+    for parser_inserted in [true, false] {
+        let (mut dom, document, entity) = script(
+            &[
+                ("src", "?あ"),
+                ("nonce", "n"),
+                ("charset", "utf-8"),
+                ("crossorigin", "USE-credentials"),
+                ("integrity", "digest"),
+                ("referrerpolicy", "origin"),
+                ("fetchpriority", "high"),
+            ],
+            "",
+        );
+        if parser_inserted {
+            set(&mut dom, entity, ScriptState::parsed_in(document));
+        }
+        crate::ScriptEncoding::set_document(&mut dom, document, "Shift_JIS");
+        let ScriptSource::External(src, options) =
+            prepare(&mut dom, entity, Some(document), UNSANDBOXED)
+                .unwrap()
+                .source
+        else {
+            panic!()
+        };
+        for name in [
+            "nonce",
+            "charset",
+            "crossorigin",
+            "integrity",
+            "referrerpolicy",
+            "fetchpriority",
+        ] {
+            dom.remove_attribute(entity, name);
+        }
+        crate::ScriptEncoding::set_document(&mut dom, document, "utf-8");
+        let base = url::Url::parse("https://example.test/").unwrap();
+        assert_eq!(
+            options.resolve(&base, &src.to_scalar()).unwrap().query(),
+            Some("%82%A0")
+        );
+        assert_eq!(options.encoding, crate::ScriptEncoding::default());
+        assert_eq!(options.nonce, "n");
+        assert_eq!(options.crossorigin, crate::CrossOrigin::UseCredentials);
+        assert_eq!(options.integrity, "digest");
+        assert_eq!(options.referrer_policy, "origin");
+        assert_eq!(options.fetch_priority, "high");
+        assert_eq!(options.parser_inserted, parser_inserted);
+    }
 }

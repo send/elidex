@@ -449,6 +449,8 @@ impl Vm {
                 websocket_prototype: None,
                 #[cfg(feature = "engine")]
                 event_source_prototype: None,
+                #[cfg(all(feature = "engine", feature = "compat-webapi"))]
+                xhr: super::host::xhr::Registry::default(),
                 #[cfg(feature = "engine")]
                 screen_prototype: None,
                 #[cfg(feature = "engine")]
@@ -932,6 +934,7 @@ impl Vm {
                 timer_queue: BinaryHeap::new(),
                 current_timer: None,
                 next_timer_id: 1,
+                timer_order: 0,
                 active_timer_ids: HashSet::new(),
                 cancelled_timers: HashSet::new(),
                 #[cfg(feature = "engine")]
