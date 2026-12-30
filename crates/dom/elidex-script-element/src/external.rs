@@ -104,8 +104,8 @@ impl ScriptOptions {
     }
 
     /// HTML §8.1.4.2 and §2.5.4. Both paths use the preparation document's origin.
-    /// For a missing attribute keep the existing SameOrigin credential limit
-    /// pending X47. HTML #create-a-potential-cors-request step 3 uses Include.
+    /// Without `crossorigin`, classic scripts use `SameOrigin` pending X47.
+    /// HTML #create-a-potential-cors-request step 3 specifies `Include`.
     #[must_use]
     pub fn request(&self, url: Url, origin: &elidex_plugin::SecurityOrigin) -> elidex_net::Request {
         use elidex_net::{CredentialsMode, RequestMode};
