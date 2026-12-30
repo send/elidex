@@ -26,6 +26,7 @@ use std::sync::Arc;
 
 #[derive(Clone)]
 pub(super) struct Screen {
+    pub(super) entry: elidex_layout::LayoutEntry,
     pub document: Entity,
     pub(super) base: url::Url,
     pub registry: Arc<CssPropertyRegistry>,
@@ -38,6 +39,7 @@ pub(super) struct Screen {
 impl From<&PipelineResult> for Screen {
     fn from(page: &PipelineResult) -> Self {
         Self {
+            entry: elidex_layout::LayoutEntry::capture(),
             document: page.document,
             base: page.api_base_url(),
             registry: Arc::clone(&page.registry),
@@ -188,7 +190,7 @@ impl Published {
     /// and its row in [`Inputs`] compares it. Its pixels are read only by the paint.
     fn layout_inputs_hold(&self, dom: &EcsDom, screen: &Screen) -> bool {
         dom.published_screen_generation() == Some(self.generation)
-            && !elidex_layout::can_extend_layout(dom, screen.document)
+            && !screen.entry.can_extend(dom, screen.document)
             && dom.generated_revision() == self.generated
             && screen.viewport == self.screen.viewport
             && screen.mode == self.screen.mode
@@ -290,7 +292,7 @@ impl Pass {
         } else {
             #[cfg(test)]
             check::LAYOUT_RUNS.set(check::LAYOUT_RUNS.get() + 1);
-            elidex_layout::layout_tree(dom, screen.viewport, &screen.fonts);
+            screen.entry.layout(dom, screen.viewport, &screen.fonts);
             LayoutRun::Ran
         };
         dom.settle_style_outputs();

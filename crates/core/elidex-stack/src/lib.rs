@@ -33,6 +33,7 @@ const FALLBACK_SPAN: usize = 512 * 1024;
 thread_local! {
     /// The lowest address of this thread's stack; 0 until the first check.
     static LOW: Cell<usize> = const { Cell::new(0) };
+    static ESTIMATED: Cell<bool> = const { Cell::new(false) };
     static OS_LOW: Cell<Option<usize>> = const { Cell::new(None) };
     static RENDER_LOW: Cell<usize> = const { Cell::new(0) };
 }
@@ -55,12 +56,13 @@ pub fn ensure_render_entry() -> Result<(), StackExhausted> {
     const RENDER_ENTRY: usize = 384 * 1024;
     const FALLBACK_ENTRY: usize = 192 * 1024;
     // An estimated stack must leave space for script frames within FALLBACK_SPAN.
-    let extra = if known_low().is_some() {
-        RENDER_ENTRY
-    } else {
+    let low = script_low();
+    let extra = if ESTIMATED.with(Cell::get) {
         FALLBACK_ENTRY
+    } else {
+        RENDER_ENTRY
     };
-    ensure_stack_with_extra(extra)
+    check(low, extra)
 }
 
 /// Require additional space for work that cannot probe again while recursing.
@@ -69,10 +71,19 @@ pub fn ensure_render_entry() -> Result<(), StackExhausted> {
 /// Returns `StackExhausted` when the combined reserve is unavailable.
 #[inline]
 pub fn ensure_stack_with_extra(extra: usize) -> Result<(), StackExhausted> {
-    let low = match LOW.with(Cell::get) {
+    check(script_low(), extra)
+}
+
+#[inline]
+fn script_low() -> usize {
+    match LOW.with(Cell::get) {
         0 => init_low(),
         low => low,
-    };
+    }
+}
+
+#[inline]
+fn check(low: usize, extra: usize) -> Result<(), StackExhausted> {
     #[cfg(any(test, feature = "fixtures"))]
     if extra != 0 && test_seam::extra_limit().is_some_and(|limit| extra > limit) {
         return Err(StackExhausted);
@@ -98,7 +109,11 @@ fn stack_pointer() -> usize {
 
 #[cold]
 fn init_low() -> usize {
-    let low = known_low().unwrap_or_else(|| stack_pointer().saturating_sub(FALLBACK_SPAN));
+    let low = known_low().unwrap_or_else(|| {
+        // A later successful OS query for rendering cannot change this estimate.
+        ESTIMATED.with(|cell| cell.set(true));
+        stack_pointer().saturating_sub(FALLBACK_SPAN)
+    });
     // 0 means "not read yet".
     let low = low.max(1);
     LOW.with(|cell| cell.set(low));
@@ -246,6 +261,12 @@ pub mod test_seam {
         f()
     }
 
+    #[cfg(test)]
+    pub(super) fn report_bound(address: usize) {
+        super::OS_LOW.with(|cell| cell.set(Some(address)));
+        BOUND_UNKNOWN.with(|cell| cell.set(false));
+    }
+
     pub(super) fn unknown() -> bool {
         BOUND_UNKNOWN.with(Cell::get)
     }
@@ -310,6 +331,22 @@ pub mod test_seam {
 
 #[cfg(test)]
 mod extra_tests {
+    #[test]
+    fn a_later_os_bound_does_not_change_the_script_reserve() {
+        std::thread::spawn(|| {
+            super::test_seam::forget_bound();
+            let estimate = super::test_seam::bound();
+            super::test_seam::report_bound(estimate.saturating_sub(1024));
+            assert_ne!(super::known_low(), Some(estimate));
+            assert_eq!(super::test_seam::bound(), estimate);
+            super::test_seam::with_extra_limit(192 * 1024, || {
+                assert!(super::ensure_render_entry().is_ok());
+            });
+        })
+        .join()
+        .unwrap();
+    }
+
     #[test]
     fn synchronous_rendering_fits_a_fresh_estimated_stack() {
         std::thread::spawn(|| {

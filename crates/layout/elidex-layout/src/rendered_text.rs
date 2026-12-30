@@ -173,9 +173,9 @@ impl Contributions {
                 return;
             }
         }
+        let stops = elidex_layout_block::limit::Stops::now();
         let children = text_children(dom, parent);
         let mut entries = Vec::new();
-        let stops = elidex_layout_block::limit::Stops::now();
         Self::visit_runs(
             dom,
             parent,

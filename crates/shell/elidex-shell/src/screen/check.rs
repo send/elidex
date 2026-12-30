@@ -267,7 +267,8 @@ pub(crate) fn rerun_frame(page: &mut PipelineResult) {
     // A number of its own, so the shared one does not move.
     let number = AtomicU64::new(page.transition_generation.load(Ordering::Relaxed));
     let shared = std::mem::replace(&mut page.transition_generation, Arc::new(number));
-    let _ = crate::style_and_layout(page);
+    let screen = crate::Screen::from(&*page);
+    let _ = crate::style_and_layout(page, &screen);
     page.transition_generation = shared;
     let list = Some(format!("{:?}", page.paint_screen_list()));
     stop_on(

@@ -107,11 +107,15 @@ impl ContentState {
     /// images, for a caller outside an update that needs the new boxes at once. Returns
     /// whether the list was not current.
     pub(super) fn refresh_backgrounds(&mut self) -> bool {
-        if self.pipeline.backgrounds.is_none() || self.pipeline.background_current() {
+        if self.pipeline.backgrounds.is_none() {
+            return false;
+        }
+        let screen = crate::Screen::from(&self.pipeline);
+        if self.pipeline.can_keep_backgrounds(&screen) {
             return false;
         }
         self.pipeline.update_due |= self.pipeline.background_inputs_changed();
-        self.pipeline.refresh_background_layout();
+        self.pipeline.refresh_background_layout(&screen);
         scroll::update_viewport_scroll_dimensions(self);
         self.pipeline.scroll_offset = self.viewport_scroll.scroll_offset;
         self.echo_viewport_scroll();

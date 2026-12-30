@@ -40,8 +40,7 @@ impl PipelineResult {
 
     pub(super) fn background_current(&self) -> bool {
         self.background_frame.as_ref().is_some_and(|frame| {
-            !(frame.selected && elidex_layout::can_extend_layout(&self.dom, self.document))
-                && frame.generated == self.dom.generated_revision()
+            frame.generated == self.dom.generated_revision()
                 && self
                     .dom
                     .published_screen_generation()
@@ -51,9 +50,17 @@ impl PipelineResult {
         })
     }
 
+    // Only an update that can run layout may extend a partial publication.
+    // Selecting the just-built list must keep its own background sites.
+    pub(super) fn can_keep_backgrounds(&self, screen: &Screen) -> bool {
+        self.background_current()
+            && !self.background_frame.as_ref().is_some_and(|frame| {
+                frame.selected && screen.entry.can_extend(&self.dom, self.document)
+            })
+    }
+
     // Like a geometry read: no transition starts, observers or new clock sample.
-    pub(super) fn refresh_background_layout(&mut self) {
-        let screen = Screen::from(&*self);
+    pub(super) fn refresh_background_layout(&mut self, screen: &Screen) {
         if let Some(overflow) = screen.open_overflow(&self.dom) {
             self.viewport_overflow = overflow;
         } else {
@@ -169,5 +176,73 @@ impl PipelineResult {
             self.caret_visible,
             self.scroll_offset,
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use elidex_stack::test_seam::with_rendering_space;
+
+    fn sources(page: &PipelineResult) -> Vec<Entity> {
+        let generation = page.dom.published_screen_generation().unwrap();
+        page.background_frame
+            .as_ref()
+            .unwrap()
+            .sites
+            .sites(generation)
+            .unwrap()
+            .iter()
+            .map(|site| site.source)
+            .collect()
+    }
+
+    #[test]
+    fn partial_layout_selects_the_new_shallow_background_before_recovery() {
+        let _off = screen::check::check_off();
+        let mut page = crate::build_pipeline_interactive(
+            "<div id=old></div><div id=new></div><section><section><div id=deep></div></section></section>",
+            "div{height:20px} #old,#deep{background-image:url(data:,old)}",
+        );
+        page.backgrounds = Some(Box::default());
+        crate::paint(&mut page);
+        let id = |name| page.dom.find_by_id(page.document, name).unwrap();
+        let (old, new, deep) = (id("old"), id("new"), id("deep"));
+        assert_eq!(sources(&page), [old, deep]);
+        page.select_backgrounds();
+        let change = page.eval_script(
+            "document.getElementById('old').style.backgroundImage='none';
+             document.getElementById('new').style.backgroundImage='url(data:,new)'",
+        );
+        assert!(change.error.is_none());
+        // Force a fresh layout at each cut, until the shallow sibling is placed.
+        for skip in 1..64 {
+            let entry = with_rendering_space(0, 0, || Screen::from(&page));
+            let edit = page.eval_script(&format!(
+                "document.getElementById('new').style.width='{skip}px'"
+            ));
+            assert!(edit.error.is_none());
+            with_rendering_space(skip, 0, || {
+                let _ = crate::style_and_layout(&mut page, &entry);
+            });
+            page.rebuild_screen_list();
+            if sources(&page) != [new] {
+                continue;
+            }
+            assert!(elidex_layout::partial_layout(&page.dom, page.document));
+            assert!(!page.background_frame.as_ref().unwrap().selected);
+            let recovered = Screen::from(&page);
+            assert!(page.can_keep_backgrounds(&recovered));
+            page.select_backgrounds();
+            assert!(page.background_frame.as_ref().unwrap().selected);
+            assert!(page.can_keep_backgrounds(&entry));
+            assert!(!page.can_keep_backgrounds(&recovered));
+            assert_eq!(sources(&page), [new]);
+            crate::paint(&mut page);
+            assert!(!elidex_layout::partial_layout(&page.dom, page.document));
+            assert_eq!(sources(&page), [new, deep]);
+            return;
+        }
+        panic!("no cut between the shallow and deep backgrounds");
     }
 }

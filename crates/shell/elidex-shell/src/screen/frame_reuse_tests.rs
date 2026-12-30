@@ -960,3 +960,25 @@ fn a_later_pass_with_more_room_revisits_the_layout() {
     );
     with_rendering_space(0, 0, || frame(&mut p, 0, "keep complete layout"));
 }
+
+#[test]
+fn a_partial_pass_uses_the_update_entry_across_a_bucket_boundary() {
+    const UNIT: usize = 64 * 1024;
+    use elidex_stack::test_seam::with_rendering_space;
+    let _off = check_off();
+    let mut p = build_pipeline_interactive("<div id=x>one</div>", "");
+    ready(&mut p, "initial");
+    eval(&mut p, "document.getElementById('x').style.width='47px'");
+    let screen = with_rendering_space(0, UNIT, || Screen::from(&p));
+    with_rendering_space(0, UNIT - 1, || {
+        assert_eq!(crate::style_and_layout(&mut p, &screen), LayoutRun::Ran);
+    });
+    assert!(elidex_layout::partial_layout(&p.dom, p.document));
+    with_rendering_space(0, 2 * UNIT, || {
+        assert!(screen.current(&p.dom, FrameDuties::Done));
+        assert_eq!(crate::style_and_layout(&mut p, &screen), LayoutRun::Kept);
+        assert!(!Screen::from(&p).current(&p.dom, FrameDuties::Done));
+    });
+    with_rendering_space(0, 2 * UNIT - 1, || frame(&mut p, 0, "same bucket"));
+    frame(&mut p, 1, "recovered");
+}

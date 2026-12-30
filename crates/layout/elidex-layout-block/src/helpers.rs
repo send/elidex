@@ -410,6 +410,9 @@ pub(crate) fn flatten_with(
 ) -> Vec<Entity> {
     let mut result = Vec::with_capacity(children.len());
     if depth >= MAX_LAYOUT_DEPTH {
+        if !children.is_empty() {
+            crate::limit::record_stop(false);
+        }
         return result;
     }
     for &child in children {

@@ -382,6 +382,8 @@ fn screen_cascade(
 
 impl ScreenRead {
     fn update_layout(&mut self, dom: &mut EcsDom, target: Entity) -> Result<(), DomApiError> {
+        // The reader can outlive the call that bound it to the VM.
+        self.screen.entry = elidex_layout::LayoutEntry::capture();
         self.screen.base =
             elidex_dom_api::api_base_url(dom, self.screen.document, &self.document_url);
         let current = self.screen.current(dom, FrameDuties::Open);
@@ -858,8 +860,9 @@ pub(crate) fn settle_before_paint(result: &mut PipelineResult) {
 /// transitions, updates the target’s `ActiveAnimations`, and applies animated
 /// values to `ComputedStyle` before layout.
 pub(crate) fn paint(result: &mut PipelineResult) {
-    let kept = Screen::from(&*result).current(&result.dom, FrameDuties::Done)
-        || style_and_layout(result) == LayoutRun::Kept;
+    let screen = Screen::from(&*result);
+    let kept = screen.current(&result.dom, FrameDuties::Done)
+        || style_and_layout(result, &screen) == LayoutRun::Kept;
     result.rebuild_screen_list();
     #[cfg(not(test))]
     let _ = kept;
@@ -871,7 +874,7 @@ pub(crate) fn paint(result: &mut PipelineResult) {
 
 /// The style and layout of one frame, from the transition baseline to the published
 /// pass.
-fn style_and_layout(result: &mut PipelineResult) -> LayoutRun {
+fn style_and_layout(result: &mut PipelineResult, screen: &Screen) -> LayoutRun {
     // Phase 1: Save old computed values for entities with AnimStyle (transition detection).
     // Also snapshot entities without AnimStyle but with ComputedStyle, so that
     // entities gaining AnimStyle in this render cycle have a baseline for transitions.
@@ -890,7 +893,7 @@ fn style_and_layout(result: &mut PipelineResult) -> LayoutRun {
     // parser is dependency-injected (F3) so vendor-prefix normalisation +
     // `transition-*`/`animation-*` handler dispatch survive a script re-parse,
     // matching the build-time cascade's `parse_compat_stylesheet_with_registry`.
-    let pass = Screen::from(&*result).begin(
+    let pass = screen.begin(
         &mut result.dom,
         &mut result.animation_engine,
         FrameDuties::Done,
