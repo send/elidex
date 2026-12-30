@@ -358,8 +358,7 @@ fn native_option_get_form(
         return Ok(JsValue::Null);
     };
     // HTML §4.10.10 form getter steps 1–2: return null if there is
-    // no nearest ancestor select. The helper misses the intervening
-    // ancestor checks (#11-option-nearest-ancestor-select).
+    // no nearest ancestor select.
     let dom = ctx.host().dom();
     let Some(select_entity) = elidex_form::find_option_select(dom, entity) else {
         return Ok(JsValue::Null);

@@ -54,7 +54,7 @@ pub use checkedness::{
 };
 pub use elidex_form_core::{
     ensure_label_index, find_label_target, is_label, is_labelable_element, label_form_owner,
-    resolve_label_for,
+    legend_form_owner, resolve_label_for,
 };
 pub use fieldset::propagate_fieldset_disabled;
 pub use focus_snapshot::{record_focus_snapshot, take_change_on_blur, FocusValueSnapshot};

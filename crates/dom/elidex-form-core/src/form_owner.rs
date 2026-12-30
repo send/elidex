@@ -1,6 +1,6 @@
 //! The form owner of a control (HTML §4.10.18.3).
 
-use elidex_ecs::{Attributes, EcsDom, Entity};
+use elidex_ecs::{Attributes, EcsDom, ElementNameQuery, Entity};
 use elidex_plugin::DomString;
 
 /// Resolve the form owner of a form control.
@@ -23,6 +23,15 @@ pub fn resolve_form_owner(dom: &EcsDom, entity: Entity) -> Option<Entity> {
         Some(form_id) if dom.is_connected(entity) => find_form_by_id(dom, entity, form_id),
         _ => find_form_ancestor(dom, entity),
     }
+}
+
+/// The `form` getter of a legend (HTML §4.10.16): the form owner of its parent,
+/// if that is a `<fieldset>`.
+#[must_use]
+pub fn legend_form_owner(dom: &EcsDom, legend: Entity) -> Option<Entity> {
+    dom.get_parent(legend)
+        .filter(|&parent| dom.matches_element_name(parent, ElementNameQuery::Html("fieldset")))
+        .and_then(|fieldset| resolve_form_owner(dom, fieldset))
 }
 
 /// The first element in tree order with ID `id` in `control`'s tree, if it is a

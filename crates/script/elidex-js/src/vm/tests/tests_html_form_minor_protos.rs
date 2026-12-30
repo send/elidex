@@ -339,7 +339,7 @@ const TWO_FORMS: &str = "var around = document.createElement('form'); \
      } ";
 
 #[test]
-fn a_form_attribute_names_the_form_of_each_listed_element() {
+fn a_form_attribute_names_the_form_of_the_six_elements_with_a_form_getter() {
     let out = run(&format!(
         "{TWO_FORMS} \
          ['button', 'fieldset', 'input', 'output', 'select', 'textarea'].map(function (tag) {{ \
@@ -365,6 +365,30 @@ fn a_label_a_legend_and_an_option_ask_for_the_owner_of_another_element() {
          }}).join();"
     ));
     assert_eq!(out, "named,named,named");
+}
+
+#[test]
+fn a_legend_in_an_svg_fieldset_has_no_form() {
+    let out = run(&format!(
+        "{TWO_FORMS} \
+         var box = document.createElement('div'); \
+         around.appendChild(box); \
+         box.innerHTML = '<svg><fieldset form=named></fieldset></svg>'; \
+         var foreign = box.firstChild.firstChild; \
+         foreign.tagName + ',' + owner(make('legend', foreign)) + ',' + \
+             owner(make('legend', make('fieldset', around, 'named')));"
+    ));
+    assert_eq!(out, "fieldset,null,named");
+}
+
+#[test]
+fn an_option_behind_a_datalist_has_no_form() {
+    let out = run(&format!(
+        "{TWO_FORMS} \
+         var select = make('select', document.body, 'named'); \
+         owner(make('option', make('datalist', select))) + ',' + owner(make('option', select));"
+    ));
+    assert_eq!(out, "null,named");
 }
 
 #[test]

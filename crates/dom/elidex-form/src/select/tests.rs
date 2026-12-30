@@ -1,6 +1,6 @@
 use super::*;
 use crate::FormControlKind;
-use elidex_ecs::EcsDom;
+use elidex_ecs::{EcsDom, Namespace, NewNodeOwner};
 
 fn make_select_dom() -> (EcsDom, Entity) {
     let mut dom = EcsDom::new();
@@ -397,15 +397,69 @@ fn find_option_select_returns_none_when_no_select_ancestor() {
     assert_eq!(find_option_select(&dom, opt), None);
 }
 
-#[test]
-fn find_option_select_case_insensitive_tag() {
-    // JS-driven `document.createElement("SELECT")` keeps the
-    // mixed-case tag.  ASCII-CI match should still resolve.
+/// Whether an option finds the select that it is in, with the elements of
+/// `between` nested between the two, the outermost first.
+fn finds_select_through(between: &[(&str, Namespace)]) -> bool {
     let mut dom = EcsDom::new();
-    let sel = dom.create_element_ownerless_fixture("SELECT", Attributes::default());
+    let sel = dom.create_element_ownerless_fixture("select", Attributes::default());
+    let mut parent = sel;
+    for &(tag, namespace) in between {
+        let node = dom.create_element_ns(
+            tag,
+            namespace,
+            Attributes::default(),
+            NewNodeOwner::DocumentlessFixture,
+        );
+        assert!(dom.append_child(parent, node));
+        parent = node;
+    }
     let opt = dom.create_element_ownerless_fixture("option", Attributes::default());
-    let _ = dom.append_child(sel, opt);
-    assert_eq!(find_option_select(&dom, opt), Some(sel));
+    assert!(dom.append_child(parent, opt));
+    let found = find_option_select(&dom, opt);
+    assert!(found.is_none_or(|found| found == sel));
+    found.is_some()
+}
+
+#[test]
+fn an_element_that_ends_the_list_of_options_hides_the_select() {
+    const HTML: Namespace = Namespace::Html;
+    const SVG: Namespace = Namespace::Svg;
+    for tag in ["datalist", "hr", "option", "selectedcontent"] {
+        assert!(!finds_select_through(&[(tag, HTML)]), "{tag}");
+        assert!(
+            !finds_select_through(&[("div", HTML), (tag, HTML)]),
+            "{tag}"
+        );
+        assert!(finds_select_through(&[(tag, SVG)]), "svg {tag}");
+    }
+    assert!(finds_select_through(&[("optgroup", HTML), ("div", HTML)]));
+    assert!(!finds_select_through(&[
+        ("optgroup", HTML),
+        ("optgroup", HTML)
+    ]));
+    assert!(!finds_select_through(&[
+        ("optgroup", HTML),
+        ("div", HTML),
+        ("optgroup", HTML)
+    ]));
+    assert!(finds_select_through(&[
+        ("optgroup", HTML),
+        ("optgroup", SVG)
+    ]));
+}
+
+#[test]
+fn a_foreign_select_has_no_options() {
+    let mut dom = EcsDom::new();
+    let sel = dom.create_element_ns(
+        "select",
+        Namespace::Svg,
+        Attributes::default(),
+        NewNodeOwner::DocumentlessFixture,
+    );
+    let opt = dom.create_element_ownerless_fixture("option", Attributes::default());
+    assert!(dom.append_child(sel, opt));
+    assert_eq!(find_option_select(&dom, opt), None);
 }
 
 // -- select_uses_implicit_default tests (D-3 hoist target) -----
