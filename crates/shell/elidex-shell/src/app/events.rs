@@ -187,7 +187,8 @@ impl App {
             pipeline.notify_user_activation();
         }
 
-        if !pipeline.dispatch_key_event(event_type, init).dispatched {
+        let key = pipeline.dispatch_key_event(event_type, init);
+        if !key.answer.dispatched() {
             return;
         }
 

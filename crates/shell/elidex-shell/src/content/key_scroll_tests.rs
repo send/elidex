@@ -146,6 +146,35 @@ fn a_key_that_no_script_hears_only_scrolls() {
     }
 }
 
+/// After a dispatch the page is updated once, and the scroll is in the picture of the turn.
+#[test]
+fn a_key_that_a_script_hears_sends_one_picture() {
+    let (mut state, _browser) = page(TALL);
+    eval(&mut state.pipeline, "addEventListener('keydown', () => {})");
+    for (key, expected) in [("End", END), ("ArrowUp", END - 40.)] {
+        take_updates(&mut state);
+        forget_sends(&mut state);
+        user_key(&mut state, key);
+        assert_eq!(take_updates(&mut state).0, 1, "{key}");
+        assert_eq!(take_sends(&mut state), 1, "{key}");
+        assert_eq!(offset(&mut state.pipeline), expected, "{key}");
+    }
+}
+
+/// Each axis has its own overflow (CSS Overflow 3 §3.1).
+#[test]
+fn a_key_scrolls_only_the_axis_that_the_user_can_scroll() {
+    let html = "<!DOCTYPE html><body style='margin:0;overflow-x:auto;overflow-y:hidden'>\
+                <div style='width:9000px;height:3768px'></div></body>";
+    let (mut state, _browser) = build_test_content_state_with_url(html, base());
+    state.page_changed();
+    for key in ["ArrowDown", "End", "ArrowRight"] {
+        user_key(&mut state, key);
+    }
+    let at = state.pipeline.scroll_offset();
+    assert_eq!((at.x, at.y), (40., 0.));
+}
+
 #[test]
 fn a_page_that_the_user_cannot_scroll_stays() {
     let (mut state, _browser) = page("<p>short</p>");
@@ -246,6 +275,39 @@ fn a_listener_that_moves_the_focus_does_not_change_whose_key_it_is() {
         set_focus(&mut state.pipeline, target);
         user_key(&mut state, "End");
         assert_eq!(offset(&mut state.pipeline) > 0., scrolls, "{from}");
+    }
+}
+
+/// One key has one default action, whatever its listeners do to the focused element.
+#[test]
+fn a_key_that_its_element_used_does_not_scroll() {
+    for (body, listener, key) in [
+        // Space presses the summary, which is no summary of a `details` any more.
+        (
+            "<details><summary id=t>x</summary></details>",
+            "addEventListener('keydown', () => t.remove())",
+            " ",
+        ),
+        // The Space is typed, and then the control is no text field any more.
+        (
+            "<input id=t>",
+            "addEventListener('input', () => t.setAttribute('type', 'hidden'))",
+            " ",
+        ),
+        // The control becomes one that uses the key, and gets it.
+        (
+            "<input id=t type=checkbox>",
+            "addEventListener('keydown', () => t.setAttribute('type', 'text'))",
+            "End",
+        ),
+    ] {
+        let (mut state, _browser) = page(&format!("{body}{TALL}"));
+        let script = format!("const t = document.getElementById('t'); {listener}");
+        eval(&mut state.pipeline, &script);
+        let target = entity(&state, "t");
+        set_focus(&mut state.pipeline, target);
+        user_key(&mut state, key);
+        assert_eq!(offset(&mut state.pipeline), 0., "{listener}");
     }
 }
 

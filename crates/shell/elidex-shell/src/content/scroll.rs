@@ -28,12 +28,14 @@ pub(super) fn handle_wheel(state: &mut ContentState, delta: Vector<f64>, point: 
     }
 
     let refreshed = state.refresh_backgrounds();
-    let hit = state.pipeline.hit_test(point);
-    let target = hit.map_or(ScrollTarget::Viewport, |h| {
-        find_scroll_target(&state.pipeline.dom, h.entity)
-    });
-    let moved = match target {
-        ScrollTarget::Viewport => scroll_viewport_by(state, delta),
+    let moved = state.pipeline.viewport_overflow.allows_scroll() && {
+        let hit = state.pipeline.hit_test(point);
+        let target = hit.map_or(ScrollTarget::Viewport, |h| {
+            find_scroll_target(&state.pipeline.dom, h.entity)
+        });
+        match target {
+            ScrollTarget::Viewport => scroll_viewport_by(state, delta),
+        }
     };
     if moved || refreshed {
         state.send_picture();
@@ -43,27 +45,18 @@ pub(super) fn handle_wheel(state: &mut ContentState, delta: Vector<f64>, point: 
 /// Scroll the viewport for a `keydown` of `key` that was not canceled. `focused` is the
 /// element that had focus before its dispatch. Returns whether there is a new picture, which
 /// the caller sends.
-pub(super) fn handle_scroll_key(
-    state: &mut ContentState,
-    focused: Option<Entity>,
-    key: &str,
-    mods: ModifierState,
-) -> bool {
+pub(super) fn handle_scroll_key(state: &mut ContentState, key: &str, mods: ModifierState) -> bool {
     let Some(delta) = key_scroll_delta(key, mods, state.pipeline.viewport.height) else {
         return false;
     };
-    let dom = &state.pipeline.dom;
-    if focused.is_some_and(|element| elidex_form::uses_scroll_key(dom, element, key)) {
-        return false;
-    }
     let refreshed = state.refresh_backgrounds();
     scroll_viewport_by(state, delta) || refreshed
 }
 
 /// How far `key` scrolls a viewport of `height`, `None` for a key that scrolls nothing. A
-/// page is less than the height by one line, so that the last line that was read stays
-/// visible. Home and End go past the content, and the commit clamps the offset. Shift has a
-/// meaning with Space only: with the other keys it extends a selection.
+/// page is less than the height by 40px, so that some of what was read stays visible. Home and
+/// End go past the content, and the commit clamps the offset. Shift has a meaning with Space
+/// only: with the other keys it extends a selection.
 fn key_scroll_delta(key: &str, mods: ModifierState, height: f32) -> Option<Vector<f64>> {
     if mods.ctrl || mods.alt || mods.meta || (mods.shift && key != " ") {
         return None;
