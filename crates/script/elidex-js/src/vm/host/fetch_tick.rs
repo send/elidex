@@ -453,8 +453,7 @@ impl VmInner {
                     .as_deref()
                     .and_then(super::super::host_data::HostData::document_entity_opt)
                 {
-                    let origin = self.document_origin();
-                    elidex_script_element::settle(self, document, entity, &origin, result);
+                    elidex_script_element::settle(self, document, entity, result);
                 }
             }
             #[cfg(feature = "compat-webapi")]
@@ -531,6 +530,7 @@ mod tests {
             encoded_size: None,
             status_message: std::borrow::Cow::Borrowed(&[]),
             is_redirect_tainted: false,
+            checked_cors: None,
         }
     }
 

@@ -1,18 +1,18 @@
 //! OPTIONS preflight request construction (WHATWG Fetch §4.8
-//! CORS-preflight fetch steps 1-5).
+//! CORS-preflight fetch steps 1-6).
 
 use bytes::Bytes;
 
-use super::is_non_safelisted_author_header;
 use crate::{CredentialsMode, RedirectMode, Request, RequestMode};
+use std::collections::BTreeSet;
 
 /// Build the OPTIONS preflight request for an actual cross-origin
-/// CORS request (WHATWG Fetch §4.8 steps 1-5).
+/// CORS request (WHATWG Fetch §4.8 steps 1-6).
 ///
 /// The preflight is always:
 /// - method = `OPTIONS`
 /// - URL = a clone of the current URL, including any fragment. Fetch
-///   §4.8 step 1 clones the URL list. This builder carries its last URL.
+///   §4.8 step 2 clones the URL list. This builder carries its last URL.
 ///   The HTTP target excludes the fragment (RFC 9110 §7.1).
 /// - body = empty
 /// - mode = `NoCors` (the preflight is internal — never itself
@@ -21,17 +21,29 @@ use crate::{CredentialsMode, RedirectMode, Request, RequestMode};
 ///   `Access-Control-Allow-Credentials: true` response header
 ///   gates the **actual** request)
 /// - redirect = `Error` (3xx responses to a preflight fail the
-///   §4.8 step 7 ok-status requirement → step 8 network error)
-/// - headers = `Access-Control-Request-Method` (ACRM) +
+///   §4.8 step 8 ok-status requirement → step 9 network error)
+/// - headers = `Accept: */*` + `Access-Control-Request-Method` (ACRM) +
 ///   `Access-Control-Request-Headers` (ACRH, lowercased + sorted
 ///   non-safelisted header names) + `Origin`
 pub fn build_preflight_request(orig: &Request) -> Request {
-    let mut headers = vec![(
-        "Access-Control-Request-Method".to_string(),
-        orig.method.clone(),
-    )];
+    build_with_names(orig, &super::unsafe_names(&orig.headers))
+}
 
-    let acrh = collect_acrh_value(&orig.headers);
+pub(super) fn build_with_names(orig: &Request, names: &BTreeSet<String>) -> Request {
+    // Fetch §4.8 step 3.
+    let mut headers = vec![
+        ("Accept".to_string(), "*/*".to_string()),
+        (
+            "Access-Control-Request-Method".to_string(),
+            orig.method.clone(),
+        ),
+    ];
+
+    let acrh = names
+        .iter()
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .join(",");
     if !acrh.is_empty() {
         headers.push(("Access-Control-Request-Headers".to_string(), acrh));
     }
@@ -47,36 +59,25 @@ pub fn build_preflight_request(orig: &Request) -> Request {
         body: Bytes::new(),
         origin: orig.origin.clone(),
         redirect: RedirectMode::Error,
+        cache: crate::RequestCache::Default,
         credentials: CredentialsMode::Omit,
         mode: RequestMode::NoCors,
     }
 }
 
-/// Collect the lowercased + sorted comma-joined non-safelisted
-/// header-name list for `Access-Control-Request-Headers` (§2.2.2
-/// CORS-unsafe request-header names + §4.8 step 5).
-///
-/// Caller passes the actual request headers; safelisted names
-/// (and `Authorization` in safelisted positions, but it's never
-/// safelisted) are filtered out, the remaining names are
-/// lowercased, deduplicated, sorted alphabetically, and joined
-/// with `,` (no whitespace per spec).
-fn collect_acrh_value(headers: &[(String, String)]) -> String {
-    let mut names: Vec<String> = headers
-        .iter()
-        .filter(|(name, value)| is_non_safelisted_author_header(name, value))
-        .map(|(name, _)| name.to_ascii_lowercase())
-        .collect();
-    names.sort();
-    names.dedup();
-    names.join(",")
-}
-
 #[cfg(test)]
 mod tests {
     use super::super::req_with;
-    use super::super::validator::header_value;
     use super::*;
+
+    fn header_value(headers: &[(String, String)], name: &str) -> Option<String> {
+        let mut matches = headers.iter().filter(|(k, _)| k.eq_ignore_ascii_case(name));
+        let value = matches.next()?.1.trim().to_string();
+        if matches.next().is_some() {
+            return None;
+        }
+        Some(value)
+    }
 
     #[test]
     fn build_preflight_uses_options_method_and_omit_credentials() {
@@ -88,6 +89,7 @@ mod tests {
         );
         let p = build_preflight_request(&r);
         assert_eq!(p.method, "OPTIONS");
+        assert_eq!(header_value(&p.headers, "accept").as_deref(), Some("*/*"));
         assert_eq!(p.credentials, CredentialsMode::Omit);
         assert_eq!(p.redirect, RedirectMode::Error);
         assert_eq!(p.mode, RequestMode::NoCors);
@@ -116,6 +118,7 @@ mod tests {
             vec![
                 ("X-Zebra".into(), "1".into()),
                 ("X-Alpha".into(), "1".into()),
+                ("x-alpha".into(), "2".into()),
                 ("Authorization".into(), "Bearer t".into()),
             ],
         );

@@ -264,6 +264,7 @@ fn net_ok(url: &str, body: &'static str) -> (url::Url, Result<NetResponse, Strin
             encoded_size: None,
             status_message: std::borrow::Cow::Borrowed(b"From network"),
             is_redirect_tainted: false,
+            checked_cors: None,
         }),
     )
 }
