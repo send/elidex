@@ -261,7 +261,9 @@ fn current_script_restores_the_outer_element_after_a_nested_script() {
         fn dom(&mut self) -> &mut EcsDom {
             &mut self.dom
         }
-        fn run_classic(&mut self, source: &str) {
+        fn run_classic(&mut self, script: crate::ClassicScript<'_>) {
+            assert!(!script.muted_errors);
+            let source = script.source;
             let document = self.inner.document;
             self.log.push(current_script(&self.dom, document));
             if source == "destroy" {
@@ -287,6 +289,7 @@ fn current_script_restores_the_outer_element_after_a_nested_script() {
     let inner = detached(&mut dom, document, &[], "inner");
     let other = dom.create_document_node();
     let run = ResolvedScript {
+        muted_errors: false,
         document,
         entity: outer,
         result: ScriptResult::Inline("outer".into()),
@@ -294,6 +297,7 @@ fn current_script_restores_the_outer_element_after_a_nested_script() {
     let mut host = Host {
         dom,
         inner: ResolvedScript {
+            muted_errors: false,
             document,
             entity: inner,
             result: ScriptResult::Inline("inner".into()),
@@ -317,6 +321,7 @@ fn current_script_restores_the_outer_element_after_a_nested_script() {
     assert_eq!(host.log, [Some(outer), None, Some(outer)]);
     host.log.clear();
     ResolvedScript {
+        muted_errors: false,
         document: other,
         entity: outer,
         result: ScriptResult::Inline("moved".into()),
@@ -324,6 +329,7 @@ fn current_script_restores_the_outer_element_after_a_nested_script() {
     .execute(&mut host);
     assert!(host.log.is_empty());
     ResolvedScript {
+        muted_errors: false,
         document,
         entity: outer,
         result: ScriptResult::External("destroy".into()),
@@ -363,7 +369,7 @@ fn insertion_walk_cost_tracks_depth_width_and_surviving_child_text() {
         fn dom(&mut self) -> &mut EcsDom {
             &mut self.0
         }
-        fn run_classic(&mut self, _: &str) {
+        fn run_classic(&mut self, _: crate::ClassicScript<'_>) {
             panic!("inert type")
         }
         fn queue_error(&mut self, _: Entity) {
