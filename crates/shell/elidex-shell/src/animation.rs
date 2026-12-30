@@ -89,6 +89,7 @@ pub(crate) fn has_effect(dom: &elidex_ecs::EcsDom, entity: Entity) -> bool {
 }
 
 /// One baseline per target, shared by synchronous reads and the next frame.
+#[derive(Debug)]
 pub(crate) struct BeforeChange {
     document: Entity,
     animation: Option<AnimStyle>,

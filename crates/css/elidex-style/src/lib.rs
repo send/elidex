@@ -306,6 +306,7 @@ fn keeps_auto_minimum(
     let mut needs_parent =
         !keeps && !matches!(style.position, Position::Absolute | Position::Fixed);
     let mut node = target;
+    let mut above = ancestors.above_target();
     // CSS Display 3 §2.5. Skip contents when finding the box parent, but
     // keep checking for an ancestor suppressing the entire subtree.
     for _ in 0..=elidex_ecs::MAX_ANCESTOR_DEPTH {
@@ -315,7 +316,7 @@ fn keeps_auto_minimum(
         if dom.is_document_root(parent) {
             return keeps;
         }
-        let Some(display) = ancestors.display(dom, parent) else {
+        let Some(display) = above(dom, parent) else {
             return false;
         };
         if display == Display::None {
@@ -348,17 +349,22 @@ pub enum Ancestors<'a> {
     Path(&'a [(Entity, ComputedStyle)]),
 }
 
-impl Ancestors<'_> {
-    fn display(self, dom: &EcsDom, ancestor: Entity) -> Option<elidex_plugin::Display> {
-        match self {
-            Self::Published => dom
+impl<'a> Ancestors<'a> {
+    /// The `display` of each ancestor of the target, asked for from its parent upwards.
+    fn above_target(self) -> impl FnMut(&EcsDom, Entity) -> Option<elidex_plugin::Display> + 'a {
+        let mut path = match self {
+            Self::Published => None,
+            Self::Path(path) => Some(path.iter().rev().skip(1)),
+        };
+        move |dom, ancestor| match &mut path {
+            None => dom
                 .world()
                 .get::<&ComputedStyle>(ancestor)
                 .ok()
                 .map(|style| style.display),
-            Self::Path(path) => path
-                .iter()
-                .find(|(entity, _)| *entity == ancestor)
+            Some(path) => path
+                .next()
+                .filter(|(entity, _)| *entity == ancestor)
                 .map(|(_, style)| style.display),
         }
     }
@@ -528,6 +534,10 @@ pub fn resolve_styles_with_compat(dom: &mut EcsDom, inputs: &StyleInputs<'_>) ->
 /// The styles that a pass with `inputs` would give now to the nodes from the document down to
 /// `target`, `target` last, without writing one. Values that animations write over the
 /// cascade are not in them.
+///
+/// Two exceptions: where the shadow trees of the page together reach the limit on their CSS,
+/// a pass leaves out rules that the path may still have; and in a damaged tree the path can
+/// give a style to a node that a pass does not enter.
 ///
 /// `None` where `target` is no element of the document's flat tree.
 pub fn resolve_style_path(

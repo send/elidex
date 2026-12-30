@@ -1,6 +1,8 @@
 //! What a read of a computed value makes the renderer do, and what it leaves alone.
-use super::check::{check_off, check_off_and_on, LAYOUT_RUNS, SCREEN_PASSES};
-use super::frame_reuse_tests::{assert_full_pass, assert_opacity, effects, timed_page};
+use super::check::{
+    check_off, check_off_and_on, compare, compare_paths, LAYOUT_RUNS, SCREEN_PASSES,
+};
+use super::frame_reuse_tests::{assert_full_pass, assert_opacity, effects, see, timed_page};
 use super::reuse_tests::{eval, x as x_of};
 use super::*;
 use crate::{build_pipeline_interactive, re_render};
@@ -23,7 +25,16 @@ const MEMBERS: [&str; 8] = [
 ];
 
 fn page() -> PipelineResult {
-    let mut p = build_pipeline_interactive(PAGE, "");
+    page_of(PAGE)
+}
+
+/// Without a generated node, which every pass makes anew, a frame can keep the boxes.
+fn keeping_page() -> PipelineResult {
+    page_of(&PAGE.replace("#x::before{content:'a'}", ""))
+}
+
+fn page_of(html: &str) -> PipelineResult {
+    let mut p = build_pipeline_interactive(html, "");
     re_render(&mut p);
     p
 }
@@ -52,22 +63,23 @@ fn runs(p: &mut PipelineResult, [passes, layouts]: [u32; 2], source: &str) {
     );
 }
 
-/// All that a pass publishes, or compares.
+/// What a pass publishes or compares, besides the boxes ([`see`]) and [`Inputs`].
 fn published(p: &PipelineResult) -> String {
     let dom = &p.dom;
     let world = dom.world();
     let mut rows = Vec::new();
-    for (e, style, boxes, text, anim, before) in &mut world.query::<(
+    for (e, style, boxes, text, anim, before, effects) in &mut world.query::<(
         Entity,
         Option<&ComputedStyle>,
         Option<&LayoutBox>,
         Option<&elidex_ecs::TextContent>,
         Option<&elidex_css_anim::style::AnimStyle>,
         Option<&crate::animation::BeforeChange>,
+        Option<&ActiveAnimations>,
     )>() {
         rows.push((
             e,
-            format!("{style:?} {boxes:?} {text:?} {anim:?} {}", before.is_some()),
+            format!("{style:?} {boxes:?} {text:?} {anim:?} {before:?} {effects:?}"),
         ));
     }
     rows.sort_unstable();
@@ -128,7 +140,8 @@ fn the_read_publishes_nothing() {
                 "document.getElementById('s').append(' b{color:tan}')",
             );
         }
-        let before = published(&p);
+        let (before, shown) = (published(&p), see(&mut p));
+        let inputs = Inputs::read(&p.dom, p.document).unwrap();
         runs(
             &mut p,
             [0, 0],
@@ -142,6 +155,8 @@ fn the_read_publishes_nothing() {
             before == published(&p),
             "{sheets}: a read changed something"
         );
+        assert_eq!(compare(&shown, &see(&mut p)), None, "{sheets}");
+        assert!(inputs.matches(&p.dom, p.document), "{sheets}");
     }
 }
 
@@ -153,24 +168,41 @@ fn a_read_changes_nothing_in_the_next_frame() {
         eval(&mut p, &format!("{ADD}e.append('words');{read}"));
         re_render(&mut p);
         assert_full_pass(&mut p, read);
-        format!("{:?}", p.display_list)
+        see(&mut p)
     };
-    check_off_and_on(|| assert_eq!(shown("getComputedStyle(e).display"), shown("")));
+    check_off_and_on(|| {
+        let (read, unread) = (shown("getComputedStyle(e).display"), shown(""));
+        assert_eq!(compare(&unread, &read), None);
+    });
 }
 
 /// A rule that changed just before the read counts, whichever way it changed.
 #[test]
 fn a_new_element_answers_with_the_rules_of_now() {
     let _off = check_off();
-    for change in [
-        "document.getElementById('s').append(' span{color:blue}');",
-        "document.getElementById('s').textContent = 'span{color:blue}';",
-        "document.styleSheets[0].insertRule('span.y{color:blue}', 0); e.className = 'y';",
-        "document.styleSheets[0].cssRules[0].style.color = 'blue';",
-        "document.styleSheets[0].deleteRule(0); e.style.color = 'blue';",
+    let blue = "'rgb(0, 0, 255)'";
+    for (change, color) in [
+        (
+            "document.getElementById('s').append(' span{color:blue}');",
+            blue,
+        ),
+        (
+            "document.getElementById('s').textContent = 'span{color:blue}';",
+            blue,
+        ),
+        (
+            "document.styleSheets[0].insertRule('span.y{color:blue}', 0); e.className = 'y';",
+            blue,
+        ),
+        (
+            "document.styleSheets[0].cssRules[0].style.color = 'blue';",
+            blue,
+        ),
+        // Without its rule the element has the inherited color.
+        ("document.styleSheets[0].deleteRule(0);", "'rgb(0, 0, 0)'"),
     ] {
         let mut p = page();
-        let read = style("e).color", "'rgb(0, 0, 255)'");
+        let read = style("e).color", color);
         runs(&mut p, [0, 0], &format!("{ADD}{change}{read}"));
         // And once more after a first answer.
         let read = style("e).color", "'rgb(0, 128, 0)'");
@@ -219,32 +251,37 @@ fn an_answer_is_of_the_tree_of_now() {
 fn a_box_after_a_style_read_is_of_the_tree_of_now() {
     let _off = check_off();
     let x = "document.getElementById('x')";
-    for member in MEMBERS {
+    let add = "var e = document.createElement('span'); document.body.prepend(e);";
+    let value = |p: &mut PipelineResult, target: &str, member: &str| {
+        eval(p, &format!("{x}.setAttribute('v', {target}.{member});"));
+        let world = p.dom.world();
+        let attrs = world.get::<&elidex_ecs::Attributes>(x_of(p)).unwrap();
+        attrs.get("v").map(|v| v.to_scalar().into_owned())
+    };
+    // The change stands between the answer and the box.
+    for (target, change) in [
+        ("e", ""),
+        (x, ""),
+        ("e", "e.style.cssText = 'padding:3px;height:50px';"),
+        (x, "e.style.cssText = 'display:block;height:50px';"),
+    ] {
         // What a page without any read shows after its next frame.
         let mut settled = page();
-        eval(
-            &mut settled,
-            "var e = document.createElement('span'); document.body.prepend(e);",
-        );
+        eval(&mut settled, &format!("{add}{change}"));
         re_render(&mut settled);
-        let mut p = page();
-        eval(
-            &mut p,
-            "var e = document.createElement('span'); document.body.prepend(e); \
-             getComputedStyle(e).display",
-        );
-        for target in ["e", x] {
-            let value = |p: &mut PipelineResult| {
-                eval(p, &format!("{x}.setAttribute('v', {target}.{member});"));
-                let x = x_of(p);
-                let world = p.dom.world();
-                let attrs = world.get::<&elidex_ecs::Attributes>(x).unwrap();
-                attrs.get("v").map(|v| v.to_scalar().into_owned())
-            };
+        for member in MEMBERS {
+            let mut p = page();
+            eval(
+                &mut p,
+                &format!("{add}getComputedStyle(e).display;{change}"),
+            );
             let before = SCREEN_PASSES.get();
-            let (now, then) = (value(&mut p), value(&mut settled));
-            assert_eq!(now, then, "{target}.{member}");
-            assert_eq!(SCREEN_PASSES.get() - before, u32::from(target == "e"));
+            assert_eq!(
+                value(&mut p, target, member),
+                value(&mut settled, target, member),
+                "{target}.{member} after {change}"
+            );
+            assert_eq!(SCREEN_PASSES.get() - before, 1, "{target}.{member}");
         }
     }
     let mut p = page();
@@ -281,7 +318,7 @@ fn a_box_after_a_style_read_is_of_the_tree_of_now() {
 fn a_read_costs_no_pass_later() {
     let _off = check_off();
     let read = "getComputedStyle(e).display;";
-    let mut p = page();
+    let mut p = keeping_page();
     runs(&mut p, [0, 0], &format!("{ADD}{read}{ADD}{read}{read}"));
     runs(&mut p, [1, 1], "e.offsetWidth; e.offsetTop; e.clientLeft;");
     // The frame owes its own duties, and keeps the boxes.
@@ -295,6 +332,20 @@ fn a_read_costs_no_pass_later() {
         &mut p,
         [1, 1],
         &format!("{ADD}{read}getComputedStyle(e).width; e.offsetWidth;"),
+    );
+
+    // A state that changed after the answer is in the pass for the box.
+    let mut p = page_of(&format!(
+        "{}<input type=checkbox id=c><style>:checked + p{{color:lime}}</style><p>w</p>",
+        PAGE.replace("#x::before{content:'a'}", "")
+    ));
+    let check = "document.getElementById('c').checked = true;";
+    runs(&mut p, [1, 1], &format!("{ADD}{read}{check}e.offsetWidth;"));
+    let before = (SCREEN_PASSES.get(), LAYOUT_RUNS.get());
+    re_render(&mut p);
+    assert_eq!(
+        (SCREEN_PASSES.get() - before.0, LAYOUT_RUNS.get() - before.1),
+        (1, 0)
     );
 
     // Away while a box is read: the second answer owes a pass again.
@@ -311,16 +362,24 @@ fn a_read_costs_no_pass_later() {
 fn an_element_with_an_effect_gives_its_sample() {
     let _off = check_off();
     let fade = "@keyframes f{from{opacity:0;color:rgb(0,0,0)} to{opacity:1;color:rgb(200,0,0)}}";
-    for (rule, at, opacity) in [
-        ("f 1s linear", 500, "0.5"),
-        ("f 10s linear -5s paused", 0, "0.5"),
-        ("f 1s linear forwards", 2000, "1"),
+    let animated = |rule: &str| format!("{fade} #x{{opacity:.25}} #x.k{{animation:{rule}}}");
+    for (css, count, at, opacity) in [
+        (animated("f 1s linear"), (0, 1), 500, "0.5"),
+        (animated("f 10s linear -5s paused"), (0, 1), 0, "0.5"),
+        (animated("f 1s linear forwards"), (0, 1), 2000, "1"),
+        (
+            "#x{opacity:0;transition:opacity 1s linear} #x.k{opacity:1}".into(),
+            (1, 0),
+            500,
+            "0.5",
+        ),
     ] {
-        let css = format!("{fade} #x{{opacity:.25;animation:{rule}}}");
         let (mut p, now) = timed_page("<div id=x><i id=c>w</i></div>", &css);
+        eval(&mut p, "document.getElementById('x').className = 'k'");
+        re_render(&mut p);
         p.advance_animation_frame(now + Duration::from_millis(at));
         re_render(&mut p);
-        assert_eq!(effects(&p), (0, 1), "{rule}");
+        assert_eq!(effects(&p), count, "{css}");
         let child = "getComputedStyle(document.getElementById('c')).color";
         let source = format!(
             "{ADD}var before = {child}; getComputedStyle(e).display; {} {}",
@@ -378,4 +437,51 @@ fn outside_the_flat_tree_there_is_no_answer() {
     ]
     .concat();
     runs(&mut p, [0, 0], &source);
+}
+
+/// Every element of a page above the size that the check takes. The page has what the walk of a
+/// pass hands down: items, lists, tables, contents, hidden subtrees, forms and shadow trees.
+#[test]
+fn a_larger_page_answers_as_a_pass() {
+    let part = "<section style='display:flex;color:green'><span>a</span><i hidden>b<b>c</b></i>\
+        </section><ol start=4><li>a<li value=9>b</ol><table><tr><th>h<td width=20>d</table>\
+        <div style='display:contents;font-size:2em'><p style='width:3em'>c</p></div>\
+        <div style='display:grid'><input><button>b</button><select><option>o</select></div>\
+        <div class=host><u slot=a>s</u><u>t</u></div>";
+    let html = format!(
+        "<style>u{{padding:2px}} section > :first-child{{margin:1em}}</style>{}",
+        part.repeat(8)
+    );
+    let mut p = page_of(&html);
+    eval(
+        &mut p,
+        "for (const host of document.querySelectorAll('.host')) host.attachShadow({mode:'open'})\
+         .innerHTML = '<style>:host{color:navy} ::slotted(u){margin:4px}</style>\
+         <p><slot name=a></slot></p><slot></slot><slot name=b><em>f</em></slot>';",
+    );
+    re_render(&mut p);
+    let elements = {
+        let mut query = p.dom.world().query::<&elidex_ecs::NodeKind>();
+        query
+            .iter()
+            .filter(|kind| **kind == elidex_ecs::NodeKind::Element)
+            .count()
+    };
+    assert!(elements > 200, "{elements}");
+    let screen = Screen::from(&p);
+    compare_paths(&screen, &mut p.dom, usize::MAX);
+}
+
+/// Many elements added at once and each read once, and one read again and again.
+#[test]
+fn many_reads_run_no_pass() {
+    let _off = check_off();
+    let mut p = page();
+    let source =
+        "for (let i = 0; i < 200; i++) document.body.append(document.createElement('span'));\
+        for (const e of document.querySelectorAll('span')) {\
+          if (getComputedStyle(e).color !== 'rgb(255, 0, 0)') throw e;\
+        }\
+        for (let i = 0; i < 200; i++) getComputedStyle(document.body.lastChild).display;";
+    runs(&mut p, [0, 0], source);
 }

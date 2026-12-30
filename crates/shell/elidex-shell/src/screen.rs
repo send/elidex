@@ -295,7 +295,7 @@ impl Screen {
         );
         #[cfg(test)]
         if check::enabled() {
-            check::compare_paths(self, dom);
+            check::compare_paths(self, dom, 64);
         }
         Pass {
             screen: self.clone(),

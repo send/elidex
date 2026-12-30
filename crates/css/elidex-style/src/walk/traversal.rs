@@ -157,9 +157,12 @@ pub(crate) fn walk_tree(
 }
 
 /// Resolve the styles of `path`, which leads from the document to an element along the flat
-/// tree, without writing any. Each is the one that [`walk_tree`] gives to the node of an
-/// intact tree, because a node takes its context from the frames above it alone. `None` where the walk could not
-/// enter a node.
+/// tree, without writing any. `None` where the walk could not enter a node.
+///
+/// Each is the one that [`walk_tree`] gives to the node, because a node takes its context from
+/// the frames above it, but for two things that the walk carries from node to node: the limit
+/// on the CSS of all shadow trees together, which here counts the trees on the path only, and
+/// in a damaged tree whether an earlier node of a slot could be entered.
 pub(crate) fn resolve_path(
     dom: &EcsDom,
     path: impl Iterator<Item = Entity>,

@@ -7,7 +7,7 @@
 
 ## §0. What this PR decides
 
-1. **The read resolves one path and publishes nothing.** For an element without a `ComputedStyle`, the styles from the document down to it are resolved with the function that the pass uses, and the last one answers. It changes no published style or box, no generated node, no animation record, and nothing that a pass compares (versions, the rows of `Inputs`, the publication). It may keep what is derived from the DOM as it is now, under a key that decides when it is derived again: the collected sheets and the slot projections, as reads do today.
+1. **The read resolves one path and publishes nothing.** For an element without a `ComputedStyle`, the styles from the document down to it are resolved with the function that the pass uses, and the last one answers. It changes no published style or box, no generated node, no animation record, and nothing that a pass compares (versions, the rows of `Inputs`, the publication). It may keep what is derived from the DOM as it is now, under a key that decides when it is derived again: the collected sheets, the list of their owners and the slot projections, as reads do today.
 2. **The published styles and the published boxes stay those of one pass.** The engine's own users of boxes (hit tests, the caret, layout observers, lazy frames, fragments, lists) rest on that. A design that ran the style half of a pass broke it, and every user would have had to be found; that design is dropped.
 3. **Two marks say what such a read left open.** Today it runs a whole pass, so every style and box that script reads next is as new as that read. The first mark says that styles are answered by their paths; the second says that the boxes owe a pass. They end at different times (§4).
 4. **The path starts at the document, not at the nearest styled ancestor** (§2.2).
@@ -22,6 +22,7 @@
 | `crates/script/elidex-script-session/src/session.rs` | `LayoutReader`, `SessionCore` | the caller says what it needs: a style, boxes that are as new as the last answered style, or a pass |
 | `crates/dom/elidex-dom-api/src/computed_style.rs` | `GetComputedStyle` | §4 |
 | `crates/dom/elidex-dom-api/src/element/layout_query.rs` | box members | §4 |
+| `crates/dom/elidex-dom-api/src/cssom_collect.rs` | `SheetElements` (NEW), `collect_with_registry` | the elements that can own a sheet, in tree order, kept on the document with the version of its tree. The collection of a pass and of a read is the one function, and the only writer. What each owner has (its version, source, location, registry) is compared at every collection, as today. The walk keeps its own stack |
 | `lib.rs` | `ScreenRead` | answers the three needs with the viewport, media, registry and mode it holds; for a path it collects the sheets and takes the base URL at each read, as a pass does, so a rule changed just before the read counts |
 | `screen.rs` | `AnsweredByPath` (NEW), `BoxesOwed` (NEW) | the marks, components on the document; `Screen::begin` removes them |
 
@@ -48,7 +49,7 @@
 
 Elements under `display: none` get a style in the pass (the walk enters them), so they are read like others.
 
-Two contexts of the pass depend on what it entered before and not on the path: the limit that the pass sets on the CSS of all shadow trees together, and whether an earlier assigned sibling of a slot could be entered in a damaged tree. A page that meets one of them can get another value from its path than from the pass.
+Two contexts of the pass depend on what it entered before and not on the path: the limit that the pass sets on the CSS of all shadow trees together, and whether an earlier assigned sibling of a slot could be entered in a damaged tree. A page that meets one of them can get another value from its path than from the pass (§5, 3 and 4). For every other element the two are equal.
 
 ### §2.2 Why from the document
 
@@ -104,13 +105,15 @@ Script can reach `offsetWidth`, `offsetHeight`, `offsetTop`, `offsetLeft`, `offs
 1. **The engine's own users of boxes** see the last pass until the next update, as after any script that changed the tree and read nothing. Today a style read of a new element happened to refresh them. Two examples: an observer callback inserts a spacer and reads its `display`, and the intersection observers of the same update still see the boxes before the spacer; a mouse listener does the same, and the caret goes where the text was shown. Accepted until `#11-forced-style-layout-flush-on-script-read`.
 2. **A width that is changed and changed back in one script.** A new element has the width 100, its `display` is read, the width is set to 200, `offsetWidth` is read, the width is set back to 100, `offsetWidth` is read again. The base answers 100 and 100, because it never sees the 200. This PR answers 200, which is right, and then 200, which is old: the pass took the mark away. Accepted until the same slot, whose acceptance tests take this example.
    The same holds where the pass for the box gave an element its style, and script changes the element, reads its style and then a box: the style is the new one, the box is that of the pass. No test here fixes a value of this kind.
-3. **An element that the pass cannot enter** in a damaged tree has no style after a pass and reads as the empty string today. The path answers with a style.
+3. **The limit on the CSS of all shadow trees.** The pass counts the trees in the order in which it enters them, and leaves out rules once the limit is reached. The path counts the trees on the path, so it can have a rule that the pass left out.
+4. **An element that the pass cannot enter** in a damaged tree has no style after a pass and reads as the empty string today. The path answers with a style.
+5. **An effect that stands still, and a color that is changed and changed back.** An element has a paused or filled effect on its opacity. A new element is read, the color of the first is changed, a box is read, the color is changed back and read. The base never publishes the color in between; here the pass for the box did, and the element answers with its published style because of its effect. Accepted until `#11-animation-sampled-value-dependency-reads` and `#11-forced-style-layout-flush-on-script-read`.
 
 ## §6. Tests
 
 | Cell | Page and acts | Expected | On the base |
 |---|---|---|---|
-| P1 | the elements reached through the flat tree are listed; after the cascade and before the samples each is resolved by its path | equal to its `ComputedStyle`; an element without one fails; `min-width` and `min-height` also compared as text | new |
+| P1 | the elements reached through the flat tree are listed; after the cascade and before the samples each is resolved by its path | equal to its `ComputedStyle`; an element without one fails, and so does one without a path (the pages meet neither exception of §2.1); `min-width` and `min-height` also compared as text | new |
 | P1b | two documents of the same page, a parent and a sheet changed after the pass; one resolves by path, the other runs a pass | equal, so a path that reads a published style fails | new |
 | P1 pages | nested blocks 200 deep; `rem`, `em` and `lh`; custom properties; `@media`; hints; lists; tables with `th`; `display: none` and `contents`; flex and grid items; `overflow` and `overflow: inherit` on `html`, `body` and a child; generated nodes; shadow trees with `:host`, `::slotted()`, nested and forwarded slots, fallback; an element below an ancestor with a running animation; the own pages of the site rounds | | |
 | P2 | a read of a new element, with a cold sheet cache and with a warm one | styles, boxes, generated nodes, both revisions, the rows of `Inputs`, the publication, `UsesDocumentBase`, `SinceLayout`, `BeforeChange` and the animation records are as before the read | red |
@@ -125,7 +128,7 @@ Script can reach `offsetWidth`, `offsetHeight`, `offsetTop`, `offsetLeft`, `offs
 | P9 | an effect on an element (running; paused with a negative delay and no fill; filled; a transition), a read of a new one, then of that one and of its child | the sampled value; for the child the value of the pass | values |
 | P10 | passes and real layouts for: reads in a row; read, box member, frame; read, `width`; read, state change, box member, frame | not more than the base in either number | record beside the base |
 | P10b | the removal sequence of §4.3 | one layout more than the base, and no more | record |
-| P10c | many elements added at once and each read once; one leaf read again and again; chains of doubling depth | cascades, sheet collections and parses grow as §6.1 says | record beside the base |
+| P10c | many elements added at once and each read once; one leaf read again and again; chains of doubling depth; a tree collected again and again without a change, and after one | cascades and parses grow as §6.1 says; the nodes visited for the owners of the sheets are those of one walk for each version of the tree | record beside the base |
 | P11 | no renderer; a detached element; an element outside the flat tree | the empty string | values |
 
 Mutations that must turn a cell red: the path writes a style (P2); the path starts at the nearest styled ancestor (P4); no scope change at an assigned node, no slot rules, no font context of the root, no box parent (P1); `BoxesOwed` not set, or not asked (P5); `AnsweredByPath` not set, or removed by a pass for boxes (P4b); `BoxesOwed` not removed (P10); the sheets of the last pass are used (P2c).
@@ -136,7 +139,7 @@ P5, P8, P9 and P11 keep what the base does; P2 to P4 are the ones that show the 
 
 ### §6.1 Cost of a read
 
-One cascade for each ancestor, and one parse of the sheet of each shadow host on the path. A chain of N elements that is read at each level costs N² cascades in all; today it costs N passes over the page. The numbers of P10c go into the PR.
+One cascade for each ancestor, and one parse of the sheet of each shadow host on the path. A chain of N elements that is read at each level costs N² cascades in all; today it costs N passes over the page. For many elements that are added at once and each read once, today the first read runs a pass and the others collect nothing; here each read compares the owners of the sheets and resolves its path, and the tree is walked for the owners once, because no read moves its version. The numbers of P10c go into the PR.
 
 ## §7. Landing
 

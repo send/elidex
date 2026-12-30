@@ -39,7 +39,8 @@ fn elements(dom: &EcsDom) -> Vec<Entity> {
 }
 
 /// Every element of the flat tree has a style from the last pass, and its path gives the
-/// same one. Returns how many there were.
+/// same one. Returns how many there were. No page here reaches the limit on the CSS of all
+/// shadow trees, which is an exception of [`resolve_style_path`]'s contract.
 fn compare(dom: &mut EcsDom, inputs: &StyleInputs<'_>) -> usize {
     let mut compared = 0;
     for entity in elements(dom) {
@@ -78,7 +79,10 @@ fn compare(dom: &mut EcsDom, inputs: &StyleInputs<'_>) -> usize {
     compared
 }
 
-const SIZE: Size = Size::new(800., 600.);
+const SIZE: Size = Size {
+    width: 800.,
+    height: 600.,
+};
 
 fn inputs<'a>(sheets: &'a [&'a Stylesheet]) -> StyleInputs<'a> {
     StyleInputs {

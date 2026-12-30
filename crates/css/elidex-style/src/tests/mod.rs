@@ -74,6 +74,7 @@ mod properties;
 mod recursive_slots;
 mod selectors_pseudo;
 mod shadow_compat;
+mod shadow_is_where;
 mod shorthand;
 pub(crate) mod style_path;
 mod substitution;
