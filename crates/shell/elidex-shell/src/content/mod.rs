@@ -741,6 +741,9 @@ mod worker_end_tests;
 mod no_document_answer_tests;
 
 #[cfg(test)]
+mod base_element_tests;
+
+#[cfg(test)]
 mod iframe_about_base_url_tests;
 
 #[cfg(test)]

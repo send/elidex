@@ -325,6 +325,7 @@ pub fn publish_document(
     if let Some(label) = parse_result.encoding {
         ScriptEncoding::set_document(&mut dom, document, label);
     }
+    elidex_dom_api::freeze_parsed_base(&mut dom, document, &response.url);
 
     // 3. Extract and fetch stylesheets.
     // The cascade parses the attached sources with its own property registry.

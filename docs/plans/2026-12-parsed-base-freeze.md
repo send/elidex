@@ -64,10 +64,10 @@ The `href` comes from the page and goes to the same URL parser as before, with a
 | `initialize_base_url_for_document` keeps a `BaseFrozenUrl` that is there. Its rustdoc says so today | the same file |
 | the Insert arm of `BaseUrlMaintainer::handle` still writes always: an inserted element is a new candidate | the same file |
 | the AttributeChange arm returns if the name is not `href` | the same file |
-| `recompute_document_base`, the one place that finds the first `base`, writes the value of `fallback_base_url` to every other `base` with a `BaseFrozenUrl`. For the page's document that is the value they have, except for one that was the first (D7). It leaves an inert document alone: its URL never changes, so no value of it is out of date | the same file |
+| `recompute_document_base`, the one place that finds the first `base`, freezes every other `base` with a `BaseFrozenUrl` again against `fallback_base_url`, as the bind does. That is the value they have, except for one that was the first (D7). It leaves a `DOMParser` document alone: its URL never changes, so no value of it is out of date | the same file |
 | the two calls of §1 | `loader.rs`, `pipeline.rs` |
 
-- *Is base allowed for Document?* becomes a call in `compute_frozen_url`, which every write goes through, after the parse and the test of the scheme. It has no policy to read yet and says yes; PR e-min gives it the policies.
+- *Is base allowed for Document?* belongs in `compute_frozen_url`, which every write goes through, after the parse and the test of the scheme. PR e-min puts it there.
 - `elidex-navigation` gets a dependency on `elidex-dom-api`: the algorithm has one home. `elidex-dom-api` does not depend on `elidex-navigation`.
 - State: the components that exist. No new one. `vm/host/` changes only in one comment.
 - The step number of *parseFromString* in the comments of `document_base.rs` (twice), `crates/script/elidex-js/src/vm/host/dom_parser.rs` and `crates/script/elidex-js/src/vm/tests/tests_dom_parser.rs` becomes 3. The comments in these files that name `#11-csp-base-uri` or `#11-document-url-real-navigation` name this program.

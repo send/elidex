@@ -2006,6 +2006,7 @@ dependencies = [
  "bytes",
  "crossbeam-channel",
  "elidex-api-fetch",
+ "elidex-dom-api",
  "elidex-ecs",
  "elidex-html-parser",
  "elidex-net",
