@@ -292,12 +292,17 @@ mod tests {
             ("a.test:*", "https://a.test:8443", DOC, true),
             ("a.test:+443", "https://a.test", DOC, false),
             ("a.test:x", "https://a.test", DOC, false),
+            ("a.test:65979", "https://a.test", DOC, false),
             // "http" also matches "https", not the other way round.
             ("http://a.test", "https://a.test", DOC, true),
             ("https://a.test", "http://a.test", DOC, false),
             ("http:", "https://a.test", DOC, true),
             ("https:", "http://a.test", DOC, false),
             ("ftp://a.test", "https://a.test", DOC, false),
+            ("ws://a.test", "https://a.test", DOC, true),
+            ("ws:", "http://a.test", DOC, true),
+            ("wss://a.test", "https://a.test", DOC, true),
+            ("wss://a.test", "http://a.test", DOC, false),
             // Without a scheme-part, the document's scheme decides.
             ("a.test", "http://a.test", DOC, false),
             ("a.test", "https://a.test", "http://d.test", true),
@@ -311,7 +316,13 @@ mod tests {
             ("*a.test", "https://ba.test", DOC, false),
             ("https://127.0.0.1", "https://127.0.0.1", DOC, false),
             ("https://[::1]", "https://[::1]", DOC, false),
+            ("https://*", "https://[::1]", DOC, false),
             ("https://*", "data:,", DOC, false),
+            ("https://a.test", "blob:https://a.test/x", DOC, true),
+            ("a.test", "https://a.test", "blob:https://d.test/x", true),
+            // "'none'" beside another source matches nothing itself.
+            ("'none' https://a.test", "https://a.test", DOC, true),
+            ("'none' https://a.test", "https://b.test", DOC, false),
             // The path of an origin's URL is "/".
             ("https://a.test/", "https://a.test", DOC, true),
             ("https://a.test/b", "https://a.test", DOC, false),
@@ -341,5 +352,36 @@ mod tests {
             let policy = parse_frame_ancestors(csp).unwrap();
             assert!(!is_framing_allowed(&policy, &origin, &origin), "{csp:?}");
         }
+    }
+
+    /// Source lists and origins (CSP3 §6.7.2.7).
+    #[test]
+    fn frame_ancestors_source_cases() {
+        let origin = |url: &str| SecurityOrigin::from_url(&url::Url::parse(url).unwrap());
+        let tuple = |scheme: &str, host: &str, port| SecurityOrigin::Tuple {
+            scheme: scheme.into(),
+            host: host.into(),
+            port,
+        };
+        let https = origin("https://d.test");
+        let http = origin("http://d.test");
+        let host = origin("https://a_b.test");
+        let opaque = SecurityOrigin::opaque();
+        let allowed = |csp: &str, parent: &SecurityOrigin, document: &SecurityOrigin| {
+            is_framing_allowed(&parse_frame_ancestors(csp).unwrap(), parent, document)
+        };
+        assert!(!allowed("frame-ancestors 'self'", &https, &http));
+        assert!(allowed("frame-ancestors 'self'", &opaque, &opaque));
+        assert!(allowed("frame-ancestors *", &opaque, &https));
+        assert!(allowed("frame-ancestors https://a_b.test", &host, &https));
+        assert!(allowed("frame-ancestors \u{e9} 'self'", &https, &https));
+        assert!(!allowed("frame-ancestors\u{a0}'none'", &https, &https));
+        assert!(allowed("frame-ancestors https::", &https, &https));
+        assert!(allowed("frame-ancestors HTTPS://D.TEST/", &https, &https));
+        assert!(!allowed("frame-ancestors d.test/http://x", &https, &https));
+        let upper = tuple("HTTP", "d.test", 80);
+        assert!(!allowed("frame-ancestors d.test", &https, &upper));
+        let slash = tuple("a/b", "x", 443);
+        assert!(allowed("frame-ancestors a/b://x:443", &slash, &https));
     }
 }
