@@ -532,7 +532,7 @@ fn offset_from_parent(dom: &mut EcsDom, entity: Entity) -> (f32, f32) {
 /// the rectangles of CSSOM View §6 are relative to the viewport.
 fn accumulated_scroll_offset(dom: &EcsDom, entity: Entity) -> (f32, f32) {
     let world = dom.world();
-    elidex_ecs::containing_box::containing_nodes(dom, entity)
+    elidex_form_core::BoxTree::containing_nodes(dom, entity)
         .filter_map(|node| world.get::<&elidex_ecs::ScrollState>(node).ok())
         .fold((0.0, 0.0), |(x, y), scroll| {
             (x + scroll.scroll_offset.x, y + scroll.scroll_offset.y)

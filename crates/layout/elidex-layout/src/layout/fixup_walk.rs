@@ -132,7 +132,7 @@ fn dispatch_children(
         viewport,
     } = visit;
     let owns = dom.get_parent(entity).is_none()
-        || elidex_ecs::containing_box::owns_positioned_descendants(style);
+        || elidex_layout_block::helpers::BoxTree::owns_positioned_descendants(dom, entity, style);
     match formatting_context(style, super::is_replaced_element(dom, entity)) {
         FormattingContext::Contents => false,
         // `layout_flex`: nothing below an empty container or at the depth limit.
@@ -208,7 +208,10 @@ fn dispatch_children(
                 }
             }
             standalone
-                || (!document && elidex_ecs::containing_box::owns_positioned_descendants(style))
+                || (!document
+                    && elidex_layout_block::helpers::BoxTree::owns_positioned_descendants(
+                        dom, entity, style,
+                    ))
         }
     }
 }
