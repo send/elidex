@@ -5,7 +5,7 @@
 //! and paints them at their absolute coordinates (honouring per-line line-breaking,
 //! per-line `text-align`, and paint-time bidi reorder). The legacy single-line
 //! collection path lives in the sibling [`super::inline`] module; the dispatcher
-//! [`super::inline::emit_inline_run`] routes between the two on `InlineFlow` presence.
+//! [`super::inline::emit_inline_runs`] routes between the two on `InlineFlow` presence.
 
 use elidex_ecs::containing_box::perspective_for_child;
 use elidex_ecs::{EcsDom, Entity, InlineFlow, InlineFlowRun, InlineFragment};
@@ -97,7 +97,7 @@ pub(super) fn emit_inline_flow(
     // On the paged path, paint only the fragment(s) belonging to this page
     // (`expected_generation`); off it (`None`), paint every fragment — a
     // non-fragmented flow has exactly one (generation 0). The matching
-    // gate mirrors the consume check in `emit_inline_run`.
+    // gate mirrors the consume check in `emit_persisted_run`.
     let expected = ctx.expected_generation;
     let dom = ctx.dom;
     let mut groups = InlineGroups::default();

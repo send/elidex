@@ -125,10 +125,9 @@ pub struct StyledRun {
     /// paints `text` verbatim (no re-transform).
     pub text_transform: TextTransform,
     /// Which render-run-group this run's `InlineFlow` text member persists under:
-    /// the run-start entity render reads `InlineFlow` off (its `run[0]`) for the
-    /// `emit_inline_run` that paints this group — the IFC parent's first eligible
-    /// child (top-level) or a `position:relative`/`sticky` inline's first eligible
-    /// child (its Layer-6 sub-flow). `None` = not recorded into any flow (e.g. a
+    /// the entity render reads `InlineFlow` off to paint this group — the `run_key` of
+    /// the IFC parent's children (top-level) or of those of a `position:relative`/`sticky`
+    /// inline (its Layer-6 sub-flow). `None` = not recorded into any flow (e.g. a
     /// positioned subtree with a direct block child → anonymous-block-in-inline,
     /// left to render's legacy path; CSS 2 §9.2.1.1).
     pub group_key: Option<Entity>,

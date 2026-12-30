@@ -5,6 +5,8 @@ use elidex_ecs::{EcsDom, Entity, TextContent};
 use elidex_plugin::{ComputedStyle, Display, EdgeSizes, Position, TextTransform, WhiteSpace};
 use elidex_text::apply_text_transform;
 
+use crate::block::run_key;
+
 use super::line_start::{settle_line_starts, store_ancestor, Level};
 use super::whitespace::{collapse_inline_whitespace, collapses_away};
 use super::{InlineItem, StyledRun};
@@ -29,46 +31,6 @@ pub fn with_text_style<T>(
     emit(owner, style)
 }
 
-/// Render's `run[0]` for the inline run whose contents-flattened children
-/// are `children` — it MUST match `paint_non_sc` / Layer-5 grouping
-/// exactly (`crates/core/elidex-render/src/builder/walk.rs`), since layout persists
-/// the group's `InlineFlow` on this entity and render reads it off `run.first()`.
-/// Render's run builder: skip `is_positioned` children (`position != static` —
-/// relpos/sticky/abspos/fixed, painted in another layer, NO flush); FLUSH (end the
-/// run) at the first `is_block_child` (a block-level child SPLITS the run); push
-/// **everything else** — so the first non-positioned, non-block child is `run[0]`,
-/// **including a `display:none` element or a non-styled node (text/comment)** (both
-/// generate no box but render still pushes them as run members). Returns `None` if
-/// a block precedes any such child (the pre-block run is empty). Mirroring render's
-/// predicate verbatim (NOT a stricter "skip display:none/non-text" filter) is what
-/// keeps the persist key and `run[0]` in agreement.
-fn first_eligible_child(dom: &EcsDom, children: &[Entity]) -> Option<Entity> {
-    for &child in children {
-        // Borrowed read (no `ComputedStyle` clone like `try_get_style`) — this scan
-        // only reads `position`/`display`, in a per-child loop on the inline-collect path.
-        match dom.world().get::<&ComputedStyle>(child).ok() {
-            // Mirrors render: `is_positioned` (position != static) → skip without
-            // flushing; `is_block_level` (render's `is_block_child`, which the box
-            // it gets in-flow satisfies) → flush, ending the pre-block run; anything
-            // else (incl. `display:none`) → render's `run[0]`.
-            Some(style) => {
-                if style.position != Position::Static {
-                    continue;
-                }
-                if crate::block::is_block_level(style.display) {
-                    return None;
-                }
-                return Some(child);
-            }
-            // A non-styled node (text or comment) — render pushes it into the inline
-            // run unconditionally (not positioned, not a block child), so it is a
-            // valid `run[0]`.
-            None => return Some(child),
-        }
-    }
-    None
-}
-
 /// Whether any DIRECT composed child of a positioned inline is block-level. Such a
 /// subtree is anonymous-block-in-inline (CSS 2 §9.2.1.1): render `paint_non_sc`
 /// SPLITS the run on the block (multiple runs + a separate `walk(block)`), so the
@@ -89,14 +51,14 @@ fn has_direct_block_child(dom: &EcsDom, children: &[Entity]) -> bool {
 
 /// The render-run-group key a `position:relative`/`sticky` inline (`child`, the
 /// sub-flow's run-parent) persists its members under: a per-subtree sub-flow keyed
-/// on the subtree's first eligible child (= render's `run[0]` for `walk(child)`).
+/// on the [`run_key`] of the subtree, as render's `walk(child)` reads it.
 /// Returns `None` — no sub-flow, members fall to render's legacy path — when the
 /// subtree is **not a single linear inline run render can consume** in the IFC
 /// root's writing mode. The single boundary (One-issue-one-way: future cases —
 /// float-in-positioned, etc. — land here):
 /// - a writing mode differing from the IFC root's → layout projects every group
 ///   with the root's axis, but render reads a sub-flow's axis off the span (its
-///   `emit_inline_run` run-parent), so the sub-flow would be transposed (CSS
+///   `emit_inline_runs` run-parent), so the sub-flow would be transposed (CSS
 ///   Writing Modes 4 §3.2 would blockify it to inline-block, which gates anyway).
 /// - a direct block child → render splits the run (anonymous-block-in-inline, CSS 2
 ///   §9.2.1.1); the single-sub-flow model would over-collect and double-paint.
@@ -105,7 +67,7 @@ fn has_direct_block_child(dom: &EcsDom, children: &[Entity]) -> bool {
 /// SAME `display:contents`-flattened child list render's `walk(child)` iterates
 /// ([walk.rs]) — NOT the raw `composed_children`. Otherwise a `display:contents`
 /// first child (or a block nested inside one) would key/gate differently than
-/// render's `run[0]`: a key mismatch silently drops to legacy, and a missed
+/// render: a key mismatch silently drops to legacy, and a missed
 /// block-in-contents would over-collect into a sub-flow render then splits →
 /// double-paint. (Members are still collected by the raw recursion under the
 /// returned key — the key is what render reads off, so it must match render.)
@@ -123,7 +85,7 @@ fn positioned_subflow_key(
     if has_direct_block_child(dom, &flat) {
         return None;
     }
-    first_eligible_child(dom, &flat)
+    run_key(dom, &flat)
 }
 
 /// What is around the children collected at one level.
@@ -239,9 +201,8 @@ pub(crate) fn makes_line_box(
 /// docstring's subject — it owns the per-component removal/gating inventory — and
 /// is not restated here.
 ///
-/// The top-level members are tagged with the **realigned** top-level run-start key
-/// ([`first_eligible_child`] of `children` — render's Layer-5 `run[0]`, which is NOT
-/// `children.first()` when a leading child is positioned), threaded into the walk as
+/// The top-level members are tagged with the [`run_key`] of `children` (NOT
+/// `children.first()` when a leading child is hidden or positioned), threaded into the walk as
 /// the initial group key; the caller persists each group from the packer's buckets.
 ///
 /// `reference` is the inline size that percentages of margins and padding refer to, `None` if
@@ -258,7 +219,7 @@ pub(crate) fn collect_inline_items(
     // Candidate keys: seed with the IFC parent's raw direct children, then collect
     // every recursed inline element's raw direct children during the walk.
     let mut candidate_keys: Vec<Entity> = children.to_vec();
-    let top_level_key = first_eligible_child(dom, children);
+    let top_level_key = run_key(dom, children);
     let around = Around {
         box_element: parent_entity,
         root_horizontal: parent_style.writing_mode.is_horizontal(),
@@ -282,7 +243,7 @@ pub(crate) fn collect_inline_items(
     collapse_inline_whitespace(&mut items, track_source);
     settle_line_starts(&mut items);
     apply_text_transforms(&mut items);
-    // `top_level_key` (render's `run[0]`) is the justification target group:
+    // `top_level_key` is the justification target group:
     // `text-align: justify` distributes free space over the top-level run group only
     // (see `FlowAlign::top_level_key`), so it is returned for the caller's `FlowAlign`.
     (items, candidate_keys, top_level_key)

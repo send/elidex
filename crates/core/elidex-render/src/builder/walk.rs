@@ -3,11 +3,12 @@
 use elidex_ecs::containing_box::perspective_for_child;
 use elidex_ecs::{EcsDom, Entity, FragmentContent, ListItemMarker, MAX_ANCESTOR_DEPTH};
 use elidex_form::FormControlState;
+use elidex_layout_block::block::{FlowPiece, FlowPieces};
 use elidex_layout_block::column_effects::{
     fragments_to_paint, overflow_clip, BoxEffects, InColumns,
 };
 use elidex_layout_block::helpers::transformable_box;
-use elidex_layout_block::paint_order::{collect_sc_participants, is_float_entity, is_positioned};
+use elidex_layout_block::paint_order::{collect_sc_participants, is_positioned};
 use elidex_layout_block::positioned::fragment_flow;
 use elidex_layout_block::slice::{
     block_axis_extent, break_edges, slice_bg_offset, sliced_box, square_broken_corners,
@@ -28,7 +29,7 @@ use super::columns::PaintColumns;
 use super::form::emit_form_control;
 use super::paint::emit_track_background;
 use super::transform::{element_transform, TransformResult};
-use super::{emit_background, emit_borders, emit_inline_run, emit_list_marker_with_counter};
+use super::{emit_background, emit_borders, emit_inline_runs, emit_list_marker_with_counter};
 
 /// Shared mutable state threaded through the display list walk.
 ///
@@ -85,10 +86,8 @@ pub(crate) struct PaintContext<'a> {
 
 /// Pre-order walk: emit paint commands for this entity, then recurse.
 ///
-/// Children are grouped into "inline runs" (consecutive non-block children)
-/// and "block children" (those with a `LayoutBox`). Inline runs have their
-/// text collected and rendered as a single item; block children are
-/// recursed into normally.
+/// Children are split into inline runs and block-level children where layout
+/// splits them ([`FlowPieces`]). Block-level children are recursed into normally.
 ///
 /// For stacking contexts, children are painted in CSS 2.1 Appendix E order:
 /// Layer 2 (negative z) → Layer 3 (blocks) → Layer 4 (floats) →
@@ -647,7 +646,7 @@ fn paint_stacking_context_layers(
         walk_child_with_fixed_check(ctx, entity, child, depth, child_perspective, in_transform);
     }
 
-    // Layer 5: inline content (DOM order, positioned excluded).
+    // Layer 5: inline content (DOM order).
     if parent_display.is_some_and(elidex_layout_block::items::is_item_container) {
         paint_items(
             ctx,
@@ -659,44 +658,15 @@ fn paint_stacking_context_layers(
             true,
         );
     } else {
-        let mut inline_run = Vec::new();
-        for &child in children {
-            // Positioned children are painted in Layer 6/7, not here — skip them
-            // WITHOUT flushing, so they do not split the inline run. This matches
-            // `paint_non_sc` (which `continue`s on positioned) and layout's IFC
-            // grouping (`stack_block_children` keeps inline content contiguous
-            // across an out-of-flow sibling); a split here would diverge from the
-            // run-start key layout persisted `InlineFlow` under and from layout's
-            // line geometry (CSS 2 §9.2.1.1 anonymous block boxes).
-            if is_positioned(ctx.dom, child) {
-                continue;
-            }
-            if is_block_child(ctx.dom, child) || is_float_entity(ctx.dom, child) {
-                if !inline_run.is_empty() {
-                    emit_inline_run(
-                        ctx,
-                        entity,
-                        &inline_run,
-                        depth,
-                        child_perspective,
-                        in_transform,
-                    );
-                    inline_run.clear();
-                }
-            } else {
-                inline_run.push(child);
-            }
-        }
-        if !inline_run.is_empty() {
-            emit_inline_run(
-                ctx,
-                entity,
-                &inline_run,
-                depth,
-                child_perspective,
-                in_transform,
-            );
-        }
+        paint_flow(
+            ctx,
+            entity,
+            children,
+            depth,
+            child_perspective,
+            in_transform,
+            false,
+        );
     }
 
     // Layer 6: collection already interleaves auto and zero in box order.
@@ -711,7 +681,7 @@ fn paint_stacking_context_layers(
 }
 
 /// Paint children of a non-SC element in DOM order, skipping positioned
-/// children (they are painted by the parent stacking context).
+/// children (the parent stacking context paints them), but for generated text.
 ///
 /// The `in_transform` flag is propagated to all children so that
 /// `position: fixed` descendants inside a transform ancestor are
@@ -741,48 +711,74 @@ fn paint_non_sc(
         );
         return;
     }
-    let mut inline_run = Vec::new();
+    paint_flow(
+        ctx,
+        entity,
+        children,
+        depth,
+        child_perspective,
+        in_transform,
+        true,
+    );
+}
 
-    for &child in children {
-        // Skip positioned children — they're painted by the parent SC.
-        if is_positioned(ctx.dom, child) {
-            continue;
-        }
-
-        if is_block_child(ctx.dom, child) {
-            // Flush any pending inline run before the block child.
-            if !inline_run.is_empty() {
-                emit_inline_run(
-                    ctx,
-                    entity,
-                    &inline_run,
-                    depth,
-                    child_perspective,
-                    in_transform,
-                );
-                inline_run.clear();
+/// Paint the inline runs of a block container where layout ends them, and if `with_blocks`
+/// the block-level children between them. Positioned children are painted in their own layer,
+/// but for generated text without a box.
+fn paint_flow(
+    ctx: &mut PaintContext,
+    entity: Entity,
+    children: &[Entity],
+    depth: usize,
+    child_perspective: &Perspective,
+    in_transform: bool,
+    with_blocks: bool,
+) {
+    let dom = ctx.dom;
+    let mut pieces = FlowPieces::default();
+    let (mut start, mut members, mut runs) = (0, Vec::new(), Vec::new());
+    loop {
+        let block = match pieces.next(dom, children) {
+            Some(FlowPiece::Run(run)) => {
+                let Some(key) = run.key(dom) else { continue };
+                if members.is_empty() {
+                    // All that can be here before the key is hidden.
+                    let mut before = children[start..].iter().take_while(|&&child| child != key);
+                    members.extend(before.find(|&&child| !is_positioned(dom, child)));
+                }
+                let from = members.len();
+                members.extend(run.painted(dom));
+                runs.push(from..members.len());
+                continue;
             }
-
-            // Recurse into block child.
+            Some(FlowPiece::Float(index, child) | FlowPiece::InFlow(index, child))
+                if !is_positioned(dom, child) =>
+            {
+                start = index + 1;
+                Some(child)
+            }
+            Some(_) => continue,
+            None => None,
+        };
+        if !runs.is_empty() {
+            emit_inline_runs(
+                ctx,
+                entity,
+                &members,
+                &runs,
+                depth,
+                child_perspective,
+                in_transform,
+            );
+            members.clear();
+            runs.clear();
+        }
+        let Some(child) = block else { return };
+        if with_blocks {
             ctx.paint_child(child, child_perspective, |ctx, perspective, columns| {
                 walk(ctx, child, depth + 1, perspective, in_transform, columns);
             });
-        } else {
-            // Text node or inline element — add to current run.
-            inline_run.push(child);
         }
-    }
-
-    // Flush trailing inline run.
-    if !inline_run.is_empty() {
-        emit_inline_run(
-            ctx,
-            entity,
-            &inline_run,
-            depth,
-            child_perspective,
-            in_transform,
-        );
     }
 }
 

@@ -53,8 +53,8 @@ pub(super) struct FlowAlign {
     pub indents: super::indent::Indents,
     pub direction: Direction,
     pub containing_inline_size: f32,
-    /// The top-level run-group key (`first_eligible_child` of the IFC parent — render's
-    /// `run[0]`). `text-align: justify` *distributes* free space within the **top-level
+    /// The top-level run-group key (`run_key` of the IFC parent's children).
+    /// `text-align: justify` *distributes* free space within the **top-level
     /// group's** word-separators only (it is the group whose `InlineFlowLine` carries
     /// `justify_word_spacing > 0`). Converged `position:relative`/`sticky` sub-flow
     /// groups (keyed differently) do NOT justify internally — `justify_word_spacing = 0`
