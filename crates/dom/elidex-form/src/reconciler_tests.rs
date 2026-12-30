@@ -184,22 +184,13 @@ fn e8_attribute_change_on_non_fcs_element_is_noop() {
 }
 
 #[test]
-fn e2b_type_change_checkable_to_text_clears_checked_via_sanitize() {
-    // <input type="checkbox" checked> → switch type to "text"
-    // should clear FCS.checked.  This is an elidex normalization
-    // (beyond the HTML §4.10.5 type-change steps, which leave
-    // checkedness inert rather than clearing it) applied by
-    // `sanitize_for_type_change`, invoked from the reconciler's
-    // type-arm.
+fn e2b_type_change_checkable_to_text_keeps_checkedness() {
+    // HTML §4.10.5: the type-change steps do not write the checkedness.
     let (mut dom, e) = setup("input", &[("type", "checkbox"), ("checked", "")]);
-    {
-        let mut state = dom.world_mut().get::<&mut FormControlState>(e).unwrap();
-        state.checked = true;
-    }
     assert!(dom.set_attribute(e, "type", "text").did_set);
     with_fcs(&dom, e, |s| {
         assert_eq!(s.kind, FormControlKind::TextInput);
-        assert!(!s.checked, "sanitize_for_type_change must clear checked");
+        assert!(s.checked);
     });
 }
 

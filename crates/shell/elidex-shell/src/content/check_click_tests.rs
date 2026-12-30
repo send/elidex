@@ -66,10 +66,10 @@ fn a_canceled_click_sets_the_dirty_checkedness_flag() {
     };
     let mouse = |state: &mut ContentState| click(state, "t");
     let nothing = |_: &mut ContentState| {};
-    let ways: [(&str, &dyn Fn(&mut ContentState), &str); 3] = [
-        ("mouse", &mouse, "false,true"),
-        ("label", &label, "false,true"),
-        ("control", &nothing, "true,true"),
+    let ways: [(&str, fn(&mut ContentState), &str); 3] = [
+        ("mouse", mouse, "false,true"),
+        ("label", label, "false,true"),
+        ("control", nothing, "true,true"),
     ];
     for kind in ["checkbox", "radio"] {
         for (name, act, expected) in ways {
