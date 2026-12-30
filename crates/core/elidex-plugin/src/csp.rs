@@ -1,70 +1,42 @@
-//! Content Security Policy (CSP3).
+//! Content Security Policy (CSP3): the matching of a URL against a source list,
+//! and the `frame-ancestors` directive.
+
+use std::borrow::Cow;
+
+use percent_encoding::percent_decode_str;
 
 use crate::origin::{default_port, SecurityOrigin};
-
-/// A source in a CSP `frame-ancestors` directive.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum FrameAncestorSource {
-    /// `'self'` — matches the document's own origin.
-    SelfOrigin,
-    /// `*` — matches all origins.
-    All,
-    /// Host source in lower case (e.g. `"example.com"`, `"https://*.example.com:8443"`).
-    Host(String),
-    /// Scheme source in lower case (e.g. `"https"`). Stored without trailing colon.
-    Scheme(String),
-}
 
 /// Parsed CSP `frame-ancestors` directive.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FrameAncestorsPolicy {
     /// `frame-ancestors 'none'` — deny all framing.
     Deny,
-    /// `frame-ancestors <source-list>` — allow framing from listed sources.
-    AllowList(Vec<FrameAncestorSource>),
+    /// `frame-ancestors <source-list>` — allow framing from the listed source
+    /// expressions.
+    AllowList(Vec<String>),
 }
 
 /// Parse the `frame-ancestors` directive of one serialized CSP policy.
 ///
-/// Extracts the `frame-ancestors` directive value and parses its source list.
 /// A directive without a value matches no URL (CSP3 §6.7.2.7 step 2).
 /// Returns `None` if the policy doesn't contain a `frame-ancestors` directive.
+///
+/// N3 of `docs/plans/2026-09-ibp-sandbox.md` moves the directive to a parser of
+/// whole policies (CSP3 §2.2.1).
 #[must_use]
 pub fn parse_frame_ancestors(csp_header: &str) -> Option<FrameAncestorsPolicy> {
-    // CSP directives are `;`-separated.
-    // Directive names are case-insensitive (CSP3 §2.2.1).
-    for directive in csp_header.split(';') {
-        let trimmed = directive.trim();
-        let lower = trimmed.to_ascii_lowercase();
-        if let Some(rest) = lower.strip_prefix("frame-ancestors") {
-            // Verify word boundary: next char must be whitespace or end-of-string.
-            // This prevents matching "frame-ancestors-foo" as "frame-ancestors".
-            if !rest.is_empty() && !rest.starts_with(char::is_whitespace) {
-                continue;
-            }
-            let value = rest.trim();
-            if value.is_empty() || value == "'none'" {
-                return Some(FrameAncestorsPolicy::Deny);
-            }
-            let mut sources = Vec::new();
-            for token in value.split_ascii_whitespace() {
-                if token == "'self'" {
-                    sources.push(FrameAncestorSource::SelfOrigin);
-                } else if token == "*" {
-                    sources.push(FrameAncestorSource::All);
-                } else if token.ends_with(':') {
-                    // Strip trailing colon: "https:" → "https"
-                    sources.push(FrameAncestorSource::Scheme(
-                        token.trim_end_matches(':').to_string(),
-                    ));
-                } else {
-                    sources.push(FrameAncestorSource::Host(token.to_string()));
-                }
-            }
-            return Some(FrameAncestorsPolicy::AllowList(sources));
-        }
-    }
-    None
+    let sources: Vec<&str> = csp_header.split(';').find_map(|token| {
+        let token = token.trim();
+        let (name, value) = token.split_once(char::is_whitespace).unwrap_or((token, ""));
+        name.eq_ignore_ascii_case("frame-ancestors")
+            .then(|| value.trim().split_ascii_whitespace().collect())
+    })?;
+    Some(if is_empty_source_list(&sources) {
+        FrameAncestorsPolicy::Deny
+    } else {
+        FrameAncestorsPolicy::AllowList(sources.into_iter().map(str::to_owned).collect())
+    })
 }
 
 /// Check whether a parent origin is allowed to frame a document
@@ -80,52 +52,97 @@ pub fn is_framing_allowed(
     let FrameAncestorsPolicy::AllowList(sources) = policy else {
         return false;
     };
-    sources.iter().any(|source| match source {
-        FrameAncestorSource::SelfOrigin => parent_origin == document_origin,
-        FrameAncestorSource::All => true,
-        FrameAncestorSource::Host(expression) => {
-            host_source_matches(expression, parent_origin, document_origin)
+    let parent = MatchedUrl::of_origin(parent_origin);
+    sources.iter().any(|source| {
+        if source == "*" {
+            return true;
         }
-        FrameAncestorSource::Scheme(scheme_part) => match parent_origin {
-            SecurityOrigin::Tuple { scheme, .. } => scheme_part_matches(scheme_part, scheme),
-            SecurityOrigin::Opaque(_) => false,
-        },
+        if source.eq_ignore_ascii_case("'self'") {
+            return parent_origin == document_origin;
+        }
+        parent
+            .as_ref()
+            .is_some_and(|parent| parent.matches_scheme_or_host_source(source, document_origin))
     })
 }
 
-/// Whether a host-source expression matches the URL of `origin` (CSP3 §6.7.2.8
-/// steps 2 and 3). An opaque origin has no URL.
-fn host_source_matches(
-    expression: &str,
-    origin: &SecurityOrigin,
-    document_origin: &SecurityOrigin,
-) -> bool {
-    let SecurityOrigin::Tuple { scheme, host, port } = origin else {
-        return false;
-    };
-    let (scheme_part, rest) = match expression.split_once("://") {
-        Some((scheme_part, rest)) => (Some(scheme_part), rest),
-        None => (None, expression),
-    };
-    // Without a scheme-part, the scheme of the document's own origin is used.
-    let scheme_part = match (scheme_part, document_origin) {
-        (Some(scheme_part), _) => scheme_part,
-        (None, SecurityOrigin::Tuple { scheme, .. }) => scheme,
-        (None, SecurityOrigin::Opaque(_)) => return false,
-    };
-    // The path of an origin's URL is "/". Only an absent path-part and "/" match it
-    // (CSP3 §6.7.2.12).
-    let authority = rest.strip_suffix('/').unwrap_or(rest);
-    if authority.contains('/') {
-        return false;
+/// Whether a source list matches no URL because it is empty or `'none'` alone
+/// (CSP3 §6.7.2.7 steps 2 and 3).
+fn is_empty_source_list(sources: &[&str]) -> bool {
+    match sources {
+        [] => true,
+        [only] => only.eq_ignore_ascii_case("'none'"),
+        _ => false,
     }
-    let (host_part, port_part) = match authority.split_once(':') {
-        Some((host_part, port_part)) => (host_part, Some(port_part)),
-        None => (authority, None),
-    };
-    scheme_part_matches(scheme_part, scheme)
-        && host_part_matches(host_part, host)
-        && port_part_matches(port_part, scheme, *port)
+}
+
+/// The parts of a URL that a source expression is compared with.
+struct MatchedUrl<'a> {
+    scheme: &'a str,
+    /// The host if it is a domain: no other one matches a host-part (CSP3
+    /// §6.7.2.10 step 1).
+    domain: Option<&'a str>,
+    /// The port, also when it is the default one of the scheme.
+    port: Option<u16>,
+    default_port: Option<u16>,
+    path: &'a str,
+}
+
+impl<'a> MatchedUrl<'a> {
+    /// The URL of an origin, whose path is "/". An opaque origin has none.
+    fn of_origin(origin: &'a SecurityOrigin) -> Option<Self> {
+        let SecurityOrigin::Tuple { scheme, host, port } = origin else {
+            return None;
+        };
+        let is_ip = host.starts_with('[') || host.parse::<std::net::Ipv4Addr>().is_ok();
+        Some(Self {
+            scheme,
+            domain: (!is_ip).then_some(host),
+            port: Some(*port),
+            default_port: default_port(scheme),
+            path: "/",
+        })
+    }
+
+    /// Whether a scheme-source or host-source expression matches (CSP3 §6.7.2.8
+    /// steps 2 and 3). The redirect count is 0.
+    fn matches_scheme_or_host_source(&self, expression: &str, origin: &SecurityOrigin) -> bool {
+        if expression.ends_with(':') {
+            let scheme_part = expression.trim_end_matches(':').to_ascii_lowercase();
+            return scheme_part_matches(&scheme_part, self.scheme);
+        }
+        let (scheme_part, rest) = match expression.split_once("://") {
+            Some((scheme_part, rest)) => (Cow::Owned(scheme_part.to_ascii_lowercase()), rest),
+            // Without a scheme-part, the scheme of `origin` is used.
+            None => match origin {
+                SecurityOrigin::Tuple { scheme, .. } => (Cow::Borrowed(&**scheme), expression),
+                SecurityOrigin::Opaque(_) => return false,
+            },
+        };
+        let (authority, path_part) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
+        let (host_part, port_part) = match authority.split_once(':') {
+            Some((host_part, port_part)) => (host_part, Some(port_part)),
+            None => (authority, None),
+        };
+        scheme_part_matches(&scheme_part, self.scheme)
+            && self
+                .domain
+                .is_some_and(|domain| host_part_matches(host_part, domain))
+            && self.port_part_matches(port_part)
+            && path_part_matches(path_part, self.path)
+    }
+
+    /// CSP3 §6.7.2.11. An absent port-part matches the default port only.
+    fn port_part_matches(&self, port_part: Option<&str>) -> bool {
+        match port_part {
+            None => self.port == self.default_port,
+            Some("*") => true,
+            Some(digits) => {
+                digits.bytes().all(|b| b.is_ascii_digit())
+                    && digits.parse().is_ok_and(|port| self.port == Some(port))
+            }
+        }
+    }
 }
 
 /// CSP3 §6.7.2.9. Both schemes are in lower case.
@@ -137,26 +154,32 @@ fn scheme_part_matches(scheme_part: &str, scheme: &str) -> bool {
         )
 }
 
-/// CSP3 §6.7.2.10. Both hosts are in lower case. An IP address is not a domain.
-fn host_part_matches(host_part: &str, host: &str) -> bool {
-    if host.starts_with('[') || host.parse::<std::net::Ipv4Addr>().is_ok() {
-        return false;
-    }
+/// CSP3 §6.7.2.10 steps 2 to 5. `domain` is in lower case.
+fn host_part_matches(host_part: &str, domain: &str) -> bool {
+    let host_part = host_part.to_ascii_lowercase();
     match host_part.strip_prefix('*') {
         Some("") => true,
-        Some(suffix) => suffix.starts_with('.') && host.ends_with(suffix),
-        None => host_part == host,
+        Some(suffix) => suffix.starts_with('.') && domain.ends_with(suffix),
+        None => host_part == domain,
     }
 }
 
-/// CSP3 §6.7.2.11. `port` is the origin's port, also when it is the default one of
-/// `scheme`, which is the only one that an absent port-part matches.
-fn port_part_matches(port_part: Option<&str>, scheme: &str, port: u16) -> bool {
-    match port_part {
-        None => default_port(scheme) == Some(port),
-        Some("*") => true,
-        Some(digits) => digits.bytes().all(|b| b.is_ascii_digit()) && digits.parse() == Ok(port),
+/// CSP3 §6.7.2.12. Case counts, and the pieces are compared percent-decoded.
+fn path_part_matches(path_part: &str, path: &str) -> bool {
+    if path_part.is_empty() || (path_part == "/" && path.is_empty()) {
+        return true;
     }
+    let (pieces, exact) = match path_part.strip_suffix('/') {
+        Some(directory) => (directory, false),
+        None => (path_part, true),
+    };
+    let mut rest = path.split('/');
+    let matches = pieces.split('/').all(|piece| {
+        rest.next()
+            .is_some_and(|other| percent_decode_str(piece).eq(percent_decode_str(other)))
+    });
+    // A directory matches what is below it: at least one more piece.
+    matches && rest.next().is_none() == exact
 }
 
 #[cfg(test)]
@@ -351,6 +374,33 @@ mod tests {
         for csp in ["frame-ancestors", "frame-ancestors   ; default-src 'self'"] {
             let policy = parse_frame_ancestors(csp).unwrap();
             assert!(!is_framing_allowed(&policy, &origin, &origin), "{csp:?}");
+        }
+    }
+
+    /// CSP3 §6.7.2.12.
+    #[test]
+    fn path_parts() {
+        for (path_part, path, matches) in [
+            ("", "/a", true),
+            ("/", "", true),
+            ("/", "/", true),
+            ("/", "/a", true),
+            ("/a", "/a", true),
+            ("/a", "/a/b", false),
+            ("/a", "/A", false),
+            ("/a/", "/a", false),
+            ("/a/", "/a/", true),
+            ("/a/", "/a/b/c", true),
+            ("/a/b", "/a", false),
+            ("/%61", "/a", true),
+            ("/a%2Fb", "/a/b", false),
+            ("/a%2Fb", "/a%2fb", true),
+        ] {
+            assert_eq!(
+                path_part_matches(path_part, path),
+                matches,
+                "{path_part} on {path}"
+            );
         }
     }
 

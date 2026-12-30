@@ -64,9 +64,7 @@ pub use computed_style::{
     TextOrientation, TextTransform, TrackBreadth, TrackRepeat, TrackSection, TrackSize,
     UnicodeBidi, VerticalAlign, ViewportOverflow, Visibility, WhiteSpace, WritingMode,
 };
-pub use csp::{
-    is_framing_allowed, parse_frame_ancestors, FrameAncestorSource, FrameAncestorsPolicy,
-};
+pub use csp::{is_framing_allowed, parse_frame_ancestors, FrameAncestorsPolicy};
 pub use css_keywords::{is_css_wide_keyword, is_excluded_custom_ident};
 pub use dom_string::DomString;
 pub use error::ParseError;
