@@ -132,9 +132,11 @@ pub(crate) fn inline_content_sizes(
                     if want_min {
                         #[cfg(test)]
                         WORD_MEASURES.set(WORD_MEASURES.get() + 1);
-                        let (full, trimmed) =
-                            measure_segment_widths(font_db, &params, shown, run.white_space, axis);
                         let kept = kept_at_line_end(shown, run.white_space);
+                        // Nothing follows on a piece that ends here: the rest has no use.
+                        let used = if soft { kept } else { shown };
+                        let (full, trimmed) =
+                            measure_segment_widths(font_db, &params, used, run.white_space, axis);
                         piece.add(full, (!kept.is_empty()).then_some(trimmed), occupies(shown));
                     }
                     if soft {
