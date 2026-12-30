@@ -293,6 +293,8 @@ pub(super) fn layout_float(
             .min(available)
             .max(0.)
     });
+    // The float takes its own edges from the space it is given.
+    let space = shrink_inline + margin_inline_start + margin_inline_end + i_pb;
     let mut assigned = crate::UsedAssignment {
         margin: EdgeSizes {
             top: Some(margin_top),
@@ -320,14 +322,14 @@ pub(super) fn layout_float(
         assigned,
         containing: elidex_plugin::CssSize {
             width: if is_horizontal {
-                shrink_inline.max(0.0)
+                space
             } else {
                 input.containing.width
             },
             height: if is_horizontal {
                 input.containing.height
             } else {
-                Some(shrink_inline.max(0.0))
+                Some(space)
             },
         },
         offset: elidex_plugin::Point::ZERO,
