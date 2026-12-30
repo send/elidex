@@ -18,6 +18,7 @@ use super::{
 };
 use elidex_css::media::MediaEnvironment;
 use elidex_css_anim::engine::ActiveAnimations;
+use elidex_css_anim::style::AnimStyle;
 use elidex_custom_elements::CustomElementState;
 use elidex_ecs::{ElementState, IframeData, ImageData, ImageRef, LinkStylesheet};
 use elidex_form::{FormControlKind, FormControlState};
@@ -109,14 +110,17 @@ struct Inputs {
 }
 
 impl Inputs {
+    /// No effect lets a pass change anything when nothing was written. The last sample of
+    /// one that is paused or holds its value is in the styles of the pass that follows it:
+    /// the sampling retracts an earlier pass.
     fn eligible(dom: &EcsDom, document: Entity) -> bool {
         dom.authored_revision() != u64::MAX
             && dom.document_root() == Some(document)
             && !dom
                 .world()
-                .query::<&ActiveAnimations>()
+                .query::<(&ActiveAnimations, Option<&AnimStyle>)>()
                 .iter()
-                .any(ActiveAnimations::has_active)
+                .any(|(effects, style)| effects.next_pass_can_differ(style))
     }
 
     fn scripting_disabled(dom: &EcsDom, document: Entity) -> bool {
@@ -387,7 +391,8 @@ impl Pass {
     }
 }
 
-/// Retract the published pass, for a writer of styles that are not the screen's.
+/// Retract the published pass, for a writer of styles that are not the screen's and for the
+/// sample at which an effect stops.
 pub(super) fn unpublish(dom: &mut EcsDom) {
     if let Some(document) = dom.document_root() {
         let _ = dom.world_mut().remove_one::<Published>(document);
@@ -400,6 +405,8 @@ pub(crate) mod check;
 mod form_state_tests;
 #[cfg(test)]
 mod frame_reuse_tests;
+#[cfg(test)]
+mod held_effect_tests;
 #[cfg(test)]
 mod layout_keep_tests;
 #[cfg(test)]
