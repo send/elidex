@@ -202,17 +202,10 @@ impl PipelineResult {
         saved.next().is_none()
     }
 
-    /// Embedded and inline documents do not have ContentState's scroll
-    /// consumer. Flush the effects used to decide whether to paint.
+    /// Flush the canvases, one of the effects used to decide whether to paint, then paint.
     pub(super) fn render_after_tasks(&mut self) {
         if self.has_dirty_canvas() {
             self.sync_dirty_canvases();
-        }
-        if let Some((x, y)) = self.runtime.take_pending_scroll() {
-            #[allow(clippy::cast_possible_truncation)] // DOM coordinates to render space
-            let offset = elidex_plugin::Vector::new(x as f32, y as f32);
-            self.scroll_offset = offset;
-            self.runtime.set_scroll_offset(x, y);
         }
         crate::re_render(self);
     }

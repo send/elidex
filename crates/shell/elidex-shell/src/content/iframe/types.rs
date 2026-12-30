@@ -2,9 +2,8 @@
 
 use std::thread::JoinHandle;
 
-use elidex_ecs::ScrollState;
 use elidex_navigation::NavigationController;
-use elidex_plugin::SecurityOrigin;
+use elidex_plugin::{SecurityOrigin, Size};
 use elidex_render::PictureUpdate;
 
 use crate::ipc::LocalChannel;
@@ -52,12 +51,7 @@ pub enum BrowserToIframe {
         mods: crate::ipc::ModifierState,
     },
     /// Viewport size changed.
-    SetViewport {
-        /// New width in logical pixels.
-        width: f32,
-        /// New height in logical pixels.
-        height: f32,
-    },
+    SetViewport(Size),
     /// The user activation of the tree was consumed (HTML §6.4.2).
     ConsumeUserActivation,
     /// Ask whether the Window has transient activation.
@@ -121,8 +115,6 @@ pub struct InProcessIframe {
     pub(super) pixels: bool,
     /// Independent navigation history for this iframe.
     pub nav_controller: NavigationController,
-    /// Independent scroll state for this iframe's viewport.
-    pub scroll_state: ScrollState,
 }
 
 /// Cross-origin iframe: runs in a separate thread, communicates via IPC.
@@ -131,6 +123,8 @@ pub struct OutOfProcessIframe {
     /// What the thread told last ([`IframeToBrowser::WantsAnimationFrame`]), `true`
     /// before it tells anything. `false` once the thread is gone.
     pub(crate) needs_animation_frame: bool,
+    /// The size that the thread has: from the build, then [`BrowserToIframe::SetViewport`].
+    pub(crate) sent_viewport: Size,
     /// IPC channel to the iframe thread.
     pub channel: LocalChannel<BrowserToIframe, IframeToBrowser>,
     /// Handle to the iframe's content thread.
@@ -221,9 +215,10 @@ pub struct IframeLoadContext<'a> {
     /// The parent's current device facts (dppx / color-scheme / geometry). These are **window /
     /// display** facts (the same for every browsing context sharing the output device),
     /// not iframe-box facts, so a sub-frame inherits the parent's — unlike the iframe's
-    /// *viewport size*, which genuinely is unknown until the parent lays out the
-    /// `<iframe>` box (deferred to `#11-iframe-build-viewport`). Seeded into the iframe
+    /// [`viewport`](Self::viewport). Seeded into the iframe
     /// bridge before its initial scripts so `devicePixelRatio` / `matchMedia` are correct
     /// from birth (C3), instead of defaulting to 1×/Light on a HiDPI/dark display.
     pub device_facts: crate::ipc::DeviceFacts,
+    /// The content box of the `<iframe>`; the default size if it has no box.
+    pub(super) viewport: Size,
 }

@@ -235,7 +235,7 @@ fn a_press_follows_the_scroll_of_the_page() {
          <div style='height: 3000px'></div>",
     );
     scroll::handle_wheel(&mut state, Vector::new(0., 900.), Point::new(5., 5.));
-    let scrolled = state.viewport_scroll.scroll_offset;
+    let scrolled = state.pipeline.scroll_offset();
     assert!(scrolled.y > 0.);
     let second = after(field(&state.pipeline)) + Vector::new(0., 24.) - scrolled;
     press(&mut state, second);
@@ -281,7 +281,7 @@ fn setup_frame_in_scrolled_page() -> (ContentState, Browser, Entity, Point) {
         CSS,
     );
     scroll::handle_wheel(&mut state, Vector::new(0., 900.), Point::new(5., 5.));
-    let scrolled = state.viewport_scroll.scroll_offset;
+    let scrolled = state.pipeline.scroll_offset();
     assert!(scrolled.y > 0.);
     let frame = by_id(&state.pipeline, "frame");
     let origin = content_box(&state.pipeline, frame).origin - scrolled;

@@ -275,12 +275,13 @@ pub(super) fn native_window_scroll_by(
 // Viewport / scroll getters
 // ---------------------------------------------------------------------------
 
+/// `innerWidth` is a WebIDL `long`, rounded as `clientWidth` of the root element is.
 pub(super) fn native_window_get_inner_width(
     ctx: &mut NativeContext<'_>,
     _this: JsValue,
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    Ok(JsValue::Number(ctx.vm.viewport.inner_width))
+    Ok(JsValue::Number(ctx.vm.viewport.inner_width.round()))
 }
 
 pub(super) fn native_window_get_inner_height(
@@ -288,7 +289,7 @@ pub(super) fn native_window_get_inner_height(
     _this: JsValue,
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    Ok(JsValue::Number(ctx.vm.viewport.inner_height))
+    Ok(JsValue::Number(ctx.vm.viewport.inner_height.round()))
 }
 
 pub(super) fn native_window_get_scroll_x(

@@ -14,6 +14,7 @@
 //! radio / submit / select / fieldset push-propagation / value-mode
 //! migration) that need `&mut EcsDom` / `elidex-dom-api` / `elidex-script-session`.
 
+mod checkedness;
 mod clone;
 mod fieldset;
 pub mod focus_snapshot;
@@ -36,15 +37,17 @@ mod value_mode;
 // source-transparent to consumers.
 pub use elidex_form_core::util;
 pub use elidex_form_core::{
-    apply_step, button_type_keyword, clipboard_copy, clipboard_cut, clipboard_paste,
-    delete_selection, extend_selection, first_legend_child, form_control_key_input_action,
+    apply_step, button_type_keyword, checked_radio_group_members, clipboard_copy, clipboard_cut,
+    clipboard_paste, delete_selection, extend_selection, find_form_ancestor,
+    find_radio_group_scoped, first_legend_child, form_control_key_input_action,
     is_constraint_validation_candidate, is_fieldset_disabled, is_in_first_legend, is_submit_button,
     parse_nonnegative_integer, parse_positive_with_fallback, reflected_nonnegative,
-    resolve_input_list, sanitize_for_type_change, select_all, validate_control, BoxTree,
-    FormControlKind, FormControlState, KeyAction, SelectOption, SelectionDirection,
+    resolve_form_owner, resolve_input_list, sanitize_for_type_change, select_all, validate_control,
+    BoxTree, FormControlKind, FormControlState, KeyAction, SelectOption, SelectionDirection,
     SetRangeTextError, StepError, ValidityState, ValueMode, ValueSetAction, MAX_PATTERN_LENGTH,
 };
 
+pub use checkedness::{click_dirties_checkedness, set_dirty_checkedness};
 pub use elidex_form_core::{
     ensure_label_index, find_label_target, is_label, is_labelable_element, resolve_label_for,
 };
@@ -53,10 +56,7 @@ pub use focus_snapshot::{record_focus_snapshot, take_change_on_blur, FocusValueS
 pub use inert_document::parse_into_inert_document;
 pub use init::{create_form_control_state, find_autofocus_target, init_form_controls};
 pub use key_click::key_fires_click;
-pub use radio::{
-    find_radio_group_scoped, is_radio_group_satisfied, radio_arrow_navigate, resolve_form_owner,
-    toggle_radio,
-};
+pub use radio::{radio_arrow_navigate, toggle_radio};
 pub use reconciler::FormControlReconciler;
 pub use select::{
     find_option_index_in_tree, find_option_select, init_select_options, is_drop_down_select,
@@ -67,7 +67,6 @@ pub use select::{
 pub use sizing::form_intrinsic_size;
 pub use submit::{
     build_form_submission, collect_form_data, encode_form_urlencoded, find_dialog_ancestor,
-    find_form_ancestor, is_form_owner, read_form_attrs, reset_form, FormAttrs, FormDataEntry,
-    FormSubmission,
+    is_form_owner, read_form_attrs, reset_form, FormAttrs, FormDataEntry, FormSubmission,
 };
 pub use user_edit::{apply_user_edit, UserEdit};

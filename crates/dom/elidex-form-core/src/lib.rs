@@ -4,7 +4,9 @@
 //! `impl` (the value model — Rust coherence E0116 binds it to the type's
 //! crate), plus the pure derivation closure that reads that state:
 //! constraint validation ([`validate_control`] / [`ValidityState`]), the
-//! label association ([`find_label_target`]), the fieldset disabled-ancestry predicate ([`is_fieldset_disabled`]), value
+//! label association ([`find_label_target`]), the fieldset disabled-ancestry predicate ([`is_fieldset_disabled`]), the
+//! form owner ([`resolve_form_owner`]) and the radio button group
+//! ([`find_radio_group_scoped`]), value
 //! sanitization, the step-grid + datetime primitives, the `value` IDL
 //! value-mode cluster ([`ValueMode`] / [`ValueSetAction`]), and the
 //! selection / clipboard value-model helpers ([`select_all`] /
@@ -22,8 +24,10 @@ mod button;
 mod clipboard;
 mod datetime;
 mod fieldset;
+mod form_owner;
 mod input;
 mod label;
+mod radio_group;
 mod reflect;
 mod sanitize;
 mod selection;
@@ -35,6 +39,7 @@ mod value_mode;
 pub use button::{button_type_keyword, is_submit_button};
 pub use clipboard::{clipboard_copy, clipboard_cut, clipboard_paste};
 pub use fieldset::{first_legend_child, is_fieldset_disabled, is_in_first_legend};
+pub use form_owner::{find_form_ancestor, resolve_form_owner};
 pub use input::{
     apply_step, form_control_key_input_action, resolve_input_list, sanitize_for_type_change,
     KeyAction, StepError,
@@ -43,6 +48,7 @@ pub use label::{
     ensure_label_index, find_label_target, is_label, is_labelable_element, labels_for_control,
     resolve_label_for,
 };
+pub use radio_group::{checked_radio_group_members, find_radio_group_scoped};
 pub use reflect::{
     input_visible_size, parse_nonnegative_integer, parse_positive_with_fallback,
     reflected_nonnegative, MAX_PATTERN_LENGTH,
@@ -184,9 +190,9 @@ impl FormControlKind {
     /// type-specific input subtypes that accept user editing (`number`,
     /// `date`, `datetime-local`, `time`, `week`, `month`).  For
     /// non-applicable kinds (`checkbox`, `radio`, `range`, `color`,
-    /// `file`, `hidden`, button-typed) the attribute exists but has
-    /// no effect — including for the constraint-validation barring
-    /// rule.
+    /// `file`, `hidden`, button-typed) the attribute does not make the
+    /// control immutable, but it still bars an input from constraint
+    /// validation (`is_constraint_validation_candidate`).
     #[must_use]
     pub fn readonly_applies(self) -> bool {
         matches!(
@@ -403,6 +409,9 @@ pub struct FormControlState {
     pub dirty_value: bool,
     /// Default checked state (for form reset).
     pub default_checked: bool,
+    /// The dirty checkedness flag (HTML §4.10.5): a script or the user has set
+    /// the checkedness, so the `checked` attribute no longer does.
+    pub dirty_checkedness: bool,
     /// Whether the control is required.
     pub required: bool,
     /// Minimum length constraint (`minlength` attribute).
@@ -489,6 +498,7 @@ impl Default for FormControlState {
             default_value: elidex_plugin::DomString::default(),
             dirty_value: false,
             default_checked: false,
+            dirty_checkedness: false,
             required: false,
             minlength: None,
             maxlength: None,
@@ -675,16 +685,14 @@ impl FormControlState {
 
     /// Reset to default value (form reset behavior).
     ///
-    /// Restores `default_value`, clears the dirty flag, and restores
-    /// checked / indeterminate.
+    /// Restores `default_value` and clears the dirty value flag. The
+    /// checkedness and its dirty flag are not touched here: a write of them can
+    /// uncheck a radio button group.
     ///
     /// HTML §4.10.5 resets an input's value and checkedness from its
     /// attributes, clears the file list and runs any value sanitization.
-    /// It clears user validity (`#11-focus-change-user-validity`) and
-    /// both dirty flags. Only the dirty value flag is modeled here
-    /// (`#11-input-dirty-checkedness-flag`). Reset leaves indeterminateness
-    /// unchanged, but this helper clears it
-    /// (`#11-input-reset-preserve-indeterminate`).
+    /// It also clears user validity (`#11-focus-change-user-validity`).
+    /// Reset leaves indeterminateness unchanged.
     ///
     /// `settle_value` sanitizes the value and snaps the stored cursor and
     /// selection byte offsets to character boundaries, preserving direction.
@@ -700,8 +708,6 @@ impl FormControlState {
             self.value.clone_from(&self.default_value);
         }
         self.dirty_value = false;
-        self.checked = self.default_checked;
-        self.indeterminate = false;
         self.settle_value();
     }
 

@@ -18,7 +18,7 @@ use elidex_text::FontDatabase;
 
 use elidex_plugin::ViewportOverflow;
 
-use elidex_plugin::{EngineMode, SandboxingFlagSet, Size, Vector};
+use elidex_plugin::{EngineMode, SandboxingFlagSet, Size};
 
 use crate::animation::initialize_document_animations;
 use crate::{
@@ -378,7 +378,13 @@ impl PipelineResult {
         flush_with_ce_reactions(runtime, session, dom, document);
 
         // Dispatch lifecycle events.
-        dispatch_lifecycle_events(runtime, session, dom, document);
+        dispatch_lifecycle_events(
+            runtime,
+            session,
+            dom,
+            document,
+            std::mem::take(&mut self.stylesheet_completions),
+        );
         flush_with_ce_reactions(runtime, session, dom, document);
 
         // Initial scripts can edit the live sheets before the first frame.
@@ -389,6 +395,7 @@ impl PipelineResult {
         if run == crate::LayoutRun::Kept && crate::screen::check::enabled() {
             crate::screen::check::rerun_initial(self);
         }
+        self.settle_scroll();
         self.rebuild_screen_list();
         // Initial layout establishes the first frame baseline.
         let _ = crate::animation::take_before_change(&mut self.dom, document);
@@ -502,7 +509,7 @@ pub fn build_pipeline_interactive(html: &str, css: &str) -> PipelineResult {
 
     let registry = Arc::new(create_css_property_registry());
 
-    let font_db = Arc::clone(FontDatabase::system());
+    let font_db = FontDatabase::system();
 
     let scripts = prepare_inline_scripts(
         &mut dom,
@@ -536,6 +543,7 @@ pub fn build_pipeline_interactive(html: &str, css: &str) -> PipelineResult {
 
     let mut result = PipelineResult {
         retry_source: None,
+        stylesheet_completions: Vec::new(),
         pending_initial_scripts: Some(scripts),
         generation,
         display_list: Arc::default(),
@@ -545,7 +553,7 @@ pub fn build_pipeline_interactive(html: &str, css: &str) -> PipelineResult {
         document,
         session,
         runtime,
-        font_db,
+        font_db: Arc::new(font_db.for_document()),
         url: None,
         redirected: false,
         network_handle,
@@ -559,7 +567,6 @@ pub fn build_pipeline_interactive(html: &str, css: &str) -> PipelineResult {
         device_facts,
         caret_visible: true,
         viewport_overflow,
-        scroll_offset: Vector::<f32>::ZERO,
         broker_keepalive: None,
         engine_mode: EngineMode::BrowserCompat,
         listed_version: None,
@@ -593,7 +600,7 @@ pub(crate) fn build_pipeline_interactive_with_network(
         return crate::document_activation::registration_failure(
             input,
             network_handle,
-            Arc::clone(FontDatabase::system()),
+            FontDatabase::system(),
             Some(cookie_jar),
             viewport,
             device_facts,
@@ -613,7 +620,7 @@ pub(crate) fn build_pipeline_interactive_with_network(
     elidex_form::init_form_controls(&mut dom);
 
     let registry = Arc::new(create_css_property_registry());
-    let font_db = Arc::clone(FontDatabase::system());
+    let font_db = FontDatabase::system();
     let scripts = prepare_inline_scripts(
         &mut dom,
         document,
@@ -642,6 +649,7 @@ pub(crate) fn build_pipeline_interactive_with_network(
 
     let mut result = PipelineResult {
         retry_source: None,
+        stylesheet_completions: Vec::new(),
         pending_initial_scripts: Some(scripts),
         generation,
         display_list: Arc::default(),
@@ -651,7 +659,7 @@ pub(crate) fn build_pipeline_interactive_with_network(
         document,
         session,
         runtime,
-        font_db,
+        font_db: Arc::new(font_db.for_document()),
         url: None,
         redirected: false,
         network_handle,
@@ -665,7 +673,6 @@ pub(crate) fn build_pipeline_interactive_with_network(
         device_facts,
         caret_visible: true,
         viewport_overflow,
-        scroll_offset: Vector::<f32>::ZERO,
         broker_keepalive: None,
         engine_mode: EngineMode::BrowserCompat,
         listed_version: None,
@@ -692,7 +699,7 @@ pub(crate) fn build_pipeline_interactive_with_network(
 pub(crate) fn build_pipeline_interactive_shared(
     html: &str,
     url: Option<url::Url>,
-    font_db: Arc<FontDatabase>,
+    font_db: &FontDatabase,
     input: crate::DocumentInput,
     registry: Arc<elidex_plugin::CssPropertyRegistry>,
     cookie_jar: Option<Arc<elidex_net::CookieJar>>,
@@ -709,6 +716,14 @@ pub(crate) fn build_pipeline_interactive_shared(
     }
     let mut dom = parse_result.dom;
     let document = parse_result.document;
+    // A document with an about base URL is frozen against that one, by
+    // `prepare_script_runtime`.
+    let has_about_base = pre_eval_state
+        .as_ref()
+        .is_some_and(|state| state.about_base_url.is_some());
+    if let Some(url) = url.as_ref().filter(|_| !has_about_base) {
+        elidex_dom_api::freeze_parsed_base(&mut dom, document, url);
+    }
 
     elidex_form::init_form_controls(&mut dom);
 
@@ -752,6 +767,7 @@ pub(crate) fn build_pipeline_interactive_shared(
 
     let mut result = PipelineResult {
         retry_source: None,
+        stylesheet_completions: Vec::new(),
         pending_initial_scripts: Some(scripts),
         generation,
         display_list: Arc::default(),
@@ -761,7 +777,7 @@ pub(crate) fn build_pipeline_interactive_shared(
         document,
         session,
         runtime,
-        font_db,
+        font_db: Arc::new(font_db.for_document()),
         url,
         redirected: false,
         network_handle,
@@ -775,7 +791,6 @@ pub(crate) fn build_pipeline_interactive_shared(
         device_facts,
         caret_visible: true,
         viewport_overflow,
-        scroll_offset: Vector::<f32>::ZERO,
         broker_keepalive: None,
         engine_mode: EngineMode::BrowserCompat,
         listed_version: None,
@@ -811,7 +826,7 @@ pub(crate) fn build_pipeline_interactive_shared(
 pub(crate) fn build_pipeline_from_loaded_for_activation(
     loaded: elidex_navigation::LoadedDocument,
     input: crate::DocumentInput,
-    font_db: Arc<FontDatabase>,
+    font_db: &FontDatabase,
     cookie_jar: Option<Arc<elidex_net::CookieJar>>,
     web_storage: Option<Arc<elidex_storage_core::WebStorageManager>>,
     viewport: Size,
@@ -825,6 +840,7 @@ pub(crate) fn build_pipeline_from_loaded_for_activation(
         mut dom,
         document,
         scripts,
+        stylesheet_completions,
         url,
         redirected,
         manifest_url: _, // Handled by content thread → IPC → browser thread.
@@ -858,6 +874,7 @@ pub(crate) fn build_pipeline_from_loaded_for_activation(
 
     let mut result = PipelineResult {
         retry_source: None,
+        stylesheet_completions,
         pending_initial_scripts: Some(scripts),
         generation,
         display_list: Arc::default(),
@@ -867,7 +884,7 @@ pub(crate) fn build_pipeline_from_loaded_for_activation(
         document,
         session,
         runtime,
-        font_db,
+        font_db: Arc::new(font_db.for_document()),
         url: Some(url),
         redirected,
         network_handle,
@@ -881,7 +898,6 @@ pub(crate) fn build_pipeline_from_loaded_for_activation(
         device_facts,
         caret_visible: true,
         viewport_overflow,
-        scroll_offset: Vector::<f32>::ZERO,
         broker_keepalive: None,
         engine_mode: EngineMode::BrowserCompat,
         listed_version: None,

@@ -418,7 +418,7 @@ fn a_tab_keeps_its_last_picture_when_the_content_thread_ends() {
     let size = elidex_plugin::Size::new(800., 600.);
     let thread = crate::content::spawn_content_thread(
         content,
-        network,
+        (network, None),
         Arc::new(elidex_net::CookieJar::new()),
         Arc::clone(app.origin_storage.web_storage()),
         "<iframe srcdoc='<p>x</p>'></iframe>".to_owned(),

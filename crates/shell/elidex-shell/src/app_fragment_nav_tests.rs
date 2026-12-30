@@ -18,7 +18,7 @@ use super::test_support::{app_at, base, history_len, pipeline_url, url};
 use super::App;
 
 fn scroll_y(app: &App) -> f32 {
-    app.interactive.as_ref().unwrap().pipeline.scroll_offset.y
+    app.interactive.as_ref().unwrap().pipeline.scroll_offset().y
 }
 
 /// An app-mode fragment nav takes the no-rebuild path: `pipeline.url` updates in

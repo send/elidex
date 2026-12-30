@@ -90,7 +90,7 @@ pub(crate) fn error_document(
     navigable: NavigableFacts,
     failure: LoadFailure,
     host: Option<&str>,
-    font_db: Arc<elidex_text::FontDatabase>,
+    font_db: &elidex_text::FontDatabase,
     input: crate::DocumentInput,
     registry: Arc<elidex_plugin::CssPropertyRegistry>,
     cookie_jar: Option<Arc<elidex_net::CookieJar>>,

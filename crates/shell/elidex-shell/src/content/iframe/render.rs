@@ -3,9 +3,10 @@
 use std::sync::Arc;
 
 use elidex_ecs::Entity;
+use elidex_plugin::Size;
 use elidex_script_session::HostDriver;
 
-use super::types::{IframeEntry, IframeHandle, InProcessIframe};
+use super::types::{BrowserToIframe, IframeEntry, IframeHandle, InProcessIframe};
 use super::IframeRegistry;
 use crate::content::ContentState;
 use crate::PipelineResult;
@@ -51,13 +52,48 @@ fn frames_in_tree_order<'a>(
         .collect()
 }
 
+/// The viewport of the document in the `<iframe>` element: the content box of its published
+/// layout. `None` if the element has no box.
+pub(super) fn frame_viewport(page: &PipelineResult, element: Entity) -> Option<Size> {
+    let fragment = page.dom.screen_geometry()?.principal_fragment(element)?;
+    Some(fragment.content.size)
+}
+
+/// Give each current frame the size of its box. A frame without a box keeps the last one.
+fn set_viewports(page: &PipelineResult, iframes: &mut IframeRegistry) {
+    let current = iframes
+        .iter_mut()
+        .filter(|(&e, entry)| entry.is_current(&page.dom, e));
+    for (&element, entry) in current {
+        match (frame_viewport(page, element), &mut entry.handle) {
+            (Some(size), IframeHandle::InProcess(ip)) if ip.pipeline.viewport != size => {
+                ip.pipeline.set_viewport(size);
+            }
+            (Some(size), IframeHandle::OutOfProcess(oop)) if oop.sent_viewport != size => {
+                oop.sent_viewport = size;
+                let _ = oop.channel.send(BrowserToIframe::SetViewport(size));
+            }
+            _ => {}
+        }
+    }
+}
+
 /// Update each current frame of this thread that needs it, in tree order, and record its
 /// new display list. Returns whether one was updated.
 pub(in crate::content) fn render_frames(state: &mut ContentState) -> bool {
     let mut updated = false;
-    let frames = frames_in_tree_order(&state.pipeline, &mut state.iframes, |ip| {
+    set_viewports(&state.pipeline, &mut state.iframes);
+    let mut frames = frames_in_tree_order(&state.pipeline, &mut state.iframes, |ip| {
         ip.pixels || ip.pipeline.needs_update()
     });
+    // HTML §8.1.7.3 "update the rendering": step 8 for each document, then step 10 for each.
+    let resized = frames.iter_mut().filter_map(|(_, ip)| {
+        let frame = &mut ip.pipeline;
+        frame.run_resize_steps().then_some(frame)
+    });
+    for frame in resized.collect::<Vec<_>>() {
+        frame.deliver_media_query_changes();
+    }
     let mut lists = Vec::with_capacity(frames.len());
     for (entity, ip) in frames {
         let frame = &mut ip.pipeline;

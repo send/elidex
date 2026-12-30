@@ -73,7 +73,29 @@ impl Drop for BrokerExit {
 #[derive(Debug)]
 pub struct NetworkRoot(Scope);
 
+/// Authority to submit a top-level navigation for one registration tree.
+/// The browser keeps this separate from handles shared with frames.
+#[derive(Debug, Clone, Copy)]
+pub struct RootNavigation(u64);
+
+impl RootNavigation {
+    #[cfg(test)]
+    pub(super) fn tree_for_test(self) -> u64 {
+        self.0
+    }
+
+    pub(super) fn permits(self, tree: u64) -> bool {
+        self.0 == tree && tree != 0
+    }
+}
+
 impl NetworkRoot {
+    /// Issue the navigation authority for this window.
+    #[must_use]
+    pub fn navigation(&self) -> RootNavigation {
+        self.0.navigation()
+    }
+
     /// An inert root for use without a broker.
     pub fn disconnected() -> Self {
         Self(Scope::unavailable(false))
@@ -97,7 +119,7 @@ struct Branch {
     registry: ClientRegistry,
     id: u64,
     // A dedicated broker may outlive its first document.
-    _parent: Option<Scope>,
+    parent: Option<Scope>,
 }
 
 impl Drop for Branch {
@@ -128,7 +150,7 @@ impl Scope {
             offline,
             registry: ClientRegistry::default(),
             id: 0,
-            _parent: None,
+            parent: None,
         }))
     }
 
@@ -138,8 +160,17 @@ impl Scope {
             offline: false,
             registry,
             id,
-            _parent: None,
+            parent: None,
         }))
+    }
+
+    fn navigation(&self) -> RootNavigation {
+        RootNavigation(self.0.id)
+    }
+
+    pub(super) fn standalone_navigation(&self, owner: &Self) -> Option<RootNavigation> {
+        let parent = self.0.parent.as_ref()?;
+        Arc::ptr_eq(&parent.0, &owner.0).then(|| self.navigation())
     }
 
     pub(super) fn offline(&self) -> bool {
@@ -187,7 +218,7 @@ impl Scope {
             offline: false,
             registry: self.0.registry.clone(),
             id,
-            _parent: Some(self.clone()),
+            parent: Some(self.clone()),
         }))
     }
 
@@ -219,7 +250,7 @@ impl Scope {
             offline: false,
             registry: self.0.registry.clone(),
             id,
-            _parent: Some(self.clone()),
+            parent: Some(self.clone()),
         }));
         if !lifetime.bind(child.clone()) {
             return rejected(RegistrationError::Disconnected);
