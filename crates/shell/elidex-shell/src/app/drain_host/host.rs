@@ -217,11 +217,13 @@ impl DrainHost for App {
         let Some(target_url) = resolve_nav_url(&nav_req.url) else {
             return false;
         };
+        let now = interactive.pipeline.runtime.current_url();
+        let nav_type = elidex_navigation::script_history_handling(&nav_req, &target_url, now);
         if suppress {
-            interactive.deferred_navigation = Some((target_url, nav_req.nav_type));
+            interactive.deferred_navigation = Some((target_url, nav_type));
             return false;
         }
-        self.navigate(&target_url, nav_req.nav_type);
+        self.navigate(&target_url, nav_type);
         true
     }
 

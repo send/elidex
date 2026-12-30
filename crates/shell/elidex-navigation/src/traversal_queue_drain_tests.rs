@@ -10,6 +10,44 @@
 
 use super::*;
 
+/// A navigation ahead of the drain runs after every staged update, also one behind a
+/// traversal that goes nowhere. The updates get one frame: that of the navigation, or
+/// that of the drain if it did not apply.
+#[test]
+fn a_navigation_ahead_of_the_drain_runs_after_the_updates() {
+    for applies in [true, false] {
+        let mut host = MockHost::new(vec![push("/a"), HistoryAction::Go(999), push("/b")])
+            .with_noop_classify();
+        DrainCoordinator::navigate_after_updates(&mut host, |host| {
+            host.log.push(Ev::Navigation);
+            applies
+        });
+        let is_update = |ev: &Ev| matches!(ev, Ev::SyncUpdate { .. });
+        assert_eq!(host.log.iter().filter(|ev| is_update(ev)).count(), 2);
+        assert!(matches!(host.log.last(), Some(Ev::Navigation)));
+
+        let outcome = DrainCoordinator::drain_synchronous_phase(&mut host);
+        assert_eq!(outcome.suppress_default, !applies);
+        let _ = DrainCoordinator::drain_synchronous_phase(&mut host);
+        let frames = host.log.iter().filter(|ev| matches!(ev, Ev::ShipFrame));
+        assert_eq!(frames.count(), usize::from(!applies));
+    }
+}
+
+/// A traversal that is pending suppresses it, as it does the navigation of Phase 1c.
+#[test]
+fn a_pending_traversal_suppresses_a_navigation_ahead_of_the_drain() {
+    let mut host = MockHost::new(vec![push("/a"), back(), push("/b")]);
+    DrainCoordinator::navigate_after_updates(&mut host, |_| panic!("suppressed"));
+    let updates = host
+        .log
+        .iter()
+        .filter(|ev| matches!(ev, Ev::SyncUpdate { .. }));
+    assert_eq!(updates.count(), 1);
+    assert!(host.queue.has_pending_traversal());
+    assert!(DrainCoordinator::drain_synchronous_phase(&mut host).shipped);
+}
+
 // --- I3: guard bracket + eventual drain -------------------------------------
 
 #[test]

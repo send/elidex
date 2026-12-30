@@ -32,7 +32,7 @@
 
 use std::collections::VecDeque;
 
-use elidex_script_session::{HistoryAction, NavigationRequest, WindowOpenIntent};
+use elidex_script_session::{HistoryAction, NavigationRequest, NavigationType, WindowOpenIntent};
 use url::Url;
 
 use super::super::value::JsValue;
@@ -210,9 +210,14 @@ impl NavigationState {
     /// Enqueue a navigation intent for the shell (last-wins single slot, matching
     /// boa).  The enqueue-only `location` setters route through here so they
     /// never mutate `current_url` in place (the navigation commits when the shell
-    /// loads the document and calls `set_current_url`).
-    pub(crate) fn enqueue_navigation(&mut self, request: NavigationRequest) {
-        self.pending_navigation = Some(request);
+    /// loads the document and calls `set_current_url`). The request keeps the URL that
+    /// the document has now.
+    pub(crate) fn enqueue_navigation(&mut self, url: &Url, nav_type: NavigationType) {
+        self.pending_navigation = Some(NavigationRequest {
+            url: url.to_string(),
+            document_url: self.current_url.clone(),
+            nav_type,
+        });
     }
 
     /// Enqueue a history action for the shell, appending to the FIFO queue (so a
