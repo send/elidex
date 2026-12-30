@@ -4,6 +4,7 @@ use std::time::{Duration, Instant};
 
 use elidex_css::media::ColorScheme;
 use elidex_plugin::Size;
+use elidex_script_session::HostDriver;
 
 use super::iframe::{self, BrowserToIframe, IframeHandle, IframeToBrowser, OutOfProcessIframe};
 use super::test_support::{
