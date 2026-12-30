@@ -76,3 +76,33 @@ fn turned_tables_are_said() {
         let _ = build_pipeline_interactive(&html, "");
     }
 }
+
+#[test]
+fn blocks_in_inlines_are_said() {
+    let _off = check_off();
+    for (said, html) in [
+        ("0 and 0", "<p>a<b>b</b></p><div><p>x</p></div>"),
+        ("1 and 1", "<a><div>x</div></a>"),
+        ("2 and 2", "<a>x<b><div>x</div></b><p>x</p></a>"),
+        ("0 and 0", "<a><div style='float:left'>x</div></a>"),
+        (
+            "0 and 0",
+            "<a><span style='display:inline-block'><div>x</div></span></a>",
+        ),
+        (
+            "0 and 0",
+            "<div style='display:flex'><a><div>x</div></a></div>",
+        ),
+        (
+            "1 and 1",
+            "<div style='display:flex'><a><b><div>x</div></b></a></div>",
+        ),
+        (
+            "0 and 0",
+            "<div style='display:none'><a><div>x</div></a></div>",
+        ),
+    ] {
+        eprintln!("INLINE {said}");
+        let _ = build_pipeline_interactive(html, "");
+    }
+}

@@ -590,6 +590,63 @@ pub fn screen_content_extent(dom: &EcsDom) -> Size {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ScreenViewport(pub Size);
 
+/// How many inline boxes hold a block-level box in flow with only inline boxes in between
+/// (CSS 2 §9.2.1.1), and how many such blocks there are. An item of a flex or grid container
+/// is no inline box, and what is not displayed does not count. For measurement.
+fn blocks_in_inlines(dom: &EcsDom) -> String {
+    let display = |node: Entity| {
+        dom.world()
+            .get::<&ComputedStyle>(node)
+            .map_or(Display::Contents, |style| style.display)
+    };
+    let (mut blocks, mut inlines) = (0, std::collections::HashSet::new());
+    for (entity, style) in &mut dom.world().query::<(Entity, &ComputedStyle)>() {
+        let block = matches!(
+            style.display,
+            Display::Block
+                | Display::FlowRoot
+                | Display::Flex
+                | Display::Grid
+                | Display::Table
+                | Display::ListItem
+        ) && style.float == elidex_plugin::Float::None
+            && !matches!(style.position, Position::Absolute | Position::Fixed);
+        if !block {
+            continue;
+        }
+        let mut chain = Vec::new();
+        let mut outside = Display::Block;
+        let mut above = dom.get_parent(entity);
+        while let Some(node) = above {
+            outside = display(node);
+            match outside {
+                Display::Inline => chain.push(node),
+                Display::Contents => {}
+                _ => break,
+            }
+            above = dom.get_parent(node);
+        }
+        if matches!(
+            outside,
+            Display::Flex | Display::InlineFlex | Display::Grid | Display::InlineGrid
+        ) {
+            chain.pop();
+        }
+        while let Some(node) = above.filter(|_| !chain.is_empty()) {
+            if display(node) == Display::None {
+                chain.clear();
+            }
+            above = dom.get_parent(node);
+        }
+        blocks += u32::from(!chain.is_empty());
+        inlines.extend(chain);
+    }
+    format!(
+        "blocks in inlines: {} inlines, {blocks} blocks",
+        inlines.len()
+    )
+}
+
 /// How many boxes have another writing direction than their parent, and how many tables are
 /// in tables, with and without such a turn between them. For measurement.
 fn turned_tables(dom: &EcsDom) -> String {
@@ -712,6 +769,7 @@ impl LayoutEntry {
             format!("{tag} {display:?} at depth {depth}")
         });
         elidex_plugin::tally::stage(&turned_tables(dom));
+        elidex_plugin::tally::stage(&blocks_in_inlines(dom));
         // After the pass, when only the boxes it placed are left.
         let extent = content_extent(dom);
         let _ = dom
