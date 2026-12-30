@@ -1,9 +1,8 @@
 //! Stylesheet link request settings (HTML §4.2.4.3, create a link request, step 4).
 use super::{make_get_request, CrossOrigin, LoadError, SecurityOrigin};
-use elidex_net::{CredentialsMode, Request, RequestMode};
+use elidex_net::Request;
 use url::Url;
 
-/// HTML §2.5.1, create a potential-CORS request, steps 1–4.
 pub(super) fn request(
     base: &Url,
     href: &str,
@@ -13,11 +12,7 @@ pub(super) fn request(
     let url = base
         .join(href)
         .map_err(|e| LoadError::InvalidUrl(e.to_string()))?;
-    let (mode, credentials) = match state {
-        CrossOrigin::Missing => (RequestMode::NoCors, CredentialsMode::Include),
-        CrossOrigin::Anonymous => (RequestMode::Cors, CredentialsMode::SameOrigin),
-        CrossOrigin::UseCredentials => (RequestMode::Cors, CredentialsMode::Include),
-    };
+    let (mode, credentials) = super::potential_cors_settings(state);
     Ok(Request {
         origin: Some(origin.clone()),
         mode,

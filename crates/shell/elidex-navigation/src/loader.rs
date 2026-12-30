@@ -11,7 +11,7 @@ use std::fmt;
 use elidex_ecs::{DocumentCspList, EcsDom, Entity, LinkStylesheet};
 use elidex_net::broker::NetworkHandle;
 pub(super) use elidex_net::make_get_request;
-use elidex_net::NetError;
+use elidex_net::{CredentialsMode, NetError, RequestMode};
 #[cfg(test)]
 use elidex_plugin::DomString;
 use elidex_plugin::{CspList, SandboxingFlagSet, SecurityOrigin};
@@ -21,6 +21,15 @@ use elidex_script_element::{ScriptEncoding, ScriptSchedule, ScriptSource};
 use crate::document_scheme::{document_scheme, DocumentScheme};
 use crate::image_requests::load_images;
 use crate::resource::{extract_style_sources, StyleSource};
+
+/// HTML §2.5.1, create a potential-CORS request, steps 1–4.
+pub(crate) fn potential_cors_settings(state: CrossOrigin) -> (RequestMode, CredentialsMode) {
+    match state {
+        CrossOrigin::Missing => (RequestMode::NoCors, CredentialsMode::Include),
+        CrossOrigin::Anonymous => (RequestMode::Cors, CredentialsMode::SameOrigin),
+        CrossOrigin::UseCredentials => (RequestMode::Cors, CredentialsMode::Include),
+    }
+}
 
 /// Outcome of an initial stylesheet fetch, awaiting the document's script runtime.
 pub struct StylesheetCompletion {
