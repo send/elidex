@@ -134,3 +134,27 @@ fn positioned_inlines_and_text_in_columns_are_said() {
         let _ = build_pipeline_interactive(html, "");
     }
 }
+
+#[test]
+fn inline_after_a_positioned_block_is_said() {
+    let _off = check_off();
+    let around = |middle: &str| format!("<div>ab {middle} <b>cd</b> e</div>");
+    let relative = "<p style='position:relative'>x</p>";
+    for (said, html) in [
+        ("1 with 3", around(relative)),
+        ("1 with 3", around("<p style='position:sticky'>x</p>")),
+        ("0", around("<p>x</p>")),
+        ("0", around("<p style='position:absolute'>x</p>")),
+        ("0", format!("<div> {relative} after</div>")),
+        ("0", format!("<div>before {relative} </div>")),
+        (
+            "1 with 0",
+            format!("<div>a{relative}<span style='display:inline-block'></span></div>"),
+        ),
+        ("0", format!("<div>a{relative}<span></span></div>")),
+        ("0", format!("<div style='display:none'>a{relative}b</div>")),
+    ] {
+        eprintln!("AFTER {said}");
+        let _ = build_pipeline_interactive(&html, "");
+    }
+}

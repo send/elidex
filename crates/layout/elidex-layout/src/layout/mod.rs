@@ -661,6 +661,86 @@ fn blocks_in_inlines(dom: &EcsDom) -> String {
     )
 }
 
+/// The code units that are not white space.
+fn visible_units(text: &elidex_plugin::DomString) -> usize {
+    text.units()
+        .filter(|&unit| !matches!(unit, 0x20 | 0x09 | 0x0A | 0x0C | 0x0D))
+        .count()
+}
+
+/// The inline content that a child gives to the block that holds it: whether it has some, and
+/// its text. `None` for a block-level box. What is out of flow or not displayed has none.
+fn inline_content(dom: &EcsDom, node: Entity) -> Option<(bool, usize)> {
+    let Ok(style) = dom.world().get::<&ComputedStyle>(node) else {
+        let text = dom.world().get::<&elidex_ecs::TextContent>(node);
+        let units = text.map_or(0, |text| visible_units(&text.0));
+        return Some((units > 0, units));
+    };
+    if style.display == Display::None
+        || style.float != elidex_plugin::Float::None
+        || matches!(style.position, Position::Absolute | Position::Fixed)
+    {
+        return Some((false, 0));
+    }
+    match style.display {
+        Display::Inline if !is_replaced_element(dom, node) => {
+            let mut all = (false, 0);
+            for child in dom.composed_children(node) {
+                let (some, units) = inline_content(dom, child).unwrap_or_default();
+                all = (all.0 || some, all.1 + units);
+            }
+            Some(all)
+        }
+        Display::Inline
+        | Display::InlineBlock
+        | Display::InlineFlex
+        | Display::InlineGrid
+        | Display::InlineTable => Some((true, 0)),
+        _ => None,
+    }
+}
+
+/// How many blocks have inline content, then a relatively or stickily positioned block, then
+/// inline content again, all as children, and the text after the first such positioned block.
+/// For measurement.
+fn inline_after_positioned(dom: &EcsDom) -> String {
+    let (mut blocks, mut characters) = (0, 0);
+    for (entity, style) in &mut dom.world().query::<(Entity, &ComputedStyle)>() {
+        if !matches!(
+            style.display,
+            Display::Block
+                | Display::FlowRoot
+                | Display::InlineBlock
+                | Display::ListItem
+                | Display::TableCell
+                | Display::TableCaption
+        ) {
+            continue;
+        }
+        let (mut before, mut positioned, mut after, mut units) = (false, false, false, 0);
+        for child in dom.composed_children(entity) {
+            match inline_content(dom, child) {
+                Some((some, count)) if positioned => {
+                    after |= some;
+                    units += count;
+                }
+                Some((some, _)) => before |= some,
+                None => {
+                    positioned |= before
+                        && dom.world().get::<&ComputedStyle>(child).is_ok_and(|style| {
+                            matches!(style.position, Position::Relative | Position::Sticky)
+                        });
+                }
+            }
+        }
+        if after {
+            blocks += 1;
+            characters += units;
+        }
+    }
+    format!("inline after a positioned block: {blocks} blocks, {characters} characters after it")
+}
+
 /// How many multi-column boxes have text of their own, how many such text nodes there are,
 /// and how many characters that are not white space they have. For measurement.
 fn text_in_columns(dom: &EcsDom) -> String {
@@ -678,11 +758,7 @@ fn text_in_columns(dom: &EcsDom) -> String {
             .world()
             .get::<&ComputedStyle>(parent)
             .is_ok_and(|style| elidex_plugin::is_multicol(&style));
-        let count = text
-            .0
-            .units()
-            .filter(|&unit| !matches!(unit, 0x20 | 0x09 | 0x0A | 0x0C | 0x0D))
-            .count();
+        let count = visible_units(&text.0);
         if columns && count > 0 {
             boxes.insert(parent);
             texts += 1;
@@ -819,6 +895,7 @@ impl LayoutEntry {
         elidex_plugin::tally::stage(&turned_tables(dom));
         elidex_plugin::tally::stage(&blocks_in_inlines(dom));
         elidex_plugin::tally::stage(&text_in_columns(dom));
+        elidex_plugin::tally::stage(&inline_after_positioned(dom));
         // After the pass, when only the boxes it placed are left.
         let extent = content_extent(dom);
         let _ = dom
