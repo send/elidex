@@ -9,10 +9,20 @@ fn places_of_texts_and_pictures() {
         return;
     };
     let _off = check_off();
-    let p = build_pipeline_interactive(&std::fs::read_to_string(path).unwrap(), "");
+    let mut p = build_pipeline_interactive(&std::fs::read_to_string(path).unwrap(), "");
+    for picture in p.dom.query_by_tag("img") {
+        let pixel = elidex_ecs::ImageData {
+            pixels: vec![255; 4].into(),
+            width: 1,
+            height: 1,
+        };
+        p.dom.set_image_fixture(picture, Some(pixel));
+    }
+    crate::re_render(&mut p);
     let geometry = p.dom.screen_geometry().unwrap();
     for id in [
-        "b1", "b2", "b3", "b4", "b5", "t1", "t2", "t3", "i1", "p1", "p2", "p3", "p4",
+        "b1", "b2", "b3", "b4", "b5", "t1", "t2", "t3", "i1", "p1", "p2", "p3", "p4", "q1", "q2",
+        "q3", "q4",
     ] {
         let node = p.dom.find_by_id(p.document, id).unwrap();
         let at = geometry.union_border_boxes(node);

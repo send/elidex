@@ -126,6 +126,7 @@ pub fn next_in_flow<'a>(
 }
 
 /// Use the same assignment, placement and generation for both kinds of item.
+#[track_caller]
 pub fn layout_item(
     dom: &mut EcsDom,
     entity: Entity,

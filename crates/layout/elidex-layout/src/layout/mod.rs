@@ -108,6 +108,7 @@ pub fn dispatch_layout_child(
         probe.scroll_limits.measuring = true;
         probe.is_probe = true;
         probe.layout_generation = 0;
+        let _at = elidex_plugin::tally::at(("first pass of a scroll container", 0), true);
         let frame = dispatch_inner(dom, entity, &probe, &style)
             .layout_box
             .padding_box();

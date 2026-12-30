@@ -33,12 +33,15 @@ impl FormattingDispatch {
     }
 
     /// Lay out `entity`.
+    #[track_caller]
     pub fn layout(
         self,
         dom: &mut EcsDom,
         entity: Entity,
         input: &LayoutInput<'_>,
     ) -> LayoutOutcome {
+        let caller = std::panic::Location::caller();
+        let _at = elidex_plugin::tally::at((caller.file(), caller.line()), input.is_probe);
         (self.layout)(dom, entity, input)
     }
 
@@ -49,6 +52,7 @@ impl FormattingDispatch {
         question: &ContentQuestion<'_>,
         env: &LayoutEnv<'_>,
     ) -> IntrinsicSizes {
+        let _at = elidex_plugin::tally::at(("content sizes", 0), true);
         (self.content_sizes)(dom, question, env)
     }
 }

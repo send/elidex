@@ -69,6 +69,51 @@ struct Pass {
     shape_time: Duration,
     texts: HashSet<u64>,
     families: u64,
+    sites: BTreeMap<(&'static str, u32), Site>,
+}
+
+/// The layouts one place in the code asked for.
+#[derive(Default)]
+struct Site {
+    active: u32,
+    began: Option<Instant>,
+    /// Calls for the final layout, and to measure.
+    calls: [u32; 2],
+    /// The boxes laid out while a call was running, the called ones included.
+    under: [u32; 2],
+    time: Duration,
+}
+
+/// While it lives, the work belongs to `site`: a file and a line, or a name and 0.
+pub struct At((&'static str, u32));
+
+#[must_use]
+pub fn at(site: (&'static str, u32), is_probe: bool) -> At {
+    PASS.with_borrow_mut(|pass| {
+        let entry = pass.sites.entry(site).or_default();
+        entry.calls[usize::from(is_probe)] += 1;
+        entry.active += 1;
+        if entry.active == 1 {
+            entry.began = Some(Instant::now());
+        }
+    });
+    At(site)
+}
+
+impl Drop for At {
+    fn drop(&mut self) {
+        PASS.with_borrow_mut(|pass| {
+            let Some(entry) = pass.sites.get_mut(&self.0) else {
+                return;
+            };
+            entry.active = entry.active.saturating_sub(1);
+            if entry.active == 0 {
+                if let Some(began) = entry.began.take() {
+                    entry.time += began.elapsed();
+                }
+            }
+        });
+    }
 }
 
 thread_local! {
@@ -99,6 +144,9 @@ pub fn laid_out(entity: u64) {
     PASS.with_borrow_mut(|pass| {
         let measuring = usize::from(pass.measuring > 0);
         pass.laid_out.entry(entity).or_default()[measuring] += 1;
+        for site in pass.sites.values_mut().filter(|site| site.active > 0) {
+            site.under[measuring] += 1;
+        }
     });
 }
 
@@ -212,6 +260,17 @@ pub fn layout_pass(kind: impl Fn(u64) -> String) {
         pass.families
     ));
     shaper_sums();
+    for ((file, line), site) in &pass.sites {
+        stage(&format!(
+            "asked by {}:{line}: {} in place, {} to measure; under it {} in place, {} to measure, {:.3} seconds",
+            file.trim_start_matches("crates/layout/"),
+            site.calls[0],
+            site.calls[1],
+            site.under[0],
+            site.under[1],
+            site.time.as_secs_f32()
+        ));
+    }
     let mut most: Vec<_> = pass.laid_out.iter().collect();
     most.sort_by_key(|(entity, n)| (std::cmp::Reverse(sum(n)), **entity));
     for (entity, n) in most.into_iter().take(12) {
