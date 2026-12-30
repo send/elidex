@@ -347,7 +347,7 @@ fn rebuilding_the_list_preserves_the_pass_and_uses_the_current_view() {
     let expected = elidex_render::build_display_list(&page.dom, &page.font_db);
     assert_eq!(initial, format!("{expected:?}"));
     let passes = SCREEN_PASSES.get();
-    page.scroll_offset = elidex_plugin::Vector::new(0., 30.);
+    page.commit_page_scroll(Some(elidex_plugin::Vector::new(0., 30.)));
     page.caret_visible = false;
     page.rebuild_screen_list();
     let scrolled = format!("{:?}", page.display_list);
@@ -356,7 +356,7 @@ fn rebuilding_the_list_preserves_the_pass_and_uses_the_current_view() {
         &page.dom,
         &page.font_db,
         false,
-        page.scroll_offset,
+        page.scroll_offset(),
     );
     assert_eq!(scrolled, format!("{expected:?}"));
     assert_eq!(SCREEN_PASSES.get(), passes);

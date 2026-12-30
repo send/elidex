@@ -18,7 +18,7 @@ use elidex_text::FontDatabase;
 
 use elidex_plugin::ViewportOverflow;
 
-use elidex_plugin::{EngineMode, SandboxingFlagSet, Size, Vector};
+use elidex_plugin::{EngineMode, SandboxingFlagSet, Size};
 
 use crate::animation::initialize_document_animations;
 use crate::{
@@ -395,6 +395,7 @@ impl PipelineResult {
         if run == crate::LayoutRun::Kept && crate::screen::check::enabled() {
             crate::screen::check::rerun_initial(self);
         }
+        self.settle_scroll();
         self.rebuild_screen_list();
         // Initial layout establishes the first frame baseline.
         let _ = crate::animation::take_before_change(&mut self.dom, document);
@@ -567,7 +568,6 @@ pub fn build_pipeline_interactive(html: &str, css: &str) -> PipelineResult {
         device_facts,
         caret_visible: true,
         viewport_overflow,
-        scroll_offset: Vector::<f32>::ZERO,
         broker_keepalive: None,
         engine_mode: EngineMode::BrowserCompat,
         listed_version: None,
@@ -674,7 +674,6 @@ pub(crate) fn build_pipeline_interactive_with_network(
         device_facts,
         caret_visible: true,
         viewport_overflow,
-        scroll_offset: Vector::<f32>::ZERO,
         broker_keepalive: None,
         engine_mode: EngineMode::BrowserCompat,
         listed_version: None,
@@ -793,7 +792,6 @@ pub(crate) fn build_pipeline_interactive_shared(
         device_facts,
         caret_visible: true,
         viewport_overflow,
-        scroll_offset: Vector::<f32>::ZERO,
         broker_keepalive: None,
         engine_mode: EngineMode::BrowserCompat,
         listed_version: None,
@@ -901,7 +899,6 @@ pub(crate) fn build_pipeline_from_loaded_for_activation(
         device_facts,
         caret_visible: true,
         viewport_overflow,
-        scroll_offset: Vector::<f32>::ZERO,
         broker_keepalive: None,
         engine_mode: EngineMode::BrowserCompat,
         listed_version: None,
