@@ -7,7 +7,7 @@
 use std::collections::{HashMap, HashSet};
 
 use elidex_ecs::{EcsDom, Entity};
-use elidex_layout_block::block::{flow_child, is_block_level};
+use elidex_layout_block::block::{flow_child, is_block_level, FlowPiece, FlowPieces};
 use elidex_layout_block::helpers::is_replaced;
 use elidex_layout_block::inline::rendered_text::{rendered_inline_items, RenderedInline};
 use elidex_layout_block::inline::{inline_child, InlineChild};
@@ -304,8 +304,11 @@ impl Contributions {
                 }
             }
         } else {
-            for run in children.split(|&child| ends_run(child)) {
-                visit(run);
+            let mut pieces = FlowPieces::default();
+            while let Some(piece) = pieces.next(dom, children) {
+                if let FlowPiece::Run(run) = piece {
+                    visit(run.members);
+                }
             }
         }
     }

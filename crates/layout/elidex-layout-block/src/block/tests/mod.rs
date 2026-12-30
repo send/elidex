@@ -16,6 +16,7 @@ mod intrinsic_pr1;
 mod line_end_space;
 mod margin_collapse;
 mod mixed_writing_modes;
+mod pieces;
 mod position_independence;
 mod shift_probe_guard;
 mod whitespace;

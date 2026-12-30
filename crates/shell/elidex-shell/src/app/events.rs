@@ -2,7 +2,7 @@
 
 use elidex_ecs::{Entity, TagType, MAX_ANCESTOR_DEPTH};
 use elidex_plugin::{EventPayload, KeyboardEventInit, MouseEventInit};
-use elidex_script_session::{DispatchEvent, NavigationType};
+use elidex_script_session::DispatchEvent;
 
 use super::{winit_button_to_dom, App};
 use crate::content::user_activation::is_activation_triggering;
@@ -164,7 +164,7 @@ impl App {
                 })
             };
             if let Some(target_url) = nav_target {
-                self.navigate(&target_url, NavigationType::Push);
+                self.navigate_to(&target_url);
             }
         }
     }
