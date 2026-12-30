@@ -314,6 +314,26 @@ fn a_frame_of_a_hidden_page_is_told_once_when_it_is_visible() {
 /// another size while they were hidden.
 #[test]
 fn a_shown_page_and_its_frames_get_resize_before_one_gets_a_media_query_change() {
+    assert_log_of_a_shown_page("", "page-resize frame-resize page-change frame-change ");
+}
+
+/// HTML §4.8.5: the document of a removed `<iframe>` is destroyed, so it is told nothing more, also
+/// if the element is back in the page.
+#[test]
+fn a_frame_that_the_media_query_change_of_the_page_removes_gets_none() {
+    for back in ["", "document.body.append(f)"] {
+        let on_change = format!(
+            "const f = document.querySelector('iframe');
+             narrow.addEventListener('change', () => {{ f.remove(); {back} }})"
+        );
+        assert_log_of_a_shown_page(&on_change, "page-resize frame-resize page-change ");
+    }
+}
+
+/// The events of a page and its frame, both of which got another size while they were hidden.
+/// `more` is a script of the page.
+#[track_caller]
+fn assert_log_of_a_shown_page(more: &str, expected: &str) {
     let script = |name: &str| {
         format!(
             "const log = (what) => localStorage.setItem('log', (localStorage.getItem('log') || '') + what + ' ');
@@ -323,7 +343,7 @@ fn a_shown_page_and_its_frames_get_resize_before_one_gets_a_media_query_change()
         )
     };
     let (mut state, _browser) = page(&format!(
-        "<iframe style='width:100vw' srcdoc=\"<script>{}</script>\"></iframe><script>{}</script>",
+        "<iframe style='width:100vw' srcdoc=\"<script>{}</script>\"></iframe><script>{};{more}</script>",
         script("frame"),
         script("page")
     ));
@@ -343,9 +363,30 @@ fn a_shown_page_and_its_frames_get_resize_before_one_gets_a_media_query_change()
     show(&mut state, true);
     eval(
         &mut state.pipeline,
-        "{ const got = localStorage.getItem('log');
-           if (got !== 'page-resize frame-resize page-change frame-change ') throw Error(got) }",
+        &format!(
+            "{{ const got = localStorage.getItem('log'); if (got !== '{expected}') throw Error(got) }}"
+        ),
     );
+}
+
+/// The listener of the page puts the box back, so there is no change to tell.
+#[test]
+fn a_size_that_visibilitychange_puts_back_is_no_change() {
+    for read_box in ["", "document.getElementById('f').offsetWidth"] {
+        let (mut state, _browser) = page(&frame("width:300px;height:200px"));
+        let back = style("width = '300px'");
+        eval(
+            &mut state.pipeline,
+            &format!(
+                "document.addEventListener('visibilitychange', () => {{
+                     if (document.visibilityState === 'visible') {{ {back}; {read_box} }} }})"
+            ),
+        );
+        show(&mut state, false);
+        update(&mut state, &style("width = '500px'"));
+        show(&mut state, true);
+        assert_eq!(read(&mut state, ["n", "flips"]), [0., 0.], "{read_box:?}");
+    }
 }
 
 #[test]

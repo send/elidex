@@ -800,6 +800,12 @@ impl PipelineResult {
         );
     }
 
+    /// Whether the viewport was set to another size since the last [`Self::run_resize_steps`].
+    pub(crate) fn has_untold_viewport(&self) -> bool {
+        let world = self.dom.world();
+        world.get::<&ToldViewport>(self.document).is_ok()
+    }
+
     /// CSSOM View §13.1 "run the resize steps", unless the document is hidden. Returns whether
     /// its viewport was set to another size since the last run.
     pub(crate) fn run_resize_steps(&mut self) -> bool {
