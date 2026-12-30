@@ -221,6 +221,7 @@ impl super::LinePacker {
                 continue;
             };
             let origin = first.inline_start();
+            let mut starts = HashMap::<Entity, usize>::new();
             for (_, line) in lines {
                 for start in &mut line.boxes {
                     let rect = &self.entity_bounds[&start.element].line_rects[start.fragment];
@@ -230,6 +231,11 @@ impl super::LinePacker {
                         rect.inline_end - rect.inline_start,
                         rect.block_size,
                     );
+                    // A forced empty line can have a client rect without a
+                    // paint start. Count only starts in this flow fragment.
+                    let next = starts.entry(start.element).or_default();
+                    start.fragment = *next;
+                    *next += 1;
                 }
             }
         }
