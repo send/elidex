@@ -414,8 +414,11 @@ fn a_new_viewport_size_is_an_opportunity_at_once() {
 
 #[test]
 fn sampled_and_painted_are_told_apart() {
+    // The build takes a sample.
+    let clock = TestClock::start();
     let mut p = crate::build_pipeline_interactive("<div></div>", "");
-    let now = Instant::now();
+    clock.advance(MS);
+    let now = frame_clock::now();
     assert_eq!(p.advance_animation_frame(now), Some(false));
     assert_eq!(p.advance_animation_frame(now), None);
 }
