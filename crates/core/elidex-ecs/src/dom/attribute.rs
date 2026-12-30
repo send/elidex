@@ -400,3 +400,11 @@ impl EcsDom {
         old_value
     }
 }
+
+impl EcsDom {
+    /// HTML §2.5.6. The attribute supplies the value until #11-nonce-is-attribute-reflection.
+    #[must_use]
+    pub fn element_nonce(&self, element: Entity) -> DomString {
+        self.get_attribute(element, "nonce").unwrap_or_default()
+    }
+}
