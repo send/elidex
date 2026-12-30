@@ -103,8 +103,13 @@ fn a_logged_reference_has_no_username_or_password() {
 #[test]
 fn the_error_for_a_reference_that_does_not_parse_does_not_repeat_it() {
     let base = url::Url::parse("https://example.com/").unwrap();
-    let handle = elidex_net::broker::NetworkHandle::mock_with_responses(Vec::new());
-    let error = resolve_and_fetch(&base, "https://u:secret@[/x", &handle).unwrap_err();
+    let error = link::request(
+        &base,
+        "https://u:secret@[/x",
+        CrossOrigin::Missing,
+        &SecurityOrigin::from_url(&base),
+    )
+    .unwrap_err();
     assert!(!error.to_string().contains("secret"), "{error}");
 }
 
