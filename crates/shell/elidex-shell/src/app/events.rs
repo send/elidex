@@ -77,6 +77,9 @@ impl App {
                 if *event_type == "auxclick" {
                     event.cancelable = false;
                 }
+                if *event_type == "click" {
+                    elidex_form::click_dirties_checkedness(&mut pipeline.dom, hit_entity);
+                }
                 event.payload = EventPayload::Mouse(mouse_init.clone());
                 let prevented = pipeline.dispatch_event(&mut event);
                 if *event_type == "click" {

@@ -657,7 +657,6 @@ impl super::VmInner {
         self.wasm_table_storage.clear();
         self.wasm_global_storage.clear();
         self.wasm_exported_func_storage.clear();
-        self.wasm_backed_buffers.clear();
 
         self.crypto_key_states.clear();
         self.crypto_key_js_cache.clear();

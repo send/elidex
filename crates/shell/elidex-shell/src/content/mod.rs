@@ -540,7 +540,7 @@ fn load_initial_document(
     // Device facts (dppx / color-scheme / geometry) ride the same construction read (C3).
     let snapshot = viewport_cell.read();
     let (viewport, build_seq, build_facts_seq) = (snapshot.size, snapshot.seq, snapshot.facts_seq);
-    let font_db = std::sync::Arc::clone(elidex_text::FontDatabase::system());
+    let font_db = elidex_text::FontDatabase::system();
     // The manifest URL and the entry's URL are read before the builder consumes `loaded`.
     let (mut pipeline, entry_url, manifest_url) = match loaded {
         Ok(loaded) => {
@@ -704,6 +704,9 @@ mod worker_end_tests;
 
 #[cfg(test)]
 mod no_document_answer_tests;
+
+#[cfg(test)]
+mod base_element_tests;
 
 #[cfg(test)]
 mod iframe_about_base_url_tests;

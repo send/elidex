@@ -115,30 +115,37 @@ mod tests {
             "identity should face forward: face={face_id}"
         );
 
-        // compute_transform should return None for backface-hidden + 180deg Y
-        let result = compute_transform(
-            &[TransformFunction::RotateY(180.0)],
-            Vec3::new(50.0, 50.0, 0.0),
-            crate::Size::new(100.0, 100.0),
-            &Perspective::default(),
-            true,
-        );
-        assert!(
-            result.is_none(),
-            "backface-hidden rotateY(180deg) should be None"
+        let bb = Rect::new(0., 0., 100., 100.);
+        let mut style = ComputedStyle {
+            transform: vec![TransformFunction::RotateY(180.)],
+            backface_visibility: BackfaceVisibility::Hidden,
+            ..Default::default()
+        };
+        let parent = Perspective::default();
+        assert!(compute_element_transform(&style, &bb, &parent).is_none());
+        let geometry = geometry_transform(&style, &bb, &parent);
+        assert_near(geometry[0], -1., "reflected geometry");
+        style.backface_visibility = BackfaceVisibility::Visible;
+        assert_eq!(
+            compute_element_transform(&style, &bb, &parent),
+            Some(geometry)
         );
 
-        // And Some for backface-visible
-        let result = compute_transform(
-            &[TransformFunction::RotateY(180.0)],
-            Vec3::new(50.0, 50.0, 0.0),
-            crate::Size::new(100.0, 100.0),
-            &Perspective::default(),
-            false,
-        );
-        assert!(
-            result.is_some(),
-            "backface-visible rotateY(180deg) should be Some"
+        // Negative w reverses the paint decision before projection.
+        style.backface_visibility = BackfaceVisibility::Hidden;
+        style.transform = vec![TransformFunction::TranslateZ(CssValue::Length(
+            150.,
+            crate::LengthUnit::Px,
+        ))];
+        let parent = Perspective {
+            distance: Some(100.),
+            ..Default::default()
+        };
+        assert!(compute_element_transform(&style, &bb, &parent).is_none());
+        assert_near(
+            geometry_transform(&style, &bb, &parent)[0],
+            -2.,
+            "negative w",
         );
     }
 
@@ -189,22 +196,14 @@ mod tests {
             distance: Some(500.0),
             origin: crate::Point::new(50.0, 50.0),
         };
-        let a = compute_transform(
-            &funcs,
-            Vec3::new(50.0, 50.0, 0.0),
-            crate::Size::new(100.0, 100.0),
-            &persp,
-            false,
-        )
-        .unwrap();
-        let b = compute_transform(
-            &funcs,
-            Vec3::new(50.0, 50.0, 100.0),
-            crate::Size::new(100.0, 100.0),
-            &persp,
-            false,
-        )
-        .unwrap();
+        let bb = Rect::new(0., 0., 100., 100.);
+        let mut style = ComputedStyle {
+            transform: funcs,
+            ..Default::default()
+        };
+        let a = compute_element_transform(&style, &bb, &persp).unwrap();
+        style.transform_origin.2 = 100.;
+        let b = compute_element_transform(&style, &bb, &persp).unwrap();
         // The two should differ because origin_z changes the 4x4 matrix
         let differs = a.iter().zip(b.iter()).any(|(x, y)| (x - y).abs() > 1e-6);
         assert!(
