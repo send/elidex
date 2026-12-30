@@ -59,7 +59,7 @@ impl<'a> SelectedFace<'a> {
             vertical,
             context,
         };
-        let mut compute = || shape_span(&mut self.face, size, text, vertical, context);
+        let mut compute = || shape_span(&mut self.face, key);
         if let Some(memo) = self.memo {
             memo.get_or_shape(key, compute)
         } else {
@@ -69,12 +69,12 @@ impl<'a> SelectedFace<'a> {
 }
 
 #[derive(Clone, Copy, Hash, PartialEq, Eq)]
-struct Key<'a> {
-    id: FontId,
-    size: u32,
-    text: &'a str,
-    vertical: bool,
-    context: Option<(Direction, &'a str, &'a str)>,
+pub(super) struct Key<'a> {
+    pub(super) id: FontId,
+    pub(super) size: u32,
+    pub(super) text: &'a str,
+    pub(super) vertical: bool,
+    pub(super) context: Option<(Direction, &'a str, &'a str)>,
 }
 
 struct Entry {
@@ -134,23 +134,27 @@ impl Table {
             .filter(|entry| entry.key() == key)
     }
 
-    fn insert(&mut self, i: usize, entry: Arc<Entry>, limit: usize) {
+    fn insert(&mut self, i: usize, entry: Arc<Entry>, limit: usize) -> (Slot, Box<[Slot]>) {
         if self.find(i, entry.key()).is_some() {
-            return;
+            return (Some(entry), Box::default());
         }
         if self.slots.is_empty() {
             self.slots = vec![None; SLOTS].into_boxed_slice();
             self.bytes = ARRAY;
         }
-        if let Some(old) = self.slots[i].take() {
-            self.bytes -= old.charge;
+        let old = self.slots[i].take();
+        if let Some(previous) = &old {
+            self.bytes -= previous.charge;
         }
-        if entry.charge > limit - self.bytes {
-            self.slots.fill(None);
+        let cleared = if entry.charge > limit - self.bytes {
             self.bytes = ARRAY;
-        }
+            std::mem::replace(&mut self.slots, vec![None; SLOTS].into_boxed_slice())
+        } else {
+            Box::default()
+        };
         self.bytes += entry.charge;
         self.slots[i] = Some(entry);
+        (old, cleared)
     }
 }
 
@@ -235,7 +239,9 @@ impl Memo {
             });
             if let Ok(mut guard) = self.table.lock() {
                 if let Some(table) = guard.as_mut() {
-                    table.insert(i, entry, LIMIT);
+                    let discarded = table.insert(i, entry, LIMIT);
+                    drop(guard);
+                    drop(discarded);
                 }
             }
         }

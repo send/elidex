@@ -727,3 +727,43 @@ fn a_first_document_is_installed_only_in_a_live_tab() {
     assert!(state.is_none());
     assert!(browser.try_recv().is_err());
 }
+
+#[test]
+fn document_shaping_lifetime() {
+    use elidex_text::{shape_text, FontDatabase, FontStyle};
+    use std::sync::Arc;
+
+    let (state, _browser) = in_the_middle(PAGE);
+    let old = &state.pipeline;
+    let data = include_bytes!("../../../text/elidex-shaping/tests/fixtures/latin.ttf");
+    let fonts = Arc::new(FontDatabase::from_fixtures(&[data], "Straße Å").for_document());
+    let id = fonts.query(&["serif"], 400, FontStyle::Normal).unwrap();
+    let draw = |db: &FontDatabase| shape_text(db, id, 17.25, "AAA").unwrap();
+    let expected = draw(&fonts);
+    let mut pipeline = error_document(
+        NavigableFacts::top_level(),
+        LoadFailure::NoResponse,
+        None,
+        Arc::clone(&fonts),
+        crate::DocumentInput::for_test(&old.network_handle),
+        old.registry.clone(),
+        None,
+        old.viewport,
+        crate::ipc::DeviceFacts::default(),
+        crate::DocumentActivation::new(true),
+    );
+    let current = Arc::clone(&pipeline.font_db);
+    assert!(!Arc::ptr_eq(&fonts, &current));
+    let before = current.shaping_hits();
+    assert_eq!(draw(&current), expected);
+    assert_eq!(current.shaping_hits(), before);
+    assert_eq!(draw(&current), expected);
+    assert_eq!(current.shaping_hits(), before + 1);
+    pipeline.destroy();
+    let retired = current.shaping_hits();
+    assert_eq!(draw(&current), expected);
+    assert_eq!(draw(&current), expected);
+    assert_eq!(current.shaping_hits(), retired);
+    assert_eq!(draw(&fonts), expected);
+    assert_eq!(fonts.shaping_hits(), 1);
+}

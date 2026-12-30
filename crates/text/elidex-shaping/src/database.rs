@@ -62,9 +62,8 @@ impl FontMetrics {
 impl FontDatabase {
     /// The system fonts, read once per process.
     ///
-    /// The database is a shared resource of the process, not a fact of one
-    /// document. Every document and frame thread gets this one, so the font list,
-    /// the matching caches and the font files exist once.
+    /// Document handles share the font list, matching caches and font files
+    /// from this original. Each handle starts with its own empty shaping table.
     /// A font installed later is found after a restart.
     #[must_use]
     pub fn system() -> &'static Arc<Self> {
