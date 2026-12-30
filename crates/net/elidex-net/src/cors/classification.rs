@@ -23,24 +23,36 @@
 //! - Network error — `mode: "cors"` cross-origin response without
 //!   ACAO; the JS Promise rejects with `TypeError`.
 
-#![cfg(feature = "engine")]
-
 use elidex_plugin::SecurityOrigin;
 use url::Url;
 
-use super::request_response::{RedirectMode, RequestCredentials, RequestMode, ResponseType};
+use crate::{CredentialsMode as RequestCredentials, RedirectMode, RequestMode};
+
+/// `ResponseType` (WHATWG §5.5).  Surfaced via the `.type` IDL
+/// attribute.  All six variants (`Basic` / `Cors` / `Default` /
+/// `Error` / `Opaque` / `OpaqueRedirect`) are constructible
+/// today: `Basic` / `Cors` / `Opaque` / `OpaqueRedirect` from
+/// the fetch settlement path's CORS classifier
+/// ([`classify_reply`]); `Default` from
+/// `new Response(...)`; `Error` from `Response.error()`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResponseType {
+    Basic,
+    Cors,
+    Default,
+    Error,
+    Opaque,
+    OpaqueRedirect,
+}
 
 /// Per-pending-fetch metadata captured at dispatch time so the
 /// `tick_network` settlement step can run the CORS classifier
 /// without re-deriving any of these values from the broker reply.
-/// Stored in [`super::super::VmInner::pending_fetch_cors`] keyed
-/// by `FetchId`; same drain lifecycle as
-/// [`super::super::VmInner::pending_fetches`].
 #[derive(Debug, Clone)]
-pub(crate) struct FetchCorsMeta {
+pub struct FetchCorsMeta {
     /// Original request URL — used for the same-origin check and
     /// for `response.url` rewriting under opaque shapes.
-    pub(crate) request_url: Url,
+    pub request_url: Url,
     /// Document origin that initiated the fetch.  Script-
     /// initiated VM-side fetches **always** carry
     /// `Some(vm.document_origin())` — including the opaque origin
@@ -55,15 +67,15 @@ pub(crate) struct FetchCorsMeta {
     /// broker and classifier speak one origin type end to end and
     /// so the classifier never sees the initiator's path / query
     /// / fragment (S5-4d).
-    pub(crate) request_origin: Option<SecurityOrigin>,
+    pub request_origin: Option<SecurityOrigin>,
     /// `init.mode` (or the source `Request`'s mode for the
     /// Request-input path).
-    pub(crate) request_mode: RequestMode,
+    pub request_mode: RequestMode,
     /// Fetch §4.1 step 14.1 uses the request credentials mode after init overrides.
-    pub(crate) credentials: RequestCredentials,
+    pub credentials: RequestCredentials,
     /// `init.redirect` — `Manual` triggers the OpaqueRedirect
     /// classification when the response status is a redirect status.
-    pub(crate) redirect_mode: RedirectMode,
+    pub redirect_mode: RedirectMode,
 }
 
 /// Classification + filter outcome: which `ResponseType` the JS
@@ -72,16 +84,16 @@ pub(crate) struct FetchCorsMeta {
 /// dropped, url empty, status 0).  The flag is `true` for both
 /// `Opaque` and `OpaqueRedirect`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct CorsClassification {
-    pub(crate) response_type: ResponseType,
-    pub(crate) opaque_shape: bool,
+pub struct CorsClassification {
+    pub response_type: ResponseType,
+    pub opaque_shape: bool,
 }
 
 /// Outcome of [`classify_response_type`]: either a successful
 /// classification, or a network error.  The latter rejects the
 /// Promise with `TypeError("Failed to fetch")`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum CorsOutcome {
+pub enum CorsOutcome {
     Ok(CorsClassification),
     NetworkError,
 }
@@ -89,7 +101,8 @@ pub(crate) enum CorsOutcome {
 /// Fetch §4.4 and §2.2.6. A manual redirect always takes precedence.
 /// Use the network verdict for CORS-mode responses only. Other producers
 /// still require the original metadata and header checks.
-pub(super) fn classify_reply(meta: &FetchCorsMeta, response: &elidex_net::Response) -> CorsOutcome {
+#[must_use]
+pub fn classify_reply(meta: &FetchCorsMeta, response: &crate::Response) -> CorsOutcome {
     if let (RequestMode::Cors, Some(checked)) = (meta.request_mode, response.checked_cors) {
         if let Some(manual) = manual_redirect(meta.redirect_mode, response.status) {
             return manual;
@@ -117,11 +130,12 @@ pub(super) fn classify_reply(meta: &FetchCorsMeta, response: &elidex_net::Respon
 }
 
 fn manual_redirect(mode: RedirectMode, status: u16) -> Option<CorsOutcome> {
-    (mode == RedirectMode::Manual && elidex_api_fetch::REDIRECT_STATUSES.contains(&status))
-        .then_some(CorsOutcome::Ok(CorsClassification {
+    (mode == RedirectMode::Manual && crate::redirect::is_redirect(status)).then_some(
+        CorsOutcome::Ok(CorsClassification {
             response_type: ResponseType::OpaqueRedirect,
             opaque_shape: true,
-        }))
+        }),
+    )
 }
 
 /// Classify a broker response per WHATWG Fetch §4.10 / §4.4.
@@ -170,7 +184,7 @@ fn manual_redirect(mode: RedirectMode, status: u16) -> Option<CorsOutcome> {
 /// `Basic`.
 ///
 /// `is_redirect_tainted` is the broker's accumulated tainted
-/// flag — see [`elidex_net::Response::is_redirect_tainted`].
+/// flag — see [`crate::Response::is_redirect_tainted`].
 ///
 /// `check_include` reflects the original credentials mode (Fetch §4.10).
 ///
@@ -181,7 +195,7 @@ fn manual_redirect(mode: RedirectMode, status: u16) -> Option<CorsOutcome> {
 /// `Basic`; this function's `None` path is unreachable from
 /// VM-side fetch and only serves the embedder fallback contract.
 #[allow(clippy::too_many_arguments)] // CORS classifier inputs are spec-mandated, not refactorable
-pub(crate) fn classify_response_type(
+fn classify_response_type(
     request_origin: Option<&SecurityOrigin>,
     request_url: &Url,
     request_mode: RequestMode,
@@ -223,12 +237,8 @@ pub(crate) fn classify_response_type(
     // one (an opaque initiator equals no tuple, so a sandboxed
     // document is cross-origin with everything). Both stay
     // load-bearing.
-    let same_origin = elidex_net::Response::same_origin_chain(
-        source,
-        request_url,
-        response_url,
-        is_redirect_tainted,
-    );
+    let same_origin =
+        crate::Response::same_origin_chain(source, request_url, response_url, is_redirect_tainted);
     if same_origin {
         return CorsOutcome::Ok(CorsClassification {
             response_type: ResponseType::Basic,
@@ -267,7 +277,7 @@ fn cors_check_passes(
     response_headers: &[(String, String)],
     check_include: bool,
 ) -> bool {
-    elidex_net::cors::cors_check(&source.serialize(), response_headers, check_include).is_ok()
+    crate::cors::cors_check(&source.serialize(), response_headers, check_include).is_ok()
 }
 
 #[cfg(test)]

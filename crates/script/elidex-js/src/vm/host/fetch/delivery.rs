@@ -1,6 +1,6 @@
 //! Fetch §2.2.6. Only filtered replies reach a destination.
-use super::super::cors::{classify_reply, CorsOutcome, FetchCorsMeta};
 use super::super::request_response::{RequestCredentials, ResponseType};
+use elidex_net::cors::{classify_reply, CorsOutcome, FetchCorsMeta};
 
 pub(in crate::vm::host) struct FilteredResponse {
     pub(in crate::vm::host) status: u16,

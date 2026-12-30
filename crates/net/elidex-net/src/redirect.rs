@@ -394,7 +394,7 @@ fn prepare_next_hop_request(
 }
 
 /// Check if a status code is a redirect.
-fn is_redirect(status: u16) -> bool {
+pub(crate) fn is_redirect(status: u16) -> bool {
     matches!(status, 301 | 302 | 303 | 307 | 308)
 }
 

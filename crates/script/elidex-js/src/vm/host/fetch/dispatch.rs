@@ -17,7 +17,7 @@ use super::super::request_response::{PreparedRequest, RequestMode};
 pub(super) fn build_net_request(
     ctx: &NativeContext<'_>,
     prepared: PreparedRequest,
-) -> Result<(elidex_net::Request, super::super::cors::FetchCorsMeta), VmError> {
+) -> Result<(elidex_net::Request, elidex_net::cors::FetchCorsMeta), VmError> {
     let PreparedRequest {
         url,
         method,
@@ -52,13 +52,13 @@ pub(super) fn build_net_request(
 pub(in crate::vm::host) fn prepare_delivery(
     ctx: &NativeContext<'_>,
     mut request: elidex_net::Request,
-) -> Result<(elidex_net::Request, super::super::cors::FetchCorsMeta), VmError> {
+) -> Result<(elidex_net::Request, elidex_net::cors::FetchCorsMeta), VmError> {
     // #11-http-authentication-missing. Keep userinfo out of network records and replies.
     elidex_net::strip_url_credentials(&mut request.url);
     let doc_origin = fetch_request_origin(ctx);
     reject_same_origin_cross_origin(&doc_origin, &request.url, request.mode)?;
     request.origin = Some(doc_origin);
-    let cors_meta = super::super::cors::FetchCorsMeta {
+    let cors_meta = elidex_net::cors::FetchCorsMeta {
         request_url: request.url.clone(),
         request_origin: request.origin.clone(),
         request_mode: request.mode,
@@ -75,7 +75,7 @@ pub(in crate::vm::host) fn prepare_delivery(
 pub(in crate::vm::host) fn submit(
     vm: &mut super::VmInner,
     request: elidex_net::Request,
-    meta: super::super::cors::FetchCorsMeta,
+    meta: elidex_net::cors::FetchCorsMeta,
     destination: super::FetchDestination,
 ) -> elidex_net::broker::FetchId {
     let id = vm.submission_client().fetch_async(request);
