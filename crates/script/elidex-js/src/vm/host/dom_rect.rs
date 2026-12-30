@@ -21,14 +21,9 @@
 //! ## Consumers
 //!
 //! Script-side construction goes through the `DOMRectReadOnly` / `DOMRect`
-//! constructors and `fromRect`.  The Rust-facing marshalling seam
-//! [`VmInner::build_dom_rect_readonly`] mints a fresh `DOMRectReadOnly`
-//! from four coordinates over [`VmInner::alloc_dom_rect`]; it is the
-//! single chokepoint used by the D-22 observer pair (`contentRect` /
-//! `boundingClientRect` / `intersectionRect` / `rootBounds`) and the
-//! later `getBoundingClientRect` / `getClientRects` consumers, so every
-//! Rust-side rect allocation goes through the same `alloc_dom_rect` →
-//! side-table-insert path.
+//! constructors and `fromRect`. Observers use [`VmInner::build_dom_rect_readonly`]
+//! and `getBoundingClientRect` uses [`VmInner::build_dom_rect`] for a mutable
+//! snapshot. Both go through [`VmInner::alloc_dom_rect`].
 
 #![cfg(feature = "engine")]
 
@@ -483,12 +478,24 @@ impl VmInner {
         self.dom_rect_states.get(&id).copied()
     }
 
+    /// CSSOM View §6 returns a fresh mutable DOMRect for every call.
+    pub(super) fn build_dom_rect(&mut self, [x, y, width, height]: [f64; 4]) -> JsValue {
+        JsValue::Object(self.alloc_dom_rect(
+            MUTABLE,
+            DomRectState {
+                x,
+                y,
+                width,
+                height,
+            },
+        ))
+    }
+
     /// Mint a fresh read-only `DOMRectReadOnly` from four `f64` coordinates
-    /// (W3C Geometry §3).  Single chokepoint for Rust-side rect marshalling
+    /// (W3C Geometry §3).  Used for observer entries
     /// — D-22 `ResizeObserverEntry.contentRect` /
     /// `IntersectionObserverEntry.{boundingClientRect, intersectionRect,
-    /// rootBounds}`, later reused by `getBoundingClientRect` /
-    /// `getClientRects` — so every host-built rect runs through the same
+    /// rootBounds}`. All host-built rectangles share the same
     /// [`Self::alloc_dom_rect`] → side-table insert path.  The constructor
     /// path (`new DOMRectReadOnly(...)`) reuses its own `new` receiver and
     /// does **not** route through this builder.
