@@ -1,6 +1,6 @@
 //! Keyboard input handling for text-based form controls.
 
-use elidex_ecs::{Attributes, EcsDom, Entity, TagType};
+use elidex_ecs::{Attributes, EcsDom, ElementNameQuery, Entity};
 
 use crate::util::{next_char_boundary, prev_char_boundary};
 use crate::{datetime, FormControlKind, FormControlState};
@@ -686,25 +686,9 @@ pub fn resolve_input_list(dom: &EcsDom, input_entity: Entity) -> Option<Entity> 
 }
 
 fn matches_datalist_with_id(dom: &EcsDom, entity: Entity, id: &elidex_plugin::DomString) -> bool {
-    // Tag name is the cheapest discriminator (this runs on every descendant
-    // of the tree walk), so check it first and reject non-`<datalist>` nodes
-    // before the namespace lookup.
-    let Ok(tag) = dom.world().get::<&TagType>(entity) else {
-        return false;
-    };
-    if !tag.0.as_str().eq_ignore_ascii_case("datalist") {
-        return false;
-    }
-    drop(tag);
-    // The `list` attribute must reference an element of type
-    // `HTMLDataListElement` (HTML §4.10.8), so a foreign-namespace
-    // `<datalist>` look-alike (SVG / MathML) does not match.
-    if !dom.is_html_namespace(entity) {
-        return false;
-    }
-    dom.world()
-        .get::<&Attributes>(entity)
-        .is_ok_and(|a| a.get("id") == Some(id))
+    // An `HTMLDataListElement` (HTML §4.10.8).
+    dom.matches_element_name(entity, ElementNameQuery::Html("datalist"))
+        && dom.with_attribute(entity, "id", |value| value == Some(id))
 }
 
 /// Input states supporting `list`, per the applicability table in HTML §4.10.5.

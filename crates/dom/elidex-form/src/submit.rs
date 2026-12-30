@@ -1,7 +1,7 @@
 //! Form submission and reset.
 
 use elidex_ecs::{
-    EcsDom, Entity, OutputDefaultValue, OutputValueOverride, TagType, MAX_ANCESTOR_DEPTH,
+    EcsDom, ElementNameQuery, Entity, OutputDefaultValue, OutputValueOverride, MAX_ANCESTOR_DEPTH,
 };
 
 use elidex_script_session::{apply_replace_all_checked, MutationRecord};
@@ -255,11 +255,7 @@ pub fn find_dialog_ancestor(dom: &EcsDom, entity: Entity) -> Option<Entity> {
     let mut current = dom.get_parent(entity);
     for _ in 0..MAX_ANCESTOR_DEPTH {
         let e = current?;
-        let is_dialog = dom
-            .world()
-            .get::<&TagType>(e)
-            .is_ok_and(|t| t.0 == "dialog");
-        if is_dialog {
+        if dom.matches_element_name(e, ElementNameQuery::Html("dialog")) {
             return Some(e);
         }
         current = dom.get_parent(e);

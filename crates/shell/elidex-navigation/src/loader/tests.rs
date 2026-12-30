@@ -389,3 +389,14 @@ fn load_error_from_net_error() {
     let err: LoadError = net_err.into();
     assert!(matches!(err, LoadError::Network(_)));
 }
+
+#[test]
+fn a_link_in_an_svg_names_no_manifest() {
+    // The search is breadth first, so the link of the document is the deeper one.
+    let html = "<svg><link rel=manifest href=/a></link></svg>\
+                <div><p><link rel=manifest href=/b></p></div>";
+    let parsed = elidex_html_parser::parse_progressive_str(html);
+    let base = url::Url::parse("https://example.test/").unwrap();
+    let found = extract_manifest_url(&parsed.dom, parsed.document, &base);
+    assert_eq!(found, base.join("/b").ok());
+}

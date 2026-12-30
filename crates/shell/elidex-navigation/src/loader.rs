@@ -9,7 +9,7 @@
 use std::fmt;
 
 use elidex_dom_api::{api_base_url, finish_parsed_document, ParserBases};
-use elidex_ecs::{DocumentCspList, EcsDom, Entity, LinkStylesheet};
+use elidex_ecs::{DocumentCspList, EcsDom, ElementNameQuery, Entity, LinkStylesheet};
 use elidex_net::broker::NetworkHandle;
 pub(super) use elidex_net::make_get_request;
 use elidex_net::{CredentialsMode, NetError, RequestMode};
@@ -485,9 +485,7 @@ fn extract_manifest_url(dom: &EcsDom, document: Entity, base_url: &url::Url) -> 
     while let Some(entity) = queue.pop_front() {
         queue.extend(dom.children(entity));
 
-        if !dom.with_tag_name(entity, |t| {
-            t.is_some_and(|s| s.eq_ignore_ascii_case("link"))
-        }) {
+        if !dom.matches_element_name(entity, ElementNameQuery::Html("link")) {
             continue;
         }
         let world = dom.world();

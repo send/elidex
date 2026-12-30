@@ -1,6 +1,6 @@
 //! Form control interaction: checkbox toggle, label click, and event dispatch.
 
-use elidex_ecs::Entity;
+use elidex_ecs::{ElementNameQuery, Entity};
 use elidex_navigation::DrainCoordinator;
 use elidex_plugin::{EventPayload, MouseEventInit};
 use elidex_script_session::{DispatchEvent, HostDriver, NavigationType};
@@ -282,20 +282,20 @@ pub(super) fn pressed_control(dom: &elidex_ecs::EcsDom, hit: Entity) -> Entity {
     std::iter::successors(Some(hit), |&e| dom.get_parent(e))
         .take(elidex_ecs::MAX_ANCESTOR_DEPTH)
         .find(|&e| is_pressable(dom, e))
-        .filter(|&e| dom.has_tag(e, "button"))
+        .filter(|&e| dom.matches_element_name(e, ElementNameQuery::Html("button")))
         .unwrap_or(hit)
 }
 
 /// Whether a press acts on `element` itself and not on an element around it.
 fn is_pressable(dom: &elidex_ecs::EcsDom, element: Entity) -> bool {
-    let is = |tag| dom.has_tag(element, tag);
-    dom.is_html_namespace(element)
-        && (["button", "input", "label", "select"].into_iter().any(is)
-            || ((is("a") || is("area")) && dom.has_attribute(element, "href"))
-            || (is("summary")
-                && dom
-                    .get_parent(element)
-                    .is_some_and(|parent| dom.has_tag(parent, "details"))))
+    let is_html = |node, name| dom.matches_element_name(node, ElementNameQuery::Html(name));
+    let is = |name| is_html(element, name);
+    ["button", "input", "label", "select"].into_iter().any(is)
+        || ((is("a") || is("area")) && dom.has_attribute(element, "href"))
+        || (is("summary")
+            && dom
+                .get_parent(element)
+                .is_some_and(|parent| is_html(parent, "details")))
 }
 
 /// Walk up ancestors to find a `<label>` element.

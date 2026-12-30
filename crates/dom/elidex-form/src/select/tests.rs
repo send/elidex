@@ -462,6 +462,40 @@ fn a_foreign_select_has_no_options() {
     assert_eq!(find_option_select(&dom, opt), None);
 }
 
+/// The options of the control are those of HTML. An element of another namespace between
+/// them and the control is no group.
+#[test]
+fn foreign_options_are_no_choices_and_foreign_groups_no_groups() {
+    for foreign in [None, Some("option"), Some("optgroup")] {
+        let mut dom = EcsDom::new();
+        let [select, group, grouped, option] = ["select", "optgroup", "option", "option"]
+            .map(|tag| dom.create_element_ownerless_fixture(tag, Attributes::default()));
+        assert!(dom.append_child(select, group) && dom.append_child(group, grouped));
+        assert!(dom.append_child(select, option));
+        for (name, value) in [("label", "g"), ("disabled", "")] {
+            assert!(dom.set_attribute(group, name, value).did_set);
+        }
+        let grouped_as = |label: Option<&str>| (grouped, label.map(str::to_owned), label.is_some());
+        let alone = (option, None, false);
+        let (element, expected) = match foreign {
+            None => (None, vec![grouped_as(Some("g")), alone]),
+            Some("option") => (Some(grouped), vec![alone]),
+            Some(_) => (Some(group), vec![grouped_as(None), alone]),
+        };
+        if let Some(element) = element {
+            dom.world_mut().insert_one(element, Namespace::Svg).unwrap();
+        }
+        let mut state = FormControlState::from_element("select", &Attributes::default()).unwrap();
+        init_select_options(&dom, select, &mut state);
+        let found: Vec<_> = state
+            .options
+            .into_iter()
+            .map(|option| (option.entity, option.group, option.disabled))
+            .collect();
+        assert_eq!(found, expected, "{foreign:?}");
+    }
+}
+
 // -- select_uses_implicit_default tests (D-3 hoist target) -----
 
 #[test]
