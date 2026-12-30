@@ -335,6 +335,27 @@ fn classify_navigation_normalizes_default_port() {
     );
 }
 
+/// HTML §7.4.2.2 *navigate* step 14: only the handling "auto" compares, and the fragment
+/// counts.
+#[test]
+fn history_handling_of_a_request() {
+    use NavigationType::{Push, Reload, Replace};
+    let page = url("http://x/a#f");
+    for (requested, target, expected) in [
+        (Push, "http://x/a#f", Replace),
+        (Push, "http://x:80/a#f", Replace),
+        (Push, "http://x/a", Push),
+        (Push, "http://x/a#g", Push),
+        (Push, "http://x/a?#f", Push),
+        (Replace, "http://x/b", Replace),
+        (Reload, "http://x/a#f", Reload),
+    ] {
+        let resolved = history_handling(requested, &url(target), Some(&page));
+        assert_eq!(resolved, expected, "{requested:?} {target}");
+    }
+    assert_eq!(history_handling(Push, &page, None), Push);
+}
+
 // --- 5c: serialized-state + scroll storage / traversal read path ---
 
 #[test]
