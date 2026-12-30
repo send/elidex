@@ -34,6 +34,7 @@
 //! | deliberate non-copy (Document) | `AssociatedInertTemplateDocument`, `InertTemplateDocument` | DOM §4.4 *clone a single node* step 5's Document branch (5.1–5.3) copies no associated inert template document (HTML §4.12.3): a cloned Document is "not created by" the *appropriate template contents owner document* algorithm and gets its own inert document on first need, and a clone of an inert document is an ordinary Document |
 //! | deliberate non-copy (Document) | `UsesDocumentBase` | Only the clone’s own cascade can establish a dependency on its base URL. |
 //! | deliberate non-copy (Document) | `TopLevelCreationUrl`, `SrcdocReferrerSource` | a clone of a Document has no browsing context, so it has no top-level creation URL and is not an iframe `srcdoc` document |
+//! | deliberate non-copy (Document) | `DocumentCspList` | a clone of a Document is made by no navigation, so no policy container is determined for it |
 //! | out-of-domain | `DocumentBaseUrl` | `DocumentBaseUrl` is Document-entity state owned by `BaseUrlMaintainer` |
 //! | structural | `TreeRelation` (fresh), `NodeKind` (copy), `AssociatedDocument` (the cloner's `NewNodeOwner` document, threaded via `propagate_doc`), `ShadowRoot` / `ShadowHost` (never copied — the dom-api shadow-honor pass replicates clonable shadow roots per spec step 6) | existing semantics |
 //!

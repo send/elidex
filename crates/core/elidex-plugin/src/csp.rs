@@ -1,11 +1,115 @@
-//! Content Security Policy (CSP3): the matching of a URL against a source list,
-//! and the `frame-ancestors` directive.
+//! Content Security Policy (CSP3): the policies of a document, the matching of a
+//! URL against a source list, and the directives that use them.
 
 use std::borrow::Cow;
 
 use percent_encoding::percent_decode_str;
+use url::Url;
 
 use crate::origin::{default_port, SecurityOrigin};
+
+/// A CSP list (CSP3 §2.2): the policies of a document and the origin that `'self'`
+/// stands for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CspList {
+    policies: Vec<CspPolicy>,
+    self_origin: SecurityOrigin,
+}
+
+/// A policy (CSP3 §2.2) with at least one directive.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct CspPolicy {
+    /// Each directive as its name in lower case and its value.
+    directives: Vec<(String, Vec<String>)>,
+    disposition: Disposition,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Disposition {
+    Enforce,
+    Report,
+}
+
+impl CspList {
+    /// A list without policies.
+    #[must_use]
+    pub fn new(self_origin: SecurityOrigin) -> Self {
+        Self {
+            policies: Vec::new(),
+            self_origin,
+        }
+    }
+
+    /// *Parse a response's Content Security Policies* (CSP3 §2.2.2). `url` is the
+    /// URL of the response.
+    #[must_use]
+    pub fn of_response(headers: &[(String, String)], url: &Url) -> Self {
+        let mut list = Self::new(SecurityOrigin::from_url(url));
+        for (header, disposition) in [
+            ("content-security-policy", Disposition::Enforce),
+            ("content-security-policy-report-only", Disposition::Report),
+        ] {
+            let values = headers
+                .iter()
+                .filter(|(name, _)| name.eq_ignore_ascii_case(header))
+                .flat_map(|(_, line)| line.split(','));
+            list.policies
+                .extend(values.filter_map(|value| CspPolicy::parse(value, disposition)));
+        }
+        list
+    }
+
+    /// Add the policy in the `content` attribute of a `meta` element (HTML §4.2.5,
+    /// the content security policy state, steps 3 to 5).
+    pub fn add_meta_policy(&mut self, content: &str) {
+        let Some(mut policy) = CspPolicy::parse(content, Disposition::Enforce) else {
+            return;
+        };
+        policy.directives.retain(|(name, _)| {
+            !matches!(name.as_str(), "report-uri" | "frame-ancestors" | "sandbox")
+        });
+        if !policy.directives.is_empty() {
+            self.policies.push(policy);
+        }
+    }
+
+    /// The answer of *Is base allowed for Document?* (CSP3 §6.3.1.1).
+    #[must_use]
+    pub fn allows_base(&self, base: &Url) -> bool {
+        self.policies
+            .iter()
+            .filter(|policy| policy.disposition == Disposition::Enforce)
+            .filter_map(|policy| policy.directive("base-uri"))
+            .all(|sources| url_matches_source_list(base, sources, &self.self_origin))
+    }
+}
+
+impl CspPolicy {
+    /// *Parse a serialized CSP* (CSP3 §2.2.1). `None` if there is no directive.
+    fn parse(serialized: &str, disposition: Disposition) -> Option<Self> {
+        let mut directives: Vec<(String, Vec<String>)> = Vec::new();
+        for token in serialized.split(';').filter(|token| token.is_ascii()) {
+            let mut pieces = token.split_ascii_whitespace();
+            let Some(name) = pieces.next().map(str::to_ascii_lowercase) else {
+                continue;
+            };
+            if directives.iter().all(|(known, _)| *known != name) {
+                directives.push((name, pieces.map(str::to_owned).collect()));
+            }
+        }
+        (!directives.is_empty()).then_some(Self {
+            directives,
+            disposition,
+        })
+    }
+
+    fn directive(&self, name: &str) -> Option<&[String]> {
+        self.directives
+            .iter()
+            .find(|(known, _)| known == name)
+            .map(|(_, value)| value.as_slice())
+    }
+}
 
 /// Parsed CSP `frame-ancestors` directive.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -68,12 +172,111 @@ pub fn is_framing_allowed(
 
 /// Whether a source list matches no URL because it is empty or `'none'` alone
 /// (CSP3 §6.7.2.7 steps 2 and 3).
-fn is_empty_source_list(sources: &[&str]) -> bool {
+fn is_empty_source_list(sources: &[impl AsRef<str>]) -> bool {
     match sources {
         [] => true,
-        [only] => only.eq_ignore_ascii_case("'none'"),
+        [only] => only.as_ref().eq_ignore_ascii_case("'none'"),
         _ => false,
     }
+}
+
+/// *Does url match source list in origin with redirect count?* (CSP3 §6.7.2.7),
+/// with the count 0.
+fn url_matches_source_list(url: &Url, sources: &[String], origin: &SecurityOrigin) -> bool {
+    !is_empty_source_list(sources)
+        && sources
+            .iter()
+            .any(|source| url_matches_expression(url, source, origin))
+}
+
+/// *Does url match expression in origin with redirect count?* (CSP3 §6.7.2.8),
+/// with the count 0.
+fn url_matches_expression(url: &Url, expression: &str, origin: &SecurityOrigin) -> bool {
+    if expression == "*" {
+        return matches!(url.scheme(), "http" | "https")
+            || matches!(origin, SecurityOrigin::Tuple { scheme, .. } if scheme == url.scheme());
+    }
+    if expression.eq_ignore_ascii_case("'self'") {
+        return url_matches_self(url, origin);
+    }
+    is_scheme_or_host_source(expression)
+        && MatchedUrl::of_url(url).matches_scheme_or_host_source(expression, origin)
+}
+
+/// CSP3 §6.7.2.8 step 4: `'self'` is `origin`, or an upgrade of it to a secure
+/// scheme.
+fn url_matches_self(url: &Url, origin: &SecurityOrigin) -> bool {
+    let SecurityOrigin::Tuple { scheme, host, port } = origin else {
+        return false;
+    };
+    // The port of a URL is null where it is the default one of the scheme, so two
+    // default ports are equal here too.
+    let same_port = url.port() == (default_port(scheme) != Some(*port)).then_some(*port);
+    // The last line has the case of the same origin too, as the scheme of a tuple
+    // origin is "http" or "https". A `blob:` URL has no host.
+    url.host_str() == Some(host.as_str())
+        && same_port
+        && (matches!(url.scheme(), "https" | "wss")
+            || (scheme == "http" && matches!(url.scheme(), "http" | "ws")))
+}
+
+/// Whether `part` has the grammar of a scheme-part (CSP3 §2.3.1, RFC 3986 §3.1).
+fn is_scheme_part(part: &str) -> bool {
+    part.starts_with(|c: char| c.is_ascii_alphabetic())
+        && part
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
+}
+
+/// The scheme-part of a host-source, if it has one, and the rest. A path-part can
+/// contain "://" too.
+fn split_scheme_part(expression: &str) -> (Option<&str>, &str) {
+    match expression.split_once("://") {
+        Some((scheme_part, rest)) if is_scheme_part(scheme_part) => (Some(scheme_part), rest),
+        _ => (None, expression),
+    }
+}
+
+/// Whether `expression` has the grammar of a scheme-source or a host-source (CSP3
+/// §2.3.1).
+fn is_scheme_or_host_source(expression: &str) -> bool {
+    if expression.strip_suffix(':').is_some_and(is_scheme_part) {
+        return true;
+    }
+    let (_, rest) = split_scheme_part(expression);
+    let (authority, path_part) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
+    let (host_part, port_part) = match authority.split_once(':') {
+        Some((host_part, port_part)) => (host_part, port_part),
+        None => (authority, "*"),
+    };
+    let is_label = |label: &str| {
+        !label.is_empty()
+            && label
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    };
+    let labels = host_part.strip_prefix("*.").unwrap_or(host_part);
+    let is_host = host_part == "*"
+        || labels
+            .strip_suffix('.')
+            .unwrap_or(labels)
+            .split('.')
+            .all(is_label);
+    let is_port = port_part == "*"
+        || (!port_part.is_empty() && port_part.bytes().all(|b| b.is_ascii_digit()));
+    is_host && is_port && is_path_absolute(path_part)
+}
+
+/// Whether `path` is empty or a path-absolute (RFC 3986 §3.3) without ";" and ",".
+fn is_path_absolute(path: &str) -> bool {
+    !path.starts_with("//")
+        && path.bytes().enumerate().all(|(at, b)| match b {
+            b'%' => path
+                .as_bytes()
+                .get(at + 1..at + 3)
+                .is_some_and(|digits| digits.iter().all(u8::is_ascii_hexdigit)),
+            _ => b.is_ascii_alphanumeric() || b"/-._~!$&'()*+=:@".contains(&b),
+        })
 }
 
 /// The parts of a URL that a source expression is compared with.
@@ -84,11 +287,26 @@ struct MatchedUrl<'a> {
     domain: Option<&'a str>,
     /// The port, also when it is the default one of the scheme.
     port: Option<u16>,
-    default_port: Option<u16>,
+    has_default_port: bool,
     path: &'a str,
 }
 
 impl<'a> MatchedUrl<'a> {
+    fn of_url(url: &'a Url) -> Self {
+        // The host of a scheme that is not special is opaque, so it is no domain.
+        let special = matches!(
+            url.scheme(),
+            "http" | "https" | "ws" | "wss" | "ftp" | "file"
+        );
+        Self {
+            scheme: url.scheme(),
+            domain: url.domain().filter(|_| special),
+            port: url.port_or_known_default(),
+            has_default_port: url.port().is_none(),
+            path: url.path(),
+        }
+    }
+
     /// The URL of an origin, whose path is "/". An opaque origin has none.
     fn of_origin(origin: &'a SecurityOrigin) -> Option<Self> {
         let SecurityOrigin::Tuple { scheme, host, port } = origin else {
@@ -99,7 +317,7 @@ impl<'a> MatchedUrl<'a> {
             scheme,
             domain: (!is_ip).then_some(host),
             port: Some(*port),
-            default_port: default_port(scheme),
+            has_default_port: default_port(scheme) == Some(*port),
             path: "/",
         })
     }
@@ -107,17 +325,16 @@ impl<'a> MatchedUrl<'a> {
     /// Whether a scheme-source or host-source expression matches (CSP3 §6.7.2.8
     /// steps 2 and 3). The redirect count is 0.
     fn matches_scheme_or_host_source(&self, expression: &str, origin: &SecurityOrigin) -> bool {
-        if expression.ends_with(':') {
-            let scheme_part = expression.trim_end_matches(':').to_ascii_lowercase();
-            return scheme_part_matches(&scheme_part, self.scheme);
+        let scheme_source = expression.trim_end_matches(':');
+        if scheme_source.len() < expression.len() && is_scheme_part(scheme_source) {
+            return scheme_part_matches(&scheme_source.to_ascii_lowercase(), self.scheme);
         }
-        let (scheme_part, rest) = match expression.split_once("://") {
-            Some((scheme_part, rest)) => (Cow::Owned(scheme_part.to_ascii_lowercase()), rest),
+        let (scheme_part, rest) = split_scheme_part(expression);
+        let scheme_part = match (scheme_part, origin) {
+            (Some(scheme_part), _) => Cow::Owned(scheme_part.to_ascii_lowercase()),
             // Without a scheme-part, the scheme of `origin` is used.
-            None => match origin {
-                SecurityOrigin::Tuple { scheme, .. } => (Cow::Borrowed(&**scheme), expression),
-                SecurityOrigin::Opaque(_) => return false,
-            },
+            (None, SecurityOrigin::Tuple { scheme, .. }) => Cow::Borrowed(&**scheme),
+            (None, SecurityOrigin::Opaque(_)) => return false,
         };
         let (authority, path_part) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
         let (host_part, port_part) = match authority.split_once(':') {
@@ -135,7 +352,7 @@ impl<'a> MatchedUrl<'a> {
     /// CSP3 §6.7.2.11. An absent port-part matches the default port only.
     fn port_part_matches(&self, port_part: Option<&str>) -> bool {
         match port_part {
-            None => self.port == self.default_port,
+            None => self.has_default_port,
             Some("*") => true,
             Some(digits) => {
                 digits.bytes().all(|b| b.is_ascii_digit())
@@ -377,6 +594,180 @@ mod tests {
         }
     }
 
+    fn url(text: &str) -> Url {
+        Url::parse(text).unwrap()
+    }
+
+    /// The list of a response at `https://d.test/p` with these header lines.
+    fn list(headers: &[(&str, &str)]) -> CspList {
+        let headers: Vec<_> = headers
+            .iter()
+            .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+            .collect();
+        CspList::of_response(&headers, &url("https://d.test/p"))
+    }
+
+    fn directives(list: &CspList) -> Vec<Vec<(&str, Vec<&str>)>> {
+        list.policies
+            .iter()
+            .map(|policy| {
+                policy
+                    .directives
+                    .iter()
+                    .map(|(name, value)| {
+                        (name.as_str(), value.iter().map(String::as_str).collect())
+                    })
+                    .collect()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_response_gives_a_policy_for_each_line_and_each_part_of_one() {
+        let list = list(&[
+            (
+                "Content-Security-Policy",
+                " Base-URI\tHTTPS://A.test/P 'self' ;; base-uri 'none'; new-one , ,;, img-src *",
+            ),
+            ("Content-Security-Policy-Report-Only", "base-uri 'none'"),
+            (
+                "content-security-policy",
+                "a \u{e9}; b \u{e9}, c d; e\u{a0}f",
+            ),
+            ("X-Other", "base-uri 'none'"),
+        ]);
+        assert_eq!(
+            directives(&list),
+            [
+                vec![
+                    ("base-uri", vec!["HTTPS://A.test/P", "'self'"]),
+                    ("new-one", vec![]),
+                ],
+                vec![("img-src", vec!["*"])],
+                vec![("c", vec!["d"])],
+                vec![("base-uri", vec!["'none'"])],
+            ]
+        );
+        let dispositions: Vec<_> = list.policies.iter().map(|p| p.disposition).collect();
+        assert_eq!(dispositions[..3], [Disposition::Enforce; 3]);
+        assert_eq!(dispositions[3..], [Disposition::Report]);
+    }
+
+    #[test]
+    fn a_meta_element_gives_one_policy_without_three_directives() {
+        let mut list = list(&[]);
+        list.add_meta_policy("report-uri /r; Sandbox; frame-ancestors 'none'");
+        list.add_meta_policy("");
+        assert!(list.policies.is_empty());
+        list.add_meta_policy("sandbox; base-uri https://a.test, https://b.test; img-src *");
+        assert_eq!(
+            directives(&list),
+            [vec![
+                ("base-uri", vec!["https://a.test,", "https://b.test"]),
+                ("img-src", vec!["*"]),
+            ]]
+        );
+    }
+
+    #[test]
+    fn every_enforced_policy_with_base_uri_must_allow_a_base() {
+        let base = url("https://a.test/");
+        let enforce = "content-security-policy";
+        let report = "content-security-policy-report-only";
+        for (headers, allowed) in [
+            (&[][..], true),
+            (&[(enforce, "default-src 'none'")], true),
+            (&[(enforce, "base-uri 'none'")], false),
+            (&[(report, "base-uri 'none'")], true),
+            (&[(enforce, "base-uri a.test, base-uri *.test")], true),
+            (&[(enforce, "base-uri a.test, base-uri b.test")], false),
+            (
+                &[(enforce, "base-uri a.test"), (enforce, "base-uri 'self'")],
+                false,
+            ),
+        ] {
+            assert_eq!(list(headers).allows_base(&base), allowed, "{headers:?}");
+        }
+    }
+
+    /// CSP3 §6.7.2.7 to §6.7.2.12, through `base-uri`.
+    #[test]
+    fn base_uri_source_matching() {
+        const HTTPS: &str = "https://d.test/p";
+        // (source list, base, URL of the document, allowed)
+        let rows = [
+            ("", "https://d.test/", HTTPS, false),
+            ("'none'", "https://d.test/", HTTPS, false),
+            ("'NONE'", "https://d.test/", HTTPS, false),
+            ("'none' https://a.test", "https://a.test/", HTTPS, true),
+            ("'unsafe-inline'", "https://d.test/", HTTPS, false),
+            // `*` is every HTTP(S) URL, also one with an IP address.
+            ("*", "http://127.0.0.1/", HTTPS, true),
+            ("*", "ftp://a.test/", HTTPS, false),
+            ("https://*", "https://127.0.0.1/", HTTPS, false),
+            ("https:", "https://127.0.0.1/", HTTPS, true),
+            ("ftp:", "ftp://a.test/", HTTPS, true),
+            ("HTTPS://A.Test", "https://a.test/", HTTPS, true),
+            ("*.a.test", "https://b.a.test/", HTTPS, true),
+            ("*.a.test", "https://a.test/", HTTPS, false),
+            ("x://a.test", "x://a.test/", HTTPS, false),
+            ("file://a.test", "file://a.test/b", HTTPS, true),
+            ("file://a.test", "file:///b", HTTPS, false),
+            ("file://*", "file:///b", HTTPS, false),
+            // Ports.
+            ("http://a.test:80", "http://a.test/", HTTPS, true),
+            ("http://a.test", "http://a.test:80/", HTTPS, true),
+            ("http://a.test:80", "https://a.test/", HTTPS, false),
+            ("a.test", "https://a.test:8443/", HTTPS, false),
+            ("a.test:*", "https://a.test:8443/", HTTPS, true),
+            // Paths.
+            ("https://a.test/", "https://a.test/b", HTTPS, true),
+            ("https://a.test/b", "https://a.test/b", HTTPS, true),
+            ("https://a.test/b", "https://a.test/b?q", HTTPS, true),
+            ("https://a.test/b", "https://a.test/b/", HTTPS, false),
+            ("https://a.test/b", "https://a.test/B", HTTPS, false),
+            ("https://a.test/b/", "https://a.test/b/c", HTTPS, true),
+            ("https://a.test/b/", "https://a.test/b", HTTPS, false),
+            ("https://a.test/%62", "https://a.test/b", HTTPS, true),
+            ("https://a.test/b%2Fc", "https://a.test/b/c", HTTPS, false),
+            ("https://a.test/b%2Fc", "https://a.test/b%2fc", HTTPS, true),
+            ("a.test/x://y", "https://a.test/x://y", HTTPS, true),
+            ("a.test/x:", "https://a.test/x:", HTTPS, true),
+            // `'self'`.
+            ("'self'", "https://d.test/x", HTTPS, true),
+            ("'Self'", "https://d.test/x", HTTPS, true),
+            ("'self'", "http://d.test/x", HTTPS, false),
+            ("'self'", "https://d.test:8443/", HTTPS, false),
+            ("'self'", "https://e.test/", HTTPS, false),
+            ("'self'", "https://d.test/", "http://d.test/p", true),
+            (
+                "'self'",
+                "https://d.test:8080/",
+                "http://d.test:8080/",
+                true,
+            ),
+            ("'self'", "https://d.test/", "http://d.test:8080/", false),
+            ("'self'", "https://d.test:80/", "http://d.test/", false),
+            ("'self'", "https://d.test/", "http://d.test:443/", false),
+            ("'self'", "blob:https://d.test/x", HTTPS, false),
+            ("'self'", "data:,", "data:,", false),
+            ("a.test", "https://a.test/", "data:,", false),
+            // Not a source expression.
+            ("https://a_b.test", "https://a_b.test/", HTTPS, false),
+            ("https://a.test/%zz", "https://a.test/%zz", HTTPS, false),
+            ("https::", "https://a.test/", HTTPS, false),
+        ];
+        for (sources, base, document, allowed) in rows {
+            let mut list = CspList::new(SecurityOrigin::from_url(&url(document)));
+            list.add_meta_policy(&format!("base-uri {sources}"));
+            assert_eq!(
+                list.allows_base(&url(base)),
+                allowed,
+                "{base} for {sources:?} in {document}"
+            );
+        }
+    }
+
     /// CSP3 §6.7.2.12.
     #[test]
     fn path_parts() {
@@ -431,7 +822,9 @@ mod tests {
         assert!(!allowed("frame-ancestors d.test/http://x", &https, &https));
         let upper = tuple("HTTP", "d.test", 80);
         assert!(!allowed("frame-ancestors d.test", &https, &upper));
+        // A "/" begins the path-part (CSP3 §2.3.1), so this is the host "a". No URL has
+        // the origin in question.
         let slash = tuple("a/b", "x", 443);
-        assert!(allowed("frame-ancestors a/b://x:443", &slash, &https));
+        assert!(!allowed("frame-ancestors a/b://x:443", &slash, &https));
     }
 }
