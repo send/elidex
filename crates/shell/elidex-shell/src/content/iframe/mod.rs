@@ -31,7 +31,7 @@ use std::collections::HashMap;
 use std::convert::Infallible;
 use std::sync::Arc;
 
-use crossbeam_channel::{Sender, TryRecvError};
+use crossbeam_channel::Sender;
 use elidex_ecs::{Entity, NavigableId};
 use elidex_render::{DisplayList, FrameChange};
 use elidex_script_session::{HostDriver, WindowRoutes};
@@ -51,7 +51,9 @@ pub(super) use render::{
 };
 pub(super) use thread::{click_event_types, mouse_event_init_from_click};
 #[cfg(test)]
-pub(super) use thread::{dispatch_click_in_pipeline, dispatch_key_in_pipeline};
+pub(super) use thread::{
+    dispatch_click_in_pipeline, dispatch_key_in_pipeline, FrameThread, FRAME_ANSWER_LIMIT,
+};
 #[cfg(test)]
 pub(super) use turn::run_frame_turn;
 pub(super) use turn::run_frame_turns;
@@ -62,6 +64,13 @@ use lifecycle::destroy_iframe_handle;
 // ---------------------------------------------------------------------------
 // IframeRegistry
 // ---------------------------------------------------------------------------
+
+#[cfg(test)]
+thread_local! {
+    /// Runs after each message that [`IframeRegistry::drain_frames`] read.
+    pub(super) static AFTER_READ: std::cell::RefCell<Option<Box<dyn FnMut()>>> =
+        const { std::cell::RefCell::new(None) };
+}
 
 /// Registry of all iframes owned by a content thread.
 ///
@@ -204,45 +213,53 @@ impl IframeRegistry {
         self.entries.is_empty()
     }
 
-    /// Drain the display channels. Window tasks have a document-owned queue.
+    /// Drain the display channels. Window tasks have a document-owned queue. Of each channel
+    /// this reads what it holds now: a thread that is refused asks again at once, and an
+    /// answer to each would keep this from ending.
     pub fn drain_frames(&mut self, dom: &elidex_ecs::EcsDom, system_visible: bool) {
         for (&entity, entry) in &mut self.entries {
             let current = entry.is_current(dom, entity);
-            match &mut entry.handle {
-                IframeHandle::OutOfProcess(oop) => {
-                    loop {
-                        let msg = match oop.channel.try_recv() {
-                            Ok(msg) => msg,
-                            Err(TryRecvError::Empty) => break,
-                            // After the last message. A thread that is gone asks for nothing.
-                            Err(TryRecvError::Disconnected) => {
-                                oop.needs_animation_frame = false;
-                                break;
-                            }
-                        };
-                        match msg {
-                            IframeToBrowser::RequestFrame(generation) => {
-                                let admitted =
-                                    system_visible && oop.generation == generation && current;
-                                let _ = oop.channel.send(BrowserToIframe::FrameAdmission {
-                                    generation,
-                                    admitted,
-                                });
-                            }
-                            // The page does not paint a frame that has its own thread, and
-                            // does not render for it
-                            // (`#11-oop-iframe-parent-rerender-on-child-frame`).
-                            IframeToBrowser::Picture(update) => drop(update),
-                            IframeToBrowser::WantsAnimationFrame(wanted) => {
-                                oop.needs_animation_frame = wanted;
-                            }
-                            IframeToBrowser::DocumentLoaded(generation) => {
-                                self.finished_documents.push((entity, generation));
-                            }
-                        }
+            let IframeHandle::OutOfProcess(oop) = &mut entry.handle else {
+                continue;
+            };
+            for _ in 0..oop.channel.len() {
+                let Ok(message) = oop.channel.try_recv() else {
+                    break;
+                };
+                match message {
+                    IframeToBrowser::RequestFrame(generation) => {
+                        oop.frame_requested = Some(generation);
+                        oop.answer_frame_request(current, system_visible);
+                    }
+                    // The page does not paint a frame that has its own thread, and does not
+                    // render for it (`#11-oop-iframe-parent-rerender-on-child-frame`).
+                    IframeToBrowser::Picture(update) => drop(update),
+                    IframeToBrowser::WantsAnimationFrame(wanted) => {
+                        oop.needs_animation_frame = wanted;
+                    }
+                    IframeToBrowser::DocumentLoaded(generation) => {
+                        self.finished_documents.push((entity, generation));
                     }
                 }
-                IframeHandle::InProcess(_) => {}
+                #[cfg(test)]
+                AFTER_READ.with_borrow_mut(|hook| hook.iter_mut().for_each(|hook| hook()));
+            }
+            // A thread that is gone asks for nothing.
+            if oop.is_gone() {
+                oop.needs_animation_frame = false;
+                oop.frame_requested = None;
+            }
+        }
+    }
+
+    /// Start a rendering opportunity for the frames elsewhere: each can have one admission
+    /// for it, and a request that waits gets it now.
+    pub(in crate::content) fn start_opportunity(&mut self, dom: &elidex_ecs::EcsDom) {
+        for (&entity, entry) in &mut self.entries {
+            let current = entry.is_current(dom, entity);
+            if let IframeHandle::OutOfProcess(oop) = &mut entry.handle {
+                oop.admitted = false;
+                oop.answer_frame_request(current, true);
             }
         }
     }

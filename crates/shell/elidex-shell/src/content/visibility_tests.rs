@@ -141,7 +141,7 @@ fn eval(p: &mut crate::PipelineResult, js: &str) {
 }
 
 #[test]
-fn frame_admission_requires_current_connection_generation_and_system_opportunity() {
+fn frame_admission_requires_current_connection_and_generation() {
     use iframe::{BrowserToIframe, IframeHandle, IframeToBrowser};
     let (mut state, _browser) = build_test_content_state_with_url("<iframe></iframe>", base());
     let entity = iframe_entity(&state);
@@ -151,6 +151,8 @@ fn frame_admission_requires_current_connection_generation_and_system_opportunity
     entry.handle = IframeHandle::OutOfProcess(iframe::OutOfProcessIframe {
         generation,
         needs_animation_frame: false,
+        frame_requested: None,
+        admitted: false,
         sent_viewport: elidex_plugin::Size::ZERO,
         channel: parent,
         thread: None,
@@ -181,9 +183,6 @@ fn frame_admission_requires_current_connection_generation_and_system_opportunity
         }
     };
     assert!(admit(&mut state, generation));
-    state.system_visible = false;
-    assert!(!admit(&mut state, generation));
-    state.system_visible = true;
     assert!(!admit(&mut state, crate::DocumentGeneration::fresh()));
     let parent = state.pipeline.dom.get_parent(entity).unwrap();
     assert!(state.pipeline.dom.remove_child(parent, entity));
@@ -202,6 +201,8 @@ fn pump_advances_deadline_for_successive_oop_only_frames() {
     entry.handle = IframeHandle::OutOfProcess(iframe::OutOfProcessIframe {
         generation,
         needs_animation_frame: true,
+        frame_requested: None,
+        admitted: false,
         sent_viewport: elidex_plugin::Size::ZERO,
         channel: parent,
         thread: None,

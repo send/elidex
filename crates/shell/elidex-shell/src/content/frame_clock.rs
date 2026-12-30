@@ -41,7 +41,8 @@ impl FrameClock {
 }
 
 /// Whether something waits for an opportunity: a document of this thread that needs an
-/// animation frame or an update, or a frame elsewhere that wants an animation frame.
+/// animation frame or an update, or a frame elsewhere that wants an animation frame or whose
+/// request waits.
 pub(super) fn frame_wanted(state: &ContentState) -> bool {
     state.pipeline.needs_animation_frame()
         || iframe::any_iframe_needs_animation_frame(state)
@@ -72,6 +73,7 @@ impl ContentState {
             last_opportunity: Some(now),
             viewport,
         };
+        self.iframes.start_opportunity(&self.pipeline.dom);
         Some(now)
     }
 }

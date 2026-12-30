@@ -79,6 +79,8 @@ pub(super) fn stub_frame(
         handle: IframeHandle::OutOfProcess(OutOfProcessIframe {
             generation: crate::DocumentGeneration::fresh(),
             needs_animation_frame: false,
+            frame_requested: None,
+            admitted: false,
             sent_viewport: elidex_plugin::Size::ZERO,
             channel: parent,
             thread: Some(std::thread::spawn(move || run(child))),

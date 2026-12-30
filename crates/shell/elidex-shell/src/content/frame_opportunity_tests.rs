@@ -5,7 +5,7 @@
 use std::time::{Duration, Instant};
 
 use elidex_plugin::{ComputedStyle, Point};
-use elidex_script_session::{HostDriver, TargetOrigin, WindowGeometry, WindowMessage};
+use elidex_script_session::{HostDriver, WindowGeometry};
 
 use super::event_loop::{idle_wait_timeout, pump_turn_within};
 use super::frame_clock::{self, test_clock::TestClock};
@@ -17,6 +17,8 @@ use super::test_support::{
 use super::{ContentState, DEFAULT_POLL_INTERVAL, FRAME_INTERVAL};
 use crate::ipc::{BrowserToContent, ContentToBrowser, ModifierState, MouseClickEvent};
 use crate::PipelineResult;
+
+mod elsewhere;
 
 /// `tick` sends an event at every sample of its animation.
 const STYLE: &str = "<style>
@@ -463,41 +465,6 @@ fn a_frames_listener_message_reaches_the_parent_in_the_next_turn() {
     assert_eq!(page.wait(), Duration::ZERO);
     page.turn();
     assert_eq!(trace(page.page()), "hello");
-
-    // The same from a frame on another thread.
-    let mut page = Page::with_frame();
-    eval(page.page(), RECEIVE);
-    let entity = iframe_entity(&page.state);
-    let mut entry = page.state.iframes.remove(entity).unwrap();
-    let (parent, child) = crate::ipc::channel_pair();
-    entry.handle = IframeHandle::OutOfProcess(OutOfProcessIframe {
-        generation: crate::DocumentGeneration::fresh(),
-        needs_animation_frame: false,
-        sent_viewport: elidex_plugin::Size::ZERO,
-        channel: parent,
-        thread: None,
-    });
-    let state = &mut page.state;
-    state
-        .iframes
-        .insert(entity, entry, true, &mut state.pipeline);
-    let Ok(BrowserToIframe::Activate { routes, .. }) = child.try_recv() else {
-        panic!("the frame is registered");
-    };
-    let origin = page.page().runtime.origin();
-    page.turn();
-    std::thread::spawn(move || {
-        (routes.send)(WindowMessage {
-            target: routes.parent.clone(),
-            target_origin: TargetOrigin::Any,
-            origin,
-            data: "from a thread".into(),
-        });
-    })
-    .join()
-    .unwrap();
-    page.turn();
-    assert_eq!(trace(page.page()), "from a thread");
 }
 
 #[test]

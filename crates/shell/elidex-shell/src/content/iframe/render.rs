@@ -121,12 +121,15 @@ pub(in crate::content) fn any_iframe_needs_update(state: &ContentState) -> bool 
     })
 }
 
-/// Schedule a rendering opportunity when a child on either side of IPC needs a frame.
+/// Schedule a rendering opportunity when a child on either side of IPC needs a frame, or when
+/// one elsewhere has a request that waits.
 pub(in crate::content) fn any_iframe_needs_animation_frame(state: &ContentState) -> bool {
     state.system_visible
         && state.iframes.iter().any(|(_, entry)| match &entry.handle {
             IframeHandle::InProcess(ip) => ip.pipeline.needs_animation_frame(),
-            IframeHandle::OutOfProcess(oop) => oop.needs_animation_frame,
+            IframeHandle::OutOfProcess(oop) => {
+                oop.needs_animation_frame || oop.frame_requested.is_some()
+            }
         })
 }
 
