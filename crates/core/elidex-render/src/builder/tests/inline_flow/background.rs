@@ -93,107 +93,19 @@ fn red_boxes_and_order(dl: &crate::display_list::DisplayList) -> (Vec<Rect>, Str
 }
 
 #[test]
-fn legacy_skips_a_positioned_subtree_painted_by_its_own_layer() {
-    check_positioned_child(1., None, false, "BT");
-}
-
-#[test]
-fn legacy_paints_positioned_descendants_inside_static_inline_opacity() {
-    check_positioned_child(0.5, None, false, "(BT)");
-}
-
-#[test]
-fn legacy_keeps_a_positioned_stacking_context_inside_static_inline_opacity() {
-    check_positioned_child(0.5, Some(2), false, "(BT)");
-}
-
-#[test]
-fn layout_keeps_positioned_text_in_the_composited_inline_flow() {
-    check_positioned_child(0.5, Some(2), true, "(BT)");
-}
-
-fn check_positioned_child(outer_opacity: f32, z_index: Option<i32>, layout: bool, expected: &str) {
-    use crate::builder::inline::LEGACY_CALLS;
-    use elidex_layout_block::{inline::layout_inline_context, LayoutEnv, NoProbe, BLOCK_ONLY};
-    let (mut dom, parent) = setup_block_element(
-        ComputedStyle {
-            display: Display::Block,
-            ..Default::default()
-        },
-        LayoutBox {
-            content: Rect::new(0., 0., 100., 50.),
-            ..Default::default()
-        },
-    );
-    let mut child = |parent, position, background_color| {
-        let e = dom.create_element_ownerless_fixture("span", Attributes::default());
-        assert!(dom.append_child(parent, e));
-        dom.world_mut()
-            .insert_one(
-                e,
-                ComputedStyle {
-                    display: Display::Inline,
-                    position,
-                    background_color,
-                    font_family: test_font_family_strings(),
-                    ..Default::default()
-                },
-            )
-            .unwrap();
-        dom.put_output(
-            e,
-            LayoutBox {
-                content: Rect::new(0., 0., 40., 20.),
-                ..Default::default()
-            },
-            Placement::Definitive,
-        );
-        dom.put_output(e, NonAtomicInlineBox, Placement::Definitive);
-        e
-    };
-    use elidex_plugin::Position::{Relative, Static};
-    let outer = child(parent, Static, CssColor::TRANSPARENT);
-    let positioned = child(outer, Relative, CssColor::TRANSPARENT);
-    let mark = child(positioned, Static, CssColor::RED);
-    dom.world_mut()
-        .get::<&mut ComputedStyle>(outer)
-        .unwrap()
-        .opacity = outer_opacity;
-    dom.world_mut()
-        .get::<&mut ComputedStyle>(positioned)
-        .unwrap()
-        .z_index = z_index;
-    let text = dom.create_text_ownerless_fixture("B");
-    assert!(dom.append_child(mark, text));
-    let fonts = elidex_text::FontDatabase::new();
-    if layout {
-        let env = LayoutEnv {
-            font_db: &fonts,
-            dispatch: BLOCK_ONLY,
-            depth: 0,
-            scroll_limits: Default::default(),
-            viewport: None,
-            layout_generation: 0,
-            is_probe: false,
-            no_probe: NoProbe::Off,
-            in_cell_question: false,
-            measures_cell: false,
-        };
-        layout_inline_context(
-            &mut dom,
-            &[outer],
-            100.,
-            parent,
-            elidex_plugin::Point::ZERO,
-            &env,
-        );
-        assert!(dom.output::<InlineFlow>(outer).is_some());
+fn positioned_layer_paints_the_background_only_in_its_own_run() {
+    use super::positioned::{paint, Case};
+    for case in [Case::Legacy, Case::Flow] {
+        let dl = paint(case);
+        assert_eq!(red_boxes_and_order(&dl).0.len(), 1, "{case:?}");
     }
-    LEGACY_CALLS.set(0);
-    let dl = build_display_list(&dom, &fonts);
-    if layout {
-        assert_eq!(LEGACY_CALLS.get(), 0);
+    for case in [
+        Case::Isolated,
+        Case::IsolatedZ,
+        Case::Atomic,
+        Case::Contents,
+    ] {
+        let dl = paint(case);
+        assert!(red_boxes_and_order(&dl).0.is_empty(), "{case:?}");
     }
-    assert_eq!(text_item_glyph_counts(&dl), [1]);
-    assert_eq!(red_boxes_and_order(&dl).1, expected);
 }

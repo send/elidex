@@ -150,7 +150,8 @@ pub(super) fn emit_inline_flow(
                 };
                 if matches!(item, LineItem::Background(_))
                     && (canvas_source == Some(entity)
-                        || !super::paint::InlineBackgrounds::eligible(style))
+                        || !super::paint::InlineBackgrounds::eligible(style)
+                        || !super::paint::InlineBackgrounds::in_run(dom, parent, entity))
                 {
                     return;
                 }

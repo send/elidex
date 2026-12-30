@@ -178,7 +178,7 @@ fn emit_legacy_run(ctx: &mut PaintContext, parent: Entity, run: &[Entity]) {
     };
 
     let mut content = LegacyContent::default();
-    collect_styled_inline_text(ctx.dom, parent, run, &parent_style, 0, true, &mut content);
+    collect_styled_inline_text(ctx.dom, parent, run, &parent_style, 0, &mut content);
     let segments = content.segments;
     let collapsed = collapse_segments(&segments, parent_style.white_space);
     if collapsed.is_empty() && content.boxes.is_empty() {
@@ -231,7 +231,9 @@ impl LegacyBoxes {
         groups: &mut InlineGroups,
     ) {
         while let Some((_, element)) = self.pending.next_if(|(at, _)| *at <= index) {
-            if ctx.canvas_source == Some(element) {
+            if ctx.canvas_source == Some(element)
+                || !super::paint::InlineBackgrounds::in_run(run.dom, run.parent, element)
+            {
                 continue;
             }
             let Some(boxes) = run.dom.inline_border_boxes(element) else {
@@ -276,7 +278,6 @@ fn collect_styled_inline_text(
     entities: &[Entity],
     parent_style: &ComputedStyle,
     depth: u32,
-    layers_reach: bool,
     content: &mut LegacyContent,
 ) {
     if depth >= MAX_INLINE_DEPTH {
@@ -285,11 +286,7 @@ fn collect_styled_inline_text(
 
     for &entity in entities {
         if let Ok(style) = dom.world().get::<&ComputedStyle>(entity) {
-            // A static inline stacking context is composited as part of the run.
-            // Its descendants have no separate layer walk, so keep their text here.
-            if style.display == Display::None
-                || (layers_reach && style.position != elidex_plugin::Position::Static)
-            {
+            if style.display == Display::None {
                 continue;
             }
             // visibility: hidden — skip text but recurse children
@@ -320,9 +317,7 @@ fn collect_styled_inline_text(
             }
             // Inline element: use this element's style for its children.
             let children = elidex_layout_block::helpers::box_children(dom, entity);
-            let descend = layers_reach
-                && elidex_layout_block::paint_order::layers_descend_through(dom, entity, &style);
-            collect_styled_inline_text(dom, entity, &children, &style, depth + 1, descend, content);
+            collect_styled_inline_text(dom, entity, &children, &style, depth + 1, content);
             continue;
         }
 

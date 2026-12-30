@@ -74,6 +74,29 @@ fn inline_axes(mode: WritingMode, direction: Direction) -> (bool, bool) {
 }
 
 impl InlineBackgrounds {
+    /// CSS 2 Appendix E.2: a positioned ancestor separates this background
+    /// from the enclosing inline run. Its own run can paint the box instead.
+    pub(in crate::builder) fn in_run(dom: &EcsDom, parent: Entity, element: Entity) -> bool {
+        let mut current = element;
+        for _ in 0..elidex_ecs::MAX_ANCESTOR_DEPTH {
+            let Some(ancestor) = dom.parent_of_reached_child(current) else {
+                return false;
+            };
+            if ancestor == parent {
+                return true;
+            }
+            if dom
+                .world()
+                .get::<&elidex_plugin::ComputedStyle>(ancestor)
+                .is_ok_and(|style| style.position != Position::Static)
+            {
+                return false;
+            }
+            current = ancestor;
+        }
+        false
+    }
+
     pub(in crate::builder) fn eligible(style: &elidex_plugin::ComputedStyle) -> bool {
         style.display == Display::Inline
             && style.position == Position::Static

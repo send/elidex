@@ -130,8 +130,6 @@ fn positioned_subflow_key(
 /// What is around the children collected at one level.
 #[derive(Clone, Copy)]
 struct Around {
-    /// Whether positioned children are reached by a separate layer walk.
-    layers_reach: bool,
     /// The nearest element around that has a box: the block container or an inline box.
     box_element: Entity,
     /// Whether the IFC root's writing mode is horizontal (the projection axis the
@@ -263,7 +261,6 @@ pub(crate) fn collect_inline_items(
     let mut candidate_keys: Vec<Entity> = children.to_vec();
     let top_level_key = first_eligible_child(dom, children);
     let around = Around {
-        layers_reach: true,
         box_element: parent_entity,
         root_horizontal: parent_style.writing_mode.is_horizontal(),
         reference,
@@ -474,22 +471,15 @@ fn collect_inline_items_inner(
             // case `positioned_subflow_key` returns `None` and it falls to render's
             // legacy path. A non-positioned inline stays in the enclosing group.
             // CSS Display 3 §2.5: a boxless ancestor cannot start a positioned flow.
-            // A static inline stacking context has no layer walk of its own.
-            // Keep its positioned descendants in this group, just as in legacy paint.
-            let separate_layer = around.layers_reach
-                && style.display != Display::Contents
-                && matches!(style.position, Position::Relative | Position::Sticky);
-            let child_group = if separate_layer {
+            let child_group = if style.display != Display::Contents
+                && matches!(style.position, Position::Relative | Position::Sticky)
+            {
                 positioned_subflow_key(dom, &grandchildren, &style, around.root_horizontal)
             } else {
                 group_key
             };
             let first = items.len();
-            let mut within = around.within(child, &style);
-            // A positioned child reached by the layer walk itself gets walked.
-            within.layers_reach = separate_layer
-                || (around.layers_reach
-                    && crate::paint_order::layers_descend_through(dom, child, &style));
+            let within = around.within(child, &style);
             collect_inline_items_inner(
                 dom,
                 &grandchildren,

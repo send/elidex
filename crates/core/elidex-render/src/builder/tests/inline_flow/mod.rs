@@ -20,6 +20,7 @@ mod bidi;
 mod consume;
 mod justify;
 mod paged;
+mod positioned;
 mod relpos;
 mod vertical;
 
