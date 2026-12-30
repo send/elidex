@@ -4,9 +4,10 @@
 //! The public API is [`layout_tree`], which takes a styled DOM and produces
 //! layout boxes for the entire document.
 
-use crate::formatting::{formatting_context, FormattingContext, DISPATCH};
+use crate::formatting::DISPATCH;
 use elidex_ecs::{EcsDom, Entity};
 use elidex_layout_block::block::stack_block_children;
+use elidex_layout_block::formatting::{formatting_context, FormattingContext};
 use elidex_layout_block::LayoutInput;
 use elidex_layout_block::{helpers::is_replaced_element, positioned};
 use elidex_plugin::{
