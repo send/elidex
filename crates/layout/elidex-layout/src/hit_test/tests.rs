@@ -640,7 +640,8 @@ fn z_hit_test_respects_order() {
 
 #[test]
 fn inline_hits_follow_the_lines_outside_the_original_layout_box() {
-    use elidex_ecs::{InlineClientRects, NonAtomicInlineBox, Placement};
+    use elidex_ecs::{NonAtomicInlineBox, Placement};
+    use elidex_plugin::InlineClientRects;
     let mut dom = EcsDom::new();
     let doc = dom.create_document_root();
     let span = elem(&mut dom, "span");
