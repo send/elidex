@@ -258,6 +258,13 @@ fn the_last_message_of_a_closing_tab_is_read_before_the_tab_goes() {
         };
         let _ = endpoint.send(change);
     });
+    assert!(
+        matches!(
+            page.try_recv(),
+            Ok(BrowserToContent::VisibilityChanged { visible: false })
+        ),
+        "the new tab hides this one"
+    );
 
     app.request_close(closing.id, Instant::now());
     closing.end();
@@ -304,7 +311,7 @@ fn the_neighbour_of_a_closed_tab_becomes_active_and_visible() {
             })
             .collect::<Vec<_>>()
     };
-    assert_eq!(seen(), [true, false]);
+    assert_eq!(seen(), [false, true, false], "the new tab hides this one");
 
     app.handle_chrome_action_threaded(ChromeAction::CloseTab(shown.id));
     assert_eq!(active(&app), Some(shown.id), "its page stays on the screen");

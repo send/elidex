@@ -11,6 +11,7 @@ use crate::error::JsParseErrorKind;
 use crate::span::Span;
 use crate::token::{Keyword, TokenKind};
 
+use super::context::{CodeContext, FunctionKind, SuperUse};
 use super::Parser;
 
 /// R7: Check if a property key matches a given name (identifier or string literal).
@@ -67,7 +68,7 @@ impl Parser<'_> {
         if is_async {
             self.advance(); // skip `async`
         }
-        let func = self.parse_function_inner(is_async, start);
+        let func = self.parse_function_inner(is_async, start, false);
         // B11: function declarations require a name (except export default)
         if func.name.is_none() {
             self.error(
@@ -92,7 +93,7 @@ impl Parser<'_> {
         is_async: bool,
         start: Span,
     ) -> NodeId<Expr> {
-        let func = self.parse_function_inner(is_async, start);
+        let func = self.parse_function_inner(is_async, start, true);
         let end = func.span;
         self.exprs.alloc(Expr {
             kind: ExprKind::Function(Box::new(func)),
@@ -101,7 +102,12 @@ impl Parser<'_> {
     }
 
     /// `start` is the first token of the function's text: `async` or `function`.
-    pub(crate) fn parse_function_inner(&mut self, is_async: bool, start: Span) -> Function {
+    pub(crate) fn parse_function_inner(
+        &mut self,
+        is_async: bool,
+        start: Span,
+        is_expression: bool,
+    ) -> Function {
         let _ = self.expect_keyword(Keyword::Function);
 
         let is_generator = if matches!(self.at(), TokenKind::Star) {
@@ -111,16 +117,21 @@ impl Parser<'_> {
             false
         };
 
-        let name = if let TokenKind::Identifier(n) = *self.at() {
-            self.check_reserved_binding(n, "a function name");
-            self.advance();
-            Some(n)
+        let kind = FunctionKind {
+            is_async,
+            is_generator,
+            super_use: SuperUse::None,
+        };
+        // The name of an expression has the function's own parameters, the
+        // name of a declaration those around it (§15.2, §15.5, §15.6, §15.8).
+        let name = if is_expression {
+            self.within(kind.body(), Self::parse_function_name)
         } else {
-            None
+            self.parse_function_name()
         };
 
-        let params = self.parse_formal_params(is_async, is_generator);
-        let body = self.with_function_context(is_async, is_generator, Self::parse_function_body);
+        let params = self.within(kind.parameters(), Self::parse_formal_params);
+        let body = self.within(kind.body(), Self::parse_function_body);
 
         Function {
             name,
@@ -132,18 +143,18 @@ impl Parser<'_> {
         }
     }
 
+    fn parse_function_name(&mut self) -> Option<Atom> {
+        let TokenKind::Identifier(name) = *self.at() else {
+            return None;
+        };
+        self.check_reserved_binding(name, "a function name");
+        self.advance();
+        Some(name)
+    }
+
     /// Parse formal parameters `(param, param = default, ...rest)`.
-    /// `is_async`: when true, `await` is recognized as keyword but forbidden as expression (T1).
-    /// `is_generator`: when true, `yield` is a keyword but forbidden as expression (E3).
-    pub(crate) fn parse_formal_params(&mut self, is_async: bool, is_generator: bool) -> Vec<Param> {
-        let saved_in_async_params = self.context.in_async_params;
-        let saved_in_generator_params = self.context.in_generator_params;
-        if is_async {
-            self.context.in_async_params = true;
-        }
-        if is_generator {
-            self.context.in_generator_params = true;
-        }
+    /// The caller enters [`FunctionKind::parameters`].
+    pub(crate) fn parse_formal_params(&mut self) -> Vec<Param> {
         let _ = self.expect(&TokenKind::LParen);
         let mut params = Vec::new();
 
@@ -204,8 +215,6 @@ impl Parser<'_> {
         }
 
         let _ = self.expect(&TokenKind::RParen);
-        self.context.in_async_params = saved_in_async_params;
-        self.context.in_generator_params = saved_in_generator_params;
         // R8/B10: check for duplicate parameter names after collecting all params
         self.check_duplicate_params(&params);
         params
@@ -470,19 +479,7 @@ impl Parser<'_> {
             // Static block: `static { ... }` (ES2022)
             // B22: static blocks are NOT function contexts — return is not allowed
             if matches!(self.at(), TokenKind::LBrace) {
-                let saved = self.context;
-                self.context.in_function = false;
-                self.context.in_async = false;
-                self.context.in_generator = false;
-                self.context.in_loop = false;
-                self.context.in_switch = false;
-                self.context.no_in = false;
-                self.context.in_static_block = true;
-                // ECMA-262 §15.7.1: labels do not cross a static block boundary.
-                let labels = std::mem::take(&mut self.labels);
-                let body = self.parse_block_body();
-                self.labels = labels;
-                self.context = saved;
+                let body = self.within(CodeContext::static_block(), Self::parse_block_body);
                 let end = self.span();
                 return ClassMember {
                     kind: ClassMemberKind::StaticBlock(body),
@@ -667,9 +664,9 @@ impl Parser<'_> {
     /// over the Initializer, then MakeMethod), so it is
     /// parsed in a fresh function context: labels and loop/switch state do not
     /// leak in, `new.target` is allowed, `super.x` is allowed (the function is
-    /// a method, `in_method`), and `super()` is an early error (§15.7.1:
+    /// a method), and `super()` is an early error (§15.7.1:
     /// "It is a Syntax Error if Initializer is present and Initializer
-    /// Contains SuperCall is true"), since the constructor flags are cleared.
+    /// Contains SuperCall is true"), since it is no constructor.
     /// The grammar passes `[?Yield, ?Await]` through, so `yield` and `await`
     /// keep the meaning they have outside the class.
     fn parse_field_initializer(&mut self) -> Option<NodeId<Expr>> {
@@ -677,13 +674,7 @@ impl Parser<'_> {
             return None;
         }
         self.advance();
-        let outer = self.context;
-        Some(
-            self.with_function_context(outer.await_is_keyword(), outer.in_generator, |this| {
-                this.context.in_method = true;
-                this.parse_assignment_expression()
-            }),
-        )
+        Some(self.within_field_initializer(Self::parse_assignment_expression))
     }
 }
 
