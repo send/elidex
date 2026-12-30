@@ -627,7 +627,7 @@ impl App {
         let viewport_cell = std::sync::Arc::clone(&self.viewport.viewport_cell);
         let thread = crate::content::spawn_content_thread_blank(
             content_ch,
-            nh,
+            (nh, Some(network_root.navigation())),
             jar,
             web_storage,
             viewport_cell,

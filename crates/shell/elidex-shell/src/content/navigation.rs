@@ -345,8 +345,13 @@ pub(super) fn handle_navigate(
     }
 
     let network_handle = state.pipeline.navigation_source();
-    let accepted = elidex_navigation::receive_document(url, request, network_handle)
-        .and_then(|response| response.accept(elidex_navigation::Embedding::TopLevel));
+    let accepted = elidex_navigation::receive_navigation(
+        url,
+        request,
+        network_handle,
+        state.channel.navigation,
+    )
+    .and_then(|response| response.accept(elidex_navigation::Embedding::TopLevel));
     // The answer makes no document: as for a scheme that makes none, nothing is replaced.
     let Some(accepted) = accepted.transpose() else {
         return false;
@@ -445,7 +450,7 @@ fn replace_document(
         Ok(loaded) => crate::pipeline::build_pipeline_from_loaded_for_activation(
             loaded,
             input,
-            font_db,
+            &font_db,
             cookie_jar,
             // Re-install the SAME process-wide manager into the rebuilt
             // document so a cross-document nav keeps same-origin localStorage
@@ -462,7 +467,7 @@ fn replace_document(
             NavigableFacts::top_level(),
             LoadFailure::from(&e),
             requested.host_str(),
-            font_db,
+            &font_db,
             input,
             Arc::clone(&state.pipeline.registry),
             cookie_jar,

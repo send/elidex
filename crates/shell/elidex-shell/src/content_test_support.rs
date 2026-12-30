@@ -74,7 +74,7 @@ pub(super) fn spawn_test_content_sized(
     let viewport_cell = crate::ipc::ViewportCell::new(viewport);
     spawn_content_thread(
         content,
-        nh,
+        (nh, None),
         jar,
         test_web_storage(),
         html,
@@ -181,7 +181,7 @@ pub(super) fn build_test_content_state_with_storage(
     let pipeline = crate::build_pipeline_interactive_shared(
         html,
         Some(url),
-        std::sync::Arc::clone(elidex_text::FontDatabase::system()),
+        elidex_text::FontDatabase::system(),
         crate::DocumentInput::for_test(nh),
         std::sync::Arc::new(crate::create_css_property_registry()),
         None,
@@ -441,6 +441,7 @@ pub(super) fn synth_loaded(html: &str, url: &str) -> elidex_navigation::LoadedDo
         dom: parsed.dom,
         document: parsed.document,
         scripts,
+        stylesheet_completions: Vec::new(),
         url: document_url,
         redirected: false,
         manifest_url: None,
@@ -531,7 +532,7 @@ pub(super) fn build_main_document(
     let pipeline = crate::build_pipeline_from_loaded(
         synth_loaded(html, "https://example.com/"),
         std::rc::Rc::new(nh),
-        std::sync::Arc::clone(elidex_text::FontDatabase::system()),
+        elidex_text::FontDatabase::system(),
         Some(jar),
         None,
         elidex_plugin::Size::new(

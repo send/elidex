@@ -142,6 +142,26 @@ pub trait LayoutReader: std::fmt::Debug + Send + Sync {
         property: &str,
     ) -> Result<bool, DomApiError>;
 
+    /// The styles from the document down to `target`, an element of its flat tree, `target`
+    /// last, where the published style does not answer for a value that no box decides:
+    /// `target` has none yet, or script has been given such an answer since the last frame.
+    /// `None` where the published style answers. Publishes nothing.
+    ///
+    /// # Errors
+    /// Returns the renderer’s error if a required synchronous layout cannot proceed.
+    fn style_path(
+        &mut self,
+        dom: &mut EcsDom,
+        target: Entity,
+    ) -> Result<Option<Vec<(Entity, elidex_plugin::ComputedStyle)>>, DomApiError>;
+
+    /// Before a read of boxes: publish a pass where [`Self::style_path`] has answered for an
+    /// element that no pass has laid out.
+    ///
+    /// # Errors
+    /// Returns the renderer’s error if a required synchronous layout cannot proceed.
+    fn refresh_boxes(&mut self, dom: &mut EcsDom, target: Entity) -> Result<(), DomApiError>;
+
     /// Refresh screen layout and collect HTML §3.2.7 text for a rendered target.
     ///
     /// # Errors
@@ -187,6 +207,31 @@ impl SessionCore {
             .as_mut()
             .map(|reader| reader.refresh(dom, target, property))
             .transpose()
+    }
+
+    /// [`LayoutReader::style_path`]; `None` also without a renderer.
+    ///
+    /// # Errors
+    /// Returns the renderer’s error if a required synchronous layout cannot proceed.
+    pub fn style_path(
+        &mut self,
+        dom: &mut EcsDom,
+        target: Entity,
+    ) -> Result<Option<Vec<(Entity, elidex_plugin::ComputedStyle)>>, DomApiError> {
+        self.layout_reader
+            .as_mut()
+            .map_or(Ok(None), |reader| reader.style_path(dom, target))
+    }
+
+    /// [`LayoutReader::refresh_boxes`]. Every member that reads a box calls it first.
+    ///
+    /// # Errors
+    /// Returns the renderer’s error if a required synchronous layout cannot proceed.
+    pub fn refresh_boxes(&mut self, dom: &mut EcsDom, target: Entity) -> Result<(), DomApiError> {
+        if let Some(reader) = self.layout_reader.as_mut() {
+            reader.refresh_boxes(dom, target)?;
+        }
+        Ok(())
     }
 
     /// HTML §3.2.7. Without a renderer or a rendered target the caller

@@ -1,7 +1,7 @@
 //! CSS Transforms matrix math (CSS Transforms L1 S3 / L2 S3).
 //!
 //! Provides 4x4 matrix operations for CSS transform computation,
-//! 2D affine helpers, and the `compute_transform` entry point used
+//! 2D affine helpers, and the `compute_element_transform` entry point used
 //! by the display list builder and hit testing.
 
 pub mod affine;
@@ -148,24 +148,9 @@ pub fn function_list_product(functions: &[TransformFunction], ref_size: Size) ->
     })
 }
 
-/// Compute the final 2D affine transform for a CSS element.
-///
-/// Implements CSS Transforms L1 S3 / L2 S3:
-/// 1. Apply parent `perspective` property (if any)
-/// 2. Translate to `transform-origin`
-/// 3. Multiply each transform function left-to-right as 4x4 matrices
-/// 4. Translate back from `transform-origin`
-/// 5. Project 4x4 -> 2D affine
-///
-/// Returns `None` if `backface_hidden` is true and the element faces away.
-#[must_use]
-pub(super) fn compute_transform(
-    functions: &[TransformFunction],
-    origin: mat4::Vec3,
-    ref_size: Size,
-    parent_perspective: &Perspective,
-    backface_hidden: bool,
-) -> Option<[f64; 6]> {
+/// CSS Transforms 1 §3 and Transforms 2 §4.1.4. Keep the homogeneous
+/// coordinates until the caller decides whether the back face is visible.
+fn element_matrix(style: &ComputedStyle, bb: &Rect, parent_perspective: &Perspective) -> [f64; 16] {
     let mut mat = IDENTITY_4X4;
 
     // 1. Parent perspective (translate to origin, apply, translate back)
@@ -184,12 +169,41 @@ pub(super) fn compute_transform(
     }
 
     // 2–4. Transform functions around transform-origin
-    if !functions.is_empty() {
+    if !style.transform.is_empty() {
+        let o = origin_from_refs(&style.transform_origin.0, &style.transform_origin.1, bb);
+        let origin = mat4::Vec3::new(o.x, o.y, finite_or_zero(style.transform_origin.2));
         apply_around_origin(&mut mat, origin, |m| {
-            *m = mul_4x4(&function_list_product(functions, ref_size), m);
+            *m = mul_4x4(&function_list_product(&style.transform, bb.size), m);
         });
     }
 
+    mat
+}
+
+/// CSSOM View §6: geometry includes transformed boxes even when paint
+/// suppresses the back face. Use the same affine projection as painting.
+#[must_use]
+pub fn geometry_transform(
+    style: &ComputedStyle,
+    bb: &Rect,
+    parent_perspective: &Perspective,
+) -> [f64; 6] {
+    project_to_2d(&element_matrix(style, bb, parent_perspective))
+}
+
+/// Compute the 2D affine transform for an element from its style and border box.
+///
+/// Shared helper used by both display list builder and hit testing to avoid
+/// duplicating back-face culling.
+///
+/// Returns `None` if `backface-visibility: hidden` and the element faces away.
+#[must_use]
+pub fn compute_element_transform(
+    style: &ComputedStyle,
+    bb: &Rect,
+    parent_perspective: &Perspective,
+) -> Option<[f64; 6]> {
+    let mat = element_matrix(style, bb, parent_perspective);
     // CSS Transforms L2 S5: An element is back-facing when the z-component
     // of its transformed normal vector (0,0,1) is negative. After the 4x4
     // transform, the z-component of the normal is computed from the upper-left
@@ -197,7 +211,7 @@ pub(super) fn compute_transform(
     // 3x3 has a negative z-component, the face is pointing away.
     // In practice: check mat[0]*mat[5] - mat[1]*mat[4] (the "2D determinant"
     // of the projection), adjusted for w-division.
-    if backface_hidden {
+    if style.backface_visibility == BackfaceVisibility::Hidden {
         let w = mat[15];
         let face = (mat[0] * mat[5] - mat[1] * mat[4]) * w;
         if face < 0.0 {
@@ -207,29 +221,6 @@ pub(super) fn compute_transform(
 
     // 5. Project to 2D affine
     Some(mat4::project_to_2d(&mat))
-}
-
-/// Compute the 2D affine transform for an element from its style and border box.
-///
-/// Shared helper used by both display list builder and hit testing to avoid
-/// duplicating transform-origin resolution + `compute_transform` call logic.
-///
-/// Returns `None` if `backface-visibility: hidden` and the element faces away.
-#[must_use]
-pub fn compute_element_transform(
-    style: &ComputedStyle,
-    bb: &Rect,
-    parent_perspective: &Perspective,
-) -> Option<[f64; 6]> {
-    let o = origin_from_refs(&style.transform_origin.0, &style.transform_origin.1, bb);
-    let oz = finite_or_zero(style.transform_origin.2);
-    compute_transform(
-        &style.transform,
-        mat4::Vec3::new(o.x, o.y, oz),
-        bb.size,
-        parent_perspective,
-        style.backface_visibility == BackfaceVisibility::Hidden,
-    )
 }
 
 /// Compute absolute perspective-origin coordinates from style + border box.

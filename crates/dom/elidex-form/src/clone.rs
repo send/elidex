@@ -21,6 +21,7 @@
 use elidex_dom_api::ClonedFrom;
 use elidex_ecs::{CloneScope, EcsDom, ElementState, Entity, TemplateContentsWalk};
 
+use crate::checkedness::write_checkedness;
 use crate::{create_form_control_state, FormControlKind, FormControlState};
 
 /// Run the form-control cloning steps over the fresh clone rooted at
@@ -92,13 +93,14 @@ fn cloned_source(dom: &EcsDom, e: Entity) -> Option<Entity> {
 /// never-materialized control whose only state is its attribute default, which
 /// the reconciler re-derives identically on the clone.
 fn copy_form_state(dom: &mut EcsDom, source: Entity, dst: Entity) {
-    let Some((kind, value, dirty_value, checked, indeterminate)) =
+    let Some((kind, value, dirty_value, checked, dirty_checkedness, indeterminate)) =
         dom.world().get::<&FormControlState>(source).ok().map(|s| {
             (
                 s.kind,
                 s.value.clone(),
                 s.dirty_value,
                 s.checked,
+                s.dirty_checkedness,
                 s.indeterminate,
             )
         })
@@ -140,32 +142,22 @@ fn copy_form_state(dom: &mut EcsDom, source: Entity, dst: Entity) {
             return;
         };
         // §4.10.11 textarea cloning steps: raw value + dirty value flag.
-        // §4.10.5 input cloning steps: + checkedness + indeterminateness. (The
-        // dirty *checkedness* flag is unmodeled in `FormControlState` — deferred,
-        // `#11-input-dirty-checkedness-flag`; a cloned control's observable
-        // value / checkedness / indeterminateness are correct regardless.)
+        // §4.10.5 input cloning steps: + checkedness + dirty checkedness flag
+        // + indeterminateness.
         d.value = value;
         d.dirty_value = dirty_value;
         if kind != FormControlKind::TextArea {
-            d.checked = checked;
             d.indeterminate = indeterminate;
         }
         d.update_char_count();
     }
 
-    // Re-sync the `:checked` and `:indeterminate` ElementState flags to the
-    // *overlaid* state (inputs only — a textarea is never checked/indeterminate),
-    // so the selector engine's `:checked` / `:indeterminate` reads stay consistent
-    // with the copied `FormControlState`. `create_form_control_state` derived
-    // `:checked` from the `checked` content attribute and `:indeterminate` as
-    // `false` (it has no content attribute), but the cloning steps propagate the
-    // live checkedness (differs for a dirtied checkbox) and the live
-    // indeterminateness (a JS-only property), so both bits must be re-set here or
-    // a cloned control reads e.g. `.indeterminate === true` yet
-    // `matches(':indeterminate') === false` (Codex PR466 R5).
+    // The clone joins no radio button group yet, so this unchecks no other
+    // control. The bits follow the copied state, which can differ from the
+    // `checked` attribute; the indeterminateness has no attribute at all.
     if kind != FormControlKind::TextArea {
+        write_checkedness(dom, dst, checked, Some(dirty_checkedness));
         if let Ok(mut es) = dom.world_mut().get::<&mut ElementState>(dst) {
-            es.set(ElementState::CHECKED, checked);
             es.set(ElementState::INDETERMINATE, indeterminate);
         }
     }

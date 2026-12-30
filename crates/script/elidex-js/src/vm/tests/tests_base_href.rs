@@ -596,8 +596,7 @@ fn base_inside_shadow_tree_does_not_affect_document_base_uri() {
 fn base_inside_template_does_not_affect_document_base_uri() {
     // WHATWG HTML §2.4.3 carve-out: template contents form a
     // separate document.  A <base href> inside <template> must NOT
-    // be selected as the host document's first-base.  Walker skip
-    // via dom.is_template_element.
+    // be selected as the host document's first-base.
     let mut vm = Vm::new();
     let mut session = SessionCore::new();
     let mut dom = EcsDom::new();
@@ -613,7 +612,7 @@ fn base_inside_template_does_not_affect_document_base_uri() {
         var t = document.createElement('template');
         var b = document.createElement('base');
         b.setAttribute('href', 'https://inside-template.example/');
-        t.appendChild(b);
+        t.content.appendChild(b);
         document.body.appendChild(t);
         ",
     )
@@ -623,5 +622,45 @@ fn base_inside_template_does_not_affect_document_base_uri() {
     // base-URL algorithm.
     let result = eval_string(&mut vm, "document.baseURI;");
     assert_eq!(result, "about:blank");
+    vm.unbind();
+}
+
+#[test]
+fn a_child_of_a_template_element_can_be_the_first_base() {
+    // DOM §4.4: a node that a script appends to the `template` element itself,
+    // not to its contents, is in the document's tree (HTML §2.4.3).
+    let mut vm = Vm::new();
+    let mut session = SessionCore::new();
+    let mut dom = EcsDom::new();
+    let doc = build_fixture(&mut dom);
+
+    #[allow(unsafe_code)]
+    unsafe {
+        bind_vm(&mut vm, &mut session, &mut dom, doc);
+    }
+
+    vm.eval(
+        r"
+        function base(href) {
+            var b = document.createElement('base');
+            b.setAttribute('href', href);
+            return b;
+        }
+        var t = document.createElement('template');
+        document.body.appendChild(t);
+        document.body.appendChild(base('https://after.example/'));
+        var inner = t.appendChild(base('https://child.example/'));
+        ",
+    )
+    .unwrap();
+    assert_eq!(
+        eval_string(&mut vm, "document.baseURI;"),
+        "https://child.example/"
+    );
+    vm.eval("inner.remove();").unwrap();
+    assert_eq!(
+        eval_string(&mut vm, "document.baseURI;"),
+        "https://after.example/"
+    );
     vm.unbind();
 }
