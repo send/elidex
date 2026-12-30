@@ -372,7 +372,7 @@ impl Screen {
                     self.viewport == last.screen.viewport,
                     Arc::ptr_eq(&self.fonts, &last.screen.fonts),
                     last.duties,
-                    last.inputs.differing(dom),
+                    last.inputs.differing(dom, self.document),
                 )
             },
         );
