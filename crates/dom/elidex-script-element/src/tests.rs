@@ -369,7 +369,7 @@ fn insertion_walk_cost_tracks_depth_width_and_surviving_child_text() {
         fn dom(&mut self) -> &mut EcsDom {
             &mut self.0
         }
-        fn run_classic(&mut self, _: &str) {
+        fn run_classic(&mut self, _: crate::ClassicScript<'_>) {
             panic!("inert type")
         }
         fn queue_error(&mut self, _: Entity) {
