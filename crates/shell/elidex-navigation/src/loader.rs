@@ -26,6 +26,15 @@ pub struct StylesheetCompletion {
     pub source: StyleSource,
     /// Whether the loader attached a stylesheet to this link.
     pub loaded: bool,
+    alternate: bool,
+}
+
+impl StylesheetCompletion {
+    /// Initial scripts or an earlier link handler can detach or repurpose this link.
+    #[must_use]
+    pub fn is_current(&self, dom: &EcsDom, document: Entity) -> bool {
+        self.source.is_current(dom, document, self.alternate)
+    }
 }
 
 /// A fully loaded document with parsed DOM and resolved sub-resources.
@@ -378,6 +387,9 @@ pub fn publish_document(
                     true
                 }
             }
+            // HTML §4.2.4.3: create a link request step 3 returns null,
+            // so default fetch and process stops at step 3 without an event.
+            Err(LoadError::InvalidUrl(_)) => continue,
             Err(e) => {
                 tracing::warn!(
                     "Failed to fetch stylesheet {}: {e}",
@@ -386,7 +398,13 @@ pub fn publish_document(
                 false
             }
         };
-        stylesheet_completions.push(StylesheetCompletion { source, loaded });
+        if let Some(alternate) = source.notification_alternate(&dom) {
+            stylesheet_completions.push(StylesheetCompletion {
+                source,
+                loaded,
+                alternate,
+            });
+        }
     }
 
     // 4. Prepare the scripts and fetch the external ones.

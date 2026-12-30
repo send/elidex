@@ -14,26 +14,35 @@ pub struct StyleSource {
     pub entity: Entity,
 }
 
+fn has_rel(attrs: &Attributes, keyword: &str) -> bool {
+    attrs.get("rel").is_some_and(|rel| {
+        rel.ascii_whitespace_tokens().any(|token| {
+            token
+                .as_scalar()
+                .is_some_and(|s| s.eq_ignore_ascii_case(keyword))
+        })
+    })
+}
+
 fn stylesheet_href(dom: &EcsDom, entity: Entity) -> Option<String> {
     let attrs = dom.world().get::<&Attributes>(entity).ok()?;
-    let stylesheet = attrs.get("rel")?.ascii_whitespace_tokens().any(|token| {
-        token
-            .as_scalar()
-            .is_some_and(|s| s.eq_ignore_ascii_case("stylesheet"))
-    });
     let href = attrs.get("href")?;
-    (stylesheet && !href.is_empty()).then(|| href.to_scalar().into_owned())
+    (has_rel(&attrs, "stylesheet") && !href.is_empty()).then(|| href.to_scalar().into_owned())
 }
 
 impl StyleSource {
-    /// HTML §4.6.8.23, process a linked resource step 2. Initial scripts
-    /// or an earlier link handler can detach or repurpose this link.
-    #[must_use]
-    pub fn is_current(&self, dom: &EcsDom, document: Entity) -> bool {
+    /// HTML §4.6.8.23, fetch setup step 1 and process a linked resource
+    /// step 2. Only an enabled HTML link can receive this notification.
+    /// Changing the alternate keyword would require another fetch.
+    pub(crate) fn notification_alternate(&self, dom: &EcsDom) -> Option<bool> {
+        let attrs = dom.world().get::<&Attributes>(self.entity).ok()?;
+        (dom.is_html_namespace(self.entity) && attrs.get("disabled").is_none())
+            .then(|| has_rel(&attrs, "alternate"))
+    }
+
+    pub(crate) fn is_current(&self, dom: &EcsDom, document: Entity, alternate: bool) -> bool {
         dom.is_light_tree_ancestor_or_self(document, self.entity)
-            // HTML §4.6.8.23, fetch setup step 1, including a link
-            // disabled by script while its notification was pending.
-            && dom.world().get::<&Attributes>(self.entity).is_ok_and(|attrs| attrs.get("disabled").is_none())
+            && self.notification_alternate(dom) == Some(alternate)
             && stylesheet_href(dom, self.entity).as_ref() == Some(&self.href)
     }
 }

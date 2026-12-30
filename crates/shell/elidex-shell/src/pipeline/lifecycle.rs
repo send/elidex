@@ -62,7 +62,7 @@ pub(super) fn dispatch_lifecycle_events(
     // Synchronous fetches finish before a runtime exists. Deliver once
     // after initial scripts, before releasing the document's load event.
     for completion in completions {
-        if !completion.source.is_current(dom, document) {
+        if !completion.is_current(dom, document) {
             continue;
         }
         let name = if completion.loaded { "load" } else { "error" };
