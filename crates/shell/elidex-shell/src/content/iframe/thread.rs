@@ -260,11 +260,7 @@ pub(in crate::content) fn dispatch_click_in_pipeline(
     pipeline: &mut crate::PipelineResult,
     click: &crate::ipc::MouseClickEvent,
 ) {
-    let query = elidex_layout::HitTestQuery {
-        point: click.point,
-        scroll: elidex_plugin::Vector::<f32>::ZERO,
-    };
-    let Some(hit) = pipeline.hit_test(&query) else {
+    let Some(hit) = pipeline.hit_test(click.point) else {
         return;
     };
     pipeline.notify_user_activation();

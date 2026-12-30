@@ -612,7 +612,7 @@ fn typing_caret_and_scroll_reuse_the_pass() {
                 <div style='position:sticky;top:0;height:10px;background:blue'></div>\
                 <div style='height:3000px'></div>",
             setup: "",
-            act: |p| p.scroll_offset = Vector::new(0., 50.),
+            act: |p| p.want_scroll(Some(Vector::new(0., 50.))),
             shown: |before, after| {
                 let offset = Vector::new(0., 50.);
                 !scrolled_to(before, offset) && scrolled_to(after, offset)

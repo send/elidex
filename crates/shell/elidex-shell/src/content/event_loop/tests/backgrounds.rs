@@ -130,7 +130,7 @@ fn first_wheel_observes_a_new_extent_and_an_open_read_is_enough() {
         assert!(state.pipeline.eval_script(script).outcome.is_ok());
         let before = SCREEN_PASSES.get();
         crate::content::scroll::handle_wheel(&mut state, Vector::new(0., 100.), Point::new(1., 1.));
-        assert!(state.viewport_scroll.scroll_offset.y > 0.);
+        assert!(state.pipeline.scroll_offset().y > 0.);
         assert_eq!(SCREEN_PASSES.get() - before, u32::from(!read));
         assert!(state.pipeline.background_current());
     }

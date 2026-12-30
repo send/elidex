@@ -47,6 +47,10 @@ mod user_activation_tests;
 mod fragment_nav_tests;
 
 #[cfg(test)]
+#[path = "../app_page_scroll_tests.rs"]
+mod page_scroll_tests;
+
+#[cfg(test)]
 #[path = "../app_history_drain_tests.rs"]
 mod history_drain_tests;
 
