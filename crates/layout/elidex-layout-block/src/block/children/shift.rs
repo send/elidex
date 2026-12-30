@@ -40,8 +40,8 @@ pub fn shift_descendants(dom: &mut EcsDom, children: &[Entity], delta: Vector, i
 
 /// Iterative tree walk that shifts the layout output of a subtree by `delta`.
 ///
-/// When `block_only` is true, shift block-level entities and static non-atomic inline
-/// boxes whose line rectangles follow their containing block. Walk through other children.
+/// When `block_only` is true, only block-level layout boxes move. Line
+/// rectangles and their flows still move throughout the subtree.
 ///
 /// `is_probe`: the shift belongs to a measurement. A probe writes boxes and the line
 /// rectangles of inline elements, so these two move. It writes no `InlineFlow`, no
@@ -62,25 +62,23 @@ fn shift_descendants_inner(
             continue;
         }
         let skip_shift = block_only
-            && !dom
-                .world()
-                .get::<&elidex_plugin::ComputedStyle>(child)
-                .is_ok_and(|style| {
-                    is_block_level(style.display)
-                        || (crate::inline::is_static_inline(&style)
-                            && dom
-                                .output::<elidex_ecs::NonAtomicInlineBox>(child)
-                                .is_some())
-                });
+            && !crate::try_get_style(dom, child).is_some_and(|s| is_block_level(s.display));
         if !skip_shift {
             if let Some(mut lb) = dom.output_mut::<LayoutBox>(child, placement) {
                 lb.content.origin += delta;
             }
-            // The boxes of an inline element on its lines go with the box around them.
-            if let Some(mut rects) = dom.output_mut::<InlineClientRects>(child, placement) {
-                for rect in &mut rects.0 {
-                    rect.origin += delta;
-                }
+        }
+        // A line moves with its flow even when margin collapse keeps the
+        // non-block LayoutBox in place as an origin for legacy text.
+        if let Some(mut boxes) = dom.output_mut::<elidex_ecs::NonAtomicInlineBox>(child, placement)
+        {
+            if let Some(single) = &mut boxes.single {
+                single.origin += delta;
+            }
+        }
+        if let Some(mut rects) = dom.output_mut::<InlineClientRects>(child, placement) {
+            for rect in &mut rects.0 {
+                rect.origin += delta;
             }
         }
         // A probe writes none of the output below.

@@ -58,12 +58,6 @@ pub use styled_run::StyledRun;
 pub use whitespace::collapses_away;
 pub(in crate::inline) use whitespace::{allows_soft_wraps, is_collapsible_space};
 
-/// Static inline boxes can follow their lines without moving a positioned text layer.
-pub(crate) fn is_static_inline(style: &elidex_plugin::ComputedStyle) -> bool {
-    style.display == elidex_plugin::Display::Inline
-        && style.position == elidex_plugin::Position::Static
-}
-
 // ---------------------------------------------------------------------------
 // Inline layout entry point
 // ---------------------------------------------------------------------------
@@ -508,21 +502,11 @@ pub(crate) fn layout_styled_context(
 
     // Only a run that breaks between columns needs the names (`ColumnFlowSlice`).
     let mut laid_out = (do_carrier && !env.is_probe).then(Vec::new);
-    // A continuation can keep the box of an earlier column. Its line
-    // indices belong only to the fragment that actually placed that box.
-    // Only static inline backgrounds need fresh page geometry. Positioned
-    // boxes also gate text in the layer walk, so retain their previous box.
-    begun.retain(|entity| {
-        dom.output::<elidex_plugin::LayoutBox>(*entity)
-            .is_some_and(|lb| {
-                (frag_is_column && lb.layout_generation == env.layout_generation)
-                    || !dom
-                        .world()
-                        .get::<&elidex_plugin::ComputedStyle>(*entity)
-                        .is_ok_and(|style| is_static_inline(&style))
-            })
-    });
-    if !begun.is_empty() {
+    // Keep the original LayoutBox for legacy text, including on later pages.
+    // A new page still publishes its own line geometry. A column continuation
+    // uses the lines from the column that first placed the box.
+    begun.retain(|entity| dom.output::<elidex_plugin::LayoutBox>(*entity).is_some());
+    if frag_is_column && !begun.is_empty() {
         for (_, line) in packer.flow_lines.values_mut().flatten() {
             line.boxes.retain(|start| !begun.contains(&start.element));
         }
@@ -537,6 +521,7 @@ pub(crate) fn layout_styled_context(
         env.layout_generation,
         &unoffset_origins,
         &begun,
+        frag_is_paged,
         env.placement(),
         laid_out.as_mut(),
     );

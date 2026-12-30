@@ -15,9 +15,15 @@
 use hecs::Entity;
 
 /// Layout placed this element as a non-atomic inline box (CSS Display 3 §A).
-/// This pass output includes single-line boxes without per-line rectangles.
+/// Line geometry follows the flow independently of the legacy text origin.
 #[derive(Clone, Copy, Debug)]
-pub struct NonAtomicInlineBox;
+pub struct NonAtomicInlineBox {
+    /// A single line is stored here without an allocation. Multiple lines
+    /// use the same InlineClientRects component as CSSOM View.
+    pub single: Option<elidex_plugin::Rect>,
+    /// Page owning the line geometry.
+    pub layout_generation: u32,
+}
 
 /// Persisted collapsed + positioned inline runs for one render-run GROUP within an
 /// inline formatting context (CSS 2 §9.4.2) — not one per IFC. `LinePacker` buckets

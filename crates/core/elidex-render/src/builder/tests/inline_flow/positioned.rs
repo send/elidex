@@ -1,7 +1,7 @@
 //! Positioned descendants must retain their existing text paint route when
 //! inline backgrounds are enabled. Compare the text commands independently.
 use super::*;
-use elidex_ecs::{EcsDom, Entity, NonAtomicInlineBox, Placement, PseudoElementMarker, TextContent};
+use elidex_ecs::{EcsDom, Entity, Placement, PseudoElementMarker, TextContent};
 use elidex_layout_block::{inline::layout_inline_context, LayoutEnv, NoProbe, BLOCK_ONLY};
 use elidex_plugin::{ComputedStyle, CssColor, Display, LayoutBox, Point, Position};
 
@@ -50,9 +50,6 @@ pub(super) fn paint(case: Case) -> crate::display_list::DisplayList {
             },
             Placement::Definitive,
         );
-        if display == Display::Inline {
-            dom.put_output(e, NonAtomicInlineBox, Placement::Definitive);
-        }
         e
     };
     use elidex_plugin::Position::{Relative, Static};
@@ -202,7 +199,14 @@ fn relative_style() -> ComputedStyle {
     }
 }
 
-fn margin_text(fonts: &elidex_text::FontDatabase, margin: f32) -> Point {
+#[derive(Clone, Copy)]
+enum Anchor {
+    Direct,
+    Ancestor,
+    Own,
+}
+
+fn margin_text(fonts: &elidex_text::FontDatabase, margin: f32, anchor: Anchor) -> Point {
     use elidex_plugin::Dimension;
     let (mut dom, parent) = setup_block_element(
         ComputedStyle {
@@ -221,9 +225,48 @@ fn margin_text(fonts: &elidex_text::FontDatabase, margin: f32) -> Point {
             ..Default::default()
         },
     );
-    let span = element(&mut dom, child, relative_style());
+    let outer = if matches!(anchor, Anchor::Ancestor) {
+        let outer = element(
+            &mut dom,
+            child,
+            ComputedStyle {
+                display: Display::Inline,
+                font_family: test_font_family_strings(),
+                ..Default::default()
+            },
+        );
+        let x = dom.create_text_ownerless_fixture("X");
+        assert!(dom.append_child(outer, x));
+        outer
+    } else {
+        child
+    };
+    let mut style = relative_style();
+    if !matches!(anchor, Anchor::Direct) {
+        style.color = CssColor::BLACK;
+    }
+    let span = element(&mut dom, outer, style);
+    if matches!(anchor, Anchor::Own) {
+        let x = dom.create_text_ownerless_fixture("X");
+        assert!(dom.append_child(span, x));
+    }
+    let text_parent = if matches!(anchor, Anchor::Direct) {
+        span
+    } else {
+        element(
+            &mut dom,
+            span,
+            ComputedStyle {
+                display: Display::Inline,
+                font_family: test_font_family_strings(),
+                color: CssColor::RED,
+                background_color: CssColor::RED,
+                ..Default::default()
+            },
+        )
+    };
     let a = dom.create_text_ownerless_fixture("A");
-    assert!(dom.append_child(span, a));
+    assert!(dom.append_child(text_parent, a));
     let block = element(
         &mut dom,
         span,
@@ -239,6 +282,10 @@ fn margin_text(fonts: &elidex_text::FontDatabase, margin: f32) -> Point {
     assert!((lb.margin.top - 2. * margin).abs() < 0.01);
     assert!(dom.output::<InlineFlow>(a).is_none());
     let dl = build_display_list(&dom, fonts);
+    assert!(!dl
+        .0
+        .iter()
+        .any(|item| matches!(item, DisplayItem::SolidRect {color, ..} if *color == CssColor::RED)));
     let direct: Vec<_> =
         dl.0.iter()
             .filter_map(|item| match item {
@@ -254,8 +301,19 @@ fn margin_text(fonts: &elidex_text::FontDatabase, margin: f32) -> Point {
 #[test]
 fn positioned_geometry_keeps_legacy_text_at_its_pre_collapse_origin() {
     let fonts = elidex_text::FontDatabase::new();
-    let reference = margin_text(&fonts, 0.);
-    let shifted = margin_text(&fonts, 10.);
+    check_anchor(&fonts, Anchor::Direct);
+}
+
+#[test]
+fn positioned_legacy_keeps_ancestor_and_own_origins_without_backgrounds() {
+    let fonts = elidex_text::FontDatabase::new();
+    check_anchor(&fonts, Anchor::Ancestor);
+    check_anchor(&fonts, Anchor::Own);
+}
+
+fn check_anchor(fonts: &elidex_text::FontDatabase, anchor: Anchor) {
+    let reference = margin_text(fonts, 0., anchor);
+    let shifted = margin_text(fonts, 10., anchor);
     // The block shifts by -10, but the positioned legacy run keeps 10 + 20.
     assert!((shifted.x - reference.x).abs() < 0.01);
     assert!(

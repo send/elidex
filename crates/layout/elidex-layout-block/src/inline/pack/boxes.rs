@@ -108,12 +108,14 @@ pub(in crate::inline) fn assign_inline_layout_boxes(
     layout_generation: u32,
     atomics: &HashMap<Entity, Point>,
     begun: &HashSet<Entity>,
+    paged: bool,
     placement: Placement,
     mut laid_out: Option<&mut Vec<Entity>>,
 ) {
     let (origin_x, origin_y) = (content_origin.x, content_origin.y);
     for (entity, bounds) in entity_bounds {
-        if atomics.contains_key(entity) || begun.contains(entity) {
+        let keep_layout = begun.contains(entity);
+        if atomics.contains_key(entity) || (keep_layout && !paged) {
             continue;
         }
         {
@@ -148,16 +150,24 @@ pub(in crate::inline) fn assign_inline_layout_boxes(
             first_baseline: None,
             layout_generation,
         };
-        dom.put_output(*entity, lb, placement);
-        dom.put_output(*entity, elidex_ecs::NonAtomicInlineBox, placement);
+        let single = (bounds.line_rects.len() == 1).then(|| lb.border_box());
+        if !keep_layout {
+            dom.put_output(*entity, lb, placement);
+        }
+        dom.put_output(
+            *entity,
+            elidex_ecs::NonAtomicInlineBox {
+                single,
+                layout_generation,
+            },
+            placement,
+        );
         if let Some(laid_out) = &mut laid_out {
             laid_out.push(*entity);
         }
 
         // Store per-line rects for getClientRects() (CSSOM View §6): one border-box
-        // fragment per line. A single-line element (`len() == 1` after the per-line
-        // merge) exposes its one rect via the LayoutBox border box (the getClientRects
-        // fallback), so no component is stored.
+        // fragment per line. A single line is already stored inline above.
         if bounds.line_rects.len() > 1 {
             let rects: Vec<elidex_plugin::Rect> = bounds
                 .line_rects

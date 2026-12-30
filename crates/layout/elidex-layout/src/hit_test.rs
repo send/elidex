@@ -196,7 +196,11 @@ fn hit_test_box(
     let effective_fixed = ctx.in_fixed || (is_this_fixed && !ctx.in_transform);
 
     let layout_box_opt = dom.world().get::<&LayoutBox>(entity).ok();
-    let border_box = layout_box_opt.as_ref().map(|lb| lb.border_box());
+    let inline = dom.inline_border_boxes(entity);
+    let border_box = match &inline {
+        Some(boxes) => boxes.bounds(),
+        None => layout_box_opt.as_ref().map(|lb| lb.border_box()),
+    };
     let box_and_style = border_box.zip(style_opt.as_deref());
     let transform_box = box_and_style.filter(|_| transformable);
     let clip = layout_box_opt.as_ref().zip(style_opt.as_deref());
@@ -228,7 +232,8 @@ fn hit_test_box(
         border_box
             .and_then(|area| point_in_drawn(&area, child_cumulative, point))
             .filter(|local| {
-                dom.inline_border_boxes(entity)
+                inline
+                    .as_ref()
                     .is_none_or(|boxes| boxes.lines().iter().any(|rect| rect.contains(*local)))
             })
     };

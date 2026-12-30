@@ -57,7 +57,14 @@ fn overlapping_lines_interleave_backgrounds_with_text_inside_opacity() {
     );
     let placed = Placement::Definitive;
     dom.begin_layout_pass();
-    dom.put_output(span, NonAtomicInlineBox, placed);
+    dom.put_output(
+        span,
+        NonAtomicInlineBox {
+            single: None,
+            layout_generation: 0,
+        },
+        placed,
+    );
     dom.put_output(
         span,
         LayoutBox {
@@ -72,6 +79,11 @@ fn overlapping_lines_interleave_backgrounds_with_text_inside_opacity() {
     let (boxes, order) = red_boxes_and_order(&dl);
     assert_eq!(boxes, lines);
     assert_eq!(order, "(BTBT)");
+
+    // A legacy text run has no matching flow geometry even if a box remains.
+    let _ = dom.take_output::<InlineFlow>(span, placed);
+    let legacy = build_display_list(&dom, &elidex_text::FontDatabase::new());
+    assert_eq!(red_boxes_and_order(&legacy).1, "(T)");
 }
 
 fn red_boxes_and_order(dl: &crate::display_list::DisplayList) -> (Vec<Rect>, String) {
@@ -95,20 +107,17 @@ fn red_boxes_and_order(dl: &crate::display_list::DisplayList) -> (Vec<Rect>, Str
 #[test]
 fn positioned_layer_paints_the_background_only_in_its_own_run() {
     use super::positioned::{paint, Case};
-    for case in [Case::Legacy, Case::Flow] {
-        let dl = paint(case);
-        let (boxes, order) = red_boxes_and_order(&dl);
-        assert_eq!(boxes.len(), 1, "{case:?}");
-        assert_eq!(order, "TBT");
-        let items = text_item_glyphs(&dl);
-        if matches!(case, Case::Legacy) {
-            // The enclosing run still paints text. Only the positioned run
-            // paints the background, directly before its own text.
-            assert!((items[1][0].position.y - items[0][0].position.y - 12.).abs() < 0.01);
-        } else {
-            assert!(items[1][0].position.x > items[0][0].position.x);
-        }
-    }
+    let flow = paint(Case::Flow);
+    let (boxes, order) = red_boxes_and_order(&flow);
+    assert_eq!(boxes.len(), 1);
+    assert_eq!(order, "TBT");
+    let items = text_item_glyphs(&flow);
+    assert!(items[1][0].position.x > items[0][0].position.x);
+
+    let legacy = paint(Case::Legacy);
+    assert_eq!(red_boxes_and_order(&legacy).1, "TT");
+    let items = text_item_glyphs(&legacy);
+    assert!((items[1][0].position.y - items[0][0].position.y - 12.).abs() < 0.01);
     for case in [
         Case::Isolated,
         Case::IsolatedZ,

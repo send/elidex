@@ -23,20 +23,30 @@ use crate::components::{ColumnFlowSlice, InColumn, InlineFlow, NonAtomicInlineBo
 /// Border boxes in line order for one non-atomic inline in this layout pass.
 /// Coordinates are in the document's physical axes, including zero-area lines.
 pub struct InlineBorderBoxes<'a> {
-    single: Rect,
-    lines: Option<hecs::Ref<'a, InlineClientRects>>,
-    /// The page that owns these boxes, from the placed layout box.
+    lines: InlineLines<'a>,
+    /// The page that owns the lines.
     pub layout_generation: u32,
+}
+
+enum InlineLines<'a> {
+    Single(Rect),
+    Multiple(hecs::Ref<'a, InlineClientRects>),
 }
 
 impl InlineBorderBoxes<'_> {
     /// CSSOM View §6. Keep every fragment so line indices remain stable.
     #[must_use]
     pub fn lines(&self) -> &[Rect] {
-        self.lines.as_ref().map_or_else(
-            || std::slice::from_ref(&self.single),
-            |rects| rects.0.as_slice(),
-        )
+        match &self.lines {
+            InlineLines::Single(rect) => std::slice::from_ref(rect),
+            InlineLines::Multiple(rects) => &rects.0,
+        }
+    }
+
+    /// Bounds for the broad phase of inline hit testing.
+    #[must_use]
+    pub fn bounds(&self) -> Option<Rect> {
+        self.lines().iter().copied().reduce(|a, b| a.union(&b))
     }
 }
 
@@ -44,12 +54,14 @@ impl EcsDom {
     /// Read the same inline fragments for painting and point queries.
     #[must_use]
     pub fn inline_border_boxes(&self, entity: Entity) -> Option<InlineBorderBoxes<'_>> {
-        self.output::<NonAtomicInlineBox>(entity)?;
-        let layout = self.output::<LayoutBox>(entity)?;
+        let inline = self.output::<NonAtomicInlineBox>(entity)?;
+        let lines = match inline.single {
+            Some(rect) => InlineLines::Single(rect),
+            None => InlineLines::Multiple(self.output::<InlineClientRects>(entity)?),
+        };
         Some(InlineBorderBoxes {
-            single: layout.border_box(),
-            lines: self.output::<InlineClientRects>(entity),
-            layout_generation: layout.layout_generation,
+            lines,
+            layout_generation: inline.layout_generation,
         })
     }
 }
@@ -514,8 +526,23 @@ mod tests {
         };
         dom.put_output(node, layout, Definitive);
         assert!(dom.inline_border_boxes(node).is_none());
-        dom.put_output(node, NonAtomicInlineBox, Definitive);
+        dom.put_output(
+            node,
+            NonAtomicInlineBox {
+                single: Some(first),
+                layout_generation: 3,
+            },
+            Definitive,
+        );
         assert_eq!(dom.inline_border_boxes(node).unwrap().lines(), &[first]);
+        dom.put_output(
+            node,
+            NonAtomicInlineBox {
+                single: None,
+                layout_generation: 3,
+            },
+            Definitive,
+        );
         dom.put_output(node, InlineClientRects(vec![first, empty]), Definitive);
         {
             let boxes = dom.inline_border_boxes(node).unwrap();
@@ -524,10 +551,17 @@ mod tests {
         }
         dom.begin_layout_pass();
         assert!(dom.inline_border_boxes(node).is_none());
-        dom.put_output(node, NonAtomicInlineBox, Definitive);
+        dom.put_output(
+            node,
+            NonAtomicInlineBox {
+                single: None,
+                layout_generation: 4,
+            },
+            Definitive,
+        );
         assert!(dom.inline_border_boxes(node).is_none());
         dom.put_output(node, LayoutBox::default(), Definitive);
-        assert_eq!(dom.inline_border_boxes(node).unwrap().lines().len(), 1);
+        assert!(dom.inline_border_boxes(node).is_none());
     }
 
     /// The sets of one stamp do not mix the types.

@@ -23,7 +23,14 @@ fn shift_block_children_moves_inner_inline_flow() {
             },
         )
         .unwrap();
-    dom.put_output(mark, elidex_ecs::NonAtomicInlineBox, placed);
+    dom.put_output(
+        mark,
+        elidex_ecs::NonAtomicInlineBox {
+            single: None,
+            layout_generation: 0,
+        },
+        placed,
+    );
     dom.put_output(
         mark,
         elidex_plugin::LayoutBox {
@@ -98,7 +105,7 @@ fn shift_block_children_moves_inner_inline_flow() {
         "block box shifted, got y {box_y}"
     );
     let bounds = dom.output::<elidex_plugin::LayoutBox>(mark).unwrap();
-    assert_eq!(bounds.content, elidex_plugin::Rect::new(0., 35., 40., 25.));
+    assert_eq!(bounds.content, elidex_plugin::Rect::new(0., 5., 40., 25.));
     assert_eq!(
         dom.inline_border_boxes(mark).unwrap().lines(),
         &[

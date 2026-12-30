@@ -558,7 +558,14 @@ fn a_reordered_line_skips_the_logical_background_only_on_that_line() {
     assert!(dom.append_child(mark, text));
     let placed = Placement::Definitive;
     let rects = [Rect::new(0., 0., 40., 20.), Rect::new(0., 30., 40., 20.)];
-    dom.put_output(mark, NonAtomicInlineBox, placed);
+    dom.put_output(
+        mark,
+        NonAtomicInlineBox {
+            single: None,
+            layout_generation: 0,
+        },
+        placed,
+    );
     dom.put_output(
         mark,
         LayoutBox {

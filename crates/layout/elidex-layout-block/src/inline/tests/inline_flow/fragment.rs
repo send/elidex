@@ -439,6 +439,12 @@ fn paged_fragment_clientrects_single_source_with_flow() {
         Some(&frag),
     );
     assert_eq!(dom.inline_border_boxes(span).unwrap().layout_generation, 2);
+    assert_eq!(
+        dom.output::<elidex_plugin::LayoutBox>(span)
+            .unwrap()
+            .layout_generation,
+        1
+    );
 
     let flow = dom
         .world()

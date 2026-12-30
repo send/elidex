@@ -168,6 +168,7 @@ pub(super) fn emit_persisted_run(
 fn emit_legacy_run(ctx: &mut PaintContext, parent: Entity, run: &[Entity]) {
     #[cfg(test)]
     LEGACY_CALLS.set(LEGACY_CALLS.get() + 1);
+    let fonts = ctx.output.font_db;
     // Legacy path: needs the full parent style for collect/collapse/measure.
     let parent_style = match ctx.dom.world().get::<&ComputedStyle>(parent) {
         Ok(s) => s.clone(),
@@ -177,11 +178,14 @@ fn emit_legacy_run(ctx: &mut PaintContext, parent: Entity, run: &[Entity]) {
         return;
     };
 
-    let mut content = LegacyContent::default();
-    collect_styled_inline_text(ctx.dom, parent, run, &parent_style, 0, &mut content);
-    let segments = content.segments;
+    let segments = collect_styled_inline_text(ctx.dom, parent, run, &parent_style, 0);
+    if segments.is_empty() {
+        return;
+    }
+
+    // Check if all segments are whitespace-only after cross-segment collapsing.
     let collapsed = collapse_segments(&segments, parent_style.white_space);
-    if collapsed.is_empty() && content.boxes.is_empty() {
+    if collapsed.is_empty() {
         return;
     }
 
@@ -204,67 +208,7 @@ fn emit_legacy_run(ctx: &mut PaintContext, parent: Entity, run: &[Entity]) {
         lb: &lb,
         parent_style: &parent_style,
     };
-    let mut boxes = LegacyBoxes {
-        pending: content.boxes.into_iter().peekable(),
-        backgrounds: super::paint::InlineBackgrounds::default(),
-    };
-    emit_styled_segments(&run_ctx, ctx, &mut boxes);
-}
-
-#[derive(Default)]
-struct LegacyContent {
-    segments: Vec<StyledTextSegment>,
-    boxes: Vec<(usize, Entity)>,
-}
-
-struct LegacyBoxes {
-    pending: std::iter::Peekable<std::vec::IntoIter<(usize, Entity)>>,
-    backgrounds: super::paint::InlineBackgrounds,
-}
-
-impl LegacyBoxes {
-    fn through(
-        &mut self,
-        index: usize,
-        run: &InlineRunContext<'_>,
-        ctx: &mut PaintContext,
-        groups: &mut InlineGroups,
-    ) {
-        while let Some((_, element)) = self.pending.next_if(|(at, _)| *at <= index) {
-            if ctx.canvas_source == Some(element)
-                || !super::paint::InlineBackgrounds::in_run(run.dom, run.parent, element)
-            {
-                continue;
-            }
-            let Some(boxes) = run.dom.inline_border_boxes(element) else {
-                continue;
-            };
-            if ctx
-                .expected_generation
-                .is_some_and(|g| g != boxes.layout_generation)
-            {
-                continue;
-            }
-            groups
-                .path_to(run.dom, run.parent, Some(element))
-                .switch(|item| ctx.opacity_boundary(item));
-            let Ok(style) = run.dom.world().get::<&ComputedStyle>(element) else {
-                continue;
-            };
-            for line in 0..boxes.lines().len() {
-                self.backgrounds.paint(
-                    run.dom,
-                    element,
-                    line,
-                    &style,
-                    run.parent_style.writing_mode,
-                    ctx.expected_generation,
-                    &mut ctx.output,
-                    ctx.dl,
-                );
-            }
-        }
-    }
+    emit_styled_segments(&run_ctx, fonts, ctx.dl);
 }
 
 /// Recursively collect styled text segments from inline entities.
@@ -278,13 +222,13 @@ fn collect_styled_inline_text(
     entities: &[Entity],
     parent_style: &ComputedStyle,
     depth: u32,
-    content: &mut LegacyContent,
-) {
+) -> Vec<StyledTextSegment> {
     if depth >= MAX_INLINE_DEPTH {
-        return;
+        return Vec::new();
     }
-
+    let mut segments = Vec::new();
     for &entity in entities {
+        // Check for display: none on elements.
         if let Ok(style) = dom.world().get::<&ComputedStyle>(entity) {
             if style.display == Display::None {
                 continue;
@@ -293,9 +237,6 @@ fn collect_styled_inline_text(
             // (children can override visibility).
             let visible = style.visibility == Visibility::Visible;
 
-            if super::paint::InlineBackgrounds::eligible(&style) {
-                content.boxes.push((content.segments.len(), entity));
-            }
             // Pseudo-element: emit its resolved generated text with its own style
             // (skip child recursion). `content` — including counter() / counters()
             // — has already been resolved into the pseudo's `TextContent` by the
@@ -305,7 +246,7 @@ fn collect_styled_inline_text(
                 if visible {
                     if let Ok(tc) = dom.world().get::<&TextContent>(entity) {
                         if !tc.0.is_empty() {
-                            content.segments.push(StyledTextSegment::from_style(
+                            segments.push(StyledTextSegment::from_style(
                                 entity,
                                 tc.0.to_scalar().into_owned(),
                                 &style,
@@ -317,7 +258,13 @@ fn collect_styled_inline_text(
             }
             // Inline element: use this element's style for its children.
             let children = elidex_layout_block::helpers::box_children(dom, entity);
-            collect_styled_inline_text(dom, entity, &children, &style, depth + 1, content);
+            segments.extend(collect_styled_inline_text(
+                dom,
+                entity,
+                &children,
+                &style,
+                depth + 1,
+            ));
             continue;
         }
 
@@ -330,7 +277,7 @@ fn collect_styled_inline_text(
                     parent_style,
                     |source, style| {
                         if style.visibility == Visibility::Visible {
-                            content.segments.push(StyledTextSegment::from_style(
+                            segments.push(StyledTextSegment::from_style(
                                 source,
                                 tc.0.to_scalar().into_owned(),
                                 style,
@@ -341,6 +288,7 @@ fn collect_styled_inline_text(
             }
         }
     }
+    segments
 }
 
 /// Emit styled text segments as display items.
@@ -349,12 +297,7 @@ fn collect_styled_inline_text(
 /// modes, segments are placed left-to-right; for vertical modes, top-to-bottom.
 /// Text-align is applied to the total run width (horizontal) or height (vertical).
 // Vertical path already extracted; horizontal path is a single linear pass.
-fn emit_styled_segments(
-    ctx: &InlineRunContext<'_>,
-    paint: &mut PaintContext,
-    boxes: &mut LegacyBoxes,
-) {
-    let font_db = paint.output.font_db;
+fn emit_styled_segments(ctx: &InlineRunContext<'_>, font_db: &FontDatabase, dl: &mut DisplayList) {
     let InlineRunContext {
         dom,
         parent,
@@ -367,7 +310,7 @@ fn emit_styled_segments(
     let is_vertical = !parent_style.writing_mode.is_horizontal();
 
     if is_vertical {
-        emit_styled_segments_vertical(ctx, paint, boxes);
+        emit_styled_segments_vertical(ctx, font_db, dl);
         return;
     }
 
@@ -387,7 +330,6 @@ fn emit_styled_segments(
     let mut cursor_x = lb.content.origin.x + align_result.offset;
 
     let mut groups = InlineGroups::default();
-    let logical = visual_order.iter().copied().eq(0..collapsed.len());
     for &vi in &visual_order {
         let Some((ref text, idx)) = collapsed.get(vi) else {
             continue;
@@ -395,12 +337,9 @@ fn emit_styled_segments(
         let Some(seg) = segments.get(*idx) else {
             continue;
         };
-        if logical {
-            boxes.through(*idx, ctx, paint, &mut groups);
-        }
         groups
             .path_to(dom, parent, seg.owner)
-            .switch(|item| paint.opacity_boundary(item));
+            .switch(|item| dl.push(item));
         // The whole horizontal run shares one line at the parent content-box top
         // (this legacy path does not line-break — see `emit_inline_flow` for the
         // converged, per-line-positioned path).
@@ -414,13 +353,10 @@ fn emit_styled_segments(
             // collected segment is visible.
             true,
             font_db,
-            paint.dl,
+            dl,
         );
     }
-    if logical {
-        boxes.through(usize::MAX, ctx, paint, &mut groups);
-    }
-    groups.close(|item| paint.opacity_boundary(item));
+    groups.close(|item| dl.push(item));
 }
 
 /// Shape one collapsed text segment and emit its glyphs + text-decoration at the
@@ -527,10 +463,9 @@ pub(super) fn emit_text_segment(
 /// the block axis (vertical).
 fn emit_styled_segments_vertical(
     ctx: &InlineRunContext<'_>,
-    paint: &mut PaintContext,
-    boxes: &mut LegacyBoxes,
+    font_db: &FontDatabase,
+    dl: &mut DisplayList,
 ) {
-    let font_db = paint.output.font_db;
     let InlineRunContext {
         dom,
         parent,
@@ -565,7 +500,6 @@ fn emit_styled_segments_vertical(
     let mut cursor_y = lb.content.origin.y + align_offset;
 
     let mut groups = InlineGroups::default();
-    let logical = visual_order.iter().copied().eq(0..collapsed.len());
     for &vi in &visual_order {
         let Some((ref text, idx)) = collapsed.get(vi) else {
             continue;
@@ -573,12 +507,9 @@ fn emit_styled_segments_vertical(
         let Some(seg) = segments.get(*idx) else {
             continue;
         };
-        if logical {
-            boxes.through(*idx, ctx, paint, &mut groups);
-        }
         groups
             .path_to(dom, parent, seg.owner)
-            .switch(|item| paint.opacity_boundary(item));
+            .switch(|item| dl.push(item));
         emit_vertical_text_segment(
             text,
             seg,
@@ -588,13 +519,10 @@ fn emit_styled_segments_vertical(
             // Legacy collection already drops hidden text — every segment is visible.
             true,
             font_db,
-            paint.dl,
+            dl,
         );
     }
-    if logical {
-        boxes.through(usize::MAX, ctx, paint, &mut groups);
-    }
-    groups.close(|item| paint.opacity_boundary(item));
+    groups.close(|item| dl.push(item));
 }
 
 /// CSS Writing Modes Level 4 §5.1: `sideways-rl`/`sideways-lr` force all glyphs

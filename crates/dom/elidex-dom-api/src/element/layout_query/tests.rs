@@ -7,16 +7,19 @@ fn inline_client_metrics_are_zero() {
     let mut dom = EcsDom::new();
     let span = dom.create_element_ownerless_fixture("span", Attributes::default());
     dom.screen_layout_pass(|d| {
-        assert!(d.put_output(
-            span,
-            elidex_ecs::NonAtomicInlineBox,
-            elidex_ecs::Placement::Definitive
-        ));
         let lb = LayoutBox {
             content: elidex_plugin::Rect::new(0., 0., 21., 12.),
             border: elidex_plugin::EdgeSizes::new(1., 2., 3., 4.),
             ..Default::default()
         };
+        assert!(d.put_output(
+            span,
+            elidex_ecs::NonAtomicInlineBox {
+                single: Some(lb.border_box()),
+                layout_generation: 0
+            },
+            elidex_ecs::Placement::Definitive
+        ));
         assert!(d.put_output(span, lb, elidex_ecs::Placement::Definitive));
     });
     assert!(client_box(&dom, span).is_none());

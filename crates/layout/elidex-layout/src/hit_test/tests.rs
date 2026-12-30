@@ -637,3 +637,38 @@ fn z_hit_test_respects_order() {
     let result = entity_at(&dom, Point::new(50.0, 50.0));
     assert_eq!(result, Some(high));
 }
+
+#[test]
+fn inline_hits_follow_the_lines_outside_the_original_layout_box() {
+    use elidex_ecs::{InlineClientRects, NonAtomicInlineBox, Placement};
+    let mut dom = EcsDom::new();
+    let doc = dom.create_document_root();
+    let span = elem(&mut dom, "span");
+    assert!(dom.append_child(doc, span));
+    set_style(&mut dom, span, Display::Inline);
+    set_layout(&mut dom, span, 0., 0., 20., 10.);
+    let first = Rect::new(0., 20., 20., 10.);
+    let second = Rect::new(0., 40., 20., 10.);
+    let placed = Placement::Definitive;
+    dom.put_output(
+        span,
+        NonAtomicInlineBox {
+            single: Some(first),
+            layout_generation: 1,
+        },
+        placed,
+    );
+    assert_eq!(entity_at(&dom, Point::new(5., 5.)), None);
+    assert_eq!(entity_at(&dom, Point::new(5., 25.)), Some(span));
+    dom.put_output(
+        span,
+        NonAtomicInlineBox {
+            single: None,
+            layout_generation: 1,
+        },
+        placed,
+    );
+    dom.put_output(span, InlineClientRects(vec![first, second]), placed);
+    assert_eq!(entity_at(&dom, Point::new(5., 35.)), None);
+    assert_eq!(entity_at(&dom, Point::new(5., 45.)), Some(span));
+}
