@@ -375,7 +375,7 @@ fn a_legend_in_an_svg_fieldset_has_no_form() {
          around.appendChild(box); \
          box.innerHTML = '<svg><fieldset form=named></fieldset></svg>'; \
          var foreign = box.firstChild.firstChild; \
-         foreign.tagName + ',' + owner(make('legend', foreign)) + ',' + \
+         foreign.localName + ',' + owner(make('legend', foreign)) + ',' + \
              owner(make('legend', make('fieldset', around, 'named')));"
     ));
     assert_eq!(out, "fieldset,null,named");
