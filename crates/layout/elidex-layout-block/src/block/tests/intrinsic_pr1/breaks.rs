@@ -3,14 +3,19 @@
 
 use super::indent::fixture;
 use super::*;
+use elidex_ecs::InlineFlowRun;
 use WhiteSpace::{NoWrap, Normal, Pre, PreLine, PreWrap};
 
 const MODES: [WhiteSpace; 5] = [Normal, NoWrap, Pre, PreWrap, PreLine];
 
+fn font(s: &mut ComputedStyle) {
+    s.font_family = vec!["Elidex Test Digits".into()];
+    s.font_size = 20.0;
+}
+
 fn div(fx: &mut Fx, white_space: WhiteSpace, indent: f32, text: &str) -> Entity {
     let d = fx.d_with(|s| {
-        s.font_family = vec!["Elidex Test Digits".into()];
-        s.font_size = 20.0;
+        font(s);
         s.white_space = white_space;
         s.text_indent.amount = px(indent);
     });
@@ -79,6 +84,55 @@ fn the_indent_is_added_to_the_first_piece_only() {
     );
 }
 
+/// The spaces at the end of a line do not count (CSS Text 3 §4.1.2 steps 3 and 4, §8.2), other
+/// space separators (§4.1) included. U+00A0 is none of them, and under `pre` every space counts.
+#[test]
+fn spaces_at_the_end_of_a_line_count_only_under_pre() {
+    let mut case = Case::new("end of a line");
+    let spaces = [" ", "\t", "\u{3000}", "\u{1680}", " \u{3000}"];
+    let hanging = [Normal, NoWrap, PreWrap, PreLine]
+        .into_iter()
+        .flat_map(|mode| spaces.map(|space| (mode, space, 20.0)));
+    let kept = MODES.map(|mode| (mode, "\u{a0}", 30.0));
+    for (mode, space, min) in hanging.chain(kept).chain([(Pre, " ", 30.0)]) {
+        let mut fx = fixture();
+        let d = div(&mut fx, mode, 0.0, &format!("AB{space}"));
+        case.eq1(&format!("{mode:?} AB{space:?}"), fx.measure(d).0, min);
+    }
+    case.done();
+}
+
+/// CSS Text 3 §8.1: `hanging` indents every line but the first. With the break taken, the lines
+/// are 10 and 40 + 10, so the min is 50. The one forced line is 20, and the max is not below the
+/// min. The width of a float asks for the max only.
+#[test]
+fn a_hanging_indent_on_a_later_piece_raises_both_sizes() {
+    let mut fx = fixture();
+    let parent = fx.d();
+    let d = fx.block(parent, |s| {
+        font(s);
+        s.text_indent.amount = px(40.0);
+        s.text_indent.hanging = true;
+        s.float = Float::Left;
+    });
+    fx.text(d, "日本");
+    let mut case = Case::new("hanging indent");
+    case.eq("both sizes", fx.measure(d), (50.0, 50.0));
+    fx.layout(parent, 100.0);
+    case.eq1("max only: the float", fx.width_of(d), 50.0);
+    case.done();
+}
+
+/// An inline box in `d` with this text.
+fn span(fx: &mut Fx, d: Entity, white_space: WhiteSpace, text: &str) -> Entity {
+    let mut style = crate::get_style(&fx.dom, d);
+    style.display = Display::Inline;
+    style.white_space = white_space;
+    let span = fx.el(Some(d), "span", style);
+    fx.text(span, text);
+    span
+}
+
 /// No line starts between the two items, so the last piece of one and the first of the other
 /// are together.
 #[test]
@@ -92,11 +146,7 @@ fn pieces_join_across_items_where_no_line_can_start() {
     ] {
         let mut fx = fixture();
         let d = div(&mut fx, NoWrap, 0.0, before);
-        let mut style = crate::get_style(&fx.dom, d);
-        style.display = Display::Inline;
-        style.white_space = Normal;
-        let span = fx.el(Some(d), "span", style);
-        fx.text(span, inner);
+        span(&mut fx, d, Normal, inner);
         fx.text(d, after);
         let what = format!("{before:?} {inner:?} {after:?}");
         case.eq(&what, fx.measure(d), (min, max));
@@ -104,61 +154,237 @@ fn pieces_join_across_items_where_no_line_can_start() {
     case.done();
 }
 
-/// The furthest end of a line of `d`, without the spaces at the end of the line.
+/// What counts of `text` where a line ends after it (CSS Text 3 §4.1.2 steps 3 and 4).
+fn kept(text: &str, white_space: WhiteSpace) -> &str {
+    if white_space == Pre {
+        text
+    } else {
+        text.trim_end_matches([' ', '\t', '\u{3000}'])
+    }
+}
+
+/// Where the content of a line ends: its last member of which something counts there. A line of
+/// white space alone ends where it starts.
+fn line_end(fx: &Fx, runs: &[InlineFlowRun]) -> f32 {
+    for run in runs.iter().rev() {
+        match run {
+            InlineFlowRun::Text { entity, text, .. } => {
+                let style = crate::get_style(&fx.dom, *entity);
+                let text = kept(text, style.white_space);
+                if text.is_empty() {
+                    continue;
+                }
+                let families: Vec<_> = style.font_family.iter().map(String::as_str).collect();
+                let params = TextMeasureParams {
+                    families: &families,
+                    font_size: style.font_size,
+                    weight: style.font_weight,
+                    style: elidex_text::FontStyle::Normal,
+                    letter_spacing: 0.0,
+                    word_spacing: 0.0,
+                };
+                let axis = ShapeAxis::Horizontal;
+                let measured = elidex_text::measure_on_axis(&fx.fonts, &params, text, axis);
+                return run.inline_start() + measured.unwrap().width;
+            }
+            InlineFlowRun::AtomicBox { entity, .. } => {
+                let layout = fx.dom.output::<LayoutBox>(*entity).expect("a LayoutBox");
+                return run.inline_start() + layout.margin_box().size.width;
+            }
+        }
+    }
+    runs.first().map_or(0.0, InlineFlowRun::inline_start)
+}
+
+/// The furthest end of a line of `d`, from the start of its content box.
 fn furthest_end(fx: &Fx, d: Entity) -> f32 {
-    let style = crate::get_style(&fx.dom, d);
-    let families: Vec<_> = style.font_family.iter().map(String::as_str).collect();
-    let params = TextMeasureParams {
-        families: &families,
-        font_size: style.font_size,
-        weight: style.font_weight,
-        style: elidex_text::FontStyle::Normal,
-        letter_spacing: 0.0,
-        word_spacing: 0.0,
-    };
-    let key = fx.dom.composed_children(d)[0];
-    let flow = fx.dom.output::<InlineFlow>(key).expect("lines");
-    let runs = flow.fragments[0].lines.iter().flat_map(|line| &line.runs);
-    runs.map(|run| {
-        let text = run.text().unwrap().trim_end_matches(' ');
-        run.inline_start()
-            + elidex_text::measure_on_axis(&fx.fonts, &params, text, ShapeAxis::Horizontal)
-                .unwrap()
-                .width
-    })
-    .fold(0.0, f32::max)
+    let start = fx.dom.output::<LayoutBox>(d).unwrap().content.origin.x;
+    let mut ends = Vec::new();
+    for child in fx.dom.composed_children(d) {
+        if let Some(flow) = fx.dom.output::<InlineFlow>(child) {
+            let lines = flow.fragments.iter().flat_map(|f| &f.lines);
+            ends.extend(lines.map(|line| line_end(fx, &line.runs) - start));
+        }
+    }
+    assert!(!ends.is_empty(), "lines");
+    ends.into_iter().fold(0.0, f32::max)
 }
 
 /// A box of its min-content width has no line that is wider, and a narrower box has one: the
 /// box could not be smaller without overflow.
+fn check_lines(case: &mut Case, what: &str, fx: &mut Fx, d: Entity) {
+    let outer = fx.measure(d).0;
+    let padding = fx.layout(d, outer).padding;
+    let min = outer - padding.left - padding.right;
+    let end = furthest_end(fx, d);
+    case.holds(&format!("{what} in {min}"), end, end <= min + 0.01);
+    fx.layout(d, 0.0);
+    case.eq1(&format!("{what} in 0"), furthest_end(fx, d), min);
+}
+
+const TEXTS: [&str; 13] = [
+    "日本語の文",
+    "日本。「東京」へ、行く",
+    "foo-bar baz",
+    "AB\u{a0}CD EF",
+    "http://a.example/b?c=d&e",
+    "一 二\n三四 5",
+    "か\u{3099}き ABC",
+    "AB\u{200b}CDE",
+    "  1234 語",
+    "AB\u{3000}日本",
+    "A(日本)B 100%",
+    "日本 AB\u{3000}",
+    "日 AB ",
+];
+
 #[test]
 fn the_min_content_width_is_the_smallest_that_holds_every_line() {
     let mut case = Case::new("min-content and lines");
-    for text in [
-        "日本語の文",
-        "日本。「東京」へ、行く",
-        "foo-bar baz",
-        "AB\u{a0}CD EF",
-        "http://a.example/b?c=d&e",
-        "一 二\n三四 5",
-        "か\u{3099}き ABC",
-        "AB\u{200b}CDE",
-        "  1234 語",
-        "AB\u{3000}日本",
-        "A(日本)B 100%",
-    ] {
+    for text in TEXTS {
         for white_space in MODES {
             for indent in [0.0, 5.0] {
                 let mut fx = fixture();
                 let d = div(&mut fx, white_space, indent, text);
-                let (min, _) = fx.measure(d);
                 let what = format!("{white_space:?} {indent} {text:?}");
-                fx.layout(d, min);
-                let end = furthest_end(&fx, d);
-                case.holds(&format!("{what} in {min}"), end, end <= min + 0.01);
-                fx.layout(d, 0.0);
-                case.eq1(&format!("{what} in 0"), furthest_end(&fx, d), min);
+                check_lines(&mut case, &what, &mut fx, d);
             }
+        }
+    }
+    case.done();
+}
+
+/// `(text-indent, each-line, hanging)`, CSS Text 3 §8.1.
+#[test]
+fn the_min_content_width_holds_every_line_of_each_kind_of_indent() {
+    let mut case = Case::new("indents and lines");
+    for text in TEXTS {
+        for white_space in MODES {
+            for (indent, each_line, hanging) in [
+                (-5.0, false, false),
+                (5.0, true, false),
+                (5.0, false, true),
+                (-5.0, false, true),
+                (5.0, true, true),
+            ] {
+                let mut fx = fixture();
+                let d = fx.d_with(|s| {
+                    font(s);
+                    s.white_space = white_space;
+                    s.text_indent.amount = px(indent);
+                    s.text_indent.each_line = each_line;
+                    s.text_indent.hanging = hanging;
+                });
+                fx.text(d, text);
+                let what = format!("{white_space:?} {indent} {each_line} {hanging} {text:?}");
+                check_lines(&mut case, &what, &mut fx, d);
+            }
+        }
+    }
+    case.done();
+}
+
+/// The space of `pre` counts at the end of the last line, so that line is 20 wide.
+#[test]
+fn the_min_content_width_holds_the_spaces_of_pre() {
+    let mut case = Case::new("pre after normal");
+    let mut fx = fixture();
+    let d = div(&mut fx, Normal, 0.0, "日本語");
+    span(&mut fx, d, Pre, "字 ");
+    case.eq1("min-content", fx.measure(d).0, 20.0);
+    check_lines(&mut case, "日本語 + pre 字", &mut fx, d);
+    case.done();
+}
+
+#[test]
+fn the_min_content_width_holds_a_run_of_white_space_between_texts() {
+    let mut case = Case::new("white space between texts");
+    for outer in [Normal, NoWrap] {
+        for inner in MODES {
+            for space in [" ", "\u{3000}"] {
+                let mut fx = fixture();
+                let d = div(&mut fx, outer, 0.0, "日本");
+                span(&mut fx, d, inner, space);
+                fx.text(d, "語字");
+                let what = format!("{outer:?} {inner:?} {space:?}");
+                check_lines(&mut case, &what, &mut fx, d);
+            }
+        }
+    }
+    case.done();
+}
+
+#[test]
+fn the_min_content_width_holds_an_atomic_between_texts() {
+    let mut case = Case::new("atomic between texts");
+    for white_space in MODES {
+        for (before, after) in [("日本", "語字"), ("AB ", " CD"), ("AB\u{3000}", "CD ")] {
+            let mut fx = fixture();
+            let d = div(&mut fx, white_space, 0.0, before);
+            fx.ib(d, 25.0);
+            fx.text(d, after);
+            let what = format!("{white_space:?} {before:?} {after:?}");
+            check_lines(&mut case, &what, &mut fx, d);
+        }
+    }
+    case.done();
+}
+
+#[test]
+fn the_min_content_width_of_a_padded_box_holds_every_line() {
+    let mut case = Case::new("padding");
+    for text in TEXTS {
+        let mut fx = fixture();
+        let d = fx.d_with(|s| {
+            font(s);
+            s.padding.left = px(3.0);
+            s.padding.right = px(4.0);
+        });
+        fx.text(d, text);
+        check_lines(&mut case, text, &mut fx, d);
+    }
+    case.done();
+}
+
+/// The measure counts the padding of an inline box and layout gives it no advance yet (PR-1b of
+/// the line-box plan), so the lines are not as wide as the box.
+#[test]
+fn the_min_content_width_holds_a_padded_inline_box() {
+    let mut case = Case::new("inline padding");
+    for white_space in MODES {
+        let mut fx = fixture();
+        let d = div(&mut fx, white_space, 0.0, "日本");
+        let inner = span(&mut fx, d, white_space, "語字 ");
+        let mut style = crate::get_style(&fx.dom, inner);
+        style.padding.left = px(3.0);
+        fx.dom.world_mut().insert_one(inner, style).unwrap();
+        let (min, _) = fx.measure(d);
+        fx.layout(d, min);
+        let end = furthest_end(&fx, d);
+        case.holds(&format!("{white_space:?} in {min}"), end, end <= min + 0.01);
+    }
+    case.done();
+}
+
+/// The float is narrower than each text, so the width is that of the text, below the float.
+#[test]
+fn the_min_content_width_holds_the_lines_beside_a_float() {
+    let mut case = Case::new("float");
+    for white_space in MODES {
+        for text in TEXTS {
+            let mut fx = fixture();
+            let d = fx.d_with(|s| {
+                font(s);
+                s.white_space = white_space;
+            });
+            fx.block(d, |s| {
+                s.float = Float::Left;
+                s.width = px(5.0);
+                s.height = px(10.0);
+            });
+            fx.text(d, text);
+            let what = format!("{white_space:?} {text:?}");
+            check_lines(&mut case, &what, &mut fx, d);
         }
     }
     case.done();
