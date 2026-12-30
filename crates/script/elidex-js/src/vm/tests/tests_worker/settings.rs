@@ -218,7 +218,7 @@ fn termination_during_script_fetch_precedes_first_evaluation() {
         let mut worker = spawn_worker(String::new(), move |ch, closing| {
             run_worker(
                 script,
-                outside,
+                &outside,
                 String::new(),
                 true,
                 CredentialsMode::SameOrigin,
@@ -281,7 +281,7 @@ fn termination_after_registration_precedes_script_evaluation() {
             resume.send(()).unwrap();
         });
         vm.inner
-            .run_initial_worker_script("globalThis.ran = true;", || {
+            .run_initial_worker_script(super::classic("globalThis.ran = true;"), || {
                 registered.send(()).unwrap();
                 acknowledged.recv().unwrap();
             })

@@ -138,6 +138,41 @@ fn auto_button_submit_listener_changes_override_but_keeps_entry() {
     }
 }
 
+/// HTML §4.10.22.3 steps 12 to 14: a button's `formaction` counts also if it is empty,
+/// and an empty action is the document's URL as the submit listeners left it.
+#[test]
+fn the_action_of_a_submission() {
+    const PUSH: &str = "history.pushState(null, '', '/moved/page?old=1')";
+    for (form, button, listener, expected) in [
+        ("action=/base", "formaction=''", "", "/dir/page?q=1"),
+        ("action=/base", "", "", "/base?q=1"),
+        ("", "", "", "/dir/page?q=1"),
+        ("action=''", "", PUSH, "/moved/page?q=1"),
+        ("action=/base", "formaction=''", PUSH, "/moved/page?q=1"),
+        ("action=next", "", PUSH, "/moved/next?q=1"),
+    ] {
+        let html = format!(
+            "<!doctype html><form id=f {form}><input name=q value=1>\
+             <button id=b {button}>go</button></form><div id=log></div>"
+        );
+        let page = base().join("/dir/page").unwrap();
+        let (mut state, _browser) = build_test_content_state_with_url(&html, page);
+        serve_page(&mut state, &base().join(expected).unwrap(), "<p>done</p>");
+        let network = std::rc::Rc::clone(&state.pipeline.network_handle);
+        click_button(
+            &mut state,
+            &format!("f.addEventListener('submit', function() {{ {listener} }});"),
+        );
+        let requests = network.drain_recorded_requests();
+        assert_eq!(requests.len(), 1, "{form} {button} {listener}");
+        assert_eq!(
+            &requests[0].url[url::Position::BeforePath..],
+            expected,
+            "{form} {button} {listener}"
+        );
+    }
+}
+
 /// HTML §4.10.18.3: a button's `form` attribute names its form owner, wherever the
 /// button is. A press submits or resets that form and no other.
 #[test]

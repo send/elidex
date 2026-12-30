@@ -464,6 +464,15 @@ pub struct FormControlState {
     pub indeterminate: bool,
 }
 
+/// Shared column lookup for layout, painting, hit testing and geometry.
+pub type ColumnSelection = elidex_ecs::column::ColumnSelection<FormControlState>;
+
+impl elidex_ecs::column::InlineControl for FormControlState {
+    fn is_atomic_inline(&self) -> bool {
+        !matches!(self.kind, FormControlKind::Output | FormControlKind::Hidden)
+    }
+}
+
 impl Default for FormControlState {
     fn default() -> Self {
         Self {

@@ -198,6 +198,7 @@ fn run_inline(
     }) = crate::prepare(dom, entity, Some(document), flags)
     {
         crate::ResolvedScript {
+            muted_errors: false,
             document,
             entity,
             result: crate::ScriptResult::Inline(text),

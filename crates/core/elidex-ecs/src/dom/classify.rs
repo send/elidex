@@ -8,6 +8,7 @@
 //! - kind: [`EcsDom::node_kind`], [`EcsDom::is_element`],
 //!   [`EcsDom::is_document_fragment`], [`EcsDom::is_document_type`]
 //! - namespace: [`EcsDom::namespace_of`], [`EcsDom::is_html_namespace`]
+//! - exact names: [`EcsDom::matches_element_name`]
 //! - HTML tag-name predicates: [`EcsDom::is_base_element`],
 //!   [`EcsDom::is_template_element`]
 //!
@@ -18,12 +19,61 @@
 //! (which `is_document_fragment` calls) and `has_tag` (a case-sensitive
 //! tag-name match, unlike the ASCII case-insensitive ones above).
 
+use elidex_plugin::DomString;
 use hecs::Entity;
 
 use super::EcsDom;
 use crate::components::{Namespace, NodeKind, TagType};
 
+/// Which parts of an element name to compare (DOM §4.9).
+/// All variants compare the local name exactly, without case folding.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ElementNameQuery<'a> {
+    /// An HTML element with this local name.
+    Html(&'a str),
+    /// An SVG element with this local name.
+    Svg(&'a str),
+    /// A MathML element with this local name.
+    MathMl(&'a str),
+    /// Exact namespace URI and local name, independent of prefix.
+    /// Borrow existing DOM strings here. For a known namespace and a
+    /// string literal, use the corresponding namespace variant directly.
+    /// None denotes the null namespace, never a wildcard.
+    Expanded(Option<&'a DomString>, &'a DomString),
+    /// The local spelling alone, in any namespace.
+    Local(&'a str),
+}
+
 impl EcsDom {
+    /// Match an element by name. Non-elements never match, even though
+    /// [`Self::namespace_of`] defaults to HTML for an absent component.
+    #[must_use]
+    pub fn matches_element_name(&self, entity: Entity, query: ElementNameQuery<'_>) -> bool {
+        if !self.is_element(entity) {
+            return false;
+        }
+        let matches_local = self.with_tag_name(entity, |tag| {
+            let Some(tag) = tag else { return false };
+            match query {
+                ElementNameQuery::Html(local)
+                | ElementNameQuery::Svg(local)
+                | ElementNameQuery::MathMl(local)
+                | ElementNameQuery::Local(local) => tag == local,
+                ElementNameQuery::Expanded(_, local) => local == tag,
+            }
+        });
+        matches_local
+            && match query {
+                ElementNameQuery::Html(_) => self.namespace_of(entity) == Namespace::Html,
+                ElementNameQuery::Svg(_) => self.namespace_of(entity) == Namespace::Svg,
+                ElementNameQuery::MathMl(_) => self.namespace_of(entity) == Namespace::MathMl,
+                ElementNameQuery::Expanded(uri, _) => {
+                    uri.is_some_and(|uri| uri == self.namespace_of(entity).uri())
+                }
+                ElementNameQuery::Local(_) => true,
+            }
+    }
+
     /// HTML tag-name predicate: returns `true` iff `entity` is an
     /// `<base>` element (HTML §4.2.3).  Used by event consumers (e.g.
     /// `BaseUrlMaintainer` in `elidex-dom-api`) to filter

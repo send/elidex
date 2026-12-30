@@ -443,10 +443,8 @@ impl FragmentTree {
                 && first.fragmentainer as usize + ids.len() == last.fragmentainer as usize + 1,
             "the fragments of a box are in successive columns of one container"
         );
-        let in_column = column
-            .and_then(|column| column.checked_sub(first.fragmentainer))
-            .and_then(|index| ids.get(index as usize));
-        Some(in_column.map_or(last, node)).filter(|node| node.container == container)
+        let id = crate::column::fragment_in_column_or_last(ids, first.fragmentainer, column);
+        Some(node(id)).filter(|node| node.container == container)
     }
 
     /// Whether `entity` is painted and hit in each of its fragments: whether one of its nodes is

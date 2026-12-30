@@ -367,3 +367,41 @@ fn request_origin_is_origin_not_url_with_path() {
     assert!(!serialised.contains("secret"));
     assert!(!serialised.contains("frag"));
 }
+
+#[test]
+fn classic_script_response_classification() {
+    let a = url::Url::parse("https://example.test/a").unwrap();
+    let b = url::Url::parse("https://other.test/b").unwrap();
+    let origin = SecurityOrigin::from_url(&a);
+    let mut response = Response {
+        status: 200,
+        status_message: std::borrow::Cow::Borrowed(&[]),
+        headers: vec![],
+        body: bytes::Bytes::new(),
+        url: a.clone(),
+        version: HttpVersion::H1,
+        url_list: vec![a.clone()],
+        is_redirect_tainted: false,
+        encoded_size: None,
+    };
+    let mode = RequestMode::NoCors;
+    assert!(!response.is_cors_cross_origin(&origin, &a, mode));
+    assert!(response.is_cors_cross_origin(&SecurityOrigin::opaque(), &a, mode));
+    assert!(response.is_cors_cross_origin(&origin, &b, mode));
+    response.url = b.clone();
+    assert!(response.is_cors_cross_origin(&origin, &a, mode));
+    assert!(response.is_cors_cross_origin(&origin, &b, mode));
+    for other in [
+        RequestMode::Cors,
+        RequestMode::SameOrigin,
+        RequestMode::Navigate,
+    ] {
+        assert!(!response.is_cors_cross_origin(&origin, &b, other));
+    }
+    response.url = a.clone();
+    response.url_list.extend([b, a.clone()]);
+    assert!(response.is_cors_cross_origin(&origin, &a, mode));
+    response.url = url::Url::parse("data:text/javascript,42").unwrap();
+    response.url_list = vec![response.url.clone()];
+    assert!(!response.is_cors_cross_origin(&origin, &response.url, mode));
+}
