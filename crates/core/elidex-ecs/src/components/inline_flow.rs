@@ -247,5 +247,5 @@ pub struct ColumnFlowSlice {
     pub laid_out: Vec<Entity>,
 }
 
-/// Logical starts on one line. A single wrapped span needs no allocation here.
-pub type InlineBoxStarts = smallvec::SmallVec<[InlineBoxStart; 1]>;
+/// Logical starts on one line. A wrapped span or a pair of siblings needs no allocation here.
+pub type InlineBoxStarts = smallvec::SmallVec<[InlineBoxStart; 2]>;

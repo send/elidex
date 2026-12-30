@@ -791,22 +791,25 @@ fn box_starts_only_use_the_column_that_kept_the_geometry() {
     let container = elem(&mut dom, "div");
     let block = elem(&mut dom, "p");
     let mark = elem(&mut dom, "mark");
-    let column = || crate::fill::ColumnFragment {
+    let earlier = elem(&mut dom, "i");
+    let column = |owners: &[Entity]| crate::fill::ColumnFragment {
         box_snapshots: vec![crate::fill::FragmentSnapshot {
             entity: block,
             first_child: None,
             box_fragment: (&LayoutBox::default()).into(),
             flow: ColumnFlowSlice {
-                laid_out: vec![mark],
+                laid_out: owners.to_vec(),
                 flow_groups: vec![(
                     mark,
                     vec![InlineFlowLine {
-                        boxes: vec![InlineBoxStart {
-                            element: mark,
-                            fragment: 0,
-                            before_run: 0,
-                        }]
-                        .into(),
+                        boxes: owners
+                            .iter()
+                            .map(|&element| InlineBoxStart {
+                                element,
+                                fragment: 0,
+                                before_run: 0,
+                            })
+                            .collect(),
                         block_start: 0.,
                         block_size: 12.,
                         justify_word_spacing: 0.,
@@ -818,8 +821,16 @@ fn box_starts_only_use_the_column_that_kept_the_geometry() {
         overflows: false,
         extent: None,
     };
-    crate::commit_columns(&mut dom, container, &[column(), column()], 0);
+    crate::commit_columns(
+        &mut dom,
+        container,
+        &[column(&[earlier, mark]), column(&[mark])],
+        0,
+    );
     let flow = dom.output::<InlineFlow>(mark).unwrap();
-    assert!(flow.fragments[0].lines[0].boxes.is_empty());
+    let first = &flow.fragments[0].lines[0].boxes;
+    assert_eq!(first.len(), 1);
+    assert_eq!(first[0].element, earlier);
+    assert_eq!(flow.fragments[1].lines[0].boxes.len(), 1);
     assert_eq!(flow.fragments[1].lines[0].boxes[0].element, mark);
 }

@@ -178,7 +178,7 @@ fn emit_legacy_run(ctx: &mut PaintContext, parent: Entity, run: &[Entity]) {
     };
 
     let mut content = LegacyContent::default();
-    collect_styled_inline_text(ctx.dom, parent, run, &parent_style, 0, &mut content);
+    collect_styled_inline_text(ctx.dom, parent, run, &parent_style, 0, true, &mut content);
     let segments = content.segments;
     let collapsed = collapse_segments(&segments, parent_style.white_space);
     if collapsed.is_empty() && content.boxes.is_empty() {
@@ -276,6 +276,7 @@ fn collect_styled_inline_text(
     entities: &[Entity],
     parent_style: &ComputedStyle,
     depth: u32,
+    layers_reach: bool,
     content: &mut LegacyContent,
 ) {
     if depth >= MAX_INLINE_DEPTH {
@@ -283,13 +284,12 @@ fn collect_styled_inline_text(
     }
 
     for &entity in entities {
-        // Positioned descendants paint in their own stacking order (CSS 2 Appendix E).
-        if elidex_layout_block::paint_order::is_positioned(dom, entity) {
-            continue;
-        }
-        // Check for display: none on elements.
         if let Ok(style) = dom.world().get::<&ComputedStyle>(entity) {
-            if style.display == Display::None {
+            // A static inline stacking context is composited as part of the run.
+            // Its descendants have no separate layer walk, so keep their text here.
+            if style.display == Display::None
+                || (layers_reach && style.position != elidex_plugin::Position::Static)
+            {
                 continue;
             }
             // visibility: hidden — skip text but recurse children
@@ -320,7 +320,9 @@ fn collect_styled_inline_text(
             }
             // Inline element: use this element's style for its children.
             let children = elidex_layout_block::helpers::box_children(dom, entity);
-            collect_styled_inline_text(dom, entity, &children, &style, depth + 1, content);
+            let descend = layers_reach
+                && elidex_layout_block::paint_order::layers_descend_through(dom, entity, &style);
+            collect_styled_inline_text(dom, entity, &children, &style, depth + 1, descend, content);
             continue;
         }
 

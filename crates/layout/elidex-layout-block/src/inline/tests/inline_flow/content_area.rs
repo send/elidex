@@ -186,6 +186,10 @@ fn box_starts_follow_the_elements_own_fragments_in_logical_order() {
     let flow = dom.world().get::<&InlineFlow>(first).unwrap();
     let line = &flow.fragments[0].lines[0];
     assert_eq!(line.boxes.len(), 2);
+    assert!(
+        !line.boxes.spilled(),
+        "two sibling starts allocated on the heap"
+    );
     assert_eq!(line.boxes[0].before_run, 0);
     assert_eq!(line.boxes[1].before_run, line.runs.len() - 1);
     assert!(line.boxes.iter().all(|start| start.fragment == 0));

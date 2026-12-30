@@ -63,8 +63,7 @@ pub fn collect_sc_participants(
             continue;
         }
 
-        let is_sc = style
-            .creates_stacking_context(|| crate::helpers::transformable_box(dom, child, &style));
+        let descend = layers_descend_through(dom, child, &style);
         if style.position == Position::Static {
             // Non-positioned
             if style.float != Float::None {
@@ -73,10 +72,10 @@ pub fn collect_sc_participants(
                 layers.in_flow_blocks.push(child);
             }
             // Bubble up through non-SC static elements.
-            if !is_sc {
+            if descend {
                 bubble_up(dom, child, style.display, &mut layers, 0);
             }
-        } else if is_sc {
+        } else if !descend {
             classify_by_z(&style, child, &mut layers);
         } else {
             // z-index: auto → Layer 6
@@ -166,17 +165,16 @@ fn bubble_children(
             bubble_up(dom, child, style.display, layers, depth + 1);
             continue;
         }
-        let is_sc = style
-            .creates_stacking_context(|| crate::helpers::transformable_box(dom, child, &style));
+        let descend = layers_descend_through(dom, child, &style);
         if style.position != Position::Static {
-            if is_sc {
+            if !descend {
                 classify_by_z(&style, child, layers);
                 // SC isolates — don't descend further.
             } else {
                 layers.layer6.push(child);
                 bubble_up(dom, child, style.display, layers, depth + 1);
             }
-        } else if !is_sc {
+        } else if descend {
             bubble_up(dom, child, style.display, layers, depth + 1);
         }
     }
@@ -189,10 +187,20 @@ fn get_z_index(dom: &EcsDom, entity: Entity) -> i32 {
         .unwrap_or(0)
 }
 
+/// Whether the enclosing stacking context collects positioned descendants
+/// through this box (CSS 2 Appendix E). A boxless element cannot isolate them.
+#[must_use]
+pub fn layers_descend_through(dom: &EcsDom, entity: Entity, style: &ComputedStyle) -> bool {
+    style.display == Display::Contents
+        || !style.creates_stacking_context(|| crate::helpers::transformable_box(dom, entity, style))
+}
+
 /// Check if an entity is positioned (CSS `position` is not `static`).
 #[must_use]
 pub fn is_positioned(dom: &EcsDom, entity: Entity) -> bool {
-    try_get_style(dom, entity).is_some_and(|s| s.position != Position::Static)
+    dom.world()
+        .get::<&ComputedStyle>(entity)
+        .is_ok_and(|s| s.position != Position::Static)
 }
 
 /// Check if an entity is a float.
