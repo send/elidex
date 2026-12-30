@@ -100,7 +100,7 @@ impl PipelineResult {
             &self.dom,
             &self.font_db,
             self.caret_visible,
-            self.scroll_offset,
+            self.scroll_offset(),
         );
         self.display_list = Arc::new(list);
         if self.backgrounds.is_some() {
@@ -165,7 +165,7 @@ impl PipelineResult {
             &self.dom,
             &self.font_db,
             self.caret_visible,
-            self.scroll_offset,
+            self.scroll_offset(),
         ))
     }
 }
