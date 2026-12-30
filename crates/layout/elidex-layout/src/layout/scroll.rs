@@ -39,12 +39,13 @@ impl Path {
         }
     }
 
-    fn include(self, areas: &mut [Area], rect: Rect) {
+    fn include(self, areas: &mut [Area], rect: Rect, transformed: bool) {
         let port = areas[self.area].port;
         if rect.size.width > 0.
             && rect.size.height > 0.
-            && rect.right() > port.origin.x
-            && rect.bottom() > port.origin.y
+            // A transform can move an otherwise unreachable box back into view.
+            // Retain its unprojected far edges until projection is available.
+            && (transformed || (rect.right() > port.origin.x && rect.bottom() > port.origin.y))
         {
             self.add(areas, rect.right(), rect.bottom());
         }
@@ -58,6 +59,7 @@ struct Parents {
     fixed: Path,
     items: bool,
     vertical: bool,
+    transformed: bool,
 }
 
 impl Parents {
@@ -81,6 +83,7 @@ impl Parents {
         let (Some(s), Some(lb)) = (style, dom.output::<LayoutBox>(node)) else {
             return Some(self);
         };
+        self.transformed |= s.has_transform || s.has_perspective;
         let mut path = match s.position {
             Position::Absolute => self.absolute,
             Position::Fixed => self.fixed,
@@ -88,12 +91,19 @@ impl Parents {
                 // CSS Overflow 3 §3.3 only requires margins on flex/grid items.
                 // Negative margins must not subtract from the border box.
                 if self.items {
-                    self.flow.include(areas, lb.margin_box());
+                    self.flow.include(areas, lb.margin_box(), self.transformed);
                 }
                 self.flow
             }
         };
-        path.include(areas, lb.border_box());
+        let split = dom.fragment_tree().fragments_for(node).nth(1).is_some();
+        if split {
+            for fragment in dom.fragment_tree().fragments_for(node) {
+                path.include(areas, fragment.border_box(), self.transformed);
+            }
+        } else {
+            path.include(areas, lb.border_box(), self.transformed);
+        }
         self.items = matches!(
             s.display,
             Display::Flex | Display::InlineFlex | Display::Grid | Display::InlineGrid
@@ -107,9 +117,7 @@ impl Parents {
             _ => axis,
         });
         // A clipped axis cannot extend the border already included above.
-        if axes.iter().any(|o| o.is_scroll_container())
-            && dom.fragment_tree().fragments_for(node).nth(1).is_none()
-        {
+        if axes.iter().any(|o| o.is_scroll_container()) && !split {
             path = Path {
                 area: areas.len(),
                 clip_x: !axes[0].is_scroll_container(),

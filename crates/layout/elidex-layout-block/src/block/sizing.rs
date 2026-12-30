@@ -1,7 +1,7 @@
 //! Box sizing shared by normal flow and grid item layout.
 
 use elidex_ecs::{EcsDom, Entity};
-use elidex_plugin::{BoxSizing, ComputedStyle, Dimension, Display, EdgeSizes, Size};
+use elidex_plugin::{BoxSizing, ComputedStyle, Dimension, Display, EdgeSizes, Overflow, Size};
 
 use crate::{
     adjust_min_max_for_border_box, clamp_min_max, resolve_min_max, LayoutInput, UsedAssignment,
@@ -117,18 +117,21 @@ impl<'a> AxisSizing<'a> {
     }
 }
 
-/// Size `child` while the cell that is its parent is measured at `auto`: "descendants of table
-/// cells whose height depends on percentages of their parent cell's height" are `auto`, or 0 if
-/// they are scroll containers and not replaced (CSS Tables 3 §3.10.2). `auto` follows from the
-/// basis in `input`; the 0 is assigned here, within the limits of the child. A table is no
-/// scroll container (§3.6.1).
+// CSS Tables 3 §3.10.2. Hidden behaves like visible for cell measurement.
+fn zero_percentage_during_cell_measurement(overflow: Overflow) -> bool {
+    matches!(overflow, Overflow::Scroll | Overflow::Auto)
+}
+
+/// Measure a non-replaced child with a percentage height as auto or zero,
+/// subject to its own limits (CSS Tables 3 §3.10.2).
 pub fn size_child_of_measured_cell(
     dom: &EcsDom,
     child: Entity,
     style: &ComputedStyle,
     input: &mut LayoutInput<'_>,
 ) {
-    if !(style.overflow_x.allows_user_scroll() || style.overflow_y.allows_user_scroll())
+    if !(zero_percentage_during_cell_measurement(style.overflow_x)
+        || zero_percentage_during_cell_measurement(style.overflow_y))
         || matches!(style.display, Display::Table | Display::InlineTable)
         || crate::helpers::replaced_size(dom, child, None).is_some()
     {

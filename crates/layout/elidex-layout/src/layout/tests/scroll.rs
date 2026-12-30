@@ -333,3 +333,134 @@ fn a_box_that_stops_scrolling_loses_its_state() {
         assert!(!p.dom.world().satisfies::<&ScrollState>(area), "{change}");
     }
 }
+
+#[test]
+fn a_transform_can_bring_an_offscreen_box_back_into_view() {
+    for (parent, child, expected) in [
+        ("", "", 0.),
+        ("", "transform:translateX(150px)", 2100.),
+        ("transform:translateX(150px)", "", 2100.),
+    ] {
+        let mut p = Page::new();
+        let ancestor = p.add(p.body, parent);
+        p.add(
+            ancestor,
+            &format!(
+                "position:absolute;top:2000px;left:-100px;width:20px;\
+                 height:100px;background:red;{child}"
+            ),
+        );
+        p.layout();
+        assert_eq!(
+            screen_content_extent(&p.dom).height,
+            expected,
+            "{parent} / {child}"
+        );
+    }
+}
+
+#[test]
+fn a_short_last_column_does_not_hide_the_first_fragments_bottom() {
+    let mut p = Page::new();
+    let columns = p.add(
+        p.body,
+        "columns:2;column-fill:auto;column-gap:0;width:200px;height:100px",
+    );
+    let item = p.add(columns, "position:relative;top:200px");
+    for height in [50, 50, 20] {
+        p.add(item, &format!("width:0;height:{height}px"));
+    }
+    p.layout();
+    let bottoms: Vec<_> = p
+        .dom
+        .fragment_tree()
+        .fragments_for(item)
+        .map(|f| f.border_box().bottom())
+        .collect();
+    assert_eq!(bottoms, [300., 220.]);
+    assert_eq!(screen_content_extent(&p.dom).height, 300.);
+}
+
+#[test]
+fn direct_floats_and_grid_item_margins_reach_the_end_padding() {
+    for (display, css) in [
+        ("block", "float:left;width:10px;height:300px"),
+        ("grid", "height:250px;margin-bottom:50px"),
+    ] {
+        let mut p = Page::new();
+        let area = p.add(
+            p.body,
+            &format!("display:{display};height:100px;overflow:auto;padding-bottom:10px"),
+        );
+        p.add(area, css);
+        p.layout();
+        assert_eq!(state(&p, area).scroll_size.height, 310., "{display}");
+    }
+}
+
+#[test]
+fn a_line_counts_preserved_spaces_along_its_inline_axis() {
+    let fonts = FontDatabase::from_fixtures(
+        &[include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../text/elidex-shaping/tests/fixtures/latin.ttf"
+        ))],
+        "A ",
+    );
+    // latin.ttf advances both A and space by 0.5em horizontally and 1em vertically.
+    for (mode, ws, expected) in [
+        ("horizontal-tb", "normal", 40.),
+        ("horizontal-tb", "pre", 60.),
+        ("vertical-lr", "normal", 80.),
+        ("vertical-lr", "pre", 120.),
+    ] {
+        let mut p = Page::new();
+        let area = p.add(
+            p.body,
+            &format!(
+                "writing-mode:{mode};white-space:{ws};width:10px;height:10px;\
+                 overflow:auto;font:20px/20px serif"
+            ),
+        );
+        let text = p.dom.create_text_ownerless_fixture("AAAA  ");
+        assert!(p.dom.append_child(area, text));
+        p.resolve_styles();
+        layout_tree(&mut p.dom, Size::new(800., 600.), &fonts);
+        let size = state(&p, area).scroll_size;
+        let inline = if mode == "horizontal-tb" {
+            size.width
+        } else {
+            size.height
+        };
+        assert!(approx_eq(inline, expected), "{mode} {ws} {size:?}");
+    }
+}
+
+#[test]
+fn a_clipped_axis_has_no_range_or_offset() {
+    use elidex_plugin::Vector;
+    for (overflow, width, height) in [("clip scroll", 100., 500.), ("scroll clip", 400., 100.)] {
+        let mut p = Page::new();
+        let area = p.add(
+            p.body,
+            &format!("width:100px;height:100px;overflow:{overflow}"),
+        );
+        p.add(area, "width:400px;height:500px");
+        p.layout();
+        assert_eq!(
+            state(&p, area).scroll_size,
+            Size::new(width, height),
+            "{overflow}"
+        );
+        assert!(elidex_ecs::scroll_to(
+            &mut p.dom,
+            area,
+            Vector::new(500., 500.)
+        ));
+        assert_eq!(
+            state(&p, area).scroll_offset,
+            Vector::new(width - 100., height - 100.),
+            "{overflow}"
+        );
+    }
+}

@@ -749,7 +749,12 @@ impl LinePacker {
                 };
                 self.place_item(
                     line.full,
-                    line.trimmed,
+                    // CSS Text 3 §4.1.2: trailing spaces in pre do not hang.
+                    if run.white_space == elidex_plugin::WhiteSpace::Pre {
+                        line.full
+                    } else {
+                        line.trimmed
+                    },
                     advance,
                     run.entity,
                     run.box_element,
