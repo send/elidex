@@ -95,14 +95,14 @@ The algorithms are in the two form crates. The two setters of `vm/host/` call th
 
 ## §5. Tests
 
-| # | Test | On main |
+| # | Test | On Slice 1a |
 |---|---|---|
 | 1 | `getComputedStyle` of a sibling styled by `:checked +` is read, then `i.checked = true`, then read again in the same script; the same with `false`; a sibling in a shadow tree; `matches(':checked')` | stays |
 | 2 | The same for `indeterminate`; `switch` set and removed on such a check box; a `progress` with and without `value` | red |
-| 3 | Three radio buttons: `b.checked = true` unchecks `a`; two that are checked under two names get one name, then `b.checked = true` again and a click on `b`: `a` is unchecked, a style of a sibling of `a` that was read before is new, and no event fires | red in its second half |
+| 3 | Three radio buttons: `b.checked = true` unchecks `a`; two that are checked under two names get one name, then `b.checked = true` again and a click on `b`: `a` is unchecked, a style of a sibling of `a` that was read before is new, and no event fires | red in the click |
 | 4 | `a` is required and checked, `b.checked = true`: the form is valid and `requestSubmit()` sends it | stays |
-| 5 | `form.reset()`: `:indeterminate` stays; of two default radio buttons of a group the last is checked | stays |
-| 6 | A click on an indeterminate check box, on its label, and Space: `:indeterminate` and `indeterminate` are false afterwards; a listener of that click reads the values as on main; a prevented click changes neither | red in `indeterminate` afterwards |
+| 5 | `form.reset()`: `:indeterminate` stays; of two default radio buttons of a group the last is checked | red in `:indeterminate` |
+| 6 | A click on an indeterminate check box, on its label, and Space: `:indeterminate` and `indeterminate` are false afterwards; a listener of that click reads the values as before; a prevented click changes neither | red in `indeterminate` afterwards |
 | 7 | A click and the arrow keys change the style of a sibling | stays |
 | 8 | A clone keeps both values and matches so, also while it is not in a document; an SVG `input`, `progress` and `option` match neither (elements made in Rust with their namespace) | stays |
 | 9 | Between two frames, a write of `indeterminate`: a second pass runs. Layout runs if the style of an element changes, also only by a color, and is kept if none does. A write of the same value runs no pass | the first part is red |

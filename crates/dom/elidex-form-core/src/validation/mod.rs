@@ -31,12 +31,9 @@ pub fn is_constraint_validation_candidate(
     if matches!(state.kind, FormControlKind::Hidden) {
         return false;
     }
-    // Readonly bars constraint validation only for kinds where the
-    // attribute applies (text-editable controls + number/date/
-    // datetime-local) — checkbox/radio/range/file/etc still validate
-    // even with `readonly` set, because the attribute has no effect
-    // on them.
-    if state.readonly && state.kind.readonly_applies() {
+    // HTML §4.10.5.3.3 bars every input with `readonly`, also of a type to
+    // which the attribute does not apply; §4.10.11 bars such a textarea.
+    if state.readonly && (dom.has_tag(entity, "input") || state.kind.readonly_applies()) {
         return false;
     }
     !crate::is_fieldset_disabled(entity, dom)

@@ -48,7 +48,7 @@ pub use label::{
     ensure_label_index, find_label_target, is_label, is_labelable_element, labels_for_control,
     resolve_label_for,
 };
-pub use radio_group::find_radio_group_scoped;
+pub use radio_group::{checked_radio_group_members, find_radio_group_scoped};
 pub use reflect::{
     input_visible_size, parse_nonnegative_integer, parse_positive_with_fallback,
     reflected_nonnegative, MAX_PATTERN_LENGTH,
@@ -190,9 +190,9 @@ impl FormControlKind {
     /// type-specific input subtypes that accept user editing (`number`,
     /// `date`, `datetime-local`, `time`, `week`, `month`).  For
     /// non-applicable kinds (`checkbox`, `radio`, `range`, `color`,
-    /// `file`, `hidden`, button-typed) the attribute exists but has
-    /// no effect — including for the constraint-validation barring
-    /// rule.
+    /// `file`, `hidden`, button-typed) the attribute does not make the
+    /// control immutable, but it still bars an input from constraint
+    /// validation (`is_constraint_validation_candidate`).
     #[must_use]
     pub fn readonly_applies(self) -> bool {
         matches!(

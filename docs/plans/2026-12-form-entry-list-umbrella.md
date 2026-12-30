@@ -182,7 +182,7 @@ step 7 で script が走ること (EVENT)、flag の置き場所 (FLAG)、発火
   Slice 1d が行う。Slice 1d は、`:disabled` / `:enabled`、step 5.1 の読み手、constraint validation の候補の判定
   (`is_constraint_validation_candidate`) を 1 つの PR で替え、その時点で在る送信の algorithm の読み手 (`fe3` / `fe5` の
   着地したもの) も同じ PR で替える。
-  **順序の辺は `fe1` → Slice 1d の 1 本**。逆の辺 (Slice 1 → `fe1`) は無い。
+  **順序の辺は `fe1` → Slice 1d と `fe1` → Slice 1e の 2 本**。逆の辺 (Slice 1 → `fe1`) は無い。
   理由: 入れ子の form と `form` 属性の在る頁では、base の列挙は owner を問わずに子孫を集めるので、除外の読みを
   先に替えると、除外で隠れていた他の owner の control が entry に入る。owner ごとの 1 回の列挙 (`fe1`) が先に要る。
   保つ条件は 2 つ: (i) step 5.1 と候補の判定は同じ PR で同じ述語に替える (entry は入るが validation を通らない
@@ -194,7 +194,7 @@ step 7 で script が走ること (EVENT)、flag の置き場所 (FLAG)、発火
   「form の子孫のうち owner がその form のもの」を使い、検証は全部の子孫を見る。`fe1` の owner ごとの列挙がこの 2 つを置き換え、
   外から `form` 属性で付いた control を加える。全部の失敗を確定してから `invalid` を発火することも、その列挙の上で行う。
   **Slice 1e (radio の組の規則の残り半分) はここの後**: required でない組の仲間も不足にする。owner ごとの列挙、検証の対象の判定
-  (`readonly` の input、`datalist` の中)、entry list の 3 つを同じ PR で揃える。組は owner ごとの列を name で分けて 1 回で数える。
+  (`datalist` の中)、entry list の 3 つを同じ PR で揃える。組は owner ごとの列を name で分けて 1 回で数える。
   **本 memo のほかの節に、Slice 1 が `fe1` より先に着地する、`fe1` の時点で述語が在る、`fe1` / `fe3` の cell が
   fieldset の disabled を外した後の答えを pin する、と書いた所が在れば、本決定が勝つ**: それらの cell は Slice 1d の
   試験になる。
@@ -1092,7 +1092,7 @@ transformation を slice `fe7` に出したが、これも軸にしない (reset
 | WRAP × PRED | 交点なし (同じ機構)。form の外の textarea (`form` 属性) も `form_owned_controls` の列挙から同じ step 5.10 の枝に届き、同じ transformation が掛かる。transformation は submit button の述語も form owner も読まない | — (列挙は `fe1-external-select-textarea`、枝は `fe7-textarea-wrap-hard` が守る) |
 | WRAP × FLAG / NAV / reset | 交点なし。marker も予約も読まない。reset は raw value を戻すだけで、transformation は保存した状態を持たない | — |
 
-umbrella の外との交点。順序の辺は 3 つ置く: `fe1` → reconciliation の umbrella の Slice 1d (Q1-g) と、`fe4b` の前提の 2 つ
+umbrella の外との交点。順序の辺は 4 つ置く: `fe1` → reconciliation の umbrella の Slice 1d と Slice 1e (Q1-g)、`fe4b` の前提の 2 つ
 (R1.9、PM 1871。表の最後の 2 行)。ほかの行は辺を置かない (先に着地した方が作り、後の方が合わせる)。Slice 1 との組ごとの交点は、この表の後に分けて書く (R1.4):
 
 | 相手 | 交点 | 扱い |
@@ -1103,7 +1103,7 @@ umbrella の外との交点。順序の辺は 3 つ置く: `fe1` → reconciliat
 | `#11-form-owner-ecs-component` | 前向きの解決 | §1.6、Q1-e の契約 3 つ |
 | canonical-focus の A2c (`#11-vm-host-synthetic-dom-event-dispatch`、`dependency-order.md` X23 の左端) | A2c は VM の `focus()` が `focusing_steps` を走らせるために、「engine に依らない steps + VM の中の dispatch」と「shell の入口から engine の steps を呼ぶ道」を要る。`fe2` はその最初の実装 (VM が実装した sink を通して UA の event object を作り dispatch する)、`fe5` は「shell の入口 → `HostDriver` の入口 + bracket → VM の sink」を作る | architect r1 R-2。VM の中で UA の event を作って dispatch する道と、shell の入口から engine の steps を呼ぶ道は、`fe2` / `fe5` が作るものを A2c が使う (A2c が先に着地した場合は逆)。sink の trait は steps ごとに別でよい (`FormEventSink` と `FocusEventSink`)。揃えるのは VM の中の dispatch の道と shell からの入口の形で、focus 専用・form 専用の 2 つ目の形を作らない |
 | `#11-dom-text-code-unit-fidelity` の PR 1 (DOM-Codex。**#948 `87e08848` で着地済み**、R1.3 の L8。R1.2 までは未 merge の branch として書いていた) | その PR は `FormDataEntry.value` (`submit.rs:276`) と `FormControlState.value` (`elidex-form-core` `lib.rs:382`) を `elidex_plugin::DomString` に替えた。続く X38 V (#996 `e4a347f6`、base に在る。R1.4) が属性の値の共有 API を同じ型にした: `Attributes` の `get` は `Option<&DomString>`、`EcsDom::get_attribute` は `Option<DomString>`、`FormControlState.name` と `FormDataEntry.name` は `DomString`、`form_owner` と `FormSubmission::Dialog.result` は `Option<DomString>` (§8 M41)。`fe1` は同じ struct と同じ関数を書き換える | `EntryValue::String(elidex_plugin::DomString)` で書く (Q1-d)。step 5.10 の読みの出発点は base と同じ `fcs.api_value()` (`elidex-form-core` `text_value.rs`。textarea は `fe7` がそこに wrapping transformation を当てる、D15)。lossy な変換は base に在る名前の付いた 1 つ `DomString::to_scalar` だけを使い、新しい変換を作らない: base の `populate_form_data_from_form` は VM の文字列に intern する所で、name と value の両方にそれを呼んでいる (`form_data.rs:243-244`)。属性の値を読む所 (step 5.5 の name、step 5.7 の `value` 属性、step 5.9 の照合、`form` 属性と id の照合) は `DomString` のまま扱い、`to_scalar` を通した値を照合や書き戻しに使わない (X38 V の移行メモの規則)。`fe1` がこの関数を書き換える時に、code unit を保つ道 (textarea の `value` getter が使う `intern_utf16`) に替えられるかは `fe1` の plan が確かめる (§6 F16)。その PR は型のほかに 2 つを変えた (R1.2 の J25 を着地の事実に直した): reconciler が子の挿入・削除・text の変更で `sync_child_text` を呼び、textarea の値と default value を子の text に追従させる (§7.2 H14 の前提は無くなった)。option の値は `option_value_string` の 1 つから作り、option の表示の label を子の text / `label` 属性の変更で更新する (`refresh_ancestor_labels`)。step 5.6 / 5.10 が読む場所 (`fcs.options[]`、`fcs.value`) は変わっていないので、`fe1` の読み手の形は R1.2 と同じ |
-| form derived-state reconciliation (`docs/plans/2026-07-form-derived-state-reconciliation.md`、L3。Slice 0a / 0b は着地済み、Slice 1 は未着地: §8 M40) | disabled の pull の述語 `is_effectively_disabled` (planned) と、push / `fcs.disabled` の片づけ | Q1-g。**順序の辺: Slice 1 → `fe1`** (R1.3、L1)。述語を作るのも、step 5.1 の読み手 (その umbrella の §4.1 の `collect_control_entry` の行) と constraint validation の候補の判定 (`is_constraint_validation_candidate` の手書きの OR。同じ audit の `validation/mod.rs` の行) を `:disabled` と同じ PR で述語に替えるのも Slice 1 である (R1.4、PM 1767 (B): 候補の判定は、その umbrella の本文では Slice 2 の collapse。R1.3 は `fe3` が行うと書いていた)。`fe1` は新しい `collect_entry_list` で同じ述語の読みを保ち、`fe3` は候補の判定の関数に触れない。組ごとの交点と cell は下の表。その umbrella の本文の直し (§4.1 / §6 / §8 の行) は、本 umbrella が要る入力として §7.4 に書く |
+| form derived-state reconciliation (`docs/plans/2026-07-form-derived-state-reconciliation.md`、L3。Slice 0a / 0b は着地済み、Slice 1 は未着地: §8 M40) | disabled の pull の述語 `is_effectively_disabled` (planned) と、push / `fcs.disabled` の片づけ | Q1-g。**順序の辺: `fe1` → Slice 1d と Slice 1e** (Q1-g の決定)。述語を作るのも、step 5.1 の読み手 (その umbrella の §4.1 の `collect_control_entry` の行) と constraint validation の候補の判定 (`is_constraint_validation_candidate` の手書きの OR。同じ audit の `validation/mod.rs` の行) を `:disabled` と同じ PR で述語に替えるのも Slice 1 である (R1.4、PM 1767 (B): 候補の判定は、その umbrella の本文では Slice 2 の collapse。R1.3 は `fe3` が行うと書いていた)。`fe1` は新しい `collect_entry_list` で同じ述語の読みを保ち、`fe3` は候補の判定の関数に触れない。組ごとの交点と cell は下の表。その umbrella の本文の直し (§4.1 / §6 / §8 の行) は、本 umbrella が要る入力として §7.4 に書く |
 | `#11-ecs-component-write-capability` の program (L3。PM 1407 の裁定: 書き込みは component を定義する crate の意味のある操作を通し、最終形は可視性) と `#11-form-state-script-write-no-redraw` | 本 umbrella が足す 4 つの component (marker 3 つと `PlannedNavigation`) の single writer。`fe2r` / `fe5` が動かす reset の入口 (後者の slot が site に挙げる `form.reset()` の VM の経路) | R1.2、J21。4 つの型は elidex-form の外に公開しない (Q2-b): 裁定の最終形を最初から満たし、trip-wire の allowlist に行を足さない。検査は slice ごとの構造の cell (`fe2-marker-not-public`、`fe2r-single-marker-writer`、`fe4a-marker-not-public`、`fe4b-plan-not-public`) で、compile-fail で証明する形はその program が決めたものに後から合わせる (受け手は同 slot)。`FormControlState` の書き込みは本 umbrella では増えない: reset の書き手は `reset_form` (elidex-form) のままで、`fe2r` の後は VM host が、`fe5` の後は shell が、それを直接呼ばなくなる。版の合図 (`rev_version`) を足すのはその program で、本 umbrella は site の一覧を直す landing item を出す (§7.4 の `fe2r` / `fe5`) |
 | X35 の PR-2 / X36 の slice 2 (`dependency-order.md`、`docs/plans/2026-12-webcrypto-in-parallel-umbrella.md`、`docs/plans/2026-12-nested-document-visibility-changes.md`) | 文書ごとの task の持ち方 (`pending_tasks` の variant、破棄で document の task を捨てる) | Q4-c の 4。`fe4b` は variant を 1 つ足すだけで、queue も破棄の処理も足さない。X36 の slice 1 は #954 で着地済み: 文書の entity の component (`DocumentVisibility`、`NavigableDocument`) は `fe4a` の `is_fully_active` の置き場の第一候補 (Q4-h、§6 F5) |
 | `:dir()` (`elidex-css` の selector の照合。入れる単位はまだ無い。rendering、L1) と `dir` 属性の hint (`elidex-dom-compat` `presentational.rs:401` の `push_dir_attr`) | 要素の directionality の定義 (`fe6`)。読み手は 3 つ: step 5.11 (`elidex-form`)、`:dir()`、`dir` の hint | PM 1837 (architect の裁定 r1、`dependency-order.md` v58 の X42 の契約 (6))。**定義は 1 つ**で、置き場は 3 条件を満たす crate: (i) 3 つの読み手の全部から、依存の向きを逆にせずに届く (ii) algorithm の入力の型が見える (iii) engine に依らない。当てはめでは `elidex-form-core` (§7.3 Q-g)。`push_dir_attr` の `auto` の枝 (子孫の text を集めて最初の strong な文字を見る独自の実装) は、`fe6` の同じ PR で同じ定義を呼ぶ形に替える。`:dir()` を入れる単位は定義を持たず、これを呼ぶ。辺は無い (`:dir()` の単位がまだ無い) |
@@ -1715,12 +1715,10 @@ R1 で変えたのは 1 か所: R0 の `fe4` を `fe4a` と `fe4b` に割った 
 | `fe7` (R1.5、PM 1824 問1) | textarea の value: textarea wrapping transformation (HTML §4.10.11。定義は `elidex-form-core` に 1 つ) と、step 5.10 の textarea の枝をその value の読みに替えること。API value は変えない | D15 (slot は無い: PM 1767 (A)) | `fe1` | **可** (per-PR plan が §6 F15 の形 — LF を入れる位置、数える単位、`wrap` の状態の持ち方 — を確定した後。`fe6` と同じ形) |
 
 順序: `fe0` → `fe1` → `fe2` → `fe2r` → `fe3` → `fe4a` → `fe4b` → `fe5`。chain の外に `fe6` と `fe7` が在り、辺はそれぞれ
-`fe1` → `fe6`、`fe1` → `fe7` (R1.5) の 1 つずつである。umbrella の外からの辺が 3 つ在る:
-**`fe1` → reconciliation の umbrella の Slice 1d** (Q1-g) と、`fe4b` の前提の 2 つ (R1.9、下の表)。`fe4a` の merge も同じ 2 つの着地を待つ (R1.9a、下の段落)。`fe0` はこの辺に掛からないので、Slice 1 と並行に進められる。
-`fe1` の用意ができた時に Slice 1 が未着地なら、L3 が Slice 1 を先に着地させる。
-**この辺は architect の再提出の依存の順の入力である** (R1.4): `dependency-order.md` に載せる辺は「reconciliation の
-umbrella の Slice 1 (述語 + `:disabled` / `:enabled` + step 5.1 の読み手 + constraint validation の候補の判定、PM 1767 (B))
-→ `fe1`」の 1 つで、`fe3` の前提 (候補の判定が述語を読んでいる) は `fe1` → `fe2` → `fe3` の順を通じてこの辺が満たす。
+`fe1` → `fe6`、`fe1` → `fe7` (R1.5) の 1 つずつである。umbrella の外との辺が 4 つ在る:
+**`fe1` → reconciliation の umbrella の Slice 1d と Slice 1e** (Q1-g)、`fe4b` の前提の 2 つ (R1.9、下の表)。`fe4a` の merge も同じ 2 つの着地を待つ (R1.9a、下の段落)。`fe0` はこの辺に掛からないので、Slice 1 と並行に進められる。
+**この辺は architect の再提出の依存の順の入力である** (R1.4): `dependency-order.md` に載せる辺は `fe1` → Slice 1d と
+`fe1` → Slice 1e の 2 つである。
 Slice 1 の後ろに在るその umbrella の Slice 2 / 5 と本 umbrella の間に辺は無い。select の作業の単位 (Q1-h の受け手) との間にも
 辺は足さない: その単位は PM 1774 で本 umbrella と Slice 1 の後に置かれている (§2 の外との交点)。技術の辺としては `fe1` → select の
 単位が在る (その単位が書き換えるのは `fe1` が作る `collect_entry_list` の select の所)。`dependency-order.md` の X42 はその

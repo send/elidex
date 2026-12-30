@@ -129,6 +129,25 @@ fn a_checked_radio_satisfies_the_required_ones() {
     assert_eq!(out, "false:a|true:|true:|true:");
 }
 
+// HTML §4.10.5.3.3: `readonly` bars a radio button although it does not apply to
+// it. Choosing another one and clearing that leaves nothing that stops the form;
+// without `readonly` the required one does.
+#[test]
+fn a_required_readonly_radio_does_not_stop_the_form() {
+    let out = run("var form = document.createElement('form'); \
+         function radio() { \
+             var r = document.createElement('input'); \
+             r.type = 'radio'; r.name = 'g'; form.appendChild(r); return r; \
+         } \
+         var a = radio(), b = radio(); \
+         a.required = a.checked = true; a.setAttribute('readonly', ''); \
+         b.checked = true; b.checked = false; \
+         var out = [a.checked, a.willValidate, form.checkValidity()]; \
+         a.removeAttribute('readonly'); \
+         out.concat(a.willValidate, form.checkValidity()).join();");
+    assert_eq!(out, "false,false,true,true,false");
+}
+
 // HTML §4.10.5 attribute change steps 2 and the cloning steps: the `checked`
 // attribute moves the checkedness until a script or the user has set it.
 #[test]
@@ -174,4 +193,21 @@ fn a_reset_leaves_the_radio_of_another_form_alone() {
          a.reset(); \
          before.concat(x.checked, y.checked).join();");
     assert_eq!(out, "false,true,false,true");
+}
+
+// HTML §4.10.18.3: a parsed `form` attribute names the owner of every control, so a
+// reset of that form reaches a control that has a nearer form around it.
+#[test]
+fn a_reset_reaches_a_control_that_names_the_form_when_it_is_parsed() {
+    let out = run("var d = document.createElement('div'); \
+         document.body.appendChild(d); \
+         d.innerHTML = '<form id=A><textarea form=A>x</textarea>' \
+             + '<output form=A>1</output></form>'; \
+         var a = d.firstChild, text = a.firstChild, output = a.lastChild; \
+         var inner = document.createElement('form'); \
+         a.appendChild(inner); inner.appendChild(text); inner.appendChild(output); \
+         text.value = 'y'; output.value = '2'; \
+         inner.reset(); var out = [text.value, output.value]; \
+         a.reset(); out.concat(text.value, output.value).join();");
+    assert_eq!(out, "y,2,x,1");
 }

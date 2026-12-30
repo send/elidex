@@ -1,9 +1,7 @@
 //! The form owner of a control (HTML §4.10.18.3).
 
-use elidex_ecs::{EcsDom, Entity};
+use elidex_ecs::{Attributes, EcsDom, Entity};
 use elidex_plugin::DomString;
-
-use crate::FormControlState;
 
 /// Resolve the form owner of a form control.
 ///
@@ -17,9 +15,9 @@ use crate::FormControlState;
 pub fn resolve_form_owner(dom: &EcsDom, entity: Entity) -> Option<Entity> {
     let form_attr = dom
         .world()
-        .get::<&FormControlState>(entity)
+        .get::<&Attributes>(entity)
         .ok()
-        .and_then(|fcs| fcs.form_owner.clone());
+        .and_then(|attrs| attrs.get("form").cloned());
 
     match form_attr {
         Some(form_id) if dom.is_connected(entity) => find_form_by_id(dom, entity, form_id),
@@ -49,7 +47,29 @@ pub fn find_form_ancestor(dom: &EcsDom, entity: Entity) -> Option<Entity> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use elidex_ecs::Attributes;
+
+    #[test]
+    fn the_form_attribute_names_the_owner_of_each_control() {
+        for tag in [
+            "input", "button", "textarea", "select", "output", "fieldset",
+        ] {
+            let mut dom = EcsDom::new();
+            let doc = dom.create_document_root();
+            let mut element = |parent, tag: &str, name: &str, value: &str| {
+                let mut attrs = Attributes::default();
+                attrs.set(name, value);
+                let element = dom.create_element_ownerless_fixture(tag, attrs);
+                assert!(dom.append_child(parent, element));
+                element
+            };
+            let outer = element(doc, "form", "id", "outer");
+            let inner = element(outer, "form", "id", "inner");
+            let control = element(inner, tag, "form", "outer");
+            let plain = element(inner, tag, "name", "outer");
+            assert_eq!(resolve_form_owner(&dom, control), Some(outer), "{tag}");
+            assert_eq!(resolve_form_owner(&dom, plain), Some(inner), "{tag}");
+        }
+    }
 
     #[test]
     fn a_form_far_above_is_found() {

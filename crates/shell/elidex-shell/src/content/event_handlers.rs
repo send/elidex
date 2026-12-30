@@ -865,6 +865,10 @@ pub(super) fn try_route_click_to_iframe(
                     if event_type == "auxclick" {
                         event.cancelable = false;
                     }
+                    if event_type == "click" {
+                        let dom = &mut iframe.pipeline.dom;
+                        elidex_form::click_dirties_checkedness(dom, hit.entity);
+                    }
                     event.payload = elidex_plugin::EventPayload::Mouse(mouse_init.clone());
                     let prevented = iframe.pipeline.dispatch_event(&mut event);
                     if event_type == "mousedown"

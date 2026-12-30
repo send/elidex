@@ -27,26 +27,49 @@ pub fn find_radio_group_scoped(dom: &EcsDom, radio: Entity) -> Vec<Entity> {
     else {
         return Vec::new();
     };
-    let mut group = other_members(dom, radio, &name);
+    let mut group = other_members(dom, radio, &name, |_| true);
     group.push(radio);
     // Sort by tree order (pre-order traversal) for consistent DOM-order traversal.
     group.sort_by(|a, b| dom.tree_order_cmp(*a, *b));
     group
 }
 
+/// The checked members of the radio button group of `radio` other than `radio`,
+/// if `radio` is a checked radio button, in no particular order: the ones that
+/// HTML §4.10.5.1.16 unchecks.
+#[must_use]
+pub fn checked_radio_group_members(dom: &EcsDom, radio: Entity) -> Vec<Entity> {
+    let name = dom
+        .world()
+        .get::<&FormControlState>(radio)
+        .ok()
+        .filter(|fcs| fcs.kind == FormControlKind::Radio && fcs.checked)
+        .map(|fcs| fcs.name.clone());
+    name.map_or_else(Vec::new, |name| {
+        other_members(dom, radio, &name, |fcs| fcs.checked)
+    })
+}
+
 /// The members of the radio button group of `radio`, whose name is `name`,
-/// other than `radio`, in no particular order.
-fn other_members(dom: &EcsDom, radio: Entity, name: &DomString) -> Vec<Entity> {
+/// other than `radio`, whose state passes `wanted`, in no particular order.
+fn other_members(
+    dom: &EcsDom,
+    radio: Entity,
+    name: &DomString,
+    wanted: impl Fn(&FormControlState) -> bool,
+) -> Vec<Entity> {
     if name.is_empty() {
         return Vec::new();
     }
-    // Collect candidates matching kind + name first, then filter by tree and
+    // Collect candidates by their own state first, then filter by tree and
     // form owner.
     let candidates: Vec<Entity> = dom
         .world()
         .query::<(Entity, &FormControlState)>()
         .iter()
-        .filter(|(e, fcs)| *e != radio && fcs.kind == FormControlKind::Radio && fcs.name == *name)
+        .filter(|(e, fcs)| {
+            *e != radio && fcs.kind == FormControlKind::Radio && fcs.name == *name && wanted(fcs)
+        })
         .map(|(e, _)| e)
         .collect();
     if candidates.is_empty() {
@@ -69,13 +92,7 @@ fn other_members(dom: &EcsDom, radio: Entity, name: &DomString) -> Vec<Entity> {
 pub(crate) fn is_radio_missing(dom: &EcsDom, radio: Entity, state: &FormControlState) -> bool {
     state.required
         && !state.checked
-        && !other_members(dom, radio, &state.name)
-            .iter()
-            .any(|&member| {
-                dom.world()
-                    .get::<&FormControlState>(member)
-                    .is_ok_and(|other| other.checked)
-            })
+        && other_members(dom, radio, &state.name, |other| other.checked).is_empty()
 }
 
 #[cfg(test)]

@@ -2,7 +2,7 @@
 
 use elidex_ecs::{EcsDom, ElementState, Entity};
 
-use crate::{find_radio_group_scoped, FormControlKind, FormControlState};
+use crate::{checked_radio_group_members, FormControlKind, FormControlState};
 
 /// Set the checkedness of `entity` as a script or the user does: from now on the
 /// `checked` attribute does not change it (HTML §4.10.5 dirty checkedness flag).
@@ -17,15 +17,19 @@ pub fn set_dirty_checkedness(dom: &mut EcsDom, entity: Entity, checked: bool) {
 /// checkedness, so the flag is set also if a listener cancels it (HTML §4.10.5
 /// dirty checkedness flag, legacy-pre-activation behavior).
 pub fn click_dirties_checkedness(dom: &mut EcsDom, entity: Entity) {
-    if let Ok(mut fcs) = dom.world_mut().get::<&mut FormControlState>(entity) {
-        let changes = match fcs.kind {
+    let checked = dom
+        .world()
+        .get::<&FormControlState>(entity)
+        .ok()
+        .filter(|fcs| match fcs.kind {
+            _ if fcs.disabled => false,
             FormControlKind::Checkbox => true,
             FormControlKind::Radio => !fcs.checked,
             _ => false,
-        };
-        if changes && !fcs.disabled {
-            fcs.dirty_checkedness = true;
-        }
+        })
+        .map(|fcs| fcs.checked);
+    if let Some(checked) = checked {
+        write_checkedness(dom, entity, checked, Some(true));
     }
 }
 
@@ -58,17 +62,8 @@ pub(crate) fn reset_checkedness(dom: &mut EcsDom, entity: Entity) {
 /// If `entity` is a checked radio button, set the checkedness of the other
 /// members of its group to false (HTML §4.10.5.1.16). Their flags stay.
 pub(crate) fn uncheck_other_members(dom: &mut EcsDom, entity: Entity) {
-    let is_checked_radio = dom
-        .world()
-        .get::<&FormControlState>(entity)
-        .is_ok_and(|fcs| fcs.kind == FormControlKind::Radio && fcs.checked);
-    if !is_checked_radio {
-        return;
-    }
-    for member in find_radio_group_scoped(dom, entity) {
-        if member != entity {
-            write_checkedness(dom, member, false, None);
-        }
+    for member in checked_radio_group_members(dom, entity) {
+        write_checkedness(dom, member, false, None);
     }
 }
 
@@ -93,6 +88,11 @@ pub(crate) fn write_checkedness(
         fcs.checked = checked;
         fcs.dirty_checkedness = dirty.unwrap_or(fcs.dirty_checkedness);
     }
+    write_checked_bit(dom, entity, checked);
+}
+
+/// Write the bit that `:checked` reads, which follows the checkedness.
+pub(crate) fn write_checked_bit(dom: &mut EcsDom, entity: Entity, checked: bool) {
     if let Ok(mut state) = dom.world_mut().get::<&mut ElementState>(entity) {
         state.set(ElementState::CHECKED, checked);
     }
