@@ -185,18 +185,14 @@ pub(crate) fn collect_flex_items<'a>(
         let main = AxisSizing::new(&child_style, ctx.horizontal);
         let (mut min_main, max_main) = main.limits(ctx.main_reference, pb_main);
         // CSS Flexbox §4.5: resolve the automatic minimum separately.
-        let minimum = if ctx.horizontal {
-            &child_style.min_width
+        let (minimum, overflow) = if ctx.horizontal {
+            (&child_style.min_width, child_style.overflow_x)
         } else {
-            &child_style.min_height
+            (&child_style.min_height, child_style.overflow_y)
         };
         let main_is_own_inline = child_style.writing_mode.is_horizontal() == ctx.horizontal;
-        if !minimum.is_auto()
-            || child_style.overflow_x.allows_programmatic_scroll()
-            || child_style.overflow_y.allows_programmatic_scroll()
-        {
-            // CSS Overflow 3 §3.1. Even a single-axis scroll container
-            // keeps the zero automatic minimum from `limits`.
+        if !minimum.is_auto() || overflow.allows_programmatic_scroll() {
+            // `limits` gives 0 for `auto`. `clip` does not make a scroll container.
         } else {
             // The size of the content, or the preferred or the maximum size if that is smaller.
             let content = if let Some(run) = &text {

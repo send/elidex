@@ -183,27 +183,27 @@ fn the_minimum_is_a_content_box_size() {
 }
 
 #[test]
-fn a_scroll_container_has_no_automatic_minimum() {
-    for (overflow, want) in [
-        ("visible", 40.),
-        ("clip", 40.),
-        ("clip scroll", 0.),
-        ("scroll clip", 0.),
-        ("hidden clip", 0.),
-        ("clip hidden", 0.),
-        ("hidden", 0.),
-        ("scroll", 0.),
-        ("auto", 0.),
+fn a_main_axis_scroll_container_has_no_automatic_minimum() {
+    for (overflow, row, column) in [
+        ("visible", 40., 40.),
+        ("clip", 40., 40.),
+        ("clip scroll", 40., 0.),
+        ("scroll clip", 0., 40.),
+        ("hidden clip", 0., 40.),
+        ("clip hidden", 40., 0.),
+        ("hidden", 0., 0.),
+        ("scroll", 0., 0.),
+        ("auto", 0., 0.),
     ] {
         let item = format!("overflow:{overflow};width:100px>width:40px;height:20px");
-        check(true, &[("width:30px", &[FULL, &item], &[30., want])]);
+        check(true, &[("width:30px", &[FULL, &item], &[30., row])]);
         let item = format!("overflow:{overflow};height:100px>width:20px;height:40px");
         check(
             false,
             &[(
                 "flex-direction:column;height:30px",
                 &[FULL, &item],
-                &[30., want],
+                &[30., column],
             )],
         );
     }
