@@ -68,6 +68,42 @@ fn lines_in_a_broken_paragraph() {
     pages.done();
 }
 
+// Each text line has one 10x20 background immediately before its glyphs.
+fn span_lines(x: u16, rows: &[u16]) -> String {
+    use std::fmt::Write;
+    let mut lines = String::new();
+    for y in rows {
+        write!(lines, " S {x},{y} 10x20; t {x}: {y};").unwrap();
+    }
+    lines
+}
+
+// #11-inline-fragments-stop-at-first-column: only the second column still hits P.
+// Include the grid and paragraph probes, then the four corners of each S background.
+fn check_split_span(
+    pages: &mut Differences,
+    name: &str,
+    page: &Page,
+    want: &[&str],
+    x: f32,
+    rows: &[f32],
+    probes: &[(f32, f32)],
+) {
+    let painted = page.paint();
+    pages.check(name, &report(&painted), want);
+    let mut points = probes.to_vec();
+    for &y in rows {
+        for dy in [0.6, 19.4] {
+            points.extend([(x + 0.6, y + dy), (x + 9.4, y + dy)]);
+        }
+    }
+    let expected: Vec<_> = points
+        .into_iter()
+        .map(|(x, y)| format!("at {x:.1},{y:.1}: hit P, painted S"))
+        .collect();
+    assert_eq!(page.wrong_hits(&painted), expected, "{name}");
+}
+
 /// What is in a line, and what is on another layer than the lines.
 #[test]
 #[allow(clippy::too_many_lines)] // a flat table of pages
@@ -87,7 +123,8 @@ fn inline_boxes_in_a_broken_paragraph() {
     assert_eq!(page.hit(190.0, 90.0), "A");
     assert_eq!(page.hit(590.0, 90.0), "-");
     let content = [span("A", "", text("11")), text("\n"), lines(9)].concat();
-    let want = format!("{parts} t 180: 80 (20 wide) 190: 60 40 20 0 390: 80 60 40 20 0;");
+    let want =
+        format!("{parts} A 180,80 20x20; t 180: 80 (20 wide) 190: 60 40 20 0 390: 80 60 40 20 0;");
     let page = Page::laid_out(&filled(2), p(TURNED, content));
     pages.laid_out("32, inline", &page, &[&want]);
     assert_eq!(page.hit(190.0, 90.0), "A");
@@ -102,22 +139,38 @@ fn inline_boxes_in_a_broken_paragraph() {
         text("\n1\n1\n1"),
     ]
     .concat();
-    let want =
-        format!("{parts} t 190: 80 60 40 20 0 390: 80 40 20 0; A 380,60 20x20; Q 380,60 20x20;");
-    pages.page(
+    let all = &[80, 60, 40, 20, 0];
+    let beside_atomic = &[80, 40, 20, 0];
+    let probes = &[(399.4, 0.6), (399.4, 99.4)];
+    let want = format!(
+        "{parts}{}{} A 380,60 20x20; Q 380,60 20x20;",
+        span_lines(190, all),
+        span_lines(390, beside_atomic)
+    );
+    let split = |content| Page::laid_out(&filled(2), p(TURNED, span("S", "", content)));
+    check_split_span(
+        &mut pages,
         "35",
-        &filled(2),
-        p(TURNED, span("S", "", content)),
+        &split(content),
         &[&want],
+        390.,
+        &[80., 40., 20., 0.],
+        probes,
     );
     let content = [text("1\n"), atomic("A", "", inner()), text("\n"), lines(8)].concat();
-    let want =
-        format!("{parts} t 190: 80 40 20 0 390: 80 60 40 20 0; A 180,60 20x20; Q 180,60 20x20;");
-    pages.page(
+    let want = format!(
+        "{parts}{}{} A 180,60 20x20; Q 180,60 20x20;",
+        span_lines(190, beside_atomic),
+        span_lines(390, all)
+    );
+    check_split_span(
+        &mut pages,
         "derived: 35, in line 2",
-        &filled(2),
-        p(TURNED, span("S", "", content)),
+        &split(content),
         &[&want],
+        390.,
+        &[80., 60., 40., 20., 0.],
+        probes,
     );
 
     let content = [
@@ -156,11 +209,23 @@ fn inline_boxes_in_a_broken_paragraph() {
     let content = [lines(6), text("\n"), word(""), text("\n1")].concat();
     let want = [
         parts,
-        &format!("{FIRST} t 0: 0 20 40 60 80;"),
+        &format!("{FIRST}{}", span_lines(0, &[0, 20, 40, 60, 80])),
         next_part,
-        &format!("{short} t 200: 0 40; D 200,20 30x20; t 200: 20 (30 wide);"),
+        &format!(
+            "{short}{} D 200,20 30x20; t 200: 20 (30 wide);",
+            span_lines(200, &[0, 40])
+        ),
     ];
-    pages.page("53", &filled(2), p(css, span("S", "", content)), &want);
+    let page = Page::laid_out(&filled(2), p(css, span("S", "", content)));
+    check_split_span(
+        &mut pages,
+        "53",
+        &page,
+        &want,
+        200.,
+        &[0., 40.],
+        &[(206.7, 6.7), (206.7, 46.7), (200.6, 0.6), (200.6, 59.4)],
+    );
     pages.done();
 }
 
@@ -378,6 +443,13 @@ fn half_groups(list: &DisplayList) -> usize {
         .count()
 }
 
+fn background_name(page: &Page, color: elidex_plugin::CssColor) -> &str {
+    assert_eq!(color.b, 9);
+    page.nodes[usize::from(color.r) * 256 + usize::from(color.g)]
+        .0
+        .as_str()
+}
+
 #[test]
 fn shared_inline_opacity_with_trailing_text() {
     let inner = span(
@@ -393,13 +465,18 @@ fn shared_inline_opacity_with_trailing_text() {
         .grouped_items()
         .filter_map(|(item, groups)| match item {
             DisplayItem::Text { .. } => Some(("text", groups)),
-            DisplayItem::SolidRect { .. } => Some(("atomic", groups)),
+            DisplayItem::SolidRect { color, .. } => Some((background_name(&page, *color), groups)),
             _ => None,
         })
         .collect();
     assert_eq!(
         layers,
-        [("text", vec![0.5]), ("atomic", vec![0.5]), ("text", vec![])]
+        [
+            ("S", vec![0.5]),
+            ("text", vec![0.5]),
+            ("A", vec![0.5]),
+            ("text", vec![])
+        ]
     );
 }
 
@@ -462,11 +539,18 @@ fn shared_inline_opacity_per_column() {
     let layers: Vec<_> = list
         .grouped_items()
         .filter_map(|(item, groups)| match item {
-            DisplayItem::SolidRect { .. } if !groups.is_empty() => Some(groups),
+            DisplayItem::SolidRect { color, .. } if !groups.is_empty() => {
+                Some((background_name(&page, *color), groups))
+            }
             _ => None,
         })
         .collect();
-    assert_eq!(layers, [vec![0.5], vec![0.5, 0.25]]);
+    // Five text lines in the first column and three in the second, then each atomic.
+    let mut expected = vec![("S", vec![0.5]); 5];
+    expected.push(("A", vec![0.5]));
+    expected.extend(vec![("S", vec![0.5]); 3]);
+    expected.push(("A", vec![0.5, 0.25]));
+    assert_eq!(layers, expected);
 }
 
 #[test]

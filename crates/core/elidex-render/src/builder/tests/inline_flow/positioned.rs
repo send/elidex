@@ -489,9 +489,12 @@ fn time_misses(dom: &EcsDom, span: Entity) {
         elidex_layout::hit_test(dom, outside).map(|hit| hit.entity),
         Some(span)
     );
+    // Vary only the miss count to subtract fixture setup from process instruction counts.
+    let misses = std::env::var("ELIDEX_INLINE_MISSES")
+        .map_or(10_000, |count| count.parse::<usize>().unwrap());
     for sample in 0..8 {
         let start = std::time::Instant::now();
-        for _ in 0..10_000 {
+        for _ in 0..misses {
             let _ = black_box(elidex_layout::hit_test(dom, black_box(outside)));
         }
         let elapsed = start.elapsed().as_nanos();

@@ -392,9 +392,7 @@ fn wrapping_span() -> Option<(
         letter_spacing: 0.0,
         word_spacing: 0.0,
     };
-    if measure_text(&font_db, &params, "x").is_none() {
-        return None;
-    }
+    measure_text(&font_db, &params, "x")?;
     let _ = dom.world_mut().insert_one(parent, style.clone());
     let _ = dom.world_mut().insert_one(span, style);
     Some((dom, parent, span, span_text, font_db))

@@ -50,6 +50,8 @@ import	crates/core/elidex-render/src/builder/paint/geometry.rs	clip_box, resolve
 test	crates/core/elidex-render/src/builder/paint/geometry.rs	LayoutBox,
 pending-migration:C-3e	crates/core/elidex-render/src/builder/paint/geometry.rs	lb: &dyn BoxModel,
 test	crates/core/elidex-render/src/builder/paint/geometry.rs	let lb = LayoutBox {
+import	crates/core/elidex-render/src/builder/paint/inline_box.rs	BoxDecorationBreak, Direction, Display, LayoutBox, Position, Rect, Size, Vector, Visibility,
+pending-migration:C-3e	crates/core/elidex-render/src/builder/paint/inline_box.rs	let lb = LayoutBox {
 import	crates/core/elidex-render/src/builder/paint/mod.rs	BorderStyle, BoxModel, ComputedStyle, CssColor, LayoutBox, ListStyleType, Point, Rect, Size,
 pending-migration:C-3e	crates/core/elidex-render/src/builder/paint/mod.rs	fn clip_box(lb: &dyn BoxModel, area: BoxArea, border_radii: [f32; 4]) -> (Rect, [f32; 4]) {
 pending-migration:C-3e	crates/core/elidex-render/src/builder/paint/mod.rs	if let Ok(lb) = dom.world().get::<&LayoutBox>(current) {
@@ -95,6 +97,7 @@ producer	crates/layout/elidex-layout-block/src/block/mod.rs	let lb = LayoutBox {
 producer	crates/layout/elidex-layout-block/src/inline/mod.rs	dom.output_mut::<elidex_plugin::LayoutBox>(atomic, Placement::from_probe(is_probe))
 type-def	crates/layout/elidex-layout-block/src/inline/mod.rs	pub(crate) use elidex_plugin::LayoutBox;
 producer	crates/layout/elidex-layout-block/src/inline/pack/boxes.rs	|| (begun.contains(entity) && dom.output::<LayoutBox>(*entity).is_some())
+producer	crates/layout/elidex-layout-block/src/inline/pack/boxes.rs	if dom.output::<LayoutBox>(*element).is_none() {
 producer	crates/layout/elidex-layout-block/src/inline/pack/boxes.rs	let lb = LayoutBox {
 import	crates/layout/elidex-layout-block/src/inline/pack/boxes.rs	use elidex_plugin::{ComputedStyle, EdgeSizes, LayoutBox, Point, Rect};
 pending-migration:C-3c	crates/layout/elidex-layout-block/src/inline/pack/mod.rs	if let Some(child_lb) = dom.output::<LayoutBox>(*entity) {
