@@ -100,7 +100,6 @@ fn exercise<'a>(
         &mut state,
         &format!("for (const id of 'pq{ids}'.split('')) window[id]=document.getElementById(id);"),
     );
-    let mut frame = std::time::Instant::now();
     let versions = |state: &ContentState| {
         parents.map(|parent| parent.map(|e| state.pipeline.dom.inclusive_descendants_version(e)))
     };
@@ -155,13 +154,13 @@ fn exercise<'a>(
             assert!(state.pipeline.runtime.next_timer_deadline().is_none());
             assert!(!state.pipeline.runtime.has_pending_scroll());
             UPDATE_DUE.with(|sample| sample.set(None));
-            assert!(pump_turn_within(&mut state, &mut frame, Duration::ZERO).is_continue());
+            assert!(pump_turn_within(&mut state, Duration::ZERO).is_continue());
             assert_eq!(UPDATE_DUE.with(std::cell::Cell::get), Some(false));
             assert_eq!(take_sends(&mut state), 1);
             assert_eq!(state.pipeline.listed_version, Some(after));
         }
         check_styles(&state, ids, hits, first, edit == "p.removeChild(a)");
-        assert!(pump_turn_within(&mut state, &mut frame, Duration::ZERO).is_continue());
+        assert!(pump_turn_within(&mut state, Duration::ZERO).is_continue());
         assert_eq!(take_sends(&mut state), 0);
     }
 }
@@ -301,7 +300,6 @@ fn live_edits(name: &str) {
         &mut state,
         "for (const id of ['a','b','c','p']) window[id]=document.getElementById(id);",
     );
-    let mut frame = std::time::Instant::now();
     for (edit, hits, red) in [
         ("", "a", false),
         ("b.setAttribute('id','chosen')", "ab", false),
@@ -351,7 +349,7 @@ fn live_edits(name: &str) {
         if !edit.is_empty() {
             assert_ne!(before, after);
             UPDATE_DUE.with(|v| v.set(None));
-            assert!(pump_turn_within(&mut state, &mut frame, Duration::ZERO).is_continue());
+            assert!(pump_turn_within(&mut state, Duration::ZERO).is_continue());
             assert_eq!(UPDATE_DUE.with(std::cell::Cell::get), Some(false));
             assert_eq!(take_sends(&mut state), 1);
         }
@@ -376,7 +374,7 @@ fn live_edits(name: &str) {
                 "{edit} {id}"
             );
         }
-        assert!(pump_turn_within(&mut state, &mut frame, Duration::ZERO).is_continue());
+        assert!(pump_turn_within(&mut state, Duration::ZERO).is_continue());
         assert_eq!(take_sends(&mut state), 0);
     }
 }

@@ -27,7 +27,7 @@ fn get() -> Request {
 
 async fn image(client: &NetClient, request: Request, at: Instant) -> Result<Response, NetError> {
     client
-        .send_assigned(request, None, Some(at.into_std()))
+        .send_assigned(request, None, Some(at.into_std()), None)
         .await
 }
 
@@ -167,8 +167,12 @@ async fn fragments_do_not_restart_transfer_and_cancellation_wins_a_tie() {
         let client = scripted_client();
         let token = crate::CancelHandle::new();
         let mut stream = client.transport.script_http1(&get().url, true).await;
-        let mut pending =
-            Box::pin(client.send_assigned(get(), Some(&token), Some(Instant::now().into_std())));
+        let mut pending = Box::pin(client.send_assigned(
+            get(),
+            Some(&token),
+            Some(Instant::now().into_std()),
+            None,
+        ));
         sent(&mut pending, &mut stream, "GET ").await;
         advance(Duration::from_secs(20)).await;
         stream

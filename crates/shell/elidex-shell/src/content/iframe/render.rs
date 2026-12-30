@@ -79,9 +79,8 @@ fn set_viewports(page: &PipelineResult, iframes: &mut IframeRegistry) {
 }
 
 /// Update each current frame of this thread that needs it, in tree order, and record its
-/// new display list. Returns whether one was updated.
-pub(in crate::content) fn render_frames(state: &mut ContentState) -> bool {
-    let mut updated = false;
+/// new display list.
+pub(in crate::content) fn render_frames(state: &mut ContentState) {
     set_viewports(&state.pipeline, &mut state.iframes);
     let mut frames = frames_in_tree_order(&state.pipeline, &mut state.iframes, |ip| {
         ip.pixels || ip.pipeline.needs_update()
@@ -100,7 +99,6 @@ pub(in crate::content) fn render_frames(state: &mut ContentState) -> bool {
         if !ip.pixels || frame.needs_update() {
             frame.update_frame();
             frame.settle_backgrounds();
-            updated = true;
         } else {
             // Repainting a completed image is not a rendering opportunity.
             frame.rebuild_screen_list();
@@ -111,7 +109,6 @@ pub(in crate::content) fn render_frames(state: &mut ContentState) -> bool {
     for (entity, list) in lists {
         state.iframes.show(&state.pipeline.dom, entity, list);
     }
-    updated
 }
 
 /// Whether a current frame of this thread needs an update.
@@ -124,12 +121,15 @@ pub(in crate::content) fn any_iframe_needs_update(state: &ContentState) -> bool 
     })
 }
 
-/// Schedule a rendering opportunity when a child on either side of IPC needs a frame.
+/// Schedule a rendering opportunity when a child on either side of IPC needs a frame, or when
+/// one elsewhere has a request that waits.
 pub(in crate::content) fn any_iframe_needs_animation_frame(state: &ContentState) -> bool {
     state.system_visible
         && state.iframes.iter().any(|(_, entry)| match &entry.handle {
             IframeHandle::InProcess(ip) => ip.pipeline.needs_animation_frame(),
-            IframeHandle::OutOfProcess(oop) => oop.needs_animation_frame,
+            IframeHandle::OutOfProcess(oop) => {
+                oop.needs_animation_frame || oop.frame_requested.is_some()
+            }
         })
 }
 
@@ -149,23 +149,20 @@ pub(in crate::content) fn next_iframe_timer_deadline(
         .min()
 }
 
-/// HTML “update the rendering” step 2 selects documents in container order before
-/// step 11 dispatches animation events. A listener can reorder containers for the next frame.
-/// Each document whose animations moved or got an event is due for an update.
-pub(in crate::content) fn advance_document_animation_frames(
-    state: &mut ContentState,
-    now: std::time::Instant,
-) {
-    // HTML step 3 excludes hidden documents from this opportunity, even if
-    // the turn was woken by input or a timer. Descendants share the tab visibility.
-    if !state.system_visible {
-        return;
-    }
-    let children = frames_in_tree_order(&state.pipeline, &mut state.iframes, |ip| {
+/// The animation events of one rendering opportunity (HTML §8.1.7.3 "update the rendering"
+/// step 11), of the page and of its visible frames in tree order. Step 2 fixes the list of
+/// documents: a listener that moves or removes an `<iframe>` element changes the next
+/// opportunity, not this one. A document whose animations moved or got an event is due for
+/// an update.
+pub(in crate::content) fn run_document_frames(state: &mut ContentState, now: std::time::Instant) {
+    let frames = frames_in_tree_order(&state.pipeline, &mut state.iframes, |ip| {
         ip.pipeline.is_visible()
     });
-    state.pipeline.update_due |= state.pipeline.advance_animation_frame(now);
-    for (_, child) in children {
-        child.pipeline.update_due |= child.pipeline.advance_animation_frame(now);
+    let documents = std::iter::once(&mut state.pipeline)
+        .chain(frames.into_iter().map(|(_, ip)| &mut ip.pipeline));
+    for document in documents {
+        if let Some(render) = document.advance_animation_frame(now) {
+            document.update_due |= render;
+        }
     }
 }

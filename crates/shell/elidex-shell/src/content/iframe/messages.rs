@@ -77,6 +77,11 @@ impl WindowInbox {
         self.senders = Arc::new(());
     }
 
+    /// Whether a message waits for [`Self::deliver`].
+    pub(in crate::content) fn has_mail(&self) -> bool {
+        !self.mailbox.lock().unwrap().is_empty()
+    }
+
     pub(in crate::content) fn take(&self) -> Vec<(DocumentTarget, WindowMessage)> {
         std::mem::take(&mut *self.mailbox.lock().unwrap())
     }
