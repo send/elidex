@@ -28,7 +28,10 @@ impl PublicTarget {
         while dom.world().satisfies::<&PseudoElementMarker>(node)
             || dom.world().satisfies::<&AnonymousTableMarker>(node)
         {
-            node = dom.get_parent(node)?;
+            // An anonymous table wrapper at the top of a shadow tree belongs
+            // to the host. Stop at ordinary shadow children and assigned nodes.
+            let parent = dom.get_parent(node)?;
+            node = dom.shadow_host(parent).unwrap_or(parent);
         }
         Some(Self(node))
     }
