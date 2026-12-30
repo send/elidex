@@ -36,6 +36,7 @@ default = []
 # so the method and the `ElidexJsEngine` impl (compat-webapi-gated in
 # `src/engine.rs`) always appear together.
 compat-webapi = [
+    "dep:elidex-api-xhr",
     "elidex-storage-core?/web-storage",
     "elidex-script-session?/web-storage",
 ]
@@ -89,6 +90,7 @@ elidex-ecs = { workspace = true, optional = true }
 elidex-css = { workspace = true, optional = true }
 elidex-plugin = { workspace = true, optional = true }
 elidex-api-fetch = { workspace = true, optional = true }
+elidex-api-xhr = { workspace = true, optional = true }
 # Network transport — consumed by the `fetch()` host global
 # (Fetch API `Window.fetch`).  Optional + engine-gated because
 # the Fetch surface itself is engine-only.

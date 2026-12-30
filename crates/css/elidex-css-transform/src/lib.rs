@@ -154,7 +154,7 @@ impl CssPropertyHandler for TransformHandler {
                         })
                         .collect();
                     style.will_change_stacking =
-                        elidex_plugin::transform_math::will_change_creates_stacking(&props);
+                        elidex_plugin::transform_math::will_change_creates_stacking(&props, true);
                     style.will_change = props;
                 }
                 _ => {}

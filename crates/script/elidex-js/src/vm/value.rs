@@ -20,7 +20,7 @@ pub use super::function_types::*;
 // `VmError` / `VmErrorKind` live in `vm/error.rs` for the same reason.
 // Re-exported here so the long-established `value::VmError` import path
 // keeps working for downstream code without churn.
-pub(crate) use super::error::ErrorClass;
+pub(crate) use super::error::{ErrorClass, STACK_EXHAUSTED_MSG};
 pub use super::error::{VmError, VmErrorKind};
 pub use super::script_table::ThrowScript;
 

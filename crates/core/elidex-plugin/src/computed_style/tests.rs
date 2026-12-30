@@ -702,7 +702,7 @@ fn vertical_align_display() {
 #[test]
 fn stacking_context_default_false() {
     let s = ComputedStyle::default();
-    assert!(!s.creates_stacking_context());
+    assert!(!s.creates_stacking_context(|| true));
 }
 
 #[test]
@@ -713,7 +713,7 @@ fn stacking_context_position_absolute_with_z() {
         z_index: Some(0),
         ..Default::default()
     };
-    assert!(s.creates_stacking_context());
+    assert!(s.creates_stacking_context(|| true));
 }
 
 #[test]
@@ -723,7 +723,7 @@ fn stacking_context_position_absolute_auto_z() {
         position: Position::Absolute,
         ..Default::default()
     };
-    assert!(!s.creates_stacking_context());
+    assert!(!s.creates_stacking_context(|| true));
 }
 
 #[test]
@@ -734,7 +734,7 @@ fn stacking_context_position_fixed_with_z() {
         z_index: Some(0),
         ..Default::default()
     };
-    assert!(s.creates_stacking_context());
+    assert!(s.creates_stacking_context(|| true));
 }
 
 #[test]
@@ -744,7 +744,7 @@ fn stacking_context_position_fixed_auto_z() {
         position: Position::Fixed,
         ..Default::default()
     };
-    assert!(!s.creates_stacking_context());
+    assert!(!s.creates_stacking_context(|| true));
 }
 
 #[test]
@@ -754,7 +754,7 @@ fn stacking_context_relative_with_z_index() {
         z_index: Some(1),
         ..Default::default()
     };
-    assert!(s.creates_stacking_context());
+    assert!(s.creates_stacking_context(|| true));
 }
 
 #[test]
@@ -764,7 +764,7 @@ fn stacking_context_relative_auto_z_index() {
         z_index: None,
         ..Default::default()
     };
-    assert!(!s.creates_stacking_context());
+    assert!(!s.creates_stacking_context(|| true));
 }
 
 #[test]
@@ -773,7 +773,7 @@ fn stacking_context_opacity() {
         opacity: 0.5,
         ..Default::default()
     };
-    assert!(s.creates_stacking_context());
+    assert!(s.creates_stacking_context(|| true));
 }
 
 #[test]
@@ -782,7 +782,7 @@ fn stacking_context_overflow_hidden() {
         overflow_x: Overflow::Hidden,
         ..Default::default()
     };
-    assert!(s.creates_stacking_context());
+    assert!(s.creates_stacking_context(|| true));
 }
 
 #[test]
@@ -791,7 +791,7 @@ fn stacking_context_overflow_clip() {
         overflow_y: Overflow::Clip,
         ..Default::default()
     };
-    assert!(s.creates_stacking_context());
+    assert!(s.creates_stacking_context(|| true));
 }
 
 #[test]
@@ -800,7 +800,7 @@ fn stacking_context_transform() {
         has_transform: true,
         ..Default::default()
     };
-    assert!(s.creates_stacking_context());
+    assert!(s.creates_stacking_context(|| true));
 }
 
 #[test]
@@ -809,7 +809,7 @@ fn stacking_context_perspective() {
         has_perspective: true,
         ..Default::default()
     };
-    assert!(s.creates_stacking_context());
+    assert!(s.creates_stacking_context(|| true));
 }
 
 #[test]
@@ -818,7 +818,7 @@ fn stacking_context_filter() {
         has_filter: true,
         ..Default::default()
     };
-    assert!(s.creates_stacking_context());
+    assert!(s.creates_stacking_context(|| true));
 }
 
 #[test]
@@ -827,7 +827,7 @@ fn stacking_context_will_change() {
         will_change_stacking: true,
         ..Default::default()
     };
-    assert!(s.creates_stacking_context());
+    assert!(s.creates_stacking_context(|| true));
 }
 
 #[test]
@@ -836,7 +836,7 @@ fn stacking_context_isolation() {
         isolation_isolate: true,
         ..Default::default()
     };
-    assert!(s.creates_stacking_context());
+    assert!(s.creates_stacking_context(|| true));
 }
 
 #[test]
@@ -845,7 +845,7 @@ fn stacking_context_mix_blend() {
         has_mix_blend: true,
         ..Default::default()
     };
-    assert!(s.creates_stacking_context());
+    assert!(s.creates_stacking_context(|| true));
 }
 
 #[test]
@@ -854,12 +854,12 @@ fn stacking_context_masking() {
         has_clip_path: true,
         ..Default::default()
     };
-    assert!(s.creates_stacking_context());
+    assert!(s.creates_stacking_context(|| true));
     let s = ComputedStyle {
         has_mask: true,
         ..Default::default()
     };
-    assert!(s.creates_stacking_context());
+    assert!(s.creates_stacking_context(|| true));
 }
 
 // --- ViewportOverflow ---
@@ -953,4 +953,17 @@ fn viewport_overflow_allows_scroll_auto() {
 fn viewport_overflow_allows_scroll_hidden() {
     let vp = ViewportOverflow::from_propagated(Overflow::Hidden, Overflow::Hidden);
     assert!(!vp.allows_scroll());
+}
+
+#[test]
+fn stacking_only_checks_box_eligibility_for_transform_effects() {
+    let mut style = ComputedStyle::default();
+    let unused = || panic!("unnecessary box lookup");
+    assert!(!style.creates_stacking_context(unused));
+    style.will_change_stacking = true;
+    style.will_change = vec!["opacity".into(), "transform".into()];
+    assert!(style.creates_stacking_context(unused));
+    style.will_change.remove(0);
+    assert!(!style.creates_stacking_context(|| false));
+    assert!(style.creates_stacking_context(|| true));
 }

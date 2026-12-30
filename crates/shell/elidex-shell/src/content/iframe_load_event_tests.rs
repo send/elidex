@@ -90,6 +90,7 @@ fn threaded_frame(state: &mut ContentState) -> (FrameEnd, crate::DocumentGenerat
         handle: IframeHandle::OutOfProcess(OutOfProcessIframe {
             generation,
             needs_animation_frame: false,
+            sent_viewport: elidex_plugin::Size::ZERO,
             channel: parent,
             thread: None,
         }),

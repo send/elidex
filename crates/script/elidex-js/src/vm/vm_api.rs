@@ -875,16 +875,7 @@ impl super::VmInner {
                 "close WebSockets and EventSources before replacing the network handle"
             );
         }
-        if self
-            .realtime_handle()
-            .is_some_and(|old| old.retirement().retired())
-        {
-            self.take_and_cancel_pending_fetches();
-        } else {
-            self.reject_pending_fetches_with_error(
-                "NetworkHandle replaced while request in flight",
-            );
-        }
+        self.replace_fetch_client(&handle);
         // Retain closed wrapper state for getters. Only the installed client
         // owns routes, including when it takes over from standalone mode.
         if let Some(host) = self.host_data.as_deref_mut() {

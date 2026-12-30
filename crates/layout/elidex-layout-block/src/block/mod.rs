@@ -569,36 +569,19 @@ pub fn layout_block_inner(
 
     dom.put_output(entity, lb.clone(), input.placement());
 
-    if let Some(natural) = intrinsic {
-        let mut outcome = crate::LayoutOutcome::from(lb);
-        // CSS Sizing 3 §5.1 and Flexbox §4.5. A stated block size is
-        // the flex base, not the content size suggestion. Solve with
-        // that axis open, retaining the inline size and natural ratio.
-        if !lays_out_children && assigned_block.is_none() {
-            outcome.natural_block_size = Some(if axis.specified(containing_block, pb).is_some() {
-                let content_axis = if is_horizontal {
-                    ContentAxis::Height
-                } else {
-                    ContentAxis::Width
-                };
-                block_extent(solve(natural, Some(content_axis)))
-            } else {
-                content_block
-            });
-        }
-        return outcome;
-    }
-
     // Layout positioned descendants owned by this containing block.
     // Screen and paged document entries with a viewport finish in the
     // orchestrator. A width-only block entry has no such caller.
     let root = input.depth == 0 && dom.get_parent(entity).is_none();
     let document = root && dom.is_document_root(entity);
     let standalone = root && (!document || input.viewport.is_none());
-    if !input.is_probe
+    // A button uses intrinsic sizing but still places its children (HTML §15.5.3).
+    if (intrinsic.is_none() || lays_out_children)
+        && !input.is_probe
         && !matches!(input.item_context, crate::ItemContext::TableCell)
         && (standalone
-            || (!document && elidex_ecs::containing_box::owns_positioned_descendants(&style)))
+            || (!document
+                && crate::helpers::BoxTree::owns_positioned_descendants(dom, entity, &style)))
     {
         let pb = if document {
             Rect::new(
@@ -622,6 +605,26 @@ pub fn layout_block_inner(
             &pos_env,
         );
         static_positions_stash = std::collections::HashMap::new();
+    }
+
+    if let Some(natural) = intrinsic {
+        let mut outcome = crate::LayoutOutcome::from(lb);
+        // CSS Sizing 3 §5.1 and Flexbox §4.5. A stated block size is
+        // the flex base, not the content size suggestion. Solve with
+        // that axis open, retaining the inline size and natural ratio.
+        if !lays_out_children && assigned_block.is_none() {
+            outcome.natural_block_size = Some(if axis.specified(containing_block, pb).is_some() {
+                let content_axis = if is_horizontal {
+                    ContentAxis::Height
+                } else {
+                    ContentAxis::Width
+                };
+                block_extent(solve(natural, Some(content_axis)))
+            } else {
+                content_block
+            });
+        }
+        return outcome;
     }
 
     // If there is a break: where this box ends before it. A cloned edge is repeated there.

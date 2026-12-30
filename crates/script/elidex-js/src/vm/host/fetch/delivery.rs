@@ -3,13 +3,13 @@ use super::super::cors::{classify_response_type, CorsOutcome, FetchCorsMeta};
 use super::super::request_response::{RequestCredentials, ResponseType};
 
 pub(in crate::vm::host) struct FilteredResponse {
-    pub(super) status: u16,
-    pub(super) status_message: std::borrow::Cow<'static, [u8]>,
-    pub(super) headers: Vec<(String, String)>,
-    pub(super) body: Option<bytes::Bytes>,
-    pub(super) url: Option<String>,
-    pub(super) redirected: bool,
-    pub(super) response_type: ResponseType,
+    pub(in crate::vm::host) status: u16,
+    pub(in crate::vm::host) status_message: std::borrow::Cow<'static, [u8]>,
+    pub(in crate::vm::host) headers: Vec<(String, String)>,
+    pub(in crate::vm::host) body: Option<bytes::Bytes>,
+    pub(in crate::vm::host) url: Option<String>,
+    pub(in crate::vm::host) redirected: bool,
+    pub(in crate::vm::host) response_type: ResponseType,
 }
 
 pub(in crate::vm::host) fn filter_reply(

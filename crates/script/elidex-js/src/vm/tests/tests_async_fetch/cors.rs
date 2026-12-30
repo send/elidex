@@ -853,3 +853,30 @@ fn fetch_redirect_include_response() {
     drain(&mut vm);
     assert_eq!(vm.get_global("rejected"), Some(JsValue::Boolean(true)));
 }
+
+#[cfg(feature = "compat-webapi")]
+#[test]
+fn sandboxed_xhr_and_fetch_put_use_the_same_opaque_origin() {
+    let (mut vm, handle, origin) = vm_with_opaque_document("http://example.com/app", vec![]);
+    vm.eval(
+        r#"
+        fetch("/api",{method:"PUT",headers:{"X-Marker":"yes"}});
+        var x=new XMLHttpRequest();
+        x.open("PUT","/api");x.setRequestHeader("X-Marker","yes");x.send();
+    "#,
+    )
+    .unwrap();
+    let logged = handle.drain_recorded_requests();
+    assert_eq!(logged.len(), 2);
+    for request in logged {
+        assert_eq!(request.origin.as_ref(), Some(&origin));
+        assert_eq!(request.method, "PUT");
+        assert_eq!(request.mode, elidex_net::RequestMode::Cors);
+        for (name, value) in [("origin", "null"), ("x-marker", "yes")] {
+            assert!(request
+                .headers
+                .iter()
+                .any(|(key, v)| key.eq_ignore_ascii_case(name) && v == value));
+        }
+    }
+}

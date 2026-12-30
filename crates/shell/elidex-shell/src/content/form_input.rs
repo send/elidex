@@ -192,21 +192,18 @@ fn navigate_submission(
     enctype: &str,
     data: &[elidex_form::FormDataEntry],
 ) {
+    // The VM's URL: a `pushState` of a listener of this submission changes it at
+    // once, the shell's copy only when the history work is drained.
+    let Some(document_url) = state.pipeline.runtime.current_url() else {
+        return;
+    };
     // §4.10.22.3 step 13: empty action → the document's URL.
     let action = if action.is_empty() {
-        state
-            .pipeline
-            .url
-            .as_ref()
-            .map(std::string::ToString::to_string)
-            .unwrap_or_default()
+        document_url.as_str()
     } else {
-        action.to_string()
+        action
     };
-    if action.is_empty() {
-        return;
-    }
-    if let Some(target_url) = build_submission_url(state, method, data, &action) {
+    if let Some(target_url) = build_submission_url(&document_url, method, data, action) {
         execute_submission(state, method, enctype, data, &target_url);
     }
 }
@@ -217,12 +214,12 @@ fn navigate_submission(
 /// (WHATWG §4.10.22.3 "Mutate action URL").
 /// For POST: preserves existing query, strips fragment.
 fn build_submission_url(
-    state: &ContentState,
+    document_url: &url::Url,
     method: &str,
     data: &[elidex_form::FormDataEntry],
     action: &str,
 ) -> Option<url::Url> {
-    let resolved = crate::app::navigation::resolve_nav_url(state.pipeline.url.as_ref(), action)?;
+    let resolved = crate::app::navigation::resolve_nav_url(Some(document_url), action)?;
     let encoded = elidex_form::encode_form_urlencoded(data);
 
     if method == "get" {
