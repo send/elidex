@@ -1551,8 +1551,6 @@ pub enum ObjectKind {
         upload: ObjectId,
         response: Option<JsValue>,
     },
-    #[cfg(all(feature = "engine", feature = "compat-webapi"))]
-    XhrUpload,
     /// `CustomElementRegistry` instance (WHATWG HTML §4.13.4) — the
     /// singleton exposed as `window.customElements`. Payload-free brand;
     /// the actual registry (definitions) plus

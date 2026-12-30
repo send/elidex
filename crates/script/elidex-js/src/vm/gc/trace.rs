@@ -937,8 +937,6 @@ pub(super) fn trace_work_list(
                     mark_value(*value, obj_marks, work);
                 }
             }
-            #[cfg(all(feature = "engine", feature = "compat-webapi"))]
-            ObjectKind::XhrUpload => {}
             // D-16 `#11-wasm-vm` (WASM JS API §5.1) — `WebAssembly.Module`
             // engine-indep `WasmModule` handle holds source bytes
             // (`Arc<[u8]>`) internally; no `ObjectId` references.  Sweep

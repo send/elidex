@@ -219,10 +219,7 @@ fn every_non_node_target_holds_its_callbacks_and_no_longer_than_itself() {
         VisualViewport,
     ];
     #[cfg(feature = "compat-webapi")]
-    kinds.extend([
-        ("Xhr", ObjectKind::Ordinary),
-        ("XhrUpload", ObjectKind::XhrUpload),
-    ]);
+    kinds.push(("Xhr", ObjectKind::Ordinary));
     let listed = include_str!("../object_kind/predicates.rs")
         .split("fn is_non_node_event_target")
         .nth(1)
@@ -232,7 +229,7 @@ fn every_non_node_target_holds_its_callbacks_and_no_longer_than_itself() {
         .split("Self::")
         .skip(1)
         .map(|name| name.split(|c: char| !c.is_alphanumeric()).next().unwrap())
-        .filter(|name| cfg!(feature = "compat-webapi") || !matches!(*name, "Xhr" | "XhrUpload"))
+        .filter(|name| cfg!(feature = "compat-webapi") || *name != "Xhr")
         .collect();
     let mut covered: Vec<_> = kinds.iter().map(|(name, _)| *name).collect();
     listed.sort_unstable();
@@ -279,4 +276,39 @@ fn every_non_node_target_holds_its_callbacks_and_no_longer_than_itself() {
         let host = vm.inner.host_data.as_ref().unwrap();
         assert!(host.listener_store.is_empty(), "{name}");
     }
+}
+
+#[cfg(feature = "engine")]
+#[test]
+fn performance_accepts_event_target_operations() {
+    let mut vm = super::tests_abort::new_vm();
+    assert_eq!(
+        vm.eval(
+            r"
+            const p = EventTarget.prototype;
+            let hits = 0;
+            function listener(e) { if (e.target === performance) hits++; }
+            p.addEventListener.call(performance, 'x', listener);
+            p.dispatchEvent.call(performance, new Event('x'));
+            p.removeEventListener.call(performance, 'x', listener);
+            p.dispatchEvent.call(performance, new Event('x'));
+            hits
+        "
+        )
+        .unwrap(),
+        JsValue::Number(1.0)
+    );
+}
+
+#[cfg(feature = "engine")]
+#[test]
+fn performance_keeps_its_listener_alive() {
+    let mut vm = super::tests_abort::new_vm();
+    vm.eval("globalThis.hits = 0; EventTarget.prototype.addEventListener.call(performance, 'x', () => hits++);").unwrap();
+    vm.inner.collect_garbage();
+    assert_eq!(
+        vm.eval("EventTarget.prototype.dispatchEvent.call(performance, new Event('x')); hits")
+            .unwrap(),
+        JsValue::Number(1.0)
+    );
 }

@@ -6,6 +6,7 @@ mod response;
 #[cfg(test)]
 mod tests;
 
+use super::platform_object::generic_interface;
 use crate::vm::{
     coerce,
     shape::{self, PropertyAttrs},
@@ -145,8 +146,9 @@ fn construct(
     let proto = registry
         .upload_prototype
         .expect("XMLHttpRequestUpload installed");
-    let upload = prototype(ctx.vm, proto);
-    ctx.vm.get_object_mut(upload).kind = ObjectKind::XhrUpload;
+    let upload = ctx
+        .vm
+        .alloc_platform_object(generic_interface!(XMLHttpRequestUpload), Some(proto));
     ctx.vm.get_object_mut(id).kind = ObjectKind::Xhr {
         upload,
         response: None,

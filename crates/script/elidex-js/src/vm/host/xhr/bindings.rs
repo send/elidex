@@ -224,8 +224,9 @@ pub(super) fn set(
 
 fn check_handler(ctx: &NativeContext<'_>, this: JsValue) -> Result<(), VmError> {
     if let JsValue::Object(id) = this {
-        if matches!(ctx.get_object(id).kind, ObjectKind::XhrUpload)
-            && ctx.get_utf8(ctx.bound_key().expect("event type")) != "readystatechange"
+        if ctx.get_object(id).kind.implements_platform_interface(
+            elidex_plugin::PlatformInterface::XMLHttpRequestEventTarget,
+        ) && ctx.get_utf8(ctx.bound_key().expect("event type")) != "readystatechange"
         {
             return Ok(());
         }

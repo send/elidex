@@ -14,6 +14,8 @@ use super::serialized_value::interfaces::{
 /// What the instances of an interface are to the VM. The steps are those of a
 /// serializable interface (HTML §2.7.1).
 pub(in crate::vm) enum PlatformBody {
+    /// Only derived interfaces have instances of their own.
+    Abstract,
     /// Of the kind [`ObjectKind::PlatformObject`].
     Generic(Option<&'static Steps>),
     /// Of another kind, which answers for them when they are serialized.
@@ -23,6 +25,7 @@ pub(in crate::vm) enum PlatformBody {
 impl PlatformBody {
     pub(in crate::vm) fn steps(self) -> Option<&'static Steps> {
         match self {
+            Self::Abstract => None,
             Self::Generic(steps) | Self::OwnKind(steps) => steps,
         }
     }
@@ -49,7 +52,9 @@ pub(in crate::vm) const fn platform_body(interface: PlatformInterface) -> Platfo
         | PlatformInterface::ResizeObserverSize
         | PlatformInterface::TextMetrics
         | PlatformInterface::WorkerLocation
-        | PlatformInterface::WorkerNavigator => PlatformBody::Generic(None),
+        | PlatformInterface::WorkerNavigator
+        | PlatformInterface::XMLHttpRequestUpload => PlatformBody::Generic(None),
+        PlatformInterface::XMLHttpRequestEventTarget => PlatformBody::Abstract,
         PlatformInterface::EventTarget => PlatformBody::OwnKind(None),
     }
 }
@@ -65,6 +70,7 @@ impl GenericInterface {
     pub(in crate::vm) const fn new(interface: PlatformInterface) -> Self {
         match platform_body(interface) {
             PlatformBody::Generic(_) => Self(interface),
+            PlatformBody::Abstract => panic!("abstract interface"),
             PlatformBody::OwnKind(_) => panic!("the instances have a kind of their own"),
         }
     }

@@ -40,6 +40,25 @@ impl ObjectKind {
             )
     }
 
+    /// Web IDL §2.2: a platform object also implements its inherited interfaces.
+    #[cfg(feature = "engine")]
+    pub(in crate::vm) fn implements_platform_interface(
+        &self,
+        expected: elidex_plugin::PlatformInterface,
+    ) -> bool {
+        let Self::PlatformObject(slots) = self else {
+            return false;
+        };
+        let mut current = Some(crate::vm::host::host_brand::interface_of(slots.brand()));
+        while let Some(interface) = current {
+            if interface == expected {
+                return true;
+            }
+            current = interface.parent();
+        }
+        false
+    }
+
     /// Returns `true` if this kind is a **non-Node** EventTarget brand —
     /// the canonical set that routes to a `vm_event_listeners` home
     /// (`host::dispatch_target::target_from_this`) and is accepted by the
@@ -54,7 +73,7 @@ impl ObjectKind {
     #[cfg(feature = "engine")]
     pub(crate) fn is_non_node_event_target(&self) -> bool {
         #[cfg(feature = "compat-webapi")]
-        if matches!(self, Self::Xhr { .. } | Self::XhrUpload) {
+        if matches!(self, Self::Xhr { .. }) {
             return true;
         }
         matches!(
@@ -72,6 +91,6 @@ impl ObjectKind {
                 | Self::ServiceWorkerRegistration
                 | Self::MediaQueryList
                 | Self::VisualViewport
-        )
+        ) || self.implements_platform_interface(elidex_plugin::PlatformInterface::EventTarget)
     }
 }
