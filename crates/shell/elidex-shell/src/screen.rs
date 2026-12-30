@@ -142,6 +142,25 @@ impl Inputs {
         self.match_for_layout(dom, document) && self.states.matches(dom)
     }
 
+    fn differing(&self, dom: &EcsDom) -> Vec<&'static str> {
+        [
+            ("states", self.states.matches(dom)),
+            ("defined", self.defined.matches(dom)),
+            ("controls", self.controls.matches(dom)),
+            ("frames", self.frames.matches(dom)),
+            ("images", self.images.matches(dom)),
+            ("canvases", self.canvases.matches(dom)),
+            (
+                "links",
+                self.links
+                    .matches_by(dom, |live, saved| live.version == saved.version),
+            ),
+        ]
+        .into_iter()
+        .filter_map(|(name, same)| (!same).then_some(name))
+        .collect()
+    }
+
     /// Every row but `states`, which only selector matching reads: a state that changes a
     /// box does so through a style.
     fn match_for_layout(&self, dom: &EcsDom, document: Entity) -> bool {
@@ -238,6 +257,7 @@ impl Screen {
         Some(dom.world().get::<&Published>(self.document).ok()?.overflow)
     }
 
+    #[track_caller]
     pub fn begin(
         &self,
         dom: &mut EcsDom,
@@ -248,7 +268,32 @@ impl Screen {
         check::SCREEN_PASSES.set(check::SCREEN_PASSES.get() + 1);
         let last = dom.world_mut().remove_one::<Published>(self.document).ok();
         let before = Inputs::read(dom, self.document);
+        let why = last.as_ref().map_or_else(
+            || "nothing published".to_owned(),
+            |last| {
+                format!(
+                    "revision +{}, generated +{}, viewport {}, fonts {}, duties {:?}, differ {:?}",
+                    dom.authored_revision() - last.inputs.revision,
+                    dom.generated_revision() - last.generated,
+                    self.viewport == last.screen.viewport,
+                    Arc::ptr_eq(&self.fonts, &last.screen.fonts),
+                    last.duties,
+                    last.inputs.differing(dom),
+                )
+            },
+        );
+        elidex_plugin::tally::stage(&format!(
+            "sheets begin at line {}: {why}",
+            std::panic::Location::caller().line()
+        ));
         let sheets = screen_sheets(dom, self.document, &self.registry);
+        elidex_plugin::tally::stage(&format!(
+            "style begin: {} sheets, {} rules, {} elements, {} nodes",
+            sheets.len(),
+            sheets.iter().map(|sheet| sheet.rules.len()).sum::<usize>(),
+            dom.world().query::<&elidex_ecs::TagType>().iter().count(),
+            dom.world().query::<&elidex_ecs::NodeKind>().iter().count(),
+        ));
         animations.sync_stylesheets(&sheets, &self.media);
         let overflow = screen_cascade(
             dom,
@@ -258,6 +303,7 @@ impl Screen {
             self.media,
             self.mode,
         );
+        elidex_plugin::tally::stage("style end");
         Pass {
             screen: self.clone(),
             last,
@@ -289,10 +335,16 @@ impl Pass {
         } else {
             #[cfg(test)]
             check::LAYOUT_RUNS.set(check::LAYOUT_RUNS.get() + 1);
+            elidex_plugin::tally::stage("layout begin");
             elidex_layout::layout_tree(dom, screen.viewport, &screen.fonts);
+            elidex_plugin::tally::stage("layout end");
             LayoutRun::Ran
         };
         dom.settle_style_outputs();
+        elidex_plugin::tally::stage(match run {
+            LayoutRun::Kept => "layout kept",
+            LayoutRun::Ran => "pass end",
+        });
         let Some(inputs) = self.before else {
             return run;
         };

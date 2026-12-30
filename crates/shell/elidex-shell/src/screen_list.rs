@@ -96,12 +96,14 @@ impl PipelineResult {
 
     pub(super) fn rebuild_screen_list(&mut self) {
         self.scroll_to_cursors();
+        elidex_plugin::tally::stage("list begin");
         let (list, sites) = elidex_render::build_screen_list(
             &self.dom,
             &self.font_db,
             self.caret_visible,
             self.scroll_offset,
         );
+        elidex_plugin::tally::stage("list end");
         self.display_list = Arc::new(list);
         if self.backgrounds.is_some() {
             if self.background_current() {

@@ -416,6 +416,12 @@ impl elidex_script_session::LayoutReader for ScreenRead {
         self.document_url.clone_from(url);
     }
     fn refresh(&mut self, dom: &mut EcsDom, target: Entity, property: &str) -> bool {
+        let name = if property.starts_with("--") {
+            "--*"
+        } else {
+            property
+        };
+        elidex_plugin::tally::count("script-reads", name);
         self.update_layout(dom, target);
         elidex_layout::geometry_applies(dom, target, property)
     }

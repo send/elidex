@@ -70,7 +70,13 @@ impl ResolvedScript {
                 let current = (!dom.is_shadow_root(dom.find_tree_root(entity))).then_some(entity);
                 let previous = set_current(dom, document, current);
                 // Scalar-only VM input until #11-vm-source-text-code-points.
+                let form = match &self.result {
+                    ScriptResult::Inline(_) => "inline",
+                    _ => "external",
+                };
+                elidex_plugin::tally::stage(&format!("script begin, {form}"));
                 host.run_classic(&text.to_scalar());
+                elidex_plugin::tally::stage("script end");
                 set_current(host.dom(), document, previous);
                 if matches!(self.result, ScriptResult::External(_))
                     && !host.dom().is_destroyed(document)

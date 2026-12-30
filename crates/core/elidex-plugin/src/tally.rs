@@ -48,3 +48,10 @@ fn write() {
         written = now;
     }
 }
+
+/// One line: what happens, and the seconds since the program first asked.
+pub fn stage(text: &str) {
+    static BEGUN: OnceLock<Instant> = OnceLock::new();
+    let at = BEGUN.get_or_init(Instant::now).elapsed().as_secs_f32();
+    eprintln!("STAGE {at:.2} {text}");
+}
