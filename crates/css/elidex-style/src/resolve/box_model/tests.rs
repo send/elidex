@@ -261,7 +261,7 @@ fn resolve_overflow_computed_value() {
 
 #[test]
 fn resolve_overflow_normalization_visible_to_auto() {
-    // CSS Overflow L3 §3.2: visible + scroll → auto + scroll
+    // CSS Overflow L3 §3.1: visible + scroll → auto + scroll
     let ctx = default_ctx();
     let parent = ComputedStyle::default();
     let mut winners: PropertyMap = HashMap::new();
@@ -275,18 +275,21 @@ fn resolve_overflow_normalization_visible_to_auto() {
 }
 
 #[test]
-fn resolve_overflow_normalization_clip_to_hidden() {
-    // CSS Overflow L3 §3.2: clip + scroll → hidden + scroll
+fn resolve_overflow_keeps_clip_on_a_single_axis_scroll_container() {
     let ctx = default_ctx();
     let parent = ComputedStyle::default();
-    let mut winners: PropertyMap = HashMap::new();
-    let clip = CssValue::Keyword("clip".to_string());
-    let scroll = CssValue::Keyword("scroll".to_string());
-    winners.insert("overflow-x", &clip);
-    winners.insert("overflow-y", &scroll);
-    let style = build_computed_style(&winners, &parent, &ctx);
-    assert_eq!(style.overflow_x, Overflow::Hidden);
-    assert_eq!(style.overflow_y, Overflow::Scroll);
+    let clip = CssValue::Keyword("clip".into());
+    for other in [Overflow::Scroll, Overflow::Auto, Overflow::Hidden] {
+        let keyword = CssValue::Keyword(other.to_string());
+        for (x, y, expected) in [
+            (&clip, &keyword, (Overflow::Clip, other)),
+            (&keyword, &clip, (other, Overflow::Clip)),
+        ] {
+            let winners = HashMap::from([("overflow-x", x), ("overflow-y", y)]);
+            let style = build_computed_style(&winners, &parent, &ctx);
+            assert_eq!((style.overflow_x, style.overflow_y), expected);
+        }
+    }
 }
 
 #[test]

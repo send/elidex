@@ -54,6 +54,7 @@ fn classic_script_response_filters_preserve_permissive_and_data_cases() {
     )
     .unwrap();
     assert_eq!(style.text, "�");
+    assert!(!style.cors_cross_origin);
     assert_eq!(fetch("data:,ok").unwrap().text, "ok");
     assert_eq!(fetch("data:text/javascript,").unwrap().text, "");
     assert!(fetch("data:image/png,wrong").is_err());

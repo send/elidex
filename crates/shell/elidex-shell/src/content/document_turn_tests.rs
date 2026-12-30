@@ -55,7 +55,11 @@ fn frame(state: &mut ContentState) -> &mut PipelineResult {
 }
 
 /// Runs turns of the loop until `done`.
-fn pump_until(state: &mut ContentState, what: &str, done: impl Fn(&ContentState) -> bool) {
+pub(super) fn pump_until(
+    state: &mut ContentState,
+    what: &str,
+    done: impl Fn(&ContentState) -> bool,
+) {
     let deadline = Instant::now() + LIMIT;
     while !done(state) {
         assert!(Instant::now() < deadline, "{what}");

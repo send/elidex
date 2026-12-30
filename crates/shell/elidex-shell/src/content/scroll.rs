@@ -10,12 +10,16 @@ use elidex_ecs::{Attributes, EcsDom, Entity};
 use elidex_plugin::{LayoutBox, Point, Vector};
 
 use super::ContentState;
+use crate::ipc::ModifierState;
 
 /// Scroll chain walk result.
 enum ScrollTarget {
     Viewport,
     // Element(Entity),  // Step 5
 }
+
+/// The distance of one line, in CSS px: a notch of the wheel and an arrow key.
+pub(crate) const LINE_SCROLL_PX: f64 = 40.0;
 
 /// Handle a `MouseWheel` IPC message.
 pub(super) fn handle_wheel(state: &mut ContentState, delta: Vector<f64>, point: Point) {
@@ -24,13 +28,62 @@ pub(super) fn handle_wheel(state: &mut ContentState, delta: Vector<f64>, point: 
     }
 
     let refreshed = state.refresh_backgrounds();
+    let moved = state.pipeline.viewport_overflow.allows_scroll() && {
+        let hit = state.pipeline.hit_test(point);
+        let target = hit.map_or(ScrollTarget::Viewport, |h| {
+            find_scroll_target(&state.pipeline.dom, h.target.entity())
+        });
+        match target {
+            ScrollTarget::Viewport => scroll_viewport_by(state, delta),
+        }
+    };
+    if moved || refreshed {
+        state.send_picture();
+    }
+}
+
+/// Scroll the viewport for a `keydown` of `key` that is the page's and was not canceled.
+/// Returns whether there is a new picture, which the caller sends.
+pub(super) fn handle_scroll_key(state: &mut ContentState, key: &str, mods: ModifierState) -> bool {
+    let Some(delta) = key_scroll_delta(key, mods, state.pipeline.viewport.height) else {
+        return false;
+    };
+    let refreshed = state.refresh_backgrounds();
+    scroll_viewport_by(state, delta) || refreshed
+}
+
+/// How far `key` scrolls a viewport of `height`, `None` for a key that scrolls nothing. A
+/// page is the height less 40px, at least half of the height, so that some of what was read
+/// stays visible. Home and End go past the content, and the commit clamps the offset. Shift
+/// has a meaning with Space only: with the other keys it extends a selection.
+fn key_scroll_delta(key: &str, mods: ModifierState, height: f32) -> Option<Vector<f64>> {
+    if mods.ctrl || mods.alt || mods.meta || (mods.shift && key != " ") {
+        return None;
+    }
+    let height = f64::from(height);
+    let page = (height - LINE_SCROLL_PX).max(height / 2.);
+    let past_the_content = f64::from(f32::MAX);
+    Some(match key {
+        "ArrowUp" => Vector::new(0., -LINE_SCROLL_PX),
+        "ArrowDown" => Vector::new(0., LINE_SCROLL_PX),
+        "ArrowLeft" => Vector::new(-LINE_SCROLL_PX, 0.),
+        "ArrowRight" => Vector::new(LINE_SCROLL_PX, 0.),
+        "PageUp" => Vector::new(0., -page),
+        "PageDown" => Vector::new(0., page),
+        " " => Vector::new(0., if mods.shift { -page } else { page }),
+        "Home" => Vector::new(0., -past_the_content),
+        "End" => Vector::new(0., past_the_content),
+        _ => return None,
+    })
+}
+
+/// Scroll the viewport by `delta`, on the axes on which the user can scroll it, and put the
+/// new offset in the list. Returns whether it moved. The caller sends the picture.
+fn scroll_viewport_by(state: &mut ContentState, delta: Vector<f64>) -> bool {
     let vp = state.pipeline.viewport_overflow;
     // Early exit if viewport doesn't allow scrolling on any axis.
     if !vp.allows_scroll() {
-        if refreshed {
-            state.send_picture();
-        }
-        return;
+        return false;
     }
 
     let so = state.pipeline.scroll_offset();
@@ -40,36 +93,27 @@ pub(super) fn handle_wheel(state: &mut ContentState, delta: Vector<f64>, point: 
         moved(so.x, delta.x, vp.overflow_x.is_scroll_container()),
         moved(so.y, delta.y, vp.overflow_y.is_scroll_container()),
     );
-    let hit = state.pipeline.hit_test(point);
-    let target = hit.map_or(ScrollTarget::Viewport, |h| {
-        find_scroll_target(&state.pipeline.dom, h.target.entity())
-    });
-
-    let consumed = match target {
-        ScrollTarget::Viewport => state.pipeline.commit_page_scroll(Some(wanted)),
-    };
-
-    if consumed {
-        state.wheel_scrolled = true;
-        let new_offset = state.pipeline.scroll_offset();
-        // `build_display_list_with_scroll` only emits the
-        // `PushScrollOffset`/`PopScrollOffset` wrapper for a NON-zero offset, so
-        // the first scroll away from 0 (the display list was last built at offset
-        // 0) has no wrapper to patch — an in-place `update_scroll_offset` would be
-        // a no-op and nothing would move. Rebuild on that 0 → non-zero transition.
-        // Once a wrapper exists (the previous offset `so` was already non-zero) the
-        // in-place fast path patches it — invariant for scroll-only changes
-        // (fixed-element exclusion included).
-        let had_scroll_wrapper = so.x.abs() > f32::EPSILON || so.y.abs() > f32::EPSILON;
-        if had_scroll_wrapper {
-            Arc::make_mut(&mut state.pipeline.display_list).update_scroll_offset(new_offset);
-        } else {
-            state.pipeline.rebuild_screen_list();
-        }
+    if !state.pipeline.commit_page_scroll(Some(wanted)) {
+        return false;
     }
-    if consumed || refreshed {
-        state.send_picture();
+
+    state.viewport_scrolled = true;
+    let new_offset = state.pipeline.scroll_offset();
+    // `build_display_list_with_scroll` only emits the
+    // `PushScrollOffset`/`PopScrollOffset` wrapper for a NON-zero offset, so
+    // the first scroll away from 0 (the display list was last built at offset
+    // 0) has no wrapper to patch — an in-place `update_scroll_offset` would be
+    // a no-op and nothing would move. Rebuild on that 0 → non-zero transition.
+    // Once a wrapper exists (the previous offset `so` was already non-zero) the
+    // in-place fast path patches it — invariant for scroll-only changes
+    // (fixed-element exclusion included).
+    let had_scroll_wrapper = so.x.abs() > f32::EPSILON || so.y.abs() > f32::EPSILON;
+    if had_scroll_wrapper {
+        Arc::make_mut(&mut state.pipeline.display_list).update_scroll_offset(new_offset);
+    } else {
+        state.pipeline.rebuild_screen_list();
     }
+    true
 }
 
 /// Walk from `hit_entity` up the ancestor chain looking for a scroll container.

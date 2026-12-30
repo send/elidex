@@ -199,7 +199,7 @@ fn parent_rule(
     _: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let (owner, id, _) = rule(ctx, this, "parentRule")?;
-    let parent = read(ctx, owner, Some(id), |sheet| sheet.parent_rule(id)).flatten();
+    let parent = read(ctx, owner, Some(id), |sheet| sheet.parent_rule(id))?.flatten();
     Ok(parent.map_or(JsValue::Null, |(parent, kind)| {
         JsValue::Object(ctx.vm.alloc_rule(owner, parent, kind))
     }))
@@ -207,6 +207,7 @@ fn parent_rule(
 
 fn children(ctx: &mut NativeContext<'_>, this: JsValue, _: &[JsValue]) -> Result<JsValue, VmError> {
     let (owner, id) = group(ctx, this, "cssRules")?;
+    super::check_access(ctx, owner, Some(id))?;
     Ok(JsValue::Object(ctx.vm.alloc_css_rule_list(owner, Some(id))))
 }
 fn group_insert(
@@ -231,7 +232,7 @@ fn condition(
     _: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let (owner, id) = group(ctx, this, "conditionText")?;
-    let text = read(ctx, owner, Some(id), |sheet| sheet.condition_text(id))
+    let text = read(ctx, owner, Some(id), |sheet| sheet.condition_text(id))?
         .flatten()
         .unwrap_or_default();
     Ok(JsValue::String(ctx.vm.strings.intern(&text)))
@@ -244,12 +245,17 @@ fn media_matches(
 ) -> Result<JsValue, VmError> {
     let (owner, id) = media::require_media_rule(ctx, this)?;
     let env = ctx.vm.media_environment();
-    let matched = ctx.host_if_bound().is_some_and(|hd| {
-        let doc = hd.document();
-        hd.with_session_and_dom(|session, dom| {
-            elidex_dom_api::cssom_sheet::media_rule_matches(doc, owner, id, &env, session, dom)
+    let matched = ctx
+        .host_if_bound()
+        .map(|hd| {
+            let doc = hd.document();
+            hd.with_session_and_dom(|session, dom| {
+                elidex_dom_api::cssom_sheet::media_rule_matches(doc, owner, id, &env, session, dom)
+            })
         })
-    });
+        .transpose()
+        .map_err(|err| super::super::dom_bridge::dom_api_error_to_vm_error(ctx.vm, err))?
+        .unwrap_or(false);
     Ok(JsValue::Boolean(matched))
 }
 
@@ -265,7 +271,7 @@ fn supports_matches(
     Ok(JsValue::Boolean(
         read(ctx, owner, Some(id), |sheet| {
             sheet.condition_matches(id, None)
-        })
+        })?
         .unwrap_or(false),
     ))
 }

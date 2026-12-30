@@ -1,8 +1,8 @@
-//! What follows a scroll by the wheel.
+//! What follows a scroll by the user.
 
 use elidex_plugin::CssColor;
 
-use super::super::test_support::{eval, take_updates};
+use super::super::test_support::{eval, take_updates, user_key};
 use super::{has_rect, number, page, settle, turn, wheel};
 
 /// Room for a scroll, above what the cell looks at.
@@ -38,6 +38,29 @@ fn a_wheel_calls_an_intersection_observer_without_an_update_of_the_page() {
     turn(&mut state);
 
     assert_eq!(number(&mut state.pipeline, "n"), 2.0);
+    assert_eq!(take_updates(&mut state).0, 0);
+}
+
+/// A key that scrolls has the same consequences as the wheel.
+#[test]
+fn a_scroll_by_a_key_loads_a_lazy_frame_and_calls_an_intersection_observer() {
+    let (mut state, browser) = page(&format!(
+        "{SPACER}<div id=t style='height:10px'></div>\
+         <iframe id=f loading=lazy srcdoc='<p></p>'></iframe>"
+    ));
+    eval(
+        &mut state.pipeline,
+        "globalThis.n = 0;
+         new IntersectionObserver(() => { n++ }).observe(document.getElementById('t'));",
+    );
+    settle(&mut state, &browser);
+    assert_eq!(number(&mut state.pipeline, "n"), 1.0);
+    assert!(state.iframes.has_lazy_pending());
+    user_key(&mut state, "End");
+    turn(&mut state);
+
+    assert_eq!(number(&mut state.pipeline, "n"), 2.0);
+    assert!(!state.iframes.has_lazy_pending());
     assert_eq!(take_updates(&mut state).0, 0);
 }
 
