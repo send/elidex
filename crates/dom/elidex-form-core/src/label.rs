@@ -132,6 +132,16 @@ fn find_label_target_with(
     }
 }
 
+/// The `form` getter of a label (HTML §4.10.4): the form owner of its labeled
+/// control. `<meter>` and `<progress>` are labelable but not form-associated
+/// (§4.10.2), so a label of one has no form.
+#[must_use]
+pub fn label_form_owner(dom: &EcsDom, label: Entity) -> Option<Entity> {
+    find_label_target(dom, label)
+        .filter(|&control| !dom.has_tag(control, "meter") && !dom.has_tag(control, "progress"))
+        .and_then(|control| crate::resolve_form_owner(dom, control))
+}
+
 /// Check if an entity is a `<label>` element.
 #[must_use]
 pub fn is_label(dom: &EcsDom, entity: Entity) -> bool {

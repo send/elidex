@@ -682,35 +682,40 @@ fn columns_count_only() {
     assert_eq!(decls[1].value, CssValue::Integer(3));
 }
 
+pub(super) const PHYSICAL_SHORTHANDS: &[(&str, &str)] = &[
+    ("inset", "1px"),
+    ("margin", "1px"),
+    ("padding", "1px"),
+    ("border", "solid"),
+    ("border-width", "thin"),
+    ("border-style", "solid"),
+    ("border-color", "red"),
+    ("border-top", "solid"),
+    ("border-right", "solid"),
+    ("border-bottom", "solid"),
+    ("border-left", "solid"),
+    ("flex", "1"),
+    ("flex-flow", "row"),
+    ("text-decoration", "underline"),
+    ("gap", "1px"),
+    ("list-style", "disc"),
+    ("font", "12px serif"),
+    ("border-spacing", "2px"),
+    ("grid-column", "1"),
+    ("grid-row", "1"),
+    ("grid-area", "1"),
+    ("grid-template", "none"),
+    ("grid", "none"),
+    ("column-rule", "solid"),
+    ("columns", "2"),
+    ("overflow", "hidden"),
+    ("border-radius", "2px"),
+];
+
 #[test]
 fn physical_shorthands_expand_all_supported_members() {
-    let samples = [
-        ("margin", "1px"),
-        ("padding", "1px"),
-        ("border", "solid"),
-        ("border-top", "solid"),
-        ("border-right", "solid"),
-        ("border-bottom", "solid"),
-        ("border-left", "solid"),
-        ("flex", "1"),
-        ("flex-flow", "row"),
-        ("text-decoration", "underline"),
-        ("gap", "1px"),
-        ("list-style", "disc"),
-        ("font", "12px serif"),
-        ("border-spacing", "2px"),
-        ("grid-column", "1"),
-        ("grid-row", "1"),
-        ("grid-area", "1"),
-        ("grid-template", "none"),
-        ("grid", "none"),
-        ("column-rule", "solid"),
-        ("columns", "2"),
-        ("overflow", "hidden"),
-        ("border-radius", "2px"),
-    ];
     let mut mismatches = Vec::new();
-    for (name, value) in samples {
+    for &(name, value) in PHYSICAL_SHORTHANDS {
         let mut actual: Vec<_> = parse_single(name, value)
             .into_iter()
             .map(|d| d.property)
@@ -718,7 +723,7 @@ fn physical_shorthands_expand_all_supported_members() {
         let mut expected = shorthand_longhands(name);
         actual.sort();
         expected.sort();
-        if actual != expected {
+        if actual.is_empty() || actual != expected {
             mismatches.push((name, actual, expected));
         }
     }
@@ -789,4 +794,65 @@ fn multicol_3c3_inline_boundaries() {
     assert!(declarations[0].important && declarations[1].important);
     assert_eq!(declarations[2].property, "color");
     assert!(!declarations[2].important);
+}
+
+// CSS Backgrounds 3 §§3.1–3.3. Compare each component with the same
+// longhand parsed on its own, including keywords and functional colors.
+#[test]
+fn border_four_sides_follow_the_longhand_grammar() {
+    for (component, values) in [
+        ("width", ["thin", "0", "2em", "thick"]),
+        ("style", ["solid", "hidden", "dotted", "double"]),
+        ("color", ["red", "currentColor", "rgb(1, 2, 3)", "#fff"]),
+    ] {
+        for (n, indices) in [
+            (1, [0; 4]),
+            (2, [0, 1, 0, 1]),
+            (3, [0, 1, 2, 1]),
+            (4, [0, 1, 2, 3]),
+        ] {
+            let text = values[..n].join(" ");
+            let decls = parse_single(
+                &format!("border-{component}"),
+                &format!("{text} !important"),
+            );
+            assert_eq!(decls.len(), 4, "{text}");
+            for ((d, side), index) in decls.iter().zip(box_model::SIDES).zip(indices) {
+                let name = format!("border-{side}-{component}");
+                assert_eq!(d.property, name);
+                assert_eq!(d.value, parse_single(&name, values[index])[0].value);
+                assert!(d.important);
+            }
+        }
+        for keyword in ["inherit", "initial", "unset"] {
+            let decls = parse_single(&format!("border-{component}"), keyword);
+            assert_eq!(decls.len(), 4, "{keyword}");
+            for (d, side) in decls.iter().zip(box_model::SIDES) {
+                assert_eq!(d.property, format!("border-{side}-{component}"));
+                assert_eq!(d.value.to_css_string(), keyword);
+            }
+        }
+    }
+}
+
+#[test]
+fn border_four_sides_reject_the_entire_invalid_declaration() {
+    for (component, good, bad) in [
+        ("width", "thin", "-1px"),
+        ("width", "0", "15%"),
+        ("width", "1px", "calc(1px + 5%)"),
+        ("style", "solid", "red"),
+        ("color", "red", "solid"),
+    ] {
+        let name = format!("border-{component}");
+        for text in [
+            format!("{good} {bad}"),
+            format!("{good} inherit"),
+            format!("unset {good}"),
+            format!("{good}, {good}"),
+            [good; 5].join(" "),
+        ] {
+            assert!(parse_single(&name, &text).is_empty(), "{name}: {text}");
+        }
+    }
 }

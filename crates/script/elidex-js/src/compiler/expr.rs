@@ -327,14 +327,27 @@ pub fn compile_expr(
             // runtime read of `CallFrame::new_target`.
             fc.emit(Op::NewTarget);
         }
-        ExprKind::Super | ExprKind::MetaProperty(_) | ExprKind::DynamicImport { .. } => {
-            // Stubs for complex features. `Super` alone (without a
-            // call wrapper) is a syntax error in ECMA-262 but the
-            // parser may surface it for `super.method()` (Step-9
-            // deferred, slot `#11-step9-class-extras`); leave as
-            // Undefined so the GetSuperProp stub still observes the
-            // existing shape.
+        ExprKind::Super | ExprKind::MetaProperty(_) => {
+            // Stubs. `Super` alone (without a call wrapper) is a syntax
+            // error in ECMA-262 but the parser may surface it for
+            // `super.method()` (Step-9 deferred, slot
+            // `#11-step9-class-extras`); leave as Undefined so the
+            // GetSuperProp stub still observes the existing shape.
+            // `import.meta` is the meta property that reaches here.
             fc.emit(Op::PushUndefined);
+        }
+
+        ExprKind::DynamicImport { source, options } => {
+            // ECMA-262 EvaluateImportCall steps 3-6: the specifier, then
+            // the options or undefined when there is no second argument.
+            compile_expr(fc, prog, analysis, func_scopes, *source)?;
+            match options {
+                Some(options) => compile_expr(fc, prog, analysis, func_scopes, *options)?,
+                None => {
+                    fc.emit(Op::PushUndefined);
+                }
+            }
+            fc.emit(Op::DynamicImport);
         }
 
         ExprKind::Function(func) => {

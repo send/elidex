@@ -82,11 +82,22 @@ impl FontDatabase {
     /// Share the immutable font set and start an empty table for one rendering owner.
     #[must_use]
     pub fn for_document(&self) -> Self {
+        self.with_shaping_limit(4 * 1024 * 1024)
+    }
+
+    /// Allow a larger memory budget for the top-level document while
+    /// keeping the per-frame memory limit small.
+    #[must_use]
+    pub fn for_top_level_document(&self) -> Self {
+        self.with_shaping_limit(16 * 1024 * 1024)
+    }
+
+    fn with_shaping_limit(&self, limit: usize) -> Self {
         Self {
             db: Arc::clone(&self.db),
             index: Arc::clone(&self.index),
             files: Arc::clone(&self.files),
-            shapes: Some(crate::shaping::Memo::default()),
+            shapes: Some(crate::shaping::Memo::new(limit)),
         }
     }
 
@@ -95,6 +106,13 @@ impl FontDatabase {
         if let Some(memo) = &self.shapes {
             memo.retire();
         }
+    }
+
+    /// Maximum retained shaping data for this rendering owner, in bytes.
+    #[cfg(any(test, feature = "fixtures"))]
+    #[must_use]
+    pub fn shaping_limit(&self) -> Option<usize> {
+        self.shapes.as_ref().map(|memo| memo.limit)
     }
 
     /// Successful shaped text reads by this rendering owner.

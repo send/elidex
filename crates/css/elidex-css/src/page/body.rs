@@ -25,7 +25,10 @@ pub(crate) fn parse_body(
         boxes: Vec::new(),
     };
     let mut body = Body {
-        declarations: DeclarationListParser { registry },
+        declarations: DeclarationListParser {
+            registry,
+            in_page: true,
+        },
     };
     for item in RuleBodyParser::new(input, &mut body).flatten() {
         match item {

@@ -1003,8 +1003,7 @@ impl VmInner {
                     self.stack.push(JsValue::Undefined);
                 }
                 Op::DynamicImport => {
-                    self.pop()?;
-                    self.stack.push(JsValue::Undefined);
+                    super::dynamic_import::evaluate_import_call(self);
                 }
                 Op::GetModuleVar => {
                     self.read_u16_op();

@@ -1,6 +1,10 @@
 //! Rows for §13 expressions.
 
-use super::{invalid, valid, Goal::Script, Group};
+use super::{
+    invalid, valid,
+    Goal::{Module, Script},
+    Group,
+};
 
 #[rustfmt::skip]
 pub(super) const ROWS: &[Group] = &[
@@ -140,13 +144,21 @@ pub(super) const ROWS: &[Group] = &[
         "new a?.()", "a?.b = 1", "a?.b.c = 1", "a?.[b] = 1", "a?.b += 1", "a?.b++", "++a?.b",
         "[a?.b] = c", "({x: a?.b} = c)", "for (a?.b of c) ;", "for (a?.b in c) ;", "new.target",
         "new.foo", "() => new.target", "function f(){ new.target = 1 }",
-        "function f(){ new.target++ }", "import", "import()", "import(a, b, c)", "import(...a)",
-        "new import(\"a\")", "import.foo", "import(\"a\") = 1", "import?.(\"a\")", "super",
+        "function f(){ new.target++ }", "import", "import()", "import(a, b, c)", "import(...a)", "import(a, ...b)",
+        "new import(\"a\")", "new import(\"a\").b", "new import(\"a\")()", "new new import(\"a\")",
+        "new\nimport(\"a\", b)", "import.foo", "import(\"a\") = 1", "import?.(\"a\")", "super",
         "super.a", "super()", "function f(){ super.a }", "class C { constructor(){ super() } }",
         "class C extends B { m(){ super() } }", "class C extends B { m(){ super } }",
         "class C extends B { m(){ super?.a } }", "class C extends B { m(){ super.#a } }",
         "class C extends B { constructor(){ new super() } }", "a.#b", "class C { m(){ this.#b } }",
         "class C extends B { #a; m(){ super.#a } }", "class C { m(){ this.#1 } }",
+    ]),
+    valid("13.3", Module, &[
+        "new (import(\"a\"))", "new (import(\"a\").b)", "new import.meta.a", "new import.meta.a()",
+    ]),
+    invalid("13.3", Module, &[
+        "new import(\"a\")", "new import(\"a\").b", "import()", "import(...a)", "import(a, ...b)",
+        "import(...a, b)",
     ]),
     valid("13.4", Script, &[
         "a++", "a--", "++a", "--a", "a.b++", "a[0]--", "++a.b.c", "x = a++ + b", "x = a + ++b",

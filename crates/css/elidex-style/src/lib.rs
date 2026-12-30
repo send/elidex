@@ -19,6 +19,7 @@ pub mod inherit;
 pub mod page;
 mod pseudo;
 pub mod resolve;
+pub mod sheets;
 #[cfg(test)]
 mod slot;
 pub mod ua;
@@ -27,7 +28,7 @@ mod walk;
 #[cfg(test)]
 mod tests;
 
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use elidex_css::media::{MediaEnvironment, Medium};
 use elidex_css::{Declaration, Stylesheet};
@@ -56,12 +57,15 @@ pub fn create_css_property_registry() -> CssPropertyRegistry {
 }
 
 /// Default CSS property registry, lazily initialized.
-static DEFAULT_REGISTRY: OnceLock<CssPropertyRegistry> = OnceLock::new();
+fn shared_default_registry() -> &'static Arc<CssPropertyRegistry> {
+    static DEFAULT_REGISTRY: OnceLock<Arc<CssPropertyRegistry>> = OnceLock::new();
+    DEFAULT_REGISTRY.get_or_init(|| Arc::new(create_css_property_registry()))
+}
 
 /// Returns the default CSS property registry.
 #[must_use]
 pub fn default_css_property_registry() -> &'static CssPropertyRegistry {
-    DEFAULT_REGISTRY.get_or_init(create_css_property_registry)
+    shared_default_registry()
 }
 
 /// Extract a property's computed value into a [`CssValue`].
@@ -271,7 +275,11 @@ pub fn serialize_shorthand_value(
 /// removed as an incomplete-by-construction generator layer — PR #385).
 #[must_use]
 pub fn serialize_resolved_value(property: &str, style: &ComputedStyle) -> String {
-    if property == "background" || elidex_plugin::css_resolve::place_members(property).is_some() {
+    if matches!(
+        property,
+        "background" | "border-width" | "border-style" | "border-color"
+    ) || elidex_plugin::css_resolve::place_members(property).is_some()
+    {
         return serialize_shorthand_value(default_css_property_registry(), property, |member| {
             // Computed styles have no direct pending shorthand entry.
             (member != property).then(|| (serialize_resolved_value(member, style), false))

@@ -3,7 +3,7 @@
 //!
 //! ## Layering
 //!
-//! The `form` getter calls [`elidex_form::find_form_ancestor`]. The `labels`
+//! The `form` getter calls [`elidex_form::resolve_form_owner`]. The `labels`
 //! getter uses the shared live NodeList (HTML §4.10.4).
 
 #![cfg(feature = "engine")]
@@ -373,7 +373,7 @@ fn native_button_get_form(
     let Some(entity) = require_button_receiver(ctx, this, "form")? else {
         return Ok(JsValue::Null);
     };
-    let form = elidex_form::find_form_ancestor(ctx.host().dom(), entity);
+    let form = elidex_form::resolve_form_owner(ctx.host().dom(), entity);
     Ok(super::dom_bridge::wrap_entity_or_null(ctx.vm, form))
 }
 

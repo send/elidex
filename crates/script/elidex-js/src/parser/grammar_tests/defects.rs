@@ -92,7 +92,6 @@ pub(super) const KNOWN_DEFECTS: &[Defect] = &[
     // optional chains, import() and `new` are combined as the grammar does not allow
     (Script, "new a?.b", Accepted),
     (Script, "new a?.()", Accepted),
-    (Script, "new import(\"a\")", Accepted),
     // parameters are read in the enclosing function's context
     (Script, "async function f(){ (function(await){}) }", ParseError),
     (Script, "class C extends B { constructor(a = super()){} }", ParseError),
