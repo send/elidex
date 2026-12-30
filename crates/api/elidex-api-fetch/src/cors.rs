@@ -1,4 +1,4 @@
-//! CORS filtered responses (Fetch §2.2.6).
+//! Basic and CORS filtered responses (Fetch §2.2.6).
 
 /// Select the response headers exposed by a CORS filtered response.
 /// `include` denotes the request credentials mode "include" (Fetch §4.1,
@@ -38,8 +38,9 @@ pub fn filter_headers_for_cors_response(
 }
 
 /// Match the forbidden response-header names from WHATWG Fetch §2.2.2.
-fn is_forbidden_response_header(name_lowercase: &str) -> bool {
-    matches!(name_lowercase, "set-cookie" | "set-cookie2")
+#[must_use]
+pub fn is_forbidden_response_header(name: &str) -> bool {
+    name.eq_ignore_ascii_case("set-cookie") || name.eq_ignore_ascii_case("set-cookie2")
 }
 
 /// Fetch §2.2.2, CORS-safelisted response-header names.

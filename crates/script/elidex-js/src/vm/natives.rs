@@ -383,7 +383,7 @@ fn hex_digit(n: u8) -> char {
     }
 }
 
-fn decode_hex_u16(unit: u16) -> Option<u8> {
+pub(super) fn decode_hex_u16(unit: u16) -> Option<u8> {
     let b = u8::try_from(unit).ok()?;
     match b {
         b'0'..=b'9' => Some(b - b'0'),

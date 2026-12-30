@@ -11,8 +11,10 @@ use std::fmt;
 use elidex_ecs::{EcsDom, Entity, LinkStylesheet};
 use elidex_net::broker::NetworkHandle;
 use elidex_net::NetError;
-use elidex_plugin::{DomString, SandboxingFlagSet};
-use elidex_script_element::{ScriptSchedule, ScriptSource};
+#[cfg(test)]
+use elidex_plugin::DomString;
+use elidex_plugin::SandboxingFlagSet;
+use elidex_script_element::{ScriptEncoding, ScriptSchedule, ScriptSource};
 
 use crate::document_scheme::{document_scheme, DocumentScheme};
 use crate::image_requests::load_images;
@@ -37,63 +39,64 @@ pub struct LoadedDocument {
     pub manifest_url: Option<url::Url>,
 }
 
-/// A script ready for execution.
-#[derive(Debug)]
-pub struct ResolvedScript {
-    /// The JavaScript source code.
-    pub source: elidex_plugin::DomString,
-    /// The entity of the `<script>` element in the DOM.
-    pub entity: Entity,
-}
+pub use elidex_script_element::ResolvedScript;
+use elidex_script_element::ScriptResult;
 
-impl ResolvedScript {
-    /// Source for the VM's scalar-only script input. This conversion is lossy for
-    /// isolated surrogates until VM P4 implements #11-vm-source-text-code-points.
-    #[must_use]
-    pub fn source_for_vm(&self) -> std::borrow::Cow<'_, str> {
-        self.source.to_scalar()
-    }
-}
-
-/// Prepare the scripts a parser created, in its order, and return those that
-/// run, in the order they run: the deferred ones come last
-/// (HTML §13.2.7 The end, step 5).
+/// Prepare in parser order and run deferred scripts last (HTML §13.2.7
+/// The end, step 7). The loader appends preparation errors after the batch
+/// so their tasks cannot run between parser evaluations.
 ///
-/// `fetch` returns the text at a `src`, or `None` if there is none to run.
+/// Without a loader, only inline scripts and preparation errors are available.
 /// A script with `async` runs in document order with the others.
 fn resolve_scripts(
     dom: &mut EcsDom,
     document: Entity,
     scripts: &[Entity],
     sandbox_flags: SandboxingFlagSet,
-    mut fetch: impl FnMut(&str) -> Option<DomString>,
+    mut fetch: impl FnMut(&str, ScriptEncoding) -> Option<ScriptResult>,
 ) -> Vec<ResolvedScript> {
     let mut resolved = Vec::new();
     let mut deferred = Vec::new();
+    let mut preparation_errors = Vec::new();
     for &entity in scripts {
         let Some(script) =
             elidex_script_element::prepare(dom, entity, Some(document), sandbox_flags)
         else {
             continue;
         };
-        let source = match script.source {
-            ScriptSource::Inline(text) => Some(text),
-            ScriptSource::External(src) => fetch(&src.to_scalar()),
+        let result = match script.source {
+            ScriptSource::Inline(text) => ScriptResult::Inline(text),
+            ScriptSource::External(src, _) if src.is_empty() => ScriptResult::PreparationError,
+            ScriptSource::External(src, encoding) => {
+                let Some(result) = fetch(&src.to_scalar(), encoding) else {
+                    continue;
+                };
+                result
+            }
         };
-        let Some(source) = source else { continue };
-        let list = if script.schedule == ScriptSchedule::AfterParsing {
+        let list = if result == ScriptResult::PreparationError {
+            &mut preparation_errors
+        } else if script.schedule == ScriptSchedule::AfterParsing {
             &mut deferred
         } else {
             &mut resolved
         };
-        list.push(ResolvedScript { source, entity });
+        list.push(ResolvedScript {
+            document,
+            result,
+            entity,
+        });
     }
     resolved.append(&mut deferred);
+    // Submit the preparation errors as tasks after the parser batch.
+    // Ordinary tasks still settle between successive parser evaluations.
+    resolved.append(&mut preparation_errors);
     resolved
 }
 
 /// Prepare the scripts of a document that is built without a network, and
-/// return the inline ones. `scripts` is
+/// return inline scripts and preparation errors. The URL is resolved even
+/// when the embedding does not fetch subresources. `scripts` is
 /// [`ParseResult::scripts`](elidex_html_parser::ParseResult::scripts).
 #[must_use]
 pub fn prepare_inline_scripts(
@@ -101,8 +104,15 @@ pub fn prepare_inline_scripts(
     document: Entity,
     scripts: &[Entity],
     sandbox_flags: SandboxingFlagSet,
+    base: Option<&url::Url>,
 ) -> Vec<ResolvedScript> {
-    resolve_scripts(dom, document, scripts, sandbox_flags, |_| None)
+    resolve_scripts(dom, document, scripts, sandbox_flags, |src, _| {
+        url::Url::options()
+            .base_url(base)
+            .parse(src)
+            .is_err()
+            .then_some(ScriptResult::PreparationError)
+    })
 }
 
 /// Why a load has no document: an error of [`receive_document`] or of
@@ -297,13 +307,7 @@ pub fn publish_document(
     let AcceptedResponse(response) = accepted;
 
     // 1. Extract charset from Content-Type header.
-    let mime = elidex_plugin::MimeType::extract(
-        response
-            .headers
-            .iter()
-            .filter(|(name, _)| name.eq_ignore_ascii_case("content-type"))
-            .map(|(_, value)| value),
-    );
+    let mime = response_mime(&response.headers);
     let charset_hint = mime.as_ref().and_then(|m| m.parameter("charset"));
 
     // 2. Parse the HTML with design doc §11.3 progressive degradation
@@ -311,11 +315,14 @@ pub fn publish_document(
     let parse_result = parse_body(&response.body, charset_hint, &response.url);
     let mut dom = parse_result.dom;
     let document = parse_result.document;
+    if let Some(label) = parse_result.encoding {
+        ScriptEncoding::set_document(&mut dom, document, label);
+    }
 
     // 3. Extract and fetch stylesheets.
     // The cascade parses the attached sources with its own property registry.
     for StyleSource { href, entity } in &extract_style_sources(&dom, document) {
-        match resolve_and_fetch_text(&response.url, href, network_handle) {
+        match resolve_and_fetch_text(&response.url, href, network_handle, TextDestination::Style) {
             Ok((css_text, sheet_url)) => {
                 // HTML §4.6.8.23: a successfully fetched stylesheet
                 // resource becomes the link's associated CSS style
@@ -355,14 +362,20 @@ pub fn publish_document(
         document,
         &parse_result.scripts,
         sandbox_flags,
-        |src| match resolve_and_fetch_text(&response.url, src, network_handle) {
-            Ok((js_text, _)) => Some(js_text.into()),
+        |src, encoding| match resolve_and_fetch_text(
+            &response.url,
+            src,
+            network_handle,
+            TextDestination::Script(encoding),
+        ) {
+            Ok((js_text, _)) => Some(ScriptResult::External(js_text.into())),
+            Err(LoadError::InvalidUrl(_)) => Some(ScriptResult::PreparationError),
             Err(e) => {
                 tracing::warn!(
                     "Failed to fetch script {}: {e}",
                     display_reference(&response.url, src)
                 );
-                None
+                Some(ScriptResult::FetchError)
             }
         },
     );
@@ -439,11 +452,13 @@ fn resolve_and_fetch(
         let parsed = elidex_net::data_url::parse_data_url(&resolved)?;
         return Ok(elidex_net::Response {
             status: 200,
-            headers: Vec::new(),
+            headers: vec![("content-type".into(), parsed.media_type)],
             body: parsed.body,
             url: resolved.clone(),
             version: elidex_net::HttpVersion::H1,
             url_list: vec![resolved],
+            encoded_size: None,
+            status_message: std::borrow::Cow::Borrowed(&[]),
             is_redirect_tainted: false,
         });
     }
@@ -462,17 +477,52 @@ pub(super) fn display_reference(base: &url::Url, reference: &str) -> String {
     )
 }
 
+fn response_mime(headers: &[(String, String)]) -> Option<elidex_plugin::MimeType> {
+    elidex_plugin::MimeType::extract(
+        headers
+            .iter()
+            .filter(|(name, _)| name.eq_ignore_ascii_case("content-type"))
+            .map(|(_, value)| value),
+    )
+}
+
+#[derive(Clone, Copy)]
+enum TextDestination {
+    Style,
+    Script(ScriptEncoding),
+}
+
+/// Fetch §4.1 steps 20 and 22, §2.10 and §3.6.1. A 200 response with
+/// zero bytes still has a body, unlike a response with a null body status.
+fn blocked_script(response: &elidex_net::Response, mime: Option<&elidex_plugin::MimeType>) -> bool {
+    if matches!(response.status, 204 | 205) {
+        return true;
+    }
+    let essence = mime.map_or("", elidex_plugin::MimeType::essence);
+    let nosniff = response
+        .headers
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case("x-content-type-options"))
+        .and_then(|(_, value)| elidex_api_fetch::split_header_value(value).next())
+        .is_some_and(|v| v.eq_ignore_ascii_case("nosniff"));
+    (nosniff && !elidex_api_fetch::is_javascript_mime_essence(essence))
+        || essence == "text/csv"
+        || ["image/", "audio/", "video/"]
+            .iter()
+            .any(|prefix| essence.starts_with(prefix))
+}
+
 /// Resolve a potentially relative URL against a base and fetch its text
 /// content. Returns the decoded text **and** the resolved/final response
 /// URL (post-redirect) — the latter is used as `StyleSheet.href` for an
 /// external `<link>` stylesheet.
 ///
-/// The text is always decoded as UTF-8, whatever the response, the element or
-/// the document says (`#11-external-script-decoded-as-utf8-only`).
+/// Stylesheets still use UTF-8. Classic scripts use their prepared encoding as fallback.
 fn resolve_and_fetch_text(
     base: &url::Url,
     href: &str,
     network_handle: &NetworkHandle,
+    destination: TextDestination,
 ) -> Result<(String, url::Url), LoadError> {
     let response = resolve_and_fetch(base, href, network_handle)?;
     // HTML §8.1.4.2 fetch a classic script, step 5.2, and §4.2.4.3
@@ -484,7 +534,19 @@ fn resolve_and_fetch_text(
         )
         .into());
     }
-    // L-10: Log non-UTF-8 sub-resources before lossy conversion.
+    if let TextDestination::Script(encoding) = destination {
+        let mime = response_mime(&response.headers);
+        if blocked_script(&response, mime.as_ref()) {
+            return Err(NetError::new(
+                elidex_net::NetErrorKind::Other,
+                "unusable classic script response",
+            )
+            .into());
+        }
+        let charset = mime.as_ref().and_then(|m| m.parameter("charset"));
+        return Ok((encoding.decode(&response.body, charset), response.url));
+    }
+    // L-10: Log non-UTF-8 stylesheets before lossy conversion.
     if std::str::from_utf8(&response.body).is_err() {
         tracing::debug!(
             "Non-UTF-8 response body for {}, using lossy conversion",
@@ -514,6 +576,8 @@ mod tests {
             version: elidex_net::HttpVersion::H1,
             status: 302,
             body: bytes::Bytes::from_static(b"<!doctype html><script>42</script>"),
+            encoded_size: None,
+            status_message: std::borrow::Cow::Borrowed(&[]),
             is_redirect_tainted: false,
         };
         let handle = NetworkHandle::mock_with_responses(vec![(url.clone(), Ok(response))]);
@@ -525,7 +589,7 @@ mod tests {
         let doc = publish_document(accepted, &handle, SandboxingFlagSet::unsandboxed());
         assert!(!doc.redirected);
         assert_eq!(doc.url, url);
-        assert_eq!(doc.scripts[0].source, "42");
+        assert_eq!(doc.scripts[0].result, ScriptResult::Inline("42".into()));
     }
 
     /// Parse `html` and resolve its scripts; `src` values stand for their text.
@@ -537,10 +601,19 @@ mod tests {
             parsed.document,
             &parsed.scripts,
             sandbox_flags,
-            |src| (src != "missing").then(|| src.into()),
+            |src, _| {
+                Some(if src == "missing" {
+                    ScriptResult::FetchError
+                } else {
+                    ScriptResult::External(src.into())
+                })
+            },
         )
         .into_iter()
-        .map(|script| script.source)
+        .filter_map(|script| match script.result {
+            ScriptResult::Inline(text) | ScriptResult::External(text) => Some(text),
+            ScriptResult::FetchError | ScriptResult::PreparationError => None,
+        })
         .collect()
     }
 
@@ -610,6 +683,43 @@ mod tests {
         }
     }
 
+    #[test]
+    fn adjacent_html_prepares_only_the_document_script() {
+        for markup in ["<script>b</script>", "<script>b</script></stray>"] {
+            let parsed = elidex_html_parser::parse_progressive_str(
+                "<!DOCTYPE html><html><head></head><body><script>a</script></body></html>",
+            );
+            let (mut dom, document) = (parsed.dom, parsed.document);
+            let original = parsed.scripts[0];
+            let body = dom.query_by_tag("body")[0];
+            let record = elidex_script_session::apply_insert_adjacent_html(
+                &mut dom,
+                body,
+                "beforeend",
+                &markup.into(),
+            )
+            .unwrap()
+            .unwrap();
+            let [inserted] = record.added_nodes[..] else {
+                panic!("expected one script");
+            };
+            assert!(dom.is_connected(inserted));
+            assert_eq!(
+                *dom.world().get::<&ScriptState>(inserted).unwrap(),
+                ScriptState::parsed_in_fragment()
+            );
+            let scripts = prepare_inline_scripts(
+                &mut dom,
+                document,
+                &[original, inserted],
+                SandboxingFlagSet::unsandboxed(),
+                None,
+            );
+            assert_eq!(scripts.len(), 1);
+            assert_eq!(scripts[0].entity, original);
+        }
+    }
+
     /// A script of a template is prepared with the page, and starts once it or
     /// a clone of it is in the document.
     #[test]
@@ -619,7 +729,7 @@ mod tests {
             let (mut dom, document) = (parsed.dom, parsed.document);
             let run = |dom: &mut EcsDom, script| {
                 let flags = SandboxingFlagSet::unsandboxed();
-                prepare_inline_scripts(dom, document, &[script], flags).len()
+                prepare_inline_scripts(dom, document, &[script], flags, None).len()
             };
             let [script] = parsed.scripts[..] else {
                 panic!("one script")
@@ -658,7 +768,105 @@ mod tests {
     }
 
     #[test]
-    fn scripts_that_do_not_run_are_left_out() {
+    fn classic_script_decode_uses_response_element_then_document_encoding() {
+        let response = DocumentResponse {
+            status: 200,
+            url: url::Url::parse("https://example.test/").unwrap(),
+            redirected: false,
+            headers: vec![("Content-Type".into(), "text/html;charset=windows-1252".into())],
+            body: bytes::Bytes::from_static(br#"<!doctype html><html><head>
+                <script charset="utf-8" src="data:text/javascript;charset=windows-1252,%E9"></script>
+                <script charset="shift_jis" src="data:text/javascript;charset=bogus,%82%A0"></script>
+                <script charset="bogus" src="data:text/javascript,%E9"></script>
+                <script src="data:text/javascript;charset=windows-1252,%EF%BB%BF%C3%A9"></script>
+                </head><body></body></html>"#),
+        };
+        let page = publish_document(
+            response.accept(Embedding::TopLevel).unwrap().unwrap(),
+            &NetworkHandle::disconnected(),
+            SandboxingFlagSet::unsandboxed(),
+        );
+        assert_eq!(page.scripts.len(), 4);
+        for (script, expected) in page.scripts.iter().zip(["é", "あ", "é", "é"]) {
+            assert_eq!(script.result, ScriptResult::External(expected.into()));
+        }
+    }
+
+    #[test]
+    fn classic_script_response_filters_preserve_permissive_and_data_cases() {
+        let url = url::Url::parse("https://example.test/").unwrap();
+        let handle = NetworkHandle::disconnected();
+        let fetch = |src| {
+            resolve_and_fetch_text(
+                &url,
+                src,
+                &handle,
+                TextDestination::Script(ScriptEncoding::default()),
+            )
+        };
+        let style = resolve_and_fetch_text(
+            &url,
+            "data:text/css;charset=windows-1252,%E9",
+            &handle,
+            TextDestination::Style,
+        )
+        .unwrap();
+        assert_eq!(style.0, "�");
+        assert_eq!(fetch("data:,ok").unwrap().0, "ok");
+        assert_eq!(fetch("data:text/javascript,").unwrap().0, "");
+        assert!(fetch("data:image/png,wrong").is_err());
+        for (status, mime, nosniff, allowed) in [
+            (204, "text/javascript", false, false),
+            (205, "text/javascript", false, false),
+            (200, "image/png", false, false),
+            (200, "audio/mp4", false, false),
+            (200, "video/mp4", false, false),
+            (200, "text/csv", false, false),
+            (200, "text/plain", true, false),
+            (200, "text/plain", false, true),
+            (200, "", false, true),
+            (200, "", true, false),
+            (200, "Text/JavaScript; charset=utf-8", true, true),
+        ] {
+            let mut response = resolve_and_fetch(&url, "data:,ok", &handle).unwrap();
+            response.status = status;
+            response.headers.clear();
+            if !mime.is_empty() {
+                response.headers.push(("Content-Type".into(), mime.into()));
+            }
+            if nosniff {
+                response
+                    .headers
+                    .push(("X-Content-Type-Options".into(), "NoSnIfF, other".into()));
+            }
+            assert_eq!(
+                !blocked_script(&response, response_mime(&response.headers).as_ref()),
+                allowed,
+                "{status} {mime} {nosniff}"
+            );
+        }
+    }
+
+    #[test]
+    fn parser_script_fetch_failure_keeps_its_place() {
+        let parsed = elidex_html_parser::parse_progressive_str(
+            "<script>a</script><script src=missing></script><script>b</script>",
+        );
+        let mut dom = parsed.dom;
+        let scripts = resolve_scripts(
+            &mut dom,
+            parsed.document,
+            &parsed.scripts,
+            SandboxingFlagSet::unsandboxed(),
+            |_, _| Some(ScriptResult::FetchError),
+        );
+        assert_eq!(scripts.len(), 3);
+        assert_eq!(scripts[1].entity, parsed.scripts[1]);
+        assert_eq!(scripts[1].result, ScriptResult::FetchError);
+    }
+
+    #[test]
+    fn only_successful_scripts_supply_source_text() {
         for html in both_tiers(
             "<template><script>a</script></template><script type=x>b</script>\
              <script src=missing></script><script></script><script>c</script>",
@@ -683,9 +891,13 @@ mod tests {
             elidex_html_parser::parse_progressive_str("<script src=a></script><script>b</script>");
         let mut dom = parsed.dom;
         let flags = elidex_plugin::parse_sandboxing_directive("");
-        let scripts = resolve_scripts(&mut dom, parsed.document, &parsed.scripts, flags, |src| {
-            panic!("fetched {src}")
-        });
+        let scripts = resolve_scripts(
+            &mut dom,
+            parsed.document,
+            &parsed.scripts,
+            flags,
+            |src, _| panic!("fetched {src}"),
+        );
         assert!(scripts.is_empty());
     }
 
@@ -699,13 +911,21 @@ mod tests {
             let text = dom.create_text_ownerless_fixture(DomString::from_units(units));
             assert!(dom.append_child(script, text));
         }
-        let scripts =
-            prepare_inline_scripts(&mut dom, doc, &[script], SandboxingFlagSet::unsandboxed());
+        let scripts = prepare_inline_scripts(
+            &mut dom,
+            doc,
+            &[script],
+            SandboxingFlagSet::unsandboxed(),
+            None,
+        );
+        let ScriptResult::Inline(text) = &scripts[0].result else {
+            panic!()
+        };
         assert_eq!(
-            scripts[0].source.units().collect::<Vec<_>>(),
+            text.units().collect::<Vec<_>>(),
             [39, 0xd83d, 0xde00, 0xd800, 39]
         );
-        assert_eq!(scripts[0].source_for_vm(), "'😀�'");
+        assert_eq!(text.to_scalar(), "'😀�'");
     }
 
     fn mime_record_document(content_type: &str, body: &'static [u8]) {
@@ -717,6 +937,8 @@ mod tests {
             version: elidex_net::HttpVersion::H1,
             status: 200,
             body: bytes::Bytes::from_static(body),
+            encoded_size: None,
+            status_message: std::borrow::Cow::Borrowed(&[]),
             is_redirect_tainted: false,
         };
         let handle = NetworkHandle::mock_with_responses(vec![(url.clone(), Ok(response))]);
@@ -726,7 +948,11 @@ mod tests {
             .unwrap()
             .unwrap();
         let doc = publish_document(accepted, &handle, SandboxingFlagSet::unsandboxed());
-        assert_eq!(doc.scripts[0].source, "あ", "{content_type}");
+        assert_eq!(
+            doc.scripts[0].result,
+            ScriptResult::Inline("あ".into()),
+            "{content_type}"
+        );
     }
 
     const UTF8_PAGE: &[u8] = "<!doctype html><meta charset=utf-8><script>あ</script>".as_bytes();

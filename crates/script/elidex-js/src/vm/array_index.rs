@@ -143,7 +143,11 @@ pub(super) fn lookup(
     key: Option<PropertyKey>,
 ) -> Result<Lookup, VmError> {
     // Set must never invoke an indexed getter.
-    walk(vm, current, index, key, |_, _| Ok(None))
+    #[cfg(feature = "engine")]
+    let host = |vm: &mut VmInner, id| super::host::legacy_own::index_for_set(vm, id, index);
+    #[cfg(not(feature = "engine"))]
+    let host = |_: &mut VmInner, _| Ok(None);
+    walk(vm, current, index, key, host)
 }
 
 pub(super) fn lookup_for_get(
@@ -162,7 +166,9 @@ pub(super) fn lookup_for_get(
             Some(PropertyKey::String(s)) => JsValue::String(s),
             _ => super::natives_array::index_to_number(index),
         };
-        vm.try_host_property(id, raw).transpose()
+        vm.try_host_property(id, raw)
+            .transpose()
+            .map(|v| v.map(Property::data))
     };
     #[cfg(not(feature = "engine"))]
     let host = |_: &mut VmInner, _| Ok::<_, VmError>(None);
@@ -174,7 +180,7 @@ fn walk(
     mut current: Option<ObjectId>,
     index: usize,
     key: Option<PropertyKey>,
-    mut host: impl FnMut(&mut VmInner, ObjectId) -> Result<Option<JsValue>, VmError>,
+    mut host: impl FnMut(&mut VmInner, ObjectId) -> Result<Option<Property>, VmError>,
 ) -> Result<Lookup, VmError> {
     for _ in 0..super::coerce::PROTO_CHAIN_LIMIT {
         let Some(id) = current else { break };
@@ -183,8 +189,8 @@ fn walk(
         if vm.remote_window(id).is_some() {
             return Err(vm.deny_window_access());
         }
-        if let Some(value) = host(vm, id)? {
-            return Ok(Lookup::Found(Property::data(value)));
+        if let Some(property) = host(vm, id)? {
+            return Ok(Lookup::Found(property));
         }
         let own = match key {
             Some(k) => own_property(vm, id, k),

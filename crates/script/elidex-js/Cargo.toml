@@ -41,6 +41,7 @@ compat-webapi = [
 ]
 engine = [
     "elidex-script-session",
+    "elidex-script-element",
     "elidex-ecs",
     "elidex-plugin",
     "elidex-css",
@@ -82,6 +83,7 @@ url = { workspace = true }
 # `ElementKind` and `ErrorName`, which the value model names with or without
 # `engine`.
 elidex-serialized-value = { workspace = true }
+elidex-script-element = { workspace = true, optional = true }
 elidex-script-session = { workspace = true, optional = true }
 elidex-ecs = { workspace = true, optional = true }
 elidex-css = { workspace = true, optional = true }

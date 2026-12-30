@@ -13,7 +13,7 @@ The elidex pre-push gate is five stages run in a fixed order. The trap is reachi
 - **No skipping.** Every stage must be invoked. The only exception is the whole-skill Skip-OK clause below (pure **inert** doc PR → don't invoke Stages 3–5; a plan PR whose memo passed plan-review and whose `.rs` changes are comment-only → Stages 3–4 skipped, Stage 5 Axis 4 only; a **review/enforcement-tooling edit is NOT inert** and runs the whole gate — see Skip-OK). Sub-skills have their own internal skip clauses that may fire *during* invocation (e.g. `/elidex-review`'s inert-doc skip, which itself excludes enforcement-tooling edits) — that's the sub-skill's concern, not a reason to skip invoking it from pre-push. Do not invent new per-stage skip conditions here. Record any skip in the landing memo.
 - **No substitution.** `/elidex-review` does NOT replace `/simplify` + `/code-review`. Run all of them.
 - **Committed input.** Stage 4 is handed a resolved `$BASE...HEAD` range (below) and `/elidex-review` reads that range and nothing else, so an uncommitted working tree is invisible to both — and invisibly so: the gate runs green over an empty or stale diff. **Commit the branch's work before Stage 4**, whether or not a stage produced edits.
-- **Fix → re-verify.** If *any* stage produces code edits (a `/simplify` rewrite, a `/code-review` fix, an accepted review finding, etc.) → re-run Stage 1 (fmt) then Stage 2 (the local checks), then **commit** per the rule above. Stage 1 is needed because Stage 3 (`/simplify`) is the pipeline's only auto-apply stage and its output may not be formatted; `cargo fmt --check` in Stage 2 (`mise run lint`) will reject it otherwise. Later stages and the eventual push must see green, formatted, committed code. (This covers Stages 3/4/5 — no per-stage repeat below.)
+- **Fix → re-verify.** If *any* stage produces code edits (a `/simplify` rewrite, a `/code-review` fix, an accepted review finding, etc.) → re-run Stage 1 (fmt) then Stage 2 (the local checks), then **commit** per the rule above. Stage 1 is needed because Stage 3 (`/simplify`) is the pipeline's only auto-apply stage and its output may not be formatted; `cargo fmt --check` in GitHub's CI will reject it otherwise. Later stages and the eventual push must see green, formatted, committed code. (This covers Stages 3/4/5 — no per-stage repeat below.)
 - This skill stops **before** `git push` / `gh pr create`. Pushing is a separate authorized action — confirm per the usual remote/shared-state rules.
 - **Codex driver**: Stages 3–5 go through the independent Codex session gate — `.claude/skills/drive/codex.md`.
 
@@ -27,12 +27,10 @@ cargo fmt --all
 ### Stage 2 — Verify
 ```sh
 cargo test -p <crate> --all-features   # each changed crate
-mise run check-default
-mise run lint
+cargo clippy -p <crate> --all-targets --all-features -- -D warnings   # each changed crate
 mise run trip-wires
-mise run doc
 ```
-The list and its exceptions (tools-only and docs-only changes) are CLAUDE.md "Push 前"; this block only spells the commands. The whole verification is GitHub's CI, and nothing merges before it is green.
+The list and its exceptions (tools-only and docs-only changes) are CLAUDE.md "Push 前"; this block only spells the commands. The whole verification, rustdoc included, is GitHub's CI, and nothing merges before it is green.
 
 To run everything locally, use `mise run ci`. It takes a machine-wide exclusive lock itself and waits its turn, printing the holder (`/drive` §8). It prints `ci-scope:` lines saying which gated tasks run and why; a `ci-scope: skipping` line is not a failure. `mise run ci-full` runs every task whatever changed. Do not run `mise run ci-run`, `ci-gated` or `ci-rust` (the unlocked graph) directly.
 

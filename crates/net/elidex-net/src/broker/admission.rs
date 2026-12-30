@@ -21,10 +21,10 @@ pub struct SendFailed(pub FetchId);
 pub enum FetchEvent {
     /// Exactly one worker assigned, before connection acquisition.
     Started(FetchId, Instant),
-    /// The start deadline was reached in the queue. Terminal.
+    /// The start deadline or the observed lifetime expired in the queue. Terminal.
     NotStarted(FetchId),
     /// Response including the complete body, failure, or cancellation.
-    Response(FetchId, Result<Response, String>),
+    Response(FetchId, Result<Response, super::FetchFailure>),
 }
 
 /// A fetch-only child. Use [`Self::register`] for non-consuming
@@ -141,6 +141,90 @@ impl PendingSubscription {
     }
 }
 
+/// One image driver owns both the FIFO and the deadline snapshot.
+pub struct ImageSubscription(FetchSubscription);
+
+/// A queued operation may be refused when its owner has gone away.
+/// This check never grants permission or extends the owner's lifetime.
+#[derive(Clone, Debug)]
+pub struct StartVeto(std::sync::Weak<dyn Send + Sync>);
+
+impl StartVeto {
+    /// Observe a lifetime without acquiring ownership.
+    #[must_use]
+    pub fn new(lifetime: std::sync::Weak<dyn Send + Sync>) -> Self {
+        Self(lifetime)
+    }
+
+    /// Whether work that has not yet started must be skipped.
+    #[must_use]
+    pub fn expired(&self) -> bool {
+        self.0.strong_count() == 0
+    }
+}
+
+/// Images have separate transfer and pool wait deadlines, even without a veto.
+#[derive(Debug)]
+pub(super) struct ImageStart(Option<StartVeto>);
+
+impl ImageStart {
+    pub(super) fn expired(&self) -> bool {
+        self.0.as_ref().is_some_and(StartVeto::expired)
+    }
+}
+
+impl ImageSubscription {
+    /// Stop after staging a successful response. Return its body and the FIFO release action.
+    #[cfg(feature = "test-hooks")]
+    #[doc(hidden)]
+    pub fn hold_response(&self, id: FetchId) -> impl FnOnce() -> (bytes::Bytes, Box<dyn FnOnce()>) {
+        self.0.events.hold(id)
+    }
+
+    /// Allow 30 seconds each for pool waits and transfer after assignment.
+    pub fn submit(&self, request: Request, start_by: Instant) -> Result<FetchId, SendFailed> {
+        self.submit_with_veto(request, start_by, None)
+    }
+
+    /// Refuse assignment with the same notice as a missed start deadline
+    /// if the observed lifetime ends while the image waits.
+    pub fn submit_with_veto(
+        &self,
+        request: Request,
+        start_by: Instant,
+        veto: Option<StartVeto>,
+    ) -> Result<FetchId, SendFailed> {
+        self.0
+            .enqueue(request, Some(start_by), Some(ImageStart(veto)))
+    }
+
+    /// Cancel an outstanding submission.
+    pub fn cancel(&self, id: FetchId) -> bool {
+        self.0.cancel(id)
+    }
+
+    /// Register for non-consuming readiness.
+    pub fn register<'a>(&'a self, select: &mut crossbeam_channel::Select<'a>) -> usize {
+        self.0.register(select)
+    }
+
+    /// Consume one notice. A previously claimed result costs one turn and returns no event.
+    pub fn try_recv(&self) -> Result<Option<FetchEvent>, crossbeam_channel::TryRecvError> {
+        Ok(self.0.events.poll_image()?.map(|e| self.0.checked_event(e)))
+    }
+
+    /// Claim terminal events for assigned IDs after the FIFO was observed empty.
+    #[must_use]
+    pub fn take_finished(&mut self, ids: &[FetchId]) -> Vec<FetchEvent> {
+        self.0
+            .events
+            .claim(ids)
+            .into_iter()
+            .map(|e| self.0.checked_event(e))
+            .collect()
+    }
+}
+
 impl FetchSubscription {
     fn install(handle: NetworkHandle) -> Result<Self, RegistrationError> {
         let (tx, events) = super::delivery::channel();
@@ -166,6 +250,21 @@ impl FetchSubscription {
         request: Request,
         start_by: Option<Instant>,
     ) -> Result<FetchId, SendFailed> {
+        self.enqueue(request, start_by, None)
+    }
+
+    /// Transfer exclusive receipt and deadline reconciliation to the image driver.
+    #[must_use]
+    pub fn into_images(self) -> ImageSubscription {
+        ImageSubscription(self)
+    }
+
+    fn enqueue(
+        &self,
+        request: Request,
+        start_by: Option<Instant>,
+        image: Option<ImageStart>,
+    ) -> Result<FetchId, SendFailed> {
         let id = FetchId::next();
         let registry = self.handle.scope.registry();
         #[cfg(feature = "test-hooks")]
@@ -179,13 +278,20 @@ impl FetchSubscription {
                 .flatten()
                 .ok_or(SendFailed(id))?;
             let at = Instant::now();
-            let event = if start_by.is_some_and(|end| at >= end) {
+            let event = if start_by.is_some_and(|end| at >= end)
+                || image.as_ref().is_some_and(ImageStart::expired)
+            {
                 FetchEvent::NotStarted(id)
             } else {
                 if tx.send(FetchEvent::Started(id, at)).is_err() {
                     return Ok(id);
                 }
-                FetchEvent::Response(id, self.handle.fetch_blocking(request))
+                FetchEvent::Response(
+                    id,
+                    self.handle
+                        .fetch_blocking(request)
+                        .map_err(super::FetchFailure::Network),
+                )
             };
             // A concurrent retirement may have committed the abort already.
             let _ = tx.send(event);
@@ -196,7 +302,7 @@ impl FetchSubscription {
                 self.events.reserve(id);
                 self.handle
                     .request_tx
-                    .send(BrokerRequest::Scheduled(id, request, start_by, None))
+                    .send(BrokerRequest::Scheduled(id, request, start_by, None, image))
                     .inspect_err(|_| self.events.withdraw(id))
             })
             .ok_or(SendFailed(id))?
@@ -325,7 +431,7 @@ mod consumption_tests {
         parent.scope.end();
         for (sub, id) in [(&first, a), (&second, b)] {
             assert!(
-                matches!(sub.try_recv(),Ok(FetchEvent::Response(key,Err(e))) if key==id && e=="aborted")
+                matches!(sub.try_recv(),Ok(FetchEvent::Response(key,Err(e))) if key==id && e == crate::broker::FetchFailure::Retired)
             );
         }
         drop(paused);

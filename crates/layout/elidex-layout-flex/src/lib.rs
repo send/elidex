@@ -139,7 +139,7 @@ fn resolve_flex_basis(
 /// to fragmentation functions. This struct avoids passing them as separate
 /// parameters.
 struct FlexLineInfo<'a> {
-    items: &'a [FlexItem],
+    items: &'a [FlexItem<'a>],
     line_ranges: &'a [(usize, usize)],
     line_cross_sizes: &'a [f32],
 }
@@ -150,7 +150,8 @@ struct FlexLineInfo<'a> {
 
 /// A flex item with resolved metrics.
 #[allow(clippy::struct_excessive_bools)] // auto margin + collapsed flags are spec-mandated
-pub(crate) struct FlexItem {
+pub(crate) struct FlexItem<'a> {
+    text: Option<Box<elidex_layout_block::items::TextItem<'a>>>,
     pub(crate) entity: Entity,
     pub(crate) source_order: usize,
     pub(crate) order: i32,
@@ -213,7 +214,7 @@ pub(crate) struct FlexItem {
     pub(crate) margin_cross_start: f32,
 }
 
-impl FlexItem {
+impl FlexItem<'_> {
     fn stretches(&self) -> bool {
         matches!(self.align, AlignItems::Normal | AlignItems::Stretch)
             && self.cross_size_auto
@@ -372,7 +373,7 @@ pub fn layout_flex(
         !horizontal && (used_height.is_none() || (input.is_probe && height.used.is_none()));
 
     // --- Early return for empty containers ---
-    let children = elidex_layout_block::composed_children_flat(dom, entity);
+    let children = elidex_layout_block::items::layout_children(dom, entity, input.placement());
     if children.is_empty() || depth >= MAX_LAYOUT_DEPTH {
         let layout_box = elidex_layout_block::empty_container_box(
             dom,
@@ -458,7 +459,7 @@ pub fn layout_flex(
     );
 
     // --- Collect, sort, flex-resolve, layout, position ---
-    let mut items = helpers::collect_flex_items(dom, &children, &ctx, &env);
+    let mut items = helpers::collect_flex_items(dom, entity, &style, &children, &ctx, &env);
     #[cfg(test)]
     if let Some(item) = items.first() {
         tests::references::observe(item);
@@ -555,7 +556,7 @@ pub fn layout_flex(
     // CSS Transforms L1 §2: transform establishes CB for all descendants.
     let is_root = dom.get_parent(entity).is_none();
     let is_cb = !input.is_probe
-        && (is_root || elidex_layout_block::positioned::owns_positioned_descendants(&style));
+        && (is_root || elidex_ecs::containing_box::owns_positioned_descendants(&style));
     let mut static_positions = elidex_layout_block::positioned::collect_abspos_static_positions(
         dom,
         &children,

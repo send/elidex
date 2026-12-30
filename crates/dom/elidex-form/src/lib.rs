@@ -36,13 +36,12 @@ mod value_mode;
 pub use elidex_form_core::util;
 pub use elidex_form_core::{
     apply_step, button_type_keyword, clipboard_copy, clipboard_cut, clipboard_paste,
-    collapse_selection, delete_selection, extend_selection, first_legend_child,
-    form_control_key_input_action, is_constraint_validation_candidate, is_fieldset_disabled,
-    is_in_first_legend, is_submit_button, parse_nonnegative_integer, parse_positive_with_fallback,
-    reflected_nonnegative, resolve_input_list, sanitize_for_type_change, select_all,
-    validate_control, FormControlKind, FormControlState, KeyAction, SelectOption,
-    SelectionDirection, SetRangeTextError, StepError, ValidityState, ValueMode, ValueSetAction,
-    MAX_PATTERN_LENGTH,
+    delete_selection, extend_selection, first_legend_child, form_control_key_input_action,
+    is_constraint_validation_candidate, is_fieldset_disabled, is_in_first_legend, is_submit_button,
+    parse_nonnegative_integer, parse_positive_with_fallback, reflected_nonnegative,
+    resolve_input_list, sanitize_for_type_change, select_all, validate_control, FormControlKind,
+    FormControlState, KeyAction, SelectOption, SelectionDirection, SetRangeTextError, StepError,
+    ValidityState, ValueMode, ValueSetAction, MAX_PATTERN_LENGTH,
 };
 
 pub use elidex_form_core::{
@@ -53,7 +52,8 @@ pub use focus_snapshot::{record_focus_snapshot, take_change_on_blur, FocusValueS
 pub use inert_document::parse_into_inert_document;
 pub use init::{create_form_control_state, find_autofocus_target, init_form_controls};
 pub use radio::{
-    find_radio_group_scoped, is_radio_group_satisfied, radio_arrow_navigate, toggle_radio,
+    find_radio_group_scoped, is_radio_group_satisfied, radio_arrow_navigate, resolve_form_owner,
+    toggle_radio,
 };
 pub use reconciler::FormControlReconciler;
 pub use select::{

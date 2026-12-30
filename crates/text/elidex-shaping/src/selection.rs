@@ -23,31 +23,31 @@ fn private(c: char) -> bool {
 
 // CSS Fonts 4 §5.3. A cmap match for the components of an emoji ZWJ sequence
 // can still precede a font with a ligature for the complete sequence.
-fn coverage(face: &Face<'_>, cluster: &str) -> usize {
+fn coverage(face: &mut crate::database::Probe<'_, '_>, cluster: &str) -> Option<usize> {
     let mut base = None;
     for (offset, c) in cluster.char_indices() {
         if CodePointSetData::new::<VariationSelector>().contains(c) {
-            if base.is_some_and(|b| face.glyph_variation_index(b, c).is_none()) {
-                return offset;
+            if let Some(b) = base {
+                if !face.has(b, Some(c))? {
+                    return Some(offset);
+                }
             }
         } else if !ignorable(c) {
-            if face.glyph_index(c).is_none() {
+            if !face.has(c, None)? {
                 if c.len_utf8() != cluster.len() {
                     let mut normalized = cluster.nfc();
-                    if normalized
-                        .next()
-                        .is_some_and(|n| face.glyph_index(n).is_some())
-                        && normalized.next().is_none()
-                    {
-                        return cluster.len();
+                    if let Some(n) = normalized.next() {
+                        if normalized.next().is_none() && face.has(n, None)? {
+                            return Some(cluster.len());
+                        }
                     }
                 }
-                return offset;
+                return Some(offset);
             }
             base = Some(c);
         }
     }
-    cluster.len()
+    Some(cluster.len())
 }
 
 struct Cluster<'a> {
@@ -213,122 +213,163 @@ impl Segment<'_> {
         })
     }
 
-    fn select(&self, p: &TextMeasureParams<'_>) -> Option<(FontId, FontMetrics, Vec<ShapedRun>)> {
-        let mut clusters: Vec<_> = self
-            .text
-            .grapheme_indices(true)
-            .map(|(start, text)| Cluster {
-                start,
-                text,
-                named_only: text.chars().any(private),
-                best: None,
-                covered: 0,
-            })
-            .collect();
-        let mut first = None;
-        let mut seen = HashSet::new();
-        let mut visit = |id,
-                         named: bool,
-                         first: &mut Option<(FontId, FontMetrics)>,
-                         clusters: &mut [Cluster<'_>]| {
-            if !seen.insert((id, named)) {
-                return;
-            }
-            if first.is_some() && !clusters.iter().any(|c| c.may_match(self.db, id, named)) {
-                return;
-            }
-            let _ = self.db.probe_face_data(id, |data, index| {
-                let Some(face) = Face::from_slice(data, index) else {
-                    return;
-                };
-                if first.is_none() {
-                    *first = FontMetrics::from_face(&face, self.size).map(|metrics| (id, metrics));
-                }
-                for c in clusters {
+    fn consider(&self, id: FontId, named: bool, clusters: &mut [Cluster<'_>]) {
+        // Apply tentative coverage only after the mapping passes both
+        // stamp checks. The selected fast path needs no scratch space.
+        let mut pending = Vec::new();
+        if self
+            .db
+            .probe_face(id, |face| {
+                pending.clear();
+                for (index, c) in clusters.iter_mut().enumerate() {
                     if c.complete() || (c.named_only && !named) {
                         continue;
                     }
-                    let n = coverage(&face, c.text);
+                    let n = coverage(face, c.text)?;
                     if n > c.covered {
+                        if !face.retained() {
+                            pending.push((index, n));
+                            continue;
+                        }
                         c.best = Some(id);
                         c.covered = n;
                     }
                 }
-            });
-        };
-        for name in p.families {
-            if let Some(id) = self.db.query(&[name], p.weight, p.style) {
-                visit(
-                    id,
-                    !FontDatabase::is_generic(name),
-                    &mut first,
-                    &mut clusters,
-                );
-                if first.is_some() && clusters.iter().all(Cluster::complete) {
-                    break;
-                }
+                Some(())
+            })
+            .is_some()
+        {
+            for (at, n) in pending {
+                clusters[at].best = Some(id);
+                clusters[at].covered = n;
             }
         }
-        // Only search installed fonts for unresolved public text or to obtain
-        // first-available metrics and the missing glyph.
-        if first.is_none() || !resolved(&clusters) {
-            for (id, last_resort) in self.db.fallback_order(p.weight, p.style) {
-                if last_resort && first.is_some() {
-                    break;
+    }
+
+    fn select(&self, p: &TextMeasureParams<'_>) -> Option<(FontId, FontMetrics, Vec<ShapedRun>)> {
+        let mut excluded = HashSet::new();
+        loop {
+            let mut clusters: Vec<_> = self
+                .text
+                .grapheme_indices(true)
+                .map(|(start, text)| Cluster {
+                    start,
+                    text,
+                    named_only: text.chars().any(private),
+                    best: None,
+                    covered: 0,
+                })
+                .collect();
+            let mut first = None;
+            let mut seen = HashSet::new();
+            let mut visit = |id,
+                             named: bool,
+                             first: &mut Option<(FontId, FontMetrics)>,
+                             clusters: &mut [Cluster<'_>]| {
+                if excluded.contains(&id) || !seen.insert((id, named)) {
+                    return;
                 }
-                visit(id, false, &mut first, &mut clusters);
-                if first.is_some() && resolved(&clusters) {
-                    break;
+                if first.is_some() && !clusters.iter().any(|c| c.may_match(self.db, id, named)) {
+                    return;
+                }
+                if first.is_none() {
+                    // The first available face supplies metrics even for empty text.
+                    let Some(metrics) = self.db.font_metrics(id, self.size) else {
+                        return;
+                    };
+                    *first = Some((id, metrics));
+                }
+                self.consider(id, named, clusters);
+            };
+            for name in p.families {
+                if let Some(id) = self.db.query(&[name], p.weight, p.style) {
+                    visit(
+                        id,
+                        !FontDatabase::is_generic(name),
+                        &mut first,
+                        &mut clusters,
+                    );
+                    if first.is_some() && clusters.iter().all(Cluster::complete) {
+                        break;
+                    }
                 }
             }
-        }
-        let (first, metrics) = first?;
-        let mut by_face: HashMap<FontId, Vec<Span>> = HashMap::new();
-        let mut count = 0;
-        // CSS Fonts 4 §5.3 step 3: the unmatched combining suffix still
-        // shares the longest prefix's face. Independent matching and spacing
-        // across that boundary belong to #11-font-unmatched-combining-marks.
-        for c in clusters {
-            let spans = by_face.entry(c.best.unwrap_or(first)).or_default();
-            let missing = c.named_only && c.best.is_none();
-            let end = c.start + c.text.len();
-            if let Some(last) = spans.last_mut() {
-                if last.range.end == c.start && missing == last.missing {
-                    last.range.end = end;
-                    continue;
+            // Only search installed fonts for unresolved public text or to obtain
+            // first-available metrics and the missing glyph.
+            if first.is_none() || !resolved(&clusters) {
+                for (id, last_resort) in self.db.fallback_order(p.weight, p.style) {
+                    if last_resort && first.is_some() {
+                        break;
+                    }
+                    visit(id, false, &mut first, &mut clusters);
+                    if first.is_some() && resolved(&clusters) {
+                        break;
+                    }
                 }
             }
-            spans.push(Span {
-                order: count,
-                range: c.start..end,
-                missing,
-            });
-            count += 1;
+            let (first, metrics) = first?;
+            // Metrics already pinned this file. With no fallback winner
+            // there is no provisional file to validate and just one span,
+            // even in RTL. Keep missing private characters on the span path.
+            if !clusters.is_empty()
+                && clusters
+                    .iter()
+                    .all(|c| c.best == Some(first) && c.complete())
+            {
+                let mut face = self.db.face(first)?.clone();
+                let run = self.shape(&mut face, first, 0..self.text.len(), false)?;
+                return Some((first, metrics, vec![run]));
+            }
+            let mut by_face: HashMap<FontId, Vec<Span>> = HashMap::new();
+            let mut count = 0;
+            // CSS Fonts 4 §5.3 step 3: the unmatched combining suffix still
+            // shares the longest prefix's face. Independent matching and spacing
+            // across that boundary belong to #11-font-unmatched-combining-marks.
+            for c in clusters {
+                let spans = by_face.entry(c.best.unwrap_or(first)).or_default();
+                let missing = c.named_only && c.best.is_none();
+                let end = c.start + c.text.len();
+                if let Some(last) = spans.last_mut() {
+                    if last.range.end == c.start && missing == last.missing {
+                        last.range.end = end;
+                        continue;
+                    }
+                }
+                spans.push(Span {
+                    order: count,
+                    range: c.start..end,
+                    missing,
+                });
+                count += 1;
+            }
+            // Selection can race with replacement of an unselected file.
+            // Restart from the first family to recover earlier partial matches.
+            if let Some(id) = by_face
+                .keys()
+                .copied()
+                .find(|&id| id != first && self.db.face(id).is_none())
+            {
+                if !excluded.insert(id) {
+                    return None;
+                }
+                continue;
+            }
+            return Some((first, metrics, self.shape_selected(by_face, count)?));
         }
-        Some((first, metrics, self.shape_selected(first, by_face, count)?))
     }
 
     fn shape_selected(
         &self,
-        first: FontId,
         by_face: HashMap<FontId, Vec<Span>>,
         count: usize,
     ) -> Option<Vec<ShapedRun>> {
-        // The first available face supplies metrics even if no span uses
-        // it (e.g. empty text). Only retain files that were selected.
-        if !by_face.contains_key(&first) {
-            self.db.font_file(first)?;
-        }
-        // Borrow file data once per selected face for all its final spans.
+        // Only the run-local copy gets a pixels-per-em setting.
         let mut runs: Vec<_> = (0..count).map(|_| None).collect();
         for (id, spans) in by_face {
-            self.db.with_face_data(id, |data, index| {
-                let mut face = Face::from_slice(data, index)?;
-                for span in spans {
-                    runs[span.order] = Some(self.shape(&mut face, id, span.range, span.missing)?);
-                }
-                Some(())
-            })??;
+            let mut face = self.db.face(id)?.clone();
+            for span in spans {
+                runs[span.order] = Some(self.shape(&mut face, id, span.range, span.missing)?);
+            }
         }
         if self.direction == Direction::RightToLeft {
             runs.reverse();

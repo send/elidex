@@ -41,6 +41,7 @@ import	crates/core/elidex-plugin/src/lib.rs	BoxModel, CssSize, EdgeSizes, Inline
 test	crates/core/elidex-plugin/src/traits.rs	let _ = LayoutBox::default();
 import	crates/core/elidex-plugin/src/traits.rs	use crate::{EdgeSizes, LayoutBox, ParseError, Rect, Size};
 pending-migration:C-3e	crates/core/elidex-render/src/builder/form.rs	lb: &LayoutBox,
+pending-migration:C-3e	crates/core/elidex-render/src/builder/form.rs	let lb = world.get::<&LayoutBox>(entity).ok()?;
 import	crates/core/elidex-render/src/builder/form.rs	use elidex_plugin::{ComputedStyle, CssColor, LayoutBox, Rect};
 import	crates/core/elidex-render/src/builder/inline.rs	ComputedStyle, CssColor, Direction, Display, FontStyle as PluginFontStyle, LayoutBox,
 pending-migration:C-3e	crates/core/elidex-render/src/builder/inline.rs	pub(crate) lb: &'a LayoutBox,
@@ -58,10 +59,10 @@ pending-migration:C-3e	crates/core/elidex-render/src/builder/paint/mod.rs	pub(cr
 pending-migration:C-3e	crates/core/elidex-render/src/builder/paint/track.rs	cell: &dyn BoxModel,
 pending-migration:C-3e	crates/core/elidex-render/src/builder/paint/track.rs	track: &dyn BoxModel,
 import	crates/core/elidex-render/src/builder/paint/track.rs	use elidex_plugin::{BoxModel, ComputedStyle, Vector};
-type-def	crates/core/elidex-render/src/builder/slice.rs	impl BoxModel for SlicedBox {
-type-def	crates/core/elidex-render/src/builder/slice.rs	impl BoxModel for TestBox {
-pending-migration:C-3e	crates/core/elidex-render/src/builder/slice.rs	pub(super) fn sliced_box(frag: &dyn BoxModel, omit: [bool; 4]) -> SlicedBox {
-import	crates/core/elidex-render/src/builder/slice.rs	use elidex_plugin::{BoxModel, EdgeSizes, Rect, Vector, WritingMode};
+type-def	crates/layout/elidex-layout-block/src/slice.rs	impl BoxModel for SlicedBox {
+type-def	crates/layout/elidex-layout-block/src/slice.rs	impl BoxModel for TestBox {
+pending-migration:C-3e	crates/layout/elidex-layout-block/src/slice.rs	pub fn sliced_box(frag: &dyn BoxModel, omit: [bool; 4]) -> SlicedBox {
+import	crates/layout/elidex-layout-block/src/slice.rs	use elidex_plugin::{BoxModel, EdgeSizes, Rect, Vector, WritingMode};
 pending-migration:C-3e	crates/core/elidex-render/src/builder/transform.rs	lb: &LayoutBox,
 import	crates/core/elidex-render/src/builder/transform.rs	use elidex_plugin::{ComputedStyle, LayoutBox};
 pending-migration:C-3e	crates/core/elidex-render/src/builder/walk.rs	&& world.get::<&LayoutBox>(row).is_ok()
@@ -82,8 +83,7 @@ import	crates/css/elidex-style/src/lib.rs	use elidex_plugin::{BoxModel, BoxSizin
 pending-migration:C-3c	crates/dom/elidex-a11y/src/tree.rs	if let Ok(lb) = world.get::<&LayoutBox>(entity) {
 import	crates/dom/elidex-a11y/src/tree.rs	use elidex_plugin::LayoutBox;
 pending-migration:C-3b	crates/dom/elidex-dom-api/src/element/layout_query.rs	.get::<&LayoutBox>(entity)
-test	crates/dom/elidex-dom-api/src/element/layout_query.rs	LayoutBox {
-test	crates/dom/elidex-dom-api/src/element/layout_query.rs	let lb = LayoutBox {
+import	crates/dom/elidex-dom-api/src/element/layout_query.rs	use elidex_plugin::BoxModel;
 import	crates/dom/elidex-dom-api/src/element/layout_query.rs	use elidex_plugin::{ComputedStyle, JsValue, LayoutBox, Position};
 producer	crates/layout/elidex-layout-block/src/block/children/helpers.rs	let lb = LayoutBox {
 import	crates/layout/elidex-layout-block/src/block/children/helpers.rs	use elidex_plugin::{BoxSizing, Display, EdgeSizes, Float, LayoutBox, Point, WritingModeContext};
@@ -101,6 +101,8 @@ pending-migration:C-3c	crates/layout/elidex-layout-block/src/inline/pack/mod.rs	
 import	crates/layout/elidex-layout-block/src/inline/pack/mod.rs	use elidex_plugin::{Direction, LayoutBox, Point, TextAlign};
 producer	crates/layout/elidex-layout-block/src/lib.rs	) -> LayoutBox {
 type-def	crates/layout/elidex-layout-block/src/lib.rs	fn from(lb: LayoutBox) -> Self {
+producer	crates/layout/elidex-layout-block/src/items/text.rs	let layout_box = LayoutBox {
+import	crates/layout/elidex-layout-block/src/items/text.rs	use elidex_plugin::{ComputedStyle, Display, LayoutBox, Rect, Size};
 type-def	crates/layout/elidex-layout-block/src/lib.rs	impl From<LayoutBox> for LayoutOutcome {
 producer	crates/layout/elidex-layout-block/src/lib.rs	let lb = LayoutBox {
 producer	crates/layout/elidex-layout-block/src/lib.rs	let lb = LayoutBox::default();
@@ -129,7 +131,7 @@ producer	crates/layout/elidex-layout-table/src/cell_box.rs	pub(crate) fn block_e
 producer	crates/layout/elidex-layout-table/src/cell_box.rs	pub(crate) fn block_extent(cell: &LayoutBox, horizontal: bool) -> f32 {
 import	crates/layout/elidex-layout-table/src/cell_box.rs	use elidex_plugin::{ComputedStyle, EdgeSizes, LayoutBox, Vector, WritingModeContext};
 producer	crates/layout/elidex-layout-table/src/helpers.rs	) -> LayoutBox {
-import	crates/layout/elidex-layout-table/src/helpers.rs	BorderCollapse, ComputedStyle, CssSize, Dimension, Display, EdgeSizes, LayoutBox, Point, Rect,
+import	crates/layout/elidex-layout-table/src/helpers.rs	BorderCollapse, BoxSizing, ComputedStyle, CssSize, Dimension, Display, EdgeSizes, LayoutBox,
 producer	crates/layout/elidex-layout-table/src/helpers.rs	LayoutBox {
 import	crates/layout/elidex-layout-table/src/lib.rs	BorderCollapse, CaptionSide, ComputedStyle, CssSize, Direction, Display, LayoutBox, Point,
 producer	crates/layout/elidex-layout-table/src/lib.rs	fn cell_baseline(cell: &LayoutBox, wm: WritingModeContext) -> f32 {
@@ -141,9 +143,7 @@ producer	crates/layout/elidex-layout-table/src/tracks.rs	dom.take_output::<Layou
 producer	crates/layout/elidex-layout-table/src/tracks.rs	dom.take_output::<LayoutBox>(row.entity, placement);
 producer	crates/layout/elidex-layout-table/src/tracks.rs	LayoutBox {
 import	crates/layout/elidex-layout-table/src/tracks.rs	use elidex_plugin::{LayoutBox, Rect};
-test	crates/layout/elidex-layout/src/hit_test.rs	let bb = dom.world().get::<&LayoutBox>(inline).unwrap().border_box();
 pending-migration:C-3c	crates/layout/elidex-layout/src/hit_test.rs	let layout_box_opt = dom.world().get::<&LayoutBox>(entity).ok();
-test	crates/layout/elidex-layout/src/hit_test.rs	let lb = LayoutBox {
 import	crates/layout/elidex-layout/src/hit_test.rs	use elidex_plugin::{ComputedStyle, Display, LayoutBox, Point, Vector, Visibility};
 import	crates/layout/elidex-layout/src/layout/mod.rs	ComputedStyle, CssSize, Display, LayoutBox, PageSelector, Position, PreparedPages, Size,
 producer	crates/layout/elidex-layout/src/layout/mod.rs	FormattingContext::Contents => LayoutBox {
@@ -157,8 +157,6 @@ pending-migration:C-4	crates/script/elidex-js/src/vm/test_helpers.rs	..LayoutBox
 pending-migration:C-4	crates/script/elidex-js/src/vm/test_helpers.rs	let lb = LayoutBox {
 import	crates/script/elidex-js/src/vm/test_helpers.rs	use elidex_plugin::{EventPayload, EventPhase, LayoutBox, Rect};
 pending-migration:C-3d	crates/shell/elidex-shell/src/content/event_handlers.rs	.get::<&elidex_plugin::LayoutBox>(hit_entity)
-import	crates/shell/elidex-shell/src/content/event_handlers.rs	use elidex_plugin::{ComputedStyle, LayoutBox};
-pending-migration:C-3d	crates/shell/elidex-shell/src/content/event_handlers.rs	w.get::<&LayoutBox>(target).ok().and_then(|lb| {
 pending-migration:C-3d	crates/shell/elidex-shell/src/content/iframe/lifecycle.rs	.get::<&elidex_plugin::LayoutBox>(entity)
 pending-migration:C-3d	crates/shell/elidex-shell/src/content/scroll.rs	let border_box = dom.world().get::<&LayoutBox>(element).ok()?.border_box();
 import	crates/shell/elidex-shell/src/content/scroll.rs	use elidex_plugin::{LayoutBox, Point, Vector};
@@ -168,4 +166,6 @@ test	crates/shell/elidex-shell/src/render_constructs_effects/hypotheses.rs	.get:
 test	crates/shell/elidex-shell/src/render_constructs_effects/hypotheses.rs	let cell = p.dom.world().get::<&LayoutBox>(child).unwrap();
 test	crates/shell/elidex-shell/src/render_constructs_effects/hypotheses.rs	p.dom.world().get::<&LayoutBox>(child).is_ok(),
 import	crates/shell/elidex-shell/src/render_constructs_effects/hypotheses.rs	use elidex_plugin::{LayoutBox, Point};
+pending-migration:C-3d	crates/shell/elidex-shell/src/screen_list.rs	.get::<&LayoutBox>(control)
+import	crates/shell/elidex-shell/src/screen_list.rs	use elidex_plugin::LayoutBox;
 test	crates/tools/elidex-wpt/src/harness.rs	use elidex_plugin::BoxModel;

@@ -78,6 +78,15 @@ those two facts on the object. Mutable per-instance state that a kind keeps outs
 through the native arm of `[[Construct]]` (§10.3.2), i.e. the set whose `this` R-NAT changes to
 *uninitialized*. Membership does not depend on how a body treats `this` today.
 
+**Window and worker recount (2026-12-29, all features).** On `1a8d5c59d` plus DocumentFragment,
+P = 107 (106 before the addition). For each of the three realms in the platform census, walk the
+initialized VM's object slots, retain native functions with the two admitted shapes and take the
+union by function address in one debug test binary. Cross-check by name: 35 ECMA-262 (the baseline
+plus Function, RegExp, Map, Set, WeakMap and WeakSet), 64 Web IDL and 8 WebAssembly. The last two
+groups are 69 constructable functions in the three interface records combined plus the three Wasm
+errors. DocumentFragment adds one Web IDL body. Count by shape again at migration time, as the
+original script's name pattern misses installation forms such as `steps` and `construct`.
+
 **Measured: P = 98** (`python3 -I H/scripts/ctor_census.py <repo> 4b723d4b`, log
 `H/logs/ctor_census-4b723d4b.log`):
 
@@ -544,7 +553,7 @@ derivation; it yields three children, R-JS-1 / R-JS-2 / R-JS-3 (that plan's §1.
 ### §4.4 R-NAT host chapter (L3): required contents
 Written by L3 after this umbrella is ratified (the PM tells L3). What it must contain, not its content (§0.2).
 
-1. **The 70 rows**, by family, each with: the interface, Web IDL (or WebAssembly JS API) creation step,
+1. **The host rows** (70 at the §1.1 baseline), by family, each with: the interface, Web IDL (or WebAssembly JS API) creation step,
    today's site, the helper call, the feature row, and three more columns. **Outside writes** (item 3),
    or none. **Layering**: the engine-independent crate that owns the member's algorithm (argument
    validation, parsing), or "marshalling only". An algorithm found in `host/` (CLAUDE.md, Layering
@@ -554,7 +563,24 @@ Written by L3 after this umbrella is ratified (the PM tells L3). What it must co
    exception (a) or (b), else a slot candidate); a table keyed by the object's `ObjectId` for a member
    with no entity (outside that rule, which is about per-entity state: recorded, no verdict); shared
    state (exception (b)). R-NAT's hunks move no algorithm and no state. Population: §1.1's host 70
-   (the 8 WebAssembly members: §3); re-run `H/scripts/ctor_census.py` at the chapter's base.
+   (the 8 WebAssembly members: §3) plus later installations. Recount at the chapter's base.
+   The historical `H/scripts/ctor_census.py` needs an update first. At `ac1df294d` the Error and
+   collection installers take `steps` and `constructor` parameters, and RegExp uses `construct`.
+   Count their callees even though their names no longer match the script's assumptions.
+
+   **Additional member, EventTarget** (DOM §2.7, Web IDL §3.7.1 steps 1.7–1.9).
+   `engine`, all realms, `host/event_target.rs::native_event_target_constructor`, ConstructorOnly.
+   Marshalling only. No arguments to convert, no validation or outside writes, no inline state.
+   The listener list uses the existing object-ID table on first registration. Move the kind assignment
+   to phase 2 allocation with the other host constructors, using the prototype from phase 1.
+   **Additional member, DocumentFragment** (DOM §4.7, Web IDL §3.7.1 steps 1.7–1.9).
+   Window with `engine`, `host/document_fragment_proto.rs::construct_fragment`, ConstructorOnly.
+   No argument conversion. Take the selected prototype, then validate the bound document before
+   invoking the same handler as `document.createDocumentFragment()`. The handler creates the owned
+   entity and registers its session reference. The bridge resolves that reference to the primary
+   node wrapper and the constructor sets its internal prototype. No script runs between these writes.
+   The kind check accepts DocumentFragment and the reference is looked up in the same identity map
+   with no intervening deletion. Native dispatch keeps GC disabled until the link is complete.
 2. **Each member's order against E-7**: where its argument conversion, phase 1, the validation of its
    constructor steps, each outside write, phase 2 and the link sit. Conversion before phase 1 also means
    no temporary rooting is needed while user `valueOf` runs.
@@ -648,6 +674,11 @@ in the record are the same commits (only new shas add rows). The
   PM's "merge at head <sha>" is given against a record whose last row is that head.
 
 ### §4.6 Wire #5 (`.claude/tools/native-ctor-guard-trip-wire.sh`)
+Count `construct_fragment` among the ConstructorOnly bodies checked by wires #1 and #3.
+Wire #5 must also check removal of its provisional receiver read during R-NAT.
+Include the `ObjectKind::EventTarget` assignment in the R-NAT removal check. Until then the
+constructor uses the common dispatch gate checked by wires #1 and #3.
+
 Property: **an object's kind variant is written only in the `Object { kind: … }` literal at allocation**,
 and no construct path carries a receiver. Born in R-JS (`pre_alloc_instance`, `new_instance` → 0),
 completed in R-NAT (`ensure_instance_or_alloc`, `error_receiver`, `promote_to_\w+\(`, and assignments of an `ObjectKind::`
@@ -666,6 +697,13 @@ spelling is not the test: the gate's own message is "Please use the 'new' operat
 (`vm/interpreter_call.rs:80`). A control mutant for each direction lands in the same commit.
 
 ### §4.7 What must not ship
+
+Node-backed constructors keep one primary wrapper. Like `HTMLElement`, `DocumentFragment` returns
+that wrapper. The temporary receiver supplies only the already selected prototype. Never publish it,
+register it or promote it to a host object. R-NAT moves the prototype selection to shared phase 1
+in the same migration as the other native constructors. The existing node factory and primary
+wrapper path still own allocation. Apply this rule to future `Document` and `Text` constructors.
+
 - Natives migrated one at a time while the native arm still pre-allocates ("host first, ECMA-262 later").
 - Any receiver-admission gate (`AdmittedReceiver`-style), landed or planned to be deleted. One exception (PM
   3273): `promote_to_error` tests that its receiver is an `Ordinary`. It is one kind test in one function; R-JS
@@ -689,6 +727,7 @@ Slot ids are exact matches in the repo ledger (`docs/plans/2026-07-vm-p4-slot-le
 ### §5.2 Edges changed
 | Slot | Ledger | Change |
 |---|---|---|
+| `#11-dom-interface-objects-exposure` (DocumentFragment, PM 4445) | DOM §4.7 | Follows Node. R-NAT takes the prototype read in the joint migration (§4.7) before arbitrary newTarget becomes available. |
 | `#11-ce-upgrade-returned-object-typeerror` | PM `:1049` | narrowed to two facets (PM 805, PM 808). R-JS takes its error-type fix, step 11.4's TypeError in `invoke_upgrade` (`upgrade.rs:321-328`) with the slot's test (§4.2): R-JS's deletion of S-2's pre-read opens the window (`F.prototype = 1` after `define`: a TypeError at the pre-read today, a NotSupportedError at step 11.4 without the fix), in the function R-JS rewrites, and every re-prototyped upgrade reaches step 11.4. The slot keeps two facets in `elidex-custom-elements` (L3; PM 808), which R does not touch (§8.4): P-11's 11 cites (8 by PM 749, 3 by PM 784 (5)) and the state after a failed upgrade (`finalize_failure`); R-JS fires its old trigger ("the next PR touching `upgrade.rs`"), so the narrowed text names the next occasion by an explicit file set that R-JS does not fire (§5.4). Its text's "step 10.4" is 11.4 today |
 | `#11-vm-arrow-lexical-super` (S), `#11-vm-arrow-lexical-new-target` (N) | repo `:287`, `:286` | S already waits on the derived-this derivation's `[[ThisBindingStatus]]` mint; R-JS mints it, decided with S and N (§4.2) |
 | `#11-step9-class-extras` (Slice 2ab; umbrella 3 adopts the same slot) | repo `:321` | public fields use `Op::InitializeFields` (E-10); 2ab's private half extends it. Umbrella 3 is untouched, with two edges (§4.2, family homes) |
@@ -700,7 +739,7 @@ Slot ids are exact matches in the repo ledger (`docs/plans/2026-07-vm-p4-slot-le
 | `#11-error-object-builtintag-dual-representation` | PM `:228` | closed by E1b, which writes `ObjectKind::Error` through `error_receiver` and `create_error_object`; R-NAT moves the first onto the helper |
 | `#11-vm-value-reexport-shim-retirement` | PM `:1548` | placement §9.2 |
 | `#11-http-token-predicate-unification` (PM 786, owner VM P4) | PM `:1681` | R-0d leaves it two spellings: the host copy (`vm/host/headers/validation.rs`) and `elidex-net`'s `validate_method` matcher; R-0d moves only the WebSocket spelling onto `is_valid_header_name` (§4.1). Whichever of R-0d and this slot's PR lands second rebases |
-| `#11-dom-interface-objects-exposure` (PM 780, owner VM P4), `#11-htmlframesetelement-interface` (PM 783, compat) | PM `:1670`, `:1677` | they add interface objects. Constructors (they join P): `Document` (`constructor()`, Web IDL §3.7.1) and the `HTML*Element` interfaces, `HTMLFrameSetElement` included (`[HTMLConstructor]`, HTML §3.2.3, the `HTMLElement` path of §4.4 item 5; P-4). Not constructors: `Node`, `Element` (no constructor operation: `CallShape::IllegalConstructor`, refused at admission, `vm/construct_admission.rs:146`; outside P). Each constructor is born on (R): no constructor member is installed before R-NAT (a member on the pre-allocation contract that R-NAT would then migrate, §4.7); the `IllegalConstructor` objects can land at any time |
+| `#11-dom-interface-objects-exposure` (PM 780, owner VM P4), `#11-htmlframesetelement-interface` (PM 783, compat) | PM `:1670`, `:1677` | they add interface objects. Constructors (they join P): `Document` (`constructor()`, Web IDL §3.7.1) and the `HTML*Element` interfaces, `HTMLFrameSetElement` included (`[HTMLConstructor]`, HTML §3.2.3, the `HTMLElement` path of §4.4 item 5; P-4). Not constructors: `Node`, `Element` (no constructor operation: `CallShape::IllegalConstructor`, refused at admission, `vm/construct_admission.rs:146`; outside P). These constructors wait for R-NAT. The sole early publication of a constructable interface here is `EventTarget`, after the upgrade receiver fix (#1581). It joins P and migrates in R-NAT (§4.4). The `IllegalConstructor` objects are outside this dependency |
 | `#11-vm-ecma262-ao-section-renumber-sweep` (PM 801, owner VM P4) | PM `:1697` | its trigger ("a PR touching a listed file fixes that file's sites in passing"; the slot's list `mismatch-strict-1146380f.txt`, held by the PM with PM 801, 76 sites at `1146380f`) fires on R's PRs: 12 of R's 82 files (M-12) are listed, 20 sites (M-13). R-JS: `vm/ops.rs` (2). R-NAT core / ECMA-262 chapter: `vm/natives_object/mod.rs` (3), `vm/natives_string.rs` (2), `vm/natives_promise.rs`, `vm/host/array_buffer.rs`, `vm/host/data_view.rs`, `vm/host/typed_array.rs` (1 each). R-NAT host chapter (L3): `vm/host/dom_rect.rs`, `vm/host/file.rs`, `vm/host/mutation_observer.rs` (1 each), `vm/host/wasm/global.rs` (2). `vm/natives_bigint.rs` (4) is in M-12 by name only (`BigInt` is CallableOnly, outside P): it fires only if R edits it. Each per-PR plan re-reads its files' sites at its base; the fixes are comments, and whichever of an R PR and the sweep's PR lands second rebases |
 | `#11-vm-call-spread-arguments` (umbrella 1b's child for `new F(...xs)`) | PM `:241` | `new F(...xs)` compiles to `Op::New` → `do_new` (the spread passed as one array); `Op::NewSpread` is never emitted (`git grep -n NewSpread 4b723d4b -- crates/script/elidex-js/src/compiler` → none) and its arm (`vm/dispatch.rs:879-883`) is a dead stub. The child's spread construct calls the single entry with the laid-out list, no receiver, no pre-allocation; if it lands before R-JS it edits `do_new`, which R-JS turns into the entry (the later rebases) |
 | `#11-vm-upvalue-tdz-check`; slice-plan umbrella **C** | repo ledger; `2026-07-vm-p4-slice-plan.md` row C | a new edge, if R-JS's plan picks the upvalue representation for the this-binding: that candidate needs the uninitialized upvalue state C's derivation mints and this slot is ordered after (§4.2). The R-JS plan records which of the two owns the state, or that the edge does not arise |

@@ -179,7 +179,7 @@ fn cssom_attribute_webkit_requires_prefixed_support() {
 
 #[test]
 fn property_names_count() {
-    assert_eq!(TextHandler.property_names().len(), 20);
+    assert_eq!(TextHandler.property_names().len(), 21);
 }
 
 #[test]
@@ -629,4 +629,89 @@ fn blink_registered_line_grammar() {
         "underline overline line-through blink"
     );
     assert_eq!(TextHandler.get_computed(name, &style), value);
+}
+
+#[test]
+fn match_parent_is_only_a_specified_value() {
+    let value = parse_value("text-align", "MaTcH-PaReNt");
+    assert_eq!(value, CssValue::Keyword("match-parent".into()));
+    let mut style = ComputedStyle {
+        direction: elidex_plugin::Direction::Rtl,
+        ..ComputedStyle::default()
+    };
+    TextHandler.resolve("text-align", &value, &ResolveContext::default(), &mut style);
+    assert_eq!(
+        TextHandler.get_computed("text-align", &style),
+        CssValue::Keyword("right".into())
+    );
+    let mut input = cssparser::ParserInput::new("match-parent left");
+    let mut parser = cssparser::Parser::new(&mut input);
+    assert!(parser
+        .parse_entirely(|i| TextHandler
+            .parse("text-align", i)
+            .map_err(|_| i.new_custom_error::<(), ()>(())))
+        .is_err());
+}
+
+#[test]
+fn text_indent_grammar_and_computed_cssom() {
+    let name = "text-indent";
+    let mut registry = elidex_plugin::CssPropertyRegistry::new();
+    TextHandler::register(&mut registry);
+    assert!(TextHandler.property_names().contains(&name));
+    assert!(TextHandler.is_inherited(name) && TextHandler.affects_layout(name));
+    assert_eq!(TextHandler.initial_value(name).to_css_string(), "0px");
+    let ctx = ResolveContext::default();
+    // Built-in declarations take precedence even with a registry.
+    let builtin = |value: &str| {
+        let parsed = elidex_css::parse_value_for_property(name, value, None)?;
+        Some(parsed.first()?.value.clone())
+    };
+    let handler = registry.resolve(name).unwrap();
+    let registered = |value: &str| {
+        let mut input = cssparser::ParserInput::new(value);
+        let mut parser = cssparser::Parser::new(&mut input);
+        let parsed = parser
+            .parse_entirely(|i| {
+                handler
+                    .parse(name, i)
+                    .map_err(|_| i.new_custom_error::<(), ()>(()))
+            })
+            .ok()?;
+        Some(parsed.first()?.value.clone())
+    };
+    for parse in [&builtin as &dyn Fn(&str) -> Option<CssValue>, &registered] {
+        for (value, canonical) in [
+            ("0", "0px"),
+            ("-5px", "-5px"),
+            ("each-line 10% HANGING", "10% hanging each-line"),
+            ("hanging 2px", "2px hanging"),
+            ("2px each-line", "2px each-line"),
+        ] {
+            let parsed = parse(value).unwrap();
+            let mut style = ComputedStyle::default();
+            TextHandler.resolve(name, &parsed, &ctx, &mut style);
+            assert_eq!(
+                TextHandler.get_computed(name, &style).to_css_string(),
+                canonical
+            );
+        }
+        for invalid in [
+            "",
+            "each-line",
+            "hanging each-line",
+            "auto",
+            "1",
+            "1px 2%",
+            "0 0",
+            "1px junk",
+            "1px, hanging",
+            "hanging 0 hanging",
+            "0 each-line each-line",
+            "calc(2 * 3)",
+            "1px !important",
+        ] {
+            assert!(parse(invalid).is_none(), "{invalid}");
+        }
+    }
 }

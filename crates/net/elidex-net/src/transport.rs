@@ -1,10 +1,12 @@
 //! HTTP transport layer — sends requests via the connection pool.
 
+mod coding;
+
 use std::sync::Arc;
 use std::time::Duration;
 
 use bytes::Bytes;
-use http_body_util::{BodyExt, Full};
+use http_body_util::Full;
 use hyper::Request as HyperRequest;
 
 use crate::error::{NetError, NetErrorKind};
@@ -85,6 +87,34 @@ impl Default for HttpTransport {
     }
 }
 
+// Fetch §4.7 and §2.2.6. hyper 1.10.1 (proto/h1/role.rs)
+// omits ReasonPhrase for a canonical match. An explicitly
+// empty extension must therefore win over the canonical text.
+// #11-h1-reason-phrase-obs-text-lost: httparse 1.10.1
+// parse_reason discards the whole phrase on obs-text.
+fn take_status_message<B>(
+    response: &mut hyper::Response<B>,
+    version: HttpVersion,
+) -> std::borrow::Cow<'static, [u8]> {
+    use std::borrow::Cow;
+    match version {
+        HttpVersion::H1 => match response
+            .extensions_mut()
+            .remove::<hyper::ext::ReasonPhrase>()
+        {
+            Some(phrase) => Cow::Owned(bytes::Bytes::from(phrase).into()),
+            None => Cow::Borrowed(
+                response
+                    .status()
+                    .canonical_reason()
+                    .unwrap_or_default()
+                    .as_bytes(),
+            ),
+        },
+        HttpVersion::H2 => Cow::Borrowed(&[]),
+    }
+}
+
 impl HttpTransport {
     /// Create a new transport with default configuration.
     pub fn new() -> Self {
@@ -155,18 +185,14 @@ impl HttpTransport {
         url: &url::Url,
         credentials: bool,
         fresh: bool,
-        deadline: Option<tokio::time::Instant>,
+        budget: &mut crate::pool::WaitBudget,
         cancel: Option<&crate::CancelHandle>,
     ) -> Result<(SendGuard, bool), NetError> {
-        let mut budget = crate::pool::WaitBudget::new(deadline);
         #[cfg(test)]
         if let Some(at) = self.checkout_departure {
             budget.set_wait(Duration::from_secs(1), Some(at));
         }
-        let (conn, reused) = self
-            .pool
-            .acquire(url, credentials, fresh, &mut budget)
-            .await?;
+        let (conn, reused) = self.pool.acquire(url, credentials, fresh, budget).await?;
         let guard = SendGuard {
             conn: Some(conn),
             uploaded: None,
@@ -192,6 +218,16 @@ impl HttpTransport {
         cancel: Option<&crate::CancelHandle>,
         credentials: bool,
     ) -> Result<Response, NetError> {
+        self.send_timed(request, cancel, credentials, None).await
+    }
+
+    pub(crate) async fn send_timed(
+        &self,
+        request: &Request,
+        cancel: Option<&crate::CancelHandle>,
+        credentials: bool,
+        image: Option<&mut crate::pool::WaitBudget>,
+    ) -> Result<Response, NetError> {
         // Fast-path: caller already cancelled before we even
         // entered the transport.  Skip the connection checkout
         // entirely so cancel-spam workloads don't consume pool
@@ -207,7 +243,7 @@ impl HttpTransport {
         // Validate HTTP method
         validate_method(&request.method)?;
 
-        // Wrap the entire operation (checkout + send + body read) in request_timeout.
+        // Ordinary requests have a single deadline for the whole hop.
         // When `cancel` is provided, `tokio::select!` drops the
         // hyper future the moment cancel fires — the connection
         // pool's `SendGuard` then returns the half-used H1
@@ -217,15 +253,19 @@ impl HttpTransport {
         let timeout = self.config.request_timeout;
         #[cfg(test)]
         let timeout = self.timeout_for(&url, timeout);
-        let deadline = tokio::time::Instant::now().checked_add(timeout);
+        let deadline = tokio::time::Instant::now()
+            .checked_add(timeout)
+            .filter(|_| image.is_none());
+        let mut ordinary = crate::pool::WaitBudget::new(deadline);
+        let budget = image.unwrap_or(&mut ordinary);
         let send_future = async {
             let mut fresh = false;
-            let (hyper_resp, version, mut guard) = loop {
+            let (mut hyper_resp, version, mut guard) = loop {
                 let hyper_req = self.build_request(request)?;
                 let (mut guard, reused) = self
-                    .acquire_guard(&url, credentials, fresh, deadline, cancel)
+                    .acquire_guard(&url, credentials, fresh, budget, cancel)
                     .await?;
-                match guard.send(hyper_req).await {
+                match budget.transfer(guard.send(hyper_req)).await? {
                     Ok((response, version)) => break (response, version, guard),
                     Err((error, retry)) => {
                         if !reused || fresh || !retry {
@@ -238,6 +278,7 @@ impl HttpTransport {
 
             // Collect response
             let status = hyper_resp.status().as_u16();
+            let status_message = take_status_message(&mut hyper_resp, version);
             let headers: Vec<(String, String)> = hyper_resp
                 .headers()
                 .iter()
@@ -250,16 +291,20 @@ impl HttpTransport {
                 .collect();
 
             // Read body with size limit
-            let body = self.read_body(hyper_resp.into_body(), version).await?;
+            let body = budget
+                .transfer(self.read_body(hyper_resp.into_body(), version, &headers))
+                .await??;
             let wait = self.reuse_wait;
             #[cfg(test)]
             let wait = self.reuse_override.get().copied().unwrap_or(wait);
-            guard.finish(deadline, wait).await;
+            guard.finish(deadline, wait, budget.transfer_end()).await;
 
             Ok(Response {
                 status,
+                status_message,
                 headers,
-                body,
+                encoded_size: Some(body.encoded),
+                body: body.bytes,
                 url: request.url.clone(),
                 version,
                 // WHATWG Fetch §2.2.5 — a request's URL list is
@@ -323,12 +368,34 @@ impl HttpTransport {
         // Set Host header (including port for non-default ports)
         builder = builder.header("host", &authority);
 
+        // Fetch §4.6 steps 8.19–20. Decide per hop, after preflight.
+        // Range takes precedence even over a trusted caller's explicit value.
+        let has_header = |name: &str| {
+            request
+                .headers
+                .iter()
+                .any(|(k, _)| k.eq_ignore_ascii_case(name))
+        };
+        let range = has_header("range");
+        if range {
+            builder = builder.header(http::header::ACCEPT_ENCODING, "identity");
+        } else {
+            // RFC 9110 §5.2: combine repeated list fields in received order.
+            let explicit = request
+                .headers
+                .iter()
+                .filter(|(name, _)| name.eq_ignore_ascii_case("accept-encoding"))
+                .map(|(_, value)| value.as_str())
+                .collect::<Vec<_>>();
+            if explicit.is_empty() {
+                builder = builder.header(http::header::ACCEPT_ENCODING, coding::accept_encoding());
+            } else {
+                builder = builder.header(http::header::ACCEPT_ENCODING, explicit.join(", "));
+            }
+        }
+
         // Set User-Agent if not already present
-        let has_ua = request
-            .headers
-            .iter()
-            .any(|(k, _)| k.eq_ignore_ascii_case("user-agent"));
-        if !has_ua {
+        if !has_header("user-agent") {
             builder = builder.header("user-agent", &self.config.user_agent);
         }
 
@@ -338,6 +405,9 @@ impl HttpTransport {
             builder = builder.header(http::header::CONTENT_LENGTH, request.body.len());
         }
         for (name, value) in &request.headers {
+            if name.eq_ignore_ascii_case("accept-encoding") {
+                continue;
+            }
             if !name.eq_ignore_ascii_case("content-length")
                 && !name.eq_ignore_ascii_case("transfer-encoding")
             {
@@ -356,16 +426,22 @@ impl HttpTransport {
         &self,
         mut body: hyper::body::Incoming,
         version: HttpVersion,
-    ) -> Result<Bytes, NetError> {
+        headers: &[(String, String)],
+    ) -> Result<coding::Body, NetError> {
         use hyper::body::Body;
         let max = self.config.max_response_bytes;
-        let limited = http_body_util::Limited::new(&mut body, max);
-        let bytes = limited
-            .collect()
-            .await
-            .map(http_body_util::Collected::to_bytes)
-            .map_err(|e| {
-                // Type-safe detection via downcast instead of string matching
+        let mut limited = http_body_util::Limited::new(&mut body, max);
+        let mut collector = coding::Collector::new(max);
+        while let Some(frame) = std::future::poll_fn(|cx| {
+            let next = std::pin::Pin::new(&mut limited).poll_frame(cx);
+            if next.is_pending() {
+                collector.network_pending();
+            }
+            next
+        })
+        .await
+        {
+            let frame = frame.map_err(|e| {
                 if e.is::<http_body_util::LengthLimitError>() {
                     NetError::new(
                         NetErrorKind::ResponseTooLarge,
@@ -378,6 +454,10 @@ impl HttpTransport {
                     )
                 }
             })?;
+            if let Ok(data) = frame.into_data() {
+                collector.push(headers, data).await?;
+            }
+        }
         // Hyper treats RST_STREAM(NO_ERROR) as EOF even before END_STREAM.
         // RFC 9113 §8.1 requires a complete response before this reset.
         if version == HttpVersion::H2 && !body.is_end_stream() {
@@ -386,7 +466,7 @@ impl HttpTransport {
                 "incomplete HTTP/2 response",
             ));
         }
-        Ok(bytes)
+        collector.finish().await
     }
 }
 
@@ -570,7 +650,12 @@ impl SendGuard {
 
     /// The driver can finish processing the body on another thread.
     /// Keep the guard armed until it signals readiness or disconnection.
-    async fn finish(&mut self, deadline: Option<tokio::time::Instant>, limit: Duration) {
+    async fn finish(
+        &mut self,
+        deadline: Option<tokio::time::Instant>,
+        limit: Duration,
+        transfer: Option<tokio::time::Instant>,
+    ) {
         if let Some(PooledConnection::H2(h)) = &self.conn {
             if self
                 .uploaded
@@ -591,13 +676,19 @@ impl SendGuard {
         }
         // A complete early response can leave a large upload blocked.
         // Never spend the remaining request deadline on optional reuse.
-        let wait = deadline.map_or(limit, |at| {
-            at.saturating_duration_since(tokio::time::Instant::now()) / 2
-        });
+        let now = tokio::time::Instant::now();
+        let wait = deadline
+            .or(transfer)
+            .map_or(limit, |at| at.saturating_duration_since(now) / 2)
+            .min(limit);
+        if transfer.is_some() && wait.is_zero() {
+            return;
+        }
         if !matches!(
-            tokio::time::timeout(wait.min(limit), sender.sender.ready()).await,
+            tokio::time::timeout_at(now + wait, sender.sender.ready()).await,
             Ok(Ok(()))
-        ) {
+        ) || transfer.is_some_and(|end| tokio::time::Instant::now() >= end)
+        {
             return;
         }
         if let Some(PooledConnection::H1(sender)) = self.conn.take() {
@@ -623,6 +714,16 @@ impl Drop for SendGuard {
 
 #[cfg(test)]
 impl HttpTransport {
+    pub(crate) fn occupy_dial_slot(&self) {
+        self.pool.occupy_dial_slot();
+    }
+
+    pub(crate) async fn return_idle_sender(&self, url: &url::Url) -> tokio::io::DuplexStream {
+        let (io, server) = tokio::io::duplex(4096);
+        self.pool.seed_http1(url, io).await;
+        server
+    }
+
     pub(crate) fn waiting(&self) -> usize {
         self.pool.waiting()
     }

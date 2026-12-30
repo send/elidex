@@ -33,22 +33,20 @@ use crate::GridItem;
 // Item collection
 // ---------------------------------------------------------------------------
 
-/// Collect grid items from children, skipping `display:none` and text nodes.
-pub(crate) fn collect_grid_items(
-    dom: &EcsDom,
+/// Collect in-flow grid items, including anonymous runs of text.
+pub(crate) fn collect_grid_items<'a>(
+    dom: &mut EcsDom,
+    parent: Entity,
     children: &[Entity],
-    container_style: &ComputedStyle,
-) -> Vec<GridItem> {
+    container_style: &'a ComputedStyle,
+    env: &LayoutEnv<'_>,
+) -> Vec<GridItem<'a>> {
     let mut items = Vec::new();
-    for (i, &child) in children.iter().enumerate() {
-        // #11-intrinsic-contribution-producer: visible text still needs an anonymous grid item.
-        // Absolutely positioned grid children are removed from grid layout.
-        let Some(child_style) = elidex_layout_block::try_get_style(dom, child)
-            .filter(|style| elidex_layout_block::helpers::is_container_item(Some(style)))
-        else {
-            continue;
-        };
-
+    let mut remaining = children;
+    while let Some((child, child_style, text)) =
+        elidex_layout_block::items::next_in_flow(dom, parent, container_style, &mut remaining, env)
+    {
+        let source_order = items.len();
         let align = effective_align(child_style.align_self, container_style.align_items);
         let justify = effective_justify(child_style.justify_self, container_style.justify_items);
 
@@ -96,8 +94,9 @@ pub(crate) fn collect_grid_items(
         );
         items.push(GridItem {
             row_measurement: None,
+            text,
             entity: child,
-            source_order: i,
+            source_order,
             order: child_style.order,
             row_start: 0,
             col_start: 0,
@@ -164,11 +163,18 @@ pub(crate) fn measure_item_content(
     let parent_subgrid = input.subgrid;
     let probe_env = LayoutEnv::from_input(input, dispatch);
     for item in items.iter_mut() {
+        if let Some(text) = &item.text {
+            let along =
+                |inline| elidex_plugin::LogicalSize { inline, block: 0. }.to_physical(owner_flow);
+            item.min_content_size = along(text.sizes.min_content);
+            item.content_size = along(text.sizes.max_content);
+            continue;
+        }
         let spanned = &rows[item.row_start..item.row_start + item.row_span];
         let rows_size = (spanned.iter().copied().sum::<Option<f32>>())
             .map(|size| size + elidex_layout_block::total_gap(item.row_span, row_gap));
         let probe_area = |inline| probe_area(inline, rows_size);
-        let child_style = elidex_layout_block::get_style(dom, item.entity);
+        let child_style = item.style(dom);
         let padding = elidex_layout_block::resolve_padding(&child_style, containing_inline_size);
         let border = sanitize_border(&child_style);
         item.pb = EdgeSizes::new(
@@ -308,7 +314,14 @@ pub(super) fn row_contributions(
             if item.is_subgrid_cols || item.is_subgrid_rows {
                 input.subgrid = parent;
             }
-            let lb = env.dispatch.layout(dom, item.entity, &input).layout_box;
+            let lb = elidex_layout_block::items::layout_item(
+                dom,
+                item.entity,
+                item.text.as_deref(),
+                &input,
+                env.dispatch,
+            )
+            .layout_box;
             let outer = lb.margin_box().size;
             let extent = if horizontal {
                 outer.height
@@ -346,7 +359,7 @@ pub(crate) fn set_row_minimums(
         let Some((_, lb)) = &item.row_measurement else {
             continue;
         };
-        let style = elidex_layout_block::get_style(dom, item.entity);
+        let style = item.style(dom);
         let extent = contribution.min_content;
         let across_flexible = definitions
             .iter()
@@ -729,6 +742,37 @@ pub(crate) fn auto_repeat_space(
     }
 }
 
+fn intrinsic_track_contribution(
+    item: &GridItem,
+    dom: &mut EcsDom,
+    owner_flow: WritingModeContext,
+    env: &LayoutEnv<'_>,
+) -> track::TrackContribution {
+    // No percentage reference: the column measure has not sized the grid area
+    // yet (PR 4 hands it, plan §7.1(b)).
+    let sizes = if let Some(text) = &item.text {
+        text.sizes
+    } else {
+        elidex_layout_block::intrinsic::intrinsic_contribution(
+            dom,
+            item.entity,
+            owner_flow,
+            Size {
+                width: None,
+                height: None,
+            },
+            env,
+        )
+    };
+    track::TrackContribution {
+        start: item.col_start,
+        span: item.col_span,
+        min_content: sizes.min_content,
+        max_content: sizes.max_content,
+        minimum: None,
+    }
+}
+
 /// Compute intrinsic sizes for a grid container using actual placement.
 ///
 /// Runs the full placement pipeline (item collection → expand tracks → place →
@@ -768,7 +812,8 @@ pub fn compute_grid_intrinsic(
         placement::build_line_name_map(&row_section.line_names, &style.grid_template_areas, false);
 
     // Collect and place items
-    let mut items = collect_grid_items(dom, question.children(), style);
+    let mut items =
+        collect_grid_items(dom, question.entity(), question.item_children(), style, env);
     // CSS Grid 2 §5.2: empty explicit tracks still contribute to intrinsic size.
     items.sort_by(|a, b| {
         a.order
@@ -802,25 +847,7 @@ pub fn compute_grid_intrinsic(
         .flow_for_children(dom, question.entity(), style);
     let col_contribs: Vec<_> = items
         .iter()
-        .map(|item| {
-            // No percentage reference: a grid item's is its grid area, which the column
-            // measure has not sized (PR 4 hands it, plan §7.1(b)).
-            let (width, height) = (None, None);
-            let sizes = elidex_layout_block::intrinsic::intrinsic_contribution(
-                dom,
-                item.entity,
-                owner_flow,
-                Size { width, height },
-                &deeper,
-            );
-            track::TrackContribution {
-                start: item.col_start,
-                span: item.col_span,
-                min_content: sizes.min_content,
-                max_content: sizes.max_content,
-                minimum: None,
-            }
-        })
+        .map(|item| intrinsic_track_contribution(item, dom, owner_flow, &deeper))
         .collect();
 
     // Determine actual column count

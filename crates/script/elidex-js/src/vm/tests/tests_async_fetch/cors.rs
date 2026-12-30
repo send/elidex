@@ -418,6 +418,8 @@ fn cors_response(url: &str, allow_origin: Option<&str>) -> NetResponse {
         url: parsed.clone(),
         version: HttpVersion::H1,
         url_list: vec![parsed],
+        encoded_size: None,
+        status_message: std::borrow::Cow::Borrowed(&[]),
         is_redirect_tainted: false,
     }
 }
@@ -431,6 +433,8 @@ fn redirect_302_response(url: &str) -> NetResponse {
         url: parsed.clone(),
         version: HttpVersion::H1,
         url_list: vec![parsed],
+        encoded_size: None,
+        status_message: std::borrow::Cow::Borrowed(&[]),
         is_redirect_tainted: false,
     }
 }

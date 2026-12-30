@@ -421,8 +421,7 @@ fn e5d_non_dirty_value_write_clamps_stale_selection() {
     // Simulate a `setSelectionRange(10, 14)` from JS.
     {
         let mut state = dom.world_mut().get::<&mut FormControlState>(e).unwrap();
-        state.set_selection(10, 14);
-        state.selection_direction = SelectionDirection::Forward;
+        state.set_selection_range(10, 14, SelectionDirection::Forward);
     }
     // Non-dirty content-attribute write replaces the value.
     assert!(dom.set_attribute(e, "value", "short").did_set);
@@ -432,7 +431,7 @@ fn e5d_non_dirty_value_write_clamps_stale_selection() {
         assert_eq!(s.selection_start(), 5);
         assert_eq!(s.selection_end(), 5);
         // Direction is PRESERVED — §4.10.20 clamps positions only.
-        assert_eq!(s.selection_direction, SelectionDirection::Forward);
+        assert_eq!(s.selection_direction(), SelectionDirection::Forward);
     });
 }
 
@@ -969,7 +968,7 @@ fn integer_prefix_survives_isolated_units_on_init_and_mutation() {
 fn same_text_key_replacement_keeps_value_attribute_sync() {
     let (mut dom, e) = setup("input", &[("value", "ab")]);
     let edit = crate::apply_user_edit(&mut dom, e, |state| {
-        state.set_selection(1, 2);
+        state.set_selection_range(1, 2, SelectionDirection::None);
         crate::form_control_key_input_action(state, "b", "KeyB")
     })
     .unwrap();
@@ -987,7 +986,7 @@ fn same_text_key_replacement_keeps_value_attribute_sync() {
 fn cut_stops_value_attribute_sync() {
     let (mut dom, e) = setup("input", &[("value", "ab")]);
     let edit = crate::apply_user_edit(&mut dom, e, |state| {
-        state.set_selection(1, 2);
+        state.set_selection_range(1, 2, SelectionDirection::None);
         crate::clipboard_cut(state)
     })
     .unwrap();

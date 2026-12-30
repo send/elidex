@@ -4,12 +4,13 @@
 //! project's 1000-line convention.  All APIs remain `pub(crate)` —
 //! call sites are unaffected by the move.
 
+mod compiled;
+
 use std::collections::HashMap;
 
 use super::value::{self, JsValue, NativeContext, Object, ObjectId, ObjectKind, StringId, VmError};
-use super::{coerce, frame, shape, VmInner};
-use crate::bytecode::compiled::{CompiledFunction, Constant, FunctionName};
-use value::{FuncId, NativeFunction, UpvalueId};
+use super::{coerce, shape, VmInner};
+use value::NativeFunction;
 
 impl VmInner {
     // -- Shape helpers --------------------------------------------------------
@@ -398,73 +399,6 @@ impl VmInner {
         dict
     }
 
-    // -- Compiled functions --------------------------------------------------
-
-    /// Register a compiled function and every function nested in it, returning
-    /// its `FuncId`.  Each function's code is registered once, here: evaluating
-    /// a function expression makes a closure over the registered code and
-    /// copies none of it.
-    ///
-    /// The inline caches live in the code, so closures of the same code share
-    /// them.  Every cached fact is guarded by what it depends on (the
-    /// receiver's layout, the prototype's identity and layout, the callee
-    /// object's identity), never by which closure is running.
-    pub(super) fn register_function(&mut self, func: CompiledFunction) -> FuncId {
-        let first = self.compiled_functions.len();
-        self.compiled_functions.push(func);
-        let mut parent = first;
-        while parent < self.compiled_functions.len() {
-            let name = &mut self.compiled_functions[parent].name;
-            if let FunctionName::Source(units) = name {
-                *name = FunctionName::Interned(self.strings.intern_utf16(units));
-            }
-            for index in 0..self.compiled_functions[parent].constants.len() {
-                let id = FuncId(self.compiled_functions.len() as u32);
-                let constant = &mut self.compiled_functions[parent].constants[index];
-                if !matches!(constant, Constant::Function(_)) {
-                    continue;
-                }
-                if let Constant::Function(nested) =
-                    std::mem::replace(constant, Constant::RegisteredFunction(id))
-                {
-                    self.compiled_functions.push(*nested);
-                }
-            }
-            parent += 1;
-        }
-        FuncId(first as u32)
-    }
-
-    /// The `name` the function objects of `id` are created with, which the
-    /// class call error shows too.
-    #[inline]
-    pub(crate) fn initial_function_name(&self, id: FuncId) -> StringId {
-        match self.get_compiled(id).name {
-            FunctionName::Interned(name) => name,
-            FunctionName::Source(_) => unreachable!("register_function interns every name"),
-        }
-    }
-
-    /// Get a reference to a compiled function.
-    #[inline]
-    pub(crate) fn get_compiled(&self, id: FuncId) -> &CompiledFunction {
-        &self.compiled_functions[id.0 as usize]
-    }
-
-    // -- Upvalues ------------------------------------------------------------
-
-    /// Allocate an upvalue, returning its `UpvalueId`.
-    pub(crate) fn alloc_upvalue(&mut self, uv: frame::Upvalue) -> UpvalueId {
-        if let Some(idx) = self.free_upvalues.pop() {
-            self.upvalues[idx as usize] = uv;
-            UpvalueId(idx)
-        } else {
-            let id = UpvalueId(self.upvalues.len() as u32);
-            self.upvalues.push(uv);
-            id
-        }
-    }
-
     // -- Native function helpers ---------------------------------------------
 
     /// Helper: create a [`CallShape::CallableOnly`](value::CallShape::CallableOnly) native function object —
@@ -513,6 +447,50 @@ impl VmInner {
     ) -> ObjectId {
         let name_id = self.strings.intern(name);
         self.create_native_function_impl(name_id, func, super::value::CallShape::ConstructorOnly)
+    }
+
+    /// Web IDL §3.7.1 steps 1–3. The parent pair is already installed in
+    /// this realm. Read its own data slot during initialization, before script.
+    #[cfg(feature = "engine")]
+    pub(in crate::vm) fn create_illegal_interface(
+        &mut self,
+        name: &str,
+        parent_prototype: ObjectId,
+    ) -> ObjectId {
+        let Some(JsValue::Object(parent)) =
+            self.own_data(parent_prototype, self.well_known.constructor)
+        else {
+            panic!("parent interface must be installed before {name}");
+        };
+        let name_id = self.strings.intern(name);
+        let ctor = self.create_native_function_keyed(
+            name_id,
+            value::native_illegal_constructor_unreachable,
+            value::CallShape::IllegalConstructor,
+            None,
+            Some(0),
+        );
+        self.get_object_mut(ctor).prototype = Some(parent);
+        ctor
+    }
+
+    /// Create a constructor with an own length before its name (ECMA-262
+    /// §10.3.4 CreateBuiltinFunction, steps 12–13).
+    #[cfg(feature = "engine")]
+    pub(in crate::vm) fn create_constructor_only_function_with_arity(
+        &mut self,
+        name: &str,
+        func: super::NativeFn,
+        arity: u8,
+    ) -> ObjectId {
+        let name_id = self.strings.intern(name);
+        self.create_native_function_keyed(
+            name_id,
+            func,
+            super::value::CallShape::ConstructorOnly,
+            None,
+            Some(arity),
+        )
     }
 
     /// Helper: create a [`CallShape::IllegalConstructor`](value::CallShape::IllegalConstructor) native function
@@ -619,6 +597,7 @@ impl VmInner {
             func,
             super::value::CallShape::CallableOnly,
             Some(key_sid),
+            None,
         )
     }
 
@@ -703,7 +682,7 @@ impl VmInner {
         func: fn(&mut NativeContext<'_>, JsValue, &[JsValue]) -> Result<JsValue, VmError>,
         shape: super::value::CallShape,
     ) -> ObjectId {
-        self.create_native_function_keyed(name_id, func, shape, None)
+        self.create_native_function_keyed(name_id, func, shape, None, None)
     }
 
     /// §10.3.4, §10.2.10. Opt in when the caller knows the builtin arity.
@@ -737,6 +716,7 @@ impl VmInner {
         func: fn(&mut NativeContext<'_>, JsValue, &[JsValue]) -> Result<JsValue, VmError>,
         shape: super::value::CallShape,
         bound_key: Option<StringId>,
+        arity: Option<u8>,
     ) -> ObjectId {
         let obj = self.alloc_object(Object {
             kind: ObjectKind::NativeFunction(NativeFunction {
@@ -751,6 +731,14 @@ impl VmInner {
             prototype: self.function_prototype,
             extensible: true,
         });
+        if let Some(length) = arity {
+            self.define_shaped_property(
+                obj,
+                value::PropertyKey::String(self.well_known.length),
+                value::PropertyValue::Data(JsValue::Number(f64::from(length))),
+                shape::PropertyAttrs::READONLY_CONFIGURABLE,
+            );
+        }
         // §20.2.4.2: `name` is a non-enumerable, non-writable, configurable
         // data property on every built-in function.
         let name_key = value::PropertyKey::String(self.well_known.name);

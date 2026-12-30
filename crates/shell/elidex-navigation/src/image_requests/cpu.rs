@@ -57,6 +57,7 @@ pub(super) enum Event {
 #[derive(Default)]
 struct Payloads {
     departed: bool,
+    staged: Vec<super::transport::Delivery>,
     inputs: Vec<(usize, Input)>,
     images: Vec<(usize, ImageData)>,
 }
@@ -99,6 +100,33 @@ impl Jobs {
         self.payloads
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    pub(super) fn stage(&self, delivery: super::transport::Delivery) {
+        let mut data = self.lock();
+        if !data.departed && !self.retirement.retired() {
+            data.staged.push(delivery);
+        }
+    }
+
+    pub(super) fn take_staged(&self) -> Option<super::transport::Delivery> {
+        let mut data = self.lock();
+        if data.departed || self.retirement.retired() {
+            return None;
+        }
+        data.staged.pop()
+    }
+
+    pub(super) fn withdraw(&self, row: usize) -> bool {
+        let discarded = {
+            let mut data = self.lock();
+            let Some(i) = data.staged.iter().position(|d| d.0 == row) else {
+                return false;
+            };
+            data.staged.swap_remove(i)
+        };
+        drop(discarded);
+        true
     }
 
     fn input(&self, row: usize) -> Option<Input> {
@@ -220,6 +248,7 @@ impl Drop for Callback {
 }
 
 pub(super) struct Task {
+    veto: Option<elidex_net::broker::StartVeto>,
     // Departure or retirement leaves a running task only the empty table and sender.
     jobs: Arc<Jobs>,
     pub(super) row: usize,
@@ -227,7 +256,12 @@ pub(super) struct Task {
 }
 
 impl Task {
-    pub(super) fn new(jobs: &Arc<Jobs>, input: Input, row: usize) -> Option<Arc<Self>> {
+    pub(super) fn new(
+        jobs: &Arc<Jobs>,
+        input: Input,
+        row: usize,
+        veto: Option<elidex_net::broker::StartVeto>,
+    ) -> Option<Arc<Self>> {
         let mut data = jobs.lock();
         if data.departed || jobs.retirement.retired() {
             return None;
@@ -235,6 +269,7 @@ impl Task {
         data.inputs.push((row, input));
         Some(Arc::new(Self {
             jobs: jobs.clone(),
+            veto,
             row,
             claimed: AtomicBool::new(false),
         }))
@@ -256,6 +291,14 @@ impl Task {
             return;
         };
         let _ = jobs.sender.try_send(Event::Started(self.row));
+        if self
+            .veto
+            .as_ref()
+            .is_some_and(elidex_net::broker::StartVeto::expired)
+        {
+            jobs.finish(self.row, None);
+            return;
+        }
         let result = catch_unwind(AssertUnwindSafe(|| input.decode()))
             .ok()
             .flatten();
@@ -330,12 +373,12 @@ mod tests {
         let retirement = elidex_net::broker::NetworkHandle::disconnected().retirement();
         let table = Jobs::new(retirement, tx);
         let jobs: Vec<_> = (0..4)
-            .map(|i| Task::new(&table, Input::Body(bytes::Bytes::new()), i).unwrap())
+            .map(|i| Task::new(&table, Input::Body(bytes::Bytes::new()), i, None).unwrap())
             .collect();
         for job in &jobs {
             job.schedule(false);
         }
-        let cancelled = Task::new(&table, Input::Panic, 4).unwrap();
+        let cancelled = Task::new(&table, Input::Panic, 4, None).unwrap();
         cancelled.schedule(false);
         let weak = Arc::downgrade(&cancelled);
         drop(cancelled);

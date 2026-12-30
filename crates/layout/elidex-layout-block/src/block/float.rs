@@ -43,7 +43,6 @@ pub struct FloatContext {
 
 impl FloatContext {
     /// Returns `true` if there are any active floats.
-    #[cfg(test)]
     fn has_floats(&self) -> bool {
         !self.left_floats.is_empty() || !self.right_floats.is_empty()
     }
@@ -186,9 +185,23 @@ pub struct FloatFrame<'a> {
     inline_start: f32,
 }
 
+/// Free inline interval in the caller's coordinates (CSS 2 §9.5).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Band {
+    pub start: f32,
+    pub end: f32,
+    pub next: Option<f32>,
+}
+
+impl Band {
+    pub fn width(self) -> f32 {
+        (self.end - self.start).max(0.)
+    }
+}
+
 impl<'a> FloatFrame<'a> {
     /// The frame of the box that owns `ctx`.
-    pub(super) fn new(ctx: &'a RefCell<FloatContext>) -> Self {
+    pub(crate) fn new(ctx: &'a RefCell<FloatContext>) -> Self {
         Self {
             ctx,
             start: 0.0,
@@ -203,6 +216,67 @@ impl<'a> FloatFrame<'a> {
             inline_start: self.inline_start + inline,
             ..self
         }
+    }
+
+    pub(crate) fn active(&self, width: f32) -> bool {
+        let ctx = self.ctx.borrow();
+        ctx.has_floats()
+            && ctx.left_floats.iter().chain(&ctx.right_floats).any(|f| {
+                f.size.height > 0.
+                    && f.bottom() > self.start
+                    && f.right() > self.inline_start
+                    && f.origin.x < self.inline_start + width
+            })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn count(self) -> usize {
+        let (l, r) = self.counts();
+        l + r
+    }
+
+    /// Keep line-left coordinates even for RTL. Only the line aligner
+    /// interprets text direction. A zero-height line tests an interior point.
+    pub(crate) fn band(self, reach: [f32; 2], y: f32, height: f32) -> Band {
+        let ctx = self.ctx.borrow();
+        // Compare in the same coordinates as next. Adding the origin back
+        // can round a returned bottom down into the float again.
+        let [left, right] = reach.map(|x| x + self.inline_start);
+        let mut band = Band {
+            start: reach[0],
+            end: reach[1],
+            next: None,
+        };
+        #[cfg(test)]
+        let mut scanned = 0;
+        for (floats, from_left) in [(&ctx.left_floats, true), (&ctx.right_floats, false)] {
+            for f in floats {
+                #[cfg(test)]
+                {
+                    scanned += 1;
+                }
+                let bottom = f.bottom() - self.start;
+                if f.size.height <= 0.
+                    || bottom <= y
+                    || f.origin.y - self.start >= y + height
+                    || f.right() <= left
+                    || f.origin.x >= right
+                {
+                    continue;
+                }
+                if from_left {
+                    band.start = band.start.max(f.right() - self.inline_start);
+                } else {
+                    band.end = band.end.min(f.origin.x - self.inline_start);
+                }
+                if bottom.is_finite() {
+                    band.next = Some(band.next.map_or(bottom, |prev| prev.min(bottom)));
+                }
+            }
+        }
+        #[cfg(test)]
+        assert!(scanned <= self.count());
+        band
     }
 
     /// Where a box at `cursor` goes to clear the floats, or `None` if it is already past
@@ -257,6 +331,42 @@ impl<'a> FloatFrame<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn line_band_sees_only_the_reachable_overlap_in_local_coordinates() {
+        let ctx = RefCell::new(FloatContext {
+            left_floats: vec![
+                Rect::new(0., 10., 40., 30.),
+                Rect::new(0., 16., 70., 0.),
+                Rect::new(0., 18., 80., -1.),
+            ],
+            right_floats: vec![Rect::new(90., 10., 20., 15.), Rect::new(115., 10., 15., 1.)],
+        });
+        let frame = FloatFrame::new(&ctx).moved_by(10., 5.);
+        let free = Band {
+            start: 0.,
+            end: 100.,
+            next: None,
+        };
+        assert_eq!(frame.band([0., 100.], 0., 5.), free);
+        assert_eq!(frame.band([0., 100.], 5., 0.), free);
+        let both = Band {
+            start: 30.,
+            end: 80.,
+            next: Some(20.),
+        };
+        assert_eq!(frame.band([0., 100.], 6., 0.), both);
+        assert_eq!(frame.band([0., 100.], 5., 14.), both);
+        assert_eq!(
+            frame.band([0., 100.], 20., 1.),
+            Band {
+                start: 30.,
+                end: 100.,
+                next: Some(35.)
+            }
+        );
+        assert_eq!(frame.band([0., 100.], 35., 1.), free);
+    }
 
     #[test]
     fn empty_context() {

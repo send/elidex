@@ -328,6 +328,42 @@ pub(in crate::vm) fn descriptor(
     Ok(Some(prop))
 }
 
+/// Web IDL §3.9.2 and ECMA-262 §10.1.9.2. For an inherited index,
+/// Set only needs the descriptor's writability. Never fetch the item.
+pub(in crate::vm) fn index_for_set(
+    vm: &mut VmInner,
+    id: ObjectId,
+    index: usize,
+) -> Result<Option<Property>, VmError> {
+    let kind = &vm.get_object(id).kind;
+    // A single index needs neither supported names nor the rest of a live list.
+    let present = match kind {
+        ObjectKind::HtmlCollection | ObjectKind::NodeList => {
+            super::dom_collection::with_collection(vm, id, false, |dom, _, coll| {
+                coll.item(index, dom).is_some()
+            })?
+        }
+        ObjectKind::NamedNodeMap => {
+            let Some(&owner) = vm.named_node_map_states.get(&id) else {
+                return Ok(None);
+            };
+            index
+                < super::named_node_map::attribute_count_if_bound(
+                    &mut NativeContext::new_call(vm),
+                    owner,
+                )
+        }
+        _ if supports(kind) && !named_only(kind) => index < prefix(vm, id)?.0,
+        _ => false,
+    };
+    if !present {
+        return Ok(None);
+    }
+    let mut prop = Property::data(JsValue::Undefined);
+    prop.writable = indexed_setter(vm, id)?.is_some();
+    Ok(Some(prop))
+}
+
 /// The `<select>` behind the object's indexed setter, if it has one. A released
 /// collection throws, and an unbound one has none. VM-defined.
 fn indexed_setter(vm: &VmInner, id: ObjectId) -> Result<Option<Entity>, VmError> {
@@ -355,7 +391,7 @@ fn set_option(
         }
         _ => return Err(VmError::type_error("Expected an HTMLOptionElement")),
     };
-    let mark = vm.element_queue_length();
+    let mark = vm.native_mark();
     let result = super::dom_bridge::invoke_dom_api(
         &mut NativeContext::new_call(vm),
         "options.index.set",

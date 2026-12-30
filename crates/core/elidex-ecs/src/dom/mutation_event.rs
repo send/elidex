@@ -177,6 +177,10 @@ pub struct AdoptedContents {
 ///   guard), 3.3.3 (`adoptedCallback`) and 3.4 (template adopting steps,
 ///   **HTML §4.12.3** adopting steps 1–2). See [`AdoptedContents`].
 pub enum MutationEvent<'a> {
+    /// DOM §4.2.3 insert, children changed and post-connection steps.
+    /// One notification after all individual Insert events, for the
+    /// nonempty prefix actually linked, including a single replacement.
+    InsertionFinished { parent: Entity, roots: &'a [Entity] },
     /// A node has been linked into a parent.
     ///
     /// - `node`: the newly-attached entity.

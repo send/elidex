@@ -20,11 +20,13 @@ After this program, parser scripts and inserted scripts take the same path: *pre
 | `document.write` and the ignore-destructive-writes counter | compat layer |
 | `type="module"`, `nomodule`, import maps | umbrella M (VM P4). `nomodule` scripts keep running until module scripts do, or pages lose both bundles |
 | Content Security Policy, `integrity`, `crossorigin`, `nonce`, `referrerpolicy` | X47. Prepare reads the attributes into the request (§4), and the loader ignores them as it does today. Security attributes that are ignored silently belong in the security gate's list of what is not offered; CI/tools adds them (PM 2136) |
-| The encoding of an external classic script: today always UTF-8. HTML uses the byte order mark, the answer's charset, the `charset` attribute, then the document's encoding (prepare 25, *fetch a classic script*) | `#11-external-script-decoded-as-utf8-only` (L3), its own PR before S4. Both fetches then decode through one function |
 | Render blocking (prepare 35.7 and 35.9, execute 3) | none of it exists, and a page is first painted after its parser scripts ran, so nothing is visible until a page is painted while it is being parsed. `#11-parser-blocking-script-execution` |
 | `speculationrules` | not planned; the type is recognised and nothing runs |
 
 ## §1. Where things live
+
+For external classic scripts, preparation fixes the fallback encoding from the element's `charset` or the document. The parser loader passes the response charset and bytes to `ScriptEncoding::decode`. S4 uses the same function. A byte order mark takes precedence over both the response charset and the fallback (HTML §4.12.1.1 prepare 25, §8.1.4.2 fetch a classic script 5.3–5.5).
+
 
 | Part | Form | Place |
 |---|---|---|
@@ -116,12 +118,12 @@ called at the end of `eval`, after a timer, in `define()` and when a listener or
   method returns, which existing tests may contradict. Those tests follow HTML.
 
 **Shadow roots.** S3 needs the event for a child inserted directly under a shadow root. That is `#11-ce-reactions-shadow-root-direct-child` (L3). The event is sent like any other, because no consumer
-was right without it (PM 2142). It lands before S3, as its own PR. S3's consumer walks an inserted subtree in shadow-including tree order, so a host that arrives with its shadow tree is covered too.
+was right without it (PM 2142). It lands before S3, as its own PR. The consumer records the connected parent and the roots linked by each insertion. At the native exit the host detaches the entries above the entry mark before invoking page code. For each entry, run the parent's children changed steps once, then walk all its inserted roots in shadow-including tree order, excluding template contents. Snapshot the scripts before running the first one and check each connection again immediately before preparation. A host that arrives with its shadow tree is covered too.
 
 **Relation to `#11-element-lifecycle-hooks`.** That program gives every element type insertion and attribute steps for every writer. Script elements are the first with post-connection steps. S3's *inserted* list is written so that the
 program can take it over: it holds entities, and only the function it calls is about scripts.
 
-**Known difference.** A native with several insertions in a row (`Range.surroundContents`, not implemented today) runs the scripts after the last one, HTML after each. Cell C29 records it. Receiver: `#11-multi-insert-native-runs-scripts-after-the-last` (L3).
+**Known difference.** A native with several insertions in a row (`Range.surroundContents`, not implemented today) runs the scripts after the last one, HTML after each. Cell C29 records it. Successive removals in one call also see only the final text, so when removing a comment would run the old script, `replaceChildren()` can skip it and assigning `textContent` can run the replacement instead. Receiver: `#11-multi-insert-native-runs-scripts-after-the-last` (DOM).
 
 ## §6. The PRs
 
@@ -130,7 +132,7 @@ program can take it over: it holds entities, and only the function it calls is a
 | **S1** marks and prepare | Components, the crate, prepare. Both parsers set the marks, for documents and for fragments; cloning copies. A script cut off by the end of the input is started. The loader calls prepare in the order of the end tags, template contents and shadow trees included, with the frame's sandbox flags. `DOMParser`'s documents are prepared too. `collect_scripts` and `is_classic_script_type` go away. Scripts still run after the parse in the old loop, now with deferred ones last | — | 3–4 days |
 | **S2** the exit of a native | §5, for custom element reactions, with one queue per element, no microtasks in the synchronous run, and `define()` at the same exit. Closes `#11-ce-reactions-method-scope-drain` and `#11-ce-element-queue-grouping` | VM P4's review | 3–4 days |
 | **S3** execute, and inserted inline scripts | One entry that runs a script: `document.currentScript`, the error report, `load` and `error` events, no draining inside another script. The consumer. `s.async` through the crate. A replace's mutation record after its scripts. Inserted inline scripts run at S2's exit | S1, S2, GDI-2 (the engine's entry), the microtask program's definition of the checkpoint, the shadow-root PR | 3 days |
-| **S4** inserted external scripts | The consumer takes elements with a `src`. The request, the answer as a task, the two lists *in order* and *as soon as possible*. The shell's event loop gets one call, "a script's answer arrived", which leads into S3's entry | S3, the attempt number (§4), `#11-external-script-decoded-as-utf8-only` | 2–3 days |
+| **S4** inserted external scripts | The consumer takes elements with a `src`. The request, the answer as a task, the two lists *in order* and *as soon as possible*. The shell's event loop gets one call, "a script's answer arrived", which leads into S3's entry | S3, the attempt number (§4), the classic script decoder | 2–3 days |
 | **S5** parser scripts and the document's phases | Parser scripts with `async` leave the blocking fetch. `DOMContentLoaded` after the deferred ones, `load` after every pending script. `run_initial_scripts`' loop and `ResolvedScript` go away | S4, O1 | 3 days |
 
 Each lands green and right alone:

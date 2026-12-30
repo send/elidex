@@ -965,3 +965,23 @@ mod tests;
 /// Delivered visibility of a Document. HTML §6.2 initializes it to hidden.
 #[derive(Default)]
 struct DocumentVisibility(bool);
+
+#[cfg(feature = "fixtures")]
+thread_local! {
+    static ANCESTOR_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static TEXT_CHILDREN: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static TEXT_UNITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(feature = "fixtures")]
+impl EcsDom {
+    /// Reset and return connectedness hops, child text visits and UTF-16 units on this thread.
+    #[must_use]
+    pub fn take_walk_counts_fixture() -> (usize, usize, usize) {
+        (
+            ANCESTOR_STEPS.take(),
+            TEXT_CHILDREN.take(),
+            TEXT_UNITS.take(),
+        )
+    }
+}

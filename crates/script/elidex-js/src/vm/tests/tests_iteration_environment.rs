@@ -90,6 +90,28 @@ fn for_head_closures_see_the_binding_of_their_step() {
 }
 
 #[test]
+fn a_for_head_can_test_a_property_inside_brackets() {
+    check_bodies(&[
+        (
+            "const o = {a: 1}, r = []; \
+             for (var i = 0, t = ('a' in o), f = function () { return 'b' in o; }; i < 1; i++) \
+             { r.push(t, f()); } return r;",
+            "true,false",
+        ),
+        (
+            "const o = {a: 1}, r = []; for (const k in ('a' in o) ? {x: 1} : {y: 1}) { r.push(k); } \
+             return r;",
+            "x",
+        ),
+        (
+            "const o = {a: 1}, r = []; for (const [v = 'a' in o] of [[], [2]]) { r.push(v); } \
+             return r;",
+            "true,2",
+        ),
+    ]);
+}
+
+#[test]
 fn for_left_early_or_entered_again_has_separate_bindings() {
     check_bodies(&[
         // No update expression, `continue`.

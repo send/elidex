@@ -6,7 +6,7 @@ use elidex_css::media::MediaEnvironment;
 use elidex_css::{parse_stylesheet_with_registry, Declaration, Origin, PseudoElement, Stylesheet};
 use elidex_css_anim::resolve::{resolve_anim_property, ANIM_LONGHAND_NAMES};
 use elidex_css_anim::style::AnimStyle;
-use elidex_ecs::{EcsDom, Entity, Namespace, PseudoElementMarker, MAX_ANCESTOR_DEPTH};
+use elidex_ecs::{EcsDom, Entity, Namespace, PseudoElementMarker};
 use elidex_plugin::component_values::ComputedCustomProperties;
 use elidex_plugin::{ComputedStyle, CssValue, Display, Overflow, ViewportOverflow};
 
@@ -16,17 +16,10 @@ use crate::cascade::{
 use crate::pseudo::{generate_pseudo_entity, remove_pseudo_entities};
 use crate::resolve::{build_style_for_subject, ResolveContext, StyleSubject};
 
-/// Maximum recursion depth for style tree walks.
-const MAX_WALK_DEPTH: usize = MAX_ANCESTOR_DEPTH;
+mod traversal;
+pub(crate) use traversal::walk_tree;
 
-/// Mutable state carried through the style tree walk.
-///
-/// Bundles the shared parameters that are threaded through every walk function,
-/// reducing argument counts and making recursive calls cleaner.
-///
-/// `ctx` is owned (not borrowed) because each recursive level computes a new
-/// `ResolveContext` with an updated `em_base`/`root_font_size`. The struct is
-/// only 16 bytes (4× f32) so copies are cheap.
+/// Shared inputs and the current inheritance context for style resolution.
 pub(crate) struct WalkState<'a> {
     pub ctx: ResolveContext,
     /// The media-query environment (`@media` cascade gate, CSS Conditional §2).
@@ -35,7 +28,6 @@ pub(crate) struct WalkState<'a> {
     /// the walk — unlike `ctx`, it is not recomputed per level.
     pub media_env: MediaEnvironment,
     pub hint_generator: &'a dyn Fn(Entity, &EcsDom) -> Vec<Declaration>,
-    pub depth: usize,
     pub active_slots: std::collections::HashSet<Entity>,
     pub effective_parent: Option<Display>,
     pub document_element: Option<Entity>,
@@ -298,7 +290,7 @@ pub(crate) fn preliminary_root(
     let sheet = host_stylesheet(dom, root, &mut 0);
     let shadow = ShadowCascade {
         host: sheet.as_ref(),
-        slot: None,
+        slots: &[],
     };
     compute_element_style(
         dom,
@@ -315,173 +307,11 @@ pub(crate) fn preliminary_root(
     .0
 }
 
-/// Pre-order tree walk: resolve styles for `entity` then recurse into children.
-///
-/// Recursion is capped at `MAX_WALK_DEPTH` to prevent stack overflow on
-/// deeply nested DOM trees.
-pub(crate) fn walk_tree(
-    dom: &mut EcsDom,
-    entity: Entity,
-    stylesheets: ElementSheets<'_>,
-    parent_style: &ComputedStyle,
-    state: &mut WalkState<'_>,
-) {
-    walk_node(dom, entity, stylesheets, None, None, parent_style, state);
-}
-
 fn child_display(display: Display, incoming: Option<Display>) -> Option<Display> {
     if display == Display::Contents {
         incoming
     } else {
         Some(display)
-    }
-}
-
-/// Resolve a flat-tree node once, then choose its shadow, assigned or fallback children.
-fn walk_node(
-    dom: &mut EcsDom,
-    entity: Entity,
-    sheets: ElementSheets<'_>,
-    shadow: Option<&ShadowWalkContext<'_>>,
-    origins: Option<&SlotRuleScope<'_>>,
-    parent: &ComputedStyle,
-    state: &mut WalkState<'_>,
-) -> bool {
-    if state.depth > MAX_WALK_DEPTH || is_generated_pseudo(dom, entity) {
-        return false;
-    }
-    let slot_scope = shadow.filter(|_| dom.is_slot_element(entity));
-    if slot_scope.is_some() && !state.active_slots.insert(entity) {
-        return false;
-    }
-    #[cfg(test)]
-    crate::tests::entered_children::enter(entity);
-    let own_sheet = host_stylesheet(dom, entity, state.total_shadow_css);
-    let (style, element_ctx) = resolve_and_attach_style(
-        dom,
-        entity,
-        sheets,
-        parent,
-        state,
-        &ShadowCascade {
-            slot: origins.filter(|_| slot_scope.is_none()),
-            host: own_sheet.as_ref(),
-        },
-    );
-    let saved_ctx = state.ctx;
-    let saved_display = state.effective_parent;
-    if dom.is_element(entity) {
-        state.effective_parent = child_display(style.display, saved_display);
-    }
-    state.ctx = element_ctx;
-    state.depth += 1;
-    let mut complete = true;
-    if let Some(sheet) = own_sheet {
-        walk_shadow_tree(dom, entity, sheets, shadow, &sheet, &style, state);
-    } else if let Some(scope) = slot_scope {
-        // Reacquire evidence after pseudo generation. CSS Shadow 1 §4.1: structural intermediate
-        // slots inherit and receive their own style before forwarding leaves.
-        match dom.slot_expansion(entity) {
-            Ok(Some(step)) if step.origin.root == scope.root => {
-                let origin = SlotRuleScope {
-                    slot: entity,
-                    host: scope.host,
-                    sheet: scope.shadow_sheet,
-                    depth: scope.shadow_sheets.depth,
-                    previous: origins,
-                };
-                let (member_sheets, member_scope) = if step.origin.fallback {
-                    (sheets, shadow)
-                } else {
-                    (scope.outer_sheets, scope.outer_scope)
-                };
-                for node in step.children {
-                    let chain = complete.then_some(&origin);
-                    complete &=
-                        walk_node(dom, node, member_sheets, member_scope, chain, &style, state);
-                }
-                complete &= step.status.is_ok();
-            }
-            _ => complete = false,
-        }
-    } else {
-        let (children, _) = dom.checked_structural_children(entity);
-        for child in children {
-            walk_node(dom, child, sheets, shadow, None, &style, state);
-        }
-    }
-    if slot_scope.is_some() {
-        state.active_slots.remove(&entity);
-    }
-    #[cfg(test)]
-    crate::tests::entered_children::leave(dom, entity);
-    state.depth -= 1;
-    state.effective_parent = saved_display;
-    state.ctx = saved_ctx;
-    complete
-}
-
-/// Context for shadow tree walking, bundling stylesheet references.
-struct ShadowWalkContext<'a> {
-    root: Entity,
-    host: Entity,
-    outer_scope: Option<&'a ShadowWalkContext<'a>>,
-    /// UA + shadow-internal stylesheets.
-    shadow_sheets: ElementSheets<'a>,
-    /// Outer (light DOM) stylesheets for slotted node cascade.
-    outer_sheets: ElementSheets<'a>,
-    /// The shadow stylesheet itself (for `::slotted()` cascade).
-    shadow_sheet: &'a Stylesheet,
-}
-
-/// Walk a shadow host's shadow tree with scoped stylesheets.
-///
-/// 1. Builds shadow stylesheet list (UA + shadow-internal).
-/// 2. Walks shadow tree children with the shadow context.
-/// 3. When a `<slot>` with assigned nodes is encountered, each slotted node is
-///    resolved with its element sheets, the slot's sheet, and its own host sheet
-///    when present. It inherits the slot's computed style.
-fn walk_shadow_tree(
-    dom: &mut EcsDom,
-    host: Entity,
-    outer_stylesheets: ElementSheets<'_>,
-    outer_scope: Option<&ShadowWalkContext<'_>>,
-    shadow_sheet: &Stylesheet,
-    host_style: &ComputedStyle,
-    state: &mut WalkState<'_>,
-) {
-    let Some(root) = dom.get_shadow_root(host) else {
-        return;
-    };
-
-    // Build shadow stylesheet list: UA + shadow-internal only.
-    let ua = crate::ua::for_document(dom);
-    let shadow_ctx = ShadowWalkContext {
-        root,
-        host,
-        outer_scope,
-        shadow_sheets: ElementSheets {
-            list: &[ua, shadow_sheet],
-            base: outer_stylesheets.base,
-            author_host: Some(host),
-            depth: outer_stylesheets.depth + 1,
-        },
-        outer_sheets: outer_stylesheets,
-        shadow_sheet,
-    };
-
-    // Walk shadow root's children with shadow stylesheets.
-    let (children, _) = dom.checked_composed_children(host);
-    for child in children {
-        walk_node(
-            dom,
-            child,
-            shadow_ctx.shadow_sheets,
-            Some(&shadow_ctx),
-            None,
-            host_style,
-            state,
-        );
     }
 }
 
@@ -515,31 +345,25 @@ const MAX_SHADOW_CSS_SIZE: usize = 1_000_000;
 
 fn collect_shadow_styles(dom: &EcsDom, shadow_root: Entity, total_css: &mut usize) -> String {
     let mut css = String::new();
-    collect_shadow_styles_recursive(dom, shadow_root, &mut css, *total_css, 0);
-    *total_css += css.len();
-    css
-}
-
-fn collect_shadow_styles_recursive(
-    dom: &EcsDom,
-    entity: Entity,
-    css: &mut String,
-    total_css: usize,
-    depth: usize,
-) {
-    if depth > MAX_WALK_DEPTH {
-        return;
-    }
-    for child in dom.checked_physical_children(entity).0 {
-        if total_css + css.len() >= MAX_SHADOW_CSS_SIZE {
-            return;
+    let mut remaining = dom.world().len();
+    let mut stack = vec![dom.checked_physical_children(shadow_root).0.into_iter()];
+    while let Some(children) = stack.last_mut() {
+        let Some(child) = children.next() else {
+            stack.pop();
+            continue;
+        };
+        if remaining == 0 || *total_css + css.len() >= MAX_SHADOW_CSS_SIZE {
+            break;
         }
+        remaining -= 1;
         if dom.has_tag(child, "style") {
             css.push_str(&dom.child_text_content(child).to_scalar());
         } else {
-            collect_shadow_styles_recursive(dom, child, css, total_css, depth + 1);
+            stack.push(dom.checked_physical_children(child).0.into_iter());
         }
     }
+    *total_css += css.len();
+    css
 }
 
 // ---------------------------------------------------------------------------

@@ -262,10 +262,12 @@ fn cancel_fetch_reaches_broker_on_abort() {
     let mut got_aborted_reply = false;
     while std::time::Instant::now() < deadline && !got_aborted_reply {
         for ev in renderer_handle.drain_events() {
-            if let NetworkToRenderer::FetchResponse(_, Err(msg)) = ev {
-                if msg.contains("aborted") {
-                    got_aborted_reply = true;
-                }
+            if let NetworkToRenderer::FetchResponse(
+                _,
+                Err(elidex_net::broker::FetchFailure::Cancelled),
+            ) = ev
+            {
+                got_aborted_reply = true;
             }
         }
         if !got_aborted_reply {
@@ -320,4 +322,28 @@ fn cancel_fetch_reaches_broker_on_abort() {
     drop(vm);
     drop(renderer_handle);
     np.shutdown();
+}
+
+#[test]
+fn pending_fetch_alone_keeps_dependent_until_source_aborts() {
+    let url = "http://example.com/dependent";
+    let mut vm = mock_vm(vec![(
+        url::Url::parse(url).unwrap(),
+        Ok(ok_response(url, "never")),
+    )]);
+    vm.eval(
+        r"
+        globalThis.c = new AbortController();
+        globalThis.reason = null;
+        fetch('http://example.com/dependent', {signal: AbortSignal.any([c.signal])})
+            .catch(e => globalThis.reason = e);
+    ",
+    )
+    .unwrap();
+    assert_eq!(vm.inner.fetch_abort_observers.len(), 1);
+    vm.inner.collect_garbage();
+    assert_eq!(vm.inner.fetch_abort_observers.len(), 1);
+    vm.eval("c.abort(42)").unwrap();
+    assert_eq!(vm.get_global("reason"), Some(JsValue::Number(42.0)));
+    assert!(vm.inner.pending_fetches.is_empty());
 }

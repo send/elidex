@@ -36,28 +36,51 @@ pub(super) fn build_net_request(
         .map(|(n, v)| (ctx.vm.strings.get_utf8(n), ctx.vm.strings.get_utf8(v)))
         .collect();
     apply_cache_mode_headers(&mut headers, cache);
-    let doc_origin = fetch_request_origin(ctx);
-    reject_same_origin_cross_origin(&doc_origin, &url, mode)?;
-    let cors_meta = super::super::cors::FetchCorsMeta {
-        request_url: url.clone(),
-        request_origin: Some(doc_origin.clone()),
-        request_mode: mode,
-        credentials,
-        redirect_mode: redirect,
-    };
-    let mut request = elidex_net::Request {
+    let request = elidex_net::Request {
         method,
         url,
         headers,
         body: body.map(Bytes::from).unwrap_or_default(),
-        origin: Some(doc_origin),
+        origin: None,
         redirect,
         credentials,
         mode,
     };
+    prepare_delivery(ctx, request)
+}
+
+/// Fetch §4.1. Capture the policy inputs from the same request we submit.
+fn prepare_delivery(
+    ctx: &NativeContext<'_>,
+    mut request: elidex_net::Request,
+) -> Result<(elidex_net::Request, super::super::cors::FetchCorsMeta), VmError> {
+    let doc_origin = fetch_request_origin(ctx);
+    reject_same_origin_cross_origin(&doc_origin, &request.url, request.mode)?;
+    request.origin = Some(doc_origin);
+    let cors_meta = super::super::cors::FetchCorsMeta {
+        request_url: request.url.clone(),
+        request_origin: request.origin.clone(),
+        request_mode: request.mode,
+        credentials: request.credentials,
+        redirect_mode: request.redirect,
+    };
     attach_default_origin(&mut request);
     attach_default_referer(ctx.vm.referrer_source().as_ref(), &mut request);
     Ok((request, cors_meta))
+}
+
+/// Register both entries together. Submission errors from a disconnected
+/// broker or a standalone client arrive on a later tick.
+pub(super) fn submit(
+    vm: &mut super::VmInner,
+    request: elidex_net::Request,
+    meta: super::super::cors::FetchCorsMeta,
+    destination: super::FetchDestination,
+) -> elidex_net::broker::FetchId {
+    let id = vm.submission_client().fetch_async(request);
+    vm.pending_fetches.insert(id, destination);
+    vm.pending_fetch_cors.insert(id, meta);
+    id
 }
 
 /// Reject a cross-origin fetch when `mode = "same-origin"`
@@ -99,12 +122,6 @@ fn reject_same_origin_cross_origin(
 /// partition).  Used by the cookie-attach gate (WHATWG Fetch §4.6
 /// "HTTP-network-or-cache fetch" step 21.1, `Append a request Cookie
 /// header`) and the Stage-4 `response_type` CORS classifier.
-///
-/// **Dedicated-worker exception**: `run_worker_with_source` never
-/// seeds `navigation.current_url` (unlike `sw_thread`), so a
-/// dedicated worker's fetch here carries the `about:blank` opaque
-/// `"null"` origin, not its script origin (pre-existing, deferred →
-/// slot `#11-dedicated-worker-settings-origin-seed`).
 ///
 /// For a sandboxed iframe (or `data:` / `about:blank`) the
 /// document origin is opaque, so the request serialises `Origin:

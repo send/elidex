@@ -329,6 +329,16 @@ pub fn fixed_column_widths(
         }
     }
 
+    // CSS Tables 3 §3.9.3.1: percentages that do not fit beside the lengths fill what they leave.
+    let lengths: f32 = widths.iter().map(|w| w.length()).sum();
+    let percentages = widths.iter().map(|w| w.px()).sum::<f32>() - lengths;
+    let fits = ((available - lengths).max(0.0) / percentages).min(1.0);
+    for width in &mut widths {
+        if let ColumnWidth::Percentage(px) = width {
+            *px *= fits;
+        }
+    }
+
     // Share what is left over.
     let assigned: f32 = widths.iter().map(|w| w.px()).sum();
     let excess = (available - assigned).max(0.0);
@@ -338,7 +348,6 @@ pub fn fixed_column_widths(
         let used = |&w: &ColumnWidth| if w == ColumnWidth::Auto { each } else { w.px() };
         return widths.iter().map(used).collect();
     }
-    let lengths: f32 = widths.iter().map(|w| w.length()).sum();
     let share = |w: ColumnWidth| if lengths > 0.0 { w.length() } else { w.px() };
     let total: f32 = widths.iter().map(|&w| share(w)).sum();
     // Collapsed borders can leave every width at zero.

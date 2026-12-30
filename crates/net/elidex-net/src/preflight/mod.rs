@@ -141,7 +141,8 @@ fn is_same_origin(request: &Request) -> bool {
 
 /// CORS-safelisted method check (§2.2.1): `GET`, `HEAD`, `POST`
 /// (case-sensitive per spec — methods are normalised earlier).
-pub(super) fn is_cors_safelisted_method(method: &str) -> bool {
+#[must_use]
+pub fn is_cors_safelisted_method(method: &str) -> bool {
     matches!(method, "GET" | "HEAD" | "POST")
 }
 
@@ -176,6 +177,7 @@ pub fn is_broker_injected_header(name: &str) -> bool {
             | "connection"
             | "transfer-encoding"
             | "upgrade"
+            | "accept-encoding"
             | "user-agent"
             | "cookie"
     )
@@ -333,7 +335,7 @@ pub async fn run_preflight(
     request: &Request,
     cancel: Option<&crate::CancelHandle>,
 ) -> Result<(), NetError> {
-    run_preflight_with_wire_mode(transport, cache, request, request.credentials, cancel).await
+    run_preflight_with_wire_mode(transport, cache, request, request.credentials, cancel, None).await
 }
 
 /// Validate with the original credentials mode (Fetch §4.8 and §4.10).
@@ -344,6 +346,7 @@ pub(crate) async fn run_preflight_with_wire_mode(
     request: &Request,
     wire_credentials: crate::CredentialsMode,
     cancel: Option<&crate::CancelHandle>,
+    image: Option<&mut crate::pool::WaitBudget>,
 ) -> Result<(), NetError> {
     let Some(key) = PreflightCacheKey::from_request(request) else {
         // `run_preflight` is only entered after `requires_preflight`
@@ -368,7 +371,15 @@ pub(crate) async fn run_preflight_with_wire_mode(
         return Ok(());
     }
     let preflight_req = build_preflight_request(request);
-    let preflight_resp = transport.send(&preflight_req, cancel).await?;
+    let include = crate::include_credentials(
+        preflight_req.credentials,
+        preflight_req.origin.as_ref(),
+        &preflight_req.url,
+        false,
+    );
+    let preflight_resp = transport
+        .send_timed(&preflight_req, cancel, include, image)
+        .await?;
     let mut allowance = validate_preflight_response(request, &preflight_resp)?;
     allowance.allow_credentials &= wire_credentials == crate::CredentialsMode::Include;
     cache.store(key, allowance);

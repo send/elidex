@@ -11,9 +11,11 @@ use elidex_plugin::transform_math::{
     apply_affine, compute_element_transform, invert_affine, is_affine_identity, mul_affine,
     resolve_child_perspective, Perspective,
 };
-use elidex_plugin::{ComputedStyle, Point, Rect};
+use elidex_plugin::{BoxDecorationBreak, ComputedStyle, Display, Overflow, Point, Rect};
 
-use crate::positioned::{column_of, ColumnPart, ColumnPlace};
+use crate::positioned::{column_of, fragment_flow, ColumnPart, ColumnPlace};
+use crate::slice;
+use crate::table_parts::is_table_row_track;
 
 /// The fragments of a box that is painted and hit in each of them. Empty for every other box,
 /// which is painted and hit in its `LayoutBox`.
@@ -42,17 +44,42 @@ impl<'a> InColumns<'a> {
     }
 }
 
-/// Whether an area that is drawn with this matrix covers a point.
+/// If an area that is drawn with this matrix covers a point: the point in the coordinates of
+/// the area. Nothing is drawn with a matrix that has no inverse (CSS Transforms 1 §8).
 #[must_use]
-pub fn is_drawn_over(area: &Rect, matrix: [f64; 6], point: Point) -> bool {
-    if is_affine_identity(&matrix) {
-        return area.contains(point);
-    }
-    let Some(inverse) = invert_affine(matrix) else {
-        return area.contains(point);
+pub fn point_in_drawn(area: &Rect, matrix: [f64; 6], point: Point) -> Option<Point> {
+    let local = if is_affine_identity(&matrix) {
+        point
+    } else {
+        let local = apply_affine(&invert_affine(matrix)?, point.to_f64());
+        local.is_finite().then(|| local.to_f32())?
     };
-    let local = apply_affine(&inverse, point.to_f64());
-    local.is_finite() && area.contains(local.to_f32())
+    area.contains(local).then_some(local)
+}
+
+/// How far a clip goes along an axis that it does not cut: finite, for the matrices. Further out
+/// an `f32` does not hold every whole pixel.
+const UNCUT: f32 = 16_777_216.0;
+
+/// The area to which `overflow` clips the content of a box, for the painter and hit testing.
+/// Each axis is cut by itself. `overflow` does not apply to rows and inline boxes (CSS Overflow 3
+/// §3.1).
+#[must_use]
+pub fn overflow_clip(style: &ComputedStyle, padding_box: Rect) -> Option<Rect> {
+    let far = |overflow: Overflow| if overflow.clips() { 0.0 } else { UNCUT };
+    let (x, y) = (far(style.overflow_x), far(style.overflow_y));
+    let Rect { origin, size } = padding_box;
+    let applies = !is_table_row_track(style.display) && style.display != Display::Inline;
+    (applies && style.clips_overflow()).then(|| {
+        let (width, height) = (size.width + 2.0 * x, size.height + 2.0 * y);
+        Rect::new(origin.x - x, origin.y - y, width, height)
+    })
+}
+
+/// Whether an [`overflow_clip`] that is drawn with this matrix leaves a point out.
+#[must_use]
+pub fn is_clipped_away(clip: Option<Rect>, matrix: [f64; 6], point: Point) -> bool {
+    clip.is_some_and(|clip| point_in_drawn(&clip, matrix, point).is_none())
 }
 
 /// The effects of one fragment.
@@ -62,6 +89,7 @@ pub struct FragmentEffects {
     pub matrix: Option<[f64; 6]>,
     /// For the children of the box.
     pub perspective: Perspective,
+    /// The [`overflow_clip`] of the content.
     pub clip: Option<Rect>,
 }
 
@@ -94,6 +122,7 @@ impl BoxEffects {
     /// effects around it, and `perspective` is that of the parent if there are none.
     #[must_use]
     pub fn broken(
+        dom: &EcsDom,
         entity: Entity,
         style: &ComputedStyle,
         fragments: &[&FragmentNode],
@@ -106,15 +135,19 @@ impl BoxEffects {
                 .last()
                 .map(|outer| outer.at(Some(column)).perspective)
         };
-        let of_fragment = |node: &&FragmentNode| {
+        let is_sliced = style.box_decoration_break == BoxDecorationBreak::Slice;
+        let sliced = is_sliced.then(|| fragment_flow(dom, style, fragments));
+        let of_fragment = |(i, node): (usize, &&FragmentNode)| {
             let perspective = around(node.fragmentainer).unwrap_or(*perspective);
-            FragmentEffects::new(style, node.border_box(), &perspective)
+            let clip = overflow_clip(style, slice::padding_box(fragments, i, sliced));
+            let effects = FragmentEffects::new(style, node.border_box(), &perspective);
+            FragmentEffects { clip, ..effects }
         };
         Self {
             entity,
             container: fragments.first().map(|node| node.container),
             first_column: fragments.first().map_or(0, |node| node.fragmentainer),
-            fragments: fragments.iter().map(of_fragment).collect(),
+            fragments: fragments.iter().enumerate().map(of_fragment).collect(),
         }
     }
 
@@ -152,9 +185,11 @@ impl BoxEffects {
         self.entity
     }
 
-    /// Clip the content of the fragment with this index; an open box has only the index 0.
-    pub fn set_clip(&mut self, index: usize, clip: Rect) {
-        self.fragments[index].clip = Some(clip);
+    /// Clip the content of an open box.
+    #[must_use]
+    pub fn clipped(mut self, clip: Option<Rect>) -> Self {
+        self.fragments[0].clip = clip;
+        self
     }
 
     /// The matrix of the fragment with this index.
@@ -163,30 +198,33 @@ impl BoxEffects {
         self.fragments[index].matrix
     }
 
-    /// Whether `point` is in the border box of one of these fragments, each under its matrix.
+    /// If `point` is in the border box of one of these fragments, each under its matrix and
+    /// the clips in its column: the point in the coordinates of that border box.
     /// `outer` are the effects around the box, and `outside` is the matrix around those.
     #[must_use]
-    pub fn is_hit(
+    pub fn hit_point(
         &self,
         fragments: &[&FragmentNode],
         outer: &ColumnEffects,
         outside: [f64; 6],
         point: Point,
-    ) -> bool {
+    ) -> Option<Point> {
         let matrix = |column, own| {
             let around = if outer.is_empty() {
                 outside
             } else {
-                outer.in_column(column)?.matrix(outside)
+                let part = outer.in_column(column)?;
+                let is_cut = part.clips_without(outside, point).next().is_some();
+                (!is_cut).then(|| part.matrix(outside))?
             };
             Some(mul_affine(around, own))
         };
         let mut pairs = fragments.iter().zip(&self.fragments);
-        pairs.any(|(node, effects)| {
+        pairs.find_map(|(node, effects)| {
             let matrix = effects
                 .matrix
                 .and_then(|own| matrix(node.fragmentainer, own));
-            matrix.is_some_and(|matrix| is_drawn_over(&node.border_box(), matrix, point))
+            point_in_drawn(&node.border_box(), matrix?, point)
         })
     }
 
@@ -240,6 +278,19 @@ impl PartEffects {
     pub fn matrix(&self, outside: [f64; 6]) -> [f64; 6] {
         let matrices = self.boxes.iter().filter_map(|(_, effects)| effects.matrix);
         matrices.fold(outside, mul_affine)
+    }
+
+    /// The boxes around the part whose clip `point` is not in.
+    pub fn clips_without(
+        &self,
+        outside: [f64; 6],
+        point: Point,
+    ) -> impl Iterator<Item = Entity> + '_ {
+        let mut matrix = outside;
+        self.boxes.iter().filter_map(move |((entity, _), effects)| {
+            matrix = effects.matrix.map_or(matrix, |own| mul_affine(matrix, own));
+            is_clipped_away(effects.clip, matrix, point).then_some(*entity)
+        })
     }
 }
 

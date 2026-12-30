@@ -109,7 +109,7 @@ pub(crate) struct AbortSignalState {
     /// **source signals** / **dependent signals** weak sets.  Private to
     /// [`elidex_dom_api::abort`]; this module reads it through the
     /// accessors and the sweep prunes it with
-    /// [`DependentLinks::retain_live`].  Not traced (the sets are weak).
+    /// [`DependentLinks::retain_live`].  Only live sources retain §3.2.1 candidates.
     pub(crate) links: DependentLinks<ObjectId>,
     /// Back-references for `addEventListener(type, cb, {signal})` on
     /// other EventTargets — when this signal aborts, the runtime removes
@@ -558,7 +558,7 @@ fn native_abort_signal_throw_if_aborted(
 /// between two plan entries — an unrooted, unreferenced planned dependent
 /// would be swept and its `ObjectId` recycled, and its abort steps would
 /// run against the new occupant.  The listener callbacks themselves live in
-/// `HostData::listener_store` (a GC root via `gc_root_object_ids`) and the
+/// `HostData::listener_store` (traced from the planned signals) and the
 /// event object is rooted via `dispatched_events` for the dispatch window.
 ///
 /// # Errors
@@ -678,7 +678,7 @@ fn run_abort_steps(ctx: &mut NativeContext<'_>, signal_id: ObjectId) -> Result<(
     // `pending_fetches.remove` returned `Some` here, so the `tick_network`
     // settle-step's lookup will return `None`.
     if let Some(fetch_ids) = ctx.vm.fetch_abort_observers.remove(&signal_id) {
-        let handle = ctx.vm.network_handle.as_ref().map(std::rc::Rc::clone);
+        let handle = ctx.vm.realtime_handle().cloned();
         for fetch_id in fetch_ids {
             // Drop the reverse index up front — the fetch is no
             // longer signal-bound from this map's perspective.
@@ -695,7 +695,9 @@ fn run_abort_steps(ctx: &mut NativeContext<'_>, signal_id: ObjectId) -> Result<(
             // settlement path allocate (microtask record, capability
             // routing) and reclaim `promise` mid-settle.  Defensive
             // root matches the surrounding codebase's invariant.
-            if let Some(promise) = ctx.vm.pending_fetches.remove(&fetch_id) {
+            if let Some(super::fetch::FetchDestination::Promise(promise)) =
+                ctx.vm.pending_fetches.remove(&fetch_id)
+            {
                 ctx.vm.pending_fetch_cors.remove(&fetch_id);
                 let mut g = ctx.vm.push_temp_root(JsValue::Object(promise));
                 super::blob::reject_promise_sync(&mut g, promise, reason);

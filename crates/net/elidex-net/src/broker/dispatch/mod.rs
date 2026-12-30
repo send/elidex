@@ -311,9 +311,10 @@ impl NetworkProcessState {
             BrokerRequest::Subscribe(tx) => {
                 self.subscribers.insert(cid, Arc::new(tx));
             }
-            BrokerRequest::Scheduled(id, request, deadline, blocking) => {
+            BrokerRequest::Scheduled(id, request, deadline, blocking, image) => {
                 self.enqueue(
                     Pending {
+                        image,
                         blocking,
                         charge: None,
                         client: cid,
@@ -441,23 +442,37 @@ impl NetworkProcessState {
             running.token.cancel();
             running.blocking
         };
-        self.fail_fetch(cid, fetch_id, "aborted", blocking.as_ref());
+        self.fail_fetch(
+            cid,
+            fetch_id,
+            super::FetchFailure::Cancelled,
+            blocking.as_ref(),
+        );
     }
 
-    fn fail_fetch(&self, cid: u64, fetch_id: FetchId, reason: &str, blocking: Option<&Blocking>) {
+    fn fail_fetch(
+        &self,
+        cid: u64,
+        fetch_id: FetchId,
+        reason: super::FetchFailure,
+        blocking: Option<&Blocking>,
+    ) {
         if let Some(tx) = blocking {
-            let _ = tx.try_send(Err(reason.into()));
+            let message = match reason {
+                super::FetchFailure::Retired => "renderer unregistered".into(),
+                other => other.to_string(),
+            };
+            let _ = tx.try_send(Err(message));
             return;
         }
         if let Some(events) = self.subscribers.get(&cid) {
-            let _ = events.send(FetchEvent::Response(fetch_id, Err(reason.into())));
+            let _ = events.send(FetchEvent::Response(fetch_id, Err(reason)));
             return;
         }
         if let Some(client) = self.clients.get(&cid) {
-            let _ = client.response_tx.send(NetworkToRenderer::FetchResponse(
-                fetch_id,
-                Err(reason.into()),
-            ));
+            let _ = client
+                .response_tx
+                .send(NetworkToRenderer::FetchResponse(fetch_id, Err(reason)));
         }
     }
 
@@ -470,6 +485,7 @@ impl NetworkProcessState {
     ) {
         self.enqueue(
             Pending {
+                image: None,
                 blocking: None,
                 charge: None,
                 client: cid,
@@ -505,7 +521,7 @@ impl NetworkProcessState {
             self.fail_fetch(
                 item.client,
                 item.id,
-                "too many concurrent fetches",
+                super::FetchFailure::Network("too many concurrent fetches".into()),
                 item.blocking.as_ref(),
             );
             return;
@@ -516,7 +532,7 @@ impl NetworkProcessState {
             self.fail_fetch(
                 id,
                 item.id,
-                "too many concurrent fetches",
+                super::FetchFailure::Network("too many concurrent fetches".into()),
                 item.blocking.as_ref(),
             );
             return;
@@ -564,7 +580,12 @@ impl NetworkProcessState {
                 break;
             };
             let at = Instant::now();
-            if item.deadline.is_some_and(|deadline| at >= deadline) {
+            if item.deadline.is_some_and(|deadline| at >= deadline)
+                || item
+                    .image
+                    .as_ref()
+                    .is_some_and(super::admission::ImageStart::expired)
+            {
                 self.not_started(&item);
                 continue;
             }
@@ -580,7 +601,7 @@ impl NetworkProcessState {
                 self.fail_fetch(
                     item.client,
                     item.id,
-                    "renderer unregistered",
+                    super::FetchFailure::Retired,
                     item.blocking.as_ref(),
                 );
                 continue;
@@ -603,13 +624,14 @@ impl NetworkProcessState {
                         blocking: item.blocking.take(),
                     },
                 );
-            self.spawn_fetch_worker(item, cancel, Arc::clone(client));
+            self.spawn_fetch_worker(item, at, cancel, Arc::clone(client));
         }
     }
 
     fn spawn_fetch_worker(
         &self,
         item: Pending,
+        at: Instant,
         cancel: crate::CancelHandle,
         client: Arc<NetClient>,
     ) {
@@ -617,6 +639,7 @@ impl NetworkProcessState {
             client: cid,
             id: fetch_id,
             request,
+            image,
             charge,
             ..
         } = item;
@@ -646,7 +669,11 @@ impl NetworkProcessState {
             worker.result = Some(
                 crate::runtime::scoped(
                     worker.slot.clone(),
-                    client.send_cancellable(request, Some(&worker.token)),
+                    client.send_assigned(
+                        request,
+                        Some(&worker.token),
+                        image.is_some().then_some(at),
+                    ),
                 )
                 .await
                 .map_err(|error| format!("{error:#}")),

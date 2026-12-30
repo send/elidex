@@ -32,6 +32,7 @@ members = [
     "crates/api/elidex-api-sw",
     "crates/api/elidex-api-fetch",
     "crates/api/elidex-api-ws",
+    "crates/api/elidex-api-xhr",
     "crates/api/elidex-api-canvas",
     "crates/dom/elidex-custom-elements",
     "crates/dom/elidex-indexeddb",
@@ -116,8 +117,10 @@ fontdb = "0.24"
 linebender_resource_handle = "0.1.1"
 futures-util = { version = "0.3", default-features = false, features = ["sink"] }
 rustybuzz = "0.20"
+self_cell = "1.2.2"
 bytes = "1"
 cookie = "0.18"
+flate2 = "1.1.9"
 crossbeam-channel = "0.5"
 rayon = "1.12"
 psl = "2"

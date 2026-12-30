@@ -9,6 +9,7 @@
 #![forbid(unsafe_code)]
 
 mod components;
+pub mod containing_box;
 mod dom;
 mod fragment_tree;
 mod images;
@@ -50,8 +51,8 @@ pub use components::{
     CommentData, DialogReturnValue, DocTypeData, DocumentBaseUrl, ElementState, IframeData,
     ImageData, InColumn, InlineFlow, InlineFlowLine, InlineFlowRun, InlineFragment, InlineStyle,
     IsModalDialog, LinkStylesheet, ListItemMarker, LoadingAttribute, Namespace, NodeKind,
-    OutputDefaultValue, OutputValueOverride, PseudoElementMarker, ScrollState, ShadowRoot,
-    ShadowRootMode, SlotAssignmentMode, SrcdocReferrerSource, TagType, TextContent,
+    NonAtomicInlineBox, OutputDefaultValue, OutputValueOverride, PseudoElementMarker, ScrollState,
+    ShadowRoot, ShadowRootMode, SlotAssignmentMode, SrcdocReferrerSource, TagType, TextContent,
     TopLevelCreationUrl,
 };
 pub use dom::equality::{
@@ -70,7 +71,7 @@ pub use dom::{
 pub use fragment_tree::{BoxFragment, FragmentContent, FragmentId, FragmentNode, FragmentTree};
 /// The shared bytes of [`ImageData`], not the `Blob` of the File API.
 pub use linebender_resource_handle::Blob;
-pub use script_state::ScriptState;
+pub use script_state::{ScriptLists, ScriptState};
 pub use scroll::{commit_scroll, scroll_offset, WantedScroll};
 
 // Re-export hecs Entity for downstream consumers.

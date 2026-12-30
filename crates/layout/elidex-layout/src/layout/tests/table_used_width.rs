@@ -159,6 +159,82 @@ fn a_fixed_table_reads_the_widths_of_its_first_row() {
     ]);
 }
 
+/// The columns of a fixed table by the widths of the cells in its first row.
+#[test]
+fn the_first_row_of_a_fixed_table() {
+    const fn stated(css: &'static str) -> Cell {
+        (Block(0, 10), 1, 1, css)
+    }
+    let cases: [(u16, &[Cell], &[f32]); 7] = [
+        // §3.9.3.1: percentages that do not fit beside the lengths fill what is left.
+        (
+            100,
+            &[stated("width:80px"), stated("width:50%")],
+            &[80., 20.],
+        ),
+        (
+            100,
+            &[stated("width:60%"), stated("width:180%")],
+            &[25., 75.],
+        ),
+        (
+            100,
+            &[stated("width:80px"), stated("width:50%"), cell(0)],
+            &[80., 20., 0.],
+        ),
+        // §3.8.2: a length has the padding around it, or in it, by `box-sizing`.
+        (20, &[stated("width:80px;padding:0 10px")], &[100.]),
+        (
+            20,
+            &[stated("width:80px;padding:0 10px;box-sizing:border-box")],
+            &[80.],
+        ),
+        (
+            15,
+            &[stated("width:10px;padding:0 10px;box-sizing:border-box")],
+            &[20.],
+        ),
+        // §3.9.3.1: "Cells ignore their border and padding size if their width is a percentage".
+        (
+            200,
+            &[stated("width:50%;padding:0 10px"), cell(0)],
+            &[100., 100.],
+        ),
+    ];
+    for (width, row, want) in cases {
+        let css = format!("table-layout:fixed;width:{width}px");
+        let (table, columns) = laid_out(500, &css, &[Row(row)]);
+        assert!(near(table, want.iter().sum()), "{table}, want {want:?}");
+        let equal = columns
+            .iter()
+            .zip(want)
+            .all(|(&got, &want)| near(got, want));
+        assert!(equal, "{columns:?}, want {want:?}");
+    }
+}
+
+/// §3.8.3: the first row is that "after reordering the header and footer". The header is the last
+/// child of this table.
+#[test]
+fn the_first_row_of_a_fixed_table_is_that_of_its_header() {
+    const LENGTH: Cell = (Block(0, 10), 1, 1, "width:80px");
+    const HALF: Cell = (Block(0, 10), 1, 1, "width:50%");
+    let mut page = Page::new();
+    let body = page.body;
+    let css = format!("{NO_SPACING};table-layout:fixed;width:100px");
+    let parts = [Row(&[HALF, HALF]), Row(&[LENGTH, HALF])];
+    let (table, rows) = table(&mut page, body, &css, &parts);
+    let header = page.add(table, "display:table-header-group");
+    let row = page.dom.get_parent(rows[1][0]).unwrap();
+    assert!(page.dom.append_child(header, row));
+    page.layout();
+    for row in &rows {
+        let width = |&cell: &Entity| get_layout(&page.dom, cell).border_box().size.width;
+        let widths: Vec<f32> = row.iter().map(width).collect();
+        assert!(near(widths[0], 80.) && near(widths[1], 20.), "{widths:?}");
+    }
+}
+
 /// A percentage of a column is cyclic in GRIDMIN and GRIDMAX (CSS Sizing 3 §5.2.1), and then
 /// one of the used width: the columns fill the table and do not leave it (§3.9.3).
 #[test]
@@ -217,7 +293,12 @@ fn the_margins_of_an_auto_table() {
 #[test]
 fn a_vertical_table() {
     const SQUARE: Cell = (Block(10, 40), 1, 1, "");
-    const STATED: Cell = (Block(10, 40), 1, 1, "width:200px;height:60px");
+    const STATED: Cell = (
+        Block(10, 40),
+        1,
+        1,
+        "width:200px;height:60px;padding:5px 100px",
+    );
     let row = Row(&[SQUARE, SQUARE]);
     let stated = Row(&[STATED, STATED]);
     for (css, parts, want) in [
@@ -228,7 +309,7 @@ fn a_vertical_table() {
         ("", &[Caption(10, 100)], 100.),
         ("table-layout:fixed;width:100px", &[row], 80.),
         ("table-layout:fixed;height:20px", &[row], 20.),
-        ("table-layout:fixed;height:20px", &[stated], 120.),
+        ("table-layout:fixed;height:20px", &[stated], 140.),
     ] {
         let mut page = Page::new();
         let holder = "writing-mode:vertical-lr;width:500px;height:500px";

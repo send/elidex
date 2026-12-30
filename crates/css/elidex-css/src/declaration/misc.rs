@@ -1,5 +1,5 @@
 //! Miscellaneous property parsers (border-radius, opacity, text-decoration,
-//! text-align, gap, overflow, max-dimension, list-style, content,
+//! gap, overflow, max-dimension, list-style, content,
 //! border-spacing, background).
 
 use cssparser::{Parser, Token};
@@ -166,49 +166,6 @@ pub(super) fn parse_spacing(input: &mut Parser, name: &str) -> Vec<Declaration> 
         input,
         name,
         elidex_plugin::css_resolve::strict::parse_length,
-    )
-}
-
-// --- Mapped keyword parsing ---
-
-/// Parse a property whose input keywords map to (potentially different) output keywords.
-///
-/// Each entry in `mappings` is `(&[input_keywords], output_keyword)`. The first matching
-/// entry wins, and `output_keyword` is stored as the declaration value.
-fn parse_mapped_keyword(
-    input: &mut Parser,
-    name: &str,
-    mappings: &[(&[&str], &str)],
-) -> Vec<Declaration> {
-    input
-        .try_parse(|i| -> Result<Vec<Declaration>, ()> {
-            let ident = i.expect_ident().map_err(|_| ())?.clone();
-            let lower = ident.to_ascii_lowercase();
-            for &(inputs, output) in mappings {
-                if inputs.contains(&lower.as_str()) {
-                    return Ok(single_decl(name, CssValue::Keyword(output.to_string())));
-                }
-            }
-            Err(())
-        })
-        .unwrap_or_default()
-}
-
-// --- Text-align ---
-
-/// Parse `text-align` (CSS Text Level 3 §7.1).
-pub(super) fn parse_text_align(input: &mut Parser) -> Vec<Declaration> {
-    parse_mapped_keyword(
-        input,
-        "text-align",
-        &[
-            (&["start"], "start"),
-            (&["end"], "end"),
-            (&["left"], "left"),
-            (&["center"], "center"),
-            (&["right"], "right"),
-            (&["justify"], "justify"),
-        ],
     )
 }
 

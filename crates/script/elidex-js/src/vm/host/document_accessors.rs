@@ -307,6 +307,19 @@ pub(super) fn native_document_set_location(
     super::dom_bridge::put_forwards(ctx, this, args, "location", "href")
 }
 
+/// HTML §4.12.1.1, execute the script element, step 6.
+pub(super) fn native_document_get_current_script(
+    ctx: &mut NativeContext<'_>,
+    this: JsValue,
+    _args: &[JsValue],
+) -> Result<JsValue, VmError> {
+    let Some(doc) = document_receiver(ctx, this, "currentScript")? else {
+        return Ok(JsValue::Null);
+    };
+    let target = elidex_script_element::current_script(ctx.host().dom(), doc);
+    Ok(wrap_entity_or_null(ctx.vm, target))
+}
+
 /// `document.doctype` — WHATWG §4.5.  The first child whose
 /// `NodeKind` is `DocumentType`, or `null`.
 pub(super) fn native_document_get_doctype(

@@ -38,8 +38,8 @@ impl VmInner {
     /// place (every DOM wrapper's prototype chain terminates in
     /// `Object.prototype`, so this intrinsic sits one level above it).
     ///
-    /// The three method bodies are **stubs** at C0 — see module doc for
-    /// the per-method replacement schedule.
+    /// Only engine realms expose the constructor. Without the engine
+    /// the prototype still provides the three stubs.
     pub(in crate::vm) fn register_event_target_prototype(&mut self) {
         // `create_object_with_methods` interns the literal names; the
         // resulting StringIds match `WellKnownStrings`'s pre-cached
@@ -59,10 +59,38 @@ impl VmInner {
             ("dispatchEvent", native_event_target_dispatch_event),
         ]);
         self.event_target_prototype = Some(proto_id);
-        // Node-level accessors live on `Node.prototype` (one level
-        // up), installed by `register_node_prototype` during
-        // `register_globals`.
+        #[cfg(feature = "engine")]
+        {
+            // DOM §2.7 [Exposed=*], Web IDL §3.7.1: no required arguments.
+            let ctor = self.create_constructor_only_function_with_arity(
+                "EventTarget",
+                native_event_target_constructor,
+                0,
+            );
+            self.wire_constructor_global("EventTarget", ctor, proto_id);
+        }
     }
+}
+
+/// DOM §2.7: construction has no extra steps. The VM has allocated a fresh
+/// receiver with the new target's prototype. Its listener list starts empty
+/// and gets storage only on the first registration.
+#[cfg(feature = "engine")]
+fn native_event_target_constructor(
+    ctx: &mut NativeContext<'_>,
+    this: JsValue,
+    _args: &[JsValue],
+) -> Result<JsValue, VmError> {
+    let JsValue::Object(id) = this else {
+        // git grep -nE 'call_construct_native\(|construct_synchronous\(|take_super_receiver\(' -- crates/script/elidex-js/src/vm
+        // ConstructorOnly rejects calls in interpreter_call. For new, ops
+        // passes an Object. For super, frame hands out that receiver once
+        // or dispatch_class allocates a fresh one, as for other synchronous
+        // constructions. No script path supplies its own receiver.
+        unreachable!("native construction supplies an object receiver")
+    };
+    ctx.vm.get_object_mut(id).kind = ObjectKind::EventTarget;
+    Ok(this)
 }
 
 /// `EventTarget.prototype.addEventListener` — non-engine-feature stub.
@@ -87,8 +115,8 @@ pub(super) fn native_event_target_add_event_listener(
 ///    EventSource. An ordinary object returns undefined here
 ///    (#11-vm-host-receiver-brand-check-unification).
 /// 2. A null callback returns before type conversion and option reads
-///    (#11-eventtarget-listener-argument-conversion-order). Other callbacks currently must be callable
-///    (#11-eventtarget-handleevent-object-listener).
+///    (#11-eventtarget-listener-argument-conversion-order). Objects register by identity.
+///    DOM §2.9 inner invoke looks up handleEvent during delivery.
 /// 3. `options` (`arg[2]`) supplies capture as a boolean or supplies
 ///    listener options as a dictionary. See `parse_listener_options` for
 ///    the VM's handling of omitted passive and explicit null signal.
@@ -108,10 +136,6 @@ pub(super) fn native_event_target_add_event_listener(
 ///      `VmInner::abort_listener_back_refs`, so `controller.abort()`
 ///      can detach in O(1) and `removeEventListener` /
 ///      `{once}` auto-removal can prune the back-ref symmetrically.
-///
-/// Deferred:
-/// - DOM §2.9 inner invoke step 2.13 calls the listener's `handleEvent`
-///   operation. Object listeners are tracked by #11-eventtarget-handleevent-object-listener.
 #[cfg(feature = "engine")]
 pub(super) fn native_event_target_add_event_listener(
     ctx: &mut NativeContext<'_>,
@@ -122,11 +146,12 @@ pub(super) fn native_event_target_add_event_listener(
         return Ok(JsValue::Undefined);
     };
 
+    // Web IDL §3.2.16 (#js-callback-interface): any object can implement EventListener.
     // Null returns before converting type or reading options (#11-eventtarget-listener-argument-conversion-order).
     let callback_arg = args.get(1).copied().unwrap_or(JsValue::Undefined);
     let listener_obj_id = match callback_arg {
         JsValue::Null | JsValue::Undefined => return Ok(JsValue::Undefined),
-        JsValue::Object(id) if ctx.vm.get_object(id).kind.is_callable() => id,
+        JsValue::Object(id) => id,
         _ => {
             return Err(VmError::type_error(
                 "Failed to execute 'addEventListener' on 'EventTarget': \
@@ -179,7 +204,8 @@ pub(super) fn native_event_target_add_event_listener(
     };
 
     // Stash the JS function ObjectId so dispatch can look it up.
-    ctx.host().store_listener(listener_id, listener_obj_id);
+    ctx.host()
+        .store_target_listener(target, listener_id, listener_obj_id);
 
     // Tie this listener to the AbortSignal back-ref list so
     // `controller.abort()` can detach it from the host's
@@ -542,8 +568,8 @@ pub(super) fn native_event_target_remove_event_listener(
 /// Removal also prunes the shared callback store and any signal back-reference.
 /// An ordinary object silently returns (#11-vm-host-receiver-brand-check-unification).
 /// As in registration, null returns before the type and options conversions
-/// (#11-eventtarget-listener-argument-conversion-order); object listeners require a callable
-/// (#11-eventtarget-handleevent-object-listener). Only capture is read from removal options.
+/// (#11-eventtarget-listener-argument-conversion-order). Match object identity without reading
+/// handleEvent. Only capture is read from removal options.
 #[cfg(feature = "engine")]
 pub(super) fn native_event_target_remove_event_listener(
     ctx: &mut NativeContext<'_>,
@@ -562,7 +588,7 @@ pub(super) fn native_event_target_remove_event_listener(
     let callback_arg = args.get(1).copied().unwrap_or(JsValue::Undefined);
     let listener_obj_id = match callback_arg {
         JsValue::Null | JsValue::Undefined => return Ok(JsValue::Undefined),
-        JsValue::Object(id) if ctx.vm.get_object(id).kind.is_callable() => id,
+        JsValue::Object(id) => id,
         _ => {
             return Err(VmError::type_error(
                 "Failed to execute 'removeEventListener' on 'EventTarget': \

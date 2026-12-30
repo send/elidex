@@ -7,10 +7,18 @@
 //! edges' border + padding zeroed), the square-the-broken-corners radius transform,
 //! and the cumulative background-position offset that keeps a sliced background's
 //! tiling phase continuous across column breaks. The single paint walk
-//! ([`fn@super::walk`]) calls them; keeping them here keeps the central walk under the
+//! (elidex-render's `walk`) calls them; keeping them here keeps the central walk under the
 //! 1000-line file budget.
 
+use elidex_ecs::{FragmentContent, FragmentNode};
 use elidex_plugin::{BoxModel, EdgeSizes, Rect, Vector, WritingMode};
+
+/// The padding box of fragment `i`, without padding at a break along `sliced`, if it is.
+pub(crate) fn padding_box(nodes: &[&FragmentNode], i: usize, sliced: Option<WritingMode>) -> Rect {
+    let FragmentContent::Box(fragment) = &nodes[i].content;
+    let cut = sliced.map_or([false; 4], |flow| break_edges(i, nodes.len(), flow));
+    sliced_box(fragment, cut).padding_box()
+}
 
 /// Physical `[top, right, bottom, left]` "this edge is at a fragmentation break"
 /// flags for fragment `i` of `n` along the writing-mode block axis (css-break-3
@@ -19,7 +27,8 @@ use elidex_plugin::{BoxModel, EdgeSizes, Rect, Vector, WritingMode};
 /// breaks at its block-end. The block axis maps to physical edges by writing mode;
 /// the inline-axis edges are never "at a break" (they paint on every fragment).
 /// `n <= 1` ⇒ no breaks (single box).
-pub(super) fn break_edges(i: usize, n: usize, wm: WritingMode) -> [bool; 4] {
+#[must_use]
+pub fn break_edges(i: usize, n: usize, wm: WritingMode) -> [bool; 4] {
     if n <= 1 {
         return [false; 4];
     }
@@ -45,7 +54,7 @@ pub(super) fn break_edges(i: usize, n: usize, wm: WritingMode) -> [bool; 4] {
 /// zero-width edge at the break, so the ring naturally omits the break border while
 /// keeping the unbroken corners rounded. `omit` is the physical
 /// `[top, right, bottom, left]` break-edge mask.
-pub(super) struct SlicedBox {
+pub struct SlicedBox {
     content: Rect,
     padding: EdgeSizes,
     border: EdgeSizes,
@@ -76,7 +85,8 @@ impl BoxModel for SlicedBox {
 /// continuation column. So the content is **expanded** to absorb the removed
 /// decoration: the box edge stays at the break edge (§5.4: the content abuts the
 /// cut, no border/padding there) instead of moving inward by the decoration extent.
-pub(super) fn sliced_box(frag: &dyn BoxModel, omit: [bool; 4]) -> SlicedBox {
+#[must_use]
+pub fn sliced_box(frag: &dyn BoxModel, omit: [bool; 4]) -> SlicedBox {
     let z = |v: f32, o: bool| if o { 0.0 } else { v };
     let (p, b) = (frag.padding(), frag.border());
     let c = frag.content();
@@ -116,7 +126,8 @@ pub(super) fn sliced_box(frag: &dyn BoxModel, omit: [bool; 4]) -> SlicedBox {
 /// outer corners are rounded — internal break corners are square). `radii` is
 /// `[top-left, top-right, bottom-right, bottom-left]`; `omit` is `[top, right,
 /// bottom, left]`. A corner is squared iff either of its two adjacent edges broke.
-pub(super) fn square_broken_corners(radii: [f32; 4], omit: [bool; 4]) -> [f32; 4] {
+#[must_use]
+pub fn square_broken_corners(radii: [f32; 4], omit: [bool; 4]) -> [f32; 4] {
     let [top, right, bottom, left] = omit;
     [
         if top || left { 0.0 } else { radii[0] },     // top-left
@@ -130,7 +141,8 @@ pub(super) fn square_broken_corners(radii: [f32; 4], omit: [bool; 4]) -> [f32; 4
 /// mode, width for a vertical mode) — accumulated across fragments (over their
 /// padding boxes, the bg painting area) to offset the slice background-position so
 /// its tiling phase stays continuous.
-pub(super) fn block_axis_extent(box_rect: Rect, wm: WritingMode) -> f32 {
+#[must_use]
+pub fn block_axis_extent(box_rect: Rect, wm: WritingMode) -> f32 {
     if wm.is_horizontal() {
         box_rect.size.height
     } else {
@@ -144,7 +156,8 @@ pub(super) fn block_axis_extent(box_rect: Rect, wm: WritingMode) -> f32 {
 /// composite box. Horizontal-tb flows down (−y); vertical-rl/sideways-rl flow left
 /// (+x toward the composite origin on the right); vertical-lr/sideways-lr flow right
 /// (−x).
-pub(super) fn slice_bg_offset(wm: WritingMode, cum_block: f32) -> Vector {
+#[must_use]
+pub fn slice_bg_offset(wm: WritingMode, cum_block: f32) -> Vector {
     match wm {
         WritingMode::HorizontalTb => Vector::new(0.0, -cum_block),
         WritingMode::VerticalRl | WritingMode::SidewaysRl => Vector::new(cum_block, 0.0),

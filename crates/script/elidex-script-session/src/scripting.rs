@@ -6,7 +6,7 @@
 //! rather than composing the clauses host-side (Layering mandate: `vm/host/`
 //! is marshalling only; §8.1.3.4 is an HTML algorithm and lives here).
 
-use elidex_ecs::{EcsDom, Entity};
+use elidex_ecs::{EcsDom, Entity, ScriptState};
 use elidex_plugin::SandboxingFlagSet;
 
 /// WHATWG HTML §8.1.3.4 "scripting is disabled for a platform object"
@@ -83,6 +83,37 @@ pub fn scripting_disabled_for_platform_object(
     // A Document is its own node document (`target != bound_document`).
     dom.node_document(target)
         .is_some_and(|node_doc| node_doc != bound_document)
+}
+
+/// HTML §4.12.1.1. Adding the async attribute clears the force-async flag.
+pub fn clear_force_async(dom: &mut EcsDom, script: Entity) {
+    if let Ok(mut state) = dom.world().get::<&mut ScriptState>(script) {
+        state.force_async = false;
+        return;
+    }
+    let _ = dom.world_mut().insert_one(
+        script,
+        ScriptState {
+            force_async: false,
+            ..ScriptState::default()
+        },
+    );
+}
+
+/// HTML §4.12.1, async IDL setter. Clear the flag even when there
+/// is no attribute to remove and hence no mutation record.
+#[must_use]
+pub fn apply_script_async(
+    dom: &mut EcsDom,
+    script: Entity,
+    value: bool,
+) -> Option<crate::MutationRecord> {
+    clear_force_async(dom, script);
+    if value {
+        crate::apply_set_attribute(dom, script, "async", "")
+    } else {
+        crate::apply_remove_attribute(dom, script, "async")
+    }
 }
 
 #[cfg(test)]
@@ -241,5 +272,23 @@ mod tests {
             doc,
             UNSANDBOXED
         ));
+    }
+
+    #[test]
+    fn script_async_setter_clears_force_async_without_an_attribute() {
+        let mut dom = EcsDom::new();
+        let script =
+            dom.create_element_ownerless_fixture("script", elidex_ecs::Attributes::default());
+        assert!(apply_script_async(&mut dom, script, false).is_none());
+        assert!(
+            !dom.world()
+                .get::<&elidex_ecs::ScriptState>(script)
+                .unwrap()
+                .force_async
+        );
+        assert!(apply_script_async(&mut dom, script, true).is_some());
+        assert!(dom.has_attribute(script, "async"));
+        assert!(apply_script_async(&mut dom, script, false).is_some());
+        assert!(!dom.has_attribute(script, "async"));
     }
 }

@@ -112,9 +112,8 @@ impl VmInner {
     /// Make a constructor's receiver an instance of `interface`, leaving its
     /// prototype alone (a subclass keeps newTarget's). Returns whether it did: only
     /// then may the constructor write the state of the interface. Only an `Ordinary`
-    /// receiver takes the kind: a derived constructor can hand over an object that
-    /// `do_new` did not allocate, such as an element under upgrade, whose kind is its
-    /// identity (VM-defined).
+    /// receiver takes the kind: any other kind is the identity of its object
+    /// (VM-defined).
     #[must_use]
     pub(in crate::vm) fn promote_to_platform(
         &mut self,

@@ -355,6 +355,8 @@ impl Vm {
                 );
             hd.handler_removals = removals;
             let mut dispatcher = crate::vm::consumer_dispatcher::ConsumerDispatcher::new(
+                document,
+                std::sync::Arc::clone(&hd.insertions),
                 live_range,
                 node_iter,
                 custom_elements,
@@ -714,9 +716,8 @@ impl Vm {
     }
 
     /// Install the `NetworkHandle` used by the `fetch()` host
-    /// global.  Without a handle, every `fetch()` call rejects
-    /// with a `TypeError` (matches `NetworkHandle::disconnected()`
-    /// semantics — the embedder simply has no live broker).
+    /// global. Without a backend, the disconnected client delivers
+    /// a network failure on the next [`Self::tick_network`].
     ///
     /// Callers typically construct the handle from the Network
     /// Process broker (`NetworkProcessHandle::create_renderer_handle()`)
@@ -728,7 +729,8 @@ impl Vm {
     /// is closed. Their command and event routes belong to the original handle.
     /// Dropping the
     /// `Vm` (or calling this with a fresh handle) releases the
-    /// previous `Rc`.  Any in-flight async fetches against the
+    /// previous `Rc`. A retired client loses its pending routes without
+    /// running reactions. In-flight fetches against a live
     /// previous handle are rejected with `TypeError("Failed to
     /// fetch: NetworkHandle replaced while request in flight")`
     /// before the swap, since their broker-reply channel becomes
@@ -749,32 +751,7 @@ impl Vm {
         &mut self,
         handle: std::rc::Rc<elidex_net::broker::NetworkHandle>,
     ) {
-        if let Some(ref current) = self.inner.network_handle {
-            if std::rc::Rc::ptr_eq(current, &handle) {
-                return;
-            }
-            debug_assert!(
-                self.inner.host_data.as_deref().is_none_or(|host| {
-                    host.websocket_states
-                        .values()
-                        .all(|s| s.ready_state == elidex_api_ws::WsReadyState::Closed)
-                        && host
-                            .event_source_states
-                            .values()
-                            .all(|s| s.ready_state == elidex_api_ws::SseReadyState::Closed)
-                }),
-                "close WebSockets and EventSources before replacing the network handle"
-            );
-        }
-        self.inner
-            .reject_pending_fetches_with_error("NetworkHandle replaced while request in flight");
-        // Retain closed wrapper state for getters. Only the installed client
-        // owns routes, including when it takes over from standalone mode.
-        if let Some(host) = self.inner.host_data.as_deref_mut() {
-            host.ws_conn_to_object.clear();
-            host.sse_conn_to_object.clear();
-        }
-        self.inner.network_handle = Some(handle);
+        self.inner.install_network_handle(handle);
     }
 
     /// Install the per-origin IndexedDB backend (slot `#11-indexed-db-vm`).
@@ -868,5 +845,49 @@ impl Vm {
 impl Default for Vm {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(feature = "engine")]
+impl super::VmInner {
+    pub(super) fn install_network_handle(
+        &mut self,
+        handle: std::rc::Rc<elidex_net::broker::NetworkHandle>,
+    ) {
+        if let Some(ref current) = self.network_handle {
+            if std::rc::Rc::ptr_eq(current, &handle) {
+                return;
+            }
+            debug_assert!(
+                self.host_data.as_deref().is_none_or(|host| {
+                    host.websocket_states
+                        .values()
+                        .all(|s| s.ready_state == elidex_api_ws::WsReadyState::Closed)
+                        && host
+                            .event_source_states
+                            .values()
+                            .all(|s| s.ready_state == elidex_api_ws::SseReadyState::Closed)
+                }),
+                "close WebSockets and EventSources before replacing the network handle"
+            );
+        }
+        if self
+            .realtime_handle()
+            .is_some_and(|old| old.retirement().retired())
+        {
+            self.take_and_cancel_pending_fetches();
+        } else {
+            self.reject_pending_fetches_with_error(
+                "NetworkHandle replaced while request in flight",
+            );
+        }
+        // Retain closed wrapper state for getters. Only the installed client
+        // owns routes, including when it takes over from standalone mode.
+        if let Some(host) = self.host_data.as_deref_mut() {
+            host.ws_conn_to_object.clear();
+            host.sse_conn_to_object.clear();
+        }
+        self.standalone_client = None;
+        self.network_handle = Some(handle);
     }
 }

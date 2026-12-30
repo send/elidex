@@ -992,3 +992,19 @@ fn hidden_repaint_keeps_page_timer_script_and_ipc_running() {
     );
     assert!(super::test_support::count_pictures(&browser) > 0);
 }
+
+#[test]
+fn match_parent_cssom_keeps_the_specified_keyword() {
+    use super::test_support::eval;
+    let (mut state, _browser) =
+        build_test_content_state("<!doctype html><div id=x></div>", "body{direction:rtl}");
+    eval(&mut state.pipeline, "var x=document.getElementById('x');
+        if(!CSS.supports('text-align','match-parent') || CSS.supports('text-align','match-parent left')) throw Error('grammar');
+        x.style.setProperty('text-align','MaTcH-PaReNt');
+        if(x.style.getPropertyValue('text-align')!=='match-parent') throw Error('specified');");
+    state.page_changed();
+    eval(
+        &mut state.pipeline,
+        "if(getComputedStyle(x).getPropertyValue('text-align')!=='right') throw Error('computed');",
+    );
+}

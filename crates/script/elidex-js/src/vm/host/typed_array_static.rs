@@ -21,6 +21,7 @@
 
 #![cfg(feature = "engine")]
 
+use super::super::construct_admission::ConstructEntry;
 use super::super::shape::{self, PropertyAttrs};
 use super::super::value::{
     element_kind_index, ElementKind, ElementKindExt, JsValue, NativeContext, Object, ObjectId,
@@ -109,8 +110,10 @@ fn require_subclass_ctor(
     })
 }
 
-/// A constructor explicitly linked to Uint8Array resolves to Uint8. A bound receiver is
-/// unwrapped first, and `prototype` is read from the target (§10.4.1.2 step 5). Instance
+/// A constructor explicitly linked to Uint8Array resolves to Uint8. The receiver goes
+/// through the construct admission, as Construct does (§23.2.4.1 step 1): an interface object
+/// with no constructor operation throws whatever its chain is, and a bound receiver is
+/// unwrapped, so `prototype` is read from the target (§10.4.1.2 step 5). Instance
 /// identity depends on the resolved prototype and its constructor property. The prototype
 /// walk has no depth cap; bound-target admission does.
 fn resolve_typed_array_constructor_in_chain(
@@ -119,7 +122,9 @@ fn resolve_typed_array_constructor_in_chain(
 ) -> Result<Option<(ElementKind, Option<ObjectId>)>, VmError> {
     // Bound `[[Construct]]` (§10.4.1.2 steps 5–6) substitutes the target when
     // newTarget is the bound function, then constructs the target.
-    let chain_start = ctx.vm.bound_chain_target(ctor_id)?;
+    let (chain_start, _) =
+        ctx.vm
+            .admit_construct(JsValue::Object(ctor_id), ConstructEntry::New, 0)?;
     let mut visited: Vec<ObjectId> = Vec::new();
     let mut current = Some(chain_start);
     while let Some(id) = current {

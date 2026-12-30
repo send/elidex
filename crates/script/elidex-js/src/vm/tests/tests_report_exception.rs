@@ -95,3 +95,15 @@ fn a_script_that_does_not_parse_is_followed_by_a_microtask_checkpoint() {
     vm.eval("let let").unwrap_err();
     assert_eq!(vm.inner.take_console_lines(), ["micro"]);
 }
+
+#[cfg(feature = "engine")]
+#[test]
+fn script_element_reports_once_before_the_microtask_checkpoint() {
+    use elidex_script_element::ScriptHost;
+    let mut vm = Vm::new();
+    set_up(&mut vm, "");
+    vm.inner
+        .run_classic("queueMicrotask(() => mark('micro')); throw new Error('boom')");
+    let lines = vm.inner.take_console_lines();
+    assert_eq!(lines, ["[JS Script Error] Uncaught Error: boom", "micro"]);
+}

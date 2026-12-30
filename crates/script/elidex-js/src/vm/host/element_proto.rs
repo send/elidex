@@ -112,8 +112,33 @@ impl VmInner {
         self.install_parent_node_mixin(proto_id);
         self.install_parent_node_readers(proto_id);
         self.install_element_matches(proto_id);
+        if matches!(
+            self.global_scope_kind,
+            super::super::GlobalScopeKind::Window
+        ) {
+            self.install_adjacent_html_and_has_attributes(proto_id);
+        }
         self.install_element_shadow_dom(proto_id);
         self.install_element_inner_html(proto_id);
+        self.install_ro_accessors(
+            proto_id,
+            &[
+                ("clientWidth", |ctx, this, _| {
+                    let size = ctx.vm.viewport.inner_width;
+                    client_metric(ctx, this, "clientWidth.get", &[JsValue::Number(size)])
+                }),
+                ("clientHeight", |ctx, this, _| {
+                    let size = ctx.vm.viewport.inner_height;
+                    client_metric(ctx, this, "clientHeight.get", &[JsValue::Number(size)])
+                }),
+                ("clientTop", |ctx, this, _| {
+                    client_metric(ctx, this, "clientTop.get", &[])
+                }),
+                ("clientLeft", |ctx, this, _| {
+                    client_metric(ctx, this, "clientLeft.get", &[])
+                }),
+            ],
+        );
     }
 
     /// Install `attachShadow` method + `shadowRoot` accessor on
@@ -451,4 +476,18 @@ pub(super) fn native_element_get_elements_by_class_name(
         elidex_dom_api::CollectionKind::HtmlCollection,
     ));
     Ok(JsValue::Object(id))
+}
+
+// CSSOM View §6. Pass the host dimension, never the replaceable JS innerWidth/Height.
+fn client_metric(
+    ctx: &mut NativeContext<'_>,
+    this: JsValue,
+    name: &'static str,
+    args: &[JsValue],
+) -> Result<JsValue, VmError> {
+    let entity = super::event_target::require_receiver(ctx, this, "Element", name, |k| {
+        k == elidex_ecs::NodeKind::Element
+    })?
+    .ok_or_else(|| VmError::type_error("Illegal invocation"))?;
+    invoke_dom_api(ctx, name, entity, args)
 }

@@ -1,9 +1,16 @@
 //! Pre-order tree walk for display list building.
 
+use elidex_ecs::containing_box::owns_positioned_descendants;
 use elidex_ecs::{EcsDom, Entity, FragmentContent, ListItemMarker, MAX_ANCESTOR_DEPTH};
 use elidex_form::FormControlState;
-use elidex_layout_block::column_effects::{fragments_to_paint, BoxEffects, InColumns};
+use elidex_layout_block::column_effects::{
+    fragments_to_paint, overflow_clip, BoxEffects, InColumns,
+};
 use elidex_layout_block::paint_order::{collect_sc_participants, is_float_entity, is_positioned};
+use elidex_layout_block::positioned::fragment_flow;
+use elidex_layout_block::slice::{
+    block_axis_extent, break_edges, slice_bg_offset, sliced_box, square_broken_corners,
+};
 use elidex_plugin::transform_math::{resolve_child_perspective, Perspective};
 use elidex_plugin::Vector;
 use elidex_plugin::{
@@ -19,9 +26,6 @@ use super::clips::{ClippedGroup, Open};
 use super::columns::PaintColumns;
 use super::form::emit_form_control;
 use super::paint::emit_track_background;
-use super::slice::{
-    block_axis_extent, break_edges, slice_bg_offset, sliced_box, square_broken_corners,
-};
 use super::transform::{element_transform, TransformResult};
 use super::{emit_background, emit_borders, emit_inline_run, emit_list_marker_with_counter};
 
@@ -203,7 +207,11 @@ pub(crate) fn walk(
         .as_ref()
         .is_some_and(|s| s.creates_stacking_context())
         || ctx.dom.get_parent(entity).is_none(); // root is always a SC
-    let children = if is_sc {
+    let children = if is_sc
+        || style_ref
+            .as_ref()
+            .is_some_and(|s| elidex_layout_block::items::is_item_container(s.display))
+    {
         elidex_layout_block::paint_order::paint_children(ctx.dom, entity)
     } else {
         elidex_layout_block::composed_children_flat(ctx.dom, entity)
@@ -246,10 +254,13 @@ pub(crate) fn walk(
     // without style emitted no chrome/transform/clip pre-C-1 — preserved).
     if let (Some(lb), Some(style)) = (lb_owned.as_ref(), style_ref.as_deref()) {
         let border_box = lb.border_box();
-        let mut effects = if fragments.is_empty() {
-            is_open.then(|| BoxEffects::open(entity, Some((border_box, style)), parent_perspective))
+        let clip = overflow_clip(style, lb.padding_box());
+        let effects = if fragments.is_empty() {
+            let own = Some((border_box, style));
+            is_open.then(|| BoxEffects::open(entity, own, parent_perspective).clipped(clip))
         } else {
             Some(BoxEffects::broken(
+                ctx.dom,
                 entity,
                 style,
                 &fragments,
@@ -275,20 +286,10 @@ pub(crate) fn walk(
 
         let single_box = fragments.is_empty();
         let n = fragments.len().max(1);
-        // A row or a row group draws nothing itself (CSS Tables 3 §5.3.2), and `overflow`
-        // does not apply to it (CSS Overflow 3 §3.1).
+        // A row or a row group draws nothing itself (CSS Tables 3 §5.3.2).
         let is_track = elidex_layout_block::table_parts::is_table_row_track(style.display);
-        let clips = style.clips_overflow() && !is_track;
         let slice = style.box_decoration_break == BoxDecorationBreak::Slice;
-        // The axis along which `slice` cuts is the block-flow direction of the columns, which
-        // is that of the container that made the fragments (css-break-3 §2), also if this box
-        // has another writing mode. One box is not cut, so there the axis does not matter.
-        let mut frag_wm = style.writing_mode;
-        if let Some(node) = fragments.first() {
-            if let Ok(info) = ctx.dom.world().get::<&MulticolInfo>(node.container) {
-                frag_wm = info.writing_mode;
-            }
-        }
+        let frag_wm = fragment_flow(ctx.dom, style, &fragments);
 
         // Per-iteration "content" inputs (loop-invariant). `child_perspective` is
         // box-anchored, so it is computed here (not hoisted); `children` / `is_sc` were
@@ -296,11 +297,12 @@ pub(crate) fn walk(
         let child_perspective = resolve_child_perspective(style, &border_box);
         let child_in_transform = in_transform
             || has_transform_push
+            // Also with a matrix that does nothing (CSS Transforms 1 §2).
+            || (style.has_transform && owns_positioned_descendants(style))
             || (!single_box
                 && (style.has_transform || effects.as_ref().is_some_and(BoxEffects::transforms)));
         let bg_images = ctx.dom.background_source(entity);
 
-        let mut clip = None;
         let mut has_children = true;
         // The block-axis extent of the fragments before this one, for the offset of the
         // background position of `slice` (css-break-3 §5.4.1).
@@ -407,17 +409,6 @@ pub(crate) fn walk(
 
             if let Some(outside) = shown {
                 ctx.close_to(outside);
-            }
-
-            // `overflow` clips the content to the padding box (CSS Overflow 3 §3.1), that of a
-            // broken box in each column to the fragment there. At a break that `slice` cuts
-            // there is no padding.
-            if clips {
-                let rect = paint_box.padding_box();
-                match &mut effects {
-                    Some(effects) => effects.set_clip(i, rect),
-                    None => clip = Some(rect),
-                }
             }
 
             // Accumulate the (sliced) PADDING-box block extent — the background
@@ -649,7 +640,17 @@ fn paint_stacking_context_layers(
     }
 
     // Layer 5: inline content (DOM order, positioned excluded).
-    {
+    if parent_display.is_some_and(elidex_layout_block::items::is_item_container) {
+        paint_items(
+            ctx,
+            entity,
+            children,
+            depth,
+            child_perspective,
+            in_transform,
+            true,
+        );
+    } else {
         let mut inline_run = Vec::new();
         for &child in children {
             // Positioned children are painted in Layer 6/7, not here — skip them
@@ -715,6 +716,23 @@ fn paint_non_sc(
     child_perspective: &Perspective,
     in_transform: bool,
 ) {
+    if ctx
+        .dom
+        .world()
+        .get::<&ComputedStyle>(entity)
+        .is_ok_and(|s| elidex_layout_block::items::is_item_container(s.display))
+    {
+        paint_items(
+            ctx,
+            entity,
+            children,
+            depth,
+            child_perspective,
+            in_transform,
+            false,
+        );
+        return;
+    }
     let mut inline_run = Vec::new();
 
     for &child in children {
@@ -884,4 +902,41 @@ fn is_cell_empty(dom: &EcsDom, children: &[Entity]) -> bool {
             .map_or_else(Default::default, |style| style.white_space);
         elidex_layout_block::inline::collapses_away(&text.0.to_scalar(), white_space)
     })
+}
+
+// Split before skipping positioned elements. A missing item flow (including
+// on another page) must never trigger legacy measurement at the parent origin.
+fn paint_items(
+    ctx: &mut PaintContext,
+    entity: Entity,
+    mut children: &[Entity],
+    depth: usize,
+    child_perspective: &Perspective,
+    in_transform: bool,
+    is_sc: bool,
+) {
+    use elidex_layout_block::items::{next_item, Item};
+    while let Some(item) = next_item(ctx.dom, &mut children) {
+        match item {
+            Item::Text(nodes) => {
+                super::inline::emit_persisted_run(
+                    ctx,
+                    entity,
+                    &nodes,
+                    depth,
+                    child_perspective,
+                    in_transform,
+                );
+            }
+            Item::Element(child) => {
+                // The stacking context already walked boxes in their layer.
+                // Boxless children still split runs but have nothing to paint.
+                if !is_sc && !is_positioned(ctx.dom, child) && is_block_child(ctx.dom, child) {
+                    ctx.paint_child(child, child_perspective, |ctx, perspective, columns| {
+                        walk(ctx, child, depth + 1, perspective, in_transform, columns);
+                    });
+                }
+            }
+        }
+    }
 }

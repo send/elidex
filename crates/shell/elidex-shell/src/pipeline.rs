@@ -353,7 +353,7 @@ impl PipelineResult {
         {
             let mut ctx = ScriptContext::new(session, dom, document);
             // SAFETY: `ctx` outlives the bracket; the loop body only drives the
-            // assume-bound trait methods (run_microtasks / eval / drain_timers), never touching
+            // assume-bound trait methods (run_microtasks / execute_script_element / drain_timers), never touching
             // `ctx.session` / `ctx.dom` directly — the `with_bound` contract.
             unsafe {
                 runtime.with_bound(&mut ctx, |engine, ctx| {
@@ -361,7 +361,7 @@ impl PipelineResult {
                     // preparation. Parsing currently finishes before this batch.
                     engine.run_microtasks(ctx);
                     for script in scripts {
-                        engine.eval(&script.source_for_vm(), ctx);
+                        engine.execute_script_element(&script);
                     }
                     engine.drain_timers(ctx);
                 });
@@ -510,6 +510,7 @@ pub fn build_pipeline_interactive(html: &str, css: &str) -> PipelineResult {
         document,
         &parse_result.scripts,
         SandboxingFlagSet::unsandboxed(),
+        None,
     );
 
     let device_facts = crate::ipc::DeviceFacts::default();
@@ -618,6 +619,7 @@ pub(crate) fn build_pipeline_interactive_with_network(
         document,
         &parse_result.scripts,
         SandboxingFlagSet::unsandboxed(),
+        None,
     );
 
     let (session, runtime, viewport_overflow, animation_engine) = prepare_script_runtime(
@@ -716,6 +718,11 @@ pub(crate) fn build_pipeline_interactive_shared(
         pre_eval_state
             .as_ref()
             .map_or(SandboxingFlagSet::unsandboxed(), |s| s.sandbox_flags),
+        // HTML §2.4.3, fallback base URL step 1 for srcdoc.
+        pre_eval_state
+            .as_ref()
+            .and_then(|state| state.about_base_url.as_ref())
+            .or(url.as_ref()),
     );
 
     // Shell-owned frame config (no VM getter — B19): capture off `pre_eval_state`

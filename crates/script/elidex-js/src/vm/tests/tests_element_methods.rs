@@ -660,7 +660,7 @@ fn element_contains_self_and_descendants_and_rejects_null() {
         JsValue::Boolean(false)
     ));
     assert!(matches!(
-        vm.eval("_div.contains();").unwrap(),
+        vm.eval("_div.contains(undefined);").unwrap(),
         JsValue::Boolean(false)
     ));
 

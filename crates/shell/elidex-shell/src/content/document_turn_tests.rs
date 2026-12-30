@@ -34,6 +34,8 @@ fn answer(at: &str, body: &str) -> (url::Url, Result<elidex_net::Response, Strin
         url: at.clone(),
         version: elidex_net::HttpVersion::H1,
         url_list: vec![at.clone()],
+        encoded_size: None,
+        status_message: std::borrow::Cow::Borrowed(&[]),
         is_redirect_tainted: false,
     };
     (at, Ok(response))
@@ -692,5 +694,60 @@ fn failed_upgrade_keeps_the_picture_and_version() {
         ON_MESSAGE,
     ] {
         defined_turn(by, false);
+    }
+}
+
+// CSSOM §7.2 step 5. The new element has joined the flat tree but the next
+// rendering update has not happened. Report exceptions through the same channel
+// as successful reads, even for a frame on its own thread.
+const INSERT_AND_READ: &str = r"
+    const readInserted = () => {
+        const el = document.createElement('div');
+        el.setAttribute('style', 'display: inline-block');
+        document.body.appendChild(el);
+        try { SAY(getComputedStyle(el).display); }
+        catch (e) { SAY(e.name + ': ' + e.message); }
+    };
+";
+
+#[test]
+fn missing_style_read_in_timer() {
+    assert_delivered(
+        &format!("{INSERT_AND_READ} setTimeout(readInserted, 0);"),
+        "inline-block",
+        None,
+        false,
+    );
+}
+
+#[test]
+fn missing_style_read_in_task_and_listener() {
+    assert_delivered(
+        &format!("{INSERT_AND_READ} readInserted();"),
+        "inline-block",
+        None,
+        false,
+    );
+    assert_delivered(
+        &format!(
+            "{INSERT_AND_READ}
+        window.addEventListener('probe', readInserted);
+        window.dispatchEvent(new Event('probe'));"
+        ),
+        "inline-block",
+        None,
+        false,
+    );
+}
+
+#[test]
+fn missing_style_read_in_frame_timer() {
+    for (at, own_thread) in [(SAME_THREAD, false), (OWN_THREAD, true)] {
+        assert_delivered(
+            &format!("{INSERT_AND_READ} setTimeout(readInserted, 0);"),
+            "inline-block",
+            at,
+            own_thread,
+        );
     }
 }

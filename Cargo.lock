@@ -1610,6 +1610,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "elidex-api-xhr"
+version = "0.1.0"
+dependencies = [
+ "elidex-api-fetch",
+ "elidex-plugin",
+ "url",
+]
+
+[[package]]
 name = "elidex-bidi"
 version = "0.1.0"
 dependencies = [
@@ -1886,6 +1895,7 @@ dependencies = [
  "elidex-indexeddb",
  "elidex-net",
  "elidex-plugin",
+ "elidex-script-element",
  "elidex-script-session",
  "elidex-serialized-value",
  "elidex-storage-core",
@@ -1995,6 +2005,7 @@ version = "0.1.0"
 dependencies = [
  "bytes",
  "crossbeam-channel",
+ "elidex-api-fetch",
  "elidex-ecs",
  "elidex-html-parser",
  "elidex-net",
@@ -2016,6 +2027,7 @@ dependencies = [
  "crossbeam-channel",
  "elidex-api-ws",
  "elidex-plugin",
+ "flate2",
  "futures-util",
  "h2",
  "http",
@@ -2081,6 +2093,7 @@ dependencies = [
  "elidex-ecs",
  "elidex-plugin",
  "elidex-script-session",
+ "encoding_rs",
 ]
 
 [[package]]
@@ -2116,6 +2129,7 @@ dependencies = [
  "icu_properties",
  "linebender_resource_handle",
  "rustybuzz",
+ "self_cell",
  "unicode-normalization",
  "unicode-segmentation",
 ]

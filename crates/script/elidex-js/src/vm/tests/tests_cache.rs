@@ -172,14 +172,14 @@ fn match_status_and_headers_preserved() {
             r"
             caches.open('v1')
               .then(c => c.put('https://example.com/x',
-                  new Response('body', { status: 201, statusText: 'Created',
+                  new Response('body', { status: 201, statusText: 'Createdÿ',
                                          headers: { 'content-type': 'text/plain' } }))
                 .then(() => c.match('https://example.com/x')))
               .then(resp => { globalThis.__out = resp.status + '|' + resp.statusText + '|'
                             + resp.headers.get('content-type'); });
             ",
         );
-        assert_eq!(out, "201|Created|text/plain");
+        assert_eq!(out, "201|Createdÿ|text/plain");
     });
 }
 
@@ -690,4 +690,47 @@ fn handover_cache_validation_leaves_source_readable() {
             assert_eq!(out, "false:false:TypeError", "{url} {init}");
         });
     }
+}
+
+#[test]
+fn status_message_rejects_cache_match_with_full_string_pool() {
+    // Use different VMs so the stored phrase has never been interned in the reader.
+    let backend = with_vm(|vm| {
+        assert_eq!(
+            drive_string(
+                vm,
+                r"
+            caches.open('v1').then(c => c.put('https://example.com/x',
+                new Response('body', {statusText:'Unseen status phrase'})))
+                .then(() => { globalThis.__out = 'stored'; });
+        "
+            ),
+            "stored"
+        );
+        vm.inner.require_cache_backend().unwrap()
+    });
+    with_vm(|vm| {
+        vm.inner
+            .host_data
+            .as_deref_mut()
+            .unwrap()
+            .install_cache_storage(backend);
+        vm.eval(
+            r"
+            var result = null, url = 'https://example.com/x';
+            function read(key) {
+                caches.match(key).then(
+                    r => { result = r === undefined ? 1 : 2; },
+                    e => { result = e instanceof RangeError ? 3 : 4; });
+            }
+            read('https://example.com/missing');
+        ",
+        )
+        .unwrap();
+        assert_eq!(vm.get_global("result"), Some(JsValue::Number(1.0)));
+        assert!(vm.inner.strings.lookup("Unseen status phrase").is_none());
+        vm.inner.strings.simulate_full_pool();
+        vm.eval("read(url)").unwrap();
+        assert_eq!(vm.get_global("result"), Some(JsValue::Number(3.0)));
+    });
 }

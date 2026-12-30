@@ -87,6 +87,23 @@ fn matching_specificity(
     specificity
 }
 
+// CSS Page 3 §6 and CSS Text 3 §6.1: the page is the inheritance
+// parent of the margin box. Leave absent properties to the box defaults.
+fn margin_property(name: &str, value: &CssValue, page: &ComputedStyle) -> CssValue {
+    if let Some(computed) = crate::resolve::helpers::resolve_keyword(name, value, page) {
+        return computed;
+    }
+    if name == "text-align" {
+        if let Some(align) = value
+            .as_keyword()
+            .and_then(|key| elidex_plugin::TextAlign::from_specified(key, Some(page)))
+        {
+            return elidex_plugin::css_resolve::keyword_from(&align);
+        }
+    }
+    value.clone()
+}
+
 fn prepare_geometry(
     sheets: &[&Stylesheet],
     device: PageGeometry,
@@ -165,13 +182,7 @@ fn prepare_geometry(
                 .unwrap_or_default();
             let mut properties: Vec<_> = winners
                 .into_iter()
-                .map(|(k, v)| {
-                    PropertyDeclaration::new(
-                        k,
-                        crate::resolve::helpers::resolve_keyword(k, v, &parent)
-                            .unwrap_or_else(|| v.clone()),
-                    )
-                })
+                .map(|(k, v)| PropertyDeclaration::new(k, margin_property(k, v, &parent)))
                 .collect();
             properties.sort_by(|a, b| a.property.cmp(&b.property));
             (

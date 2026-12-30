@@ -61,7 +61,7 @@ async fn receive(requester: &NetworkHandle, id: FetchId) -> Result<crate::Respon
         panic!("expected fetch response");
     };
     assert_eq!(received, id);
-    result
+    result.map_err(|failure| failure.to_string())
 }
 
 #[tokio::test]
@@ -79,7 +79,7 @@ async fn broker_delivers_the_serialized_request_to_its_origin_and_reply_to_its_c
     });
     let head = read_head(&mut stream).await;
     stream
-        .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
+        .write_all(b"HTTP/1.1 200 Via broker\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
         .await
         .unwrap();
     assert_eq!(head[0], "GET /item?q=1 HTTP/1.1");
@@ -88,6 +88,7 @@ async fn broker_delivers_the_serialized_request_to_its_origin_and_reply_to_its_c
         .any(|line| line.eq_ignore_ascii_case("host: first.example.test:8443")));
     let response = receive(&requester, id).await.unwrap();
     assert_eq!(response.status, 200);
+    assert_eq!(response.status_message.as_ref(), b"Via broker");
     assert_eq!(response.body.as_ref(), b"ok");
     broker.shutdown();
     for handle in [requester, other] {
@@ -612,3 +613,5 @@ async fn cors_redirect_uses_original_include_for_connection_selection() {
     assert_eq!(result.unwrap().status, 200);
     assert!(selected);
 }
+
+mod image_deadlines;

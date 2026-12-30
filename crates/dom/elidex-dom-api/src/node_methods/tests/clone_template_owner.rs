@@ -95,3 +95,80 @@ fn u14_template_clone_runs_no_adopt() {
     assert_eq!(*adopts.lock().unwrap(), 1, "control: one Adopt");
     assert_eq!(dom.adopt_walk_count(), walks + 1, "control: one walk");
 }
+
+#[test]
+fn import_node_constructs_in_the_destination_without_adoption() {
+    let mut session = SessionCore::new();
+    let mut dom = EcsDom::new();
+    let source = dom.create_document_root();
+    let destination = dom.create_document_node();
+    let (template, contents) = template_in(&mut dom, source);
+    let child = el_in(&mut dom, "span", source);
+    assert!(dom.append_child(contents, child));
+    let old = dom.node_document(child);
+    let walks = dom.adopt_walk_count();
+    let registry = crate::registry::create_dom_registry();
+    let handler = registry.resolve("importNode").unwrap();
+    let args = [obj_ref_arg(template, &mut session), JsValue::Bool(true)];
+    let JsValue::ObjectRef(raw) = handler
+        .invoke(destination, &args, &mut session, &mut dom)
+        .unwrap()
+    else {
+        panic!("expected tree")
+    };
+    let (copy, kind) = session
+        .identity_map()
+        .get(JsObjectRef::from_raw(raw))
+        .unwrap();
+    assert_eq!(kind, ComponentKind::Element);
+    let fragment = dom.template_contents_fragment(copy).unwrap();
+    assert_eq!(dom.node_document(copy), Some(destination));
+    assert_ne!(dom.node_document(fragment), old);
+    assert_eq!(
+        dom.node_document(dom.children(fragment)[0]),
+        dom.node_document(fragment)
+    );
+    assert_eq!(dom.node_document(child), old);
+    assert_eq!(dom.get_parent(child), Some(contents));
+    assert_eq!(dom.adopt_walk_count(), walks);
+}
+
+#[test]
+fn import_node_rejects_unsupported_sources_before_registry_checks() {
+    let (mut dom, mut session) = setup();
+    let doc = dom.create_document_root();
+    let host = el_in(&mut dom, "div", doc);
+    let shadow = dom
+        .attach_shadow(host, elidex_ecs::ShadowRootMode::Open)
+        .unwrap();
+    for entity in [doc, shadow] {
+        let kind = ComponentKind::from_node_kind(dom.node_kind(entity).unwrap());
+        let raw = session.get_or_create_wrapper(entity, kind).to_raw();
+        for registry in [JsValue::Undefined, JsValue::Bool(false)] {
+            let args = [JsValue::ObjectRef(raw), JsValue::Bool(true), registry];
+            let error = ImportNode
+                .invoke(doc, &args, &mut session, &mut dom)
+                .unwrap_err();
+            assert_eq!(error.kind, DomApiErrorKind::NotSupportedError);
+            assert!(error.message.contains("document or shadow root"));
+        }
+    }
+    assert_eq!(
+        check_import_registry(false, Some(true)).unwrap_err().kind,
+        DomApiErrorKind::NotSupportedError
+    );
+}
+
+#[test]
+fn import_node_rejects_subobject_references() {
+    let (mut dom, mut session) = setup();
+    let doc = dom.create_document_root();
+    let host = el_in(&mut dom, "div", doc);
+    let raw = session
+        .get_or_create_wrapper(host, ComponentKind::Style)
+        .to_raw();
+    let error = ImportNode
+        .invoke(doc, &[JsValue::ObjectRef(raw)], &mut session, &mut dom)
+        .unwrap_err();
+    assert_eq!(error.kind, DomApiErrorKind::TypeError);
+}

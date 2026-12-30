@@ -2,12 +2,19 @@
 
 use std::sync::Arc;
 
+use elidex_ecs::Entity;
+use elidex_form::FormControlState;
+use elidex_plugin::LayoutBox;
 #[cfg(test)]
 use elidex_render::DisplayList;
 
 use crate::animation::{apply_active_animations, capture_before_change};
 use crate::screen::{self, FrameDuties, Screen};
 use crate::PipelineResult;
+
+/// On a text control whose cursor input put somewhere: the next list has the control scrolled
+/// to it ([`PipelineResult::scroll_to_cursors`]).
+pub(super) struct ShowCursor;
 
 // Inputs to the list, even for a fresh pass an animation prevents retaining.
 pub(super) struct BackgroundFrame {
@@ -88,6 +95,7 @@ impl PipelineResult {
     }
 
     pub(super) fn rebuild_screen_list(&mut self) {
+        self.scroll_to_cursors();
         let (list, sites) = elidex_render::build_screen_list(
             &self.dom,
             &self.font_db,
@@ -108,6 +116,45 @@ impl PipelineResult {
                 base: elidex_style::uses_document_base(&self.dom, self.document)
                     .then(|| self.api_base_url()),
             }));
+        }
+    }
+
+    /// Scroll each control with a [`ShowCursor`], if it is a text control with a single line,
+    /// so that its cursor is inside it, and no further than the end of its text. This is the
+    /// only writer of the scroll. It runs right before a list is built, so it reads the
+    /// selection and the width that all listeners left. A control without a box keeps its
+    /// scroll. The markers are gone afterwards.
+    fn scroll_to_cursors(&mut self) {
+        let world = self.dom.world();
+        let marked: Vec<Entity> = world
+            .query::<(Entity, &ShowCursor)>()
+            .iter()
+            .map(|(control, _)| control)
+            .collect();
+        for control in marked {
+            let _ = self.dom.world_mut().remove_one::<ShowCursor>(control);
+            let world = self.dom.world();
+            let is_single_line = world
+                .get::<&FormControlState>(control)
+                .is_ok_and(|fcs| fcs.kind.is_single_line_text());
+            if !is_single_line {
+                continue;
+            }
+            let Ok(width) = world
+                .get::<&LayoutBox>(control)
+                .map(|layout| layout.content.size.width)
+            else {
+                continue;
+            };
+            let caret = elidex_render::text_field_caret(&self.dom, &self.font_db, control);
+            let Some(caret) = caret else { continue };
+            if let Ok(mut fcs) = self.dom.world_mut().get::<&mut FormControlState>(control) {
+                fcs.scroll_offset_x = fcs
+                    .scroll_offset_x
+                    .max(caret.right - width)
+                    .min(caret.left)
+                    .clamp(0., (caret.line_right - width).max(0.));
+            }
         }
     }
 

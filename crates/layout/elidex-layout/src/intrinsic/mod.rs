@@ -31,7 +31,8 @@ pub(crate) fn content_sizes_by_context(
             cell.set((tracked, count + 1));
         }
     });
-    match formatting_context(question.style()) {
+    // `false`: `content_sizes_of` answers for a replaced box and does not come here.
+    match formatting_context(question.style(), false) {
         FormattingContext::Flex => compute_flex_intrinsic(dom, question, env),
         FormattingContext::Grid => compute_grid_intrinsic(dom, question, env),
         FormattingContext::Table => compute_table_intrinsic(dom, question, env),

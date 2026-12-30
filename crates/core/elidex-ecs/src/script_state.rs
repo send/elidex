@@ -66,3 +66,13 @@ impl ScriptState {
         }
     }
 }
+
+/// Per-Document state for script execution (HTML §4.12.1.1).
+/// A document without this component has no current script.
+#[derive(Debug, Default)]
+pub struct ScriptLists {
+    /// The element exposed by Document.currentScript, if any.
+    pub current: Option<Entity>,
+    /// Connected child changes in operation order, with their inserted roots.
+    pub inserted: Vec<(u64, Entity, Vec<Entity>)>,
+}

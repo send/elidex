@@ -872,3 +872,5 @@ async fn cors_redirect_same_origin_hop_to_different_url_re_preflights() {
     );
     assert!(reqs[3].starts_with("PUT /dest"));
 }
+
+mod encoding;

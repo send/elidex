@@ -396,13 +396,12 @@ fn resolve_margin_box_style(margin_box: &elidex_plugin::MarginBoxContent) -> Mar
                 }
             }
             "text-align" => {
-                if let CssValue::Keyword(k) = &decl.value {
-                    match k.as_str() {
-                        "left" => s.text_align = elidex_plugin::TextAlign::Left,
-                        "center" => s.text_align = elidex_plugin::TextAlign::Center,
-                        "right" => s.text_align = elidex_plugin::TextAlign::Right,
-                        _ => {}
-                    }
+                if let Some(align) = decl
+                    .value
+                    .as_keyword()
+                    .and_then(elidex_plugin::TextAlign::from_keyword)
+                {
+                    s.text_align = align;
                 }
             }
             "padding-top" => {

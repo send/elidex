@@ -143,6 +143,9 @@ const ABSTRACT: Recipe = NoInstance("every instance is of an interface that inhe
 
 pub(super) const INTERFACES: &[(&str, Recipe)] = &[
     // DOM, Web IDL, Geometry
+    ("EventTarget", Any("new EventTarget()")),
+    // The unpublished global scope interfaces inherit this name.
+    ("constructor", Any("new globalThis.constructor()")),
     ("AbortController", Any("new AbortController()")),
     ("AbortSignal", Any("new AbortController().signal")),
     ("DOMException", Any("new DOMException('m', 'DataError')")),
@@ -158,6 +161,9 @@ pub(super) const INTERFACES: &[(&str, Recipe)] = &[
                  return new StaticRange({ startContainer: n, startOffset: 0, endContainer: n, endOffset: 0 });
              })()"),
     ),
+    ("Node", Window("document")),
+    ("DocumentFragment", Window("new DocumentFragment()")),
+    ("ShadowRoot", Window("document.createElement('div').attachShadow({mode:'open'})")),
     ("NodeIterator", Window("document.createNodeIterator(document)")),
     ("TreeWalker", Window("document.createTreeWalker(document)")),
     ("Selection", Window("getSelection()")),
@@ -165,6 +171,7 @@ pub(super) const INTERFACES: &[(&str, Recipe)] = &[
     ("ResizeObserver", Any("new ResizeObserver(() => {})")),
     ("IntersectionObserver", Any("new IntersectionObserver(() => {})")),
     // Elements
+    ("Element", Window("document.createElement('div')")),
     ("HTMLElement", Window("document.createElement('section')")),
     ("MathMLElement", parsed!("<math id=\"m\"></math>", "m")),
     ("SVGElement", parsed!("<svg><title id=\"t\"></title></svg>", "t")),
@@ -350,12 +357,9 @@ pub(super) fn of_interface(interface: PlatformInterface) -> (Realm, Recipe) {
         | I::DOMException
         | I::DOMRect
         | I::DOMRectReadOnly
+        | I::EventTarget
         | I::ImageData => listed(Realm::Window),
         I::Clients => listed(Realm::ServiceWorker),
-        I::EventTarget => (
-            Realm::Window,
-            NoInstance("the VM does not give script its constructor"),
-        ),
         I::History => window("history"),
         I::IntersectionObserverEntry => (
             Realm::Window,

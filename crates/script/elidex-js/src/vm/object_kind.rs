@@ -37,6 +37,8 @@
 //!   `feature = "engine"`; see the individual enum variants for the
 //!   exact `cfg` boundaries.
 
+mod predicates;
+
 use std::num::NonZeroU16;
 
 use super::coroutine_types::{
@@ -383,7 +385,7 @@ pub enum ObjectKind {
     ///
     /// GC contract: the trace step looks up the entry in
     /// `abort_signal_states` and marks `reason` (when aborted).  The
-    /// source / dependent signal sets are weak and not traced.  After
+    /// weak sets allow a live source to retain §3.2.1 candidates. After
     /// sweep, dead AbortSignal entries are removed from the HashMap and
     /// dead members from the surviving rows' sets, so the next allocation
     /// that recycles the `ObjectId` slot does not inherit stale state.
@@ -754,15 +756,10 @@ pub enum ObjectKind {
     /// name — XML namespace support lands in Phase 3 alongside
     /// full XML document handling (plan §Deferred #21).
     ///
-    /// Identity is **not** preserved across calls: repeated
-    /// `getAttributeNode('id')` allocates a fresh wrapper.  This
-    /// mirrors HTMLCollection / NodeList's per-access allocation
-    /// and avoids the GC root machinery that a cache would demand.
-    ///
-    /// GC contract: `AttrState` holds an `Entity` and a `StringId`
-    /// — no `ObjectId` references — so no trace fan-out.  Sweep
-    /// tail prunes `attr_states` entries whose key `ObjectId` was
-    /// collected.
+    /// `cached_or_alloc_attr_live` in `host/attr_proto.rs` reuses the
+    /// wrapper while the attribute stays attached. The Attr branch in
+    /// `gc/trace.rs` marks its cached childNodes list. Sweep prunes
+    /// the state when its wrapper is collected.
     #[cfg(feature = "engine")]
     Attr,
     /// `TypedArray` instance view over an `ArrayBuffer` (ECMA-262 §23.2) —
@@ -855,6 +852,9 @@ pub enum ObjectKind {
     /// `TextEncoder` precedent).
     #[cfg(feature = "engine")]
     Screen,
+    /// DOM §2.7 standalone target. Listener storage is keyed by object ID.
+    #[cfg(feature = "engine")]
+    EventTarget,
     /// `VisualViewport` singleton (CSSOM-View §12.1) — a non-Node
     /// `EventTarget` (chains `VisualViewport.prototype →
     /// EventTarget.prototype`).  Payload-free: the geometry attributes
@@ -1523,7 +1523,7 @@ pub enum ObjectKind {
     /// gate / broker open all happen at construction time.  No
     /// "illegal constructor" stub (unlike `Crypto`).
     ///
-    /// The listener store roots the callbacks. The sweep prunes
+    /// The live socket retains its callbacks. The sweep prunes
     /// `websocket_states` + `ws_conn_to_object` for collected
     /// instances and emits a `RendererToNetwork::WebSocketClose` to
     /// the broker so the I/O thread terminates.  Side-tables are
@@ -1536,7 +1536,7 @@ pub enum ObjectKind {
     /// keyed by this ObjectId in `HostData::event_source_states`. The broker
     /// connection ID maps back to the instance through `sse_conn_to_object`.
     /// Event handlers and listener registrations live in `VmInner::vm_event_listeners`.
-    /// The shared listener store roots their callbacks.
+    /// The live EventSource retains its callbacks.
     #[cfg(feature = "engine")]
     EventSource,
     /// `CustomElementRegistry` instance (WHATWG HTML §4.13.4) — the
@@ -1648,75 +1648,6 @@ pub enum ObjectKind {
     /// `wasm_exported_func_storage` entries whose key was collected.
     #[cfg(feature = "engine")]
     WasmExportedFunction,
-}
-
-impl ObjectKind {
-    /// Returns `true` if this object kind is callable (Function, NativeFunction,
-    /// BoundFunction, PromiseResolver, one of the Promise combinator/finally
-    /// step wrappers, or an async-driver continuation step).
-    #[inline]
-    pub fn is_callable(&self) -> bool {
-        let extra_engine = {
-            #[cfg(feature = "engine")]
-            {
-                matches!(
-                    self,
-                    Self::ReadableStreamStartStep { .. }
-                        | Self::ReadableStreamPullStep { .. }
-                        | Self::ReadableStreamCancelStep { .. }
-                        | Self::WasmExportedFunction
-                )
-            }
-            #[cfg(not(feature = "engine"))]
-            {
-                false
-            }
-        };
-        extra_engine
-            || matches!(
-                self,
-                Self::Function(_)
-                    | Self::NativeFunction(_)
-                    | Self::BoundFunction { .. }
-                    | Self::AsyncUnwrap { .. }
-                    | Self::AsyncRejectClose { .. }
-                    | Self::PromiseExecutor(_)
-                    | Self::PromiseResolver { .. }
-                    | Self::PromiseCombinatorStep(_)
-                    | Self::PromiseFinallyStep { .. }
-                    | Self::AsyncDriverStep { .. }
-            )
-    }
-
-    /// Returns `true` if this kind is a **non-Node** EventTarget brand —
-    /// the canonical set that routes to a `vm_event_listeners` home
-    /// (`host::dispatch_target::target_from_this`) and is accepted by the
-    /// WebIDL `EventTarget?` / `EventTarget` coercions (`relatedTarget`,
-    /// `Touch.target`). Node EventTargets are `HostObject` wrappers, gated
-    /// separately by the entity check at each site.
-    ///
-    /// Single SoT so the brand list cannot drift across the three sites —
-    /// the `match_event_target` helper the `events_ui` accept-list doc
-    /// anticipated. Adding a new non-Node EventTarget brand updates here
-    /// only.
-    #[cfg(feature = "engine")]
-    pub(crate) fn is_non_node_event_target(&self) -> bool {
-        matches!(
-            self,
-            Self::AbortSignal
-                | Self::IdbRequest
-                | Self::IdbTransaction
-                | Self::IdbDatabase
-                | Self::WebSocket
-                | Self::EventSource
-                | Self::FileReader
-                | Self::ServiceWorkerContainer
-                | Self::ServiceWorker
-                | Self::ServiceWorkerRegistration
-                | Self::MediaQueryList
-                | Self::VisualViewport
-        )
-    }
 }
 
 // Baseline on 64-bit targets with and without the engine (252700897).

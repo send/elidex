@@ -21,6 +21,8 @@
 
 pub mod broker;
 pub mod cancel;
+#[cfg(feature = "test-hooks")]
+pub mod coding_fixture;
 pub(crate) mod connector;
 pub mod cookie_jar;
 pub mod cors;
@@ -239,6 +241,8 @@ impl Default for Request {
 pub struct Response {
     /// HTTP status code.
     pub status: u16,
+    /// Fetch §2.2.6 status message, empty for HTTP/2.
+    pub status_message: std::borrow::Cow<'static, [u8]>,
     /// Header name-value pairs.
     pub headers: Vec<(String, String)>,
     /// Response body.
@@ -264,6 +268,22 @@ pub struct Response {
     /// loads but defaults to `false` so all callers that don't
     /// destructure this field behave as before.
     pub is_redirect_tainted: bool,
+    /// HTTP message body size before decoding. Absent for synthetic responses.
+    pub encoded_size: Option<usize>,
+}
+
+impl Response {
+    /// Fetch §4.7 body info excludes HTTP framing and trailers.
+    #[must_use]
+    pub fn encoded_body_size(&self) -> usize {
+        self.encoded_size.unwrap_or(self.body.len())
+    }
+
+    /// Number of bytes available to the consumer after handling content codings.
+    #[must_use]
+    pub fn decoded_body_size(&self) -> usize {
+        self.body.len()
+    }
 }
 
 /// Configuration for [`NetClient`].
@@ -380,9 +400,28 @@ impl NetClient {
     /// [`NetErrorKind::Cancelled`] error.
     pub async fn send_cancellable(
         &self,
-        mut request: Request,
+        request: Request,
         cancel: Option<&CancelHandle>,
     ) -> Result<Response, NetError> {
+        self.send_assigned(request, cancel, None).await
+    }
+
+    async fn send_assigned(
+        &self,
+        mut request: Request,
+        cancel: Option<&CancelHandle>,
+        assigned: Option<std::time::Instant>,
+    ) -> Result<Response, NetError> {
+        let mut image = assigned.map(pool::WaitBudget::image);
+        if let Some(budget) = &image {
+            if cancel.is_some_and(CancelHandle::is_cancelled) {
+                return Err(NetError::new(
+                    NetErrorKind::Cancelled,
+                    "request cancelled before dispatch",
+                ));
+            }
+            budget.check()?;
+        }
         #[cfg(test)]
         if request.url.path() == "/gate" {
             let gate = self.assignment_gate.lock().unwrap().take();
@@ -425,7 +464,15 @@ impl NetClient {
         // so the server gets a chance to allow / deny the
         // method + non-safelisted headers up front.
         if requires_preflight(&request) {
-            run_preflight(&self.transport, &self.preflight_cache, &request, cancel).await?;
+            preflight::run_preflight_with_wire_mode(
+                &self.transport,
+                &self.preflight_cache,
+                &request,
+                request.credentials,
+                cancel,
+                image.as_mut(),
+            )
+            .await?;
         }
 
         // Add cookies — gated by `request.credentials` (WHATWG
@@ -467,13 +514,14 @@ impl NetClient {
         // CORS redirects can re-issue OPTIONS preflights
         // against the redirect target (§4.4 step 14).
         let max_redirects = self.transport.config().max_redirects;
-        let (mut response, credentials_for_store) = redirect::follow_redirects(
+        let (mut response, credentials_for_store) = redirect::follow_timed(
             &self.transport,
             request,
             max_redirects,
             Some(&self.preflight_cache),
             cancel,
             !self.credentialless,
+            image.as_mut(),
         )
         .await?;
 

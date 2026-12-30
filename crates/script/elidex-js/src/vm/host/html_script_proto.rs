@@ -3,10 +3,8 @@
 //!
 //! ## Layering
 //!
-//! Engine-bound only.  Script execution lifecycle is out of scope —
-//! the existing HTML parser already runs scripts at parse time.
-//! Post-parse `async`/`defer`/`noModule` mutations have no observable
-//! effect (defer slot `#11-tags-T2a-script-load-lifecycle`).
+//! Engine-bound only. Script execution lives in `elidex-script-element`.
+//! The async IDL attribute also consults the script element’s force async flag.
 
 #![cfg(feature = "engine")]
 
@@ -35,13 +33,13 @@ impl VmInner {
         self.html_script_prototype = Some(proto_id);
 
         self.install_html_script_string_reflect(proto_id);
-        self.install_script_members(proto_id);
+        self.install_script_members::<false>(proto_id);
         let priority = self.strings.intern("fetchpriority");
         self.install_accessor_pair(
             proto_id,
             priority,
             script_get_fetch_priority,
-            Some(script_set_fetch_priority),
+            Some(script_set_fetch_priority::<false>),
             shape::PropertyAttrs::WEBIDL_RO_ACCESSOR,
         );
         self.install_html_script_bool_reflect(proto_id);
@@ -64,23 +62,19 @@ impl VmInner {
         }
     }
 
-    pub(super) fn install_script_members(&mut self, proto_id: ObjectId) {
+    pub(super) fn install_script_members<const SVG: bool>(&mut self, proto_id: ObjectId) {
         for (idl_name, getter, setter) in [
             (
                 "crossOrigin",
-                script_get_cross_origin as NativeFn,
-                script_set_cross_origin as NativeFn,
+                script_get_cross_origin::<SVG> as NativeFn,
+                script_set_cross_origin::<SVG> as NativeFn,
             ),
             (
                 "referrerPolicy",
-                script_get_referrer_policy,
-                script_set_referrer_policy,
+                script_get_referrer_policy::<SVG>,
+                script_set_referrer_policy::<SVG>,
             ),
-            (
-                "type",
-                script_string_reflect_getter_for("type"),
-                script_string_reflect_setter_for("type"),
-            ),
+            ("type", script_get_type_::<SVG>, script_set_type_::<SVG>),
         ] {
             let sid = self.strings.intern(idl_name);
             self.install_accessor_pair(
@@ -133,19 +127,36 @@ fn require_script_receiver(
     this: JsValue,
     method: &str,
 ) -> Result<Option<Entity>, super::super::value::VmError> {
-    let Some(entity) =
-        super::event_target::require_receiver(ctx, this, "HTMLScriptElement", method, |k| {
-            k == NodeKind::Element
-        })?
-    else {
-        return Ok(None);
+    script_receiver::<false>(ctx, this, method)
+}
+
+// Web IDL §3.7.6. Shared implementations still check the interface
+// that installed the accessor, including when borrowed with call().
+fn script_receiver<const SVG: bool>(
+    ctx: &mut NativeContext<'_>,
+    this: JsValue,
+    method: &str,
+) -> Result<Option<Entity>, super::super::value::VmError> {
+    let (interface, namespace) = if SVG {
+        ("SVGScriptElement", elidex_ecs::Namespace::Svg)
+    } else {
+        ("HTMLScriptElement", elidex_ecs::Namespace::Html)
     };
-    if !ctx.host().tag_matches_ascii_case(entity, "script") {
-        return Err(super::super::value::VmError::type_error(format!(
-            "Failed to execute '{method}' on 'HTMLScriptElement': Illegal invocation"
-        )));
+    let receiver = super::event_target::require_receiver(ctx, this, interface, method, |k| {
+        k == NodeKind::Element
+    })?;
+    if !ctx.vm.is_bound() {
+        return Ok(None);
     }
-    Ok(Some(entity))
+    if receiver.is_some_and(|entity| {
+        ctx.host().tag_matches_ascii_case(entity, "script")
+            && ctx.host().dom_shared().namespace_of(entity) == namespace
+    }) {
+        return Ok(receiver);
+    }
+    Err(super::super::value::VmError::type_error(format!(
+        "Failed to execute '{method}' on '{interface}': Illegal invocation"
+    )))
 }
 
 // ---------------------------------------------------------------------------
@@ -155,8 +166,7 @@ fn require_script_receiver(
 fn script_string_reflect_getter_for(attr: &'static str) -> NativeFn {
     match attr {
         "src" => script_get_src,
-        "type" => script_get_type_,
-        "integrity" => script_get_integrity,
+        "integrity" => script_get_integrity::<false>,
         _ => unreachable!("script_string_reflect_getter_for: {attr}"),
     }
 }
@@ -164,20 +174,19 @@ fn script_string_reflect_getter_for(attr: &'static str) -> NativeFn {
 fn script_string_reflect_setter_for(attr: &'static str) -> NativeFn {
     match attr {
         "src" => script_set_src,
-        "type" => script_set_type_,
-        "integrity" => script_set_integrity,
+        "integrity" => script_set_integrity::<false>,
         _ => unreachable!("script_string_reflect_setter_for: {attr}"),
     }
 }
 
 macro_rules! reflect_getter {
     ($name:ident, $attr:literal, $method:literal) => {
-        fn $name(
+        fn $name<const SVG: bool>(
             ctx: &mut NativeContext<'_>,
             this: JsValue,
             _args: &[JsValue],
         ) -> Result<JsValue, super::super::value::VmError> {
-            let Some(entity) = require_script_receiver(ctx, this, $method)? else {
+            let Some(entity) = script_receiver::<SVG>(ctx, this, $method)? else {
                 return Ok(JsValue::String(ctx.vm.well_known.empty));
             };
             if ctx.host_if_bound().is_none() {
@@ -196,12 +205,12 @@ macro_rules! reflect_getter {
 
 macro_rules! reflect_setter {
     ($name:ident, $attr:literal, $method:literal) => {
-        fn $name(
+        fn $name<const SVG: bool>(
             ctx: &mut NativeContext<'_>,
             this: JsValue,
             args: &[JsValue],
         ) -> Result<JsValue, super::super::value::VmError> {
-            let Some(entity) = require_script_receiver(ctx, this, $method)? else {
+            let Some(entity) = script_receiver::<SVG>(ctx, this, $method)? else {
                 return Ok(JsValue::Undefined);
             };
             let value_sid = coerce_first_arg_to_string_id(ctx, args)?;
@@ -235,12 +244,12 @@ reflect_setter!(script_set_integrity, "integrity", "integrity");
 // Enumerated reflect
 // ---------------------------------------------------------------------------
 
-fn script_get_cross_origin(
+fn script_get_cross_origin<const SVG: bool>(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
     _args: &[JsValue],
 ) -> Result<JsValue, super::super::value::VmError> {
-    let Some(entity) = require_script_receiver(ctx, this, "crossOrigin")? else {
+    let Some(entity) = script_receiver::<SVG>(ctx, this, "crossOrigin")? else {
         return Ok(JsValue::Null);
     };
     if ctx.host_if_bound().is_none() {
@@ -254,23 +263,23 @@ fn script_get_cross_origin(
         CROSS_ORIGIN_INVALID_DEFAULT,
     )
 }
-fn script_set_cross_origin(
+fn script_set_cross_origin<const SVG: bool>(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
     args: &[JsValue],
 ) -> Result<JsValue, super::super::value::VmError> {
-    let Some(entity) = require_script_receiver(ctx, this, "crossOrigin")? else {
+    let Some(entity) = script_receiver::<SVG>(ctx, this, "crossOrigin")? else {
         return Ok(JsValue::Undefined);
     };
     super::html_hyperlink_mixin::set_cross_origin(ctx, entity, args)
 }
 
-fn script_get_referrer_policy(
+fn script_get_referrer_policy<const SVG: bool>(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
     _args: &[JsValue],
 ) -> Result<JsValue, super::super::value::VmError> {
-    let Some(entity) = require_script_receiver(ctx, this, "referrerPolicy")? else {
+    let Some(entity) = script_receiver::<SVG>(ctx, this, "referrerPolicy")? else {
         return Ok(JsValue::String(ctx.vm.well_known.empty));
     };
     if ctx.host_if_bound().is_none() {
@@ -379,8 +388,45 @@ macro_rules! bool_setter {
     };
 }
 
-bool_getter!(script_get_async, "async", "async");
-bool_setter!(script_set_async, "async", "async");
+fn script_get_async(
+    ctx: &mut NativeContext<'_>,
+    this: JsValue,
+    _args: &[JsValue],
+) -> Result<JsValue, super::super::value::VmError> {
+    let Some(entity) = require_script_receiver(ctx, this, "async")? else {
+        return Ok(JsValue::Boolean(false));
+    };
+    Ok(JsValue::Boolean(elidex_script_element::is_async(
+        ctx.host().dom(),
+        entity,
+    )))
+}
+
+fn script_set_async(
+    ctx: &mut NativeContext<'_>,
+    this: JsValue,
+    args: &[JsValue],
+) -> Result<JsValue, super::super::value::VmError> {
+    let Some(entity) = require_script_receiver(ctx, this, "async")? else {
+        return Ok(JsValue::Undefined);
+    };
+    let value = super::super::coerce::to_boolean(
+        ctx.vm,
+        args.first().copied().unwrap_or(JsValue::Undefined),
+    );
+    let snapshot = (!value).then(|| {
+        let name = ctx.vm.strings.intern("async");
+        super::element_attrs::snapshot_attr_wrapper(ctx, entity, "async", name)
+    });
+    let record =
+        elidex_script_session::scripting::apply_script_async(ctx.host().dom(), entity, value);
+    if let Some(snapshot) = snapshot {
+        super::element_attrs::freeze_detached_attr_wrapper(ctx, entity, &snapshot);
+    }
+    ctx.vm.commit_notify_records(record.into_iter().collect());
+    Ok(JsValue::Undefined)
+}
+
 bool_getter!(script_get_defer, "defer", "defer");
 bool_setter!(script_set_defer, "defer", "defer");
 bool_getter!(script_get_no_module, "nomodule", "noModule");

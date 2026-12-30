@@ -198,6 +198,13 @@ pub fn stack_block_children(
     // Track whether we've seen any block children (for break candidate recording).
     let mut seen_block_child = false;
 
+    let mut line = crate::inline::IndentLine::before_run(
+        dom,
+        parent_entity,
+        &parent_style,
+        &children[..start_index.min(children.len())],
+        input.basis.inline(),
+    );
     for (idx, &child) in children.iter().enumerate() {
         // Skip children before the resume point.
         if idx < start_index {
@@ -237,6 +244,7 @@ pub fn stack_block_children(
                 &inline_run,
                 parent_entity,
                 input,
+                floats,
                 known_block,
                 wm,
                 cursor_block,
@@ -244,6 +252,7 @@ pub fn stack_block_children(
                 &mut static_positions,
                 progress,
                 &mut column_runs,
+                &mut line,
             );
             if first_baseline.is_none() {
                 first_baseline = run_result.first_baseline.map(|bl| cursor_block + bl);
@@ -276,6 +285,9 @@ pub fn stack_block_children(
             inline_run_start_idx = None;
         }
 
+        if kind == FlowChild::InFlow {
+            line = crate::inline::IndentLine::AfterForcedBreak;
+        }
         let child_style = child_style.unwrap();
         let child_float = child_style.float;
         let child_clear = child_style.clear;
@@ -598,6 +610,7 @@ pub fn stack_block_children(
             &inline_run,
             parent_entity,
             input,
+            floats,
             known_block,
             wm,
             cursor_block,
@@ -605,6 +618,7 @@ pub fn stack_block_children(
             &mut static_positions,
             progress,
             &mut column_runs,
+            &mut line,
         );
         if first_baseline.is_none() {
             first_baseline = run_result.first_baseline.map(|bl| cursor_block + bl);

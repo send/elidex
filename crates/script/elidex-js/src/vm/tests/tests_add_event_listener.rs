@@ -215,14 +215,8 @@ fn calls_on_non_host_object_silently_no_op() {
         vm.bind(&raw mut session, &raw mut dom, doc);
     }
 
-    // Pull `addEventListener` off the EventTarget prototype (reached
-    // via `document`'s chain since `EventTarget` global doesn't exist
-    // until PR5a) and invoke it with a plain `{}` as `this`.  The
-    // `entity_from_this` extractor returns None for any receiver
-    // that isn't `ObjectKind::HostObject`, and the native must
-    // silently no-op (return undefined) — must not panic, must not
-    // throw, must not allocate any ECS component on the bogus
-    // receiver.
+    // Neither a Node nor a VM target. The current receiver policy ignores
+    // the call (#11-vm-host-receiver-brand-check-unification).
     let result = vm.eval(
         "document.addEventListener.call(
              {},

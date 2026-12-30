@@ -77,6 +77,7 @@ pub fn create_dom_registry_with_policy(policy: SpecLevelPolicy) -> DomHandlerReg
     reg("getElementById", Box::new(super::GetElementById));
     reg("createElement", Box::new(super::CreateElement));
     reg("createTextNode", Box::new(super::CreateTextNode));
+    reg("importNode", Box::new(super::node_methods::ImportNode));
     reg("adoptNode", Box::new(super::AdoptNode));
     reg(
         "createDocumentFragment",
@@ -126,6 +127,7 @@ pub fn create_dom_registry_with_policy(policy: SpecLevelPolicy) -> DomHandlerReg
     reg("getAttribute", Box::new(super::GetAttribute));
     reg("setAttribute", Box::new(super::SetAttribute));
     reg("removeAttribute", Box::new(super::RemoveAttribute));
+    reg("hasAttributes", Box::new(super::HasAttributes));
     reg("hasAttribute", Box::new(super::HasAttribute));
     reg("toggleAttribute", Box::new(super::ToggleAttribute));
     reg("getAttributeNames", Box::new(super::GetAttributeNames));
@@ -545,6 +547,7 @@ mod tests {
             "getElementById",
             "createElement",
             "createTextNode",
+            "importNode",
             "adoptNode",
             "createDocumentFragment",
             "createComment",
@@ -555,6 +558,7 @@ mod tests {
             "getAttribute",
             "setAttribute",
             "removeAttribute",
+            "hasAttributes",
             "hasAttribute",
             "toggleAttribute",
             "getAttributeNames",

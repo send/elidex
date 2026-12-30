@@ -146,7 +146,9 @@ impl MutationDispatcher for MockHook {
                     merged_child_index,
                 });
             }
-            MutationEvent::AttributeChange { .. } | MutationEvent::Adopt { .. } => {
+            MutationEvent::InsertionFinished { .. }
+            | MutationEvent::AttributeChange { .. }
+            | MutationEvent::Adopt { .. } => {
                 // Generic MockHook does not record attribute events, nor
                 // `Adopt` (`adopt_notification.rs`'s `AdoptLog` does).
             }

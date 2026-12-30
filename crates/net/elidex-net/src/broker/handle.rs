@@ -472,7 +472,9 @@ impl NetworkHandle {
 
         #[cfg(feature = "test-hooks")]
         if self.mock_responses.is_some() {
-            let result = self.fetch_blocking(request);
+            let result = self
+                .fetch_blocking(request)
+                .map_err(super::FetchFailure::Network);
             let batch = self
                 .scope
                 .registry()
@@ -481,7 +483,10 @@ impl NetworkHandle {
                 Some(batch) => {
                     let _ = super::outbox::flush(batch);
                 }
-                None => self.local_reply(fetch_id, Err("renderer unregistered".into())),
+                None => self.local_reply(
+                    fetch_id,
+                    Err(super::FetchFailure::Network("renderer unregistered".into())),
+                ),
             }
             return fetch_id;
         }
@@ -489,7 +494,10 @@ impl NetworkHandle {
         // Slot #10.6b layer 1: handles whose drain has already
         // observed `RendererUnregistered` short-circuit here.
         if self.check_unregistered() {
-            self.local_reply(fetch_id, Err("renderer unregistered".into()));
+            self.local_reply(
+                fetch_id,
+                Err(super::FetchFailure::Network("renderer unregistered".into())),
+            );
             return fetch_id;
         }
 
@@ -505,13 +513,23 @@ impl NetworkHandle {
         };
         if self.client_id == 0 {
             if submit().is_err() {
-                self.local_reply(fetch_id, Err("network process disconnected".into()));
+                self.local_reply(
+                    fetch_id,
+                    Err(super::FetchFailure::Network(
+                        "network process disconnected".into(),
+                    )),
+                );
             }
         } else {
             let batch = self.scope.registry().with_client(self.client_id, |_| {
                 let rejected = submit().err();
                 let batch = rejected.as_ref().and_then(|_| {
-                    self.stage_local(fetch_id, Err("network process disconnected".into()))
+                    self.stage_local(
+                        fetch_id,
+                        Err(super::FetchFailure::Network(
+                            "network process disconnected".into(),
+                        )),
+                    )
                 });
                 (batch, rejected)
             });
@@ -519,7 +537,10 @@ impl NetworkHandle {
                 Some((batch, _rejected)) => {
                     let _ = super::outbox::flush(batch);
                 }
-                None => self.local_reply(fetch_id, Err("renderer unregistered".into())),
+                None => self.local_reply(
+                    fetch_id,
+                    Err(super::FetchFailure::Network("renderer unregistered".into())),
+                ),
             }
         }
     }
@@ -586,6 +607,7 @@ impl NetworkHandle {
                 request,
                 Some(deadline),
                 Some(tx.clone()),
+                None,
             ))
         };
         let accepted = if self.client_id == 0 {
@@ -847,14 +869,7 @@ mod tests {
                     let NetworkToRenderer::FetchResponse(id, Err(error)) = event else {
                         panic!("expected a terminal error");
                     };
-                    assert_eq!(
-                        error,
-                        if id == first {
-                            "aborted"
-                        } else {
-                            "renderer unregistered"
-                        }
-                    );
+                    assert_eq!(error, crate::broker::FetchFailure::Retired);
                     id
                 })
                 .collect();

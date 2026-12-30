@@ -10,7 +10,14 @@
 mod tests;
 
 mod atomic;
+mod indent;
 mod line_start;
+pub use indent::IndentLine;
+
+#[cfg(test)]
+thread_local! {
+    pub(crate) static LAST_RUN: std::cell::Cell<Option<(Entity, IndentLine)>> = const { std::cell::Cell::new(None) };
+}
 pub(crate) mod measure;
 mod pack;
 
@@ -161,12 +168,74 @@ pub fn layout_inline_context_fragmented(
     env: &crate::LayoutEnv<'_>,
     frag_constraint: Option<&InlineFragConstraint>,
 ) -> InlineLayoutResult {
+    layout_with_floats(
+        dom,
+        children,
+        containing_inline_size,
+        inline_reference,
+        parent_entity,
+        containing_block_size,
+        known_block_size,
+        content_origin,
+        env,
+        frag_constraint,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+pub(crate) fn layout_with_floats(
+    dom: &mut EcsDom,
+    children: &[Entity],
+    containing_inline_size: f32,
+    inline_reference: Option<f32>,
+    parent_entity: Entity,
+    containing_block_size: Option<f32>,
+    known_block_size: Option<f32>,
+    content_origin: Point,
+    env: &crate::LayoutEnv<'_>,
+    frag_constraint: Option<&InlineFragConstraint>,
+    floats: Option<crate::block::float::FloatFrame<'_>>,
+) -> InlineLayoutResult {
     let parent_style = crate::get_style(dom, parent_entity);
+    layout_styled_context(
+        dom,
+        children,
+        containing_inline_size,
+        inline_reference,
+        parent_entity,
+        containing_block_size,
+        known_block_size,
+        content_origin,
+        env,
+        frag_constraint,
+        &parent_style,
+        floats,
+        &mut IndentLine::First,
+    )
+}
+
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+pub(crate) fn layout_styled_context(
+    dom: &mut EcsDom,
+    children: &[Entity],
+    containing_inline_size: f32,
+    inline_reference: Option<f32>,
+    parent_entity: Entity,
+    containing_block_size: Option<f32>,
+    known_block_size: Option<f32>,
+    content_origin: Point,
+    env: &crate::LayoutEnv<'_>,
+    frag_constraint: Option<&InlineFragConstraint>,
+    parent_style: &elidex_plugin::ComputedStyle,
+    floats: Option<crate::block::float::FloatFrame<'_>>,
+    line: &mut IndentLine,
+) -> InlineLayoutResult {
     let font_db = env.font_db;
     let (mut items, candidate_keys, top_level_key) = collect_inline_items(
         dom,
         children,
-        &parent_style,
+        parent_style,
         parent_entity,
         inline_reference,
         frag_constraint.is_some(),
@@ -180,9 +249,16 @@ pub fn layout_inline_context_fragmented(
         }
     }
     let progress = frag_constraint.and_then(|c| c.progress.as_ref());
+    let track_indent = parent_style.text_indent.amount != elidex_plugin::Dimension::ZERO;
     let source_index = progress.map(crate::source_progress::SourceProgress::index);
     if let Some(cursor) = &source_index {
-        items.retain(|item| !cursor.is_finished(parent_entity, item.source().0));
+        items.retain(|item| {
+            let finished = cursor.is_finished(parent_entity, item.source().0);
+            if finished && track_indent {
+                *line = line.after_item(item);
+            }
+            !finished
+        });
     }
     // Staleness clear set: when nothing persists (here and the no-font return
     // below), clear `InlineFlow` on every candidate key (no persisted keys to
@@ -191,8 +267,10 @@ pub fn layout_inline_context_fragmented(
     // entity that could have been a run-start key in a prior pass (§ reconcile).
     let no_persisted: std::collections::HashSet<Entity> = std::collections::HashSet::new();
     if items.is_empty() {
-        clear_inline_flows(dom, &candidate_keys, &no_persisted, env.placement());
-        dom.take_output::<ColumnFlowSlice>(parent_entity, env.placement());
+        if !env.is_probe {
+            clear_inline_flows(dom, &candidate_keys, &no_persisted, env.placement());
+            dom.take_output::<ColumnFlowSlice>(parent_entity, env.placement());
+        }
         return InlineLayoutResult {
             height: 0.0,
             static_positions: HashMap::new(),
@@ -209,7 +287,7 @@ pub fn layout_inline_context_fragmented(
     // offset).
     let flow = env
         .scroll_limits
-        .flow_for_children(dom, parent_entity, &parent_style);
+        .flow_for_children(dom, parent_entity, parent_style);
     let unoffset_origins = atomic::layout_atomic_items(
         dom,
         &mut items,
@@ -233,8 +311,10 @@ pub fn layout_inline_context_fragmented(
             InlineItem::Atomic { .. } | InlineItem::Placeholder(_) => false,
         });
         if !any_font && !items.iter().any(|i| matches!(i, InlineItem::Atomic { .. })) {
-            clear_inline_flows(dom, &candidate_keys, &no_persisted, env.placement());
-            dom.take_output::<ColumnFlowSlice>(parent_entity, env.placement());
+            if !env.is_probe {
+                clear_inline_flows(dom, &candidate_keys, &no_persisted, env.placement());
+                dom.take_output::<ColumnFlowSlice>(parent_entity, env.placement());
+            }
             return InlineLayoutResult {
                 height: 0.0,
                 static_positions: HashMap::new(),
@@ -260,6 +340,7 @@ pub fn layout_inline_context_fragmented(
             parent_style.text_orientation,
         ),
         text_align: parent_style.text_align,
+        indents: indent::Indents::resolve(&parent_style.text_indent, containing_inline_size),
         direction: parent_style.direction,
         containing_inline_size,
         top_level_key,
@@ -270,6 +351,7 @@ pub fn layout_inline_context_fragmented(
 
     // Greedy line packing.
     let mut packer = pack::LinePacker::new(parent_entity, flow_align);
+    packer.indent_line = *line;
     let mut placements = Vec::new();
     // Record elements that already contributed text in a previous fragment.
     let mut begun = std::collections::HashSet::new();
@@ -279,53 +361,48 @@ pub fn layout_inline_context_fragmented(
             .as_ref()
             .is_some_and(|p| p.contains(parent_entity, items[index].source().0, start));
         if skipped {
+            if track_indent {
+                packer.indent_line = pi.after_consumed(packer.indent_line, &items[index]);
+            }
             if let InlineItem::Text(run) = &items[index] {
                 begun.insert(run.box_element);
             }
         }
         !skipped
     });
-    if items.iter().any(InlineItem::joins_line) {
-        packer.joined = pack::joined_widths(&pack_items, &items, font_db, flow_align.axis);
+    #[cfg(test)]
+    LAST_RUN.set(children.first().map(|&key| (key, packer.indent_line)));
+    let frame = floats.filter(|frame| frame.active(containing_inline_size));
+    if frame.is_some() || items.iter().any(InlineItem::joins_line) {
+        packer.joined =
+            pack::joined_widths(&pack_items, &items, font_db, flow_align.axis, is_vertical);
     }
     let mut remaining = pack_items.as_slice();
     packer.reserve_lookahead(remaining);
+    let space = pack::beside::Space {
+        width: containing_inline_size,
+        frame,
+    };
     while let Some(pi) = remaining.first() {
         let (index, start) = pi.source();
-        let consumed = packer.pack(
-            remaining,
-            &items,
-            dom,
-            font_db,
-            containing_inline_size,
-            is_vertical,
-        );
+        let consumed = packer.pack(remaining, &items, dom, font_db, space, is_vertical);
         remaining = &remaining[consumed..];
         if frag_constraint.is_some() {
             placements.push((packer.placed_line, index, start));
         }
     }
-    packer.finish();
+    packer.finish(space);
 
     let line_count = packer.line_boxes.len();
 
     // --- Fragmentation: orphans/widows enforcement (CSS Fragmentation L3 §3.3) ---
     let break_after_line = if let Some(constraint) = frag_constraint {
-        let line_heights: Vec<f32> = packer.line_boxes.iter().map(|lb| lb.block_size).collect();
-
-        // Find the first line that overflows.
-        let mut cumulative = 0.0_f32;
-        let mut break_line: Option<usize> = None;
-        for (i, &h) in line_heights.iter().enumerate() {
-            if cumulative + h > constraint.available_block {
-                break_line = Some(i);
-                break;
-            }
-            cumulative += h;
-        }
-
+        let break_line = packer
+            .line_boxes
+            .iter()
+            .position(|line| line.end > constraint.available_block);
         if let Some(bl) = break_line {
-            let total = line_heights.len();
+            let total = line_count;
             let orphans = constraint.orphans as usize;
             let widows = constraint.widows as usize;
             // orphans: at least `orphans` lines must stay in this fragment.
@@ -349,6 +426,11 @@ pub fn layout_inline_context_fragmented(
 
     // Compute total block using only lines up to break point (if fragmented).
     let effective_line_count = break_after_line.unwrap_or(line_count);
+    // Only a completed run can precede another sibling in this fragment.
+    // A truncated run resumes from source coverage, never the speculative tail.
+    if break_after_line.is_none() && line_count != 0 {
+        *line = packer.indent_line;
+    }
     let continuation = break_after_line.map(|line| {
         // Each rendered line is flushed by a placed item. Verify forced and soft wraps:
         // cargo test -p elidex-layout-block fragment_cursor
@@ -408,12 +490,9 @@ pub fn layout_inline_context_fragmented(
     // only after the last one. `do_carrier = !persist_flow` is one bit: no both-true or neither
     // state exists.
     let do_carrier = !persist_flow;
-    let total_block: f32 = packer
-        .line_boxes
-        .iter()
-        .take(effective_line_count)
-        .map(|lb| lb.block_size)
-        .sum();
+    let total_block = packer.line_boxes[..effective_line_count]
+        .last()
+        .map_or(0., |line| line.end);
 
     // The suffix starts at the fragment origin. Clip its tail consistently for
     // page paint, column carriers, CSSOM geometry and positioned descendants.
@@ -480,8 +559,8 @@ pub fn layout_inline_context_fragmented(
     InlineLayoutResult {
         height: total_block,
         static_positions,
-        first_baseline: packer.first_baseline,
-        line_count,
+        first_baseline: packer.first_baseline.filter(|_| effective_line_count > 0),
+        line_count: effective_line_count,
         continuation,
     }
 }

@@ -87,7 +87,7 @@ impl Vm {
                 registrations.retain(|key, id| {
                     key.kind.is_primary()
                     || (key.kind == WrapperKind::Attr && self.inner.attr_states.get(id).is_some_and(|state| {
-                        dom.is_none_or(|dom| dom.world().contains(state.owner))
+                        state.owner().is_some_and(|owner| dom.is_none_or(|dom| dom.world().contains(owner)))
                     }))
                     || matches!(key.kind, WrapperKind::StyleSheet | WrapperKind::RootRuleList)
                     // IDs allocated after binding start at this VM's watermark.
@@ -144,6 +144,9 @@ impl Vm {
                 // (currently `()`); we don't read the result — Drop
                 // on the boxed bridge handles cleanup.
                 hd.dom().clear_mutation_dispatcher();
+                if let Some(document) = hd.document_entity_opt() {
+                    hd.insertions.take(hd.dom_shared(), document, 0);
+                }
                 hd.retire_removed_handlers();
                 // Custom element reactions that have not run are dropped: the
                 // elements listed in the queues, and the reactions on each of

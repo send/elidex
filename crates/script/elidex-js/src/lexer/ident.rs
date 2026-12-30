@@ -42,18 +42,11 @@ impl Lexer<'_> {
 
     /// Skip whitespace and comments, returning true if any line terminators seen.
     pub(super) fn skip_whitespace_and_comments(&mut self) -> bool {
+        let at_start = self.pos == 0;
         // B5: Hashbang comment `#!` at position 0
-        if self.pos == 0 && self.peek() == Some(b'#') && self.peek_at(1) == Some(b'!') {
+        if at_start && self.peek() == Some(b'#') && self.peek_at(1) == Some(b'!') {
             self.pos += 2;
-            while let Some(b) = self.peek() {
-                if b == b'\n' || b == b'\r' {
-                    break;
-                }
-                if self.is_ls_ps() {
-                    break;
-                }
-                self.pos += 1;
-            }
+            self.skip_to_line_end();
         }
 
         let mut saw_newline = false;
@@ -79,7 +72,8 @@ impl Lexer<'_> {
                 }
                 Some(b'/') => {
                     if self.peek_at(1) == Some(b'/') {
-                        self.skip_line_comment();
+                        self.pos += 2;
+                        self.skip_to_line_end();
                     } else if self.peek_at(1) == Some(b'*') {
                         if self.skip_block_comment() {
                             saw_newline = true;
@@ -88,6 +82,7 @@ impl Lexer<'_> {
                         break;
                     }
                 }
+                Some(b'<' | b'-') if self.skip_html_like_comment(at_start || saw_newline) => {}
                 // Multi-byte whitespace: only reached for non-ASCII leading bytes
                 // BOM (UTF-8: EF BB BF)
                 Some(0xEF) if self.peek_at(1) == Some(0xBB) && self.peek_at(2) == Some(0xBF) => {
@@ -113,8 +108,8 @@ impl Lexer<'_> {
         saw_newline
     }
 
-    fn skip_line_comment(&mut self) {
-        self.pos += 2; // skip //
+    /// Skip up to the next line terminator, or to the end of the source.
+    pub(super) fn skip_to_line_end(&mut self) {
         while let Some(b) = self.peek() {
             if b == b'\n' || b == b'\r' {
                 break;

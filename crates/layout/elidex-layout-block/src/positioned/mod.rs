@@ -14,6 +14,7 @@ mod layout;
 
 use std::collections::HashMap;
 
+use elidex_ecs::containing_box::owns_positioned_descendants;
 use elidex_ecs::{EcsDom, Entity};
 use elidex_plugin::{
     ComputedStyle, Dimension, Display, Point, Position, Vector, WritingModeContext,
@@ -26,11 +27,10 @@ pub(crate) use elidex_plugin::Rect;
 
 use crate::{sanitize, try_get_style, MAX_LAYOUT_DEPTH};
 
-pub use column::{column_of, prepare_parents_in_columns, ColumnPart, ColumnPlace};
+pub use column::{column_of, fragment_flow, prepare_parents_in_columns, ColumnPart, ColumnPlace};
 pub(crate) use layout::descendant_shift;
 pub use layout::{
-    containing_box_of, layout_absolutely_positioned, layout_positioned_children,
-    lays_out_fixed_descendants, nodes_inside_containing_box,
+    layout_absolutely_positioned, layout_positioned_children, lays_out_fixed_descendants,
 };
 
 // Re-export constraint types for tests.
@@ -58,21 +58,6 @@ pub fn resolve_offset(dim: &Dimension, containing: f32) -> Option<f32> {
 #[must_use]
 pub fn is_absolutely_positioned(style: &ComputedStyle) -> bool {
     matches!(style.position, Position::Absolute | Position::Fixed)
-}
-
-/// Whether this box owns the positioned descendants collected below it.
-/// Replaced boxes have no participating descendants. CSS Transforms 1
-/// #transformable-element excludes ordinary inline boxes and table columns.
-#[must_use]
-pub fn owns_positioned_descendants(style: &ComputedStyle) -> bool {
-    !matches!(
-        style.display,
-        Display::None
-            | Display::Contents
-            | Display::Inline
-            | Display::TableColumn
-            | Display::TableColumnGroup
-    ) && (style.position != Position::Static || style.has_transform)
 }
 
 /// Build a static-position map for absolutely positioned children.

@@ -335,6 +335,21 @@ pub fn layout_block_inner(
         }
     };
     let replaced_block = replaced.map(block_extent);
+    // HTML §15.5.3: a button establishes a new formatting context for its contents.
+    let is_bfc = matches!(input.item_context, crate::ItemContext::Independent)
+        || establishes_bfc(&style, input.basis.flow.writing_mode)
+        || lays_out_children;
+    let content_frame = input.float_ctx.map(|floats| {
+        // From the physical start, the side `content_x` and `content_y` are
+        // measured from, also in vertical-rl.
+        let left = margin.left + border.left + padding.left;
+        let top = margin.top + border.top + padding.top;
+        if is_horizontal {
+            floats.moved_by(left, top)
+        } else {
+            floats.moved_by(top, left)
+        }
+    });
     let content_block = if let Some(size) = replaced_block.filter(|_| !lays_out_children) {
         size
     } else if children.is_empty() || depth >= MAX_LAYOUT_DEPTH {
@@ -364,17 +379,7 @@ pub fn layout_block_inner(
             offset: Point::new(content_x, content_y),
             font_db,
             depth: depth + 1,
-            float_ctx: input.float_ctx.map(|floats| {
-                // From the physical start, the side `content_x` and `content_y` are
-                // measured from, also in vertical-rl.
-                let left = margin.left + border.left + padding.left;
-                let top = margin.top + border.top + padding.top;
-                if is_horizontal {
-                    floats.moved_by(left, top)
-                } else {
-                    floats.moved_by(top, left)
-                }
-            }),
+            float_ctx: content_frame,
             scroll_limits: input.scroll_limits,
             viewport: input.viewport,
             fragmentainer: child_fragmentainer.as_ref(),
@@ -383,10 +388,6 @@ pub fn layout_block_inner(
             layout_generation: input.layout_generation,
             is_probe: input.is_probe,
         };
-        // HTML §15.5.3: a button establishes a new formatting context for its contents.
-        let is_bfc = matches!(input.item_context, crate::ItemContext::Independent)
-            || establishes_bfc(&style, input.basis.flow.writing_mode)
-            || lays_out_children;
         let mut result = stack_block_children(
             dom,
             &children,
@@ -502,7 +503,7 @@ pub fn layout_block_inner(
                     fragmentation_type: frag.fragmentation_type,
                 });
         let env = crate::LayoutEnv::from_input(input, dispatch);
-        let inline_result = crate::inline::layout_inline_context_fragmented(
+        let inline_result = crate::inline::layout_with_floats(
             dom,
             &children,
             inline_size,
@@ -513,6 +514,7 @@ pub fn layout_block_inner(
             Point::new(content_x, content_y),
             &env,
             inline_frag_constraint.as_ref(),
+            content_frame.filter(|_| !is_bfc),
         );
         static_positions_stash = inline_result.static_positions;
         block_first_baseline = inline_result.first_baseline;
@@ -619,7 +621,8 @@ pub fn layout_block_inner(
     let standalone = root && (!document || input.viewport.is_none());
     if !input.is_probe
         && !matches!(input.item_context, crate::ItemContext::TableCell)
-        && (standalone || (!document && crate::positioned::owns_positioned_descendants(&style)))
+        && (standalone
+            || (!document && elidex_ecs::containing_box::owns_positioned_descendants(&style)))
     {
         let pb = if document {
             Rect::new(

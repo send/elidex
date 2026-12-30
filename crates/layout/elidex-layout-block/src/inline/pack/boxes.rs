@@ -27,18 +27,33 @@ pub struct InlineLineRect {
     pub block_size: f32,
 }
 
-/// Tracks the bounding rectangle of an inline entity across line boxes.
+/// Aligned rectangles in line order, one per occupied line.
+#[derive(Default)]
 pub(in crate::inline) struct EntityBounds {
-    /// Inline-axis start on the first line.
-    pub(super) inline_start: f32,
-    /// Inline-axis end on the last line.
-    pub(super) inline_end: f32,
-    /// Block-axis offset of the first line.
-    pub(super) block_start: f32,
-    /// Block-axis offset + size of the last line.
-    pub(super) block_end: f32,
-    /// Per-line rectangles for `getClientRects()`.
-    pub line_rects: Vec<InlineLineRect>,
+    pub(super) line_rects: Vec<InlineLineRect>,
+}
+
+impl EntityBounds {
+    pub(super) fn truncate_fragment(&mut self, line_count: usize) {
+        self.line_rects
+            .truncate(self.line_rects.partition_point(|r| r.ordinal < line_count));
+    }
+
+    /// Fold only the lines kept in this fragment, before converting to physical axes.
+    fn logical_rect(&self) -> Option<Rect> {
+        let (first, rest) = self.line_rects.split_first()?;
+        let mut start = first.inline_start;
+        let mut end = first.inline_end;
+        let mut top = first.block_start;
+        let mut bottom = top + first.block_size;
+        for line in rest {
+            start = start.min(line.inline_start);
+            end = end.max(line.inline_end);
+            top = top.min(line.block_start);
+            bottom = bottom.max(line.block_start + line.block_size);
+        }
+        Some(Rect::new(start, top, end - start, bottom - top))
+    }
 }
 
 /// Assign `LayoutBox` to inline elements based on their bounding rects.
@@ -77,19 +92,22 @@ pub(in crate::inline) fn assign_inline_layout_boxes(
         {
             continue;
         }
+        let Some(rect) = bounds.logical_rect() else {
+            continue;
+        };
         let (x, y, w, h) = if is_vertical {
             (
-                origin_x + bounds.block_start,
-                origin_y + bounds.inline_start,
-                bounds.block_end - bounds.block_start,
-                bounds.inline_end - bounds.inline_start,
+                origin_x + rect.origin.y,
+                origin_y + rect.origin.x,
+                rect.size.height,
+                rect.size.width,
             )
         } else {
             (
-                origin_x + bounds.inline_start,
-                origin_y + bounds.block_start,
-                bounds.inline_end - bounds.inline_start,
-                bounds.block_end - bounds.block_start,
+                origin_x + rect.origin.x,
+                origin_y + rect.origin.y,
+                rect.size.width,
+                rect.size.height,
             )
         };
         let lb = LayoutBox {
@@ -101,6 +119,7 @@ pub(in crate::inline) fn assign_inline_layout_boxes(
             layout_generation,
         };
         dom.put_output(*entity, lb, placement);
+        dom.put_output(*entity, elidex_ecs::NonAtomicInlineBox, placement);
         if let Some(laid_out) = &mut laid_out {
             laid_out.push(*entity);
         }
@@ -135,5 +154,37 @@ pub(in crate::inline) fn assign_inline_layout_boxes(
         } else {
             dom.take_output::<elidex_plugin::InlineClientRects>(*entity, placement);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fragment_keeps_only_the_first_of_two_lines_at_the_same_offset() {
+        let mut bounds = EntityBounds {
+            line_rects: vec![
+                InlineLineRect {
+                    ordinal: 0,
+                    inline_start: 4.,
+                    inline_end: 9.,
+                    block_start: 12.,
+                    block_size: 0.,
+                },
+                InlineLineRect {
+                    ordinal: 1,
+                    inline_start: 1.,
+                    inline_end: 17.,
+                    block_start: 12.,
+                    block_size: 8.,
+                },
+            ],
+        };
+        assert_eq!(bounds.logical_rect(), Some(Rect::new(1., 12., 16., 8.)));
+        bounds.truncate_fragment(1);
+        assert_eq!(bounds.logical_rect(), Some(Rect::new(4., 12., 5., 0.)));
+        bounds.truncate_fragment(0);
+        assert_eq!(bounds.logical_rect(), None);
     }
 }

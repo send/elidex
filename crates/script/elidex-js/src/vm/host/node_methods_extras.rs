@@ -41,9 +41,17 @@ pub(super) fn native_node_get_owner_document(
     this: JsValue,
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    let Some(entity) = entity_from_this(ctx, this) else {
+    if super::attr_proto::is_attr(ctx, this) {
+        return super::attr_proto::native_attr_get_owner_document(ctx, this, &[]);
+    }
+    // Web IDL §3.7.6. A genuine node can outlive the binding.
+    if !ctx.vm.is_bound()
+        && matches!(this, JsValue::Object(id) if id != ctx.vm.global_object)
+        && super::event_target::this_is_node_wrapper(ctx.vm, this)
+    {
         return Ok(JsValue::Null);
-    };
+    }
+    let entity = require_node_arg(ctx, this, "ownerDocument")?;
     super::dom_bridge::invoke_dom_api(ctx, "ownerDocument.get", entity, &[])
 }
 
@@ -58,6 +66,10 @@ pub(super) fn native_node_is_same_node(
     this: JsValue,
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
+    use super::attr_proto::{attribute_relation, Relation};
+    if let Some(value) = attribute_relation(ctx, this, args, Relation::Same)? {
+        return Ok(value);
+    }
     let Some(self_entity) = entity_from_this(ctx, this) else {
         return Ok(JsValue::Boolean(false));
     };
@@ -79,13 +91,11 @@ pub(super) fn native_node_get_root_node(
     this: JsValue,
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    let Some(entity) = entity_from_this(ctx, this) else {
+    let entity = entity_from_this(ctx, this);
+    if entity.is_none() && !super::attr_proto::is_attr(ctx, this) {
         return Ok(JsValue::Null);
-    };
-    // WebIDL treats a non-object argument as a zero-filled
-    // dictionary — primitive / null / undefined all yield defaults.
-    // Extract `options.composed` at the boundary so the handler sees a
-    // primitive `JsValue::Bool`.
+    }
+    // Web IDL §3.2.17 step 1. Only null and undefined default to an empty dictionary.
     let composed = match args.first().copied() {
         Some(JsValue::Object(opts_id)) => {
             let v = ctx
@@ -93,7 +103,15 @@ pub(super) fn native_node_get_root_node(
                 .get_property_value(opts_id, PropertyKey::String(ctx.vm.well_known.composed))?;
             super::super::coerce::to_boolean(ctx.vm, v)
         }
-        _ => false,
+        None | Some(JsValue::Null | JsValue::Undefined) => false,
+        _ => {
+            return Err(VmError::type_error(
+                "Expected GetRootNodeOptions dictionary",
+            ))
+        }
+    };
+    let Some(entity) = entity else {
+        return Ok(this);
     };
     super::dom_bridge::invoke_dom_api(ctx, "getRootNode", entity, &[JsValue::Boolean(composed)])
 }
@@ -121,10 +139,14 @@ pub(super) fn native_node_compare_document_position(
     this: JsValue,
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
+    use super::attr_proto::{attribute_relation, Relation};
     use elidex_ecs::{
         DOCUMENT_POSITION_DISCONNECTED, DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC,
         DOCUMENT_POSITION_PRECEDING,
     };
+    if let Some(value) = attribute_relation(ctx, this, args, Relation::Position)? {
+        return Ok(value);
+    }
     let Some(self_entity) = entity_from_this(ctx, this) else {
         return Ok(JsValue::Number(f64::from(
             DOCUMENT_POSITION_DISCONNECTED
@@ -152,6 +174,10 @@ pub(super) fn native_node_is_equal_node(
     this: JsValue,
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
+    use super::attr_proto::{attribute_relation, Relation};
+    if let Some(value) = attribute_relation(ctx, this, args, Relation::Equal)? {
+        return Ok(value);
+    }
     let Some(self_entity) = entity_from_this(ctx, this) else {
         return Ok(JsValue::Boolean(false));
     };
@@ -205,6 +231,9 @@ pub(super) fn native_node_clone_node(
     this: JsValue,
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
+    if super::attr_proto::is_attr(ctx, this) {
+        return super::attr_proto::copy_attr(ctx, this, None);
+    }
     let Some(src) = entity_from_this(ctx, this) else {
         return Ok(JsValue::Null);
     };

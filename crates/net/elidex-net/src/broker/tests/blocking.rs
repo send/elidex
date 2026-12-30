@@ -10,7 +10,10 @@ fn blocking_wait_leaves_other_events_in_place() {
     let other = FetchId::next();
     handle.pending.reserve(other);
     responses
-        .send(NetworkToRenderer::FetchResponse(other, Err("other".into())))
+        .send(NetworkToRenderer::FetchResponse(
+            other,
+            Err(crate::broker::FetchFailure::Network("other".into())),
+        ))
         .unwrap();
     responses
         .send(NetworkToRenderer::WebSocketEvent(1, WsEvent::BytesSent(2)))
@@ -30,6 +33,6 @@ fn blocking_wait_leaves_other_events_in_place() {
     assert_eq!(handle.response_rx.len(), 2);
     assert!(handle.buffered.borrow().is_empty());
     assert!(
-        matches!(handle.drain_events().as_slice(), [NetworkToRenderer::FetchResponse(id, Err(e)), NetworkToRenderer::WebSocketEvent(1,_)] if *id==other && e=="other")
+        matches!(handle.drain_events().as_slice(), [NetworkToRenderer::FetchResponse(id, Err(e)), NetworkToRenderer::WebSocketEvent(1,_)] if *id==other && *e == crate::broker::FetchFailure::Network("other".into()))
     );
 }

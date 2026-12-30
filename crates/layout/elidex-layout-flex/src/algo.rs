@@ -141,7 +141,13 @@ pub(crate) fn layout_items_cross(
                 };
                 let placement = ItemPlacement::new(item, ctx, Point::ZERO, EdgeSizes::default());
                 let input = placing_input(item, &placement, ctx, &probe);
-                let outcome = probe.dispatch.layout(dom, item.entity, &input);
+                let outcome = elidex_layout_block::items::layout_item(
+                    dom,
+                    item.entity,
+                    item.text.as_deref(),
+                    &input,
+                    probe.dispatch,
+                );
                 item.first_baseline =
                     baseline::answered_baseline(item.margin_cross_start, &outcome);
                 item.asked_main = Some(item.final_main);
@@ -193,7 +199,13 @@ pub(crate) fn layout_items_cross(
             viewport: env.viewport,
             ..LayoutInput::probe(env, ctx.item_basis(), child_containing)
         };
-        let outcome = env.dispatch.layout(dom, item.entity, &child_input);
+        let outcome = elidex_layout_block::items::layout_item(
+            dom,
+            item.entity,
+            item.text.as_deref(),
+            &child_input,
+            env.dispatch,
+        );
         if read_at_measuring(item, ctx) {
             item.first_baseline = baseline::answered_baseline(item.margin_cross_start, &outcome);
         }
@@ -405,7 +417,13 @@ pub(crate) fn place_items(
         .map(|(item, placement)| {
             (!env.is_probe || item.asked_main.is_none()).then(|| {
                 let input = placing_input(item, placement, ctx, env);
-                env.dispatch.layout(dom, item.entity, &input)
+                elidex_layout_block::items::layout_item(
+                    dom,
+                    item.entity,
+                    item.text.as_deref(),
+                    &input,
+                    env.dispatch,
+                )
             })
         })
         .collect()

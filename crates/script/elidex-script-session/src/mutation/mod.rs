@@ -19,9 +19,9 @@ pub use child_list::{
     convert_arg_source_records,
 };
 mod html_fragment;
-use html_fragment::apply_insert_adjacent_html;
 pub use html_fragment::{
-    apply_set_inner_html, apply_set_outer_html, OuterHtmlError, SetInnerHtmlOptions,
+    apply_insert_adjacent_html, apply_set_inner_html, apply_set_outer_html, resolve_adjacent_site,
+    AdjacentSite, OuterHtmlError, SetInnerHtmlOptions,
 };
 
 /// A buffered DOM mutation recorded by script code.
@@ -235,6 +235,8 @@ pub fn apply_mutation(mutation: &Mutation, dom: &mut EcsDom) -> Vec<MutationReco
             position,
             html,
         } => apply_insert_adjacent_html(dom, *entity, position, html)
+            .ok()
+            .flatten()
             .into_iter()
             .collect(),
         // CSS rule mutations are handled directly by the HostBridge CSSOM layer

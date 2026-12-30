@@ -42,7 +42,9 @@ fn run_turn(state: &mut ContentState, of: Of) {
         Of::Parent => {
             pipeline.pump_host_turn();
         }
-        Of::Frame => run_frame_turn(pipeline),
+        Of::Frame => {
+            run_frame_turn(pipeline);
+        }
     }
 }
 
@@ -58,6 +60,8 @@ fn text_response(at: &url::Url, body: &'static str) -> elidex_net::Response {
         url: at.clone(),
         version: elidex_net::HttpVersion::H1,
         url_list: vec![at.clone()],
+        encoded_size: None,
+        status_message: std::borrow::Cow::Borrowed(&[]),
         is_redirect_tainted: false,
     }
 }
@@ -313,4 +317,291 @@ fn a_retry_source_has_no_unread_document_replies() {
     assert!(Rc::ptr_eq(&source, &retained));
     assert!(!retained.has_events());
     assert!(retained.drain_events().is_empty());
+}
+
+// HTML §4.12.1.1, execute the script element, steps 4, 6 and 8.
+#[test]
+fn parser_script_events_distinguish_a_throw_from_a_failed_fetch() {
+    let (mut state, _browser) = build_test_content_state_with_network("<body>", base(), &mock(&[]));
+    let page = url("https://example.com/scripts");
+    let html = r#"<!doctype html><body>
+        <script>
+            const note = x => document.body.setAttribute('data-log',
+                (document.body.getAttribute('data-log') || '') + x);
+            for (const id of ['ok','bad','empty','invalid']) {
+                const s = document.getElementById(id);
+                for (const type of ['load','error']) {
+                    s.addEventListener(type, () => note(id + type + ':' + (document.currentScript === null) + ';'));
+                }
+            }
+        </script>
+        <script id=ok src="/ok.js"></script>
+        <script id=bad src="/bad.js"></script>
+        <script id=empty src=""></script>
+        <script id=invalid src="http://["></script>
+        <script>note('end;')</script>"#;
+    let resource = |path: &str, status, source| {
+        let at = page.join(path).unwrap();
+        let mut response = text_response(&at, source);
+        response.status = status;
+        response.headers[0].1 = "text/javascript".into();
+        (at, Ok(response))
+    };
+    state.pipeline.network_handle = Rc::new(NetworkHandle::mock_with_responses(vec![
+        (page.clone(), Ok(text_response(&page, html))),
+        resource("/ok.js", 200, "note('ran;'); throw 1"),
+        resource("/bad.js", 404, "note('wrong;')"),
+    ]));
+    send(&mut state, BrowserToContent::Navigate(page));
+    assert_eq!(
+        log(&mut state, Of::Parent).as_deref(),
+        Some("ran;okload:true;baderror:true;end;emptyerror:true;invaliderror:true;")
+    );
+}
+
+#[test]
+fn parser_scripts_continue_after_a_navigation_request() {
+    use elidex_script_session::HostDriver;
+    let html = r"<!doctype html><body>
+        <script>location.assign('/next')</script>
+        <script>document.body.setAttribute('data-log', 'ran')</script>";
+    let (mut state, _browser) = build_test_content_state_with_network(html, base(), &mock(&[]));
+    assert!(state.pipeline.runtime.take_pending_navigation().is_some());
+    assert_eq!(log(&mut state, Of::Parent).as_deref(), Some("ran"));
+}
+
+#[test]
+fn parser_script_srcdoc_preparation_errors_follow_scripts_but_messages_still_settle() {
+    let html = r#"<!doctype html><iframe srcdoc="<!doctype html><body>
+        <script>
+          const note = x => document.body.setAttribute('data-log',
+              (document.body.getAttribute('data-log') || '') + x);
+          const listen = () => note('message;');
+          window.addEventListener('message', listen);
+          window.postMessage(1, '*');
+          for (const id of ['bad', 'empty', 'valid', 'relative']) {
+            document.getElementById(id).addEventListener('error', () => note(id + ';'));
+          }
+        </script>
+        <script id=bad src='http://['></script>
+        <script id=empty src=''></script>
+        <script id=relative src='a.js'></script>
+        <script id=valid src='https://example.com/valid.js'></script>
+        <script>window.removeEventListener('message', listen); note('last;')</script>
+        "></iframe>"#;
+    let (mut state, _browser) = build_test_content_state_with_network(html, base(), &mock(&[]));
+    assert_eq!(
+        log(&mut state, Of::Frame).as_deref(),
+        Some("message;last;bad;empty;")
+    );
+}
+
+#[test]
+fn parser_script_fetch_failure_fires_error_without_an_extra_message_turn() {
+    let (mut state, _browser) = build_test_content_state_with_network("<body>", base(), &mock(&[]));
+    let page = url("https://example.com/scripts");
+    let html = r#"<!doctype html><body>
+        <script>
+          const note = x => document.body.setAttribute('data-log',
+              (document.body.getAttribute('data-log') || '') + x);
+          const listen = e => {
+            note(e.data + ';');
+            if (e.data === 1) window.postMessage(2, '*');
+          };
+          window.addEventListener('message', listen);
+          window.postMessage(1, '*');
+          document.getElementById('bad').addEventListener('error', () => note('error;'));
+        </script>
+        <script id=bad src="/bad.js"></script>
+        <script>window.removeEventListener('message', listen); note('last;')</script>"#;
+    let bad = page.join("/bad.js").unwrap();
+    let mut response = text_response(&bad, "");
+    response.status = 404;
+    state.pipeline.network_handle = Rc::new(NetworkHandle::mock_with_responses(vec![
+        (page.clone(), Ok(text_response(&page, html))),
+        (bad, Ok(response)),
+    ]));
+    send(&mut state, BrowserToContent::Navigate(page));
+    assert_eq!(
+        log(&mut state, Of::Parent).as_deref(),
+        Some("1;error;last;")
+    );
+}
+
+// HTML §4.12.1.1. The parser script records the value before it returns,
+// so executing the inserted source at the next checkpoint is too late.
+#[test]
+fn inserted_inline_script_runs_before_append_returns() {
+    let html = r#"<body><script>
+        const s=document.createElement('script');
+        s.textContent="globalThis.ran=1";
+        document.body.appendChild(s);
+        document.body.setAttribute('data-log',s.isConnected+':'+String(globalThis.ran));
+    </script>"#;
+    let (mut state, _browser) = build_test_content_state_with_network(html, base(), &mock(&[]));
+    assert_eq!(log(&mut state, Of::Parent).as_deref(), Some("true:1"));
+}
+
+fn check_inserted_inline_script(before: &str, body: &str, expected: &str) {
+    let html = format!(
+        r"<!doctype html><body id=page>{before}<script>
+        globalThis.note = x => document.body.setAttribute('data-log',
+            (document.body.getAttribute('data-log') || '') + x + ';');
+        globalThis.make = text => {{
+            const s = document.createElement('script');
+            s.textContent = text;
+            return s;
+        }};
+        {body}
+    </script>"
+    );
+    let (state, _browser) = build_test_content_state_with_network(&html, base(), &mock(&[]));
+    // DOMParser creates another body in the same World.
+    let dom = &state.pipeline.dom;
+    let body = dom.find_by_id(state.pipeline.document, "page").unwrap();
+    let attrs = dom.world().get::<&elidex_ecs::Attributes>(body).unwrap();
+    assert_eq!(
+        attrs.get("data-log").and_then(|v| v.as_scalar()),
+        Some(expected)
+    );
+}
+
+#[test]
+fn inserted_inline_script_keeps_the_outer_stack_and_rechecks_connection() {
+    check_inserted_inline_script(
+        "",
+        r#"
+        const outer = document.currentScript;
+        globalThis.two = make("note('wrong')");
+        globalThis.one = make("note(two.isConnected); two.remove(); note(document.currentScript === one)");
+        document.body.append(one,two);
+        note(document.currentScript === outer);
+        one.remove();
+        document.body.append(one);
+        queueMicrotask(() => note('first'));
+        document.body.append(make("note('a'); document.body.append(make('note(3)')); queueMicrotask(() => note(4))"), make("note('b')"));
+        note('outer');
+    "#,
+        "true;true;true;a;3;b;outer;first;4;",
+    );
+}
+
+#[test]
+fn inserted_inline_script_throws_after_removal_and_restores_the_outer_element() {
+    check_inserted_inline_script(
+        "",
+        r#"
+        const outer = document.currentScript;
+        const s = make("document.currentScript.remove(); note('ran'); throw 1");
+        note(document.body.appendChild(s) === s);
+        note(document.currentScript === outer);
+        const host = document.createElement('div');
+        const shadow = host.attachShadow({mode:'open'});
+        shadow.append(make("note(document.currentScript === null)"));
+        document.body.append(host);
+        shadow.append(make("note(document.currentScript === null)"));
+    "#,
+        "ran;true;true;true;true;",
+    );
+}
+
+#[test]
+fn inserted_inline_script_runs_parent_once_before_descendants() {
+    check_inserted_inline_script(
+        "",
+        r#"
+        const p = make('');
+        document.body.append(p);
+        p.append("note('parent')", make("note('child')"));
+        globalThis.t = make('');
+        t.type = 'x';
+        document.body.append(t);
+        t.append("note('wrong')",make("t.removeAttribute('type'); note('inner')"),document.createComment(''));
+        note('last');
+    "#,
+        "parent;child;inner;last;",
+    );
+}
+
+#[test]
+fn inserted_inline_script_distinguishes_templates_and_inert_fragments() {
+    check_inserted_inline_script(
+        "<template id=t><script>note('clone')</script></template>",
+        r"
+        const t = document.getElementById('t');
+        document.body.append(t.content.cloneNode(true));
+        document.body.append(document.importNode(t.content,true));
+        document.body.append(t.content.firstChild);
+        const div = document.createElement('div');
+        document.body.append(div);
+        div.innerHTML = '<script>note(0)<\/script>';
+        document.body.append(div.firstChild.cloneNode(true),div.firstChild);
+        const d = new DOMParser().parseFromString('<body><script>note(1)<\/script><script><\/script><script type=x>note(3)<\/script>', 'text/html');
+        const [a,b,c] = d.body.childNodes;
+        b.textContent = 'note(2)';
+        c.removeAttribute('type');
+        document.body.append(a,b,c);
+    ",
+        "clone;clone;clone;3;",
+    );
+}
+
+#[test]
+fn inserted_inline_script_runs_before_outer_reactions() {
+    check_inserted_inline_script(
+        "",
+        r#"
+        customElements.define('x-test',class extends HTMLElement {
+            static get observedAttributes() { return ['a'] }
+            connectedCallback() { note(this.id) }
+            attributeChangedCallback() { note('attr') }
+        });
+        globalThis.x = document.createElement('x-test');
+        x.id='x';
+        globalThis.y = document.createElement('x-test');
+        y.id='y';
+        document.body.append(x,make("document.body.append(y);note('after-y')"),make("x.setAttribute('a','1');note('after-x')"));
+        note('outer');
+    "#,
+        "y;after-y;x;attr;after-x;outer;",
+    );
+}
+
+#[test]
+fn inserted_inline_script_filled_while_detached_runs_after_adoption() {
+    check_inserted_inline_script(
+        "",
+        r"
+        const d = new DOMParser().parseFromString('<body><script><\/script>', 'text/html');
+        const s = d.body.firstChild;
+        s.remove();
+        s.textContent = 'note(4)';
+        document.body.append(s);
+    ",
+        "4;",
+    );
+}
+
+// #11-multi-insert-native-runs-scripts-after-the-last. At present a single
+// native observes the final text. DOM §4.2.3 remove step 17 would run the
+// old text after removing the comment in each operation.
+#[test]
+fn inserted_inline_script_currently_observes_only_the_end_of_successive_removals() {
+    check_inserted_inline_script(
+        "",
+        r#"
+        function setup() {
+            const s = make('');
+            s.type = 'x';
+            s.append(document.createComment(''),"note('old')");
+            document.body.append(s);
+            s.removeAttribute('type');
+            return s;
+        }
+        setup().replaceChildren();
+        note('between');
+        setup().textContent = "note('new')";
+    "#,
+        "between;new;",
+    );
 }

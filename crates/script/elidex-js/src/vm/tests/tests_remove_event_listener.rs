@@ -211,12 +211,12 @@ fn remove_does_not_read_once_or_passive_from_options() {
 }
 
 #[test]
-fn remove_with_non_callable_callback_throws_type_error() {
+fn remove_with_numeric_callback_throws_type_error() {
     // Regression: WebIDL `EventListener? callback` accepts null /
-    // undefined as silent no-op, but any other non-callable value
+    // undefined as silent no-op, but a non-nullish primitive
     // (e.g. number) is a conversion failure that throws TypeError.
     // Previously `removeEventListener` silently ignored non-null
-    // non-callable values, masking user bugs.  Now matches
+    // primitive values, masking user bugs.  Now matches
     // `addEventListener`'s validation.
     let mut vm = Vm::new();
     let mut session = SessionCore::new();
@@ -228,7 +228,7 @@ fn remove_with_non_callable_callback_throws_type_error() {
     let result = vm.eval("el.removeEventListener('click', 42);");
     assert!(
         result.is_err(),
-        "non-callable removeEventListener callback must throw TypeError"
+        "numeric removeEventListener callback must throw TypeError"
     );
 
     vm.unbind();

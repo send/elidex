@@ -109,7 +109,7 @@ pub use paged::{
 pub use table::{BorderCollapse, CaptionSide, EmptyCells, TableLayout};
 pub use text::{
     FontStyle, LineHeight, ListStylePosition, ListStyleType, TextAlign, TextDecorationLine,
-    TextDecorationStyle, TextTransform, WhiteSpace,
+    TextDecorationStyle, TextIndent, TextTransform, WhiteSpace,
 };
 pub use writing_mode::{Direction, TextOrientation, UnicodeBidi, WritingMode};
 
@@ -187,6 +187,8 @@ pub struct ComputedStyle {
     pub text_transform: TextTransform,
     /// Text alignment. Initial: `Left`.
     pub text_align: TextAlign,
+    /// Indentation of lines in a block container (CSS Text 3 §8.1).
+    pub text_indent: TextIndent,
     /// White-space handling. Initial: `Normal`.
     pub white_space: WhiteSpace,
     /// List style type. Initial: `Disc`.
@@ -485,6 +487,7 @@ impl Default for ComputedStyle {
             line_height: LineHeight::Normal,
             text_transform: TextTransform::default(),
             text_align: TextAlign::default(),
+            text_indent: TextIndent::default(),
             white_space: WhiteSpace::default(),
             list_style_type: ListStyleType::default(),
             list_style_position: ListStylePosition::default(),

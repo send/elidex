@@ -11,6 +11,7 @@ keywords = ["browser-engine", "script", "html"]
 categories = ["web-programming"]
 
 [dependencies]
+encoding_rs.workspace = true
 elidex-plugin.workspace = true
 elidex-ecs.workspace = true
 elidex-script-session.workspace = true

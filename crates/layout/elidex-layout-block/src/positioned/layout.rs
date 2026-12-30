@@ -5,7 +5,8 @@
 
 use std::collections::HashMap;
 
-use elidex_ecs::{EcsDom, Entity, MAX_ANCESTOR_DEPTH};
+use elidex_ecs::containing_box::{containing_box_around, containing_box_of, contains_position};
+use elidex_ecs::{EcsDom, Entity};
 use elidex_plugin::{Point, Position, Rect, Size, Vector, WritingModeContext};
 
 use crate::{
@@ -110,12 +111,6 @@ pub fn lays_out_fixed_descendants(dom: &EcsDom, entity: Entity, has_viewport: bo
         || try_get_style(dom, entity).is_some_and(|style| style.has_transform)
 }
 
-/// Whether an owner of positioned descendants with this style contains a box with this
-/// `position`: a fixed one only if the owner is transformed (CSS Transforms 1 §2).
-fn contains_position(owner: &elidex_plugin::ComputedStyle, position: Position) -> bool {
-    position != Position::Fixed || owner.has_transform
-}
-
 /// Viewport-fixed boxes follow the static position only on axes with two
 /// auto insets (CSS Position 3 §§2.1, 3.5.3). Match the owner used by layout
 /// until #11-fixed-box-in-positioned-box-ignores-outer-transform is resolved.
@@ -151,60 +146,6 @@ fn containing_box(
     position: Position,
 ) -> Option<(Entity, &elidex_plugin::ComputedStyle)> {
     owner.filter(|(_, style)| contains_position(style, position))
-}
-
-/// The box that contains this absolutely positioned box; `None` for the viewport and the
-/// initial containing block. It is for readers after layout. It goes up the flat tree: an
-/// absolute box is in the first owner of positioned descendants, a fixed one in the first that
-/// is also transformed. Layout uses the same box, but for a fixed box in a positioned box
-/// without a transform: layout places that one against the viewport, also if a box further out
-/// is transformed (`#11-fixed-box-in-positioned-box-ignores-outer-transform`).
-#[must_use]
-pub fn containing_box_of(dom: &EcsDom, entity: Entity) -> Option<Entity> {
-    let position = dom
-        .world()
-        .get::<&elidex_plugin::ComputedStyle>(entity)
-        .ok()?
-        .position;
-    containing_box_around(dom, entity, position)
-}
-
-/// The nodes around `entity`, inside out, that are inside the box of [`containing_box_of`], if
-/// `entity` has this `position`. It goes up only as far as it is read.
-pub fn nodes_inside_containing_box(
-    dom: &EcsDom,
-    entity: Entity,
-    position: Position,
-) -> impl Iterator<Item = Entity> + '_ {
-    nodes_around(dom, entity).take_while(move |&node| !contains_box(dom, node, position))
-}
-
-/// The nearest box around `entity`, not itself, that contains a box with this `position`.
-fn containing_box_around(dom: &EcsDom, entity: Entity, position: Position) -> Option<Entity> {
-    nodes_around(dom, entity).find(|&node| contains_box(dom, node, position))
-}
-
-/// Inverse of [`super::positioned_children`] up to the document (CSS Shadow 1 §4.1).
-/// Only generated siblings stop using their physical parent in BX-3.
-fn nodes_around(dom: &EcsDom, entity: Entity) -> impl Iterator<Item = Entity> + '_ {
-    let parent = |node| {
-        dom.current_assigned_slot(node, false).or_else(|| {
-            let physical = dom.get_parent(node)?;
-            Some(dom.shadow_host(physical).unwrap_or(physical))
-        })
-    };
-    std::iter::successors(parent(entity), move |&node| parent(node))
-        .take(MAX_ANCESTOR_DEPTH)
-        .take_while(|&node| !dom.is_document_root(node))
-}
-
-/// Whether the box of `node` contains a box with this `position` further in.
-fn contains_box(dom: &EcsDom, node: Entity, position: Position) -> bool {
-    let style = dom.world().get::<&elidex_plugin::ComputedStyle>(node);
-    style.is_ok_and(|style| {
-        contains_position(&style, position)
-            && (super::owns_positioned_descendants(&style) || dom.get_parent(node).is_none())
-    })
 }
 
 /// Whether `found`, the answer of [`containing_box_of`] for a box with this `position`, agrees

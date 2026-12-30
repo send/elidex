@@ -1,0 +1,2689 @@
+AbortController .name --C string "AbortController"
+AbortController .prototype --- AbortController.prototype
+AbortController 0 parent Function.prototype
+AbortController 1 length absent
+AbortController 2 class string absent
+AbortController 3 shape ConstructorOnly
+AbortController.prototype .abort W-C function "abort" absent
+AbortController.prototype .constructor W-C AbortController
+AbortController.prototype 0 parent Object.prototype
+AbortController.prototype 1 length absent
+AbortController.prototype 2 class string absent
+AbortSignal .abort W-C function "abort" absent
+AbortSignal .any W-C function "any" absent
+AbortSignal .name --C string "AbortSignal"
+AbortSignal .prototype --- AbortSignal.prototype
+AbortSignal .timeout W-C function "timeout" absent
+AbortSignal 0 parent Function.prototype
+AbortSignal 1 length absent
+AbortSignal 2 class string absent
+AbortSignal 3 shape IllegalConstructor
+AbortSignal.prototype .aborted aEC get "get aborted" absent
+AbortSignal.prototype .constructor W-C AbortSignal
+AbortSignal.prototype .onabort aEC get "get onabort" absent, set "set onabort" absent
+AbortSignal.prototype .reason aEC get "get reason" absent
+AbortSignal.prototype .throwIfAborted W-C function "throwIfAborted" absent
+AbortSignal.prototype 0 parent EventTarget.prototype
+AbortSignal.prototype 1 length absent
+AbortSignal.prototype 2 class string absent
+AnimationEvent .name --C string "AnimationEvent"
+AnimationEvent .prototype --- AnimationEvent.prototype
+AnimationEvent 0 parent Function.prototype
+AnimationEvent 1 length absent
+AnimationEvent 2 class string absent
+AnimationEvent 3 shape ConstructorOnly
+AnimationEvent.prototype .animationName aEC get "get animationName" absent
+AnimationEvent.prototype .constructor W-C AnimationEvent
+AnimationEvent.prototype .elapsedTime aEC get "get elapsedTime" absent
+AnimationEvent.prototype .pseudoElement aEC get "get pseudoElement" absent
+AnimationEvent.prototype 0 parent Event.prototype
+AnimationEvent.prototype 1 length absent
+AnimationEvent.prototype 2 class string absent
+Attr.prototype .localName aEC get "get localName" absent
+Attr.prototype .name aEC get "get name" absent
+Attr.prototype .namespaceURI aEC get "get namespaceURI" absent
+Attr.prototype .ownerElement aEC get "get ownerElement" absent
+Attr.prototype .prefix aEC get "get prefix" absent
+Attr.prototype .specified aEC get "get specified" absent
+Attr.prototype .value aEC get "get value" absent, set "set value" absent
+Attr.prototype 0 parent Object.prototype
+Attr.prototype 1 length absent
+Attr.prototype 2 class string absent
+BeforeUnloadEvent .name --C string "BeforeUnloadEvent"
+BeforeUnloadEvent .prototype --- BeforeUnloadEvent.prototype
+BeforeUnloadEvent 0 parent Function.prototype
+BeforeUnloadEvent 1 length absent
+BeforeUnloadEvent 2 class string absent
+BeforeUnloadEvent 3 shape IllegalConstructor
+BeforeUnloadEvent.prototype .constructor W-C BeforeUnloadEvent
+BeforeUnloadEvent.prototype .returnValue aEC get "get returnValue" absent, set "set returnValue" absent
+BeforeUnloadEvent.prototype 0 parent Event.prototype
+BeforeUnloadEvent.prototype 1 length absent
+BeforeUnloadEvent.prototype 2 class string absent
+Blob .name --C string "Blob"
+Blob .prototype --- Blob.prototype
+Blob 0 parent Function.prototype
+Blob 1 length absent
+Blob 2 class string absent
+Blob 3 shape ConstructorOnly
+Blob.prototype .arrayBuffer W-C function "arrayBuffer" absent
+Blob.prototype .constructor W-C Blob
+Blob.prototype .size aEC get "get size" absent
+Blob.prototype .slice W-C function "slice" absent
+Blob.prototype .stream W-C function "stream" absent
+Blob.prototype .text W-C function "text" absent
+Blob.prototype .type aEC get "get type" absent
+Blob.prototype 0 parent Object.prototype
+Blob.prototype 1 length absent
+Blob.prototype 2 class string absent
+ByteLengthQueuingStrategy .name --C string "ByteLengthQueuingStrategy"
+ByteLengthQueuingStrategy .prototype --- ByteLengthQueuingStrategy.prototype
+ByteLengthQueuingStrategy 0 parent Function.prototype
+ByteLengthQueuingStrategy 1 length absent
+ByteLengthQueuingStrategy 2 class string absent
+ByteLengthQueuingStrategy 3 shape ConstructorOnly
+ByteLengthQueuingStrategy.prototype .constructor W-C ByteLengthQueuingStrategy
+ByteLengthQueuingStrategy.prototype .size W-C function "size" absent
+ByteLengthQueuingStrategy.prototype 0 parent Object.prototype
+ByteLengthQueuingStrategy.prototype 1 length absent
+ByteLengthQueuingStrategy.prototype 2 class string absent
+CDATASection.prototype .@@toStringTag --C string "CDATASection"
+CDATASection.prototype 0 parent Text.prototype
+CDATASection.prototype 1 length absent
+CDATASection.prototype 2 class string "CDATASection"
+CSSStyleDeclaration.prototype not made
+CSSStyleSheet.prototype not made
+Cache .name --C string "Cache"
+Cache .prototype --- Cache.prototype
+Cache 0 parent Function.prototype
+Cache 1 length absent
+Cache 2 class string absent
+Cache 3 shape IllegalConstructor
+Cache.prototype .constructor W-C Cache
+Cache.prototype .delete W-C function "delete" absent
+Cache.prototype .keys W-C function "keys" absent
+Cache.prototype .match W-C function "match" absent
+Cache.prototype .matchAll W-C function "matchAll" absent
+Cache.prototype .put W-C function "put" absent
+Cache.prototype 0 parent Object.prototype
+Cache.prototype 1 length absent
+Cache.prototype 2 class string absent
+CacheStorage .name --C string "CacheStorage"
+CacheStorage .prototype --- CacheStorage.prototype
+CacheStorage 0 parent Function.prototype
+CacheStorage 1 length absent
+CacheStorage 2 class string absent
+CacheStorage 3 shape IllegalConstructor
+CacheStorage.prototype .constructor W-C CacheStorage
+CacheStorage.prototype .delete W-C function "delete" absent
+CacheStorage.prototype .has W-C function "has" absent
+CacheStorage.prototype .keys W-C function "keys" absent
+CacheStorage.prototype .match W-C function "match" absent
+CacheStorage.prototype .open W-C function "open" absent
+CacheStorage.prototype 0 parent Object.prototype
+CacheStorage.prototype 1 length absent
+CacheStorage.prototype 2 class string absent
+CanvasRenderingContext2D .name --C string "CanvasRenderingContext2D"
+CanvasRenderingContext2D .prototype --- CanvasRenderingContext2D.prototype
+CanvasRenderingContext2D 0 parent Function.prototype
+CanvasRenderingContext2D 1 length absent
+CanvasRenderingContext2D 2 class string absent
+CanvasRenderingContext2D 3 shape IllegalConstructor
+CanvasRenderingContext2D.prototype .arc W-C function "arc" absent
+CanvasRenderingContext2D.prototype .beginPath W-C function "beginPath" absent
+CanvasRenderingContext2D.prototype .canvas aEC get "get canvas" absent
+CanvasRenderingContext2D.prototype .clearRect W-C function "clearRect" absent
+CanvasRenderingContext2D.prototype .closePath W-C function "closePath" absent
+CanvasRenderingContext2D.prototype .constructor W-C CanvasRenderingContext2D
+CanvasRenderingContext2D.prototype .createImageData W-C function "createImageData" absent
+CanvasRenderingContext2D.prototype .fill W-C function "fill" absent
+CanvasRenderingContext2D.prototype .fillRect W-C function "fillRect" absent
+CanvasRenderingContext2D.prototype .fillStyle aEC get "get fillStyle" absent, set "set fillStyle" absent
+CanvasRenderingContext2D.prototype .getImageData W-C function "getImageData" absent
+CanvasRenderingContext2D.prototype .globalAlpha aEC get "get globalAlpha" absent, set "set globalAlpha" absent
+CanvasRenderingContext2D.prototype .lineTo W-C function "lineTo" absent
+CanvasRenderingContext2D.prototype .lineWidth aEC get "get lineWidth" absent, set "set lineWidth" absent
+CanvasRenderingContext2D.prototype .measureText W-C function "measureText" absent
+CanvasRenderingContext2D.prototype .moveTo W-C function "moveTo" absent
+CanvasRenderingContext2D.prototype .putImageData W-C function "putImageData" absent
+CanvasRenderingContext2D.prototype .rect W-C function "rect" absent
+CanvasRenderingContext2D.prototype .restore W-C function "restore" absent
+CanvasRenderingContext2D.prototype .rotate W-C function "rotate" absent
+CanvasRenderingContext2D.prototype .save W-C function "save" absent
+CanvasRenderingContext2D.prototype .scale W-C function "scale" absent
+CanvasRenderingContext2D.prototype .stroke W-C function "stroke" absent
+CanvasRenderingContext2D.prototype .strokeRect W-C function "strokeRect" absent
+CanvasRenderingContext2D.prototype .strokeStyle aEC get "get strokeStyle" absent, set "set strokeStyle" absent
+CanvasRenderingContext2D.prototype .translate W-C function "translate" absent
+CanvasRenderingContext2D.prototype 0 parent Object.prototype
+CanvasRenderingContext2D.prototype 1 length absent
+CanvasRenderingContext2D.prototype 2 class string absent
+CharacterData.prototype .after W-C function "after" absent
+CharacterData.prototype .appendData W-C function "appendData" absent
+CharacterData.prototype .before W-C function "before" absent
+CharacterData.prototype .data aEC get "get data" absent, set "set data" absent
+CharacterData.prototype .deleteData W-C function "deleteData" absent
+CharacterData.prototype .insertData W-C function "insertData" absent
+CharacterData.prototype .length aEC get "get length" absent
+CharacterData.prototype .nextElementSibling aEC get "get nextElementSibling" absent
+CharacterData.prototype .previousElementSibling aEC get "get previousElementSibling" absent
+CharacterData.prototype .remove W-C function "remove" absent
+CharacterData.prototype .replaceData W-C function "replaceData" absent
+CharacterData.prototype .replaceWith W-C function "replaceWith" absent
+CharacterData.prototype .substringData W-C function "substringData" absent
+CharacterData.prototype 0 parent Node.prototype
+CharacterData.prototype 1 length accessor
+CharacterData.prototype 2 class string absent
+Client .name --C string "Client"
+Client .prototype --- Client.prototype
+Client 0 parent Function.prototype
+Client 1 length absent
+Client 2 class string absent
+Client 3 shape IllegalConstructor
+Client.prototype .constructor W-C Client
+Client.prototype .postMessage W-C function "postMessage" absent
+Client.prototype 0 parent Object.prototype
+Client.prototype 1 length absent
+Client.prototype 2 class string absent
+Clients .name --C string "Clients"
+Clients .prototype --- Clients.prototype
+Clients 0 parent Function.prototype
+Clients 1 length absent
+Clients 2 class string absent
+Clients 3 shape IllegalConstructor
+Clients.prototype .claim W-C function "claim" absent
+Clients.prototype .constructor W-C Clients
+Clients.prototype .get W-C function "get" absent
+Clients.prototype .matchAll W-C function "matchAll" absent
+Clients.prototype 0 parent Object.prototype
+Clients.prototype 1 length absent
+Clients.prototype 2 class string absent
+ClipboardEvent .name --C string "ClipboardEvent"
+ClipboardEvent .prototype --- ClipboardEvent.prototype
+ClipboardEvent 0 parent Function.prototype
+ClipboardEvent 1 length absent
+ClipboardEvent 2 class string absent
+ClipboardEvent 3 shape ConstructorOnly
+ClipboardEvent.prototype .clipboardData aEC get "get clipboardData" absent
+ClipboardEvent.prototype .constructor W-C ClipboardEvent
+ClipboardEvent.prototype 0 parent Event.prototype
+ClipboardEvent.prototype 1 length absent
+ClipboardEvent.prototype 2 class string absent
+CloseEvent .name --C string "CloseEvent"
+CloseEvent .prototype --- CloseEvent.prototype
+CloseEvent 0 parent Function.prototype
+CloseEvent 1 length absent
+CloseEvent 2 class string absent
+CloseEvent 3 shape ConstructorOnly
+CloseEvent.prototype .code aEC get "get code" absent
+CloseEvent.prototype .constructor W-C CloseEvent
+CloseEvent.prototype .reason aEC get "get reason" absent
+CloseEvent.prototype .wasClean aEC get "get wasClean" absent
+CloseEvent.prototype 0 parent Event.prototype
+CloseEvent.prototype 1 length absent
+CloseEvent.prototype 2 class string absent
+CompositionEvent .name --C string "CompositionEvent"
+CompositionEvent .prototype --- CompositionEvent.prototype
+CompositionEvent 0 parent Function.prototype
+CompositionEvent 1 length absent
+CompositionEvent 2 class string absent
+CompositionEvent 3 shape ConstructorOnly
+CompositionEvent.prototype .constructor W-C CompositionEvent
+CompositionEvent.prototype .data aEC get "get data" absent
+CompositionEvent.prototype 0 parent UIEvent.prototype
+CompositionEvent.prototype 1 length absent
+CompositionEvent.prototype 2 class string absent
+CountQueuingStrategy .name --C string "CountQueuingStrategy"
+CountQueuingStrategy .prototype --- CountQueuingStrategy.prototype
+CountQueuingStrategy 0 parent Function.prototype
+CountQueuingStrategy 1 length absent
+CountQueuingStrategy 2 class string absent
+CountQueuingStrategy 3 shape ConstructorOnly
+CountQueuingStrategy.prototype .constructor W-C CountQueuingStrategy
+CountQueuingStrategy.prototype .size W-C function "size" absent
+CountQueuingStrategy.prototype 0 parent Object.prototype
+CountQueuingStrategy.prototype 1 length absent
+CountQueuingStrategy.prototype 2 class string absent
+Crypto .name --C string "Crypto"
+Crypto .prototype --- Crypto.prototype
+Crypto 0 parent Function.prototype
+Crypto 1 length absent
+Crypto 2 class string absent
+Crypto 3 shape IllegalConstructor
+Crypto.prototype .constructor W-C Crypto
+Crypto.prototype .getRandomValues W-C function "getRandomValues" absent
+Crypto.prototype .randomUUID W-C function "randomUUID" absent
+Crypto.prototype .subtle aEC get "get subtle" absent
+Crypto.prototype 0 parent Object.prototype
+Crypto.prototype 1 length absent
+Crypto.prototype 2 class string absent
+CryptoKey .name --C string "CryptoKey"
+CryptoKey .prototype --- CryptoKey.prototype
+CryptoKey 0 parent Function.prototype
+CryptoKey 1 length absent
+CryptoKey 2 class string absent
+CryptoKey 3 shape IllegalConstructor
+CryptoKey.prototype .algorithm aEC get "get algorithm" absent
+CryptoKey.prototype .constructor W-C CryptoKey
+CryptoKey.prototype .extractable aEC get "get extractable" absent
+CryptoKey.prototype .type aEC get "get type" absent
+CryptoKey.prototype .usages aEC get "get usages" absent
+CryptoKey.prototype 0 parent Object.prototype
+CryptoKey.prototype 1 length absent
+CryptoKey.prototype 2 class string absent
+CustomEvent .name --C string "CustomEvent"
+CustomEvent .prototype --- CustomEvent.prototype
+CustomEvent 0 parent Function.prototype
+CustomEvent 1 length absent
+CustomEvent 2 class string absent
+CustomEvent 3 shape ConstructorOnly
+CustomEvent.prototype .constructor W-C CustomEvent
+CustomEvent.prototype .detail aEC get "get detail" absent
+CustomEvent.prototype 0 parent Event.prototype
+CustomEvent.prototype 1 length absent
+CustomEvent.prototype 2 class string absent
+DOMException .name --C string "DOMException"
+DOMException .prototype --- DOMException.prototype
+DOMException 0 parent Function.prototype
+DOMException 1 length absent
+DOMException 2 class string absent
+DOMException 3 shape ConstructorOnly
+DOMException.prototype .@@toStringTag --C string "DOMException"
+DOMException.prototype .code aEC get "get code" absent
+DOMException.prototype .constructor W-C DOMException
+DOMException.prototype .message aEC get "get message" absent
+DOMException.prototype .name aEC get "get name" absent
+DOMException.prototype 0 parent Error.prototype
+DOMException.prototype 1 length absent
+DOMException.prototype 2 class string "DOMException"
+DOMRect .fromRect W-C function "fromRect" absent
+DOMRect .name --C string "DOMRect"
+DOMRect .prototype --- DOMRect.prototype
+DOMRect 0 parent DOMRectReadOnly
+DOMRect 1 length absent
+DOMRect 2 class string absent
+DOMRect 3 shape ConstructorOnly
+DOMRect.prototype .constructor W-C DOMRect
+DOMRect.prototype .height aEC get "get height" absent, set "set height" absent
+DOMRect.prototype .width aEC get "get width" absent, set "set width" absent
+DOMRect.prototype .x aEC get "get x" absent, set "set x" absent
+DOMRect.prototype .y aEC get "get y" absent, set "set y" absent
+DOMRect.prototype 0 parent DOMRectReadOnly.prototype
+DOMRect.prototype 1 length absent
+DOMRect.prototype 2 class string absent
+DOMRectReadOnly .fromRect W-C function "fromRect" absent
+DOMRectReadOnly .name --C string "DOMRectReadOnly"
+DOMRectReadOnly .prototype --- DOMRectReadOnly.prototype
+DOMRectReadOnly 0 parent Function.prototype
+DOMRectReadOnly 1 length absent
+DOMRectReadOnly 2 class string absent
+DOMRectReadOnly 3 shape ConstructorOnly
+DOMRectReadOnly.prototype .bottom aEC get "get bottom" absent
+DOMRectReadOnly.prototype .constructor W-C DOMRectReadOnly
+DOMRectReadOnly.prototype .height aEC get "get height" absent
+DOMRectReadOnly.prototype .left aEC get "get left" absent
+DOMRectReadOnly.prototype .right aEC get "get right" absent
+DOMRectReadOnly.prototype .toJSON W-C function "toJSON" absent
+DOMRectReadOnly.prototype .top aEC get "get top" absent
+DOMRectReadOnly.prototype .width aEC get "get width" absent
+DOMRectReadOnly.prototype .x aEC get "get x" absent
+DOMRectReadOnly.prototype .y aEC get "get y" absent
+DOMRectReadOnly.prototype 0 parent Object.prototype
+DOMRectReadOnly.prototype 1 length absent
+DOMRectReadOnly.prototype 2 class string absent
+DOMStringList .name --C string "DOMStringList"
+DOMStringList .prototype --- DOMStringList.prototype
+DOMStringList 0 parent Function.prototype
+DOMStringList 1 length absent
+DOMStringList 2 class string absent
+DOMStringList 3 shape IllegalConstructor
+DOMStringList.prototype .@@iterator W-C function "[Symbol.iterator]" absent
+DOMStringList.prototype .constructor W-C DOMStringList
+DOMStringList.prototype .contains W-C function "contains" absent
+DOMStringList.prototype .item W-C function "item" absent
+DOMStringList.prototype .length aEC get "get length" absent
+DOMStringList.prototype 0 parent Object.prototype
+DOMStringList.prototype 1 length accessor
+DOMStringList.prototype 2 class string absent
+DOMStringMap.prototype 0 parent Object.prototype
+DOMStringMap.prototype 1 length absent
+DOMStringMap.prototype 2 class string absent
+DOMTokenList.prototype .@@iterator W-C function "[Symbol.iterator]" absent
+DOMTokenList.prototype .add W-C function "add" absent
+DOMTokenList.prototype .contains W-C function "contains" absent
+DOMTokenList.prototype .item W-C function "item" absent
+DOMTokenList.prototype .length aEC get "get length" absent
+DOMTokenList.prototype .remove W-C function "remove" absent
+DOMTokenList.prototype .replace W-C function "replace" absent
+DOMTokenList.prototype .supports W-C function "supports" absent
+DOMTokenList.prototype .toString W-C function "toString" absent
+DOMTokenList.prototype .toggle W-C function "toggle" absent
+DOMTokenList.prototype .value aEC get "get value" absent, set "set value" absent
+DOMTokenList.prototype 0 parent Object.prototype
+DOMTokenList.prototype 1 length accessor
+DOMTokenList.prototype 2 class string absent
+DataTransfer .name --C string "DataTransfer"
+DataTransfer .prototype --- DataTransfer.prototype
+DataTransfer 0 parent Function.prototype
+DataTransfer 1 length absent
+DataTransfer 2 class string absent
+DataTransfer 3 shape ConstructorOnly
+DataTransfer.prototype .clearData W-C function "clearData" absent
+DataTransfer.prototype .constructor W-C DataTransfer
+DataTransfer.prototype .dropEffect aEC get "get dropEffect" absent, set "set dropEffect" absent
+DataTransfer.prototype .effectAllowed aEC get "get effectAllowed" absent, set "set effectAllowed" absent
+DataTransfer.prototype .files aEC get "get files" absent
+DataTransfer.prototype .getData W-C function "getData" absent
+DataTransfer.prototype .items aEC get "get items" absent
+DataTransfer.prototype .setData W-C function "setData" absent
+DataTransfer.prototype .setDragImage W-C function "setDragImage" absent
+DataTransfer.prototype .types aEC get "get types" absent
+DataTransfer.prototype 0 parent Object.prototype
+DataTransfer.prototype 1 length absent
+DataTransfer.prototype 2 class string absent
+DataTransferItem .name --C string "DataTransferItem"
+DataTransferItem .prototype --- DataTransferItem.prototype
+DataTransferItem 0 parent Function.prototype
+DataTransferItem 1 length absent
+DataTransferItem 2 class string absent
+DataTransferItem 3 shape IllegalConstructor
+DataTransferItem.prototype .constructor W-C DataTransferItem
+DataTransferItem.prototype .getAsFile W-C function "getAsFile" absent
+DataTransferItem.prototype .getAsString W-C function "getAsString" absent
+DataTransferItem.prototype .kind aEC get "get kind" absent
+DataTransferItem.prototype .type aEC get "get type" absent
+DataTransferItem.prototype 0 parent Object.prototype
+DataTransferItem.prototype 1 length absent
+DataTransferItem.prototype 2 class string absent
+DataTransferItemList .name --C string "DataTransferItemList"
+DataTransferItemList .prototype --- DataTransferItemList.prototype
+DataTransferItemList 0 parent Function.prototype
+DataTransferItemList 1 length absent
+DataTransferItemList 2 class string absent
+DataTransferItemList 3 shape IllegalConstructor
+DataTransferItemList.prototype .@@iterator W-C function is DOMStringList.prototype .@@iterator
+DataTransferItemList.prototype .add W-C function "add" absent
+DataTransferItemList.prototype .clear W-C function "clear" absent
+DataTransferItemList.prototype .constructor W-C DataTransferItemList
+DataTransferItemList.prototype .length aEC get "get length" absent
+DataTransferItemList.prototype .remove W-C function "remove" absent
+DataTransferItemList.prototype 0 parent Object.prototype
+DataTransferItemList.prototype 1 length accessor
+DataTransferItemList.prototype 2 class string absent
+DedicatedWorkerGlobalScope.prototype not made
+Document.prototype not made
+DocumentFragment.prototype .append W-C function "append" absent
+DocumentFragment.prototype .childElementCount aEC get "get childElementCount" absent
+DocumentFragment.prototype .children aEC get "get children" absent
+DocumentFragment.prototype .firstElementChild aEC get "get firstElementChild" absent
+DocumentFragment.prototype .getElementById W-C function "getElementById" absent
+DocumentFragment.prototype .lastElementChild aEC get "get lastElementChild" absent
+DocumentFragment.prototype .prepend W-C function "prepend" absent
+DocumentFragment.prototype .querySelector W-C function "querySelector" absent
+DocumentFragment.prototype .querySelectorAll W-C function "querySelectorAll" absent
+DocumentFragment.prototype .replaceChildren W-C function "replaceChildren" absent
+DocumentFragment.prototype 0 parent Node.prototype
+DocumentFragment.prototype 1 length absent
+DocumentFragment.prototype 2 class string absent
+DocumentType.prototype .after W-C function "after" absent
+DocumentType.prototype .before W-C function "before" absent
+DocumentType.prototype .name aEC get "get name" absent
+DocumentType.prototype .publicId aEC get "get publicId" absent
+DocumentType.prototype .remove W-C function "remove" absent
+DocumentType.prototype .replaceWith W-C function "replaceWith" absent
+DocumentType.prototype .systemId aEC get "get systemId" absent
+DocumentType.prototype 0 parent Node.prototype
+DocumentType.prototype 1 length absent
+DocumentType.prototype 2 class string absent
+DragEvent .name --C string "DragEvent"
+DragEvent .prototype --- DragEvent.prototype
+DragEvent 0 parent Function.prototype
+DragEvent 1 length absent
+DragEvent 2 class string absent
+DragEvent 3 shape ConstructorOnly
+DragEvent.prototype .constructor W-C DragEvent
+DragEvent.prototype .dataTransfer aEC get "get dataTransfer" absent
+DragEvent.prototype 0 parent MouseEvent.prototype
+DragEvent.prototype 1 length absent
+DragEvent.prototype 2 class string absent
+Element.prototype .after W-C function "after" absent
+Element.prototype .append W-C function "append" absent
+Element.prototype .assignedSlot aEC get "get assignedSlot" absent
+Element.prototype .attachShadow W-C function "attachShadow" absent
+Element.prototype .attributes aEC get "get attributes" absent
+Element.prototype .before W-C function "before" absent
+Element.prototype .childElementCount aEC get "get childElementCount" absent
+Element.prototype .children aEC get "get children" absent
+Element.prototype .classList aEC get "get classList" absent, set "set classList" absent
+Element.prototype .className aEC get "get className" absent, set "set className" absent
+Element.prototype .clientHeight aEC get "get clientHeight" absent
+Element.prototype .clientLeft aEC get "get clientLeft" absent
+Element.prototype .clientTop aEC get "get clientTop" absent
+Element.prototype .clientWidth aEC get "get clientWidth" absent
+Element.prototype .closest W-C function "closest" absent
+Element.prototype .firstElementChild aEC get "get firstElementChild" absent
+Element.prototype .getAttribute W-C function "getAttribute" absent
+Element.prototype .getAttributeNames W-C function "getAttributeNames" absent
+Element.prototype .getAttributeNode W-C function "getAttributeNode" absent
+Element.prototype .getElementsByClassName W-C function "getElementsByClassName" absent
+Element.prototype .getElementsByTagName W-C function "getElementsByTagName" absent
+Element.prototype .getHTML W-C function "getHTML" absent
+Element.prototype .hasAttribute W-C function "hasAttribute" absent
+Element.prototype .id aEC get "get id" absent, set "set id" absent
+Element.prototype .innerHTML aEC get "get innerHTML" absent, set "set innerHTML" absent
+Element.prototype .insertAdjacentElement W-C function "insertAdjacentElement" absent
+Element.prototype .insertAdjacentText W-C function "insertAdjacentText" absent
+Element.prototype .lastElementChild aEC get "get lastElementChild" absent
+Element.prototype .matches W-C function "matches" absent
+Element.prototype .nextElementSibling aEC get "get nextElementSibling" absent
+Element.prototype .outerHTML aEC get "get outerHTML" absent, set "set outerHTML" absent
+Element.prototype .prepend W-C function "prepend" absent
+Element.prototype .previousElementSibling aEC get "get previousElementSibling" absent
+Element.prototype .querySelector W-C function "querySelector" absent
+Element.prototype .querySelectorAll W-C function "querySelectorAll" absent
+Element.prototype .remove W-C function "remove" absent
+Element.prototype .removeAttribute W-C function "removeAttribute" absent
+Element.prototype .removeAttributeNode W-C function "removeAttributeNode" absent
+Element.prototype .replaceChildren W-C function "replaceChildren" absent
+Element.prototype .replaceWith W-C function "replaceWith" absent
+Element.prototype .setAttribute W-C function "setAttribute" absent
+Element.prototype .setAttributeNode W-C function "setAttributeNode" absent
+Element.prototype .setAttributeNodeNS W-C function "setAttributeNodeNS" absent
+Element.prototype .setHTMLUnsafe W-C function "setHTMLUnsafe" absent
+Element.prototype .shadowRoot aEC get "get shadowRoot" absent
+Element.prototype .tagName aEC get "get tagName" absent
+Element.prototype .toggleAttribute W-C function "toggleAttribute" absent
+Element.prototype 0 parent Node.prototype
+Element.prototype 1 length absent
+Element.prototype 2 class string absent
+ErrorEvent .name --C string "ErrorEvent"
+ErrorEvent .prototype --- ErrorEvent.prototype
+ErrorEvent 0 parent Function.prototype
+ErrorEvent 1 length absent
+ErrorEvent 2 class string absent
+ErrorEvent 3 shape ConstructorOnly
+ErrorEvent.prototype .colno aEC get "get colno" absent
+ErrorEvent.prototype .constructor W-C ErrorEvent
+ErrorEvent.prototype .error aEC get "get error" absent
+ErrorEvent.prototype .filename aEC get "get filename" absent
+ErrorEvent.prototype .lineno aEC get "get lineno" absent
+ErrorEvent.prototype .message aEC get "get message" absent
+ErrorEvent.prototype 0 parent Event.prototype
+ErrorEvent.prototype 1 length absent
+ErrorEvent.prototype 2 class string absent
+Event .name --C string "Event"
+Event .prototype --- Event.prototype
+Event 0 parent Function.prototype
+Event 1 length absent
+Event 2 class string absent
+Event 3 shape ConstructorOnly
+Event.prototype .bubbles aEC get "get bubbles" absent
+Event.prototype .cancelable aEC get "get cancelable" absent
+Event.prototype .composed aEC get "get composed" absent
+Event.prototype .composedPath W-C function "composedPath" absent
+Event.prototype .constructor W-C Event
+Event.prototype .currentTarget aEC get "get currentTarget" absent
+Event.prototype .defaultPrevented aEC get "get defaultPrevented" absent
+Event.prototype .eventPhase aEC get "get eventPhase" absent
+Event.prototype .preventDefault W-C function "preventDefault" absent
+Event.prototype .srcElement aEC get "get srcElement" absent
+Event.prototype .stopImmediatePropagation W-C function "stopImmediatePropagation" absent
+Event.prototype .stopPropagation W-C function "stopPropagation" absent
+Event.prototype .target aEC get "get target" absent
+Event.prototype .timeStamp aEC get "get timeStamp" absent
+Event.prototype .type aEC get "get type" absent
+Event.prototype 0 parent Object.prototype
+Event.prototype 1 length absent
+Event.prototype 2 class string absent
+EventSource .CLOSED --- number 2
+EventSource .CONNECTING --- number 0
+EventSource .OPEN --- number 1
+EventSource .name --C string "EventSource"
+EventSource .prototype --- EventSource.prototype
+EventSource 0 parent Function.prototype
+EventSource 1 length absent
+EventSource 2 class string absent
+EventSource 3 shape ConstructorOnly
+EventSource.prototype .CLOSED --- number 2
+EventSource.prototype .CONNECTING --- number 0
+EventSource.prototype .OPEN --- number 1
+EventSource.prototype .close W-C function "close" absent
+EventSource.prototype .constructor W-C EventSource
+EventSource.prototype .onerror aEC get "get onerror" absent, set "set onerror" absent
+EventSource.prototype .onmessage aEC get "get onmessage" absent, set "set onmessage" absent
+EventSource.prototype .onopen aEC get "get onopen" absent, set "set onopen" absent
+EventSource.prototype .readyState aEC get "get readyState" absent
+EventSource.prototype .url aEC get "get url" absent
+EventSource.prototype .withCredentials aEC get "get withCredentials" absent
+EventSource.prototype 0 parent EventTarget.prototype
+EventSource.prototype 1 length absent
+EventSource.prototype 2 class string absent
+EventTarget .length --C number 0
+EventTarget .name --C string "EventTarget"
+EventTarget .prototype --- EventTarget.prototype
+EventTarget 0 parent Function.prototype
+EventTarget 1 length 0
+EventTarget 2 class string absent
+EventTarget 3 shape ConstructorOnly
+EventTarget.prototype .addEventListener W-C function "addEventListener" absent
+EventTarget.prototype .constructor W-C EventTarget
+EventTarget.prototype .dispatchEvent W-C function "dispatchEvent" absent
+EventTarget.prototype .removeEventListener W-C function "removeEventListener" absent
+EventTarget.prototype 0 parent Object.prototype
+EventTarget.prototype 1 length absent
+EventTarget.prototype 2 class string absent
+ExtendableEvent .name --C string "ExtendableEvent"
+ExtendableEvent .prototype --- ExtendableEvent.prototype
+ExtendableEvent 0 parent Function.prototype
+ExtendableEvent 1 length absent
+ExtendableEvent 2 class string absent
+ExtendableEvent 3 shape IllegalConstructor
+ExtendableEvent.prototype .constructor W-C ExtendableEvent
+ExtendableEvent.prototype .waitUntil W-C function "waitUntil" absent
+ExtendableEvent.prototype 0 parent Event.prototype
+ExtendableEvent.prototype 1 length absent
+ExtendableEvent.prototype 2 class string absent
+FetchEvent .name --C string "FetchEvent"
+FetchEvent .prototype --- FetchEvent.prototype
+FetchEvent 0 parent Function.prototype
+FetchEvent 1 length absent
+FetchEvent 2 class string absent
+FetchEvent 3 shape IllegalConstructor
+FetchEvent.prototype .clientId aEC get "get clientId" absent
+FetchEvent.prototype .constructor W-C FetchEvent
+FetchEvent.prototype .request aEC get "get request" absent
+FetchEvent.prototype .respondWith W-C function "respondWith" absent
+FetchEvent.prototype .resultingClientId aEC get "get resultingClientId" absent
+FetchEvent.prototype 0 parent ExtendableEvent.prototype
+FetchEvent.prototype 1 length absent
+FetchEvent.prototype 2 class string absent
+File .name --C string "File"
+File .prototype --- File.prototype
+File 0 parent Function.prototype
+File 1 length absent
+File 2 class string absent
+File 3 shape ConstructorOnly
+File.prototype .constructor W-C File
+File.prototype .lastModified aEC get "get lastModified" absent
+File.prototype .name aEC get "get name" absent
+File.prototype 0 parent Blob.prototype
+File.prototype 1 length absent
+File.prototype 2 class string absent
+FileList .name --C string "FileList"
+FileList .prototype --- FileList.prototype
+FileList 0 parent Function.prototype
+FileList 1 length absent
+FileList 2 class string absent
+FileList 3 shape IllegalConstructor
+FileList.prototype .@@iterator W-C function is DOMStringList.prototype .@@iterator
+FileList.prototype .constructor W-C FileList
+FileList.prototype .item W-C function "item" absent
+FileList.prototype .length aEC get "get length" absent
+FileList.prototype 0 parent Object.prototype
+FileList.prototype 1 length accessor
+FileList.prototype 2 class string absent
+FileReader .DONE --- number 2
+FileReader .EMPTY --- number 0
+FileReader .LOADING --- number 1
+FileReader .name --C string "FileReader"
+FileReader .prototype --- FileReader.prototype
+FileReader 0 parent Function.prototype
+FileReader 1 length absent
+FileReader 2 class string absent
+FileReader 3 shape ConstructorOnly
+FileReader.prototype .DONE --- number 2
+FileReader.prototype .EMPTY --- number 0
+FileReader.prototype .LOADING --- number 1
+FileReader.prototype .abort W-C function "abort" absent
+FileReader.prototype .constructor W-C FileReader
+FileReader.prototype .error aEC get "get error" absent
+FileReader.prototype .onabort aEC get "get onabort" absent, set "set onabort" absent
+FileReader.prototype .onerror aEC get "get onerror" absent, set "set onerror" absent
+FileReader.prototype .onload aEC get "get onload" absent, set "set onload" absent
+FileReader.prototype .onloadend aEC get "get onloadend" absent, set "set onloadend" absent
+FileReader.prototype .onloadstart aEC get "get onloadstart" absent, set "set onloadstart" absent
+FileReader.prototype .onprogress aEC get "get onprogress" absent, set "set onprogress" absent
+FileReader.prototype .readAsArrayBuffer W-C function "readAsArrayBuffer" absent
+FileReader.prototype .readAsBinaryString W-C function "readAsBinaryString" absent
+FileReader.prototype .readAsDataURL W-C function "readAsDataURL" absent
+FileReader.prototype .readAsText W-C function "readAsText" absent
+FileReader.prototype .readyState aEC get "get readyState" absent
+FileReader.prototype .result aEC get "get result" absent
+FileReader.prototype 0 parent EventTarget.prototype
+FileReader.prototype 1 length absent
+FileReader.prototype 2 class string absent
+FocusEvent .name --C string "FocusEvent"
+FocusEvent .prototype --- FocusEvent.prototype
+FocusEvent 0 parent Function.prototype
+FocusEvent 1 length absent
+FocusEvent 2 class string absent
+FocusEvent 3 shape ConstructorOnly
+FocusEvent.prototype .constructor W-C FocusEvent
+FocusEvent.prototype .relatedTarget aEC get "get relatedTarget" absent
+FocusEvent.prototype 0 parent UIEvent.prototype
+FocusEvent.prototype 1 length absent
+FocusEvent.prototype 2 class string absent
+FormData .name --C string "FormData"
+FormData .prototype --- FormData.prototype
+FormData 0 parent Function.prototype
+FormData 1 length absent
+FormData 2 class string absent
+FormData 3 shape ConstructorOnly
+FormData.prototype .@@iterator W-C function "entries" absent
+FormData.prototype .append W-C function "append" absent
+FormData.prototype .constructor W-C FormData
+FormData.prototype .delete W-C function "delete" absent
+FormData.prototype .entries W-C function is FormData.prototype .@@iterator
+FormData.prototype .forEach W-C function "forEach" absent
+FormData.prototype .get W-C function "get" absent
+FormData.prototype .getAll W-C function "getAll" absent
+FormData.prototype .has W-C function "has" absent
+FormData.prototype .keys W-C function "keys" absent
+FormData.prototype .set W-C function "set" absent
+FormData.prototype .values W-C function "values" absent
+FormData.prototype 0 parent Object.prototype
+FormData.prototype 1 length absent
+FormData.prototype 2 class string absent
+FormDataEvent .name --C string "FormDataEvent"
+FormDataEvent .prototype --- FormDataEvent.prototype
+FormDataEvent 0 parent Function.prototype
+FormDataEvent 1 length absent
+FormDataEvent 2 class string absent
+FormDataEvent 3 shape ConstructorOnly
+FormDataEvent.prototype .constructor W-C FormDataEvent
+FormDataEvent.prototype .formData aEC get "get formData" absent
+FormDataEvent.prototype 0 parent Event.prototype
+FormDataEvent.prototype 1 length absent
+FormDataEvent.prototype 2 class string absent
+HTMLAnchorElement.prototype .download aEC get "get download" absent, set "set download" absent
+HTMLAnchorElement.prototype .hash aEC get "get hash" absent, set "set hash" absent
+HTMLAnchorElement.prototype .host aEC get "get host" absent, set "set host" absent
+HTMLAnchorElement.prototype .hostname aEC get "get hostname" absent, set "set hostname" absent
+HTMLAnchorElement.prototype .href aEC get "get href" absent, set "set href" absent
+HTMLAnchorElement.prototype .hreflang aEC get "get hreflang" absent, set "set hreflang" absent
+HTMLAnchorElement.prototype .origin aEC get "get origin" absent
+HTMLAnchorElement.prototype .password aEC get "get password" absent, set "set password" absent
+HTMLAnchorElement.prototype .pathname aEC get "get pathname" absent, set "set pathname" absent
+HTMLAnchorElement.prototype .ping aEC get "get ping" absent, set "set ping" absent
+HTMLAnchorElement.prototype .port aEC get "get port" absent, set "set port" absent
+HTMLAnchorElement.prototype .protocol aEC get "get protocol" absent, set "set protocol" absent
+HTMLAnchorElement.prototype .referrerPolicy aEC get "get referrerPolicy" absent, set "set referrerPolicy" absent
+HTMLAnchorElement.prototype .rel aEC get "get rel" absent, set "set rel" absent
+HTMLAnchorElement.prototype .relList aEC get "get relList" absent, set "set relList" absent
+HTMLAnchorElement.prototype .search aEC get "get search" absent, set "set search" absent
+HTMLAnchorElement.prototype .target aEC get "get target" absent, set "set target" absent
+HTMLAnchorElement.prototype .text aEC get "get text" absent, set "set text" absent
+HTMLAnchorElement.prototype .toString W-C function "toString" absent
+HTMLAnchorElement.prototype .type aEC get "get type" absent, set "set type" absent
+HTMLAnchorElement.prototype .username aEC get "get username" absent, set "set username" absent
+HTMLAnchorElement.prototype 0 parent HTMLElement.prototype
+HTMLAnchorElement.prototype 1 length absent
+HTMLAnchorElement.prototype 2 class string absent
+HTMLAreaElement.prototype .alt aEC get "get alt" absent, set "set alt" absent
+HTMLAreaElement.prototype .coords aEC get "get coords" absent, set "set coords" absent
+HTMLAreaElement.prototype .download aEC get "get download" absent, set "set download" absent
+HTMLAreaElement.prototype .hash aEC get "get hash" absent, set "set hash" absent
+HTMLAreaElement.prototype .host aEC get "get host" absent, set "set host" absent
+HTMLAreaElement.prototype .hostname aEC get "get hostname" absent, set "set hostname" absent
+HTMLAreaElement.prototype .href aEC get "get href" absent, set "set href" absent
+HTMLAreaElement.prototype .origin aEC get "get origin" absent
+HTMLAreaElement.prototype .password aEC get "get password" absent, set "set password" absent
+HTMLAreaElement.prototype .pathname aEC get "get pathname" absent, set "set pathname" absent
+HTMLAreaElement.prototype .ping aEC get "get ping" absent, set "set ping" absent
+HTMLAreaElement.prototype .port aEC get "get port" absent, set "set port" absent
+HTMLAreaElement.prototype .protocol aEC get "get protocol" absent, set "set protocol" absent
+HTMLAreaElement.prototype .referrerPolicy aEC get "get referrerPolicy" absent, set "set referrerPolicy" absent
+HTMLAreaElement.prototype .rel aEC get "get rel" absent, set "set rel" absent
+HTMLAreaElement.prototype .relList aEC get "get relList" absent, set "set relList" absent
+HTMLAreaElement.prototype .search aEC get "get search" absent, set "set search" absent
+HTMLAreaElement.prototype .shape aEC get "get shape" absent, set "set shape" absent
+HTMLAreaElement.prototype .target aEC get "get target" absent, set "set target" absent
+HTMLAreaElement.prototype .toString W-C function "toString" absent
+HTMLAreaElement.prototype .username aEC get "get username" absent, set "set username" absent
+HTMLAreaElement.prototype 0 parent HTMLElement.prototype
+HTMLAreaElement.prototype 1 length absent
+HTMLAreaElement.prototype 2 class string absent
+HTMLBRElement.prototype 0 parent HTMLElement.prototype
+HTMLBRElement.prototype 1 length absent
+HTMLBRElement.prototype 2 class string absent
+HTMLBaseElement.prototype .href aEC get "get href" absent, set "set href" absent
+HTMLBaseElement.prototype .target aEC get "get target" absent, set "set target" absent
+HTMLBaseElement.prototype 0 parent HTMLElement.prototype
+HTMLBaseElement.prototype 1 length absent
+HTMLBaseElement.prototype 2 class string absent
+HTMLBodyElement.prototype .__a1LegacyHandlerProbe aEC get "get __a1LegacyHandlerProbe" absent, set "set __a1LegacyHandlerProbe" absent
+HTMLBodyElement.prototype .onafterprint aEC get "get onafterprint" absent, set "set onafterprint" absent
+HTMLBodyElement.prototype .onbeforeprint aEC get "get onbeforeprint" absent, set "set onbeforeprint" absent
+HTMLBodyElement.prototype .onbeforeunload aEC get "get onbeforeunload" absent, set "set onbeforeunload" absent
+HTMLBodyElement.prototype .onhashchange aEC get "get onhashchange" absent, set "set onhashchange" absent
+HTMLBodyElement.prototype .onlanguagechange aEC get "get onlanguagechange" absent, set "set onlanguagechange" absent
+HTMLBodyElement.prototype .onmessage aEC get "get onmessage" absent, set "set onmessage" absent
+HTMLBodyElement.prototype .onmessageerror aEC get "get onmessageerror" absent, set "set onmessageerror" absent
+HTMLBodyElement.prototype .onoffline aEC get "get onoffline" absent, set "set onoffline" absent
+HTMLBodyElement.prototype .ononline aEC get "get ononline" absent, set "set ononline" absent
+HTMLBodyElement.prototype .onpagehide aEC get "get onpagehide" absent, set "set onpagehide" absent
+HTMLBodyElement.prototype .onpagereveal aEC get "get onpagereveal" absent, set "set onpagereveal" absent
+HTMLBodyElement.prototype .onpageshow aEC get "get onpageshow" absent, set "set onpageshow" absent
+HTMLBodyElement.prototype .onpageswap aEC get "get onpageswap" absent, set "set onpageswap" absent
+HTMLBodyElement.prototype .onpopstate aEC get "get onpopstate" absent, set "set onpopstate" absent
+HTMLBodyElement.prototype .onrejectionhandled aEC get "get onrejectionhandled" absent, set "set onrejectionhandled" absent
+HTMLBodyElement.prototype .onstorage aEC get "get onstorage" absent, set "set onstorage" absent
+HTMLBodyElement.prototype .onunhandledrejection aEC get "get onunhandledrejection" absent, set "set onunhandledrejection" absent
+HTMLBodyElement.prototype .onunload aEC get "get onunload" absent, set "set onunload" absent
+HTMLBodyElement.prototype 0 parent HTMLElement.prototype
+HTMLBodyElement.prototype 1 length absent
+HTMLBodyElement.prototype 2 class string absent
+HTMLButtonElement.prototype .autofocus aEC get "get autofocus" absent, set "set autofocus" absent
+HTMLButtonElement.prototype .checkValidity W-C function "checkValidity" absent
+HTMLButtonElement.prototype .disabled aEC get "get disabled" absent, set "set disabled" absent
+HTMLButtonElement.prototype .form aEC get "get form" absent
+HTMLButtonElement.prototype .formAction aEC get "get formAction" absent, set "set formAction" absent
+HTMLButtonElement.prototype .formEnctype aEC get "get formEnctype" absent, set "set formEnctype" absent
+HTMLButtonElement.prototype .formMethod aEC get "get formMethod" absent, set "set formMethod" absent
+HTMLButtonElement.prototype .formNoValidate aEC get "get formNoValidate" absent, set "set formNoValidate" absent
+HTMLButtonElement.prototype .formTarget aEC get "get formTarget" absent, set "set formTarget" absent
+HTMLButtonElement.prototype .labels aEC get "get labels" absent
+HTMLButtonElement.prototype .name aEC get "get name" absent, set "set name" absent
+HTMLButtonElement.prototype .reportValidity W-C function "reportValidity" absent
+HTMLButtonElement.prototype .setCustomValidity W-C function "setCustomValidity" absent
+HTMLButtonElement.prototype .type aEC get "get type" absent, set "set type" absent
+HTMLButtonElement.prototype .validationMessage aEC get "get validationMessage" absent
+HTMLButtonElement.prototype .validity aEC get "get validity" absent
+HTMLButtonElement.prototype .value aEC get "get value" absent, set "set value" absent
+HTMLButtonElement.prototype .willValidate aEC get "get willValidate" absent
+HTMLButtonElement.prototype 0 parent HTMLElement.prototype
+HTMLButtonElement.prototype 1 length absent
+HTMLButtonElement.prototype 2 class string absent
+HTMLCanvasElement.prototype .getContext W-C function "getContext" absent
+HTMLCanvasElement.prototype .height aEC get "get height" absent, set "set height" absent
+HTMLCanvasElement.prototype .transferControlToOffscreen W-C function "transferControlToOffscreen" absent
+HTMLCanvasElement.prototype .width aEC get "get width" absent, set "set width" absent
+HTMLCanvasElement.prototype 0 parent HTMLElement.prototype
+HTMLCanvasElement.prototype 1 length absent
+HTMLCanvasElement.prototype 2 class string absent
+HTMLCollection.prototype .@@iterator W-C function "[Symbol.iterator]" absent
+HTMLCollection.prototype .item W-C function "item" absent
+HTMLCollection.prototype .length aEC get "get length" absent
+HTMLCollection.prototype .namedItem W-C function "namedItem" absent
+HTMLCollection.prototype 0 parent Object.prototype
+HTMLCollection.prototype 1 length accessor
+HTMLCollection.prototype 2 class string absent
+HTMLDListElement.prototype 0 parent HTMLElement.prototype
+HTMLDListElement.prototype 1 length absent
+HTMLDListElement.prototype 2 class string absent
+HTMLDataElement.prototype .value aEC get "get value" absent, set "set value" absent
+HTMLDataElement.prototype 0 parent HTMLElement.prototype
+HTMLDataElement.prototype 1 length absent
+HTMLDataElement.prototype 2 class string absent
+HTMLDataListElement.prototype .options aEC get "get options" absent
+HTMLDataListElement.prototype 0 parent HTMLElement.prototype
+HTMLDataListElement.prototype 1 length absent
+HTMLDataListElement.prototype 2 class string absent
+HTMLDetailsElement.prototype .name aEC get "get name" absent, set "set name" absent
+HTMLDetailsElement.prototype .open aEC get "get open" absent, set "set open" absent
+HTMLDetailsElement.prototype 0 parent HTMLElement.prototype
+HTMLDetailsElement.prototype 1 length absent
+HTMLDetailsElement.prototype 2 class string absent
+HTMLDialogElement.prototype .close W-C function "close" absent
+HTMLDialogElement.prototype .open aEC get "get open" absent, set "set open" absent
+HTMLDialogElement.prototype .returnValue aEC get "get returnValue" absent, set "set returnValue" absent
+HTMLDialogElement.prototype .show W-C function "show" absent
+HTMLDialogElement.prototype .showModal W-C function "showModal" absent
+HTMLDialogElement.prototype 0 parent HTMLElement.prototype
+HTMLDialogElement.prototype 1 length absent
+HTMLDialogElement.prototype 2 class string absent
+HTMLDivElement.prototype 0 parent HTMLElement.prototype
+HTMLDivElement.prototype 1 length absent
+HTMLDivElement.prototype 2 class string absent
+HTMLElement.prototype .__a1LegacyHandlerProbe aEC get "get __a1LegacyHandlerProbe" absent, set "set __a1LegacyHandlerProbe" absent
+HTMLElement.prototype .accessKey aEC get "get accessKey" absent, set "set accessKey" absent
+HTMLElement.prototype .autocapitalize aEC get "get autocapitalize" absent, set "set autocapitalize" absent
+HTMLElement.prototype .autofocus aEC get "get autofocus" absent, set "set autofocus" absent
+HTMLElement.prototype .blur W-C function "blur" absent
+HTMLElement.prototype .contentEditable aEC get "get contentEditable" absent, set "set contentEditable" absent
+HTMLElement.prototype .dataset aEC get "get dataset" absent
+HTMLElement.prototype .dir aEC get "get dir" absent, set "set dir" absent
+HTMLElement.prototype .draggable aEC get "get draggable" absent, set "set draggable" absent
+HTMLElement.prototype .enterKeyHint aEC get "get enterKeyHint" absent, set "set enterKeyHint" absent
+HTMLElement.prototype .focus W-C function "focus" absent
+HTMLElement.prototype .hidden aEC get "get hidden" absent, set "set hidden" absent
+HTMLElement.prototype .innerText aEC get "get innerText" absent, set "set innerText" absent
+HTMLElement.prototype .inputMode aEC get "get inputMode" absent, set "set inputMode" absent
+HTMLElement.prototype .isContentEditable aEC get "get isContentEditable" absent
+HTMLElement.prototype .lang aEC get "get lang" absent, set "set lang" absent
+HTMLElement.prototype .nonce aEC get "get nonce" absent, set "set nonce" absent
+HTMLElement.prototype .offsetHeight aEC get "get offsetHeight" absent
+HTMLElement.prototype .offsetLeft aEC get "get offsetLeft" absent
+HTMLElement.prototype .offsetParent aEC get "get offsetParent" absent
+HTMLElement.prototype .offsetTop aEC get "get offsetTop" absent
+HTMLElement.prototype .offsetWidth aEC get "get offsetWidth" absent
+HTMLElement.prototype .onabort aEC get "get onabort" absent, set "set onabort" absent
+HTMLElement.prototype .onauxclick aEC get "get onauxclick" absent, set "set onauxclick" absent
+HTMLElement.prototype .onbeforeinput aEC get "get onbeforeinput" absent, set "set onbeforeinput" absent
+HTMLElement.prototype .onbeforematch aEC get "get onbeforematch" absent, set "set onbeforematch" absent
+HTMLElement.prototype .onbeforetoggle aEC get "get onbeforetoggle" absent, set "set onbeforetoggle" absent
+HTMLElement.prototype .onblur aEC get "get onblur" absent, set "set onblur" absent
+HTMLElement.prototype .oncancel aEC get "get oncancel" absent, set "set oncancel" absent
+HTMLElement.prototype .oncanplay aEC get "get oncanplay" absent, set "set oncanplay" absent
+HTMLElement.prototype .oncanplaythrough aEC get "get oncanplaythrough" absent, set "set oncanplaythrough" absent
+HTMLElement.prototype .onchange aEC get "get onchange" absent, set "set onchange" absent
+HTMLElement.prototype .onclick aEC get "get onclick" absent, set "set onclick" absent
+HTMLElement.prototype .onclose aEC get "get onclose" absent, set "set onclose" absent
+HTMLElement.prototype .oncontextlost aEC get "get oncontextlost" absent, set "set oncontextlost" absent
+HTMLElement.prototype .oncontextmenu aEC get "get oncontextmenu" absent, set "set oncontextmenu" absent
+HTMLElement.prototype .oncontextrestored aEC get "get oncontextrestored" absent, set "set oncontextrestored" absent
+HTMLElement.prototype .oncopy aEC get "get oncopy" absent, set "set oncopy" absent
+HTMLElement.prototype .oncuechange aEC get "get oncuechange" absent, set "set oncuechange" absent
+HTMLElement.prototype .oncut aEC get "get oncut" absent, set "set oncut" absent
+HTMLElement.prototype .ondblclick aEC get "get ondblclick" absent, set "set ondblclick" absent
+HTMLElement.prototype .ondrag aEC get "get ondrag" absent, set "set ondrag" absent
+HTMLElement.prototype .ondragend aEC get "get ondragend" absent, set "set ondragend" absent
+HTMLElement.prototype .ondragenter aEC get "get ondragenter" absent, set "set ondragenter" absent
+HTMLElement.prototype .ondragleave aEC get "get ondragleave" absent, set "set ondragleave" absent
+HTMLElement.prototype .ondragover aEC get "get ondragover" absent, set "set ondragover" absent
+HTMLElement.prototype .ondragstart aEC get "get ondragstart" absent, set "set ondragstart" absent
+HTMLElement.prototype .ondrop aEC get "get ondrop" absent, set "set ondrop" absent
+HTMLElement.prototype .ondurationchange aEC get "get ondurationchange" absent, set "set ondurationchange" absent
+HTMLElement.prototype .onemptied aEC get "get onemptied" absent, set "set onemptied" absent
+HTMLElement.prototype .onended aEC get "get onended" absent, set "set onended" absent
+HTMLElement.prototype .onerror aEC get "get onerror" absent, set "set onerror" absent
+HTMLElement.prototype .onfocus aEC get "get onfocus" absent, set "set onfocus" absent
+HTMLElement.prototype .onformdata aEC get "get onformdata" absent, set "set onformdata" absent
+HTMLElement.prototype .ongotpointercapture aEC get "get ongotpointercapture" absent, set "set ongotpointercapture" absent
+HTMLElement.prototype .oninput aEC get "get oninput" absent, set "set oninput" absent
+HTMLElement.prototype .oninvalid aEC get "get oninvalid" absent, set "set oninvalid" absent
+HTMLElement.prototype .onkeydown aEC get "get onkeydown" absent, set "set onkeydown" absent
+HTMLElement.prototype .onkeypress aEC get "get onkeypress" absent, set "set onkeypress" absent
+HTMLElement.prototype .onkeyup aEC get "get onkeyup" absent, set "set onkeyup" absent
+HTMLElement.prototype .onload aEC get "get onload" absent, set "set onload" absent
+HTMLElement.prototype .onloadeddata aEC get "get onloadeddata" absent, set "set onloadeddata" absent
+HTMLElement.prototype .onloadedmetadata aEC get "get onloadedmetadata" absent, set "set onloadedmetadata" absent
+HTMLElement.prototype .onloadstart aEC get "get onloadstart" absent, set "set onloadstart" absent
+HTMLElement.prototype .onlostpointercapture aEC get "get onlostpointercapture" absent, set "set onlostpointercapture" absent
+HTMLElement.prototype .onmousedown aEC get "get onmousedown" absent, set "set onmousedown" absent
+HTMLElement.prototype .onmouseenter aEC get "get onmouseenter" absent, set "set onmouseenter" absent
+HTMLElement.prototype .onmouseleave aEC get "get onmouseleave" absent, set "set onmouseleave" absent
+HTMLElement.prototype .onmousemove aEC get "get onmousemove" absent, set "set onmousemove" absent
+HTMLElement.prototype .onmouseout aEC get "get onmouseout" absent, set "set onmouseout" absent
+HTMLElement.prototype .onmouseover aEC get "get onmouseover" absent, set "set onmouseover" absent
+HTMLElement.prototype .onmouseup aEC get "get onmouseup" absent, set "set onmouseup" absent
+HTMLElement.prototype .onpaste aEC get "get onpaste" absent, set "set onpaste" absent
+HTMLElement.prototype .onpause aEC get "get onpause" absent, set "set onpause" absent
+HTMLElement.prototype .onplay aEC get "get onplay" absent, set "set onplay" absent
+HTMLElement.prototype .onplaying aEC get "get onplaying" absent, set "set onplaying" absent
+HTMLElement.prototype .onpointercancel aEC get "get onpointercancel" absent, set "set onpointercancel" absent
+HTMLElement.prototype .onpointerdown aEC get "get onpointerdown" absent, set "set onpointerdown" absent
+HTMLElement.prototype .onpointerenter aEC get "get onpointerenter" absent, set "set onpointerenter" absent
+HTMLElement.prototype .onpointerleave aEC get "get onpointerleave" absent, set "set onpointerleave" absent
+HTMLElement.prototype .onpointermove aEC get "get onpointermove" absent, set "set onpointermove" absent
+HTMLElement.prototype .onpointerout aEC get "get onpointerout" absent, set "set onpointerout" absent
+HTMLElement.prototype .onpointerover aEC get "get onpointerover" absent, set "set onpointerover" absent
+HTMLElement.prototype .onpointerup aEC get "get onpointerup" absent, set "set onpointerup" absent
+HTMLElement.prototype .onprogress aEC get "get onprogress" absent, set "set onprogress" absent
+HTMLElement.prototype .onratechange aEC get "get onratechange" absent, set "set onratechange" absent
+HTMLElement.prototype .onreset aEC get "get onreset" absent, set "set onreset" absent
+HTMLElement.prototype .onresize aEC get "get onresize" absent, set "set onresize" absent
+HTMLElement.prototype .onscroll aEC get "get onscroll" absent, set "set onscroll" absent
+HTMLElement.prototype .onscrollend aEC get "get onscrollend" absent, set "set onscrollend" absent
+HTMLElement.prototype .onsecuritypolicyviolation aEC get "get onsecuritypolicyviolation" absent, set "set onsecuritypolicyviolation" absent
+HTMLElement.prototype .onseeked aEC get "get onseeked" absent, set "set onseeked" absent
+HTMLElement.prototype .onseeking aEC get "get onseeking" absent, set "set onseeking" absent
+HTMLElement.prototype .onselect aEC get "get onselect" absent, set "set onselect" absent
+HTMLElement.prototype .onslotchange aEC get "get onslotchange" absent, set "set onslotchange" absent
+HTMLElement.prototype .onstalled aEC get "get onstalled" absent, set "set onstalled" absent
+HTMLElement.prototype .onsubmit aEC get "get onsubmit" absent, set "set onsubmit" absent
+HTMLElement.prototype .onsuspend aEC get "get onsuspend" absent, set "set onsuspend" absent
+HTMLElement.prototype .ontimeupdate aEC get "get ontimeupdate" absent, set "set ontimeupdate" absent
+HTMLElement.prototype .ontoggle aEC get "get ontoggle" absent, set "set ontoggle" absent
+HTMLElement.prototype .ontransitioncancel aEC get "get ontransitioncancel" absent, set "set ontransitioncancel" absent
+HTMLElement.prototype .ontransitionend aEC get "get ontransitionend" absent, set "set ontransitionend" absent
+HTMLElement.prototype .ontransitionrun aEC get "get ontransitionrun" absent, set "set ontransitionrun" absent
+HTMLElement.prototype .ontransitionstart aEC get "get ontransitionstart" absent, set "set ontransitionstart" absent
+HTMLElement.prototype .onvolumechange aEC get "get onvolumechange" absent, set "set onvolumechange" absent
+HTMLElement.prototype .onwaiting aEC get "get onwaiting" absent, set "set onwaiting" absent
+HTMLElement.prototype .onwheel aEC get "get onwheel" absent, set "set onwheel" absent
+HTMLElement.prototype .outerText aEC get "get outerText" absent, set "set outerText" absent
+HTMLElement.prototype .spellcheck aEC get "get spellcheck" absent, set "set spellcheck" absent
+HTMLElement.prototype .style aEC get "get style" absent, set "set style" absent
+HTMLElement.prototype .tabIndex aEC get "get tabIndex" absent, set "set tabIndex" absent
+HTMLElement.prototype .title aEC get "get title" absent, set "set title" absent
+HTMLElement.prototype .translate aEC get "get translate" absent, set "set translate" absent
+HTMLElement.prototype 0 parent Element.prototype
+HTMLElement.prototype 1 length absent
+HTMLElement.prototype 2 class string absent
+HTMLFieldSetElement.prototype .checkValidity W-C function "checkValidity" absent
+HTMLFieldSetElement.prototype .disabled aEC get "get disabled" absent, set "set disabled" absent
+HTMLFieldSetElement.prototype .elements aEC get "get elements" absent
+HTMLFieldSetElement.prototype .form aEC get "get form" absent
+HTMLFieldSetElement.prototype .name aEC get "get name" absent, set "set name" absent
+HTMLFieldSetElement.prototype .reportValidity W-C function "reportValidity" absent
+HTMLFieldSetElement.prototype .setCustomValidity W-C function "setCustomValidity" absent
+HTMLFieldSetElement.prototype .type aEC get "get type" absent
+HTMLFieldSetElement.prototype .validationMessage aEC get "get validationMessage" absent
+HTMLFieldSetElement.prototype .validity aEC get "get validity" absent
+HTMLFieldSetElement.prototype .willValidate aEC get "get willValidate" absent
+HTMLFieldSetElement.prototype 0 parent HTMLElement.prototype
+HTMLFieldSetElement.prototype 1 length absent
+HTMLFieldSetElement.prototype 2 class string absent
+HTMLFormControlsCollection.prototype not made
+HTMLFormElement.prototype .acceptCharset aEC get "get acceptCharset" absent, set "set acceptCharset" absent
+HTMLFormElement.prototype .action aEC get "get action" absent, set "set action" absent
+HTMLFormElement.prototype .autocomplete aEC get "get autocomplete" absent, set "set autocomplete" absent
+HTMLFormElement.prototype .checkValidity W-C function "checkValidity" absent
+HTMLFormElement.prototype .elements aEC get "get elements" absent
+HTMLFormElement.prototype .encoding aEC get "get encoding" absent, set "set encoding" absent
+HTMLFormElement.prototype .enctype aEC get "get enctype" absent, set "set enctype" absent
+HTMLFormElement.prototype .length aEC get "get length" absent
+HTMLFormElement.prototype .method aEC get "get method" absent, set "set method" absent
+HTMLFormElement.prototype .name aEC get "get name" absent, set "set name" absent
+HTMLFormElement.prototype .noValidate aEC get "get noValidate" absent, set "set noValidate" absent
+HTMLFormElement.prototype .rel aEC get "get rel" absent, set "set rel" absent
+HTMLFormElement.prototype .reportValidity W-C function "reportValidity" absent
+HTMLFormElement.prototype .requestSubmit W-C function "requestSubmit" absent
+HTMLFormElement.prototype .reset W-C function "reset" absent
+HTMLFormElement.prototype .submit W-C function "submit" absent
+HTMLFormElement.prototype .target aEC get "get target" absent, set "set target" absent
+HTMLFormElement.prototype 0 parent HTMLElement.prototype
+HTMLFormElement.prototype 1 length accessor
+HTMLFormElement.prototype 2 class string absent
+HTMLHRElement.prototype 0 parent HTMLElement.prototype
+HTMLHRElement.prototype 1 length absent
+HTMLHRElement.prototype 2 class string absent
+HTMLHeadElement.prototype 0 parent HTMLElement.prototype
+HTMLHeadElement.prototype 1 length absent
+HTMLHeadElement.prototype 2 class string absent
+HTMLHeadingElement.prototype 0 parent HTMLElement.prototype
+HTMLHeadingElement.prototype 1 length absent
+HTMLHeadingElement.prototype 2 class string absent
+HTMLHtmlElement.prototype 0 parent HTMLElement.prototype
+HTMLHtmlElement.prototype 1 length absent
+HTMLHtmlElement.prototype 2 class string absent
+HTMLIFrameElement.prototype .allow aEC get "get allow" absent, set "set allow" absent
+HTMLIFrameElement.prototype .allowFullscreen aEC get "get allowFullscreen" absent, set "set allowFullscreen" absent
+HTMLIFrameElement.prototype .contentDocument aEC get "get contentDocument" absent
+HTMLIFrameElement.prototype .contentWindow aEC get "get contentWindow" absent
+HTMLIFrameElement.prototype .height aEC get "get height" absent, set "set height" absent
+HTMLIFrameElement.prototype .loading aEC get "get loading" absent, set "set loading" absent
+HTMLIFrameElement.prototype .name aEC get "get name" absent, set "set name" absent
+HTMLIFrameElement.prototype .referrerPolicy aEC get "get referrerPolicy" absent, set "set referrerPolicy" absent
+HTMLIFrameElement.prototype .sandbox aEC get "get sandbox" absent, set "set sandbox" absent
+HTMLIFrameElement.prototype .src aEC get "get src" absent, set "set src" absent
+HTMLIFrameElement.prototype .srcdoc aEC get "get srcdoc" absent, set "set srcdoc" absent
+HTMLIFrameElement.prototype .width aEC get "get width" absent, set "set width" absent
+HTMLIFrameElement.prototype 0 parent HTMLElement.prototype
+HTMLIFrameElement.prototype 1 length absent
+HTMLIFrameElement.prototype 2 class string absent
+HTMLImageElement.prototype .alt aEC get "get alt" absent, set "set alt" absent
+HTMLImageElement.prototype .complete aEC get "get complete" absent
+HTMLImageElement.prototype .crossOrigin aEC get "get crossOrigin" absent, set "set crossOrigin" absent
+HTMLImageElement.prototype .decode W-C function "decode" absent
+HTMLImageElement.prototype .decoding aEC get "get decoding" absent, set "set decoding" absent
+HTMLImageElement.prototype .fetchpriority aEC get "get fetchpriority" absent, set "set fetchpriority" absent
+HTMLImageElement.prototype .height aEC get "get height" absent, set "set height" absent
+HTMLImageElement.prototype .isMap aEC get "get isMap" absent, set "set isMap" absent
+HTMLImageElement.prototype .loading aEC get "get loading" absent, set "set loading" absent
+HTMLImageElement.prototype .naturalHeight aEC get "get naturalHeight" absent
+HTMLImageElement.prototype .naturalWidth aEC get "get naturalWidth" absent
+HTMLImageElement.prototype .referrerPolicy aEC get "get referrerPolicy" absent, set "set referrerPolicy" absent
+HTMLImageElement.prototype .sizes aEC get "get sizes" absent, set "set sizes" absent
+HTMLImageElement.prototype .src aEC get "get src" absent, set "set src" absent
+HTMLImageElement.prototype .srcset aEC get "get srcset" absent, set "set srcset" absent
+HTMLImageElement.prototype .useMap aEC get "get useMap" absent, set "set useMap" absent
+HTMLImageElement.prototype .width aEC get "get width" absent, set "set width" absent
+HTMLImageElement.prototype 0 parent HTMLElement.prototype
+HTMLImageElement.prototype 1 length absent
+HTMLImageElement.prototype 2 class string absent
+HTMLInputElement.prototype .accept aEC get "get accept" absent, set "set accept" absent
+HTMLInputElement.prototype .alt aEC get "get alt" absent, set "set alt" absent
+HTMLInputElement.prototype .autocomplete aEC get "get autocomplete" absent, set "set autocomplete" absent
+HTMLInputElement.prototype .autofocus aEC get "get autofocus" absent, set "set autofocus" absent
+HTMLInputElement.prototype .checkValidity W-C function "checkValidity" absent
+HTMLInputElement.prototype .checked aEC get "get checked" absent, set "set checked" absent
+HTMLInputElement.prototype .defaultChecked aEC get "get defaultChecked" absent, set "set defaultChecked" absent
+HTMLInputElement.prototype .defaultValue aEC get "get defaultValue" absent, set "set defaultValue" absent
+HTMLInputElement.prototype .dirName aEC get "get dirName" absent, set "set dirName" absent
+HTMLInputElement.prototype .disabled aEC get "get disabled" absent, set "set disabled" absent
+HTMLInputElement.prototype .files aEC get "get files" absent
+HTMLInputElement.prototype .form aEC get "get form" absent
+HTMLInputElement.prototype .formAction aEC get "get formAction" absent, set "set formAction" absent
+HTMLInputElement.prototype .formEnctype aEC get "get formEnctype" absent, set "set formEnctype" absent
+HTMLInputElement.prototype .formMethod aEC get "get formMethod" absent, set "set formMethod" absent
+HTMLInputElement.prototype .formNoValidate aEC get "get formNoValidate" absent, set "set formNoValidate" absent
+HTMLInputElement.prototype .formTarget aEC get "get formTarget" absent, set "set formTarget" absent
+HTMLInputElement.prototype .height aEC get "get height" absent, set "set height" absent
+HTMLInputElement.prototype .indeterminate aEC get "get indeterminate" absent, set "set indeterminate" absent
+HTMLInputElement.prototype .labels aEC get "get labels" absent
+HTMLInputElement.prototype .list aEC get "get list" absent
+HTMLInputElement.prototype .max aEC get "get max" absent, set "set max" absent
+HTMLInputElement.prototype .maxLength aEC get "get maxLength" absent, set "set maxLength" absent
+HTMLInputElement.prototype .min aEC get "get min" absent, set "set min" absent
+HTMLInputElement.prototype .minLength aEC get "get minLength" absent, set "set minLength" absent
+HTMLInputElement.prototype .multiple aEC get "get multiple" absent, set "set multiple" absent
+HTMLInputElement.prototype .name aEC get "get name" absent, set "set name" absent
+HTMLInputElement.prototype .pattern aEC get "get pattern" absent, set "set pattern" absent
+HTMLInputElement.prototype .placeholder aEC get "get placeholder" absent, set "set placeholder" absent
+HTMLInputElement.prototype .readOnly aEC get "get readOnly" absent, set "set readOnly" absent
+HTMLInputElement.prototype .reportValidity W-C function "reportValidity" absent
+HTMLInputElement.prototype .required aEC get "get required" absent, set "set required" absent
+HTMLInputElement.prototype .select W-C function "select" absent
+HTMLInputElement.prototype .selectionDirection aEC get "get selectionDirection" absent, set "set selectionDirection" absent
+HTMLInputElement.prototype .selectionEnd aEC get "get selectionEnd" absent, set "set selectionEnd" absent
+HTMLInputElement.prototype .selectionStart aEC get "get selectionStart" absent, set "set selectionStart" absent
+HTMLInputElement.prototype .setCustomValidity W-C function "setCustomValidity" absent
+HTMLInputElement.prototype .setRangeText W-C function "setRangeText" absent
+HTMLInputElement.prototype .setSelectionRange W-C function "setSelectionRange" absent
+HTMLInputElement.prototype .showPicker W-C function "showPicker" absent
+HTMLInputElement.prototype .size aEC get "get size" absent, set "set size" absent
+HTMLInputElement.prototype .src aEC get "get src" absent, set "set src" absent
+HTMLInputElement.prototype .step aEC get "get step" absent, set "set step" absent
+HTMLInputElement.prototype .stepDown W-C function "stepDown" absent
+HTMLInputElement.prototype .stepUp W-C function "stepUp" absent
+HTMLInputElement.prototype .type aEC get "get type" absent, set "set type" absent
+HTMLInputElement.prototype .validationMessage aEC get "get validationMessage" absent
+HTMLInputElement.prototype .validity aEC get "get validity" absent
+HTMLInputElement.prototype .value aEC get "get value" absent, set "set value" absent
+HTMLInputElement.prototype .valueAsDate aEC get "get valueAsDate" absent, set "set valueAsDate" absent
+HTMLInputElement.prototype .valueAsNumber aEC get "get valueAsNumber" absent, set "set valueAsNumber" absent
+HTMLInputElement.prototype .width aEC get "get width" absent, set "set width" absent
+HTMLInputElement.prototype .willValidate aEC get "get willValidate" absent
+HTMLInputElement.prototype 0 parent HTMLElement.prototype
+HTMLInputElement.prototype 1 length absent
+HTMLInputElement.prototype 2 class string absent
+HTMLLIElement.prototype .value aEC get "get value" absent, set "set value" absent
+HTMLLIElement.prototype 0 parent HTMLElement.prototype
+HTMLLIElement.prototype 1 length absent
+HTMLLIElement.prototype 2 class string absent
+HTMLLabelElement.prototype .control aEC get "get control" absent
+HTMLLabelElement.prototype .form aEC get "get form" absent
+HTMLLabelElement.prototype .htmlFor aEC get "get htmlFor" absent, set "set htmlFor" absent
+HTMLLabelElement.prototype 0 parent HTMLElement.prototype
+HTMLLabelElement.prototype 1 length absent
+HTMLLabelElement.prototype 2 class string absent
+HTMLLegendElement.prototype .form aEC get "get form" absent
+HTMLLegendElement.prototype 0 parent HTMLElement.prototype
+HTMLLegendElement.prototype 1 length absent
+HTMLLegendElement.prototype 2 class string absent
+HTMLLinkElement.prototype .as aEC get "get as" absent, set "set as" absent
+HTMLLinkElement.prototype .crossOrigin aEC get "get crossOrigin" absent, set "set crossOrigin" absent
+HTMLLinkElement.prototype .disabled aEC get "get disabled" absent, set "set disabled" absent
+HTMLLinkElement.prototype .fetchpriority aEC get "get fetchpriority" absent, set "set fetchpriority" absent
+HTMLLinkElement.prototype .href aEC get "get href" absent, set "set href" absent
+HTMLLinkElement.prototype .hreflang aEC get "get hreflang" absent, set "set hreflang" absent
+HTMLLinkElement.prototype .imageSizes aEC get "get imageSizes" absent, set "set imageSizes" absent
+HTMLLinkElement.prototype .imageSrcset aEC get "get imageSrcset" absent, set "set imageSrcset" absent
+HTMLLinkElement.prototype .integrity aEC get "get integrity" absent, set "set integrity" absent
+HTMLLinkElement.prototype .media aEC get "get media" absent, set "set media" absent
+HTMLLinkElement.prototype .referrerPolicy aEC get "get referrerPolicy" absent, set "set referrerPolicy" absent
+HTMLLinkElement.prototype .rel aEC get "get rel" absent, set "set rel" absent
+HTMLLinkElement.prototype .relList aEC get "get relList" absent, set "set relList" absent
+HTMLLinkElement.prototype .sheet aEC get "get sheet" absent
+HTMLLinkElement.prototype .sizes aEC get "get sizes" absent, set "set sizes" absent
+HTMLLinkElement.prototype .type aEC get "get type" absent, set "set type" absent
+HTMLLinkElement.prototype 0 parent HTMLElement.prototype
+HTMLLinkElement.prototype 1 length absent
+HTMLLinkElement.prototype 2 class string absent
+HTMLMapElement.prototype .areas aEC get "get areas" absent
+HTMLMapElement.prototype .name aEC get "get name" absent, set "set name" absent
+HTMLMapElement.prototype 0 parent HTMLElement.prototype
+HTMLMapElement.prototype 1 length absent
+HTMLMapElement.prototype 2 class string absent
+HTMLMenuElement.prototype 0 parent HTMLElement.prototype
+HTMLMenuElement.prototype 1 length absent
+HTMLMenuElement.prototype 2 class string absent
+HTMLMetaElement.prototype .charset aEC get "get charset" absent, set "set charset" absent
+HTMLMetaElement.prototype .content aEC get "get content" absent, set "set content" absent
+HTMLMetaElement.prototype .httpEquiv aEC get "get httpEquiv" absent, set "set httpEquiv" absent
+HTMLMetaElement.prototype .media aEC get "get media" absent, set "set media" absent
+HTMLMetaElement.prototype .name aEC get "get name" absent, set "set name" absent
+HTMLMetaElement.prototype .scheme aEC get "get scheme" absent, set "set scheme" absent
+HTMLMetaElement.prototype 0 parent HTMLElement.prototype
+HTMLMetaElement.prototype 1 length absent
+HTMLMetaElement.prototype 2 class string absent
+HTMLMeterElement.prototype .high aEC get "get high" absent, set "set high" absent
+HTMLMeterElement.prototype .labels aEC get "get labels" absent
+HTMLMeterElement.prototype .low aEC get "get low" absent, set "set low" absent
+HTMLMeterElement.prototype .max aEC get "get max" absent, set "set max" absent
+HTMLMeterElement.prototype .min aEC get "get min" absent, set "set min" absent
+HTMLMeterElement.prototype .optimum aEC get "get optimum" absent, set "set optimum" absent
+HTMLMeterElement.prototype .value aEC get "get value" absent, set "set value" absent
+HTMLMeterElement.prototype 0 parent HTMLElement.prototype
+HTMLMeterElement.prototype 1 length absent
+HTMLMeterElement.prototype 2 class string absent
+HTMLOListElement.prototype .reversed aEC get "get reversed" absent, set "set reversed" absent
+HTMLOListElement.prototype .start aEC get "get start" absent, set "set start" absent
+HTMLOListElement.prototype .type aEC get "get type" absent, set "set type" absent
+HTMLOListElement.prototype 0 parent HTMLElement.prototype
+HTMLOListElement.prototype 1 length absent
+HTMLOListElement.prototype 2 class string absent
+HTMLOptGroupElement.prototype .disabled aEC get "get disabled" absent, set "set disabled" absent
+HTMLOptGroupElement.prototype .label aEC get "get label" absent, set "set label" absent
+HTMLOptGroupElement.prototype 0 parent HTMLElement.prototype
+HTMLOptGroupElement.prototype 1 length absent
+HTMLOptGroupElement.prototype 2 class string absent
+HTMLOptionElement.prototype .defaultSelected aEC get "get defaultSelected" absent, set "set defaultSelected" absent
+HTMLOptionElement.prototype .disabled aEC get "get disabled" absent, set "set disabled" absent
+HTMLOptionElement.prototype .form aEC get "get form" absent
+HTMLOptionElement.prototype .index aEC get "get index" absent
+HTMLOptionElement.prototype .label aEC get "get label" absent, set "set label" absent
+HTMLOptionElement.prototype .selected aEC get "get selected" absent, set "set selected" absent
+HTMLOptionElement.prototype .text aEC get "get text" absent, set "set text" absent
+HTMLOptionElement.prototype .value aEC get "get value" absent, set "set value" absent
+HTMLOptionElement.prototype 0 parent HTMLElement.prototype
+HTMLOptionElement.prototype 1 length absent
+HTMLOptionElement.prototype 2 class string absent
+HTMLOptionsCollection.prototype .add W-C function "add" absent
+HTMLOptionsCollection.prototype .length aEC get "get length" absent, set "set length" absent
+HTMLOptionsCollection.prototype .remove W-C function "remove" absent
+HTMLOptionsCollection.prototype .selectedIndex aEC get "get selectedIndex" absent, set "set selectedIndex" absent
+HTMLOptionsCollection.prototype 0 parent HTMLCollection.prototype
+HTMLOptionsCollection.prototype 1 length accessor
+HTMLOptionsCollection.prototype 2 class string absent
+HTMLOutputElement.prototype .checkValidity W-C function "checkValidity" absent
+HTMLOutputElement.prototype .defaultValue aEC get "get defaultValue" absent, set "set defaultValue" absent
+HTMLOutputElement.prototype .form aEC get "get form" absent
+HTMLOutputElement.prototype .htmlFor aEC get "get htmlFor" absent, set "set htmlFor" absent
+HTMLOutputElement.prototype .labels aEC get "get labels" absent
+HTMLOutputElement.prototype .name aEC get "get name" absent, set "set name" absent
+HTMLOutputElement.prototype .reportValidity W-C function "reportValidity" absent
+HTMLOutputElement.prototype .setCustomValidity W-C function "setCustomValidity" absent
+HTMLOutputElement.prototype .type aEC get "get type" absent
+HTMLOutputElement.prototype .validationMessage aEC get "get validationMessage" absent
+HTMLOutputElement.prototype .validity aEC get "get validity" absent
+HTMLOutputElement.prototype .value aEC get "get value" absent, set "set value" absent
+HTMLOutputElement.prototype .willValidate aEC get "get willValidate" absent
+HTMLOutputElement.prototype 0 parent HTMLElement.prototype
+HTMLOutputElement.prototype 1 length absent
+HTMLOutputElement.prototype 2 class string absent
+HTMLParagraphElement.prototype 0 parent HTMLElement.prototype
+HTMLParagraphElement.prototype 1 length absent
+HTMLParagraphElement.prototype 2 class string absent
+HTMLPictureElement.prototype 0 parent HTMLElement.prototype
+HTMLPictureElement.prototype 1 length absent
+HTMLPictureElement.prototype 2 class string absent
+HTMLPreElement.prototype 0 parent HTMLElement.prototype
+HTMLPreElement.prototype 1 length absent
+HTMLPreElement.prototype 2 class string absent
+HTMLProgressElement.prototype .labels aEC get "get labels" absent
+HTMLProgressElement.prototype .max aEC get "get max" absent, set "set max" absent
+HTMLProgressElement.prototype .position aEC get "get position" absent
+HTMLProgressElement.prototype .value aEC get "get value" absent, set "set value" absent
+HTMLProgressElement.prototype 0 parent HTMLElement.prototype
+HTMLProgressElement.prototype 1 length absent
+HTMLProgressElement.prototype 2 class string absent
+HTMLQuoteElement.prototype .cite aEC get "get cite" absent, set "set cite" absent
+HTMLQuoteElement.prototype 0 parent HTMLElement.prototype
+HTMLQuoteElement.prototype 1 length absent
+HTMLQuoteElement.prototype 2 class string absent
+HTMLScriptElement.prototype .async aEC get "get async" absent, set "set async" absent
+HTMLScriptElement.prototype .crossOrigin aEC get "get crossOrigin" absent, set "set crossOrigin" absent
+HTMLScriptElement.prototype .defer aEC get "get defer" absent, set "set defer" absent
+HTMLScriptElement.prototype .fetchpriority aEC get "get fetchpriority" absent, set "set fetchpriority" absent
+HTMLScriptElement.prototype .integrity aEC get "get integrity" absent, set "set integrity" absent
+HTMLScriptElement.prototype .noModule aEC get "get noModule" absent, set "set noModule" absent
+HTMLScriptElement.prototype .referrerPolicy aEC get "get referrerPolicy" absent, set "set referrerPolicy" absent
+HTMLScriptElement.prototype .src aEC get "get src" absent, set "set src" absent
+HTMLScriptElement.prototype .text aEC get "get text" absent, set "set text" absent
+HTMLScriptElement.prototype .type aEC get "get type" absent, set "set type" absent
+HTMLScriptElement.prototype 0 parent HTMLElement.prototype
+HTMLScriptElement.prototype 1 length absent
+HTMLScriptElement.prototype 2 class string absent
+HTMLSelectElement.prototype .add W-C function "add" absent
+HTMLSelectElement.prototype .autocomplete aEC get "get autocomplete" absent, set "set autocomplete" absent
+HTMLSelectElement.prototype .autofocus aEC get "get autofocus" absent, set "set autofocus" absent
+HTMLSelectElement.prototype .checkValidity W-C function "checkValidity" absent
+HTMLSelectElement.prototype .disabled aEC get "get disabled" absent, set "set disabled" absent
+HTMLSelectElement.prototype .form aEC get "get form" absent
+HTMLSelectElement.prototype .item W-C function "item" absent
+HTMLSelectElement.prototype .labels aEC get "get labels" absent
+HTMLSelectElement.prototype .length aEC get "get length" absent
+HTMLSelectElement.prototype .multiple aEC get "get multiple" absent, set "set multiple" absent
+HTMLSelectElement.prototype .name aEC get "get name" absent, set "set name" absent
+HTMLSelectElement.prototype .namedItem W-C function "namedItem" absent
+HTMLSelectElement.prototype .options aEC get "get options" absent
+HTMLSelectElement.prototype .remove W-C function "remove" absent
+HTMLSelectElement.prototype .reportValidity W-C function "reportValidity" absent
+HTMLSelectElement.prototype .required aEC get "get required" absent, set "set required" absent
+HTMLSelectElement.prototype .selectedIndex aEC get "get selectedIndex" absent, set "set selectedIndex" absent
+HTMLSelectElement.prototype .selectedOptions aEC get "get selectedOptions" absent
+HTMLSelectElement.prototype .setCustomValidity W-C function "setCustomValidity" absent
+HTMLSelectElement.prototype .size aEC get "get size" absent, set "set size" absent
+HTMLSelectElement.prototype .type aEC get "get type" absent
+HTMLSelectElement.prototype .validationMessage aEC get "get validationMessage" absent
+HTMLSelectElement.prototype .validity aEC get "get validity" absent
+HTMLSelectElement.prototype .value aEC get "get value" absent, set "set value" absent
+HTMLSelectElement.prototype .willValidate aEC get "get willValidate" absent
+HTMLSelectElement.prototype 0 parent HTMLElement.prototype
+HTMLSelectElement.prototype 1 length accessor
+HTMLSelectElement.prototype 2 class string absent
+HTMLSlotElement.prototype .assign W-C function "assign" absent
+HTMLSlotElement.prototype .assignedElements W-C function "assignedElements" absent
+HTMLSlotElement.prototype .assignedNodes W-C function "assignedNodes" absent
+HTMLSlotElement.prototype .name aEC get "get name" absent, set "set name" absent
+HTMLSlotElement.prototype 0 parent HTMLElement.prototype
+HTMLSlotElement.prototype 1 length absent
+HTMLSlotElement.prototype 2 class string absent
+HTMLSpanElement.prototype 0 parent HTMLElement.prototype
+HTMLSpanElement.prototype 1 length absent
+HTMLSpanElement.prototype 2 class string absent
+HTMLStyleElement.prototype .media aEC get "get media" absent, set "set media" absent
+HTMLStyleElement.prototype .sheet aEC get "get sheet" absent
+HTMLStyleElement.prototype .type aEC get "get type" absent, set "set type" absent
+HTMLStyleElement.prototype 0 parent HTMLElement.prototype
+HTMLStyleElement.prototype 1 length absent
+HTMLStyleElement.prototype 2 class string absent
+HTMLTableCaptionElement.prototype 0 parent HTMLElement.prototype
+HTMLTableCaptionElement.prototype 1 length absent
+HTMLTableCaptionElement.prototype 2 class string absent
+HTMLTableCellElement.prototype .abbr aEC get "get abbr" absent, set "set abbr" absent
+HTMLTableCellElement.prototype .cellIndex aEC get "get cellIndex" absent
+HTMLTableCellElement.prototype .colSpan aEC get "get colSpan" absent, set "set colSpan" absent
+HTMLTableCellElement.prototype .headers aEC get "get headers" absent, set "set headers" absent
+HTMLTableCellElement.prototype .rowSpan aEC get "get rowSpan" absent, set "set rowSpan" absent
+HTMLTableCellElement.prototype .scope aEC get "get scope" absent, set "set scope" absent
+HTMLTableCellElement.prototype 0 parent HTMLElement.prototype
+HTMLTableCellElement.prototype 1 length absent
+HTMLTableCellElement.prototype 2 class string absent
+HTMLTableColElement.prototype .span aEC get "get span" absent, set "set span" absent
+HTMLTableColElement.prototype 0 parent HTMLElement.prototype
+HTMLTableColElement.prototype 1 length absent
+HTMLTableColElement.prototype 2 class string absent
+HTMLTableElement.prototype .caption aEC get "get caption" absent, set "set caption" absent
+HTMLTableElement.prototype .createCaption W-C function "createCaption" absent
+HTMLTableElement.prototype .createTBody W-C function "createTBody" absent
+HTMLTableElement.prototype .createTFoot W-C function "createTFoot" absent
+HTMLTableElement.prototype .createTHead W-C function "createTHead" absent
+HTMLTableElement.prototype .deleteCaption W-C function "deleteCaption" absent
+HTMLTableElement.prototype .deleteRow W-C function "deleteRow" absent
+HTMLTableElement.prototype .deleteTFoot W-C function "deleteTFoot" absent
+HTMLTableElement.prototype .deleteTHead W-C function "deleteTHead" absent
+HTMLTableElement.prototype .insertRow W-C function "insertRow" absent
+HTMLTableElement.prototype .rows aEC get "get rows" absent
+HTMLTableElement.prototype .tBodies aEC get "get tBodies" absent
+HTMLTableElement.prototype .tFoot aEC get "get tFoot" absent, set "set tFoot" absent
+HTMLTableElement.prototype .tHead aEC get "get tHead" absent, set "set tHead" absent
+HTMLTableElement.prototype 0 parent HTMLElement.prototype
+HTMLTableElement.prototype 1 length absent
+HTMLTableElement.prototype 2 class string absent
+HTMLTableRowElement.prototype .cells aEC get "get cells" absent
+HTMLTableRowElement.prototype .deleteCell W-C function "deleteCell" absent
+HTMLTableRowElement.prototype .insertCell W-C function "insertCell" absent
+HTMLTableRowElement.prototype .rowIndex aEC get "get rowIndex" absent
+HTMLTableRowElement.prototype .sectionRowIndex aEC get "get sectionRowIndex" absent
+HTMLTableRowElement.prototype 0 parent HTMLElement.prototype
+HTMLTableRowElement.prototype 1 length absent
+HTMLTableRowElement.prototype 2 class string absent
+HTMLTableSectionElement.prototype .deleteRow W-C function "deleteRow" absent
+HTMLTableSectionElement.prototype .insertRow W-C function "insertRow" absent
+HTMLTableSectionElement.prototype .rows aEC get "get rows" absent
+HTMLTableSectionElement.prototype 0 parent HTMLElement.prototype
+HTMLTableSectionElement.prototype 1 length absent
+HTMLTableSectionElement.prototype 2 class string absent
+HTMLTemplateElement.prototype .content aEC get "get content" absent
+HTMLTemplateElement.prototype 0 parent HTMLElement.prototype
+HTMLTemplateElement.prototype 1 length absent
+HTMLTemplateElement.prototype 2 class string absent
+HTMLTextAreaElement.prototype .autocomplete aEC get "get autocomplete" absent, set "set autocomplete" absent
+HTMLTextAreaElement.prototype .autofocus aEC get "get autofocus" absent, set "set autofocus" absent
+HTMLTextAreaElement.prototype .checkValidity W-C function "checkValidity" absent
+HTMLTextAreaElement.prototype .cols aEC get "get cols" absent, set "set cols" absent
+HTMLTextAreaElement.prototype .defaultValue aEC get "get defaultValue" absent, set "set defaultValue" absent
+HTMLTextAreaElement.prototype .dirName aEC get "get dirName" absent, set "set dirName" absent
+HTMLTextAreaElement.prototype .disabled aEC get "get disabled" absent, set "set disabled" absent
+HTMLTextAreaElement.prototype .form aEC get "get form" absent
+HTMLTextAreaElement.prototype .labels aEC get "get labels" absent
+HTMLTextAreaElement.prototype .maxLength aEC get "get maxLength" absent, set "set maxLength" absent
+HTMLTextAreaElement.prototype .minLength aEC get "get minLength" absent, set "set minLength" absent
+HTMLTextAreaElement.prototype .name aEC get "get name" absent, set "set name" absent
+HTMLTextAreaElement.prototype .placeholder aEC get "get placeholder" absent, set "set placeholder" absent
+HTMLTextAreaElement.prototype .readOnly aEC get "get readOnly" absent, set "set readOnly" absent
+HTMLTextAreaElement.prototype .reportValidity W-C function "reportValidity" absent
+HTMLTextAreaElement.prototype .required aEC get "get required" absent, set "set required" absent
+HTMLTextAreaElement.prototype .rows aEC get "get rows" absent, set "set rows" absent
+HTMLTextAreaElement.prototype .select W-C function "select" absent
+HTMLTextAreaElement.prototype .selectionDirection aEC get "get selectionDirection" absent, set "set selectionDirection" absent
+HTMLTextAreaElement.prototype .selectionEnd aEC get "get selectionEnd" absent, set "set selectionEnd" absent
+HTMLTextAreaElement.prototype .selectionStart aEC get "get selectionStart" absent, set "set selectionStart" absent
+HTMLTextAreaElement.prototype .setCustomValidity W-C function "setCustomValidity" absent
+HTMLTextAreaElement.prototype .setRangeText W-C function "setRangeText" absent
+HTMLTextAreaElement.prototype .setSelectionRange W-C function "setSelectionRange" absent
+HTMLTextAreaElement.prototype .textLength aEC get "get textLength" absent
+HTMLTextAreaElement.prototype .type aEC get "get type" absent
+HTMLTextAreaElement.prototype .validationMessage aEC get "get validationMessage" absent
+HTMLTextAreaElement.prototype .validity aEC get "get validity" absent
+HTMLTextAreaElement.prototype .value aEC get "get value" absent, set "set value" absent
+HTMLTextAreaElement.prototype .willValidate aEC get "get willValidate" absent
+HTMLTextAreaElement.prototype .wrap aEC get "get wrap" absent, set "set wrap" absent
+HTMLTextAreaElement.prototype 0 parent HTMLElement.prototype
+HTMLTextAreaElement.prototype 1 length absent
+HTMLTextAreaElement.prototype 2 class string absent
+HTMLTimeElement.prototype .dateTime aEC get "get dateTime" absent, set "set dateTime" absent
+HTMLTimeElement.prototype 0 parent HTMLElement.prototype
+HTMLTimeElement.prototype 1 length absent
+HTMLTimeElement.prototype 2 class string absent
+HTMLTitleElement.prototype .text aEC get "get text" absent, set "set text" absent
+HTMLTitleElement.prototype 0 parent HTMLElement.prototype
+HTMLTitleElement.prototype 1 length absent
+HTMLTitleElement.prototype 2 class string absent
+HTMLUListElement.prototype 0 parent HTMLElement.prototype
+HTMLUListElement.prototype 1 length absent
+HTMLUListElement.prototype 2 class string absent
+HashChangeEvent .name --C string "HashChangeEvent"
+HashChangeEvent .prototype --- HashChangeEvent.prototype
+HashChangeEvent 0 parent Function.prototype
+HashChangeEvent 1 length absent
+HashChangeEvent 2 class string absent
+HashChangeEvent 3 shape ConstructorOnly
+HashChangeEvent.prototype .constructor W-C HashChangeEvent
+HashChangeEvent.prototype .newURL aEC get "get newURL" absent
+HashChangeEvent.prototype .oldURL aEC get "get oldURL" absent
+HashChangeEvent.prototype 0 parent Event.prototype
+HashChangeEvent.prototype 1 length absent
+HashChangeEvent.prototype 2 class string absent
+Headers .name --C string "Headers"
+Headers .prototype --- Headers.prototype
+Headers 0 parent Function.prototype
+Headers 1 length absent
+Headers 2 class string absent
+Headers 3 shape ConstructorOnly
+Headers.prototype .@@iterator W-C function "entries" absent
+Headers.prototype .append W-C function "append" absent
+Headers.prototype .constructor W-C Headers
+Headers.prototype .delete W-C function "delete" absent
+Headers.prototype .entries W-C function is Headers.prototype .@@iterator
+Headers.prototype .forEach W-C function "forEach" absent
+Headers.prototype .get W-C function "get" absent
+Headers.prototype .getSetCookie W-C function "getSetCookie" absent
+Headers.prototype .has W-C function "has" absent
+Headers.prototype .keys W-C function "keys" absent
+Headers.prototype .set W-C function "set" absent
+Headers.prototype .values W-C function "values" absent
+Headers.prototype 0 parent Object.prototype
+Headers.prototype 1 length absent
+Headers.prototype 2 class string absent
+IDBCursor .name --C string "IDBCursor"
+IDBCursor .prototype --- IDBCursor.prototype
+IDBCursor 0 parent Function.prototype
+IDBCursor 1 length absent
+IDBCursor 2 class string absent
+IDBCursor 3 shape IllegalConstructor
+IDBCursor.prototype .advance W-C function "advance" absent
+IDBCursor.prototype .constructor W-C IDBCursor
+IDBCursor.prototype .continue W-C function "continue" absent
+IDBCursor.prototype .continuePrimaryKey W-C function "continuePrimaryKey" absent
+IDBCursor.prototype .delete W-C function "delete" absent
+IDBCursor.prototype .direction aEC get "get direction" absent
+IDBCursor.prototype .key aEC get "get key" absent
+IDBCursor.prototype .primaryKey aEC get "get primaryKey" absent
+IDBCursor.prototype .request aEC get "get request" absent
+IDBCursor.prototype .source aEC get "get source" absent
+IDBCursor.prototype .update W-C function "update" absent
+IDBCursor.prototype 0 parent Object.prototype
+IDBCursor.prototype 1 length absent
+IDBCursor.prototype 2 class string absent
+IDBCursorWithValue .name --C string "IDBCursorWithValue"
+IDBCursorWithValue .prototype --- IDBCursorWithValue.prototype
+IDBCursorWithValue 0 parent Function.prototype
+IDBCursorWithValue 1 length absent
+IDBCursorWithValue 2 class string absent
+IDBCursorWithValue 3 shape IllegalConstructor
+IDBCursorWithValue.prototype .constructor W-C IDBCursorWithValue
+IDBCursorWithValue.prototype .value aEC get "get value" absent
+IDBCursorWithValue.prototype 0 parent IDBCursor.prototype
+IDBCursorWithValue.prototype 1 length absent
+IDBCursorWithValue.prototype 2 class string absent
+IDBDatabase .name --C string "IDBDatabase"
+IDBDatabase .prototype --- IDBDatabase.prototype
+IDBDatabase 0 parent Function.prototype
+IDBDatabase 1 length absent
+IDBDatabase 2 class string absent
+IDBDatabase 3 shape IllegalConstructor
+IDBDatabase.prototype .close W-C function "close" absent
+IDBDatabase.prototype .constructor W-C IDBDatabase
+IDBDatabase.prototype .createObjectStore W-C function "createObjectStore" absent
+IDBDatabase.prototype .deleteObjectStore W-C function "deleteObjectStore" absent
+IDBDatabase.prototype .name aEC get "get name" absent
+IDBDatabase.prototype .objectStoreNames aEC get "get objectStoreNames" absent
+IDBDatabase.prototype .onabort aEC get "get onabort" absent, set "set onabort" absent
+IDBDatabase.prototype .onclose aEC get "get onclose" absent, set "set onclose" absent
+IDBDatabase.prototype .onerror aEC get "get onerror" absent, set "set onerror" absent
+IDBDatabase.prototype .onversionchange aEC get "get onversionchange" absent, set "set onversionchange" absent
+IDBDatabase.prototype .transaction W-C function "transaction" absent
+IDBDatabase.prototype .version aEC get "get version" absent
+IDBDatabase.prototype 0 parent EventTarget.prototype
+IDBDatabase.prototype 1 length absent
+IDBDatabase.prototype 2 class string absent
+IDBFactory .name --C string "IDBFactory"
+IDBFactory .prototype --- IDBFactory.prototype
+IDBFactory 0 parent Function.prototype
+IDBFactory 1 length absent
+IDBFactory 2 class string absent
+IDBFactory 3 shape IllegalConstructor
+IDBFactory.prototype .cmp W-C function "cmp" absent
+IDBFactory.prototype .constructor W-C IDBFactory
+IDBFactory.prototype .databases W-C function "databases" absent
+IDBFactory.prototype .deleteDatabase W-C function "deleteDatabase" absent
+IDBFactory.prototype .open W-C function "open" absent
+IDBFactory.prototype 0 parent Object.prototype
+IDBFactory.prototype 1 length absent
+IDBFactory.prototype 2 class string absent
+IDBIndex .name --C string "IDBIndex"
+IDBIndex .prototype --- IDBIndex.prototype
+IDBIndex 0 parent Function.prototype
+IDBIndex 1 length absent
+IDBIndex 2 class string absent
+IDBIndex 3 shape IllegalConstructor
+IDBIndex.prototype .constructor W-C IDBIndex
+IDBIndex.prototype .count W-C function "count" absent
+IDBIndex.prototype .get W-C function "get" absent
+IDBIndex.prototype .getAll W-C function "getAll" absent
+IDBIndex.prototype .getAllKeys W-C function "getAllKeys" absent
+IDBIndex.prototype .getAllRecords W-C function "getAllRecords" absent
+IDBIndex.prototype .getKey W-C function "getKey" absent
+IDBIndex.prototype .keyPath aEC get "get keyPath" absent
+IDBIndex.prototype .multiEntry aEC get "get multiEntry" absent
+IDBIndex.prototype .name aEC get "get name" absent
+IDBIndex.prototype .objectStore aEC get "get objectStore" absent
+IDBIndex.prototype .openCursor W-C function "openCursor" absent
+IDBIndex.prototype .openKeyCursor W-C function "openKeyCursor" absent
+IDBIndex.prototype .unique aEC get "get unique" absent
+IDBIndex.prototype 0 parent Object.prototype
+IDBIndex.prototype 1 length absent
+IDBIndex.prototype 2 class string absent
+IDBKeyRange .bound W-C function "bound" absent
+IDBKeyRange .lowerBound W-C function "lowerBound" absent
+IDBKeyRange .name --C string "IDBKeyRange"
+IDBKeyRange .only W-C function "only" absent
+IDBKeyRange .prototype --- IDBKeyRange.prototype
+IDBKeyRange .upperBound W-C function "upperBound" absent
+IDBKeyRange 0 parent Function.prototype
+IDBKeyRange 1 length absent
+IDBKeyRange 2 class string absent
+IDBKeyRange 3 shape IllegalConstructor
+IDBKeyRange.prototype .constructor W-C IDBKeyRange
+IDBKeyRange.prototype .includes W-C function "includes" absent
+IDBKeyRange.prototype .lower aEC get "get lower" absent
+IDBKeyRange.prototype .lowerOpen aEC get "get lowerOpen" absent
+IDBKeyRange.prototype .upper aEC get "get upper" absent
+IDBKeyRange.prototype .upperOpen aEC get "get upperOpen" absent
+IDBKeyRange.prototype 0 parent Object.prototype
+IDBKeyRange.prototype 1 length absent
+IDBKeyRange.prototype 2 class string absent
+IDBObjectStore .name --C string "IDBObjectStore"
+IDBObjectStore .prototype --- IDBObjectStore.prototype
+IDBObjectStore 0 parent Function.prototype
+IDBObjectStore 1 length absent
+IDBObjectStore 2 class string absent
+IDBObjectStore 3 shape IllegalConstructor
+IDBObjectStore.prototype .add W-C function "add" absent
+IDBObjectStore.prototype .autoIncrement aEC get "get autoIncrement" absent
+IDBObjectStore.prototype .clear W-C function "clear" absent
+IDBObjectStore.prototype .constructor W-C IDBObjectStore
+IDBObjectStore.prototype .count W-C function "count" absent
+IDBObjectStore.prototype .createIndex W-C function "createIndex" absent
+IDBObjectStore.prototype .delete W-C function "delete" absent
+IDBObjectStore.prototype .deleteIndex W-C function "deleteIndex" absent
+IDBObjectStore.prototype .get W-C function "get" absent
+IDBObjectStore.prototype .getAll W-C function "getAll" absent
+IDBObjectStore.prototype .getAllKeys W-C function "getAllKeys" absent
+IDBObjectStore.prototype .getAllRecords W-C function "getAllRecords" absent
+IDBObjectStore.prototype .getKey W-C function "getKey" absent
+IDBObjectStore.prototype .index W-C function "index" absent
+IDBObjectStore.prototype .indexNames aEC get "get indexNames" absent
+IDBObjectStore.prototype .keyPath aEC get "get keyPath" absent
+IDBObjectStore.prototype .name aEC get "get name" absent
+IDBObjectStore.prototype .openCursor W-C function "openCursor" absent
+IDBObjectStore.prototype .openKeyCursor W-C function "openKeyCursor" absent
+IDBObjectStore.prototype .put W-C function "put" absent
+IDBObjectStore.prototype .transaction aEC get "get transaction" absent
+IDBObjectStore.prototype 0 parent Object.prototype
+IDBObjectStore.prototype 1 length absent
+IDBObjectStore.prototype 2 class string absent
+IDBOpenDBRequest .name --C string "IDBOpenDBRequest"
+IDBOpenDBRequest .prototype --- IDBOpenDBRequest.prototype
+IDBOpenDBRequest 0 parent Function.prototype
+IDBOpenDBRequest 1 length absent
+IDBOpenDBRequest 2 class string absent
+IDBOpenDBRequest 3 shape IllegalConstructor
+IDBOpenDBRequest.prototype .constructor W-C IDBOpenDBRequest
+IDBOpenDBRequest.prototype .onblocked aEC get "get onblocked" absent, set "set onblocked" absent
+IDBOpenDBRequest.prototype .onupgradeneeded aEC get "get onupgradeneeded" absent, set "set onupgradeneeded" absent
+IDBOpenDBRequest.prototype 0 parent IDBRequest.prototype
+IDBOpenDBRequest.prototype 1 length absent
+IDBOpenDBRequest.prototype 2 class string absent
+IDBRecord .name --C string "IDBRecord"
+IDBRecord .prototype --- IDBRecord.prototype
+IDBRecord 0 parent Function.prototype
+IDBRecord 1 length absent
+IDBRecord 2 class string absent
+IDBRecord 3 shape IllegalConstructor
+IDBRecord.prototype .@@toStringTag --C string "IDBRecord"
+IDBRecord.prototype .constructor W-C IDBRecord
+IDBRecord.prototype .key aEC get "get key" absent
+IDBRecord.prototype .primaryKey aEC get "get primaryKey" absent
+IDBRecord.prototype .value aEC get "get value" absent
+IDBRecord.prototype 0 parent Object.prototype
+IDBRecord.prototype 1 length absent
+IDBRecord.prototype 2 class string "IDBRecord"
+IDBRequest .name --C string "IDBRequest"
+IDBRequest .prototype --- IDBRequest.prototype
+IDBRequest 0 parent Function.prototype
+IDBRequest 1 length absent
+IDBRequest 2 class string absent
+IDBRequest 3 shape IllegalConstructor
+IDBRequest.prototype .constructor W-C IDBRequest
+IDBRequest.prototype .error aEC get "get error" absent
+IDBRequest.prototype .onerror aEC get "get onerror" absent, set "set onerror" absent
+IDBRequest.prototype .onsuccess aEC get "get onsuccess" absent, set "set onsuccess" absent
+IDBRequest.prototype .readyState aEC get "get readyState" absent
+IDBRequest.prototype .result aEC get "get result" absent
+IDBRequest.prototype .source aEC get "get source" absent
+IDBRequest.prototype .transaction aEC get "get transaction" absent
+IDBRequest.prototype 0 parent EventTarget.prototype
+IDBRequest.prototype 1 length absent
+IDBRequest.prototype 2 class string absent
+IDBTransaction .name --C string "IDBTransaction"
+IDBTransaction .prototype --- IDBTransaction.prototype
+IDBTransaction 0 parent Function.prototype
+IDBTransaction 1 length absent
+IDBTransaction 2 class string absent
+IDBTransaction 3 shape IllegalConstructor
+IDBTransaction.prototype .abort W-C function "abort" absent
+IDBTransaction.prototype .commit W-C function "commit" absent
+IDBTransaction.prototype .constructor W-C IDBTransaction
+IDBTransaction.prototype .db aEC get "get db" absent
+IDBTransaction.prototype .durability aEC get "get durability" absent
+IDBTransaction.prototype .error aEC get "get error" absent
+IDBTransaction.prototype .mode aEC get "get mode" absent
+IDBTransaction.prototype .objectStore W-C function "objectStore" absent
+IDBTransaction.prototype .objectStoreNames aEC get "get objectStoreNames" absent
+IDBTransaction.prototype .onabort aEC get "get onabort" absent, set "set onabort" absent
+IDBTransaction.prototype .oncomplete aEC get "get oncomplete" absent, set "set oncomplete" absent
+IDBTransaction.prototype .onerror aEC get "get onerror" absent, set "set onerror" absent
+IDBTransaction.prototype 0 parent EventTarget.prototype
+IDBTransaction.prototype 1 length absent
+IDBTransaction.prototype 2 class string absent
+IDBVersionChangeEvent .name --C string "IDBVersionChangeEvent"
+IDBVersionChangeEvent .prototype --- IDBVersionChangeEvent.prototype
+IDBVersionChangeEvent 0 parent Function.prototype
+IDBVersionChangeEvent 1 length absent
+IDBVersionChangeEvent 2 class string absent
+IDBVersionChangeEvent 3 shape IllegalConstructor
+IDBVersionChangeEvent.prototype .constructor W-C IDBVersionChangeEvent
+IDBVersionChangeEvent.prototype .newVersion aEC get "get newVersion" absent
+IDBVersionChangeEvent.prototype .oldVersion aEC get "get oldVersion" absent
+IDBVersionChangeEvent.prototype 0 parent Event.prototype
+IDBVersionChangeEvent.prototype 1 length absent
+IDBVersionChangeEvent.prototype 2 class string absent
+ImageData .name --C string "ImageData"
+ImageData .prototype --- ImageData.prototype
+ImageData 0 parent Function.prototype
+ImageData 1 length absent
+ImageData 2 class string absent
+ImageData 3 shape ConstructorOnly
+ImageData.prototype .constructor W-C ImageData
+ImageData.prototype 0 parent Object.prototype
+ImageData.prototype 1 length absent
+ImageData.prototype 2 class string absent
+InputEvent .name --C string "InputEvent"
+InputEvent .prototype --- InputEvent.prototype
+InputEvent 0 parent Function.prototype
+InputEvent 1 length absent
+InputEvent 2 class string absent
+InputEvent 3 shape ConstructorOnly
+InputEvent.prototype .constructor W-C InputEvent
+InputEvent.prototype .data aEC get "get data" absent
+InputEvent.prototype .dataTransfer aEC get "get dataTransfer" absent
+InputEvent.prototype .getTargetRanges W-C function "getTargetRanges" absent
+InputEvent.prototype .inputType aEC get "get inputType" absent
+InputEvent.prototype .isComposing aEC get "get isComposing" absent
+InputEvent.prototype 0 parent UIEvent.prototype
+InputEvent.prototype 1 length absent
+InputEvent.prototype 2 class string absent
+IntersectionObserver .name --C string "IntersectionObserver"
+IntersectionObserver .prototype --- IntersectionObserver.prototype
+IntersectionObserver 0 parent Function.prototype
+IntersectionObserver 1 length absent
+IntersectionObserver 2 class string absent
+IntersectionObserver 3 shape ConstructorOnly
+IntersectionObserver.prototype .constructor W-C IntersectionObserver
+IntersectionObserver.prototype .disconnect W-C function "disconnect" absent
+IntersectionObserver.prototype .observe W-C function "observe" absent
+IntersectionObserver.prototype .takeRecords W-C function "takeRecords" absent
+IntersectionObserver.prototype .unobserve W-C function "unobserve" absent
+IntersectionObserver.prototype 0 parent Object.prototype
+IntersectionObserver.prototype 1 length absent
+IntersectionObserver.prototype 2 class string absent
+KeyboardEvent .name --C string "KeyboardEvent"
+KeyboardEvent .prototype --- KeyboardEvent.prototype
+KeyboardEvent 0 parent Function.prototype
+KeyboardEvent 1 length absent
+KeyboardEvent 2 class string absent
+KeyboardEvent 3 shape ConstructorOnly
+KeyboardEvent.prototype .altKey aEC get "get altKey" absent
+KeyboardEvent.prototype .code aEC get "get code" absent
+KeyboardEvent.prototype .constructor W-C KeyboardEvent
+KeyboardEvent.prototype .ctrlKey aEC get "get ctrlKey" absent
+KeyboardEvent.prototype .isComposing aEC get "get isComposing" absent
+KeyboardEvent.prototype .key aEC get "get key" absent
+KeyboardEvent.prototype .location aEC get "get location" absent
+KeyboardEvent.prototype .metaKey aEC get "get metaKey" absent
+KeyboardEvent.prototype .repeat aEC get "get repeat" absent
+KeyboardEvent.prototype .shiftKey aEC get "get shiftKey" absent
+KeyboardEvent.prototype 0 parent UIEvent.prototype
+KeyboardEvent.prototype 1 length absent
+KeyboardEvent.prototype 2 class string absent
+MessageEvent .name --C string "MessageEvent"
+MessageEvent .prototype --- MessageEvent.prototype
+MessageEvent 0 parent Function.prototype
+MessageEvent 1 length absent
+MessageEvent 2 class string absent
+MessageEvent 3 shape ConstructorOnly
+MessageEvent.prototype .constructor W-C MessageEvent
+MessageEvent.prototype .data aEC get "get data" absent
+MessageEvent.prototype .lastEventId aEC get "get lastEventId" absent
+MessageEvent.prototype .origin aEC get "get origin" absent
+MessageEvent.prototype .ports aEC get "get ports" absent
+MessageEvent.prototype .source aEC get "get source" absent
+MessageEvent.prototype 0 parent Event.prototype
+MessageEvent.prototype 1 length absent
+MessageEvent.prototype 2 class string absent
+MouseEvent .name --C string "MouseEvent"
+MouseEvent .prototype --- MouseEvent.prototype
+MouseEvent 0 parent Function.prototype
+MouseEvent 1 length absent
+MouseEvent 2 class string absent
+MouseEvent 3 shape ConstructorOnly
+MouseEvent.prototype .altKey aEC get "get altKey" absent
+MouseEvent.prototype .button aEC get "get button" absent
+MouseEvent.prototype .buttons aEC get "get buttons" absent
+MouseEvent.prototype .clientX aEC get "get clientX" absent
+MouseEvent.prototype .clientY aEC get "get clientY" absent
+MouseEvent.prototype .constructor W-C MouseEvent
+MouseEvent.prototype .ctrlKey aEC get "get ctrlKey" absent
+MouseEvent.prototype .metaKey aEC get "get metaKey" absent
+MouseEvent.prototype .movementX aEC get "get movementX" absent
+MouseEvent.prototype .movementY aEC get "get movementY" absent
+MouseEvent.prototype .relatedTarget aEC get "get relatedTarget" absent
+MouseEvent.prototype .screenX aEC get "get screenX" absent
+MouseEvent.prototype .screenY aEC get "get screenY" absent
+MouseEvent.prototype .shiftKey aEC get "get shiftKey" absent
+MouseEvent.prototype 0 parent UIEvent.prototype
+MouseEvent.prototype 1 length absent
+MouseEvent.prototype 2 class string absent
+MutationObserver .name --C string "MutationObserver"
+MutationObserver .prototype --- MutationObserver.prototype
+MutationObserver 0 parent Function.prototype
+MutationObserver 1 length absent
+MutationObserver 2 class string absent
+MutationObserver 3 shape ConstructorOnly
+MutationObserver.prototype .constructor W-C MutationObserver
+MutationObserver.prototype .disconnect W-C function "disconnect" absent
+MutationObserver.prototype .observe W-C function "observe" absent
+MutationObserver.prototype .takeRecords W-C function "takeRecords" absent
+MutationObserver.prototype 0 parent Object.prototype
+MutationObserver.prototype 1 length absent
+MutationObserver.prototype 2 class string absent
+NamedNodeMap.prototype .@@iterator W-C function "[Symbol.iterator]" absent
+NamedNodeMap.prototype .getNamedItem W-C function "getNamedItem" absent
+NamedNodeMap.prototype .getNamedItemNS W-C function "getNamedItemNS" absent
+NamedNodeMap.prototype .item W-C function "item" absent
+NamedNodeMap.prototype .length aEC get "get length" absent
+NamedNodeMap.prototype .removeNamedItem W-C function "removeNamedItem" absent
+NamedNodeMap.prototype .removeNamedItemNS W-C function "removeNamedItemNS" absent
+NamedNodeMap.prototype .setNamedItem W-C function "setNamedItem" absent
+NamedNodeMap.prototype .setNamedItemNS W-C function "setNamedItemNS" absent
+NamedNodeMap.prototype 0 parent Object.prototype
+NamedNodeMap.prototype 1 length accessor
+NamedNodeMap.prototype 2 class string absent
+Node.prototype .appendChild W-C function "appendChild" absent
+Node.prototype .baseURI aEC get "get baseURI" absent
+Node.prototype .childNodes aEC get "get childNodes" absent
+Node.prototype .cloneNode W-C function "cloneNode" absent
+Node.prototype .compareDocumentPosition W-C function "compareDocumentPosition" absent
+Node.prototype .contains W-C function "contains" absent
+Node.prototype .firstChild aEC get "get firstChild" absent
+Node.prototype .getRootNode W-C function "getRootNode" absent
+Node.prototype .hasChildNodes W-C function "hasChildNodes" absent
+Node.prototype .insertBefore W-C function "insertBefore" absent
+Node.prototype .isConnected aEC get "get isConnected" absent
+Node.prototype .isEqualNode W-C function "isEqualNode" absent
+Node.prototype .isSameNode W-C function "isSameNode" absent
+Node.prototype .lastChild aEC get "get lastChild" absent
+Node.prototype .nextSibling aEC get "get nextSibling" absent
+Node.prototype .nodeName aEC get "get nodeName" absent
+Node.prototype .nodeType aEC get "get nodeType" absent
+Node.prototype .nodeValue aEC get "get nodeValue" absent, set "set nodeValue" absent
+Node.prototype .normalize W-C function "normalize" absent
+Node.prototype .ownerDocument aEC get "get ownerDocument" absent
+Node.prototype .parentElement aEC get "get parentElement" absent
+Node.prototype .parentNode aEC get "get parentNode" absent
+Node.prototype .previousSibling aEC get "get previousSibling" absent
+Node.prototype .removeChild W-C function "removeChild" absent
+Node.prototype .replaceChild W-C function "replaceChild" absent
+Node.prototype .textContent aEC get "get textContent" absent, set "set textContent" absent
+Node.prototype 0 parent EventTarget.prototype
+Node.prototype 1 length absent
+Node.prototype 2 class string absent
+NodeFilter .FILTER_ACCEPT -EC number 1
+NodeFilter .FILTER_REJECT -EC number 2
+NodeFilter .FILTER_SKIP -EC number 3
+NodeFilter .SHOW_ALL -EC number 4294967295
+NodeFilter .SHOW_ATTRIBUTE -EC number 2
+NodeFilter .SHOW_CDATA_SECTION -EC number 8
+NodeFilter .SHOW_COMMENT -EC number 128
+NodeFilter .SHOW_DOCUMENT -EC number 256
+NodeFilter .SHOW_DOCUMENT_FRAGMENT -EC number 1024
+NodeFilter .SHOW_DOCUMENT_TYPE -EC number 512
+NodeFilter .SHOW_ELEMENT -EC number 1
+NodeFilter .SHOW_ENTITY -EC number 32
+NodeFilter .SHOW_ENTITY_REFERENCE -EC number 16
+NodeFilter .SHOW_NOTATION -EC number 2048
+NodeFilter .SHOW_PROCESSING_INSTRUCTION -EC number 64
+NodeFilter .SHOW_TEXT -EC number 4
+NodeFilter 0 parent Object.prototype
+NodeFilter 1 length absent
+NodeFilter 2 class string absent
+NodeIterator .name --C string "NodeIterator"
+NodeIterator .prototype --- NodeIterator.prototype
+NodeIterator 0 parent Function.prototype
+NodeIterator 1 length absent
+NodeIterator 2 class string absent
+NodeIterator 3 shape IllegalConstructor
+NodeIterator.prototype .constructor W-C NodeIterator
+NodeIterator.prototype .detach W-C function "detach" absent
+NodeIterator.prototype .filter aEC get "get filter" absent
+NodeIterator.prototype .nextNode W-C function "nextNode" absent
+NodeIterator.prototype .pointerBeforeReferenceNode aEC get "get pointerBeforeReferenceNode" absent
+NodeIterator.prototype .previousNode W-C function "previousNode" absent
+NodeIterator.prototype .referenceNode aEC get "get referenceNode" absent
+NodeIterator.prototype .root aEC get "get root" absent
+NodeIterator.prototype .whatToShow aEC get "get whatToShow" absent
+NodeIterator.prototype 0 parent Object.prototype
+NodeIterator.prototype 1 length absent
+NodeIterator.prototype 2 class string absent
+NodeList.prototype .@@iterator W-C function "[Symbol.iterator]" absent
+NodeList.prototype .forEach W-C function "forEach" absent
+NodeList.prototype .item W-C function "item" absent
+NodeList.prototype .length aEC get "get length" absent
+NodeList.prototype 0 parent Object.prototype
+NodeList.prototype 1 length accessor
+NodeList.prototype 2 class string absent
+OffscreenCanvas .name --C string "OffscreenCanvas"
+OffscreenCanvas .prototype --- OffscreenCanvas.prototype
+OffscreenCanvas 0 parent Function.prototype
+OffscreenCanvas 1 length absent
+OffscreenCanvas 2 class string absent
+OffscreenCanvas 3 shape ConstructorOnly
+OffscreenCanvas.prototype .constructor W-C OffscreenCanvas
+OffscreenCanvas.prototype .convertToBlob W-C function "convertToBlob" absent
+OffscreenCanvas.prototype .getContext W-C function "getContext" absent
+OffscreenCanvas.prototype .height aEC get "get height" absent, set "set height" absent
+OffscreenCanvas.prototype .width aEC get "get width" absent, set "set width" absent
+OffscreenCanvas.prototype 0 parent EventTarget.prototype
+OffscreenCanvas.prototype 1 length absent
+OffscreenCanvas.prototype 2 class string absent
+OffscreenCanvasRenderingContext2D .name --C string "OffscreenCanvasRenderingContext2D"
+OffscreenCanvasRenderingContext2D .prototype --- OffscreenCanvasRenderingContext2D.prototype
+OffscreenCanvasRenderingContext2D 0 parent Function.prototype
+OffscreenCanvasRenderingContext2D 1 length absent
+OffscreenCanvasRenderingContext2D 2 class string absent
+OffscreenCanvasRenderingContext2D 3 shape IllegalConstructor
+OffscreenCanvasRenderingContext2D.prototype .arc W-C function "arc" absent
+OffscreenCanvasRenderingContext2D.prototype .beginPath W-C function "beginPath" absent
+OffscreenCanvasRenderingContext2D.prototype .canvas aEC get "get canvas" absent
+OffscreenCanvasRenderingContext2D.prototype .clearRect W-C function "clearRect" absent
+OffscreenCanvasRenderingContext2D.prototype .closePath W-C function "closePath" absent
+OffscreenCanvasRenderingContext2D.prototype .constructor W-C OffscreenCanvasRenderingContext2D
+OffscreenCanvasRenderingContext2D.prototype .fill W-C function "fill" absent
+OffscreenCanvasRenderingContext2D.prototype .fillRect W-C function "fillRect" absent
+OffscreenCanvasRenderingContext2D.prototype .fillStyle aEC get "get fillStyle" absent, set "set fillStyle" absent
+OffscreenCanvasRenderingContext2D.prototype .globalAlpha aEC get "get globalAlpha" absent, set "set globalAlpha" absent
+OffscreenCanvasRenderingContext2D.prototype .lineTo W-C function "lineTo" absent
+OffscreenCanvasRenderingContext2D.prototype .lineWidth aEC get "get lineWidth" absent, set "set lineWidth" absent
+OffscreenCanvasRenderingContext2D.prototype .measureText W-C function "measureText" absent
+OffscreenCanvasRenderingContext2D.prototype .moveTo W-C function "moveTo" absent
+OffscreenCanvasRenderingContext2D.prototype .rect W-C function "rect" absent
+OffscreenCanvasRenderingContext2D.prototype .restore W-C function "restore" absent
+OffscreenCanvasRenderingContext2D.prototype .rotate W-C function "rotate" absent
+OffscreenCanvasRenderingContext2D.prototype .save W-C function "save" absent
+OffscreenCanvasRenderingContext2D.prototype .scale W-C function "scale" absent
+OffscreenCanvasRenderingContext2D.prototype .stroke W-C function "stroke" absent
+OffscreenCanvasRenderingContext2D.prototype .strokeRect W-C function "strokeRect" absent
+OffscreenCanvasRenderingContext2D.prototype .strokeStyle aEC get "get strokeStyle" absent, set "set strokeStyle" absent
+OffscreenCanvasRenderingContext2D.prototype .translate W-C function "translate" absent
+OffscreenCanvasRenderingContext2D.prototype 0 parent Object.prototype
+OffscreenCanvasRenderingContext2D.prototype 1 length absent
+OffscreenCanvasRenderingContext2D.prototype 2 class string absent
+PageTransitionEvent .name --C string "PageTransitionEvent"
+PageTransitionEvent .prototype --- PageTransitionEvent.prototype
+PageTransitionEvent 0 parent Function.prototype
+PageTransitionEvent 1 length absent
+PageTransitionEvent 2 class string absent
+PageTransitionEvent 3 shape ConstructorOnly
+PageTransitionEvent.prototype .constructor W-C PageTransitionEvent
+PageTransitionEvent.prototype .persisted aEC get "get persisted" absent
+PageTransitionEvent.prototype 0 parent Event.prototype
+PageTransitionEvent.prototype 1 length absent
+PageTransitionEvent.prototype 2 class string absent
+PointerEvent .name --C string "PointerEvent"
+PointerEvent .prototype --- PointerEvent.prototype
+PointerEvent 0 parent Function.prototype
+PointerEvent 1 length absent
+PointerEvent 2 class string absent
+PointerEvent 3 shape ConstructorOnly
+PointerEvent.prototype .altitudeAngle aEC get "get altitudeAngle" absent
+PointerEvent.prototype .azimuthAngle aEC get "get azimuthAngle" absent
+PointerEvent.prototype .constructor W-C PointerEvent
+PointerEvent.prototype .getCoalescedEvents W-C function "getCoalescedEvents" absent
+PointerEvent.prototype .getPredictedEvents W-C function "getPredictedEvents" absent
+PointerEvent.prototype .height aEC get "get height" absent
+PointerEvent.prototype .isPrimary aEC get "get isPrimary" absent
+PointerEvent.prototype .pointerId aEC get "get pointerId" absent
+PointerEvent.prototype .pointerType aEC get "get pointerType" absent
+PointerEvent.prototype .pressure aEC get "get pressure" absent
+PointerEvent.prototype .tangentialPressure aEC get "get tangentialPressure" absent
+PointerEvent.prototype .tiltX aEC get "get tiltX" absent
+PointerEvent.prototype .tiltY aEC get "get tiltY" absent
+PointerEvent.prototype .twist aEC get "get twist" absent
+PointerEvent.prototype .width aEC get "get width" absent
+PointerEvent.prototype 0 parent MouseEvent.prototype
+PointerEvent.prototype 1 length absent
+PointerEvent.prototype 2 class string absent
+PopStateEvent .name --C string "PopStateEvent"
+PopStateEvent .prototype --- PopStateEvent.prototype
+PopStateEvent 0 parent Function.prototype
+PopStateEvent 1 length absent
+PopStateEvent 2 class string absent
+PopStateEvent 3 shape ConstructorOnly
+PopStateEvent.prototype .constructor W-C PopStateEvent
+PopStateEvent.prototype .state aEC get "get state" absent
+PopStateEvent.prototype 0 parent Event.prototype
+PopStateEvent.prototype 1 length absent
+PopStateEvent.prototype 2 class string absent
+ProgressEvent .name --C string "ProgressEvent"
+ProgressEvent .prototype --- ProgressEvent.prototype
+ProgressEvent 0 parent Function.prototype
+ProgressEvent 1 length absent
+ProgressEvent 2 class string absent
+ProgressEvent 3 shape ConstructorOnly
+ProgressEvent.prototype .constructor W-C ProgressEvent
+ProgressEvent.prototype .lengthComputable aEC get "get lengthComputable" absent
+ProgressEvent.prototype .loaded aEC get "get loaded" absent
+ProgressEvent.prototype .total aEC get "get total" absent
+ProgressEvent.prototype 0 parent Event.prototype
+ProgressEvent.prototype 1 length absent
+ProgressEvent.prototype 2 class string absent
+PromiseRejectionEvent .name --C string "PromiseRejectionEvent"
+PromiseRejectionEvent .prototype --- PromiseRejectionEvent.prototype
+PromiseRejectionEvent 0 parent Function.prototype
+PromiseRejectionEvent 1 length absent
+PromiseRejectionEvent 2 class string absent
+PromiseRejectionEvent 3 shape ConstructorOnly
+PromiseRejectionEvent.prototype .constructor W-C PromiseRejectionEvent
+PromiseRejectionEvent.prototype .promise aEC get "get promise" absent
+PromiseRejectionEvent.prototype .reason aEC get "get reason" absent
+PromiseRejectionEvent.prototype 0 parent Event.prototype
+PromiseRejectionEvent.prototype 1 length absent
+PromiseRejectionEvent.prototype 2 class string absent
+Range .END_TO_END -EC number 2
+Range .END_TO_START -EC number 3
+Range .START_TO_END -EC number 1
+Range .START_TO_START -EC number 0
+Range .name --C string "Range"
+Range .prototype --- Range.prototype
+Range 0 parent Function.prototype
+Range 1 length absent
+Range 2 class string absent
+Range 3 shape ConstructorOnly
+Range.prototype .END_TO_END -EC number 2
+Range.prototype .END_TO_START -EC number 3
+Range.prototype .START_TO_END -EC number 1
+Range.prototype .START_TO_START -EC number 0
+Range.prototype .cloneContents W-C function "cloneContents" absent
+Range.prototype .cloneRange W-C function "cloneRange" absent
+Range.prototype .collapse W-C function "collapse" absent
+Range.prototype .collapsed aEC get "get collapsed" absent
+Range.prototype .commonAncestorContainer aEC get "get commonAncestorContainer" absent
+Range.prototype .compareBoundaryPoints W-C function "compareBoundaryPoints" absent
+Range.prototype .comparePoint W-C function "comparePoint" absent
+Range.prototype .constructor W-C Range
+Range.prototype .createContextualFragment W-C function "createContextualFragment" absent
+Range.prototype .deleteContents W-C function "deleteContents" absent
+Range.prototype .detach W-C function "detach" absent
+Range.prototype .endContainer aEC get "get endContainer" absent
+Range.prototype .endOffset aEC get "get endOffset" absent
+Range.prototype .extractContents W-C function "extractContents" absent
+Range.prototype .insertNode W-C function "insertNode" absent
+Range.prototype .intersectsNode W-C function "intersectsNode" absent
+Range.prototype .isPointInRange W-C function "isPointInRange" absent
+Range.prototype .selectNode W-C function "selectNode" absent
+Range.prototype .selectNodeContents W-C function "selectNodeContents" absent
+Range.prototype .setEnd W-C function "setEnd" absent
+Range.prototype .setEndAfter W-C function "setEndAfter" absent
+Range.prototype .setEndBefore W-C function "setEndBefore" absent
+Range.prototype .setStart W-C function "setStart" absent
+Range.prototype .setStartAfter W-C function "setStartAfter" absent
+Range.prototype .setStartBefore W-C function "setStartBefore" absent
+Range.prototype .startContainer aEC get "get startContainer" absent
+Range.prototype .startOffset aEC get "get startOffset" absent
+Range.prototype .surroundContents W-C function "surroundContents" absent
+Range.prototype .toString W-C function "toString" absent
+Range.prototype 0 parent Object.prototype
+Range.prototype 1 length absent
+Range.prototype 2 class string absent
+ReadableStream .name --C string "ReadableStream"
+ReadableStream .prototype --- ReadableStream.prototype
+ReadableStream 0 parent Function.prototype
+ReadableStream 1 length absent
+ReadableStream 2 class string absent
+ReadableStream 3 shape ConstructorOnly
+ReadableStream.prototype .cancel W-C function "cancel" absent
+ReadableStream.prototype .constructor W-C ReadableStream
+ReadableStream.prototype .getReader W-C function "getReader" absent
+ReadableStream.prototype .locked aEC get "get locked" absent
+ReadableStream.prototype 0 parent Object.prototype
+ReadableStream.prototype 1 length absent
+ReadableStream.prototype 2 class string absent
+ReadableStreamDefaultController .name --C string "ReadableStreamDefaultController"
+ReadableStreamDefaultController .prototype --- ReadableStreamDefaultController.prototype
+ReadableStreamDefaultController 0 parent Function.prototype
+ReadableStreamDefaultController 1 length absent
+ReadableStreamDefaultController 2 class string absent
+ReadableStreamDefaultController 3 shape IllegalConstructor
+ReadableStreamDefaultController.prototype .close W-C function "close" absent
+ReadableStreamDefaultController.prototype .constructor W-C ReadableStreamDefaultController
+ReadableStreamDefaultController.prototype .desiredSize aEC get "get desiredSize" absent
+ReadableStreamDefaultController.prototype .enqueue W-C function "enqueue" absent
+ReadableStreamDefaultController.prototype .error W-C function "error" absent
+ReadableStreamDefaultController.prototype 0 parent Object.prototype
+ReadableStreamDefaultController.prototype 1 length absent
+ReadableStreamDefaultController.prototype 2 class string absent
+ReadableStreamDefaultReader .name --C string "ReadableStreamDefaultReader"
+ReadableStreamDefaultReader .prototype --- ReadableStreamDefaultReader.prototype
+ReadableStreamDefaultReader 0 parent Function.prototype
+ReadableStreamDefaultReader 1 length absent
+ReadableStreamDefaultReader 2 class string absent
+ReadableStreamDefaultReader 3 shape ConstructorOnly
+ReadableStreamDefaultReader.prototype .cancel W-C function "cancel" absent
+ReadableStreamDefaultReader.prototype .closed aEC get "get closed" absent
+ReadableStreamDefaultReader.prototype .constructor W-C ReadableStreamDefaultReader
+ReadableStreamDefaultReader.prototype .read W-C function "read" absent
+ReadableStreamDefaultReader.prototype .releaseLock W-C function "releaseLock" absent
+ReadableStreamDefaultReader.prototype 0 parent Object.prototype
+ReadableStreamDefaultReader.prototype 1 length absent
+ReadableStreamDefaultReader.prototype 2 class string absent
+Request .name --C string "Request"
+Request .prototype --- Request.prototype
+Request 0 parent Function.prototype
+Request 1 length absent
+Request 2 class string absent
+Request 3 shape ConstructorOnly
+Request.prototype .arrayBuffer W-C function "arrayBuffer" absent
+Request.prototype .blob W-C function "blob" absent
+Request.prototype .body aEC get "get body" absent
+Request.prototype .bodyUsed aEC get "get bodyUsed" absent
+Request.prototype .cache aEC get "get cache" absent
+Request.prototype .clone W-C function "clone" absent
+Request.prototype .constructor W-C Request
+Request.prototype .credentials aEC get "get credentials" absent
+Request.prototype .headers aEC get "get headers" absent
+Request.prototype .json W-C function "json" absent
+Request.prototype .method aEC get "get method" absent
+Request.prototype .mode aEC get "get mode" absent
+Request.prototype .redirect aEC get "get redirect" absent
+Request.prototype .text W-C function "text" absent
+Request.prototype .url aEC get "get url" absent
+Request.prototype 0 parent Object.prototype
+Request.prototype 1 length absent
+Request.prototype 2 class string absent
+ResizeObserver .name --C string "ResizeObserver"
+ResizeObserver .prototype --- ResizeObserver.prototype
+ResizeObserver 0 parent Function.prototype
+ResizeObserver 1 length absent
+ResizeObserver 2 class string absent
+ResizeObserver 3 shape ConstructorOnly
+ResizeObserver.prototype .constructor W-C ResizeObserver
+ResizeObserver.prototype .disconnect W-C function "disconnect" absent
+ResizeObserver.prototype .observe W-C function "observe" absent
+ResizeObserver.prototype .unobserve W-C function "unobserve" absent
+ResizeObserver.prototype 0 parent Object.prototype
+ResizeObserver.prototype 1 length absent
+ResizeObserver.prototype 2 class string absent
+Response .error W-C function "error" absent
+Response .json W-C function "json" absent
+Response .name --C string "Response"
+Response .prototype --- Response.prototype
+Response .redirect W-C function "redirect" absent
+Response 0 parent Function.prototype
+Response 1 length absent
+Response 2 class string absent
+Response 3 shape ConstructorOnly
+Response.prototype .arrayBuffer W-C function "arrayBuffer" absent
+Response.prototype .blob W-C function "blob" absent
+Response.prototype .body aEC get "get body" absent
+Response.prototype .bodyUsed aEC get "get bodyUsed" absent
+Response.prototype .clone W-C function "clone" absent
+Response.prototype .constructor W-C Response
+Response.prototype .headers aEC get "get headers" absent
+Response.prototype .json W-C function "json" absent
+Response.prototype .ok aEC get "get ok" absent
+Response.prototype .redirected aEC get "get redirected" absent
+Response.prototype .status aEC get "get status" absent
+Response.prototype .statusText aEC get "get statusText" absent
+Response.prototype .text W-C function "text" absent
+Response.prototype .type aEC get "get type" absent
+Response.prototype .url aEC get "get url" absent
+Response.prototype 0 parent Object.prototype
+Response.prototype 1 length absent
+Response.prototype 2 class string absent
+Selection .name --C string "Selection"
+Selection .prototype --- Selection.prototype
+Selection 0 parent Function.prototype
+Selection 1 length absent
+Selection 2 class string absent
+Selection 3 shape IllegalConstructor
+Selection.prototype .addRange W-C function "addRange" absent
+Selection.prototype .anchorNode aEC get "get anchorNode" absent
+Selection.prototype .anchorOffset aEC get "get anchorOffset" absent
+Selection.prototype .collapse W-C function "collapse" absent
+Selection.prototype .collapseToEnd W-C function "collapseToEnd" absent
+Selection.prototype .collapseToStart W-C function "collapseToStart" absent
+Selection.prototype .constructor W-C Selection
+Selection.prototype .containsNode W-C function "containsNode" absent
+Selection.prototype .deleteFromDocument W-C function "deleteFromDocument" absent
+Selection.prototype .direction aEC get "get direction" absent
+Selection.prototype .empty W-C function "empty" absent
+Selection.prototype .extend W-C function "extend" absent
+Selection.prototype .focusNode aEC get "get focusNode" absent
+Selection.prototype .focusOffset aEC get "get focusOffset" absent
+Selection.prototype .getRangeAt W-C function "getRangeAt" absent
+Selection.prototype .isCollapsed aEC get "get isCollapsed" absent
+Selection.prototype .rangeCount aEC get "get rangeCount" absent
+Selection.prototype .removeAllRanges W-C function "removeAllRanges" absent
+Selection.prototype .removeRange W-C function "removeRange" absent
+Selection.prototype .selectAllChildren W-C function "selectAllChildren" absent
+Selection.prototype .setBaseAndExtent W-C function "setBaseAndExtent" absent
+Selection.prototype .setPosition W-C function "setPosition" absent
+Selection.prototype .toString W-C function "toString" absent
+Selection.prototype .type aEC get "get type" absent
+Selection.prototype 0 parent Object.prototype
+Selection.prototype 1 length absent
+Selection.prototype 2 class string absent
+ServiceWorkerGlobalScope.prototype .atob WEC function "atob" absent
+ServiceWorkerGlobalScope.prototype .btoa WEC function "btoa" absent
+ServiceWorkerGlobalScope.prototype .caches WEC object
+ServiceWorkerGlobalScope.prototype .clearInterval WEC function "clearInterval" absent
+ServiceWorkerGlobalScope.prototype .clearTimeout WEC function "clearTimeout" absent
+ServiceWorkerGlobalScope.prototype .crossOriginIsolated WEC boolean false
+ServiceWorkerGlobalScope.prototype .crypto -EC object
+ServiceWorkerGlobalScope.prototype .fetch WEC function "fetch" absent
+ServiceWorkerGlobalScope.prototype .importScripts W-C function "importScripts" absent
+ServiceWorkerGlobalScope.prototype .indexedDB WEC object
+ServiceWorkerGlobalScope.prototype .isSecureContext WEC boolean true
+ServiceWorkerGlobalScope.prototype .location WEC object
+ServiceWorkerGlobalScope.prototype .navigator WEC object
+ServiceWorkerGlobalScope.prototype .origin WEC string "https://example.com"
+ServiceWorkerGlobalScope.prototype .performance WEC object
+ServiceWorkerGlobalScope.prototype .queueMicrotask WEC function "queueMicrotask" absent
+ServiceWorkerGlobalScope.prototype .self WEC globalThis
+ServiceWorkerGlobalScope.prototype .setInterval WEC function "setInterval" absent
+ServiceWorkerGlobalScope.prototype .setTimeout WEC function "setTimeout" absent
+ServiceWorkerGlobalScope.prototype .skipWaiting W-C function "skipWaiting" absent
+ServiceWorkerGlobalScope.prototype .structuredClone WEC function "structuredClone" absent
+ServiceWorkerGlobalScope.prototype 0 parent EventTarget.prototype
+ServiceWorkerGlobalScope.prototype 1 length absent
+ServiceWorkerGlobalScope.prototype 2 class string absent
+ShadowRoot.prototype .clonable aEC get "get clonable" absent
+ShadowRoot.prototype .delegatesFocus aEC get "get delegatesFocus" absent
+ShadowRoot.prototype .getHTML W-C function "getHTML" absent
+ShadowRoot.prototype .host aEC get "get host" absent
+ShadowRoot.prototype .innerHTML aEC get "get innerHTML" absent, set "set innerHTML" absent
+ShadowRoot.prototype .mode aEC get "get mode" absent
+ShadowRoot.prototype .serializable aEC get "get serializable" absent
+ShadowRoot.prototype .setHTMLUnsafe W-C function "setHTMLUnsafe" absent
+ShadowRoot.prototype .slotAssignment aEC get "get slotAssignment" absent
+ShadowRoot.prototype 0 parent DocumentFragment.prototype
+ShadowRoot.prototype 1 length absent
+ShadowRoot.prototype 2 class string absent
+StaticRange .name --C string "StaticRange"
+StaticRange .prototype --- StaticRange.prototype
+StaticRange 0 parent Function.prototype
+StaticRange 1 length absent
+StaticRange 2 class string absent
+StaticRange 3 shape ConstructorOnly
+StaticRange.prototype .collapsed aEC get "get collapsed" absent
+StaticRange.prototype .constructor W-C StaticRange
+StaticRange.prototype .endContainer aEC get "get endContainer" absent
+StaticRange.prototype .endOffset aEC get "get endOffset" absent
+StaticRange.prototype .isValid W-C function "isValid" absent
+StaticRange.prototype .startContainer aEC get "get startContainer" absent
+StaticRange.prototype .startOffset aEC get "get startOffset" absent
+StaticRange.prototype 0 parent Object.prototype
+StaticRange.prototype 1 length absent
+StaticRange.prototype 2 class string absent
+StyleSheetList.prototype not made
+SubmitEvent .name --C string "SubmitEvent"
+SubmitEvent .prototype --- SubmitEvent.prototype
+SubmitEvent 0 parent Function.prototype
+SubmitEvent 1 length absent
+SubmitEvent 2 class string absent
+SubmitEvent 3 shape ConstructorOnly
+SubmitEvent.prototype .constructor W-C SubmitEvent
+SubmitEvent.prototype .submitter aEC get "get submitter" absent
+SubmitEvent.prototype 0 parent Event.prototype
+SubmitEvent.prototype 1 length absent
+SubmitEvent.prototype 2 class string absent
+SubtleCrypto .name --C string "SubtleCrypto"
+SubtleCrypto .prototype --- SubtleCrypto.prototype
+SubtleCrypto 0 parent Function.prototype
+SubtleCrypto 1 length absent
+SubtleCrypto 2 class string absent
+SubtleCrypto 3 shape IllegalConstructor
+SubtleCrypto.prototype .constructor W-C SubtleCrypto
+SubtleCrypto.prototype .decrypt W-C function "decrypt" absent
+SubtleCrypto.prototype .deriveBits W-C function "deriveBits" absent
+SubtleCrypto.prototype .deriveKey W-C function "deriveKey" absent
+SubtleCrypto.prototype .digest W-C function "digest" absent
+SubtleCrypto.prototype .encrypt W-C function "encrypt" absent
+SubtleCrypto.prototype .exportKey W-C function "exportKey" absent
+SubtleCrypto.prototype .generateKey W-C function "generateKey" absent
+SubtleCrypto.prototype .importKey W-C function "importKey" absent
+SubtleCrypto.prototype .sign W-C function "sign" absent
+SubtleCrypto.prototype .unwrapKey W-C function "unwrapKey" absent
+SubtleCrypto.prototype .verify W-C function "verify" absent
+SubtleCrypto.prototype .wrapKey W-C function "wrapKey" absent
+SubtleCrypto.prototype 0 parent Object.prototype
+SubtleCrypto.prototype 1 length absent
+SubtleCrypto.prototype 2 class string absent
+Text.prototype .@@toStringTag --C string "Text"
+Text.prototype .assignedSlot aEC get "get assignedSlot" absent
+Text.prototype .splitText W-C function "splitText" absent
+Text.prototype .wholeText aEC get "get wholeText" absent
+Text.prototype 0 parent CharacterData.prototype
+Text.prototype 1 length absent
+Text.prototype 2 class string "Text"
+TextDecoder .name --C string "TextDecoder"
+TextDecoder .prototype --- TextDecoder.prototype
+TextDecoder 0 parent Function.prototype
+TextDecoder 1 length absent
+TextDecoder 2 class string absent
+TextDecoder 3 shape ConstructorOnly
+TextDecoder.prototype .constructor W-C TextDecoder
+TextDecoder.prototype .decode W-C function "decode" absent
+TextDecoder.prototype .encoding aEC get "get encoding" absent
+TextDecoder.prototype .fatal aEC get "get fatal" absent
+TextDecoder.prototype .ignoreBOM aEC get "get ignoreBOM" absent
+TextDecoder.prototype 0 parent Object.prototype
+TextDecoder.prototype 1 length absent
+TextDecoder.prototype 2 class string absent
+TextEncoder .name --C string "TextEncoder"
+TextEncoder .prototype --- TextEncoder.prototype
+TextEncoder 0 parent Function.prototype
+TextEncoder 1 length absent
+TextEncoder 2 class string absent
+TextEncoder 3 shape ConstructorOnly
+TextEncoder.prototype .constructor W-C TextEncoder
+TextEncoder.prototype .encode W-C function "encode" absent
+TextEncoder.prototype .encodeInto W-C function "encodeInto" absent
+TextEncoder.prototype .encoding aEC get "get encoding" absent
+TextEncoder.prototype 0 parent Object.prototype
+TextEncoder.prototype 1 length absent
+TextEncoder.prototype 2 class string absent
+ToggleEvent .name --C string "ToggleEvent"
+ToggleEvent .prototype --- ToggleEvent.prototype
+ToggleEvent 0 parent Function.prototype
+ToggleEvent 1 length absent
+ToggleEvent 2 class string absent
+ToggleEvent 3 shape ConstructorOnly
+ToggleEvent.prototype .constructor W-C ToggleEvent
+ToggleEvent.prototype .newState aEC get "get newState" absent
+ToggleEvent.prototype .oldState aEC get "get oldState" absent
+ToggleEvent.prototype 0 parent Event.prototype
+ToggleEvent.prototype 1 length absent
+ToggleEvent.prototype 2 class string absent
+Touch .name --C string "Touch"
+Touch .prototype --- Touch.prototype
+Touch 0 parent Function.prototype
+Touch 1 length absent
+Touch 2 class string absent
+Touch 3 shape ConstructorOnly
+Touch.prototype .clientX aEC get "get clientX" absent
+Touch.prototype .clientY aEC get "get clientY" absent
+Touch.prototype .constructor W-C Touch
+Touch.prototype .force aEC get "get force" absent
+Touch.prototype .identifier aEC get "get identifier" absent
+Touch.prototype .pageX aEC get "get pageX" absent
+Touch.prototype .pageY aEC get "get pageY" absent
+Touch.prototype .radiusX aEC get "get radiusX" absent
+Touch.prototype .radiusY aEC get "get radiusY" absent
+Touch.prototype .rotationAngle aEC get "get rotationAngle" absent
+Touch.prototype .screenX aEC get "get screenX" absent
+Touch.prototype .screenY aEC get "get screenY" absent
+Touch.prototype .target aEC get "get target" absent
+Touch.prototype 0 parent Object.prototype
+Touch.prototype 1 length absent
+Touch.prototype 2 class string absent
+TouchEvent .name --C string "TouchEvent"
+TouchEvent .prototype --- TouchEvent.prototype
+TouchEvent 0 parent Function.prototype
+TouchEvent 1 length absent
+TouchEvent 2 class string absent
+TouchEvent 3 shape ConstructorOnly
+TouchEvent.prototype .altKey aEC get "get altKey" absent
+TouchEvent.prototype .changedTouches aEC get "get changedTouches" absent
+TouchEvent.prototype .constructor W-C TouchEvent
+TouchEvent.prototype .ctrlKey aEC get "get ctrlKey" absent
+TouchEvent.prototype .metaKey aEC get "get metaKey" absent
+TouchEvent.prototype .shiftKey aEC get "get shiftKey" absent
+TouchEvent.prototype .targetTouches aEC get "get targetTouches" absent
+TouchEvent.prototype .touches aEC get "get touches" absent
+TouchEvent.prototype 0 parent UIEvent.prototype
+TouchEvent.prototype 1 length absent
+TouchEvent.prototype 2 class string absent
+TouchList .name --C string "TouchList"
+TouchList .prototype --- TouchList.prototype
+TouchList 0 parent Function.prototype
+TouchList 1 length absent
+TouchList 2 class string absent
+TouchList 3 shape IllegalConstructor
+TouchList.prototype .@@iterator W-C function is DOMStringList.prototype .@@iterator
+TouchList.prototype .constructor W-C TouchList
+TouchList.prototype .item W-C function "item" absent
+TouchList.prototype .length aEC get "get length" absent
+TouchList.prototype 0 parent Object.prototype
+TouchList.prototype 1 length accessor
+TouchList.prototype 2 class string absent
+TransitionEvent .name --C string "TransitionEvent"
+TransitionEvent .prototype --- TransitionEvent.prototype
+TransitionEvent 0 parent Function.prototype
+TransitionEvent 1 length absent
+TransitionEvent 2 class string absent
+TransitionEvent 3 shape ConstructorOnly
+TransitionEvent.prototype .constructor W-C TransitionEvent
+TransitionEvent.prototype .elapsedTime aEC get "get elapsedTime" absent
+TransitionEvent.prototype .propertyName aEC get "get propertyName" absent
+TransitionEvent.prototype .pseudoElement aEC get "get pseudoElement" absent
+TransitionEvent.prototype 0 parent Event.prototype
+TransitionEvent.prototype 1 length absent
+TransitionEvent.prototype 2 class string absent
+TreeWalker .name --C string "TreeWalker"
+TreeWalker .prototype --- TreeWalker.prototype
+TreeWalker 0 parent Function.prototype
+TreeWalker 1 length absent
+TreeWalker 2 class string absent
+TreeWalker 3 shape IllegalConstructor
+TreeWalker.prototype .constructor W-C TreeWalker
+TreeWalker.prototype .currentNode aEC get "get currentNode" absent, set "set currentNode" absent
+TreeWalker.prototype .filter aEC get "get filter" absent
+TreeWalker.prototype .firstChild W-C function "firstChild" absent
+TreeWalker.prototype .lastChild W-C function "lastChild" absent
+TreeWalker.prototype .nextNode W-C function "nextNode" absent
+TreeWalker.prototype .nextSibling W-C function "nextSibling" absent
+TreeWalker.prototype .parentNode W-C function "parentNode" absent
+TreeWalker.prototype .previousNode W-C function "previousNode" absent
+TreeWalker.prototype .previousSibling W-C function "previousSibling" absent
+TreeWalker.prototype .root aEC get "get root" absent
+TreeWalker.prototype .whatToShow aEC get "get whatToShow" absent
+TreeWalker.prototype 0 parent Object.prototype
+TreeWalker.prototype 1 length absent
+TreeWalker.prototype 2 class string absent
+UIEvent .name --C string "UIEvent"
+UIEvent .prototype --- UIEvent.prototype
+UIEvent 0 parent Function.prototype
+UIEvent 1 length absent
+UIEvent 2 class string absent
+UIEvent 3 shape ConstructorOnly
+UIEvent.prototype .constructor W-C UIEvent
+UIEvent.prototype .detail aEC get "get detail" absent
+UIEvent.prototype .view aEC get "get view" absent
+UIEvent.prototype 0 parent Event.prototype
+UIEvent.prototype 1 length absent
+UIEvent.prototype 2 class string absent
+URL .canParse W-C function "canParse" absent
+URL .name --C string "URL"
+URL .parse W-C function "parse" absent
+URL .prototype --- URL.prototype
+URL 0 parent Function.prototype
+URL 1 length absent
+URL 2 class string absent
+URL 3 shape ConstructorOnly
+URL.prototype .constructor W-C URL
+URL.prototype .hash aEC get "get hash" absent, set "set hash" absent
+URL.prototype .host aEC get "get host" absent, set "set host" absent
+URL.prototype .hostname aEC get "get hostname" absent, set "set hostname" absent
+URL.prototype .href aEC get "get href" absent, set "set href" absent
+URL.prototype .origin aEC get "get origin" absent
+URL.prototype .password aEC get "get password" absent, set "set password" absent
+URL.prototype .pathname aEC get "get pathname" absent, set "set pathname" absent
+URL.prototype .port aEC get "get port" absent, set "set port" absent
+URL.prototype .protocol aEC get "get protocol" absent, set "set protocol" absent
+URL.prototype .search aEC get "get search" absent, set "set search" absent
+URL.prototype .searchParams aEC get "get searchParams" absent
+URL.prototype .toJSON W-C function "toString" absent
+URL.prototype .toString W-C function is URL.prototype .toJSON
+URL.prototype .username aEC get "get username" absent, set "set username" absent
+URL.prototype 0 parent Object.prototype
+URL.prototype 1 length absent
+URL.prototype 2 class string absent
+URLSearchParams .name --C string "URLSearchParams"
+URLSearchParams .prototype --- URLSearchParams.prototype
+URLSearchParams 0 parent Function.prototype
+URLSearchParams 1 length absent
+URLSearchParams 2 class string absent
+URLSearchParams 3 shape ConstructorOnly
+URLSearchParams.prototype .@@iterator W-C function "entries" absent
+URLSearchParams.prototype .append W-C function "append" absent
+URLSearchParams.prototype .constructor W-C URLSearchParams
+URLSearchParams.prototype .delete W-C function "delete" absent
+URLSearchParams.prototype .entries W-C function is URLSearchParams.prototype .@@iterator
+URLSearchParams.prototype .forEach W-C function "forEach" absent
+URLSearchParams.prototype .get W-C function "get" absent
+URLSearchParams.prototype .getAll W-C function "getAll" absent
+URLSearchParams.prototype .has W-C function "has" absent
+URLSearchParams.prototype .keys W-C function "keys" absent
+URLSearchParams.prototype .set W-C function "set" absent
+URLSearchParams.prototype .size aEC get "get size" absent
+URLSearchParams.prototype .sort W-C function "sort" absent
+URLSearchParams.prototype .toString W-C function "toString" absent
+URLSearchParams.prototype .values W-C function "values" absent
+URLSearchParams.prototype 0 parent Object.prototype
+URLSearchParams.prototype 1 length absent
+URLSearchParams.prototype 2 class string absent
+ValidityState.prototype .badInput aEC get "get badInput" absent
+ValidityState.prototype .customError aEC get "get customError" absent
+ValidityState.prototype .patternMismatch aEC get "get patternMismatch" absent
+ValidityState.prototype .rangeOverflow aEC get "get rangeOverflow" absent
+ValidityState.prototype .rangeUnderflow aEC get "get rangeUnderflow" absent
+ValidityState.prototype .stepMismatch aEC get "get stepMismatch" absent
+ValidityState.prototype .tooLong aEC get "get tooLong" absent
+ValidityState.prototype .tooShort aEC get "get tooShort" absent
+ValidityState.prototype .typeMismatch aEC get "get typeMismatch" absent
+ValidityState.prototype .valid aEC get "get valid" absent
+ValidityState.prototype .valueMissing aEC get "get valueMissing" absent
+ValidityState.prototype 0 parent Object.prototype
+ValidityState.prototype 1 length absent
+ValidityState.prototype 2 class string absent
+WebAssembly .CompileError W-C WebAssembly.CompileError
+WebAssembly .Global W-C WebAssembly.Global
+WebAssembly .Instance W-C WebAssembly.Instance
+WebAssembly .LinkError W-C WebAssembly.LinkError
+WebAssembly .Memory W-C WebAssembly.Memory
+WebAssembly .Module W-C WebAssembly.Module
+WebAssembly .RuntimeError W-C WebAssembly.RuntimeError
+WebAssembly .Table W-C WebAssembly.Table
+WebAssembly .compile W-C function "compile" absent
+WebAssembly .instantiate W-C function "instantiate" absent
+WebAssembly .validate W-C function "validate" absent
+WebAssembly 0 parent Object.prototype
+WebAssembly 1 length absent
+WebAssembly 2 class string absent
+WebAssembly.Global .name --C string "Global"
+WebAssembly.Global .prototype --- WebAssembly.Global.prototype
+WebAssembly.Global 0 parent Function.prototype
+WebAssembly.Global 1 length absent
+WebAssembly.Global 2 class string absent
+WebAssembly.Global 3 shape ConstructorOnly
+WebAssembly.Global.prototype .constructor --- WebAssembly.Global
+WebAssembly.Global.prototype .value aEC get "get value" absent, set "set value" absent
+WebAssembly.Global.prototype .valueOf W-C function "valueOf" absent
+WebAssembly.Global.prototype 0 parent Object.prototype
+WebAssembly.Global.prototype 1 length absent
+WebAssembly.Global.prototype 2 class string absent
+WebAssembly.Instance .name --C string "Instance"
+WebAssembly.Instance .prototype --- WebAssembly.Instance.prototype
+WebAssembly.Instance 0 parent Function.prototype
+WebAssembly.Instance 1 length absent
+WebAssembly.Instance 2 class string absent
+WebAssembly.Instance 3 shape ConstructorOnly
+WebAssembly.Instance.prototype .constructor --- WebAssembly.Instance
+WebAssembly.Instance.prototype .exports aEC get "get exports" absent
+WebAssembly.Instance.prototype 0 parent Object.prototype
+WebAssembly.Instance.prototype 1 length absent
+WebAssembly.Instance.prototype 2 class string absent
+WebAssembly.Memory .name --C string "Memory"
+WebAssembly.Memory .prototype --- WebAssembly.Memory.prototype
+WebAssembly.Memory 0 parent Function.prototype
+WebAssembly.Memory 1 length absent
+WebAssembly.Memory 2 class string absent
+WebAssembly.Memory 3 shape ConstructorOnly
+WebAssembly.Memory.prototype .buffer aEC get "get buffer" absent
+WebAssembly.Memory.prototype .constructor --- WebAssembly.Memory
+WebAssembly.Memory.prototype .grow W-C function "grow" absent
+WebAssembly.Memory.prototype 0 parent Object.prototype
+WebAssembly.Memory.prototype 1 length absent
+WebAssembly.Memory.prototype 2 class string absent
+WebAssembly.Module .customSections W-C function "customSections" absent
+WebAssembly.Module .exports W-C function "exports" absent
+WebAssembly.Module .imports W-C function "imports" absent
+WebAssembly.Module .name --C string "Module"
+WebAssembly.Module .prototype --- WebAssembly.Module.prototype
+WebAssembly.Module 0 parent Function.prototype
+WebAssembly.Module 1 length absent
+WebAssembly.Module 2 class string absent
+WebAssembly.Module 3 shape ConstructorOnly
+WebAssembly.Module.prototype .constructor --- WebAssembly.Module
+WebAssembly.Module.prototype 0 parent Object.prototype
+WebAssembly.Module.prototype 1 length absent
+WebAssembly.Module.prototype 2 class string absent
+WebAssembly.Table .name --C string "Table"
+WebAssembly.Table .prototype --- WebAssembly.Table.prototype
+WebAssembly.Table 0 parent Function.prototype
+WebAssembly.Table 1 length absent
+WebAssembly.Table 2 class string absent
+WebAssembly.Table 3 shape ConstructorOnly
+WebAssembly.Table.prototype .constructor --- WebAssembly.Table
+WebAssembly.Table.prototype .get W-C function "get" absent
+WebAssembly.Table.prototype .grow W-C function "grow" absent
+WebAssembly.Table.prototype .length aEC get "get length" absent
+WebAssembly.Table.prototype .set W-C function "set" absent
+WebAssembly.Table.prototype 0 parent Object.prototype
+WebAssembly.Table.prototype 1 length accessor
+WebAssembly.Table.prototype 2 class string absent
+WebSocket .CLOSED --- number 3
+WebSocket .CLOSING --- number 2
+WebSocket .CONNECTING --- number 0
+WebSocket .OPEN --- number 1
+WebSocket .name --C string "WebSocket"
+WebSocket .prototype --- WebSocket.prototype
+WebSocket 0 parent Function.prototype
+WebSocket 1 length absent
+WebSocket 2 class string absent
+WebSocket 3 shape ConstructorOnly
+WebSocket.prototype .CLOSED --- number 3
+WebSocket.prototype .CLOSING --- number 2
+WebSocket.prototype .CONNECTING --- number 0
+WebSocket.prototype .OPEN --- number 1
+WebSocket.prototype .binaryType aEC get "get binaryType" absent, set "set binaryType" absent
+WebSocket.prototype .bufferedAmount aEC get "get bufferedAmount" absent
+WebSocket.prototype .close W-C function "close" absent
+WebSocket.prototype .constructor W-C WebSocket
+WebSocket.prototype .extensions aEC get "get extensions" absent
+WebSocket.prototype .onclose aEC get "get onclose" absent, set "set onclose" absent
+WebSocket.prototype .onerror aEC get "get onerror" absent, set "set onerror" absent
+WebSocket.prototype .onmessage aEC get "get onmessage" absent, set "set onmessage" absent
+WebSocket.prototype .onopen aEC get "get onopen" absent, set "set onopen" absent
+WebSocket.prototype .protocol aEC get "get protocol" absent
+WebSocket.prototype .readyState aEC get "get readyState" absent
+WebSocket.prototype .send W-C function "send" absent
+WebSocket.prototype .url aEC get "get url" absent
+WebSocket.prototype 0 parent EventTarget.prototype
+WebSocket.prototype 1 length absent
+WebSocket.prototype 2 class string absent
+WheelEvent .DOM_DELTA_LINE -EC number 1
+WheelEvent .DOM_DELTA_PAGE -EC number 2
+WheelEvent .DOM_DELTA_PIXEL -EC number 0
+WheelEvent .name --C string "WheelEvent"
+WheelEvent .prototype --- WheelEvent.prototype
+WheelEvent 0 parent Function.prototype
+WheelEvent 1 length absent
+WheelEvent 2 class string absent
+WheelEvent 3 shape ConstructorOnly
+WheelEvent.prototype .DOM_DELTA_LINE -EC number 1
+WheelEvent.prototype .DOM_DELTA_PAGE -EC number 2
+WheelEvent.prototype .DOM_DELTA_PIXEL -EC number 0
+WheelEvent.prototype .constructor W-C WheelEvent
+WheelEvent.prototype .deltaMode aEC get "get deltaMode" absent
+WheelEvent.prototype .deltaX aEC get "get deltaX" absent
+WheelEvent.prototype .deltaY aEC get "get deltaY" absent
+WheelEvent.prototype .deltaZ aEC get "get deltaZ" absent
+WheelEvent.prototype 0 parent MouseEvent.prototype
+WheelEvent.prototype 1 length absent
+WheelEvent.prototype 2 class string absent
+Window.prototype not made
+globalThis .AbortController W-C AbortController
+globalThis .AbortSignal W-C AbortSignal
+globalThis .AggregateError W-C AggregateError
+globalThis .AnimationEvent W-C AnimationEvent
+globalThis .Array W-C Array
+globalThis .ArrayBuffer W-C ArrayBuffer
+globalThis .BeforeUnloadEvent W-C BeforeUnloadEvent
+globalThis .BigInt W-C BigInt
+globalThis .BigInt64Array W-C BigInt64Array
+globalThis .BigUint64Array W-C BigUint64Array
+globalThis .Blob W-C Blob
+globalThis .Boolean W-C Boolean
+globalThis .ByteLengthQueuingStrategy W-C ByteLengthQueuingStrategy
+globalThis .CSS W-C object
+globalThis .Cache W-C Cache
+globalThis .CacheStorage W-C CacheStorage
+globalThis .CanvasRenderingContext2D W-C CanvasRenderingContext2D
+globalThis .Client W-C Client
+globalThis .Clients W-C Clients
+globalThis .ClipboardEvent W-C ClipboardEvent
+globalThis .CloseEvent W-C CloseEvent
+globalThis .CompositionEvent W-C CompositionEvent
+globalThis .CountQueuingStrategy W-C CountQueuingStrategy
+globalThis .Crypto W-C Crypto
+globalThis .CryptoKey W-C CryptoKey
+globalThis .CustomEvent W-C CustomEvent
+globalThis .DOMException W-C DOMException
+globalThis .DOMRect W-C DOMRect
+globalThis .DOMRectReadOnly W-C DOMRectReadOnly
+globalThis .DOMStringList W-C DOMStringList
+globalThis .DataTransfer W-C DataTransfer
+globalThis .DataTransferItem W-C DataTransferItem
+globalThis .DataTransferItemList W-C DataTransferItemList
+globalThis .DataView W-C DataView
+globalThis .Date W-C Date
+globalThis .DragEvent W-C DragEvent
+globalThis .Error W-C Error
+globalThis .ErrorEvent W-C ErrorEvent
+globalThis .EvalError W-C EvalError
+globalThis .Event W-C Event
+globalThis .EventSource W-C EventSource
+globalThis .EventTarget W-C EventTarget
+globalThis .ExtendableEvent W-C ExtendableEvent
+globalThis .FetchEvent W-C FetchEvent
+globalThis .File W-C File
+globalThis .FileList W-C FileList
+globalThis .FileReader W-C FileReader
+globalThis .Float32Array W-C Float32Array
+globalThis .Float64Array W-C Float64Array
+globalThis .FocusEvent W-C FocusEvent
+globalThis .FormData W-C FormData
+globalThis .FormDataEvent W-C FormDataEvent
+globalThis .Function W-C Function
+globalThis .HashChangeEvent W-C HashChangeEvent
+globalThis .Headers W-C Headers
+globalThis .IDBCursor W-C IDBCursor
+globalThis .IDBCursorWithValue W-C IDBCursorWithValue
+globalThis .IDBDatabase W-C IDBDatabase
+globalThis .IDBFactory W-C IDBFactory
+globalThis .IDBIndex W-C IDBIndex
+globalThis .IDBKeyRange W-C IDBKeyRange
+globalThis .IDBObjectStore W-C IDBObjectStore
+globalThis .IDBOpenDBRequest W-C IDBOpenDBRequest
+globalThis .IDBRecord W-C IDBRecord
+globalThis .IDBRequest W-C IDBRequest
+globalThis .IDBTransaction W-C IDBTransaction
+globalThis .IDBVersionChangeEvent W-C IDBVersionChangeEvent
+globalThis .ImageData W-C ImageData
+globalThis .Infinity --- number Infinity
+globalThis .InputEvent W-C InputEvent
+globalThis .Int16Array W-C Int16Array
+globalThis .Int32Array W-C Int32Array
+globalThis .Int8Array W-C Int8Array
+globalThis .IntersectionObserver W-C IntersectionObserver
+globalThis .JSON W-C object
+globalThis .KeyboardEvent W-C KeyboardEvent
+globalThis .Map W-C Map
+globalThis .Math W-C object
+globalThis .MessageEvent W-C MessageEvent
+globalThis .MouseEvent W-C MouseEvent
+globalThis .MutationObserver W-C MutationObserver
+globalThis .NaN --- number NaN
+globalThis .NodeFilter W-C NodeFilter
+globalThis .NodeIterator W-C NodeIterator
+globalThis .Number W-C Number
+globalThis .Object W-C Object
+globalThis .OffscreenCanvas W-C OffscreenCanvas
+globalThis .OffscreenCanvasRenderingContext2D W-C OffscreenCanvasRenderingContext2D
+globalThis .PageTransitionEvent W-C PageTransitionEvent
+globalThis .PointerEvent W-C PointerEvent
+globalThis .PopStateEvent W-C PopStateEvent
+globalThis .ProgressEvent W-C ProgressEvent
+globalThis .Promise W-C Promise
+globalThis .PromiseRejectionEvent W-C PromiseRejectionEvent
+globalThis .Range W-C Range
+globalThis .RangeError W-C RangeError
+globalThis .ReadableStream W-C ReadableStream
+globalThis .ReadableStreamDefaultController W-C ReadableStreamDefaultController
+globalThis .ReadableStreamDefaultReader W-C ReadableStreamDefaultReader
+globalThis .ReferenceError W-C ReferenceError
+globalThis .RegExp W-C RegExp
+globalThis .Request W-C Request
+globalThis .ResizeObserver W-C ResizeObserver
+globalThis .Response W-C Response
+globalThis .Selection W-C Selection
+globalThis .Set W-C Set
+globalThis .StaticRange W-C StaticRange
+globalThis .String W-C String
+globalThis .SubmitEvent W-C SubmitEvent
+globalThis .SubtleCrypto W-C SubtleCrypto
+globalThis .Symbol W-C Symbol
+globalThis .SyntaxError W-C SyntaxError
+globalThis .TextDecoder W-C TextDecoder
+globalThis .TextEncoder W-C TextEncoder
+globalThis .ToggleEvent W-C ToggleEvent
+globalThis .Touch W-C Touch
+globalThis .TouchEvent W-C TouchEvent
+globalThis .TouchList W-C TouchList
+globalThis .TransitionEvent W-C TransitionEvent
+globalThis .TreeWalker W-C TreeWalker
+globalThis .TypeError W-C TypeError
+globalThis .UIEvent W-C UIEvent
+globalThis .URIError W-C URIError
+globalThis .URL W-C URL
+globalThis .URLSearchParams W-C URLSearchParams
+globalThis .Uint16Array W-C Uint16Array
+globalThis .Uint32Array W-C Uint32Array
+globalThis .Uint8Array W-C Uint8Array
+globalThis .Uint8ClampedArray W-C Uint8ClampedArray
+globalThis .WeakMap W-C WeakMap
+globalThis .WeakSet W-C WeakSet
+globalThis .WebAssembly W-C WebAssembly
+globalThis .WebSocket W-C WebSocket
+globalThis .WheelEvent W-C WheelEvent
+globalThis .__a1LegacyAccessorProbe aEC get "get __a1LegacyAccessorProbe" absent
+globalThis .__a1LegacyProbe WEC boolean true
+globalThis .clients WEC object
+globalThis .console W-C object
+globalThis .decodeURI W-C function "decodeURI" absent
+globalThis .decodeURIComponent W-C function "decodeURIComponent" absent
+globalThis .encodeURI W-C function "encodeURI" absent
+globalThis .encodeURIComponent W-C function "encodeURIComponent" absent
+globalThis .escape W-C function "escape" 1
+globalThis .globalThis W-C globalThis
+globalThis .isFinite W-C function "isFinite" absent
+globalThis .isNaN W-C function "isNaN" absent
+globalThis .onactivate aEC get "get onactivate" absent, set "set onactivate" absent
+globalThis .onfetch aEC get "get onfetch" absent, set "set onfetch" absent
+globalThis .oninstall aEC get "get oninstall" absent, set "set oninstall" absent
+globalThis .onmessage aEC get "get onmessage" absent, set "set onmessage" absent
+globalThis .parseFloat W-C function "parseFloat" 1
+globalThis .parseInt W-C function "parseInt" 2
+globalThis .undefined --- undefined undefined
+globalThis .unescape W-C function "unescape" 1
+globalThis 0 parent ServiceWorkerGlobalScope.prototype
+globalThis 1 length absent
+globalThis 2 class string absent

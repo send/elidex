@@ -110,6 +110,8 @@ fn html_response(chain: &[url::Url], html: &'static str) -> elidex_net::Response
             .clone(),
         version: elidex_net::HttpVersion::H1,
         url_list: chain.to_vec(),
+        encoded_size: None,
+        status_message: std::borrow::Cow::Borrowed(&[]),
         is_redirect_tainted: false,
     }
 }

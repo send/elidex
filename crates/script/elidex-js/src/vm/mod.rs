@@ -6,6 +6,8 @@
 //! carries `Option<Box<HostData>>` whose raw pointers render `Vm` `!Send`
 //! by default — see [`host_data`].
 
+#[cfg(all(feature = "engine", feature = "compat-webapi"))]
+mod annex_b_escape;
 mod array_index;
 mod array_length;
 mod array_like;
@@ -1368,7 +1370,7 @@ pub(crate) struct VmInner {
     /// - Trace step (`trace_work_list`) marks the `reason` JsValue (when
     ///   aborted) of a reachable AbortSignal object.  The DOM §3.2
     ///   source / dependent signal sets (`AbortSignalState::links`) are
-    ///   weak and not traced.
+    ///   weak. A live source retains dependents that meet DOM §3.2.1.
     /// - Sweep tail (`collect_garbage`) prunes entries whose key
     ///   ObjectId was collected, so a recycled slot never inherits
     ///   stale state, and prunes dead members from the surviving rows'
@@ -1431,25 +1433,9 @@ pub(crate) struct VmInner {
     /// exists.
     #[cfg(feature = "engine")]
     pub(crate) abort_listener_back_refs: HashMap<elidex_script_session::ListenerId, ObjectId>,
-    /// Pending `AbortSignal.timeout(ms)` registrations — keyed by
-    /// timer id (the `u32` returned by `schedule_timer`), value is
-    /// the signal `ObjectId` to abort when the timer fires.  PR5a
-    /// C8 plumbing: the timer's callback slot carries a sentinel
-    /// no-op function, and the drain path consults this map BEFORE
-    /// invoking the callback — if an entry exists, the VM performs
-    /// an internal `abort(DOMException("TimeoutError"))` on the
-    /// signal and skips the JS callback dispatch.
-    ///
-    /// GC contract:
-    /// - Each value `ObjectId` is treated as a root (traced in
-    ///   `mark_roots`) so a `timeout(100)` signal stranded in this
-    ///   map survives until the timer fires.
-    /// - On timer fire / explicit cancel, the entry is removed (the
-    ///   signal drops back to "reachable only if some listener /
-    ///   captured variable holds it").
-    /// - GC sweep prunes entries whose signal was collected via a
-    ///   different path — a defensive cleanup that's cheap (empty
-    ///   map in the common case).
+    /// Pending `AbortSignal.timeout(ms)` registrations by timer id.
+    /// The keepalive pass roots each signal until explicit cancellation
+    /// or completion of the internal abort dispatch.
     #[cfg(feature = "engine")]
     pub(crate) pending_timeout_signals: HashMap<u32, ObjectId>,
     /// In-flight dispatch flag side table — WHATWG DOM §2.7 dispatchEvent() step 1
@@ -1475,9 +1461,9 @@ pub(crate) struct VmInner {
     /// (shared with the node path), not here — this map holds metadata only.
     ///
     /// GC contract: trace marks each entry's callbacks via `listener_store`
-    /// (rooted regardless); sweep prunes dead `ObjectId` keys, retiring each
+    /// from its live target. Sweep prunes dead `ObjectId` keys, retiring each
     /// pruned `ListenerId` from `listener_store` + `abort_listener_back_refs`
-    /// in lockstep so a dead target leaks no rooted callback.
+    /// in lockstep before callback slots can be reused.
     #[cfg(feature = "engine")]
     pub(crate) vm_event_listeners: HashMap<ObjectId, elidex_script_session::EventListeners>,
     /// `Event.prototype` (WebIDL §2.2).  Holds the four event methods
@@ -2218,6 +2204,10 @@ pub(crate) struct VmInner {
     /// which answers for an unbound VM and for a released document.
     #[cfg(feature = "engine")]
     pub(crate) live_collection_states: HashMap<ObjectId, elidex_dom_api::LiveCollection>,
+    /// Fetch, WebSocket and EventSource share a lazy disconnected client,
+    /// including in a VM with no HostData. Workers require an installed backend.
+    #[cfg(feature = "engine")]
+    pub(crate) standalone_client: Option<std::rc::Rc<elidex_net::broker::NetworkHandle>>,
     /// Content-thread `NetworkHandle` used by the `fetch()` host
     /// global.  `None` in test / standalone mode (`fetch()` then
     /// rejects with `TypeError`); the embedding harness —
@@ -2570,7 +2560,7 @@ pub(crate) struct VmInner {
     /// is *kept alive* by being a root; entries are removed
     /// explicitly on settlement / abort fan-out.
     #[cfg(feature = "engine")]
-    pub(crate) pending_fetches: HashMap<elidex_net::broker::FetchId, ObjectId>,
+    pub(crate) pending_fetches: HashMap<elidex_net::broker::FetchId, host::fetch::FetchDestination>,
     /// Per-`FetchId` CORS metadata captured at dispatch time so
     /// the `tick_network` settlement step can run the response-
     /// type classifier ([`host::cors::classify_response_type`]).
@@ -2699,7 +2689,7 @@ pub(crate) struct VmInner {
     /// constructed under — the authority [`spec_level_policy`] is derived from.
     /// Retained (alongside the derived policy) so a realm this VM spawns inherits
     /// the *same* mode: `vm/host/worker.rs` reads it to propagate to
-    /// `Vm::new_worker`, keeping a `BrowserCore`/`App` session's worker realms in
+    /// `Vm::new_worker_with_origin`, keeping a `BrowserCore`/`App` session's worker realms in
     /// the same mode rather than silently resetting them to the default.
     ///
     /// [`spec_level_policy`]: VmInner::spec_level_policy

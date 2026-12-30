@@ -119,23 +119,17 @@ read the same principal fragment after each screen layout. Both require an exist
 target, compare its untransformed border origin in document CSS pixels before and after movement,
 and keep only the coordinates for assertions. Neither test retains a fragment across layouts.
 
-### `elidex-dom-api` — CSSOM-View geometry → **C-3b** (4 reader sites, one family)
+### `elidex-dom-api` — CSSOM-View geometry → **C-3b** (2 remaining raw reads)
 
-All CSSOM-View handlers in `element/layout_query.rs` source their box geometry from **four**
-`LayoutBox` reads: two helpers (`get_border_box`, `get_padding_box`) and two direct field-reads
-(`clientTop`/`clientLeft`). The handler bodies (gBCR :26, getClientRects :237, offsetW/H :68/:75,
-offsetT/L via `offset_from_parent` :384, clientW/H :122/:129, scrollW/H :161/:168, scrollIntoView
-:276) compose frames **above** these reads.
-
-| file:line | reader-kind | feeds | CLASS | slice |
+| file | reader-kind | feeds | CLASS | slice |
 |---|---|---|---|---|
-| `element/layout_query.rs:338` `get_border_box` | get<&LayoutBox> → `.border_box()` | gBCR, getClientRects fallback, offsetW/H, offsetT/L, scrollIntoView | pending-migration | C-3b |
-| `element/layout_query.rs:348` `get_padding_box` | get<&LayoutBox> → `.padding_box()` | clientW/H, scrollW/H | pending-migration | C-3b |
-| `element/layout_query.rs:138` `clientTop` | get<&LayoutBox>, field-read `lb.border.top` | clientTop | pending-migration | C-3b |
-| `element/layout_query.rs:148` `clientLeft` | get<&LayoutBox>, field-read `lb.border.left` | clientLeft | pending-migration | C-3b |
+| `element/layout_query.rs` `get_border_box` | get<&LayoutBox> → `.border_box()` | gBCR, getClientRects fallback, scrollIntoView | pending-migration | C-3b |
+| `element/layout_query.rs` `get_padding_box` | get<&LayoutBox> → `.padding_box()` | scrollW/H | pending-migration | C-3b |
 
-(`getClientRects` also reads `InlineClientRects` at :219 — the *line* source — making it two-source,
-seed 3. `offsetParent` :108 and `scrollTop/Left` :175/:185 read no `LayoutBox`; not listed.)
+`client*` uses the principal screen fragment and the host viewport for the standards root.
+`offset*` uses screen fragments and the line rectangles, with the first border/padding edges for
+coordinates and the union for dimensions. The `BoxModel` import serves projected fragments.
+Split block descendants remain open (axis 6). `getClientRects` still has a line source (seed 3).
 
 ### `elidex-a11y` + `elidex-layout` (hit-test) + flex·grid·inline baseline → **C-3c** (3 store readers, 3 migrated)
 
@@ -181,11 +175,11 @@ are in the **`elidex-js` host closures** — this is the current live observer-g
 | `elidex-js/.../host/resize_observer.rs:405` (`size_fn`) | get<&LayoutBox> → `.content_rect_local()`, `.border_box().size` | RO contentRect + borderBoxSize | screen-post-layout | pending-migration | C-3d |
 | `elidex-layout/src/layout/mod.rs` `content_extent` | **walk of the document root's flat tree**, `get::<&LayoutBox>` → `.border_box()` | scroll-extent (max far edge, skip display:none) | screen-post-layout | pending-migration | C-3d |
 | `elidex-shell/.../content/scroll.rs:236` `scroll_offset_for_fragment` | get<&LayoutBox> → `.border_box()` | URL-fragment nav scroll target | screen-post-layout | pending-migration | C-3d |
-| `elidex-shell/.../content/event_handlers.rs:374` `update_scroll_offset` | get<&LayoutBox> → `.content.size.width` | single-line text caret tracking | screen-post-layout | pending-migration | C-3d |
-| `elidex-shell/.../content/event_handlers.rs:807` `try_route_click_to_iframe` | get<&LayoutBox> → `.content.origin` | iframe click-routing offset (parent→child point translation) | screen-post-layout | pending-migration | C-3d |
+| `elidex-shell/src/screen_list.rs` `scroll_to_cursors` | get<&LayoutBox> → `.content.size.width` | single-line text caret tracking | screen-post-layout | pending-migration | C-3d |
+| `elidex-shell/.../content/event_handlers.rs` `try_route_click_to_iframe` | get<&LayoutBox> → `.content.origin` | iframe click-routing offset (hit point → point in the viewport of the frame) | screen-post-layout | pending-migration | C-3d |
 | `elidex-shell/.../content/iframe/lifecycle.rs:267` `check_lazy_iframes` | get<&LayoutBox> → `.content.origin`/`.size` | lazy-iframe viewport-proximity (200px margin) | screen-post-layout | pending-migration | C-3d |
 
-### `elidex-render` — render residual → **C-3e** (29 reader sites, 21 rows)
+### `elidex-render` — render residual → **C-3e** (30 reader sites, 22 rows)
 
 Render is a **consumer** (paints from geometry), not a producer. It **already** consumes the
 fragment store for consumable multicol on the **screen** path (C-1, `walk.rs:207–218`); the
@@ -220,11 +214,12 @@ the per-page `LayoutBox` path "until paged×multicol store unification" — so C
 | `builder/walk.rs` `emit_row_group` | get<&LayoutBox> of cell | check page membership via `.layout_generation`, forward to transform and track paint before row opacity | N=1 only, local borrow outside child recursion | pending-migration | C-3e |
 | `builder/walk.rs` `with_track_transform` | helper-param `&LayoutBox` of row or cell | forward to `element_transform` while painting ancestor layers | N=1 only, no recursive walk | pending-migration | C-3e |
 | `builder/paint/track.rs` `emit_track_background` | helper-params `&dyn BoxModel` (track, cell) | forwards track to layer geometry, `.border_box()` of the cell | | pending-migration | C-3e |
-| `builder/slice.rs:79` `sliced_box` | helper-param `&dyn BoxModel` | slices a fragment's edges | | pending-migration | C-3e |
+| `elidex-layout-block/src/slice.rs` `sliced_box` | helper-param `&dyn BoxModel` | slices a fragment's edges | | pending-migration | C-3e |
 | `builder/paint/mod.rs:599` `emit_list_marker_with_counter` | helper-param `&LayoutBox` → `.content.origin` | | | pending-migration | C-3e |
 | `builder/paint/mod.rs:672` `emit_text_marker` | helper-param `&LayoutBox` → `.content.origin` | | | pending-migration | C-3e |
 | `builder/paint/mod.rs:725` `emit_column_rules` | helper-param `&LayoutBox` | multicol column rules | | pending-migration | C-3e |
 | `builder/form.rs:93,208,314,367,385,425,502,528` (×8) | helper-param `&LayoutBox` | form-control chrome paint: `emit_form_control`, `emit_text_input`, `emit_password`, `emit_check_indicator`, `emit_button`, `emit_select`, `emit_caret`, `emit_selection_highlight` | shared profile (see 8-axis §C-3e) | pending-migration | C-3e |
+| `builder/form.rs` `with_field_layout` | get<&LayoutBox> → `.content` | text field layout for the caret position at a point and the caret x | screen-post-layout | pending-migration | C-3e |
 
 ### `elidex-ecs` — the seam (single site)
 
@@ -248,7 +243,7 @@ and the `#[cfg(test)] mod tests` are infrastructure/test, not readers.)
 | `elidex-plugin/src/layout_types/boxes.rs:170-191` | inherent forwarders `padding_box`/`border_box`/`margin_box` → `BoxModel::*` | type-def |
 | `elidex-plugin/src/layout_types/mod.rs:7`, `src/lib.rs:55` | `pub use ... {BoxModel, LayoutBox}` re-exports | type-def |
 | `elidex-ecs/src/fragment_tree.rs:151,164` | `pub struct BoxFragment`, `impl BoxModel for BoxFragment` | type-def |
-| `elidex-render/src/builder/slice.rs:55` | `impl BoxModel for SlicedBox` (paint-time slice adapter) | type-def |
+| `elidex-layout-block/src/slice.rs` | `impl BoxModel for SlicedBox` (paint-time slice adapter) | type-def |
 
 ### Producers — `elidex-layout-*` (grouped, terse)
 
@@ -283,9 +278,9 @@ writes; see plan §2 for what it does and does not bound.
 The eight axes (memo §4): 1 frame · 2 phase · 3 boxless · 4 source-vs-routing · 5 reduction ·
 6 home+shape · 7 identity/lifetime · 8 transform-basis.
 
-### C-3b — CSSOM-View family (`layout_query.rs` :338/:348/:138/:148)
+### C-3b — CSSOM-View family (`layout_query.rs`)
 
-1. **frame** — MIXED, composed *above* the four reads: gBCR/getClientRects = doc-space **−
+1. **frame** — MIXED, composed in the handlers: gBCR/getClientRects = doc-space **−
    `accumulated_scroll_offset`** (viewport, `:30`/`:215`); offsetT/L = **offsetParent-relative**, no
    scroll term (`:384`); client*/scroll*/clientTop/Left = frame-agnostic border-width / padding-size.
    The reads yield doc-space border/padding boxes; do **not** pin the whole family to "subtract
@@ -302,10 +297,10 @@ The eight axes (memo §4): 1 frame · 2 phase · 3 boxless · 4 source-vs-routin
 5. **reduction** — gBCR = **union** (spec 4-step get-the-bounding-box, built ON `union_border_boxes`,
    NOT reusing it); getClientRects = **per-fragment**; offsetW/H = **union + cross-entity** (cssom-view
    §7 also unions block-level *descendant* fragments — see axis 6); client*/clientTop/Left = **first**
-   (border widths of the principal box); scrollIntoView = **first** (target box).
+   (computed border widths when a principal box exists); scrollIntoView = **first** (target box).
 6. **home+shape** — `elidex-dom-api` (C-3b directly depends on it). Mostly **per-entity**; **`offsetWidth/Height`
    is CROSS-ENTITY** (aggregates descendant block-level boxes) — `union_border_boxes(entity)` alone
-   cannot express it; C-3b's offset algorithm aggregates over the low per-entity fold. scrollIntoView
+   cannot express it; the current offset algorithm lacks split block descendants. scrollIntoView
    shares its target-resolution with shell URL-fragment nav (seed 9).
 7. **identity/lifetime** — no retained store handle; each handler returns a scalar/string immediately.
 8. **transform-basis** — SPLIT: gBCR/getClientRects contract is **painted (post-transform)** (cssom-view
@@ -419,7 +414,7 @@ WHATWG HTML §7.4.6.4 step 3 substep 5 = cssom-view "scroll a target into view")
 dom-api ScrollIntoView** — decided **once** (seed 9). 7 **identity/lifetime** none. 8 **transform-basis**
 scroll target position → pre-transform (uncited).
 
-### C-3d — shell caret tracking (`event_handlers.rs:374`, `update_scroll_offset`)
+### C-3d — shell caret tracking (`screen_list.rs`, `scroll_to_cursors`)
 
 1 **frame** frame-agnostic `content.size.width`. 2 **phase** screen-post-layout. 3 **boxless**
 box-absent → `None` → skip. 4 **source-vs-routing** N=1 (form controls are not multicol) →
@@ -427,10 +422,10 @@ routing-delta. 5 **reduction** **first/single** (content width). 6 **home+shape*
 per-entity. 7 **identity/lifetime** none. 8 **transform-basis** content size → pre-transform
 (`box_fragments` correct).
 
-### C-3d — shell iframe click-routing (`event_handlers.rs:807`, `try_route_click_to_iframe`)
+### C-3d — shell iframe click-routing (`event_handlers.rs`, `try_route_click_to_iframe`)
 
-1 **frame** doc-space `content.origin`, subtracted from the parent-frame click point to produce the
-child-frame-local point. 2 **phase** screen-post-layout (hit-test has already resolved `hit_entity`).
+1 **frame** doc-space `content.origin`, subtracted from the doc-space `HitTestResult::point` to produce
+the child-frame-local point. 2 **phase** screen-post-layout (hit-test has already resolved `hit_entity`).
 3 **boxless** ⚠ **does not skip** — `.ok().map(…).unwrap_or_default()` yields a **zero offset**, so a
 boxless iframe still routes the click, untranslated, to the child frame. That is a silent
 wrong-coordinate, not a no-op; C-3 **inherits** it (the seam reports absence faithfully, and
@@ -440,8 +435,8 @@ wrong-coordinate, not a no-op; C-3 **inherits** it (the seam reports absence fai
 `(entity, fragmentainer)` key. `FragmentView::fragmentainer` is `Option<u32>` precisely for it: a
 `None` means the fallback arm supplied the fragment and the column is unknown, so C-3d can detect
 that case instead of keying on a fabricated `0`. 6 **home+shape** `elidex-shell`; per-entity. 7 **identity/lifetime** none. 8
-**transform-basis** pre-transform — a transformed iframe routes clicks against untransformed
-geometry today (inherited, uncited).
+**transform-basis** pre-transform on both sides: `HitTestResult::point` is already without the scroll
+and the transforms under which the iframe is drawn.
 
 ### C-3d — shell lazy-iframe proximity (`iframe/lifecycle.rs:267`, `check_lazy_iframes`)
 
@@ -588,13 +583,20 @@ citation (so it is *not* "the anon-box / flattened-`contents` insert" either).
 | 8 | flex/grid baseline in-layout | `flex/lib.rs:474`, `flex/baseline.rs:18`, `grid/position.rs:444` (+ sweep sibling `inline/pack/mod.rs:613`) — **four** sites | in-layout (axis 2) + local frames (axis 1) → stay on `LayoutBox` | C-3c |
 | 9 | ScrollIntoView == URL-fragment nav | `layout_query.rs:257-276` `ScrollIntoView` + `scroll.rs:210-246` `scroll_offset_for_fragment` | same algorithm (cssom-view "scroll a target into view") — one shared helper | C-3b + C-3d |
 
+## Anonymous flex and grid text items
+
+`elidex-layout-block/src/items/text.rs` imports and constructs a temporary
+`LayoutBox` for the formatter's `LayoutOutcome` (producer). Flex and grid
+use the resulting size and first baseline during layout. No box is read
+from or stored on a text node, and paint reads the inline flow.
+
 ## Appendix — producer-crate test-only reads (noted, not in the CONSUMER classification)
 
 Producer/consumer crates have extensive `#[cfg(test)]` `get::<&LayoutBox>` assertions and `LayoutBox {
 … }` fixtures (excluded per method): e.g. `elidex-layout-block/src/**/tests/*.rs` (float_layout,
 writing_mode, absolute_fixed, margin_collapse, height_replaced), `elidex-layout-multicol/src/tests/
 {geometry,fill,spanner,…}.rs`, `elidex-layout-table/src/tests/*.rs`, `elidex-render/src/builder/
-tests/*.rs`, `elidex-dom-api/src/element/layout_query.rs` (`mod tests` fixtures), `elidex-ecs/src/dom/
+tests/*.rs`, `elidex-dom-api/src/element/layout_query/tests.rs`, `elidex-ecs/src/dom/
 geometry.rs` (`mod tests`), `elidex-js/src/vm/{test_helpers.rs,tests/tests_resize_observer.rs}`. These
 do not gate C-4 (the trip-wire excludes test paths).
 
@@ -637,7 +639,7 @@ read-back here — it reports the write rather than inferring it, and it adds no
 account for. They are deliberately NOT counted in the consumer tally below, which counts
 consumer *reads*.
 
-**Pending-migration consumer readers: 43 non-test sites** → C-3b (4), C-3c (6), C-3d (7), C-3e (26).
+**Pending-migration consumer readers: 41 non-test sites** → C-3b (2), C-3c (6), C-3d (7), C-3e (26).
 (C-3e's 26 sites live in 18 table rows: `form.rs` is one row for 8 sites and `builder/mod.rs:482`+`:998`
 one row for 2 — the allowlist collapses each group to a single `(path, content)` key, so ROWS and SITES
 differ by construction. See "Counting basis".)

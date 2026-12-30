@@ -16,7 +16,7 @@ use super::inline_flow::{emit_inline_flow, fragment_matches_page};
 use super::text::shape_segment;
 use super::{
     bidi_visual_order, collapse_segments, compute_text_align_offset, find_nearest_layout_box,
-    place_glyphs_vertical, resolve_text_align, PaintContext, DECORATION_THICKNESS_DIVISOR,
+    place_glyphs_vertical, PaintContext, DECORATION_THICKNESS_DIVISOR,
     LINE_THROUGH_POSITION_FACTOR, OVERLINE_POSITION_FACTOR, UNDERLINE_POSITION_FACTOR,
 };
 use elidex_text::ShapeAxis;
@@ -93,6 +93,22 @@ pub(crate) fn emit_inline_run(
     child_perspective: &Perspective,
     in_transform: bool,
 ) {
+    if emit_persisted_run(ctx, parent, run, depth, child_perspective, in_transform) {
+        return;
+    }
+    emit_legacy_run(ctx, parent, run);
+}
+
+/// Anonymous items only have a persisted representation. Other inline
+/// contexts can also reconstruct the run when layout did not store one.
+pub(super) fn emit_persisted_run(
+    ctx: &mut PaintContext,
+    parent: Entity,
+    run: &[Entity],
+    depth: usize,
+    child_perspective: &Perspective,
+    in_transform: bool,
+) -> bool {
     // Converged path: if layout persisted an `InlineFlow` on this run's start
     // entity (`run[0]`, the same key both passes derive), consume its collapsed +
     // positioned members instead of re-collecting/re-collapsing/re-measuring the
@@ -142,10 +158,16 @@ pub(crate) fn emit_inline_run(
                 child_perspective,
                 in_transform,
             );
-            return;
+            return true;
         }
     }
 
+    false
+}
+
+fn emit_legacy_run(ctx: &mut PaintContext, parent: Entity, run: &[Entity]) {
+    #[cfg(test)]
+    LEGACY_CALLS.set(LEGACY_CALLS.get() + 1);
     let fonts = ctx.output.font_db;
     // Legacy path: needs the full parent style for collect/collapse/measure.
     let parent_style = match ctx.dom.world().get::<&ComputedStyle>(parent) {
@@ -639,7 +661,7 @@ fn compute_vertical_text_align_offset(
 ) -> f32 {
     // Resolve start/end using the same direction logic as horizontal.
     // In vertical modes, Left maps to top-aligned, Right to bottom-aligned.
-    let resolved = resolve_text_align(align, direction);
+    let resolved = align.resolve_direction(direction);
     match resolved {
         TextAlign::Left | TextAlign::Start => 0.0,
         _ => {
@@ -886,4 +908,9 @@ impl InlineGroups {
             emit(DisplayItem::PopOpacity);
         }
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(super) static LEGACY_CALLS: std::cell::Cell<usize> = const {std::cell::Cell::new(0)};
 }

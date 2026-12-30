@@ -75,26 +75,7 @@ impl ContentState {
             iframe::rescan_iframes_by_diff(self);
         }
         iframe::check_lazy_iframes(self);
-        self.settle_backgrounds();
-    }
-
-    /// Choose the background images of the list. What script changed after the list was
-    /// built waits for the next update. For a resize observer that is a defect against HTML
-    /// §8.1.7.3 "update the rendering" step 16.2, which lays out again after the callbacks
-    /// of the same update (`#11-resize-observer-no-loop-back`). Script that only read the
-    /// layout can have published boxes that the list does not have; the list is then built
-    /// again, without an update, because a layout observer that reads in each call would
-    /// have no last one.
-    fn settle_backgrounds(&mut self) {
-        if self.pipeline.backgrounds.is_none() {
-            return;
-        }
-        if self.pipeline.background_inputs_changed() {
-            self.pipeline.update_due = true;
-        } else if !self.pipeline.background_current() {
-            self.pipeline.rebuild_screen_list();
-        }
-        self.pipeline.select_backgrounds();
+        self.pipeline.settle_backgrounds();
     }
 
     /// Lay out the page as script left it, build the list again and choose its background
@@ -120,5 +101,26 @@ impl ContentState {
     pub(super) fn paint(&mut self) {
         self.pipeline.caret_visible = self.caret_visible;
         crate::paint(&mut self.pipeline);
+    }
+}
+
+impl crate::PipelineResult {
+    /// Choose the background images of the list. What script changed after the list was
+    /// built waits for the next update. For a resize observer that is a defect against HTML
+    /// §8.1.7.3 "update the rendering" step 16.2, which lays out again after the callbacks
+    /// of the same update (`#11-resize-observer-no-loop-back`). Script that only read the
+    /// layout can have published boxes that the list does not have; the list is then built
+    /// again, without an update, because a layout observer that reads in each call would
+    /// have no last one.
+    pub(super) fn settle_backgrounds(&mut self) {
+        if self.backgrounds.is_none() {
+            return;
+        }
+        if self.background_inputs_changed() {
+            self.update_due = true;
+        } else if !self.background_current() {
+            self.rebuild_screen_list();
+        }
+        self.select_backgrounds();
     }
 }

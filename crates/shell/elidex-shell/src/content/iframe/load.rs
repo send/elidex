@@ -386,6 +386,7 @@ pub(super) fn make_in_process_entry(pipeline: crate::PipelineResult) -> IframeEn
     IframeEntry {
         handle: IframeHandle::InProcess(Box::new(InProcessIframe {
             pipeline,
+            pixels: false,
             nav_controller: NavigationController::new(),
         })),
         // The caller supplies the connection and the loaded attributes.

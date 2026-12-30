@@ -5,6 +5,9 @@
 
 mod browser_channel;
 pub(crate) use browser_channel::BrowserChannel;
+mod caret;
+#[cfg(test)]
+mod caret_tests;
 mod drain_host;
 mod event_handlers;
 mod event_loop;
@@ -668,6 +671,9 @@ pub(crate) mod test_support;
 #[cfg(test)]
 #[path = "../content_tests.rs"]
 mod content_tests;
+
+#[cfg(test)]
+mod indent_tests;
 
 #[cfg(test)]
 #[path = "../content_key_target_tests.rs"]

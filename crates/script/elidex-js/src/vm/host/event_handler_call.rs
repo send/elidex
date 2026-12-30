@@ -1,11 +1,11 @@
 //! HTML §8.1.8.1, the event handler processing algorithm, steps 5–7.
 use super::super::event_state::EventInterface;
-use super::super::value::{JsValue, ObjectId, ObjectKind, VmError};
+use super::super::value::{JsValue, ObjectId, ObjectKind, PropertyKey, VmError};
 use super::super::{coerce, VmInner};
 use crate::vm::event_state::EventData;
 
 impl VmInner {
-    /// Call a listener or an event handler through [`Self::invoke_callback`].
+    /// Call a listener or an event handler with Web IDL callback cleanup.
     /// Both dispatch drivers keep the event rooted and report an exception
     /// after this returns. Normal listeners discard their result.
     pub(crate) fn call_event_listener(
@@ -17,8 +17,28 @@ impl VmInner {
     ) -> Result<(), VmError> {
         let this = JsValue::Object(current);
         if !is_handler {
+            // DOM §2.9 inner invoke 2.13, Web IDL §3.11 call a user
+            // object's operation steps 8–12. A callable wins even if it
+            // also defines handleEvent. Otherwise Get runs on every delivery.
             return self
-                .invoke_callback(callback, this, &[JsValue::Object(event)], |_, v| Ok(v))
+                .with_callback_cleanup(|vm| {
+                    let args = &[JsValue::Object(event)];
+                    if vm.get_object(callback).kind.is_callable() {
+                        return vm.call(callback, this, args);
+                    }
+                    let receiver = JsValue::Object(callback);
+                    // The getter can unregister itself and trigger collection.
+                    let mut vm = vm.push_temp_root(receiver);
+                    let key = PropertyKey::String(vm.strings.intern("handleEvent"));
+                    match vm.get_property_value(callback, key)? {
+                        JsValue::Object(method) if vm.get_object(method).kind.is_callable() => {
+                            vm.call(method, receiver, args)
+                        }
+                        _ => Err(VmError::type_error(
+                            "EventListener.handleEvent is not callable",
+                        )),
+                    }
+                })
                 .map(|_| ());
         }
         // Web IDL §3.12 Invoke step 3: a non-callable handler returns

@@ -374,3 +374,35 @@ fn u15_control_live_stamp_reads_its_document() {
         .unwrap();
     assert_eq!(owner, other);
 }
+
+#[test]
+fn deep_tree_connection_and_root_handlers_agree() {
+    let (mut dom, mut session) = setup();
+    let doc = dom.create_document_root();
+    let leaf = dom.create_element_ownerless_fixture("div", Attributes::default());
+    let mut top = leaf;
+    for _ in 0..=elidex_ecs::MAX_ANCESTOR_DEPTH {
+        let parent = dom.create_element_ownerless_fixture("div", Attributes::default());
+        assert!(dom.append_child(parent, top));
+        top = parent;
+    }
+    assert!(dom.append_child(doc, top));
+    assert!(dom.is_connected(leaf));
+    let connected = IsConnected
+        .invoke(leaf, &[], &mut session, &mut dom)
+        .unwrap();
+    let roots = [false, true].map(|composed| {
+        let JsValue::ObjectRef(id) = GetRootNode
+            .invoke(leaf, &[JsValue::Bool(composed)], &mut session, &mut dom)
+            .unwrap()
+        else {
+            panic!("expected a root")
+        };
+        session
+            .identity_map()
+            .get(JsObjectRef::from_raw(id))
+            .unwrap()
+            .0
+    });
+    assert_eq!((connected, roots), (JsValue::Bool(true), [doc, doc]));
+}

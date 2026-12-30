@@ -3,8 +3,114 @@
 use crate::CssValue;
 use std::fmt;
 
+/// CSS Text 3 §8.1. Inherit the computed length-percentage, not the
+/// displacement of the parent line. Percentages use the block container's
+/// content-box inline size and resolve to zero for intrinsic contributions.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TextIndent {
+    pub amount: super::Dimension,
+    pub each_line: bool,
+    pub hanging: bool,
+}
+
+impl Default for TextIndent {
+    fn default() -> Self {
+        Self {
+            amount: super::Dimension::ZERO,
+            each_line: false,
+            hanging: false,
+        }
+    }
+}
+
+impl TextIndent {
+    /// CSS Text 3 §8.1: one length-percentage and two optional flags in
+    /// any order. Leave the declaration boundary and !important to the caller.
+    pub fn parse(input: &mut cssparser::Parser<'_, '_>) -> Result<CssValue, crate::ParseError> {
+        let mut amount = None;
+        let mut hanging = false;
+        let mut each_line = false;
+        for _ in 0..3 {
+            if !hanging
+                && input
+                    .try_parse(|i| i.expect_ident_matching("hanging"))
+                    .is_ok()
+            {
+                hanging = true;
+            } else if !each_line
+                && input
+                    .try_parse(|i| i.expect_ident_matching("each-line"))
+                    .is_ok()
+            {
+                each_line = true;
+            } else if amount.is_none() {
+                amount = Some(
+                    crate::css_resolve::strict::parse_length_or_percentage(input).map_err(
+                        |()| crate::ParseError::simple("expected text-indent length or percentage"),
+                    )?,
+                );
+            } else {
+                break;
+            }
+        }
+        Ok(Self::canonical(
+            amount.ok_or_else(|| crate::ParseError::simple("missing text-indent amount"))?,
+            hanging,
+            each_line,
+        ))
+    }
+
+    fn canonical(amount: CssValue, hanging: bool, each_line: bool) -> CssValue {
+        if !hanging && !each_line {
+            return amount;
+        }
+        let mut values = vec![amount];
+        if hanging {
+            values.push(CssValue::Keyword("hanging".into()));
+        }
+        if each_line {
+            values.push(CssValue::Keyword("each-line".into()));
+        }
+        CssValue::SpaceList(values)
+    }
+
+    /// Compute lengths in the declaring element's context. Preserve percentages.
+    #[must_use]
+    pub fn resolve(value: &CssValue, ctx: &crate::ResolveContext) -> Self {
+        let (amount, flags) = match value {
+            CssValue::SpaceList(values) => {
+                let Some(parts) = values.split_first() else {
+                    return Self::default();
+                };
+                parts
+            }
+            other => (other, &[][..]),
+        };
+        let amount = crate::css_resolve::resolve_dimension(amount, ctx);
+        if amount == super::Dimension::Auto {
+            return Self::default();
+        }
+        let has = |flag: &str| {
+            flags
+                .iter()
+                .any(|v| matches!(v,CssValue::Keyword(k) if k == flag))
+        };
+        Self {
+            amount,
+            hanging: has("hanging"),
+            each_line: has("each-line"),
+        }
+    }
+
+    /// CSS Text 3 §8.1 canonical order, shared with the specified value.
+    #[must_use]
+    pub fn to_css_value(&self) -> CssValue {
+        Self::canonical(self.amount.to_css_value(), self.hanging, self.each_line)
+    }
+}
+
 keyword_enum! {
-    /// The CSS `text-align` property (CSS Text Level 3 §7.1).
+    /// The CSS `text-align` property (CSS Text Level 3 §6.1).
     ///
     /// Per spec, initial value is `start` (direction-dependent).
     TextAlign {
@@ -14,6 +120,29 @@ keyword_enum! {
         Center => "center",
         Right => "right",
         Justify => "justify",
+    }
+}
+
+impl TextAlign {
+    /// CSS Text 3 §6.1. Only the document element has no parent style here.
+    pub fn from_specified(keyword: &str, parent: Option<&crate::ComputedStyle>) -> Option<Self> {
+        if keyword.eq_ignore_ascii_case("match-parent") {
+            Some(parent.map_or(Self::Start, |p| p.text_align.resolve_direction(p.direction)))
+        } else {
+            Self::from_keyword(keyword)
+        }
+    }
+
+    /// Resolve start/end in the inline base direction. In vertical writing
+    /// left/right denote the corresponding line-relative edges.
+    #[must_use]
+    pub fn resolve_direction(self, direction: crate::Direction) -> Self {
+        use crate::Direction::{Ltr, Rtl};
+        match (self, direction) {
+            (Self::Start, Ltr) | (Self::End, Rtl) => Self::Left,
+            (Self::Start, Rtl) | (Self::End, Ltr) => Self::Right,
+            _ => self,
+        }
     }
 }
 

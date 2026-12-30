@@ -136,12 +136,62 @@ pub(super) fn native_event_composed_path(
 ) -> Result<JsValue, VmError> {
     let id = operation(ctx, this, "composedPath")?;
     let mut vm = ctx.vm.push_temp_root(this);
-    let elements = match vm.get_object(id).kind {
+    let elements = match &vm.get_object(id).kind {
         ObjectKind::Event {
             composed_path: Some(path),
+            state,
             ..
-        } => super::array_length::dense_run(&vm.get_object(path).kind, 0..u64::MAX, false).to_vec(),
+        } => {
+            let path =
+                super::array_length::dense_run(&vm.get_object(*path).kind, 0..u64::MAX, false);
+            if state.boundaries.is_empty() {
+                path.to_vec()
+            } else {
+                visible_path(path, &state.boundaries, state.current)
+            }
+        }
         _ => Vec::new(),
     };
     Ok(JsValue::Object(vm.create_array_object(elements)))
+}
+
+/// DOM §2.2 composedPath steps 3–17. Count from the outside to the
+/// current invocation, then walk both ways with opposite entry edges.
+fn visible_path(
+    path: &[JsValue],
+    edges: &[elidex_script_session::event_dispatch::ClosedBoundary],
+    current: Option<ObjectId>,
+) -> Vec<JsValue> {
+    use elidex_script_session::event_dispatch::ClosedBoundary::{Root, Slot};
+    let mut depth = 0_i32;
+    let Some(index) = (0..path.len()).rev().find(|&i| {
+        depth += i32::from(edges[i] == Root);
+        if matches!(path[i], JsValue::Object(id) if Some(id) == current) {
+            return true;
+        }
+        depth -= i32::from(edges[i] == Slot);
+        false
+    }) else {
+        return Vec::new();
+    };
+    let mut result = Vec::new();
+    let walk =
+        |indices: &mut dyn Iterator<Item = usize>, enter, leave, result: &mut Vec<JsValue>| {
+            let (mut level, mut limit) = (depth, depth);
+            for i in indices {
+                level += i32::from(edges[i] == enter);
+                if level <= limit {
+                    result.push(path[i]);
+                }
+                if edges[i] == leave {
+                    level -= 1;
+                    limit = limit.min(level);
+                }
+            }
+        };
+    walk(&mut (0..index).rev(), Root, Slot, &mut result);
+    result.reverse();
+    result.push(path[index]);
+    walk(&mut (index + 1..path.len()), Slot, Root, &mut result);
+    result
 }

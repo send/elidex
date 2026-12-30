@@ -19,7 +19,9 @@ fn m0_dispatch() {
             r.report(
                 "M0",
                 f,
-                format_args!("insert/remove/text/replace/split/merge/attr/clone/adopt={counts:?}"),
+                format_args!(
+                    "insert/remove/text/replace/split/merge/attr/clone/adopt/finished={counts:?}"
+                ),
             );
         }
     }

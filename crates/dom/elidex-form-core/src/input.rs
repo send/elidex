@@ -32,8 +32,6 @@ pub fn form_control_key_input_action(
         | FormControlKind::Tel
         | FormControlKind::Search
         | FormControlKind::Number => {
-            state.cursor_pos = state.safe_cursor_pos();
-
             // HTML §4.10.5 and §4.10.11 tie the dirty value flag to value
             // changes. Cursor movement is available even on readonly controls.
             if matches!(key, "ArrowLeft" | "ArrowRight" | "Home" | "End") {
@@ -48,13 +46,7 @@ pub fn form_control_key_input_action(
             if state.selection_start != state.selection_end {
                 match key {
                     "Backspace" | "Delete" => {
-                        // Delete selection.
-                        let (start, end) = state.safe_selection_range();
-                        state.edit_value(start..end, &elidex_plugin::DomString::default());
-                        state.cursor_pos = start;
-                        state.selection_start = 0;
-                        state.selection_end = 0;
-                        state.update_char_count();
+                        crate::delete_selection(state);
                         return KeyAction::Consumed;
                     }
                     k if k.len() == 1 || (k.chars().count() == 1 && !k.starts_with("Arrow")) => {
@@ -62,8 +54,6 @@ pub fn form_control_key_input_action(
                         let ch = k.chars().next().unwrap();
                         if !ch.is_control() {
                             state.replace_selection(k);
-                            state.selection_start = 0;
-                            state.selection_end = 0;
                             return KeyAction::Consumed;
                         }
                     }
@@ -77,44 +67,27 @@ pub fn form_control_key_input_action(
     }
 }
 
-/// Navigate cursor in a direction. Returns `KeyAction::Consumed` if moved.
+/// Move the cursor by a navigation key, which drops the selection. An arrow key
+/// goes to the edge of a selection without a further step.
+/// Returns `KeyAction::Consumed` if the cursor or the selection changed.
 fn navigate_cursor(state: &mut FormControlState, key: &str) -> KeyAction {
-    match key {
-        "ArrowLeft" => {
-            if state.cursor_pos > 0 {
-                state.cursor_pos = prev_char_boundary(&state.value(), state.cursor_pos);
-                KeyAction::Consumed
-            } else {
-                KeyAction::None
-            }
-        }
-        "ArrowRight" => {
-            if state.cursor_pos < state.value().len() {
-                state.cursor_pos = next_char_boundary(&state.value(), state.cursor_pos);
-                KeyAction::Consumed
-            } else {
-                KeyAction::None
-            }
-        }
-        "Home" => {
-            if state.cursor_pos > 0 {
-                state.cursor_pos = 0;
-                KeyAction::Consumed
-            } else {
-                KeyAction::None
-            }
-        }
-        "End" => {
-            let end = state.value().len();
-            if state.cursor_pos < end {
-                state.cursor_pos = end;
-                KeyAction::Consumed
-            } else {
-                KeyAction::None
-            }
-        }
-        _ => KeyAction::None,
+    let cursor = state.safe_cursor_pos();
+    let (start, end) = state.safe_selection_range();
+    let has_selection = start != end;
+    let target = match key {
+        "ArrowLeft" if has_selection => start,
+        "ArrowRight" if has_selection => end,
+        "ArrowLeft" => prev_char_boundary(&state.value(), cursor),
+        "ArrowRight" => next_char_boundary(&state.value(), cursor),
+        "Home" => 0,
+        "End" => state.value().len(),
+        _ => return KeyAction::None,
+    };
+    if target == cursor && !has_selection {
+        return KeyAction::None;
     }
+    state.set_cursor(target);
+    KeyAction::Consumed
 }
 
 /// Error returned by [`apply_step`].  Both variants map to a DOM
@@ -609,7 +582,7 @@ pub fn sanitize_for_type_change(state: &mut FormControlState, old_kind: FormCont
     let previously_selectable = old_kind.supports_selection();
     let now_selectable = state.kind.supports_selection();
     if !previously_selectable && now_selectable {
-        state.move_text_cursor_to(0);
+        state.set_cursor(0);
     }
 }
 
@@ -618,7 +591,7 @@ pub fn sanitize_for_type_change(state: &mut FormControlState, old_kind: FormCont
 /// (`#11-form-length-utf16-units`).
 fn would_exceed_maxlength(state: &FormControlState) -> bool {
     if let Some(max) = state.maxlength {
-        state.char_count >= max
+        crate::selection::chars_outside_selection(state) >= max
     } else {
         false
     }
@@ -632,32 +605,19 @@ fn is_valid_number_char(ch: char) -> bool {
 /// Handle a key press for a text-like control.
 fn handle_text_key(state: &mut FormControlState, key: &str) -> KeyAction {
     match key {
-        "Backspace" => {
-            if state.cursor_pos > 0 {
-                let prev = prev_char_boundary(&state.value(), state.cursor_pos);
-                state.edit_value(prev..state.cursor_pos, &elidex_plugin::DomString::default());
-                state.cursor_pos = prev;
-                state.update_char_count();
-                KeyAction::Consumed
-            } else {
-                KeyAction::None
-            }
-        }
-        "Delete" => {
-            if state.cursor_pos < state.value().len() {
-                let next = next_char_boundary(&state.value(), state.cursor_pos);
-                state.edit_value(state.cursor_pos..next, &elidex_plugin::DomString::default());
-                state.update_char_count();
-                KeyAction::Consumed
-            } else {
-                KeyAction::None
-            }
-        }
+        "Backspace" if state.delete_backward() => KeyAction::Consumed,
+        "Delete" if state.delete_forward() => KeyAction::Consumed,
+        "Backspace" | "Delete" => KeyAction::None,
         "Enter" => {
             if state.kind == FormControlKind::TextArea {
-                state.edit_value(state.cursor_pos..state.cursor_pos, &'\n'.to_string().into());
-                state.cursor_pos += 1;
-                state.update_char_count();
+                if would_exceed_maxlength(state) {
+                    return KeyAction::None;
+                }
+                if crate::selection::has_selection(state) {
+                    state.replace_selection("\n");
+                } else {
+                    state.insert_at_cursor("\n");
+                }
                 KeyAction::Consumed
             } else if state.kind.is_single_line_text() || state.kind == FormControlKind::Number {
                 // Implicit form submission.
@@ -685,9 +645,7 @@ fn handle_text_key(state: &mut FormControlState, key: &str) -> KeyAction {
                     if would_exceed_maxlength(state) {
                         return KeyAction::None;
                     }
-                    state.edit_value(state.cursor_pos..state.cursor_pos, &ch.to_string().into());
-                    state.cursor_pos += ch.len_utf8();
-                    state.update_char_count();
+                    state.insert_at_cursor(key);
                     return KeyAction::Consumed;
                 }
             }

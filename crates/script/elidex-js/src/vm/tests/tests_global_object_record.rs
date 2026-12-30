@@ -162,7 +162,7 @@ const SCOPE_OPERATIONS: &str = "queueMicrotask setTimeout setInterval clearTimeo
 
 /// Interfaces and namespaces every kind of global exposes, and is given.
 const EVERY_SCOPE: &str =
-    "AbortController AbortSignal CustomEvent Event CloseEvent ErrorEvent EventSource \
+    "AbortController AbortSignal CustomEvent Event EventTarget CloseEvent ErrorEvent EventSource \
     ImageData MessageEvent OffscreenCanvas OffscreenCanvasRenderingContext2D \
     PromiseRejectionEvent Blob File FileList FileReader ByteLengthQueuingStrategy \
     CountQueuingStrategy ReadableStream ReadableStreamDefaultController \
@@ -176,7 +176,7 @@ const EVERY_SCOPE: &str =
 /// and the `ServiceWorker` ones, which workers should have too.
 const WINDOW_ONLY: &str =
     "CSSConditionRule CSSGroupingRule CSSMediaRule CSSRule CSSRuleList CSSStyleRule CSSSupportsRule MediaList \
-    CustomElementRegistry DOMParser HTMLElement MediaQueryList MediaQueryListEvent Screen \
+    CustomElementRegistry DOMParser Node DocumentFragment ShadowRoot Element HTMLElement MediaQueryList MediaQueryListEvent Screen \
     SVGAnimatedString SVGElement SVGGraphicsElement SVGSVGElement SVGAElement SVGStyleElement SVGScriptElement MathMLElement \
     VisualViewport XMLSerializer Worker ServiceWorker ServiceWorkerContainer \
     ServiceWorkerRegistration";
@@ -193,6 +193,12 @@ const WINDOW_ONLY_ALSO_IN_WORKERS: &str =
 
 /// Interfaces of Service Workers §4 with `[Exposed=ServiceWorker]`.
 const SERVICE_WORKER_ONLY: &str = "ExtendableEvent FetchEvent Clients Client";
+
+const ANNEX_B_GLOBALS: &str = if cfg!(feature = "compat-webapi") {
+    "escape unescape"
+} else {
+    ""
+};
 
 /// Web Storage is there with its compat feature only.
 const STORAGE: &str = if cfg!(feature = "compat-webapi") {
@@ -258,6 +264,7 @@ fn window_global_object_has_exactly_the_listed_properties() {
                 &[
                     "globalThis",
                     BUILTINS,
+                    ANNEX_B_GLOBALS,
                     EVERY_SCOPE,
                     WINDOW_ONLY,
                     WINDOW_ONLY_ALSO_IN_WORKERS,
@@ -290,10 +297,11 @@ fn window_global_object_has_exactly_the_listed_properties() {
     );
 }
 
-fn worker_interfaces() -> [&'static str; 4] {
+fn worker_interfaces() -> [&'static str; 5] {
     [
         "globalThis",
         BUILTINS,
+        ANNEX_B_GLOBALS,
         EVERY_SCOPE,
         WINDOW_ONLY_ALSO_IN_WORKERS,
     ]

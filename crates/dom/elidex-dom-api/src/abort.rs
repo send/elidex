@@ -96,6 +96,21 @@ impl<H> Default for DependentLinks<H> {
 }
 
 impl<H: Copy + Eq + Hash> DependentLinks<H> {
+    /// DOM §3.2.1 Garbage collection. The collector must additionally
+    /// establish reachability of at least one member of the weak source set.
+    #[must_use]
+    pub fn keepalive_from_source(
+        &self,
+        aborted: bool,
+        has_abort_listener: bool,
+        has_abort_algorithm: bool,
+    ) -> bool {
+        !aborted
+            && self.is_dependent()
+            && !self.source_signals().is_empty()
+            && (has_abort_listener || has_abort_algorithm)
+    }
+
     /// The signal's **dependent** flag (initially false; set by "create a
     /// dependent abort signal" step 3).
     #[must_use]
