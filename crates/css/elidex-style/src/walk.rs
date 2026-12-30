@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use elidex_css::media::MediaEnvironment;
-use elidex_css::{parse_stylesheet_with_registry, Declaration, Origin, PseudoElement, Stylesheet};
+use elidex_css::{Declaration, PseudoElement, Stylesheet};
 use elidex_css_anim::resolve::{resolve_anim_property, ANIM_LONGHAND_NAMES};
 use elidex_css_anim::style::AnimStyle;
 use elidex_ecs::{EcsDom, Entity, Namespace, PseudoElementMarker};
@@ -313,7 +313,7 @@ pub(crate) fn preliminary_root(
     remove_pseudo_entities(dom, root);
     let sheet = host_stylesheet(dom, root, &mut 0);
     let shadow = ShadowCascade {
-        host: sheet.as_ref(),
+        host: sheet.as_deref(),
         slots: &[],
     };
     compute_element_style(
@@ -340,51 +340,13 @@ fn child_display(display: Display, incoming: Option<Display>) -> Option<Display>
 }
 
 pub(super) fn host_stylesheet(
-    dom: &EcsDom,
+    dom: &mut EcsDom,
     host: Entity,
     total_css: &mut usize,
-) -> Option<Stylesheet> {
+) -> Option<Vec<Arc<Stylesheet>>> {
     let root = dom.checked_shadow_root(host).ok()??;
-    let css = collect_shadow_styles(dom, root, total_css);
-    if css.trim_matches([' ', '\t', '\r', '\n', '\x0c']).is_empty() {
-        // Some still marks a shadow boundary for the tree walk.
-        return Some(Stylesheet::empty(Origin::Author));
-    }
-    Some(parse_stylesheet_with_registry(
-        &css,
-        Origin::Author,
-        crate::default_css_property_registry(),
-    ))
-}
-
-/// Maximum total CSS text size collected across all shadow roots (1 MB).
-///
-/// This limit is global (tracked via a cumulative counter passed through
-/// the style walk), preventing deeply nested shadow trees from allocating
-/// unbounded CSS text.
-const MAX_SHADOW_CSS_SIZE: usize = 1_000_000;
-
-fn collect_shadow_styles(dom: &EcsDom, shadow_root: Entity, total_css: &mut usize) -> String {
-    let mut css = String::new();
-    let mut remaining = dom.world().len();
-    let mut stack = vec![dom.checked_physical_children(shadow_root).0.into_iter()];
-    while let Some(children) = stack.last_mut() {
-        let Some(child) = children.next() else {
-            stack.pop();
-            continue;
-        };
-        if remaining == 0 || *total_css + css.len() >= MAX_SHADOW_CSS_SIZE {
-            break;
-        }
-        remaining -= 1;
-        if dom.has_tag(child, "style") {
-            css.push_str(&dom.child_text_content(child).to_scalar());
-        } else {
-            stack.push(dom.checked_physical_children(child).0.into_iter());
-        }
-    }
-    *total_css += css.len();
-    css
+    // Even an empty list establishes a new tree scope.
+    Some(crate::sheets::collect_shadow_styles(dom, root, total_css))
 }
 
 // ---------------------------------------------------------------------------

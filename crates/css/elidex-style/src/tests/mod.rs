@@ -11,8 +11,8 @@ fn empty_shadow_skips_registry_snapshot_but_walks_children() {
     let root = setup_shadow_with_style(&mut dom, host, "  ");
     let child = dom.create_element_ownerless_fixture("span", Attributes::default());
     dom.append_child(root, child);
-    let sheet = crate::walk::host_stylesheet(&dom, host, &mut 0).unwrap();
-    assert!(sheet.grammar_registry.is_none());
+    let sheet = crate::walk::host_stylesheet(&mut dom, host, &mut 0).unwrap();
+    assert!(sheet[0].grammar_registry.is_none());
     resolve_styles(&mut dom, &[], Size::new(800., 600.));
     assert!(dom.world().get::<&ComputedStyle>(child).is_ok());
 }
