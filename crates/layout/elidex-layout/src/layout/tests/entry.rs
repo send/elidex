@@ -70,3 +70,45 @@ fn nested_formatters_leave_siblings_readable() {
     assert!(result.status.success(), "{result:?}");
     assert!(String::from_utf8_lossy(&result.stdout).contains("formatter checks complete"));
 }
+
+#[test]
+fn table_entry_stops_before_laying_out_a_cell() {
+    let mut p = Page::new();
+    let table = p.add(p.body, Display::Table);
+    let row = p.add(table, Display::TableRow);
+    let cell = p.add(row, Display::TableCell);
+    p.layout();
+    let fonts = FontDatabase::new();
+    let containing = CssSize::width_only(200.);
+    let input = LayoutInput {
+        available_height_if_indefinite: None,
+        basis: elidex_layout_block::PercentageBasis::horizontal(containing),
+        item_context: elidex_layout_block::ItemContext::NormalFlow,
+        assigned: elidex_layout_block::UsedAssignment::default(),
+        containing,
+        offset: Point::ZERO,
+        font_db: &fonts,
+        depth: 0,
+        float_ctx: None,
+        scroll_limits: elidex_layout_block::ScrollLimits::default(),
+        viewport: None,
+        fragmentainer: None,
+        break_token: None,
+        subgrid: None,
+        layout_generation: 0,
+        is_probe: false,
+    };
+
+    p.dom.begin_layout_pass();
+    let stops = elidex_layout_block::limit::Stops::now();
+    let cut = with_rendering_space(0, 0, || {
+        elidex_layout_table::layout_table(&mut p.dom, table, &input, DISPATCH)
+    });
+    assert!(stops.short_of_space());
+    assert_eq!(cut.layout_box.content, LayoutBox::default().content);
+    assert!(p.dom.output::<LayoutBox>(cell).is_none());
+
+    p.dom.begin_layout_pass();
+    let _ = elidex_layout_table::layout_table(&mut p.dom, table, &input, DISPATCH);
+    assert!(p.dom.output::<LayoutBox>(cell).is_some());
+}

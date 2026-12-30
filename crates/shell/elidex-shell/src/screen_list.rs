@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use elidex_ecs::Entity;
 use elidex_form::FormControlState;
+use elidex_layout::LayoutEntry;
 use elidex_plugin::LayoutBox;
 #[cfg(test)]
 use elidex_render::DisplayList;
@@ -20,6 +21,7 @@ pub(super) struct ShowCursor;
 pub(super) struct BackgroundFrame {
     sites: elidex_render::BackgroundUses,
     states: screen::Snapshot<elidex_ecs::ElementState, elidex_ecs::ElementState>,
+    // Selection belongs to the publication stamped on sites.
     pub(super) selected: bool,
     authored: u64,
     generated: u64,
@@ -38,34 +40,43 @@ impl PipelineResult {
         })
     }
 
+    fn same_background_generation(&self, frame: &BackgroundFrame) -> bool {
+        self.dom
+            .published_screen_generation()
+            .is_some_and(|g| frame.sites.sites(g).is_some())
+    }
+
     pub(super) fn background_current(&self) -> bool {
         self.background_frame.as_ref().is_some_and(|frame| {
-            frame.generated == self.dom.generated_revision()
-                && self
-                    .dom
-                    .published_screen_generation()
-                    .and_then(|g| frame.sites.sites(g))
-                    .is_some()
+            self.same_background_generation(frame)
+                && frame.generated == self.dom.generated_revision()
                 && !self.background_inputs_changed()
         })
     }
 
     // Only an update that can run layout may extend a partial publication.
     // Selecting the just-built list must keep its own background sites.
-    pub(super) fn can_keep_backgrounds(&self, screen: &Screen) -> bool {
+    pub(super) fn can_keep_backgrounds(&self, entry: LayoutEntry) -> bool {
         self.background_current()
-            && !self.background_frame.as_ref().is_some_and(|frame| {
-                frame.selected && screen.entry.can_extend(&self.dom, self.document)
-            })
+            && !self
+                .background_frame
+                .as_ref()
+                .is_some_and(|frame| frame.selected && entry.can_extend(&self.dom, self.document))
     }
 
     // Like a geometry read: no transition starts, observers or new clock sample.
-    pub(super) fn refresh_background_layout(&mut self, screen: &Screen) {
-        if let Some(overflow) = screen.open_overflow(&self.dom) {
+    pub(super) fn refresh_background_layout(&mut self, entry: LayoutEntry) {
+        let screen = Screen::from(&*self);
+        if let Some(overflow) = screen.open_overflow(&self.dom, entry) {
             self.viewport_overflow = overflow;
         } else {
             capture_before_change(&mut self.dom, self.document);
-            let pass = screen.begin(&mut self.dom, &mut self.animation_engine, FrameDuties::Open);
+            let pass = screen.begin(
+                &mut self.dom,
+                &mut self.animation_engine,
+                FrameDuties::Open,
+                entry,
+            );
             self.viewport_overflow = pass.overflow;
             apply_active_animations(self);
             let _ = pass.finish(&mut self.dom);
@@ -112,13 +123,19 @@ impl PipelineResult {
         );
         self.display_list = Arc::new(list);
         if self.backgrounds.is_some() {
-            if self.background_current() && !elidex_layout::partial_layout(&self.dom, self.document)
-            {
+            if self.background_current() {
                 return;
             }
+            // A pass can refresh the input snapshot while keeping the same boxes.
+            let (sites, selected) = match self.background_frame.take() {
+                Some(frame) if self.same_background_generation(&frame) => {
+                    (frame.sites, frame.selected)
+                }
+                _ => (sites, false),
+            };
             self.background_frame = Some(Box::new(BackgroundFrame {
                 states: screen::Snapshot::read(&self.dom, |state| *state),
-                selected: false,
+                selected,
                 sites,
                 authored: self.dom.authored_revision(),
                 generated: self.dom.generated_revision(),
@@ -217,13 +234,14 @@ mod tests {
         assert!(change.error.is_none());
         // Force a fresh layout at each cut, until the shallow sibling is placed.
         for skip in 1..64 {
-            let entry = with_rendering_space(0, 0, || Screen::from(&page));
+            let entry = with_rendering_space(0, 0, LayoutEntry::capture);
             let edit = page.eval_script(&format!(
                 "document.getElementById('new').style.width='{skip}px'"
             ));
             assert!(edit.error.is_none());
             with_rendering_space(skip, 0, || {
-                let _ = crate::style_and_layout(&mut page, &entry);
+                let screen = Screen::from(&page);
+                let _ = crate::style_and_layout(&mut page, &screen, entry);
             });
             page.rebuild_screen_list();
             if sources(&page) != [new] {
@@ -231,12 +249,15 @@ mod tests {
             }
             assert!(elidex_layout::partial_layout(&page.dom, page.document));
             assert!(!page.background_frame.as_ref().unwrap().selected);
-            let recovered = Screen::from(&page);
-            assert!(page.can_keep_backgrounds(&recovered));
+            let recovered = LayoutEntry::capture();
+            assert!(page.can_keep_backgrounds(recovered));
             page.select_backgrounds();
             assert!(page.background_frame.as_ref().unwrap().selected);
-            assert!(page.can_keep_backgrounds(&entry));
-            assert!(!page.can_keep_backgrounds(&recovered));
+            assert!(page.can_keep_backgrounds(entry));
+            assert!(!page.can_keep_backgrounds(recovered));
+            page.rebuild_screen_list();
+            assert!(page.background_frame.as_ref().unwrap().selected);
+            assert!(!page.can_keep_backgrounds(recovered));
             assert_eq!(sources(&page), [new]);
             crate::paint(&mut page);
             assert!(!elidex_layout::partial_layout(&page.dom, page.document));

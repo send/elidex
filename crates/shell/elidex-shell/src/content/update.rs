@@ -110,12 +110,12 @@ impl ContentState {
         if self.pipeline.backgrounds.is_none() {
             return false;
         }
-        let screen = crate::Screen::from(&self.pipeline);
-        if self.pipeline.can_keep_backgrounds(&screen) {
+        let entry = elidex_layout::LayoutEntry::capture();
+        if self.pipeline.can_keep_backgrounds(entry) {
             return false;
         }
         self.pipeline.update_due |= self.pipeline.background_inputs_changed();
-        self.pipeline.refresh_background_layout(&screen);
+        self.pipeline.refresh_background_layout(entry);
         scroll::update_viewport_scroll_dimensions(self);
         self.pipeline.scroll_offset = self.viewport_scroll.scroll_offset;
         self.echo_viewport_scroll();

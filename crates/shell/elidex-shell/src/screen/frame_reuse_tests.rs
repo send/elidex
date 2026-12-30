@@ -969,14 +969,21 @@ fn a_partial_pass_uses_the_update_entry_across_a_bucket_boundary() {
     let mut p = build_pipeline_interactive("<div id=x>one</div>", "");
     ready(&mut p, "initial");
     eval(&mut p, "document.getElementById('x').style.width='47px'");
-    let screen = with_rendering_space(0, UNIT, || Screen::from(&p));
+    let screen = Screen::from(&p);
+    let entry = with_rendering_space(0, UNIT, elidex_layout::LayoutEntry::capture);
     with_rendering_space(0, UNIT - 1, || {
-        assert_eq!(crate::style_and_layout(&mut p, &screen), LayoutRun::Ran);
+        assert_eq!(
+            crate::style_and_layout(&mut p, &screen, entry),
+            LayoutRun::Ran
+        );
     });
     assert!(elidex_layout::partial_layout(&p.dom, p.document));
     with_rendering_space(0, 2 * UNIT, || {
-        assert!(screen.current(&p.dom, FrameDuties::Done));
-        assert_eq!(crate::style_and_layout(&mut p, &screen), LayoutRun::Kept);
+        assert!(screen.current_at(&p.dom, FrameDuties::Done, entry));
+        assert_eq!(
+            crate::style_and_layout(&mut p, &screen, entry),
+            LayoutRun::Kept
+        );
         assert!(!Screen::from(&p).current(&p.dom, FrameDuties::Done));
     });
     with_rendering_space(0, 2 * UNIT - 1, || frame(&mut p, 0, "same bucket"));

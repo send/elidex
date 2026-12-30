@@ -29,7 +29,12 @@ fn a_sample_is_compared_with_the_style_of_the_last_layout() {
 
     // The cascade writes the base value, the sample the one shown.
     let screen = Screen::from(&p);
-    let _pass = screen.begin(&mut p.dom, &mut p.animation_engine, FrameDuties::Open);
+    let _pass = screen.begin(
+        &mut p.dom,
+        &mut p.animation_engine,
+        FrameDuties::Open,
+        elidex_layout::LayoutEntry::capture(),
+    );
     assert!((opacity(&p) - 0.1).abs() < 1e-6, "control: the base value");
     assert_eq!(changed(&p), [target], "control: after the cascade");
     apply_active_animations(&mut p);

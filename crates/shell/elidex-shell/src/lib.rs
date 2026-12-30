@@ -383,10 +383,10 @@ fn screen_cascade(
 impl ScreenRead {
     fn update_layout(&mut self, dom: &mut EcsDom, target: Entity) -> Result<(), DomApiError> {
         // The reader can outlive the call that bound it to the VM.
-        self.screen.entry = elidex_layout::LayoutEntry::capture();
+        let entry = elidex_layout::LayoutEntry::capture();
         self.screen.base =
             elidex_dom_api::api_base_url(dom, self.screen.document, &self.document_url);
-        let current = self.screen.current(dom, FrameDuties::Open);
+        let current = self.screen.current_at(dom, FrameDuties::Open, entry);
         if !current {
             elidex_stack::ensure_render_entry().map_err(|_| DomApiError {
                 kind: DomApiErrorKind::StackExhausted,
@@ -394,22 +394,27 @@ impl ScreenRead {
             })?;
         }
         capture_before_change(dom, self.screen.document);
-        let kept = current || self.run_pass(dom, FrameDuties::Open) == LayoutRun::Kept;
+        let kept = current || self.run_pass(dom, FrameDuties::Open, entry) == LayoutRun::Kept;
         #[cfg(not(test))]
         let _ = (target, kept);
         #[cfg(test)]
         if kept && screen::check::enabled() {
             let document = self.screen.document;
             let rerun = screen::check::Rerun::start(dom, document, Some(target));
-            let _ = self.run_pass(dom, rerun.duties());
+            let _ = self.run_pass(dom, rerun.duties(), entry);
             rerun.finish(dom, document, Some(target));
         }
         Ok(())
     }
 
-    fn run_pass(&mut self, dom: &mut EcsDom, duties: FrameDuties) -> LayoutRun {
+    fn run_pass(
+        &mut self,
+        dom: &mut EcsDom,
+        duties: FrameDuties,
+        entry: elidex_layout::LayoutEntry,
+    ) -> LayoutRun {
         let screen = &self.screen;
-        let pass = screen.begin(dom, &mut self.animations, duties);
+        let pass = screen.begin(dom, &mut self.animations, duties, entry);
         animation::apply_samples(
             dom,
             screen.document,
@@ -861,8 +866,9 @@ pub(crate) fn settle_before_paint(result: &mut PipelineResult) {
 /// values to `ComputedStyle` before layout.
 pub(crate) fn paint(result: &mut PipelineResult) {
     let screen = Screen::from(&*result);
-    let kept = screen.current(&result.dom, FrameDuties::Done)
-        || style_and_layout(result, &screen) == LayoutRun::Kept;
+    let entry = elidex_layout::LayoutEntry::capture();
+    let kept = screen.current_at(&result.dom, FrameDuties::Done, entry)
+        || style_and_layout(result, &screen, entry) == LayoutRun::Kept;
     result.rebuild_screen_list();
     #[cfg(not(test))]
     let _ = kept;
@@ -874,7 +880,11 @@ pub(crate) fn paint(result: &mut PipelineResult) {
 
 /// The style and layout of one frame, from the transition baseline to the published
 /// pass.
-fn style_and_layout(result: &mut PipelineResult, screen: &Screen) -> LayoutRun {
+fn style_and_layout(
+    result: &mut PipelineResult,
+    screen: &Screen,
+    entry: elidex_layout::LayoutEntry,
+) -> LayoutRun {
     // Phase 1: Save old computed values for entities with AnimStyle (transition detection).
     // Also snapshot entities without AnimStyle but with ComputedStyle, so that
     // entities gaining AnimStyle in this render cycle have a baseline for transitions.
@@ -897,6 +907,7 @@ fn style_and_layout(result: &mut PipelineResult, screen: &Screen) -> LayoutRun {
         &mut result.dom,
         &mut result.animation_engine,
         FrameDuties::Done,
+        entry,
     );
     result.viewport_overflow = pass.overflow;
 

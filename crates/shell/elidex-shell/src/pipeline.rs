@@ -401,6 +401,7 @@ impl PipelineResult {
             &mut self.dom,
             &mut self.animation_engine,
             crate::FrameDuties::Done,
+            elidex_layout::LayoutEntry::capture(),
         );
         self.viewport_overflow = pass.overflow;
         pass.finish(&mut self.dom)

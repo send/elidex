@@ -599,7 +599,7 @@ fn new_pixels_of_the_same_size_keep_layout() {
 
 fn holds(p: &PipelineResult, screen: &Screen) -> bool {
     let last = p.dom.world().get::<&Published>(p.document).unwrap();
-    last.layout_inputs_hold(&p.dom, screen)
+    last.layout_inputs_hold(&p.dom, screen, elidex_layout::LayoutEntry::capture())
 }
 
 /// L8b: each input but the states refuses by itself, without a change of style.
