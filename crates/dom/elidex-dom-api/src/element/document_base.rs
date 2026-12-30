@@ -16,9 +16,10 @@
 use std::ops::ControlFlow;
 
 use elidex_ecs::{
-    about_blank_url, AboutBaseUrl, BaseFrozenUrl, DocumentBaseUrl, EcsDom, Entity, MutationEvent,
-    NodeKind,
+    about_blank_url, AboutBaseUrl, BaseFrozenUrl, DocumentBaseUrl, DocumentCspList, EcsDom, Entity,
+    MutationEvent, NodeKind,
 };
+use elidex_plugin::CspList;
 use url::Url;
 
 use crate::subtree_walk::{walk_inclusive, walk_inclusive_until};
@@ -36,36 +37,50 @@ use crate::subtree_walk::{walk_inclusive, walk_inclusive_until};
 ///    - 3.3: `Is base allowed for Document?` returns "Blocked"
 /// 3. Otherwise set the frozen base URL to urlRecord and return.
 ///
+/// Without `policies`, the CSP list of the document, every base is allowed.
 #[must_use]
-pub fn compute_frozen_url(href: &str, fallback: &Url) -> Url {
+fn compute_frozen_url(href: &str, fallback: &Url, policies: Option<&CspList>) -> Url {
     let form = if Url::parse(href).is_ok() {
         "absolute"
     } else {
         "relative"
     };
     elidex_plugin::tally::count("base", form);
-    match fallback.join(href).ok() {
-        Some(url) if !matches!(url.scheme(), "data" | "javascript") && is_base_allowed(&url) => url,
-        _ => fallback.clone(),
-    }
+    fallback
+        .join(href)
+        .ok()
+        .filter(|url| !matches!(url.scheme(), "data" | "javascript"))
+        .filter(|url| policies.is_none_or(|policies| policies.allows_base(url)))
+        .unwrap_or_else(|| fallback.clone())
 }
 
 /// On the `<base>` element whose [`BaseFrozenUrl`] is the value of
-/// [`freeze_parsed_base`]. Every other write of a frozen base URL takes it away.
+/// [`finish_parsed_document`]. Every other write of a frozen base URL takes it away.
 struct BaseFrozenAtParse;
 
-/// Freeze the base URL of `base`, whose `href` is `href`, against `fallback`, at a time
-/// other than the parse.
-fn freeze_base(dom: &mut EcsDom, base: Entity, href: &elidex_plugin::DomString, fallback: &Url) {
-    let frozen = compute_frozen_url(&href.to_scalar(), fallback);
-    let _ = dom.world_mut().insert_one(base, BaseFrozenUrl(frozen));
-    let _ = dom.world_mut().remove_one::<BaseFrozenAtParse>(base);
+/// The frozen base URL of a `<base>` element of `doc` with this `href` (HTML §4.2.3).
+fn frozen_url(
+    dom: &EcsDom,
+    doc: Option<Entity>,
+    href: &elidex_plugin::DomString,
+    fallback: &Url,
+) -> Url {
+    let policies = doc.and_then(|doc| dom.world().get::<&DocumentCspList>(doc).ok());
+    compute_frozen_url(&href.to_scalar(), fallback, policies.as_ref().map(|p| &p.0))
 }
 
-/// *Is base allowed for Document?* (CSP3 §6.3.1.1): every base is, as the
-/// policies of a document are not at hand (`#11-document-base-url`).
-fn is_base_allowed(_base: &Url) -> bool {
-    true
+/// Freeze the base URL of `base`, whose node document is `doc` and whose `href` is
+/// `href`, against `fallback`, at a time other than the parse.
+fn freeze_base(
+    dom: &mut EcsDom,
+    doc: Option<Entity>,
+    base: Entity,
+    href: &elidex_plugin::DomString,
+    fallback: &Url,
+) {
+    let frozen = frozen_url(dom, doc, href, fallback);
+    let _ = dom.world_mut().insert_one(base, BaseFrozenUrl(frozen));
+    let _ = dom.world_mut().remove_one::<BaseFrozenAtParse>(base);
 }
 
 /// The fallback base URL of `doc` (HTML §2.4.3): its [`AboutBaseUrl`], or
@@ -77,8 +92,9 @@ pub(crate) fn fallback_base_url(dom: &EcsDom, doc: Entity) -> Url {
         .map_or_else(|_| about_blank_url(), |c| c.0.clone())
 }
 
-/// Give `doc` its about base URL (HTML §3.1.1) and derive its base URL state
-/// with it.
+/// Give `doc`, which was just parsed, its about base URL (HTML §3.1.1), and
+/// finish the parse with it as the fallback base URL ([`finish_parsed_document`]).
+/// The base URL state of `doc` is then complete.
 ///
 /// Call before any `<base>` element of `doc` has a frozen URL, so that each is
 /// computed against this fallback.
@@ -89,6 +105,7 @@ pub fn set_about_base_url(dom: &mut EcsDom, doc: Entity, url: Url) {
     );
     let _ = dom.world_mut().insert_one(doc, AboutBaseUrl(url));
     let fallback = fallback_base_url(dom, doc);
+    finish_parsed_document(dom, doc, &fallback);
     initialize_base_url_for_document(dom, doc, &fallback);
 }
 
@@ -144,7 +161,7 @@ pub(crate) fn node_document_base_url(dom: &EcsDom, node: Entity) -> Url {
         .map_or_else(about_blank_url, |doc| document_base_url(dom, doc))
 }
 
-/// Walk a subtree and attach [`BaseFrozenUrl`] to each `<base>`
+/// Walk a subtree of `doc` and attach [`BaseFrozenUrl`] to each `<base>`
 /// element with an `href` attribute, except to one that has it where `keep`.
 /// Returns `true` iff the subtree has such a `<base>` — caller uses this to skip the
 /// downstream `recompute_document_base` when the subtree contained
@@ -155,6 +172,7 @@ pub(crate) fn node_document_base_url(dom: &EcsDom, node: Entity) -> Url {
 /// document's tree like any other.
 fn attach_frozen_urls_in_subtree(
     dom: &mut EcsDom,
+    doc: Option<Entity>,
     root: Entity,
     fallback: &Url,
     keep: bool,
@@ -172,7 +190,7 @@ fn attach_frozen_urls_in_subtree(
         if keep && dom.world().get::<&BaseFrozenUrl>(node).is_ok() {
             continue;
         }
-        freeze_base(dom, node, &href, fallback);
+        freeze_base(dom, doc, node, &href, fallback);
     }
     any
 }
@@ -192,24 +210,70 @@ fn first_base_with_href(dom: &EcsDom, doc: Entity) -> Option<Entity> {
     })
 }
 
-/// Freeze the first `<base>` element with an `href` attribute of `doc`, which
-/// was just parsed, against `fallback`, the URL of the Document (HTML §4.2.3
-/// *set the frozen base URL*), and derive the [`DocumentBaseUrl`].
+/// The step after the parse of `doc`, which every parse of a page's document goes
+/// through once: enforce the policies of its `<meta>` elements (HTML §4.2.5) and
+/// freeze its first `<base>` element with an `href` attribute against `fallback`
+/// (HTML §4.2.3 *set the frozen base URL*).
 ///
-/// The later ones are not frozen here: the document base URL does not read them
-/// (HTML §2.4.3). Without a `<base href>` nothing is written.
-pub fn freeze_parsed_base(dom: &mut EcsDom, doc: Entity, fallback: &Url) {
-    let Some(first) = first_base_with_href(dom, doc) else {
-        return;
-    };
-    let href = dom.get_attribute(first, "href").unwrap_or_default();
-    let frozen = compute_frozen_url(&href.to_scalar(), fallback);
-    let value = (BaseFrozenUrl(frozen), BaseFrozenAtParse);
-    let _ = dom.world_mut().insert(first, value);
-    derive_document_base(dom, doc, Some(first), fallback);
+/// The tree order stands for the time at which the parser inserts an element: the
+/// `<base>` is checked against the policies before it, and the later ones apply to
+/// what is frozen afterwards.
+///
+/// The later `<base>` elements are not frozen here: the document base URL does not
+/// read them (HTML §2.4.3). Without a `<base href>` no base URL is written.
+pub fn finish_parsed_document(dom: &mut EcsDom, doc: Entity, fallback: &Url) {
+    let first = first_base_with_href(dom, doc);
+    let head = dom
+        .first_child_with_tag(doc, "html")
+        .and_then(|html| dom.first_child_with_tag(html, "head"));
+    let head_children = head.map_or_else(Vec::new, |head| dom.children(head));
+    // The child of the head that is the `<base>` or holds it. One that is not in the
+    // head comes after it.
+    let holder = std::iter::successors(first, |&node| dom.get_parent(node))
+        .take(dom.world().len() as usize)
+        .find(|&node| dom.get_parent(node) == head);
+    let before = head_children
+        .iter()
+        .position(|&child| Some(child) == holder)
+        .unwrap_or(head_children.len());
+    let (before, after) = head_children.split_at(before);
+    add_meta_policies(dom, doc, before);
+    if let Some(first) = first {
+        let href = dom.get_attribute(first, "href").unwrap_or_default();
+        let frozen = frozen_url(dom, Some(doc), &href, fallback);
+        let value = (BaseFrozenUrl(frozen), BaseFrozenAtParse);
+        let _ = dom.world_mut().insert(first, value);
+        derive_document_base(dom, doc, Some(first), fallback);
+    }
+    add_meta_policies(dom, doc, after);
 }
 
-/// Freeze the `<base>` element of `doc` that has the value of [`freeze_parsed_base`]
+/// Add the policy of each `<meta>` element in the content security policy state
+/// among `head_children` to the CSP list of `doc` (HTML §4.2.5).
+fn add_meta_policies(dom: &EcsDom, doc: Entity, head_children: &[Entity]) {
+    let Ok(mut policies) = dom.world().get::<&mut DocumentCspList>(doc) else {
+        return;
+    };
+    for &meta in head_children {
+        let is_policy = dom.is_html_namespace(meta)
+            && dom.has_tag(meta, "meta")
+            && dom.with_attribute(meta, "http-equiv", |state| {
+                state.is_some_and(|state| {
+                    state
+                        .to_scalar()
+                        .eq_ignore_ascii_case("content-security-policy")
+                })
+            });
+        if let Some(content) = is_policy
+            .then(|| dom.get_attribute(meta, "content"))
+            .flatten()
+        {
+            policies.0.add_meta_policy(&content.to_scalar());
+        }
+    }
+}
+
+/// Freeze the `<base>` element of `doc` that has the value of [`finish_parsed_document`]
 /// again, against [`fallback_base_url`], unless it is `first`.
 ///
 /// That value belongs to its element for as long as it is the first one. Every other
@@ -226,7 +290,7 @@ fn end_parse_value(dom: &mut EcsDom, doc: Entity, first: Option<Entity>) {
     };
     if let Some(href) = dom.get_attribute(former, "href") {
         let fallback = fallback_base_url(dom, doc);
-        freeze_base(dom, former, &href, &fallback);
+        freeze_base(dom, Some(doc), former, &href, &fallback);
     }
 }
 
@@ -289,7 +353,7 @@ fn derive_document_base(dom: &mut EcsDom, doc: Entity, first: Option<Entity>, fa
 /// (each `<base href>` already carries [`BaseFrozenUrl`];
 /// [`DocumentBaseUrl`] is not written again).
 pub fn initialize_base_url_for_document(dom: &mut EcsDom, doc: Entity, fallback: &Url) {
-    let _ = attach_frozen_urls_in_subtree(dom, doc, fallback, true);
+    let _ = attach_frozen_urls_in_subtree(dom, Some(doc), doc, fallback, true);
     let first = first_base_with_href(dom, doc);
     derive_document_base(dom, doc, first, fallback);
 }
@@ -346,7 +410,7 @@ impl BaseUrlMaintainer {
     /// dispatcher was installed (e.g. parser-created `<base href>`
     /// prior to first `Vm::bind`): pre-bind nodes never went through
     /// [`MutationEvent::Insert`] dispatch, so [`BaseFrozenUrl`] was
-    /// not attached, except to the one that [`freeze_parsed_base`] froze, which
+    /// not attached, except to the one that [`finish_parsed_document`] froze, which
     /// keeps its value.  The fallback is `fallback_base_url`.  Without this
     /// initialization a document whose first `<base>` the parse did not freeze
     /// answers with the fallback until a subsequent mutation fires, and removing
@@ -385,7 +449,7 @@ impl BaseUrlMaintainer {
                 // maintain).
                 let doc = dom.node_document(node);
                 let fallback = doc.map_or_else(about_blank_url, |doc| fallback_base_url(dom, doc));
-                let attached = attach_frozen_urls_in_subtree(dom, node, &fallback, false);
+                let attached = attach_frozen_urls_in_subtree(dom, doc, node, &fallback, false);
                 // Short-circuit: inserting a subtree with no
                 // qualifying `<base href>` cannot change which
                 // `<base href>` is first-in-tree-order (HTML §2.4.3
@@ -470,7 +534,7 @@ impl BaseUrlMaintainer {
                 let doc = dom.node_document(node);
                 let fallback = doc.map_or_else(about_blank_url, |doc| fallback_base_url(dom, doc));
                 if let Some(href) = dom.get_attribute(node, "href") {
-                    freeze_base(dom, node, &href, &fallback);
+                    freeze_base(dom, doc, node, &href, &fallback);
                 } else {
                     let _ = dom.world_mut().remove_one::<BaseFrozenUrl>(node);
                     let _ = dom.world_mut().remove_one::<BaseFrozenAtParse>(node);
@@ -490,26 +554,26 @@ mod tests {
 
     #[test]
     fn compute_frozen_url_returns_parsed_url_when_valid() {
-        let url = compute_frozen_url("https://example.com/page", &about_blank_url());
+        let url = compute_frozen_url("https://example.com/page", &about_blank_url(), None);
         assert_eq!(url.as_str(), "https://example.com/page");
     }
 
     #[test]
     fn compute_frozen_url_returns_fallback_on_data_scheme() {
-        let url = compute_frozen_url("data:text/plain,hello", &about_blank_url());
+        let url = compute_frozen_url("data:text/plain,hello", &about_blank_url(), None);
         assert_eq!(url, about_blank_url());
     }
 
     #[test]
     fn compute_frozen_url_returns_fallback_on_javascript_scheme() {
-        let url = compute_frozen_url("javascript:alert(1)", &about_blank_url());
+        let url = compute_frozen_url("javascript:alert(1)", &about_blank_url(), None);
         assert_eq!(url, about_blank_url());
     }
 
     #[test]
     fn compute_frozen_url_resolves_relative_against_fallback() {
         let base = Url::parse("https://example.com/page/").unwrap();
-        let url = compute_frozen_url("sub/path", &base);
+        let url = compute_frozen_url("sub/path", &base, None);
         assert_eq!(url.as_str(), "https://example.com/page/sub/path");
     }
 
@@ -522,11 +586,11 @@ mod tests {
         let owner = dom.node_document_for_new_nodes(doc);
         let base = dom.create_element_with_owner("base", Attributes::default(), owner);
         assert!(dom.append_child(doc, base));
-        freeze_parsed_base(&mut dom, doc, &page);
+        finish_parsed_document(&mut dom, doc, &page);
         assert_eq!(document_base_url(&dom, doc), about_blank_url());
 
         assert!(dom.set_attribute(base, "href", "b/").did_set);
-        freeze_parsed_base(&mut dom, doc, &page);
+        finish_parsed_document(&mut dom, doc, &page);
         let frozen = Url::parse("https://page.example/dir/b/").unwrap();
         assert_eq!(document_base_url(&dom, doc), frozen);
         BaseUrlMaintainer.initialize_from_tree(&mut dom, doc);
@@ -547,7 +611,7 @@ mod tests {
             assert!(dom.append_child(doc, base));
             base
         });
-        freeze_parsed_base(&mut dom, doc, &page);
+        finish_parsed_document(&mut dom, doc, &page);
         let written = BaseFrozenUrl(Url::parse("https://written.example/").unwrap());
         dom.world_mut().insert_one(second, written.clone()).unwrap();
         for _ in 0..2 {
@@ -583,7 +647,7 @@ mod tests {
             assert!(dom.append_child(doc, base));
             base
         });
-        freeze_parsed_base(&mut dom, doc, &page);
+        finish_parsed_document(&mut dom, doc, &page);
         let written = Url::parse("https://written.example/").unwrap();
         let value = BaseFrozenUrl(written.clone());
         dom.world_mut().insert_one(second, value).unwrap();
@@ -770,5 +834,113 @@ mod tests {
             page_base_before,
             "removing a second document's subtree must not clobber the page base",
         );
+    }
+
+    /// The CSP list with the document root and the step after the parse, for a page
+    /// at `https://page.example/dir/page` with these children of the head, each a tag
+    /// name and its attributes. Returns the document and the children.
+    fn finished(
+        dom: &mut EcsDom,
+        head_children: &[(&str, &[(&str, &str)])],
+    ) -> (Entity, Vec<Entity>) {
+        use elidex_ecs::Attributes;
+        let page = Url::parse("https://page.example/dir/page").unwrap();
+        let doc = dom.create_document_root();
+        let owner = dom.node_document_for_new_nodes(doc);
+        let origin = elidex_plugin::SecurityOrigin::from_url(&page);
+        dom.world_mut()
+            .insert_one(doc, DocumentCspList(CspList::new(origin)))
+            .unwrap();
+        let mut add = |parent, tag: &str, attributes| {
+            let element = dom.create_element_with_owner(tag, attributes, owner);
+            assert!(dom.append_child(parent, element));
+            element
+        };
+        let html = add(doc, "html", Attributes::default());
+        let head = add(html, "head", Attributes::default());
+        let children = head_children
+            .iter()
+            .map(|(tag, pairs)| {
+                let mut attributes = Attributes::default();
+                for (name, value) in *pairs {
+                    attributes.set(*name, *value);
+                }
+                add(head, tag, attributes)
+            })
+            .collect();
+        finish_parsed_document(dom, doc, &page);
+        (doc, children)
+    }
+
+    const CSP: (&str, &str) = ("http-equiv", "Content-Security-Policy");
+
+    #[test]
+    fn the_first_base_is_checked_against_the_policies_before_it() {
+        const NONE: (&str, &[(&str, &str)]) = ("meta", &[CSP, ("content", "base-uri 'none'")]);
+        const BASE: (&str, &[(&str, &str)]) = ("base", &[("href", "https://b.example/")]);
+        for (children, expected) in [
+            ([NONE, BASE], "https://page.example/dir/page"),
+            ([BASE, NONE], "https://b.example/"),
+        ] {
+            let mut dom = EcsDom::new();
+            let (doc, elements) = finished(&mut dom, &children);
+            assert_eq!(document_base_url(&dom, doc).as_str(), expected);
+
+            // A later write is checked against both.
+            let base = elements.into_iter().find(|&e| dom.is_base_element(e));
+            let base = base.unwrap();
+            assert!(
+                dom.set_attribute(base, "href", "https://c.example/")
+                    .did_set
+            );
+            BaseUrlMaintainer.handle(
+                &MutationEvent::AttributeChange {
+                    node: base,
+                    name: &"href".into(),
+                    old_value: None,
+                    new_value: Some(&"https://c.example/".into()),
+                },
+                &mut dom,
+            );
+            let frozen = dom.world().get::<&BaseFrozenUrl>(base).unwrap().0.clone();
+            assert_eq!(frozen, about_blank_url());
+        }
+    }
+
+    #[test]
+    fn a_refused_first_base_is_still_the_first_one() {
+        let mut dom = EcsDom::new();
+        let (doc, _) = finished(
+            &mut dom,
+            &[
+                ("meta", &[CSP, ("content", "base-uri https://b.example")]),
+                ("base", &[("href", "https://a.example/")]),
+                ("base", &[("href", "https://b.example/")]),
+            ],
+        );
+        let page = "https://page.example/dir/page";
+        assert_eq!(document_base_url(&dom, doc).as_str(), page);
+        BaseUrlMaintainer.initialize_from_tree(&mut dom, doc);
+        assert_eq!(document_base_url(&dom, doc).as_str(), page);
+    }
+
+    #[test]
+    fn only_a_meta_in_the_policy_state_with_content_adds_a_policy() {
+        let none = ("content", "base-uri 'none'");
+        for attributes in [
+            &[CSP][..],
+            &[CSP, ("content", "")],
+            &[("http-equiv", "refresh"), none],
+            &[("name", "content-security-policy"), none],
+        ] {
+            let mut dom = EcsDom::new();
+            let base: (&str, &[_]) = ("base", &[("href", "/b/")]);
+            let (doc, _) = finished(&mut dom, &[("meta", attributes), base]);
+            assert_eq!(
+                document_base_url(&dom, doc).as_str(),
+                "https://page.example/b/",
+                "{attributes:?}"
+            );
+        }
     }
 }

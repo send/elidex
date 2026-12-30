@@ -143,6 +143,15 @@ pub struct DocumentBaseUrl(pub url::Url);
 #[derive(Debug, Clone)]
 pub struct AboutBaseUrl(pub url::Url);
 
+/// The CSP list of a Document's policy container (HTML §7.1.7).
+///
+/// The writer that makes the document root of a navigation writes it with the
+/// root: the policies of the response, or the copy that a local document takes. It
+/// is there also without a policy. `elidex_dom_api::finish_parsed_document` adds the
+/// policies of the `meta` elements.
+#[derive(Debug, Clone)]
+pub struct DocumentCspList(pub elidex_plugin::CspList);
+
 /// The top-level creation URL of a frame's Document (HTML §8.1.3.1
 /// environments), which its settings object takes at creation (§7.5.1 *create and
 /// initialize a Document object* steps 11.7 and 11.9.2).
@@ -280,12 +289,10 @@ impl ElementState {
     pub const ACTIVE: u16 = 0x0004;
     pub const VISITED: u16 = 0x0010;
     pub const DISABLED: u16 = 0x0020;
-    pub const CHECKED: u16 = 0x0040;
     pub const REQUIRED: u16 = 0x0080;
     pub const VALID: u16 = 0x0100;
     pub const INVALID: u16 = 0x0200;
     pub const READ_ONLY: u16 = 0x0400;
-    pub const INDETERMINATE: u16 = 0x0800;
 
     /// Returns `true` if the given flag is set.
     #[must_use]

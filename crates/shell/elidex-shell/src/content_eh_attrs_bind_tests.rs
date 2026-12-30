@@ -230,6 +230,7 @@ fn e5_oop_iframe_initial_html_handler_runs() {
             credentialless: false,
             referrer: None,
             about_base_url: None,
+            csp_list: None,
             top_level_creation_url: None,
             srcdoc_referrer_source: None,
         },

@@ -90,14 +90,14 @@ impl FontDatabase {
         }
     }
 
-    /// Stop retaining shaped text even if a layout reader still holds the handle.
+    /// Stop retaining family selections and shaped text even if a layout reader still holds the handle.
     pub fn retire_document(&self) {
         if let Some(memo) = &self.shapes {
             memo.retire();
         }
     }
 
-    /// Successful table reads by this rendering owner.
+    /// Successful shaped text reads by this rendering owner.
     #[cfg(any(test, feature = "fixtures"))]
     #[must_use]
     pub fn shaping_hits(&self) -> usize {
@@ -170,9 +170,13 @@ impl FontDatabase {
         weight: u16,
         style: fontdb::Style,
     ) -> Option<fontdb::ID> {
-        families
-            .iter()
-            .find_map(|name| self.index.family(&self.db, name, weight, style))
+        families.iter().find_map(|&name| {
+            let select = || self.index.family(&self.db, name, weight, style);
+            match &self.shapes {
+                Some(memo) => memo.family(name, weight, style, select),
+                None => select(),
+            }
+        })
     }
 
     /// Check whether the font with the given ID contains a glyph for `ch`.

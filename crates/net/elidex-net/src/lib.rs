@@ -56,8 +56,7 @@ pub use error::{NetError, NetErrorKind};
 pub use fetch_handle::FetchHandle;
 pub use middleware::MiddlewareChain;
 pub use preflight::{
-    build_preflight_request, requires_preflight, run_preflight, validate_actual_against_allowance,
-    validate_preflight_response, PreflightAllowance, PreflightCache, PreflightCacheKey,
+    build_preflight_request, requires_preflight, run_preflight, validate_preflight_response,
 };
 pub use resource_loader::{ResourceLoader, ResourceResponse, SchemeDispatcher};
 pub use transport::{HttpTransport, HttpVersion, TransportConfig};
@@ -186,6 +185,8 @@ pub struct Request {
     /// How the broker should handle 3xx redirects.  Default:
     /// [`RedirectMode::Follow`].
     pub redirect: RedirectMode,
+    /// Fetch §2.2.5 cache mode for transport-added headers.
+    pub cache: RequestCache,
     /// Whether to attach cookies on this request.  Default:
     /// [`CredentialsMode::SameOrigin`].
     pub credentials: CredentialsMode,
@@ -217,6 +218,18 @@ fn include_credentials(
     }
 }
 
+/// Fetch §2.2.5 cache mode. There is no HTTP cache backend yet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RequestCache {
+    #[default]
+    Default,
+    NoStore,
+    Reload,
+    NoCache,
+    ForceCache,
+    OnlyIfCached,
+}
+
 /// Create a GET request with no headers or body for the given URL.
 #[must_use]
 pub fn make_get_request(url: url::Url) -> Request {
@@ -241,9 +254,25 @@ impl Default for Request {
             body: Bytes::new(),
             origin: None,
             redirect: RedirectMode::Follow,
+            cache: crate::RequestCache::Default,
             credentials: CredentialsMode::SameOrigin,
             mode: RequestMode::NoCors,
         }
+    }
+}
+
+/// Network classification after the final Fetch §4.10 check, when required.
+/// Only the network client constructs this result.
+#[derive(Clone, Copy, Debug)]
+pub struct CheckedCors {
+    cross_origin: bool,
+}
+
+impl CheckedCors {
+    /// Whether the caller must use the CORS filtered response (§2.2.6).
+    #[must_use]
+    pub fn cross_origin(self) -> bool {
+        self.cross_origin
     }
 }
 
@@ -268,17 +297,13 @@ pub struct Response {
     /// [`Response::url`].  For a non-redirected response the list
     /// contains exactly one URL (the request URL).
     pub url_list: Vec<url::Url>,
-    /// WHATWG Fetch *redirect-tainted origin flag* (§4.4 step 14.3).
-    /// `true` when the redirect chain crossed origin at least once
-    /// — the broker's redirect loop sets this so the JS-side
-    /// response classifier (in `elidex-js`'s `vm/host/cors.rs`,
-    /// **not** [`crate::cors`] which is the broker-side §4.10 CORS
-    /// check) can drop the "current URL is same-origin" Basic
-    /// shortcut and run the cors path even when the **final** URL
-    /// happens to land back on the initiator origin.  Not relevant for embedder-driven (NoCors)
-    /// loads but defaults to `false` so all callers that don't
-    /// destructure this field behave as before.
+    /// Whether any redirect crossed an origin boundary. Cookie policy and
+    /// non-network classification use this independently of Fetch §2.2.5
+    /// redirect-taint, which determines how the request origin serializes.
     pub is_redirect_tainted: bool,
+    /// Fetch §4.1 classification for a completed CORS-mode network request.
+    /// Synthetic responses and unvalidated transports leave this unset.
+    pub checked_cors: Option<CheckedCors>,
     /// HTTP message body size before decoding. Absent for synthetic responses.
     pub encoded_size: Option<usize>,
 }
@@ -365,9 +390,6 @@ pub struct NetClient {
     /// When `true`, Cookie headers are not sent and `Set-Cookie` headers are
     /// not stored. Used for iframe `credentialless` attribute (WHATWG HTML §4.8.5).
     credentialless: bool,
-    /// CORS preflight cache (WHATWG Fetch §4.9) shared
-    /// across all requests routed through this client.
-    preflight_cache: Arc<PreflightCache>,
 }
 
 impl std::fmt::Debug for NetClient {
@@ -422,7 +444,6 @@ impl NetClient {
             dispatcher,
             config,
             credentialless: false,
-            preflight_cache: Arc::new(PreflightCache::new()),
         }
     }
 
@@ -504,23 +525,6 @@ impl NetClient {
             ));
         }
 
-        // CORS preflight (WHATWG Fetch §4.8) — for `mode = Cors`
-        // cross-origin non-simple requests, issue an OPTIONS
-        // preflight (or hit the cache) before the actual request
-        // so the server gets a chance to allow / deny the
-        // method + non-safelisted headers up front.
-        if requires_preflight(&request) {
-            preflight::run_preflight_with_wire_mode(
-                &self.transport,
-                &self.preflight_cache,
-                &request,
-                request.credentials,
-                cancel,
-                image.as_mut(),
-            )
-            .await?;
-        }
-
         // Add cookies — gated by `request.credentials` (WHATWG
         // Fetch §5.3) AND the client-level `credentialless`
         // flag (HTML §4.8.5 iframe credentialless attribute).
@@ -555,16 +559,12 @@ impl NetClient {
         // returns the **post-redirect** credentials so any
         // elidex CORS redirect limit (`Include` →
         // `SameOrigin`) is honoured by the Set-Cookie storage
-        // gate below — Copilot R1 PR #134.  The shared
-        // [`PreflightCache`] is threaded so cross-origin
-        // CORS redirects can re-issue OPTIONS preflights
-        // against the redirect target (§4.4 step 14).
+        // gate below.
         let max_redirects = self.transport.config().max_redirects;
-        let (mut response, credentials_for_store) = redirect::follow_timed(
+        let (mut response, credentials_for_store, cors) = redirect::follow_timed(
             &self.transport,
             request,
             max_redirects,
-            Some(&self.preflight_cache),
             cancel,
             !self.credentialless,
             image.as_mut(),
@@ -600,13 +600,8 @@ impl NetClient {
         self.middleware
             .process_response(response.status, &mut response.headers)?;
 
+        response.checked_cors = cors.finish(&response)?;
         Ok(response)
-    }
-
-    /// Access the shared preflight cache (for embedder reset /
-    /// tests).
-    pub fn preflight_cache(&self) -> &Arc<PreflightCache> {
-        &self.preflight_cache
     }
 
     /// Load a resource by URL (http/https, data:, file://).

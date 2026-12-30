@@ -3,6 +3,11 @@
 //! Validates that responses include appropriate CORS headers when the
 //! request is cross-origin.
 
+mod classification;
+pub use classification::{
+    classify_reply, CorsClassification, CorsOutcome, FetchCorsMeta, ResponseType,
+};
+
 use crate::error::{NetError, NetErrorKind};
 
 /// Fetch §2.2.2, get a header from a list. Field names are ASCII

@@ -401,6 +401,7 @@ pub(super) fn js_response(url: &str, content_type: &str, body: &'static [u8]) ->
         encoded_size: None,
         status_message: std::borrow::Cow::Borrowed(&[]),
         is_redirect_tainted: false,
+        checked_cors: None,
     }
 }
 

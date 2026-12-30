@@ -25,6 +25,10 @@ impl ScriptHost for VmInner {
         }
     }
 
+    fn script_origin(&self) -> elidex_plugin::SecurityOrigin {
+        self.document_origin()
+    }
+
     fn base_url(&self) -> url::Url {
         self.api_base_url()
     }

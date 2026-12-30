@@ -304,8 +304,7 @@ fn a_paused_animation_leaves_the_page_idle() {
 }
 
 /// U12: a page that loads background images has an observer that reads the layout in each
-/// call. A paused animation keeps the boxes of an update from being used again, so each
-/// read publishes boxes that the list does not have.
+/// call. The paused animation lets the read use the boxes of the update.
 #[test]
 fn an_observer_that_only_reads_the_layout_leaves_the_page_idle() {
     let _off = crate::screen::check::check_off();
@@ -329,7 +328,7 @@ fn an_observer_that_only_reads_the_layout_leaves_the_page_idle() {
     turn(&mut state);
     assert_eq!(take_updates(&mut state).0, 1);
     assert_eq!(number(&mut state.pipeline, "n"), 2.0);
-    assert!(SCREEN_PASSES.get() > before + 1, "the read lays out");
+    assert_eq!(SCREEN_PASSES.get(), before + 1, "the read uses the pass");
     assert!(state.pipeline.background_current());
     for _ in 0..3 {
         turn(&mut state);
