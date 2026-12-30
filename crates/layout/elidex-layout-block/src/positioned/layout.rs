@@ -5,8 +5,8 @@
 
 use std::collections::HashMap;
 
-use elidex_ecs::containing_box::{containing_box_around, containing_box_of, contains_position};
 use elidex_ecs::{EcsDom, Entity};
+use elidex_form::BoxTree;
 use elidex_plugin::{Point, Position, Rect, Size, Vector, WritingModeContext};
 
 use crate::{
@@ -122,11 +122,11 @@ pub(crate) fn descendant_shift(dom: &EcsDom, child: Entity, mut delta: Vector) -
         return delta;
     }
     // The first absolute containing block owns the fixed placement too.
-    let owner = containing_box_around(dom, child, Position::Absolute);
+    let owner = BoxTree::containing_box_around(dom, child, Position::Absolute);
     if owner.is_some_and(|node| {
         dom.world()
             .get::<&elidex_plugin::ComputedStyle>(node)
-            .is_ok_and(|owner| contains_position(&owner, style.position))
+            .is_ok_and(|owner| BoxTree::contains_position(dom, node, &owner, style.position))
     }) {
         return delta;
     }
@@ -141,14 +141,15 @@ pub(crate) fn descendant_shift(dom: &EcsDom, child: Entity, mut delta: Vector) -
 
 /// The box against which layout places a box with this `position` that `owner` lays out:
 /// `owner`, or `None` for the viewport or the initial containing block.
-fn containing_box(
-    owner: Option<(Entity, &elidex_plugin::ComputedStyle)>,
+fn containing_box<'a>(
+    dom: &EcsDom,
+    owner: Option<(Entity, &'a elidex_plugin::ComputedStyle)>,
     position: Position,
-) -> Option<(Entity, &elidex_plugin::ComputedStyle)> {
-    owner.filter(|(_, style)| contains_position(style, position))
+) -> Option<(Entity, &'a elidex_plugin::ComputedStyle)> {
+    owner.filter(|(node, style)| BoxTree::contains_position(dom, *node, style, position))
 }
 
-/// Whether `found`, the answer of [`containing_box_of`] for a box with this `position`, agrees
+/// Whether `found`, the answer of [`BoxTree::containing_box_of`] for a box with this `position`, agrees
 /// with the box that layout uses for it.
 fn agrees_with_layout(
     dom: &EcsDom,
@@ -156,14 +157,16 @@ fn agrees_with_layout(
     owner: Option<(Entity, &elidex_plugin::ComputedStyle)>,
     position: Position,
 ) -> bool {
-    let used = containing_box(owner, position).map(|(entity, _)| entity);
+    let used = containing_box(dom, owner, position).map(|(entity, _)| entity);
     // #11-fixed-box-in-positioned-box-ignores-outer-transform: `owner` is not transformed, so
     // layout uses the viewport, but a box around `owner` is transformed.
     let is_that_slot = || {
         position == Position::Fixed
             && used.is_none()
             && found.is_some()
-            && owner.is_some_and(|(owner, _)| found == containing_box_around(dom, owner, position))
+            && owner.is_some_and(|(owner, _)| {
+                found == BoxTree::containing_box_around(dom, owner, position)
+            })
     };
     found == used || is_that_slot()
 }
@@ -201,11 +204,16 @@ pub fn layout_absolutely_positioned(
     env: &crate::LayoutEnv<'_>,
 ) {
     let style = get_style(dom, entity);
-    let containing = containing_box(owner, style.position);
+    let containing = containing_box(dom, owner, style.position);
     debug_assert!(
-        agrees_with_layout(dom, containing_box_of(dom, entity), owner, style.position),
+        agrees_with_layout(
+            dom,
+            BoxTree::containing_box_of(dom, entity),
+            owner,
+            style.position
+        ),
         "the containing block that readers find is the one of this layout: {:?}, {:?}",
-        containing_box_of(dom, entity),
+        BoxTree::containing_box_of(dom, entity),
         containing.map(|(entity, _)| entity),
     );
     let owner_flow = containing_block_flow(dom, containing, env);

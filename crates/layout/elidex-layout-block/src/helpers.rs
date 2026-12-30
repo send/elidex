@@ -362,6 +362,7 @@ pub fn resolve_explicit_height(
 }
 
 pub use elidex_ecs::containing_box::box_parent_of_reached_child;
+pub use elidex_form::BoxTree;
 
 /// Children for box generation, painting and hit testing. A drop-down
 /// substitutes its label for the options (HTML §15.5.16). Even an inline
@@ -576,7 +577,14 @@ pub fn is_replaced_element(dom: &EcsDom, entity: Entity) -> bool {
 /// Whether this inline element occupies one item on its line.
 #[must_use]
 pub fn is_atomic_inline_element(dom: &EcsDom, entity: Entity) -> bool {
-    elidex_form::ColumnSelection::is_atomic_inline_element(dom, entity)
+    elidex_form::BoxTree::is_atomic_inline_element(dom, entity)
+}
+
+/// CSS Transforms 1 #transformable-element, using the same atomic
+/// inline classification as line layout and column selection.
+#[must_use]
+pub fn transformable_box(dom: &EcsDom, entity: Entity, style: &ComputedStyle) -> bool {
+    BoxTree::transformable_box(dom, entity, style)
 }
 
 /// Whether rule 3 of CSS Sizing 3 §5.2.1 (*compressible replaced elements*) applies to the

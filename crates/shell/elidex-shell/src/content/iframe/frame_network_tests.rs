@@ -259,6 +259,10 @@ pub(in crate::content) fn make_out_of_process_entry(
     super::load::try_make_out_of_process_entry(
         loaded,
         state,
+        elidex_plugin::Size::new(
+            crate::DEFAULT_VIEWPORT_WIDTH,
+            crate::DEFAULT_VIEWPORT_HEIGHT,
+        ),
         device_facts,
         transition_generation,
         crate::DocumentInput::offline(),
