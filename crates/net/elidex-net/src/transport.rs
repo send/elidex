@@ -415,6 +415,15 @@ impl HttpTransport {
             }
         }
 
+        elidex_plugin::tally::count("url-length", &request.url.as_str().len().to_string());
+        if let Some(headers) = builder.headers_ref() {
+            let length: usize = headers
+                .iter()
+                .map(|(name, value)| name.as_str().len() + value.len())
+                .sum();
+            elidex_plugin::tally::count("header-length", &length.to_string());
+        }
+
         let body = request.body.clone();
         builder
             .body(body)
