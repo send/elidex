@@ -108,12 +108,12 @@ impl Machine {
     }
 
     #[must_use]
-    pub fn finish_upload_input(&mut self, id: u64) -> UploadNext {
+    pub fn finish_upload_input(&mut self, id: u64, accept_progress: bool) -> UploadNext {
         let Some(u) = self.upload_mut(id) else {
             return UploadNext::Idle;
         };
         u.busy = false;
-        if let Some(input) = u.pending.take().filter(|_| !u.ended) {
+        if let Some(input) = u.pending.take().filter(|_| accept_progress && !u.ended) {
             UploadNext::Progress(input)
         } else if std::mem::take(&mut u.response) {
             UploadNext::Response
@@ -190,9 +190,12 @@ mod tests {
                     assert_eq!((event, p.loaded, p.total), (expected, 3, 3));
                     end = m.resume(c);
                 }
-                assert!(matches!(m.finish_upload_input(id), UploadNext::Response));
+                assert!(matches!(
+                    m.finish_upload_input(id, true),
+                    UploadNext::Response
+                ));
             } else {
-                assert!(matches!(m.finish_upload_input(id), UploadNext::Idle));
+                assert!(matches!(m.finish_upload_input(id, true), UploadNext::Idle));
             }
         }
         let (_, c) = m.fail(id, false).take().unwrap();
@@ -225,6 +228,9 @@ mod tests {
                 _
             ))
         ));
-        assert!(matches!(m.finish_upload_input(id), UploadNext::Response));
+        assert!(matches!(
+            m.finish_upload_input(id, true),
+            UploadNext::Response
+        ));
     }
 }

@@ -41,14 +41,18 @@ impl VmInner {
         let Some(handle) = self.realtime_handle().cloned() else {
             return;
         };
-        let active = |vm: &Self| {
-            !vm.worker_closing.is_set()
-                && !vm.window_is_unbound()
-                && vm
-                    .realtime_handle()
-                    .is_some_and(|h| std::rc::Rc::ptr_eq(h, &handle))
+        let same_route = |vm: &Self| {
+            vm.realtime_handle()
+                .is_some_and(|h| std::rc::Rc::ptr_eq(h, &handle))
                 && vm.owns_xhr(route)
                 && vm.xhr.rows[&route.target].routes[&route.send].key == Some(key)
+        };
+        let retirement = handle.retirement();
+        let can_progress = |vm: &Self| {
+            same_route(vm)
+                && !vm.worker_closing.is_set()
+                && !vm.window_is_unbound()
+                && !retirement.retired()
         };
         let mut input = UploadInput {
             sent: progress.sent as u64,
@@ -56,19 +60,30 @@ impl VmInner {
             now: self.xhr.now(),
         };
         let id = route.target;
-        while active(self) {
+        if !can_progress(self) {
+            return;
+        }
+        loop {
             let Some(step) = self.xhr.get(id).machine.begin_upload(route.send, input) else {
                 return;
             };
             let _ = self.drive_xhr(id, step, None);
-            if input.complete && active(self) {
+            if input.complete && can_progress(self) {
                 let end = self.xhr.get(id).machine.end_upload(route.send);
                 let _ = self.drive_xhr(id, end, None);
             }
             if !self.owns_xhr(route) {
                 return;
             }
-            match self.xhr.get(id).machine.finish_upload_input(route.send) {
+            // A nested visit can have removed the pending fetch already.
+            // Drain its reply even if the final upload event was suppressed.
+            let accept_progress = can_progress(self);
+            match self
+                .xhr
+                .get(id)
+                .machine
+                .finish_upload_input(route.send, accept_progress)
+            {
                 UploadNext::Progress(next) => input = next,
                 UploadNext::Response => {
                     let reply = self
@@ -79,8 +94,15 @@ impl VmInner {
                         .expect("live transfer")
                         .reply
                         .take();
-                    if active(self) {
-                        self.receive_xhr(route, reply.map(|r| *r));
+                    if same_route(self) {
+                        if retirement.retired()
+                            || self.worker_closing.is_set()
+                            || self.window_is_unbound()
+                        {
+                            self.discard_xhr_route(route);
+                        } else {
+                            self.receive_xhr(route, reply.map(|r| *r));
+                        }
                     }
                     return;
                 }
