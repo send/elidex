@@ -26,6 +26,12 @@ struct Path {
 impl Path {
     fn add(self, areas: &mut [Area], x: f32, y: f32) {
         let area = &mut areas[self.area];
+        // CSS Overflow 3 §3.3: exclude unreachable lines and boxes before
+        // adding end padding. A transform can bring either back into view,
+        // so retain unprojected far edges until projection is available.
+        if !(self.transformed || (x > area.port.origin.x && y > area.port.origin.y)) {
+            return;
+        }
         let pad = if self.indirect {
             Size::ZERO
         } else {
@@ -40,13 +46,7 @@ impl Path {
     }
 
     fn include(self, areas: &mut [Area], rect: Rect) {
-        let port = areas[self.area].port;
-        if rect.size.width > 0.
-            && rect.size.height > 0.
-            // A transform can move an otherwise unreachable box back into view.
-            // Retain its unprojected far edges until projection is available.
-            && (self.transformed || (rect.right() > port.origin.x && rect.bottom() > port.origin.y))
-        {
+        if rect.size.width > 0. && rect.size.height > 0. {
             self.add(areas, rect.right(), rect.bottom());
         }
     }

@@ -525,3 +525,29 @@ fn a_span_still_extends_past_the_trimmed_line() {
     assert_eq!(get_layout(&p.dom, span).border_box().right() - start, 50.);
     assert_eq!(state(&p, area).scroll_size.width, 50.);
 }
+
+#[test]
+fn an_unreachable_line_does_not_extend_the_other_axis() {
+    let fonts = line_fonts();
+    for (left, top, expected) in [
+        (-100, 2000, Size::new(100., 100.)),
+        (2000, -100, Size::new(100., 100.)),
+        (-5, 2000, Size::new(100., 2020.)),
+        (2000, -5, Size::new(2020., 100.)),
+    ] {
+        let mut p = Page::new();
+        let area = p.add(
+            p.body,
+            "position:relative;overflow:auto;width:100px;height:100px",
+        );
+        let child = p.add(
+            area,
+            &format!("position:absolute;left:{left}px;top:{top}px;width:20px;height:20px;font:20px/20px serif"),
+        );
+        let text = p.dom.create_text_ownerless_fixture("A");
+        assert!(p.dom.append_child(child, text));
+        p.resolve_styles();
+        layout_tree(&mut p.dom, Size::new(800., 600.), &fonts);
+        assert_eq!(state(&p, area).scroll_size, expected, "{left} {top}");
+    }
+}
