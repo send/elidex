@@ -8,6 +8,8 @@
 mod consumer;
 mod encoding;
 mod execute;
+mod external;
+pub use external::{response_mime, settle, CrossOrigin, ScriptOptions};
 mod prepare;
 mod script_type;
 

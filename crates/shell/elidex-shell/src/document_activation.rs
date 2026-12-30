@@ -139,7 +139,7 @@ impl PipelineResult {
 pub(crate) fn registration_failure(
     input: DocumentInput,
     source: Rc<NetworkHandle>,
-    font_db: Arc<elidex_text::FontDatabase>,
+    font_db: &elidex_text::FontDatabase,
     cookie_jar: Option<Arc<elidex_net::CookieJar>>,
     viewport: Size,
     device_facts: crate::ipc::DeviceFacts,
@@ -216,7 +216,7 @@ pub(crate) enum UrlLoadTarget {
 pub fn build_pipeline_from_loaded(
     loaded: elidex_navigation::LoadedDocument,
     network_handle: Rc<elidex_net::broker::NetworkHandle>,
-    font_db: Arc<elidex_text::FontDatabase>,
+    font_db: impl AsRef<elidex_text::FontDatabase>,
     cookie_jar: Option<Arc<elidex_net::CookieJar>>,
     web_storage: Option<Arc<elidex_storage_core::WebStorageManager>>,
     viewport: elidex_plugin::Size,
@@ -224,6 +224,7 @@ pub fn build_pipeline_from_loaded(
     pre_eval_state: Option<PreEvalFrameState>,
     history_state: Option<Vec<u8>>,
 ) -> PipelineResult {
+    let font_db = font_db.as_ref();
     let (input, candidate) = DocumentInput::issue(&network_handle, loaded);
     let Ok(loaded) = candidate else {
         return registration_failure(
@@ -308,7 +309,7 @@ pub(crate) fn prepare_url_with_handle(
             return registration_failure(
                 input,
                 network_handle,
-                Arc::clone(elidex_text::FontDatabase::system()),
+                elidex_text::FontDatabase::system(),
                 Some(cookie_jar),
                 viewport,
                 crate::ipc::DeviceFacts::default(),
@@ -322,7 +323,7 @@ pub(crate) fn prepare_url_with_handle(
         );
         let loaded =
             elidex_navigation::publish_document(accepted, &network_handle, sandbox_flags, &origin);
-        let font_db = Arc::clone(elidex_text::FontDatabase::system());
+        let font_db = elidex_text::FontDatabase::system();
         crate::pipeline::build_pipeline_from_loaded_for_activation(
             loaded,
             input,

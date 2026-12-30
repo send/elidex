@@ -70,10 +70,12 @@ pub(super) fn native_abort_signal_static_timeout(
     let signal_id = ctx.vm.create_abort_signal();
     let timer_id = ctx.vm.reserve_timer_id()?;
     ctx.vm.pending_timeout_signals.insert(timer_id, signal_id);
+    let order = ctx.vm.timer_order();
     ctx.vm
         .timer_queue
         .push(super::super::natives_timer::TimerEntry {
             id: timer_id,
+            order,
             deadline: std::time::Instant::now() + delay,
             operation: super::super::natives_timer::TimerOperation::AbortSignal,
         });

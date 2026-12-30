@@ -13,7 +13,7 @@ use super::super::super::value::{JsValue, NativeContext, ObjectId, ObjectKind, S
 
 /// Web IDL §3.2.25. Convert string inputs during argument conversion.
 /// Keep object references until Fetch extracts the body.
-pub(super) enum BodyInit {
+pub(in crate::vm::host) enum BodyInit {
     Text(StringId),
     Buffer(ObjectId),
     View {
@@ -45,7 +45,7 @@ impl BodyInit {
 
     /// Web IDL §3.2.25, XMLHttpRequestBodyInit. Only conversion happens
     /// here. The caller keeps the input rooted until extraction.
-    pub(super) fn convert(
+    pub(in crate::vm::host) fn convert(
         ctx: &mut NativeContext<'_>,
         val: JsValue,
     ) -> Result<Option<Self>, VmError> {
@@ -75,7 +75,7 @@ impl BodyInit {
                 offset: byte_offset as usize,
                 length: byte_length as usize,
             },
-            ObjectKind::Blob => Self::Blob(id),
+            ObjectKind::Blob | ObjectKind::File => Self::Blob(id),
             ObjectKind::URLSearchParams => Self::Params(id),
             ObjectKind::FormData => Self::Form(id),
             _ => text(ctx)?,
@@ -84,7 +84,10 @@ impl BodyInit {
 
     /// Fetch §5.2, extract a body. Web IDL §3.2.26, get a copy of the
     /// bytes, step 7 gives an empty sequence for a detached buffer.
-    pub(super) fn extract(self, ctx: &mut NativeContext<'_>) -> (Vec<u8>, Option<StringId>) {
+    pub(in crate::vm::host) fn extract(
+        self,
+        ctx: &mut NativeContext<'_>,
+    ) -> (Vec<u8>, Option<StringId>) {
         match self {
             Self::Text(id) => (
                 ctx.vm.strings.get_utf8(id).into_bytes(),

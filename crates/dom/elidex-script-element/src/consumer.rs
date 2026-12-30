@@ -76,6 +76,12 @@ impl Insertions {
     pub fn collect(&self, event: &MutationEvent<'_>, dom: &mut EcsDom, document: Entity) {
         let (parent, roots): (_, &[Entity]) = match *event {
             MutationEvent::InsertionFinished { parent, roots } => (parent, roots),
+            MutationEvent::AttributeChange {
+                node,
+                name,
+                new_value: Some(_),
+                ..
+            } if name == "src" => (node, &[]),
             MutationEvent::Remove { parent, .. } => (parent, &[]),
             MutationEvent::TextChange { node, .. } | MutationEvent::ReplaceData { node, .. } => {
                 let Some(parent) = dom.get_parent(node) else {
@@ -151,7 +157,7 @@ pub fn run_insertions(
         }
         previous_empty = roots.is_empty().then_some(parent);
         if html_script(host.dom(), parent) {
-            run_inline(host, document, flags, parent);
+            prepare_inserted(host, document, flags, parent);
         }
         let dom = host.dom();
         let mut scripts = Vec::new();
@@ -169,12 +175,12 @@ pub fn run_insertions(
             );
         }
         for script in scripts {
-            run_inline(host, document, flags, script);
+            prepare_inserted(host, document, flags, script);
         }
     }
 }
 
-fn run_inline(
+fn prepare_inserted(
     host: &mut impl crate::ScriptHost,
     document: Entity,
     flags: elidex_plugin::SandboxingFlagSet,
@@ -184,30 +190,24 @@ fn run_inline(
     if dom.is_destroyed(document) || !dom.is_connected(entity) {
         return;
     }
-    if dom.has_attribute(entity, "src") {
-        // S4 owns fetch. Preparing now would consume the already started flag.
-        if !dom.world().satisfies::<&ExternalWarning>(entity) {
-            let _ = dom.world_mut().insert_one(entity, ExternalWarning);
-            eprintln!("Dynamic external script loading is not supported");
-        }
+    let Some(script) = crate::prepare(dom, entity, Some(document), flags) else {
         return;
-    }
-    if let Some(crate::PreparedScript {
-        source: crate::ScriptSource::Inline(text),
-        ..
-    }) = crate::prepare(dom, entity, Some(document), flags)
-    {
-        crate::ResolvedScript {
-            muted_errors: false,
-            document,
-            entity,
-            result: crate::ScriptResult::Inline(text),
+    };
+    match script.source {
+        crate::ScriptSource::External(src, options) => {
+            crate::external::start(host, document, entity, &src, options, script.schedule);
         }
-        .execute(host);
+        crate::ScriptSource::Inline(text) => {
+            crate::ResolvedScript {
+                muted_errors: false,
+                document,
+                entity,
+                result: crate::ScriptResult::Inline(text),
+            }
+            .execute(host);
+        }
     }
 }
-
-struct ExternalWarning;
 
 #[cfg(test)]
 thread_local! {

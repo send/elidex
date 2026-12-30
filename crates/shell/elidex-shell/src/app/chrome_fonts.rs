@@ -17,6 +17,7 @@ pub(super) struct ChromeFonts {
     /// Characters already looked up, found or not. Each is looked up once.
     seen: HashSet<char>,
     added: HashSet<FontId>,
+    fonts: Option<FontDatabase>,
 }
 
 impl ChromeFonts {
@@ -44,7 +45,10 @@ impl ChromeFonts {
         let mut added = false;
         for c in missing {
             let db = database();
-            let Some(id) = font_for(db, c) else { continue };
+            let fonts = self.fonts.get_or_insert_with(|| db.for_document());
+            let Some(id) = font_for(fonts, c) else {
+                continue;
+            };
             if !self.added.insert(id) {
                 continue;
             }
@@ -120,6 +124,17 @@ mod tests {
 
     fn fixture() -> &'static FontDatabase {
         Box::leak(Box::new(FontDatabase::from_fixture(KANA)))
+    }
+
+    #[test]
+    fn repeated_character_uses_the_same_shape() {
+        let db = fixture();
+        let fonts = db.for_document();
+        let id = font_for(&fonts, '漢').unwrap();
+        assert_eq!(fonts.shaping_hits(), 0);
+        assert_eq!(font_for(&fonts, '漢'), Some(id));
+        assert_eq!(fonts.shaping_hits(), 1);
+        assert!(db.font_file(id).is_some());
     }
 
     fn draw(ctx: &egui::Context, text: &str) -> Vec<ClippedShape> {

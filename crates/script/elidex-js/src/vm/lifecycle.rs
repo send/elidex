@@ -414,6 +414,13 @@ impl Vm {
             // original wrapper as `Foreign`.
         }
     }
+    #[cfg(feature = "engine")]
+    fn retire_document_requests(&mut self) {
+        // No reactions run for a retired document. Release its wrapper rows too.
+        let _ = self.inner.take_and_cancel_pending_fetches();
+        #[cfg(feature = "compat-webapi")]
+        self.inner.xhr.clear_document();
+    }
 
     /// Release everything whose lifetime is the document: cancel every
     /// pending fetch (WHATWG HTML §7.5.11 *abort* a document, step 2),
@@ -433,8 +440,7 @@ impl Vm {
     #[cfg(feature = "engine")]
     pub(crate) fn release_document_state(&mut self) {
         self.inner.discard_document_notifications();
-        // The promises stay unsettled: no reaction runs in a document that ends.
-        let _ = self.inner.take_and_cancel_pending_fetches();
+        self.retire_document_requests();
 
         // D-12 `#11-net-ws-sse` (CRIT-A): snapshot the active
         // realtime conn_ids BEFORE clearing HostData side-tables
@@ -651,7 +657,6 @@ impl super::VmInner {
         self.wasm_table_storage.clear();
         self.wasm_global_storage.clear();
         self.wasm_exported_func_storage.clear();
-        self.wasm_backed_buffers.clear();
 
         self.crypto_key_states.clear();
         self.crypto_key_js_cache.clear();

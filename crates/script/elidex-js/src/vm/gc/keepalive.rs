@@ -259,6 +259,8 @@ pub(super) fn keepalive_survivors(
     // only via this map until the timer fires; the sweep tail
     // (`gc/prune.rs`) prunes any entry whose signal was somehow collected.
     keep.extend(vm.pending_timeout_signals.values().copied());
+    #[cfg(feature = "compat-webapi")]
+    keep.extend(vm.xhr.survivors(vm));
 
     // WebSocket / EventSource — state-tiered listener predicate (WebSockets §7 /
     // HTML §9.2.9), delegated to `elidex-api-ws`. A listener-held non-CLOSED WS

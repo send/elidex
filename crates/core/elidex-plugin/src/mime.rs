@@ -42,6 +42,14 @@ pub struct MimeType {
 }
 
 impl MimeType {
+    /// Access an existing parameter without changing its position or inserting a new one.
+    pub fn parameter_mut(&mut self, name: &str) -> Option<&mut String> {
+        self.parameters
+            .iter_mut()
+            .find(|(key, _)| key.eq_ignore_ascii_case(name))
+            .map(|(_, value)| value)
+    }
+
     /// MIME Sniffing §4.4. A malformed parameter is skipped independently.
     #[must_use]
     pub fn parse(input: &str) -> Option<Self> {

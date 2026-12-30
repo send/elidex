@@ -376,7 +376,9 @@ pub fn layout_table(
             let mut outcome = elidex_layout_block::LayoutOutcome::from(lb);
             if !input.is_probe
                 && (dom.get_parent(entity).is_none()
-                    || elidex_ecs::containing_box::owns_positioned_descendants(&style))
+                    || elidex_layout_block::helpers::BoxTree::owns_positioned_descendants(
+                        dom, entity, &style,
+                    ))
             {
                 let env = elidex_layout_block::LayoutEnv::from_input(input, dispatch);
                 elidex_layout_block::positioned::layout_positioned_children(
@@ -804,7 +806,11 @@ pub fn layout_table(
             for point in positions.values_mut() {
                 *point += delta;
             }
-            if elidex_ecs::containing_box::owns_positioned_descendants(&cell_styles[i]) {
+            if elidex_layout_block::helpers::BoxTree::owns_positioned_descendants(
+                dom,
+                cell.entity,
+                &cell_styles[i],
+            ) {
                 let env =
                     elidex_layout_block::LayoutEnv::from_input(&cell_relayout_input, dispatch);
                 elidex_layout_block::positioned::layout_positioned_children(

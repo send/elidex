@@ -201,6 +201,12 @@ const ANNEX_B_GLOBALS: &str = if cfg!(feature = "compat-webapi") {
 };
 
 /// Web Storage is there with its compat feature only.
+const XHR: &str = if cfg!(feature = "compat-webapi") {
+    "XMLHttpRequest XMLHttpRequestEventTarget"
+} else {
+    ""
+};
+
 const STORAGE: &str = if cfg!(feature = "compat-webapi") {
     "Storage StorageEvent"
 } else {
@@ -269,6 +275,7 @@ fn window_global_object_has_exactly_the_listed_properties() {
                     WINDOW_ONLY,
                     WINDOW_ONLY_ALSO_IN_WORKERS,
                     STORAGE,
+                    XHR,
                 ],
             ),
             (
@@ -320,12 +327,14 @@ fn dedicated_worker_has_exactly_the_listed_properties() {
         CredentialsMode::SameOrigin,
         elidex_plugin::EngineMode::BrowserCompat,
     );
+    let mut interfaces = worker_interfaces().to_vec();
+    interfaces.push(XHR);
     check_own_properties(
         &vm,
         vm.inner.global_object,
         &[
             ("---", &[VALUES]),
-            ("W-C", &worker_interfaces()),
+            ("W-C", &interfaces),
             ("WEC", &["name", PROBE]),
             ("aEC", &[ACCESSOR_PROBE, DEDICATED_HANDLERS]),
         ],

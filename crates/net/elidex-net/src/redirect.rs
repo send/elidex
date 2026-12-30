@@ -140,7 +140,7 @@ pub(crate) async fn follow_timed(
             }
         }
         // Fetch §4.5 steps 3–8. Resolve and check the scheme before the limit.
-        let Some(next_url) = resolve_next_url(&request, &response, skip_ssrf)? else {
+        let Some(mut next_url) = resolve_next_url(&request, &response, skip_ssrf)? else {
             break response;
         };
         if redirects >= max_redirects {
@@ -152,17 +152,7 @@ pub(crate) async fn follow_timed(
 
         redirects += 1;
 
-        if let Some((origin, cors_tainted)) = cors {
-            check_cors_location(origin, cors_tainted, &next_url)?;
-        }
-        let crosses = !is_same_origin(&request.url, &next_url);
-        // Fetch §4.5 returns to main fetch (§4.1, same-origin mode).
-        if crosses && request.mode == RequestMode::SameOrigin {
-            return Err(NetError::new(
-                NetErrorKind::CorsBlocked,
-                "same-origin request changed origin",
-            ));
-        }
+        let crosses = check_next_hop(&request, cors, &mut next_url)?;
         let (method, body, headers) = prepare_next_hop_request(&request, &response, &next_url);
         let wire_credentials = match (request.mode, crosses, request.credentials) {
             (RequestMode::Cors, true, CredentialsMode::Include) => CredentialsMode::SameOrigin,
@@ -216,6 +206,27 @@ async fn preflight_hop(
             .await?;
     }
     Ok(())
+}
+
+fn check_next_hop(
+    request: &Request,
+    cors: Option<(&elidex_plugin::SecurityOrigin, bool)>,
+    next_url: &mut url::Url,
+) -> Result<bool, NetError> {
+    if let Some((origin, cors_tainted)) = cors {
+        check_cors_location(origin, cors_tainted, next_url)?;
+    }
+    // Fetch §4.5 steps 9–10 inspect the original Location before sanitizing.
+    crate::strip_url_credentials(next_url);
+    let crosses = !is_same_origin(&request.url, next_url);
+    // Fetch §4.5 returns to main fetch (§4.1, same-origin mode).
+    if crosses && request.mode == RequestMode::SameOrigin {
+        return Err(NetError::new(
+            NetErrorKind::CorsBlocked,
+            "same-origin request changed origin",
+        ));
+    }
+    Ok(crosses)
 }
 
 /// Fetch §4.5 steps 9–10 and URL Standard #include-credentials.

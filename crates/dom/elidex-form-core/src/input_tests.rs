@@ -307,53 +307,25 @@ fn supports_selection_types() {
 
 // -------------------------------------------------------------------
 // sanitize_for_type_change: HTML §4.10.5 value sanitization (number etc.)
-// The next three tests capture a defect. A change to Text should preserve
-// checkedness and indeterminateness under HTML §4.10.5, but we clear both
-// (#11-input-type-change-checkable-state-preservation).
 // -------------------------------------------------------------------
 
 #[test]
-fn sanitize_clears_checked_when_leaving_checkbox() {
-    let mut s = FormControlState {
-        kind: FormControlKind::TextInput,
-        checked: true,
-        ..FormControlState::default()
-    };
-    sanitize_for_type_change(&mut s, FormControlKind::Checkbox);
-    assert!(!s.checked);
-}
-
-#[test]
-fn sanitize_clears_indeterminate_when_leaving_checkbox() {
-    let mut s = FormControlState {
-        kind: FormControlKind::TextInput,
-        indeterminate: true,
-        ..FormControlState::default()
-    };
-    sanitize_for_type_change(&mut s, FormControlKind::Checkbox);
-    assert!(!s.indeterminate);
-}
-
-#[test]
-fn sanitize_clears_checked_when_leaving_radio() {
-    let mut s = FormControlState {
-        kind: FormControlKind::TextInput,
-        checked: true,
-        ..FormControlState::default()
-    };
-    sanitize_for_type_change(&mut s, FormControlKind::Radio);
-    assert!(!s.checked);
-}
-
-#[test]
-fn sanitize_keeps_checked_when_staying_checkable() {
-    let mut s = FormControlState {
-        kind: FormControlKind::Radio,
-        checked: true,
-        ..FormControlState::default()
-    };
-    sanitize_for_type_change(&mut s, FormControlKind::Checkbox);
-    assert!(s.checked);
+fn sanitize_keeps_checkedness_and_indeterminateness() {
+    for (from, to) in [
+        (FormControlKind::Checkbox, FormControlKind::TextInput),
+        (FormControlKind::Radio, FormControlKind::TextInput),
+        (FormControlKind::Checkbox, FormControlKind::Radio),
+        (FormControlKind::TextInput, FormControlKind::Checkbox),
+    ] {
+        let mut s = FormControlState {
+            kind: to,
+            checked: true,
+            indeterminate: true,
+            ..FormControlState::default()
+        };
+        sanitize_for_type_change(&mut s, from);
+        assert!(s.checked && s.indeterminate, "{from:?} to {to:?}");
+    }
 }
 
 #[test]

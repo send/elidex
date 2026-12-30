@@ -198,6 +198,7 @@ mod tests_indexeddb_store_handle;
 mod tests_indexeddb_upgrade;
 mod tests_indexeddb_value;
 mod tests_inner_html_mixin;
+mod tests_input_checkedness;
 mod tests_insert_adjacent;
 mod tests_insertion_adoption;
 mod tests_integration_fetch;
@@ -342,6 +343,7 @@ mod tests_worker_parent;
 mod tests_world_binding;
 mod tests_wrapper_coercion;
 mod tests_wrapper_intern;
+mod tests_xhr;
 
 // Re-export helpers (eval, eval_bool, drain_fetch_replies, etc.)
 // so the sibling `tests_*.rs` files can keep referring to them as

@@ -10,7 +10,7 @@ pub use elidex_ecs::column::{ColumnPart, ColumnPlace};
 /// Find the part's column with the same form controls as inline collection.
 #[must_use]
 pub fn column_of(dom: &EcsDom, part: ColumnPart, container: Entity) -> Option<ColumnPlace> {
-    elidex_form::ColumnSelection::column_of(dom, part, container)
+    elidex_form::BoxTree::column_of(dom, part, container)
 }
 
 /// The axis along which `slice` cuts is the block-flow direction of the columns, which

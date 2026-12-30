@@ -1,11 +1,12 @@
 //! Pre-order tree walk for display list building.
 
-use elidex_ecs::containing_box::owns_positioned_descendants;
+use elidex_ecs::containing_box::perspective_for_child;
 use elidex_ecs::{EcsDom, Entity, FragmentContent, ListItemMarker, MAX_ANCESTOR_DEPTH};
 use elidex_form::FormControlState;
 use elidex_layout_block::column_effects::{
     fragments_to_paint, overflow_clip, BoxEffects, InColumns,
 };
+use elidex_layout_block::helpers::transformable_box;
 use elidex_layout_block::paint_order::{collect_sc_participants, is_float_entity, is_positioned};
 use elidex_layout_block::positioned::fragment_flow;
 use elidex_layout_block::slice::{
@@ -203,9 +204,12 @@ pub(crate) fn walk(
     // `style` in scope, the no-box arm reads it via `style_ref` — same predicate), so
     // compute them once here. Only `child_perspective` differs (a box anchors it to its
     // border box; a box-less element has none), so it stays per-arm.
+    let transformable = style_ref
+        .as_ref()
+        .is_some_and(|style| transformable_box(ctx.dom, entity, style));
     let is_sc = style_ref
         .as_ref()
-        .is_some_and(|s| s.creates_stacking_context())
+        .is_some_and(|s| s.creates_stacking_context(|| transformable))
         || ctx.dom.get_parent(entity).is_none(); // root is always a SC
     let children = if is_sc
         || style_ref
@@ -256,7 +260,7 @@ pub(crate) fn walk(
         let border_box = lb.border_box();
         let clip = overflow_clip(style, lb.padding_box());
         let effects = if fragments.is_empty() {
-            let own = Some((border_box, style));
+            let own = transformable.then_some((border_box, style));
             is_open.then(|| BoxEffects::open(entity, own, parent_perspective).clipped(clip))
         } else {
             Some(BoxEffects::broken(
@@ -268,7 +272,7 @@ pub(crate) fn walk(
                 parent_perspective,
             ))
         };
-        if fragments.is_empty() {
+        if fragments.is_empty() && transformable {
             match element_transform(style, lb, parent_perspective) {
                 TransformResult::BackfaceHidden => {
                     // CSS Transforms L2 §5: back-facing → skip entire subtree.
@@ -294,13 +298,17 @@ pub(crate) fn walk(
         // Per-iteration "content" inputs (loop-invariant). `child_perspective` is
         // box-anchored, so it is computed here (not hoisted); `children` / `is_sc` were
         // computed once above the box/no-box split.
-        let child_perspective = resolve_child_perspective(style, &border_box);
+        let child_perspective = if transformable {
+            resolve_child_perspective(style, &border_box)
+        } else {
+            Perspective::default()
+        };
         let child_in_transform = in_transform
             || has_transform_push
             // Also with a matrix that does nothing (CSS Transforms 1 §2).
-            || (style.has_transform && owns_positioned_descendants(style))
-            || (!single_box
-                && (style.has_transform || effects.as_ref().is_some_and(BoxEffects::transforms)));
+            || (style.has_transform && transformable)
+            || (!single_box && transformable
+                && effects.as_ref().is_some_and(BoxEffects::transforms));
         let bg_images = ctx.dom.background_source(entity);
 
         let mut has_children = true;
@@ -626,17 +634,17 @@ fn paint_stacking_context_layers(
 
     // Layer 2: negative z stacking contexts (z ascending).
     for &child in &layers.negative_z {
-        walk_child_with_fixed_check(ctx, child, depth, child_perspective, in_transform);
+        walk_child_with_fixed_check(ctx, entity, child, depth, child_perspective, in_transform);
     }
 
     // Layer 3: in-flow non-positioned blocks (DOM order).
     for &child in &layers.in_flow_blocks {
-        walk_child_with_fixed_check(ctx, child, depth, child_perspective, in_transform);
+        walk_child_with_fixed_check(ctx, entity, child, depth, child_perspective, in_transform);
     }
 
     // Layer 4: non-positioned floats (DOM order).
     for &child in &layers.floats {
-        walk_child_with_fixed_check(ctx, child, depth, child_perspective, in_transform);
+        walk_child_with_fixed_check(ctx, entity, child, depth, child_perspective, in_transform);
     }
 
     // Layer 5: inline content (DOM order, positioned excluded).
@@ -693,12 +701,12 @@ fn paint_stacking_context_layers(
 
     // Layer 6: collection already interleaves auto and zero in box order.
     for &child in &layers.layer6 {
-        walk_child_with_fixed_check(ctx, child, depth, child_perspective, in_transform);
+        walk_child_with_fixed_check(ctx, entity, child, depth, child_perspective, in_transform);
     }
 
     // Layer 7: positive z stacking contexts (z ascending).
     for &child in &layers.positive_z {
-        walk_child_with_fixed_check(ctx, child, depth, child_perspective, in_transform);
+        walk_child_with_fixed_check(ctx, entity, child, depth, child_perspective, in_transform);
     }
 }
 
@@ -806,6 +814,7 @@ pub(crate) fn is_block_child(dom: &EcsDom, entity: Entity) -> bool {
 /// and `walk()` never early-returns after the Pop has been emitted.
 fn walk_child_with_fixed_check(
     ctx: &mut PaintContext,
+    source: Entity,
     child: Entity,
     depth: usize,
     child_perspective: &Perspective,
@@ -819,7 +828,8 @@ fn walk_child_with_fixed_check(
     // In a viewport-fixed box the scroll offset is closed already, so a fixed box in it does
     // not close it again.
     let in_transform = in_transform || is_fixed_vp;
-    ctx.paint_child(child, child_perspective, |ctx, perspective, columns| {
+    let perspective = perspective_for_child(ctx.dom, source, child, *child_perspective);
+    ctx.paint_child(child, &perspective, |ctx, perspective, columns| {
         let left = match position {
             Position::Absolute | Position::Fixed => ctx.leave_clips(child, position),
             _ => Vec::new(),
