@@ -284,6 +284,8 @@ pub(super) const INTERFACES: &[(&str, Recipe)] = &[
     ("XMLHttpRequestEventTarget", ABSTRACT),
     #[cfg(feature = "compat-webapi")]
     ("XMLHttpRequest", Any("new XMLHttpRequest()")),
+    #[cfg(feature = "compat-webapi")]
+    ("XMLHttpRequestUpload", Any("new XMLHttpRequest().upload")),
     (
         "Worker",
         Later("const w = new Worker('data:text/javascript,0'); w.terminate(); done(w);"),
@@ -399,6 +401,23 @@ pub(super) fn of_interface(interface: PlatformInterface) -> (Realm, Recipe) {
         }
         I::WorkerLocation => (Realm::DedicatedWorker, Any("location")),
         I::WorkerNavigator => (Realm::DedicatedWorker, Any("navigator")),
+        I::XMLHttpRequestEventTarget => (Realm::Window, ABSTRACT),
+        #[cfg(feature = "compat-webapi")]
+        I::XMLHttpRequestUpload => listed(Realm::Window),
+        #[cfg(not(feature = "compat-webapi"))]
+        I::XMLHttpRequestUpload => (
+            Realm::Window,
+            Engine(Realm::Window, |vm| {
+                // Exercise the slots even when the constructor is not exposed.
+                use crate::vm::host::platform_object::generic_interface;
+                let id = vm.inner.alloc_platform_object(
+                    generic_interface!(XMLHttpRequestUpload),
+                    vm.inner.object_prototype,
+                );
+                vm.set_global("upload", JsValue::Object(id));
+                vm.eval("census.instance = upload").unwrap();
+            }),
+        ),
     }
 }
 

@@ -50,9 +50,7 @@ impl EcsDom {
     /// [`Self::namespace_of`] defaults to HTML for an absent component.
     #[must_use]
     pub fn matches_element_name(&self, entity: Entity, query: ElementNameQuery<'_>) -> bool {
-        if !self.is_element(entity) {
-            return false;
-        }
+        // The name first: a walk asks about many nodes, and few have it.
         let matches_local = self.with_tag_name(entity, |tag| {
             let Some(tag) = tag else { return false };
             match query {
@@ -64,6 +62,7 @@ impl EcsDom {
             }
         });
         matches_local
+            && self.is_element(entity)
             && match query {
                 ElementNameQuery::Html(_) => self.namespace_of(entity) == Namespace::Html,
                 ElementNameQuery::Svg(_) => self.namespace_of(entity) == Namespace::Svg,

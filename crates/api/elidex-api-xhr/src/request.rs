@@ -36,6 +36,7 @@ pub struct Request {
     pub headers: Headers,
     pub body: Option<Vec<u8>>,
     pub with_credentials: bool,
+    pub use_cors_preflight: bool,
 }
 
 /// Extracted XMLHttpRequestBodyInit and its Fetch metadata.
@@ -131,12 +132,14 @@ impl Machine {
         let stop = self.stop();
         self.generation = generation;
         self.sending = false;
+        self.upload.listener = false;
         self.request = Some(Request {
             method: owned,
             url,
             headers: Vec::new(),
             body: None,
             with_credentials: self.credentials,
+            use_cors_preflight: false,
         });
         self.header_bytes = 0;
         self.header_index.clear();

@@ -1,6 +1,6 @@
 //! Label association for form controls.
 
-use elidex_ecs::{Attributes, EcsDom, Entity, TagType};
+use elidex_ecs::{Attributes, EcsDom, ElementNameQuery, Entity};
 
 use crate::FormControlState;
 
@@ -16,19 +16,18 @@ pub fn is_labelable_element(dom: &EcsDom, entity: Entity) -> bool {
     if !dom.is_html_namespace(entity) {
         return false;
     }
-    let Ok(tag) = dom.world().get::<&TagType>(entity) else {
-        return false;
-    };
-    match tag.0.as_str() {
-        "button" | "meter" | "output" | "progress" | "select" | "textarea" => return true,
-        "input" => {}
-        _ => return false,
+    let by_name = dom.with_tag_name(entity, |tag| match tag {
+        Some("button" | "meter" | "output" | "progress" | "select" | "textarea") => Some(true),
+        Some("input") => None,
+        _ => Some(false),
+    });
+    if let Some(labelable) = by_name {
+        return labelable;
     }
     // `<input type=hidden>` is explicitly NOT labelable.  Prefer
     // `FormControlState.kind` (already ASCII-lowered at attach
     // time); fall back to the raw content attribute for
     // JS-created inputs without state.
-    drop(tag);
     if let Ok(state) = dom.world().get::<&FormControlState>(entity) {
         return state.kind != crate::FormControlKind::Hidden;
     }
@@ -138,18 +137,17 @@ fn find_label_target_with(
 #[must_use]
 pub fn label_form_owner(dom: &EcsDom, label: Entity) -> Option<Entity> {
     find_label_target(dom, label)
-        .filter(|&control| !dom.has_tag(control, "meter") && !dom.has_tag(control, "progress"))
+        .filter(|&control| {
+            let is = |name| dom.matches_element_name(control, ElementNameQuery::Html(name));
+            !is("meter") && !is("progress")
+        })
         .and_then(|control| crate::resolve_form_owner(dom, control))
 }
 
 /// Check if an entity is a `<label>` element.
 #[must_use]
 pub fn is_label(dom: &EcsDom, entity: Entity) -> bool {
-    dom.is_html_namespace(entity)
-        && dom
-            .world()
-            .get::<&TagType>(entity)
-            .is_ok_and(|t| t.0 == "label")
+    dom.matches_element_name(entity, ElementNameQuery::Html("label"))
 }
 
 #[cfg(test)]

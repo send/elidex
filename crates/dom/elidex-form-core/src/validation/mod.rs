@@ -2,7 +2,7 @@
 
 use std::sync::OnceLock;
 
-use elidex_ecs::{EcsDom, Entity};
+use elidex_ecs::{EcsDom, ElementNameQuery, Entity};
 
 use crate::input::{
     allowed_value_step, convert_value_to_number, is_step_aligned, maximum, minimum, step_base,
@@ -33,7 +33,8 @@ pub fn is_constraint_validation_candidate(
     }
     // HTML §4.10.5.3.3 bars every input with `readonly`, also of a type to
     // which the attribute does not apply; §4.10.11 bars such a textarea.
-    if state.readonly && (dom.has_tag(entity, "input") || state.kind.readonly_applies()) {
+    let is_input = || dom.matches_element_name(entity, ElementNameQuery::Html("input"));
+    if state.readonly && (state.kind.readonly_applies() || is_input()) {
         return false;
     }
     !crate::is_fieldset_disabled(entity, dom)
