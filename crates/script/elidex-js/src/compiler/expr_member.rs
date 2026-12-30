@@ -10,7 +10,7 @@ use crate::scope::ScopeAnalysis;
 use super::expr::compile_expr;
 use super::function::FunctionCompiler;
 use super::resolve::FunctionScope;
-use super::{CompileError, CompileErrorKind};
+use super::{check_step, CompileError, CompileErrorKind, CompileStep};
 
 /// The expression inside any number of parentheses.
 pub(super) fn peel_paren(prog: &Program, mut expr: NodeId<Expr>) -> NodeId<Expr> {
@@ -252,6 +252,7 @@ pub(super) fn compile_callee(
     func_scopes: &mut [FunctionScope],
     callee: NodeId<Expr>,
 ) -> Result<CallSite, CompileError> {
+    check_step(CompileStep::Callee)?;
     Ok(match &prog.exprs.get(peel_paren(prog, callee)).kind {
         ExprKind::Member {
             object,

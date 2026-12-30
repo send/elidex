@@ -49,7 +49,7 @@
 
 use super::value::VmError;
 #[cfg(test)]
-use crate::compiler::{CompileError, CompileErrorKind};
+use crate::compiler::{CompileError, CompileStep};
 
 /// The four VM entries that carry a choke-point check (P0a-1 §4.3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -118,15 +118,17 @@ mod injection {
     use std::cell::{Cell, RefCell};
     use std::marker::PhantomData;
 
-    use super::{CompileError, CompileErrorKind, EntryKind, VmError, MAX_STACK_SLOTS};
+    use super::{CompileError, CompileStep, EntryKind, VmError, MAX_STACK_SLOTS};
 
     /// A kind of check: one of the four entries, one of the four boundary
-    /// hooks, or the question before a frame.
+    /// hooks, a step of the compiler, or the question before a frame.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub(crate) enum CheckKind {
         Entry(EntryKind),
         /// The entry of `compile_script`.
         Compile,
+        /// A step of the compiler's recursion.
+        CompileStep(CompileStep),
         /// The entry of `parse_json_str`.
         JsonParse,
         /// The entry of `stringify_for_structured_shortcut`.
@@ -143,6 +145,7 @@ mod injection {
     pub(crate) enum InjectAt {
         Entry(EntryKind, u32),
         Compile(u32),
+        CompileStep(CompileStep, u32),
         // Armed by the consumer slices' cells (P0b; P0a-1 §4.4).
         #[allow(dead_code)]
         JsonParse(u32),
@@ -160,6 +163,7 @@ mod injection {
             match self {
                 Self::Entry(k, n) => (CheckKind::Entry(k), n),
                 Self::Compile(n) => (CheckKind::Compile, n),
+                Self::CompileStep(k, n) => (CheckKind::CompileStep(k), n),
                 Self::JsonParse(n) => (CheckKind::JsonParse, n),
                 Self::JsonStringify(n) => (CheckKind::JsonStringify, n),
                 Self::SimpleEventDispatch(n) => (CheckKind::SimpleEventDispatch, n),
@@ -241,11 +245,17 @@ mod injection {
 
     /// The hook at the entry of `compile_script`.
     pub(crate) fn compile_hook() -> Result<(), CompileError> {
-        if record(CheckKind::Compile) {
-            Err(CompileError {
-                kind: CompileErrorKind::ResourceLimit,
-                message: super::super::error::STACK_EXHAUSTED_MSG.to_string(),
-            })
+        fail_compile_at(CheckKind::Compile)
+    }
+
+    /// The hook of `check_step` in the compiler.
+    pub(crate) fn compile_step_hook(step: CompileStep) -> Result<(), CompileError> {
+        fail_compile_at(CheckKind::CompileStep(step))
+    }
+
+    fn fail_compile_at(kind: CheckKind) -> Result<(), CompileError> {
+        if record(kind) {
+            Err(elidex_stack::StackExhausted.into())
         } else {
             Ok(())
         }
