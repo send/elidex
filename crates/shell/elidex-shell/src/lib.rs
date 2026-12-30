@@ -858,7 +858,7 @@ pub(crate) fn settle_before_paint(result: &mut PipelineResult) {
 }
 
 /// Re-resolve styles and re-layout, unless the published pass still holds
-/// ([`Screen::current`]), and rebuild the display list. No script runs.
+/// ([`Screen::current_at`]), and rebuild the display list. No script runs.
 ///
 /// A pass includes transition detection: saves old computed values for entities with
 /// `AnimStyle`, re-resolves styles, compares old vs new values to detect

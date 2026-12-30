@@ -518,11 +518,8 @@ fn replace_document(
     if let Some((x, y)) = restored_scroll {
         state.viewport_scroll.scroll_offset = super::scroll::scroll_offset_from_position((x, y));
         state.page_changed();
-    } else if state.pipeline.background_current() {
-        // Select the initial list, even if only part of the document was placed.
-        state.pipeline.select_backgrounds();
     } else {
-        state.refresh_backgrounds();
+        select_initial_backgrounds(state);
     }
     state.notify_navigation();
     if let Some(error) = failed {
@@ -533,6 +530,15 @@ fn replace_document(
         });
     }
     true
+}
+
+/// Use the initial list, even for a partial layout, if the frame scan left it current.
+fn select_initial_backgrounds(state: &mut ContentState) {
+    if state.pipeline.background_current() {
+        state.pipeline.select_backgrounds();
+    } else {
+        state.refresh_backgrounds();
+    }
 }
 
 /// Move the session-history cursor onto the document [`replace_document`] just
