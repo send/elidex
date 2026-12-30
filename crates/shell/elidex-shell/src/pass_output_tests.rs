@@ -896,3 +896,32 @@ fn declarative_reuse_reassigns_slots_and_replaces_layout_output() {
     assert!(p.dom.current_assigned_slot(b, true).is_some());
     assert!(outputs(&p.dom, b).contains(&"LayoutBox"));
 }
+
+/// CSSOM View §6, get the bounding box, step 3. A zero-sized font
+/// leaves two flat fragments even though their contents occupy two lines.
+#[test]
+fn a_zero_font_inline_returns_its_first_flat_fragment() {
+    let mut p = page(
+        "<div style='line-height:24px'><span id='s' style='font-size:0'>\
+         <span style='display:inline-block;width:12px;height:8px'></span><br>\
+         <span style='display:inline-block;width:36px;height:8px'></span></span></div>",
+    );
+    let lines = box_and_rects(&p, "s").1.unwrap();
+    let [first, second] = lines.as_slice() else {
+        panic!("expected two fragments, got {lines:?}");
+    };
+    assert!(first.size.height == 0.0 && second.size.height == 0.0);
+    assert!(first.size.width > 0.0 && first.size.width < second.size.width);
+    assert!(first.origin.y < second.origin.y);
+    assert_eq!(
+        read(
+            &mut p,
+            "(() => { const r = document.getElementById('s').getBoundingClientRect();\
+             return [r.x, r.y, r.width, r.height].join(','); })()",
+        ),
+        format!(
+            "{},{},{},0",
+            first.origin.x, first.origin.y, first.size.width
+        )
+    );
+}
