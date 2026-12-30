@@ -988,3 +988,11 @@ fn margin_block_ties_use_collection_order_before_declaration_position() {
         }
     }
 }
+
+#[test]
+fn shadow_offsets_count_inactive_leaves_but_not_other_rule_kinds() {
+    let css = "@media print {p{color:red}} @page {margin:0} @keyframes a {to{opacity:1}}";
+    let sheets = [css, "", "p{color:blue}"].map(|s| Arc::new(parse_stylesheet(s, Origin::Author)));
+    let offsets = shadow_order(&sheets).map(|(_, offset, _)| offset);
+    assert!(offsets.eq([0, 1, 1]));
+}
