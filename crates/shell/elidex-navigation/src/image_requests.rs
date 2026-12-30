@@ -11,6 +11,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use crossbeam_channel::{Receiver, TryRecvError};
+use elidex_dom_api::ParserBases;
 use elidex_ecs::{EcsDom, Entity, ImageAttempt, ParsedImageBatch};
 use elidex_net::broker::{FetchEvent, NetworkHandle, NetworkRetirement, RetirementRegistration};
 use url::Url;
@@ -38,19 +39,20 @@ enum Progress {
 }
 
 struct Parsed<'a> {
-    base: &'a Url,
+    bases: &'a ParserBases,
     sources: &'a [ImageSource],
     batch: ParsedImageBatch,
     next: usize,
-    invalid: HashSet<&'a str>,
+    /// Each reference that did not parse, with the base it did not parse against.
+    invalid: HashSet<(*const Url, &'a str)>,
 }
 
 impl<'a> Parsed<'a> {
-    fn new(document: Entity, base: &'a Url, sources: &'a [ImageSource]) -> Self {
+    fn new(document: Entity, bases: &'a ParserBases, sources: &'a [ImageSource]) -> Self {
         Self {
-            base,
+            bases,
             sources,
-            batch: ParsedImageBatch::new(document, base),
+            batch: ParsedImageBatch::new(document),
             next: 0,
             invalid: HashSet::new(),
         }
@@ -59,7 +61,7 @@ impl<'a> Parsed<'a> {
 
 trait InputRows {
     fn fill(&mut self, driver: &mut Driver, dom: &mut EcsDom, main: &NetworkHandle) -> bool;
-    fn retry(&self, driver: &Driver, row: usize) -> Url;
+    fn retry(&self, driver: &Driver, dom: &EcsDom, row: usize) -> Url;
     fn settled(&mut self, _row: usize) {}
 }
 
@@ -72,9 +74,11 @@ impl InputRows for Parsed<'_> {
         true
     }
 
-    fn retry(&self, driver: &Driver, row: usize) -> Url {
-        self.base
-            .join(&self.sources[driver.rows[row].representative].src)
+    fn retry(&self, driver: &Driver, dom: &EcsDom, row: usize) -> Url {
+        let source = &self.sources[driver.rows[row].representative];
+        self.bases
+            .for_element(dom, source.entity)
+            .join(&source.src)
             .expect("previously resolved")
     }
 }
@@ -289,11 +293,13 @@ impl Driver {
         let i = parsed.next;
         parsed.next += 1;
         let source = &parsed.sources[i];
-        let Ok(work) = dom.bind_parsed_image(&parsed.batch, source.entity, &source.src) else {
-            if parsed.invalid.insert(&source.src) {
+        let base = parsed.bases.for_element(dom, source.entity);
+        let Ok(work) = dom.bind_parsed_image(&parsed.batch, source.entity, base, &source.src)
+        else {
+            if parsed.invalid.insert((Arc::as_ptr(base), &source.src)) {
                 tracing::warn!(
                     "Failed to fetch image {}: invalid reference",
-                    display_reference(parsed.base, &source.src)
+                    display_reference(base, &source.src)
                 );
             }
             return;
@@ -374,7 +380,7 @@ impl Driver {
                 continue;
             }
             if let Some(row) = self.transport.retry() {
-                self.submit(main, row, input.retry(self, row));
+                self.submit(main, row, input.retry(self, dom, row));
                 continue;
             }
             if self.positions < WINDOW && self.transport.can_fill() && input.fill(self, dom, main) {
@@ -408,22 +414,26 @@ impl Driver {
     }
 }
 
-pub(super) fn load_images(dom: &mut EcsDom, document: Entity, base: &Url, main: &NetworkHandle) {
+pub(super) fn load_images(
+    dom: &mut EcsDom,
+    document: Entity,
+    bases: &ParserBases,
+    main: &NetworkHandle,
+) {
     let sources = extract_image_sources(dom, document);
     if sources.is_empty() {
         return;
     }
     let retirement = main.retirement();
     for row in
-        Driver::new(retirement.clone()).drive(dom, main, Parsed::new(document, base, &sources))
+        Driver::new(retirement.clone()).drive(dom, main, Parsed::new(document, bases, &sources))
     {
         if retirement.retired() {
             break;
         }
-        let failed = dom
-            .image_dimensions(sources[row.representative].entity)
-            .is_none();
-        let reference = || display_reference(base, &sources[row.representative].src);
+        let source = &sources[row.representative];
+        let failed = dom.image_dimensions(source.entity).is_none();
+        let reference = || display_reference(bases.for_element(dom, source.entity), &source.src);
         if let Some(status) = row.http_error {
             let outcome = if failed {
                 "Failed to decode image"

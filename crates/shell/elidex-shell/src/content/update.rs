@@ -92,7 +92,7 @@ impl ContentState {
         // and the lazy frames have to see it.
         self.pipeline.update_due |=
             self.pipeline.background_inputs_changed() || self.pipeline.runtime.has_pending_scroll();
-        self.pipeline.refresh_background_layout(entry);
+        self.pipeline.refresh_layout(entry);
         self.pipeline.settle_scroll();
         self.pipeline.rebuild_screen_list();
         self.pipeline.select_backgrounds();

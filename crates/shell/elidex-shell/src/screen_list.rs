@@ -69,7 +69,7 @@ impl PipelineResult {
     }
 
     // Like a geometry read: no transition starts, observers or new clock sample.
-    pub(super) fn refresh_background_layout(&mut self, entry: LayoutEntry) {
+    pub(super) fn refresh_layout(&mut self, entry: LayoutEntry) {
         let screen = Screen::from(&*self);
         if let Some(overflow) = screen.open_overflow(&self.dom, entry) {
             self.viewport_overflow = overflow;

@@ -98,26 +98,10 @@ impl App {
                 .is_some_and(|mgr| mgr.tabs().is_empty())
     }
 
-    /// Make the tab `id` active. The tab that was active learns that it is hidden,
-    /// and the new one that it is visible. Nothing happens if it is active already.
+    /// [`super::tab::TabManager::set_active`].
     pub(super) fn activate_tab(&mut self, id: TabId) {
-        let Some(mgr) = &mut self.tab_manager else {
-            return;
-        };
-        if mgr.active_id() == Some(id) {
-            return;
-        }
-        if let Some(old_tab) = mgr.active_tab() {
-            let _ = old_tab
-                .channel
-                .send(BrowserToContent::VisibilityChanged { visible: false });
-        }
-        mgr.set_active(id);
-        if let Some(new_tab) = mgr.active_tab_mut() {
-            new_tab.reset_unload_prompt();
-            let _ = new_tab
-                .channel
-                .send(BrowserToContent::VisibilityChanged { visible: true });
+        if let Some(mgr) = &mut self.tab_manager {
+            mgr.set_active(id);
         }
     }
 

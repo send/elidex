@@ -9,7 +9,7 @@
 
 use std::fmt;
 
-use elidex_ecs::{EcsDom, Entity, Namespace, ScriptState};
+use elidex_ecs::{CreatedBeforeBase, EcsDom, Entity, Namespace, ScriptState};
 
 /// Which degradation tier produced a parsed tree.
 ///
@@ -162,6 +162,23 @@ impl ParsedScripts {
     #[must_use]
     pub fn into_elements(self) -> Vec<Entity> {
         self.elements
+    }
+}
+
+/// Mark the elements that the parser of `document` created before the `<base>` element
+/// that gives the document its base URL ([`EcsDom::first_base_with_href`]). `created` is
+/// its elements in the order of their creation. Both backends call this at the end of the
+/// parse of a document with a `<base>`.
+pub fn mark_created_before_base(
+    dom: &mut EcsDom,
+    document: Entity,
+    created: impl IntoIterator<Item = Entity>,
+) {
+    let Some(base) = dom.first_base_with_href(document) else {
+        return;
+    };
+    for element in created.into_iter().take_while(|&element| element != base) {
+        let _ = dom.world_mut().insert_one(element, CreatedBeforeBase);
     }
 }
 

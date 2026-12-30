@@ -142,7 +142,8 @@ impl TabManager {
         let id = self.id_gen.next();
         self.tabs
             .push(Tab::new(id, channel, thread, chrome, title, network_root));
-        self.active_id = Some(id);
+        // Its document is visible from the start.
+        self.replace_active(id);
         id
     }
 
@@ -177,11 +178,29 @@ impl TabManager {
         self.tabs.iter_mut().find(|t| t.id == id)
     }
 
-    /// Switch to a different tab.
+    /// Make the tab `id` active. The tab that was active learns that it is hidden,
+    /// and the new one that it is visible. Nothing happens if it is active already.
     pub(super) fn set_active(&mut self, id: TabId) {
-        if self.tabs.iter().any(|t| t.id == id) {
-            self.active_id = Some(id);
+        if self.active_id == Some(id) || !self.tabs.iter().any(|t| t.id == id) {
+            return;
         }
+        self.replace_active(id);
+        if let Some(tab) = self.active_tab_mut() {
+            tab.reset_unload_prompt();
+            let _ = tab
+                .channel
+                .send(BrowserToContent::VisibilityChanged { visible: true });
+        }
+    }
+
+    /// Make `id` the active tab and tell the one before it that it is hidden.
+    fn replace_active(&mut self, id: TabId) {
+        if let Some(old) = self.active_tab() {
+            let _ = old
+                .channel
+                .send(BrowserToContent::VisibilityChanged { visible: false });
+        }
+        self.active_id = Some(id);
     }
 
     /// Get all tabs as a slice.

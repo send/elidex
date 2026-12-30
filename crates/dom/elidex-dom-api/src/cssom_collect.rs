@@ -8,44 +8,16 @@
 //! CLAUDE.md 1000-line discipline — the re-collection is a distinct
 //! cohesion unit from the CSSOM API surface): `cssom_sheet` keeps the
 //! session sheet cache, the rule handlers, and the `document.styleSheets`
-//! walker; this module consumes its shared owner-source primitives
-//! (`with_owner_source` / `sheet_version` / `owns_sheet`).
+//! walker. This module caches document order and asks elidex-style to
+//! reuse or parse each owner, sharing source identity with shadow scopes.
 
 use std::sync::Arc;
 
 use elidex_css::Stylesheet;
 use elidex_ecs::{EcsDom, Entity};
 
-use crate::cssom_sheet::{can_own_sheet, owns_sheet, sheet_version, with_owner_source};
-
-/// Per-owner parsed-stylesheet cache backing
-/// [`collect_document_stylesheets`] — derived data stamped on the owner
-/// entity as an ECS component (CLAUDE.md side-store rule: per-entity,
-/// `Send + Sync`, not a per-VM identity handle ⇒ component, not a
-/// side map).
-///
-/// `version` is the owner's `sheet_version` at parse time; comparing it
-/// against the live signal detects source divergence in O(1) without
-/// materialising the source (the same discipline as the CSSOM cache in
-/// this module's doc). The component is written through the raw,
-/// non-instrumented `world_mut().insert_one` seam (the derived-data
-/// precedent: the `elidex-style` computed-style / pseudo-element writes),
-/// so the stamp write bumps NO version counter — the re-collection cannot
-/// self-trigger (E11 false-positive direction). The component is
-/// reclaimed at document teardown (`despawn_subtree`); a mid-life removal
-/// is a detach, so a script-removed owner keeps its stamp but drops out
-/// of the collection via the connectedness (tree-walk) filter.
-pub struct CollectedStylesheet {
-    /// The parsed stylesheet as of `version`, shared (`Arc`) with the
-    /// cascade-input `Vec` that [`collect_document_stylesheets`] returns —
-    /// a cache hit is a pointer bump, never a deep `Stylesheet` clone.
-    pub parsed: Arc<Stylesheet>,
-    /// The owner's `sheet_version` at parse time.
-    pub version: u64,
-    source: Option<Arc<str>>,
-    href: Option<String>,
-    registry: Option<Arc<elidex_plugin::CssPropertyRegistry>>,
-}
+use crate::cssom_sheet::{can_own_sheet, owns_sheet};
+pub use elidex_style::sheets::CollectedStylesheet;
 
 /// On a document: its elements that can own a sheet, in tree order, as of a version of the
 /// tree. Which of them has one is asked at each collection, because the load of a `<link>`
@@ -139,52 +111,9 @@ pub fn collect_with_registry(
         if !owns_sheet(owner, dom) {
             continue;
         }
-        let version = sheet_version(owner, dom);
-        let link = dom.world().get::<&elidex_ecs::LinkStylesheet>(owner).ok();
-        let source = link.as_ref().map(|l| &l.source);
-        let href = link.as_ref().map(|l| l.href.as_str());
-        let cached = dom
-            .world()
-            .get::<&CollectedStylesheet>(owner)
-            .ok()
-            .filter(|c| {
-                crate::cssom_sheet::same_source(c.version, c.source.as_ref(), version, source)
-                    && c.href.as_deref() == href
-                    && c.registry.as_ref().map(Arc::as_ptr) == registry.map(Arc::as_ptr)
-            })
-            .map(|c| Arc::clone(&c.parsed));
-        if let Some(parsed) = cached {
-            sheets.push(parsed);
-            continue;
-        }
-        // Miss: one injected parse over the shared owner-source branch
-        // (`parse_fn` already yields an `Arc`), then one `Arc` bump — one
-        // reference for the cascade input, one for the stamp.
-        let source = source.cloned();
-        let href = href.map(str::to_owned);
-        drop(link);
-        let mut parsed = with_owner_source(owner, dom, &parse_fn);
-        // The injected parser may share one parse between unrelated owners.
-        let location = href.as_deref().and_then(|s| url::Url::parse(s).ok());
-        if parsed.location() != location.as_ref() {
-            Arc::make_mut(&mut parsed).bind_location(location);
-        }
-        sheets.push(Arc::clone(&parsed));
-        // Raw non-instrumented stamp write (see [`CollectedStylesheet`]):
-        // routing this through an instrumented mutation path would bump the
-        // very versions the collect compares (and the document-root change
-        // signal) on every re-parse — self-triggering re-parse + spurious
-        // renders (E11 false-positive direction).
-        let _ = dom.world_mut().insert_one(
-            owner,
-            CollectedStylesheet {
-                parsed,
-                version,
-                source,
-                href,
-                registry: registry.cloned(),
-            },
-        );
+        sheets.push(elidex_style::sheets::collect_document_owner(
+            owner, dom, registry, &parse_fn,
+        ));
     }
     sheets
 }
@@ -198,7 +127,8 @@ mod tests {
     use elidex_script_session::SessionCore;
 
     use super::{collect_document_stylesheets, CollectedStylesheet};
-    use crate::cssom_sheet::{flush_sheet_mutation, sheet_version, sync_and_get_state};
+    use crate::cssom_sheet::{flush_sheet_mutation, sync_and_get_state};
+    use elidex_style::sheets::sheet_version;
 
     /// The injected parser the tests use: the bare `elidex_css` author parser
     /// wrapped in the `Arc` `collect_document_stylesheets` returns. Production
@@ -237,6 +167,46 @@ mod tests {
             },
         );
         link
+    }
+
+    #[test]
+    fn style_owner_moves_between_shadow_roots_and_into_document() {
+        use elidex_ecs::ShadowRootMode;
+        use elidex_plugin::{ComputedStyle, CssColor, Size};
+
+        let (mut dom, document) = dom_with_root();
+        let mut append = |parent, name: &str| {
+            let node = dom.create_element_ownerless_fixture(name, Attributes::default());
+            assert!(dom.append_child(parent, node));
+            node
+        };
+        let html = append(document, "html");
+        let hosts = [append(html, "div"), append(html, "div")];
+        let light = append(html, "p");
+        let [a, b] = hosts.map(|host| dom.attach_shadow(host, ShadowRootMode::Open).unwrap());
+        let [first, second] = [a, b].map(|root| {
+            let node = dom.create_element_ownerless_fixture("p", Attributes::default());
+            assert!(dom.append_child(root, node));
+            node
+        });
+        let owner = append_style(&mut dom, a, "p { background-color: red }");
+        for (parent, target) in [(a, first), (b, second), (html, light), (a, first)] {
+            if dom.get_parent(owner) != Some(parent) {
+                assert!(dom.append_child(parent, owner));
+            }
+            let sheets = collect_document_stylesheets(document, &mut dom, parse_author);
+            assert_eq!(sheets.len(), usize::from(parent == html));
+            let refs: Vec<_> = sheets.iter().map(Arc::as_ref).collect();
+            elidex_style::resolve_styles(&mut dom, &refs, Size::new(800., 600.));
+            for node in [first, second, light] {
+                let style = dom.world().get::<&ComputedStyle>(node).unwrap();
+                assert_eq!(
+                    style.background_color == CssColor::RED,
+                    node == target,
+                    "owner under {parent:?}, subject {node:?}"
+                );
+            }
+        }
     }
 
     /// Read again and again, a tree is walked once for each of its versions. The list follows
@@ -719,7 +689,7 @@ mod tests {
             assert!(dom.append_child(style, text));
         }
         assert_eq!(
-            crate::cssom_sheet::with_owner_source(style, &dom, str::to_owned),
+            elidex_style::sheets::with_owner_source(style, &dom, str::to_owned),
             "😀�"
         );
     }

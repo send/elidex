@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use elidex_ecs::{EcsDom, Entity};
-use elidex_html_parser_strict::ParsedScripts;
+use elidex_html_parser_strict::{mark_created_before_base, ParsedScripts};
 use html5ever::buffer_queue::BufferQueue;
 use html5ever::interface::Tracer;
 use html5ever::tendril::StrTendril;
@@ -21,10 +21,14 @@ use html5ever::tree_builder::TreeBuilder;
 use html5ever::{ParseOpts, TokenizerResult};
 use markup5ever_rcdom::{Handle, Node, RcDom};
 
+use crate::created::CreationOrder;
+
 /// The tree html5ever built, and the elements whose own `</script>` (or
 /// self-closing start tag) ended them, in that order.
 pub(crate) struct Tree {
     pub(crate) rc_dom: RcDom,
+    /// The elements in the order of their creation, if a `base` is among them.
+    created: Option<Vec<Handle>>,
     ended_scripts: Vec<Handle>,
 }
 
@@ -36,7 +40,7 @@ pub(crate) struct Recovery {
 
 impl Recovery {
     pub(crate) fn document(opts: ParseOpts) -> Self {
-        let tree_builder = TreeBuilder::new(RcDom::default(), opts.tree_builder);
+        let tree_builder = TreeBuilder::new(CreationOrder::default(), opts.tree_builder);
         Self::new(tree_builder, opts.tokenizer)
     }
 
@@ -48,6 +52,7 @@ impl Recovery {
         scripting: bool,
         form: Option<Handle>,
     ) -> Self {
+        let sink = CreationOrder::new(sink);
         let tree_builder = TreeBuilder::new_for_fragment(sink, context, form, opts.tree_builder);
         let initial_state = Some(tree_builder.tokenizer_state_for_context_elem(scripting));
         Self::new(
@@ -59,7 +64,7 @@ impl Recovery {
         )
     }
 
-    fn new(tree_builder: TreeBuilder<Handle, RcDom>, opts: TokenizerOpts) -> Self {
+    fn new(tree_builder: TreeBuilder<Handle, CreationOrder>, opts: TokenizerOpts) -> Self {
         let sink = ScriptEnds {
             tree_builder,
             ended: RefCell::default(),
@@ -81,8 +86,14 @@ impl Recovery {
             tree_builder,
             ended,
         } = self.tokenizer.sink;
+        let CreationOrder {
+            rc_dom,
+            created,
+            has_base,
+        } = tree_builder.sink;
         Tree {
-            rc_dom: tree_builder.sink,
+            rc_dom,
+            created: has_base.get().then(|| created.into_inner()),
             ended_scripts: ended.into_inner(),
         }
     }
@@ -96,7 +107,7 @@ impl Recovery {
 
 /// html5ever's tree builder, watched for the ends of script elements.
 struct ScriptEnds {
-    tree_builder: TreeBuilder<Handle, RcDom>,
+    tree_builder: TreeBuilder<Handle, CreationOrder>,
     ended: RefCell<Vec<Handle>>,
 }
 
@@ -195,29 +206,58 @@ impl TokenSink for ScriptEnds {
     }
 }
 
-/// The entities of the script elements converted so far.
+/// The entities of the elements converted so far, as far as somebody asks for them.
 #[derive(Default)]
-pub(crate) struct ConvertedScripts(HashMap<*const Node, Entity>);
+pub(crate) struct Converted {
+    scripts: HashMap<*const Node, Entity>,
+    /// The place of each element in the order of creation, from 1.
+    created: Option<HashMap<*const Node, usize>>,
+    /// Every element with its place, where `created` is there. 0 is for one that
+    /// html5ever made without the sink: a copy in a `selectedcontent`.
+    places: Vec<(usize, Entity)>,
+}
 
-impl ConvertedScripts {
+impl Converted {
+    /// For the document of `tree`.
+    pub(crate) fn of_document(tree: &Tree) -> Self {
+        let places = |created: &Vec<Handle>| created.iter().map(Rc::as_ptr).zip(1..).collect();
+        Self {
+            created: tree.created.as_ref().map(places),
+            ..Self::default()
+        }
+    }
+
+    /// Mark the elements of `document` that were created before its `base`.
+    pub(crate) fn mark_before_base(&mut self, dom: &mut EcsDom, document: Entity) {
+        if self.created.is_some() {
+            self.places.sort_by_key(|&(place, _)| place);
+            let created = self.places.iter().map(|&(_, element)| element);
+            mark_created_before_base(dom, document, created);
+        }
+    }
+
     /// Record that `handle` became the element `entity`.
     pub(crate) fn converted(&mut self, dom: &EcsDom, handle: &Handle, entity: Entity) {
         if dom.has_tag(entity, "script") {
-            self.0.insert(Rc::as_ptr(handle), entity);
+            self.scripts.insert(Rc::as_ptr(handle), entity);
+        }
+        if let Some(created) = &self.created {
+            let place = created.get(&Rc::as_ptr(handle)).copied().unwrap_or(0);
+            self.places.push((place, entity));
         }
     }
 
     /// Hand the converted scripts of `tree` to `parsed`.
     pub(crate) fn report(mut self, tree: &Tree, dom: &mut EcsDom, parsed: &mut ParsedScripts) {
-        for &element in self.0.values() {
+        for &element in self.scripts.values() {
             parsed.element_created(dom, element);
         }
         for script in &tree.ended_scripts {
-            if let Some(element) = self.0.remove(&Rc::as_ptr(script)) {
+            if let Some(element) = self.scripts.remove(&Rc::as_ptr(script)) {
                 parsed.element_ended(dom, element);
             }
         }
-        for element in self.0.into_values() {
+        for element in self.scripts.into_values() {
             parsed.cut_off(dom, element);
         }
     }

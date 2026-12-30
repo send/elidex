@@ -23,6 +23,7 @@ use elidex_plugin::{Position, Size, WhiteSpace, WritingMode};
 use elidex_text::{ShapeAxis, TextMeasureParams};
 use std::cell::{Cell, RefCell};
 
+mod breaks;
 mod checks;
 mod counts;
 mod grid_item;

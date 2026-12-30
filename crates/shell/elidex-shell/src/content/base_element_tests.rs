@@ -5,10 +5,11 @@ use std::rc::Rc;
 
 use elidex_net::broker::NetworkHandle;
 
+use super::error_document_tests::click;
 use super::iframe;
 use super::navigation::{handle_navigate, HistoryCursorOp};
 use super::test_support::{
-    build_test_content_state_with_url, eval, probe_body_attr, serve_redirected_page, url,
+    build_test_content_state_with_url, eval, probe_body_attr, serve_redirected_page, settle, url,
 };
 use super::ContentState;
 use crate::net_test_support::sent_requests;
@@ -175,4 +176,77 @@ fn a_base_on_another_origin_does_not_change_the_origin() {
         after(&mut state, push, "push('https://example.com/new/p')"),
         "https://example.com/new/p"
     );
+}
+
+/// The requests of a click on the element `t` of a page at [`PAGE`], after `script`.
+fn requests_of_click(html: &str, script: &str) -> Vec<String> {
+    let mut state = page(html);
+    let network = Rc::new(NetworkHandle::mock_with_responses(Vec::new()));
+    state.pipeline.network_handle = Rc::clone(&network);
+    eval(&mut state.pipeline, script);
+    click(&mut state, "t");
+    settle(&mut state);
+    sent_requests(&network)
+}
+
+const BLOCK: &str = "id=t style='display:block;height:20px'";
+
+#[test]
+fn a_link_resolves_against_the_base_at_the_click() {
+    let changes = "var b = document.querySelector('base'); \
+        document.getElementById('t').addEventListener('click', \
+        () => { b.href = 'https://other.example/d/'; })";
+    for (href, script, expected) in [
+        ("x", "", "GET https://example.com/b/x"),
+        ("#x", "", "GET https://example.com/b/#x"),
+        ("x", changes, "GET https://other.example/d/x"),
+    ] {
+        let html = format!("<base href=/b/><body><a {BLOCK} href='{href}'>a</a></body>");
+        assert_eq!(requests_of_click(&html, script), [expected], "{href}");
+    }
+}
+
+#[test]
+fn a_form_resolves_its_action_against_the_base_after_the_submit_event() {
+    let changes = "var b = document.querySelector('base'); \
+        document.querySelector('form').addEventListener('submit', \
+        () => { b.href = 'https://other.example/d/'; })";
+    for (action, script, expected) in [
+        ("action=x", "", "POST https://example.com/b/x"),
+        ("action=x", changes, "POST https://other.example/d/x"),
+        ("action=''", "", "POST https://example.com/old/p"),
+        ("", "", "POST https://example.com/old/p"),
+    ] {
+        let html = format!(
+            "<base href=/b/><body><form method=post {action}><button {BLOCK}>s</button></form></body>"
+        );
+        assert_eq!(requests_of_click(&html, script), [expected], "{action}");
+    }
+}
+
+#[test]
+fn a_script_navigation_is_resolved_once_against_the_base() {
+    let mut state = page("<base href=/b/><body></body>");
+    let network = Rc::new(NetworkHandle::mock_with_responses(Vec::new()));
+    state.pipeline.network_handle = Rc::clone(&network);
+    eval(&mut state.pipeline, "location.href = 'c/x'");
+    settle(&mut state);
+    assert_eq!(sent_requests(&network), ["GET https://example.com/b/c/x"]);
+}
+
+/// The base of a document that is not loaded from a URL is there before its scripts are
+/// prepared: a `src` that only the base makes a URL gives no error event.
+#[test]
+fn a_document_from_a_string_has_its_base_before_its_scripts() {
+    let errors = |base: &str| {
+        let html = format!(
+            "<body><script>var n = 0; addEventListener('error', () => {{ n++; \
+             document.body.setAttribute('data-n', n); }}, true)</script>{base}\
+             <script src=x></script></body>"
+        );
+        let page = crate::build_pipeline_interactive(&html, "");
+        probe_body_attr(&page, "data-n")
+    };
+    assert_eq!(errors(""), Some("1".to_owned()));
+    assert_eq!(errors("<base href=https://o.test/>"), None);
 }

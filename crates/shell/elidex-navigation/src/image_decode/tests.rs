@@ -213,10 +213,14 @@ fn stale_delivery_and_document_retirement_refund_only_unheld_pixels() {
     let doc = dom.create_document_root();
     let node = dom.create_element_ownerless_fixture("img", Attributes::default());
     assert!(dom.append_child(doc, node));
-    let batch = ParsedImageBatch::new(doc, &url::Url::parse("https://example.test/").unwrap());
-    let (old, _) = dom.bind_parsed_image(&batch, node, "old").unwrap().unwrap();
+    let batch = ParsedImageBatch::new(doc);
+    let base = std::sync::Arc::new(url::Url::parse("https://example.test/").unwrap());
+    let (old, _) = dom
+        .bind_parsed_image(&batch, node, &base, "old")
+        .unwrap()
+        .unwrap();
     let (current, _) = dom
-        .bind_parsed_image(&batch, node, "next")
+        .bind_parsed_image(&batch, node, &base, "next")
         .unwrap()
         .unwrap();
     let read = || decode(&mut fixture(ImageFormat::Png), &budget).unwrap();

@@ -60,6 +60,7 @@ pub(super) fn build_with_names(orig: &Request, names: &BTreeSet<String>) -> Requ
         origin: orig.origin.clone(),
         redirect: RedirectMode::Error,
         cache: crate::RequestCache::Default,
+        use_cors_preflight: false,
         credentials: CredentialsMode::Omit,
         mode: RequestMode::NoCors,
     }
@@ -77,6 +78,26 @@ mod tests {
             return None;
         }
         Some(value)
+    }
+
+    #[test]
+    fn request_preflight_options() {
+        let mut r = req_with(
+            "POST",
+            "https://api.other.com/",
+            "https://example.com/",
+            vec![],
+        );
+        r.use_cors_preflight = true;
+        r.body = Bytes::from_static(b"text");
+        let p = build_preflight_request(&r);
+        assert!(!p.use_cors_preflight);
+        assert!(p.body.is_empty());
+        assert_eq!(
+            header_value(&p.headers, "access-control-request-method").as_deref(),
+            Some("POST")
+        );
+        assert!(header_value(&p.headers, "access-control-request-headers").is_none());
     }
 
     #[test]
