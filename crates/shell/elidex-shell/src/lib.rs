@@ -78,7 +78,7 @@ mod screen_list;
 use elidex_plugin::{EngineMode, Size, Vector, ViewportOverflow};
 use elidex_render::DisplayList;
 use elidex_script_session::{HostDriver, ScriptContext, ScriptEngine, SessionCore};
-use elidex_style::resolve_styles_with_compat;
+use elidex_style::{resolve_styles_with_compat, StyleInputs};
 use elidex_text::FontDatabase;
 use screen::{FrameDuties, LayoutRun, Screen};
 use screen_list::BackgroundFrame;
@@ -139,18 +139,30 @@ fn resolve_with_mode(
     media: elidex_css::media::MediaEnvironment,
     engine_mode: EngineMode,
 ) -> ViewportOverflow {
-    if engine_mode.style_compat_policy().presentational_compat() {
-        let legacy_ua = legacy_ua_stylesheet();
-        resolve_styles_with_compat(
-            dom,
-            author_stylesheets,
-            &[legacy_ua],
-            &get_presentational_hints,
-            viewport,
-            media,
-            base,
-        )
-    } else {
+    let legacy_ua = [legacy_ua_stylesheet()];
+    let inputs = style_inputs(
+        author_stylesheets,
+        &legacy_ua,
+        base,
+        viewport,
+        media,
+        engine_mode,
+    );
+    resolve_styles_with_compat(dom, &inputs)
+}
+
+/// `legacy_ua` holds [`legacy_ua_stylesheet`]; only a compat mode uses it.
+fn style_inputs<'a>(
+    author_stylesheets: &'a [&'a Stylesheet],
+    legacy_ua: &'a [&'a Stylesheet],
+    base: Option<&'a url::Url>,
+    viewport: Size,
+    media: elidex_css::media::MediaEnvironment,
+    engine_mode: EngineMode,
+) -> StyleInputs<'a> {
+    let compat = engine_mode.style_compat_policy().presentational_compat();
+    StyleInputs {
+        author_stylesheets,
         // Core (BrowserCore/App): modern UA baseline only — no legacy UA sheet,
         // no presentational hints. This is the `elidex_style::resolve_styles`
         // surface with the caller's media environment. The modern baseline (core
@@ -158,15 +170,15 @@ fn resolve_with_mode(
         // the UA-sheet reclassification (#408), so dropping the legacy sheet drops
         // only obsolete-element rendering (strike/big/center) + presentational
         // hints — standard rendering (e.g. `<strong>` bold) survives in core.
-        resolve_styles_with_compat(
-            dom,
-            author_stylesheets,
-            &[],
-            &no_hints,
-            viewport,
-            media,
-            base,
-        )
+        extra_ua_sheets: if compat { legacy_ua } else { &[] },
+        hint_generator: if compat {
+            &get_presentational_hints
+        } else {
+            &no_hints
+        },
+        viewport,
+        media,
+        base,
     }
 }
 
@@ -257,7 +269,7 @@ pub struct PipelineResult {
     pub session: SessionCore,
     /// The JavaScript runtime (S5-6b flip: boa `JsRuntime` → VM `ElidexJsEngine`).
     pub runtime: ElidexJsEngine,
-    /// The font database (shared across navigations to avoid re-scanning).
+    /// Document shaping handle backed by shared font resources.
     pub font_db: Arc<FontDatabase>,
     /// The URL of the current page, if loaded from a URL.
     pub url: Option<url::Url>,
@@ -401,6 +413,13 @@ impl ScreenRead {
         }
     }
 
+    fn pay_boxes(&mut self, dom: &mut EcsDom, target: Entity) {
+        let document = self.screen.document;
+        if dom.world().satisfies::<&screen::BoxesOwed>(document) {
+            self.update_layout(dom, target);
+        }
+    }
+
     fn run_pass(&mut self, dom: &mut EcsDom, duties: FrameDuties) -> LayoutRun {
         let screen = &self.screen;
         let pass = screen.begin(dom, &mut self.animations, duties);
@@ -423,6 +442,42 @@ impl elidex_script_session::LayoutReader for ScreenRead {
     fn refresh(&mut self, dom: &mut EcsDom, target: Entity, property: &str) -> bool {
         self.update_layout(dom, target);
         elidex_layout::geometry_applies(dom, target, property)
+    }
+
+    fn style_path(
+        &mut self,
+        dom: &mut EcsDom,
+        target: Entity,
+    ) -> Option<Vec<(Entity, elidex_plugin::ComputedStyle)>> {
+        let document = self.screen.document;
+        let published = dom
+            .world()
+            .satisfies::<&elidex_plugin::ComputedStyle>(target);
+        if published {
+            if !dom.world().satisfies::<&screen::AnsweredByPath>(document) {
+                return None;
+            }
+            // A sample is written over the published style only.
+            if animation::has_effect(dom, target) {
+                self.pay_boxes(dom, target);
+                return None;
+            }
+        }
+        self.screen.base = elidex_dom_api::api_base_url(dom, document, &self.document_url);
+        let path = self.screen.style_path(dom, target);
+        if path.is_some() {
+            let _ = dom.world_mut().insert_one(document, screen::AnsweredByPath);
+            if !published {
+                let _ = dom.world_mut().insert_one(document, screen::BoxesOwed);
+            }
+        } else if !published {
+            self.update_layout(dom, target);
+        }
+        path
+    }
+
+    fn refresh_boxes(&mut self, dom: &mut EcsDom, target: Entity) {
+        self.pay_boxes(dom, target);
     }
 
     fn rendered_text(

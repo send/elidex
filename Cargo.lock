@@ -2008,6 +2008,7 @@ version = "0.1.0"
 dependencies = [
  "bytes",
  "crossbeam-channel",
+ "elidex-dom-api",
  "elidex-ecs",
  "elidex-html-parser",
  "elidex-net",
@@ -2056,6 +2057,7 @@ dependencies = [
  "crossbeam-channel",
  "cssparser",
  "num-bigint",
+ "percent-encoding",
  "url",
 ]
 

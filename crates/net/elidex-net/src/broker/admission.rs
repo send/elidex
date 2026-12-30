@@ -302,7 +302,9 @@ impl FetchSubscription {
                 self.events.reserve(id);
                 self.handle
                     .request_tx
-                    .send(BrokerRequest::Scheduled(id, request, start_by, None, image))
+                    .send(BrokerRequest::Scheduled(
+                        id, request, start_by, None, image, None,
+                    ))
                     .inspect_err(|_| self.events.withdraw(id))
             })
             .ok_or(SendFailed(id))?

@@ -274,6 +274,9 @@ pub(in crate::content) fn dispatch_click_in_pipeline(
         if event_type == "auxclick" {
             event.cancelable = false;
         }
+        if event_type == "click" {
+            elidex_form::click_dirties_checkedness(&mut pipeline.dom, hit.entity);
+        }
         event.payload = elidex_plugin::EventPayload::Mouse(mouse_init.clone());
         let prevented = pipeline.dispatch_event(&mut event);
         if event_type == "mousedown"
@@ -421,7 +424,7 @@ pub(in crate::content) fn handle_navigate<P: FnOnce() -> crate::PipelineResult>(
                 },
                 failure.unwrap_or(LoadFailure::NoResponse),
                 url.host_str(),
-                pipeline.font_db.clone(),
+                &pipeline.font_db,
                 input,
                 pipeline.registry.clone(),
                 pipeline.cookie_jar.clone(),

@@ -1,12 +1,9 @@
 //! Form control interaction: checkbox toggle, label click, and event dispatch.
 
-use elidex_ecs::ElementState as DomElementState;
 use elidex_ecs::Entity;
 use elidex_form::{FormControlKind, FormControlState};
 use elidex_plugin::{EventPayload, MouseEventInit};
 use elidex_script_session::{DispatchEvent, HostDriver};
-
-use crate::app::hover::update_element_state;
 
 use super::focus::set_focus;
 use super::ContentState;
@@ -17,26 +14,16 @@ use super::ContentState;
 /// HTML §4.10.19.5 requires disabled controls to suppress clicks queued on
 /// the user interaction task source. A disabled fieldset can also disable a control.
 pub(super) fn toggle_checkbox_if_needed(dom: &mut elidex_ecs::EcsDom, entity: Entity) -> bool {
-    let is_enabled_checkbox = dom
+    let checked = dom
         .world()
         .get::<&FormControlState>(entity)
-        .is_ok_and(|fcs| fcs.kind == FormControlKind::Checkbox && !fcs.disabled);
-
-    if !is_enabled_checkbox {
-        return false;
-    }
-
-    let new_checked = if let Ok(mut fcs) = dom.world_mut().get::<&mut FormControlState>(entity) {
-        fcs.checked = !fcs.checked;
-        fcs.checked
-    } else {
+        .ok()
+        .filter(|fcs| fcs.kind == FormControlKind::Checkbox && !fcs.disabled)
+        .map(|fcs| fcs.checked);
+    let Some(checked) = checked else {
         return false;
     };
-
-    // Sync ElementState CHECKED flag for CSS :checked matching.
-    update_element_state(dom, entity, |s| {
-        s.set(DomElementState::CHECKED, new_checked);
-    });
+    elidex_form::set_dirty_checkedness(dom, entity, !checked);
     true
 }
 
@@ -62,6 +49,9 @@ pub(super) fn handle_label_click(
 
     set_focus(&mut state.pipeline, target);
 
+    if !already_toggled {
+        elidex_form::click_dirties_checkedness(&mut state.pipeline.dom, target);
+    }
     // Dispatch a synthetic click event on the target control.
     let mut synthetic_click = DispatchEvent::new_composed("click", target);
     synthetic_click.payload = EventPayload::Mouse(MouseEventInit::default());
@@ -138,13 +128,18 @@ pub(super) fn handle_form_submit(state: &mut ContentState, target: Entity) {
     let Some(form_entity) = elidex_form::resolve_form_owner(&state.pipeline.dom, target) else {
         return;
     };
+    // §4.10.22.3 step 1.
+    if cannot_navigate(state, form_entity) {
+        return;
+    }
 
     // Dispatch the "submit" event on the form element.
     let mut submit_event = DispatchEvent::new("submit", form_entity);
     submit_event.cancelable = true;
     let prevented = state.pipeline.dispatch_event(&mut submit_event);
 
-    if prevented {
+    // §4.10.22.3 steps 5.8 and 5.9: a listener can have removed the form.
+    if prevented || cannot_navigate(state, form_entity) {
         return;
     }
 
@@ -181,6 +176,13 @@ pub(super) fn handle_form_submit(state: &mut ContentState, target: Entity) {
             }
         }
     }
+}
+
+/// Whether `form` cannot navigate (HTML §4.6.5): it is not connected, or not in the
+/// document that is shown.
+fn cannot_navigate(state: &ContentState, form: Entity) -> bool {
+    let pipeline = &state.pipeline;
+    !pipeline.dom.is_connected(form) || pipeline.dom.node_document(form) != Some(pipeline.document)
 }
 
 /// Navigate-branch submission (§4.10.22.3 steps 12+): resolve the action

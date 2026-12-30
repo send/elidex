@@ -122,7 +122,17 @@ fn rules(root: &str, body: &str, scale: f64) -> (ComputedStyle, ComputedStyle) {
     let size = Size::new(800., 600.);
     let mut media = MediaEnvironment::for_viewport(size, Medium::Screen);
     media.resolution_dppx = scale;
-    resolve_styles_with_compat(&mut dom, &[&sheet], &[], &no_hints, size, media, None);
+    resolve_styles_with_compat(
+        &mut dom,
+        &StyleInputs {
+            author_stylesheets: &[&sheet],
+            extra_ua_sheets: &[],
+            hint_generator: &no_hints,
+            viewport: size,
+            media,
+            base: None,
+        },
+    );
     (get_style(&dom, html), get_style(&dom, child))
 }
 
