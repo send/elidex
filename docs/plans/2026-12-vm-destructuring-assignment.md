@@ -48,7 +48,7 @@ code gate は D2b で 1 回だけ。D1 と D2a は PM が差分を読む。D1 �
 - 呼ぶ側は `compile_assignment` (`=`、複合、論理) と `compile_forin_left_binding`。`compile_member_assignment` は消える。
 - `for` の頭は値を先に得て、target を反復ごとに評価する (§14.7.5.7 step 8.g.ii.1)。member の時だけ値を隠れ local に置く: `SetLocal v; Pop; ref; GetLocal v; store; Pop`。識別子の頭は今のまま、pattern の頭は D2b まで「未対応」のまま。
 - **頭の検査**: parser/control_flow.rs の 2 か所は `validate_assign_target` を呼ぶ。検査は `=` と頭で 1 つになり、`eval` / `arguments` は括弧を通しても構文エラー (§14.7.5.1、§8.6.4)。
-- `this.#p` は今と同じ「未対応」の TypeError。`#11-vm-class-private-fields` が `emit_set` の `Private` の枝を書けば、代入・頭・pattern が同時に動く。`super.x` も同じで、3d が枝を足す。
+- `this.#p` は今と同じ「未対応」の TypeError。`#11-vm-class-private-fields` が `emit_set` の `Private` の枝を書けば、代入・頭・pattern が同時に動く。`super.x` も同じで、3d が枝を足す。 (更新: field は private fields の PR で動く。private setter は private methods の PR で動く。setter の無い private の名前への書きは、仕様どおり TypeError。)
 - **3m-S に残るもの**: `compile_update_expr` を `MemberRef` に載せることと、更新の括弧付きの target。更新の融合命令 (`Op::IncProp` など) は読みと書きで 1 命令なので、`Op::SetProp` / `Op::SetElem` を出す所は D1 の後 `emit_set` だけになる。行 0bb からは `(x) = 1`、`(x) += 1`、`(x) ??= 1` を外す (`(x)++` と `typeof (missingName)` は残る)。
 
 ### §1.2 木は 2 つ、lowering は 1 つ (D2a、D2b)
@@ -189,7 +189,7 @@ compile されない code の中の物は拒まれない: 後の同名の宣言�
 | A2 | `for (o.x of [1, 2])`、`for (o[k] in {a: 1})`、`for ((a) of c)`、`for await (o.x of c)` の最後の値は 2、`"a"`、最後の値。generator の `for (o[yield] of c)` は再開後の key に書く | §14.7.5.7 step 8.g.ii | 赤 |
 | A3 | `for (t('a')[k] of it(1, 2))`: `iter,next,a,K,a=1,next,a,K,a=2,next`。空の iterator なら target を評価しない | 同 8.f、8.g.ii.1。空は 8.e | 赤 |
 | A4 | A3 で base か setter が throw: `ret` 1 回、元の誤り。for-in は閉じない。for-await は閉じの await を待ち、`return()` が reject しても元の誤り | 同 8.i、§7.4.11、§7.4.15 step 4.d・5 | 赤 |
-| A5 | 括弧の無い代入・複合・論理の命令の列が base と同じ (論理は property の cache の番号だけ違ってよい)。`for (this.#p of c)`、`for (super.x of c)` は今の「未対応」の文言。空なら投げない | — | 対照 |
+| A5 | 括弧の無い代入・複合・論理の命令の列が base と同じ (論理は property の cache の番号だけ違ってよい)。`for (this.#p of c)`、`for (super.x of c)` は今の「未対応」の文言 (`#p` の field は private fields の PR から、setter は private methods の PR から動く)。空なら投げない | — | 対照 |
 | A6 | `for (eval of c)`、`for ((eval) of c)`、`for (arguments in o)`、`for await (eval of c)` は構文エラー | §14.7.5.1、§8.6.4 | 赤 |
 
 **D2a** (vm/tests/tests_destructuring_declaration.rs、NEW。どの行も宣言と引数の両方の形)
@@ -211,7 +211,7 @@ compile されない code の中の物は拒まれない: 後の同名の宣言�
 |---|---|---|---|
 | V1 | 交換 `[a, b] = [b, a]`。`let`、`var`、global、捕捉した変数、`o.x`、`o[k]`、`(a)`、入れ子、hole、`[...o.x] = a`、`[...(a)] = b`、`({...(o.x)} = src)`、`[...[a, b]] = c`、`({a: {b: [c]}} = o)`、`({0: a, 'b c': b, __proto__: p} = o)`、`({__proto__: a, '__proto__': b} = o)` の値。既定値は undefined で使い、null と 0 では評価もしない | §13.15.5.5、§13.15.5.6 | 赤 |
 | V2 | 式の値は右辺と同じ object。`[a] = [b] = c`、`x = ({a} = o)`、arrow の本体 `() => [a] = b`、`[` の中と `=` の後の改行 | §13.15.2 step 6 | 赤 |
-| V3 | `const` への書きは TypeError、TDZ と未宣言は ReferenceError、どれも `ret` 1 回。rest の `[...c] = it` は `c` が `const` でも未宣言でも `ret` 0 回。`next()`、getter、既定値、rest の写しが作った名前は未宣言のまま。`[this.#p] = a` は「未対応」で `ret` 1 回 | §6.2.5.6 | 赤 |
+| V3 | `const` への書きは TypeError、TDZ と未宣言は ReferenceError、どれも `ret` 1 回。rest の `[...c] = it` は `c` が `const` でも未宣言でも `ret` 0 回。`next()`、getter、既定値、rest の写しが作った名前は未宣言のまま。`[this.#p] = a` は「未対応」で `ret` 1 回 (`#p` の field は private fields の PR から、setter は private methods の PR から動く) | §6.2.5.6 | 赤 |
 | V3b | `#11-vm-const-assignment-runtime-throw` (#1072 で close) から受け取った組。代入 `[x] = [2]`、`({a: x} = {a: 2})`、`[...x] = [2]` を、`x` と同じ関数の中と、`x` を捕まえた closure の中 (1 段と 2 段) で書く。`const x = 1` なら TypeError で `x` は 1 のまま、`let x = 1` なら throw せず `x` は順に 2、2、`[2]`。今は `let` でも「未対応」の TypeError なので、`const` の行だけでは緑になってしまう。必ず `let` と組にする | §9.1.1.1.5 SetMutableBinding step 5 | `let` の行が赤 |
 | V4 | `({[j]: o.x, [k]: o.y, a: o.z, ...r} = src)`: `r` に 3 つとも無い。`[[o.x], o.y] = [[1], 2]`、`({a: {b: o.x}, c: o.y} = src)`、`[o[([q.x] = i2, 'k')], o.z] = i1` の値。400 個の member の target (入れ子を含む) を、普通の関数と、最後の値で中断する generator で書く | §13.15.5.3〜§13.15.5.6 | 赤 |
 | R1 | `({} = null)`、`({...r} = undefined)`、`({[f()]: a} = null)`、`({x: t('a').x} = null)`、`[t('a').x] = null`: TypeError、`f` も `t` も走らない。`({} = {})` と `({} = 1)` は通る (今の「未対応」の TypeError で緑にならないための組) | §13.15.5.2 step 1 | 赤 |
@@ -272,7 +272,7 @@ compile されない code の中の物は拒まれない: 後の同名の宣言�
 | `const {} = null`、`({} = undefined)` と組の `({} = {})`。行 Pa への辺 | D2a (P1) と D2b (R1)。辺は満たされている (`CloseCompletion` が着地済み、vm/dispatch_iter.rs) |
 | operand の根への辺 | どの子も待たない。setter と object の key の変換は今も根がある。§3.1 の 4 つだけが `#11-vm-operand-rooting-by-construction` |
 | `catch ({x})` / `catch ([a])` (K4) | branch vm-catch-pattern-parameter の PR (D1 より先) |
-| 既定値の無名関数の名前。primitive からの object の rest (`({...r} = 'ab')`) | `2026-12-vm-function-length-name.md` の PR 2。`#11-vm-object-spread-source-coercion` |
+| 既定値の無名関数の名前。primitive からの object の rest (`({...r} = 'ab')`) | `2026-12-vm-function-length-name.md` の PR 2。`#11-vm-object-spread-source-coercion` (closed, #1480) |
 | 書く前に現れた global の名前 | D2b が 1b-R の命令 (`Op::ResolveGlobal` / `Op::SetGlobalRef`) を段 1 と段 4 で使う (§2) |
 | parser が落とす不正な形 | `#11-vm-parser-early-error-completeness` (§1.5) |
 | 捕捉した変数の TDZ、private の書き、`super` の書き、import した束縛、括弧付きの更新 (`(x)++`) | `#11-vm-upvalue-tdz-check`、`#11-vm-class-private-fields`、3d、残る 2 つは `#11-vm-assignment-target-completeness` (更新は行 0bb) |

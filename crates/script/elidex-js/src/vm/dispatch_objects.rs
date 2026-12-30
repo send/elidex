@@ -216,29 +216,20 @@ impl VmInner {
     }
 
     /// Define a getter or setter accessor on the object at TOS (named key, `DefineGetter`/`DefineSetter`).
-    ///
-    /// PrivateMethodOrAccessorAdd (ECMA-262 §7.3.28) does not validate against
-    /// the object's properties.  Until private names have their own storage
-    /// (slice plan row 5), a private accessor stays a property under the bare
-    /// name, written without the public definition's checks.
     pub(crate) fn op_define_accessor(
         &mut self,
         name_id: super::value::StringId,
         is_getter: bool,
         flags: u8,
     ) -> Result<(), VmError> {
-        let (enumerable, private) = (flags & 1 != 0, flags & 2 != 0);
+        let enumerable = flags & 1 != 0;
         let closure = self.pop()?;
         let obj_val = self.peek()?;
         if let (JsValue::Object(obj_id), JsValue::Object(fn_id)) = (obj_val, closure) {
             let key = PropertyKey::String(name_id);
             self.set_function_name(fn_id, key, Some(accessor_prefix(is_getter)));
             let property = self.with_accessor_half(obj_id, key, fn_id, is_getter, enumerable);
-            if private {
-                self.write_own_property(obj_id, key, property)?;
-            } else {
-                self.define_own_property_or_throw(obj_id, key, property)?;
-            }
+            self.define_own_property_or_throw(obj_id, key, property)?;
         }
         Ok(())
     }
@@ -276,6 +267,15 @@ impl VmInner {
             .len()
             .checked_sub(2)
             .ok_or_else(|| VmError::internal("stack underflow on SetFunctionName"))?;
+        // The key of a private field is the name's cell, which is no property
+        // key: the function is named by the description (§10.2.9 step 3).
+        // This test is first, before `ToPropertyKey` would convert the cell.
+        if let JsValue::Object(cell) = self.stack[at] {
+            if let ObjectKind::PrivateName { description } = self.get_object(cell).kind {
+                self.set_function_name(function, PropertyKey::String(description), None);
+                return Ok(());
+            }
+        }
         let key = self.to_property_key(self.stack[at])?;
         self.set_function_name(function, key, None);
         Ok(())

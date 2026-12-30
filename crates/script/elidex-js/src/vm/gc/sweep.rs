@@ -9,6 +9,7 @@
 
 use super::super::frame::{Upvalue, UpvalueState};
 use super::super::ic;
+use super::super::private_elements::PrivateElements;
 use super::super::value::{JsValue, Object};
 use super::bit_get;
 use crate::bytecode::compiled::CompiledFunction;
@@ -18,6 +19,7 @@ use crate::bytecode::compiled::CompiledFunction;
 pub(super) fn sweep_objects(
     objects: &mut [Option<Object>],
     free_list: &mut Vec<u32>,
+    private_elements: &mut [Option<Box<PrivateElements>>],
     marks: &[u64],
 ) -> usize {
     free_list.clear();
@@ -25,6 +27,10 @@ pub(super) fn sweep_objects(
         let idx = i as u32;
         if slot.is_some() && !bit_get(marks, idx) {
             *slot = None;
+            // Before the id is used again.
+            if let Some(elements) = private_elements.get_mut(i) {
+                *elements = None;
+            }
             free_list.push(idx);
         } else if slot.is_none() {
             free_list.push(idx);

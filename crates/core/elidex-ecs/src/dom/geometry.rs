@@ -103,6 +103,11 @@ impl EcsDom {
             .then_some(ScreenGeometry { dom: self })
     }
 
+    /// Publish a screen pass that places the entire document.
+    pub fn screen_layout_pass<R>(&mut self, lay_out: impl FnOnce(&mut Self) -> R) -> R {
+        self.screen_layout_pass_with_limit(|dom| (lay_out(dom), None))
+    }
+
     /// The screen-layout bracket — the **only** path that can publish
     /// `CompletedScreen` (plan §2 single-publisher).
     ///
@@ -111,19 +116,31 @@ impl EcsDom {
     /// one production caller. `FragmentTree::publish_completed_screen` is `pub(crate)`,
     /// so no other crate can reach the phase's promoting edge at all — see that method
     /// for why this narrows rather than seals, and why a true seal is not reachable.
-    pub fn screen_layout_pass<R>(&mut self, lay_out: impl FnOnce(&mut Self) -> R) -> R {
+    ///
+    /// Return the entry space with the result only when the pass stopped for lack of space.
+    pub fn screen_layout_pass_with_limit<R>(
+        &mut self,
+        lay_out: impl FnOnce(&mut Self) -> (R, Option<usize>),
+    ) -> R {
         // Clearing the fragments is what makes the pass honest: an emptied store is
         // definitionally not a completed pass, so the phase is `Invalid` for the whole window
         // below.
         self.begin_layout_pass();
-        let result = lay_out(self);
+        let (result, partial_entry) = lay_out(self);
         self.sweep_output();
+        self.partial_screen_entry = partial_entry;
         self.fragment_tree.publish_completed_screen();
         result
     }
 }
 
 impl ScreenGeometry<'_> {
+    /// Entry space of this publication if layout stopped for lack of space.
+    #[must_use]
+    pub fn partial_entry(&self) -> Option<usize> {
+        self.dom.partial_screen_entry
+    }
+
     /// The projection primitive: an entity's box geometry as its sequence of box
     /// fragments, each carrying its `fragmentainer` id (plan-memo §1).
     ///
@@ -383,6 +400,19 @@ mod tests {
             0,
             "box-absent is empty WITHIN a valid view — not a gate failure"
         );
+    }
+
+    #[test]
+    fn partial_entry_belongs_to_one_publication() {
+        let mut dom = EcsDom::new();
+        dom.screen_layout_pass_with_limit(|_| ((), Some(0)));
+        let generation = dom.published_screen_generation().unwrap();
+        assert_eq!(dom.screen_geometry().unwrap().partial_entry(), Some(0));
+        dom.screen_layout_pass(|d| {
+            assert!(d.screen_geometry().is_none());
+        });
+        assert_ne!(dom.published_screen_generation().unwrap(), generation);
+        assert_eq!(dom.screen_geometry().unwrap().partial_entry(), None);
     }
 
     #[test]

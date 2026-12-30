@@ -23,6 +23,7 @@ mod host;
 
 use super::super::coroutine_types::SuspendedFrame;
 use super::super::frame::Upvalue;
+use super::super::private_elements::PrivateElements;
 #[cfg(feature = "engine")]
 use super::super::value::ObjectId;
 use super::super::value::{Object, ObjectKind, PropertyStorage, PropertyValue};
@@ -36,6 +37,7 @@ use super::{mark_frame, mark_object, mark_reaction_target, mark_upvalue, mark_va
 pub(super) fn trace_work_list(
     objects: &[Option<Object>],
     upvalues: &[Upvalue],
+    private_elements: &[Option<Box<PrivateElements>>],
     #[cfg(feature = "engine")] abort_signal_states: &std::collections::HashMap<
         ObjectId,
         super::super::host::abort::AbortSignalState,
@@ -272,6 +274,12 @@ pub(super) fn trace_work_list(
         // Property storage
         trace_storage(&obj.storage, obj_marks, work);
 
+        // Private elements: here, in the loop, because a value can lead to an
+        // object that has elements of its own.
+        if let Some(Some(elements)) = private_elements.get(obj_idx as usize) {
+            elements.trace(obj_marks, work);
+        }
+
         // ObjectKind — exhaustive, no wildcard
         match &obj.kind {
             ObjectKind::Array { store } => {
@@ -290,7 +298,9 @@ pub(super) fn trace_work_list(
                     mark_object(env.object_id(), obj_marks, work);
                 }
                 if let Some(elements) = &fo.instance_elements {
-                    mark_object(elements.initializer, obj_marks, work);
+                    for id in [elements.brand, elements.initializer].into_iter().flatten() {
+                        mark_object(id, obj_marks, work);
+                    }
                 }
             }
             ObjectKind::ThisEnvironment(record, constructor) => {
@@ -568,6 +578,8 @@ pub(super) fn trace_work_list(
             ObjectKind::PlatformObject(_) => {}
             // No ObjectId references — only StringId / scalar fields.
             ObjectKind::Ordinary
+            // A private name's description is a pooled string.
+            | ObjectKind::PrivateName { .. }
             | ObjectKind::NativeFunction(_)
             | ObjectKind::RegExp { .. }
             | ObjectKind::Error

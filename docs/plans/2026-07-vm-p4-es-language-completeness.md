@@ -101,7 +101,7 @@ it there — and it is given an owner of its own, a terminal row, a [§8](2026-0
 triple. That is already the disposition of the children the derivation of umbrella **M** mints, those the derivation of umbrella **R** mints, those `#11-vm-atomics-global`'s mints and
 those `#11-vm-typed-array-family-layering-and-gate`'s mints; until now it was reached once per defect instead of
 stated once, which is why [§5](2026-07-vm-p4-slice-plan.md) grew a row every round while the class it was derived for did not.
-`#11-vm-object-spread-source-coercion` and `#11-vm-arrow-lexical-new-target` already have such a
+`#11-vm-object-spread-source-coercion` (closed, #1480) and `#11-vm-arrow-lexical-new-target` already have such a
 slot, so their [§5](2026-07-vm-p4-slice-plan.md) rows are rewritten below as pointers to it and nothing they measured is lost.
 
 The document keeps its name. The scope statement above is what bounds the program; a title never

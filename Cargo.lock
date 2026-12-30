@@ -1901,6 +1901,7 @@ dependencies = [
  "elidex-script-element",
  "elidex-script-session",
  "elidex-serialized-value",
+ "elidex-stack",
  "elidex-storage-core",
  "elidex-wasm-runtime",
  "elidex-web-canvas",
@@ -1908,7 +1909,6 @@ dependencies = [
  "getrandom 0.4.4",
  "hashbrown 0.17.2",
  "icu_properties",
- "libc",
  "num-bigint",
  "num-traits",
  "regress",
@@ -1934,6 +1934,7 @@ dependencies = [
  "elidex-layout-table",
  "elidex-plugin",
  "elidex-shaping",
+ "elidex-stack",
  "elidex-style",
  "elidex-text",
 ]
@@ -1946,6 +1947,7 @@ dependencies = [
  "elidex-form",
  "elidex-plugin",
  "elidex-shaping",
+ "elidex-stack",
  "elidex-text",
 ]
 
@@ -2177,6 +2179,7 @@ dependencies = [
  "elidex-sandbox",
  "elidex-script-session",
  "elidex-shaping",
+ "elidex-stack",
  "elidex-storage-core",
  "elidex-style",
  "elidex-text",
@@ -2189,6 +2192,14 @@ dependencies = [
  "uuid",
  "wgpu",
  "winit",
+]
+
+[[package]]
+name = "elidex-stack"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

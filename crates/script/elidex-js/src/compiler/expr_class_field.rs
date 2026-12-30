@@ -3,7 +3,7 @@
 //!
 //! A computed key is evaluated once, where its element is defined in the
 //! first walk of the class body, and waits in a hidden local of the enclosing
-//! function.  The public instance fields are defined by one function, which
+//! function.  The instance fields are defined by one function, which
 //! the constructor records with their computed keys.  A static field is
 //! defined in the second walk: one with an initializer by calling the
 //! initializer's own function with the class as the receiver, one without in
@@ -20,7 +20,7 @@ use super::expr::{compile_expr, compile_property_key};
 use super::expr_assign::emit_type_error;
 use super::expr_class::compile_class;
 use super::expr_function::{find_func_scope_for_span, initialize_var_slots, parameter_count};
-use super::expr_member::peel_paren;
+use super::expr_member::{compile_private_name, peel_paren};
 use super::function::FunctionCompiler;
 use super::legacy::Lowering;
 use super::resolve::FunctionScope;
@@ -58,21 +58,17 @@ pub(super) enum Field<'a> {
         key: &'a PropertyKey,
         key_slot: Option<u16>,
     },
-    /// The value stays an ordinary property named after the private name
-    /// without its `#` until private names are implemented.
+    /// The name's cell is the key, loaded where the field is defined.
     Private(crate::atom::Atom),
 }
 
-/// Record the public instance fields on the class at TOS (ECMA-262 §15.7.14
+/// Record the instance fields on the class at TOS (ECMA-262 §15.7.14
 /// step 30): one function that defines them all, and their computed keys, its
 /// arguments.  `key_slots` holds each member's hidden local.  Emits nothing for
 /// a class without one.  Stack: `[ctor]` → `[ctor]`.
 ///
 /// The keys are arguments because an upvalue reads a hidden local as long as
 /// the enclosing frame lives, and a loop reuses the local for its next class.
-///
-/// A private field is not defined, nor its initializer run: conformance
-/// defect (`#11-step9-class-extras`).
 pub(super) fn set_instance_elements(
     fc: &mut FunctionCompiler,
     prog: &Program,
@@ -84,23 +80,29 @@ pub(super) fn set_instance_elements(
     let mut fields = Vec::new();
     let mut waiting_keys = Vec::new();
     for (member, waiting) in class.body.iter().zip(key_slots) {
-        let ClassMemberKind::Property {
-            key,
-            value,
-            is_static: false,
-            ..
-        } = &member.kind
-        else {
-            continue;
-        };
-        let key_slot = match waiting {
-            Some(slot) => {
-                waiting_keys.push(*slot);
-                Some(parameter_count(waiting_keys.len() - 1)?)
+        match &member.kind {
+            ClassMemberKind::Property {
+                key,
+                value,
+                is_static: false,
+                ..
+            } => {
+                let key_slot = match waiting {
+                    Some(slot) => {
+                        waiting_keys.push(*slot);
+                        Some(parameter_count(waiting_keys.len() - 1)?)
+                    }
+                    None => None,
+                };
+                fields.push((Field::Public { key, key_slot }, *value));
             }
-            None => None,
-        };
-        fields.push((Field::Public { key, key_slot }, *value));
+            ClassMemberKind::PrivateField {
+                name,
+                value,
+                is_static: false,
+            } => fields.push((Field::Private(*name), *value)),
+            _ => {}
+        }
     }
     if fields.is_empty() {
         return Ok(());
@@ -186,18 +188,19 @@ fn define_field(
     field: &Field<'_>,
     value: Option<NodeId<Expr>>,
 ) -> Result<(), CompileError> {
-    push_key(fc, prog, analysis, func_scopes, field)?; //  [obj key] ([obj] if private)
+    push_key(fc, prog, analysis, func_scopes, field)?; //  [obj key]
     if let Some(value) = value {
-        compile_field_value(fc, prog, analysis, func_scopes, field, value)?;
+        compile_field_value(fc, prog, analysis, func_scopes, value)?;
     } else {
         // Step 4.a: no initializer, the value is undefined.
         fc.emit(Op::PushUndefined);
     } //                                                   [obj key value]
-    emit_definition(fc, prog, field) //                    [obj]
+    emit_definition(fc, field); //                         [obj]
+    Ok(())
 }
 
-/// Push a field's key: from its local if computed, else the
-/// literal (a numeric literal is converted where it is used).
+/// Push a field's key: from its local if computed, the literal (a numeric
+/// literal is converted where it is used), or the cell of a private name.
 fn push_key(
     fc: &mut FunctionCompiler,
     prog: &Program,
@@ -215,63 +218,37 @@ fn push_key(
                 fc.emit_u32(Op::PushConst, idx);
             }
         }
-        // The private name is the operand of its definition instead.
-        Field::Private(_) => {}
+        Field::Private(name) => compile_private_name(fc, prog, analysis, func_scopes, *name)?,
     }
     Ok(())
 }
 
 /// Define the field on the object under its key and value: `[obj key value
-/// -- obj]` for a public field, `[obj value -- obj]` for a private one,
-/// whose name is the operand (`push_key` pushes nothing for it).
+/// -- obj]`.
 ///
 /// PrivateFieldAdd (ECMA-262 §7.3.27) does not depend on the object being
 /// extensible, so a private field does not go through the public
-/// definition's checks.  Until private names have their own storage (slice
-/// plan row 5), its value stays a named property under the bare name,
-/// defined as before.
-fn emit_definition(
-    fc: &mut FunctionCompiler,
-    prog: &Program,
-    field: &Field<'_>,
-) -> Result<(), CompileError> {
-    match field {
-        Field::Private(name) => {
-            let idx = fc.add_name_u16(prog.interner.get(*name))?;
-            fc.emit_u32(Op::DefineProperty, idx);
-        }
-        Field::Public { .. } => fc.emit(Op::DefineField),
-    }
-    Ok(())
+/// definition's checks.
+fn emit_definition(fc: &mut FunctionCompiler, field: &Field<'_>) {
+    fc.emit(match field {
+        Field::Private(_) => Op::DefinePrivateField,
+        Field::Public { .. } => Op::DefineField,
+    });
 }
 
-/// Compile a field's initializer.  Stack: `[key]` → `[key value]` for a public
-/// field, `[]` → `[value]` for a private one.
+/// Compile a field's initializer.  Stack: `[key]` → `[key value]`.  The key of
+/// a private field is the name's cell, where `Op::SetFunctionName` finds the
+/// description that names an anonymous function (ECMA-262 §10.2.9 step 3).
 fn compile_field_value(
     fc: &mut FunctionCompiler,
     prog: &Program,
     analysis: &ScopeAnalysis,
     func_scopes: &mut [FunctionScope],
-    field: &Field<'_>,
     value: NodeId<Expr>,
 ) -> Result<(), CompileError> {
-    let anonymous = anonymous_definition(prog, value);
-    // §10.2.9 SetFunctionName step 3: a private name names a function after
-    // its description, `#` included.  The property key stays the bare name,
-    // so the description goes above it while the value is named.
-    let private_description = match (field, anonymous) {
-        (Field::Private(name), Some(_)) => {
-            let mut description = vec![u16::from(b'#')];
-            description.extend_from_slice(prog.interner.get(*name));
-            let idx = fc.add_name_u16(&description)?;
-            fc.emit_u32(Op::PushConst, idx); //            [key description]
-            true
-        }
-        _ => false,
-    };
     // §10.2.1.3 EvaluateBody of an Initializer, step 3.a: NamedEvaluation
     // (§8.4.5) of an anonymous function definition.
-    match anonymous {
+    match anonymous_definition(prog, value) {
         Some(AnonymousDefinition::Class(class)) => {
             compile_class(fc, prog, analysis, func_scopes, class, true)?;
         }
@@ -281,9 +258,6 @@ fn compile_field_value(
         }
         None => compile_expr(fc, prog, analysis, func_scopes, value)?,
     } //                                                   [key value]
-    if private_description {
-        fc.emit_u8(Op::PopUnder, 1);
-    }
     Ok(())
 }
 
