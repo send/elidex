@@ -40,7 +40,7 @@ impl DomApiHandler for RenderedText {
     ) -> Result<JsValue, DomApiError> {
         if matches!(self, Self::Get) {
             let text = session
-                .rendered_text(dom, this)
+                .rendered_text(dom, this)?
                 .map_or_else(|| super::collect_text_content(this, dom), get_text);
             return Ok(JsValue::String(text));
         }

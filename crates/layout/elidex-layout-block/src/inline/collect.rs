@@ -8,7 +8,6 @@ use elidex_text::apply_text_transform;
 use super::line_start::{settle_line_starts, store_ancestor, Level};
 use super::whitespace::{collapse_inline_whitespace, collapses_away};
 use super::{InlineItem, StyledRun};
-use crate::MAX_LAYOUT_DEPTH;
 
 /// CSS Display 3 §2.5. Flattening can leave Text directly under a box whose
 /// style it does not inherit. Only a boxless parent supplies a missing
@@ -226,7 +225,7 @@ pub(crate) fn makes_line_box(
 /// Inline elements use their own style for their children. `display: none`
 /// elements are skipped. Atomic inline-level boxes (`inline-block`, `inline-flex`, etc.)
 /// produce placeholder items — they are laid out separately and placed as
-/// atomic units in the inline flow. Recursion stops at [`MAX_LAYOUT_DEPTH`].
+/// atomic units in the inline flow. Recursion stops at [`crate::MAX_LAYOUT_DEPTH`].
 ///
 /// Also reports the **candidate-key set** for staleness reconciliation: a superset
 /// of every entity that could carry an `InlineFlow` for this IFC in any pass = the
@@ -374,7 +373,7 @@ fn collect_inline_items_inner(
     since: &mut Level,
     track_source: bool,
 ) {
-    if depth >= MAX_LAYOUT_DEPTH {
+    if crate::limit::reached(depth) {
         return;
     }
     for &child in children {

@@ -8,7 +8,7 @@ use elidex_ecs::{EcsDom, Entity};
 use crate::event_queue::{EventQueue, QueuedEvent};
 use crate::identity_map::IdentityMap;
 use crate::mutation::{apply_mutation, Mutation, MutationRecord};
-use crate::types::{ComponentKind, JsObjectRef, ReadyState};
+use crate::types::{ComponentKind, DomApiError, JsObjectRef, ReadyState};
 
 /// Synchronous DOM effects, matched before the next operation can change ancestry.
 /// A Wasm host that permits JS reentry (#11-wasm-user-import-host-fn-builder)
@@ -132,28 +132,45 @@ pub trait LayoutReader: std::fmt::Debug + Send + Sync {
     /// Publish current screen geometry and report whether `property` applies to the target's
     /// box (`width`: CSS 2 §10.2; `transform-origin`: CSS Transforms 1 §4), which decides
     /// whether its resolved value is the used value (CSSOM §9).
-    fn refresh(&mut self, dom: &mut EcsDom, target: Entity, property: &str) -> bool;
+    ///
+    /// # Errors
+    /// Returns the renderer's error if the synchronous read cannot proceed.
+    fn refresh(
+        &mut self,
+        dom: &mut EcsDom,
+        target: Entity,
+        property: &str,
+    ) -> Result<bool, DomApiError>;
 
     /// The styles from the document down to `target`, an element of its flat tree, `target`
     /// last, where the published style does not answer for a value that no box decides:
     /// `target` has none yet, or script has been given such an answer since the last frame.
     /// `None` where the published style answers. Publishes nothing.
+    ///
+    /// # Errors
+    /// Returns the renderer’s error if a required synchronous layout cannot proceed.
     fn style_path(
         &mut self,
         dom: &mut EcsDom,
         target: Entity,
-    ) -> Option<Vec<(Entity, elidex_plugin::ComputedStyle)>>;
+    ) -> Result<Option<Vec<(Entity, elidex_plugin::ComputedStyle)>>, DomApiError>;
 
     /// Before a read of boxes: publish a pass where [`Self::style_path`] has answered for an
     /// element that no pass has laid out.
-    fn refresh_boxes(&mut self, dom: &mut EcsDom, target: Entity);
+    ///
+    /// # Errors
+    /// Returns the renderer’s error if a required synchronous layout cannot proceed.
+    fn refresh_boxes(&mut self, dom: &mut EcsDom, target: Entity) -> Result<(), DomApiError>;
 
     /// Refresh screen layout and collect HTML §3.2.7 text for a rendered target.
+    ///
+    /// # Errors
+    /// Returns the renderer's error if the synchronous read cannot proceed.
     fn rendered_text(
         &mut self,
         dom: &mut EcsDom,
         target: Entity,
-    ) -> Option<Vec<elidex_plugin::RenderedTextItem>>;
+    ) -> Result<Option<Vec<elidex_plugin::RenderedTextItem>>, DomApiError>;
 }
 
 impl SessionCore {
@@ -177,39 +194,59 @@ impl SessionCore {
 
     /// Whether `property` applies to the target's box ([`LayoutReader::refresh`]); `None`
     /// when there is no renderer, which can only expose computed values.
+    ///
+    /// # Errors
+    /// Returns the renderer's error if the synchronous read cannot proceed.
     pub fn refresh_layout(
         &mut self,
         dom: &mut EcsDom,
         target: Entity,
         property: &str,
-    ) -> Option<bool> {
-        Some(self.layout_reader.as_mut()?.refresh(dom, target, property))
+    ) -> Result<Option<bool>, DomApiError> {
+        self.layout_reader
+            .as_mut()
+            .map(|reader| reader.refresh(dom, target, property))
+            .transpose()
     }
 
     /// [`LayoutReader::style_path`]; `None` also without a renderer.
+    ///
+    /// # Errors
+    /// Returns the renderer’s error if a required synchronous layout cannot proceed.
     pub fn style_path(
         &mut self,
         dom: &mut EcsDom,
         target: Entity,
-    ) -> Option<Vec<(Entity, elidex_plugin::ComputedStyle)>> {
-        self.layout_reader.as_mut()?.style_path(dom, target)
+    ) -> Result<Option<Vec<(Entity, elidex_plugin::ComputedStyle)>>, DomApiError> {
+        self.layout_reader
+            .as_mut()
+            .map_or(Ok(None), |reader| reader.style_path(dom, target))
     }
 
     /// [`LayoutReader::refresh_boxes`]. Every member that reads a box calls it first.
-    pub fn refresh_boxes(&mut self, dom: &mut EcsDom, target: Entity) {
+    ///
+    /// # Errors
+    /// Returns the renderer’s error if a required synchronous layout cannot proceed.
+    pub fn refresh_boxes(&mut self, dom: &mut EcsDom, target: Entity) -> Result<(), DomApiError> {
         if let Some(reader) = self.layout_reader.as_mut() {
-            reader.refresh_boxes(dom, target);
+            reader.refresh_boxes(dom, target)?;
         }
+        Ok(())
     }
 
     /// HTML §3.2.7. Without a renderer or a rendered target the caller
     /// falls back to descendant text content.
+    ///
+    /// # Errors
+    /// Returns the renderer's error if the synchronous read cannot proceed.
     pub fn rendered_text(
         &mut self,
         dom: &mut EcsDom,
         target: Entity,
-    ) -> Option<Vec<elidex_plugin::RenderedTextItem>> {
-        self.layout_reader.as_mut()?.rendered_text(dom, target)
+    ) -> Result<Option<Vec<elidex_plugin::RenderedTextItem>>, DomApiError> {
+        self.layout_reader
+            .as_mut()
+            .map_or(Ok(None), |reader| reader.rendered_text(dom, target))
     }
 
     /// Read delivered visibility for the receiver Document (HTML §6.2).
