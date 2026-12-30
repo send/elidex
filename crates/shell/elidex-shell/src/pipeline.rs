@@ -98,6 +98,24 @@ pub struct PreEvalFrameState {
     pub srcdoc_referrer_source: Option<url::Url>,
 }
 
+fn document_fonts(fonts: &FontDatabase, depth: Option<usize>) -> Arc<FontDatabase> {
+    Arc::new(match depth {
+        None | Some(0) => fonts.for_top_level_document(),
+        Some(_) => fonts.for_document(),
+    })
+}
+
+#[test]
+fn document_font_limits() {
+    let fonts = FontDatabase::system();
+    for (depth, mib) in [(None, 16), (Some(0), 16), (Some(1), 4), (Some(2), 4)] {
+        assert_eq!(
+            document_fonts(fonts, depth).shaping_limit(),
+            Some(mib * 1024 * 1024)
+        );
+    }
+}
+
 /// Flush pending DOM mutations, then deliver the resulting records to the
 /// engine (CE reactions + `MutationObserver` delivery) and drain what their
 /// callbacks left — S5-6b §4.3.1 CE-loop dissolve.
@@ -577,7 +595,7 @@ pub fn build_pipeline_interactive(html: &str, css: &str) -> PipelineResult {
         document,
         session,
         runtime,
-        font_db: Arc::new(font_db.for_document()),
+        font_db: Arc::new(font_db.for_top_level_document()),
         url: None,
         redirected: false,
         network_handle,
@@ -685,7 +703,7 @@ pub(crate) fn build_pipeline_interactive_with_network(
         document,
         session,
         runtime,
-        font_db: Arc::new(font_db.for_document()),
+        font_db: Arc::new(font_db.for_top_level_document()),
         url: None,
         redirected: false,
         network_handle,
@@ -775,6 +793,7 @@ pub(crate) fn build_pipeline_interactive_shared(
     // Shell-owned frame config (no VM getter — B19): capture off `pre_eval_state`
     // before it is moved into the builder, to seed the `PipelineResult` fields the
     // OOP `Navigate` rebuild reads back.
+    let document_fonts = document_fonts(font_db, pre_eval_state.as_ref().map(|s| s.iframe_depth));
     let (credentialless, referrer) = pre_eval_state
         .as_ref()
         .map_or((false, None), |s| (s.credentialless, s.referrer.clone()));
@@ -808,7 +827,7 @@ pub(crate) fn build_pipeline_interactive_shared(
         document,
         session,
         runtime,
-        font_db: Arc::new(font_db.for_document()),
+        font_db: document_fonts,
         url,
         redirected: false,
         network_handle,
@@ -884,6 +903,7 @@ pub(crate) fn build_pipeline_from_loaded_for_activation(
     // Shell-owned frame config (no VM getter — B19): capture off `pre_eval_state`
     // before it is moved into the builder, to seed the `PipelineResult` fields the
     // OOP `Navigate` rebuild reads back.
+    let document_fonts = document_fonts(font_db, pre_eval_state.as_ref().map(|s| s.iframe_depth));
     let (credentialless, referrer) = pre_eval_state
         .as_ref()
         .map_or((false, None), |s| (s.credentialless, s.referrer.clone()));
@@ -915,7 +935,7 @@ pub(crate) fn build_pipeline_from_loaded_for_activation(
         document,
         session,
         runtime,
-        font_db: Arc::new(font_db.for_document()),
+        font_db: document_fonts,
         url: Some(url),
         redirected,
         network_handle,

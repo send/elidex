@@ -1,6 +1,8 @@
 use super::*;
 use crate::{shape_text, FontStyle};
 
+const LIMIT: usize = 4 * 1024 * 1024;
+
 fn fixture() -> (FontDatabase, FontId) {
     let data = include_bytes!("../../../tests/fixtures/latin.ttf");
     let kana = include_bytes!("../../../tests/fixtures/kana.ttf");
@@ -103,7 +105,7 @@ fn exact_inputs_and_owned_results() {
 fn simultaneous_misses_charge_once() {
     let (_, id) = fixture();
     let key = sample(id);
-    let memo = Memo::default();
+    let memo = Memo::new(LIMIT);
     let barrier = std::sync::Barrier::new(2);
     std::thread::scope(|scope| {
         for _ in 0..2 {
@@ -118,7 +120,7 @@ fn simultaneous_misses_charge_once() {
     });
     assert_eq!(
         memo.table.lock().unwrap().as_ref().unwrap().bytes,
-        ARRAY + key.charge(0).unwrap()
+        INITIAL_BYTES + key.charge(0).unwrap()
     );
     assert!(memo
         .get_or_shape(key, || panic!("already computed"))
@@ -140,56 +142,149 @@ fn simultaneous_misses_charge_once() {
 }
 
 #[test]
-fn replacement_at_the_byte_limit() {
+fn collisions_survive_growth_and_wraparound() {
     let (_, id) = fixture();
-    let key = sample(id);
-    let make = |text: &str| {
-        let k = Key { text, ..key };
-        Arc::new(Entry {
-            id,
-            size: k.size,
-            text: text.into(),
-            vertical: false,
-            context: None,
-            glyphs: Box::default(),
-            total: 1.,
-            charge: k.charge(0).unwrap(),
-        })
-    };
-    let entry = make("A");
-    let longer = make("BB");
-    let third = make("CCC");
     let mut table = Table::default();
-    let home = SLOTS - 1;
-    drop(table.insert(home, Stored::Span(entry.clone()), LIMIT));
-    for i in 1..PROBES {
-        let name = i.to_string();
-        let family = Family {
-            charge: size_of::<Family>() + name.len(),
-            name: name.into(),
-            weight: 400,
-            style: FontStyle::Normal,
-            selected: None,
-        };
-        drop(table.insert(home, Stored::Family(Box::new(family)), LIMIT));
+    let hash = u64::MAX;
+    let k = sample(id);
+    let entry = Arc::new(Entry {
+        id,
+        size: k.size,
+        text: k.text.into(),
+        vertical: false,
+        context: None,
+        glyphs: Box::default(),
+        total: 1.,
+        charge: k.charge(0).unwrap(),
+    });
+    drop(table.insert(hash, Stored::Span(entry.clone()), LIMIT));
+    for weight in 1..40 {
+        drop(table.insert(hash, family_entry(weight), LIMIT));
     }
-    assert!(table.find(home, Lookup::Span(longer.key())).is_none());
-    let limit = table.bytes - entry.charge + longer.charge;
-    let (old, cleared) = table.insert(home, Stored::Span(longer.clone()), limit);
-    assert!(matches!(old, Some(Stored::Span(e)) if Arc::ptr_eq(&e, &entry)));
-    assert!(cleared.is_empty());
-    assert_eq!(table.bytes, limit);
-    let name = Lookup::Family("1", 400, FontStyle::Normal);
-    assert!(table.find(home, name).is_some());
-    // A displaced insertion exceeds the budget by one byte. Its new
-    // home must remain reachable after the whole table is cleared.
-    let (_, cleared) = table.insert(0, Stored::Span(third.clone()), limit + third.charge - 1);
-    assert_eq!(table.bytes, ARRAY + third.charge);
-    assert!(table.find(home, name).is_none());
-    assert!(table.find(home, Lookup::Span(longer.key())).is_none());
-    assert!(table.find(0, Lookup::Span(third.key())).is_some());
-    assert!(matches!(&cleared[home], Some(Stored::Span(e)) if Arc::ptr_eq(e, &longer)));
-    assert_eq!(entry.text.as_ref(), "A");
+    assert_eq!(table.len, 40);
+    assert_eq!(table.slots.len(), 64);
+    assert!(table.find(hash, Lookup::Span(k)).is_some());
+    for weight in 1..40 {
+        assert!(table
+            .find(hash, Lookup::Family("A", weight, FontStyle::Normal))
+            .is_some());
+    }
+    assert_eq!(
+        table.bytes,
+        64 * size_of::<Slot>() + entry.charge + 39 * family_entry(1).charge()
+    );
+}
+
+fn family_entry(weight: u16) -> Stored {
+    Stored::Family(Box::new(Family {
+        charge: size_of::<Family>() + 1,
+        name: "A".into(),
+        weight,
+        style: FontStyle::Normal,
+        selected: None,
+    }))
+}
+
+#[test]
+fn growth_and_insert_at_the_byte_limit() {
+    let charge = family_entry(1).charge();
+    for (count, array) in [(2, INITIAL_BYTES), (7, 2 * INITIAL_BYTES)] {
+        for short in [0, 1] {
+            let limit = array + count * charge - short;
+            let mut table = Table::default();
+            for i in 1..=u16::try_from(count).unwrap() {
+                drop(table.insert(15, family_entry(i), limit));
+                assert!(table.bytes <= limit);
+            }
+            let last = u16::try_from(count).unwrap();
+            assert!(table
+                .find(15, Lookup::Family("A", last, FontStyle::Normal))
+                .is_some());
+            if short == 0 {
+                assert_eq!(table.bytes, limit);
+                assert_eq!(table.len, count);
+            } else {
+                assert_eq!(table.bytes, INITIAL_BYTES + charge);
+                assert_eq!(table.len, 1);
+                assert!(table
+                    .find(15, Lookup::Family("A", 1, FontStyle::Normal))
+                    .is_none());
+            }
+        }
+    }
+}
+
+#[test]
+fn late_writer_rechecks_current_capacity_before_charging() {
+    let memo = Memo::new(2 * INITIAL_BYTES + 12 * family_entry(1).charge());
+    let select = |weight| memo.family("A", weight, FontStyle::Normal, || None);
+    for weight in 1..=6 {
+        select(weight);
+    }
+    let barrier = std::sync::Barrier::new(2);
+    std::thread::scope(|scope| {
+        let late = scope.spawn(|| {
+            memo.family("A", 7, FontStyle::Normal, || {
+                barrier.wait();
+                barrier.wait();
+                None
+            })
+        });
+        barrier.wait();
+        for weight in 7..=12 {
+            select(weight);
+        }
+        barrier.wait();
+        assert_eq!(late.join().unwrap(), None);
+    });
+    let guard = memo.table.lock().unwrap();
+    let table = guard.as_ref().unwrap();
+    assert_eq!(table.len, 12);
+    assert_eq!(table.bytes, memo.limit);
+    assert_eq!(table.slots.len(), 16);
+}
+
+#[test]
+fn empty_and_short_documents() {
+    let (db, id) = fixture();
+    let frame = db.for_document();
+    let memo = frame.shapes.as_ref().unwrap();
+    assert_eq!(memo.limit, LIMIT);
+    assert_eq!(db.for_top_level_document().shapes.unwrap().limit, 4 * LIMIT);
+    let used = || memo.table.lock().unwrap().as_ref().unwrap().bytes;
+    assert_eq!(used(), 0);
+    assert_eq!(frame.query(&["serif"], 400, FontStyle::Normal), Some(id));
+    let text = shape_text(&frame, id, 12., "A").unwrap();
+    assert_eq!(
+        used(),
+        INITIAL_BYTES
+            + size_of::<Family>()
+            + "serif".len()
+            + sample(id).charge(text.glyphs.len()).unwrap()
+    );
+    println!(
+        "memo={} empty=0 initial={} short={}",
+        size_of::<Memo>(),
+        INITIAL_BYTES,
+        used()
+    );
+}
+
+#[test]
+fn repeated_overflow_preserves_output_and_resumes() {
+    let (db, id) = fixture();
+    let mut frame = db.for_document();
+    let first = shape_text(&db, id, 12., "A").unwrap();
+    frame.shapes = Some(Memo::new(
+        INITIAL_BYTES + sample(id).charge(first.glyphs.len()).unwrap(),
+    ));
+    for size in [12., 13., 12., 12.] {
+        assert_eq!(
+            shape_text(&db, id, size, "A"),
+            shape_text(&frame, id, size, "A")
+        );
+    }
+    assert_eq!(frame.shaping_hits(), 1);
 }
 
 #[test]
@@ -332,7 +427,7 @@ fn family_results_belong_to_the_rendering_owner() {
                 if name == "serif" {
                     0
                 } else {
-                    ARRAY + size_of::<Family>() + "serif".len()
+                    INITIAL_BYTES + size_of::<Family>() + "serif".len()
                 }
             );
             assert_eq!(owner.query(&[name], 400, normal), expected);
@@ -343,7 +438,7 @@ fn family_results_belong_to_the_rendering_owner() {
         }
     }
     let memo = a.shapes.as_ref().unwrap();
-    let huge = "x".repeat(LIMIT - ARRAY - size_of::<Family>());
+    let huge = "x".repeat(LIMIT - INITIAL_BYTES - size_of::<Family>());
     let too_long = format!("{huge}x");
     assert_eq!(memo.family(&too_long, 400, normal, || None), None);
     assert_eq!(memo.family("serif", 400, normal, || panic!()), Some(id));
@@ -365,7 +460,7 @@ fn family_results_belong_to_the_rendering_owner() {
 
 #[test]
 fn simultaneous_family_selections() {
-    let memo = Memo::default();
+    let memo = Memo::new(LIMIT);
     let barrier = std::sync::Barrier::new(2);
     std::thread::scope(|scope| {
         for _ in 0..2 {
@@ -379,15 +474,18 @@ fn simultaneous_family_selections() {
     });
     let guard = memo.table.lock().unwrap();
     let table = guard.as_ref().unwrap();
-    assert_eq!(table.bytes, ARRAY + size_of::<Family>() + "missing".len());
     assert_eq!(
         table.bytes,
-        ARRAY
+        INITIAL_BYTES + size_of::<Family>() + "missing".len()
+    );
+    assert_eq!(
+        table.bytes,
+        INITIAL_BYTES
             + table
                 .slots
                 .iter()
                 .flatten()
-                .map(Stored::charge)
+                .map(|b| b.entry.charge())
                 .sum::<usize>()
     );
 }
