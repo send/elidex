@@ -33,6 +33,7 @@ mod grid_alignment;
 mod grid_block_size;
 mod intrinsic_pr1;
 mod known_height;
+mod max_content;
 mod multicol_columns;
 mod multicol_fit;
 mod multicol_intrinsic;
@@ -57,6 +58,7 @@ mod table_used_width;
 mod wide_children;
 
 pub(super) use containing_flow::record as record_given_flow;
+pub(super) use max_content::check as check_max_content;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct DispatchObservation {

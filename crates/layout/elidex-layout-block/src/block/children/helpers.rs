@@ -217,16 +217,18 @@ fn run_max_content(
     let (items, ..) =
         crate::inline::collect_inline_items(dom, children, style, entity, None, false);
     let axis = elidex_text::ShapeAxis::from_mode(style.writing_mode, style.text_orientation);
+    let wanted = crate::inline::Wanted::Max;
+    let wanted = crate::inline::wanted_of_run(&items, wanted, &style.text_indent, |_| false);
     crate::inline::inline_content_sizes(
         &items,
         font_db,
         axis,
-        crate::inline::Wanted::Max,
+        wanted,
         &style.text_indent,
         line,
-        &mut |_| crate::IntrinsicSizes::default(),
+        &mut |_| crate::intrinsic::ContentSizes::ZERO,
     )
-    .max_content
+    .max
 }
 
 /// Layout a floated child and place it via the float context.
