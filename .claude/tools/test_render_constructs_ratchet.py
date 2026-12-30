@@ -682,7 +682,7 @@ class Controls(Scratch):
     def test_the_allowlist_shape(self):
         base = [entry for _, entries in FROZEN_LITERAL.values() for entry in entries]
         self.assertEqual((len(base), sum(s == "produce" for s, _, _ in base),
-                          sum(s == "read" for s, _, _ in base)), (31, 14, 17))
+                          sum(s == "read" for s, _, _ in base)), (32, 14, 18))
         rows = mod.load_allowlist(ALLOWLIST) or []
         for key in {row.id for row in rows}:
             self.assertCountEqual([(r.section, r.kind, r.text) for r in rows if r.id == key],

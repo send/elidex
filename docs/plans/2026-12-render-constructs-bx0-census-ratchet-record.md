@@ -102,6 +102,7 @@ outside its originating element, so the hit test checks the marker once and read
 the recorded origin. BX-3 removes this read when box provenance supplies the target.
 E4 remains the only production writer. Anonymous table targets stay with BX-4.
 
-An exception may add a reader only to bring forward a reader explicitly named
-in the umbrella table, as with P1 (shared child access) and P2 (public target).
-For any other new reader, revise the design.
+An exception may bring forward only a reader or a box-only construct explicitly
+named in the umbrella table. P1 covers shared child access and P2 the public
+target. Never add a row that creates a tree node or writes to the tree.
+For any other new reader or producer, revise the design.
