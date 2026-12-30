@@ -442,12 +442,13 @@ pub(super) fn in_process_entry(state: &ContentState) -> &InProcessIframe {
 pub(super) fn synth_loaded(html: &str, url: &str) -> elidex_navigation::LoadedDocument {
     let mut parsed = elidex_html_parser::parse_progressive_str(html);
     let document_url = url::Url::parse(url).expect("test URL should parse");
+    elidex_dom_api::finish_parsed_document(&mut parsed.dom, parsed.document, None, &document_url);
     let scripts = elidex_navigation::prepare_inline_scripts(
         &mut parsed.dom,
         parsed.document,
         &parsed.scripts,
         elidex_plugin::SandboxingFlagSet::unsandboxed(),
-        Some(&document_url),
+        &document_url,
     );
     elidex_navigation::LoadedDocument {
         dom: parsed.dom,

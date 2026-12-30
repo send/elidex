@@ -197,6 +197,8 @@ pub struct Request {
     /// default) so cross-origin custom-header / non-simple-method
     /// fetches go through preflight.
     pub mode: RequestMode,
+    /// Fetch §2.2.5 use-CORS-preflight flag. Defaults to false.
+    pub use_cors_preflight: bool,
 }
 
 /// Fetch §4.6 step 8.3. Same-origin credentials require basic response
@@ -257,6 +259,7 @@ impl Default for Request {
             cache: crate::RequestCache::Default,
             credentials: CredentialsMode::SameOrigin,
             mode: RequestMode::NoCors,
+            use_cors_preflight: false,
         }
     }
 }

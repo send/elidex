@@ -7,21 +7,22 @@ use url::Url;
 
 use crate::{EcsDom, Entity, ImageData};
 
-/// One publication. The shared base allocation also identifies its cohort:
-/// later sources in this batch see a failure even if it arrived between
-/// submissions. A subsequent batch can retry without reviving those uses.
+/// One publication. Its allocation identifies its cohort, whatever base URL
+/// each source has: later sources in this batch see a failure even if it
+/// arrived between submissions. A subsequent batch can retry without reviving
+/// those uses.
 pub struct ParsedImageBatch {
     document: Entity,
-    base: Arc<Url>,
+    cohort: Arc<()>,
 }
 
 impl ParsedImageBatch {
-    /// Start registering a document's parsed sources against the accepted URL.
+    /// Start registering a document's parsed sources.
     #[must_use]
-    pub fn new(document: Entity, base: &Url) -> Self {
+    pub fn new(document: Entity) -> Self {
         Self {
             document,
-            base: Arc::new(base.clone()),
+            cohort: Arc::new(()),
         }
     }
 }
@@ -82,11 +83,21 @@ enum State {
     Failed,
 }
 
+/// The reference of a parsed image, and the batch that registered it.
+struct ParsedSource {
+    cohort: Arc<()>,
+    reference: String,
+}
+
+fn cohort_key(cohort: &Arc<()>, hash: u64) -> (usize, u64) {
+    (Arc::as_ptr(cohort) as usize, hash)
+}
+
 struct Entry {
     attempt: ImageAttempt,
     // Do not retain an expanded copy of a long common base for each URL.
     base: Arc<Url>,
-    source: Option<String>,
+    source: Option<ParsedSource>,
     users: HashSet<Consumer>,
     state: State,
 }
@@ -96,7 +107,10 @@ impl Entry {
     // reference here would lose fragments and reject data URLs.
     fn resolved(&self) -> Option<std::borrow::Cow<'_, Url>> {
         match &self.source {
-            Some(source) => self.base.join(source).ok().map(std::borrow::Cow::Owned),
+            Some(source) => {
+                let url = self.base.join(&source.reference).ok();
+                url.map(std::borrow::Cow::Owned)
+            }
             None => Some(std::borrow::Cow::Borrowed(&self.base)),
         }
     }
@@ -127,11 +141,12 @@ impl DocumentImages {
         document: Entity,
         user: Consumer,
         base: &Arc<Url>,
-        source: Option<&str>,
+        source: Option<(&Arc<()>, &str)>,
         url: &Url,
         hash: u64,
     ) -> (ImageRef, bool) {
-        if let Some(ids) = self.cohorts.get(&(Arc::as_ptr(base) as usize, hash)) {
+        let failed = source.and_then(|(cohort, _)| self.cohorts.get(&cohort_key(cohort, hash)));
+        if let Some(ids) = failed {
             if let Some(id) = ids
                 .iter()
                 .find(|id| self.failed[*id].resolved().as_deref() == Some(url))
@@ -158,7 +173,10 @@ impl DocumentImages {
                     generation: Arc::new(()),
                 },
                 base: Arc::clone(base),
-                source: source.map(str::to_owned),
+                source: source.map(|(cohort, reference)| ParsedSource {
+                    cohort: Arc::clone(cohort),
+                    reference: reference.to_owned(),
+                }),
                 users: HashSet::new(),
                 state: State::Pending,
             });
@@ -181,9 +199,9 @@ impl DocumentImages {
         if bucket.is_empty() {
             self.buckets.remove(&attempt.hash);
         }
-        if row.source.is_some() {
+        if let Some(source) = &row.source {
             self.cohorts
-                .entry((Arc::as_ptr(&row.base) as usize, attempt.hash))
+                .entry(cohort_key(&source.cohort, attempt.hash))
                 .or_default()
                 .push(attempt.clone());
         }
@@ -194,11 +212,13 @@ impl DocumentImages {
         if let Some(row) = self.failed.get_mut(attempt) {
             row.users.remove(&user);
             if row.users.is_empty() {
-                let key = (Arc::as_ptr(&row.base) as usize, attempt.hash);
-                if let Some(ids) = self.cohorts.get_mut(&key) {
-                    ids.retain(|id| id != attempt);
-                    if ids.is_empty() {
-                        self.cohorts.remove(&key);
+                if let Some(source) = &row.source {
+                    let key = cohort_key(&source.cohort, attempt.hash);
+                    if let Some(ids) = self.cohorts.get_mut(&key) {
+                        ids.retain(|id| id != attempt);
+                        if ids.is_empty() {
+                            self.cohorts.remove(&key);
+                        }
                     }
                 }
                 self.failed.remove(attempt);
@@ -251,7 +271,7 @@ impl EcsDom {
         document: Entity,
         user: Consumer,
         base: &Arc<Url>,
-        source: Option<&str>,
+        source: Option<(&Arc<()>, &str)>,
         url: &Url,
     ) -> (ImageRef, bool) {
         if self.world().get::<&DocumentImages>(document).is_err() {
@@ -267,8 +287,9 @@ impl EcsDom {
         table.bind(document, user, base, source, url, hash)
     }
 
-    /// Register a parsed source before publication. Only the first consumer
-    /// receives work. All equivalent sources share the same terminal state.
+    /// Register a parsed source before publication, resolved against `base`,
+    /// which its table entry shares. Only the first consumer receives work. All
+    /// equivalent sources share the same terminal state.
     ///
     /// # Errors
     /// Returns the URL parser error for an invalid reference.
@@ -276,17 +297,18 @@ impl EcsDom {
         &mut self,
         batch: &ParsedImageBatch,
         entity: Entity,
+        base: &Arc<Url>,
         source: &str,
     ) -> Result<Option<(ImageAttempt, Url)>, url::ParseError> {
         let document = batch.document;
-        let base = &batch.base;
         if self.node_document(entity) != Some(document) || !self.has_tag(entity, "img") {
             return Ok(None);
         }
         let url = base
             .join(source)
             .inspect_err(|_| self.release_parsed(entity))?;
-        let (binding, new) = self.bind_image(document, (entity, None), base, Some(source), &url);
+        let parsed = Some((&batch.cohort, source));
+        let (binding, new) = self.bind_image(document, (entity, None), base, parsed, &url);
         let work = new.then(|| (binding.attempt.clone(), url));
         self.publish_binding(entity, binding);
         Ok(work)

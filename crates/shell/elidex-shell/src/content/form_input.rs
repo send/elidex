@@ -4,6 +4,8 @@ use elidex_ecs::Entity;
 use elidex_plugin::{EventPayload, MouseEventInit};
 use elidex_script_session::{DispatchEvent, HostDriver};
 
+use crate::app::navigation::{nav_scheme_allowed, parse_nav_url};
+
 use super::focus::set_focus;
 use super::ContentState;
 
@@ -181,32 +183,22 @@ fn navigate_submission(
     let Some(document_url) = state.pipeline.runtime.current_url() else {
         return;
     };
-    // §4.10.22.3 step 13: empty action → the document's URL.
+    // §4.10.22.3 step 13: empty action → the document's URL. Step 14 parses any other
+    // one relative to the form's document.
     let action = if action.is_empty() {
-        document_url.as_str()
+        Some(document_url)
     } else {
-        action
+        parse_nav_url(&state.pipeline.api_base_url(), action)
     };
-    if let Some(target_url) = build_submission_url(&document_url, method, data, action) {
-        execute_submission(state, method, enctype, data, &target_url);
-    }
-}
-
-/// Resolve and build the submission target URL.
-///
-/// HTML §4.10.22.3 "Mutate action URL": GET replaces the query, also with an empty one.
-/// "Submit as entity body": POST goes to the action as it is. Both keep the fragment.
-fn build_submission_url(
-    document_url: &url::Url,
-    method: &str,
-    data: &[elidex_form::FormDataEntry],
-    action: &str,
-) -> Option<url::Url> {
-    let mut url = crate::app::navigation::resolve_nav_url(Some(document_url), action)?;
+    let Some(mut target_url) = action.filter(nav_scheme_allowed) else {
+        return;
+    };
+    // "Mutate action URL": GET replaces the query, also with an empty one. "Submit as
+    // entity body": POST goes to the action as it is. Both keep the fragment.
     if method == "get" {
-        url.set_query(Some(&elidex_form::encode_form_urlencoded(data)));
+        target_url.set_query(Some(&elidex_form::encode_form_urlencoded(data)));
     }
-    Some(url)
+    execute_submission(state, method, enctype, data, &target_url);
 }
 
 /// Execute the form submission (navigate with GET or POST).

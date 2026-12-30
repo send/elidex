@@ -124,6 +124,16 @@ impl Attributes {
 #[derive(Debug, Clone)]
 pub struct BaseFrozenUrl(pub url::Url);
 
+/// On an element that the parser of a document created before the `<base>` element that
+/// gives the document its base URL ([`crate::EcsDom::first_base_with_href`]). The parser
+/// was at the element when that `<base>` did not exist yet.
+///
+/// Written by `elidex_html_parser_strict::mark_created_before_base` when the parse has
+/// ended. It tells of the parse, so no later change of the tree writes it and no clone
+/// copies it.
+#[derive(Debug, Clone, Copy)]
+pub struct CreatedBeforeBase;
+
 /// Derived document base URL — first `<base>`'s frozen URL OR the
 /// fallback URL when no qualifying `<base>` exists.
 ///
@@ -138,7 +148,7 @@ pub struct DocumentBaseUrl(pub url::Url);
 /// Only an `about:blank` or `about:srcdoc` document has one. It is a snapshot
 /// that does not change for the life of the document.
 ///
-/// Written by `elidex_dom_api::set_about_base_url` and copied to a clone of the
+/// Written by `elidex_dom_api::finish_parsed_document` and copied to a clone of the
 /// Document.
 #[derive(Debug, Clone)]
 pub struct AboutBaseUrl(pub url::Url);

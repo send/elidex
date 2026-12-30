@@ -172,6 +172,7 @@ impl VmInner {
             origin: None,
             mode: RequestMode::Cors,
             redirect: RedirectMode::Follow,
+            use_cors_preflight: false,
             cache: elidex_net::RequestCache::Default,
             credentials: if request.with_credentials {
                 CredentialsMode::Include
