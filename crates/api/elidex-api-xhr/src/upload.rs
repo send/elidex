@@ -161,7 +161,7 @@ mod tests {
             panic!()
         };
         assert!(request.use_cors_preflight);
-        m.submitted(id, 0);
+        m.submitted(id, 700);
         (m, id)
     }
 
@@ -174,7 +174,7 @@ mod tests {
                     id,
                     UploadInput {
                         sent,
-                        now,
+                        now: 700 + now,
                         complete: sent == 3,
                     },
                 )
@@ -182,18 +182,7 @@ mod tests {
             assert_eq!(step.take().is_some(), now == 101);
             if sent == 3 {
                 assert!(m.defer_response(id));
-                let mut end = m.end_upload(id);
-                for expected in [Event::Progress, Event::Load, Event::LoadEnd] {
-                    let (Action::DispatchUpload(event, p), c) = end.take().unwrap() else {
-                        panic!()
-                    };
-                    assert_eq!((event, p.loaded, p.total), (expected, 3, 3));
-                    end = m.resume(c);
-                }
-                assert!(matches!(
-                    m.finish_upload_input(id, true),
-                    UploadNext::Response
-                ));
+                finish_sequence(&mut m, id, 3);
             } else {
                 assert!(matches!(m.finish_upload_input(id, true), UploadNext::Idle));
             }
@@ -205,32 +194,64 @@ mod tests {
         ));
     }
 
+    fn finish_sequence(m: &mut Machine, id: u64, bytes: u64) {
+        let mut step = m.end_upload(id);
+        for expected in [Event::Progress, Event::Load, Event::LoadEnd] {
+            let (Action::DispatchUpload(event, p), c) = step.take().unwrap() else {
+                panic!()
+            };
+            assert_eq!((event, p.loaded, p.total), (expected, bytes, bytes));
+            step = m.resume(c);
+        }
+        assert!(step.take().is_none());
+        assert!(matches!(
+            m.finish_upload_input(id, true),
+            UploadNext::Response
+        ));
+        assert!(!m.defer_response(id));
+    }
+
     #[test]
     fn pending_empty_end_precedes_response() {
         let (mut m, id) = start(b"");
         let input = UploadInput {
             sent: 0,
             complete: true,
-            now: 1,
+            now: 701,
         };
         assert!(m.begin_upload(id, input).unwrap().take().is_none());
         assert!(m.defer_response(id));
-        assert!(matches!(
-            m.end_upload(id).take(),
-            Some((
-                Action::DispatchUpload(
-                    Event::Progress,
-                    Progress {
-                        loaded: 0,
-                        total: 0
-                    }
-                ),
-                _
-            ))
-        ));
-        assert!(matches!(
-            m.finish_upload_input(id, true),
-            UploadNext::Response
-        ));
+        finish_sequence(&mut m, id, 0);
+    }
+
+    #[test]
+    fn nested_end_and_response_wait_for_first_progress() {
+        let (mut m, id) = start(b"ab");
+        let input = UploadInput {
+            sent: 1,
+            complete: false,
+            now: 750,
+        };
+        let (Action::DispatchUpload(Event::Progress, p), c) =
+            m.begin_upload(id, input).unwrap().take().unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(p.loaded, 1);
+        let last = UploadInput {
+            sent: 2,
+            complete: true,
+            now: 751,
+        };
+        assert!(m.begin_upload(id, last).is_none());
+        assert!(m.defer_response(id));
+        assert!(m.resume(c).take().is_none());
+        let UploadNext::Progress(next) = m.finish_upload_input(id, true) else {
+            panic!()
+        };
+        assert!(next.complete);
+        assert!(m.begin_upload(id, next).unwrap().take().is_none());
+        finish_sequence(&mut m, id, 2);
+        assert!(matches!(m.finish_upload_input(id, true), UploadNext::Idle));
     }
 }

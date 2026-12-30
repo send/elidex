@@ -8,6 +8,15 @@ fn window() -> Vm {
 }
 
 #[test]
+fn xhr_upload_prototype_survives_without_an_instance() {
+    let mut vm = window();
+    vm.eval("XMLHttpRequestUpload.prototype.marker=42; XMLHttpRequestUpload=null;")
+        .unwrap();
+    vm.inner.collect_garbage();
+    check(&mut vm, "new XMLHttpRequest().upload.marker===42");
+}
+
+#[test]
 fn xhr_upload_identity_and_brand() {
     let mut vm = window();
     check(
@@ -61,7 +70,11 @@ fn xhr_upload_preflight_for_simple_post() {
             "OPTIONS",
             true,
         ),
-        ("x.upload.onload=()=>{};", "OPTIONS", false),
+        (
+            "x.upload.onerror=()=>events.push('error');",
+            "OPTIONS",
+            false,
+        ),
         (
             "x.upload.onload=()=>{}; x.upload.onload=null;",
             "POST",
@@ -113,7 +126,10 @@ fn xhr_upload_preflight_for_simple_post() {
         }
         if !allow {
             assert_eq!(methods, ["OPTIONS"]);
-            check(&mut vm, "x.status===0");
+            check(
+                &mut vm,
+                "x.status===0 && x.readyState===4 && events.join()==='error'",
+            );
         } else {
             if expected == "OPTIONS" {
                 assert_eq!(methods, ["OPTIONS", "POST"]);
@@ -491,4 +507,150 @@ fn xhr_upload_owner_retired_during_progress() {
         OWNER.with(|slot| slot.take());
     }
     broker.shutdown();
+}
+
+#[test]
+fn xhr_upload_http_handoff_of_outer_null_post() {
+    use elidex_net::{broker::spawn_network_process, NetClient, NetClientConfig, TransportConfig};
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::time::{Duration, Instant};
+
+    let broker = spawn_network_process(NetClient::with_config(NetClientConfig {
+        transport: TransportConfig {
+            allow_private_ips: true,
+            ..Default::default()
+        },
+        ..Default::default()
+    }));
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let mut vm = window();
+    vm.inner.navigation.current_url = format!("http://{}/", listener.local_addr().unwrap())
+        .parse()
+        .unwrap();
+    vm.install_network_handle(Rc::new(broker.create_renderer_handle()));
+    vm.eval(
+        r#"
+        var x=new XMLHttpRequest(), log=[];
+        x.open('POST','/outer');
+        x.onloadstart=()=>{
+            x.onloadstart=null;
+            x.upload.onloadend=e=>log.push([e.loaded,e.total,e.lengthComputable].join());
+            x.open('POST','/inner'); x.send('a');
+        };
+        x.send(null);
+    "#,
+    )
+    .unwrap();
+    let limit = Duration::from_secs(5);
+    let deadline = Instant::now() + limit;
+    let mut paths = Vec::new();
+    while !vm.inner.pending_fetches.is_empty() {
+        assert!(Instant::now() < deadline);
+        vm.inner.tick_network();
+        match listener.accept() {
+            Ok((mut peer, _)) => {
+                peer.set_nonblocking(false).unwrap();
+                peer.set_read_timeout(Some(limit)).unwrap();
+                let mut reader = BufReader::new(&peer);
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                assert!(line.starts_with("POST "));
+                let path = line.split_whitespace().nth(1).unwrap();
+                for field in reader.by_ref().lines() {
+                    if field.unwrap().is_empty() {
+                        break;
+                    }
+                }
+                if path == "/inner" {
+                    let mut byte = [0];
+                    reader.read_exact(&mut byte).unwrap();
+                    assert_eq!(&byte, b"a");
+                }
+                paths.push(path.to_owned());
+                peer.write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n")
+                    .unwrap();
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => std::thread::yield_now(),
+            Err(e) => panic!("{e}"),
+        }
+    }
+    paths.sort();
+    assert_eq!(paths, ["/inner", "/outer"]);
+    check(&mut vm, "log.sort().join('|')==='0,0,false|1,1,true'");
+    drop(vm);
+    broker.shutdown();
+}
+
+#[test]
+fn xhr_upload_deferred_success_and_abort() {
+    for abort in [false, true] {
+        let mut vm = window();
+        let url = vm.inner.navigation.current_url.clone();
+        let response = elidex_net::Response {
+            status: 200,
+            headers: Vec::new(),
+            body: bytes::Bytes::from_static(b"reply"),
+            url: url.clone(),
+            version: elidex_net::HttpVersion::H1,
+            url_list: vec![url.clone()],
+            encoded_size: None,
+            status_message: std::borrow::Cow::Borrowed(&[]),
+            is_redirect_tainted: false,
+            checked_cors: None,
+        };
+        vm.install_network_handle(Rc::new(NetworkHandle::mock_with_responses(vec![(
+            url,
+            Ok(response),
+        )])));
+        let drain = vm.inner.create_native_function("drain", |ctx, _, _| {
+            ctx.vm.tick_network();
+            assert!(ctx.vm.pending_fetches.is_empty());
+            assert!(ctx.vm.pending_tasks.is_empty());
+            Ok(JsValue::Undefined)
+        });
+        vm.set_global("drain", JsValue::Object(drain));
+        vm.eval(&format!(
+            r#"
+            var x=new XMLHttpRequest(), log=[];
+            x.open('POST','/');
+            x.upload.onprogress=()=>{{
+                log.push('progress');
+                if(log.length===1) {{ drain(); if({abort}) x.abort(); }}
+            }};
+            x.upload.onload=()=>log.push('load');
+            x.upload.onabort=()=>log.push('abort');
+            x.onload=()=>log.push(x.responseText);
+            x.send('abc');
+        "#
+        ))
+        .unwrap();
+        let (&key, FetchDestination::Xhr(route)) = vm.inner.pending_fetches.iter().next().unwrap()
+        else {
+            panic!()
+        };
+        let route = *route;
+        vm.inner.xhr.epoch = Some(std::time::Instant::now() - std::time::Duration::from_secs(1));
+        vm.inner.receive_upload(
+            route,
+            key,
+            UploadProgress {
+                sent: 3,
+                complete: true,
+            },
+        );
+        if abort {
+            assert!(vm.inner.pending_tasks.is_empty());
+        }
+        vm.inner.settle_tasks_and_reactions();
+        assert!(vm.inner.xhr.routes_empty());
+        check(
+            &mut vm,
+            if abort {
+                "log.join()==='progress,abort' && x.status===0"
+            } else {
+                "log.join()==='progress,progress,load,reply' && x.status===200"
+            },
+        );
+    }
 }
