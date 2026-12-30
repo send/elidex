@@ -96,8 +96,9 @@ fn nested_unwind_preserves_unvisited_replies() {
         let fourth = FetchId::next();
         h.pending.reserve(third);
         h.pending.reserve(fourth);
+        tx.send(sse_event(7, "outer")).unwrap();
         let mut seen = vec![];
-        h.visit_fetch_updates(|id, _| {
+        let outer = h.visit_fetch_updates(|id, _| {
             assert_eq!(id, first);
             for key in [second, third, fourth] {
                 tx.send(NetworkToRenderer::FetchResponse(key, Ok(ok_response())))
@@ -116,6 +117,11 @@ fn nested_unwind_preserves_unvisited_replies() {
             assert_eq!(seen.len(), if interrupt_upload { 1 } else { 3 });
             true
         });
+        assert!(matches!(
+            outer.pop_front(),
+            Some(NetworkToRenderer::EventSourceEvent(7, _))
+        ));
+        assert!(outer.pop_front().is_none());
         h.visit_fetch_updates(|id, u| {
             seen.push((id, matches!(u, FetchUpdate::Upload(_))));
             true
@@ -314,4 +320,23 @@ fn local_and_rebuffered_replies_share_the_upload_row() {
         assert!(handle.pending.is_empty());
         assert!(handle.drain_events().is_empty());
     }
+}
+
+#[test]
+fn unwind_restores_interleaved_upload_positions() {
+    let (handle, output) = handle_with_injectable_channel();
+    let (first, second) = start(&handle, &output);
+    let (third, fourth) = start(&handle, &output);
+    interrupted(|| {
+        handle.visit_fetch_updates(|id, _| {
+            assert_eq!(id, first);
+            std::panic::panic_any(Interrupt);
+        });
+    });
+    let mut seen = vec![];
+    handle.visit_fetch_updates(|id, update| {
+        seen.push((id, matches!(update, FetchUpdate::Upload(_))));
+        true
+    });
+    assert_eq!(seen, [(second, true), (third, false), (fourth, true)]);
 }

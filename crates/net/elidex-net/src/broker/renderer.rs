@@ -185,7 +185,8 @@ impl Pending {
 /// unvisited notices ahead of any arrivals collected by the callback.
 struct FetchBatch<'a> {
     handle: &'a NetworkHandle,
-    remaining: std::vec::IntoIter<Notice>,
+    remaining: std::iter::Enumerate<std::vec::IntoIter<FetchId>>,
+    uploads: std::collections::VecDeque<usize>,
     reply: Option<(FetchId, Value)>,
 }
 
@@ -193,8 +194,13 @@ impl Drop for FetchBatch<'_> {
     fn drop(&mut self) {
         if self.remaining.len() != 0 {
             let mut queue = self.handle.buffered.borrow_mut();
-            for notice in self.remaining.by_ref().rev() {
-                queue.push_front(notice);
+            for (index, id) in self.remaining.by_ref().rev() {
+                queue.push_front(if self.uploads.back() == Some(&index) {
+                    self.uploads.pop_back();
+                    Notice::Upload(id)
+                } else {
+                    Notice::Fetch(id)
+                });
             }
         }
         // A progress callback may unwind before the accompanying reply is visited.
@@ -341,11 +347,16 @@ impl NetworkHandle {
         mut visit: impl FnMut(FetchId, FetchUpdate) -> bool,
     ) -> super::RealtimeBatch<'_> {
         self.collect_arrivals();
+        // Ordinary replies only need an ID. Allocate positions for upload hints on demand.
         let mut batch = Vec::new();
+        let mut uploads = std::collections::VecDeque::new();
         self.buffered.borrow_mut().retain(|notice| {
             match notice {
-                Notice::Fetch(id) => batch.push(Notice::Fetch(*id)),
-                Notice::Upload(id) => batch.push(Notice::Upload(*id)),
+                Notice::Fetch(id) => batch.push(*id),
+                Notice::Upload(id) => {
+                    uploads.push_back(batch.len());
+                    batch.push(*id);
+                }
                 Notice::Event(_) | Notice::Stream(_) => return true,
             }
             false
@@ -353,21 +364,21 @@ impl NetworkHandle {
         let realtime = self.realtime_batch();
         let mut guard = FetchBatch {
             handle: self,
-            remaining: batch.into_iter(),
+            remaining: batch.into_iter().enumerate(),
+            uploads,
             reply: None,
         };
         let mut active = true;
-        for notice in guard.remaining.by_ref() {
-            let (id, progress) = match notice {
-                Notice::Upload(id) => (id, self.pending.take_upload(id)),
-                Notice::Fetch(id) => {
-                    let Some((progress, result)) = self.pending.take(id) else {
-                        continue;
-                    };
-                    guard.reply = Some((id, result));
-                    (id, progress)
-                }
-                Notice::Event(_) | Notice::Stream(_) => unreachable!("fetch batch"),
+        for (index, id) in guard.remaining.by_ref() {
+            let progress = if guard.uploads.front() == Some(&index) {
+                guard.uploads.pop_front();
+                self.pending.take_upload(id)
+            } else {
+                let Some((progress, result)) = self.pending.take(id) else {
+                    continue;
+                };
+                guard.reply = Some((id, result));
+                progress
             };
             if let Some(p) = progress {
                 if active && !self.retirement().retired() {
