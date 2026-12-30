@@ -38,8 +38,8 @@ mod value_mode;
 pub use elidex_form_core::util;
 pub use elidex_form_core::{
     apply_step, button_type_keyword, checked_radio_group_members, clipboard_copy, clipboard_cut,
-    clipboard_paste, delete_selection, extend_selection, find_form_ancestor,
-    find_radio_group_scoped, first_legend_child, form_control_key_input_action, is_checked,
+    clipboard_paste, delete_selection, extend_selection, find_radio_group_scoped,
+    first_legend_child, form_control_key_input_action, is_checked,
     is_constraint_validation_candidate, is_fieldset_disabled, is_in_first_legend, is_indeterminate,
     is_submit_button, parse_nonnegative_integer, parse_positive_with_fallback,
     reflected_nonnegative, resolve_form_owner, resolve_input_list, sanitize_for_type_change,
@@ -53,7 +53,8 @@ pub use checkedness::{
     undo_checkbox_toggle, ReplacedCheckState,
 };
 pub use elidex_form_core::{
-    ensure_label_index, find_label_target, is_label, is_labelable_element, resolve_label_for,
+    ensure_label_index, find_label_target, is_label, is_labelable_element, label_form_owner,
+    legend_form_owner, resolve_label_for,
 };
 pub use fieldset::propagate_fieldset_disabled;
 pub use focus_snapshot::{record_focus_snapshot, take_change_on_blur, FocusValueSnapshot};

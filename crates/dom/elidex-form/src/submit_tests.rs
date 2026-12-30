@@ -3,7 +3,7 @@
 //! under the 1000-line review threshold (sibling-module pattern, cf. `lib_tests.rs`).
 
 use super::*;
-use crate::{find_form_ancestor, resolve_form_owner};
+use crate::resolve_form_owner;
 use elidex_ecs::{Attributes, EcsDom};
 
 /// Unwrap a [`FormSubmission::Navigate`] (the common case in these tests),
@@ -33,14 +33,14 @@ fn make_form_with_input(dom: &mut EcsDom, name: &str, value: &str) -> (Entity, E
 }
 
 #[test]
-fn find_form_ancestor_direct_parent() {
+fn a_parent_form_is_the_owner() {
     let mut dom = EcsDom::new();
     let (form, input) = make_form_with_input(&mut dom, "q", "test");
-    assert_eq!(find_form_ancestor(&dom, input), Some(form));
+    assert_eq!(resolve_form_owner(&dom, input), Some(form));
 }
 
 #[test]
-fn find_form_ancestor_nested() {
+fn a_form_above_the_parent_is_the_owner() {
     let mut dom = EcsDom::new();
     let form = dom.create_element_ownerless_fixture("form", Attributes::default());
     let div = dom.create_element_ownerless_fixture("div", Attributes::default());
@@ -58,14 +58,14 @@ fn find_form_ancestor_nested() {
     let _ = dom.world_mut().insert_one(input, fcs);
     let _ = dom.append_child(div, input);
     let _ = dom.append_child(form, div);
-    assert_eq!(find_form_ancestor(&dom, input), Some(form));
+    assert_eq!(resolve_form_owner(&dom, input), Some(form));
 }
 
 #[test]
 fn no_form_ancestor() {
     let mut dom = EcsDom::new();
     let input = dom.create_element_ownerless_fixture("input", Attributes::default());
-    assert_eq!(find_form_ancestor(&dom, input), None);
+    assert_eq!(resolve_form_owner(&dom, input), None);
 }
 
 #[test]
