@@ -549,7 +549,7 @@ pub(super) fn build_main_document(
 /// Read attribute `attr` of the document's `<body>` element — a Rust-side
 /// read of `pipeline.dom`, opening no script bracket. Test support: no spec
 /// step.
-pub(super) fn probe_body_attr(pipeline: &crate::PipelineResult, attr: &str) -> Option<String> {
+pub(crate) fn probe_body_attr(pipeline: &crate::PipelineResult, attr: &str) -> Option<String> {
     let body = pipeline.dom.query_by_tag("body").into_iter().next()?;
     read_attr(pipeline, body, attr)
 }
