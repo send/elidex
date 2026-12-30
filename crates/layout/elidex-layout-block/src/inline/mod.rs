@@ -504,7 +504,8 @@ pub(crate) fn layout_styled_context(
     let mut laid_out = (do_carrier && !env.is_probe).then(Vec::new);
     pack::assign_inline_layout_boxes(
         dom,
-        &packer.entity_bounds,
+        &mut packer.entity_bounds,
+        font_db,
         content_origin,
         is_vertical,
         env.layout_generation,
