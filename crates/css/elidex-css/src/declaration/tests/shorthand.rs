@@ -682,38 +682,40 @@ fn columns_count_only() {
     assert_eq!(decls[1].value, CssValue::Integer(3));
 }
 
+pub(super) const PHYSICAL_SHORTHANDS: &[(&str, &str)] = &[
+    ("inset", "1px"),
+    ("margin", "1px"),
+    ("padding", "1px"),
+    ("border", "solid"),
+    ("border-width", "thin"),
+    ("border-style", "solid"),
+    ("border-color", "red"),
+    ("border-top", "solid"),
+    ("border-right", "solid"),
+    ("border-bottom", "solid"),
+    ("border-left", "solid"),
+    ("flex", "1"),
+    ("flex-flow", "row"),
+    ("text-decoration", "underline"),
+    ("gap", "1px"),
+    ("list-style", "disc"),
+    ("font", "12px serif"),
+    ("border-spacing", "2px"),
+    ("grid-column", "1"),
+    ("grid-row", "1"),
+    ("grid-area", "1"),
+    ("grid-template", "none"),
+    ("grid", "none"),
+    ("column-rule", "solid"),
+    ("columns", "2"),
+    ("overflow", "hidden"),
+    ("border-radius", "2px"),
+];
+
 #[test]
 fn physical_shorthands_expand_all_supported_members() {
-    let samples = [
-        ("margin", "1px"),
-        ("padding", "1px"),
-        ("border", "solid"),
-        ("border-width", "thin"),
-        ("border-style", "solid"),
-        ("border-color", "red"),
-        ("border-top", "solid"),
-        ("border-right", "solid"),
-        ("border-bottom", "solid"),
-        ("border-left", "solid"),
-        ("flex", "1"),
-        ("flex-flow", "row"),
-        ("text-decoration", "underline"),
-        ("gap", "1px"),
-        ("list-style", "disc"),
-        ("font", "12px serif"),
-        ("border-spacing", "2px"),
-        ("grid-column", "1"),
-        ("grid-row", "1"),
-        ("grid-area", "1"),
-        ("grid-template", "none"),
-        ("grid", "none"),
-        ("column-rule", "solid"),
-        ("columns", "2"),
-        ("overflow", "hidden"),
-        ("border-radius", "2px"),
-    ];
     let mut mismatches = Vec::new();
-    for (name, value) in samples {
+    for &(name, value) in PHYSICAL_SHORTHANDS {
         let mut actual: Vec<_> = parse_single(name, value)
             .into_iter()
             .map(|d| d.property)
@@ -721,7 +723,7 @@ fn physical_shorthands_expand_all_supported_members() {
         let mut expected = shorthand_longhands(name);
         actual.sort();
         expected.sort();
-        if actual != expected {
+        if actual.is_empty() || actual != expected {
             mismatches.push((name, actual, expected));
         }
     }

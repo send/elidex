@@ -8,9 +8,9 @@
 //! - `parse_border_width()`: Single longhand with keyword fallback (thin/medium/thick).
 
 use cssparser::Parser;
-use elidex_plugin::{CssValue, LengthUnit};
+use elidex_plugin::CssValue;
 
-use elidex_plugin::css_resolve::strict::parse_non_negative_length;
+pub(super) use elidex_plugin::css_resolve::line_width::parse as parse_border_width;
 
 use super::{try_parse_keyword, Declaration};
 
@@ -67,23 +67,6 @@ pub(super) fn expand_four_sides(
         .zip([top, right, bottom, left])
         .map(|(property, value)| Declaration::new(property, value))
         .collect()
-}
-
-/// Parse a border-width keyword (`thin`, `medium`, `thick`) into pixel values.
-fn parse_border_width_keyword(input: &mut Parser) -> Result<CssValue, ()> {
-    let kw = try_parse_keyword(input, &["thin", "medium", "thick"]).map_err(|_| ())?;
-    match kw.as_str() {
-        "thin" => Ok(CssValue::Length(1.0, LengthUnit::Px)),
-        "medium" => Ok(CssValue::Length(3.0, LengthUnit::Px)),
-        "thick" => Ok(CssValue::Length(5.0, LengthUnit::Px)),
-        _ => unreachable!(),
-    }
-}
-
-pub(super) fn parse_border_width(input: &mut Parser) -> Result<CssValue, ()> {
-    input
-        .try_parse(parse_border_width_keyword)
-        .or_else(|()| parse_non_negative_length(input))
 }
 
 pub(super) fn parse_border_style(input: &mut Parser) -> Result<CssValue, ()> {
@@ -145,7 +128,7 @@ fn parse_border_components(input: &mut Parser) -> Option<(CssValue, CssValue, Cs
         return None;
     }
 
-    let w = width.unwrap_or(CssValue::Length(3.0, LengthUnit::Px)); // CSS default: medium
+    let w = width.unwrap_or(elidex_plugin::css_resolve::line_width::MEDIUM); // CSS default: medium
     let s = style.unwrap_or(CssValue::Keyword("none".into())); // CSS default: none
     let c = color.unwrap_or(CssValue::Keyword("currentcolor".into()));
 

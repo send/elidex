@@ -370,6 +370,7 @@ impl<'i> QualifiedRuleParser<'i> for RuleListParser<'_> {
 
         let mut decl_parser = DeclarationListParser {
             registry: self.registry,
+            in_page: false,
         };
         let mut declarations = Vec::new();
 
@@ -410,6 +411,7 @@ impl<'i> QualifiedRuleParser<'i> for RuleListParser<'_> {
 }
 
 pub(crate) struct DeclarationListParser<'a> {
+    pub(crate) in_page: bool,
     pub(crate) registry: Option<&'a CssPropertyRegistry>,
 }
 
@@ -434,6 +436,18 @@ impl<'i> DeclarationParser<'i> for DeclarationListParser<'_> {
         } else {
             name.to_ascii_lowercase()
         };
+        // Keep @page and its margin boxes at their existing support level.
+        // The margin painter consumes widths without the corresponding styles
+        // and colors, so expanding these would paint even a 'none' border.
+        // See #11-page-margin-box-border-resolution.
+        if self.in_page
+            && matches!(
+                property_name.as_str(),
+                "border-width" | "border-style" | "border-color"
+            )
+        {
+            return Err(input.new_custom_error(()));
+        }
         let decls = parse_property_value(&property_name, input, self.registry);
         if decls.is_empty() {
             Err(input.new_custom_error(()))

@@ -538,20 +538,7 @@ impl CssPropertyHandler for BoxHandler {
 
 /// Parse a border width value: length or keyword (thin/medium/thick).
 fn parse_border_width(input: &mut cssparser::Parser<'_, '_>) -> Result<CssValue, ParseError> {
-    // Try keywords first
-    if let Ok(ident) = input.try_parse(|i| i.expect_ident().map(|s| s.to_ascii_lowercase())) {
-        return match ident.as_str() {
-            "thin" => Ok(CssValue::Length(1.0, LengthUnit::Px)),
-            "medium" => Ok(CssValue::Length(3.0, LengthUnit::Px)),
-            "thick" => Ok(CssValue::Length(5.0, LengthUnit::Px)),
-            _ => Err(ParseError {
-                property: String::new(),
-                input: ident,
-                message: "unexpected border-width keyword".into(),
-            }),
-        };
-    }
-    elidex_plugin::css_resolve::strict::parse_non_negative_length(input)
+    elidex_plugin::css_resolve::line_width::parse(input)
         .map_err(|()| ParseError::simple("expected border width"))
 }
 
