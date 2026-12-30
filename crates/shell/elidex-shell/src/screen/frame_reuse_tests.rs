@@ -407,7 +407,7 @@ fn each_screen_value_refuses_the_reuse() {
     assert!(reused.is_empty(), "{reused:?}");
 }
 
-const GENERATED_PAGE: &str = "<body><div id=x></div>";
+pub(super) const GENERATED_PAGE: &str = "<body><div id=x></div>";
 const GENERATED_CSS: &str = "#x::before{content:'a'}";
 const REMOVE_GENERATED: &str = "document.getElementById('x').replaceChildren()";
 
@@ -484,7 +484,7 @@ fn leaves_no_old_output(name: &str, css: &str, before: &str, script: &str, after
     });
 }
 
-const SET_CLASS: &str = "document.getElementById('x').setAttribute('class','k')";
+pub(super) const SET_CLASS: &str = "document.getElementById('x').setAttribute('class','k')";
 const REMOVE_CLASS: &str = "document.getElementById('x').removeAttribute('class')";
 
 /// The page with and without the class `k` on `#x`, in both directions.
@@ -612,7 +612,7 @@ fn typing_caret_and_scroll_reuse_the_pass() {
                 <div style='position:sticky;top:0;height:10px;background:blue'></div>\
                 <div style='height:3000px'></div>",
             setup: "",
-            act: |p| p.scroll_offset = Vector::new(0., 50.),
+            act: |p| p.want_scroll(Some(Vector::new(0., 50.))),
             shown: |before, after| {
                 let offset = Vector::new(0., 50.);
                 !scrolled_to(before, offset) && scrolled_to(after, offset)
@@ -731,7 +731,7 @@ fn a_canvas_draw_reuses_the_pass() {
 
 const FADE_CSS: &str = "#x{width:100px;opacity:0;transition:opacity 1s linear} #x.k{opacity:1}";
 
-fn style<T>(p: &PipelineResult, value: impl Fn(&ComputedStyle) -> T) -> T {
+pub(super) fn style<T>(p: &PipelineResult, value: impl Fn(&ComputedStyle) -> T) -> T {
     value(&p.dom.world().get::<&ComputedStyle>(x(p)).unwrap())
 }
 
@@ -895,32 +895,6 @@ fn the_frame_after_a_transition_with_a_reading_listener_runs() {
     assert_full_pass(&mut p, "ended");
 }
 
-/// A3: an effect that does not move now still makes every frame run.
-#[test]
-fn a_delayed_paused_or_filling_effect_runs_each_frame() {
-    let _off = check_off();
-    for (name, animation, millis) in [
-        ("delayed", "z 1s linear 100s", 10),
-        ("paused", "z 1s linear paused", 10),
-        ("filling", "z 1s linear forwards", 2000),
-    ] {
-        let (mut p, now) = timed_page(
-            GENERATED_PAGE,
-            &format!(
-                "@keyframes z{{from{{opacity:0}} to{{opacity:.5}}}} .k{{animation:{animation}}}"
-            ),
-        );
-        eval(&mut p, SET_CLASS);
-        frame(&mut p, 1, name);
-        p.advance_animation_frame(now + Duration::from_millis(millis));
-        for _ in 0..2 {
-            assert_eq!(effects(&p), (0, 1), "{name}: control, one effect");
-            assert!(!reusable(&p), "{name}");
-            frame(&mut p, 1, name);
-        }
-    }
-}
-
 /// K4: with the check on, the frame after a checked read hit reuses the pass.
 #[test]
 fn a_frame_after_a_checked_read_hit_is_reused() {
@@ -931,4 +905,61 @@ fn a_frame_after_a_checked_read_hit_is_reused() {
     assert_eq!(SCREEN_PASSES.get(), passes, "control: a read hit");
     frame(&mut p, 0, "the frame after the read hit");
     assert!(reusable(&p), "the check keeps the duties of the pass");
+}
+
+#[test]
+fn a_later_pass_with_more_room_revisits_the_layout() {
+    use elidex_stack::test_seam::with_rendering_space;
+    let _off = check_off();
+    let mut p = build_pipeline_interactive("<div id=x>one</div>", "");
+    ready(&mut p, "initial");
+    eval(&mut p, "document.getElementById('x').style.width='47px'");
+    with_rendering_space(0, 0, || {
+        frame(&mut p, 1, "changed");
+        assert!(elidex_layout::partial_layout(&p.dom));
+        assert!(p.dom.published_screen_generation().is_some());
+        frame(&mut p, 0, "same entry");
+    });
+    frame(&mut p, 1, "more room");
+    assert!(!elidex_layout::partial_layout(&p.dom));
+    assert_eq!(
+        p.dom
+            .world()
+            .get::<&elidex_plugin::LayoutBox>(x(&p))
+            .unwrap()
+            .content
+            .size
+            .width,
+        47.
+    );
+    with_rendering_space(0, 0, || frame(&mut p, 0, "keep complete layout"));
+}
+
+#[test]
+fn a_partial_pass_uses_the_update_entry_across_a_bucket_boundary() {
+    const UNIT: usize = 64 * 1024;
+    use elidex_stack::test_seam::with_rendering_space;
+    let _off = check_off();
+    let mut p = build_pipeline_interactive("<div id=x>one</div>", "");
+    ready(&mut p, "initial");
+    eval(&mut p, "document.getElementById('x').style.width='47px'");
+    let screen = Screen::from(&p);
+    let entry = with_rendering_space(0, UNIT, elidex_layout::LayoutEntry::capture);
+    with_rendering_space(0, UNIT - 1, || {
+        assert_eq!(
+            crate::style_and_layout(&mut p, &screen, entry),
+            LayoutRun::Ran
+        );
+    });
+    assert!(elidex_layout::partial_layout(&p.dom));
+    with_rendering_space(0, 2 * UNIT, || {
+        assert!(screen.current_at(&p.dom, FrameDuties::Done, entry));
+        assert_eq!(
+            crate::style_and_layout(&mut p, &screen, entry),
+            LayoutRun::Kept
+        );
+        assert!(!Screen::from(&p).current(&p.dom, FrameDuties::Done));
+    });
+    with_rendering_space(0, 2 * UNIT - 1, || frame(&mut p, 0, "same bucket"));
+    frame(&mut p, 1, "recovered");
 }

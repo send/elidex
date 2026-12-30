@@ -5,7 +5,6 @@
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use elidex_layout::HitTestQuery;
 use elidex_navigation::TraversalKind;
 use elidex_net::broker::NetworkHandle;
 use elidex_plugin::{LayoutBox, Point, Vector};
@@ -69,8 +68,7 @@ pub(super) fn click(state: &mut ContentState, id: &str) {
         .expect("the element has a layout box")
         .border_box();
     let point = bounds.center();
-    let scroll = state.viewport_scroll.scroll_offset;
-    let hit = state.pipeline.hit_test(&HitTestQuery { point, scroll });
+    let hit = state.pipeline.hit_test(point);
     assert_eq!(hit.map(|hit| hit.entity), Some(target), "{bounds:?}");
     event_handlers::handle_click(
         state,
@@ -337,7 +335,7 @@ fn the_thread_of_a_failed_first_load_runs_until_shutdown() {
     let (browser, content) = crate::ipc::channel_pair();
     let thread = super::spawn_content_thread_url(
         content,
-        NetworkHandle::mock_with_responses(Vec::new()),
+        (NetworkHandle::mock_with_responses(Vec::new()), None),
         std::sync::Arc::new(elidex_net::CookieJar::new()),
         test_web_storage(),
         url(MISSING),
@@ -557,25 +555,25 @@ fn a_failed_load_keeps_the_scroll_offset_of_the_entry() {
     let scrolled = Vector::new(0.0, 500.0);
     // A reload fails.
     let (mut state, _browser) = in_the_middle(TALL);
-    state.viewport_scroll.scroll_offset = scrolled;
+    state.pipeline.commit_page_scroll(Some(scrolled));
     send(&mut state, BrowserToContent::Reload);
     serve_page(&mut state, &base(), TALL);
     send(&mut state, BrowserToContent::Reload);
     assert_eq!(state.pipeline.url, Some(base()));
-    assert_eq!(state.viewport_scroll.scroll_offset, scrolled);
+    assert_eq!(state.pipeline.scroll_offset(), scrolled);
 
     // The way back to the page fails.
     let (mut state, _browser) = in_the_middle(TALL);
-    state.viewport_scroll.scroll_offset = scrolled;
+    state.pipeline.commit_page_scroll(Some(scrolled));
     serve_page(&mut state, &url(MISSING), "<p>next</p>");
     send(&mut state, BrowserToContent::Navigate(url(MISSING)));
     send(&mut state, BrowserToContent::GoBack);
     assert_eq!(state.nav_controller.current_index(), 1);
-    assert_eq!(state.viewport_scroll.scroll_offset, Vector::new(0.0, 0.0));
+    assert_eq!(state.pipeline.scroll_offset(), Vector::new(0.0, 0.0));
     serve_page(&mut state, &base(), TALL);
     send(&mut state, BrowserToContent::Reload);
     assert_eq!(state.pipeline.url, Some(base()));
-    assert_eq!(state.viewport_scroll.scroll_offset, scrolled);
+    assert_eq!(state.pipeline.scroll_offset(), scrolled);
 }
 
 /// The document that is left hands on the storage changes it queued, once.
@@ -635,6 +633,7 @@ fn check_text_subresources(status: u16) {
             encoded_size: None,
             status_message: std::borrow::Cow::Borrowed(&[]),
             is_redirect_tainted: false,
+            checked_cors: None,
         };
         (at, Ok(response))
     };

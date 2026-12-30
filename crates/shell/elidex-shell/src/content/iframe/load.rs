@@ -183,7 +183,7 @@ pub(super) fn load_iframe<'a>(
             Candidate::Blank(url) => Ok((
                 std::borrow::Cow::Borrowed(""),
                 Some(url),
-                Some(ctx.creator_base_url.clone()),
+                Some((ctx.creator_base_url.clone(), ctx.initiator_csp_list.clone())),
                 None,
             )),
             // HTML §4.8.5 *process the iframe attributes* step 1.3. The iframe
@@ -192,7 +192,7 @@ pub(super) fn load_iframe<'a>(
             Candidate::Srcdoc(html) => Ok((
                 html.to_scalar(),
                 Some(elidex_ecs::about_srcdoc_url()),
-                Some(ctx.creator_base_url.clone()),
+                Some((ctx.creator_base_url.clone(), ctx.parent_csp_list.clone())),
                 ctx.parent_referrer_source.clone(),
             )),
         };
@@ -200,7 +200,7 @@ pub(super) fn load_iframe<'a>(
         if ctx.network_handle.retirement().retired() {
             return None;
         }
-        let (content, document_url, about_base_url, srcdoc_referrer_source) =
+        let (content, document_url, taken, srcdoc_referrer_source) =
             match local.unwrap_or(Err((LoadFailure::NoResponse, None))) {
                 Ok(document) => document,
                 Err((failure, host)) => {
@@ -223,7 +223,7 @@ pub(super) fn load_iframe<'a>(
             referrer_policy,
             ctx,
         );
-        state.about_base_url = about_base_url;
+        (state.about_base_url, state.csp_list) = taken.unzip();
         state.srcdoc_referrer_source = srcdoc_referrer_source;
         let pipeline = build_iframe_pipeline(&content, document_url, network, input, ctx, state);
 
@@ -382,7 +382,6 @@ pub(super) fn make_in_process_entry(pipeline: crate::PipelineResult) -> IframeEn
             pipeline,
             pixels: false,
             nav_controller: NavigationController::new(),
-            scroll_state: elidex_ecs::ScrollState::default(),
         })),
         // The caller supplies the connection and the loaded attributes.
         navigable: None,
@@ -571,6 +570,7 @@ fn pre_eval_state(
         credentialless,
         referrer: same_origin_referrer(referrer_policy, ctx),
         about_base_url: None,
+        csp_list: None,
         top_level_creation_url: Some(ctx.top_level_creation_url.clone()),
         srcdoc_referrer_source: None,
     }
@@ -757,6 +757,7 @@ impl crate::PreEvalFrameInputs {
             credentialless: self.credentialless,
             referrer: self.referrer,
             about_base_url: None,
+            csp_list: None,
             top_level_creation_url: self.top_level_creation_url,
             srcdoc_referrer_source: None,
         }
@@ -846,6 +847,14 @@ mod tests {
             ),
             (&[(CSP, "frame-ancestors")], &same, false),
             (&[(CSP, "default-src 'self'"), (XFO, "DENY")], &same, false),
+            (
+                &[
+                    ("content-security-policy-report-only", "frame-ancestors *"),
+                    (XFO, "DENY"),
+                ],
+                &same,
+                false,
+            ),
             (&[(XFO, "SAMEORIGIN")], &cross, false),
             (&[(XFO, "SAMEORIGIN"), (XFO, "SAMEORIGIN")], &cross, false),
         ];

@@ -88,7 +88,7 @@ pub use document_environment::{
     top_level_creation_url, url_is_potentially_trustworthy,
 };
 pub use element::document_base::{
-    api_base_url, compute_frozen_url, initialize_base_url_for_document, set_about_base_url,
+    api_base_url, finish_parsed_document, initialize_base_url_for_document, set_about_base_url,
     BaseUrlMaintainer,
 };
 pub use element::href_accessor::{

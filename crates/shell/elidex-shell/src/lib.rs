@@ -73,12 +73,15 @@ use elidex_dom_compat::{
 use elidex_ecs::EcsDom;
 use elidex_ecs::Entity;
 use elidex_js::ElidexJsEngine;
+mod page_scroll;
 mod screen;
 mod screen_list;
-use elidex_plugin::{EngineMode, Size, Vector, ViewportOverflow};
+use elidex_plugin::{EngineMode, Size, ViewportOverflow};
 use elidex_render::DisplayList;
-use elidex_script_session::{HostDriver, ScriptContext, ScriptEngine, SessionCore};
-use elidex_style::resolve_styles_with_compat;
+use elidex_script_session::{
+    DomApiError, DomApiErrorKind, HostDriver, ScriptContext, ScriptEngine, SessionCore,
+};
+use elidex_style::{resolve_styles_with_compat, StyleInputs};
 use elidex_text::FontDatabase;
 use screen::{FrameDuties, LayoutRun, Screen};
 use screen_list::BackgroundFrame;
@@ -139,18 +142,30 @@ fn resolve_with_mode(
     media: elidex_css::media::MediaEnvironment,
     engine_mode: EngineMode,
 ) -> ViewportOverflow {
-    if engine_mode.style_compat_policy().presentational_compat() {
-        let legacy_ua = legacy_ua_stylesheet();
-        resolve_styles_with_compat(
-            dom,
-            author_stylesheets,
-            &[legacy_ua],
-            &get_presentational_hints,
-            viewport,
-            media,
-            base,
-        )
-    } else {
+    let legacy_ua = [legacy_ua_stylesheet()];
+    let inputs = style_inputs(
+        author_stylesheets,
+        &legacy_ua,
+        base,
+        viewport,
+        media,
+        engine_mode,
+    );
+    resolve_styles_with_compat(dom, &inputs)
+}
+
+/// `legacy_ua` holds [`legacy_ua_stylesheet`]; only a compat mode uses it.
+fn style_inputs<'a>(
+    author_stylesheets: &'a [&'a Stylesheet],
+    legacy_ua: &'a [&'a Stylesheet],
+    base: Option<&'a url::Url>,
+    viewport: Size,
+    media: elidex_css::media::MediaEnvironment,
+    engine_mode: EngineMode,
+) -> StyleInputs<'a> {
+    let compat = engine_mode.style_compat_policy().presentational_compat();
+    StyleInputs {
+        author_stylesheets,
         // Core (BrowserCore/App): modern UA baseline only — no legacy UA sheet,
         // no presentational hints. This is the `elidex_style::resolve_styles`
         // surface with the caller's media environment. The modern baseline (core
@@ -158,15 +173,15 @@ fn resolve_with_mode(
         // the UA-sheet reclassification (#408), so dropping the legacy sheet drops
         // only obsolete-element rendering (strike/big/center) + presentational
         // hints — standard rendering (e.g. `<strong>` bold) survives in core.
-        resolve_styles_with_compat(
-            dom,
-            author_stylesheets,
-            &[],
-            &no_hints,
-            viewport,
-            media,
-            base,
-        )
+        extra_ua_sheets: if compat { legacy_ua } else { &[] },
+        hint_generator: if compat {
+            &get_presentational_hints
+        } else {
+            &no_hints
+        },
+        viewport,
+        media,
+        base,
     }
 }
 
@@ -315,8 +330,6 @@ pub struct PipelineResult {
     pub caret_visible: bool,
     /// Viewport-level overflow propagated from root/body element.
     pub viewport_overflow: ViewportOverflow,
-    /// Viewport scroll offset synced from content thread before re-render.
-    pub scroll_offset: Vector,
     /// Engine-wide operating mode — the embedder's single mode authority.
     ///
     /// The shell is a browser embedder, so a production session is
@@ -384,26 +397,48 @@ fn screen_cascade(
 }
 
 impl ScreenRead {
-    fn update_layout(&mut self, dom: &mut EcsDom, target: Entity) {
+    fn update_layout(&mut self, dom: &mut EcsDom, target: Entity) -> Result<(), DomApiError> {
+        // The reader can outlive the call that bound it to the VM.
+        let entry = elidex_layout::LayoutEntry::capture();
         self.screen.base =
             elidex_dom_api::api_base_url(dom, self.screen.document, &self.document_url);
+        let current = self.screen.current_at(dom, FrameDuties::Open, entry);
+        if !current {
+            elidex_stack::ensure_render_entry().map_err(|_| DomApiError {
+                kind: DomApiErrorKind::StackExhausted,
+                message: "Insufficient stack for synchronous layout".into(),
+            })?;
+        }
         capture_before_change(dom, self.screen.document);
-        let kept = self.screen.current(dom, FrameDuties::Open)
-            || self.run_pass(dom, FrameDuties::Open) == LayoutRun::Kept;
+        let kept = current || self.run_pass(dom, FrameDuties::Open, entry) == LayoutRun::Kept;
         #[cfg(not(test))]
         let _ = (target, kept);
         #[cfg(test)]
         if kept && screen::check::enabled() {
             let document = self.screen.document;
             let rerun = screen::check::Rerun::start(dom, document, Some(target));
-            let _ = self.run_pass(dom, rerun.duties());
+            let _ = self.run_pass(dom, rerun.duties(), entry);
             rerun.finish(dom, document, Some(target));
         }
+        Ok(())
     }
 
-    fn run_pass(&mut self, dom: &mut EcsDom, duties: FrameDuties) -> LayoutRun {
+    fn pay_boxes(&mut self, dom: &mut EcsDom, target: Entity) -> Result<(), DomApiError> {
+        let document = self.screen.document;
+        if dom.world().satisfies::<&screen::BoxesOwed>(document) {
+            self.update_layout(dom, target)?;
+        }
+        Ok(())
+    }
+
+    fn run_pass(
+        &mut self,
+        dom: &mut EcsDom,
+        duties: FrameDuties,
+        entry: elidex_layout::LayoutEntry,
+    ) -> LayoutRun {
         let screen = &self.screen;
-        let pass = screen.begin(dom, &mut self.animations, duties);
+        let pass = screen.begin(dom, &mut self.animations, duties, entry);
         animation::apply_samples(
             dom,
             screen.document,
@@ -420,18 +455,59 @@ impl elidex_script_session::LayoutReader for ScreenRead {
     fn document_url_changed(&mut self, url: &url::Url) {
         self.document_url.clone_from(url);
     }
-    fn refresh(&mut self, dom: &mut EcsDom, target: Entity, property: &str) -> bool {
-        self.update_layout(dom, target);
-        elidex_layout::geometry_applies(dom, target, property)
+    fn refresh(
+        &mut self,
+        dom: &mut EcsDom,
+        target: Entity,
+        property: &str,
+    ) -> Result<bool, DomApiError> {
+        self.update_layout(dom, target)?;
+        Ok(elidex_layout::geometry_applies(dom, target, property))
+    }
+
+    fn style_path(
+        &mut self,
+        dom: &mut EcsDom,
+        target: Entity,
+    ) -> Result<Option<Vec<(Entity, elidex_plugin::ComputedStyle)>>, DomApiError> {
+        let document = self.screen.document;
+        let published = dom
+            .world()
+            .satisfies::<&elidex_plugin::ComputedStyle>(target);
+        if published {
+            if !dom.world().satisfies::<&screen::AnsweredByPath>(document) {
+                return Ok(None);
+            }
+            // A sample is written over the published style only.
+            if animation::has_effect(dom, target) {
+                self.pay_boxes(dom, target)?;
+                return Ok(None);
+            }
+        }
+        self.screen.base = elidex_dom_api::api_base_url(dom, document, &self.document_url);
+        let path = self.screen.style_path(dom, target);
+        if path.is_some() {
+            let _ = dom.world_mut().insert_one(document, screen::AnsweredByPath);
+            if !published {
+                let _ = dom.world_mut().insert_one(document, screen::BoxesOwed);
+            }
+        } else if !published {
+            self.update_layout(dom, target)?;
+        }
+        Ok(path)
+    }
+
+    fn refresh_boxes(&mut self, dom: &mut EcsDom, target: Entity) -> Result<(), DomApiError> {
+        self.pay_boxes(dom, target)
     }
 
     fn rendered_text(
         &mut self,
         dom: &mut EcsDom,
         target: Entity,
-    ) -> Option<Vec<elidex_plugin::RenderedTextItem>> {
-        self.update_layout(dom, target);
-        elidex_layout::rendered_text_items(dom, target)
+    ) -> Result<Option<Vec<elidex_plugin::RenderedTextItem>>, DomApiError> {
+        self.update_layout(dom, target)?;
+        Ok(elidex_layout::rendered_text_items(dom, target))
     }
 }
 
@@ -451,12 +527,14 @@ impl PipelineResult {
         self.dom.document_is_visible(self.document)
     }
 
-    fn hit_test(
-        &mut self,
-        query: &elidex_layout::HitTestQuery,
-    ) -> Option<elidex_layout::HitTestResult> {
+    /// What is painted at `point` of the viewport.
+    fn hit_test(&mut self, point: elidex_plugin::Point) -> Option<elidex_layout::HitTestResult> {
         self.dom.prepare_slot_projections();
-        elidex_layout::hit_test_with_scroll(&self.dom, query)
+        let scroll = self.scroll_offset();
+        elidex_layout::hit_test_with_scroll(
+            &self.dom,
+            &elidex_layout::HitTestQuery { point, scroll },
+        )
     }
 
     /// Dispatch a DOM event through the propagation path.
@@ -888,15 +966,19 @@ pub(crate) fn settle_before_paint(result: &mut PipelineResult) {
 }
 
 /// Re-resolve styles and re-layout, unless the published pass still holds
-/// ([`Screen::current`]), and rebuild the display list. No script runs.
+/// ([`Screen::current_at`]), settle the scroll offset and rebuild the display list. No script
+/// runs.
 ///
 /// A pass includes transition detection: saves old computed values for entities with
 /// `AnimStyle`, re-resolves styles, compares old vs new values to detect
 /// transitions, updates the target’s `ActiveAnimations`, and applies animated
 /// values to `ComputedStyle` before layout.
 pub(crate) fn paint(result: &mut PipelineResult) {
-    let kept = Screen::from(&*result).current(&result.dom, FrameDuties::Done)
-        || style_and_layout(result) == LayoutRun::Kept;
+    let screen = Screen::from(&*result);
+    let entry = elidex_layout::LayoutEntry::capture();
+    let kept = screen.current_at(&result.dom, FrameDuties::Done, entry)
+        || style_and_layout(result, &screen, entry) == LayoutRun::Kept;
+    result.settle_scroll();
     result.rebuild_screen_list();
     #[cfg(not(test))]
     let _ = kept;
@@ -908,7 +990,11 @@ pub(crate) fn paint(result: &mut PipelineResult) {
 
 /// The style and layout of one frame, from the transition baseline to the published
 /// pass.
-fn style_and_layout(result: &mut PipelineResult) -> LayoutRun {
+fn style_and_layout(
+    result: &mut PipelineResult,
+    screen: &Screen,
+    entry: elidex_layout::LayoutEntry,
+) -> LayoutRun {
     // Phase 1: Save old computed values for entities with AnimStyle (transition detection).
     // Also snapshot entities without AnimStyle but with ComputedStyle, so that
     // entities gaining AnimStyle in this render cycle have a baseline for transitions.
@@ -927,10 +1013,11 @@ fn style_and_layout(result: &mut PipelineResult) -> LayoutRun {
     // parser is dependency-injected (F3) so vendor-prefix normalisation +
     // `transition-*`/`animation-*` handler dispatch survive a script re-parse,
     // matching the build-time cascade's `parse_compat_stylesheet_with_registry`.
-    let pass = Screen::from(&*result).begin(
+    let pass = screen.begin(
         &mut result.dom,
         &mut result.animation_engine,
         FrameDuties::Done,
+        entry,
     );
     result.viewport_overflow = pass.overflow;
 

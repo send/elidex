@@ -42,6 +42,34 @@ pub(crate) fn enabled() -> bool {
     CHECK.get()
 }
 
+/// After a cascade and before its samples: every element of the flat tree has a path, which
+/// gives the style that the cascade gave. A page of more than `limit` elements is left out;
+/// `a_larger_page_answers_as_a_pass` compares one. No page here reaches the limit on the CSS
+/// of all shadow trees.
+pub(super) fn compare_paths(screen: &super::Screen, dom: &mut EcsDom, limit: usize) {
+    let elements: Vec<_> = dom
+        .world()
+        .query::<(Entity, &elidex_ecs::NodeKind)>()
+        .iter()
+        .filter(|(_, kind)| **kind == elidex_ecs::NodeKind::Element)
+        .map(|(entity, _)| entity)
+        .collect();
+    if elements.len() > limit {
+        return;
+    }
+    for element in elements {
+        let Some(path) = screen.style_path(dom, element) else {
+            if dom.in_document_flat_tree(element) {
+                stop_on(Some(format!("no path to {element:?}")));
+            }
+            continue;
+        };
+        let style = &path.last().expect("the element").1;
+        let published = dom.world().get::<&ComputedStyle>(element).ok();
+        stop_on(part("style of a path", &published.as_deref(), &Some(style)));
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct ObservedNode {
     /// The node itself, or the parent of a generated node: a new pass replaces
@@ -267,7 +295,8 @@ pub(crate) fn rerun_frame(page: &mut PipelineResult) {
     // A number of its own, so the shared one does not move.
     let number = AtomicU64::new(page.transition_generation.load(Ordering::Relaxed));
     let shared = std::mem::replace(&mut page.transition_generation, Arc::new(number));
-    let _ = crate::style_and_layout(page);
+    let screen = crate::Screen::from(&*page);
+    let _ = crate::style_and_layout(page, &screen, elidex_layout::LayoutEntry::capture());
     page.transition_generation = shared;
     let list = Some(format!("{:?}", page.paint_screen_list()));
     stop_on(

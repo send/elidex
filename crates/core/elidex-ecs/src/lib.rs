@@ -15,6 +15,7 @@ mod dom;
 mod fragment_tree;
 mod images;
 mod script_state;
+mod scroll;
 
 pub use elidex_plugin::NavigableId;
 pub use images::{
@@ -48,12 +49,12 @@ pub fn about_srcdoc_url() -> url::Url {
 pub(crate) use components::ShadowHost;
 pub use components::{
     AboutBaseUrl, AnonymousTableMarker, AttributeKey, Attributes, BaseFrozenUrl, ColumnFlowSlice,
-    CommentData, DialogReturnValue, DocTypeData, DocumentBaseUrl, ElementState, IframeData,
-    ImageData, InColumn, InlineFlow, InlineFlowLine, InlineFlowRun, InlineFragment, InlineStyle,
-    IsModalDialog, LinkStylesheet, ListItemMarker, LoadingAttribute, Namespace, NodeKind,
-    NonAtomicInlineBox, OutputDefaultValue, OutputValueOverride, PseudoElementMarker, ScrollState,
-    ShadowRoot, ShadowRootMode, SlotAssignmentMode, SrcdocReferrerSource, TagType, TextContent,
-    TopLevelCreationUrl,
+    CommentData, DialogReturnValue, DocTypeData, DocumentBaseUrl, DocumentCspList, ElementState,
+    IframeData, ImageData, InColumn, InlineFlow, InlineFlowLine, InlineFlowRun, InlineFragment,
+    InlineStyle, IsModalDialog, LinkStylesheet, ListItemMarker, LoadingAttribute, Namespace,
+    NodeKind, NonAtomicInlineBox, OutputDefaultValue, OutputValueOverride, PseudoElementMarker,
+    ScrollState, ShadowRoot, ShadowRootMode, SlotAssignmentMode, SrcdocReferrerSource, TagType,
+    TextContent, TopLevelCreationUrl,
 };
 pub use dom::equality::{
     DOCUMENT_POSITION_CONTAINED_BY, DOCUMENT_POSITION_CONTAINS, DOCUMENT_POSITION_DISCONNECTED,
@@ -72,6 +73,7 @@ pub use fragment_tree::{BoxFragment, FragmentContent, FragmentId, FragmentNode, 
 /// The shared bytes of [`ImageData`], not the `Blob` of the File API.
 pub use linebender_resource_handle::Blob;
 pub use script_state::{ScriptLists, ScriptState};
+pub use scroll::{commit_scroll, scroll_offset, WantedScroll};
 
 // Re-export hecs Entity for downstream consumers.
 pub use hecs::Entity;

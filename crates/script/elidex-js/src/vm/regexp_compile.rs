@@ -80,8 +80,7 @@ impl super::VmInner {
         flags: &[u16],
     ) -> Result<regress::Regex, VmError> {
         let extra = weight(pattern)?;
-        crate::stack_guard::ensure_stack_with_extra(extra)
-            .map_err(|_| VmError::resource_limit())?;
+        elidex_stack::ensure_stack_with_extra(extra).map_err(|_| VmError::resource_limit())?;
         let mut options = regress::Flags::default();
         for &unit in flags {
             match u8::try_from(unit) {

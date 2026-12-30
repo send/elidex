@@ -421,6 +421,7 @@ fn cors_response(url: &str, allow_origin: Option<&str>) -> NetResponse {
         encoded_size: None,
         status_message: std::borrow::Cow::Borrowed(&[]),
         is_redirect_tainted: false,
+        checked_cors: None,
     }
 }
 
@@ -436,6 +437,7 @@ fn redirect_302_response(url: &str) -> NetResponse {
         encoded_size: None,
         status_message: std::borrow::Cow::Borrowed(&[]),
         is_redirect_tainted: false,
+        checked_cors: None,
     }
 }
 
@@ -504,29 +506,35 @@ fn response_type_opaque_for_no_cors_cross_origin() {
     }
 }
 
+// Observe the original promise directly so a failure in the success
+// callback cannot masquerade as a network rejection.
+fn start_observed_fetch(vm: &mut Vm, target: &str) {
+    vm.eval(&format!(
+        "globalThis.r = 'unset';
+         fetch('{target}').then(
+            resp => {{ globalThis.r = resp.type + '-' + resp.status; }},
+            e => {{ globalThis.r = e instanceof TypeError ? 'TypeError-' + e.message : 'other'; }}
+         );"
+    ))
+    .unwrap();
+}
+
 #[test]
 fn cors_check_failure_rejects_with_typeerror() {
-    // Cross-origin cors mode without an `Access-Control-Allow-Origin`
-    // header → spec says this becomes a network error and the
-    // Promise rejects with TypeError.  The mock returns a 200 OK
-    // without ACAO; the classifier treats it as `NetworkError`.
-    let (mut vm, _) = vm_with_origin_and_mock(
-        "http://example.com/page",
-        "http://other.com/api",
-        Ok(cors_response("http://other.com/api", None)),
-    );
-    vm.eval(
-        "globalThis.r = 'unset'; \
-         fetch('http://other.com/api') \
-             .catch(e => { globalThis.r = e.message; });",
-    )
-    .unwrap();
-    drain(&mut vm);
-    let msg = read_string(&vm, "r");
-    assert!(
-        msg.to_lowercase().contains("cors") || msg.contains("Access-Control"),
-        "expected CORS rejection, got: {msg}"
-    );
+    let target = "http://other.com/api";
+    for (allow, expected) in [
+        (None, "TypeError-Failed to fetch"),
+        (Some("http://example.com"), "cors-200"),
+    ] {
+        let (mut vm, _) = vm_with_origin_and_mock(
+            "http://example.com/page",
+            target,
+            Ok(cors_response(target, allow)),
+        );
+        start_observed_fetch(&mut vm, target);
+        drain(&mut vm);
+        assert_eq!(read_string(&vm, "r"), expected);
+    }
 }
 
 #[test]
@@ -595,55 +603,28 @@ fn header_value<'a>(headers: &'a [(String, String)], name: &str) -> Option<&'a s
 }
 
 #[test]
-fn cache_no_store_appends_cache_control_no_store() {
-    let (mut vm, handle) = vm_with_origin_and_mock(
-        "http://example.com/page",
-        "http://example.com/api",
-        Ok(ok_response("http://example.com/api", "ok")),
-    );
-    vm.eval("fetch('http://example.com/api', {cache: 'no-store'});")
+fn cache_modes_reach_transport_separately_from_author_headers() {
+    use elidex_net::RequestCache;
+    for (value, expected) in [
+        ("no-store", RequestCache::NoStore),
+        ("reload", RequestCache::Reload),
+        ("no-cache", RequestCache::NoCache),
+    ] {
+        let (mut vm, handle) = vm_with_origin_and_mock(
+            "http://example.com/page",
+            "http://example.com/api",
+            Ok(ok_response("http://example.com/api", "ok")),
+        );
+        vm.eval(&format!(
+            "fetch('http://example.com/api', {{cache: '{value}'}});"
+        ))
         .unwrap();
-    let logged = handle.drain_recorded_requests();
-    assert_eq!(logged.len(), 1);
-    assert_eq!(
-        header_value(&logged[0].headers, "cache-control"),
-        Some("no-store")
-    );
-}
-
-#[test]
-fn cache_reload_appends_cache_control_no_cache_and_pragma() {
-    let (mut vm, handle) = vm_with_origin_and_mock(
-        "http://example.com/page",
-        "http://example.com/api",
-        Ok(ok_response("http://example.com/api", "ok")),
-    );
-    vm.eval("fetch('http://example.com/api', {cache: 'reload'});")
-        .unwrap();
-    let logged = handle.drain_recorded_requests();
-    assert_eq!(logged.len(), 1);
-    assert_eq!(
-        header_value(&logged[0].headers, "cache-control"),
-        Some("no-cache")
-    );
-    assert_eq!(header_value(&logged[0].headers, "pragma"), Some("no-cache"));
-}
-
-#[test]
-fn cache_no_cache_appends_max_age_zero() {
-    let (mut vm, handle) = vm_with_origin_and_mock(
-        "http://example.com/page",
-        "http://example.com/api",
-        Ok(ok_response("http://example.com/api", "ok")),
-    );
-    vm.eval("fetch('http://example.com/api', {cache: 'no-cache'});")
-        .unwrap();
-    let logged = handle.drain_recorded_requests();
-    assert_eq!(logged.len(), 1);
-    assert_eq!(
-        header_value(&logged[0].headers, "cache-control"),
-        Some("max-age=0")
-    );
+        let logged = handle.drain_recorded_requests();
+        assert_eq!(logged.len(), 1);
+        assert_eq!(logged[0].cache, expected);
+        assert!(header_value(&logged[0].headers, "cache-control").is_none());
+        assert!(header_value(&logged[0].headers, "pragma").is_none());
+    }
 }
 
 #[test]
@@ -740,32 +721,21 @@ fn signal_back_refs_pruned_on_settlement() {
 /// `pending_fetches` Promise survives but its meta is gone.
 #[test]
 fn settle_fetch_rejects_when_cors_meta_missing() {
-    let url = url::Url::parse("http://example.com/api").unwrap();
-    let mut vm = mock_vm(vec![(url, Ok(ok_response("http://example.com/api", "ok")))]);
-    vm.inner.navigation.current_url = url::Url::parse("http://example.com/page").unwrap();
-    vm.eval(
-        "globalThis.r = 'unset'; \
-         fetch('http://example.com/api') \
-             .then(resp => { globalThis.r = 'resolved-' + resp.status; }) \
-             .catch(e => { globalThis.r = 'rejected-' + e.message; });",
-    )
-    .unwrap();
-    // Sanity: dispatch installed both maps.
-    assert_eq!(vm.inner.pending_fetches.len(), 1);
-    assert_eq!(vm.inner.pending_fetch_cors.len(), 1);
-    // Drop the CORS meta entry only — this simulates the
-    // bookkeeping bug Copilot R2 flagged.
-    vm.inner.pending_fetch_cors.clear();
-    drain(&mut vm);
-    match vm.get_global("r") {
-        Some(JsValue::String(id)) => {
-            let msg = vm.get_string(id);
-            assert!(
-                msg.starts_with("rejected-") && msg.contains("missing CORS metadata"),
-                "expected fail-closed rejection, got: {msg}"
-            );
+    let target = "http://example.com/api";
+    for (remove_meta, expected) in [(true, "TypeError-Failed to fetch"), (false, "basic-200")] {
+        let (mut vm, _) = vm_with_origin_and_mock(
+            "http://example.com/page",
+            target,
+            Ok(ok_response(target, "ok")),
+        );
+        start_observed_fetch(&mut vm, target);
+        assert_eq!(vm.inner.pending_fetches.len(), 1);
+        assert_eq!(vm.inner.pending_fetch_cors.len(), 1);
+        if remove_meta {
+            vm.inner.pending_fetch_cors.clear();
         }
-        other => panic!("expected rejection, got {other:?}"),
+        drain(&mut vm);
+        assert_eq!(read_string(&vm, "r"), expected);
     }
 }
 

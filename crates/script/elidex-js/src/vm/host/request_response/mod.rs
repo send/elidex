@@ -149,37 +149,9 @@ pub(crate) use elidex_net::RequestMode;
 /// `Request` field share a single value without conversion.
 pub(crate) use elidex_net::CredentialsMode as RequestCredentials;
 
-/// `RequestCache` (WHATWG §5.3).  HTTP cache modes; PR5-cors
-/// injects the spec-prescribed `Cache-Control` / `Pragma`
-/// headers but does not implement an on-disk HTTP cache, so
-/// `ForceCache` / `OnlyIfCached` round-trip without affecting
-/// network behaviour (documented gap — see PR5-cors plan).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum RequestCache {
-    Default,
-    NoStore,
-    Reload,
-    NoCache,
-    ForceCache,
-    OnlyIfCached,
-}
+pub(crate) use elidex_net::RequestCache;
 
-/// `ResponseType` (WHATWG §5.5).  Surfaced via the `.type` IDL
-/// attribute.  All six variants (`Basic` / `Cors` / `Default` /
-/// `Error` / `Opaque` / `OpaqueRedirect`) are constructible
-/// today: `Basic` / `Cors` / `Opaque` / `OpaqueRedirect` from
-/// the fetch settlement path's CORS classifier
-/// ([`super::cors::classify_response_type`]); `Default` from
-/// `new Response(...)`; `Error` from `Response.error()`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ResponseType {
-    Basic,
-    Cors,
-    Default,
-    Error,
-    Opaque,
-    OpaqueRedirect,
-}
+pub(crate) use elidex_net::cors::ResponseType;
 
 // ---------------------------------------------------------------------------
 // WebIDL §3.2.18 converts provided enum values and rejects invalid strings.

@@ -297,6 +297,7 @@ fn oop_activation_orders_first_eval_before_later_addressed_visibility() {
         credentialless: false,
         referrer: None,
         about_base_url: None,
+        csp_list: None,
         top_level_creation_url: None,
         srcdoc_referrer_source: None,
     };

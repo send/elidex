@@ -250,7 +250,10 @@ fn a_scroll_by_script_leaves_the_document_the_new_sizes() {
         let told = world.get::<&elidex_ecs::ScrollState>(document).unwrap();
         assert!(told.scroll_size.height >= 3000., "{told:?}");
         assert_eq!(told.scroll_offset.y < to, clamped, "{told:?}");
-        assert_eq!(*told, state.viewport_scroll);
+        assert_eq!(
+            list_offset(&state.pipeline.display_list),
+            Some(told.scroll_offset.y)
+        );
     }
 }
 

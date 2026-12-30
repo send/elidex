@@ -453,8 +453,7 @@ impl VmInner {
                     .as_deref()
                     .and_then(super::super::host_data::HostData::document_entity_opt)
                 {
-                    let origin = self.document_origin();
-                    elidex_script_element::settle(self, document, entity, &origin, result);
+                    elidex_script_element::settle(self, document, entity, result);
                 }
             }
             #[cfg(feature = "compat-webapi")]
@@ -473,7 +472,8 @@ impl VmInner {
                 let mut g = self.push_temp_root(JsValue::Object(promise));
 
                 match reply
-                    .map_err(|msg| VmError::type_error(format!("Failed to fetch: {msg}")))
+                    // Keep broker diagnostics out of script-visible network errors.
+                    .map_err(|_| VmError::type_error("Failed to fetch"))
                     .and_then(|response| create_response_from_net(&mut g, response))
                 {
                     Ok(resp_id) => {
@@ -530,6 +530,7 @@ mod tests {
             encoded_size: None,
             status_message: std::borrow::Cow::Borrowed(&[]),
             is_redirect_tainted: false,
+            checked_cors: None,
         }
     }
 

@@ -31,9 +31,9 @@ use crate::ast::Program;
 use crate::ast::{ExprKind, StmtKind};
 use crate::bytecode::compiled::CompiledScript;
 use crate::scope::ScopeAnalysis;
-use crate::stack_guard::{ensure_stack, StackExhausted};
 use crate::vm::value::STACK_EXHAUSTED_MSG;
 use crate::vm::CompileOptions;
+use elidex_stack::{ensure_stack, StackExhausted};
 
 use expr_function::{compile_body, initialize_var_slots};
 use function::FunctionCompiler;

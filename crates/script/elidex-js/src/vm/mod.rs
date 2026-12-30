@@ -88,6 +88,7 @@ mod ops;
 mod ops_element;
 mod ops_property;
 pub mod pools;
+mod private_elements;
 mod regexp_compile;
 pub(crate) mod resource_limit;
 mod script_table;
@@ -230,6 +231,9 @@ pub(crate) struct VmInner {
     pub(crate) bigints: BigIntPool,
     pub(crate) objects: Vec<Option<Object>>,
     pub(crate) free_objects: Vec<u32>,
+    /// The private elements of objects, indexed like `objects`; shorter than it
+    /// until an element is added to a higher index (`private_elements.rs`).
+    pub(crate) private_elements: Vec<Option<Box<private_elements::PrivateElements>>>,
     pub(crate) compiled_functions: Vec<CompiledFunction>,
     /// One row for each registered script. Rows are never removed.
     pub(crate) scripts: Vec<script_table::ScriptRecord>,
@@ -2565,14 +2569,15 @@ pub(crate) struct VmInner {
     pub(crate) pending_fetches: HashMap<elidex_net::broker::FetchId, host::fetch::FetchDestination>,
     /// Per-`FetchId` CORS metadata captured at dispatch time so
     /// the `tick_network` settlement step can run the response-
-    /// type classifier ([`host::cors::classify_response_type`]).
+    /// type classifier ([`elidex_net::cors::classify_reply`]).
     /// Holds the request URL / origin / mode + redirect mode so
     /// the classifier doesn't depend on threading those values
     /// through the broker (which is intentionally CORS-blind).
     /// Drained on settlement / abort / handle-swap reject —
     /// same lifecycle as `pending_fetches`.
     #[cfg(feature = "engine")]
-    pub(crate) pending_fetch_cors: HashMap<elidex_net::broker::FetchId, host::cors::FetchCorsMeta>,
+    pub(crate) pending_fetch_cors:
+        HashMap<elidex_net::broker::FetchId, elidex_net::cors::FetchCorsMeta>,
     /// Reverse index for `FetchId → AbortSignal ObjectId` so the
     /// `tick_network` reply handler can prune
     /// [`Self::fetch_abort_observers`]`[signal_id]` in O(1) without

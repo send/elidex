@@ -1,43 +1,11 @@
 //! Radio button group management.
 
-use elidex_ecs::{EcsDom, ElementState, Entity};
-use elidex_plugin::DomString;
+use elidex_ecs::{EcsDom, Entity};
 
-use crate::{FormControlKind, FormControlState};
+use crate::checkedness::uncheck_other_members;
+use crate::{find_radio_group_scoped, set_dirty_checkedness, FormControlKind, FormControlState};
 
-/// Resolve the form owner of a form control.
-///
-/// HTML §4.10.18.3 *reset the form owner* steps 3–4: a connected control with a
-/// `form` attribute is owned by the first element in its tree with that ID, if
-/// that element is a form, and has no owner otherwise. Any other control is owned
-/// by its nearest ancestor form.
-///
-/// The owner is recomputed at each call (`#11-form-owner-ecs-component`).
-#[must_use]
-pub fn resolve_form_owner(dom: &EcsDom, entity: Entity) -> Option<Entity> {
-    let form_attr = dom
-        .world()
-        .get::<&FormControlState>(entity)
-        .ok()
-        .and_then(|fcs| fcs.form_owner.clone());
-
-    match form_attr {
-        Some(form_id) if dom.is_connected(entity) => find_form_by_id(dom, entity, form_id),
-        _ => crate::find_form_ancestor(dom, entity),
-    }
-}
-
-/// The first element in tree order with ID `id` in `control`'s tree, if it is a
-/// `<form>`. The empty string is never an ID.
-fn find_form_by_id(dom: &EcsDom, control: Entity, id: DomString) -> Option<Entity> {
-    if id.is_empty() {
-        return None;
-    }
-    dom.find_by_id(dom.find_tree_root(control), id)
-        .filter(|&first| dom.is_html_namespace(first) && dom.has_tag(first, "form"))
-}
-
-/// Toggle a radio button: uncheck all others in the same name group, check this one.
+/// Check an enabled radio button, which unchecks all others of its group.
 ///
 /// Returns `true` if the radio was toggled (enabled, unchecked → checked).
 /// Uses the radio button group per HTML §4.10.5.1.16.
@@ -55,89 +23,14 @@ pub fn toggle_radio(dom: &mut EcsDom, entity: Entity) -> bool {
 
     // HTML §4.10.5 The input element, legacy-pre-activation behavior step 2:
     // the clicked radio's checkedness is set to true, so an already-checked
-    // radio stays checked.
+    // radio stays checked, and its dirty checkedness flag stays as it is.
     if was_checked {
+        uncheck_other_members(dom, entity);
         return false;
     }
 
-    // Uncheck all radios in the same radio button group.
-    let group = find_radio_group_scoped(dom, entity);
-    for member in &group {
-        if let Ok(mut fcs) = dom.world_mut().get::<&mut FormControlState>(*member) {
-            fcs.checked = false;
-        }
-        if let Ok(mut es) = dom.world_mut().get::<&mut ElementState>(*member) {
-            es.remove(ElementState::CHECKED);
-        }
-    }
-
-    // Check this one.
-    if let Ok(mut fcs) = dom.world_mut().get::<&mut FormControlState>(entity) {
-        fcs.checked = true;
-    }
-    if let Ok(mut es) = dom.world_mut().get::<&mut ElementState>(entity) {
-        es.insert(ElementState::CHECKED);
-    }
+    set_dirty_checkedness(dom, entity, true);
     true
-}
-
-/// Find the radio button group of `radio` (HTML §4.10.5.1.16 "radio button
-/// group"), in tree order, including `radio` itself.
-///
-/// Another radio `b` is in `radio`'s group iff all of the spec's conditions
-/// hold: `b` is a radio, both have the same form owner (or both none), both
-/// are in the same tree (same [`EcsDom::find_tree_root`]), and both have a
-/// non-empty, equal `name`. An unnamed (or empty-named) radio therefore has
-/// no other members: the result is just `[radio]`. Returns an empty vector
-/// when `radio` is not a radio control.
-///
-/// Each candidate's form owner is resolved at read time (`resolve_form_owner`).
-#[must_use]
-pub fn find_radio_group_scoped(dom: &EcsDom, radio: Entity) -> Vec<Entity> {
-    let Some(name) = dom
-        .world()
-        .get::<&FormControlState>(radio)
-        .ok()
-        .filter(|fcs| fcs.kind == FormControlKind::Radio)
-        .map(|fcs| fcs.name.clone())
-    else {
-        return Vec::new();
-    };
-    if name.is_empty() {
-        return vec![radio];
-    }
-    let form_owner = resolve_form_owner(dom, radio);
-    let root = dom.find_tree_root(radio);
-
-    // Collect candidates matching kind + name first, then filter by tree and
-    // form owner.
-    let candidates: Vec<Entity> = dom
-        .world()
-        .query::<(Entity, &FormControlState)>()
-        .iter()
-        .filter(|(_, fcs)| fcs.kind == FormControlKind::Radio && fcs.name == name)
-        .map(|(e, _)| e)
-        .collect();
-
-    let mut group: Vec<Entity> = candidates
-        .into_iter()
-        .filter(|&e| {
-            e == radio
-                || (dom.find_tree_root(e) == root && resolve_form_owner(dom, e) == form_owner)
-        })
-        .collect();
-    // Sort by tree order (pre-order traversal) for consistent DOM-order traversal.
-    group.sort_by(|a, b| dom.tree_order_cmp(*a, *b));
-    group
-}
-
-/// Test whether any member of the supplied radio group is checked.
-/// For a group with a required member, HTML §4.10.5.1.16 makes the value
-/// missing if every member is unchecked. The caller determines group membership
-/// and whether the required condition applies.
-#[must_use]
-pub fn is_radio_group_satisfied(group: &[&FormControlState]) -> bool {
-    group.iter().any(|fcs| fcs.checked)
 }
 
 /// Navigate within a radio group (ArrowUp/ArrowDown).
@@ -169,7 +62,7 @@ pub fn radio_arrow_navigate(dom: &EcsDom, current: Entity, forward: bool) -> Opt
 #[cfg(test)]
 mod tests {
     use super::*;
-    use elidex_ecs::{Attributes, EcsDom};
+    use elidex_ecs::{Attributes, EcsDom, ElementState};
 
     fn make_radio(dom: &mut EcsDom, name: &str, checked: bool) -> Entity {
         let mut attrs = Attributes::default();
@@ -314,28 +207,6 @@ mod tests {
     /// (`FormControlState`'s value-model fields — cursor / selection /
     /// char_count — are `elidex-form-core`-private, so this builds from
     /// `default()` rather than a `..FormControlState::default()` update.)
-    fn radio_state(checked: bool) -> FormControlState {
-        let mut state = FormControlState::default();
-        state.kind = FormControlKind::Radio;
-        state.checked = checked;
-        state.name = "g".into();
-        state
-    }
-
-    #[test]
-    fn radio_group_satisfied_when_one_checked() {
-        let checked = radio_state(true);
-        let unchecked = radio_state(false);
-        assert!(is_radio_group_satisfied(&[&unchecked, &checked]));
-    }
-
-    #[test]
-    fn radio_group_not_satisfied_when_none_checked() {
-        let r1 = radio_state(false);
-        let r2 = radio_state(false);
-        assert!(!is_radio_group_satisfied(&[&r1, &r2]));
-    }
-
     #[test]
     fn radios_in_different_forms_independent() {
         let mut dom = EcsDom::new();

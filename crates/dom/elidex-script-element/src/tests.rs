@@ -285,6 +285,9 @@ fn current_script_restores_the_outer_element_after_a_nested_script() {
                 self.log.push(current_script(&self.dom, document));
             }
         }
+        fn script_origin(&self) -> elidex_plugin::SecurityOrigin {
+            unreachable!()
+        }
         fn base_url(&self) -> url::Url {
             unreachable!()
         }
@@ -384,6 +387,9 @@ fn insertion_walk_cost_tracks_depth_width_and_surviving_child_text() {
         }
         fn run_classic(&mut self, _: crate::ClassicScript<'_>) {
             panic!("inert type")
+        }
+        fn script_origin(&self) -> elidex_plugin::SecurityOrigin {
+            unreachable!()
         }
         fn base_url(&self) -> url::Url {
             unreachable!()
@@ -518,6 +524,40 @@ fn script_options_and_query_encoding_are_fixed_at_preparation() {
 }
 
 #[test]
+fn classic_script_request_options() {
+    use crate::{CrossOrigin, ScriptOptions};
+    use elidex_net::{CredentialsMode, RequestMode};
+    let source = elidex_plugin::SecurityOrigin::opaque();
+    let url = url::Url::parse("https://example.test/script.js").unwrap();
+    for (crossorigin, mode, credentials) in [
+        (
+            CrossOrigin::Missing,
+            RequestMode::NoCors,
+            CredentialsMode::SameOrigin,
+        ),
+        (
+            CrossOrigin::Anonymous,
+            RequestMode::Cors,
+            CredentialsMode::SameOrigin,
+        ),
+        (
+            CrossOrigin::UseCredentials,
+            RequestMode::Cors,
+            CredentialsMode::Include,
+        ),
+    ] {
+        let options = ScriptOptions {
+            crossorigin,
+            ..Default::default()
+        };
+        let request = options.request(url.clone(), &source);
+        assert_eq!(request.origin.as_ref(), Some(&source));
+        assert_eq!(request.mode, mode);
+        assert_eq!(request.credentials, credentials);
+    }
+}
+
+#[test]
 fn a_nested_delivery_does_not_pass_the_executing_script() {
     check_ordered_delivery(false);
 }
@@ -544,13 +584,7 @@ fn check_ordered_delivery(destroy_before_reply: bool) {
             let url = url::Url::parse(&format!("data:text/javascript,{name}")).unwrap();
             let response = elidex_net::data_url::response(&url).unwrap();
             let document = self.document;
-            crate::settle(
-                self,
-                document,
-                entity,
-                &SecurityOrigin::opaque(),
-                Ok(response),
-            );
+            crate::settle(self, document, entity, Ok(response));
         }
     }
 
@@ -570,7 +604,14 @@ fn check_ordered_delivery(destroy_before_reply: bool) {
         fn base_url(&self) -> url::Url {
             url::Url::parse("https://example.test/").unwrap()
         }
-        fn fetch_script(&mut self, _: Entity, _: elidex_net::Request) {}
+        fn script_origin(&self) -> SecurityOrigin {
+            SecurityOrigin::from_url(&self.base_url())
+        }
+        fn fetch_script(&mut self, _: Entity, request: elidex_net::Request) {
+            assert_eq!(request.origin, Some(self.script_origin()));
+            assert_eq!(request.mode, elidex_net::RequestMode::NoCors);
+            assert_eq!(request.credentials, elidex_net::CredentialsMode::SameOrigin);
+        }
         fn queue_error(&mut self, _: Entity) {
             unreachable!()
         }

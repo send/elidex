@@ -74,7 +74,7 @@ pub(super) fn spawn_test_content_sized(
     let viewport_cell = crate::ipc::ViewportCell::new(viewport);
     spawn_content_thread(
         content,
-        nh,
+        (nh, None),
         jar,
         test_web_storage(),
         html,
@@ -222,7 +222,6 @@ fn finalize_test_content_state(
         0,
         0,
     );
-    super::scroll::update_viewport_scroll_dimensions(&mut state);
     super::iframe::scan_initial_iframes(&mut state);
     state.page_changed();
     state
@@ -550,7 +549,7 @@ pub(super) fn build_main_document(
 /// Read attribute `attr` of the document's `<body>` element — a Rust-side
 /// read of `pipeline.dom`, opening no script bracket. Test support: no spec
 /// step.
-pub(super) fn probe_body_attr(pipeline: &crate::PipelineResult, attr: &str) -> Option<String> {
+pub(crate) fn probe_body_attr(pipeline: &crate::PipelineResult, attr: &str) -> Option<String> {
     let body = pipeline.dom.query_by_tag("body").into_iter().next()?;
     read_attr(pipeline, body, attr)
 }

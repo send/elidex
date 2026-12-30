@@ -2,7 +2,7 @@
 
 use elidex_ecs::ElementState as DomElementState;
 use elidex_form::{FormControlKind, FormControlState, KeyAction};
-use elidex_layout::{HitTestQuery, HitTestResult};
+use elidex_layout::HitTestResult;
 use elidex_navigation::DrainCoordinator;
 use elidex_plugin::{EventPayload, KeyboardEventInit, MouseEventInit, Point};
 use elidex_script_session::DispatchEvent;
@@ -18,7 +18,6 @@ use super::focus::set_focus;
 use super::form_input::{
     dispatch_input_event, dispatch_input_event_typed, dispatch_state_change_events,
     handle_form_reset, handle_form_submit, handle_label_click, pressed_control,
-    toggle_checkbox_if_needed,
 };
 use super::user_activation::{key_activates, InputDocument};
 use super::ContentState;
@@ -37,11 +36,7 @@ fn clear_active_chain(state: &mut ContentState) {
 
 #[allow(clippy::too_many_lines)]
 pub(super) fn handle_click(state: &mut ContentState, click: &crate::ipc::MouseClickEvent) {
-    let query = HitTestQuery {
-        point: click.point,
-        scroll: state.viewport_scroll.scroll_offset,
-    };
-    let Some(hit) = state.pipeline.hit_test(&query) else {
+    let Some(hit) = state.pipeline.hit_test(click.point) else {
         return;
     };
     let hit_entity = hit.entity;
@@ -94,6 +89,7 @@ pub(super) fn handle_click(state: &mut ContentState, click: &crate::ipc::MouseCl
         if *event_type == "click" {
             // DOM §2.9 *dispatch* finds the activation target before a listener runs.
             control = pressed_control(&state.pipeline.dom, hit_entity);
+            elidex_form::click_dirties_checkedness(&mut state.pipeline.dom, hit_entity);
         }
         let mut event = DispatchEvent::new_composed(*event_type, hit_entity);
         // UI Events §3.5: auxclick is not cancelable.
@@ -149,7 +145,7 @@ fn click_defaults(
 ) {
     // Checkbox toggle on click (if not prevented).
     let checkbox_toggled =
-        performs && toggle_checkbox_if_needed(&mut state.pipeline.dom, hit_entity);
+        performs && elidex_form::toggle_checkbox(&mut state.pipeline.dom, hit_entity).is_some();
     if checkbox_toggled {
         dispatch_state_change_events(state, hit_entity);
     }
@@ -246,10 +242,7 @@ pub(super) fn handle_mouse_move(state: &mut ContentState, point: Point) {
     let new_chain = if point.x >= 0.0 && point.y >= 0.0 {
         state
             .pipeline
-            .hit_test(&HitTestQuery {
-                point,
-                scroll: state.viewport_scroll.scroll_offset,
-            })
+            .hit_test(point)
             .map(|hit| collect_hover_chain(&state.pipeline.dom, hit.entity))
             .unwrap_or_default()
     } else {
@@ -580,14 +573,19 @@ fn handle_key_widget(
     control_info: Option<FormControlKind>,
 ) {
     match control_info {
-        Some(FormControlKind::Checkbox)
-            if key == " " && toggle_checkbox_if_needed(&mut state.pipeline.dom, target) =>
-        {
+        Some(FormControlKind::Checkbox) if key == " " => {
+            let dom = &mut state.pipeline.dom;
+            let Some(replaced) = elidex_form::toggle_checkbox(dom, target) else {
+                return;
+            };
             // S15: Checkbox Space fires a synthetic click event.
             let mut click_event = DispatchEvent::new_composed("click", target);
             click_event.payload = EventPayload::Mouse(MouseEventInit::default());
-            state.pipeline.dispatch_event(&mut click_event);
-            dispatch_state_change_events(state, target);
+            if state.pipeline.dispatch_event(&mut click_event) {
+                elidex_form::undo_checkbox_toggle(&mut state.pipeline.dom, target, replaced);
+            } else {
+                dispatch_state_change_events(state, target);
+            }
         }
         Some(FormControlKind::Radio) => {
             if key == " " {
@@ -808,10 +806,7 @@ pub(super) fn try_route_click_to_iframe(
     };
     let (frame_hit, activates) = match &mut entry.handle {
         IframeHandle::InProcess(iframe) => {
-            let hit = iframe.pipeline.hit_test(&HitTestQuery {
-                point: local_click.point,
-                scroll: iframe.scroll_state.scroll_offset,
-            });
+            let hit = iframe.pipeline.hit_test(local_click.point);
             (hit, hit.is_some())
         }
         // The frame thread does its own hit test.
@@ -862,6 +857,10 @@ pub(super) fn try_route_click_to_iframe(
                     let mut event = DispatchEvent::new_composed(event_type, hit.entity);
                     if event_type == "auxclick" {
                         event.cancelable = false;
+                    }
+                    if event_type == "click" {
+                        let dom = &mut iframe.pipeline.dom;
+                        elidex_form::click_dirties_checkedness(dom, hit.entity);
                     }
                     event.payload = elidex_plugin::EventPayload::Mouse(mouse_init.clone());
                     let prevented = iframe.pipeline.dispatch_event(&mut event);
@@ -954,6 +953,10 @@ pub(super) fn try_route_key_to_iframe(
     }
     true
 }
+
+#[cfg(test)]
+#[path = "check_click_tests.rs"]
+mod check_click_tests;
 
 #[cfg(test)]
 #[path = "key_click_tests.rs"]

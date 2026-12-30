@@ -100,7 +100,7 @@ HTML does not say how step 16.2.1 is done. It asks for the result of recalculati
 | `LinkStylesheet` | sheet collection | row `links`: version and source |
 | `ScriptingDisabled` | UA sheet choice | `scripting_disabled` |
 | viewport, media, engine mode, fonts, property registry | cascade, layout | fields of `Screen` |
-| `ActiveAnimations` | `apply_samples` | `eligible`: any active effect refuses |
+| `ActiveAnimations` | `apply_samples` | `eligible`: `next_pass_can_differ` refuses |
 | generated `::before`, `::after`, markers, and their text | layout; on main also `dir=auto` and `:empty`, before the pass has made them again (P-text) | made by the pass itself, and `resolve_tree` writes the text with no revision; script can remove a node: **gap G1** |
 | anonymous table boxes | table fixup; matching sees them as elements (`#11-render-constructs-in-dom-tree`) | made by the pass. Making a wrapper or moving an authored node advances the revision, so that pass is not published. Moving a generated node into a wrapper that exists is a `VerifiedPseudoEdit` and moves only `generated`, which `finish` stores last |
 | `ComputedStyle`, `AnimStyle`, `LayoutBox`, `ScreenViewport`, `ScreenContentExtent` (read by `content/scroll.rs` and by the display list), `InlineFlow`, `InlineText`, `InlineClientRects`, `ColumnFlowSlice`, `InColumn`, `MulticolInfo`, `ListItemMarker`, fragments | later steps of the same pass, but see "old layout output" | outputs. Box writers end the published phase. `ComputedStyle` is also written by `apply_samples` (in the pass) and by `prepare_print_style`: print can leave the phase published if its first page has no area, so `build_paged_pipeline` removes `Published` first |
@@ -111,7 +111,7 @@ HTML does not say how step 16.2.1 is done. It asks for the result of recalculati
 
 | Source | Finding |
 |---|---|
-| time | `has_active` (`crates/css/elidex-css-anim/src/engine.rs`) is "the transition or animation list is not empty". A delayed, paused or running effect is in it. A finished animation stays in it only with fill `forwards` or `both`. A finished transition leaves it once its end event is recorded. So time can change no value while the test holds. No clock is read elsewhere in style or layout |
+| time | `needs_frame_sample` (`crates/css/elidex-css-anim/src/engine.rs`) is "an effect runs or waits for its start, has no sample yet, or had its timing edited". A paused effect and a finished one with fill `forwards` or `both` are not in it once they are sampled: their sample is in the published styles, and time does not change it. The pass that starts, resumes or edits an effect sets it before it ends, so that pass is not published for reuse. The effects of a new document start after its first pass, which is published without them: a sampling that takes an effect out of `needs_frame_sample` retracts the published pass (`sample_targets`). So time can change no value while the test holds. `next_pass_can_differ` (same file), the one question that `eligible` asks, is this or an overlap: the element has an animation that stands still and a transition whose duration and delay add up to more than zero. *Starting of transitions* compares the published style, which holds the sample, with the cascaded one, which does not, so one more pass can start a transition; the frame then runs. `#11-animation-sampled-value-dependency-reads` gives both sides the sample and takes this branch away. No clock is read elsewhere in style or layout |
 | scroll, caret | not read. Sticky and fixed boxes are laid out without the scroll offset. Both are arguments of the display list builder |
 | fonts | one database for the process, read once; a replaced database is another `Arc` |
 | image decoding, canvas drawing | arrive as an `ImageData` write; the size is compared |
@@ -148,9 +148,9 @@ G1 rejected alternatives: ending the published phase on such an edit (the pass i
 |---|---|---|
 | `capture_before_change`, `take_before_change` | not run; a baseline captured by an earlier read stays | it equals the published styles, and the node set is the same. A later capture returns early; the next full frame consumes it |
 | `sync_stylesheets` (keyframes) | not run | same sheets, same media. The frame's engine was synced by the frame pass (I2) |
-| `detect_and_start_transitions` | not run | no computed value changed since the last frame, so nothing starts (CSS Transitions 1 §3) |
-| its `reconcile_animation_targets` and `transition_generation` step | not run | no effect is active, so none can be cancelled. `RestartCssEffects` depends on which nodes are rendered, which is the same. The number only orders transitions |
-| `sync_css_animations`, `apply_active_animations` | not run | `AnimStyle` is the same, and the first skips equal entries; no effect is active |
+| `detect_and_start_transitions` | not run | no computed value changed since the last frame, and no element has both a sample in its published style and a transition (row "time"), so nothing starts (CSS Transitions 1 §3) |
+| its `reconcile_animation_targets` and `transition_generation` step | not run | nothing of an effect changed, so none can be cancelled. `RestartCssEffects` depends on which nodes are rendered, which is the same. The number only orders transitions |
+| `sync_css_animations`, `apply_active_animations` | not run | `AnimStyle` is the same, and the first skips equal entries; the sample of each effect is constant and is in the published styles |
 | `viewport_overflow` | keeps the value of the last frame pass | written only from a frame pass or the initial pass, and read by `content/scroll.rs` |
 | layout, `ScreenViewport`, screen generation | unchanged | the boxes on the DOM are the published ones; the `innerText` cache keyed by the generation stays valid |
 | generated nodes made again | they stay | their entities now live longer than a frame. No code may depend on a new entity per frame; H-rows of `render_constructs_effects` are run to confirm |
@@ -161,12 +161,12 @@ After the skip, as today: the display list (reads `ComputedStyle`, boxes, `Inlin
 ### §4.1 Are the frame's duties done?
 A read (`ScreenRead::update_layout`) cascades with its own clone of the animation engine, keeps the baseline, and leaves transitions and `viewport_overflow` to the frame. Its pass is then published. Case: script sets `opacity` on an element with a transition, reads `getComputedStyle(el).width`, and the frame runs. All inputs match. If the frame reused that pass, the transition would never start.
 
-Rule in `current(dom, needs)`: a frame needs `Done`, a read needs only `Open`. A pass whose duties are `Done` serves both; one with `Open` duties serves only a read. A frame and `run_initial_scripts` publish `Done`, a read publishes `Open`. The initial pass has done them: it sets `viewport_overflow`, drops the baseline, and `initialize_document_animations` does the rest. If that starts an animation, `eligible` refuses.
+Rule in `current(dom, needs)`: a frame needs `Done`, a read needs only `Open`. A pass whose duties are `Done` serves both; one with `Open` duties serves only a read. A frame and `run_initial_scripts` publish `Done`, a read publishes `Open`. The initial pass has done them: it sets `viewport_overflow`, drops the baseline, and `initialize_document_animations` does the rest. If that starts an animation, `eligible` refuses until it stands still, and the sampling at which it stops retracts the pass.
 
 Rejected: running only the duties on top of a read-made pass. A started transition changes styles in the middle of the stretch, so it needs a second path through it. The cost of the rule is that a frame after a read-made pass runs style in full, as today, and layout unless §12 keeps it.
 
 ### §4.2 The frame after an animation ends
-While an effect is active, `Inputs::read` gives nothing, so nothing is published. The frame that ends the last effect may still paint a sampled value. `Published` is absent, so the next frame runs in full and the cascade gives the base value. A layout read in between (for example in a `transitionend` listener) may publish a pass, but with its duties `Open`, so the frame still runs. Cells A1 and A2.
+While an effect is in `needs_frame_sample`, `Inputs::read` gives nothing, so nothing is published. The frame that ends the last effect may still paint a sampled value. `Published` is absent, so the next frame runs in full and the cascade gives the base value. A layout read in between (for example in a `transitionend` listener) may publish a pass, but with its duties `Open`, so the frame still runs. Cells A1 and A2.
 
 ## §5. The new head comment of `screen.rs`
 > One publication path for initial layout, frames and synchronous reads. Style and layout run again only when an input changed: a read or a frame can use a stable, completed pass. A frame needs a pass that a frame made, because only a frame starts transitions and animations.
@@ -261,14 +261,14 @@ New files `screen/reuse_tests.rs` (NEW) and, for U4 and U5, `content/reuse_tests
 | F3 | F1 with two reads, the second a hit | as F1 | a read hit marks the duties `Done` |
 | F4 | first frame after load, no change | reused | the initial pass published as `Open` |
 | F5 | read (captures the baseline), reused frame, set `opacity`, frame | the transition starts from the published value | reuse drops the snapshots and keeps the captured mark |
-| A1 | a transition ends; next frame, no other change | the base value is painted, equal to a full pass | `eligible` without `has_active` |
+| A1 | a transition ends; next frame, no other change | the base value is painted, equal to a full pass | `eligible` without the row of time |
 | A2 | A1 with a `transitionend` listener that reads layout | as A1; the frame ran | `current` ignores `duties` |
-| A3 | an effect that is delayed, paused, or filling | each frame runs | `has_active` replaced by `needs_frame_sample` or `has_running` |
+| A3 | an effect that is paused or filling; one that runs or is delayed; each edit of a held one; one that holds its value at the first frame; a held one beside a transition | reused; each frame runs; the frame runs and shows the sample of its time; the first frame runs and shows the sample; the values and events of full passes | `needs_frame_sample` replaced by `has_active` or by false; no retraction at the sampling; no branch for the overlap |
 | K1, K2 | `compare` on two observations that differ in one style, box, text, overflow, extent or viewport (K1); on two display lists that differ in one item (K2) | it returns a difference, for each | that part left out of `compare` |
 | K3 | check on: frame pass, read hit | the duties are still `Done`; `SCREEN_PASSES` +0; a Range at offset 1 of an element with a `::before` has not moved | the re-run marks them `Open`, or counts itself, or keeps the dispatcher |
 | K4 | K3, then a frame | reused; `SCREEN_PASSES` +0 | as K3, for the frame's re-run |
 
-**Can the mutants be told apart?** Each row mutant of C5 to C11 is killed only by its own cell, because the revision is asserted equal. C12 is one cell per field of `Screen`, on a clone. "`current` ignores `duties`" fails F1, F2 and A2 and leaves F4 green; "initial pass as `Open`" fails only F4, because every other cell runs a frame first. "Read hit re-marks" fails only F3. "Drops the snapshots" fails only F5; dropping the mark as well changes nothing, because the next capture reads the same styles, so that is no mutant. In A3 the paused and the filling case kill both mutants; the delayed case is a guard. U2 and U4 share one mutant on purpose. The mutants run with the check off, or the abort comes before the cell's own assertion. Three are also run with the check on, to see the abort itself: C5, and the code without the correction of G1 and of G2. The last two show that the check finds the gaps of §3.2 by itself; the PR body says so.
+**Can the mutants be told apart?** Each row mutant of C5 to C11 is killed only by its own cell, because the revision is asserted equal. C12 is one cell per field of `Screen`, on a clone. "`current` ignores `duties`" fails F1, F2 and A2 and leaves F4 green; "initial pass as `Open`" fails only F4, because every other cell runs a frame first. "Read hit re-marks" fails only F3. "Drops the snapshots" fails only F5; dropping the mark as well changes nothing, because the next capture reads the same styles, so that is no mutant. In A3 (`screen/held_effect_tests.rs`) a held effect kills `has_active`, and one that runs or is delayed kills false. U2 and U4 share one mutant on purpose. The mutants run with the check off, or the abort comes before the cell's own assertion. Three are also run with the check on, to see the abort itself: C5, and the code without the correction of G1 and of G2. The last two show that the check finds the gaps of §3.2 by itself; the PR body says so.
 
 **Existing tests that change**
 - `published_screen_survives_reads_and_rebinding_but_not_geometry_writes` and `indexing_button_contents_preserves_the_screen_generation` (`screen/tests.rs`) compare generations and step aside for the environment variable. They count `SCREEN_PASSES` instead and lose the exception.
@@ -290,7 +290,7 @@ Checks: `cargo nextest run -p elidex-ecs -p elidex-shell --all-features` (the fo
 - The rows are world-wide, so a hover or an image on a detached node refuses the reuse. A hover bit refuses it even when no rule uses `:hover`: `#11-screen-inputs-rows-cover-whole-world`.
 - A page whose table fixup makes or removes a wrapper, or moves an authored node, in every pass is never reused. One whose wrappers stay is reused.
 - A page with `slotAssignment: 'manual'` is never reused if an assigned node, its parent or the host has a `::before` or `::after`: `can_preserve_pseudo_projection` refuses, so `authored` moves in each pass. `<details>` is not affected today, because `set_summary_slots` has no production caller.
-- A paused or filled animation anywhere on the page keeps every frame full: `#11-animation-time-only-frame-gate`.
+- An effect that runs or is delayed anywhere on the page keeps every frame full: `#11-animation-time-only-frame-gate`.
 - The frame after a layout read that ran a pass runs style in full (§4.1), and layout unless §12 keeps it: `#11-frame-cannot-reuse-pass-of-layout-read`.
 
 ## §11. Second PR: style ran, layout is kept
@@ -417,7 +417,7 @@ How the list was made: `insert_one`, `insert` and `spawn` with a style in the ar
 
 **Anonymous table boxes.** Matching sees a wrapper as an element with the tag `table`, `tr` or `td`, so the cascade gives it the values of the UA sheet for that tag (`border-spacing: 2px`, `padding: 1px`, …). Layout then writes the inherited style. The published value is that of layout. The cascade's value differs from it, so such a page lays out in every pass. If the two are equal, keeping is right. No rule of its own is needed.
 
-**What does not keep layout after this PR**, on purpose: a page with a generated `::before` or `::after`; a page with an anonymous table box; a page with an active effect; any changed value of `ComputedStyle`, colour among them.
+**What does not keep layout after this PR**, on purpose: a page with a generated `::before` or `::after`; a page with an anonymous table box; a page with an effect in `needs_frame_sample`; any changed value of `ComputedStyle`, colour among them.
 
 ## §15. D5, and what a kept layout does not skip
 

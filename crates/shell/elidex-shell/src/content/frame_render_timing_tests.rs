@@ -236,7 +236,7 @@ fn frame_render_timing() {
                 &p.dom,
                 &p.font_db,
                 p.caret_visible,
-                p.scroll_offset,
+                p.scroll_offset(),
             );
             start.elapsed()
         })
@@ -250,6 +250,8 @@ fn frame_render_timing() {
         ),
         STYLE,
     );
+    // As the first frame of a page does: an effect without a sample runs each pass.
+    p.advance_animation_frame(Instant::now());
     renders("R5 a paused animation", &mut p, |_, _| {});
 
     let (mut state, _browser) = build_test_content_state_with_url(

@@ -8,13 +8,13 @@
 
 use std::fmt;
 
-use elidex_ecs::{EcsDom, Entity, LinkStylesheet};
+use elidex_ecs::{DocumentCspList, EcsDom, Entity, LinkStylesheet};
 use elidex_net::broker::NetworkHandle;
 pub(super) use elidex_net::make_get_request;
 use elidex_net::NetError;
 #[cfg(test)]
 use elidex_plugin::DomString;
-use elidex_plugin::{SandboxingFlagSet, SecurityOrigin};
+use elidex_plugin::{CspList, SandboxingFlagSet, SecurityOrigin};
 use elidex_script_element::{response_mime, ScriptOptions};
 use elidex_script_element::{ScriptEncoding, ScriptSchedule, ScriptSource};
 
@@ -257,13 +257,28 @@ pub fn receive_document(
     request: Option<elidex_net::Request>,
     network_handle: &NetworkHandle,
 ) -> Result<DocumentResponse, LoadError> {
+    receive_navigation(url, request, network_handle, None)
+}
+
+/// Receive a document using the authority supplied by its top-level owner.
+///
+/// # Errors
+/// See [`receive_document`] for scheme and transport errors.
+pub fn receive_navigation(
+    url: &url::Url,
+    request: Option<elidex_net::Request>,
+    network_handle: &NetworkHandle,
+    navigation: Option<elidex_net::broker::RootNavigation>,
+) -> Result<DocumentResponse, LoadError> {
     if document_scheme(url) != DocumentScheme::Fetched {
         return Err(LoadError::UnsupportedScheme(url.scheme().to_owned()));
     }
     let req = request.unwrap_or_else(|| make_get_request(url.clone()));
-    let response = network_handle
-        .fetch_blocking(req)
-        .map_err(|e| NetError::new(elidex_net::NetErrorKind::Other, e))?;
+    let response = match navigation {
+        Some(key) => network_handle.fetch_root_document(req, key),
+        None => network_handle.fetch_blocking(req),
+    }
+    .map_err(|e| NetError::new(elidex_net::NetErrorKind::Other, e))?;
     if !is_ok_status(response.status) {
         tracing::warn!("HTTP {}: {}", response.status, elidex_net::display_url(url));
     }
@@ -335,6 +350,11 @@ pub fn publish_document(
     if let Some(label) = parse_result.encoding {
         ScriptEncoding::set_document(&mut dom, document, label);
     }
+    let policies = CspList::of_response(&response.headers, &response.url);
+    let _ = dom
+        .world_mut()
+        .insert_one(document, DocumentCspList(policies));
+    elidex_dom_api::finish_parsed_document(&mut dom, document, &response.url);
 
     // 3. Extract and fetch stylesheets.
     // The cascade parses the attached sources with its own property registry.
@@ -506,7 +526,7 @@ fn fetch_url(
         return Ok((
             elidex_net::data_url::response(&resolved)?,
             resolved,
-            elidex_net::RequestMode::NoCors,
+            request.mode,
         ));
     }
     let mode = request.mode;
@@ -552,11 +572,11 @@ fn resolve_and_fetch_text(
 ) -> Result<FetchedText, LoadError> {
     let (response, request_url, mode) = match destination {
         TextDestination::Style => resolve_and_fetch(base, href, network_handle)?,
-        TextDestination::Script(options, _) => {
+        TextDestination::Script(options, origin) => {
             let url = options
                 .resolve(base, href)
                 .map_err(|e| LoadError::InvalidUrl(e.to_string()))?;
-            fetch_url(options.request(url), network_handle)?
+            fetch_url(options.request(url, origin), network_handle)?
         }
     };
     // HTML §8.1.4.2 fetch a classic script, step 5.2, and §4.2.4.3
@@ -596,6 +616,8 @@ fn resolve_and_fetch_text(
     })
 }
 
+#[cfg(test)]
+mod base_tests;
 #[cfg(test)]
 mod classic_tests;
 #[cfg(test)]

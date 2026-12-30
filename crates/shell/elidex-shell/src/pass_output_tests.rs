@@ -814,8 +814,8 @@ fn r3_a_hidden_lazy_iframe_loads_when_shown() {
     assert_eq!(loads(""), never_shown);
 }
 
-/// R4: the bounding rectangle of an element in a hidden subtree. The engine gives page scripts
-/// no `getBoundingClientRect`, so the cell calls its handler.
+/// R4: the bounding rectangle of an element in a hidden subtree. This cell exercises
+/// the string-valued handler.
 #[test]
 fn r4_bounding_rect_in_a_hidden_subtree() {
     let rect = |p: &mut PipelineResult| {
@@ -895,4 +895,36 @@ fn declarative_reuse_reassigns_slots_and_replaces_layout_output() {
     assert!(!outputs(&p.dom, a).contains(&"LayoutBox"));
     assert!(p.dom.current_assigned_slot(b, true).is_some());
     assert!(outputs(&p.dom, b).contains(&"LayoutBox"));
+}
+
+/// CSSOM View §6, get the bounding box, step 3. A zero-sized font
+/// leaves two flat fragments even though their contents occupy two lines.
+#[test]
+fn a_zero_font_inline_returns_its_first_flat_fragment() {
+    // The contents span supplies the text advances without creating a box.
+    // The outer span owns both line fragments and supplies their height.
+    let mut p = page(
+        "<div style='width:50px;line-height:24px'><span id='s' style='font-size:0'>\
+         <span style='display:contents;font-size:16px'>aaaa aaaaa</span></span></div>",
+    );
+    let lines = box_and_rects(&p, "s").1.unwrap();
+    let [first, second] = lines.as_slice() else {
+        panic!("expected two fragments, got {lines:?}");
+    };
+    assert!(first.size.height == 0.0 && second.size.height == 0.0);
+    assert!(first.size.width > 0.0 && first.size.width < second.size.width);
+    assert!(first.origin.y < second.origin.y);
+    assert_eq!(
+        read(
+            &mut p,
+            "(() => { const r = document.getElementById('s').getBoundingClientRect();\
+             return [r.x, r.y, r.width, r.height].join(','); })()",
+        ),
+        format!(
+            "{},{},{},0",
+            f64::from(first.origin.x),
+            f64::from(first.origin.y),
+            f64::from(first.size.width)
+        )
+    );
 }

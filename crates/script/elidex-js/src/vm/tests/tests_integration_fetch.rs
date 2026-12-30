@@ -46,6 +46,7 @@ fn json_response(url: &str, body: &'static str) -> NetResponse {
         encoded_size: None,
         status_message: std::borrow::Cow::Borrowed(&[]),
         is_redirect_tainted: false,
+        checked_cors: None,
     }
 }
 
@@ -427,6 +428,7 @@ fn fetch_response_headers_go_through_normalisation() {
         encoded_size: None,
         status_message: std::borrow::Cow::Borrowed(&[]),
         is_redirect_tainted: false,
+        checked_cors: None,
     };
     let mut vm = mock_vm(vec![(url, Ok(response))]);
     vm.eval(

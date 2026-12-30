@@ -1,8 +1,9 @@
-//! Reuse the unadjusted glyphs of a selected span within one document.
+//! Reuse family selections and the unadjusted glyphs of a selected span within one document.
 
 use super::{shape_span, ShapedGlyph, ShapedText};
 use crate::{FontDatabase, FontId};
 use rustybuzz::{Direction, Face};
+use std::borrow::Cow;
 use std::collections::hash_map::RandomState;
 use std::hash::BuildHasher;
 #[cfg(any(test, feature = "fixtures"))]
@@ -11,6 +12,7 @@ use std::sync::{Arc, Mutex};
 
 const LIMIT: usize = 4 * 1024 * 1024;
 const SLOTS: usize = LIMIT / 1024;
+const PROBES: usize = 8;
 
 // All spans include their full joining context. Bound repeated scans of
 // alternating fonts independently of the maximum size of a stored entry.
@@ -18,7 +20,7 @@ const MAX_SCANS: usize = 8;
 
 pub(crate) struct SelectedFace<'a> {
     id: FontId,
-    face: Face<'a>,
+    face: Cow<'a, Face<'a>>,
     memo: Option<&'a Memo>,
 }
 
@@ -32,7 +34,7 @@ impl<'a> SelectedFace<'a> {
         });
         Some(Self {
             id,
-            face: db.face(id)?.clone(),
+            face: Cow::Borrowed(db.face(id)?),
             memo,
         })
     }
@@ -59,7 +61,7 @@ impl<'a> SelectedFace<'a> {
             vertical,
             context,
         };
-        let mut compute = || shape_span(&mut self.face, key);
+        let mut compute = || shape_span(self.face.to_mut(), key);
         if let Some(memo) = self.memo {
             memo.get_or_shape(key, compute)
         } else {
@@ -103,7 +105,42 @@ impl Entry {
     }
 }
 
-type Slot = Option<Arc<Entry>>;
+struct Family {
+    name: Box<str>,
+    weight: u16,
+    style: fontdb::Style,
+    selected: Option<FontId>,
+    charge: usize,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Lookup<'a> {
+    Span(Key<'a>),
+    Family(&'a str, u16, fontdb::Style),
+}
+
+enum Stored {
+    Span(Arc<Entry>),
+    Family(Box<Family>),
+}
+
+impl Stored {
+    fn key(&self) -> Lookup<'_> {
+        match self {
+            Self::Span(entry) => Lookup::Span(entry.key()),
+            Self::Family(f) => Lookup::Family(&f.name, f.weight, f.style),
+        }
+    }
+
+    fn charge(&self) -> usize {
+        match self {
+            Self::Span(entry) => entry.charge,
+            Self::Family(f) => f.charge,
+        }
+    }
+}
+
+type Slot = Option<Stored>;
 const ARRAY: usize = SLOTS * size_of::<Slot>();
 // Arc's strong and weak counts, followed by the aligned entry.
 const FIXED: usize = size_of::<[usize; 2]>() + size_of::<Entry>();
@@ -127,32 +164,48 @@ struct Table {
 }
 
 impl Table {
-    fn find(&self, i: usize, key: Key<'_>) -> Option<&Arc<Entry>> {
-        self.slots
-            .get(i)?
-            .as_ref()
-            .filter(|entry| entry.key() == key)
+    // Only a whole-table clear leaves holes. Stop at the first empty
+    // slot and replace the home slot if the entire window is occupied.
+    fn position(&self, home: usize, key: Lookup<'_>) -> Result<usize, usize> {
+        for offset in 0..PROBES {
+            let i = (home + offset) % SLOTS;
+            match self.slots.get(i).and_then(Option::as_ref) {
+                Some(e) if e.key() == key => return Ok(i),
+                None => return Err(i),
+                _ => {}
+            }
+        }
+        Err(home)
     }
 
-    fn insert(&mut self, i: usize, entry: Arc<Entry>, limit: usize) -> (Slot, Box<[Slot]>) {
-        if self.find(i, entry.key()).is_some() {
-            return (Some(entry), Box::default());
-        }
+    fn find(&self, home: usize, key: Lookup<'_>) -> Option<&Stored> {
+        self.slots[self.position(home, key).ok()?].as_ref()
+    }
+
+    fn empty_slots() -> Box<[Slot]> {
+        std::iter::repeat_with(|| None).take(SLOTS).collect()
+    }
+
+    fn insert(&mut self, home: usize, entry: Stored, limit: usize) -> (Slot, Box<[Slot]>) {
         if self.slots.is_empty() {
-            self.slots = vec![None; SLOTS].into_boxed_slice();
+            self.slots = Self::empty_slots();
             self.bytes = ARRAY;
         }
+        let Err(mut i) = self.position(home, entry.key()) else {
+            return (Some(entry), Box::default());
+        };
         let old = self.slots[i].take();
         if let Some(previous) = &old {
-            self.bytes -= previous.charge;
+            self.bytes -= previous.charge();
         }
-        let cleared = if entry.charge > limit - self.bytes {
+        let cleared = if entry.charge() > limit - self.bytes {
             self.bytes = ARRAY;
-            std::mem::replace(&mut self.slots, vec![None; SLOTS].into_boxed_slice())
+            i = home;
+            std::mem::replace(&mut self.slots, Self::empty_slots())
         } else {
             Box::default()
         };
-        self.bytes += entry.charge;
+        self.bytes += entry.charge();
         self.slots[i] = Some(entry);
         (old, cleared)
     }
@@ -176,7 +229,31 @@ impl Default for Memo {
     }
 }
 
+enum Read<T> {
+    Hit(T),
+    Miss,
+    Unavailable,
+}
+
 impl Memo {
+    fn read<T>(
+        &self,
+        home: usize,
+        key: Lookup<'_>,
+        extract: impl FnOnce(&Stored) -> Option<T>,
+    ) -> Read<T> {
+        let Ok(guard) = self.table.lock() else {
+            return Read::Unavailable;
+        };
+        let Some(table) = guard.as_ref() else {
+            return Read::Unavailable;
+        };
+        match table.find(home, key).and_then(extract) {
+            Some(value) => Read::Hit(value),
+            None => Read::Miss,
+        }
+    }
+
     #[cfg(any(test, feature = "fixtures"))]
     pub(crate) fn hits(&self) -> usize {
         self.hits.load(Ordering::Relaxed)
@@ -191,30 +268,81 @@ impl Memo {
         drop(old);
     }
 
+    fn store(&self, i: usize, entry: Stored) {
+        if let Ok(mut guard) = self.table.lock() {
+            if let Some(table) = guard.as_mut() {
+                let discarded = table.insert(i, entry, LIMIT);
+                drop(guard);
+                drop(discarded);
+            }
+        }
+    }
+
+    // CSS Fonts 4 §5.2. Only the immutable family index result is reusable.
+    // File reads and glyph coverage checks still run for each candidate.
+    pub(crate) fn family(
+        &self,
+        name: &str,
+        weight: u16,
+        style: fontdb::Style,
+        select: impl FnOnce() -> Option<FontId>,
+    ) -> Option<FontId> {
+        let Some(charge) = size_of::<Family>()
+            .checked_add(name.len())
+            .filter(|&n| n <= LIMIT - ARRAY)
+        else {
+            return select();
+        };
+        let lookup = Lookup::Family(name, weight, style);
+        let Ok(i) = usize::try_from(self.hash.hash_one(lookup) % SLOTS as u64) else {
+            return select();
+        };
+        match self.read(i, lookup, |entry| match entry {
+            Stored::Family(f) => Some(f.selected),
+            Stored::Span(_) => None,
+        }) {
+            Read::Unavailable => return select(),
+            Read::Hit(id) => return id,
+            Read::Miss => {}
+        }
+        let selected = select();
+        self.store(
+            i,
+            Stored::Family(Box::new(Family {
+                name: name.into(),
+                weight,
+                style,
+                selected,
+                charge,
+            })),
+        );
+        selected
+    }
+
     fn get_or_shape(
         &self,
         key: Key<'_>,
         compute: impl FnOnce() -> Option<ShapedText>,
     ) -> Option<ShapedText> {
-        let Ok(i) = usize::try_from(self.hash.hash_one(key) % SLOTS as u64) else {
+        let lookup = Lookup::Span(key);
+        let Ok(i) = usize::try_from(self.hash.hash_one(lookup) % SLOTS as u64) else {
             return compute();
         };
-        let hit = match self.table.lock() {
-            Ok(guard) => guard.as_ref().map(|table| table.find(i, key).cloned()),
-            Err(_) => None,
-        };
-        let Some(hit) = hit else {
-            return compute();
-        };
-        if let Some(entry) = hit {
-            #[cfg(any(test, feature = "fixtures"))]
-            self.hits.fetch_add(1, Ordering::Relaxed);
-            return Some(ShapedText {
-                glyphs: entry.glyphs.to_vec(),
-                total_advance: entry.total,
-            });
+        match self.read(i, lookup, |entry| match entry {
+            Stored::Span(e) => Some(Arc::clone(e)),
+            Stored::Family(_) => None,
+        }) {
+            Read::Unavailable => return compute(),
+            Read::Miss => {}
+            Read::Hit(entry) => {
+                #[cfg(any(test, feature = "fixtures"))]
+                self.hits.fetch_add(1, Ordering::Relaxed);
+                return Some(ShapedText {
+                    glyphs: entry.glyphs.to_vec(),
+                    total_advance: entry.total,
+                });
+            }
         }
-
         let result = compute()?;
         if let Some(charge) = key
             .charge(result.glyphs.len())
@@ -237,13 +365,7 @@ impl Memo {
                 total: result.total_advance,
                 charge,
             });
-            if let Ok(mut guard) = self.table.lock() {
-                if let Some(table) = guard.as_mut() {
-                    let discarded = table.insert(i, entry, LIMIT);
-                    drop(guard);
-                    drop(discarded);
-                }
-            }
+            self.store(i, Stored::Span(entry));
         }
         Some(result)
     }

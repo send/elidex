@@ -34,10 +34,7 @@ impl App {
             }
 
             let pipeline = &mut interactive.pipeline;
-            let Some(hit) = pipeline.hit_test(&elidex_layout::HitTestQuery {
-                point: content_pos,
-                scroll: elidex_plugin::Vector::<f32>::ZERO,
-            }) else {
+            let Some(hit) = pipeline.hit_test(content_pos) else {
                 return;
             };
             let hit_entity = hit.entity;
@@ -79,6 +76,9 @@ impl App {
                 // UI Events §3.5: auxclick is not cancelable.
                 if *event_type == "auxclick" {
                     event.cancelable = false;
+                }
+                if *event_type == "click" {
+                    elidex_form::click_dirties_checkedness(&mut pipeline.dom, hit_entity);
                 }
                 event.payload = EventPayload::Mouse(mouse_init.clone());
                 let prevented = pipeline.dispatch_event(&mut event);

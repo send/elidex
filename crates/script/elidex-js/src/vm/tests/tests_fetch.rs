@@ -54,6 +54,7 @@ fn ok_response(url: &str, status: u16, body: &'static str) -> NetResponse {
         encoded_size: None,
         status_message: std::borrow::Cow::Borrowed(&[]),
         is_redirect_tainted: false,
+        checked_cors: None,
     }
 }
 
@@ -133,7 +134,7 @@ fn fetch_with_no_handle_rejects_on_next_network_tick() {
         assert!(matches!(
             vm.eval(
                 "errors.length === 1 && errors[0] instanceof TypeError &&
-            errors[0].message === 'Failed to fetch: network process disconnected';"
+            errors[0].message === 'Failed to fetch';"
             ),
             Ok(JsValue::Boolean(true))
         ));
@@ -365,24 +366,33 @@ fn fetch_missing_response_in_mock_rejects_type_error() {
 
 #[test]
 fn fetch_broker_error_surfaces_as_type_error() {
-    let url = url::Url::parse("http://example.com/err").expect("valid");
-    let mut vm = mock_vm(vec![(url, Err("connection refused".to_string()))]);
+    let mut vm = mock_vm(vec![
+        (
+            url::Url::parse("http://example.com/a").unwrap(),
+            Err("connection refused".into()),
+        ),
+        (
+            url::Url::parse("http://example.com/b").unwrap(),
+            Err("too many concurrent fetches".into()),
+        ),
+    ]);
     vm.eval(
-        "globalThis.r = ''; \
-         fetch('http://example.com/err').catch(e => { globalThis.r = e.message; });",
+        "globalThis.errors = [];
+        for (const path of ['a', 'b']) {
+            fetch('http://example.com/' + path).catch(e => errors.push(e));
+        }",
     )
     .unwrap();
     drain_fetch_replies(&mut vm);
-    match vm.get_global("r") {
-        Some(JsValue::String(id)) => {
-            let s = vm.get_string(id);
-            // Spec wording + broker message appended for
-            // diagnostics.
-            assert!(s.contains("Failed to fetch"), "got: {s}");
-            assert!(s.contains("connection refused"), "got: {s}");
-        }
-        other => panic!("expected r to be an error message string, got {other:?}"),
-    }
+    assert!(matches!(
+        vm.eval(
+            "errors.length === 2 &&
+        errors[0] instanceof TypeError && errors[1] instanceof TypeError &&
+        errors[0].message === 'Failed to fetch' &&
+        errors[0].message === errors[1].message"
+        ),
+        Ok(JsValue::Boolean(true))
+    ));
 }
 
 // ---------------------------------------------------------------------------

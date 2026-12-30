@@ -33,7 +33,6 @@ pub mod compiler;
 pub mod error;
 pub mod regexp;
 pub mod span;
-mod stack_guard;
 pub mod token;
 pub mod wtf16;
 // Native functions share a fixed `fn(...) -> Result<JsValue, VmError>` pointer
@@ -88,7 +87,7 @@ pub use arena::{Arena, NodeId};
 pub use ast::{Program, ProgramKind};
 pub use atom::{Atom, StringInterner};
 pub use error::{JsParseError, JsParseErrorKind, ParseOutput};
-pub use scope::{Binding, BindingKind, Scope, ScopeAnalysis, ScopeKind, ScopePart};
+pub use scope::{Binding, BindingKind, PrivateKind, Scope, ScopeAnalysis, ScopeKind, ScopePart};
 pub use span::Span;
 
 /// Parse source as a Script of a realm with `options`. Always returns a

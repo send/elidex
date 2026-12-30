@@ -95,6 +95,9 @@ pub(super) const ROWS: &[Group] = &[
         "function* f(){ x = (yield) < a }", "x = { *a(){ yield 1 } }",
         "class C { *a(){ yield* this.b() } }", "function* f(){ x = function(){ var a } }",
         "function* f(a = function*(){ yield }){}",
+        "function* f(){ x = 1 + (yield) }", "function* f(){ x = !(yield) }",
+        "function* f(){ x = a || (yield) }", "function* f(){ x = -(yield) }",
+        "function* f(){ x = typeof (yield) }",
     ]),
     invalid("15.5.1", Script, &[
         "function* f(){ yield* }", "function* f(){ yield\n* a }", "function* f(){ x = 1 + yield }",

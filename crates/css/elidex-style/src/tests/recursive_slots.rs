@@ -7,23 +7,26 @@ fn append_element(dom: &mut EcsDom, parent: Entity, tag: &str) -> Entity {
 }
 
 fn style_visits(dom: &mut EcsDom, subject: Entity) -> usize {
+    let _off = style_path::off();
     let visits = std::cell::Cell::new(0);
     resolve_styles_with_compat(
         dom,
-        &[],
-        &[],
-        &|node, _| {
-            if node == subject {
-                visits.set(visits.get() + 1);
-            }
-            vec![]
+        &StyleInputs {
+            author_stylesheets: &[],
+            extra_ua_sheets: &[],
+            hint_generator: &|node, _| {
+                if node == subject {
+                    visits.set(visits.get() + 1);
+                }
+                vec![]
+            },
+            viewport: Size::new(800.0, 600.0),
+            media: elidex_css::media::MediaEnvironment::for_viewport(
+                Size::new(800.0, 600.0),
+                elidex_css::media::Medium::Screen,
+            ),
+            base: None,
         },
-        Size::new(800.0, 600.0),
-        elidex_css::media::MediaEnvironment::for_viewport(
-            Size::new(800.0, 600.0),
-            elidex_css::media::Medium::Screen,
-        ),
-        None,
     );
     visits.get()
 }
@@ -295,6 +298,7 @@ fn nested_slot_display_matches_umbrella_cells() {
 
 #[test]
 fn prepared_fallback_chain_visits_each_slot_and_leaf_once() {
+    let _off = style_path::off();
     for (depth, width) in [(16, 16), (32, 16), (16, 32)] {
         let (mut dom, _, _, body) = build_simple_dom();
         let host = append_element(&mut dom, body, "section");
@@ -315,20 +319,22 @@ fn prepared_fallback_chain_visits_each_slot_and_leaf_once() {
             let visits = std::cell::RefCell::new(Vec::new());
             resolve_styles_with_compat(
                 &mut dom,
-                &[],
-                &[],
-                &|node, dom| {
-                    if dom.has_tag(node, "li") {
-                        visits.borrow_mut().push(node);
-                    }
-                    vec![]
+                &StyleInputs {
+                    author_stylesheets: &[],
+                    extra_ua_sheets: &[],
+                    hint_generator: &|node, dom| {
+                        if dom.has_tag(node, "li") {
+                            visits.borrow_mut().push(node);
+                        }
+                        vec![]
+                    },
+                    viewport: Size::new(800.0, 600.0),
+                    media: elidex_css::media::MediaEnvironment::for_viewport(
+                        Size::new(800.0, 600.0),
+                        elidex_css::media::Medium::Screen,
+                    ),
+                    base: None,
                 },
-                Size::new(800.0, 600.0),
-                elidex_css::media::MediaEnvironment::for_viewport(
-                    Size::new(800.0, 600.0),
-                    elidex_css::media::Medium::Screen,
-                ),
-                None,
             );
             assert_eq!(*visits.borrow(), leaves);
             // Cascade and the subsequent generated-content walk each read every slot.
@@ -361,7 +367,8 @@ fn same_name_sibling_cannot_supply_the_origin_selector() {
     let leaf = append_element(&mut dom, host, "li");
     assert_eq!(dom.assigned_nodes(first, true), [leaf]);
     assert!(dom.assigned_nodes(other, true).is_empty());
-    let selector = &parse_stylesheet(css, Origin::Author).rules[0].selectors[0];
+    let sheet = parse_stylesheet(css, Origin::Author);
+    let selector = &sheet.rules()[0].selectors[0];
     let mut matches = 0;
     dom.visit_flattened_slot(first, |node, path| {
         matches += path
@@ -442,12 +449,14 @@ fn shadow_author_rules_override_outer_hints_even_through_forwarding() {
         };
         resolve_styles_with_compat(
             &mut dom,
-            &[],
-            &[],
-            &hints,
-            Size::new(800., 600.),
-            elidex_css::media::MediaEnvironment::default(),
-            None,
+            &StyleInputs {
+                author_stylesheets: &[],
+                extra_ua_sheets: &[],
+                hint_generator: &hints,
+                viewport: Size::new(800., 600.),
+                media: elidex_css::media::MediaEnvironment::default(),
+                base: None,
+            },
         );
         assert_eq!(get_style(&dom, host).text_align, TextAlign::Right);
         let style = get_style(&dom, child);

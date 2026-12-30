@@ -10,6 +10,7 @@ use std::sync::Arc;
 #[cfg(test)]
 use std::time::Duration;
 use std::time::Instant;
+mod enqueue;
 mod events;
 #[cfg(feature = "test-hooks")]
 mod test_hooks;
@@ -311,7 +312,7 @@ impl NetworkProcessState {
             BrokerRequest::Subscribe(tx) => {
                 self.subscribers.insert(cid, Arc::new(tx));
             }
-            BrokerRequest::Scheduled(id, request, deadline, blocking, image) => {
+            BrokerRequest::Scheduled(id, request, deadline, blocking, image, navigation) => {
                 self.enqueue(
                     Pending {
                         image,
@@ -322,6 +323,7 @@ impl NetworkProcessState {
                         request,
                         deadline,
                     },
+                    navigation,
                     client,
                 );
             }
@@ -493,73 +495,9 @@ impl NetworkProcessState {
                 request,
                 deadline: None,
             },
+            None,
             client,
         );
-    }
-
-    fn enqueue(&mut self, mut item: Pending, client: &Arc<NetClient>) {
-        let key = (item.client, item.id);
-        if self.waiting.contains(item.client, item.id)
-            || self
-                .cancel_tokens
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .contains_key(&key)
-        {
-            tracing::warn!(?key, "discarding duplicate fetch admission");
-            return;
-        }
-        // Reclaim expired entries first. A missed start deadline takes
-        // precedence over queue pressure, even for a new arrival.
-        let now = Instant::now();
-        self.expire_waiting(now);
-        if item.deadline.is_some_and(|deadline| now >= deadline) {
-            self.not_started(&item);
-            return;
-        }
-        if self.waiting.full(item.client) {
-            self.fail_fetch(
-                item.client,
-                item.id,
-                super::FetchFailure::Network("too many concurrent fetches".into()),
-                item.blocking.as_ref(),
-            );
-            return;
-        }
-        let id = item.client;
-        item.charge = crate::runtime::budget::PROCESS.admit(id, item.request.body.len() as u64);
-        if item.charge.is_none() {
-            self.fail_fetch(
-                id,
-                item.id,
-                super::FetchFailure::Network("too many concurrent fetches".into()),
-                item.blocking.as_ref(),
-            );
-            return;
-        }
-        self.waiting.push(item);
-        if self.clients[&id].started >= self.max_concurrent_fetches {
-            self.waiting.pause(id);
-        }
-        self.start_waiting_fetches(client);
-    }
-
-    fn not_started(&self, item: &Pending) {
-        if let Some(tx) = &item.blocking {
-            let _ = tx.try_send(Err("fetch timeout (30s)".into()));
-            return;
-        }
-        if let Some(events) = self.subscribers.get(&item.client) {
-            let _ = events.send(FetchEvent::NotStarted(item.id));
-        }
-    }
-
-    // The broker processes retirement, cancellation and expiry in order.
-    // A cancel processed before the sweep wins even after the deadline.
-    fn expire_waiting(&mut self, now: Instant) {
-        while let Some(item) = self.waiting.expired(now) {
-            self.not_started(&item);
-        }
     }
 
     fn release_start(&mut self, id: u64) {
@@ -770,7 +708,7 @@ mod tests {
     fn admitted_fetch_stays_queued_until_worker_slot_is_released() {
         let mut state = NetworkProcessState::new(1);
         let client = Arc::new(NetClient::default());
-        let cid = 1;
+        let cid = crate::broker::issuer::test_client_id();
         let a = FetchId::next();
         let b = FetchId::next();
         let (tx, _rx) = crossbeam_channel::unbounded();
@@ -818,7 +756,7 @@ mod tests {
         // Model two workers winding down with their admission slots released.
         state.active_workers = 2;
         let (tx, rx) = crossbeam_channel::unbounded();
-        let cid = 1;
+        let cid = crate::broker::issuer::test_client_id();
         let id = FetchId::next();
         state.clients.insert(
             cid,
