@@ -685,7 +685,7 @@ fn inline_content(dom: &EcsDom, node: Entity) -> Option<(bool, usize)> {
     match style.display {
         Display::Inline if !is_replaced_element(dom, node) => {
             let mut all = (false, 0);
-            for child in dom.composed_children(node) {
+            for child in elidex_layout_block::helpers::composed_children_flat(dom, node) {
                 let (some, units) = inline_content(dom, child).unwrap_or_default();
                 all = (all.0 || some, all.1 + units);
             }
@@ -718,7 +718,7 @@ fn inline_after_positioned(dom: &EcsDom) -> String {
             continue;
         }
         let (mut before, mut positioned, mut after, mut units) = (false, false, false, 0);
-        for child in dom.composed_children(entity) {
+        for child in elidex_layout_block::helpers::composed_children_flat(dom, entity) {
             match inline_content(dom, child) {
                 Some((some, count)) if positioned => {
                     after |= some;
@@ -733,7 +733,13 @@ fn inline_after_positioned(dom: &EcsDom) -> String {
                 }
             }
         }
-        if after {
+        let hidden = |node: Entity| {
+            dom.world()
+                .get::<&ComputedStyle>(node)
+                .is_ok_and(|style| style.display == Display::None)
+        };
+        let mut above = std::iter::successors(dom.get_parent(entity), |&node| dom.get_parent(node));
+        if after && !above.any(hidden) {
             blocks += 1;
             characters += units;
         }

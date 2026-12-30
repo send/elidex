@@ -152,7 +152,10 @@ fn inline_after_a_positioned_block_is_said() {
             format!("<div>a{relative}<span style='display:inline-block'></span></div>"),
         ),
         ("0", format!("<div>a{relative}<span></span></div>")),
-        ("0", format!("<div style='display:none'>a{relative}b</div>")),
+        (
+            "0",
+            format!("<div style='display:none'><div>a{relative}b</div></div>"),
+        ),
     ] {
         eprintln!("AFTER {said}");
         let _ = build_pipeline_interactive(&html, "");
