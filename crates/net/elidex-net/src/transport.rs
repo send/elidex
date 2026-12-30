@@ -867,6 +867,12 @@ mod tests {
         let err = transport.send(&request, None).await.unwrap_err();
 
         assert_eq!(err.kind, NetErrorKind::Timeout);
+        for output in [err.to_string(), format!("{err:?}")] {
+            assert!(
+                !output.contains("user") && !output.contains("pw@"),
+                "{output}"
+            );
+        }
         assert!(
             err.to_string()
                 .contains(&format!("request to http://127.0.0.1:{port}/x timed out")),

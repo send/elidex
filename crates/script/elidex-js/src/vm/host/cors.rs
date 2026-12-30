@@ -192,9 +192,12 @@ pub(crate) fn classify_response_type(
     // one (an opaque initiator equals no tuple, so a sandboxed
     // document is cross-origin with everything). Both stay
     // load-bearing.
-    let same_origin = !is_redirect_tainted
-        && source.same_origin_with_url(response_url)
-        && source.same_origin_with_url(request_url);
+    let same_origin = elidex_net::Response::same_origin_chain(
+        source,
+        request_url,
+        response_url,
+        is_redirect_tainted,
+    );
     if same_origin {
         return CorsOutcome::Ok(CorsClassification {
             response_type: ResponseType::Basic,

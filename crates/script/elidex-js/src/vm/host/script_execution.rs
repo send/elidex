@@ -14,9 +14,9 @@ impl ScriptHost for VmInner {
             .dom()
     }
 
-    fn run_classic(&mut self, source: &str) {
+    fn run_classic(&mut self, script: elidex_script_element::ClassicScript<'_>) {
         // HTML §8.1.4.4, run a classic script and clean up after running script.
-        if let Err(error) = self.evaluate_classic_script(source, false) {
+        if let Err(error) = self.evaluate_classic_script(script.source, script.muted_errors) {
             self.push_temp_root(error.thrown_value())
                 .report_exception("JS Script Error", &error);
         }

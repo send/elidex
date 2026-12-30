@@ -11,8 +11,8 @@
 //!   prefix fixed before the first callback. Nested ticks share the cursor.
 //!   Each settled reply and each realtime event is a task of its own,
 //!   followed by its microtask checkpoint (HTML §8.1.7.3 step 2.8).
-//!   One more checkpoint always runs at the end, even when no handle
-//!   is installed (R4.1).
+//!   Except while a Window is unbound, one more checkpoint runs at
+//!   the end, even when no handle is installed (R4.1).
 //! - [`VmInner::settle_fetch`] — private helper that settles a single
 //!   pending Promise from a `FetchResponse(id, result)` event,
 //!   pruning the matching back-refs / abort-observer entries.
@@ -79,11 +79,14 @@ impl VmInner {
     /// `close()`: *close a worker* step 1 (HTML §10.2.1.2) discards the
     /// tasks that wait, so nothing after it is delivered.
     ///
-    /// Always runs one more microtask checkpoint at the end, even when
+    /// Unless a Window is unbound, runs a final checkpoint even when
     /// no handle is installed — `tick_network` is also a generic
     /// "advance the event loop one beat" hook for embedders that
     /// only use the VM's microtask queue (R4.1).
     pub(in crate::vm) fn tick_network(&mut self) {
+        if self.window_is_unbound() {
+            return;
+        }
         if let Some(handle) = self.realtime_handle().cloned() {
             // A callback can replace the client. Its successor owns a different
             // routing table even when both clients start their IDs at zero.
@@ -108,10 +111,8 @@ impl VmInner {
                 self.dispatch_realtime_event(event);
             }
         }
-        // The checkpoint of the call itself: what was queued before it
-        // runs before it returns, also when nothing has arrived and when
-        // no handle is installed (R4.1), so the public API's
-        // unconditional contract holds for handle-less embedders.
+        // Only an unbound Window skips this final checkpoint. It runs
+        // even without a handle or new arrivals (R4.1).
         self.drain_microtasks();
     }
 
@@ -337,34 +338,42 @@ impl VmInner {
     /// It needs no bound VM.  The returned Promises are not rooted any more:
     /// a caller that allocates roots them first.
     pub(in crate::vm) fn take_and_cancel_pending_fetches(&mut self) -> Vec<ObjectId> {
+        #[cfg(feature = "compat-webapi")]
+        self.retire_xhr_transfers(false);
+        self.cancel_fetch_destinations()
+    }
+
+    fn cancel_fetch_destinations(&mut self) -> Vec<ObjectId> {
         self.pending_fetch_cors.clear();
         self.fetch_signal_back_refs.clear();
         self.fetch_abort_observers.clear();
         let mut promises = Vec::with_capacity(self.pending_fetches.len());
         let client = self.realtime_handle().cloned();
-        for (fetch_id, FetchDestination::Promise(promise)) in self.pending_fetches.drain() {
+        for (fetch_id, destination) in self.pending_fetches.drain() {
             // Best effort: `false` from a handle without a broker.
             if let Some(handle) = &client {
                 let _ = handle.cancel_fetch(fetch_id);
             }
-            promises.push(promise);
+            match destination {
+                FetchDestination::Promise(promise) => promises.push(promise),
+                #[cfg(feature = "compat-webapi")]
+                FetchDestination::Xhr(_) => {}
+            }
         }
         promises
     }
 
-    /// Cancel every pending fetch
-    /// ([`Self::take_and_cancel_pending_fetches`]) and reject its Promise
-    /// with a `TypeError` carrying `msg`.
+    /// Cancel old fetches, queue errors for active XHRs (including
+    /// readers), and reject fetch Promises with a `TypeError` carrying `msg`.
     /// Used by [`super::super::Vm::install_network_handle`] before
     /// a handle swap (R3.3): the old handle's broker-reply channel
     /// becomes unreachable, so otherwise-pending Promises would be
     /// permanently un-settleable from the user's perspective, and this
     /// is the last chance to cancel through the old handle (R6.3).
-    /// No-op when `pending_fetches` is empty (the common case —
-    /// production embedders install the handle once at VM
-    /// construction).
     pub(in crate::vm) fn reject_pending_fetches_with_error(&mut self, msg: &str) {
-        let promises = self.take_and_cancel_pending_fetches();
+        #[cfg(feature = "compat-webapi")]
+        self.retire_xhr_transfers(true);
+        let promises = self.cancel_fetch_destinations();
         let mut roots = self.root_promise_batch(promises.iter().copied());
         for promise in promises {
             let err = VmError::type_error(format!("Failed to fetch: {msg}"));
@@ -404,6 +413,10 @@ impl VmInner {
         let cors_meta = self.pending_fetch_cors.remove(&fetch_id);
         // No VM allocation or reentry until the destination has a temporary root.
         if matches!(result, Err(elidex_net::broker::FetchFailure::Retired)) {
+            #[cfg(feature = "compat-webapi")]
+            if let FetchDestination::Xhr(route) = destination {
+                self.discard_xhr_route(route);
+            }
             return;
         }
         let reply = result.and_then(|response| {
@@ -411,8 +424,11 @@ impl VmInner {
                 .map_err(elidex_net::broker::FetchFailure::Network)
         });
         match destination {
+            #[cfg(feature = "compat-webapi")]
+            FetchDestination::Xhr(route) => self.receive_xhr(route, reply.ok()),
             FetchDestination::Promise(promise) => {
                 let mut g = self.push_temp_root(JsValue::Object(promise));
+
                 match reply
                     .map_err(|msg| VmError::type_error(format!("Failed to fetch: {msg}")))
                     .and_then(|response| create_response_from_net(&mut g, response))
