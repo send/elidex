@@ -36,6 +36,14 @@ fn check_waiting(vm: &mut Vm, count: usize) {
     let dom = host.dom();
     let lists = dom.world().get::<&ScriptLists>(doc).unwrap();
     assert_eq!(lists.as_soon_as_possible.len(), count);
+    assert!(lists.in_order.is_empty());
+    assert_eq!(
+        dom.world()
+            .query::<&elidex_script_element::ResolvedScript>()
+            .iter()
+            .count(),
+        0
+    );
     assert_eq!(
         dom.world()
             .query::<&ScriptState>()
@@ -306,9 +314,15 @@ fn removing_async_without_adding_it_first_keeps_arrival_order() {
         ",
         )
         .unwrap();
-        check_waiting(vm, 1);
+        assert_eq!(vm.inner.pending_fetches.len(), 3);
+        let host = vm.inner.host_data.as_deref_mut().unwrap();
+        let doc = host.document_entity_opt().unwrap();
+        let lists = host.dom().world().get::<&ScriptLists>(doc).unwrap();
+        assert_eq!(lists.as_soon_as_possible.len(), 1);
+        assert_eq!(lists.in_order.len(), 2);
+        drop(lists);
         vm.tick_network();
-        assert_eq!(eval_str_on(vm, "log"), "0");
+        assert_eq!(eval_str_on(vm, "log"), "012");
         check_waiting(vm, 0);
     });
 }
@@ -354,4 +368,53 @@ fn scripts_and_opaque_fetches_consume_separate_replies() {
         assert_eq!(eval_str_on(vm, "log"), "Sopaque");
         check_waiting(vm, 0);
     });
+}
+
+#[test]
+fn ordered_scripts_wait_for_the_first_answer_even_if_it_fails() {
+    use elidex_net::broker::FetchFailure;
+
+    for mode in ["success", "failure", "replacement", "retirement"] {
+        with_page(|vm| {
+            let handle = mock();
+            vm.install_network_handle(handle.clone());
+            let source = TWO
+                .replace("el.appendChild(s);", "s.async = false; el.appendChild(s);")
+                .replace("Promise.resolve().then(() => { log += '!'; });", "");
+            vm.eval(&source).unwrap();
+            let mut ids = Vec::new();
+            let _ = handle.visit_fetches(|id, _| {
+                ids.push(id);
+                true
+            });
+            assert_eq!(ids.len(), 2);
+            handle.rebuffer_events(vec![NetworkToRenderer::FetchResponse(
+                ids[1],
+                Ok(ok_response("https://example.test/b", "log+='2'")),
+            )]);
+            vm.tick_network();
+            vm.inner.collect_garbage();
+            assert_eq!(vm.inner.pending_fetches.len(), 1);
+            assert_eq!(eval_str_on(vm, "log"), "");
+            let expected = if mode == "replacement" {
+                vm.install_network_handle(mock());
+                "a2B"
+            } else {
+                let (answer, expected) = match mode {
+                    "success" => (
+                        Ok(ok_response("https://example.test/a", "log+='1'")),
+                        "1A2B",
+                    ),
+                    "failure" => (Err(FetchFailure::Network("failed".into())), "a2B"),
+                    _ => (Err(FetchFailure::Retired), ""),
+                };
+                handle.rebuffer_events(vec![NetworkToRenderer::FetchResponse(ids[0], answer)]);
+                expected
+            };
+            vm.tick_network();
+            vm.tick_network();
+            assert_eq!(eval_str_on(vm, "log"), expected, "{mode}");
+            check_waiting(vm, 0);
+        });
+    }
 }
