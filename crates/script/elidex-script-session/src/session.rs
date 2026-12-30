@@ -134,6 +134,20 @@ pub trait LayoutReader: std::fmt::Debug + Send + Sync {
     /// whether its resolved value is the used value (CSSOM §9).
     fn refresh(&mut self, dom: &mut EcsDom, target: Entity, property: &str) -> bool;
 
+    /// The styles from the document down to `target`, an element of its flat tree, `target`
+    /// last, where the published style does not answer for a value that no box decides:
+    /// `target` has none yet, or script has been given such an answer since the last frame.
+    /// `None` where the published style answers. Publishes nothing.
+    fn style_path(
+        &mut self,
+        dom: &mut EcsDom,
+        target: Entity,
+    ) -> Option<Vec<(Entity, elidex_plugin::ComputedStyle)>>;
+
+    /// Before a read of boxes: publish a pass where [`Self::style_path`] has answered for an
+    /// element that no pass has laid out.
+    fn refresh_boxes(&mut self, dom: &mut EcsDom, target: Entity);
+
     /// Refresh screen layout and collect HTML §3.2.7 text for a rendered target.
     fn rendered_text(
         &mut self,
@@ -170,6 +184,22 @@ impl SessionCore {
         property: &str,
     ) -> Option<bool> {
         Some(self.layout_reader.as_mut()?.refresh(dom, target, property))
+    }
+
+    /// [`LayoutReader::style_path`]; `None` also without a renderer.
+    pub fn style_path(
+        &mut self,
+        dom: &mut EcsDom,
+        target: Entity,
+    ) -> Option<Vec<(Entity, elidex_plugin::ComputedStyle)>> {
+        self.layout_reader.as_mut()?.style_path(dom, target)
+    }
+
+    /// [`LayoutReader::refresh_boxes`]. Every member that reads a box calls it first.
+    pub fn refresh_boxes(&mut self, dom: &mut EcsDom, target: Entity) {
+        if let Some(reader) = self.layout_reader.as_mut() {
+            reader.refresh_boxes(dom, target);
+        }
     }
 
     /// HTML §3.2.7. Without a renderer or a rendered target the caller

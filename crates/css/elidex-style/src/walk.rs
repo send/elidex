@@ -17,7 +17,7 @@ use crate::pseudo::{generate_pseudo_entity, remove_pseudo_entities};
 use crate::resolve::{build_style_for_subject, ResolveContext, StyleSubject};
 
 mod traversal;
-pub(crate) use traversal::walk_tree;
+pub(crate) use traversal::{resolve_path, walk_tree};
 
 /// Shared inputs and the current inheritance context for style resolution.
 pub(crate) struct WalkState<'a> {
@@ -125,6 +125,38 @@ fn svg_keeps_contents(dom: &EcsDom, entity: Entity) -> bool {
     })
 }
 
+/// Resolve the style of one node without writing it: the style, the animation declarations
+/// and the font context for descendants. A node that is no element passes on what it got.
+fn resolve_style(
+    dom: &EcsDom,
+    entity: Entity,
+    stylesheets: ElementSheets<'_>,
+    parent_style: &ComputedStyle,
+    state: &WalkState<'_>,
+    shadow_cascade: &ShadowCascade<'_>,
+) -> (ComputedStyle, Option<AnimStyle>, ResolveContext) {
+    if !dom.is_element(entity) {
+        return (parent_style.clone(), None, state.ctx);
+    }
+    let subject = element_subject(dom, entity, state.document_element);
+    let (mut style, anim_style) = compute_element_style(
+        dom,
+        entity,
+        stylesheets,
+        parent_style,
+        &state.ctx,
+        &state.media_env,
+        state.hint_generator,
+        shadow_cascade,
+        subject,
+        state.effective_parent,
+    );
+    let element_ctx = subject.after_font_size(&state.ctx, style.font_size);
+    // Apply implicit list-item counters for <ol>, <ul>, <li> (CSS Lists 3 §4.6).
+    crate::counter::apply_implicit_list_counters_from_dom(dom, entity, &mut style);
+    (style, anim_style, element_ctx)
+}
+
 /// Resolve style for a single entity and attach it as a `ComputedStyle` component.
 ///
 /// For element nodes: runs cascade (with shadow cascade context), resolves values,
@@ -149,22 +181,14 @@ fn resolve_and_attach_style(
     // don't see generated content children.
     let pseudos_removed = remove_pseudo_entities(dom, entity);
 
-    let subject = element_subject(dom, entity, state.document_element);
-    let (mut style, anim_style) = compute_element_style(
+    let (style, anim_style, element_ctx) = resolve_style(
         dom,
         entity,
         stylesheets,
         parent_style,
-        &state.ctx,
-        &state.media_env,
-        state.hint_generator,
+        state,
         shadow_cascade,
-        subject,
-        state.effective_parent,
     );
-    let element_ctx = subject.after_font_size(&state.ctx, style.font_size);
-    // Apply implicit list-item counters for <ol>, <ul>, <li> (CSS Lists 3 §4.6).
-    crate::counter::apply_implicit_list_counters_from_dom(dom, entity, &mut style);
 
     // Attach ComputedStyle to the entity.
     dom.put_style_output(entity, style.clone());
@@ -384,65 +408,53 @@ fn find_body_child(dom: &EcsDom, html: Entity) -> Option<Entity> {
         .find(|&child| dom.has_tag(child, "body"))
 }
 
-/// Propagate root element overflow to the viewport (CSS Overflow L3 §3.1).
+/// The element whose overflow the viewport takes (CSS Overflow L3 §3.1), with that overflow:
 ///
-/// The algorithm:
-/// 1. Find `<html>` element.
-/// 2. If html has non-visible overflow → propagate html's overflow to viewport, reset html to visible.
-/// 3. If html is visible on both axes → check first `<body>` child:
-///    - If body has non-visible overflow → propagate body's overflow, reset body to visible.
-/// 4. Otherwise → default viewport overflow (auto/auto).
+/// 1. `<html>`, where it is not visible on both axes;
+/// 2. otherwise its first `<body>` child, under the same condition.
 ///
-/// Viewport normalization: `visible` → `auto`, `clip` → `hidden`.
+/// Neither, where one that is asked has no style or `display: none`.
+pub(crate) fn overflow_source(
+    dom: &EcsDom,
+    document: Entity,
+    style: impl Fn(Entity) -> Option<(Display, Overflow, Overflow)>,
+) -> Option<(Entity, Overflow, Overflow)> {
+    let propagates = |x, y| x != Overflow::Visible || y != Overflow::Visible;
+    let rendered = |entity| style(entity).filter(|(display, ..)| *display != Display::None);
+
+    let html = find_html_child(dom, document)?;
+    let (_, x, y) = rendered(html)?;
+    if propagates(x, y) {
+        return Some((html, x, y));
+    }
+    let body = find_body_child(dom, html)?;
+    let (_, x, y) = rendered(body)?;
+    propagates(x, y).then_some((body, x, y))
+}
+
+/// What [`overflow_source`] asks of a style.
+pub(crate) fn overflow_of(style: &ComputedStyle) -> (Display, Overflow, Overflow) {
+    (style.display, style.overflow_x, style.overflow_y)
+}
+
+/// The used overflow of the element that the viewport took it from.
+pub(crate) fn reset_overflow(style: &mut ComputedStyle) {
+    style.overflow_x = Overflow::Visible;
+    style.overflow_y = Overflow::Visible;
+}
+
+/// Propagate root element overflow to the viewport (CSS Overflow L3 §3.1). The default is
+/// auto/auto. Viewport normalization: `visible` → `auto`, `clip` → `hidden`.
 pub(crate) fn propagate_root_overflow(dom: &mut EcsDom, document: Entity) -> ViewportOverflow {
-    let Some(html) = find_html_child(dom, document) else {
+    let source = overflow_source(dom, document, |entity| {
+        dom.world()
+            .get::<&ComputedStyle>(entity)
+            .ok()
+            .map(|style| overflow_of(&style))
+    });
+    let Some((entity, x, y)) = source else {
         return ViewportOverflow::default();
     };
-
-    // Read html's computed style.
-    let (html_display, html_over_x, html_over_y) = match dom.world().get::<&ComputedStyle>(html) {
-        Ok(s) => (s.display, s.overflow_x, s.overflow_y),
-        Err(_) => return ViewportOverflow::default(),
-    };
-
-    // CSS Overflow L3 §3.1: no propagation when root element has display:none.
-    if html_display == Display::None {
-        return ViewportOverflow::default();
-    }
-
-    // If html has non-visible overflow on either axis, propagate from html.
-    if html_over_x != Overflow::Visible || html_over_y != Overflow::Visible {
-        // Reset html's overflow to visible.
-        dom.edit_style_output(html, |s: &mut ComputedStyle| {
-            s.overflow_x = Overflow::Visible;
-            s.overflow_y = Overflow::Visible;
-        });
-        return ViewportOverflow::from_propagated(html_over_x, html_over_y);
-    }
-
-    // html is visible on both axes — check body.
-    // CSS Overflow L3 §3.1: body must have display not none for fallback.
-    let Some(body) = find_body_child(dom, html) else {
-        return ViewportOverflow::default();
-    };
-
-    let (body_display, body_over_x, body_over_y) = match dom.world().get::<&ComputedStyle>(body) {
-        Ok(s) => (s.display, s.overflow_x, s.overflow_y),
-        Err(_) => return ViewportOverflow::default(),
-    };
-
-    if body_display == Display::None {
-        return ViewportOverflow::default();
-    }
-
-    if body_over_x != Overflow::Visible || body_over_y != Overflow::Visible {
-        // Reset body's overflow to visible.
-        dom.edit_style_output(body, |s: &mut ComputedStyle| {
-            s.overflow_x = Overflow::Visible;
-            s.overflow_y = Overflow::Visible;
-        });
-        return ViewportOverflow::from_propagated(body_over_x, body_over_y);
-    }
-
-    ViewportOverflow::default()
+    dom.edit_style_output(entity, reset_overflow);
+    ViewportOverflow::from_propagated(x, y)
 }

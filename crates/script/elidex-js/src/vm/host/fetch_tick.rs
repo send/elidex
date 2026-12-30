@@ -472,7 +472,8 @@ impl VmInner {
                 let mut g = self.push_temp_root(JsValue::Object(promise));
 
                 match reply
-                    .map_err(|msg| VmError::type_error(format!("Failed to fetch: {msg}")))
+                    // Keep broker diagnostics out of script-visible network errors.
+                    .map_err(|_| VmError::type_error("Failed to fetch"))
                     .and_then(|response| create_response_from_net(&mut g, response))
                 {
                     Ok(resp_id) => {

@@ -261,7 +261,7 @@ fn an_error_document_is_no_visit_and_has_no_origin() {
     ));
     let thread = crate::content::spawn_content_thread_url(
         content,
-        NetworkHandle::mock_with_responses(answers.into()),
+        (NetworkHandle::mock_with_responses(answers.into()), None),
         Arc::new(elidex_net::CookieJar::new()),
         web_storage,
         first.clone(),

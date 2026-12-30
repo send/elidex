@@ -339,7 +339,7 @@ fn publish_url(
     let mut pipeline = crate::pipeline::build_pipeline_from_loaded_for_activation(
         loaded,
         input,
-        ctx.font_db.clone(),
+        &ctx.font_db,
         network.cookie_jar,
         network.web_storage,
         ctx.viewport,
@@ -426,7 +426,7 @@ pub(super) fn try_make_out_of_process_entry(
             }
         };
         let activation = crate::DocumentActivation::new(visible).after_publication();
-        let font_db = std::sync::Arc::clone(elidex_text::FontDatabase::system());
+        let font_db = elidex_text::FontDatabase::system();
         let mut oop_pipeline = crate::pipeline::build_pipeline_from_loaded_for_activation(
             loaded,
             input,
@@ -521,7 +521,7 @@ fn error_entry(
         },
         failure,
         host,
-        ctx.font_db.clone(),
+        &ctx.font_db,
         input,
         ctx.registry.clone(),
         network.cookie_jar,
@@ -617,7 +617,7 @@ fn build_iframe_pipeline(
     let mut pipeline = crate::build_pipeline_interactive_shared(
         html,
         url,
-        ctx.font_db.clone(),
+        &ctx.font_db,
         input,
         ctx.registry.clone(),
         network.cookie_jar,

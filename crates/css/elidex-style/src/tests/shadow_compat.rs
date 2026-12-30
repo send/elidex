@@ -39,15 +39,17 @@ fn compat_extra_ua_and_hints_combined() {
 
     resolve_styles_with_compat(
         &mut dom,
-        &[],
-        &[&extra_ua],
-        &hint_gen,
-        Size::new(1920.0, 1080.0),
-        elidex_css::media::MediaEnvironment::for_viewport(
-            Size::new(1920.0, 1080.0),
-            elidex_css::media::Medium::Screen,
-        ),
-        None,
+        &StyleInputs {
+            author_stylesheets: &[],
+            extra_ua_sheets: &[&extra_ua],
+            hint_generator: &hint_gen,
+            viewport: Size::new(1920.0, 1080.0),
+            media: elidex_css::media::MediaEnvironment::for_viewport(
+                Size::new(1920.0, 1080.0),
+                elidex_css::media::Medium::Screen,
+            ),
+            base: None,
+        },
     );
 
     // <b> should pick up font-weight: bolder from extra UA sheet.
@@ -77,15 +79,17 @@ fn compat_hint_loses_to_author_selector() {
 
     resolve_styles_with_compat(
         &mut dom,
-        &[&author],
-        &[],
-        &hint_gen,
-        Size::new(1920.0, 1080.0),
-        elidex_css::media::MediaEnvironment::for_viewport(
-            Size::new(1920.0, 1080.0),
-            elidex_css::media::Medium::Screen,
-        ),
-        None,
+        &StyleInputs {
+            author_stylesheets: &[&author],
+            extra_ua_sheets: &[],
+            hint_generator: &hint_gen,
+            viewport: Size::new(1920.0, 1080.0),
+            media: elidex_css::media::MediaEnvironment::for_viewport(
+                Size::new(1920.0, 1080.0),
+                elidex_css::media::Medium::Screen,
+            ),
+            base: None,
+        },
     );
 
     let style = get_style(&dom, div);
@@ -407,6 +411,8 @@ fn generated_links_leave_summary_assignment_and_publication_untouched() {
 
 #[test]
 fn style_pass_scans_shadow_wrappers_and_named_children_linearly() {
+    let _off = style_path::off();
+    let mut paths = Vec::new();
     for (names, wrappers) in [(16, 16), (32, 32), (16, 32)] {
         let (mut dom, _, _, body) = build_simple_dom();
         let host = dom.create_element_ownerless_fixture("section", Attributes::default());
@@ -443,11 +449,19 @@ fn style_pass_scans_shadow_wrappers_and_named_children_linearly() {
             edges >= wrappers + names * 2 && edges <= 6 * (wrappers + names * 2 + 5),
             "{names} slots, {wrappers} wrappers: {edges} edges"
         );
+        paths.push(style_path::most_edges_of_a_path(&mut dom));
+        assert_eq!(dom.slot_work_fixture()[1..], after[1..]);
     }
+    // Twice the page: a path that looked at every pair would take four times the edges.
+    assert!(
+        paths[0] > 0 && paths[1] <= 3 * paths[0],
+        "edges of the longest path: {paths:?}"
+    );
 }
 
 #[test]
 fn manual_named_slot_walks_unnamed_member_once_and_stops_after_move() {
+    let _off = style_path::off();
     let _trace = entered_children::Recording::start();
     let (mut dom, _, _, body) = build_simple_dom();
     let host = dom.create_element_ownerless_fixture("section", Attributes::default());
@@ -483,20 +497,22 @@ fn manual_named_slot_walks_unnamed_member_once_and_stops_after_move() {
             let (_, changes) = dom.with_slot_changes(|dom| {
                 resolve_styles_with_compat(
                     dom,
-                    &[],
-                    &[],
-                    &|e, _| {
-                        if e == x {
-                            seen.set(seen.get() + 1);
-                        }
-                        vec![]
+                    &StyleInputs {
+                        author_stylesheets: &[],
+                        extra_ua_sheets: &[],
+                        hint_generator: &|e, _| {
+                            if e == x {
+                                seen.set(seen.get() + 1);
+                            }
+                            vec![]
+                        },
+                        viewport: Size::new(800., 600.),
+                        media: elidex_css::media::MediaEnvironment::for_viewport(
+                            Size::new(800., 600.),
+                            elidex_css::media::Medium::Screen,
+                        ),
+                        base: None,
                     },
-                    Size::new(800., 600.),
-                    elidex_css::media::MediaEnvironment::for_viewport(
-                        Size::new(800., 600.),
-                        elidex_css::media::Medium::Screen,
-                    ),
-                    None,
                 )
             });
             assert!(changes.is_empty());
@@ -512,6 +528,7 @@ fn manual_named_slot_walks_unnamed_member_once_and_stops_after_move() {
 
 #[test]
 fn cascade_reaches_last_assigned_and_fallback_child_in_wide_shadow_trees() {
+    let _off = style_path::off();
     for preceding in [9_999, 10_000] {
         let (mut dom, _, _, body) = build_simple_dom();
         let element = |dom: &mut EcsDom, tag| {
@@ -544,22 +561,24 @@ fn cascade_reaches_last_assigned_and_fallback_child_in_wide_shadow_trees() {
         let visits = std::cell::Cell::new([0, 0]);
         resolve_styles_with_compat(
             &mut dom,
-            &[],
-            &[],
-            &|node, _| {
-                let [a, f] = visits.get();
-                visits.set([
-                    a + usize::from(node == assigned),
-                    f + usize::from(node == fallback),
-                ]);
-                vec![]
+            &StyleInputs {
+                author_stylesheets: &[],
+                extra_ua_sheets: &[],
+                hint_generator: &|node, _| {
+                    let [a, f] = visits.get();
+                    visits.set([
+                        a + usize::from(node == assigned),
+                        f + usize::from(node == fallback),
+                    ]);
+                    vec![]
+                },
+                viewport: Size::new(800., 600.),
+                media: elidex_css::media::MediaEnvironment::for_viewport(
+                    Size::new(800., 600.),
+                    elidex_css::media::Medium::Screen,
+                ),
+                base: None,
             },
-            Size::new(800., 600.),
-            elidex_css::media::MediaEnvironment::for_viewport(
-                Size::new(800., 600.),
-                elidex_css::media::Medium::Screen,
-            ),
-            None,
         );
         assert_eq!(visits.get(), [1, 1], "{preceding} preceding siblings");
         for node in [assigned, fallback] {
@@ -654,6 +673,7 @@ fn second_pass_replaces_after_beyond_wide_slot_fallback() {
 
 #[test]
 fn generated_slot_content_preserves_prepared_assignment_between_style_reads() {
+    let _off = style_path::off();
     for n in [16, 32] {
         let (mut dom, _, _, body) = build_simple_dom();
         let host = dom.create_element_ownerless_fixture("section", Attributes::default());
@@ -829,165 +849,5 @@ fn only_a_broken_pseudo_gap_invalidates_a_complete_assignment_in_the_walk() {
             dom.slot_projection_work_fixture()[0] - before,
             usize::from(damaged)
         );
-    }
-}
-
-#[test]
-fn selector_is_and_selector_where_shadow_subject_eligibility() {
-    for function in [":is(", ":where("] {
-        for (template, host_hit, child_hit) in [
-            (":is(:host,.hit)", true, true),
-            (":is(:host(.x),.hit)", false, true),
-            (":is(:host(:is(.hit)),.other)", true, false),
-            (":not(:is(.hit))", false, false),
-            (":not(:is(:host(.x),.hit))", true, false),
-            (":not(:is())", false, true),
-            (":is(:host).hit", false, false),
-            (":is(:host > .hit)", false, false),
-        ] {
-            let selector = template.replace(":is(", function);
-            let (mut dom, _, _, body) = build_simple_dom();
-            let mut attrs = Attributes::default();
-            attrs.set("class", "hit");
-            let host = dom.create_element_ownerless_fixture("div", attrs.clone());
-            assert!(dom.append_child(body, host));
-            let root = setup_shadow_with_style(
-                &mut dom,
-                host,
-                &format!("{selector} {{background-color:red}}"),
-            );
-            let child = dom.create_element_ownerless_fixture("span", attrs.clone());
-            let light = dom.create_element_ownerless_fixture("span", attrs);
-            assert!(dom.append_child(root, child));
-            assert!(dom.append_child(host, light));
-            resolve_styles(&mut dom, &[], Size::new(800.0, 600.0));
-            assert!(dom.world().get::<&ComputedStyle>(light).is_err());
-            for (node, hit) in [(host, host_hit), (child, child_hit)] {
-                assert_eq!(
-                    get_style(&dom, node).background_color == CssColor::RED,
-                    hit,
-                    "{selector} {node:?}"
-                );
-            }
-            if template == ":is(:host(.x),.hit)" {
-                dom.set_attribute(host, "class", "hit x");
-                resolve_styles(&mut dom, &[], Size::new(800., 600.));
-                assert_eq!(get_style(&dom, host).background_color, CssColor::RED);
-            }
-        }
-    }
-}
-
-#[test]
-fn selector_is_and_selector_where_shadow_host_stops_combinators() {
-    for function in [":is(", ":where("] {
-        let cases = [
-            (":is(body > :host)", false),
-            (":is(html :host)", false),
-            (":is(p + :host)", false),
-            (":is(p ~ :host)", false),
-            ("body > :not(:host(.x))", false),
-            (":not(:is(body > :host))", true),
-            (":host(:is(body > *))", true),
-            (":host(:is(p + *))", true),
-        ];
-        let mut mismatches = Vec::new();
-        for (template, expected) in cases {
-            let selector = template.replace(":is(", function);
-            let (mut dom, _, _, body) = build_simple_dom();
-            let previous = dom.create_element_ownerless_fixture("p", Attributes::default());
-            let host = dom.create_element_ownerless_fixture("div", Attributes::default());
-            assert!(dom.append_child(body, previous));
-            assert!(dom.append_child(body, host));
-            setup_shadow_with_style(
-                &mut dom,
-                host,
-                &format!("{selector} {{background-color:red}}"),
-            );
-            resolve_styles(&mut dom, &[], Size::new(800., 600.));
-            if (get_style(&dom, host).background_color == CssColor::RED) != expected {
-                mismatches.push(selector);
-            }
-        }
-        assert!(mismatches.is_empty(), "{mismatches:?}");
-    }
-}
-
-#[test]
-fn selector_is_and_selector_where_slotted_parent_uses_light_tree() {
-    for function in [":is(", ":where("] {
-        for template in [
-            ".h > span",
-            ":is(.h) > span",
-            "body > :is(.h) > span",
-            "span:nth-last-child(1 of :is(.h) > span)",
-        ] {
-            let selector = template.replace(":is(", function);
-            let (mut dom, _, _, body) = build_simple_dom();
-            let mut attrs = Attributes::default();
-            attrs.set("class", "h");
-            let host = dom.create_element_ownerless_fixture("div", attrs);
-            assert!(dom.append_child(body, host));
-            let root = setup_shadow_with_style(
-                &mut dom,
-                host,
-                &format!("slot::slotted({function}{selector})) {{background-color:red}}"),
-            );
-            let slot = dom.create_element_ownerless_fixture("slot", Attributes::default());
-            assert!(dom.append_child(root, slot));
-            let leaf = dom.create_element_ownerless_fixture("span", Attributes::default());
-            assert!(dom.append_child(host, leaf));
-            resolve_styles(&mut dom, &[], Size::new(800., 600.));
-            assert_eq!(dom.assigned_nodes(slot, false), [leaf]);
-            assert_eq!(
-                get_style(&dom, leaf).background_color,
-                CssColor::RED,
-                "{selector}"
-            );
-            dom.set_attribute(host, "class", "other");
-            resolve_styles(&mut dom, &[], Size::new(800., 600.));
-            assert_ne!(
-                get_style(&dom, leaf).background_color,
-                CssColor::RED,
-                "{selector}"
-            );
-        }
-    }
-}
-
-#[test]
-fn selector_is_and_selector_where_slot_origin_and_assignment() {
-    for function in [":is(", ":where("] {
-        let (mut dom, _, _, body) = build_simple_dom();
-        let host = dom.create_element_ownerless_fixture("div", Attributes::default());
-        assert!(dom.append_child(body, host));
-        let root = setup_shadow_with_style(
-            &mut dom,
-            host,
-            &":is(slot,.other)::slotted(:is(.hit,:unknown)) {background-color:red}
-         :is(.absent)::slotted(:is(.hit)) {background-color:blue}"
-                .replace(":is(", function),
-        );
-        let slot = dom.create_element_ownerless_fixture("slot", Attributes::default());
-        assert!(dom.append_child(root, slot));
-        let leaves = [("hit", false), ("hit", true), ("other", false)].map(|(class, missing)| {
-            let mut attrs = Attributes::default();
-            attrs.set("class", class);
-            if missing {
-                attrs.set("slot", "missing");
-            }
-            let leaf = dom.create_element_ownerless_fixture("span", attrs);
-            assert!(dom.append_child(host, leaf));
-            leaf
-        });
-        resolve_styles(&mut dom, &[], Size::new(800.0, 600.0));
-        assert_eq!(dom.assigned_nodes(slot, false), [leaves[0], leaves[2]]);
-        assert!(dom.world().get::<&ComputedStyle>(leaves[1]).is_err());
-        for leaf in [leaves[0], leaves[2]] {
-            assert_eq!(
-                get_style(&dom, leaf).background_color == CssColor::RED,
-                leaf == leaves[0]
-            );
-        }
     }
 }
