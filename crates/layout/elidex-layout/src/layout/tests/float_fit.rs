@@ -146,35 +146,67 @@ fn a_float_across_the_writing_mode_of_its_container() {
     ]);
 }
 
+/// What a float holds, or that it is an image.
+#[derive(Clone, Copy, Debug)]
+enum Holds {
+    Nothing,
+    Block,
+    Image,
+}
+
+fn image_40_30() -> elidex_ecs::ImageData {
+    elidex_ecs::ImageData {
+        width: 40,
+        height: 30,
+        pixels: vec![0; 4800].into(),
+    }
+}
+
 /// CSS 2 §9.5: a float shortens the line boxes next to it, and none is next to one of no height.
 /// The box is then as wide as the wider of the two, and as both together if the float has a height
 /// or if the measure cannot tell.
 #[test]
 fn a_float_of_no_height_is_beside_nothing() {
     const IB_60: Node = Node("display:inline-block;width:60px;height:20px", &[]);
-    let cases: [(&'static str, f32); 11] = [
-        ("height:0", 60.),
-        ("", 60.),
-        ("height:10px", 100.),
-        ("height:10px;margin-bottom:-10px", 60.),
-        ("height:10px;margin-bottom:-5px", 100.),
-        ("height:10px;max-height:0", 60.),
-        ("height:0;min-height:5px", 100.),
-        ("height:0;border-top:1px solid", 100.),
-        ("height:0;padding-top:5%", 100.),
-        ("height:0;display:table", 100.),
-        ("height:0;width:90px", 90.),
+    let cases = [
+        (Holds::Nothing, "height:0", 60.),
+        (Holds::Nothing, "", 60.),
+        (Holds::Nothing, "display:flow-root", 60.),
+        (Holds::Nothing, "height:10px", 100.),
+        (Holds::Nothing, "height:10px;margin-bottom:-10px", 60.),
+        (Holds::Nothing, "height:10px;margin-bottom:-5px", 100.),
+        (Holds::Nothing, "height:10px;max-height:0", 60.),
+        (Holds::Nothing, "height:0;min-height:5px", 100.),
+        (Holds::Nothing, "height:0;border-top:1px solid", 100.),
+        (Holds::Nothing, "height:0;padding-top:5%", 100.),
+        (Holds::Nothing, "height:0;display:table", 100.),
+        (Holds::Nothing, "height:0;width:90px", 90.),
+        (Holds::Block, "", 100.),
+        (Holds::Block, "max-height:0", 60.),
+        (Holds::Block, "max-height:5px;margin-bottom:-5px", 60.),
+        (Holds::Block, "max-height:0;min-height:5px", 100.),
+        (Holds::Block, "max-height:0;display:table", 100.),
+        (Holds::Image, "", 100.),
+        (Holds::Image, "max-height:0", 60.),
+        (Holds::Image, "max-height:0;min-height:5px", 100.),
     ];
     let mut wrong = String::new();
-    for (css, want) in cases {
+    for (holds, css, want) in cases {
         let mut page = Page::new();
         let float = page.add(page.body, "float:left");
-        page.add(float, &format!("float:left;width:40px;{css}"));
+        let flat = page.add(float, &format!("float:left;width:40px;{css}"));
+        match holds {
+            Holds::Nothing => {}
+            Holds::Block => {
+                page.add(flat, "width:10px;height:10px");
+            }
+            Holds::Image => page.dom.set_image_fixture(flat, Some(image_40_30())),
+        }
         add(&mut page, float, &[IB_60]);
         page.layout();
         let got = get_layout(&page.dom, float).content.size.width;
         if (got - want).abs() > 0.05 {
-            write!(wrong, "\n  {css}: got {got}, want {want}").unwrap();
+            write!(wrong, "\n  {holds:?}, {css}: got {got}, want {want}").unwrap();
         }
     }
     assert!(wrong.is_empty(), "{wrong}");
@@ -252,12 +284,7 @@ fn a_float_with_only_an_image_is_as_wide_as_the_image() {
         } else {
             page.add(float, "display:inline")
         };
-        let data = elidex_ecs::ImageData {
-            width: 40,
-            height: 30,
-            pixels: vec![0; 4800].into(),
-        };
-        page.dom.set_image_fixture(image, Some(data));
+        page.dom.set_image_fixture(image, Some(image_40_30()));
         page.layout();
         let size = get_layout(&page.dom, float).content.size.width;
         assert!(
