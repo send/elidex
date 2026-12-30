@@ -15,7 +15,7 @@ use std::time::Instant;
 
 use elidex_plugin::SecurityOrigin;
 
-use super::{is_broker_injected_header, is_cors_safelisted_request_header, PreflightAllowance};
+use super::{unsafe_names, PreflightAllowance};
 use crate::Request;
 
 /// Cache key for a preflight result (WHATWG Fetch §4.9 cache entry).
@@ -52,7 +52,7 @@ pub struct PreflightCacheKey {
     /// ASCII-lowercased set of non-safelisted author header
     /// names from the actual request.  `BTreeSet` guarantees
     /// stable equality regardless of insertion order.
-    header_set: BTreeSet<String>,
+    pub(super) header_set: BTreeSet<String>,
 }
 
 impl PreflightCacheKey {
@@ -62,21 +62,14 @@ impl PreflightCacheKey {
     ///
     /// The header set is built from non-safelisted **author**
     /// header names only — broker-injected headers (`Origin` /
-    /// `Referer` etc. per [`is_broker_injected_header`]) are
+    /// `Referer` etc. per [`super::is_broker_injected_header`]) are
     /// excluded so the cache key matches the
     /// `Access-Control-Request-Headers` shape.  Otherwise the key
     /// would vary on auto-injected headers and force needless
     /// cache misses (Copilot R1).
     pub fn from_request(request: &Request) -> Option<Self> {
         let origin = request.origin.as_ref()?.clone();
-        let header_set = request
-            .headers
-            .iter()
-            .filter(|(name, value)| {
-                !is_broker_injected_header(name) && !is_cors_safelisted_request_header(name, value)
-            })
-            .map(|(name, _)| name.to_ascii_lowercase())
-            .collect();
+        let header_set = unsafe_names(&request.headers);
         Some(Self {
             origin,
             url: request.url.as_str().to_string(),
@@ -115,10 +108,17 @@ const SWEEP_THRESHOLD: usize = 256;
 /// never re-queried (Copilot R4 PR #134).
 #[derive(Debug, Default)]
 pub struct PreflightCache {
+    #[cfg(test)]
+    accesses: Mutex<(usize, usize)>,
     entries: Mutex<HashMap<PreflightCacheKey, PreflightCacheEntry>>,
 }
 
 impl PreflightCache {
+    #[cfg(test)]
+    pub(crate) fn access_counts(&self) -> (usize, usize) {
+        *self.accesses.lock().unwrap()
+    }
+
     /// Construct an empty cache.
     pub fn new() -> Self {
         Self::default()
@@ -129,6 +129,10 @@ impl PreflightCache {
     /// key matches AND the entry has not expired.  Expired
     /// entries are evicted lazily on lookup.
     pub fn lookup(&self, key: &PreflightCacheKey) -> Option<PreflightAllowance> {
+        #[cfg(test)]
+        {
+            self.accesses.lock().unwrap().0 += 1;
+        }
         let mut guard = self.entries.lock().expect("preflight cache mutex poisoned");
         match guard.get(key) {
             Some(entry) if entry.expiry > Instant::now() => Some(entry.allowance.clone()),
@@ -150,6 +154,10 @@ impl PreflightCache {
     /// sweep per `SWEEP_THRESHOLD` inserts rather than one per
     /// insert once the cache is large (Copilot R8 PR #134).
     pub fn store(&self, key: PreflightCacheKey, allowance: PreflightAllowance) {
+        #[cfg(test)]
+        {
+            self.accesses.lock().unwrap().1 += 1;
+        }
         if allowance.max_age.is_zero() {
             return;
         }
@@ -186,6 +194,7 @@ mod tests {
                 &url::Url::parse(origin).unwrap(),
             )),
             redirect: RedirectMode::Follow,
+            cache: crate::RequestCache::Default,
             credentials: CredentialsMode::SameOrigin,
             mode: RequestMode::Cors,
         }

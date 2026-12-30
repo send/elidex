@@ -281,12 +281,10 @@ impl ElementState {
     pub const ACTIVE: u16 = 0x0004;
     pub const VISITED: u16 = 0x0010;
     pub const DISABLED: u16 = 0x0020;
-    pub const CHECKED: u16 = 0x0040;
     pub const REQUIRED: u16 = 0x0080;
     pub const VALID: u16 = 0x0100;
     pub const INVALID: u16 = 0x0200;
     pub const READ_ONLY: u16 = 0x0400;
-    pub const INDETERMINATE: u16 = 0x0800;
 
     /// Returns `true` if the given flag is set.
     #[must_use]

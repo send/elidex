@@ -30,6 +30,7 @@ mod iframe_connection;
 mod layout_output;
 mod mutation_event;
 mod node_document;
+mod selector_state;
 pub mod shadow;
 mod slot;
 mod style_output;

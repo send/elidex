@@ -382,6 +382,7 @@ fn classic_script_response_classification() {
         version: HttpVersion::H1,
         url_list: vec![a.clone()],
         is_redirect_tainted: false,
+        checked_cors: None,
         encoded_size: None,
     };
     let mode = RequestMode::NoCors;

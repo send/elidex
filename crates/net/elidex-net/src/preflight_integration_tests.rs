@@ -42,24 +42,24 @@ pub(crate) async fn spawn_scripted_server(
     tokio::spawn(async move {
         for body in responses {
             let (mut stream, _) = listener.accept().await.unwrap();
-            // Read until end-of-headers `\r\n\r\n` (or EOF) so
-            // we don't truncate on a TCP fragment boundary —
-            // tests assert on header content (ACRM / ACRH /
-            // method line) which can land arbitrarily late
-            // depending on hyper's write batching (Copilot R3).
-            let mut buf = Vec::with_capacity(4096);
-            let mut chunk = [0u8; 1024];
-            loop {
-                let n = stream.read(&mut chunk).await.expect("scripted server read");
-                if n == 0 {
-                    break;
-                }
-                buf.extend_from_slice(&chunk[..n]);
-                if buf.windows(4).any(|w| w == b"\r\n\r\n") {
-                    break;
-                }
+            let mut req = String::new();
+            let mut reader = tokio::io::BufReader::new(&mut stream);
+            while !req.ends_with("\r\n\r\n") {
+                assert_ne!(
+                    tokio::io::AsyncBufReadExt::read_line(&mut reader, &mut req)
+                        .await
+                        .unwrap(),
+                    0
+                );
             }
-            let req = String::from_utf8_lossy(&buf).to_string();
+            let len = req
+                .lines()
+                .filter_map(|line| line.split_once(':'))
+                .find(|(key, _)| key.eq_ignore_ascii_case("content-length"))
+                .map_or(0, |(_, value)| value.trim().parse::<usize>().unwrap());
+            let mut bytes = vec![0; len];
+            reader.read_exact(&mut bytes).await.unwrap();
+            req.push_str(&String::from_utf8_lossy(&bytes));
             recorded_clone.lock().unwrap().push(req);
             stream
                 .write_all(&body)
@@ -92,6 +92,7 @@ fn cors_request(method: &str, port: u16, headers: Vec<(String, String)>) -> Requ
         mode: RequestMode::Cors,
         credentials: CredentialsMode::SameOrigin,
         redirect: RedirectMode::Follow,
+        cache: crate::RequestCache::Default,
     }
 }
 
@@ -385,7 +386,7 @@ async fn cors_redirect_with_include_downgrades_credentials_for_set_cookie_storag
     // Server A: returns 302 → server B (cross-origin via
     // different port).  Server B: returns 200 with Set-Cookie.
     let (port_b, _rec_b) = spawn_scripted_server(vec![
-        b"HTTP/1.1 200 OK\r\nSet-Cookie: leak=cross_origin; Path=/\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok".to_vec(),
+        b"HTTP/1.1 200 OK\r\nAccess-Control-Allow-Origin: null\r\nAccess-Control-Allow-Credentials: true\r\nSet-Cookie: leak=cross_origin; Path=/\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok".to_vec(),
     ]).await;
     let location = format!("http://127.0.0.1:{port_b}/landing");
     let response_a = format!(
@@ -405,6 +406,7 @@ async fn cors_redirect_with_include_downgrades_credentials_for_set_cookie_storag
         mode: RequestMode::Cors,
         credentials: CredentialsMode::Include,
         redirect: RedirectMode::Follow,
+        cache: crate::RequestCache::Default,
     };
     let response = client.send(request).await.unwrap();
     assert_eq!(response.status, 200);
@@ -440,6 +442,7 @@ async fn simple_cors_mode_without_origin_fails_closed() {
         mode: RequestMode::Cors,
         credentials: CredentialsMode::SameOrigin,
         redirect: RedirectMode::Follow,
+        cache: crate::RequestCache::Default,
     };
     let err = client.send(request).await.unwrap_err();
     assert_eq!(err.kind, NetErrorKind::CorsBlocked);
@@ -475,6 +478,7 @@ async fn cors_mode_without_origin_fails_closed_at_preflight() {
         mode: RequestMode::Cors,
         credentials: CredentialsMode::SameOrigin,
         redirect: RedirectMode::Follow,
+        cache: crate::RequestCache::Default,
     };
     let err = client.send(request).await.unwrap_err();
     assert_eq!(err.kind, NetErrorKind::CorsBlocked);
@@ -498,12 +502,12 @@ async fn cors_redirect_re_preflights_and_succeeds() {
     // server's 302 can encode the actual landing port.
     let (land_port, land_rec) = spawn_scripted_server(vec![
         b"HTTP/1.1 204 No Content\r\n\
-          Access-Control-Allow-Origin: http://example.com\r\n\
+          Access-Control-Allow-Origin: null\r\n\
           Access-Control-Allow-Methods: PUT\r\n\
           Content-Length: 0\r\nConnection: close\r\n\r\n"
             .to_vec(),
         b"HTTP/1.1 200 OK\r\n\
-          Access-Control-Allow-Origin: http://example.com\r\n\
+          Access-Control-Allow-Origin: null\r\n\
           Content-Length: 7\r\nConnection: close\r\n\r\nlanding"
             .to_vec(),
     ])
@@ -538,6 +542,7 @@ async fn cors_redirect_re_preflights_and_succeeds() {
         mode: RequestMode::Cors,
         credentials: CredentialsMode::SameOrigin,
         redirect: RedirectMode::Follow,
+        cache: crate::RequestCache::Default,
     };
     let response = client.send(request).await.unwrap();
     assert_eq!(response.status, 200);
@@ -606,6 +611,7 @@ async fn cors_redirect_re_preflight_failure_blocks() {
         mode: RequestMode::Cors,
         credentials: CredentialsMode::SameOrigin,
         redirect: RedirectMode::Follow,
+        cache: crate::RequestCache::Default,
     };
     let err = client.send(request).await.unwrap_err();
     assert_eq!(err.kind, NetErrorKind::CorsBlocked);
@@ -621,7 +627,7 @@ async fn cors_redirect_simple_request_no_re_preflight() {
     // — if the broker mis-issues a preflight, this single-
     // response server hangs and the test times out).
     let (land_port, land_rec) = spawn_scripted_server(vec![b"HTTP/1.1 200 OK\r\n\
-          Access-Control-Allow-Origin: http://example.com\r\n\
+          Access-Control-Allow-Origin: null\r\n\
           Content-Length: 4\r\nConnection: close\r\n\r\nland"
         .to_vec()])
     .await;
@@ -644,6 +650,7 @@ async fn cors_redirect_simple_request_no_re_preflight() {
         mode: RequestMode::Cors,
         credentials: CredentialsMode::SameOrigin,
         redirect: RedirectMode::Follow,
+        cache: crate::RequestCache::Default,
     };
     let response = client.send(request).await.unwrap();
     assert_eq!(response.status, 200);
@@ -662,31 +669,17 @@ async fn cors_redirect_simple_request_no_re_preflight() {
     assert!(response.is_redirect_tainted);
 }
 
-/// PR-cors-redirect-preflight: a preflight cache hit on the
-/// redirect target skips the re-issued OPTIONS, so the
-/// landing server only sees the actual PUT on the second
-/// run of the same chain.
+/// A repeated chain can reuse the entry for the initial URL only.
 #[tokio::test]
-async fn cors_redirect_re_preflight_cache_hit() {
-    // Landing server scripts: (run1) OPTIONS + PUT, (run2)
-    // PUT only — the cache hit avoids the second OPTIONS.
-    let (land_port, land_rec) = spawn_scripted_server(vec![
-        b"HTTP/1.1 204 No Content\r\n\
-          Access-Control-Allow-Origin: http://example.com\r\n\
-          Access-Control-Allow-Methods: PUT\r\n\
-          Access-Control-Max-Age: 3600\r\n\
-          Content-Length: 0\r\nConnection: close\r\n\r\n"
-            .to_vec(),
-        b"HTTP/1.1 200 OK\r\n\
-          Access-Control-Allow-Origin: http://example.com\r\n\
-          Content-Length: 1\r\nConnection: close\r\n\r\nA"
-            .to_vec(),
-        b"HTTP/1.1 200 OK\r\n\
-          Access-Control-Allow-Origin: http://example.com\r\n\
-          Content-Length: 1\r\nConnection: close\r\n\r\nB"
-            .to_vec(),
-    ])
-    .await;
+async fn cors_redirect_rechecks_landing_request() {
+    let options = request_state::reply(
+        "204 No Content",
+        "null",
+        "Access-Control-Allow-Methods: PUT\r\nAccess-Control-Max-Age: 3600\r\n",
+    );
+    let actual = request_state::reply("200 OK", "null", "");
+    let (land_port, land_rec) =
+        spawn_scripted_server(vec![options.clone(), actual.clone(), options, actual]).await;
     let location_header = format!("http://127.0.0.1:{land_port}/dest");
     let redirect_response = format!(
         "HTTP/1.1 302 Found\r\nLocation: {location_header}\r\nAccess-Control-Allow-Origin: http://example.com\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
@@ -719,24 +712,20 @@ async fn cors_redirect_re_preflight_cache_hit() {
         mode: RequestMode::Cors,
         credentials: CredentialsMode::SameOrigin,
         redirect: RedirectMode::Follow,
+        cache: crate::RequestCache::Default,
     };
     let first = client.send(mk_request(origin_port)).await.unwrap();
     assert_eq!(first.status, 200);
     let second = client.send(mk_request(origin_port)).await.unwrap();
     assert_eq!(second.status, 200);
 
-    // Landing server saw OPTIONS+PUT on run1, then PUT only
-    // on run2 (the OPTIONS was short-circuited by the cache
-    // hit on the redirect target's preflight key).
-    let land_reqs = land_rec.lock().unwrap().clone();
-    assert_eq!(
-        land_reqs.len(),
-        3,
-        "landing server should receive 3 requests across two runs (OPTIONS+PUT then PUT only)"
-    );
-    assert!(land_reqs[0].starts_with("OPTIONS "));
-    assert!(land_reqs[1].starts_with("PUT "));
-    assert!(land_reqs[2].starts_with("PUT "));
+    assert_eq!(client.preflight_cache().access_counts(), (2, 1));
+    let requests = land_rec.lock().unwrap();
+    let methods: Vec<_> = requests
+        .iter()
+        .map(|raw| raw.split_ascii_whitespace().next().unwrap())
+        .collect();
+    assert_eq!(methods, ["OPTIONS", "PUT", "OPTIONS", "PUT"]);
 }
 
 /// PR-cors-redirect-preflight: cookie storage gate honours
@@ -754,7 +743,7 @@ async fn cors_redirect_tainted_chain_blocks_cookie_storage() {
     // setup by aligning the request `origin` with the
     // landing port.
     let (land_port, _land_rec) = spawn_scripted_server(vec![
-        b"HTTP/1.1 200 OK\r\nSet-Cookie: tainted=yes; Path=/\r\nContent-Length: 1\r\nConnection: close\r\n\r\nL".to_vec(),
+        b"HTTP/1.1 200 OK\r\nAccess-Control-Allow-Origin: null\r\nSet-Cookie: tainted=yes; Path=/\r\nContent-Length: 1\r\nConnection: close\r\n\r\nL".to_vec(),
     ])
     .await;
     let initiator_origin = SecurityOrigin::from_url(
@@ -779,6 +768,7 @@ async fn cors_redirect_tainted_chain_blocks_cookie_storage() {
         mode: RequestMode::Cors,
         credentials: CredentialsMode::SameOrigin,
         redirect: RedirectMode::Follow,
+        cache: crate::RequestCache::Default,
     };
     let response = client.send(request).await.unwrap();
     assert_eq!(response.status, 200);
@@ -852,6 +842,7 @@ async fn cors_redirect_same_origin_hop_to_different_url_re_preflights() {
         mode: RequestMode::Cors,
         credentials: CredentialsMode::SameOrigin,
         redirect: RedirectMode::Follow,
+        cache: crate::RequestCache::Default,
     };
     let response = client.send(request).await.unwrap();
     assert_eq!(response.status, 200);
@@ -874,3 +865,5 @@ async fn cors_redirect_same_origin_hop_to_different_url_re_preflights() {
 }
 
 mod encoding;
+
+mod request_state;

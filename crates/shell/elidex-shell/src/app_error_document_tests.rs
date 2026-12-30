@@ -251,6 +251,7 @@ fn an_error_document_is_no_visit_and_has_no_origin() {
                 encoded_size: None,
                 status_message: std::borrow::Cow::Borrowed(&[]),
                 is_redirect_tainted: false,
+                checked_cors: None,
             }),
         )
     });
