@@ -421,6 +421,7 @@ fn cors_response(url: &str, allow_origin: Option<&str>) -> NetResponse {
         encoded_size: None,
         status_message: std::borrow::Cow::Borrowed(&[]),
         is_redirect_tainted: false,
+        checked_cors: None,
     }
 }
 
@@ -436,6 +437,7 @@ fn redirect_302_response(url: &str) -> NetResponse {
         encoded_size: None,
         status_message: std::borrow::Cow::Borrowed(&[]),
         is_redirect_tainted: false,
+        checked_cors: None,
     }
 }
 
@@ -595,55 +597,28 @@ fn header_value<'a>(headers: &'a [(String, String)], name: &str) -> Option<&'a s
 }
 
 #[test]
-fn cache_no_store_appends_cache_control_no_store() {
-    let (mut vm, handle) = vm_with_origin_and_mock(
-        "http://example.com/page",
-        "http://example.com/api",
-        Ok(ok_response("http://example.com/api", "ok")),
-    );
-    vm.eval("fetch('http://example.com/api', {cache: 'no-store'});")
+fn cache_modes_reach_transport_separately_from_author_headers() {
+    use elidex_net::RequestCache;
+    for (value, expected) in [
+        ("no-store", RequestCache::NoStore),
+        ("reload", RequestCache::Reload),
+        ("no-cache", RequestCache::NoCache),
+    ] {
+        let (mut vm, handle) = vm_with_origin_and_mock(
+            "http://example.com/page",
+            "http://example.com/api",
+            Ok(ok_response("http://example.com/api", "ok")),
+        );
+        vm.eval(&format!(
+            "fetch('http://example.com/api', {{cache: '{value}'}});"
+        ))
         .unwrap();
-    let logged = handle.drain_recorded_requests();
-    assert_eq!(logged.len(), 1);
-    assert_eq!(
-        header_value(&logged[0].headers, "cache-control"),
-        Some("no-store")
-    );
-}
-
-#[test]
-fn cache_reload_appends_cache_control_no_cache_and_pragma() {
-    let (mut vm, handle) = vm_with_origin_and_mock(
-        "http://example.com/page",
-        "http://example.com/api",
-        Ok(ok_response("http://example.com/api", "ok")),
-    );
-    vm.eval("fetch('http://example.com/api', {cache: 'reload'});")
-        .unwrap();
-    let logged = handle.drain_recorded_requests();
-    assert_eq!(logged.len(), 1);
-    assert_eq!(
-        header_value(&logged[0].headers, "cache-control"),
-        Some("no-cache")
-    );
-    assert_eq!(header_value(&logged[0].headers, "pragma"), Some("no-cache"));
-}
-
-#[test]
-fn cache_no_cache_appends_max_age_zero() {
-    let (mut vm, handle) = vm_with_origin_and_mock(
-        "http://example.com/page",
-        "http://example.com/api",
-        Ok(ok_response("http://example.com/api", "ok")),
-    );
-    vm.eval("fetch('http://example.com/api', {cache: 'no-cache'});")
-        .unwrap();
-    let logged = handle.drain_recorded_requests();
-    assert_eq!(logged.len(), 1);
-    assert_eq!(
-        header_value(&logged[0].headers, "cache-control"),
-        Some("max-age=0")
-    );
+        let logged = handle.drain_recorded_requests();
+        assert_eq!(logged.len(), 1);
+        assert_eq!(logged[0].cache, expected);
+        assert!(header_value(&logged[0].headers, "cache-control").is_none());
+        assert!(header_value(&logged[0].headers, "pragma").is_none());
+    }
 }
 
 #[test]

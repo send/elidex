@@ -37,6 +37,7 @@ fn answer(at: &str, body: &str) -> (url::Url, Result<elidex_net::Response, Strin
         encoded_size: None,
         status_message: std::borrow::Cow::Borrowed(&[]),
         is_redirect_tainted: false,
+        checked_cors: None,
     };
     (at, Ok(response))
 }

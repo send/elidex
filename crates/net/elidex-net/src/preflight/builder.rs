@@ -3,8 +3,8 @@
 
 use bytes::Bytes;
 
-use super::is_non_safelisted_author_header;
 use crate::{CredentialsMode, RedirectMode, Request, RequestMode};
+use std::collections::BTreeSet;
 
 /// Build the OPTIONS preflight request for an actual cross-origin
 /// CORS request (WHATWG Fetch §4.8 steps 1-5).
@@ -26,12 +26,20 @@ use crate::{CredentialsMode, RedirectMode, Request, RequestMode};
 ///   `Access-Control-Request-Headers` (ACRH, lowercased + sorted
 ///   non-safelisted header names) + `Origin`
 pub fn build_preflight_request(orig: &Request) -> Request {
+    build_with_names(orig, &super::unsafe_names(&orig.headers))
+}
+
+pub(super) fn build_with_names(orig: &Request, names: &BTreeSet<String>) -> Request {
     let mut headers = vec![(
         "Access-Control-Request-Method".to_string(),
         orig.method.clone(),
     )];
 
-    let acrh = collect_acrh_value(&orig.headers);
+    let acrh = names
+        .iter()
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .join(",");
     if !acrh.is_empty() {
         headers.push(("Access-Control-Request-Headers".to_string(), acrh));
     }
@@ -47,29 +55,10 @@ pub fn build_preflight_request(orig: &Request) -> Request {
         body: Bytes::new(),
         origin: orig.origin.clone(),
         redirect: RedirectMode::Error,
+        cache: crate::RequestCache::Default,
         credentials: CredentialsMode::Omit,
         mode: RequestMode::NoCors,
     }
-}
-
-/// Collect the lowercased + sorted comma-joined non-safelisted
-/// header-name list for `Access-Control-Request-Headers` (§2.2.2
-/// CORS-unsafe request-header names + §4.8 step 5).
-///
-/// Caller passes the actual request headers; safelisted names
-/// (and `Authorization` in safelisted positions, but it's never
-/// safelisted) are filtered out, the remaining names are
-/// lowercased, deduplicated, sorted alphabetically, and joined
-/// with `,` (no whitespace per spec).
-fn collect_acrh_value(headers: &[(String, String)]) -> String {
-    let mut names: Vec<String> = headers
-        .iter()
-        .filter(|(name, value)| is_non_safelisted_author_header(name, value))
-        .map(|(name, _)| name.to_ascii_lowercase())
-        .collect();
-    names.sort();
-    names.dedup();
-    names.join(",")
 }
 
 #[cfg(test)]

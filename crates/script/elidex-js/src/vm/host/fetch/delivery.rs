@@ -1,5 +1,5 @@
 //! Fetch §2.2.6. Only filtered replies reach a destination.
-use super::super::cors::{classify_response_type, CorsOutcome, FetchCorsMeta};
+use super::super::cors::{classify_reply, CorsOutcome, FetchCorsMeta};
 use super::super::request_response::{RequestCredentials, ResponseType};
 
 pub(in crate::vm::host) struct FilteredResponse {
@@ -19,17 +19,7 @@ pub(in crate::vm::host) fn filter_reply(
     // Missing metadata must never turn a CORS response into a basic one.
     let meta = meta.ok_or("missing CORS metadata for pending fetch (internal invariant)")?;
     let include = meta.credentials == RequestCredentials::Include;
-    let CorsOutcome::Ok(classification) = classify_response_type(
-        meta.request_origin.as_ref(),
-        &meta.request_url,
-        meta.request_mode,
-        meta.redirect_mode,
-        &response.url,
-        response.status,
-        &response.headers,
-        response.is_redirect_tainted,
-        include,
-    ) else {
+    let CorsOutcome::Ok(classification) = classify_reply(meta, &response) else {
         return Err("CORS check failed (no matching Access-Control-Allow-Origin)".into());
     };
     let response_type = classification.response_type;
@@ -101,6 +91,7 @@ mod tests {
                 encoded_size: None,
                 status_message: std::borrow::Cow::Borrowed(b"Custom"),
                 is_redirect_tainted: false,
+                checked_cors: None,
             },
         )
     }

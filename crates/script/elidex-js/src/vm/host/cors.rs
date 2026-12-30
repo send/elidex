@@ -86,6 +86,44 @@ pub(crate) enum CorsOutcome {
     NetworkError,
 }
 
+/// Fetch §4.4 and §2.2.6. A manual redirect always takes precedence.
+/// Use the network verdict for CORS-mode responses only. Other producers
+/// still require the original metadata and header checks.
+pub(super) fn classify_reply(meta: &FetchCorsMeta, response: &elidex_net::Response) -> CorsOutcome {
+    if let (RequestMode::Cors, Some(checked)) = (meta.request_mode, response.checked_cors) {
+        if let Some(manual) = manual_redirect(meta.redirect_mode, response.status) {
+            return manual;
+        }
+        return CorsOutcome::Ok(CorsClassification {
+            response_type: if checked.cross_origin() {
+                ResponseType::Cors
+            } else {
+                ResponseType::Basic
+            },
+            opaque_shape: false,
+        });
+    }
+    classify_response_type(
+        meta.request_origin.as_ref(),
+        &meta.request_url,
+        meta.request_mode,
+        meta.redirect_mode,
+        &response.url,
+        response.status,
+        &response.headers,
+        response.is_redirect_tainted,
+        meta.credentials == RequestCredentials::Include,
+    )
+}
+
+fn manual_redirect(mode: RedirectMode, status: u16) -> Option<CorsOutcome> {
+    (mode == RedirectMode::Manual && elidex_api_fetch::REDIRECT_STATUSES.contains(&status))
+        .then_some(CorsOutcome::Ok(CorsClassification {
+            response_type: ResponseType::OpaqueRedirect,
+            opaque_shape: true,
+        }))
+}
+
 /// Classify a broker response per WHATWG Fetch §4.10 / §4.4.
 ///
 /// - **Same-origin → `Basic`** when the final response URL
@@ -154,15 +192,8 @@ pub(crate) fn classify_response_type(
     is_redirect_tainted: bool,
     check_include: bool,
 ) -> CorsOutcome {
-    // Fetch §4.4 step 6 and §2.2.3: manual filtering applies only
-    // to redirect statuses, irrespective of origin.
-    if matches!(redirect_mode, RedirectMode::Manual)
-        && elidex_api_fetch::REDIRECT_STATUSES.contains(&response_status)
-    {
-        return CorsOutcome::Ok(CorsClassification {
-            response_type: ResponseType::OpaqueRedirect,
-            opaque_shape: true,
-        });
+    if let Some(manual) = manual_redirect(redirect_mode, response_status) {
+        return manual;
     }
 
     let Some(source) = request_origin else {

@@ -635,6 +635,7 @@ fn check_text_subresources(status: u16) {
             encoded_size: None,
             status_message: std::borrow::Cow::Borrowed(&[]),
             is_redirect_tainted: false,
+            checked_cors: None,
         };
         (at, Ok(response))
     };

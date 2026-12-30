@@ -15,7 +15,7 @@ use std::time::Instant;
 
 use elidex_plugin::SecurityOrigin;
 
-use super::{is_broker_injected_header, is_cors_safelisted_request_header, PreflightAllowance};
+use super::{unsafe_names, PreflightAllowance};
 use crate::Request;
 
 /// Cache key for a preflight result (WHATWG Fetch §4.9 cache entry).
@@ -52,7 +52,7 @@ pub struct PreflightCacheKey {
     /// ASCII-lowercased set of non-safelisted author header
     /// names from the actual request.  `BTreeSet` guarantees
     /// stable equality regardless of insertion order.
-    header_set: BTreeSet<String>,
+    pub(super) header_set: BTreeSet<String>,
 }
 
 impl PreflightCacheKey {
@@ -62,21 +62,14 @@ impl PreflightCacheKey {
     ///
     /// The header set is built from non-safelisted **author**
     /// header names only — broker-injected headers (`Origin` /
-    /// `Referer` etc. per [`is_broker_injected_header`]) are
+    /// `Referer` etc. per [`super::is_broker_injected_header`]) are
     /// excluded so the cache key matches the
     /// `Access-Control-Request-Headers` shape.  Otherwise the key
     /// would vary on auto-injected headers and force needless
     /// cache misses (Copilot R1).
     pub fn from_request(request: &Request) -> Option<Self> {
         let origin = request.origin.as_ref()?.clone();
-        let header_set = request
-            .headers
-            .iter()
-            .filter(|(name, value)| {
-                !is_broker_injected_header(name) && !is_cors_safelisted_request_header(name, value)
-            })
-            .map(|(name, _)| name.to_ascii_lowercase())
-            .collect();
+        let header_set = unsafe_names(&request.headers);
         Some(Self {
             origin,
             url: request.url.as_str().to_string(),
@@ -186,6 +179,7 @@ mod tests {
                 &url::Url::parse(origin).unwrap(),
             )),
             redirect: RedirectMode::Follow,
+            cache: crate::RequestCache::Default,
             credentials: CredentialsMode::SameOrigin,
             mode: RequestMode::Cors,
         }

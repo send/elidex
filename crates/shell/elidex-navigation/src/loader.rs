@@ -475,6 +475,7 @@ fn resolve_and_fetch(
                 encoded_size: None,
                 status_message: std::borrow::Cow::Borrowed(&[]),
                 is_redirect_tainted: false,
+                checked_cors: None,
             },
             resolved,
             elidex_net::RequestMode::NoCors,
@@ -616,6 +617,7 @@ mod tests {
             encoded_size: None,
             status_message: std::borrow::Cow::Borrowed(&[]),
             is_redirect_tainted: false,
+            checked_cors: None,
         };
         let handle = NetworkHandle::mock_with_responses(vec![(url.clone(), Ok(response))]);
         let accepted = receive_document(&url, None, &handle)
@@ -905,6 +907,7 @@ mod tests {
             encoded_size: None,
             status_message: std::borrow::Cow::Borrowed(&[]),
             is_redirect_tainted: false,
+            checked_cors: None,
         };
         let handle = NetworkHandle::mock_with_responses(vec![(url.clone(), Ok(response))]);
         let accepted = receive_document(&url, None, &handle)

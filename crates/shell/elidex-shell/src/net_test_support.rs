@@ -113,6 +113,7 @@ fn html_response(chain: &[url::Url], html: &'static str) -> elidex_net::Response
         encoded_size: None,
         status_message: std::borrow::Cow::Borrowed(&[]),
         is_redirect_tainted: false,
+        checked_cors: None,
     }
 }
 

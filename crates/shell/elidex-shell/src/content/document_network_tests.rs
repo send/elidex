@@ -63,6 +63,7 @@ fn text_response(at: &url::Url, body: &'static str) -> elidex_net::Response {
         encoded_size: None,
         status_message: std::borrow::Cow::Borrowed(&[]),
         is_redirect_tainted: false,
+        checked_cors: None,
     }
 }
 

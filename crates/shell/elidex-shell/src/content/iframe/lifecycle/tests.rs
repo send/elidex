@@ -107,6 +107,7 @@ fn an_initial_iframe_resolves_against_the_url_an_initial_script_pushed() {
             encoded_size: None,
             status_message: std::borrow::Cow::Borrowed(&[]),
             is_redirect_tainted: false,
+            checked_cors: None,
         };
         (at.clone(), Ok(response))
     };

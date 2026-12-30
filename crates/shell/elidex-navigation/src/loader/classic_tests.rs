@@ -125,6 +125,7 @@ fn classic_script_muted_errors() {
                             version: elidex_net::HttpVersion::H1,
                             url_list: vec![at],
                             is_redirect_tainted: false,
+                            checked_cors: None,
                             encoded_size: None,
                         }),
                     )

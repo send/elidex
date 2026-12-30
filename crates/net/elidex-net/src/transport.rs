@@ -318,6 +318,7 @@ impl HttpTransport {
                 // promotes this to `true` when a chain crosses
                 // origin (WHATWG Fetch §4.4 step 14.3).
                 is_redirect_tainted: false,
+                checked_cors: None,
             })
         };
         let operation = async {
@@ -392,6 +393,23 @@ impl HttpTransport {
             } else {
                 builder = builder.header(http::header::ACCEPT_ENCODING, explicit.join(", "));
             }
+        }
+
+        // Fetch §4.6 step 8. Add defaults only to the outgoing message.
+        // Author-supplied fields remain visible to every preflight.
+        if !has_header("cache-control") {
+            let value = match request.cache {
+                crate::RequestCache::NoStore => Some("no-store"),
+                crate::RequestCache::Reload => Some("no-cache"),
+                crate::RequestCache::NoCache => Some("max-age=0"),
+                _ => None,
+            };
+            if let Some(value) = value {
+                builder = builder.header(http::header::CACHE_CONTROL, value);
+            }
+        }
+        if request.cache == crate::RequestCache::Reload && !has_header("pragma") {
+            builder = builder.header(http::header::PRAGMA, "no-cache");
         }
 
         // Set User-Agent if not already present
