@@ -165,6 +165,11 @@ const CORE: &[(&str, u8)] = &[
     ("GetPrivateRef", 155),
     ("IncPrivate", 156),
     ("DecPrivate", 157),
+    ("SetInstanceBrand", 158),
+    ("AddPrivateBrand", 159),
+    ("CheckPrivateBrand", 160),
+    ("CheckPrivateBrandRef", 161),
+    ("SetPrivateAccessor", 162),
 ];
 
 #[test]
@@ -184,7 +189,7 @@ fn core_instructions_keep_their_numbers() {
 /// The instructions of LegacySemantics, which follow `CORE` in a build that has
 /// them.
 #[cfg(all(feature = "engine", feature = "compat-webapi"))]
-const LEGACY: &[(&str, u8)] = &[("LegacySetGlobalRef", 158)];
+const LEGACY: &[(&str, u8)] = &[("LegacySetGlobalRef", 163)];
 #[cfg(not(all(feature = "engine", feature = "compat-webapi")))]
 const LEGACY: &[(&str, u8)] = &[];
 

@@ -935,7 +935,7 @@ impl VmInner {
                     }
                 }
 
-                // ── Private fields (`private_elements.rs`) ──────────
+                // ── Private elements (`private_elements.rs`) ──────────
                 Op::GetPrivate => {
                     if let Err(e) = self.op_private_get() {
                         self.throw_error(e, entry_frame_depth)?;
@@ -951,7 +951,12 @@ impl VmInner {
                 | Op::DefinePrivateField
                 | Op::GetPrivateRef
                 | Op::IncPrivate
-                | Op::DecPrivate => {
+                | Op::DecPrivate
+                | Op::SetInstanceBrand
+                | Op::AddPrivateBrand
+                | Op::CheckPrivateBrand
+                | Op::CheckPrivateBrandRef
+                | Op::SetPrivateAccessor => {
                     if let Err(e) = self.op_private(op, func_id) {
                         self.throw_error(e, entry_frame_depth)?;
                     }

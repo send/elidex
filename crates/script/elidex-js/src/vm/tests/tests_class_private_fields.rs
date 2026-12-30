@@ -170,10 +170,10 @@ fn the_parser_and_the_scopes_agree() {
             .iter()
             .filter(|scope| scope.kind == ScopeKind::ClassBody)
             .flat_map(|scope| &scope.bindings)
+            .filter(|binding| matches!(binding.kind, BindingKind::PrivateName { .. }))
             .collect();
         assert_eq!(bound.len(), 1, "{source:.80}");
         assert_eq!(bound[0].name, name, "{source:.80}");
-        assert!(matches!(bound[0].kind, BindingKind::PrivateName(_)));
         // The compiler finds every name that the parser accepted.
         if kind == ProgramKind::Script {
             compile_script(&source, CompileOptions::not_installed())
@@ -183,8 +183,6 @@ fn the_parser_and_the_scopes_agree() {
 }
 
 // ── Fields ─────────────────────────────────────────────────────────────
-
-const NOT_SUPPORTED: &str = "private methods are not supported yet";
 
 fn read_miss() -> String {
     "TypeError:Cannot read private field '#x' of a value that does not have it".to_string()
@@ -580,47 +578,6 @@ fn names_of_functions() {
 }
 
 #[test]
-fn refused_methods() {
-    let mut cases = Vec::new();
-    for declaration in [
-        "#m() {}",
-        "get #m() { return 1 }",
-        "set #m(v) {}",
-        "static #m() {}",
-        "static get #m() { return 1 }",
-        "static set #m(v) {}",
-    ] {
-        for form in [
-            "f().#m",
-            "f().#m()",
-            "f().#m = 1",
-            "f().#m += 1",
-            "f().#m++",
-            "#m in f()",
-            "[f().#m] = [1]",
-        ] {
-            cases.push((
-                format!(
-                    "let log = ''; function f() {{ log += 'f'; return {{}} }} \
-                     class C {{ {declaration} static t() {{ try {{ {form}; }} \
-                     catch (e) {{ return e.message + ':' + log }} return 'no' }} }} \
-                     return C.t();"
-                ),
-                format!("{NOT_SUPPORTED}:f"),
-            ));
-            cases.push((
-                format!(
-                    "function f() {{ return {{}} }} class C {{ {declaration} \
-                     static t() {{ if (false) {{ {form}; }} return 'ok' }} }} return C.t();"
-                ),
-                "ok".to_string(),
-            ));
-        }
-    }
-    check_bodies(&cases);
-}
-
-#[test]
 fn no_public_property() {
     check_bodies(&[(
         "class C { #m() {} get #a() { return 1 } static #s = 1 } \
@@ -659,6 +616,30 @@ fn name_never_leaves() {
         .expect("the name");
     assert!(name.ends_with("; \"#secret\""), "{name}");
 
+    let code = disassemble_script(
+        &compile_script(
+            "class C { #m() {} static #t() {} set #s(v) {} \
+             f() { this.#m(); this.#m ??= 1; this.#s = 1 } }",
+            CompileOptions::not_installed(),
+        )
+        .unwrap(),
+    );
+    for (op, operand) in [
+        ("NewPrivateName", "; \"instance brand\""),
+        ("NewPrivateName", "; \"static brand\""),
+        ("SetInstanceBrand", ""),
+        ("AddPrivateBrand", ""),
+        ("CheckPrivateBrand ", "; \"#m\""),
+        ("CheckPrivateBrandRef", "; \"#m\""),
+        ("SetPrivateAccessor", "; \"#s\""),
+    ] {
+        assert!(
+            code.lines()
+                .any(|line| line.contains(op) && line.ends_with(operand)),
+            "{op} {operand}: {code}"
+        );
+    }
+
     let mut vm = Vm::new();
     vm.eval("var keep = class { #secret = 1 };").unwrap();
     let cell = vm
@@ -684,10 +665,13 @@ fn name_never_leaves() {
     );
 }
 
-/// The class of [`stack_balance`], whose instance has the fields.
+/// The class of [`stack_balance`], whose instance has the fields, a method
+/// `#m`, a pair `#a` over `v`, a getter `#g` and a setter `#s`.
 fn with_fields(code: &str) -> String {
     format!(
-        "(class {{ #x = 1; #f = function () {{ return 'c'; }}; \
+        "(class {{ #x = 1; #f = function () {{ return 'c'; }}; v = 1; \
+         #m() {{ return 'm'; }} get #a() {{ return this.v; }} set #a(x) {{ this.v = x; }} \
+         get #g() {{ return 2; }} set #s(x) {{}} \
          static t() {{ var o = new this(); return {code}; }} }}).t()"
     )
 }
@@ -727,6 +711,37 @@ fn stack_balance() {
         ("delete o.#x", "true"),
         ("delete o?.#x", "true"),
         ("delete null?.#x", "true"),
+        // Methods and accessors: the forms that do not throw, taken and short.
+        ("o.#m()", "m"),
+        ("o?.#m()", "m"),
+        ("o.#m?.()", "m"),
+        ("null?.#m()", "undefined"),
+        ("typeof o.#m", "function"),
+        ("(o.#m ||= 4) === o.#m", "true"),
+        ("(o.#m ??= 4) === o.#m", "true"),
+        ("delete o.#m", "true"),
+        ("#m in o", "true"),
+        ("o.#a", "1"),
+        ("o.#g", "2"),
+        ("o.#a = 5", "5"),
+        ("o.#s = 7", "7"),
+        ("o.#a += 2", "3"),
+        ("o.#a &&= 4", "4"),
+        ("o.#a ||= 4", "1"),
+        ("o.#a ??= 4", "1"),
+        ("(o.#a = 0, o.#a &&= 4)", "0"),
+        ("(o.#a = 0, o.#a ||= 4)", "4"),
+        ("(o.#a = null, o.#a ??= 4)", "4"),
+        ("o.#g ||= 4", "2"),
+        ("o.#g ??= 4", "2"),
+        ("o.#a++", "1"),
+        ("++o.#a", "2"),
+        ("o.#a--", "1"),
+        ("--o.#a", "0"),
+        ("[o.#a] = [7]", "7"),
+        ("({a: o.#a} = {a: 8})", "[object Object]"),
+        ("({...o.#a} = {})", "[object Object]"),
+        ("(() => { for (o.#a of [1, 2]) {} return o.#a; })()", "2"),
     ] {
         assert_balanced_in(&mut wrong, "", expr, value, with_fields);
     }

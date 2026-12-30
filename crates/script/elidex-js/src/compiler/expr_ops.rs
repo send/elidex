@@ -12,7 +12,8 @@ use super::expr_assign::{
     emit_const_error, emit_unsupported, rejects_write, unsupported_member_target, Store,
 };
 use super::expr_member::{
-    compile_member_ref, compile_optional_chain, compile_private_name, peel_paren, ChainUse,
+    compile_member_key, compile_member_ref, compile_optional_chain, peel_paren, ChainUse,
+    MemberRef, PrivateRef,
 };
 use super::function::FunctionCompiler;
 use super::resolve::{resolve_identifier, FunctionScope, VarLocation};
@@ -255,6 +256,45 @@ fn compile_identifier_update(
     Ok(())
 }
 
+/// `++` or `--` of a private member: `[object key -- value]` (ECMA-262
+/// §13.4.2.1–§13.4.5.1).  A field has its own instructions.  Else the old value
+/// of a postfix form waits in a hidden local: it cannot lie between the
+/// Reference and the new value.
+fn compile_private_update(
+    fc: &mut FunctionCompiler,
+    prog: &Program,
+    func_scopes: &mut [FunctionScope],
+    member: MemberRef,
+    op: UpdateOp,
+    prefix: bool,
+) -> Result<(), CompileError> {
+    if matches!(member, MemberRef::Private(PrivateRef::Field)) {
+        let update = match op {
+            UpdateOp::Increment => Op::IncPrivate,
+            UpdateOp::Decrement => Op::DecPrivate,
+        };
+        fc.emit_u8(update, u8::from(prefix));
+        return Ok(());
+    }
+    let step = match op {
+        UpdateOp::Increment => Op::IncrementNumeric,
+        UpdateOp::Decrement => Op::DecrementNumeric,
+    };
+    member.emit_get_keep(fc, prog)?; //                       [ref value]
+    if prefix {
+        fc.emit(step);
+        return member.emit_set(fc, prog);
+    }
+    let old = func_scopes[fc.func_scope_idx].reserve_slot()?;
+    fc.emit(Op::ToNumeric);
+    fc.emit_u16(Op::SetLocal, old);
+    fc.emit(step); //                                          [ref new]
+    member.emit_set(fc, prog)?; //                             [new]
+    fc.emit(Op::Pop);
+    fc.emit_u16(Op::GetLocal, old); //                         [old]
+    Ok(())
+}
+
 /// Compile a prefix/postfix update expression (++/--).
 pub(super) fn compile_update_expr(
     fc: &mut FunctionCompiler,
@@ -291,13 +331,9 @@ pub(super) fn compile_update_expr(
             return Ok(());
         }
         compile_expr(fc, prog, analysis, func_scopes, *object)?;
-        if let MemberProp::PrivateIdentifier(name) = property {
-            compile_private_name(fc, prog, analysis, func_scopes, *name)?;
-            let inc_op = match op {
-                UpdateOp::Increment => Op::IncPrivate,
-                UpdateOp::Decrement => Op::DecPrivate,
-            };
-            fc.emit_u8(inc_op, u8::from(prefix));
+        if matches!(property, MemberProp::PrivateIdentifier(_)) {
+            let member = compile_member_key(fc, prog, analysis, func_scopes, property, *computed)?;
+            compile_private_update(fc, prog, func_scopes, member, op, prefix)?;
         } else if *computed {
             let MemberProp::Expression(prop_expr_id) = property else {
                 unreachable!("gate admits only Expression for a computed target")

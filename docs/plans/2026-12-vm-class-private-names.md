@@ -159,7 +159,7 @@ evaluation; today the closure comes first.
 | ClassHeritage | visited in the outer class scope: sees outer names only (step 8.b) |
 | inner class with the same spelling | its own scope is nearer: it hides the outer binding (§9.2.1.2) |
 | a second evaluation of the class | `Op::FreshLocal` detached the cells of the first; its closures keep them |
-| direct eval | core has none (`FrameKind` in `vm/frame.rs`); contract for its owner, `#11-vm-function-constructor-global`: it sees the names where it is called, and a name used only inside the string is captured too; strict code can observe both, so this is core and not compat (§19.2.1.1, §19.2.1.4). Its parser starts with the names that are visible at the call as the declared ones |
+| direct eval | core has none (`FrameKind` in `vm/frame.rs`); contract for its owner, `#11-vm-function-constructor-global`: it sees the names where it is called, and a name used only inside the string is captured too, and for a method or accessor that means its brand and the bindings of its functions; strict code can observe both, so this is core and not compat (§19.2.1.1, §19.2.1.4). Its parser starts with the names that are visible at the call as the declared ones |
 | `new Function(...)`, indirect eval | both always fail today (`native_function_constructor` throws; no `eval`). Contract for the same owner: the text is analysed alone and sees no outer name, so an undeclared one is a SyntaxError (§20.2.1.1.1 step 28) |
 
 | Carrier | Verdict | Why |

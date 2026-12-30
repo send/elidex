@@ -52,6 +52,7 @@ mod tests_class_machinery;
 mod tests_class_private_fields;
 mod tests_class_private_gc;
 mod tests_class_private_host;
+mod tests_class_private_methods;
 mod tests_class_static_elements;
 mod tests_clone_created;
 mod tests_clone_form_state;

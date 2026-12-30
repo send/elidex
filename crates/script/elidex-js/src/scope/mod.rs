@@ -16,7 +16,7 @@ use crate::arena::NodeId;
 #[allow(clippy::wildcard_imports)]
 // AST module exports 50+ node types used pervasively in scope analysis.
 use crate::ast::*;
-use crate::atom::Atom;
+use crate::atom::{Atom, WellKnownAtoms};
 use crate::error::{JsParseError, JsParseErrorKind, MAX_ERRORS, MAX_NESTING_DEPTH};
 use crate::span::Span;
 
@@ -178,7 +178,16 @@ pub enum BindingKind {
     Implicit,
     /// A private name of a class body.  Its atom starts with `#`, so no
     /// identifier refers to it.
-    PrivateName(PrivateKind),
+    PrivateName {
+        kind: PrivateKind,
+        is_static: bool,
+    },
+    /// The brand of a class body's methods and accessors of one placement
+    /// (ECMA-262 §7.3.28 PrivateMethodOrAccessorAdd): the key of the element
+    /// that an object with them has.
+    PrivateBrand,
+    /// The setter's function of a [`PrivateKind::Pair`].
+    PrivateSetter,
 }
 
 /// What a private name is declared as.
@@ -188,8 +197,55 @@ pub enum PrivateKind {
     Method,
     Getter,
     Setter,
-    /// A getter and a setter of one name.
-    Pair,
+    /// A getter and a setter of one name.  `setter` is the atom of the
+    /// [`BindingKind::PrivateSetter`], the setter's function name.
+    Pair {
+        setter: Atom,
+    },
+}
+
+// What a use of a private name loads.  The scope analysis marks captured
+// bindings and the compiler emits loads by these two.
+impl PrivateKind {
+    /// The bindings that hold the functions of the private name `name`: the one
+    /// a read calls or gives, and the one a write calls.
+    #[must_use]
+    pub(crate) fn closures(self, name: Atom) -> [Option<Atom>; 2] {
+        match self {
+            Self::Field => [None, None],
+            Self::Method | Self::Getter => [Some(name), None],
+            Self::Setter => [None, Some(name)],
+            Self::Pair { setter } => [Some(name), Some(setter)],
+        }
+    }
+}
+
+/// The binding that holds the key of the element of the private name `name`: the
+/// name's own for a field, else the brand of its placement.
+#[must_use]
+pub(crate) fn private_key(
+    atoms: &WellKnownAtoms,
+    name: Atom,
+    kind: PrivateKind,
+    is_static: bool,
+) -> Atom {
+    match (kind, is_static) {
+        (PrivateKind::Field, _) => name,
+        (
+            PrivateKind::Method
+            | PrivateKind::Getter
+            | PrivateKind::Setter
+            | PrivateKind::Pair { .. },
+            true,
+        ) => atoms.static_brand,
+        (
+            PrivateKind::Method
+            | PrivateKind::Getter
+            | PrivateKind::Setter
+            | PrivateKind::Pair { .. },
+            false,
+        ) => atoms.instance_brand,
+    }
 }
 
 impl From<VarKind> for BindingKind {
@@ -419,6 +475,20 @@ impl ScopeState {
         }
     }
 
+    /// Note that the current scope loads the binding `atom` of the class body
+    /// scope `scope`.  All the bindings of that scope are made before any of
+    /// its elements is visited, so the binding is marked at once: a search by
+    /// name from here could find the brand of an inner class.
+    pub(super) fn mark_private_captured(&mut self, scope: usize, atom: Atom) {
+        if self.scope_to_func[scope] == self.scope_to_func[self.current_scope()] {
+            return;
+        }
+        let scope = &mut self.scopes[scope];
+        if let Some(&index) = scope.binding_index.get(&atom) {
+            scope.bindings[index].captured = true;
+        }
+    }
+
     /// Enter a recursive visit level.  Returns false at the maximum depth, in
     /// which case nothing was entered and there is no level to leave, and the
     /// current scope is noted as having an unvisited part.
@@ -541,7 +611,10 @@ impl ScopeState {
                 BindingKind::CatchParam => existing.kind == BindingKind::Import,
                 // Implicit (e.g. `arguments`) is silently overridden by any explicit binding.
                 // The parser has refused the duplicate private names of §15.7.1.
-                BindingKind::Implicit | BindingKind::PrivateName(_) => false,
+                BindingKind::Implicit
+                | BindingKind::PrivateName { .. }
+                | BindingKind::PrivateBrand
+                | BindingKind::PrivateSetter => false,
             };
             if conflict {
                 self.duplicate_binding(prog, name, span);

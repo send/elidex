@@ -237,3 +237,74 @@ fn worker_scope_accepts_a_field() {
         ));
     });
 }
+
+/// §4.13.5: a method of the element's class runs with the element as `this`,
+/// however the element was made.
+#[test]
+fn custom_element_with_private_methods() {
+    bound!(vm, session, dom, doc);
+    vm.eval(
+        "globalThis.ran = []; document.body.innerHTML = '<x-a></x-a>'; \
+         class X extends HTMLElement { \
+             #go() { ran.push(this.tagName) } connectedCallback() { this.#go() } } \
+         customElements.define('x-a', X); \
+         document.body.appendChild(document.createElement('x-a')); \
+         document.body.appendChild(new X());",
+    )
+    .unwrap();
+    let out = text(&mut vm, "ran.join();");
+    vm.unbind();
+    assert_eq!(out, "X-A,X-A,X-A");
+}
+
+/// A base constructor that returns its argument, and a class with a method and
+/// no field: `new D(o)` adds the brand to `o`.
+const BRAND: &str = "class B { constructor(o) { return o } } \
+    class D extends B { #m() {} static has(o) { return #m in o } } ";
+
+/// The message of what `new D(target)` threw, and whether `target` has `#m`.
+fn add_brand(target: &str) -> String {
+    format!(
+        "{BRAND} let message = 'none'; \
+         try {{ new D({target}) }} catch (e) {{ message = e.name + ':' + e.message }} \
+         [message, D.has({target})].join('|');"
+    )
+}
+
+const REFUSED: &str = "TypeError:Cannot add a private member to a Window or Location object|false";
+
+#[test]
+fn window_and_location_refuse_a_brand() {
+    for target in ["window", "location"] {
+        assert_eq!(run(&add_brand(target)), REFUSED, "{target}");
+    }
+    let plain = format!("var plain = {{}}; {}", add_brand("plain"));
+    assert_eq!(run(&plain), "none|true");
+}
+
+#[test]
+fn remote_window_refuses_a_brand() {
+    bound!(vm, session, dom, doc);
+    let parent = NavigableId::fresh();
+    vm.host_data().unwrap().window_routes = Some(WindowRoutes {
+        parent: parent.clone(),
+        top: parent,
+        send: std::sync::Arc::new(|_| panic!("unexpected send")),
+    });
+    let out = text(&mut vm, &add_brand("parent"));
+    vm.unbind();
+    assert_eq!(out, REFUSED);
+}
+
+#[test]
+fn worker_scope_accepts_a_brand() {
+    with_worker_vm("", WORKER_URL, true, |vm| {
+        assert!(eval_bool_on(
+            vm,
+            &format!(
+                "{BRAND} const t = [self, self.location]; t.forEach(o => new D(o)); \
+                 t.every(o => D.has(o));"
+            )
+        ));
+    });
+}

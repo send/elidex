@@ -24,7 +24,8 @@ duplicates (`grep -c '#11-<slot>' <ledger>`; the ledger is the memory-dir
   bodies / computed-name methods / static blocks / `Op::GetSuperProp` + `Op::SetSuperProp`".
   **Already in the SoT ledger** (adopted at #489's landing; the earlier claim
   that it lived only in `m4-12-pr-d17b-html-element-constructor-base-vm-landing.md` is superseded).
-  Partially discharged already (computed method keys verified working, §1.2). ⚠ **Static
+  Partially discharged already (computed method keys verified working, §1.2). **The private part is discharged by
+  PR 1 and PR 2 of `2026-12-vm-class-private-names.md`; the `super` part stays.** ⚠ **Static
   fields are NOT among the discharged** — narrowed at PR-B to their *definition*; the initializer's
   receiver is wrong (§2.2's `expr_class.rs:402-427` row), owned by Slice **2ac**, and the probe that
   established the discharge (`static x = 1`) could not see a receiver. **The claim that this scope is "exactly Slices 2/3/5" is deleted, not amended.** Those three

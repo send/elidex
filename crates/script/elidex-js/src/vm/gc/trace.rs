@@ -298,7 +298,9 @@ pub(super) fn trace_work_list(
                     mark_object(env.object_id(), obj_marks, work);
                 }
                 if let Some(elements) = &fo.instance_elements {
-                    mark_object(elements.initializer, obj_marks, work);
+                    for id in [elements.brand, elements.initializer].into_iter().flatten() {
+                        mark_object(id, obj_marks, work);
+                    }
                 }
             }
             ObjectKind::ThisEnvironment(record, constructor) => {

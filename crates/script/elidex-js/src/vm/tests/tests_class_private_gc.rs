@@ -2,10 +2,12 @@
 //! PrivateElement, §6.2.12 Private Names): an element keeps its name and value
 //! alive as long as its object is, and no longer.
 
+use super::super::instance_elements::InstanceElements;
 use super::super::private_elements::{PrivateElement, PrivateElements};
 use super::super::value::{FuncId, JsValue, Object, ObjectId, ObjectKind, PropertyStorage};
 use super::super::{shape, Vm};
 use super::helpers::{arm_gc_at_alloc, armed_gc_fired};
+use super::tests_eval_result_root_gc::install_arm_gc;
 use crate::bytecode::opcode::Op;
 
 fn object(vm: &mut Vm, source: &str) -> ObjectId {
@@ -227,10 +229,12 @@ fn async_method_suspended_on_a_write() {
 }
 
 /// Place one collection at each allocation of evaluating a class and
-/// constructing it in turn.
+/// constructing it in turn: two name cells, three functions of two objects
+/// each, the instance and the value of `#a` at least.
 #[test]
 fn collect_while_constructing() {
-    for k in 1..=12 {
+    let mut allocations = 0;
+    for k in 1.. {
         let mut vm = Vm::new();
         arm_gc_at_alloc(&mut vm, k);
         vm.eval(
@@ -240,11 +244,13 @@ fn collect_while_constructing() {
              globalThis.o = new C;",
         )
         .unwrap();
-        if k <= 4 {
-            assert!(armed_gc_fired(&vm, k), "no collection at {k}");
+        if !armed_gc_fired(&vm, k) {
+            break;
         }
+        allocations = k;
         assert_eq!(text(&mut vm, "C.read(o);"), "1,2", "collection at {k}");
     }
+    assert!(allocations >= 10, "{allocations}");
 }
 
 #[test]
@@ -273,4 +279,131 @@ fn elements_are_charged() {
         std::mem::size_of::<PrivateElement>()
     );
     vm.inner.stack.truncate(base);
+}
+
+fn record(vm: &Vm, ctor: ObjectId) -> &InstanceElements {
+    let ObjectKind::Function(function) = &vm.inner.get_object(ctor).kind else {
+        panic!("not a function");
+    };
+    function.instance_elements.as_ref().expect("a record")
+}
+
+fn is_name_cell(vm: &Vm, id: ObjectId) -> bool {
+    alive(vm, id) && matches!(vm.inner.get_object(id).kind, ObjectKind::PrivateName { .. })
+}
+
+/// No code of the class uses the method, so the record alone keeps the brand
+/// for the next instance.
+#[test]
+fn brand_kept_by_the_record() {
+    let mut vm = Vm::new();
+    let ctor = object(&mut vm, "globalThis.C = class { #m() {} }; C;");
+    let brand = record(&vm, ctor).brand.expect("a brand");
+    collect(&mut vm);
+    assert!(is_name_cell(&vm, brand));
+    let instance = object(&mut vm, "new C;");
+    assert_eq!(elements(&vm, instance), [(brand, JsValue::Undefined)]);
+}
+
+/// The element of a plain object keeps the brand after the classes are gone.
+#[test]
+fn brand_kept_by_an_element() {
+    let mut vm = Vm::new();
+    let o = object(
+        &mut vm,
+        "globalThis.o = {}; \
+         (function () { \
+             class B { constructor(o) { return o } } \
+             class D extends B { #m() {} } \
+             new D(o); \
+         })(); \
+         o;",
+    );
+    let [(brand, value)] = elements(&vm, o)[..] else {
+        panic!("one element");
+    };
+    assert_eq!(value, JsValue::Undefined);
+    collect(&mut vm);
+    assert!(is_name_cell(&vm, brand));
+    assert_eq!(elements(&vm, o), [(brand, value)]);
+}
+
+/// The receiver is held by nothing but the operands of the access while the
+/// accessor collects.
+#[test]
+fn accessor_that_collects() {
+    let mut vm = Vm::new();
+    install_arm_gc(&mut vm);
+    let out = text(
+        &mut vm,
+        "const junk = () => { __armGc(); const a = []; \
+           for (let i = 0; i < 64; i++) a.push({ v: 'junk' }); return a.length; }; \
+         const seen = []; \
+         class C { n = 5; get #a() { junk(); return this.n } \
+           set #a(x) { junk(); seen.push(this.n, x && x.tag || x) } \
+           static t() { const f = () => new C; \
+             const r1 = (f().#a = { tag: 't' }); const r2 = (f().#a += 1); const r3 = f().#a++; \
+             return [r1.tag, r2, r3, seen.join(' ')].join() } } \
+         C.t();",
+    );
+    assert_eq!(out, "t,6,5,5 t 5 6 5 6");
+}
+
+/// Methods that name each other and a static brand form a cycle with the class,
+/// which a collection frees.
+#[test]
+fn dropped_class_with_methods_is_freed() {
+    let mut vm = Vm::new();
+    let ctor = object(
+        &mut vm,
+        "globalThis.C = (function () { \
+             class C { #a() { return this.#b } #b() { return this.#a } \
+                 static #s() { return C.#s } \
+                 static f(i) { const o = new C; return [o.#a(), o.#b(), C.#s()][i] } } \
+             return C; \
+         })();",
+    );
+    let brand = record(&vm, ctor).brand.expect("a brand");
+    let [(static_brand, _)] = elements(&vm, ctor)[..] else {
+        panic!("one element");
+    };
+    let mut ids = vec![ctor, brand, static_brand];
+    for i in 0..3 {
+        ids.push(object(&mut vm, &format!("C.f({i});")));
+    }
+    vm.eval("C = undefined;").unwrap();
+    collect(&mut vm);
+    for id in ids {
+        assert!(!alive(&vm, id), "{id:?} is kept");
+    }
+    assert_eq!(elements(&vm, ctor), []);
+}
+
+/// Place one collection at each allocation of evaluating a class with methods
+/// and accessors and constructing it in turn: three name cells, seven functions
+/// of two objects each, the instance and the value of `#a` at least.  Nothing is
+/// collected while the instance is allocated, so the value of `#a` is what
+/// places a collection after the brand is added.
+#[test]
+fn collect_while_constructing_with_methods() {
+    let mut allocations = 0;
+    for k in 1.. {
+        let mut vm = Vm::new();
+        arm_gc_at_alloc(&mut vm, k);
+        vm.eval(
+            "globalThis.C = class K { \
+                 #a = { v: 1 }; #m() { return 2 } get #g() { return 3 } set #g(v) {} \
+                 static #s() { return 4 } \
+                 static read(o) { return [o.#a.v, o.#m(), o.#g, K.#s()].join() } \
+             }; \
+             globalThis.o = new C;",
+        )
+        .unwrap();
+        if !armed_gc_fired(&vm, k) {
+            break;
+        }
+        allocations = k;
+        assert_eq!(text(&mut vm, "C.read(o);"), "1,2,3,4", "collection at {k}");
+    }
+    assert!(allocations >= 19, "{allocations}");
 }
