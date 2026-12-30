@@ -8,7 +8,7 @@ use crate::bytecode::opcode::Op;
 
 use super::function::{in_scope, FunctionCompiler};
 use super::resolve::FunctionScope;
-use super::{CompileError, CompileErrorKind};
+use super::{check_step, CompileError, CompileErrorKind, CompileStep};
 use crate::scope::{ScopeAnalysis, ScopeKind};
 use crate::span::Span;
 
@@ -119,6 +119,7 @@ pub(super) fn compile_class(
     class: &Class,
     named_by_key_below: bool,
 ) -> Result<(), CompileError> {
+    check_step(CompileStep::Class)?;
     // ECMA-262 §15.7.14 steps 1-2 and 8.a: the heritage and the elements are
     // evaluated in classEnv, the scope the analysis made with the class's span
     // (it holds the class's own name, uninitialized until step 28.a).

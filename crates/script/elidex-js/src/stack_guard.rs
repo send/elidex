@@ -19,9 +19,10 @@ use std::cell::Cell;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct StackExhausted;
 
-/// The bytes an entry into the interpreter asks for.  It covers what runs
-/// before the next check, building the error and unwinding to the handler
-/// (measured: about 31 KiB in debug builds, 15 KiB in release).  The margin is
+/// The bytes an entry into the interpreter and a step of the compiler ask for.
+/// It covers what runs before the next check, building the error and unwinding
+/// to the handler (measured at the interpreter's entries: about 31 KiB in debug
+/// builds, 15 KiB in release).  The margin is
 /// for natives that recurse without a check of their own.
 const RESERVE: usize = 256 * 1024;
 
@@ -36,7 +37,7 @@ thread_local! {
 }
 
 /// `Ok` if this thread's stack has room for one more entry into the
-/// interpreter.
+/// interpreter, or one more step of a recursion over a syntax tree.
 #[inline]
 pub(crate) fn ensure_stack() -> Result<(), StackExhausted> {
     ensure_stack_with_extra(0)
@@ -174,6 +175,11 @@ pub(crate) mod test_seam {
     pub(crate) fn forget_bound() {
         assert_eq!(super::LOW.with(Cell::get), 0, "the bound is already read");
         BOUND_UNKNOWN.with(|cell| cell.set(true));
+    }
+
+    /// Act as if this thread's stack ended at `low`.
+    pub(crate) fn set_bound(low: usize) {
+        super::LOW.with(|cell| cell.set(low));
     }
 
     /// The address below which this thread's checks fail: the bound plus the
