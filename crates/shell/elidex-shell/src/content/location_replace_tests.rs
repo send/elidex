@@ -341,6 +341,33 @@ fn a_replacement_needs_the_url_of_now_and_no_traversal() {
     assert_eq!(state.nav_controller.current_index(), 1);
 }
 
+/// HTML §4.6.5: an empty `href` is a link to the base URL without its fragment.
+#[test]
+fn a_link_with_an_empty_href_is_followed() {
+    const PAGE: &str = "https://example.com/dir/p?q";
+    const FRAGMENT: &str = "https://example.com/dir/p?q#x";
+    const BASE: &str = "https://example.com/b/";
+    for (page, base_element, expected) in [
+        (PAGE, "", vec![PAGE]),
+        (FRAGMENT, "", vec![FRAGMENT, PAGE]),
+        (PAGE, "<base href=/b/>", vec![PAGE, BASE]),
+    ] {
+        let html = format!("{base_element}<a id=l href=''>x</a>");
+        let (mut state, _browser) = build_test_content_state_with_url(&html, url(page));
+        state.nav_controller.push(url(page));
+        serve_page(
+            &mut state,
+            &url(expected.last().unwrap()),
+            "<p id=again>again</p>",
+        );
+        let link = entity(&state, "l");
+        set_focus(&mut state.pipeline, link);
+        user_key(&mut state, "Enter");
+        let _loaded = by_id(&state.pipeline, "again");
+        assert_eq!(entries(&state), expected, "{page} {base_element}");
+    }
+}
+
 /// A replacement in another document is a new document for a later traversal, and a
 /// fragment replacement is not.
 #[test]
