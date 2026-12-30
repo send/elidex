@@ -102,7 +102,11 @@ pub(crate) fn emit_inline_runs(
     let has_flow = |run: &Range<usize>| dom.world().satisfies::<&InlineFlow>(members[run.start]);
     let has_text = |run: &Range<usize>| {
         let style = dom.world().get::<&ComputedStyle>(parent);
-        style.is_ok_and(|style| legacy_text(dom, parent, &members[run.clone()], &style).is_some())
+        style.is_ok_and(|style| {
+            !legacy_text(dom, parent, &members[run.clone()], &style)
+                .1
+                .is_empty()
+        })
     };
     let begins_with_flow = runs
         .first()
@@ -194,9 +198,10 @@ fn emit_legacy_run(ctx: &mut PaintContext, parent: Entity, run: &[Entity]) {
         return;
     };
 
-    let Some((segments, collapsed)) = legacy_text(ctx.dom, parent, run, &parent_style) else {
+    let (segments, collapsed) = legacy_text(ctx.dom, parent, run, &parent_style);
+    if collapsed.is_empty() {
         return;
-    };
+    }
 
     if !ctx.columns.effects.is_empty() {
         // This text is painted at the box it is in, so it goes with that box.
@@ -220,16 +225,16 @@ fn emit_legacy_run(ctx: &mut PaintContext, parent: Entity, run: &[Entity]) {
     emit_styled_segments(&run_ctx, fonts, ctx.dl);
 }
 
-/// The text that the legacy route paints for a run, `None` if all of it collapses away.
+/// The text of a run for the legacy route, and what it paints of it after collapsing.
 fn legacy_text(
     dom: &EcsDom,
     parent: Entity,
     run: &[Entity],
     parent_style: &ComputedStyle,
-) -> Option<(Vec<StyledTextSegment>, Vec<(String, usize)>)> {
+) -> (Vec<StyledTextSegment>, Vec<(String, usize)>) {
     let segments = collect_styled_inline_text(dom, parent, run, parent_style, 0);
     let collapsed = collapse_segments(&segments, parent_style.white_space);
-    (!collapsed.is_empty()).then_some((segments, collapsed))
+    (segments, collapsed)
 }
 
 /// Recursively collect styled text segments from inline entities.

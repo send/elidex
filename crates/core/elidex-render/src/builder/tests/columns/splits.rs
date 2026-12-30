@@ -169,10 +169,12 @@ fn inline(content: Tree) -> Tree {
     span("S", "position:relative", content)
 }
 
-/// Each page, the number of runs painted without a flow, and of each text item the number of
+/// A name, a page, the number of runs painted without a flow, and of each text item the number of
 /// digits and the top.
+type Calls<'a> = (&'a str, &'a str, Tree, usize, &'a [(usize, f64)]);
+
 #[track_caller]
-fn check_calls(shapes: Vec<(&str, &str, Tree, usize, &[(usize, f64)])>) {
+fn check_calls(shapes: Vec<Calls>) {
     let mut wrong = String::new();
     for (name, css, content, want_calls, want) in shapes {
         let page = Page::laid_out(css, content);
