@@ -27,7 +27,6 @@ pub(super) struct Progress {
     total: usize,
     sent: Option<usize>,
     unread: bool,
-    visiting: bool,
     token: Option<CancelHandle>,
 }
 
@@ -90,9 +89,13 @@ impl Pending {
     }
 
     pub(super) fn take_upload(&self, id: FetchId) -> Option<UploadProgress> {
-        let mut slots = self.lock();
-        let p = slots.rows.fetch.get_mut(&id.0)?.upload.as_mut()?;
-        p.visiting = false;
+        self.lock().rows.fetch.get_mut(&id.0)?.take_upload()
+    }
+}
+
+impl Row {
+    pub(super) fn take_upload(&mut self) -> Option<UploadProgress> {
+        let p = self.upload.as_mut()?;
         if !std::mem::take(&mut p.unread) || p.token.as_ref()?.is_cancelled() {
             return None;
         }
@@ -101,27 +104,5 @@ impl Pending {
             sent,
             complete: sent == p.total,
         })
-    }
-
-    pub(super) fn mark(&self, batch: &[Notice], visiting: bool) {
-        let mut slots = self.lock();
-        for notice in batch {
-            if let Notice::Upload(id) = notice {
-                if let Some(p) = slots
-                    .rows
-                    .fetch
-                    .get_mut(&id.0)
-                    .and_then(|row| row.upload.as_mut())
-                {
-                    p.visiting = visiting;
-                }
-            }
-        }
-    }
-
-    // A nested drain cannot overtake an unvisited upload in the outer batch.
-    pub(in crate::broker) fn held(&self, notice: &Notice) -> bool {
-        matches!(notice, Notice::Fetch(id) if self.lock().rows.fetch.get(&id.0)
-            .and_then(|row| row.upload.as_ref()).is_some_and(|p| p.visiting))
     }
 }

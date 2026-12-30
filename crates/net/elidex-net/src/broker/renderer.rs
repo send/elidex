@@ -153,7 +153,7 @@ impl Pending {
     }
 
     pub(super) fn reserve(&self, id: FetchId) {
-        self.lock().rows.fetch.insert(id.0, Row::default());
+        self.lock().rows.fetch.entry(id.0).or_default();
     }
 
     #[cfg(test)]
@@ -170,8 +170,14 @@ impl Pending {
         self.lock().rows.fetch.is_empty()
     }
 
-    fn take(&self, id: FetchId) -> Option<Value> {
-        self.lock().rows.fetch.remove(&id.0)?.result
+    fn put(&self, id: FetchId, value: Value) {
+        self.lock().rows.fetch.entry(id.0).or_default().result = Some(value);
+    }
+
+    fn take(&self, id: FetchId) -> Option<(Option<upload::UploadProgress>, Value)> {
+        let mut slots = self.lock();
+        let mut row = slots.rows.fetch.remove(&id.0)?;
+        Some((row.take_upload(), row.result?))
     }
 }
 
@@ -180,16 +186,24 @@ impl Pending {
 struct FetchBatch<'a> {
     handle: &'a NetworkHandle,
     remaining: std::vec::IntoIter<Notice>,
+    reply: Option<(FetchId, Value)>,
 }
 
 impl Drop for FetchBatch<'_> {
     fn drop(&mut self) {
         if self.remaining.len() != 0 {
             let mut queue = self.handle.buffered.borrow_mut();
-            self.handle.pending.mark(self.remaining.as_slice(), false);
             for notice in self.remaining.by_ref().rev() {
                 queue.push_front(notice);
             }
+        }
+        // A progress callback may unwind before the accompanying reply is visited.
+        if let Some((id, result)) = self.reply.take() {
+            self.handle.pending.put(id, result);
+            self.handle
+                .buffered
+                .borrow_mut()
+                .push_front(Notice::Fetch(id));
         }
     }
 }
@@ -247,13 +261,7 @@ impl NetworkHandle {
             let _ = outbox::flush(self.stage_local(id, value));
             return;
         }
-        self.pending.lock().rows.fetch.insert(
-            id.0,
-            Row {
-                result: Some(value),
-                upload: None,
-            },
-        );
+        self.pending.put(id, value);
         self.buffered.borrow_mut().push_back(Notice::Fetch(id));
     }
 
@@ -290,7 +298,7 @@ impl NetworkHandle {
             Notice::Fetch(id) => self
                 .pending
                 .take(id)
-                .map(|r| NetworkToRenderer::FetchResponse(id, self.checked_result(r))),
+                .map(|(_, r)| NetworkToRenderer::FetchResponse(id, self.checked_result(r))),
             Notice::Upload(id) => {
                 self.pending.take_upload(id);
                 None
@@ -333,35 +341,43 @@ impl NetworkHandle {
         mut visit: impl FnMut(FetchId, FetchUpdate) -> bool,
     ) -> super::RealtimeBatch<'_> {
         self.collect_arrivals();
-        let batch = self.partition_notices(false);
-        self.pending.mark(&batch, true);
+        let mut batch = Vec::new();
+        self.buffered.borrow_mut().retain(|notice| {
+            match notice {
+                Notice::Fetch(id) => batch.push(Notice::Fetch(*id)),
+                Notice::Upload(id) => batch.push(Notice::Upload(*id)),
+                Notice::Event(_) | Notice::Stream(_) => return true,
+            }
+            false
+        });
         let realtime = self.realtime_batch();
         let mut guard = FetchBatch {
             handle: self,
             remaining: batch.into_iter(),
+            reply: None,
         };
         let mut active = true;
         for notice in guard.remaining.by_ref() {
-            let (id, update) = match notice {
-                Notice::Upload(id) => {
-                    let Some(progress) = self.pending.take_upload(id) else {
-                        continue;
-                    };
-                    if self.retirement().retired() {
-                        continue;
-                    }
-                    (id, FetchUpdate::Upload(progress))
-                }
+            let (id, progress) = match notice {
+                Notice::Upload(id) => (id, self.pending.take_upload(id)),
                 Notice::Fetch(id) => {
-                    let Some(result) = self.pending.take(id) else {
+                    let Some((progress, result)) = self.pending.take(id) else {
                         continue;
                     };
-                    (id, FetchUpdate::Response(self.checked_result(result)))
+                    guard.reply = Some((id, result));
+                    (id, progress)
                 }
                 Notice::Event(_) | Notice::Stream(_) => unreachable!("fetch batch"),
             };
-            if active {
-                active = visit(id, update);
+            if let Some(p) = progress {
+                if active && !self.retirement().retired() {
+                    active = visit(id, FetchUpdate::Upload(p));
+                }
+            }
+            if let Some((key, result)) = guard.reply.take() {
+                if active {
+                    active = visit(key, FetchUpdate::Response(self.checked_result(result)));
+                }
             }
         }
         realtime
@@ -376,13 +392,7 @@ impl NetworkHandle {
         for event in events.into_iter().rev() {
             let notice = match event {
                 NetworkToRenderer::FetchResponse(id, result) => {
-                    self.pending.lock().rows.fetch.insert(
-                        id.0,
-                        Row {
-                            result: Some(result),
-                            upload: None,
-                        },
-                    );
+                    self.pending.put(id, result);
                     Notice::Fetch(id)
                 }
                 other => Notice::Event(other),

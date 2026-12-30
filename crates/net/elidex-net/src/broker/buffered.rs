@@ -9,24 +9,12 @@ pub struct RealtimeBatch<'a> {
     end: u64,
 }
 
-impl Notice {
-    pub(super) fn realtime(&self) -> bool {
-        matches!(self, Self::Event(_) | Self::Stream(_))
-    }
-}
-
 impl RealtimeBatch<'_> {
     /// Consume the next event in this prefix without collecting new arrivals.
     #[must_use]
     pub fn pop_front(&self) -> Option<NetworkToRenderer> {
         while self.handle.realtime_consumed.get() < self.end {
-            let index = self
-                .handle
-                .buffered
-                .borrow()
-                .iter()
-                .position(Notice::realtime)?;
-            let notice = self.handle.buffered.borrow_mut().remove(index)?;
+            let notice = self.handle.buffered.borrow_mut().pop_front()?;
             if let Some(value) = self.handle.consume_buffered(notice) {
                 return Some(value);
             }
@@ -40,42 +28,23 @@ impl NetworkHandle {
     pub(super) fn realtime_batch(&self) -> RealtimeBatch<'_> {
         RealtimeBatch {
             handle: self,
-            end: self.realtime_consumed.get()
-                + self
-                    .buffered
-                    .borrow()
-                    .iter()
-                    .filter(|n| n.realtime())
-                    .count() as u64,
+            end: self.realtime_consumed.get() + self.buffered_len() as u64,
         }
     }
 
     fn consume_buffered(&self, notice: Notice) -> Option<NetworkToRenderer> {
-        if notice.realtime() {
+        if matches!(notice, Notice::Event(_) | Notice::Stream(_)) {
             self.realtime_consumed.set(self.realtime_consumed.get() + 1);
         }
         self.consume(notice)
     }
 
-    pub(super) fn partition_notices(&self, include_realtime: bool) -> Vec<Notice> {
-        let mut queue = self.buffered.borrow_mut();
-        let mut batch = Vec::new();
-        for _ in 0..queue.len() {
-            let notice = queue.pop_front().expect("snapshot length");
-            if (!include_realtime && notice.realtime()) || self.pending.held(&notice) {
-                queue.push_back(notice);
-            } else {
-                batch.push(notice);
-            }
-        }
-        batch
-    }
-
     /// Consume the current snapshot in arrival order.
     pub fn drain_events(&self) -> Vec<NetworkToRenderer> {
         self.collect_arrivals();
-        self.partition_notices(true)
-            .into_iter()
+        self.buffered
+            .borrow_mut()
+            .drain(..)
             .filter_map(|notice| self.consume_buffered(notice))
             .collect()
     }
@@ -100,7 +69,6 @@ impl NetworkHandle {
 
     /// Number of queued notices already collected from the channel.
     #[must_use]
-    #[cfg(test)]
     fn buffered_len(&self) -> usize {
         self.buffered.borrow().len()
     }
@@ -128,6 +96,7 @@ impl NetworkHandle {
 
 #[cfg(test)]
 mod tests {
+    mod upload;
     use super::super::tests::ok_response;
     use super::*;
 
@@ -747,99 +716,5 @@ mod snapshot_tests {
             .is_err());
         assert!(handle.pending.is_empty());
         assert!(handle.drain_events().is_empty());
-    }
-
-    #[test]
-    fn nested_drains_leave_a_held_reply_behind_its_upload_even_on_unwind() {
-        use crate::broker::FetchUpdate;
-        let (h, tx) = handle_with_injectable_channel();
-        let a = FetchId::next();
-        let b = FetchId::next();
-        h.pending.reserve(a);
-        h.pending.reserve_upload(b, 5);
-        let stage = tx.observe(b, &crate::CancelHandle::new()).unwrap();
-        tx.send(NetworkToRenderer::FetchResponse(a, Ok(ok_response())))
-            .unwrap();
-        stage(2).unwrap()();
-        let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            h.visit_fetch_updates(|id, _| {
-                assert_eq!(id, a);
-                tx.send(NetworkToRenderer::FetchResponse(b, Ok(ok_response())))
-                    .unwrap();
-                tx.send(sse_event(7, "nested")).unwrap();
-                let inner = h.visit_fetches(|_, _| panic!("premature response"));
-                assert!(matches!(
-                    inner.pop_front(),
-                    Some(NetworkToRenderer::EventSourceEvent(7, _))
-                ));
-                assert!(inner.pop_front().is_none());
-                assert!(h.drain_events().is_empty());
-                panic!("unwind")
-            });
-        }))
-        .unwrap_err();
-        assert_eq!(panic.downcast_ref::<&str>(), Some(&"unwind"));
-        let mut order = vec![];
-        h.visit_fetch_updates(|id, u| {
-            assert_eq!(id, b);
-            order.push(match u {
-                FetchUpdate::Upload(p) => Some(p.sent),
-                FetchUpdate::Response(r) => {
-                    r.unwrap();
-                    None
-                }
-            });
-            true
-        });
-        assert_eq!(order, [Some(3), None]);
-    }
-
-    #[test]
-    fn replay_coalescing_and_cancellation_before_the_reply() {
-        use crate::broker::FetchUpdate;
-        let (h, tx) = handle_with_injectable_channel();
-        for cancel in [true, false] {
-            let id = FetchId::next();
-            h.pending.reserve_upload(id, 5);
-            let token = crate::CancelHandle::new();
-            let stage = tx.observe(id, &token).unwrap();
-            let flush = stage(4).unwrap();
-            assert!(stage(2).is_none());
-            assert!(h.response_rx.is_empty());
-            flush();
-            let mut positions = vec![];
-            let mut drain = || {
-                h.visit_fetch_updates(|_, u| {
-                    let FetchUpdate::Upload(p) = u else { panic!() };
-                    positions.push((p.sent, p.complete));
-                    true
-                });
-            };
-            drain();
-            assert!(stage(3).is_none());
-            if cancel {
-                stage(1).unwrap()();
-                token.cancel();
-            } else {
-                stage(0).unwrap()();
-            }
-            drain();
-            assert_eq!(
-                positions,
-                if cancel {
-                    vec![(3, false)]
-                } else {
-                    vec![(3, false), (5, true)]
-                }
-            );
-            assert!(stage(0).is_none());
-            tx.send(NetworkToRenderer::FetchResponse(
-                id,
-                Err(crate::broker::FetchFailure::Retired),
-            ))
-            .unwrap();
-            assert_eq!(h.drain_events().len(), 1);
-            assert!(stage(1).is_none());
-        }
     }
 }
