@@ -518,9 +518,11 @@ fn replace_document(
     if let Some((x, y)) = restored_scroll {
         state.viewport_scroll.scroll_offset = super::scroll::scroll_offset_from_position((x, y));
         state.page_changed();
-    } else if !state.refresh_backgrounds() {
-        // The initial pass already built a list before the frame scan.
+    } else if state.pipeline.background_current() {
+        // Select the initial list, even if only part of the document was placed.
         state.pipeline.select_backgrounds();
+    } else {
+        state.refresh_backgrounds();
     }
     state.notify_navigation();
     if let Some(error) = failed {

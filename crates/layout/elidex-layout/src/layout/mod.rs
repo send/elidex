@@ -623,7 +623,7 @@ impl LayoutEntry {
         // with it, and what this pass does not place is removed at its end.
         // Provenance (terminal-Z C-3a §2): a stale `CompletedScreen` from a prior pass must
         // not be readable while this pass's store is empty/partial (the re-entrant-screen
-        // soundness hole). `screen_layout_pass` owns the whole window — it clears (which
+        // soundness hole). `screen_layout_pass_with_limit` owns the whole window — it clears (which
         // invalidates by construction: an emptied store is definitionally not a completed
         // pass), runs the closure, and publishes at completion. There is deliberately no
         // entry mark here or on the paged entry: the phase is driven by the WRITERS, under
@@ -638,7 +638,7 @@ impl LayoutEntry {
             return;
         };
         let stops = elidex_layout_block::limit::Stops::now();
-        dom.screen_layout_pass(|dom| {
+        dom.screen_layout_pass_with_limit(|dom| {
             let _ = dom
                 .world_mut()
                 .insert_one(document, ScreenViewport(viewport));
@@ -650,12 +650,8 @@ impl LayoutEntry {
             let flow = principal_flow(dom);
             layout_document(dom, document, viewport, font_db, flow);
             positioned::prepare_parents_in_columns(dom);
+            ((), stops.short_of_space().then_some(self.0))
         });
-        if stops.short_of_space() {
-            let _ = dom.world_mut().insert_one(document, PartialLayout(self.0));
-        } else {
-            let _ = dom.world_mut().remove_one::<PartialLayout>(document);
-        }
         // After the pass, when only the boxes it placed are left.
         let extent = content_extent(dom);
         let _ = dom
@@ -665,19 +661,20 @@ impl LayoutEntry {
 
     /// Whether an otherwise current screen needs another layout for this entry.
     #[must_use]
-    pub fn can_extend(self, dom: &EcsDom, document: Entity) -> bool {
-        dom.world()
-            .get::<&PartialLayout>(document)
-            .is_ok_and(|last| self.0 > last.0)
+    pub fn can_extend(self, dom: &EcsDom) -> bool {
+        partial_entry(dom).is_some_and(|last| self.0 > last)
     }
 }
 
-struct PartialLayout(usize);
+fn partial_entry(dom: &EcsDom) -> Option<usize> {
+    dom.screen_geometry()
+        .and_then(|screen| screen.partial_entry())
+}
 
-/// Whether the current list must replace the previous background references.
+/// Whether the latest published screen layout was partial.
 #[must_use]
-pub fn partial_layout(dom: &EcsDom, document: Entity) -> bool {
-    dom.world().satisfies::<&PartialLayout>(document)
+pub fn partial_layout(dom: &EcsDom) -> bool {
+    partial_entry(dom).is_some()
 }
 
 /// Lay out the children of the Document as block-level boxes in the initial BFC.

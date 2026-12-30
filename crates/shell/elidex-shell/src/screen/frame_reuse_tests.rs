@@ -942,12 +942,12 @@ fn a_later_pass_with_more_room_revisits_the_layout() {
     eval(&mut p, "document.getElementById('x').style.width='47px'");
     with_rendering_space(0, 0, || {
         frame(&mut p, 1, "changed");
-        assert!(elidex_layout::partial_layout(&p.dom, p.document));
+        assert!(elidex_layout::partial_layout(&p.dom));
         assert!(p.dom.published_screen_generation().is_some());
         frame(&mut p, 0, "same entry");
     });
     frame(&mut p, 1, "more room");
-    assert!(!elidex_layout::partial_layout(&p.dom, p.document));
+    assert!(!elidex_layout::partial_layout(&p.dom));
     assert_eq!(
         p.dom
             .world()
@@ -977,7 +977,7 @@ fn a_partial_pass_uses_the_update_entry_across_a_bucket_boundary() {
             LayoutRun::Ran
         );
     });
-    assert!(elidex_layout::partial_layout(&p.dom, p.document));
+    assert!(elidex_layout::partial_layout(&p.dom));
     with_rendering_space(0, 2 * UNIT, || {
         assert!(screen.current_at(&p.dom, FrameDuties::Done, entry));
         assert_eq!(

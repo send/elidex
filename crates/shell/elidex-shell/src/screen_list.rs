@@ -21,8 +21,7 @@ pub(super) struct ShowCursor;
 pub(super) struct BackgroundFrame {
     sites: elidex_render::BackgroundUses,
     states: screen::Snapshot<elidex_ecs::ElementState, elidex_ecs::ElementState>,
-    // Selection belongs to the publication stamped on sites.
-    pub(super) selected: bool,
+    pub(super) selected_generation: Option<u64>,
     authored: u64,
     generated: u64,
     base: Option<url::Url>,
@@ -54,14 +53,17 @@ impl PipelineResult {
         })
     }
 
-    // Only an update that can run layout may extend a partial publication.
-    // Selecting the just-built list must keep its own background sites.
-    pub(super) fn can_keep_backgrounds(&self, entry: LayoutEntry) -> bool {
-        self.background_current()
-            && !self
-                .background_frame
-                .as_ref()
-                .is_some_and(|frame| frame.selected && entry.can_extend(&self.dom, self.document))
+    // Initial selection uses the list as published. Only a subsequent update
+    // may extend it, regardless of whether its images have been selected.
+    pub(super) fn background_update_entry(&self) -> Option<LayoutEntry> {
+        if !self.background_current() {
+            return Some(LayoutEntry::capture());
+        }
+        if !elidex_layout::partial_layout(&self.dom) {
+            return None;
+        }
+        let entry = LayoutEntry::capture();
+        entry.can_extend(&self.dom).then_some(entry)
     }
 
     // Like a geometry read: no transition starts, observers or new clock sample.
@@ -90,17 +92,18 @@ impl PipelineResult {
         let Some(frame) = &mut self.background_frame else {
             return;
         };
-        if frame.selected && !self.dom.has_background_releases(self.document) {
-            return;
-        }
-        let Some(sites) = self
-            .dom
-            .published_screen_generation()
-            .and_then(|g| frame.sites.sites(g))
-        else {
+        let Some(generation) = self.dom.published_screen_generation() else {
             return;
         };
-        frame.selected = true;
+        if frame.selected_generation == Some(generation)
+            && !self.dom.has_background_releases(self.document)
+        {
+            return;
+        }
+        let Some(sites) = frame.sites.sites(generation) else {
+            return;
+        };
+        frame.selected_generation = Some(generation);
         let changes = self.dom.reconcile_backgrounds(
             self.document,
             sites.iter().map(|site| (site.source, site.index)),
@@ -127,15 +130,15 @@ impl PipelineResult {
                 return;
             }
             // A pass can refresh the input snapshot while keeping the same boxes.
-            let (sites, selected) = match self.background_frame.take() {
+            let (sites, selected_generation) = match self.background_frame.take() {
                 Some(frame) if self.same_background_generation(&frame) => {
-                    (frame.sites, frame.selected)
+                    (frame.sites, frame.selected_generation)
                 }
-                _ => (sites, false),
+                _ => (sites, None),
             };
             self.background_frame = Some(Box::new(BackgroundFrame {
                 states: screen::Snapshot::read(&self.dom, |state| *state),
-                selected,
+                selected_generation,
                 sites,
                 authored: self.dom.authored_revision(),
                 generated: self.dom.generated_revision(),
@@ -247,20 +250,25 @@ mod tests {
             if sources(&page) != [new] {
                 continue;
             }
-            assert!(elidex_layout::partial_layout(&page.dom, page.document));
-            assert!(!page.background_frame.as_ref().unwrap().selected);
-            let recovered = LayoutEntry::capture();
-            assert!(page.can_keep_backgrounds(recovered));
+            assert!(elidex_layout::partial_layout(&page.dom));
+            let generation = page.dom.published_screen_generation().unwrap();
+            let selected =
+                |page: &PipelineResult| page.background_frame.as_ref().unwrap().selected_generation;
+            let check_update = |page: &PipelineResult| {
+                assert!(with_rendering_space(0, 0, || page.background_update_entry()).is_none());
+                assert!(page.background_update_entry().is_some());
+            };
+            assert_eq!(selected(&page), None);
+            check_update(&page);
             page.select_backgrounds();
-            assert!(page.background_frame.as_ref().unwrap().selected);
-            assert!(page.can_keep_backgrounds(entry));
-            assert!(!page.can_keep_backgrounds(recovered));
+            assert_eq!(selected(&page), Some(generation));
+            check_update(&page);
             page.rebuild_screen_list();
-            assert!(page.background_frame.as_ref().unwrap().selected);
-            assert!(!page.can_keep_backgrounds(recovered));
+            assert_eq!(selected(&page), Some(generation));
+            check_update(&page);
             assert_eq!(sources(&page), [new]);
             crate::paint(&mut page);
-            assert!(!elidex_layout::partial_layout(&page.dom, page.document));
+            assert!(!elidex_layout::partial_layout(&page.dom));
             assert_eq!(sources(&page), [new, deep]);
             return;
         }

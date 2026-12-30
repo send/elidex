@@ -274,9 +274,15 @@ fn live_background_reuses_selection_until_a_release() {
     state.pipeline.backgrounds = Some(Box::default());
     state.page_changed();
     let p = &mut state.pipeline;
-    assert!(p.background_frame.as_ref().unwrap().selected);
+    assert_eq!(
+        p.background_frame.as_ref().unwrap().selected_generation,
+        Some(p.dom.published_screen_generation().unwrap())
+    );
     p.rebuild_screen_list();
-    assert!(p.background_frame.as_ref().unwrap().selected);
+    assert_eq!(
+        p.background_frame.as_ref().unwrap().selected_generation,
+        Some(p.dom.published_screen_generation().unwrap())
+    );
     let x = p.dom.find_by_id(p.document, "x").unwrap();
     assert!(p.dom.despawn_subtree(x));
     assert!(p.dom.has_background_releases(p.document));

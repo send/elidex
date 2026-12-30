@@ -24,7 +24,6 @@ fn nested(kind: Display, columns: bool) {
     }
     let leaf = p.add(parent, Display::Block);
     p.layout();
-    let document = p.dom.document_root().unwrap();
     assert!(p.dom.world().satisfies::<&LayoutBox>(leaf));
     let sibling_box = p.dom.world().get::<&LayoutBox>(sibling).unwrap().content;
     // Require the formatter itself to have produced its box: a stop
@@ -36,14 +35,14 @@ fn nested(kind: Display, columns: bool) {
             && p.dom.world().satisfies::<&LayoutBox>(first)
             && !p.dom.world().satisfies::<&LayoutBox>(leaf)
         {
-            assert!(partial_layout(&p.dom, document));
+            assert!(partial_layout(&p.dom));
             assert!(p.dom.published_screen_generation().is_some());
             assert_eq!(
                 p.dom.world().get::<&LayoutBox>(sibling).unwrap().content,
                 sibling_box
             );
             p.layout();
-            assert!(!partial_layout(&p.dom, document));
+            assert!(!partial_layout(&p.dom));
             assert!(p.dom.world().satisfies::<&LayoutBox>(leaf));
             return;
         }

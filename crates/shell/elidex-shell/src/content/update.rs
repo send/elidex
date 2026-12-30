@@ -110,10 +110,9 @@ impl ContentState {
         if self.pipeline.backgrounds.is_none() {
             return false;
         }
-        let entry = elidex_layout::LayoutEntry::capture();
-        if self.pipeline.can_keep_backgrounds(entry) {
+        let Some(entry) = self.pipeline.background_update_entry() else {
             return false;
-        }
+        };
         self.pipeline.update_due |= self.pipeline.background_inputs_changed();
         self.pipeline.refresh_background_layout(entry);
         scroll::update_viewport_scroll_dimensions(self);

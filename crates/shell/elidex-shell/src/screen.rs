@@ -193,7 +193,7 @@ impl Published {
         entry: elidex_layout::LayoutEntry,
     ) -> bool {
         dom.published_screen_generation() == Some(self.generation)
-            && !entry.can_extend(dom, screen.document)
+            && !entry.can_extend(dom)
             && dom.generated_revision() == self.generated
             && screen.viewport == self.screen.viewport
             && screen.mode == self.screen.mode
