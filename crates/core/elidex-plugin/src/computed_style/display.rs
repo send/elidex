@@ -94,15 +94,15 @@ keyword_enum! {
 }
 
 impl Overflow {
-    /// Returns `true` if this value creates a scroll container (CSS Overflow L3 §2).
+    /// Whether user input can scroll this axis (CSS Overflow 3 §3.1).
     #[must_use]
-    pub fn is_scroll_container(self) -> bool {
+    pub fn allows_user_scroll(self) -> bool {
         matches!(self, Self::Scroll | Self::Auto)
     }
 
     /// Returns `true` if programmatic scrolling is allowed.
     #[must_use]
-    pub fn allows_programmatic_scroll(self) -> bool {
+    pub fn is_scroll_container(self) -> bool {
         matches!(self, Self::Hidden | Self::Scroll | Self::Auto)
     }
 
@@ -147,7 +147,7 @@ impl ViewportOverflow {
     /// Returns `true` if viewport scrolling is allowed on either axis.
     #[must_use]
     pub fn allows_scroll(&self) -> bool {
-        self.overflow_x.is_scroll_container() || self.overflow_y.is_scroll_container()
+        self.overflow_x.allows_user_scroll() || self.overflow_y.allows_user_scroll()
     }
 
     /// Create from propagated overflow values, applying viewport normalization.

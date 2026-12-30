@@ -34,6 +34,7 @@ fn converged_bidi_reorders_runs() {
     let flow = InlineFlow::single(
         0,
         vec![InlineFlowLine {
+            inline_end: 0.,
             block_start: 0.0,
             block_size: 20.0,
             justify_word_spacing: 0.0,
@@ -93,6 +94,7 @@ fn converged_ltr_identity_no_reorder() {
     let flow = InlineFlow::single(
         0,
         vec![InlineFlowLine {
+            inline_end: 0.,
             block_start: 0.0,
             block_size: 20.0,
             justify_word_spacing: 0.0,
@@ -153,6 +155,7 @@ fn converged_bidi_multi_line() {
         0,
         vec![
             InlineFlowLine {
+                inline_end: 0.,
                 block_start: 0.0,
                 block_size: 20.0,
                 justify_word_spacing: 0.0,
@@ -170,6 +173,7 @@ fn converged_bidi_multi_line() {
                 ],
             },
             InlineFlowLine {
+                inline_end: 0.,
                 block_start: 20.0,
                 block_size: 20.0,
                 justify_word_spacing: 0.0,
@@ -232,6 +236,7 @@ fn converged_bidi_vertical() {
     let flow = InlineFlow::single(
         0,
         vec![InlineFlowLine {
+            inline_end: 0.,
             block_start: 0.0,
             block_size: 20.0,
             justify_word_spacing: 0.0,
@@ -313,6 +318,7 @@ fn converged_bidi_line_with_atomic() {
     let flow = InlineFlow::single(
         0,
         vec![InlineFlowLine {
+            inline_end: 0.,
             block_start: 0.0,
             block_size: 20.0,
             justify_word_spacing: 0.0,
@@ -408,6 +414,7 @@ fn trailing_run_x_with_middle(middle_hidden: bool) -> Option<f32> {
     let flow = InlineFlow::single(
         0,
         vec![InlineFlowLine {
+            inline_end: 0.,
             block_start: 0.0,
             block_size: 20.0,
             justify_word_spacing: 0.0,
@@ -491,6 +498,7 @@ fn converged_bidi_rtl_base_neutral_runs_reorder() {
     let flow = InlineFlow::single(
         0,
         vec![InlineFlowLine {
+            inline_end: 0.,
             block_start: 0.0,
             block_size: 20.0,
             justify_word_spacing: 0.0,

@@ -895,21 +895,21 @@ fn viewport_overflow_from_propagated_passthrough() {
 // --- Overflow helpers ---
 
 #[test]
-fn overflow_is_scroll_container() {
-    assert!(!Overflow::Visible.is_scroll_container());
-    assert!(!Overflow::Hidden.is_scroll_container());
-    assert!(Overflow::Scroll.is_scroll_container());
-    assert!(Overflow::Auto.is_scroll_container());
-    assert!(!Overflow::Clip.is_scroll_container());
+fn overflow_allows_user_scroll() {
+    assert!(!Overflow::Visible.allows_user_scroll());
+    assert!(!Overflow::Hidden.allows_user_scroll());
+    assert!(Overflow::Scroll.allows_user_scroll());
+    assert!(Overflow::Auto.allows_user_scroll());
+    assert!(!Overflow::Clip.allows_user_scroll());
 }
 
 #[test]
-fn overflow_allows_programmatic_scroll() {
-    assert!(!Overflow::Visible.allows_programmatic_scroll());
-    assert!(Overflow::Hidden.allows_programmatic_scroll());
-    assert!(Overflow::Scroll.allows_programmatic_scroll());
-    assert!(Overflow::Auto.allows_programmatic_scroll());
-    assert!(!Overflow::Clip.allows_programmatic_scroll());
+fn overflow_is_scroll_container() {
+    assert!(!Overflow::Visible.is_scroll_container());
+    assert!(Overflow::Hidden.is_scroll_container());
+    assert!(Overflow::Scroll.is_scroll_container());
+    assert!(Overflow::Auto.is_scroll_container());
+    assert!(!Overflow::Clip.is_scroll_container());
 }
 
 #[test]

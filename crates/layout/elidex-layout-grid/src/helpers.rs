@@ -366,8 +366,8 @@ pub(crate) fn set_row_minimums(
             .skip(item.row_start)
             .take(item.row_span)
             .any(track::is_flexible_definition);
-        let scrolls = style.overflow_x.allows_programmatic_scroll()
-            || style.overflow_y.allows_programmatic_scroll();
+        let scrolls =
+            style.overflow_x.is_scroll_container() || style.overflow_y.is_scroll_container();
         // §6.6: the automatic minimum size is 0 for a scroll container, and for an item that
         // spans several tracks of which one is flexible.
         let no_automatic_minimum = if item.row_span == 1 {

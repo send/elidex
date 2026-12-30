@@ -16,6 +16,7 @@ fn flow_at(block_start: f32, inline_start: f32, text_entity: elidex_ecs::Entity)
     InlineFlow::single(
         0,
         vec![InlineFlowLine {
+            inline_end: 0.,
             block_start,
             block_size: 16.0,
             runs: vec![InlineFlowRun::Text {

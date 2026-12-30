@@ -175,7 +175,7 @@ are in the **`elidex-js` host closures** — this is the current live observer-g
 |---|---|---|---|---|---|
 | `elidex-js/.../host/intersection_observer.rs:489` (`rect_fn`) | get<&LayoutBox> → `.border_box()` | IO target rect (doc-space) | screen-post-layout | pending-migration | C-3d |
 | `elidex-js/.../host/resize_observer.rs:405` (`size_fn`) | get<&LayoutBox> → `.content_rect_local()`, `.border_box().size` | RO contentRect + borderBoxSize | screen-post-layout | pending-migration | C-3d |
-| `elidex-layout/src/layout/mod.rs` `content_extent` | **walk of the document root's flat tree**, `get::<&LayoutBox>` → `.border_box()` | scroll-extent (max far edge, skip display:none) | screen-post-layout | pending-migration | C-3d |
+| `elidex-layout/src/layout/scroll.rs` `measure` | **walk of the document root's flat tree**, `output::<LayoutBox>` and `InlineFlow` | scroll extent per containing scrollport | screen-post-layout | pending-migration | C-3d |
 | `elidex-shell/.../content/scroll.rs:236` `scroll_offset_for_fragment` | get<&LayoutBox> → `.border_box()` | URL-fragment nav scroll target | screen-post-layout | pending-migration | C-3d |
 | `elidex-shell/src/screen_list.rs` `scroll_to_cursors` | get<&LayoutBox> → `.content.size.width` | single-line text caret tracking | screen-post-layout | pending-migration | C-3d |
 | `elidex-shell/.../content/event_handlers.rs` `try_route_click_to_iframe` | get<&LayoutBox> → `.content.origin` | iframe click-routing offset (hit point → point in the viewport of the frame) | screen-post-layout | pending-migration | C-3d |
@@ -394,17 +394,16 @@ the contentRect padding-offset composition needs **no dom-api**, so it belongs e
 none. 8 **transform-basis** **pre-transform** — RO §3.3.1 *"observations will not be triggered by CSS
 transforms"* → `box_fragments` correct.
 
-### C-3d — shell and canvas scroll extent (`elidex-layout/src/layout/mod.rs`, `content_extent`)
+### C-3d — shell and canvas scroll extent (`elidex-layout/src/layout/scroll.rs`, `measure`)
 
-1 **frame** doc-space (far edges of border boxes → content extent). 2 **phase** screen-post-layout
-(after positioning and before the screen pass publishes its geometry. The production `ScrollState` makes `accumulated_scroll_offset` non-zero). 3
-**boxless** skips `display:none` via the co-read `ComputedStyle` — box-absent contributes nothing.
-4 **source-vs-routing** source-change at N>1. 5 **reduction** — a **CROSS-ENTITY AGGREGATE** (max over
-the far edges of the entities in the document root's flat tree), **not a per-entity projection**: `box_fragments(entity)` cannot express it
-(seed 7). 6 **home+shape** `elidex-layout` (shared by shell scroll limits and canvas image clipping); **cross-entity aggregate with a `display!=None` co-read** —
-needs a walk from the document root, not `box_fragments(entity)` (the axis-6 poster child). 7 **identity/lifetime** screen pass
-(the document stores the two maximum edges until the next screen layout). 8 **transform-basis** scroll extent is layout-based → pre-transform
-(uncited; do not assert painted).
+1 **frame** document coordinates reduced relative to each padding box.
+2 **phase** after the screen pass sweeps unplaced boxes, before viewport clamping.
+3 **boxless** skip hidden subtrees with `display:none`, visit text carrying lines and flatten `contents`.
+4 **source-vs-routing** pass the containing scrollport down the flat tree for flow, absolute and fixed descendants.
+5 **reduction** aggregate far edges of boxes and lines across entities (CSS Overflow 3 §3.3).
+6 **home+shape** the layout walk consumes composed children and the same positioned owner predicates as `BoxTree`.
+7 **identity/lifetime** screen layout renews ranges and reconciles element offsets. The Document keeps its extent and wheel availability by axis.
+8 **transform-basis** pre-transform layout coordinates.
 
 ### C-3d — shell URL-fragment nav (`scroll.rs:236`, `scroll_offset_for_fragment`)
 

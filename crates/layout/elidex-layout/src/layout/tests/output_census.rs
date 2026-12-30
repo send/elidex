@@ -96,6 +96,10 @@ fn layout_output_census() {
         TypeId::of::<ScreenViewport>(),
         TypeId::of::<ScreenContentExtent>(),
     ]);
+    // Offset state survives the output sweep. Screen layout reconciles it separately.
+    let scroll = TypeId::of::<elidex_ecs::ScrollState>();
+    assert!(!known.contains(&scroll));
+    known.insert(scroll);
     // The nodes that table fixup makes have the components that nodes are made of, and a mark.
     let mut of_new_nodes: HashSet<TypeId> = before.values().flatten().copied().collect();
     of_new_nodes.insert(TypeId::of::<AnonymousTableMarker>());

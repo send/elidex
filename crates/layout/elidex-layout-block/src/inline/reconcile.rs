@@ -189,6 +189,7 @@ pub(super) fn reconcile_flows(
             .into_iter()
             .map(|(_, mut line)| {
                 line.block_start += block_origin;
+                line.inline_end += inline_origin;
                 for run in &mut line.runs {
                     *run.inline_start_mut() += inline_origin;
                 }
