@@ -189,6 +189,9 @@ fn is_safelisted_range(value: &str) -> bool {
 }
 
 /// Run the OPTIONS exchange when required by Fetch §4.4 step 4.1.
+///
+/// For the initial request, call this only when [`requires_preflight`]
+/// returns true (Fetch §4.1 step 12).
 pub async fn run_preflight(
     transport: &HttpTransport,
     request: &Request,
