@@ -214,6 +214,10 @@ impl TaskTurn {
             return false;
         }
         #[cfg(feature = "engine")]
+        if matches!(task, PendingTask::ScriptError(_)) {
+            return true;
+        }
+        #[cfg(feature = "engine")]
         if matches!(task, PendingTask::SelectionChange(_)) {
             // Deliver listener edits while the selection is still bound, but
             // yield after a VM-defined limit to bound self-triggering listeners.
