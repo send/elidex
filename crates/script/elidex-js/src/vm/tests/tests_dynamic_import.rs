@@ -73,7 +73,7 @@ fn new_import_is_refused_before_the_script_runs() {
     let error = vm
         .eval("globalThis.ran = 1; new import((globalThis.ran = 2, 'a'));")
         .unwrap_err();
-    assert_eq!(error.kind, VmErrorKind::CompileError, "{error}");
+    assert!(matches!(error.kind, VmErrorKind::CompileError), "{error}");
     assert!(vm.get_global("ran").is_none());
     vm.eval("new (function () { this.made = import('a'); })().made.catch(function () {});")
         .unwrap();
@@ -90,7 +90,10 @@ fn a_spread_argument_is_refused_before_the_script_runs() {
                 "globalThis.ran = 1; function f() {{ globalThis.called = 1; return ['a']; }} {call};"
             ))
             .unwrap_err();
-        assert_eq!(error.kind, VmErrorKind::CompileError, "{call}: {error}");
+        assert!(
+            matches!(error.kind, VmErrorKind::CompileError),
+            "{call}: {error}"
+        );
         for name in ["ran", "called", "f"] {
             assert!(vm.get_global(name).is_none(), "{call}: {name}");
         }
