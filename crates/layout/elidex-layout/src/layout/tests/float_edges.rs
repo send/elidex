@@ -57,6 +57,16 @@ fn the_edges_of_a_float_do_not_narrow_its_content() {
             [0., 0., 60., 20.],
         ),
         ("", "padding:0 5px;max-width:30px", [0., 0., 40., 20.]),
+        (
+            "",
+            "width:50px;padding:0 5px;margin-left:10px",
+            [10., 0., 60., 20.],
+        ),
+        (
+            "",
+            "box-sizing:border-box;width:50px;padding:0 5px",
+            [0., 0., 50., 20.],
+        ),
     ]);
 }
 

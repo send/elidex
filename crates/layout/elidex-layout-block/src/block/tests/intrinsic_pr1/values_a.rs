@@ -479,7 +479,8 @@ fn text_of_a_float_with_edges() {
             });
             fx.text(float, text);
             fx.layout(d, room);
-            let want = whole.min(room - 2.0 * edges);
+            // The border box: the content and the padding.
+            let want = whole.min(room - 2.0 * edges) + edges;
             case.eq1(
                 &format!("edges {edges} in {room}"),
                 fx.width_of(float),
