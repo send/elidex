@@ -8,6 +8,7 @@
 // aliasing itself (only miri does).
 #![forbid(unsafe_code)]
 
+pub mod column;
 mod components;
 pub mod containing_box;
 mod dom;
