@@ -162,3 +162,39 @@ fn check_table_click(shadow: bool) {
     click_at(&mut state, point);
     assert_eq!(read(&mut state.pipeline, "clicks.join(',')"), "true");
 }
+
+#[test]
+fn table_fixup_preserves_the_origin_of_generated_content_for_input() {
+    for click in [true, false] {
+        let (mut state, _browser) = build_test_content_state(
+            "<div id='table'><span id='origin'></span><div>tail</div></div>",
+            &fixture_css("body{margin:0}#table{display:table;border-spacing:0}#origin{display:contents}#origin::before{content:'x';font-size:20px;line-height:24px}"),
+        );
+        eval(&mut state.pipeline, "var clicks=[]; document.getElementById('origin').addEventListener('click', e => clicks.push(e.target === e.currentTarget && e.target.closest('#table') === document.getElementById('table')))");
+        state.page_changed();
+        let point = Point::new(4., 10.);
+        let hit = state.pipeline.hit_test(point).unwrap();
+        let origin = id(&state.pipeline, "origin");
+        let dom = &state.pipeline.dom;
+        assert_eq!(dom.pseudo_origin(hit.box_entity), Some(origin));
+        let cell = dom.get_parent(hit.box_entity).unwrap();
+        assert!(dom
+            .world()
+            .satisfies::<&elidex_ecs::AnonymousTableMarker>(cell));
+        assert_eq!(hit.target.entity(), origin);
+        if click {
+            click_at(&mut state, point);
+            assert_eq!(read(&mut state.pipeline, "clicks.join(',')"), "true");
+        } else {
+            event_handlers::handle_mouse_move(&mut state, point);
+            assert_eq!(state.hover_chain.first(), Some(&origin));
+            assert_eq!(
+                read(
+                    &mut state.pipeline,
+                    "document.getElementById('origin').matches(':hover')"
+                ),
+                "true"
+            );
+        }
+    }
+}

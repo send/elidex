@@ -652,9 +652,7 @@ fn generated_boxes_report_the_first_author_node_in_either_order() {
             .insert_one(node, AnonymousTableMarker)
             .unwrap();
     }
-    dom.world_mut()
-        .insert_one(pseudo, PseudoElementMarker::After)
-        .unwrap();
+    dom.mark_pseudo_element(pseudo, origin, PseudoElementMarker::After);
     assert!(dom.append_child(origin, row));
     assert!(dom.append_child(row, pseudo));
     assert!(dom.append_child(pseudo, cell));
@@ -664,4 +662,23 @@ fn generated_boxes_report_the_first_author_node_in_either_order() {
             Some(origin)
         );
     }
+}
+
+#[test]
+fn detached_pseudo_origin_does_not_fall_back_to_the_box_parent() {
+    let mut dom = EcsDom::new();
+    let doc = dom.create_document_root();
+    let table = elem(&mut dom, "table");
+    let span = elem(&mut dom, "span");
+    let pseudo = dom.create_text_ownerless_fixture("x");
+    assert!(dom.append_child(doc, table));
+    assert!(dom.append_child(table, span));
+    dom.mark_pseudo_element(pseudo, span, PseudoElementMarker::Before);
+    assert!(dom.append_child(table, pseudo));
+    assert_eq!(
+        PublicTarget::from_box(&dom, pseudo).map(PublicTarget::entity),
+        Some(span)
+    );
+    assert!(dom.remove_child(table, span));
+    assert!(PublicTarget::from_box(&dom, pseudo).is_none());
 }

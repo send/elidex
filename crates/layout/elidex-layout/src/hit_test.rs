@@ -22,18 +22,22 @@ pub struct PublicTarget(Entity);
 
 impl PublicTarget {
     /// A hit on a `::before` or `::after` box is reported on its originating element.
-    /// Table fixup can put anonymous rows and cells between the two. Both kinds
-    /// of generated node are attached by physical edges, even under a slot.
+    /// Table fixup can move a pseudo-element out of its originating element.
     fn from_box(dom: &EcsDom, mut node: Entity) -> Option<Self> {
-        while dom.world().satisfies::<&PseudoElementMarker>(node)
-            || dom.world().satisfies::<&AnonymousTableMarker>(node)
-        {
-            // An anonymous table wrapper at the top of a shadow tree belongs
-            // to the host. Stop at ordinary shadow children and assigned nodes.
-            let parent = dom.get_parent(node)?;
-            node = dom.shadow_host(parent).unwrap_or(parent);
+        for _ in 0..elidex_ecs::MAX_ANCESTOR_DEPTH {
+            if dom.world().satisfies::<&PseudoElementMarker>(node) {
+                node = dom.pseudo_origin(node)?;
+                if !dom.is_connected(node) {
+                    return None;
+                }
+            } else if dom.world().satisfies::<&AnonymousTableMarker>(node) {
+                let parent = dom.get_parent(node)?;
+                node = dom.shadow_host(parent).unwrap_or(parent);
+            } else {
+                return Some(Self(node));
+            }
         }
-        Some(Self(node))
+        None
     }
 
     /// The node for input, focus and scrolling.

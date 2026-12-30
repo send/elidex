@@ -879,14 +879,9 @@ fn direct_text_projected_slot_pair_separates_items_before_filtering() {
             assert!(dom.append_child(root, a));
             let slot = el(&mut dom, Some(root), "slot", st(Display::Contents));
             let before = dom.create_text_ownerless_fixture("");
+            dom.mark_pseudo_element(before, slot, PseudoElementMarker::Before);
             dom.world_mut()
-                .insert(
-                    before,
-                    (
-                        PseudoElementMarker::Before,
-                        with(Display::Block, |s| s.position = position),
-                    ),
-                )
+                .insert_one(before, with(Display::Block, |s| s.position = position))
                 .unwrap();
             assert!(dom.append_child(slot, before));
             let b = dom.create_text_ownerless_fixture("B");

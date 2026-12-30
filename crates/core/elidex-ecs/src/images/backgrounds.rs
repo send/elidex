@@ -13,7 +13,7 @@ enum Kind {
 }
 
 /// Persistent identity of a background slot across generated box replacements.
-/// Only background_origin reads it. Use the pseudo-element marker to identify generated boxes.
+/// The originating element stays the same when table fixup moves a pseudo-element.
 pub struct BackgroundOwner(Entity, Kind);
 
 impl BackgroundOwner {
@@ -80,6 +80,32 @@ impl Verified {
 }
 
 impl EcsDom {
+    /// Record the side and its origin together, even for a box without an image.
+    ///
+    /// # Panics
+    /// Panics if the generated node no longer exists.
+    pub fn mark_pseudo_element(
+        &mut self,
+        node: Entity,
+        origin: Entity,
+        side: crate::PseudoElementMarker,
+    ) {
+        let owner = match side {
+            crate::PseudoElementMarker::Before => BackgroundOwner::before(origin),
+            crate::PseudoElementMarker::After => BackgroundOwner::after(origin),
+        };
+        self.world_mut()
+            .insert(node, (side, owner))
+            .expect("live pseudo-element");
+    }
+
+    /// The element recorded at generation, independent of the current box parent.
+    #[must_use]
+    pub fn pseudo_origin(&self, node: Entity) -> Option<Entity> {
+        let owner = self.world().get::<&BackgroundOwner>(node).ok()?;
+        Some(owner.0)
+    }
+
     fn background_origin(&self, source: Entity) -> (Entity, Kind) {
         self.world()
             .get::<&BackgroundOwner>(source)

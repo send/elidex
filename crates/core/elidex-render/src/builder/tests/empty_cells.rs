@@ -132,16 +132,14 @@ fn generated_empty_string_has_an_inline_box() {
     let (mut dom, owner) = cell(WhiteSpace::Normal);
     let before = dom.create_text_ownerless_fixture("");
     assert!(dom.append_child(owner, before));
+    dom.mark_pseudo_element(before, owner, PseudoElementMarker::Before);
     dom.world_mut()
-        .insert(
+        .insert_one(
             before,
-            (
-                PseudoElementMarker::Before,
-                ComputedStyle {
-                    display: Display::Inline,
-                    ..Default::default()
-                },
-            ),
+            ComputedStyle {
+                display: Display::Inline,
+                ..Default::default()
+            },
         )
         .unwrap();
     assert!(painted(&mut dom));

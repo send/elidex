@@ -290,21 +290,23 @@ fn generated_before_and_after_are_never_authored_text() {
             let node = dom.create_text_ownerless_fixture(value);
             assert!(dom.append_child(root, node));
             if value != "authored" {
+                dom.mark_pseudo_element(
+                    node,
+                    root,
+                    if value == "before" {
+                        elidex_ecs::PseudoElementMarker::Before
+                    } else {
+                        elidex_ecs::PseudoElementMarker::After
+                    },
+                );
                 dom.world_mut()
-                    .insert(
+                    .insert_one(
                         node,
-                        (
-                            if value == "before" {
-                                elidex_ecs::PseudoElementMarker::Before
-                            } else {
-                                elidex_ecs::PseudoElementMarker::After
-                            },
-                            ComputedStyle {
-                                display,
-                                position,
-                                ..Default::default()
-                            },
-                        ),
+                        ComputedStyle {
+                            display,
+                            position,
+                            ..Default::default()
+                        },
                     )
                     .unwrap();
             }

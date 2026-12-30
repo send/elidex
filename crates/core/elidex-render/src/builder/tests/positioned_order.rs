@@ -142,9 +142,7 @@ fn absolute_host_before_stays_before_shadow_content() {
     let (mut dom, root) = context(Display::Block);
     let host = add(&mut dom, root, "div", Display::Block, 0);
     let before = item(&mut dom, host, 0, None, CssColor::RED);
-    dom.world_mut()
-        .insert_one(before, elidex_ecs::PseudoElementMarker::Before)
-        .unwrap();
+    dom.mark_pseudo_element(before, host, elidex_ecs::PseudoElementMarker::Before);
     dom.world()
         .get::<&mut ComputedStyle>(before)
         .unwrap()
@@ -206,9 +204,7 @@ fn host_before_survives_an_empty_shadow_tree() {
     let (mut dom, root) = context(Display::Block);
     let host = add(&mut dom, root, "div", Display::Block, 0);
     let before = item(&mut dom, host, 0, None, CssColor::RED);
-    dom.world_mut()
-        .insert_one(before, elidex_ecs::PseudoElementMarker::Before)
-        .unwrap();
+    dom.mark_pseudo_element(before, host, elidex_ecs::PseudoElementMarker::Before);
     dom.world()
         .get::<&mut ComputedStyle>(before)
         .unwrap()
