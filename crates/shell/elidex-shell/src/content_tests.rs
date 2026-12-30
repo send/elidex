@@ -810,8 +810,7 @@ fn connected_iframe_append_loads() {
 /// color-scheme) at build, not a 1×/Light default. Device facts are window/display
 /// facts — the same for every browsing context on the output device — so a sub-frame
 /// on a HiDPI/dark display must report the parent's `devicePixelRatio`/`matchMedia`,
-/// unlike its viewport *size* (genuinely unknown until the parent lays out the box,
-/// `#11-iframe-build-viewport`). Regression for the Codex C3 R1 finding: the iframe
+/// unlike its viewport *size*, which is that of its box. Regression for the Codex C3 R1 finding: the iframe
 /// build defaulted `DeviceFacts::default()` even when the parent bridge held the real
 /// facts.
 #[test]

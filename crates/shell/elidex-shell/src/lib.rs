@@ -338,6 +338,10 @@ pub struct PipelineResult {
     render_passes: u32,
 }
 
+/// On a Document whose viewport changed since it was told: the size that it was told last. It
+/// stays while the document is hidden (HTML §8.1.7.3 "update the rendering" step 3).
+struct ToldViewport(Size);
+
 struct ScreenRead {
     document_url: url::Url,
     screen: Screen,
@@ -699,6 +703,49 @@ impl PipelineResult {
         }
     }
 
+    /// Give the document the viewport `size`, without telling it. The engine gets it together with
+    /// the current `device_facts`, so a `resize` listener reads the new `matchMedia().matches`.
+    pub(crate) fn set_viewport(&mut self, size: Size) {
+        let last = std::mem::replace(&mut self.viewport, size);
+        let world = self.dom.world_mut();
+        if last != size && world.get::<&ToldViewport>(self.document).is_err() {
+            let _ = world.insert_one(self.document, ToldViewport(last));
+        }
+        self.update_due = true;
+        self.runtime.set_media_environment(
+            f64::from(size.width),
+            f64::from(size.height),
+            self.device_facts.dppx,
+            self.device_facts.color_scheme,
+            self.device_facts.reduced_motion,
+        );
+    }
+
+    /// CSSOM View §13.1 "run the resize steps", unless the document is hidden. Returns whether
+    /// its viewport was set to another size since the last run.
+    pub(crate) fn run_resize_steps(&mut self) -> bool {
+        if !self.is_visible() {
+            return false;
+        }
+        let world = self.dom.world_mut();
+        let told = world.remove_one::<ToldViewport>(self.document);
+        if told.as_ref().is_ok_and(|told| told.0 != self.viewport) {
+            // The Window has the listeners on its own entity, which the first bind makes.
+            let window = self.runtime.window_entity().unwrap_or(self.document);
+            let mut resize = elidex_script_session::DispatchEvent::new_composed("resize", window);
+            resize.bubbles = false;
+            resize.cancelable = false;
+            self.dispatch_event(&mut resize);
+        }
+        told.is_ok()
+    }
+
+    /// HTML §8.1.7.3 "update the rendering" steps 8 and 10 for this document alone.
+    pub(crate) fn report_viewport(&mut self) {
+        self.run_resize_steps();
+        self.deliver_media_query_changes();
+    }
+
     /// Run the CSSOM-View §4.2 "evaluate media queries and report changes" pass and
     /// fire `change` at flipped `MediaQueryList`s, in ONE batch bracket (§4.1). The
     /// media sibling of [`deliver_layout_observations`](Self::deliver_layout_observations):
@@ -706,9 +753,12 @@ impl PipelineResult {
     /// bracket), then calls this once per update-the-rendering step to report flips.
     /// Assume-bound (it re-evaluates the bound VM's live `MediaQueryList`s);
     /// `drain_reactions` follows the bracket contract, draining the microtask + CE
-    /// reactions the `change` handlers produced.
+    /// reactions the `change` handlers produced. A hidden document waits until it is visible.
     #[allow(unsafe_code)]
     pub fn deliver_media_query_changes(&mut self) {
+        if !self.is_visible() {
+            return;
+        }
         self.bind_layout_reader();
         let mut ctx = ScriptContext::new(&mut self.session, &mut self.dom, self.document);
         // SAFETY: see `dispatch_event` — the `with_bound` unaliased contract.
