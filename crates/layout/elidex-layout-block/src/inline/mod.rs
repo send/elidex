@@ -58,6 +58,12 @@ pub use styled_run::StyledRun;
 pub use whitespace::collapses_away;
 pub(in crate::inline) use whitespace::{allows_soft_wraps, is_collapsible_space};
 
+/// Static inline boxes can follow their lines without moving a positioned text layer.
+pub(crate) fn is_static_inline(style: &elidex_plugin::ComputedStyle) -> bool {
+    style.display == elidex_plugin::Display::Inline
+        && style.position == elidex_plugin::Position::Static
+}
+
 // ---------------------------------------------------------------------------
 // Inline layout entry point
 // ---------------------------------------------------------------------------
@@ -504,12 +510,17 @@ pub(crate) fn layout_styled_context(
     let mut laid_out = (do_carrier && !env.is_probe).then(Vec::new);
     // A continuation can keep the box of an earlier column. Its line
     // indices belong only to the fragment that actually placed that box.
-    // A new page must publish fresh geometry even if the previous page had a box.
+    // Only static inline backgrounds need fresh page geometry. Positioned
+    // boxes also gate text in the layer walk, so retain their previous box.
     begun.retain(|entity| {
-        frag_is_column
-            && dom
-                .output::<elidex_plugin::LayoutBox>(*entity)
-                .is_some_and(|lb| lb.layout_generation == env.layout_generation)
+        dom.output::<elidex_plugin::LayoutBox>(*entity)
+            .is_some_and(|lb| {
+                (frag_is_column && lb.layout_generation == env.layout_generation)
+                    || !dom
+                        .world()
+                        .get::<&elidex_plugin::ComputedStyle>(*entity)
+                        .is_ok_and(|style| is_static_inline(&style))
+            })
     });
     if !begun.is_empty() {
         for (_, line) in packer.flow_lines.values_mut().flatten() {

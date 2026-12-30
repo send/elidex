@@ -94,8 +94,8 @@ impl EntityBounds {
 /// Every pass writes the boxes anew: what is shifted after the inline layout (by
 /// `vertical-align` in a cell or a relative offset) is shifted from here again.
 /// Two kinds of entity keep the box they have: an atomic inline (a key of `atomics`),
-/// whose own layout made it, and an element that has `begun` in an earlier column of
-/// the same generation, which keeps the box of that column.
+/// whose own layout made it, and an element in `begun`, whose earlier fragment
+/// retains the box (including positioned text on an earlier page).
 ///
 /// `laid_out`, if there is one, gets the elements that got their box here.
 #[allow(clippy::too_many_arguments)]

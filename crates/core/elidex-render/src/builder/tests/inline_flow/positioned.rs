@@ -1,9 +1,9 @@
 //! Positioned descendants must retain their existing text paint route when
 //! inline backgrounds are enabled. Compare the text commands independently.
 use super::*;
-use elidex_ecs::{NonAtomicInlineBox, Placement, PseudoElementMarker, TextContent};
+use elidex_ecs::{EcsDom, Entity, NonAtomicInlineBox, Placement, PseudoElementMarker, TextContent};
 use elidex_layout_block::{inline::layout_inline_context, LayoutEnv, NoProbe, BLOCK_ONLY};
-use elidex_plugin::{ComputedStyle, CssColor, Display, LayoutBox};
+use elidex_plugin::{ComputedStyle, CssColor, Display, LayoutBox, Point, Position};
 
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Case {
@@ -74,6 +74,14 @@ pub(super) fn paint(case: Case) -> crate::display_list::DisplayList {
         Case::Generated => positioned,
         _ => child(positioned, Display::Inline, Static, CssColor::RED),
     };
+    if matches!(case, Case::Legacy) {
+        dom.world_mut()
+            .get::<&mut LayoutBox>(positioned)
+            .unwrap()
+            .content
+            .origin
+            .y = 12.;
+    }
     if matches!(case, Case::Isolated | Case::IsolatedZ | Case::Atomic) {
         dom.world_mut()
             .get::<&mut ComputedStyle>(outer)
@@ -85,6 +93,11 @@ pub(super) fn paint(case: Case) -> crate::display_list::DisplayList {
             .get::<&mut ComputedStyle>(positioned)
             .unwrap()
             .z_index = Some(2);
+    }
+    if matches!(case, Case::Flow) {
+        // Give the outer run text so that it also takes the persisted path.
+        let a = dom.create_text_ownerless_fixture("A");
+        assert!(dom.insert_before(outer, a, positioned));
     }
     if matches!(case, Case::Generated) {
         dom.world_mut()
@@ -101,18 +114,7 @@ pub(super) fn paint(case: Case) -> crate::display_list::DisplayList {
     }
     let fonts = elidex_text::FontDatabase::new();
     if matches!(case, Case::Flow | Case::Atomic) {
-        let env = LayoutEnv {
-            font_db: &fonts,
-            dispatch: BLOCK_ONLY,
-            depth: 0,
-            scroll_limits: Default::default(),
-            viewport: None,
-            layout_generation: 0,
-            is_probe: false,
-            no_probe: NoProbe::Off,
-            in_cell_question: false,
-            measures_cell: false,
-        };
+        let env = layout_env(&fonts);
         layout_inline_context(
             &mut dom,
             &[outer],
@@ -121,6 +123,10 @@ pub(super) fn paint(case: Case) -> crate::display_list::DisplayList {
             elidex_plugin::Point::ZERO,
             &env,
         );
+    }
+    if matches!(case, Case::Flow) {
+        assert!(dom.output::<InlineFlow>(outer).is_some());
+        assert!(dom.output::<InlineFlow>(inner).is_some());
     }
     build_display_list(&dom, &fonts)
 }
@@ -139,8 +145,11 @@ fn positioned_text_commands() {
     ] {
         let dl = paint(case);
         let glyphs: usize = text_item_glyph_counts(&dl).iter().sum();
-        let minimum = if matches!(case, Case::Atomic) { 2 } else { 1 };
-        assert!(glyphs >= minimum, "{case:?}: {glyphs}");
+        let expected = match case {
+            Case::Legacy | Case::Flow | Case::Atomic => 2,
+            Case::Isolated | Case::IsolatedZ | Case::Contents | Case::Generated => 1,
+        };
+        assert_eq!(glyphs, expected, "{case:?}");
         for item in &dl.0 {
             if let DisplayItem::Text {
                 glyphs,
@@ -156,6 +165,246 @@ fn positioned_text_commands() {
                     id.finish(),
                     font.index
                 );
+            }
+        }
+    }
+}
+
+fn layout_env(fonts: &elidex_text::FontDatabase) -> LayoutEnv<'_> {
+    LayoutEnv {
+        font_db: fonts,
+        dispatch: BLOCK_ONLY,
+        depth: 0,
+        scroll_limits: elidex_layout_block::ScrollLimits::default(),
+        viewport: None,
+        layout_generation: 0,
+        is_probe: false,
+        no_probe: NoProbe::Off,
+        in_cell_question: false,
+        measures_cell: false,
+    }
+}
+
+fn element(dom: &mut EcsDom, parent: Entity, style: ComputedStyle) -> Entity {
+    let e = dom.create_element_ownerless_fixture("span", Attributes::default());
+    assert!(dom.append_child(parent, e));
+    dom.world_mut().insert_one(e, style).unwrap();
+    e
+}
+
+fn relative_style() -> ComputedStyle {
+    ComputedStyle {
+        display: Display::Inline,
+        position: Position::Relative,
+        font_family: test_font_family_strings(),
+        color: CssColor::RED,
+        ..Default::default()
+    }
+}
+
+fn margin_text(fonts: &elidex_text::FontDatabase, margin: f32) -> Point {
+    use elidex_plugin::Dimension;
+    let (mut dom, parent) = setup_block_element(
+        ComputedStyle {
+            display: Display::Block,
+            margin_top: Dimension::Length(margin),
+            ..Default::default()
+        },
+        LayoutBox::default(),
+    );
+    let child = element(
+        &mut dom,
+        parent,
+        ComputedStyle {
+            display: Display::Block,
+            margin_top: Dimension::Length(2. * margin),
+            ..Default::default()
+        },
+    );
+    let span = element(&mut dom, child, relative_style());
+    let a = dom.create_text_ownerless_fixture("A");
+    assert!(dom.append_child(span, a));
+    let block = element(
+        &mut dom,
+        span,
+        ComputedStyle {
+            display: Display::Block,
+            font_family: test_font_family_strings(),
+            ..Default::default()
+        },
+    );
+    let b = dom.create_text_ownerless_fixture("B");
+    assert!(dom.append_child(block, b));
+    let lb = elidex_layout_block::block::layout_block(&mut dom, parent, 800., Point::ZERO, fonts);
+    assert!((lb.margin.top - 2. * margin).abs() < 0.01);
+    assert!(dom.output::<InlineFlow>(a).is_none());
+    let dl = build_display_list(&dom, fonts);
+    let direct: Vec<_> =
+        dl.0.iter()
+            .filter_map(|item| match item {
+                DisplayItem::Text { color, glyphs, .. } if *color == CssColor::RED => Some(glyphs),
+                _ => None,
+            })
+            .collect();
+    assert_eq!(direct.len(), 1);
+    assert_eq!(direct[0].len(), 1);
+    direct[0][0].position
+}
+
+#[test]
+fn positioned_geometry_keeps_legacy_text_at_its_pre_collapse_origin() {
+    let fonts = elidex_text::FontDatabase::new();
+    let reference = margin_text(&fonts, 0.);
+    let shifted = margin_text(&fonts, 10.);
+    // The block shifts by -10, but the positioned legacy run keeps 10 + 20.
+    assert!((shifted.x - reference.x).abs() < 0.01);
+    assert!(
+        (shifted.y - reference.y - 30.).abs() < 0.01,
+        "{shifted:?} vs {reference:?}"
+    );
+}
+
+fn paged_text(fonts: &elidex_text::FontDatabase, origin: Point) -> Point {
+    use elidex_layout_block::{
+        inline::{layout_inline_context_fragmented, InlineFragConstraint},
+        FragmentationType,
+    };
+    let (mut dom, parent) = setup_block_element(
+        ComputedStyle {
+            display: Display::Block,
+            ..Default::default()
+        },
+        LayoutBox::default(),
+    );
+    let span = element(&mut dom, parent, relative_style());
+    let text = dom.create_text_ownerless_fixture("aaa bbb ccc ddd");
+    assert!(dom.append_child(span, text));
+    let mut env = layout_env(fonts);
+    let mut frag = InlineFragConstraint {
+        available_block: 0.,
+        orphans: 1,
+        widows: 1,
+        progress: None,
+        fragmentation_type: FragmentationType::Page,
+    };
+    dom.begin_layout_pass();
+    let mut first = None;
+    for generation in [1, 2] {
+        env.layout_generation = generation;
+        let result = layout_inline_context_fragmented(
+            &mut dom,
+            &[span],
+            1.,
+            Some(1.),
+            parent,
+            None,
+            None,
+            origin,
+            &env,
+            Some(&frag),
+        );
+        let mut dl = crate::display_list::DisplayList::default();
+        let mut ctx = PaintContext {
+            dom: &dom,
+            output: crate::builder::Output {
+                sites: None,
+                font_db: fonts,
+                caret_visible: false,
+            },
+            dl: &mut dl,
+            scroll_offset: elidex_plugin::Vector::<f32>::ZERO,
+            counter_state: elidex_style::counter::CounterState::new(),
+            paged: true,
+            canvas_source: None,
+            screen_root: None,
+            expected_generation: Some(generation),
+            continuation_entities: None,
+            columns: super::super::super::columns::PaintColumns::default(),
+            open: Vec::new(),
+            clipped_groups: Vec::new(),
+        };
+        crate::builder::walk(
+            &mut ctx,
+            span,
+            0,
+            &elidex_plugin::transform_math::Perspective::default(),
+            false,
+            None,
+        );
+        let items = text_item_glyphs(&dl);
+        if generation == 1 {
+            assert_eq!(items.len(), 1);
+            first = Some(items[0][0].position);
+            frag.progress = Some(result.continuation.unwrap());
+            frag.available_block = 1000.;
+        } else {
+            // The existing layer walk skips the previous generation's box.
+            assert!(
+                items.is_empty(),
+                "the background pass changed page two text"
+            );
+        }
+    }
+    first.unwrap()
+}
+
+#[test]
+fn positioned_geometry_keeps_page_text_commands_and_coordinates() {
+    let fonts = elidex_text::FontDatabase::new();
+    let reference = paged_text(&fonts, Point::ZERO);
+    let shifted = paged_text(&fonts, Point::new(8., 17.));
+    assert!((shifted.x - reference.x - 8.).abs() < 0.01);
+    assert!((shifted.y - reference.y - 17.).abs() < 0.01);
+}
+
+/// Compare the same fixture on either side of the inline-background change.
+/// Time layout and display-list construction together, excluding DOM setup.
+#[test]
+#[ignore = "manual timing comparison across revisions"]
+fn background_free_long_text() {
+    let fonts = elidex_text::FontDatabase::new();
+    let env = layout_env(&fonts);
+    for siblings in [0, 1, 64] {
+        let (mut dom, parent) = setup_block_element(
+            ComputedStyle {
+                display: Display::Block,
+                font_family: test_font_family_strings(),
+                ..Default::default()
+            },
+            LayoutBox {
+                content: Rect::new(0., 0., 640., 8000.),
+                ..Default::default()
+            },
+        );
+        let mut children = Vec::new();
+        for _ in 0..siblings.max(1) {
+            let owner = if siblings == 0 {
+                parent
+            } else {
+                element(
+                    &mut dom,
+                    parent,
+                    ComputedStyle {
+                        display: Display::Inline,
+                        font_family: test_font_family_strings(),
+                        ..Default::default()
+                    },
+                )
+            };
+            let text = dom.create_text_ownerless_fixture(
+                "a long line of words ".repeat(256 / siblings.max(1)),
+            );
+            assert!(dom.append_child(owner, text));
+            children.push(if siblings == 0 { text } else { owner });
+        }
+        for sample in 0..8 {
+            let start = std::time::Instant::now();
+            layout_inline_context(&mut dom, &children, 640., parent, Point::ZERO, &env);
+            let dl = build_display_list(&dom, &fonts);
+            let elapsed = start.elapsed().as_nanos();
+            assert!(text_item_glyphs(&dl).len() > 1);
+            if sample > 0 {
+                println!("inline-ns {siblings} {elapsed}");
             }
         }
     }

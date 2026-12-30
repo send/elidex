@@ -97,7 +97,17 @@ fn positioned_layer_paints_the_background_only_in_its_own_run() {
     use super::positioned::{paint, Case};
     for case in [Case::Legacy, Case::Flow] {
         let dl = paint(case);
-        assert_eq!(red_boxes_and_order(&dl).0.len(), 1, "{case:?}");
+        let (boxes, order) = red_boxes_and_order(&dl);
+        assert_eq!(boxes.len(), 1, "{case:?}");
+        assert_eq!(order, "TBT");
+        let items = text_item_glyphs(&dl);
+        if matches!(case, Case::Legacy) {
+            // The enclosing run still paints text. Only the positioned run
+            // paints the background, directly before its own text.
+            assert!((items[1][0].position.y - items[0][0].position.y - 12.).abs() < 0.01);
+        } else {
+            assert!(items[1][0].position.x > items[0][0].position.x);
+        }
     }
     for case in [
         Case::Isolated,

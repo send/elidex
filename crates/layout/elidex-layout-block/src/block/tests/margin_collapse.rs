@@ -14,6 +14,15 @@ fn shift_block_children_moves_inner_inline_flow() {
     dom.append_child(block, mark);
     dom.append_child(mark, text);
     let placed = elidex_ecs::Placement::Definitive;
+    dom.world_mut()
+        .insert_one(
+            mark,
+            ComputedStyle {
+                display: Display::Inline,
+                ..Default::default()
+            },
+        )
+        .unwrap();
     dom.put_output(mark, elidex_ecs::NonAtomicInlineBox, placed);
     dom.put_output(
         mark,
