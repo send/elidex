@@ -93,3 +93,15 @@ record counts seven of them; it lists eight items. The Step 4.5 MINs are numbere
 | X-1 (implementation) | corrected: 108 lines / 42 files; three comment-only lines had been counted | §1.4, §1.5, §4.5 |
 | X-2 (implementation) | corrected: in the five paths a `.spawn(` is a `produce` row | §4.1 Population |
 | X-3 (implementation) | corrected: two known members' base lines; which sha the TSV header carries | §4.5, §5 A-5 |
+
+## Second exception to the frozen reader set
+
+P2 brings forward the public target for pseudo-element hits. A generated Text node
+can reach click listeners and make closest() throw. Table fixup can move the box
+outside its originating element, so the hit test checks the marker once and reads
+the recorded origin. BX-3 removes this read when box provenance supplies the target.
+E4 remains the only production writer. Anonymous table targets stay with BX-4.
+
+An exception may add a reader only to bring forward a reader explicitly named
+in the umbrella table, as with P1 (shared child access) and P2 (public target).
+For any other new reader, revise the design.

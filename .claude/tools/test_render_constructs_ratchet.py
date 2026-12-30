@@ -762,6 +762,9 @@ FROZEN_LITERAL = {
     "P1": ("BX-3", [
         ('read', 'read', 'if let Ok(marker) = dom.world().get::<&PseudoElementMarker>(child) {'),
     ]),
+    "P2": ("BX-3", [
+        ('read', 'read', 'if dom.world().satisfies::<&PseudoElementMarker>(node) {'),
+    ]),
 }
 
 

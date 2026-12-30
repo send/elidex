@@ -80,10 +80,11 @@ impl Verified {
 }
 
 impl EcsDom {
-    /// Record the side and its origin together, even for a box without an image.
+    /// Mirror the marker and owner installed together by style generation.
     ///
     /// # Panics
     /// Panics if the generated node no longer exists.
+    #[cfg(any(test, feature = "fixtures"))]
     pub fn mark_pseudo_element(
         &mut self,
         node: Entity,

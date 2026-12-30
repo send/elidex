@@ -5,7 +5,7 @@ Plan of record: docs/plans/2026-12-render-constructs-bx0-census-ratchet.md (sect
 docs/plans/2026-12-render-constructs-out-of-dom-tree.md. The allowlist is `render-constructs-allowlist.tsv`:
 header of `#` lines, then TAB-separated rows `section id kind path normalised_text`. It is edited by hand only to
 delete rows, in the commit that deletes or rewrites the line; BX-3 and BX-4 empty it and BX-5 deletes it. There
-is no command that appends a row. `FROZEN` below is the frozen set of IDs (W1-W3, W12-W15, E1, E4-E5, S1, K1-K8, P1) with each ID's
+is no command that appends a row. `FROZEN` below is the frozen set of IDs (W1-W3, W12-W15, E1, E4-E5, S1, K1-K8, P1-P2) with each ID's
 rows and the slice that deletes it; it cannot grow (T-frozen pins it).
 
 Population, by property, on the masked token stream (comments, strings and char literals blanked by
@@ -178,6 +178,9 @@ FROZEN = {
     )),
     "P1": ("BX-3", (
         ('read', 'read', 'if let Ok(marker) = dom.world().get::<&PseudoElementMarker>(child) {'),
+    )),
+    "P2": ("BX-3", (
+        ('read', 'read', 'if dom.world().satisfies::<&PseudoElementMarker>(node) {'),
     )),
 }
 
@@ -781,7 +784,7 @@ def frozen_findings(rows):
         by_id[r.id].append(r)
     for i, rs in sorted(by_id.items()):
         if i not in FROZEN:
-            out.append("row %s: `%s` is not in the frozen set (W1-W3, W12-W15, E1, E4-E5, S1, K1-K8, P1); the allowlist cannot grow" % (rs[0].lineno, i))
+            out.append("row %s: `%s` is not in the frozen set (W1-W3, W12-W15, E1, E4-E5, S1, K1-K8, P1-P2); the allowlist cannot grow" % (rs[0].lineno, i))
             continue
         have = collections.Counter((r.section, r.kind, r.text) for r in rs)
         want = collections.Counter(FROZEN[i][1])

@@ -639,32 +639,6 @@ fn z_hit_test_respects_order() {
 }
 
 #[test]
-fn generated_boxes_report_the_first_author_node_in_either_order() {
-    let mut dom = EcsDom::new();
-    let doc = dom.create_document_root();
-    let origin = elem(&mut dom, "table");
-    assert!(dom.append_child(doc, origin));
-    let row = elem(&mut dom, "tr");
-    let pseudo = dom.create_text_ownerless_fixture("x");
-    let cell = elem(&mut dom, "td");
-    for node in [row, cell] {
-        dom.world_mut()
-            .insert_one(node, AnonymousTableMarker)
-            .unwrap();
-    }
-    dom.mark_pseudo_element(pseudo, origin, PseudoElementMarker::After);
-    assert!(dom.append_child(origin, row));
-    assert!(dom.append_child(row, pseudo));
-    assert!(dom.append_child(pseudo, cell));
-    for node in [origin, row, pseudo, cell] {
-        assert_eq!(
-            PublicTarget::from_box(&dom, node).map(PublicTarget::entity),
-            Some(origin)
-        );
-    }
-}
-
-#[test]
 fn detached_pseudo_origin_does_not_fall_back_to_the_box_parent() {
     let mut dom = EcsDom::new();
     let doc = dom.create_document_root();

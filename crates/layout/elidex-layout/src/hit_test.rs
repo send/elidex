@@ -5,7 +5,7 @@
 //! later DOM-order entities win (painter's order = front-most).
 
 use elidex_ecs::containing_box::perspective_for_child;
-use elidex_ecs::{AnonymousTableMarker, EcsDom, Entity, PseudoElementMarker};
+use elidex_ecs::{EcsDom, Entity, PseudoElementMarker};
 use elidex_layout_block::column_effects::{
     is_clipped_away, overflow_clip, point_in_drawn, BoxEffects, ColumnEffects, InColumns,
 };
@@ -23,21 +23,15 @@ pub struct PublicTarget(Entity);
 impl PublicTarget {
     /// A hit on a `::before` or `::after` box is reported on its originating element.
     /// Table fixup can move a pseudo-element out of its originating element.
-    fn from_box(dom: &EcsDom, mut node: Entity) -> Option<Self> {
-        for _ in 0..elidex_ecs::MAX_ANCESTOR_DEPTH {
-            if dom.world().satisfies::<&PseudoElementMarker>(node) {
-                node = dom.pseudo_origin(node)?;
-                if !dom.is_document_root(dom.find_tree_root_composed(node)) {
-                    return None;
-                }
-            } else if dom.world().satisfies::<&AnonymousTableMarker>(node) {
-                let parent = dom.get_parent(node)?;
-                node = dom.shadow_host(parent).unwrap_or(parent);
-            } else {
-                return Some(Self(node));
-            }
+    fn from_box(dom: &EcsDom, node: Entity) -> Option<Self> {
+        if dom.world().satisfies::<&PseudoElementMarker>(node) {
+            let origin = dom.pseudo_origin(node)?;
+            // A different document can still be connected before the next layout.
+            return dom
+                .is_document_root(dom.find_tree_root_composed(origin))
+                .then_some(Self(origin));
         }
-        None
+        Some(Self(node))
     }
 
     /// The node for input, focus and scrolling.

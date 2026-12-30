@@ -112,66 +112,6 @@ fn click_at(state: &mut super::ContentState, point: Point) {
     );
 }
 
-#[test]
-fn a_click_in_nested_anonymous_table_boxes_reaches_the_table() {
-    check_table_click(false);
-}
-
-#[test]
-fn a_click_in_an_anonymous_cell_under_a_shadow_root_reaches_the_host() {
-    check_table_click(true);
-}
-
-fn check_table_click(shadow: bool) {
-    let html = if shadow {
-        "<div id='table'></div>"
-    } else {
-        "<div id='table'><div style='margin-left:20px;width:40px;height:30px'>x</div></div>"
-    };
-    let (mut state, _browser) = build_test_content_state(
-        html,
-        &fixture_css("body{margin:0}#table{display:table;border-spacing:0}"),
-    );
-    if shadow {
-        eval(
-            &mut state.pipeline,
-            r#"document.getElementById('table').attachShadow({mode:'open'}).innerHTML = "<div style='margin-left:20px;width:40px;height:30px'>x</div>""#,
-        );
-    }
-    eval(&mut state.pipeline, "var clicks=[]; document.getElementById('table').addEventListener('click', e => clicks.push(e.target === e.currentTarget && e.target.closest('#table') === e.currentTarget))");
-    state.page_changed();
-    let point = Point::new(4., 10.);
-    let hit = state.pipeline.hit_test(point).unwrap();
-    let dom = &state.pipeline.dom;
-    let cell = hit.box_entity;
-    let row = dom.get_parent(cell).unwrap();
-    for node in [cell, row] {
-        assert!(dom
-            .world()
-            .satisfies::<&elidex_ecs::AnonymousTableMarker>(node));
-    }
-    let table = id(&state.pipeline, "table");
-    let parent = if shadow {
-        dom.get_shadow_root(table).unwrap()
-    } else {
-        table
-    };
-    assert_eq!(dom.get_parent(row), Some(parent));
-    // Check before dispatch, which can independently retarget at a shadow root.
-    assert_eq!(hit.target.entity(), table);
-    event_handlers::handle_mouse_move(&mut state, point);
-    assert_eq!(state.hover_chain.first(), Some(&table));
-    assert_eq!(
-        read(
-            &mut state.pipeline,
-            "document.getElementById('table').matches(':hover')"
-        ),
-        "true"
-    );
-    click_at(&mut state, point);
-    assert_eq!(read(&mut state.pipeline, "clicks.join(',')"), "true");
-}
-
 const MIXED_TABLE: &str = "<div id='table'><span id='origin'></span><div>tail</div></div>";
 const MIXED_STYLE: &str = "body{margin:0}#table{border-spacing:0}#origin{display:contents}#origin::before{content:'x';display:block;width:24px;height:24px}";
 
