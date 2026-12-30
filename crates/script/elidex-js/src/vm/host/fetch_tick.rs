@@ -11,8 +11,8 @@
 //!   prefix fixed before the first callback. Nested ticks share the cursor.
 //!   Each settled reply and each realtime event is a task of its own,
 //!   followed by its microtask checkpoint (HTML §8.1.7.3 step 2.8).
-//!   One more checkpoint always runs at the end, even when no handle
-//!   is installed (R4.1).
+//!   Except while a Window is unbound, one more checkpoint runs at
+//!   the end, even when no handle is installed (R4.1).
 //! - [`VmInner::settle_fetch`] — private helper that settles a single
 //!   pending Promise from a `FetchResponse(id, result)` event,
 //!   pruning the matching back-refs / abort-observer entries.
@@ -79,11 +79,14 @@ impl VmInner {
     /// `close()`: *close a worker* step 1 (HTML §10.2.1.2) discards the
     /// tasks that wait, so nothing after it is delivered.
     ///
-    /// Always runs one more microtask checkpoint at the end, even when
+    /// Unless a Window is unbound, runs a final checkpoint even when
     /// no handle is installed — `tick_network` is also a generic
     /// "advance the event loop one beat" hook for embedders that
     /// only use the VM's microtask queue (R4.1).
     pub(in crate::vm) fn tick_network(&mut self) {
+        if self.window_is_unbound() {
+            return;
+        }
         if let Some(handle) = self.realtime_handle().cloned() {
             // A callback can replace the client. Its successor owns a different
             // routing table even when both clients start their IDs at zero.
@@ -108,10 +111,8 @@ impl VmInner {
                 self.dispatch_realtime_event(event);
             }
         }
-        // The checkpoint of the call itself: what was queued before it
-        // runs before it returns, also when nothing has arrived and when
-        // no handle is installed (R4.1), so the public API's
-        // unconditional contract holds for handle-less embedders.
+        // Only an unbound Window skips this final checkpoint. It runs
+        // even without a handle or new arrivals (R4.1).
         self.drain_microtasks();
     }
 

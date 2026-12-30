@@ -273,6 +273,41 @@ pub struct Response {
 }
 
 impl Response {
+    /// Fetch §4.1, Main fetch, and §4.5, HTTP-redirect fetch.
+    /// A redirect back to the request
+    /// origin cannot restore a basic response once the chain is tainted.
+    #[must_use]
+    pub fn same_origin_chain(
+        origin: &SecurityOrigin,
+        request_url: &url::Url,
+        final_url: &url::Url,
+        tainted: bool,
+    ) -> bool {
+        !tainted
+            && origin.same_origin_with_url(request_url)
+            && origin.same_origin_with_url(final_url)
+    }
+
+    /// HTML §8.1.4.2, fetch a classic script, step 5.6. These requests
+    /// follow redirects or fail. Fetch §4.1 gives data URLs basic tainting.
+    #[must_use]
+    pub fn is_cors_cross_origin(
+        &self,
+        origin: &SecurityOrigin,
+        request_url: &url::Url,
+        mode: RequestMode,
+    ) -> bool {
+        if mode != RequestMode::NoCors || request_url.scheme() == "data" {
+            return false;
+        }
+        let tainted = self.is_redirect_tainted
+            || self
+                .url_list
+                .iter()
+                .any(|url| !origin.same_origin_with_url(url));
+        !Self::same_origin_chain(origin, request_url, &self.url, tainted)
+    }
+
     /// Fetch §4.7 body info excludes HTTP framing and trailers.
     #[must_use]
     pub fn encoded_body_size(&self) -> usize {

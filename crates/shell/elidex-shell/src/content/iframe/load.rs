@@ -292,7 +292,12 @@ fn publish_url(
         // `network` served the load and ends here. The thread's document has
         // a disconnected handle (`#11-oop-iframe-has-no-network-handle`).
         let input = crate::DocumentInput::offline();
-        let loaded = elidex_navigation::publish_document(accepted, &network.handle, sandbox_flags);
+        let loaded = elidex_navigation::publish_document(
+            accepted,
+            &network.handle,
+            sandbox_flags,
+            &state.origin,
+        );
         if ctx.network_handle.retirement().retired() {
             return None;
         }
@@ -325,7 +330,8 @@ fn publish_url(
             ctx,
         ));
     };
-    let loaded = elidex_navigation::publish_document(accepted, &network.handle, sandbox_flags);
+    let loaded =
+        elidex_navigation::publish_document(accepted, &network.handle, sandbox_flags, &origin);
     if ctx.network_handle.retirement().retired() {
         return None;
     }

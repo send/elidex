@@ -102,8 +102,10 @@ fn script_element_reports_once_before_the_microtask_checkpoint() {
     use elidex_script_element::ScriptHost;
     let mut vm = Vm::new();
     set_up(&mut vm, "");
-    vm.inner
-        .run_classic("queueMicrotask(() => mark('micro')); throw new Error('boom')");
+    vm.inner.run_classic(elidex_script_element::ClassicScript {
+        source: "queueMicrotask(() => mark('micro')); throw new Error('boom')",
+        muted_errors: false,
+    });
     let lines = vm.inner.take_console_lines();
     assert_eq!(lines, ["[JS Script Error] Uncaught Error: boom", "micro"]);
 }
