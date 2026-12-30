@@ -278,24 +278,20 @@ impl Parser<'_> {
     /// `sets[0]` = general, `sets[1]` = getters, `sets[2]` = setters.
     /// Allows matching get/set pairs for the same private name.
     fn check_private_name_dup(&mut self, member: &ClassMember, sets: &mut [HashSet<Atom>; 3]) {
-        let (name, accessor_idx) = match &member.kind {
-            ClassMemberKind::PrivateField { name, .. } => (*name, 0),
-            ClassMemberKind::PrivateMethod { name, kind, .. } => {
-                let idx = match kind {
-                    MethodKind::Get => 1,
-                    MethodKind::Set => 2,
-                    _ => 0,
-                };
-                (*name, idx)
-            }
-            _ => return,
+        let Some((name, method)) = member.private_name() else {
+            return;
+        };
+        let accessor_idx = match method {
+            Some(MethodKind::Get) => 1,
+            Some(MethodKind::Set) => 2,
+            _ => 0,
         };
         let name_str = self.resolve(name);
         if accessor_idx == 0 {
             if !sets[0].insert(name) {
                 self.error(
                     JsParseErrorKind::DuplicateBinding,
-                    format!("Duplicate private name '#{name_str}'"),
+                    format!("Duplicate private name '{name_str}'"),
                 );
             }
         } else {
@@ -305,11 +301,33 @@ impl Parser<'_> {
             if is_dup {
                 self.error(
                     JsParseErrorKind::DuplicateBinding,
-                    format!("Duplicate private name '#{name_str}'"),
+                    format!("Duplicate private name '{name_str}'"),
                 );
             }
             sets[0].insert(name);
         }
+    }
+
+    // ── Private names ────────────────────────────────────────────────
+
+    /// Note a private name read as a reference. A declaration and a property
+    /// key are not references.
+    pub(super) fn note_private_reference(&mut self, name: Atom, span: Span) {
+        self.private_references.push((name, span));
+    }
+
+    /// At the end of a class body, drop the references from `mark` on that the
+    /// body declares (ECMA-262 §15.7.7 AllPrivateIdentifiersValid). The rest
+    /// belongs to the class around it.
+    fn resolve_private_references(&mut self, mark: usize, names: &HashSet<Atom>) {
+        let mut kept = mark;
+        for index in mark..self.private_references.len() {
+            if !names.contains(&self.private_references[index].0) {
+                self.private_references.swap(kept, index);
+                kept += 1;
+            }
+        }
+        self.private_references.truncate(kept);
     }
 
     // ── Class Declaration / Expression ────────────────────────────────
@@ -365,6 +383,10 @@ impl Parser<'_> {
             None
         };
 
+        // The references of the heritage stay before the mark: it sees the
+        // names around the class only (§15.7.14 step 8).
+        let references_mark = self.private_references.len();
+
         let _ = self.expect(&TokenKind::LBrace);
         let mut body = Vec::new();
         let mut seen_constructor = false;
@@ -393,6 +415,8 @@ impl Parser<'_> {
         }
 
         let _ = self.expect(&TokenKind::RBrace);
+        // The first set holds every declared name.
+        self.resolve_private_references(references_mark, &private_names[0]);
 
         Class {
             name,
@@ -451,7 +475,7 @@ impl Parser<'_> {
         // Private field/method
         if let TokenKind::PrivateIdentifier(name) = *self.at() {
             // B15: #constructor is not allowed
-            if name == self.atoms.constructor {
+            if name == self.atoms.private_constructor {
                 self.error(
                     JsParseErrorKind::UnexpectedToken,
                     "Class cannot have a private member named '#constructor'".into(),

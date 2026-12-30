@@ -64,6 +64,8 @@ impl Parser<'_> {
             );
         }
 
+        self.reject_spread_in_parens(expr);
+
         // Regular parenthesized expression
         self.exprs.alloc(Expr {
             kind: ExprKind::Paren(expr),
@@ -164,6 +166,26 @@ impl Parser<'_> {
             "An arrow function here must be in parentheses".into(),
             span,
         );
+    }
+
+    /// Report a `...` that was read for a parameter list, where the
+    /// parentheses turned out to hold an expression.
+    fn reject_spread_in_parens(&mut self, expr: NodeId<Expr>) {
+        let ExprKind::Sequence(items) = &self.exprs.get(expr).kind else {
+            return;
+        };
+        let spread = items
+            .iter()
+            .map(|&item| self.exprs.get(item))
+            .find(|item| matches!(item.kind, ExprKind::Spread(_)))
+            .map(|item| item.span);
+        if let Some(span) = spread {
+            self.error_at(
+                JsParseErrorKind::UnexpectedToken,
+                "Unexpected '...' in a parenthesized expression".into(),
+                span,
+            );
+        }
     }
 
     /// A rest parameter is the last thing in a parameter list: no comma follows.
@@ -372,7 +394,13 @@ impl Parser<'_> {
         // H5: It was `async(expr)` — a call to `async` as identifier.
         let args = if let ExprKind::Sequence(items) = &self.exprs.get(expr).kind {
             let items = items.clone(); // Vec<NodeId<Expr>>: cheap, NodeId is Copy
-            items.into_iter().map(Argument::Expression).collect()
+            items
+                .into_iter()
+                .map(|item| match self.exprs.get(item).kind {
+                    ExprKind::Spread(inner) => Argument::Spread(inner),
+                    _ => Argument::Expression(item),
+                })
+                .collect()
         } else {
             vec![Argument::Expression(expr)]
         };
@@ -460,6 +488,22 @@ mod tests {
         } else {
             panic!("Expected expression statement");
         }
+    }
+
+    #[test]
+    fn async_call_keeps_a_later_spread() {
+        let out = parse_script("async(a, ...b);");
+        assert!(out.errors.is_empty(), "{:?}", out.errors);
+        let StmtKind::Expression(e) = out.program.stmts.get(out.program.body[0]).kind else {
+            panic!("Expected expression statement");
+        };
+        let ExprKind::Call { arguments, .. } = &out.program.exprs.get(e).kind else {
+            panic!("Expected call expression");
+        };
+        assert!(matches!(
+            arguments[..],
+            [Argument::Expression(_), Argument::Spread(_)]
+        ));
     }
 
     // ── E9: arrow duplicate parameters ──

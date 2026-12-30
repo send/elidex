@@ -5,9 +5,10 @@ use crate::arena::NodeId;
 use crate::ast::*;
 use crate::atom::Atom;
 use crate::bytecode::opcode::Op;
-use crate::scope::ScopeAnalysis;
+use crate::scope::{BindingKind, PrivateKind, ScopeAnalysis};
 
 use super::expr::compile_expr;
+use super::expr_assign::{compile_identifier_load, emit_type_error};
 use super::function::FunctionCompiler;
 use super::resolve::FunctionScope;
 use super::{check_step, CompileError, CompileErrorKind, CompileStep};
@@ -20,22 +21,53 @@ pub(super) fn peel_paren(prog: &Program, mut expr: NodeId<Expr>) -> NodeId<Expr>
     expr
 }
 
-/// The operands of a member Reference on the stack: `[object]` for a named or
-/// private member, `[object key]` for a computed one.
+/// The operands of a member Reference on the stack: `[object]` for a named
+/// member, `[object key]` for a computed one, `[object name]` for a private one,
+/// whose name is the cell that [`compile_private_name`] loads.
 #[derive(Clone, Copy)]
 pub(super) enum MemberRef {
     Prop { name: Atom },
     Elem,
-    Private { name: Atom },
+    Private,
 }
 
-/// A store to a private member is not lowered: `unsupported_member_target`
-/// answers before its operands are compiled.
-fn private_store_has_no_lowering() -> CompileError {
-    CompileError {
-        kind: CompileErrorKind::Syntax,
-        message: "member assignment target passed the admissibility gate but has no lowering"
-            .into(),
+/// `[ -- name]`: load the private name `name`, the key of a private Reference
+/// or of a field's definition (ResolvePrivateIdentifier, ECMA-262 §9.2.1.2).
+///
+/// A name of a method or accessor is refused where it runs; the push that
+/// follows the throw is never executed and keeps the stack effect.
+pub(super) fn compile_private_name(
+    fc: &mut FunctionCompiler,
+    prog: &Program,
+    analysis: &ScopeAnalysis,
+    func_scopes: &mut [FunctionScope],
+    name: Atom,
+) -> Result<(), CompileError> {
+    let kind = analysis
+        .binding_scope(name, fc.current_scope_idx)
+        .and_then(|scope| {
+            let scope = &analysis.scopes[scope];
+            let index = scope.binding_index.get(&name)?;
+            Some(scope.bindings[*index].kind)
+        });
+    match kind {
+        Some(BindingKind::PrivateName(PrivateKind::Field)) => {
+            compile_identifier_load(fc, prog, analysis, func_scopes, name)
+        }
+        Some(BindingKind::PrivateName(_)) => {
+            emit_type_error(fc, "private methods are not supported yet")?;
+            fc.emit(Op::PushUndefined);
+            Ok(())
+        }
+        // The parser refuses an undeclared name; one that the analysis did not
+        // see must not reach a global lookup.
+        _ => Err(CompileError {
+            kind: CompileErrorKind::Syntax,
+            message: format!(
+                "private name {} has no binding",
+                String::from_utf16_lossy(prog.interner.get(name))
+            ),
+        }),
     }
 }
 
@@ -43,8 +75,8 @@ impl MemberRef {
     /// The number of operands the Reference holds on the stack.
     pub(super) fn ref_slots(self) -> u8 {
         match self {
-            Self::Prop { .. } | Self::Private { .. } => 1,
-            Self::Elem => 2,
+            Self::Prop { .. } => 1,
+            Self::Elem | Self::Private => 2,
         }
     }
 
@@ -62,7 +94,7 @@ impl MemberRef {
             // Converts the key once, for this read and the write (ECMA-262
             // §6.2.5.5 step 3.c.i).
             Self::Elem => fc.emit(Op::GetElemRef),
-            Self::Private { .. } => return Err(private_store_has_no_lowering()),
+            Self::Private => fc.emit(Op::GetPrivateRef),
         }
         Ok(())
     }
@@ -80,7 +112,7 @@ impl MemberRef {
                 fc.emit_u32_u32(Op::SetProp, idx, ic);
             }
             Self::Elem => fc.emit(Op::SetElem),
-            Self::Private { .. } => return Err(private_store_has_no_lowering()),
+            Self::Private => fc.emit(Op::SetPrivate),
         }
         Ok(())
     }
@@ -98,10 +130,7 @@ impl MemberRef {
                 fc.emit_u32_u32(Op::GetProp, idx, ic);
             }
             Self::Elem => fc.emit(Op::GetElem),
-            Self::Private { name } => {
-                let idx = fc.add_name_u16(prog.interner.get(name))?;
-                fc.emit_u32(Op::GetPrivate, idx);
-            }
+            Self::Private => fc.emit(Op::GetPrivate),
         }
         Ok(())
     }
@@ -120,7 +149,8 @@ impl MemberRef {
             Self::Elem => fc.emit(Op::DeleteElem),
             // Defect against ECMA-262 §13.5.1.1: `delete o.#x` is an early error,
             // which the parser does not report yet.
-            Self::Private { .. } => {
+            Self::Private => {
+                fc.emit(Op::Pop);
                 fc.emit(Op::Pop);
                 fc.emit(Op::PushTrue);
             }
@@ -129,7 +159,7 @@ impl MemberRef {
     }
 }
 
-/// `[object -- object key?]`
+/// `[object -- object key?]`; a private member's key is its name.
 pub(super) fn compile_member_key(
     fc: &mut FunctionCompiler,
     prog: &Program,
@@ -150,7 +180,10 @@ pub(super) fn compile_member_key(
             compile_expr(fc, prog, analysis, func_scopes, *e)?;
             MemberRef::Elem
         }
-        MemberProp::PrivateIdentifier(name) => MemberRef::Private { name: *name },
+        MemberProp::PrivateIdentifier(name) => {
+            compile_private_name(fc, prog, analysis, func_scopes, *name)?;
+            MemberRef::Private
+        }
     })
 }
 

@@ -658,6 +658,20 @@ pub struct ClassMember {
     pub span: Span,
 }
 
+impl ClassMember {
+    /// The private name this element declares, one of the class body's
+    /// PrivateBoundIdentifiers (ECMA-262 §15.7.8), with the kind of a method
+    /// or accessor; a field has none.
+    #[must_use]
+    pub fn private_name(&self) -> Option<(Atom, Option<MethodKind>)> {
+        match self.kind {
+            ClassMemberKind::PrivateField { name, .. } => Some((name, None)),
+            ClassMemberKind::PrivateMethod { name, kind, .. } => Some((name, Some(kind))),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum ClassMemberKind {
     /// Method (including constructor, getter, setter).

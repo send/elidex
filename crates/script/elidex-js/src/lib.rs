@@ -88,7 +88,7 @@ pub use arena::{Arena, NodeId};
 pub use ast::{Program, ProgramKind};
 pub use atom::{Atom, StringInterner};
 pub use error::{JsParseError, JsParseErrorKind, ParseOutput};
-pub use scope::{Binding, BindingKind, Scope, ScopeAnalysis, ScopeKind, ScopePart};
+pub use scope::{Binding, BindingKind, PrivateKind, Scope, ScopeAnalysis, ScopeKind, ScopePart};
 pub use span::Span;
 
 /// Parse source as a Script of a realm with `options`. Always returns a
