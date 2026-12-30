@@ -138,8 +138,10 @@ pub fn read_form_attrs(dom: &EcsDom, form_entity: Entity) -> FormAttrs {
 ///   value as the result. **Returns `None`** when the form has no
 ///   ancestor `<dialog>` (step 11.1 silent return — the sole `None`).
 /// - otherwise (steps 12+): returns [`FormSubmission::Navigate`] with the
-///   collected entry list, the submitter's `formaction` override (if a
-///   non-empty submit-button `formaction`), and the normalized method.
+///   collected entry list, the action (§attr-fs-action: a submit button's
+///   `formaction` if it has one, even an empty one, else the form's `action`)
+///   and the normalized method. An empty action names the document's URL
+///   (step 13), which the caller supplies.
 ///
 /// HTML §4.10.22.3 step 7 passes the submitter to entry-list construction.
 /// Section 4.10.22.4 step 5.1 skips buttons other than the submitter.
@@ -193,11 +195,8 @@ pub fn build_form_submission(
         }
     }
 
-    // §4.10.22.3 step 12 (action) with the submit button's `formaction`
-    // override (a non-empty `formaction` on a submit-button submitter
-    // wins over the form's `action`).
+    // §4.10.22.3 step 12.
     let action = submit_button_attr(dom, submitter, "formaction")
-        .filter(|fa| !fa.is_empty())
         .map_or(attrs.action, |v| v.to_scalar().into_owned());
 
     Some(FormSubmission::Navigate {

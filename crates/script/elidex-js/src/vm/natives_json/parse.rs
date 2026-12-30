@@ -211,10 +211,20 @@ impl<'a> JsonParser<'a> {
         Ok(val)
     }
 
-    fn parse_string(&mut self, ctx: &mut NativeContext<'_>) -> Result<JsValue, VmError> {
+    fn intern_string(
+        &mut self,
+        ctx: &mut NativeContext<'_>,
+    ) -> Result<super::super::value::StringId, VmError> {
         let units = self.parse_string_u16()?;
         let id = ctx.intern_utf16(&units);
-        Ok(JsValue::String(id))
+        if !units.is_empty() && id == ctx.vm.well_known.empty {
+            return Err(VmError::range_error("JSON string exceeds capacity"));
+        }
+        Ok(id)
+    }
+
+    fn parse_string(&mut self, ctx: &mut NativeContext<'_>) -> Result<JsValue, VmError> {
+        self.intern_string(ctx).map(JsValue::String)
     }
 
     fn parse_number(&mut self) -> Result<JsValue, VmError> {
@@ -350,8 +360,7 @@ impl<'a> JsonParser<'a> {
             if self.peek() != Some(b'"') {
                 return Err(self.err("expected string key"));
             }
-            let key_units = self.parse_string_u16()?;
-            let key_sid = ctx.intern_utf16(&key_units);
+            let key_sid = self.intern_string(ctx)?;
 
             self.skip_ws();
             self.expect(b':')?;

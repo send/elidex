@@ -64,7 +64,6 @@ fn compat_extra_ua_and_hints_combined() {
 
 #[test]
 fn compat_hint_loses_to_author_selector() {
-    // Hint (author origin, specificity (0,0,0)) should lose to author rule.
     let (mut dom, _root, _html, body) = build_simple_dom();
     let div = dom.create_element_ownerless_fixture("div", Attributes::default());
     dom.append_child(body, div);

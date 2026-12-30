@@ -206,6 +206,30 @@ fn dedicated_worker_fetch_uses_script_directory_and_settings_origin() {
     np.shutdown();
 }
 
+#[cfg(feature = "compat-webapi")]
+#[test]
+fn xhr_data_worker_has_an_opaque_origin() {
+    let (local, origin) = server();
+    let np = test_network();
+    let page = Url::parse(&format!("{origin}/page")).unwrap();
+    np.cookie_jar()
+        .set_cookie_from_script(&page, "worker=yes; Path=/");
+    with_main_vm(|vm| {
+        vm.inner.navigation.current_url = page;
+        vm.install_network_handle(Rc::new(np.create_renderer_handle()));
+        vm.eval(&format!(r#"globalThis.got=null;
+            globalThis.w=new Worker("data:text/javascript,let x=new XMLHttpRequest();x.onerror=()=>postMessage(self.origin);x.open('GET','{origin}/absolute');x.send()");
+            w.onerror=()=>globalThis.got='error';w.onmessage=e=>{{globalThis.got=e.data}};"#)).unwrap();
+        let (stream, headers) = receive_for(vm, &local, "GET /absolute");
+        respond(stream, "ok");
+        assert!(headers.iter().any(|s| s == "origin: null"), "{headers:?}");
+        assert!(!headers.iter().any(|s| s.starts_with("cookie:")));
+        assert_eq!(reply(vm), "null");
+        vm.eval("w.terminate()").unwrap();
+    });
+    np.shutdown();
+}
+
 #[test]
 fn termination_during_script_fetch_precedes_first_evaluation() {
     for terminate in [false, true] {

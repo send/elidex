@@ -481,9 +481,10 @@ pub struct StyleInputs<'a> {
     /// Additional UA-origin stylesheets (e.g. legacy tag rules).
     pub extra_ua_sheets: &'a [&'a Stylesheet],
     /// Per-entity function producing presentational hint declarations
-    /// (e.g. HTML `bgcolor`, `width` attributes → CSS declarations). These participate
-    /// in the cascade at author-origin, specificity (0,0,0), ordered before all author
-    /// rules.
+    /// (e.g. HTML `bgcolor`, `width` attributes → CSS declarations). Normal hints rank
+    /// between normal UA and author declarations (CSS Cascade 5 §§6.1, 6.5).
+    /// Custom important declarations retain author-important precedence with
+    /// zero specificity, before stylesheet rules in source order.
     pub hint_generator: &'a dyn Fn(Entity, &EcsDom) -> Vec<Declaration>,
     pub viewport: Size,
     pub media: MediaEnvironment,
