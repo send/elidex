@@ -31,6 +31,7 @@ fn ok_response(url: &str) -> NetResponse {
         encoded_size: None,
         status_message: std::borrow::Cow::Borrowed(&[]),
         is_redirect_tainted: false,
+        checked_cors: None,
     }
 }
 

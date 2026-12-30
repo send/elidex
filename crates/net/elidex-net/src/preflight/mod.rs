@@ -119,10 +119,7 @@ pub fn requires_preflight(request: &Request) -> bool {
     if !is_cors_safelisted_method(&request.method) {
         return true;
     }
-    request
-        .headers
-        .iter()
-        .any(|(name, value)| is_non_safelisted_author_header(name, value))
+    !unsafe_names(&request.headers).is_empty()
 }
 
 /// Same-origin check between `request.origin` and
@@ -146,25 +143,8 @@ pub fn is_cors_safelisted_method(method: &str) -> bool {
     matches!(method, "GET" | "HEAD" | "POST")
 }
 
-/// Header names that the broker / VM-side fetch path auto-injects
-/// (NOT author-controllable per WHATWG Fetch §2.2.2 forbidden-
-/// request-header list + the broker's Origin / Referer attachments in
-/// `crates/script/elidex-js/src/vm/host/fetch/dispatch.rs::attach_default_origin`
-/// / `::attach_default_referer`).
-///
-/// These headers MUST be excluded from:
-/// - the §4.4 step 4.1 preflight detection ([`requires_preflight`])
-/// - the `Access-Control-Request-Headers` enumeration
-///   (the per-request `collect_acrh_value` helper inside [`builder`])
-/// - the `Access-Control-Allow-Headers` validation
-///   (the `headers_must_be_allowed` helper inside [`validator`])
-/// - the [`PreflightCacheKey`] header set
-///
-/// Otherwise a normal cross-origin `fetch()` would be classified
-/// as non-simple (because `request.headers` carries `Origin` /
-/// `Referer`), force a preflight, and require servers to list
-/// `origin` / `referer` in `Access-Control-Allow-Headers` —
-/// neither of which is spec-compliant.
+/// Non-author headers already attached at preflight time (Fetch §2.2.2).
+/// The transport adds its default User-Agent only after preflight.
 pub fn is_broker_injected_header(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
     matches!(
@@ -178,49 +158,34 @@ pub fn is_broker_injected_header(name: &str) -> bool {
             | "transfer-encoding"
             | "upgrade"
             | "accept-encoding"
-            | "user-agent"
             | "cookie"
     )
 }
 
-/// "Author-specified non-safelisted-request-header" predicate: the
-/// header participates in the §4.4 step 4.1 preflight decision iff
-/// it is both (a) author-controlled (not [`is_broker_injected_header`])
-/// AND (b) not [`is_cors_safelisted_request_header`].
-pub(super) fn is_non_safelisted_author_header(name: &str, value: &str) -> bool {
-    !is_broker_injected_header(name) && !is_cors_safelisted_request_header(name, value)
+/// Fetch §2.2.2, CORS-unsafe request-header names. Count each value
+/// before deduplicating names, including repeated fields.
+fn unsafe_names(headers: &[(String, String)]) -> std::collections::BTreeSet<String> {
+    let mut names = std::collections::BTreeSet::new();
+    let mut candidates = std::collections::BTreeSet::new();
+    let mut bytes = 0;
+    for (name, value) in headers {
+        if is_broker_injected_header(name) {
+            continue;
+        }
+        if is_cors_safelisted_request_header(name, value) {
+            bytes += value.len();
+            candidates.insert(name.to_ascii_lowercase());
+        } else {
+            names.insert(name.to_ascii_lowercase());
+        }
+    }
+    if bytes > 1024 {
+        names.append(&mut candidates);
+    }
+    names
 }
 
-/// CORS-safelisted-request-header check (WHATWG Fetch §2.2.2).
-///
-/// A header is safelisted iff:
-/// - name (case-insensitive) is in `{Accept, Accept-Language,
-///   Content-Language, Content-Type, Range, Save-Data}` AND
-/// - the **value** matches the per-name shape constraints below.
-///
-/// Special cases:
-/// - `Authorization` is **always non-safelisted** (§2.2.2 — not a
-///   name in the CORS-safelisted-request-header switch, so it falls
-///   to the default `false`) regardless of value — it triggers
-///   preflight.
-/// - `Content-Type` value must (a) contain only safe bytes (no
-///   CORS-unsafe-request-header-byte such as `:` outside MIME
-///   delimiters — Copilot R6) AND (b) parse to one of three
-///   MIME types (`application/x-www-form-urlencoded`,
-///   `multipart/form-data`, `text/plain`); other values trigger
-///   preflight.
-/// - `Range` value must match `bytes=N-` or `bytes=N-M` form.
-/// - `Accept` / `Accept-Language` / `Content-Language` /
-///   `Save-Data` values must contain only the §2.2.2 byte set
-///   (subset of ASCII excluding CORS-unsafe-request-header-byte).
-///
-/// **Note**: this function answers the per-header §2.2.2 question
-/// in isolation; callers that need the "is this header an
-/// author-specified non-safelisted header (so it counts toward
-/// preflight)" question should compose with [`is_broker_injected_header`]
-/// (e.g. `!is_broker_injected_header(name) && !is_cors_safelisted_request_header(name, value)`)
-/// to additionally filter out auto-injected headers like `Origin` /
-/// `Referer`.
+/// Fetch §2.2.2, CORS-safelisted request-header (one field).
 pub fn is_cors_safelisted_request_header(name: &str, value: &str) -> bool {
     let lower = name.to_ascii_lowercase();
     if lower == "authorization" {
@@ -230,9 +195,10 @@ pub fn is_cors_safelisted_request_header(name: &str, value: &str) -> bool {
         return false;
     }
     match lower.as_str() {
-        "accept" | "accept-language" | "content-language" | "save-data" => {
-            value.bytes().all(is_cors_unsafe_request_header_byte_safe)
-        }
+        "accept" => value.bytes().all(is_cors_unsafe_request_header_byte_safe),
+        "accept-language" | "content-language" => value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b" *,-.;=".contains(&b)),
         "content-type" => {
             value.bytes().all(is_cors_unsafe_request_header_byte_safe)
                 && is_safelisted_content_type(value)
@@ -295,23 +261,24 @@ fn is_safelisted_range(value: &str) -> bool {
     let Some(rest) = value.strip_prefix("bytes=") else {
         return false;
     };
-    let mut parts = rest.splitn(2, '-');
-    let Some(first) = parts.next() else {
+    let Some((first, second)) = rest.split_once('-') else {
         return false;
     };
-    let Some(second) = parts.next() else {
-        return false;
-    };
-    if first.is_empty() {
-        return false;
-    }
-    if !first.bytes().all(|b| b.is_ascii_digit()) {
+    if first.is_empty()
+        || !first
+            .bytes()
+            .chain(second.bytes())
+            .all(|b| b.is_ascii_digit())
+    {
         return false;
     }
     if second.is_empty() {
         return true;
     }
-    second.bytes().all(|b| b.is_ascii_digit())
+    // Compare decimal integers without imposing a machine-word limit.
+    let start = first.trim_start_matches('0');
+    let end = second.trim_start_matches('0');
+    (start.len(), start) <= (end.len(), end)
 }
 
 /// Run the CORS preflight stage for `request` against `transport`,
@@ -324,53 +291,53 @@ fn is_safelisted_range(value: &str) -> bool {
 /// returns [`NetErrorKind::CorsBlocked`].  On a successful return
 /// the caller is free to dispatch the actual request.
 ///
-/// Shared by [`crate::NetClient::send`] (initial preflight) and
-/// the broker's redirect loop (re-issued preflight on a
-/// cross-origin redirect target — WHATWG Fetch §4.4 step 14).
-/// The free-function form lets both call sites share the cache +
-/// validation logic without coupling to `NetClient`.
 pub async fn run_preflight(
     transport: &HttpTransport,
     cache: &PreflightCache,
     request: &Request,
     cancel: Option<&crate::CancelHandle>,
 ) -> Result<(), NetError> {
-    run_preflight_with_wire_mode(transport, cache, request, request.credentials, cancel, None).await
+    run_preflight_with_wire_mode(
+        transport,
+        Some(cache),
+        request,
+        request.credentials,
+        cancel,
+        None,
+    )
+    .await
 }
 
 /// Validate with the original credentials mode (Fetch §4.8 and §4.10).
 /// Elidex also limits cache reuse and insertion to the wire mode.
 pub(crate) async fn run_preflight_with_wire_mode(
     transport: &HttpTransport,
-    cache: &PreflightCache,
+    cache: Option<&PreflightCache>,
     request: &Request,
     wire_credentials: crate::CredentialsMode,
     cancel: Option<&crate::CancelHandle>,
     image: Option<&mut crate::pool::WaitBudget>,
 ) -> Result<(), NetError> {
     let Some(key) = PreflightCacheKey::from_request(request) else {
-        // `run_preflight` is only entered after `requires_preflight`
-        // returned true, which already requires `mode = Cors` plus
-        // a populated `request.origin`.  Reaching here without an
-        // origin means the cors-mode entry guard upstream let a
-        // misconfigured request through — fail closed rather than
-        // silently bypass §4.8 (Copilot R2 PR #134).
         return Err(NetError::new(
             NetErrorKind::CorsBlocked,
             "preflight: cors-mode request reached preflight stage without origin context",
         ));
     };
+    if is_cors_safelisted_method(&request.method) && key.header_set.is_empty() {
+        return Ok(());
+    }
     // The key matches the method and unsafe header names. The original
     // credentials mode can still differ from the wire mode after a redirect.
     // A mismatch requires a fresh preflight (Fetch §4.4 step 4.1 and §4.9).
     if cache
-        .lookup(&key)
+        .and_then(|cache| cache.lookup(&key))
         .filter(|entry| entry.matches_credentials(wire_credentials))
-        .is_some_and(|entry| validate_actual_against_allowance(request, &entry).is_ok())
+        .is_some_and(|entry| validator::check_allowance(request, &entry, &key.header_set).is_ok())
     {
         return Ok(());
     }
-    let preflight_req = build_preflight_request(request);
+    let preflight_req = builder::build_with_names(request, &key.header_set);
     let include = crate::include_credentials(
         preflight_req.credentials,
         preflight_req.origin.as_ref(),
@@ -380,9 +347,11 @@ pub(crate) async fn run_preflight_with_wire_mode(
     let preflight_resp = transport
         .send_timed(&preflight_req, cancel, include, image)
         .await?;
-    let mut allowance = validate_preflight_response(request, &preflight_resp)?;
+    let mut allowance = validator::validate_with_names(request, &preflight_resp, &key.header_set)?;
     allowance.allow_credentials &= wire_credentials == crate::CredentialsMode::Include;
-    cache.store(key, allowance);
+    if let Some(cache) = cache {
+        cache.store(key, allowance);
+    }
     Ok(())
 }
 
@@ -699,36 +668,49 @@ mod tests {
         ));
     }
 
-    /// Regression for Copilot R6 finding 2: elidex safelists
-    /// `Save-Data` as an extension — the §2.2.2 CORS-safelisted-
-    /// request-header switch itself lists only Accept / Accept-
-    /// Language / Content-Language / Content-Type / Range (Save-Data
-    /// was formerly deferred as SP-CORS-4 in PR-spec-polish; closed
-    /// inline during R6).  Values must pass the same byte-check as
-    /// `Accept` etc.
     #[test]
-    fn safelisted_save_data_on() {
-        assert!(is_cors_safelisted_request_header("Save-Data", "on"));
-    }
-
-    #[test]
-    fn safelisted_save_data_rejects_unsafe_byte() {
-        assert!(!is_cors_safelisted_request_header(
-            "Save-Data",
-            "on:malicious"
+    fn author_fields_follow_the_safelist() {
+        for (name, value) in [
+            ("Save-Data", "on"),
+            ("User-Agent", "agent"),
+            ("Accept-Language", "en_US"),
+            ("Content-Language", "ja/JP"),
+            ("Range", "bytes=11-010"),
+        ] {
+            assert!(
+                requires_preflight(&req_with(
+                    "GET",
+                    "https://api.other.com/",
+                    "https://example.com/",
+                    vec![(name.into(), value.into())]
+                )),
+                "{name}"
+            );
+        }
+        assert!(is_safelisted_range("bytes=0009-10"));
+        assert!(is_safelisted_range(
+            "bytes=99999999999999999999-100000000000000000000"
+        ));
+        assert!(is_cors_safelisted_request_header(
+            "Accept-Language",
+            "en-US, *;q=0.5"
         ));
     }
 
-    /// Sentinel: a Save-Data header alone does NOT trigger
-    /// preflight on a cross-origin simple request.
     #[test]
-    fn requires_preflight_save_data_only_returns_false() {
-        let r = req_with(
+    fn repeated_values_count_toward_the_safelist_limit() {
+        let mut r = req_with(
             "GET",
             "https://api.other.com/",
             "https://example.com/",
-            vec![("Save-Data".into(), "on".into())],
+            vec![("Accept".into(), "a".repeat(128)); 8],
         );
         assert!(!requires_preflight(&r));
+        r.headers.push(("Content-Language".into(), "x".into()));
+        assert!(requires_preflight(&r));
+        assert!(build_preflight_request(&r).headers.contains(&(
+            "Access-Control-Request-Headers".into(),
+            "accept,content-language".into()
+        )));
     }
 }

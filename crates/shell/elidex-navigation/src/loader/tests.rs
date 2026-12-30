@@ -15,6 +15,7 @@ fn fetch_redirect_steps_document_status() {
         encoded_size: None,
         status_message: std::borrow::Cow::Borrowed(&[]),
         is_redirect_tainted: false,
+        checked_cors: None,
     };
     let handle = NetworkHandle::mock_with_responses(vec![(url.clone(), Ok(response))]);
     let accepted = receive_document(&url, None, &handle)
@@ -304,6 +305,7 @@ fn mime_record_document(content_type: &str, body: &'static [u8]) {
         encoded_size: None,
         status_message: std::borrow::Cow::Borrowed(&[]),
         is_redirect_tainted: false,
+        checked_cors: None,
     };
     let handle = NetworkHandle::mock_with_responses(vec![(url.clone(), Ok(response))]);
     let accepted = receive_document(&url, None, &handle)

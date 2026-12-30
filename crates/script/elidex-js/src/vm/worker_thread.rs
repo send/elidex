@@ -389,6 +389,7 @@ fn fetch_redirect_steps_worker_status() {
         encoded_size: None,
         status_message: std::borrow::Cow::Borrowed(&[]),
         is_redirect_tainted: false,
+        checked_cors: None,
     };
     let handle = NetworkHandle::mock_with_responses(vec![(url.clone(), Ok(response))]);
     assert!(obtain_worker_source(

@@ -522,7 +522,7 @@ fn fetch_url(
         return Ok((
             elidex_net::data_url::response(&resolved)?,
             resolved,
-            elidex_net::RequestMode::NoCors,
+            request.mode,
         ));
     }
     let mode = request.mode;
@@ -568,11 +568,11 @@ fn resolve_and_fetch_text(
 ) -> Result<FetchedText, LoadError> {
     let (response, request_url, mode) = match destination {
         TextDestination::Style => resolve_and_fetch(base, href, network_handle)?,
-        TextDestination::Script(options, _) => {
+        TextDestination::Script(options, origin) => {
             let url = options
                 .resolve(base, href)
                 .map_err(|e| LoadError::InvalidUrl(e.to_string()))?;
-            fetch_url(options.request(url), network_handle)?
+            fetch_url(options.request(url, origin), network_handle)?
         }
     };
     // HTML §8.1.4.2 fetch a classic script, step 5.2, and §4.2.4.3

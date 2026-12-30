@@ -4,21 +4,20 @@
 //! Request shape, layering `init.*` overrides on top of either a
 //! source [`elidex_net::Request`] instance or a URL string.
 //! Auto-attaches the WHATWG-mandated `Origin` and `Referer`
-//! headers; injects the `init.cache` mode's spec
-//! `Cache-Control` / `Pragma` defaults.
+//! headers. The transport adds cache defaults after preflight.
 
 use bytes::Bytes;
 use elidex_plugin::SecurityOrigin;
 use url::Url;
 
 use super::super::super::value::{NativeContext, VmError};
-use super::super::request_response::{PreparedRequest, RequestCache, RequestMode};
+use super::super::request_response::{PreparedRequest, RequestMode};
 
 /// Translate the result of Fetch §5.4 into a broker request.
 pub(super) fn build_net_request(
     ctx: &NativeContext<'_>,
     prepared: PreparedRequest,
-) -> Result<(elidex_net::Request, super::super::cors::FetchCorsMeta), VmError> {
+) -> Result<(elidex_net::Request, elidex_net::cors::FetchCorsMeta), VmError> {
     let PreparedRequest {
         url,
         method,
@@ -31,11 +30,10 @@ pub(super) fn build_net_request(
         ..
     } = prepared;
     let method = ctx.vm.strings.get_utf8(method);
-    let mut headers = headers
+    let headers = headers
         .into_iter()
         .map(|(n, v)| (ctx.vm.strings.get_utf8(n), ctx.vm.strings.get_utf8(v)))
         .collect();
-    apply_cache_mode_headers(&mut headers, cache);
     let request = elidex_net::Request {
         method,
         url,
@@ -43,6 +41,7 @@ pub(super) fn build_net_request(
         body: body.map(Bytes::from).unwrap_or_default(),
         origin: None,
         redirect,
+        cache,
         credentials,
         mode,
     };
@@ -53,13 +52,13 @@ pub(super) fn build_net_request(
 pub(in crate::vm::host) fn prepare_delivery(
     ctx: &NativeContext<'_>,
     mut request: elidex_net::Request,
-) -> Result<(elidex_net::Request, super::super::cors::FetchCorsMeta), VmError> {
+) -> Result<(elidex_net::Request, elidex_net::cors::FetchCorsMeta), VmError> {
     // #11-http-authentication-missing. Keep userinfo out of network records and replies.
     elidex_net::strip_url_credentials(&mut request.url);
     let doc_origin = fetch_request_origin(ctx);
     reject_same_origin_cross_origin(&doc_origin, &request.url, request.mode)?;
     request.origin = Some(doc_origin);
-    let cors_meta = super::super::cors::FetchCorsMeta {
+    let cors_meta = elidex_net::cors::FetchCorsMeta {
         request_url: request.url.clone(),
         request_origin: request.origin.clone(),
         request_mode: request.mode,
@@ -76,7 +75,7 @@ pub(in crate::vm::host) fn prepare_delivery(
 pub(in crate::vm::host) fn submit(
     vm: &mut super::VmInner,
     request: elidex_net::Request,
-    meta: super::super::cors::FetchCorsMeta,
+    meta: elidex_net::cors::FetchCorsMeta,
     destination: super::FetchDestination,
 ) -> elidex_net::broker::FetchId {
     let id = vm.submission_client().fetch_async(request);
@@ -151,52 +150,6 @@ fn reject_same_origin_cross_origin(
 /// it always yields `Some` (the caller wraps this value).
 fn fetch_request_origin(ctx: &NativeContext<'_>) -> SecurityOrigin {
     ctx.vm.document_origin()
-}
-
-/// Inject the spec-prescribed `Cache-Control` / `Pragma`
-/// headers based on `init.cache` (WHATWG Fetch §5.3 step 30
-/// onward).  Existing user-set entries are left untouched —
-/// per spec the cache-mode injection only fires when the same
-/// header is not already present, mirroring the
-/// `Content-Type` default path.
-///
-/// - `Default`: no-op.
-/// - `NoStore`: append `Cache-Control: no-store`.
-/// - `Reload`: append `Cache-Control: no-cache` + `Pragma:
-///   no-cache` (Fetch HTTP-network-or-cache fetch step 8.18, which
-///   covers `no-store` too; the `NoStore` arm above differs).
-/// - `NoCache`: append `Cache-Control: max-age=0` (forces
-///   server validation).
-/// - `ForceCache` / `OnlyIfCached`: documented gap.  These
-///   modes require an HTTP cache layer that isn't yet
-///   implemented in elidex-net; the broker treats them as
-///   `Default`.  Future work: wire to a dedicated
-///   `PR-http-cache` slot once a cache backend lands.
-fn apply_cache_mode_headers(headers: &mut Vec<(String, String)>, cache: RequestCache) {
-    let already_set = |needle: &str, hs: &[(String, String)]| {
-        hs.iter().any(|(name, _)| name.eq_ignore_ascii_case(needle))
-    };
-    match cache {
-        RequestCache::Default | RequestCache::ForceCache | RequestCache::OnlyIfCached => {}
-        RequestCache::NoStore => {
-            if !already_set("cache-control", headers) {
-                headers.push(("Cache-Control".to_string(), "no-store".to_string()));
-            }
-        }
-        RequestCache::Reload => {
-            if !already_set("cache-control", headers) {
-                headers.push(("Cache-Control".to_string(), "no-cache".to_string()));
-            }
-            if !already_set("pragma", headers) {
-                headers.push(("Pragma".to_string(), "no-cache".to_string()));
-            }
-        }
-        RequestCache::NoCache => {
-            if !already_set("cache-control", headers) {
-                headers.push(("Cache-Control".to_string(), "max-age=0".to_string()));
-            }
-        }
-    }
 }
 
 /// Attach the `Origin` header for cross-origin `fetch()` requests
