@@ -5,7 +5,7 @@
 //! rules before connecting.
 
 use crate::error::{NetError, NetErrorKind};
-use crate::preflight::{run_preflight_with_wire_mode, PreflightCache};
+use crate::preflight::run_preflight_timed;
 use crate::transport::HttpTransport;
 use crate::{CredentialsMode, RedirectMode, Request, RequestMode, Response};
 use bytes::Bytes;
@@ -117,8 +117,7 @@ async fn send_hop(
 ///   callers can construct an `OpaqueRedirect`-typed Response
 ///   (WHATWG Fetch §4.4).
 ///
-/// Fetch §4.5 resumes fetching at the new URL. The preflight cache
-/// is required for redirected requests that need Fetch §4.8.
+/// Fetch §4.5 resumes fetching at the new URL, including any required preflight.
 ///
 /// The second tuple element is the wire mode for cookie storage.
 /// Elidex limits Include to SameOrigin after a cross-origin CORS hop.
@@ -132,7 +131,6 @@ pub async fn follow_redirects(
     transport: &HttpTransport,
     request: Request,
     max_redirects: u32,
-    preflight_cache: Option<&PreflightCache>,
     cancel: Option<&crate::CancelHandle>,
     allow_credentials: bool,
 ) -> Result<(Response, CredentialsMode), NetError> {
@@ -140,7 +138,6 @@ pub async fn follow_redirects(
         transport,
         request,
         max_redirects,
-        preflight_cache,
         cancel,
         allow_credentials,
         None,
@@ -154,7 +151,6 @@ pub(crate) async fn follow_timed(
     transport: &HttpTransport,
     mut request: Request,
     max_redirects: u32,
-    preflight_cache: Option<&PreflightCache>,
     cancel: Option<&crate::CancelHandle>,
     allow_credentials: bool,
     mut image: Option<&mut crate::pool::WaitBudget>,
@@ -172,15 +168,7 @@ pub(crate) async fn follow_timed(
 
     let mut response = loop {
         state.attach(&mut request);
-        preflight_hop(
-            transport,
-            &request,
-            &state,
-            preflight_cache,
-            cancel,
-            image.as_deref_mut(),
-        )
-        .await?;
+        preflight_hop(transport, &request, &state, cancel, image.as_deref_mut()).await?;
         let response = send_hop(
             transport,
             &request,
@@ -255,15 +243,12 @@ async fn preflight_hop(
     transport: &HttpTransport,
     request: &Request,
     state: &CorsState,
-    cache: Option<&PreflightCache>,
     cancel: Option<&crate::CancelHandle>,
     image: Option<&mut crate::pool::WaitBudget>,
 ) -> Result<(), NetError> {
     if !state.cors {
         return Ok(());
     }
-    // The current cache key cannot represent redirect-taint (Fetch §4.9).
-    let cache = cache.filter(|_| !state.redirect_tainted);
     let probe;
     let actual = if state.redirect_tainted || state.credentials != request.credentials {
         probe = Request {
@@ -275,7 +260,7 @@ async fn preflight_hop(
     } else {
         request
     };
-    run_preflight_with_wire_mode(transport, cache, actual, request.credentials, cancel, image).await
+    run_preflight_timed(transport, actual, cancel, image).await
 }
 
 fn check_next_hop(
@@ -497,7 +482,7 @@ mod tests {
             ..Default::default()
         };
 
-        let (response, _) = follow_redirects(&transport, request, 20, None, None, true)
+        let (response, _) = follow_redirects(&transport, request, 20, None, true)
             .await
             .unwrap();
         assert_eq!(response.status, 200);
@@ -542,7 +527,7 @@ mod tests {
             ..Default::default()
         };
 
-        let result = follow_redirects(&transport, request, 20, None, None, true).await;
+        let result = follow_redirects(&transport, request, 20, None, true).await;
         assert!(result.is_err());
     }
 
@@ -609,7 +594,7 @@ mod tests {
             ..Default::default()
         };
 
-        let (response, _) = follow_redirects(&transport, request, 20, None, None, true)
+        let (response, _) = follow_redirects(&transport, request, 20, None, true)
             .await
             .unwrap();
         assert_eq!(response.status, 200);
@@ -708,7 +693,7 @@ mod tests {
             let reply = format!("HTTP/1.1 302 Found\r\n{fields}Content-Length: 0\r\n\r\n");
             let port = spawn_one_shot(reply.as_bytes()).await;
             let request = get_request(&format!("http://127.0.0.1:{port}/"));
-            let error = follow_redirects(&transport, request, 0, None, None, true)
+            let error = follow_redirects(&transport, request, 0, None, true)
                 .await
                 .unwrap_err();
             assert_eq!(error.kind, expected, "{fields}");
@@ -730,7 +715,7 @@ mod tests {
             let mut request = get_request(&format!("http://127.0.0.1:{port}/"));
             request.redirect = mode;
             let url = request.url.clone();
-            let result = follow_redirects(&transport, request, 0, None, None, true).await;
+            let result = follow_redirects(&transport, request, 0, None, true).await;
             if mode == RedirectMode::Error {
                 assert_eq!(result.unwrap_err().kind, NetErrorKind::BadRedirect);
             } else {
@@ -757,7 +742,7 @@ mod tests {
             let mut request = get_request(&format!("http://127.0.0.1:{port}/"));
             request.mode = RequestMode::Cors;
             request.origin = Some(elidex_plugin::SecurityOrigin::from_url(&request.url));
-            let error = follow_redirects(&transport, request, 0, None, None, true).await.unwrap_err();
+            let error = follow_redirects(&transport, request, 0, None, true).await.unwrap_err();
             assert_eq!(error.kind, expected);
         }
     }
@@ -781,7 +766,7 @@ mod tests {
             redirect: RedirectMode::Error,
             ..Default::default()
         };
-        let err = follow_redirects(&transport, request, 20, None, None, true)
+        let err = follow_redirects(&transport, request, 20, None, true)
             .await
             .unwrap_err();
         assert_eq!(err.kind, NetErrorKind::BadRedirect);
@@ -806,7 +791,7 @@ mod tests {
             redirect: RedirectMode::Manual,
             ..Default::default()
         };
-        let (response, _) = follow_redirects(&transport, request, 20, None, None, true)
+        let (response, _) = follow_redirects(&transport, request, 20, None, true)
             .await
             .unwrap();
         assert_eq!(response.status, 302);
@@ -898,7 +883,7 @@ mod tests {
             ..Default::default()
         });
         let request = get_request(&format!("http://127.0.0.1:{port}{start_path}"));
-        let (response, _) = follow_redirects(&transport, request, 20, None, None, true)
+        let (response, _) = follow_redirects(&transport, request, 20, None, true)
             .await
             .unwrap();
         let lines = recorded

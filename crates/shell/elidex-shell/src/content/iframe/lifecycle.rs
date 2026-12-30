@@ -298,6 +298,7 @@ fn try_load_iframe_entity(
     // What this document hands to the navigation, read once as it starts: the
     // unload of the frame's old document comes later, when there is a new one.
     let creator_base_url = state.pipeline.api_base_url();
+    let initiator_csp_list = csp_list(&state.pipeline);
 
     // A target can be selected before the turn's reconciliation pass.
     if state
@@ -316,7 +317,13 @@ fn try_load_iframe_entity(
     let parent_origin = state.pipeline.runtime.origin();
     if state.iframes.get(entity).is_none() {
         // HTML §4.8.5 creates an initial blank before processing src/srcdoc.
-        let ctx = build_load_context(state, entity, &parent_origin, creator_base_url.clone());
+        let ctx = build_load_context(
+            state,
+            entity,
+            &parent_origin,
+            creator_base_url.clone(),
+            initiator_csp_list.clone(),
+        );
         if matches!(request, FrameLoad::Attributes) && matches!(source, IframeSource::Blank(_)) {
             if let Some(initial) = load_iframe(source, &data, &ctx).and_then(|publish| publish()) {
                 register_iframe_entry(state, entity, &data, initial, FrameLoadEvent::Now);
@@ -356,7 +363,13 @@ fn try_load_iframe_entity(
         // This is outside an update, and script can have changed the box of the frame.
         state.pipeline.refresh_layout(LayoutEntry::capture());
     }
-    let ctx = build_load_context(state, entity, &parent_origin, creator_base_url);
+    let ctx = build_load_context(
+        state,
+        entity,
+        &parent_origin,
+        creator_base_url,
+        initiator_csp_list,
+    );
     let publish = load_iframe(source, &data, &ctx);
     finish_load(state, entity, navigable, &data, publish);
 }
@@ -521,6 +534,18 @@ pub(in crate::content) fn navigate_iframe(
 // Internal helpers
 // ---------------------------------------------------------------------------
 
+/// A copy of the CSP list of the document of `pipeline`.
+fn csp_list(pipeline: &crate::PipelineResult) -> elidex_plugin::CspList {
+    pipeline
+        .dom
+        .world()
+        .get::<&elidex_ecs::DocumentCspList>(pipeline.document)
+        .map_or_else(
+            |_| elidex_plugin::CspList::new(pipeline.runtime.origin()),
+            |list| list.0.clone(),
+        )
+}
+
 /// Build an `IframeLoadContext` from `ContentState`.
 ///
 /// The returned context borrows the `parent_origin` reference, so the caller
@@ -534,6 +559,7 @@ fn build_load_context<'a>(
     entity: Entity,
     parent_origin: &'a elidex_plugin::SecurityOrigin,
     creator_base_url: url::Url,
+    initiator_csp_list: elidex_plugin::CspList,
 ) -> IframeLoadContext<'a> {
     // `iframe_depth` converges to the engine-agnostic `HostDriver` trait; the
     // cookie jar is threaded from the shell-owned `PipelineResult::cookie_jar`
@@ -558,6 +584,8 @@ fn build_load_context<'a>(
         parent_origin,
         parent_referrer_source,
         creator_base_url,
+        initiator_csp_list,
+        parent_csp_list: csp_list(&state.pipeline),
         top_level_creation_url,
         font_db: state.pipeline.font_db.clone(),
         network_handle: state.pipeline.network_handle.clone(),
@@ -633,7 +661,13 @@ fn register_iframe_entry(
             return;
         }
         let origin = state.pipeline.runtime.origin();
-        let ctx = build_load_context(state, entity, &origin, state.pipeline.api_base_url());
+        let ctx = build_load_context(
+            state,
+            entity,
+            &origin,
+            state.pipeline.api_base_url(),
+            csp_list(&state.pipeline),
+        );
         let mut replacement = super::load::start_failure(data, &ctx);
         replacement.navigable = Some(id);
         register_iframe_entry(state, entity, data, replacement, load_event);

@@ -395,7 +395,7 @@ rule to its own PR; the parent's `:1377-1380` exception covers only IBP-layout a
 - **J6 Snapshot at call** — HEAD for the aux-nav verdict; the popup set from **N8**. (Resolving the *target* at the call is
   target selection — D-e, the slot's.)
 - **J7 Union in restriction form** — from **N2a**.
-- **J8 One CSP parser** — from **N3** (frame-ancestors); F19 and the CSP-derived flags from **N6**. From **N6** the
+- **J8 One CSP parser** — the parser and F19's home come with PR e-min of `docs/plans/2026-12-document-base-url-umbrella.md`, which also puts `frame-ancestors` on the shared matcher; the `frame_ancestors_check` steps, and `frame-ancestors` on the parser, from **N3**; the CSP-derived flags from **N6**. From **N6** the
   frame-ancestors check (CSP3 §6.4.2.1) and the X-Frame-Options fallback run at the **response** stage, on the response's
   headers, before the body is parsed or any subresource is fetched — the same point the CSP-derived flags are computed
   (J4×J8). HEAD checks after `load_document` returns (`iframe/load.rs:122-125`), by which time the loader has parsed the
@@ -522,7 +522,7 @@ clause false; the settings clause is always evaluated (D8).
   `Embedder { iframe_set, embedder_document_set } | Popup(set)`.
 - **`NavigableRelation`** (N2b) — *Home/kind*: `elidex-script-session::navigation`; one derivation function over the
   source's depth (unknown → restrictive, for `_top`/`_parent` only; D-a).
-- **F19** (N3 parse, N6 stamp) — *Home/kind*: `DocumentCspList(CspList)` in `components.rs`; `CspList` and
+- **F19** (parse, stamp and clones: PR e-min of the base-URL program; history: N6) — *Home/kind*: `DocumentCspList(CspList)` in `components.rs`; `CspList` and
   `csp::frame_ancestors_check` (NEW) in `elidex-plugin::csp`; writers per J11 and D-h.
 - **Origin** (N6) — *Home/kind*: `determine_origin` in `elidex-plugin::origin`; one install path in
   `run_scripts_and_finalize`. N6 also deletes the `credentialless` TODO (`pipeline.rs:282-286`) as that block collapses.
@@ -536,10 +536,10 @@ clause false; the settings clause is always evaluated (D8).
 | **N1 `IBP-sandbox-handler-gates`** | D2; the compile gate's node document through the parent's interim (D8) |
 | **N2a `IBP-sandbox-flagset`** | D1 (incl. the sandboxed navigation flag); the J14 interim stores |
 | **N2b `IBP-sandbox-nav-relation`** | D-a: `NavigableRelation`, its one derivation, the predicate (§7.4.2.4) and its callers |
-| **N3 `IBP-sandbox-csp-list`** | `elidex-plugin::csp` parse + `frame_ancestors_check`; `check_framing_allowed` marshals |
+| **N3 `IBP-sandbox-csp-list`** | `frame_ancestors_check` on the parser of `elidex-plugin::csp`, which PR e-min of the base-URL program makes; `check_framing_allowed` marshals |
 | **N4 `IBP-sandbox-f10-route`** | F10 composition in `EcsDom`, owning derivation and clause order over `ScriptingSubject` (node clause = the parent's interim, `node_document` from C0); `WorkerGlobalRoot` stamped by `bind_worker`, with the worker-kind guard it adds; the VM route (unbound → refuse); every gate routed over the `HostData` store |
 | **N5 `IBP-sandbox-stamp`** | the store flip: F9, F10r over F9, every creation entry threaded, `HostData`'s copy deleted |
-| **N6 `IBP-sandbox-csp-sandbox`** | CSP-derived flags; F19 (D-h); `determine_origin`; frame-ancestors over F19; D5 |
+| **N6 `IBP-sandbox-csp-sandbox`** | CSP-derived flags; on F19, which PR e-min of the base-URL program makes, the history part of D-h; `determine_origin`; frame-ancestors over F19; D5 |
 | **N7 `IBP-sandbox-embedder-union`** | `determine_creation_sandboxing_flags`' embedder branch |
 | **N8 `IBP-sandbox-popup`** | F18 (U1); required spawn parameter; D-e |
 | **N9 `IBP-sandbox-parser-mode`** | F11; `range/mutation.rs:632` re-pointed |
@@ -560,8 +560,8 @@ Listed (open):
 - J4/J9 with C20 (parser mode == F10's settings clause): false **from HEAD until N9** — HEAD already parses sandboxed
   documents' `<noscript>` in Normal mode; N5 only makes the invariant expressible (the creation input exists).
 - J6/J10 (popup set): absent until N8.
-- J8/J11 (F19, clones): absent until N6; frame-ancestors reads headers through N3's parser until then, and until N6 it
-  runs where HEAD runs it — after the blocked frame's subresources are fetched (equals HEAD; C36 pins the N6 order).
+- J8/J11 (F19, clones): F19 from PR e-min of the base-URL program, its history part from N6; frame-ancestors on the shared parser from N3,
+  over F19 and at the response stage from N6 (C36 pins the order).
 - J14's second interim (F10's flags argument): N4 to N5; it carries HEAD's `HostData` value.
 - D5 (script-fetch gate): absent until N6 — external scripts of sandboxed documents are fetched, not run.
 - Forms flag in `form.requestSubmit()`: absent until N5 — HEAD fires `invalid`/`submit`/`formdata` in a document without

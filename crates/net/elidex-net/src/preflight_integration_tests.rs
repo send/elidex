@@ -208,8 +208,8 @@ async fn preflight_acao_mismatch_blocks_request() {
 }
 
 // Keep the URL, origin, method and author headers identical. Only
-// credentials mode changes between the two requests (Fetch §4.9).
-async fn credential_cache_methods(
+// credentials mode changes between the two requests (Fetch §4.8).
+async fn credential_methods(
     first: CredentialsMode,
     second: CredentialsMode,
     first_acac: bool,
@@ -250,23 +250,20 @@ async fn credential_cache_methods(
 }
 
 #[tokio::test]
-async fn cache_credentials_acac_cannot_upgrade_an_omit_entry() {
-    let methods =
-        credential_cache_methods(CredentialsMode::Omit, CredentialsMode::Include, true).await;
+async fn credentials_omit_then_include() {
+    let methods = credential_methods(CredentialsMode::Omit, CredentialsMode::Include, true).await;
     assert_eq!(methods, ["OPTIONS", "PUT", "OPTIONS", "PUT"]);
 }
 
 #[tokio::test]
-async fn cache_credentials_false_retries_instead_of_rejecting_include() {
+async fn credentials_same_origin_then_include() {
     let methods =
-        credential_cache_methods(CredentialsMode::SameOrigin, CredentialsMode::Include, false)
-            .await;
+        credential_methods(CredentialsMode::SameOrigin, CredentialsMode::Include, false).await;
     assert_eq!(methods, ["OPTIONS", "PUT", "OPTIONS", "PUT"]);
 }
 
 #[tokio::test]
-async fn cache_credentials_wildcard_omit_requires_fresh_include_preflight() {
-    // Fetch §4.9: cache credentials reflect the original request mode.
+async fn credentials_wildcard_omit_then_include() {
     let (port, recorded) = spawn_scripted_server(vec![
         b"HTTP/1.1 204 No Content\r\n\
           Access-Control-Allow-Origin: *\r\n\
@@ -304,14 +301,13 @@ async fn cache_credentials_wildcard_omit_requires_fresh_include_preflight() {
 }
 
 #[tokio::test]
-async fn cache_credentials_include_entry_matches_omit() {
-    let methods =
-        credential_cache_methods(CredentialsMode::Include, CredentialsMode::Omit, true).await;
-    assert_eq!(methods, ["OPTIONS", "PUT", "PUT"]);
+async fn credentials_include_then_omit() {
+    let methods = credential_methods(CredentialsMode::Include, CredentialsMode::Omit, true).await;
+    assert_eq!(methods, ["OPTIONS", "PUT", "OPTIONS", "PUT"]);
 }
 
 #[tokio::test]
-async fn preflight_fragments_distinguish_cache_keys_but_never_reach_http_targets() {
+async fn preflight_fragments_never_reach_http_targets() {
     // The fragment alone exceeds http::Uri's length limit in the last case.
     let long = "x".repeat(65_536);
     let fragments = [None, Some(""), Some("part"), Some(long.as_str())];
@@ -323,13 +319,11 @@ async fn preflight_fragments_distinguish_cache_keys_but_never_reach_http_targets
     let (port, recorded) =
         spawn_scripted_server(vec![response.to_vec(); fragments.len() * 2]).await;
     let client = test_client();
-    let mut keys = std::collections::HashSet::new();
     for fragment in fragments {
         let mut request = cors_request("PUT", port, vec![]);
         request.url.set_query(Some("q=%23"));
         request.url.set_fragment(fragment);
         assert_eq!(build_preflight_request(&request).url, request.url);
-        assert!(keys.insert(PreflightCacheKey::from_request(&request).unwrap()));
         assert_eq!(client.send(request).await.unwrap().status, 204);
     }
 
@@ -341,42 +335,6 @@ async fn preflight_fragments_distinguish_cache_keys_but_never_reach_http_targets
         assert_eq!(options.lines().next(), Some("OPTIONS /data?q=%23 HTTP/1.1"));
         assert_eq!(put.lines().next(), Some("PUT /data?q=%23 HTTP/1.1"));
     }
-}
-
-#[tokio::test]
-async fn preflight_cache_hit_skips_options_round_trip() {
-    // First request: OPTIONS + actual.  Cache stores
-    // allowance with max-age=60.  Second identical request
-    // should skip OPTIONS and dispatch only the actual.
-    let (port, recorded) = spawn_scripted_server(vec![
-        b"HTTP/1.1 204 No Content\r\n\
-          Access-Control-Allow-Origin: http://example.com\r\n\
-          Access-Control-Allow-Headers: x-custom\r\n\
-          Access-Control-Allow-Methods: GET\r\n\
-          Access-Control-Max-Age: 60\r\n\
-          Content-Length: 0\r\nConnection: close\r\n\r\n"
-            .to_vec(),
-        b"HTTP/1.1 200 OK\r\n\
-          Access-Control-Allow-Origin: http://example.com\r\n\
-          Content-Length: 2\r\nConnection: close\r\n\r\nok"
-            .to_vec(),
-        b"HTTP/1.1 200 OK\r\n\
-          Access-Control-Allow-Origin: http://example.com\r\n\
-          Content-Length: 2\r\nConnection: close\r\n\r\nok"
-            .to_vec(),
-    ])
-    .await;
-
-    let client = test_client();
-    let request1 = cors_request("GET", port, vec![("X-Custom".into(), "1".into())]);
-    let request2 = cors_request("GET", port, vec![("X-Custom".into(), "1".into())]);
-    client.send(request1).await.unwrap();
-    client.send(request2).await.unwrap();
-    let recorded = recorded.lock().unwrap();
-    assert_eq!(recorded.len(), 3, "OPTIONS + GET + GET (cache hit on 2nd)");
-    assert!(recorded[0].starts_with("OPTIONS "));
-    assert!(recorded[1].starts_with("GET "));
-    assert!(recorded[2].starts_with("GET "));
 }
 
 /// Elidex limits the wire and cookie storage mode to SameOrigin
@@ -669,7 +627,6 @@ async fn cors_redirect_simple_request_no_re_preflight() {
     assert!(response.is_redirect_tainted);
 }
 
-/// A repeated chain can reuse the entry for the initial URL only.
 #[tokio::test]
 async fn cors_redirect_rechecks_landing_request() {
     let options = request_state::reply(
@@ -690,12 +647,10 @@ async fn cors_redirect_rechecks_landing_request() {
           Access-Control-Max-Age: 3600\r\n\
           Content-Length: 0\r\nConnection: close\r\n\r\n"
         .to_vec();
-    // Origin server: run1 sees OPTIONS+PUT, run2's OPTIONS
-    // is short-circuited by the cache hit on `/start` so it
-    // sees only PUT.  Total 3 responses.
-    let (origin_port, _origin_rec) = spawn_scripted_server(vec![
-        preflight,
+    let (origin_port, origin_rec) = spawn_scripted_server(vec![
+        preflight.clone(),
         redirect_response.clone().into_bytes(),
+        preflight,
         redirect_response.into_bytes(),
     ])
     .await;
@@ -719,7 +674,12 @@ async fn cors_redirect_rechecks_landing_request() {
     let second = client.send(mk_request(origin_port)).await.unwrap();
     assert_eq!(second.status, 200);
 
-    assert_eq!(client.preflight_cache().access_counts(), (2, 1));
+    assert!(origin_rec
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|s| s.split_ascii_whitespace().next().unwrap())
+        .eq(["OPTIONS", "PUT", "OPTIONS", "PUT"]));
     let requests = land_rec.lock().unwrap();
     let methods: Vec<_> = requests
         .iter()
@@ -789,14 +749,7 @@ async fn cors_redirect_tainted_chain_blocks_cookie_storage() {
     );
 }
 
-/// PR-cors-redirect-preflight Copilot R3: a same-origin
-/// redirect hop within a cross-origin server (e.g.
-/// `https://api.other.com/start` → `/dest`, both on the same
-/// cross-origin host) must still re-issue OPTIONS against
-/// `/dest` because the §4.9 preflight cache is keyed
-/// per-URL.  Without this the broker would skip the
-/// per-URL preflight and dispatch the actual non-simple
-/// request without a fresh allowance for `/dest`.
+/// Fetch §4.5 resumes HTTP fetch at the new URL even on the same host.
 #[tokio::test]
 async fn cors_redirect_same_origin_hop_to_different_url_re_preflights() {
     // Cross-origin server hosts both /start and /dest.  /start
@@ -867,3 +820,4 @@ async fn cors_redirect_same_origin_hop_to_different_url_re_preflights() {
 mod encoding;
 
 mod request_state;
+mod validation;

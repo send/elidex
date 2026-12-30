@@ -18,7 +18,7 @@ use elidex_text::FontDatabase;
 
 use elidex_plugin::ViewportOverflow;
 
-use elidex_plugin::{EngineMode, SandboxingFlagSet, Size};
+use elidex_plugin::{CspList, EngineMode, SandboxingFlagSet, SecurityOrigin, Size};
 
 use crate::animation::initialize_document_animations;
 use crate::{
@@ -83,6 +83,11 @@ pub struct PreEvalFrameState {
     /// 6.4 and 25.5.2). `Some` for an `about:blank` or `about:srcdoc` document
     /// only.
     pub about_base_url: Option<url::Url>,
+    /// The CSP list that a local document takes (HTML §7.1.7 *determine navigation
+    /// params policy container* steps 2 and 3): the parent's for `about:srcdoc`, the
+    /// initiator's for `about:blank`. `None` for every other document; one that was
+    /// loaded has the list of its response already.
+    pub csp_list: Option<CspList>,
     /// The top-level creation URL of the frame's Document (HTML §7.5.1 *create
     /// and initialize a Document object* steps 11.7 and 11.9.2). `Some` for
     /// every frame.
@@ -489,6 +494,22 @@ fn html_with_author_style<'a>(html: &'a str, css: &str) -> std::borrow::Cow<'a, 
     }
 }
 
+/// Write the CSP list of a document that was parsed from a string, with its root:
+/// `taken`, or an empty one with the origin of the document's URL.
+fn write_csp_list(
+    dom: &mut EcsDom,
+    document: Entity,
+    taken: Option<CspList>,
+    url: Option<&url::Url>,
+) {
+    let list = taken.unwrap_or_else(|| {
+        CspList::new(url.map_or_else(SecurityOrigin::opaque, SecurityOrigin::from_url))
+    });
+    let _ = dom
+        .world_mut()
+        .insert_one(document, elidex_ecs::DocumentCspList(list));
+}
+
 /// Execute the rendering pipeline and return all state for interactive use.
 ///
 /// Like `build_pipeline`, but returns the full `PipelineResult` instead
@@ -505,6 +526,8 @@ pub fn build_pipeline_interactive(html: &str, css: &str) -> PipelineResult {
     }
     let mut dom = parse_result.dom;
     let document = parse_result.document;
+    write_csp_list(&mut dom, document, None, None);
+    elidex_dom_api::finish_parsed_document(&mut dom, document, &elidex_ecs::about_blank_url());
 
     elidex_form::init_form_controls(&mut dom);
 
@@ -617,6 +640,8 @@ pub(crate) fn build_pipeline_interactive_with_network(
     }
     let mut dom = parse_result.dom;
     let document = parse_result.document;
+    write_csp_list(&mut dom, document, None, None);
+    elidex_dom_api::finish_parsed_document(&mut dom, document, &elidex_ecs::about_blank_url());
 
     elidex_form::init_form_controls(&mut dom);
 
@@ -708,7 +733,7 @@ pub(crate) fn build_pipeline_interactive_shared(
     viewport: Size,
     device_facts: crate::ipc::DeviceFacts,
     activation: crate::DocumentActivation,
-    pre_eval_state: Option<PreEvalFrameState>,
+    mut pre_eval_state: Option<PreEvalFrameState>,
 ) -> PipelineResult {
     let (generation, network_handle) = input.into_parts();
     let parse_result = parse_progressive_str(html);
@@ -717,13 +742,18 @@ pub(crate) fn build_pipeline_interactive_shared(
     }
     let mut dom = parse_result.dom;
     let document = parse_result.document;
-    // A document with an about base URL is frozen against that one, by
-    // `prepare_script_runtime`.
+    let taken = pre_eval_state
+        .as_mut()
+        .and_then(|state| state.csp_list.take());
+    write_csp_list(&mut dom, document, taken, url.as_ref());
+    // `prepare_script_runtime` finishes the parse of a document with an about base
+    // URL, by `set_about_base_url`.
     let has_about_base = pre_eval_state
         .as_ref()
         .is_some_and(|state| state.about_base_url.is_some());
-    if let Some(url) = url.as_ref().filter(|_| !has_about_base) {
-        elidex_dom_api::freeze_parsed_base(&mut dom, document, url);
+    if !has_about_base {
+        let fallback = url.clone().unwrap_or_else(elidex_ecs::about_blank_url);
+        elidex_dom_api::finish_parsed_document(&mut dom, document, &fallback);
     }
 
     elidex_form::init_form_controls(&mut dom);
