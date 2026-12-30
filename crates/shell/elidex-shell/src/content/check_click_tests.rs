@@ -56,6 +56,9 @@ fn press(point: elidex_plugin::Point) -> MouseClickEvent {
     }
 }
 
+/// What a test does to the page.
+type Act = fn(&mut ContentState);
+
 /// HTML §4.10.5: the click changed the checkedness before its listeners, so the dirty
 /// checkedness flag is set, and canceling the click does not clear it.
 #[test]
@@ -66,7 +69,7 @@ fn a_canceled_click_sets_the_dirty_checkedness_flag() {
     };
     let mouse = |state: &mut ContentState| click(state, "t");
     let nothing = |_: &mut ContentState| {};
-    let ways: [(&str, fn(&mut ContentState), &str); 3] = [
+    let ways: [(&str, Act, &str); 3] = [
         ("mouse", mouse, "false,true"),
         ("label", label, "false,true"),
         ("control", nothing, "true,true"),
