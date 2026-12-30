@@ -75,6 +75,40 @@ fn listener_retires_xhr_during_dispatch() {
 }
 
 #[test]
+fn reopening_the_same_wrapper_preserves_the_error_sequence_and_new_send() {
+    let (mut vm, route) = started("GET");
+    vm.eval(
+        r#"
+        x.onloadend = () => events.push("loadend");
+        x.onreadystatechange = () => {
+            if (x.readyState === 4) {
+                x.onreadystatechange = null;
+                x.open("GET", "/next");
+                x.send();
+            }
+        };
+        "#,
+    )
+    .unwrap();
+    vm.inner.receive_xhr(route, None);
+    vm.inner.settle_tasks_and_reactions();
+    check(
+        &mut vm,
+        "events.join() === 'error,loadend' && x.readyState === 1",
+    );
+    assert_eq!(vm.inner.pending_fetches.len(), 1);
+    let FetchDestination::Xhr(next) = vm.inner.pending_fetches.values().next().unwrap() else {
+        panic!("expected a new XHR send")
+    };
+    assert_eq!(next.target, route.target);
+    assert_ne!(next.send, route.send);
+    let row = &vm.inner.xhr.rows[&route.target];
+    assert_eq!(row.machine.active_controller(), Some(next.send));
+    assert!(row.routes.contains_key(&next.send));
+    assert!(!row.routes.contains_key(&route.send));
+}
+
+#[test]
 fn done_before_close_does_not_release_the_reader() {
     let (mut vm, route) = started("GET");
     vm.inner.receive_xhr(route, Some(reply(Some(b"payload"))));
