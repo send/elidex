@@ -54,46 +54,26 @@ fn frames_in_tree_order<'a>(
 
 /// The viewport of the document in the `<iframe>` element: the content box of its published
 /// layout. `None` if the element has no box.
-fn frame_viewport(page: &PipelineResult, element: Entity) -> Option<Size> {
+pub(super) fn frame_viewport(page: &PipelineResult, element: Entity) -> Option<Size> {
     let fragment = page.dom.screen_geometry()?.principal_fragment(element)?;
     Some(fragment.content.size)
 }
 
-/// Give each current frame whose box has another size than its document that size, in tree
-/// order. A frame without a box keeps the last one.
-pub(in crate::content) fn deliver_viewports(state: &mut ContentState) {
-    let page = &state.pipeline;
-    let mut changed: Vec<_> = state
-        .iframes
+/// Give each current frame the size of its box. A frame without a box keeps the last one.
+fn set_viewports(page: &PipelineResult, iframes: &mut IframeRegistry) {
+    let current = iframes
         .iter_mut()
-        .filter(|(&element, entry)| entry.is_current(&page.dom, element))
-        .filter_map(|(&element, entry)| {
-            let size = frame_viewport(page, element)?;
-            let known = match &entry.handle {
-                IframeHandle::InProcess(ip) => Some(ip.pipeline.viewport),
-                IframeHandle::OutOfProcess(oop) => oop.sent_viewport,
-            };
-            if known == Some(size) {
-                return None;
+        .filter(|(&e, entry)| entry.is_current(&page.dom, e));
+    for (&element, entry) in current {
+        match (frame_viewport(page, element), &mut entry.handle) {
+            (Some(size), IframeHandle::InProcess(ip)) if ip.pipeline.viewport != size => {
+                ip.pipeline.set_viewport(size);
             }
-            let key = crate::animation::document_order_key(&page.dom, page.document, element)?;
-            Some((key, size, &mut entry.handle))
-        })
-        .collect();
-    changed.sort_unstable_by(|(a, ..), (b, ..)| a.cmp(b));
-    for (_, size, handle) in changed {
-        match handle {
-            IframeHandle::InProcess(ip) => {
-                ip.pipeline.deliver_viewport(size);
-                ip.pipeline.update_due = true;
+            (Some(size), IframeHandle::OutOfProcess(oop)) if oop.sent_viewport != size => {
+                oop.sent_viewport = size;
+                let _ = oop.channel.send(BrowserToIframe::SetViewport(size));
             }
-            IframeHandle::OutOfProcess(oop) => {
-                oop.sent_viewport = Some(size);
-                let Size { width, height } = size;
-                let _ = oop
-                    .channel
-                    .send(BrowserToIframe::SetViewport { width, height });
-            }
+            _ => {}
         }
     }
 }
@@ -102,9 +82,18 @@ pub(in crate::content) fn deliver_viewports(state: &mut ContentState) {
 /// new display list. Returns whether one was updated.
 pub(in crate::content) fn render_frames(state: &mut ContentState) -> bool {
     let mut updated = false;
-    let frames = frames_in_tree_order(&state.pipeline, &mut state.iframes, |ip| {
+    set_viewports(&state.pipeline, &mut state.iframes);
+    let mut frames = frames_in_tree_order(&state.pipeline, &mut state.iframes, |ip| {
         ip.pixels || ip.pipeline.needs_update()
     });
+    // HTML §8.1.7.3 "update the rendering": step 8 for each document, then step 10 for each.
+    let resized = frames.iter_mut().filter_map(|(_, ip)| {
+        let frame = &mut ip.pipeline;
+        frame.run_resize_steps().then_some(frame)
+    });
+    for frame in resized.collect::<Vec<_>>() {
+        frame.deliver_media_query_changes();
+    }
     let mut lists = Vec::with_capacity(frames.len());
     for (entity, ip) in frames {
         let frame = &mut ip.pipeline;

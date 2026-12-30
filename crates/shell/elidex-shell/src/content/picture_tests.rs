@@ -448,7 +448,7 @@ fn a_frame_thread_that_is_gone_asks_for_no_animation_frame() {
     entry.handle = IframeHandle::OutOfProcess(OutOfProcessIframe {
         generation: crate::DocumentGeneration::fresh(),
         needs_animation_frame: true,
-        sent_viewport: None,
+        sent_viewport: elidex_plugin::Size::ZERO,
         channel: parent,
         thread: None,
     });

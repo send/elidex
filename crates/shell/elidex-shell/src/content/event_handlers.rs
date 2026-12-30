@@ -798,7 +798,7 @@ pub(super) fn try_route_click_to_iframe(
         button: click.button,
         mods: click.mods,
         // Pass through the parent's placement seq. The frame gets its viewport from the box
-        // of its element (`iframe::deliver_viewports`) and does not act on this seq;
+        // of its element (`iframe::render_frames`) and does not act on this seq;
         // the field is carried only to satisfy the shared `MouseClickEvent` shape.
         placement_seq: click.placement_seq,
     };

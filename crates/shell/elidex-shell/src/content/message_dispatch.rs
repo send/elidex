@@ -204,19 +204,32 @@ pub(super) fn handle_message(msg: BrowserToContent, state: &mut ContentState) ->
             // the single re-eval below must run if **either** the size or the facts did.
             let facts_changed = apply_device_facts(state, color_scheme, dppx, facts_seq, geometry);
 
-            // (iv) Size value-guard: a size that no window has is not applied. An unchanged one
-            // is normal: a just-spawned tab whose build read the size from the cell still
-            // receives the fan-out, and must not paint twice.
+            // (iv) Size value-guard — per CSSOM View §13.1 "run the resize steps"
+            // (#document-run-the-resize-steps) step 1, a `resize` event fires only when the
+            // width/height changed **since the last run**. The producer gates
+            // `broadcast_viewport` on a real size change, but this guard remains
+            // load-bearing for the build-vs-broadcast staleness race: a just-spawned tab
+            // born at exactly the broadcast size (its build read the same cell value) still
+            // receives the fan-out and must not fire a spurious `resize` / double-paint.
+            let size_changed = width > 0.0
+                && width.is_finite()
+                && height > 0.0
+                && height.is_finite()
+                && (width != state.pipeline.viewport.width
+                    || height != state.pipeline.viewport.height);
+
+            // Same size, and no fact that a media query reads changed → no re-eval, no repaint.
+            if !size_changed && !facts_changed {
+                return true;
+            }
+
             let mut size = state.pipeline.viewport;
-            if width > 0.0 && width.is_finite() && height > 0.0 && height.is_finite() {
+            if size_changed {
                 size = elidex_plugin::Size::new(width, height);
             }
 
-            // Same size, and no fact that a media query reads changed → no re-eval, no repaint.
-            if size == state.pipeline.viewport && !facts_changed {
-                return true;
-            }
-            state.pipeline.deliver_viewport(size);
+            state.pipeline.set_viewport(size);
+            state.pipeline.report_viewport();
 
             state.page_changed();
             state.send_picture();
@@ -236,18 +249,9 @@ pub(super) fn handle_message(msg: BrowserToContent, state: &mut ContentState) ->
             // value guards live in the shared `apply_device_facts`; a change of dppx or the
             // scheme needs one re-eval + repaint (no `resize` — the size is unchanged).
             if apply_device_facts(state, color_scheme, dppx, facts_seq, geometry) {
-                // Push the settled facts (viewport unchanged — carry the current size)
-                // to the engine, then report MQL `change` flips (CSSOM View §4.2) in one
-                // batch bracket. No `resize` — the size did not change. `matchMedia`
-                // derives live from the pushed environment (B20).
-                state.pipeline.runtime.set_media_environment(
-                    f64::from(state.pipeline.viewport.width),
-                    f64::from(state.pipeline.viewport.height),
-                    state.pipeline.device_facts.dppx,
-                    state.pipeline.device_facts.color_scheme,
-                    state.pipeline.device_facts.reduced_motion,
-                );
-                state.pipeline.deliver_media_query_changes();
+                // The facts go to the engine with the size, which did not change.
+                state.pipeline.set_viewport(state.pipeline.viewport);
+                state.pipeline.report_viewport();
                 state.page_changed();
                 state.send_picture();
             }
@@ -285,6 +289,8 @@ pub(super) fn handle_message(msg: BrowserToContent, state: &mut ContentState) ->
             }
             if changed {
                 state.pipeline.dispatch_event(&mut event);
+                // What it was not told while it was hidden.
+                state.pipeline.report_viewport();
             }
             state.page_changed();
             state.send_picture();

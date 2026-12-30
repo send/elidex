@@ -86,7 +86,7 @@ pub(super) fn move_to_thread(
         IframeHandle::OutOfProcess(iframe::OutOfProcessIframe {
             generation: crate::DocumentGeneration::fresh(),
             needs_animation_frame: false,
-            sent_viewport: None,
+            sent_viewport: elidex_plugin::Size::ZERO,
             channel: parent,
             thread: None,
         });
