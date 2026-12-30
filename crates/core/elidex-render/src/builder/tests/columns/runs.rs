@@ -685,3 +685,76 @@ fn transformed_inline_button_contains_positioned_children() {
         assert_eq!(page.hit(85., 5.), "X", "{position}");
     }
 }
+
+fn sliced_gradient(
+    container: &str,
+    parent: &str,
+    child: &str,
+    content: &str,
+) -> Vec<(Rect, Rect, [bool; 4])> {
+    let css = format!("direction:{child};border-radius:3px;background-image:linear-gradient(red,blue);background-repeat:no-repeat");
+    let inner = span("S", &css, text(content));
+    let page = Page::laid_out(container, span("P", &format!("direction:{parent}"), inner));
+    let list = build_display_list(&page.dom, &page.fonts);
+    list.iter()
+        .filter_map(|item| match item {
+            DisplayItem::LinearGradient {
+                painting_area,
+                pattern,
+                ..
+            } => Some((*painting_area, pattern.tile, pattern.radii.map(|r| r > 0.))),
+            _ => None,
+        })
+        .collect()
+}
+
+const LEFT_CORNERS: [bool; 4] = [true, false, false, true];
+const RIGHT_CORNERS: [bool; 4] = [false, true, true, false];
+
+/// CSS Break 3 §5.4 and §5.4.1 use different directions for cuts and joining.
+#[test]
+fn wrapped_inline_slice_uses_parent_edges_and_own_image_order() {
+    // The block stays LTR even when the immediate inline parent is RTL.
+    for (parent, child, first, last) in [
+        ("ltr", "rtl", LEFT_CORNERS, RIGHT_CORNERS),
+        ("rtl", "ltr", RIGHT_CORNERS, LEFT_CORNERS),
+    ] {
+        let parts = sliced_gradient("width:30px;white-space:normal", parent, child, "11 22");
+        assert_eq!(parts.len(), 2, "{parts:?}");
+        let [(a, tile_a, corners_a), (b, tile_b, corners_b)] = [parts[0], parts[1]];
+        assert!(a.origin.y < b.origin.y);
+        let width = a.size.width + b.size.width;
+        let (dx, dy) = if child == "rtl" {
+            (b.size.width, 0.)
+        } else {
+            (0., a.size.width)
+        };
+        for (clip, tile, offset) in [(a, tile_a, dx), (b, tile_b, dy)] {
+            assert_eq!(
+                tile,
+                Rect::new(
+                    clip.origin.x - offset,
+                    clip.origin.y,
+                    width,
+                    clip.size.height
+                )
+            );
+        }
+        assert_eq!([corners_a, corners_b], [first, last], "parent {parent}");
+    }
+}
+
+/// A column boundary also cuts the box. Keep the intended result separate
+/// from the working case of joining lines within one column.
+#[test]
+#[ignore = "#11-inline-fragments-stop-at-first-column: slice restarts at each column"]
+fn inline_slice_continues_across_columns() {
+    let parts = sliced_gradient(
+        &columns(2, "column-fill:auto;height:20px"),
+        "ltr",
+        "ltr",
+        "11\n22",
+    );
+    assert_eq!(parts.len(), 2);
+    assert_eq!([parts[0].2, parts[1].2], [LEFT_CORNERS, RIGHT_CORNERS]);
+}
