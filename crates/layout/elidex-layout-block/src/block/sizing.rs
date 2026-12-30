@@ -128,7 +128,7 @@ pub fn size_child_of_measured_cell(
     style: &ComputedStyle,
     input: &mut LayoutInput<'_>,
 ) {
-    if !(style.overflow_x.is_scroll_container() || style.overflow_y.is_scroll_container())
+    if !(style.overflow_x.allows_user_scroll() || style.overflow_y.allows_user_scroll())
         || matches!(style.display, Display::Table | Display::InlineTable)
         || crate::helpers::replaced_size(dom, child, None).is_some()
     {

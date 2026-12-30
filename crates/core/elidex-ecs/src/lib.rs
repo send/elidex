@@ -73,7 +73,9 @@ pub use fragment_tree::{BoxFragment, FragmentContent, FragmentId, FragmentNode, 
 /// The shared bytes of [`ImageData`], not the `Blob` of the File API.
 pub use linebender_resource_handle::Blob;
 pub use script_state::{ScriptLists, ScriptState};
-pub use scroll::{commit_scroll, scroll_offset, WantedScroll};
+pub use scroll::{
+    commit_scroll, reconcile_scroll, scroll_offset, scroll_to, ScrollRevision, WantedScroll,
+};
 
 // Re-export hecs Entity for downstream consumers.
 pub use hecs::Entity;

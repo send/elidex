@@ -37,8 +37,8 @@ pub(super) fn handle_wheel(state: &mut ContentState, delta: Vector<f64>, point: 
     #[allow(clippy::cast_possible_truncation)] // render space is f32
     let moved = |at: f32, by: f64, can: bool| if can { at + by as f32 } else { at };
     let wanted = Vector::new(
-        moved(so.x, delta.x, vp.overflow_x.is_scroll_container()),
-        moved(so.y, delta.y, vp.overflow_y.is_scroll_container()),
+        moved(so.x, delta.x, vp.overflow_x.allows_user_scroll()),
+        moved(so.y, delta.y, vp.overflow_y.allows_user_scroll()),
     );
     let hit = state.pipeline.hit_test(point);
     let target = hit.map_or(ScrollTarget::Viewport, |h| {
@@ -240,7 +240,6 @@ fn inline_nearest(target_left: f32, target_width: f32, current_x: f32, viewport_
 mod tests {
     use elidex_ecs::ScrollState;
     use elidex_layout::screen_content_extent;
-    use elidex_plugin::{Overflow, ViewportOverflow};
 
     use crate::content::test_support::build_test_content_state;
     use crate::content::ContentState;
@@ -310,18 +309,15 @@ mod tests {
 
     #[test]
     fn viewport_scroll_no_change_overflow_hidden() {
-        // When overflow is Hidden, allows_scroll is false so handle_wheel
-        // returns early. Here: a clamp alone moves nothing.
-        let mut scroll = ScrollState::new(1024.0, 2000.0, 1024.0, 768.0);
-        let old_y = scroll.scroll_offset.y;
-        // Simulate: can_scroll_y = false
-        // (don't add delta)
-        scroll.clamp_scroll();
-        assert!((scroll.scroll_offset.y - old_y).abs() < f32::EPSILON);
-
-        // Double-check: Hidden does not create scroll container
-        let vp = ViewportOverflow::from_propagated(Overflow::Hidden, Overflow::Hidden);
-        assert!(!vp.allows_scroll());
+        use elidex_plugin::{Point, Vector};
+        let (mut state, _browser) = build_test_content_state(
+            "<html><body><div></div></body></html>",
+            "html { overflow:hidden } body { margin:0 } div { height:5000px }",
+        );
+        state.page_changed();
+        assert!(screen_content_extent(&state.pipeline.dom).height > state.pipeline.viewport.height);
+        super::handle_wheel(&mut state, Vector::new(0., 50.), Point::new(5., 5.));
+        assert_eq!(state.pipeline.scroll_offset().y, 0.);
     }
 
     #[test]
@@ -431,15 +427,18 @@ mod tests {
     }
 
     #[test]
-    fn the_extent_counts_every_box_of_the_flat_tree() {
-        const FAR: &str = "<div style='position: absolute; top: 2000px; height: 100px'></div>";
-        const FIXED: &str = "<div style='position: fixed; top: 2000px; height: 100px'></div>";
+    fn the_extent_counts_flat_tree_boxes_that_reach_the_page() {
+        const FAR: &str =
+            "<div style='position: absolute; top: 2000px; width: 20px; height: 100px'></div>";
+        const FIXED: &str =
+            "<div style='position: fixed; top: 2000px; width: 20px; height: 100px'></div>";
         const HOST: &str = "<section id=host></section>";
         const HELD: &str =
             "<div></div><section id=host><div style='height: 700px'></div></section>";
         for (name, html, script, expected) in [
             ("absolute", FAR, "", 2100.0),
-            ("fixed", FIXED, "", 2100.0),
+            ("fixed", FIXED, "", 0.0),
+            ("empty", "<div style='position:absolute;top:2000px;width:0;height:100px'></div>", "", 0.0),
             (
                 "in a shadow tree",
                 HOST,

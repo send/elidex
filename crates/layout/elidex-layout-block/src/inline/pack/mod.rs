@@ -461,6 +461,7 @@ impl LinePacker {
                 self.flow_lines.entry(group_key).or_default().push((
                     ordinal,
                     InlineFlowLine {
+                        inline_end: offset + line_width + if distribute { free } else { 0. },
                         block_start,
                         block_size: line_height,
                         runs,

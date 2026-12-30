@@ -216,20 +216,14 @@ impl_layout_handler!(GetScrollHeight, "scrollHeight.get", |dom, entity| {
 /// `element.scrollTop` — vertical scroll position.
 pub struct GetScrollTop;
 impl_layout_handler!(GetScrollTop, "scrollTop.get", |dom, entity| {
-    let offset = dom
-        .world()
-        .get::<&elidex_ecs::ScrollState>(entity)
-        .map_or(0.0, |s| s.scroll_offset.y);
+    let offset = elidex_ecs::scroll_offset(dom, entity).y;
     JsValue::Number(f64::from(offset))
 });
 
 /// `element.scrollLeft` — horizontal scroll position.
 pub struct GetScrollLeft;
 impl_layout_handler!(GetScrollLeft, "scrollLeft.get", |dom, entity| {
-    let offset = dom
-        .world()
-        .get::<&elidex_ecs::ScrollState>(entity)
-        .map_or(0.0, |s| s.scroll_offset.x);
+    let offset = elidex_ecs::scroll_offset(dom, entity).x;
     JsValue::Number(f64::from(offset))
 });
 
@@ -296,23 +290,11 @@ impl DomApiHandler for ScrollIntoView {
                     _ => elem_y - container_bb.1,
                 };
 
-                // Read max scrollable extents from ScrollState dimensions.
-                let (max_scroll_x, max_scroll_y) = dom
-                    .world()
-                    .get::<&elidex_ecs::ScrollState>(ancestor)
-                    .map_or((f32::MAX, f32::MAX), |s| {
-                        let mx = (s.scroll_size.width - s.client_size.width).max(0.0);
-                        let my = (s.scroll_size.height - s.client_size.height).max(0.0);
-                        (mx, my)
-                    });
-
-                if let Ok(mut scroll) = dom
-                    .world_mut()
-                    .get::<&mut elidex_ecs::ScrollState>(ancestor)
-                {
-                    scroll.scroll_offset.x = target_x.clamp(0.0, max_scroll_x);
-                    scroll.scroll_offset.y = target_y.clamp(0.0, max_scroll_y);
-                }
+                elidex_ecs::scroll_to(
+                    dom,
+                    ancestor,
+                    elidex_plugin::Vector::new(target_x, target_y),
+                );
                 break;
             }
             current = dom.get_parent(ancestor);

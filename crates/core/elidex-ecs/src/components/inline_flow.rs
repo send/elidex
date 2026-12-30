@@ -107,6 +107,8 @@ pub struct InlineFragment {
 /// One positioned line box within an [`InlineFragment`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct InlineFlowLine {
+    /// Aligned end of the line on the physical inline axis, for scrollable overflow.
+    pub inline_end: f32,
     /// Absolute block-axis offset of this line box's block-start edge — physical y
     /// (line top) for horizontal, physical x (column block-start edge) for vertical.
     pub block_start: f32,
