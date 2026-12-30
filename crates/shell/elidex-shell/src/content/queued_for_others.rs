@@ -7,16 +7,20 @@ use crate::ipc::ContentToBrowser;
 use crate::pipeline::QueuedForOthers;
 
 impl ContentState {
-    /// Hand on what the page asked of others since the last call. A turn calls this before
-    /// its update, while a frame that a task named still exists, in it after the animation
-    /// events, for the same reason, and after it, for what the rest of its script asked.
+    /// Hand on what the page asked of others since the last call, and put its storage on the
+    /// disk. A turn calls this before its update, while a frame that a task named still
+    /// exists, and after it, for what script of the update asked.
     pub(super) fn collect_for_others(&mut self) {
+        // The natives write to the shared `WebStorageManager`.
+        self.web_storage.flush_dirty();
+        self.hand_on_requests();
+    }
+
+    /// The same without the disk. A rendering opportunity calls this after its animation
+    /// events, while a frame that a listener named still exists.
+    pub(super) fn hand_on_requests(&mut self) {
         let queued = self.pipeline.take_queued_for_others();
         send_queued_for_others(self, queued);
-
-        // The natives write to the shared `WebStorageManager`, and this puts it on the
-        // disk.
-        self.web_storage.flush_dirty();
 
         // The same ordered routing as in the drains, for the opens that script made. A
         // frame that a named open navigated has a new document, which was never listed and

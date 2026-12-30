@@ -7,8 +7,9 @@ use super::{event_handlers, iframe, ContentState};
 
 impl ContentState {
     /// Update the documents of this thread that need it: the page, then its frames in tree
-    /// order (HTML §8.1.7.3 "update the rendering" step 2). It sends nothing.
-    /// The caller does ([`Self::send_picture`]), when its other work for the message is done.
+    /// order (HTML §8.1.7.3 "update the rendering" step 2). It sends no
+    /// picture. The caller does ([`Self::send_picture`]), when its other work for the message
+    /// is done.
     ///
     /// If this update is a rendering opportunity, the animations of all documents take its
     /// time and send their events first (step 11), so that style and paint see that time
@@ -17,7 +18,7 @@ impl ContentState {
     pub(super) fn update_documents(&mut self) {
         if let Some(now) = self.take_frame_opportunity() {
             iframe::run_document_frames(self, now);
-            self.collect_for_others();
+            self.hand_on_requests();
         }
         self.paint_documents();
     }

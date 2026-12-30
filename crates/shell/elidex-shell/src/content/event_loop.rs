@@ -445,9 +445,10 @@ pub(super) fn pump_turn_within(state: &mut ContentState, max_wait: Duration) -> 
         // each consuming via `take_pending_window_opens` (a take, not a peek), so an
         // open is routed by whichever point first observes it and never twice: (1) the
         // step-3 TOP `drain_synchronous_updates` Phase-1a seam (opens staged by the
-        // Phase-2 popstate apply); (2) the two calls of `collect_for_others` above (opens
-        // staged by the held message, `run_turn` — timers, network and worker
-        // callbacks — the postMessage phase, and the updates); (3) this bottom drain's
+        // Phase-2 popstate apply); (2) the two calls of `collect_for_others` above and
+        // the one of `hand_on_requests` between them (opens staged by the held message,
+        // `run_turn` — timers, network and worker callbacks — the postMessage phase, the
+        // animation events, and the updates); (3) this bottom drain's
         // Phase-1a seam (`DrainHost::route_window_opens`), taking only the opens staged
         // after point 2. A temporal partition of one take-consumed queue, never the same intent
         // twice. The returned `DrainOutcome` is ignored: a pump turn has no `<a href>`
