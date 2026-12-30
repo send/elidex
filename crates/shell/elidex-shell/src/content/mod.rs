@@ -152,9 +152,9 @@ struct ContentState {
     /// The rendering opportunities of this thread. It belongs to the tab, so it goes on when
     /// the document is replaced.
     frame_clock: frame_clock::FrameClock,
-    /// The wheel scrolled the page since [`Self::after_list`] ran last. The list is patched
+    /// The user scrolled the page since [`Self::after_list`] ran last. The list is patched
     /// for the new offset, so this is no reason for an update.
-    wheel_scrolled: bool,
+    viewport_scrolled: bool,
     /// The page's display list sent last, an empty one before the first send. Holding it
     /// keeps its address from being used again, and makes `Arc::make_mut` patch a copy.
     sent_list: Arc<elidex_render::DisplayList>,
@@ -296,7 +296,7 @@ impl ContentState {
             viewport_cell,
             applied_viewport_seq,
             applied_facts_seq,
-            wheel_scrolled: false,
+            viewport_scrolled: false,
             sent_list: Arc::default(),
             #[cfg(test)]
             picture_send_calls: 0,
