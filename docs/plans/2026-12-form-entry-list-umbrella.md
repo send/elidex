@@ -190,6 +190,10 @@ step 7 で script が走ること (EVENT)、flag の置き場所 (FLAG)、発火
   `fe1` が reconciliation の umbrella の Slice 1 から要るものは無い: 述語は Slice 1d が、その使い手と一緒に作る。
   `fe3` は候補の判定の中身に触れず、`fe5` は base の読みを写す。どちらも Slice 1d を待たない。
   送信と検証で disabled の読みが割れないことの試験は Slice 1d が持つ。
+  **`fe1` の範囲に検証と reset の列挙を足す**: base では `owned_form_descendants` (Slice 1a が作る) が「form の子孫のうち
+  owner がその form のもの」を返し、検証と reset の両方が使う。`fe1` の owner ごとの列挙がこの 1 つを置き換え、外から
+  `form` 属性で付いた control を加える。全部の失敗を確定してから `invalid` を発火することと、radio の group の
+  required / checked を owner ごとの列を name で分けて 1 回で数えることも、その列挙の上で行う。
   **本 memo のほかの節に、Slice 1 が `fe1` より先に着地する、`fe1` の時点で述語が在る、`fe1` / `fe3` の cell が
   fieldset の disabled を外した後の答えを pin する、と書いた所が在れば、本決定が勝つ**: それらの cell は Slice 1d の
   試験になる。
