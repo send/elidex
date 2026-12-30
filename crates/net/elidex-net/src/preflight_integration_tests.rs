@@ -32,6 +32,13 @@ pub(crate) async fn spawn_scripted_server(
     responses: Vec<Vec<u8>>,
 ) -> (u16, StdArc<StdMutex<Vec<String>>>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    serve_script(listener, responses)
+}
+
+fn serve_script(
+    listener: TcpListener,
+    responses: Vec<Vec<u8>>,
+) -> (u16, StdArc<StdMutex<Vec<String>>>) {
     let port = listener.local_addr().unwrap().port();
     let recorded: StdArc<StdMutex<Vec<String>>> = StdArc::new(StdMutex::new(Vec::new()));
     let recorded_clone = StdArc::clone(&recorded);
@@ -70,7 +77,7 @@ pub(crate) async fn spawn_scripted_server(
     (port, recorded)
 }
 
-fn test_client() -> NetClient {
+pub(crate) fn test_client() -> NetClient {
     NetClient::with_config(NetClientConfig {
         transport: TransportConfig {
             allow_private_ips: true,
@@ -93,6 +100,7 @@ fn cors_request(method: &str, port: u16, headers: Vec<(String, String)>) -> Requ
         credentials: CredentialsMode::SameOrigin,
         redirect: RedirectMode::Follow,
         cache: crate::RequestCache::Default,
+        use_cors_preflight: false,
     }
 }
 
@@ -365,6 +373,7 @@ async fn cors_redirect_with_include_downgrades_credentials_for_set_cookie_storag
         credentials: CredentialsMode::Include,
         redirect: RedirectMode::Follow,
         cache: crate::RequestCache::Default,
+        use_cors_preflight: false,
     };
     let response = client.send(request).await.unwrap();
     assert_eq!(response.status, 200);
@@ -401,6 +410,7 @@ async fn simple_cors_mode_without_origin_fails_closed() {
         credentials: CredentialsMode::SameOrigin,
         redirect: RedirectMode::Follow,
         cache: crate::RequestCache::Default,
+        use_cors_preflight: false,
     };
     let err = client.send(request).await.unwrap_err();
     assert_eq!(err.kind, NetErrorKind::CorsBlocked);
@@ -437,6 +447,7 @@ async fn cors_mode_without_origin_fails_closed_at_preflight() {
         credentials: CredentialsMode::SameOrigin,
         redirect: RedirectMode::Follow,
         cache: crate::RequestCache::Default,
+        use_cors_preflight: false,
     };
     let err = client.send(request).await.unwrap_err();
     assert_eq!(err.kind, NetErrorKind::CorsBlocked);
@@ -501,6 +512,7 @@ async fn cors_redirect_re_preflights_and_succeeds() {
         credentials: CredentialsMode::SameOrigin,
         redirect: RedirectMode::Follow,
         cache: crate::RequestCache::Default,
+        use_cors_preflight: false,
     };
     let response = client.send(request).await.unwrap();
     assert_eq!(response.status, 200);
@@ -570,6 +582,7 @@ async fn cors_redirect_re_preflight_failure_blocks() {
         credentials: CredentialsMode::SameOrigin,
         redirect: RedirectMode::Follow,
         cache: crate::RequestCache::Default,
+        use_cors_preflight: false,
     };
     let err = client.send(request).await.unwrap_err();
     assert_eq!(err.kind, NetErrorKind::CorsBlocked);
@@ -609,6 +622,7 @@ async fn cors_redirect_simple_request_no_re_preflight() {
         credentials: CredentialsMode::SameOrigin,
         redirect: RedirectMode::Follow,
         cache: crate::RequestCache::Default,
+        use_cors_preflight: false,
     };
     let response = client.send(request).await.unwrap();
     assert_eq!(response.status, 200);
@@ -668,6 +682,7 @@ async fn cors_redirect_rechecks_landing_request() {
         credentials: CredentialsMode::SameOrigin,
         redirect: RedirectMode::Follow,
         cache: crate::RequestCache::Default,
+        use_cors_preflight: false,
     };
     let first = client.send(mk_request(origin_port)).await.unwrap();
     assert_eq!(first.status, 200);
@@ -729,6 +744,7 @@ async fn cors_redirect_tainted_chain_blocks_cookie_storage() {
         credentials: CredentialsMode::SameOrigin,
         redirect: RedirectMode::Follow,
         cache: crate::RequestCache::Default,
+        use_cors_preflight: false,
     };
     let response = client.send(request).await.unwrap();
     assert_eq!(response.status, 200);
@@ -796,6 +812,7 @@ async fn cors_redirect_same_origin_hop_to_different_url_re_preflights() {
         credentials: CredentialsMode::SameOrigin,
         redirect: RedirectMode::Follow,
         cache: crate::RequestCache::Default,
+        use_cors_preflight: false,
     };
     let response = client.send(request).await.unwrap();
     assert_eq!(response.status, 200);
@@ -821,3 +838,104 @@ mod encoding;
 
 mod request_state;
 mod validation;
+
+pub(crate) fn cors_reply(status: &str, fields: &str) -> Vec<u8> {
+    format!("HTTP/1.1 {status}\r\nAccess-Control-Allow-Origin: *\r\n{fields}Content-Length: 0\r\nConnection: close\r\n\r\n").into_bytes()
+}
+
+#[tokio::test]
+async fn request_preflight_response() {
+    for (status, fields, allowed) in [
+        ("204 No Content", "", true),
+        (
+            "204 No Content",
+            "Access-Control-Allow-Methods: \r\n",
+            false,
+        ),
+        (
+            "204 No Content",
+            "Access-Control-Allow-Methods: , ,\r\n",
+            false,
+        ),
+        (
+            "204 No Content",
+            "Access-Control-Allow-Methods: PUT, bad token\r\n",
+            false,
+        ),
+        ("403 Forbidden", "", false),
+        ("307 Temporary Redirect", "Location: /next\r\n", false),
+    ] {
+        let (port, recorded) =
+            spawn_scripted_server(vec![cors_reply(status, fields), cors_reply("200 OK", "")]).await;
+        let mut request = cors_request("PUT", port, vec![]);
+        request.use_cors_preflight = true;
+        let result = test_client().send(request).await;
+        let wire = recorded.lock().unwrap();
+        assert!(wire[0].starts_with("OPTIONS "));
+        if allowed {
+            assert_eq!(result.unwrap().status, 200);
+            assert_eq!(wire.len(), 2);
+            assert!(wire[1].starts_with("PUT "));
+        } else {
+            assert_eq!(result.unwrap_err().kind, NetErrorKind::CorsBlocked);
+            assert_eq!(wire.len(), 1);
+        }
+    }
+}
+
+#[tokio::test]
+async fn request_preflight_redirects() {
+    for (status, method, body) in [
+        ("303 See Other", "GET", ""),
+        ("307 Temporary Redirect", "POST", "data"),
+    ] {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let start = format!("http://{}", listener.local_addr().unwrap());
+        let (other, middle) = spawn_scripted_server(vec![
+            cors_reply("204 No Content", ""),
+            cors_reply(status, &format!("Location: {start}/end\r\n")),
+        ])
+        .await;
+        let (port, recorded) = serve_script(
+            listener,
+            vec![
+                cors_reply(
+                    "307 Temporary Redirect",
+                    &format!("Location: http://127.0.0.1:{other}/middle\r\n"),
+                ),
+                cors_reply("204 No Content", ""),
+                cors_reply("200 OK", ""),
+            ],
+        );
+        let mut request = cors_request("POST", port, vec![]);
+        request.use_cors_preflight = true;
+        request.origin = Some(SecurityOrigin::from_url(&request.url));
+        request.body = Bytes::from_static(b"data");
+        let response = test_client().send(request).await.unwrap();
+        assert_eq!(response.status, 200);
+        let wire = recorded.lock().unwrap();
+        let middle = middle.lock().unwrap();
+        assert_eq!(wire.len(), 3);
+        assert_eq!(middle.len(), 2);
+        assert!(wire[0].starts_with("POST /data "));
+        assert!(middle[1].starts_with("POST /middle "));
+        assert!(middle[1].ends_with("\r\n\r\ndata"));
+        for (options, path, origin, verb) in [
+            (&middle[0], "/middle", start.as_str(), "POST"),
+            (&wire[1], "/end", "null", method),
+        ] {
+            assert!(options.starts_with(&format!("OPTIONS {path} ")));
+            assert!(options.ends_with("\r\n\r\n"));
+            for field in [
+                format!("Origin: {origin}"),
+                format!("Access-Control-Request-Method: {verb}"),
+            ] {
+                assert!(options
+                    .lines()
+                    .any(|line| line.eq_ignore_ascii_case(&field)));
+            }
+        }
+        assert!(wire[2].starts_with(&format!("{method} /end ")));
+        assert!(wire[2].ends_with(&format!("\r\n\r\n{body}")));
+    }
+}

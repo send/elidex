@@ -168,7 +168,7 @@ fn fallback_origins_in_one_sheet_share_cascade_source_order() {
 }
 
 fn assert_competing_display_rules(
-    dom: &EcsDom,
+    dom: &mut EcsDom,
     leaf: Entity,
     (a, near): (Entity, Entity),
     (b, far): (Entity, Entity),
@@ -187,14 +187,14 @@ fn assert_competing_display_rules(
             slot,
             host,
             depth,
-            sheet,
+            sheets: sheet,
         };
         let (slot, host, depth, sheet) = next;
         let current = SlotRuleScope {
             slot,
             host,
             depth,
-            sheet,
+            sheets: sheet,
         };
         let slots = [current, previous];
         let entries = collect_and_cascade(
@@ -273,7 +273,7 @@ fn nested_slot_display_matches_umbrella_cells() {
         let far = append_element(&mut dom, list, "slot");
         let leaf = append_element(&mut dom, if fallback { near } else { a }, "li");
         if competing {
-            assert_competing_display_rules(&dom, leaf, (a, near), (b, far));
+            assert_competing_display_rules(&mut dom, leaf, (a, near), (b, far));
         }
         for present in [true, false] {
             if !present {
@@ -470,4 +470,93 @@ fn shadow_author_rules_override_outer_hints_even_through_forwarding() {
             }
         );
     }
+}
+
+#[test]
+fn shadow_style_owners_end_at_their_own_eof() {
+    for (first, second, red) in [
+        ("p{", "color:red}", false),
+        ("/*", "p{color:red}", true),
+        ("p{content:\"", "p{color:red}", true),
+        ("@media print{", "p{color:red}", true),
+        ("p{color:red}", "p{color:blue}", false),
+    ] {
+        let (mut dom, _, _, body) = build_simple_dom();
+        let host = append_element(&mut dom, body, "div");
+        let root = setup_shadow_with_style(&mut dom, host, first);
+        let style = append_element(&mut dom, root, "style");
+        let text = dom.create_text_ownerless_fixture(second);
+        assert!(dom.append_child(style, text));
+        let child = append_element(&mut dom, root, "p");
+        resolve_styles(&mut dom, &[], Size::new(800., 600.));
+        assert_eq!(
+            get_style(&dom, child).color == CssColor::RED,
+            red,
+            "{first} | {second}"
+        );
+    }
+}
+
+#[test]
+fn shadow_owner_order_drives_host_internal_pseudo_and_forwarded_rules() {
+    let (mut dom, _, _, body) = build_simple_dom();
+    let host = append_element(&mut dom, body, "div");
+    let child = append_element(&mut dom, host, "p");
+    let outer = setup_shadow_with_style(&mut dom, host, "");
+    let bridge = append_element(&mut dom, outer, "section");
+    append_element(&mut dom, bridge, "slot");
+    let rules = |color: &str| {
+        // Exercise indexed matching on both sides of the owner reorder.
+        let padding = ".absent { color: green }".repeat(20);
+        format!("{padding}:host, ::slotted(p), span, span::before {{ background-color:{color} }} span::before {{ content:'*' }}")
+    };
+    let inner = setup_shadow_with_style(&mut dom, bridge, &rules("red"));
+    let span = append_element(&mut dom, inner, "span");
+    append_element(&mut dom, inner, "slot");
+    let early = dom.first_element_child(inner).unwrap();
+    let late = append_element(&mut dom, inner, "style");
+    let text = dom.create_text_ownerless_fixture(rules("blue"));
+    assert!(dom.append_child(late, text));
+    for expected in [CssColor::BLUE, CssColor::RED] {
+        resolve_styles(&mut dom, &[], Size::new(800., 600.));
+        let pseudo = dom
+            .children_iter(span)
+            .find(|e| dom.world().get::<&PseudoElementMarker>(*e).is_ok())
+            .unwrap();
+        for node in [bridge, span, child, pseudo] {
+            assert_eq!(get_style(&dom, node).background_color, expected, "{node:?}");
+        }
+        assert!(dom.append_child(inner, early));
+    }
+}
+
+#[test]
+fn only_sheets_with_style_rules_reach_shadow_matching() {
+    let (mut dom, _, _, body) = build_simple_dom();
+    let host = append_element(&mut dom, body, "div");
+    let root = setup_shadow_with_style(&mut dom, host, "/*empty*/");
+    for _ in 0..64 {
+        append_element(&mut dom, root, "style");
+    }
+    let mut bytes = 0;
+    assert!(crate::walk::host_stylesheet(&mut dom, host, &mut bytes)
+        .unwrap()
+        .is_empty());
+    assert_eq!(bytes, "/*empty*/".len());
+    let owner = append_element(&mut dom, root, "style");
+    let css = "p{color:red}";
+    let text = dom.create_text_ownerless_fixture(css);
+    assert!(dom.append_child(owner, text));
+    let mut bytes = 0;
+    assert_eq!(
+        crate::walk::host_stylesheet(&mut dom, host, &mut bytes)
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(bytes, "/*empty*/".len() + css.len());
+    assert_eq!(
+        crate::sheets::collect_shadow_styles(&mut dom, root, &mut 0).len(),
+        66
+    );
 }

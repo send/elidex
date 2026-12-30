@@ -13,11 +13,12 @@ impl Parser<'_> {
     /// §13.15.5. Assignment targets retain their expression nodes. Only
     /// pattern positions are exempt, never computed keys or default values.
     pub(super) fn accept_cover_pattern(&mut self, expr: NodeId<Expr>) {
-        if self.cover_errors.is_empty() {
+        if self.cover_errors.is_empty() && self.spread_commas.is_empty() {
             return;
         }
         let mut pending = vec![expr];
         while let Some(id) = pending.pop() {
+            self.refuse_spread_comma(id);
             match &self.exprs.get(id).kind {
                 ExprKind::Object(properties) => {
                     self.cover_errors.remove(&id.index());
@@ -31,6 +32,18 @@ impl Parser<'_> {
                 // An assignment's left side was handled at its own '='.
                 _ => {}
             }
+        }
+    }
+
+    /// Report the comma after a spread that the literal `expr` holds, which
+    /// no pattern allows.
+    fn refuse_spread_comma(&mut self, expr: NodeId<Expr>) {
+        if let Some(span) = self.spread_commas.remove(&expr.index()) {
+            self.error_at(
+                JsParseErrorKind::InvalidDestructuring,
+                "Unexpected comma after a rest element".into(),
+                span,
+            );
         }
     }
 
@@ -157,6 +170,11 @@ impl Parser<'_> {
                 // Shorthand `{ x }` or `{ x = default }`
                 is_shorthand = true;
                 if let PropertyKey::Identifier(name) = key {
+                    // In a module `eval` and `arguments` are refused too; a
+                    // script need not be strict.
+                    if self.check_shorthand_name(name, prop_start) && self.context.is_module {
+                        self.check_reserved_binding(name, "a binding name");
+                    }
                     value = self.patterns.alloc(Pattern {
                         kind: PatternKind::Identifier(name),
                         span: prop_start,
@@ -236,6 +254,7 @@ impl Parser<'_> {
                 span,
             }),
             ExprKind::Array(elements) => {
+                self.refuse_spread_comma(expr);
                 let mut pat_elements = Vec::new();
                 let mut rest_pat = None;
                 for elem in elements {
@@ -258,6 +277,16 @@ impl Parser<'_> {
                         }
                         Some(ArrayElement::Spread(e)) => {
                             let pat = self.expr_to_pattern(e);
+                            // §14.3.3: BindingRestElement has no Initializer.
+                            let Pattern { kind, span } = self.patterns.get(pat);
+                            if matches!(kind, PatternKind::Assign { .. }) {
+                                let span = *span;
+                                self.error_at(
+                                    JsParseErrorKind::InvalidDestructuring,
+                                    "Rest element must not have a default value".into(),
+                                    span,
+                                );
+                            }
                             rest_pat = Some(pat);
                         }
                     }
@@ -272,6 +301,7 @@ impl Parser<'_> {
             }
             ExprKind::Object(properties) => {
                 self.cover_errors.remove(&expr.index());
+                self.refuse_spread_comma(expr);
                 let mut pat_props = Vec::new();
                 let mut rest_pat = None;
                 for prop in properties {

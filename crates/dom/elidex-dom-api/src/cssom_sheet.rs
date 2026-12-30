@@ -40,52 +40,7 @@ use crate::util::require_string_arg;
 // Cache plumbing
 // ---------------------------------------------------------------------------
 
-/// Divergence-version of a stylesheet owner's source. `<link>` (with a
-/// `LinkStylesheet` component) uses the component's monotonic counter;
-/// `<style>` uses its subtree `EcsDom::inclusive_descendants_version`.
-/// Cascade invalidation includes attributes. CSSOM tracks child edits separately.
-pub(crate) fn sheet_version(sheet_entity: Entity, dom: &EcsDom) -> u64 {
-    dom.world()
-        .get::<&LinkStylesheet>(sheet_entity)
-        .map_or_else(
-            |_| dom.inclusive_descendants_version(sheet_entity),
-            |link| link.version,
-        )
-}
-
-/// A link can start at the same version after component replacement.
-/// Style owners use their caller-specific version and have no link source.
-pub(crate) fn same_source(
-    old_version: u64,
-    old: Option<&Arc<str>>,
-    version: u64,
-    source: Option<&Arc<str>>,
-) -> bool {
-    old_version == version && old.map(Arc::as_ptr) == source.map(Arc::as_ptr)
-}
-
-/// Apply `parse` to `owner`'s raw stylesheet source: `<link>` lends its
-/// `LinkStylesheet` component text in place (no clone — the component can be a
-/// large external sheet); `<style>` collects its child text content (CSSOM §6.3
-/// associated style sheet vs `<style>` text node). The single owner-source
-/// branch, shared by the CSSOM session cache ([`sync_and_get_state`]) and the cascade re-collection
-/// ([`collect_document_stylesheets`](crate::collect_document_stylesheets)).
-///
-/// The re-collection injects the shell's compat/registry parser through this
-/// seam (S5-6 §4.2 dependency-injection ruling) so vendor-prefix normalisation
-/// and the `transition-*`/`animation-*` handler dispatch are not dropped on a
-/// script CSSOM re-parse — `elidex-dom-api` stays engine/compat-agnostic (no
-/// `elidex-dom-compat` dependency); the parser is a caller-supplied closure.
-pub(crate) fn with_owner_source<R>(
-    owner: Entity,
-    dom: &EcsDom,
-    parse: impl FnOnce(&str) -> R,
-) -> R {
-    match dom.world().get::<&LinkStylesheet>(owner) {
-        Ok(link) => parse(&link.source),
-        Err(_) => parse(&dom.child_text_content(owner).to_scalar()),
-    }
-}
+use elidex_style::sheets::{same_source, with_owner_source};
 
 /// Sync the cached `Stylesheet` against the current owner source and
 /// return a mutable reference. HTML #the-style-element updates a style block on child

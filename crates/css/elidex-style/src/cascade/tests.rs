@@ -446,7 +446,7 @@ fn shadow_cascade_host_participates() {
         &[],
         &[],
         &ShadowCascade {
-            host: Some(&shadow_sheet),
+            host: Some(&[Arc::new(shadow_sheet)]),
             slots: &[],
         },
         &test_env(),
@@ -486,7 +486,7 @@ fn shadow_cascade_slotted_participates() {
                 slot,
                 host,
                 depth: 1,
-                sheet: &shadow_sheet,
+                sheets: &[Arc::new(shadow_sheet)],
             }],
             host: None,
         },
@@ -532,7 +532,7 @@ fn outer_rule_beats_slotted_rule() {
                 slot,
                 host,
                 depth: 1,
-                sheet: &shadow_sheet,
+                sheets: &[Arc::new(shadow_sheet)],
             }],
             host: None,
         },
@@ -589,7 +589,7 @@ fn important_inner_beats_normal_outer() {
         &[],
         &[],
         &ShadowCascade {
-            host: Some(&shadow_sheet),
+            host: Some(&[Arc::new(shadow_sheet)]),
             slots: &[],
         },
         &test_env(),
@@ -615,7 +615,7 @@ fn important_inner_beats_important_outer() {
         &[],
         &[],
         &ShadowCascade {
-            host: Some(&shadow_sheet),
+            host: Some(&[Arc::new(shadow_sheet)]),
             slots: &[],
         },
         &test_env(),
@@ -662,7 +662,7 @@ fn important_slotted_beats_normal_outer() {
                 slot,
                 host,
                 depth: 1,
-                sheet: &shadow_sheet,
+                sheets: &[Arc::new(shadow_sheet)],
             }],
             host: None,
         },
@@ -987,4 +987,12 @@ fn margin_block_ties_use_collection_order_before_declaration_position() {
             );
         }
     }
+}
+
+#[test]
+fn shadow_offsets_count_inactive_leaves_but_not_other_rule_kinds() {
+    let css = "@media print {p{color:red}} @page {margin:0} @keyframes a {to{opacity:1}}";
+    let sheets = [css, "", "p{color:blue}"].map(|s| Arc::new(parse_stylesheet(s, Origin::Author)));
+    let offsets = shadow_order(&sheets).map(|(_, offset, _)| offset);
+    assert!(offsets.eq([0, 1, 1]));
 }

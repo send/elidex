@@ -51,7 +51,7 @@ fn shadow_host_uses_the_shadow_sheet_location() {
     let (dom, host) = setup_shadow_host();
     let sheet = linked(":host{background-image:url(host)}");
     let shadow = ShadowCascade {
-        host: Some(&sheet),
+        host: Some(&[Arc::new(sheet)]),
         slots: &[],
     };
     let winners = ordinary_winners(host, &dom, &[], &[], &[], &shadow, &test_env());

@@ -5,6 +5,8 @@
 //! for each property based on origin, importance, specificity, and
 //! source order.
 
+use std::sync::Arc;
+
 use elidex_css::media::MediaEnvironment;
 use elidex_css::{CssRule, Declaration, Origin, PseudoElement, Specificity, Stylesheet};
 use elidex_css::{ImageBlock, SheetLocation};
@@ -210,6 +212,7 @@ impl CascadeEntry<'_> {
 pub(crate) struct ElementSheets<'a> {
     pub(crate) base: Option<(&'a url::Url, &'a std::cell::Cell<bool>)>,
     pub(crate) list: &'a [&'a Stylesheet],
+    pub(crate) shadow: &'a [Arc<Stylesheet>],
     pub(crate) author_host: Option<Entity>,
     pub(crate) depth: usize,
 }
@@ -219,6 +222,7 @@ impl<'a> ElementSheets<'a> {
         Self {
             list,
             base: None,
+            shadow: &[],
             author_host: None,
             depth: 0,
         }
@@ -226,12 +230,12 @@ impl<'a> ElementSheets<'a> {
 }
 
 /// Origins are ordered along the active forwarding path. Consecutive slots
-/// from one shadow tree share a stylesheet, depth and source order.
+/// from one shadow tree share a sheet sequence, depth and source order.
 pub(crate) struct SlotRuleScope<'a> {
     pub slot: Entity,
     pub host: Entity,
     pub depth: usize,
-    pub sheet: &'a Stylesheet,
+    pub sheets: &'a [Arc<Stylesheet>],
 }
 
 /// Shadow cascade context for `:host` and `::slotted()` rule participation.
@@ -241,7 +245,7 @@ pub(crate) struct SlotRuleScope<'a> {
 #[derive(Default)]
 pub(crate) struct ShadowCascade<'a> {
     pub(crate) slots: &'a [SlotRuleScope<'a>],
-    pub(crate) host: Option<&'a Stylesheet>,
+    pub(crate) host: Option<&'a [Arc<Stylesheet>]>,
 }
 
 /// Collect matching declarations with their cascade priority and block position.
@@ -331,9 +335,12 @@ fn collect_matching_rules<'a>(
     context: usize,
     env: &MediaEnvironment,
 ) {
-    for (sheet_idx, stylesheet) in stylesheets.list.iter().enumerate() {
-        #[allow(clippy::cast_possible_truncation)] // Stylesheet count won't exceed u32::MAX.
-        let sheet_index = sheet_idx as u32;
+    let ordinary = stylesheets
+        .list
+        .iter()
+        .enumerate()
+        .map(|(idx, sheet)| (u32::try_from(idx).unwrap_or(u32::MAX), 0, *sheet));
+    for (sheet_index, offset, stylesheet) in ordinary.chain(shadow_order(stylesheets.shadow)) {
         let host = if stylesheet.origin == Origin::Author {
             stylesheets.author_host
         } else {
@@ -370,7 +377,7 @@ fn collect_matching_rules<'a>(
                 is_inline: false,
                 specificity: max_specificity,
                 stylesheet_index: sheet_index,
-                source_order: rule.source_order,
+                source_order: offset.saturating_add(rule.source_order),
             };
             push_block(
                 entries,
@@ -479,7 +486,7 @@ fn collect_shadow_contexts<'a>(
 ) {
     for group in shadow.slots.chunk_by(|a, b| a.host == b.host) {
         let first = &group[0];
-        collect_shadow_rules(entries, first.sheet, first.depth, pseudo, env, |sel| {
+        collect_shadow_rules(entries, first.sheets, first.depth, pseudo, env, |sel| {
             sel.has_slotted()
                 && group
                     .iter()
@@ -502,47 +509,58 @@ fn collect_shadow_contexts<'a>(
     }
 }
 
+/// Each shadow tree still has one author sequence after its UA sheet.
+/// Count inactive style rules too, but never page or keyframe rules.
+fn shadow_order(sheets: &[Arc<Stylesheet>]) -> impl Iterator<Item = (u32, u32, &Stylesheet)> {
+    sheets.iter().scan(0_u32, |offset, sheet| {
+        let start = *offset;
+        *offset = start.saturating_add(u32::try_from(sheet.rules().len()).unwrap_or(u32::MAX));
+        Some((1, start, sheet.as_ref()))
+    })
+}
+
 fn collect_shadow_rules<'a>(
     entries: &mut Vec<CascadeEntry<'a>>,
-    shadow_sheet: &'a Stylesheet,
+    sheets: &'a [Arc<Stylesheet>],
     context: usize,
     pseudo: Option<&PseudoElement>,
     env: &MediaEnvironment,
     matches: impl Fn(&elidex_css::Selector) -> bool,
 ) {
-    for rule in shadow_sheet.rules() {
-        if !shadow_sheet.tree.active(rule.parent, env) {
-            continue;
-        }
-        let max_specificity = rule
-            .selectors
-            .iter()
-            .filter(|sel| sel.pseudo_element.as_ref() == pseudo && matches(sel))
-            .map(|sel| sel.specificity)
-            .max();
-        let Some(max_specificity) = max_specificity else {
-            continue;
-        };
+    for (sheet_index, offset, shadow_sheet) in shadow_order(sheets) {
+        for rule in shadow_sheet.rules() {
+            if !shadow_sheet.tree.active(rule.parent, env) {
+                continue;
+            }
+            let max_specificity = rule
+                .selectors
+                .iter()
+                .filter(|sel| sel.pseudo_element.as_ref() == pseudo && matches(sel))
+                .map(|sel| sel.specificity)
+                .max();
+            let Some(max_specificity) = max_specificity else {
+                continue;
+            };
 
-        let source = CascadeSource {
-            origin: CascadeOrigin::Sheet(shadow_sheet.origin),
-            context,
-            is_inline: false,
-            specificity: max_specificity,
-            // Shadow-internal author sheet follows the UA sheet in ElementSheets.
-            stylesheet_index: 1,
-            source_order: rule.source_order,
-        };
-        push_block(
-            entries,
-            &rule.declarations,
-            shadow_sheet.grammar_registry.as_deref(),
-            shadow_sheet
-                .location
-                .as_deref()
-                .map(|link| (link, ImageBlock::Rule(rule.rule_id))),
-            &source,
-        );
+            let source = CascadeSource {
+                origin: CascadeOrigin::Sheet(shadow_sheet.origin),
+                context,
+                is_inline: false,
+                specificity: max_specificity,
+                stylesheet_index: sheet_index,
+                source_order: offset.saturating_add(rule.source_order),
+            };
+            push_block(
+                entries,
+                &rule.declarations,
+                shadow_sheet.grammar_registry.as_deref(),
+                shadow_sheet
+                    .location
+                    .as_deref()
+                    .map(|link| (link, ImageBlock::Rule(rule.rule_id))),
+                &source,
+            );
+        }
     }
 }
 

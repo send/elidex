@@ -76,7 +76,7 @@ struct Shadow {
     host: Entity,
     outer: Option<usize>,
     depth: usize,
-    sheet: Stylesheet,
+    sheets: Vec<std::sync::Arc<Stylesheet>>,
 }
 
 struct Frame {
@@ -199,13 +199,14 @@ fn enter<V: Visit>(
     if slot_scope.is_some() && !state.active_slots.insert(entity) {
         return None;
     }
-    let own = host_stylesheet(visit.dom(), entity, state.total_shadow_css);
+    let own = host_stylesheet(visit.dom_mut(), entity, state.total_shadow_css);
     let list;
     let sheets = if let Some(index) = scope {
         let shadow = stack[index].shadow();
-        list = [crate::ua::for_document(visit.dom()), &shadow.sheet];
+        list = [crate::ua::for_document(visit.dom())];
         ElementSheets {
             list: &list,
+            shadow: &shadow.sheets,
             base: document.base,
             author_host: Some(shadow.host),
             depth: shadow.depth,
@@ -233,7 +234,7 @@ fn enter<V: Visit>(
         state,
         &ShadowCascade {
             slots: &slots,
-            host: own.as_ref(),
+            host: own.as_deref(),
         },
     );
     let mut frame = Frame {
@@ -254,14 +255,14 @@ fn enter<V: Visit>(
     }
     state.ctx = ctx;
     let dom = visit.dom();
-    if let Some(sheet) = own {
+    if let Some(sheets_owned) = own {
         if let Some(root) = dom.get_shadow_root(entity) {
             frame.shadow = Some(Box::new(Shadow {
                 root,
                 host: entity,
                 outer: scope,
                 depth: sheets.depth + 1,
-                sheet,
+                sheets: sheets_owned,
             }));
             frame.child_scope = Some(stack.len());
             if V::DESCENDS {
@@ -299,7 +300,7 @@ fn slot_rules(stack: &[Frame], origins: usize) -> Vec<SlotRuleScope<'_>> {
             SlotRuleScope {
                 slot: f.entity,
                 host: shadow.host,
-                sheet: &shadow.sheet,
+                sheets: &shadow.sheets,
                 depth: shadow.depth,
             }
         })

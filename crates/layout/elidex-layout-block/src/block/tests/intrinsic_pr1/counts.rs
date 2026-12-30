@@ -2,7 +2,7 @@
 //! may run (§7.2: the measure enters a probe exactly where main's does). The counts of measure
 //! calls read the measure's `#[cfg(test)]` counters: calls of the inline measure
 //! (`MEASURE_CALLS`) and calls of a measure entry for one box (`MEASURES`). The block walk's
-//! checks for a direct atomic (`DIRECT_ATOMIC_CHECKS`) and the words the inline measure
+//! checks for a direct atomic (`DIRECT_ATOMIC_CHECKS`) and the pieces of text the inline measure
 //! measures for min-content (`WORD_MEASURES`) are counted the same way.
 
 use super::*;
