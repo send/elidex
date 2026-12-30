@@ -519,6 +519,15 @@ fn script_options_and_query_encoding_are_fixed_at_preparation() {
 
 #[test]
 fn a_nested_delivery_does_not_pass_the_executing_script() {
+    check_ordered_delivery(false);
+}
+
+#[test]
+fn destroying_the_first_script_releases_the_ready_second_script() {
+    check_ordered_delivery(true);
+}
+
+fn check_ordered_delivery(destroy_before_reply: bool) {
     use crate::ScriptHost;
     use elidex_ecs::ScriptLists;
     use elidex_plugin::SecurityOrigin;
@@ -552,6 +561,8 @@ fn a_nested_delivery_does_not_pass_the_executing_script() {
         fn run_classic(&mut self, script: crate::ClassicScript<'_>) {
             self.log.push_str(script.source);
             if script.source == "a" {
+                let active = crate::current_script(&self.dom, self.document).unwrap();
+                assert!(self.dom.destroy_entity(active));
                 self.deliver(self.second, "b");
                 self.log.push('!');
             }
@@ -592,8 +603,16 @@ fn a_nested_delivery_does_not_pass_the_executing_script() {
             ScriptSchedule::InOrderAsSoonAsPossible,
         );
     }
-    host.deliver(first, "a");
-    assert_eq!(host.log, "a!LbL");
+    if destroy_before_reply {
+        host.deliver(second, "b");
+        assert!(host.log.is_empty());
+        assert!(host.dom.destroy_entity(first));
+        host.deliver(first, "a");
+        assert_eq!(host.log, "bL");
+    } else {
+        host.deliver(first, "a");
+        assert_eq!(host.log, "a!LbL");
+    }
     assert!(host
         .dom
         .world()

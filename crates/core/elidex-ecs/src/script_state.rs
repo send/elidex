@@ -81,6 +81,8 @@ pub struct ScriptLists {
     pub as_soon_as_possible: std::collections::HashSet<Entity>,
     /// HTML §4.12.1.1 scripts that execute in order as soon as possible.
     pub in_order: std::collections::VecDeque<Entity>,
+    /// Keep the front in place across reentry, even if its entity is destroyed.
+    pub running_ordered: bool,
     /// Connected child changes in operation order, with their inserted roots.
     pub inserted: Vec<(u64, Entity, Vec<Entity>)>,
 }

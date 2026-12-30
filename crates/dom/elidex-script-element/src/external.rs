@@ -194,6 +194,12 @@ pub fn settle(
         return;
     }
     let Some((prepared, pending)) = take_pending(dom, entity) else {
+        if !dom.contains(entity) {
+            if let Ok(mut lists) = dom.world().get::<&mut elidex_ecs::ScriptLists>(document) {
+                lists.as_soon_as_possible.remove(&entity);
+            }
+            run_ready(host, document);
+        }
         return;
     };
     if prepared != document {
@@ -228,23 +234,33 @@ pub fn settle(
     }
 }
 
-// HTML §4.12.1.1 prepare 37.2. Remove the result before entering page
-// code but leave the element at the front until execution returns. A
-// nested delivery then finds no ready result there and cannot pass it.
+// HTML §4.12.1.1 prepare 37.3.3.2. Keep the executing element at the
+// front until the call returns. A detached element is still executable.
 fn run_ready(host: &mut impl crate::ScriptHost, document: Entity) {
     loop {
         let dom = host.dom();
-        let Some(first) = dom
-            .world()
-            .get::<&elidex_ecs::ScriptLists>(document)
-            .ok()
-            .and_then(|lists| lists.in_order.front().copied())
-        else {
+        let Ok(mut lists) = dom.world().get::<&mut elidex_ecs::ScriptLists>(document) else {
             return;
         };
-        let Ok(script) = dom.world_mut().remove_one::<crate::ResolvedScript>(first) else {
+        if lists.running_ordered {
+            return;
+        }
+        let Some(&first) = lists.in_order.front() else {
             return;
         };
+        if !dom.contains(first) {
+            lists.in_order.pop_front();
+            continue;
+        }
+        if !dom.world().satisfies::<&crate::ResolvedScript>(first) {
+            return;
+        }
+        lists.running_ordered = true;
+        drop(lists);
+        let script = dom
+            .world_mut()
+            .remove_one::<crate::ResolvedScript>(first)
+            .expect("the front script has a result");
         script.execute(host);
         let Ok(mut lists) = host
             .dom()
@@ -253,6 +269,7 @@ fn run_ready(host: &mut impl crate::ScriptHost, document: Entity) {
         else {
             return;
         };
+        lists.running_ordered = false;
         if lists.in_order.front() != Some(&first) {
             return;
         }

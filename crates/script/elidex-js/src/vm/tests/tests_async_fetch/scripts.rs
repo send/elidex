@@ -378,9 +378,7 @@ fn ordered_scripts_wait_for_the_first_answer_even_if_it_fails() {
         with_page(|vm| {
             let handle = mock();
             vm.install_network_handle(handle.clone());
-            let source = TWO
-                .replace("el.appendChild(s);", "s.async = false; el.appendChild(s);")
-                .replace("Promise.resolve().then(() => { log += '!'; });", "");
+            let source = TWO.replace("el.appendChild(s);", "s.async = false; el.appendChild(s);");
             vm.eval(&source).unwrap();
             let mut ids = Vec::new();
             let _ = handle.visit_fetches(|id, _| {
@@ -398,14 +396,14 @@ fn ordered_scripts_wait_for_the_first_answer_even_if_it_fails() {
             assert_eq!(eval_str_on(vm, "log"), "");
             let expected = if mode == "replacement" {
                 vm.install_network_handle(mock());
-                "a2B"
+                "a!2B"
             } else {
                 let (answer, expected) = match mode {
                     "success" => (
                         Ok(ok_response("https://example.test/a", "log+='1'")),
                         "1A2B",
                     ),
-                    "failure" => (Err(FetchFailure::Network("failed".into())), "a2B"),
+                    "failure" => (Err(FetchFailure::Network("failed".into())), "a!2B"),
                     _ => (Err(FetchFailure::Retired), ""),
                 };
                 handle.rebuffer_events(vec![NetworkToRenderer::FetchResponse(ids[0], answer)]);
