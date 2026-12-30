@@ -1,6 +1,6 @@
 //! `<select>` element initialization and interaction.
 
-use elidex_ecs::{Attributes, EcsDom, Entity, TagType, MAX_ANCESTOR_DEPTH};
+use elidex_ecs::{Attributes, EcsDom, ElementNameQuery, Entity};
 
 use elidex_plugin::DomString;
 
@@ -179,26 +179,32 @@ pub fn select_set_selected_index(dom: &mut EcsDom, select: Entity, n: i32) {
     }
 }
 
-/// Walk up to `MAX_ANCESTOR_DEPTH` parents for the first ASCII
-/// case-insensitive `select` tag, returning `None` if none is found.
+/// The nearest ancestor select of an option (HTML §4.10.10). A `datalist`, `hr`,
+/// `option` or `selectedcontent`, or a second `optgroup`, between the two means
+/// that the option belongs to no select.
 ///
-/// HTML §4.10.10, nearest ancestor select steps 2.1–2.2, also requires
-/// stopping with null at a `datalist`, `hr`, `option`, `selectedcontent`
-/// or a second `optgroup`. This walk skips those checks and can supply
-/// an unrelated select to `option.form` (#11-option-nearest-ancestor-select).
+/// A valid chain of parents has each entity at most once, so the size of the
+/// world ends a corrupt one.
 #[must_use]
 pub fn find_option_select(dom: &EcsDom, option: Entity) -> Option<Entity> {
-    let mut current = dom.get_parent(option);
-    for _ in 0..MAX_ANCESTOR_DEPTH {
-        let p = current?;
-        let is_select = dom
-            .world()
-            .get::<&TagType>(p)
-            .is_ok_and(|t| t.0.eq_ignore_ascii_case("select"));
-        if is_select {
-            return Some(p);
+    let is = |node, name| dom.matches_element_name(node, ElementNameQuery::Html(name));
+    let mut in_optgroup = false;
+    for node in std::iter::successors(dom.get_parent(option), |&node| dom.get_parent(node))
+        .take(dom.world().len() as usize)
+        .take_while(|&node| !dom.is_shadow_root(node))
+    {
+        if ["datalist", "hr", "option", "selectedcontent"]
+            .iter()
+            .any(|name| is(node, name))
+        {
+            return None;
         }
-        current = dom.get_parent(p);
+        if is(node, "optgroup") && std::mem::replace(&mut in_optgroup, true) {
+            return None;
+        }
+        if is(node, "select") {
+            return Some(node);
+        }
     }
     None
 }

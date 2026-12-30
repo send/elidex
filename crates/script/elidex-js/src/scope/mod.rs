@@ -348,6 +348,7 @@ pub(crate) fn analyze(program: &Program) -> ScopeAnalysis {
         visitor::visit_stmt(program, &mut state, stmt_id);
     }
 
+    state.report_undeclared_exports(program);
     state.pop_scope();
 
     let mut analysis = ScopeAnalysis {
@@ -382,6 +383,9 @@ pub(super) struct ScopeState {
     pub(super) depth: u32,
     /// B8: track exported names for duplicate detection across export statements.
     pub(super) exported_names: HashSet<Atom>,
+    /// The local names of each `export { }` without `from`, which the module
+    /// has to declare, before or after.
+    pub(super) exported_locals: Vec<(Atom, Span)>,
     /// Pre-looked-up atom for the "default" export name.
     pub(super) default_atom: Atom,
 }
@@ -400,6 +404,7 @@ impl ScopeState {
             unseen: HashSet::new(),
             depth: 0,
             exported_names: HashSet::new(),
+            exported_locals: Vec::new(),
             default_atom: program.atoms.default,
         }
     }
@@ -536,6 +541,24 @@ impl ScopeState {
         }
     }
 
+    /// ECMA-262 §16.2.1.1: each `ExportedBinding` is declared by the module.
+    /// The root scope is the first one.
+    fn report_undeclared_exports(&mut self, prog: &Program) {
+        for (name, span) in std::mem::take(&mut self.exported_locals) {
+            if self.at_error_limit() {
+                return;
+            }
+            if !self.scopes[0].binding_index.contains_key(&name) {
+                let s = prog.interner.get_utf8(name);
+                self.errors.push(JsParseError {
+                    kind: JsParseErrorKind::UnexpectedToken,
+                    span,
+                    message: format!("Export of undeclared name '{s}'"),
+                });
+            }
+        }
+    }
+
     pub(super) fn add_binding(
         &mut self,
         prog: &Program,
@@ -579,16 +602,19 @@ impl ScopeState {
                 | BindingKind::Let
                 | BindingKind::Const
                 | BindingKind::Class => true,
-                // var conflicts with existing lexical or import
-                BindingKind::Var => matches!(
-                    existing.kind,
+                // var conflicts with existing lexical or import, and with a
+                // function at the top of a module, which is lexical there
+                BindingKind::Var => match existing.kind {
                     BindingKind::Let
-                        | BindingKind::Const
-                        | BindingKind::Class
-                        | BindingKind::Import
-                ),
-                // function conflicts with lexical/import, and with another function where it is
-                // lexical itself: in a block and at the top of a module (ECMA-262 §8.2.6, §8.2.10)
+                    | BindingKind::Const
+                    | BindingKind::Class
+                    | BindingKind::Import => true,
+                    BindingKind::Function => self.scopes[scope_idx].kind == ScopeKind::Module,
+                    _ => false,
+                },
+                // function conflicts with lexical/import, with another function where it is
+                // lexical itself: in a block and at the top of a module (ECMA-262 §8.2.6,
+                // §8.2.10), and with a var at the top of a module
                 BindingKind::Function => match existing.kind {
                     // ECMA-262 §14.15.1: direct lexical declarations of the catch block.
                     BindingKind::CatchParam
@@ -600,6 +626,7 @@ impl ScopeState {
                         let scope = self.scopes[scope_idx].kind;
                         scope == ScopeKind::Module || !scope.is_var_boundary()
                     }
+                    BindingKind::Var => self.scopes[scope_idx].kind == ScopeKind::Module,
                     _ => false,
                 },
                 // A parameter conflicts with an import, and with another parameter

@@ -4,7 +4,7 @@
 //! ## Layering
 //!
 //! Per CLAUDE.md "Layering mandate".  Form association resolves
-//! through [`elidex_form::find_form_ancestor`].  The options live
+//! through [`elidex_form::resolve_form_owner`].  The options live
 //! collection is backed by
 //! [`elidex_dom_api::CollectionFilter::Options`].
 //!
@@ -18,7 +18,7 @@
 //! Read-only:
 //! - `type` returns `"select-multiple"` if `multiple` else
 //!   `"select-one"` (HTML §4.10.7).
-//! - `form` resolves via `find_form_ancestor`.
+//! - `form` resolves via `resolve_form_owner`.
 //! - `labels` returns the live NodeList of associated labels (HTML §4.10.4).
 //! - `options` returns an `HTMLCollection` filtered by
 //!   `CollectionFilter::Options` (live across DOM mutation).
@@ -396,7 +396,7 @@ fn native_select_get_form(
     let Some(entity) = require_select_receiver(ctx, this, "form")? else {
         return Ok(JsValue::Null);
     };
-    let form = elidex_form::find_form_ancestor(ctx.host().dom(), entity);
+    let form = elidex_form::resolve_form_owner(ctx.host().dom(), entity);
     Ok(super::dom_bridge::wrap_entity_or_null(ctx.vm, form))
 }
 

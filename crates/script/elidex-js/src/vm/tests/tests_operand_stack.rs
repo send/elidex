@@ -258,6 +258,7 @@ const EVERY_KIND: &[Case] = &[
     case("(1, 2, 3)", "3"),
     shape_only("@", "this"),
     shape_only("@", "import('x')"),
+    shape_only("@", "import('x', {})"),
     shape_only("@", "id`a${one}b`"),
     Case {
         around: "(function () { @ })();",

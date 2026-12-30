@@ -249,8 +249,7 @@ fn resolve_effective_method(
 
 /// Find the nearest `<dialog>` ancestor of `entity` (WHATWG HTML
 /// §4.10.22.3 step 11.2 "nearest ancestor dialog element"). It starts at the
-/// parent (step 11.2 is a *strict* ancestor), whereas
-/// [`find_form_ancestor`](crate::find_form_ancestor) includes the element itself.
+/// parent, because step 11.2 is a *strict* ancestor.
 #[must_use]
 pub fn find_dialog_ancestor(dom: &EcsDom, entity: Entity) -> Option<Entity> {
     let mut current = dom.get_parent(entity);

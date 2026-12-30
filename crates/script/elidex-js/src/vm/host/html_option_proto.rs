@@ -358,14 +358,12 @@ fn native_option_get_form(
         return Ok(JsValue::Null);
     };
     // HTML §4.10.10 form getter steps 1–2: return null if there is
-    // no nearest ancestor select. The helper misses the intervening
-    // ancestor checks (#11-option-nearest-ancestor-select).
+    // no nearest ancestor select.
     let dom = ctx.host().dom();
     let Some(select_entity) = elidex_form::find_option_select(dom, entity) else {
         return Ok(JsValue::Null);
     };
-    // Step 3 returns the select's form owner. This ancestor walk ignores
-    // its form attribute (HTML §4.10.18.3, #11-form-owner-ecs-component).
-    let form = elidex_form::find_form_ancestor(dom, select_entity);
+    // Step 3: return the select's form owner.
+    let form = elidex_form::resolve_form_owner(dom, select_entity);
     Ok(super::dom_bridge::wrap_entity_or_null(ctx.vm, form))
 }

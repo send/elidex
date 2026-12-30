@@ -419,7 +419,8 @@ pub enum Op {
     NewTarget,
     /// `[ -- import.meta_object]`
     ImportMeta,
-    /// `[source -- promise]`
+    /// `[specifier options -- promise]`; `options` is undefined when the
+    /// call has one argument (ECMA-262 EvaluateImportCall).
     DynamicImport,
     /// No-op in production.
     Debugger,

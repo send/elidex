@@ -7,6 +7,7 @@ use crate::ast::*;
 use crate::error::JsParseErrorKind;
 use crate::token::{Keyword, TokenKind};
 
+use super::context::SuperUse;
 use super::Parser;
 
 impl Parser<'_> {
@@ -92,12 +93,15 @@ impl Parser<'_> {
                 TokenKind::LParen if allow_call => {
                     // A7/V11: super() is only valid inside derived constructors
                     if matches!(self.exprs.get(expr).kind, ExprKind::Super) {
-                        if !self.context.in_constructor {
+                        if matches!(
+                            self.context.code.super_use,
+                            SuperUse::None | SuperUse::Property
+                        ) {
                             self.error(
                                 JsParseErrorKind::UnexpectedToken,
                                 "'super()' is only valid inside a constructor".into(),
                             );
-                        } else if !self.context.in_derived_constructor {
+                        } else if self.context.code.super_use == SuperUse::BaseConstructor {
                             self.error(
                                 JsParseErrorKind::UnexpectedToken,
                                 "'super()' is only valid in a derived class constructor".into(),
@@ -343,6 +347,16 @@ impl Parser<'_> {
                     return self.parse_arrow_from_single_param(name, start);
                 }
 
+                // §13.1.1
+                if self.is_reserved_await(name) {
+                    self.error_at(
+                        JsParseErrorKind::UnexpectedToken,
+                        "'await' cannot be used as an identifier here".into(),
+                        start,
+                    );
+                }
+                self.note_await_name(name, start);
+
                 self.exprs.alloc(Expr {
                     kind: ExprKind::Identifier(name),
                     span: start,
@@ -458,10 +472,7 @@ impl Parser<'_> {
             TokenKind::Keyword(Keyword::Super) => {
                 // S4: super.prop requires [[HomeObject]] — only valid in methods, constructors,
                 // and static blocks. super() is validated separately at call site (A7).
-                if !self.context.in_method
-                    && !self.context.in_constructor
-                    && !self.context.in_static_block
-                {
+                if self.context.code.super_use == SuperUse::None {
                     self.error(
                         JsParseErrorKind::UnexpectedToken,
                         "'super' keyword unexpected here".into(),
@@ -509,8 +520,8 @@ impl Parser<'_> {
         if matches!(self.at(), TokenKind::Dot) {
             self.advance();
             if self.at_contextual_atom(self.atoms.target) {
-                // B2: new.target is only valid inside functions
-                if !self.context.in_function {
+                // §16.1.1, §16.2.1.1: where NewTarget is allowed.
+                if !self.context.code.new_target {
                     self.error(
                         JsParseErrorKind::UnexpectedToken,
                         "'new.target' is only valid inside functions".into(),
@@ -529,6 +540,23 @@ impl Parser<'_> {
                 JsParseErrorKind::UnexpectedToken,
                 "Expected 'target' after 'new.'".into(),
             );
+        }
+
+        // §13.3: ImportCall and SuperCall are CallExpressions, not
+        // MemberExpressions, so neither is an operand of `new` without
+        // parentheses.  `import.meta` and `super.x` are.
+        if let TokenKind::Keyword(word @ (Keyword::Import | Keyword::Super)) = *self.at() {
+            if matches!(self.peek_kind(), TokenKind::LParen) {
+                let word = if word == Keyword::Import {
+                    "import"
+                } else {
+                    "super"
+                };
+                self.error(
+                    JsParseErrorKind::UnexpectedToken,
+                    format!("'{word}()' cannot be the operand of 'new'"),
+                );
+            }
         }
 
         // new Expr(args) — parse callee at member level (no call)
@@ -558,6 +586,7 @@ impl Parser<'_> {
         let start = self.span();
         self.advance(); // skip [
         let mut elements = Vec::new();
+        let mut spread_comma = None;
 
         while !matches!(self.at(), TokenKind::RBracket | TokenKind::Eof) && !self.aborted {
             if matches!(self.at(), TokenKind::Comma) {
@@ -570,6 +599,9 @@ impl Parser<'_> {
                 self.advance();
                 let expr = self.parse_assignment_expression();
                 elements.push(Some(ArrayElement::Spread(expr)));
+                if matches!(self.at(), TokenKind::Comma) {
+                    spread_comma.get_or_insert(self.span());
+                }
             } else {
                 let expr = self.parse_assignment_expression();
                 elements.push(Some(ArrayElement::Expression(expr)));
@@ -582,9 +614,13 @@ impl Parser<'_> {
         let end = self.span();
         let _ = self.expect(&TokenKind::RBracket);
 
-        self.exprs.alloc(Expr {
+        let id = self.exprs.alloc(Expr {
             kind: ExprKind::Array(elements),
             span: start.merge(end),
-        })
+        });
+        if let Some(span) = spread_comma {
+            self.spread_commas.insert(id.index(), span);
+        }
+        id
     }
 }

@@ -7,8 +7,6 @@
 use cssparser::{Parser, ParserInput, Token};
 use elidex_plugin::{CssPropertyRegistry, CssValue};
 
-use elidex_plugin::parse_color;
-
 use crate::values::parse_global_keyword;
 use elidex_plugin::css_resolve::strict::{
     parse_length_or_percentage, parse_length_percentage_or_auto,
@@ -326,6 +324,10 @@ builtin_properties! {
     "padding" => |_, input| {
         box_model::expand_four_sides(input, "padding", parse_non_negative_length_or_percentage)
     },
+    // CSS Backgrounds 3 §§3.1–3.3: each shorthand sets one component on all four sides.
+    "border-color" => |name, input| box_model::expand_four_sides(input, name, parse_color_value),
+    "border-style" => |name, input| box_model::expand_four_sides(input, name, box_model::parse_border_style),
+    "border-width" => |name, input| box_model::expand_four_sides(input, name, box_model::parse_border_width),
     "border" => |_, input| box_model::parse_border_shorthand(input),
     "border-top" => |_, input| box_model::parse_border_side_shorthand(input, "top"),
     "border-right" => |_, input| box_model::parse_border_side_shorthand(input, "right"),
@@ -370,16 +372,7 @@ builtin_properties! {
         )
     },
     "border-top-style" | "border-right-style" | "border-bottom-style" | "border-left-style" => {
-        |name, input| {
-            parse_keyword_property(
-                input,
-                name,
-                &[
-                    "none", "hidden", "solid", "dashed", "dotted", "double", "groove", "ridge",
-                    "inset", "outset",
-                ],
-            )
-        }
+        |name, input| parse_value_property(input, name, box_model::parse_border_style)
     },
 
     // --- Color properties ---
@@ -389,7 +382,7 @@ builtin_properties! {
     | "border-right-color"
     | "border-bottom-color"
     | "border-left-color"
-    | "text-decoration-color" => |name, input| parse_color_property(input, name),
+    | "text-decoration-color" => |name, input| parse_value_property(input, name, parse_color_value),
 
     // --- Length/percentage/auto properties ---
     "margin-top" | "margin-right" | "margin-bottom" | "margin-left" => {
@@ -403,7 +396,7 @@ builtin_properties! {
 
     // --- Border width ---
     "border-top-width" | "border-right-width" | "border-bottom-width" | "border-left-width" => {
-        |name, input| box_model::parse_border_width_property(input, name)
+        |name, input| parse_value_property(input, name, box_model::parse_border_width)
     },
 
     // --- Font shorthand ---
@@ -672,22 +665,8 @@ fn parse_keyword_property(input: &mut Parser, name: &str, allowed: &[&str]) -> V
         .unwrap_or_default()
 }
 
-pub(super) fn parse_color_property(input: &mut Parser, name: &str) -> Vec<Declaration> {
-    // Try `currentcolor` keyword first (case-insensitive).
-    if let Ok(val) = try_keyword_value(
-        input,
-        "currentcolor",
-        &CssValue::Keyword("currentcolor".into()),
-    ) {
-        return single_decl(name, val);
-    }
-
-    input
-        .try_parse(|i| -> Result<Vec<Declaration>, ()> {
-            let color = parse_color(i)?;
-            Ok(single_decl(name, CssValue::Color(color)))
-        })
-        .unwrap_or_default()
+fn parse_color_value(input: &mut Parser) -> Result<CssValue, ()> {
+    crate::parse_color_with_currentcolor(input).map_err(|_| ())
 }
 
 /// Try to match a single case-insensitive keyword, returning the given `CssValue` on match.
@@ -725,6 +704,13 @@ pub(super) fn parse_value_property(
 
 // --- Shorthand expansion helpers ---
 
+/// CSS Backgrounds 3 §3.4: each physical side resets the same three components.
+fn border_side_longhands(side: &str) -> impl Iterator<Item = String> + '_ {
+    ["width", "style", "color"]
+        .into_iter()
+        .map(move |component| format!("border-{side}-{component}"))
+}
+
 /// The longhand properties a shorthand expands to, in canonical order
 /// (empty when `name` is not a shorthand). Single source for both the
 /// global-keyword expansion below and CSSOM §6.6.1 `removeProperty`
@@ -746,20 +732,20 @@ pub fn shorthand_longhands(name: &str) -> Vec<String> {
             .iter()
             .map(|s| format!("padding-{s}"))
             .collect(),
+        "border-color" | "border-style" | "border-width" => {
+            let component = &name["border-".len()..];
+            box_model::SIDES
+                .iter()
+                .map(|side| format!("border-{side}-{component}"))
+                .collect()
+        }
         "border" => box_model::SIDES
             .iter()
-            .flat_map(|s| {
-                ["width", "style", "color"]
-                    .iter()
-                    .map(move |prop| format!("border-{s}-{prop}"))
-            })
+            .copied()
+            .flat_map(border_side_longhands)
             .collect(),
         "border-top" | "border-right" | "border-bottom" | "border-left" => {
-            let side = &name["border-".len()..];
-            ["width", "style", "color"]
-                .iter()
-                .map(|prop| format!("border-{side}-{prop}"))
-                .collect()
+            border_side_longhands(&name["border-".len()..]).collect()
         }
         "flex" => vec![
             "flex-grow".to_string(),

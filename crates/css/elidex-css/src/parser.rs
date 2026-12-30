@@ -151,6 +151,16 @@ pub fn parse_stylesheet_with_registry(
 }
 
 impl Stylesheet {
+    /// Parse an independent sheet using an immutable grammar shared by its peers.
+    #[must_use]
+    pub fn parse_with_shared_registry(
+        css: &str,
+        origin: Origin,
+        registry: &std::sync::Arc<CssPropertyRegistry>,
+    ) -> Self {
+        parse_with_grammar(css, origin, Some(registry), &mut 0)
+    }
+
     /// Use the same counter for every parse and insertion in a script world.
     #[must_use]
     pub fn parse_with_ids(
@@ -169,10 +179,21 @@ pub(crate) fn parse_sheet(
     registry: Option<&CssPropertyRegistry>,
     next_rule_id: &mut u64,
 ) -> Stylesheet {
+    let grammar = registry.map(|r| std::sync::Arc::new(r.snapshot()));
+    parse_with_grammar(css, origin, grammar.as_ref(), next_rule_id)
+}
+
+fn parse_with_grammar(
+    css: &str,
+    origin: Origin,
+    grammar: Option<&std::sync::Arc<CssPropertyRegistry>>,
+    next_rule_id: &mut u64,
+) -> Stylesheet {
+    let registry = grammar.map(AsRef::as_ref);
     let mut pi = ParserInput::new(css);
     let mut input = Parser::new(&mut pi);
     let mut sheet = Stylesheet {
-        grammar_registry: registry.map(|r| std::sync::Arc::new(r.snapshot())),
+        grammar_registry: grammar.cloned(),
         origin,
         ..Stylesheet::default()
     };
@@ -370,6 +391,7 @@ impl<'i> QualifiedRuleParser<'i> for RuleListParser<'_> {
 
         let mut decl_parser = DeclarationListParser {
             registry: self.registry,
+            in_page: false,
         };
         let mut declarations = Vec::new();
 
@@ -410,6 +432,7 @@ impl<'i> QualifiedRuleParser<'i> for RuleListParser<'_> {
 }
 
 pub(crate) struct DeclarationListParser<'a> {
+    pub(crate) in_page: bool,
     pub(crate) registry: Option<&'a CssPropertyRegistry>,
 }
 
@@ -434,6 +457,18 @@ impl<'i> DeclarationParser<'i> for DeclarationListParser<'_> {
         } else {
             name.to_ascii_lowercase()
         };
+        // Keep @page and its margin boxes at their existing support level.
+        // The margin painter consumes widths without the corresponding styles
+        // and colors, so expanding these would paint even a 'none' border.
+        // See #11-page-margin-box-border-resolution.
+        if self.in_page
+            && matches!(
+                property_name.as_str(),
+                "border-width" | "border-style" | "border-color"
+            )
+        {
+            return Err(input.new_custom_error(()));
+        }
         let decls = parse_property_value(&property_name, input, self.registry);
         if decls.is_empty() {
             Err(input.new_custom_error(()))

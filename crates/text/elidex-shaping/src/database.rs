@@ -82,22 +82,40 @@ impl FontDatabase {
     /// Share the immutable font set and start an empty table for one rendering owner.
     #[must_use]
     pub fn for_document(&self) -> Self {
+        self.with_shaping_limit(4 * 1024 * 1024)
+    }
+
+    /// Allow a larger memory budget for the top-level document while
+    /// keeping the per-frame memory limit small.
+    #[must_use]
+    pub fn for_top_level_document(&self) -> Self {
+        self.with_shaping_limit(16 * 1024 * 1024)
+    }
+
+    fn with_shaping_limit(&self, limit: usize) -> Self {
         Self {
             db: Arc::clone(&self.db),
             index: Arc::clone(&self.index),
             files: Arc::clone(&self.files),
-            shapes: Some(crate::shaping::Memo::default()),
+            shapes: Some(crate::shaping::Memo::new(limit)),
         }
     }
 
-    /// Stop retaining shaped text even if a layout reader still holds the handle.
+    /// Stop retaining family selections and shaped text even if a layout reader still holds the handle.
     pub fn retire_document(&self) {
         if let Some(memo) = &self.shapes {
             memo.retire();
         }
     }
 
-    /// Successful table reads by this rendering owner.
+    /// Maximum retained shaping data for this rendering owner, in bytes.
+    #[cfg(any(test, feature = "fixtures"))]
+    #[must_use]
+    pub fn shaping_limit(&self) -> Option<usize> {
+        self.shapes.as_ref().map(|memo| memo.limit)
+    }
+
+    /// Successful shaped text reads by this rendering owner.
     #[cfg(any(test, feature = "fixtures"))]
     #[must_use]
     pub fn shaping_hits(&self) -> usize {
@@ -170,9 +188,13 @@ impl FontDatabase {
         weight: u16,
         style: fontdb::Style,
     ) -> Option<fontdb::ID> {
-        families
-            .iter()
-            .find_map(|name| self.index.family(&self.db, name, weight, style))
+        families.iter().find_map(|&name| {
+            let select = || self.index.family(&self.db, name, weight, style);
+            match &self.shapes {
+                Some(memo) => memo.family(name, weight, style, select),
+                None => select(),
+            }
+        })
     }
 
     /// Check whether the font with the given ID contains a glyph for `ch`.

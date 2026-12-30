@@ -4,16 +4,6 @@ use super::{Defect, Goal::*, Outcome::*};
 
 #[rustfmt::skip]
 pub(super) const KNOWN_DEFECTS: &[Defect] = &[
-    // `export default async` arrows are refused
-    (Module, "export default async () => 1", ParseError),
-    (Module, "export default async x => x", ParseError),
-    (Module, "export default async (x) => x", ParseError),
-    // `new.target` in a static block is refused
-    (Script, "class C { static { new.target } }", ParseError),
-    // `new.target` in an arrow at script level is accepted
-    (Script, "() => new.target", Accepted),
-    // `new super()` is accepted
-    (Script, "class C extends B { constructor(){ new super() } }", Accepted),
     // `using` and `await using` declarations are refused (#11-vm-explicit-resource-management)
     (Script, "{ using a = b }", ParseError),
     (Script, "{ using a = b, c = d }", ParseError),
@@ -21,9 +11,6 @@ pub(super) const KNOWN_DEFECTS: &[Defect] = &[
     (Script, "{ for (using a of b) ; }", ParseError),
     (Script, "async function f(){ for (await using a of b) ; }", ParseError),
     (Script, "async function f(){ for await (await using a of b) ; }", ParseError),
-    // a call of `async` with a spread or trailing comma is refused
-    (Script, "x = async(...f())", ParseError),
-    (Script, "x = async(...a,)", ParseError),
     // a declaration without its initializer is accepted
     (Script, "let [a]", Accepted),
     (Script, "let {a}", Accepted),
@@ -33,8 +20,6 @@ pub(super) const KNOWN_DEFECTS: &[Defect] = &[
     (Script, "for (const a; ; ) ;", Accepted),
     (Script, "for (let [a]; ; ) ;", Accepted),
     (Script, "for (var {a}; ; ) ;", Accepted),
-    // a lexical and a var declaration of one name are accepted
-    (Module, "var f; function f(){}", Accepted),
     // a method prefix without a method is accepted
     (Script, "x = {async a: 1}", Accepted),
     (Script, "x = {*a: 1}", Accepted),
@@ -42,8 +27,6 @@ pub(super) const KNOWN_DEFECTS: &[Defect] = &[
     (Script, "class C { async a }", Accepted),
     (Script, "class C { *a }", Accepted),
     (Script, "class C { async *a = 1 }", Accepted),
-    // a module export name with a lone surrogate is accepted
-    (Module, "import {\"\\uD800\" as a} from \"a\"", Accepted),
     // `delete` of a name or private member, and `#a` as a property key are not rejected
     (Script, "x = {#a: 1}", Accepted),
     (Script, "x = {#a(){}}", Accepted),
@@ -52,14 +35,9 @@ pub(super) const KNOWN_DEFECTS: &[Defect] = &[
     (Script, "class C { #x; m(){ delete this.#x } }", Accepted),
     (Script, "class C { #x; m(){ delete (this.#x) } }", Accepted),
     (Script, "class C { #x; m(a){ delete a?.#x } }", Accepted),
-    // a string name exported without `from` is accepted
-    (Module, "export { \"x\" as y }", Accepted),
     // an escaped contextual keyword is accepted
     (Script, "x = { g\\u0065t a(){} }", Accepted),
     (Script, "x = { s\\u0065t a(v){} }", Accepted),
-    (Script, "x = { \\u0061sync a(){} }", Accepted),
-    (Script, "\\u0061sync function f(){}", Accepted),
-    (Script, "\\u0061sync () => 1", Accepted),
     (Script, "for (a o\\u0066 b) ;", Accepted),
     (Script, "class C { g\\u0065t a(){} }", Accepted),
     (Script, "async function f(){ \\u0061wait 1 }", Accepted),
@@ -69,14 +47,6 @@ pub(super) const KNOWN_DEFECTS: &[Defect] = &[
     (Script, "class C { \\u0069f(){} }", ParseError),
     (Script, "o.\\u{63}lass", ParseError),
     (Script, "var { \\u0069f: x } = o", ParseError),
-    // an export of an undeclared name is accepted
-    (Module, "export {b}", Accepted),
-    (Module, "export {a as b}", Accepted),
-    // an assignment pattern keeps no mark of a comma after its rest or of a reserved word
-    (Script, "[...a,] = b", Accepted),
-    (Script, "({...a,} = b)", Accepted),
-    (Script, "({this} = a)", Accepted),
-    (Script, "({if} = a)", Accepted),
     // import attributes (`with { }`) are refused
     (Module, "import a from \"a\" with {}", ParseError),
     (Module, "import a from \"a\" with {type: \"json\"}", ParseError),
@@ -92,13 +62,9 @@ pub(super) const KNOWN_DEFECTS: &[Defect] = &[
     // optional chains, import() and `new` are combined as the grammar does not allow
     (Script, "new a?.b", Accepted),
     (Script, "new a?.()", Accepted),
-    (Script, "new import(\"a\")", Accepted),
-    // parameters are read in the enclosing function's context
-    (Script, "async function f(){ (function(await){}) }", ParseError),
-    (Script, "class C extends B { constructor(a = super()){} }", ParseError),
-    (Script, "class C { m(a = super.x){} }", ParseError),
-    (Script, "x = { m(a = super.x){} }", ParseError),
-    (Script, "function* f(a = function*(){ yield }){}", ParseError),
+    // a field initializer in an async arrow's parameters is not read again with `[+Await]` (§15.9),
+    // where `await(1)` is an AwaitExpression and no call
+    (Script, "async (a = class { x = await(1); }) => 0", ParseError),
     // regular expression early errors are not reported before evaluation
     (Script, "x = /(/", Accepted),
     (Script, "x = /a**/", Accepted),
@@ -112,52 +78,4 @@ pub(super) const KNOWN_DEFECTS: &[Defect] = &[
     (Script, "x = /)/", Accepted),
     (Script, "x = /\\p{Foo}/u", Accepted),
     (Script, "function f(){ return /(/ }", Accepted),
-    // `await` as the name of a function expression is refused inside an async function
-    (Script, "async function f(){ x = function await(){} }", ParseError),
-    // reserved names and `await` are not rejected in a module
-    (Module, "import {default} from \"a\"", Accepted),
-    (Module, "import {if} from \"a\"", Accepted),
-    (Module, "import await from \"a\"", Accepted),
-    (Module, "import eval from \"a\"", Accepted),
-    (Module, "import arguments from \"a\"", Accepted),
-    (Module, "import * as await from \"a\"", Accepted),
-    (Module, "import {await} from \"a\"", Accepted),
-    (Module, "import {x as await} from \"a\"", Accepted),
-    (Module, "import {x as eval} from \"a\"", Accepted),
-    (Module, "export {if}", Accepted),
-    (Module, "export {await}", Accepted),
-    (Module, "export {yield}", Accepted),
-    (Module, "export {let}", Accepted),
-    (Module, "export {static}", Accepted),
-    (Module, "x = {await}", Accepted),
-    (Module, "function f(){ var await }", Accepted),
-    (Module, "function f(){ x = await }", Accepted),
-    (Module, "class C { static { await 1 } }", Accepted),
-    // reserved names, `await` and `yield` are not rejected in their context
-    (Script, "x = { yield }", Accepted),
-    (Script, "x = { let }", Accepted),
-    (Script, "x = { static }", Accepted),
-    (Script, "x = { if }", Accepted),
-    (Script, "x = { this }", Accepted),
-    (Script, "x = { class }", Accepted),
-    (Script, "x = { true }", Accepted),
-    (Script, "x = { null }", Accepted),
-    (Script, "var { yield } = o", Accepted),
-    (Script, "var { let } = o", Accepted),
-    (Script, "var { if } = o", Accepted),
-    (Script, "var { new } = o", Accepted),
-    (Script, "function f({ class }){}", Accepted),
-    (Script, "function* f(){ x = { yield } }", Accepted),
-    (Script, "async function f(){ x = { await } }", Accepted),
-    (Script, "async await => 1", Accepted),
-    (Script, "async (await) => 1", Accepted),
-    (Script, "(async function await(){})", Accepted),
-    (Script, "const {let} = a", Accepted),
-    (Script, "function* f(){ x = (a = yield) => 1 }", Accepted),
-    (Script, "async function f(){ x = (a = await 1) => 1 }", Accepted),
-    (Script, "function *f(){ x = { yield } }", Accepted),
-    (Script, "x = async (await) => 1", Accepted),
-    (Script, "x = async await => 1", Accepted),
-    (Script, "x = async function await(){}", Accepted),
-    (Script, "class C { static { await } }", Accepted),
 ];

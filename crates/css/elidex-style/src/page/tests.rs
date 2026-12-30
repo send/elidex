@@ -390,3 +390,24 @@ fn margin_box_match_parent_uses_the_page_direction() {
         "right",
     );
 }
+
+// Until the margin painter consumes line styles, admitting only the width
+// of a four-side shorthand would add a black border even for none.
+#[test]
+fn border_four_sides_do_not_create_phantom_page_borders() {
+    let page = sheet(
+        "@page { @top-center { content:'x'; border-left-width:1px;
+           BORDER-WIDTH:2px; border-style:none; border-color:red; padding-top:4px } }",
+        Origin::Author,
+    );
+    let pages = prepare(&[&page]);
+    let props = &pages.select(1, false).boxes[0].1.properties;
+    let borders: Vec<_> = props
+        .iter()
+        .filter(|p| p.property.starts_with("border-"))
+        .collect();
+    assert_eq!(borders.len(), 1);
+    assert_eq!(borders[0].property, "border-left-width");
+    assert_eq!(borders[0].value, CssValue::Length(1., LengthUnit::Px));
+    assert!(props.iter().any(|p| p.property == "padding-top"));
+}

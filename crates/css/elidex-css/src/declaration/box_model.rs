@@ -1,24 +1,22 @@
 //! Box model property parsers: margin/padding shorthand, border shorthand/width.
 //!
 //! Shorthand expansion patterns:
-//! - `expand_four_sides()`: Generic 1-4 value → 4 longhands (margin, padding, inset). Takes a
+//! - `expand_four_sides()`: Generic 1-4 value → 4 longhands (margin, padding, inset, border components). Takes a
 //!   parse function, reuses it for each side.
 //! - `parse_border_shorthand()`: Any-order multi-type (width/style/color in any order)
 //!   → 12 longhands (4 sides x 3 properties).
-//! - `parse_border_width_property()`: Single longhand with keyword fallback (thin/medium/thick).
+//! - `parse_border_width()`: Single longhand with keyword fallback (thin/medium/thick).
 
 use cssparser::Parser;
-use elidex_plugin::{CssValue, LengthUnit};
+use elidex_plugin::CssValue;
 
-use elidex_plugin::parse_color;
-
-use elidex_plugin::css_resolve::strict::parse_scalar_box_length;
+pub(super) use elidex_plugin::css_resolve::line_width::parse as parse_border_width;
 
 use super::{try_parse_keyword, Declaration};
 
 pub(super) const SIDES: &[&str] = &["top", "right", "bottom", "left"];
 
-/// Expand a 1-4 value shorthand (margin, padding, inset) into four longhand declarations.
+/// Expand a 1-4 value shorthand (margin, padding, inset, border components) into four longhand declarations.
 pub(super) fn expand_four_sides(
     input: &mut Parser,
     shorthand: &str,
@@ -71,27 +69,16 @@ pub(super) fn expand_four_sides(
         .collect()
 }
 
-/// Parse a border-width keyword (`thin`, `medium`, `thick`) into pixel values.
-fn parse_border_width_keyword(input: &mut Parser) -> Result<CssValue, ()> {
-    let kw = try_parse_keyword(input, &["thin", "medium", "thick"]).map_err(|_| ())?;
-    match kw.as_str() {
-        "thin" => Ok(CssValue::Length(1.0, LengthUnit::Px)),
-        "medium" => Ok(CssValue::Length(3.0, LengthUnit::Px)),
-        "thick" => Ok(CssValue::Length(5.0, LengthUnit::Px)),
-        _ => unreachable!(),
-    }
-}
-
-pub(super) fn parse_border_width_property(input: &mut Parser, name: &str) -> Vec<Declaration> {
-    input
-        .try_parse(|i| -> Result<Vec<Declaration>, ()> {
-            // Try keyword first (thin/medium/thick), then fall back to length.
-            let val = i
-                .try_parse(parse_border_width_keyword)
-                .or_else(|()| parse_scalar_box_length(i))?;
-            Ok(super::single_decl(name, val))
-        })
-        .unwrap_or_default()
+pub(super) fn parse_border_style(input: &mut Parser) -> Result<CssValue, ()> {
+    try_parse_keyword(
+        input,
+        &[
+            "none", "hidden", "solid", "dashed", "dotted", "double", "groove", "ridge", "inset",
+            "outset",
+        ],
+    )
+    .map(CssValue::Keyword)
+    .map_err(|_| ())
 }
 
 /// Parse border components: `[width] [style] [color]` in any order.
@@ -111,15 +98,7 @@ fn parse_border_components(input: &mut Parser) -> Option<(CssValue, CssValue, Cs
 
         // Try style keyword first (most distinctive).
         if style.is_none() {
-            if let Ok(s) = input.try_parse(|i| {
-                let ident = i.expect_ident().map_err(|_| ())?;
-                let lower = ident.to_ascii_lowercase();
-                match lower.as_str() {
-                    "none" | "hidden" | "solid" | "dashed" | "dotted" | "double" | "groove"
-                    | "ridge" | "inset" | "outset" => Ok(CssValue::Keyword(lower)),
-                    _ => Err(()),
-                }
-            }) {
+            if let Ok(s) = input.try_parse(parse_border_style) {
                 style = Some(s);
                 continue;
             }
@@ -127,10 +106,7 @@ fn parse_border_components(input: &mut Parser) -> Option<(CssValue, CssValue, Cs
 
         // Try width (keyword or length).
         if width.is_none() {
-            if let Ok(w) = input.try_parse(|i| {
-                i.try_parse(parse_border_width_keyword)
-                    .or_else(|()| parse_scalar_box_length(i))
-            }) {
+            if let Ok(w) = input.try_parse(parse_border_width) {
                 width = Some(w);
                 continue;
             }
@@ -138,7 +114,7 @@ fn parse_border_components(input: &mut Parser) -> Option<(CssValue, CssValue, Cs
 
         // Try color.
         if color.is_none() {
-            if let Ok(c) = input.try_parse(parse_color) {
+            if let Ok(c) = input.try_parse(elidex_plugin::parse_color) {
                 color = Some(CssValue::Color(c));
                 continue;
             }
@@ -152,7 +128,7 @@ fn parse_border_components(input: &mut Parser) -> Option<(CssValue, CssValue, Cs
         return None;
     }
 
-    let w = width.unwrap_or(CssValue::Length(3.0, LengthUnit::Px)); // CSS default: medium
+    let w = width.unwrap_or(elidex_plugin::css_resolve::line_width::MEDIUM); // CSS default: medium
     let s = style.unwrap_or(CssValue::Keyword("none".into())); // CSS default: none
     let c = color.unwrap_or(CssValue::Keyword("currentcolor".into()));
 

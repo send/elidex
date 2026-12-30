@@ -1023,3 +1023,62 @@ fn nullable_dom_string_computed_style_converts_pseudo_once() {
     ");
     assert_eq!(result, "1:TypeError");
 }
+
+#[test]
+fn border_four_sides_cssom_round_trip() {
+    let out = run("var s = document.body.style;
+        s.setProperty('border-width', '1px 2px 3px 4px', 'important');
+        var before = s.borderWidth + '/' + s.borderLeftWidth + '/' + s.getPropertyPriority('border-width');
+        s.setProperty('border-width', '2px -1px');
+        var old = s.removeProperty('border-width');
+        before + '/' + old + '/' + s.borderWidth + '/' + s.length;");
+    assert_eq!(out, "1px 2px 3px 4px/4px/important/1px 2px 3px 4px//0");
+}
+
+#[test]
+fn border_four_sides_only_replace_the_selected_component() {
+    let out = run("var s = document.body.style;
+        s.cssText = 'border: 2px solid red; border-color: blue green';
+        var first = s.borderWidth + '/' + s.borderStyle + '/' + s.borderColor;
+        s.borderStyle = 'dotted dashed double dashed';
+        s.borderWidth = 'inherit';
+        first + '/' + s.borderStyle + '/' + s.borderWidth + '/' + s.borderRightColor;");
+    assert_eq!(
+        out,
+        "2px/solid/#0000ff #008000/dotted dashed double/inherit/#008000"
+    );
+}
+
+#[test]
+fn border_four_sides_computed_values_use_resolved_colors() {
+    use elidex_plugin::{BorderSide, BorderStyle, ComputedStyle, CssColor};
+    let out = run_with_body(
+        "var s = window.getComputedStyle(document.body);
+         s.borderWidth + '/' + s.borderStyle + '/' + s.borderColor;",
+        |dom, body| {
+            let horizontal = BorderSide {
+                width: 1.,
+                style: BorderStyle::Solid,
+                color: CssColor::RED,
+            };
+            let vertical = BorderSide {
+                width: 2.,
+                style: BorderStyle::Dashed,
+                color: CssColor::BLACK,
+            };
+            dom.world_mut()
+                .insert_one(
+                    body,
+                    ComputedStyle {
+                        border_top: horizontal,
+                        border_right: vertical,
+                        border_bottom: horizontal,
+                        border_left: vertical,
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+        },
+    );
+    assert_eq!(out, "1px 2px/solid dashed/rgb(255, 0, 0) rgb(0, 0, 0)");
+}

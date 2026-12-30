@@ -179,7 +179,6 @@ pub(super) enum FlowMember<'a> {
 /// A segment break at the end of a run is a forced line break like any other (CSS Text 3
 /// §5.5) when something follows it. The last one of the content opens no line.
 pub(in crate::inline) fn build_pack_items(items: &[InlineItem]) -> Vec<PackItem> {
-    use elidex_text::{find_break_opportunities, UnicodeSegmentation};
     let mut pack_items: Vec<PackItem> = Vec::new();
     // The last item ends in a segment break, and nothing has followed it yet.
     let mut pending_break = false;
@@ -198,53 +197,24 @@ pub(in crate::inline) fn build_pack_items(items: &[InlineItem]) -> Vec<PackItem>
             }
             InlineItem::Text(run) => {
                 debug_assert!(run.empty_box.is_none(), "an empty box is a run of its own");
-                let breaks = find_break_opportunities(&run.text);
-                let mut prev_pos = 0;
                 let mut scalar_index = 0;
-                let mut start_of = |piece: &str| {
-                    run.source_positions
-                        .as_ref()
-                        .map_or_else(Default::default, |positions| {
-                            // Break pieces partition the mapped run on UTF-8 boundaries.
-                            // cargo test -p elidex-layout-block fragment_cursor
-                            let start = positions[scalar_index];
-                            scalar_index += piece.chars().count();
-                            start
-                        })
-                };
-                let mut clusters = run
-                    .text
-                    .grapheme_indices(true)
-                    .map(|(offset, _)| offset)
-                    .peekable();
-                for &(bp, kind) in &breaks {
-                    if kind != BreakOpportunity::Mandatory
-                        && !crate::inline::allows_soft_wraps(run.white_space)
-                    {
-                        continue;
-                    }
-                    while clusters.peek().is_some_and(|&offset| offset < bp) {
-                        clusters.next();
-                    }
-                    if bp != run.text.len() && clusters.peek() != Some(&bp) {
-                        continue;
-                    }
-                    if bp > prev_pos {
-                        pack_items.push(PackItem::Text {
-                            item_index: idx,
-                            text: run.text[prev_pos..bp].to_string(),
-                            start: start_of(&run.text[prev_pos..bp]),
-                            break_after: Some(kind),
-                        });
-                    }
-                    prev_pos = bp;
-                }
-                if prev_pos < run.text.len() {
+                for (range, break_after) in run.pieces() {
+                    let text = run.text[range].to_string();
+                    let start =
+                        run.source_positions
+                            .as_ref()
+                            .map_or_else(Default::default, |positions| {
+                                // Break pieces partition the mapped run on UTF-8 boundaries.
+                                // cargo test -p elidex-layout-block fragment_cursor
+                                let start = positions[scalar_index];
+                                scalar_index += text.chars().count();
+                                start
+                            });
                     pack_items.push(PackItem::Text {
                         item_index: idx,
-                        text: run.text[prev_pos..].to_string(),
-                        start: start_of(&run.text[prev_pos..]),
-                        break_after: None,
+                        text,
+                        start,
+                        break_after,
                     });
                 }
                 pending_break = trim_mandatory_break(&run.text).len() < run.text.len();
