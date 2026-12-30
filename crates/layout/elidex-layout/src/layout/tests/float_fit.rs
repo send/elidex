@@ -194,13 +194,13 @@ fn a_float_of_no_height_is_beside_nothing() {
     for (holds, css, want) in cases {
         let mut page = Page::new();
         let float = page.add(page.body, "float:left");
-        let flat = page.add(float, &format!("float:left;width:40px;{css}"));
+        let inner = page.add(float, &format!("float:left;width:40px;{css}"));
         match holds {
             Holds::Nothing => {}
             Holds::Block => {
-                page.add(flat, "width:10px;height:10px");
+                page.add(inner, "width:10px;height:10px");
             }
-            Holds::Image => page.dom.set_image_fixture(flat, Some(image_40_30())),
+            Holds::Image => page.dom.set_image_fixture(inner, Some(image_40_30())),
         }
         add(&mut page, float, &[IB_60]);
         page.layout();
