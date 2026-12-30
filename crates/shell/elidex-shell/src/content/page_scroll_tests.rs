@@ -1,13 +1,15 @@
 //! The scroll offset of a page: each way to scroll ends in one committed offset.
 
 use elidex_ecs::ScrollState;
-use elidex_plugin::{Point, Vector};
+use elidex_plugin::{JsValue, Point, Vector};
 use elidex_render::DisplayItem;
+use elidex_script_session::{DomApiHandler, SessionCore};
 
 use super::iframe::{dispatch_click_in_pipeline, IframeHandle};
 use super::navigation::{handle_navigate, HistoryCursorOp};
 use super::test_support::{
-    base, build_test_content_state_with_url, entity, eval, iframe_entity, send, serve_page, Browser,
+    base, build_test_content_state_with_url, by_id, entity, eval, forget_sends, iframe_entity,
+    send, serve_page, take_sends, Browser,
 };
 use super::{event_handlers, scroll, ContentState};
 use crate::ipc::{BrowserToContent, ModifierState, MouseClickEvent};
@@ -82,6 +84,34 @@ fn the_offset_is_clamped_to_the_layout_that_follows_the_script() {
         scroll::handle_wheel(&mut state, Vector::new(0., delta), Point::new(5., 5.));
         assert_eq!(offset(&mut state.pipeline), expected, "wheel {delta}");
     }
+}
+
+/// A wheel that moves nothing leaves the offset that a script asked for as script sees it.
+#[test]
+fn a_wheel_at_the_end_keeps_what_a_script_asked_for() {
+    let (mut state, _browser) = page();
+    eval(&mut state.pipeline, "scrollTo(0, 100)");
+    state.page_changed();
+    eval(&mut state.pipeline, "scrollTo(0, 30)");
+    scroll::handle_wheel(&mut state, Vector::new(0., 10.), Point::new(5., 5.));
+    assert_eq!(state.pipeline.runtime.eval_f64("scrollY"), 30.);
+    state.page_changed();
+    assert_eq!(offset(&mut state.pipeline), 30.);
+}
+
+/// Script can scroll a page whose viewport hides its overflow, the wheel cannot (CSS Overflow
+/// 3 §3.1).
+#[test]
+fn a_wheel_does_not_scroll_a_viewport_that_hides_its_overflow() {
+    let html = format!("<html style='overflow:hidden'>{PAGE}</html>");
+    let (mut state, _browser) = build_test_content_state_with_url(&html, base());
+    eval(&mut state.pipeline, "scrollTo(0, 40)");
+    state.page_changed();
+    assert_eq!(offset(&mut state.pipeline), 40.);
+    forget_sends(&mut state);
+    scroll::handle_wheel(&mut state, Vector::new(0., 30.), Point::new(5., 5.));
+    assert_eq!(offset(&mut state.pipeline), 40.);
+    assert_eq!(take_sends(&mut state), 0);
 }
 
 #[test]
@@ -167,6 +197,20 @@ fn check_frame(p: &mut PipelineResult, to: f32, expected: f32) {
     eval(p, &format!("scrollTo(0, {to})"));
     p.update_frame();
     assert_eq!(offset(p), expected);
+    assert_eq!(top_of(p, "a"), -expected, "the rect of the first box");
+}
+
+/// The top of the rect of `id` in the viewport. Script has no `getBoundingClientRect` yet, so
+/// this calls its handler.
+fn top_of(p: &mut PipelineResult, id: &str) -> f32 {
+    let element = by_id(p, id);
+    let rect = elidex_dom_api::GetBoundingClientRect
+        .invoke(element, &[], &mut SessionCore::new(), &mut p.dom)
+        .unwrap();
+    let JsValue::String(rect) = rect else {
+        panic!("a rect")
+    };
+    rect.to_scalar().split(',').nth(1).unwrap().parse().unwrap()
 }
 
 #[test]

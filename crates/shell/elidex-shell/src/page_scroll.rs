@@ -26,17 +26,20 @@ impl PipelineResult {
     ///
     /// The VM keeps the request of a script, and a copy of the offset, because `scrollY` has
     /// to answer right after `scrollTo`, without a layout
-    /// (`#11-forced-style-layout-flush-on-script-read`).
+    /// (`#11-forced-style-layout-flush-on-script-read`). The copy is written in any case: at
+    /// the end of the page, a `scrollTo` past it leaves a wrong one.
     pub(crate) fn settle_scroll(&mut self) -> bool {
         let wanted = self.dom.world_mut().remove_one(self.document);
         let wanted = wanted.ok().map(|WantedScroll(offset)| offset);
         let script = self.runtime.take_pending_scroll();
-        self.commit_page_scroll(script.map(scroll_offset_from_position).or(wanted))
+        let moved = self.commit_page_scroll(script.map(scroll_offset_from_position).or(wanted));
+        self.tell_script_the_offset();
+        moved
     }
 
     /// Commit `wanted`, or else the offset that the viewport has, clamped to the content.
-    /// Returns whether the committed offset changed. The copy in the VM is written in any
-    /// case: at the end of the page, a `scrollTo` past it leaves a wrong one.
+    /// Returns whether the committed offset changed. If not, the copy in the VM stays: it can
+    /// hold a request of script that is not settled yet.
     pub(crate) fn commit_page_scroll(&mut self, wanted: Option<Vector>) -> bool {
         let extent = elidex_layout::screen_content_extent(&self.dom);
         let content = Size::new(
@@ -44,10 +47,16 @@ impl PipelineResult {
             extent.height.max(self.viewport.height),
         );
         let moved = commit_scroll(&mut self.dom, self.document, content, self.viewport, wanted);
+        if moved {
+            self.tell_script_the_offset();
+        }
+        moved
+    }
+
+    fn tell_script_the_offset(&mut self) {
         let offset = self.scroll_offset();
         self.runtime
             .set_scroll_offset(offset.x.into(), offset.y.into());
-        moved
     }
 }
 
