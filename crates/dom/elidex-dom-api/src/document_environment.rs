@@ -71,7 +71,7 @@ mod tests {
     use elidex_ecs::{AboutBaseUrl, EcsDom, SrcdocReferrerSource, TopLevelCreationUrl};
 
     use super::*;
-    use crate::set_about_base_url;
+    use crate::finish_parsed_document;
 
     fn url(s: &str) -> Url {
         Url::parse(s).unwrap()
@@ -81,7 +81,8 @@ mod tests {
     fn a_cloned_document_has_the_about_base_url_only() {
         let mut dom = EcsDom::new();
         let doc = dom.create_document_root();
-        set_about_base_url(&mut dom, doc, url("https://creator.example/dir/page"));
+        let creator = url("https://creator.example/dir/page");
+        finish_parsed_document(&mut dom, doc, Some(creator), &url("about:srcdoc"));
         set_top_level_creation_url(&mut dom, doc, url("https://top.example/"));
         set_srcdoc_referrer_source(&mut dom, doc, url("https://creator.example/dir/page"));
 

@@ -14,7 +14,9 @@
 
 use elidex_script_session::NavigationType;
 
-use super::test_support::{app_at, base, history_len, pipeline_url, url};
+use super::test_support::{
+    app_at, base, current_url, cursor_over_content, history_len, pipeline_url, url,
+};
 use super::App;
 
 fn scroll_y(app: &App) -> f32 {
@@ -115,4 +117,21 @@ fn app_replace_fragment_is_distinguished_from_reload() {
         scroll_y(&app) > 0.0,
         "replace('#x') fragment-skips and scrolls to the off-screen #x target"
     );
+}
+
+/// A link resolves against the document's base URL, a reference to a fragment included.
+#[test]
+fn app_link_resolves_against_the_base_element() {
+    for (href, expected) in [
+        ("x", "https://example.com/b/x"),
+        ("#x", "https://example.com/b/#x"),
+    ] {
+        let html = format!(
+            "<base href=/b/><a href='{href}' style='display:block;width:200px;height:100px'>a</a>"
+        );
+        let mut app = app_at(&html, base());
+        cursor_over_content(&mut app, 50.0, 50.0);
+        app.handle_click(winit::event::MouseButton::Left);
+        assert_eq!(current_url(&app).as_deref(), Some(expected));
+    }
 }

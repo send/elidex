@@ -42,7 +42,9 @@ mod tests_html5lib_tree;
 
 use elidex_ecs::{EcsDom, Entity, Namespace};
 
-use crate::result::{ParseFragmentOptions, ParseResult, ParseTier, ParsedScripts};
+use crate::result::{
+    mark_created_before_base, ParseFragmentOptions, ParseResult, ParseTier, ParsedScripts,
+};
 use crate::tokenizer::states::{State, Tokenizer};
 use crate::tokenizer::token::Token;
 use crate::StrictParseError;
@@ -94,6 +96,10 @@ pub(crate) struct TreeBuilder<'d> {
     allow_declarative_shadow: bool,
     /// The script elements created so far.
     scripts: ParsedScripts,
+    /// The elements created so far, in that order.
+    created: Vec<Entity>,
+    /// Whether an HTML `base` element is among them.
+    has_base: bool,
 }
 
 impl<'d> TreeBuilder<'d> {
@@ -118,6 +124,8 @@ impl<'d> TreeBuilder<'d> {
             pending_table_text: String::new(),
             allow_declarative_shadow,
             scripts,
+            created: Vec::new(),
+            has_base: false,
         }
     }
 
@@ -143,6 +151,9 @@ impl<'d> TreeBuilder<'d> {
             ParsedScripts::of_document(document),
         );
         tb.drive()?;
+        if tb.has_base {
+            mark_created_before_base(tb.dom, document, std::mem::take(&mut tb.created));
+        }
         let scripts = tb.scripts.into_elements();
         Ok(ParseResult {
             dom,

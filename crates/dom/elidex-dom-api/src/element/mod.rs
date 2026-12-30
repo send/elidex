@@ -11,6 +11,7 @@ pub(crate) mod layout_query;
 mod markup;
 pub mod numeric_reflect;
 mod option_disabled;
+pub mod parser_bases;
 mod props;
 pub(crate) mod rendered_text;
 pub(crate) mod select;

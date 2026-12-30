@@ -270,3 +270,54 @@ fn only_an_about_document_has_an_about_base_url() {
         );
     }
 }
+
+#[test]
+fn a_srcdoc_frame_has_its_base_in_the_first_cascade() {
+    let mut parent = Parent::new("<body></body>");
+    for (id, base, expected) in [
+        ("a", "", "https://parent.example/dir/i.png"),
+        (
+            "b",
+            "<base href=sub/>",
+            "https://parent.example/dir/sub/i.png",
+        ),
+    ] {
+        let html = format!(
+            "{base}<body style=background-image:url(i.png)><script>\
+             document.body.setAttribute(`data-first`, \
+             getComputedStyle(document.body).getPropertyValue(`background-image`))</script>"
+        );
+        parent.append(id, &format!("f.srcdoc = '{html}';"));
+        assert_eq!(
+            probe_body_attr(parent.frame(id), "data-first"),
+            Some(format!("url(\"{expected}\")"))
+        );
+    }
+}
+
+/// HTML §4.12.1.1: the `src` of a script is parsed at its element, and a failure is an
+/// `error` event.
+#[test]
+fn a_script_of_a_srcdoc_frame_takes_the_base_of_its_time() {
+    let mut parent = Parent::new("<head><base href=mailto:x></head><body></body>");
+    for (id, scripts, expected) in [
+        ("none", "<script src=s></script>", "1"),
+        (
+            "before",
+            "<script src=s></script><base href=https://o.example/>",
+            "1",
+        ),
+        (
+            "after",
+            "<base href=https://o.example/><script src=s></script>",
+            "0",
+        ),
+    ] {
+        let html = format!(
+            "<body><script>var n = 0; addEventListener(`error`, () => {{ n++ }}, true)</script>\
+             {scripts}"
+        );
+        parent.append(id, &format!("f.srcdoc = '{html}';"));
+        assert_eq!(parent.read(id, "n"), expected, "{id}");
+    }
+}

@@ -44,7 +44,9 @@ mod tokenizer;
 mod tree_builder;
 
 pub use error::StrictParseError;
-pub use result::{ParseFragmentOptions, ParseResult, ParseTier, ParsedScripts};
+pub use result::{
+    mark_created_before_base, ParseFragmentOptions, ParseResult, ParseTier, ParsedScripts,
+};
 pub use shadow_attrs::shadow_init_from_attrs;
 
 /// Borrow decoded markup without replacing isolated UTF-16 units.

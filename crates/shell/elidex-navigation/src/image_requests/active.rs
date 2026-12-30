@@ -39,7 +39,7 @@ impl InputRows for Selected {
         true
     }
 
-    fn retry(&self, _: &Driver, row: usize) -> Url {
+    fn retry(&self, _: &Driver, _: &EcsDom, row: usize) -> Url {
         self.urls[row].as_deref().expect("live request").clone()
     }
 
