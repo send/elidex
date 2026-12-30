@@ -195,6 +195,12 @@ pub struct IframeLoadContext<'a> {
     /// relative URL resolution. An `about:blank` or `about:srcdoc` document
     /// takes it as its about base URL.
     pub creator_base_url: url::Url,
+    /// The CSP list of the initiator, the parent document, as the navigation started.
+    /// An `about:blank` document takes it.
+    pub initiator_csp_list: elidex_plugin::CspList,
+    /// The CSP list of the parent document as the navigation params are made. An
+    /// `about:srcdoc` document takes it.
+    pub parent_csp_list: elidex_plugin::CspList,
     /// The top-level creation URL of the parent document's environment, which
     /// the frame's Document takes.
     pub top_level_creation_url: url::Url,

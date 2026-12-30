@@ -724,6 +724,9 @@ mod base_element_tests;
 mod iframe_about_base_url_tests;
 
 #[cfg(test)]
+mod iframe_csp_list_tests;
+
+#[cfg(test)]
 mod iframe_document_url_tests;
 
 #[cfg(test)]

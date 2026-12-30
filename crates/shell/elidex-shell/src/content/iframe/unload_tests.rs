@@ -414,6 +414,7 @@ fn posting_thread(script: &str) -> IframeEntry {
             credentialless: false,
             referrer: None,
             about_base_url: None,
+            csp_list: None,
             top_level_creation_url: Some(base()),
             srcdoc_referrer_source: None,
         },
