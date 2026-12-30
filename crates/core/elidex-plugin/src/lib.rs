@@ -40,6 +40,7 @@ pub mod sandbox;
 mod script_thread;
 mod shorthand;
 mod spec_level;
+pub mod tally;
 mod traits;
 pub mod transform_math;
 pub mod url_security;

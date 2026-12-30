@@ -185,7 +185,11 @@ pub(crate) fn parse_sheet(
         registry,
         stack: Vec::new(),
     };
-    for _ in StyleSheetParser::new(&mut input, &mut parser) {}
+    for item in StyleSheetParser::new(&mut input, &mut parser) {
+        if let (Err((_, source)), Origin::Author) = (item, origin) {
+            crate::dropped::rule(source);
+        }
+    }
     sheet
 }
 
@@ -293,7 +297,11 @@ impl<'i> AtRuleParser<'i> for RuleListParser<'_> {
                 let rule_id = Stylesheet::allocate_rule_id(self.next_rule_id);
                 let id = self.sheet.tree.create(parent, condition, header, rule_id);
                 self.stack.push(id);
-                for _ in StyleSheetParser::new(input, &mut *self) {}
+                for item in StyleSheetParser::new(input, &mut *self) {
+                    if let Err((_, source)) = item {
+                        crate::dropped::rule(source);
+                    }
+                }
                 self.stack.pop();
             }
             AtRuleKind::Keyframes(name) => {
@@ -373,8 +381,14 @@ impl<'i> QualifiedRuleParser<'i> for RuleListParser<'_> {
         };
         let mut declarations = Vec::new();
 
-        for decls in RuleBodyParser::new(input, &mut decl_parser).flatten() {
-            declarations.extend(decls);
+        for item in RuleBodyParser::new(input, &mut decl_parser) {
+            match item {
+                Ok(decls) => declarations.extend(decls),
+                Err((_, source)) if self.sheet.origin == Origin::Author => {
+                    crate::dropped::body(source, self.registry);
+                }
+                Err(_) => {}
+            }
         }
 
         let body = input.slice_from(body_start);

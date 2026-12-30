@@ -112,6 +112,9 @@ pub fn parse_declaration_block_with_registry(
             };
             i.expect_colon().map_err(|_| ())?;
             let mut decls = parse_property_value(&name, i, registry);
+            if decls.is_empty() {
+                crate::dropped::declaration(&name, registry);
+            }
             // Check for !important (browsers support this in inline styles).
             if i.try_parse(cssparser::parse_important).is_ok() {
                 for d in &mut decls {

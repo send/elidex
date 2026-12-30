@@ -122,6 +122,7 @@ fn prepare_state(
         return None;
     }
     if kind != ScriptType::Classic {
+        elidex_plugin::tally::count("script-skipped", &format!("{kind:?}"));
         return None;
     }
 
@@ -136,6 +137,11 @@ fn prepare_state(
         if !is_one_of(for_, &["window"]) || !is_one_of(event, &["onload", "onload()"]) {
             return None;
         }
+    }
+
+    if state.parser_document.is_none() {
+        let place = if src.is_some() { "external" } else { "inline" };
+        elidex_plugin::tally::count("script-inserted", place);
     }
 
     // Steps 35 to 38.
