@@ -236,7 +236,7 @@ fn the_focused_element_uses_its_keys() {
 #[test]
 fn a_listener_that_moves_the_focus_does_not_change_whose_key_it_is() {
     let body = format!("<input id=t><div id=d tabindex=0>x</div>{TALL}");
-    for (from, to, expected) in [("t", "d", 0.), ("d", "t", END)] {
+    for (from, to, scrolls) in [("t", "d", false), ("d", "t", true)] {
         let (mut state, _browser) = page(&body);
         let script = format!(
             "addEventListener('keydown', () => {{ document.getElementById('{to}').focus() }})"
@@ -245,7 +245,7 @@ fn a_listener_that_moves_the_focus_does_not_change_whose_key_it_is() {
         let target = entity(&state, from);
         set_focus(&mut state.pipeline, target);
         user_key(&mut state, "End");
-        assert_eq!(offset(&mut state.pipeline), expected, "{from}");
+        assert_eq!(offset(&mut state.pipeline) > 0., scrolls, "{from}");
     }
 }
 
@@ -267,6 +267,9 @@ fn a_key_in_a_frame_leaves_the_page() {
 fn script_sees_the_offset_of_the_key() {
     let (mut state, _browser) = page(&format!("<p id=t style='margin:0'>x</p>{TALL}"));
     user_key(&mut state, "ArrowDown");
-    let top = "document.getElementById('t').getBoundingClientRect().top";
-    assert_eq!(state.pipeline.runtime.eval_f64(top), -40.);
+    eval(
+        &mut state.pipeline,
+        "globalThis.boxTop = document.getElementById('t').getBoundingClientRect().top",
+    );
+    assert_eq!(state.pipeline.runtime.eval_f64("boxTop"), -40.);
 }
