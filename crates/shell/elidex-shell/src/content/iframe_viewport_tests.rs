@@ -310,65 +310,6 @@ fn a_frame_of_a_hidden_page_is_told_once_when_it_is_visible() {
     assert_eq!(read(&mut state, ["n", "flips"]), [1., 1.]);
 }
 
-/// HTML §8.1.7.3 "update the rendering" steps 8 and 10, for a page and a frame that both got
-/// another size while they were hidden.
-#[test]
-fn a_shown_page_and_its_frames_get_resize_before_one_gets_a_media_query_change() {
-    assert_log_of_a_shown_page("", "page-resize frame-resize page-change frame-change ");
-}
-
-/// HTML §4.8.5: the document of a removed `<iframe>` is destroyed, so it is told nothing more, also
-/// if the element is back in the page.
-#[test]
-fn a_frame_that_the_media_query_change_of_the_page_removes_gets_none() {
-    for back in ["", "document.body.append(f)"] {
-        let on_change = format!(
-            "const f = document.querySelector('iframe');
-             narrow.addEventListener('change', () => {{ f.remove(); {back} }})"
-        );
-        assert_log_of_a_shown_page(&on_change, "page-resize frame-resize page-change ");
-    }
-}
-
-/// The events of a page and its frame, both of which got another size while they were hidden.
-/// `more` is a script of the page.
-#[track_caller]
-fn assert_log_of_a_shown_page(more: &str, expected: &str) {
-    let script = |name: &str| {
-        format!(
-            "const log = (what) => localStorage.setItem('log', (localStorage.getItem('log') || '') + what + ' ');
-             const narrow = matchMedia('(max-width: 400px)');
-             narrow.addEventListener('change', () => log('{name}-change'));
-             addEventListener('resize', () => log('{name}-resize'))"
-        )
-    };
-    let (mut state, _browser) = page(&format!(
-        "<iframe style='width:100vw' srcdoc=\"<script>{}</script>\"></iframe><script>{};{more}</script>",
-        script("frame"),
-        script("page")
-    ));
-    show(&mut state, false);
-    send(
-        &mut state,
-        BrowserToContent::SetViewport {
-            width: 300.,
-            height: 480.,
-            seq: 1,
-            color_scheme: ColorScheme::Light,
-            dppx: 1.,
-            facts_seq: 1,
-            geometry: elidex_script_session::WindowGeometry::default(),
-        },
-    );
-    show(&mut state, true);
-    eval(
-        &mut state.pipeline,
-        &format!(
-            "{{ const got = localStorage.getItem('log'); if (got !== '{expected}') throw Error(got) }}"
-        ),
-    );
-}
-
 /// The listener of the page puts the box back, so there is no change to tell.
 #[test]
 fn a_size_that_visibilitychange_puts_back_is_no_change() {

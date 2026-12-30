@@ -3,7 +3,6 @@
 use std::sync::Arc;
 
 use elidex_ecs::Entity;
-use elidex_layout::LayoutEntry;
 use elidex_plugin::Size;
 use elidex_script_session::HostDriver;
 
@@ -79,50 +78,6 @@ fn set_viewports(page: &PipelineResult, iframes: &mut IframeRegistry) {
     }
 }
 
-/// Run the resize steps of `frames` and return those that got another size.
-fn run_resize_steps<'a>(
-    frames: &'a mut [(Entity, &mut InProcessIframe)],
-) -> Vec<(Entity, &'a mut PipelineResult)> {
-    let resized = frames.iter_mut().filter_map(|(element, ip)| {
-        let frame = &mut ip.pipeline;
-        frame.run_resize_steps().then_some((*element, frame))
-    });
-    resized.collect()
-}
-
-/// Tell the page and the frames of this thread what they were not told while they were hidden:
-/// HTML §8.1.7.3 "update the rendering" step 8 for each document, then step 10 for each.
-pub(in crate::content) fn report_viewports(state: &mut ContentState) {
-    if !state.pipeline.is_visible() {
-        return;
-    }
-    state.pipeline.run_resize_steps();
-    if !state.iframes.is_empty() {
-        // The listeners of the page can have changed the boxes of the frames.
-        state.pipeline.refresh_layout(LayoutEntry::capture());
-        set_viewports(&state.pipeline, &mut state.iframes);
-    }
-    let mut frames = frames_in_tree_order(&state.pipeline, &mut state.iframes, |ip| {
-        ip.pipeline.has_untold_viewport()
-    });
-    let resized: Vec<Entity> = run_resize_steps(&mut frames)
-        .into_iter()
-        .map(|(element, _)| element)
-        .collect();
-    state.pipeline.deliver_media_query_changes();
-    for element in resized {
-        // A listener of the page can have removed the frame, and its document with it (HTML §4.8.5).
-        if let Some(entry) = state.iframes.get_mut(element) {
-            if !entry.is_current(&state.pipeline.dom, element) {
-                continue;
-            }
-            if let IframeHandle::InProcess(ip) = &mut entry.handle {
-                ip.pipeline.deliver_media_query_changes();
-            }
-        }
-    }
-}
-
 /// Update each current frame of this thread that needs it, in tree order, and record its
 /// new display list. Returns whether one was updated.
 pub(in crate::content) fn render_frames(state: &mut ContentState) -> bool {
@@ -132,7 +87,11 @@ pub(in crate::content) fn render_frames(state: &mut ContentState) -> bool {
         ip.pixels || ip.pipeline.needs_update()
     });
     // HTML §8.1.7.3 "update the rendering": step 8 for each document, then step 10 for each.
-    for (_, frame) in run_resize_steps(&mut frames) {
+    let resized = frames.iter_mut().filter_map(|(_, ip)| {
+        let frame = &mut ip.pipeline;
+        frame.run_resize_steps().then_some(frame)
+    });
+    for frame in resized.collect::<Vec<_>>() {
         frame.deliver_media_query_changes();
     }
     let mut lists = Vec::with_capacity(frames.len());

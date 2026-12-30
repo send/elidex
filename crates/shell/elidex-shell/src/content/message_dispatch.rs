@@ -289,7 +289,8 @@ pub(super) fn handle_message(msg: BrowserToContent, state: &mut ContentState) ->
             }
             if changed {
                 state.pipeline.dispatch_event(&mut event);
-                super::iframe::report_viewports(state);
+                // What it was not told while it was hidden.
+                state.pipeline.report_viewport();
             }
             state.page_changed();
             state.send_picture();
