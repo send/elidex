@@ -6,7 +6,7 @@
 //! the nested-apply bracket) — the ordering that realizes WHATWG HTML §7.4.6.1
 //! *Updating the traversable* step 12's two-part split ("synchronous navigations
 //! processed before documents unload"); the per-turn state lives on the host's
-//! [`TraversalQueue`], reached through [`DrainHost::traversal_queue`]. Its four
+//! [`TraversalQueue`], reached through [`DrainHost::traversal_queue`]. Its
 //! public entry points differ only in **which phases run and when** — each
 //! method's doc names the shell that drives it.
 //!
@@ -85,7 +85,7 @@ impl DrainCoordinator {
     /// not applied), with **NO Phase 1c** (§7.4.2 last-wins own-context navigation)
     /// and **NO ship**. Returns the raw Phase-1a/1b [`DrainOutcome`].
     ///
-    /// The shared core of two callers that differ ONLY in whether Phase 1c runs:
+    /// The shared core of two callers:
     /// - [`Self::run_synchronous_phase_body`] appends Phase 1c → the FULL drain
     ///   ([`Self::drain_synchronous_phase`] / [`Self::drain_same_turn`]).
     /// - [`Self::drain_synchronous_updates`] ships this body as-is → the **top-drain seam**
@@ -101,11 +101,28 @@ impl DrainCoordinator {
     ///
     /// [`TraversalQueue`]: super::TraversalQueue
     fn run_synchronous_updates_body<H: DrainHost>(host: &mut H) -> DrainOutcome {
-        let mut outcome = DrainOutcome::default();
+        let mut outcome = DrainOutcome {
+            // The updates that `navigate_after_updates` applied earlier in this turn.
+            own_context_action: host.traversal_queue().take_owed_frame(),
+            ..DrainOutcome::default()
+        };
 
         // Phase 1a — window.open effects (§7.2.2.1), other-context, drained first.
         host.route_window_opens();
+        // Phase 1b.
+        outcome.own_context_action |= Self::apply_history_updates(host);
 
+        outcome
+    }
+
+    /// **Phase 1b** — take the history FIFO: apply its synchronous updates and enqueue its
+    /// traversals. Returns whether an update was applied. No document is updated and no
+    /// frame is shipped, so no script runs.
+    ///
+    /// Besides Phase 1, [`Self::navigate_after_updates`] runs it, before a navigation that
+    /// starts ahead of the drain of its turn.
+    fn apply_history_updates<H: DrainHost>(host: &mut H) -> bool {
+        let mut applied = false;
         // Phase 1b — partition the issue-ordered History FIFO (I2). Sync updates
         // (§7.4.4) issued BEFORE any traversal apply in-task; from the first
         // traversal (§7.4.3) onward, every step defers onto the queue in issue
@@ -165,12 +182,12 @@ impl DrainCoordinator {
                     // Phase-1 synchronous update (§7.4.4), applied in the current
                     // task — does NOT ship its own frame (coordinator ships once).
                     host.handle_history_action(&action);
-                    outcome.own_context_action = true;
+                    applied = true;
                 }
             }
         }
 
-        outcome
+        applied
     }
 
     /// The **full Phase-1 body** — [`Self::run_synchronous_updates_body`] (1a + 1b) plus
@@ -301,6 +318,30 @@ impl DrainCoordinator {
         let mut outcome = Self::run_synchronous_updates_body(host);
         Self::ship_if_needed(host, &mut outcome);
         outcome
+    }
+
+    /// Run `navigate`, a navigation that starts before the drain of its turn, after the
+    /// history updates that scripts have staged (Phase 1b alone): a `pushState()` changes
+    /// the session history at once (HTML §7.4.4), so a navigation that is asked for after
+    /// it finds it there. The `window.open()` calls stay for the drain.
+    ///
+    /// The caller has decided the target of the navigation before this call.
+    ///
+    /// As in Phase 1c, a pending traversal suppresses the navigation, and `navigate` does
+    /// not run. `navigate` returns whether it applied, and then it has shipped a frame. If
+    /// it did not, the frame of the updates is left to the drain of the turn
+    /// (`TraversalQueue::owe_frame`).
+    pub fn navigate_after_updates<H: DrainHost>(
+        host: &mut H,
+        navigate: impl FnOnce(&mut H) -> bool,
+    ) {
+        let updated = Self::apply_history_updates(host);
+        let suppress =
+            host.traversal_queue().has_pending_traversal() || host.traversal_queue().is_applying();
+        let applied = !suppress && navigate(host);
+        if updated && !applied {
+            host.traversal_queue().owe_frame();
+        }
     }
 
     /// Run **Phase 2** — apply the deferred traversal(s) queued by

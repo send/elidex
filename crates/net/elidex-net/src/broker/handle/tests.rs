@@ -35,7 +35,7 @@ fn unregister_between_check_and_send_settles_each_fetch_once() {
                 "renderer unregistered"
             );
         } else {
-            handle.submit_async(last, Request::default());
+            handle.submit_async(last, Request::default(), false);
             expected.push(last);
         }
         // The unregister marker's sender may still be flushing the local reply.

@@ -3,7 +3,7 @@
 //! the document has none of its state.
 
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use elidex_net::broker::NetworkHandle;
 use elidex_script_session::HostDriver;
@@ -305,9 +305,8 @@ fn a_reload_from_beforeunload_sends_one_request() {
         ("link", |s| click(s, "link")),
         ("timer", |s| {
             eval(&mut s.pipeline, "setTimeout(() => location.reload(), 0);");
-            let mut last_frame = Instant::now();
             for _ in 0..3 {
-                assert!(super::event_loop::pump_turn(s, &mut last_frame).is_continue());
+                assert!(super::event_loop::pump_turn(s).is_continue());
             }
         }),
     ];
@@ -469,7 +468,7 @@ fn what_beforeunload_queued_is_handed_on_by_the_turn() {
     });
 
     send(&mut state, BrowserToContent::Reload);
-    assert!(super::event_loop::pump_turn(&mut state, &mut Instant::now()).is_continue());
+    assert!(super::event_loop::pump_turn(&mut state).is_continue());
 
     drop(state);
     let got = answers.join().unwrap();

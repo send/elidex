@@ -252,6 +252,7 @@ fn check_grouping_repaint(link: bool) {
             .insert_one(
                 owner,
                 elidex_ecs::LinkStylesheet {
+                    origin_clean: true,
                     source: css.into(),
                     href: "https://example.com/a.css".into(),
                     version: 1,
@@ -294,7 +295,6 @@ fn check_grouping_repaint(link: bool) {
         &mut state,
     );
     check(&mut state.pipeline, true, CssColor::BLUE);
-    let mut last_frame = std::time::Instant::now();
     for (edit, expected, color) in [
         ("rule.media.mediaText='print'", false, CssColor::RED),
         ("rule.media='screen'", true, CssColor::BLUE),
@@ -311,7 +311,7 @@ fn check_grouping_repaint(link: bool) {
             &format!("setTimeout(()=>{{{edit}}},0)"),
         );
         for _ in 0..10 {
-            assert!(super::event_loop::pump_turn(&mut state, &mut last_frame).is_continue());
+            assert!(super::event_loop::pump_turn(&mut state).is_continue());
             if state.pipeline.runtime.next_timer_deadline().is_none() {
                 break;
             }

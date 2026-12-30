@@ -6,6 +6,13 @@ fn page() -> Url {
     Url::parse("https://example.test/page/").unwrap()
 }
 
+/// The bases of a page at [`page`] without a `<base>`.
+fn page_bases() -> ParserBases {
+    let mut dom = EcsDom::new();
+    let document = dom.create_document_root();
+    ParserBases::new(&dom, document, &page())
+}
+
 fn png() -> bytes::Bytes {
     sized_png(2)
 }
@@ -46,7 +53,7 @@ fn publish(main: &NetworkHandle, inputs: &mut [ImageSource]) -> (EcsDom, Vec<Row
     let rows = Driver::new(main.retirement()).drive(
         &mut dom,
         main,
-        Parsed::new(document, &page(), inputs),
+        Parsed::new(document, &page_bases(), inputs),
     );
     (dom, rows)
 }
@@ -56,10 +63,10 @@ fn test_driver(dom: &mut EcsDom, names: &[&str]) -> Driver {
     let document = register(dom, &mut inputs);
     let mut driver = Driver::new(NetworkHandle::disconnected().retirement());
     driver.manual = true;
-    let batch = ParsedImageBatch::new(document, &page());
+    let batch = ParsedImageBatch::new(document);
     for (representative, input) in inputs.iter().enumerate() {
         let (attempt, _) = dom
-            .bind_parsed_image(&batch, input.entity, &input.src)
+            .bind_parsed_image(&batch, input.entity, &Arc::new(page()), &input.src)
             .unwrap()
             .unwrap();
         driver.rows.push(Row {
@@ -315,7 +322,7 @@ fn disconnect_keeps_local_images_and_received_bodies() {
     driver.step(
         &mut world,
         &main,
-        &mut Parsed::new(Entity::DANGLING, &page(), &[]),
+        &mut Parsed::new(Entity::DANGLING, &page_bases(), &[]),
         BUDGET,
     );
     assert!(driver.transport.subscription.is_none());
@@ -468,7 +475,7 @@ fn empty_poll_before_a_pause_cannot_expire_an_arriving_reply() {
         driver.step(
             &mut world,
             &main,
-            &mut Parsed::new(Entity::DANGLING, &page(), &[]),
+            &mut Parsed::new(Entity::DANGLING, &page_bases(), &[]),
             BUDGET,
         );
         assert!(driver
@@ -519,8 +526,8 @@ fn budget_cut_after_start_preserves_the_queued_response() {
     let mut dom = EcsDom::new();
     let mut driver = test_driver(&mut dom, &["a", "b"]);
     let main = NetworkHandle::mock_with_responses(vec![]);
-    let base = page();
-    let mut parsed = Parsed::new(Entity::DANGLING, &base, &[]);
+    let bases = page_bases();
+    let mut parsed = Parsed::new(Entity::DANGLING, &bases, &[]);
     let (tx, rx) = crossbeam_channel::unbounded();
     driver.events = Some(rx);
     for row in 0..2 {
@@ -571,8 +578,8 @@ fn disconnected_submissions_yield_even_between_rejection_and_publication() {
         })
         .collect();
     let document = register(&mut dom, &mut inputs);
-    let base = page();
-    let mut parsed = Parsed::new(document, &base, &inputs);
+    let bases = page_bases();
+    let mut parsed = Parsed::new(document, &bases, &inputs);
     let main = NetworkHandle::disconnected();
     let mut driver = Driver::new(main.retirement());
     driver.step(&mut dom, &main, &mut parsed, 1);
@@ -603,9 +610,9 @@ fn late_events_drain_before_a_deferred_retry() {
     let _serial = cpu::serial();
     let mut dom = EcsDom::new();
     let mut driver = test_driver(&mut dom, &["a", "b"]);
-    let base = page();
+    let bases = page_bases();
     let inputs = sources(&["a", "b"]);
-    let mut parsed = Parsed::new(Entity::DANGLING, &base, &inputs);
+    let mut parsed = Parsed::new(Entity::DANGLING, &bases, &inputs);
     parsed.next = inputs.len();
     let main = NetworkHandle::mock_with_responses(vec![]);
     let (tx, rx) = crossbeam_channel::unbounded();
@@ -642,8 +649,8 @@ fn refusal_during_resolution_retries_after_the_new_peer_succeeds() {
     let mut dom = EcsDom::new();
     let mut inputs = sources(&["a", "b"]);
     let document = register(&mut dom, &mut inputs);
-    let base = page();
-    let mut parsed = Parsed::new(document, &base, &inputs);
+    let bases = page_bases();
+    let mut parsed = Parsed::new(document, &bases, &inputs);
     let main = NetworkHandle::mock_with_responses(vec![]);
     let mut driver = Driver::new(main.retirement());
     let (tx, rx) = crossbeam_channel::unbounded();
@@ -681,8 +688,8 @@ fn expiry_snapshot_settles_one_row_per_operation() {
     let main = NetworkHandle::mock_with_responses(vec![]);
     let (_tx, rx) = crossbeam_channel::unbounded();
     driver.events = Some(rx);
-    let base = page();
-    let mut parsed = Parsed::new(Entity::DANGLING, &base, &[]);
+    let bases = page_bases();
+    let mut parsed = Parsed::new(Entity::DANGLING, &bases, &[]);
     let at = Instant::now().checked_sub(Duration::from_secs(61)).unwrap();
     for row in 0..3 {
         assert!(driver.transport.submit(&main, row, page()));
@@ -717,10 +724,10 @@ fn retired_document_does_not_return_a_pending_attempt() {
     let mut dom = EcsDom::new();
     let mut inputs = sources(&["data:,first"]);
     let document = register(&mut dom, &mut inputs);
-    let base = page();
+    let bases = page_bases();
     let mut driver = Driver::new(main.retirement());
     driver.manual = true;
-    let mut parsed = Parsed::new(document, &base, &inputs);
+    let mut parsed = Parsed::new(document, &bases, &inputs);
     driver.step(&mut dom, &main, &mut parsed, 1);
     assert_eq!(driver.tasks.len(), 1);
     root.end();
@@ -728,9 +735,9 @@ fn retired_document_does_not_return_a_pending_attempt() {
         driver.step(&mut dom, &main, &mut parsed, 1),
         Progress::Done
     ));
-    let batch = ParsedImageBatch::new(document, &base);
+    let batch = ParsedImageBatch::new(document);
     assert!(dom
-        .bind_parsed_image(&batch, inputs[0].entity, &inputs[0].src)
+        .bind_parsed_image(&batch, inputs[0].entity, &Arc::new(page()), &inputs[0].src)
         .unwrap()
         .is_some());
     process.shutdown();
@@ -819,8 +826,8 @@ fn staged_image_precedes_expiry_and_is_released_on_root_end() {
         assert!(driver.receive(false).is_none());
         driver.transport.force_expiry(a, false);
         driver.transport.force_expiry(b, silent);
-        let base = page();
-        let mut input = Parsed::new(Entity::DANGLING, &base, &[]);
+        let bases = page_bases();
+        let mut input = Parsed::new(Entity::DANGLING, &bases, &[]);
         driver.step(&mut dom, &main, &mut input, 1);
         assert_eq!(driver.failures.len(), 1);
         assert_eq!(driver.failures[0].0, 1);
@@ -843,5 +850,26 @@ fn staged_image_precedes_expiry_and_is_released_on_root_end() {
             assert_eq!(driver.tasks[0].row, 0);
         }
         flush();
+    }
+}
+
+/// A second try parses the source against the base of its own row.
+#[test]
+fn a_retry_keeps_the_base_of_its_row() {
+    let _serial = cpu::serial();
+    let html = "<!doctype html><img src=i><base href=b/><img src=i>";
+    let mut parsed_page = elidex_html_parser::parse_html(html);
+    let (dom, document) = (&mut parsed_page.dom, parsed_page.document);
+    elidex_dom_api::finish_parsed_document(dom, document, None, &page());
+    let bases = ParserBases::new(dom, document, &page());
+    let inputs = extract_image_sources(dom, document);
+    let mut parsed = Parsed::new(document, &bases, &inputs);
+    let main = NetworkHandle::mock_with_responses(vec![]);
+    let mut driver = Driver::new(main.retirement());
+    for expected in ["i", "b/i"] {
+        let row = driver.rows.len();
+        driver.inspect(dom, &main, &mut parsed);
+        let url = parsed.retry(&driver, dom, row);
+        assert_eq!(url, page().join(expected).unwrap());
     }
 }

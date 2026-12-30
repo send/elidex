@@ -1,7 +1,7 @@
 //! Input event handlers: click, mouse move/release, cursor leave, keyboard.
 
 use elidex_ecs::ElementState as DomElementState;
-use elidex_form::{FormControlKind, FormControlState, KeyAction};
+use elidex_form::{control_uses_scroll_key, FormControlKind, FormControlState, KeyAction};
 use elidex_layout::HitTestResult;
 use elidex_navigation::DrainCoordinator;
 use elidex_plugin::{EventPayload, KeyboardEventInit, MouseEventInit, Point};
@@ -19,6 +19,7 @@ use super::form_input::{
     dispatch_input_event, dispatch_input_event_typed, dispatch_state_change_events,
     handle_form_reset, handle_form_submit, handle_label_click, pressed_control,
 };
+use super::scroll::handle_scroll_key;
 use super::user_activation::{key_activates, InputDocument};
 use super::ContentState;
 use crate::key_dispatch::KeyDispatch;
@@ -313,8 +314,8 @@ pub(super) fn handle_key(
 
     let KeyDispatch {
         focused,
-        dispatched,
-        default_prevented,
+        answer,
+        for_page,
         used,
     } = state.pipeline.dispatch_key_event(event_type, init);
 
@@ -323,11 +324,12 @@ pub(super) fn handle_key(
         return;
     }
 
+    let acts = event_type == "keydown" && answer.allows_defaults();
     // Tab/Shift+Tab: move focus to next/previous focusable element.
-    if event_type == "keydown" && !default_prevented && key == "Tab" {
+    if acts && key == "Tab" {
         let forward = !mods.shift;
         let next = find_next_focusable(state, forward);
-        if next.is_none() && !dispatched {
+        if next.is_none() && !answer.dispatched() {
             return;
         }
         if let Some(next) = next {
@@ -350,13 +352,18 @@ pub(super) fn handle_key(
         return;
     }
 
-    if !dispatched {
+    let mut scrolls = acts && for_page;
+    if !answer.dispatched() {
+        // No script ran, so the page is as it was.
+        if scrolls && handle_scroll_key(state, key, mods) {
+            state.send_picture();
+        }
         return;
     }
 
     // If keydown was not prevented, process form control input, on the element
     // that had focus before the dispatch.
-    if let Some(target) = focused.filter(|_| event_type == "keydown" && !default_prevented) {
+    if let Some(target) = focused.filter(|_| acts) {
         let control_info = state
             .pipeline
             .dom
@@ -365,6 +372,9 @@ pub(super) fn handle_key(
             .ok()
             .filter(|fcs| !fcs.disabled)
             .map(|fcs| fcs.kind);
+        // One key has one default action: a control that a listener made one that uses the
+        // key gets it here, and the page stays.
+        scrolls &= !control_info.is_some_and(|kind| control_uses_scroll_key(kind, key));
 
         if control_info.is_some_and(FormControlKind::is_text_control) {
             handle_key_text(state, target, key, code, mods);
@@ -376,6 +386,11 @@ pub(super) fn handle_key(
     }
 
     state.page_changed();
+    // After the update: the listeners can have changed the content and the offset. The drain,
+    // or the send below, has the new list.
+    if scrolls {
+        let _ = handle_scroll_key(state, key, mods);
+    }
 
     // Phase 1 (in-task) — same phase-separated drain as the click path. Ship the
     // keyboard turn's updated frame whenever the drain did not already ship
@@ -938,7 +953,7 @@ pub(super) fn try_route_key_to_iframe(
                 ..Default::default()
             };
             let key = iframe.pipeline.dispatch_key_event(event_type, init);
-            iframe.pipeline.update_due |= key.dispatched;
+            iframe.pipeline.update_due |= key.answer.dispatched();
         }
         IframeHandle::OutOfProcess(oop) => {
             // Forward both keydown and keyup to OOP iframes (B5 fix).

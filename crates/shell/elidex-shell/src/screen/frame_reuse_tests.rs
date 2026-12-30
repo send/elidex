@@ -338,6 +338,7 @@ fn link_edit(name: &str, edit: fn(&mut LinkStylesheet)) -> Option<String> {
     let html = "<link rel=stylesheet id=x><body><div>ok</div>";
     let mut p = build_pipeline_interactive(html, "");
     let sheet = LinkStylesheet {
+        origin_clean: true,
         source: "div{width:17px}".into(),
         href: "sheet.css".into(),
         version: 1,

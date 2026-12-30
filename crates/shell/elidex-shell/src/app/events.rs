@@ -2,7 +2,7 @@
 
 use elidex_ecs::{Entity, TagType, MAX_ANCESTOR_DEPTH};
 use elidex_plugin::{EventPayload, KeyboardEventInit, MouseEventInit};
-use elidex_script_session::{DispatchEvent, NavigationType};
+use elidex_script_session::DispatchEvent;
 
 use super::{winit_button_to_dom, App};
 use crate::content::user_activation::is_activation_triggering;
@@ -159,11 +159,12 @@ impl App {
                 };
                 let pipeline = &interactive.pipeline;
                 find_link_ancestor(&pipeline.dom, hit_entity).and_then(|href| {
-                    super::navigation::resolve_nav_url(pipeline.url.as_ref(), &href)
+                    super::navigation::parse_nav_url(&pipeline.api_base_url(), &href)
+                        .filter(super::navigation::nav_scheme_allowed)
                 })
             };
             if let Some(target_url) = nav_target {
-                self.navigate(&target_url, NavigationType::Push);
+                self.navigate_to(&target_url);
             }
         }
     }
@@ -186,7 +187,8 @@ impl App {
             pipeline.notify_user_activation();
         }
 
-        if !pipeline.dispatch_key_event(event_type, init).dispatched {
+        let key = pipeline.dispatch_key_event(event_type, init);
+        if !key.answer.dispatched() {
             return;
         }
 

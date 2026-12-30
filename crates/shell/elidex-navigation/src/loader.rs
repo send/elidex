@@ -8,19 +8,29 @@
 
 use std::fmt;
 
+use elidex_dom_api::{api_base_url, finish_parsed_document, ParserBases};
 use elidex_ecs::{DocumentCspList, EcsDom, Entity, LinkStylesheet};
 use elidex_net::broker::NetworkHandle;
 pub(super) use elidex_net::make_get_request;
-use elidex_net::NetError;
+use elidex_net::{CredentialsMode, NetError, RequestMode};
 #[cfg(test)]
 use elidex_plugin::DomString;
 use elidex_plugin::{CspList, SandboxingFlagSet, SecurityOrigin};
-use elidex_script_element::{response_mime, ScriptOptions};
+use elidex_script_element::{response_mime, CrossOrigin, ScriptOptions};
 use elidex_script_element::{ScriptEncoding, ScriptSchedule, ScriptSource};
 
 use crate::document_scheme::{document_scheme, DocumentScheme};
 use crate::image_requests::load_images;
 use crate::resource::{extract_style_sources, StyleSource};
+
+/// HTML §2.5.1, create a potential-CORS request, steps 1–4.
+pub(crate) fn potential_cors_settings(state: CrossOrigin) -> (RequestMode, CredentialsMode) {
+    match state {
+        CrossOrigin::Missing => (RequestMode::NoCors, CredentialsMode::Include),
+        CrossOrigin::Anonymous => (RequestMode::Cors, CredentialsMode::SameOrigin),
+        CrossOrigin::UseCredentials => (RequestMode::Cors, CredentialsMode::Include),
+    }
+}
 
 /// Outcome of an initial stylesheet fetch, awaiting the document's script runtime.
 pub struct StylesheetCompletion {
@@ -74,7 +84,8 @@ fn resolve_scripts(
     document: Entity,
     scripts: &[Entity],
     sandbox_flags: SandboxingFlagSet,
-    mut fetch: impl FnMut(&str, &ScriptOptions) -> Option<(ScriptResult, bool)>,
+    bases: &ParserBases,
+    mut fetch: impl FnMut(&url::Url, &str, &ScriptOptions) -> Option<(ScriptResult, bool)>,
 ) -> Vec<ResolvedScript> {
     let mut resolved = Vec::new();
     let mut deferred = Vec::new();
@@ -91,7 +102,8 @@ fn resolve_scripts(
                 (ScriptResult::PreparationError, false)
             }
             ScriptSource::External(src, options) => {
-                let Some(result) = fetch(&src.to_scalar(), &options) else {
+                let base = bases.for_element(dom, entity);
+                let Some(result) = fetch(base, &src.to_scalar(), &options) else {
                     continue;
                 };
                 result
@@ -122,21 +134,23 @@ fn resolve_scripts(
 /// return inline scripts and preparation errors. The URL is resolved even
 /// when the embedding does not fetch subresources. `scripts` is
 /// [`ParseResult::scripts`](elidex_html_parser::ParseResult::scripts).
+///
+/// Call after [`finish_parsed_document`], with the same `document_url`.
 #[must_use]
 pub fn prepare_inline_scripts(
     dom: &mut EcsDom,
     document: Entity,
     scripts: &[Entity],
     sandbox_flags: SandboxingFlagSet,
-    base: Option<&url::Url>,
+    document_url: &url::Url,
 ) -> Vec<ResolvedScript> {
-    resolve_scripts(dom, document, scripts, sandbox_flags, |src, _| {
-        url::Url::options()
-            .base_url(base)
-            .parse(src)
+    let bases = ParserBases::new(dom, document, document_url);
+    let fetch = |base: &url::Url, src: &str, _: &_| {
+        base.join(src)
             .is_err()
             .then_some((ScriptResult::PreparationError, false))
-    })
+    };
+    resolve_scripts(dom, document, scripts, sandbox_flags, &bases, fetch)
 }
 
 /// Why a load has no document: an error of [`receive_document`] or of
@@ -354,23 +368,21 @@ pub fn publish_document(
     let _ = dom
         .world_mut()
         .insert_one(document, DocumentCspList(policies));
-    elidex_dom_api::finish_parsed_document(&mut dom, document, &response.url);
+    finish_parsed_document(&mut dom, document, None, &response.url);
+    let bases = ParserBases::new(&dom, document, &response.url);
 
     // 3. Extract and fetch stylesheets.
     // The cascade parses the attached sources with its own property registry.
     let mut stylesheet_completions = Vec::new();
     for source in extract_style_sources(&dom, document) {
         let StyleSource { href, entity } = &source;
-        let loaded = match resolve_and_fetch_text(
-            &response.url,
-            href,
-            network_handle,
-            TextDestination::Style,
-        ) {
+        let base = bases.for_element(&dom, *entity);
+        let destination = TextDestination::Style(source.crossorigin(&dom), origin);
+        let loaded = match resolve_and_fetch_text(base, href, network_handle, destination) {
             Ok(FetchedText {
                 text: css_text,
                 url: sheet_url,
-                ..
+                cors_cross_origin,
             }) => {
                 // HTML §4.6.8.23: a successfully fetched stylesheet
                 // resource becomes the link's associated CSS style
@@ -384,6 +396,7 @@ pub fn publish_document(
                 if let Err(e) = dom.world_mut().insert_one(
                     *entity,
                     LinkStylesheet {
+                        origin_clean: !cors_cross_origin,
                         source: css_text.into(),
                         href: sheet_url.to_string(),
                         version: 1,
@@ -391,7 +404,7 @@ pub fn publish_document(
                 ) {
                     tracing::warn!(
                         "Failed to attach loaded stylesheet for {}: {e}",
-                        display_reference(&response.url, href)
+                        display_reference(base, href)
                     );
                     false
                 } else {
@@ -404,7 +417,7 @@ pub fn publish_document(
             Err(e) => {
                 tracing::warn!(
                     "Failed to fetch stylesheet {}: {e}",
-                    display_reference(&response.url, href)
+                    display_reference(base, href)
                 );
                 false
             }
@@ -424,32 +437,32 @@ pub fn publish_document(
         document,
         &parse_result.scripts,
         sandbox_flags,
-        |src, options| match resolve_and_fetch_text(
-            &response.url,
-            src,
-            network_handle,
-            TextDestination::Script(options, origin),
-        ) {
-            Ok(script) => Some((
-                ScriptResult::External(script.text.into()),
-                script.muted_errors,
-            )),
-            Err(LoadError::InvalidUrl(_)) => Some((ScriptResult::PreparationError, false)),
-            Err(e) => {
-                tracing::warn!(
-                    "Failed to fetch script {}: {e}",
-                    display_reference(&response.url, src)
-                );
-                Some((ScriptResult::FetchError, false))
+        &bases,
+        |base, src, options| {
+            let destination = TextDestination::Script(options, origin);
+            match resolve_and_fetch_text(base, src, network_handle, destination) {
+                Ok(script) => Some((
+                    ScriptResult::External(script.text.into()),
+                    script.cors_cross_origin,
+                )),
+                Err(LoadError::InvalidUrl(_)) => Some((ScriptResult::PreparationError, false)),
+                Err(e) => {
+                    tracing::warn!(
+                        "Failed to fetch script {}: {e}",
+                        display_reference(base, src)
+                    );
+                    Some((ScriptResult::FetchError, false))
+                }
             }
         },
     );
 
     // 5. Extract and fetch images.
-    load_images(&mut dom, document, &response.url, network_handle);
+    load_images(&mut dom, document, &bases, network_handle);
 
     // 6. Extract manifest URL (<link rel="manifest">).
-    let manifest_url = extract_manifest_url(&dom, document, &response.url);
+    let base = api_base_url(&dom, document, &response.url);
+    let manifest_url = extract_manifest_url(&dom, document, &base);
 
     LoadedDocument {
         dom,
@@ -503,19 +516,7 @@ pub(super) fn is_ok_status(status: u16) -> bool {
     (200..=299).contains(&status)
 }
 
-/// Resolve a potentially relative URL against a base and fetch the response.
-///
-/// Supports `http:`, `https:`, and `data:` schemes.
-fn resolve_and_fetch(
-    base: &url::Url,
-    href: &str,
-    network_handle: &NetworkHandle,
-) -> Result<(elidex_net::Response, url::Url, elidex_net::RequestMode), LoadError> {
-    let resolved = base
-        .join(href)
-        .map_err(|e| LoadError::InvalidUrl(e.to_string()))?;
-    fetch_url(make_get_request(resolved), network_handle)
-}
+mod link;
 
 fn fetch_url(
     request: elidex_net::Request,
@@ -548,14 +549,14 @@ pub(super) fn display_reference(base: &url::Url, reference: &str) -> String {
 
 #[derive(Clone, Copy)]
 enum TextDestination<'a> {
-    Style,
+    Style(CrossOrigin, &'a SecurityOrigin),
     Script(&'a ScriptOptions, &'a SecurityOrigin),
 }
 
 struct FetchedText {
     text: String,
     url: url::Url,
-    muted_errors: bool,
+    cors_cross_origin: bool,
 }
 
 /// Resolve a potentially relative URL against a base and fetch its text
@@ -571,7 +572,9 @@ fn resolve_and_fetch_text(
     destination: TextDestination<'_>,
 ) -> Result<FetchedText, LoadError> {
     let (response, request_url, mode) = match destination {
-        TextDestination::Style => resolve_and_fetch(base, href, network_handle)?,
+        TextDestination::Style(state, origin) => {
+            fetch_url(link::request(base, href, state, origin)?, network_handle)?
+        }
         TextDestination::Script(options, origin) => {
             let url = options
                 .resolve(base, href)
@@ -588,7 +591,9 @@ fn resolve_and_fetch_text(
         )
         .into());
     }
-    if let TextDestination::Script(options, origin) = destination {
+    let (TextDestination::Script(_, origin) | TextDestination::Style(_, origin)) = destination;
+    let cors_cross_origin = response.is_cors_cross_origin(origin, &request_url, mode);
+    if let TextDestination::Script(options, _) = destination {
         let text = options.decode(&response).ok_or_else(|| {
             NetError::new(
                 elidex_net::NetErrorKind::Other,
@@ -596,7 +601,7 @@ fn resolve_and_fetch_text(
             )
         })?;
         return Ok(FetchedText {
-            muted_errors: response.is_cors_cross_origin(origin, &request_url, mode),
+            cors_cross_origin,
             text,
             url: response.url,
         });
@@ -612,7 +617,7 @@ fn resolve_and_fetch_text(
     Ok(FetchedText {
         text: body,
         url: response.url,
-        muted_errors: false,
+        cors_cross_origin,
     })
 }
 
@@ -625,3 +630,6 @@ mod resource_wide_tests;
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod link_tests;

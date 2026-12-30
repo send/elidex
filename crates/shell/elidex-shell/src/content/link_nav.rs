@@ -7,7 +7,7 @@
 //! split").
 
 use elidex_ecs::Entity;
-use elidex_script_session::HostDriver;
+use elidex_script_session::{HostDriver, NavigationType};
 
 use crate::app::navigation::{nav_scheme_allowed, parse_nav_url};
 
@@ -46,7 +46,7 @@ pub(super) fn perform_link_default_navigation(
                 .and_then(elidex_plugin::DomString::as_scalar);
             // HTML §4.6.5 parses the URL (step 4) before it chooses the navigable
             // (step 7). The `_blank` arm tests the scheme after that choice.
-            let resolved = parse_nav_url(state.pipeline.url.as_ref(), &href)
+            let resolved = parse_nav_url(&state.pipeline.api_base_url(), &href)
                 .filter(|url| target == Some("_blank") || nav_scheme_allowed(url));
             if let Some(target_url) = resolved {
                 match target {
@@ -108,7 +108,13 @@ pub(super) fn perform_link_default_navigation(
                     }
                 }
                 state.send_picture();
-                handle_navigate(state, &target_url, HistoryCursorOp::Push, None);
+                let document_url = state.pipeline.runtime.current_url();
+                let cursor_op = HistoryCursorOp::for_request(
+                    NavigationType::Push,
+                    &target_url,
+                    document_url.as_ref(),
+                );
+                handle_navigate(state, &target_url, cursor_op, None);
                 return;
             }
         }

@@ -9,12 +9,23 @@ pub struct RealtimeBatch<'a> {
     end: u64,
 }
 
+impl Notice {
+    fn realtime(&self) -> bool {
+        matches!(self, Self::Event(_) | Self::Stream(_))
+    }
+}
+
 impl RealtimeBatch<'_> {
     /// Consume the next event in this prefix without collecting new arrivals.
     #[must_use]
     pub fn pop_front(&self) -> Option<NetworkToRenderer> {
         while self.handle.realtime_consumed.get() < self.end {
-            let notice = self.handle.buffered.borrow_mut().pop_front()?;
+            // A nested visit may have restored unvisited fetches ahead of this prefix.
+            let notice = {
+                let mut queue = self.handle.buffered.borrow_mut();
+                let index = queue.iter().position(Notice::realtime)?;
+                queue.remove(index)?
+            };
             if let Some(value) = self.handle.consume_buffered(notice) {
                 return Some(value);
             }
@@ -33,7 +44,7 @@ impl NetworkHandle {
     }
 
     fn consume_buffered(&self, notice: Notice) -> Option<NetworkToRenderer> {
-        if !matches!(notice, Notice::Fetch(_)) {
+        if notice.realtime() {
             self.realtime_consumed.set(self.realtime_consumed.get() + 1);
         }
         self.consume(notice)
@@ -96,6 +107,7 @@ impl NetworkHandle {
 
 #[cfg(test)]
 mod tests {
+    mod upload;
     use super::super::tests::ok_response;
     use super::*;
 

@@ -161,6 +161,7 @@ mod tests {
         let _ = dom.world_mut().insert_one(
             link,
             LinkStylesheet {
+                origin_clean: true,
                 source: css.into(),
                 href: "https://example.test/sheet.css".to_string(),
                 version: 1,
@@ -238,6 +239,7 @@ mod tests {
         // `html`, the paragraphs, `style` with its text, and the link.
         assert_eq!(read(&mut dom, 504), ["a"]);
         let sheet = LinkStylesheet {
+            origin_clean: true,
             source: "b{}".into(),
             href: String::new(),
             version: 1,

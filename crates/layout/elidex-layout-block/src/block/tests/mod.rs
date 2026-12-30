@@ -16,6 +16,7 @@ mod intrinsic_pr1;
 mod line_end_space;
 mod margin_collapse;
 mod mixed_writing_modes;
+mod pieces;
 mod position_independence;
 mod shift_probe_guard;
 mod whitespace;
@@ -240,4 +241,30 @@ fn orthogonal_intrinsic_padding_uses_indefinite_parent_inline_axis() {
         &env,
     );
     assert_eq!((size.min_content, size.max_content), (20., 20.));
+}
+
+#[test]
+fn a_single_axis_scroll_container_clips_both_axes_but_only_sets_one_scroll_edge() {
+    use crate::column_effects::{is_clipped_away, overflow_clip};
+    use elidex_plugin::{Display, Overflow, Point, Rect};
+    let rect = Rect::new(10., 20., 100., 100.);
+    for other in [Overflow::Hidden, Overflow::Auto, Overflow::Scroll] {
+        for (x, y) in [(Overflow::Clip, other), (other, Overflow::Clip)] {
+            let style = ComputedStyle {
+                display: Display::Block,
+                overflow_x: x,
+                overflow_y: y,
+                ..Default::default()
+            };
+            assert!(establishes_bfc(&style, style.writing_mode));
+            let clip = overflow_clip(&style, rect);
+            assert_eq!(clip, Some(rect));
+            for point in [Point::new(115., 50.), Point::new(50., 125.)] {
+                assert!(is_clipped_away(clip, [1., 0., 0., 1., 0., 0.], point));
+            }
+            let limits = crate::ScrollLimits::default().for_scrollport(&style, rect, false);
+            assert_eq!(limits.x.is_none(), x == Overflow::Clip);
+            assert_eq!(limits.y.is_none(), y == Overflow::Clip);
+        }
+    }
 }

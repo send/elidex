@@ -79,6 +79,8 @@ pub(super) fn stub_frame(
         handle: IframeHandle::OutOfProcess(OutOfProcessIframe {
             generation: crate::DocumentGeneration::fresh(),
             needs_animation_frame: false,
+            frame_requested: None,
+            admitted: false,
             sent_viewport: elidex_plugin::Size::ZERO,
             channel: parent,
             thread: Some(std::thread::spawn(move || run(child))),
@@ -170,9 +172,8 @@ fn a_removed_frame_runs_no_script_and_its_worker_ends() {
     eval(&mut state.pipeline, "document.getElementById('f').remove()");
     assert!(rescan_iframes_by_diff(&mut state));
 
-    let mut last_frame = Instant::now();
     for _ in 0..3 {
-        let turn = crate::content::event_loop::pump_turn(&mut state, &mut last_frame);
+        let turn = crate::content::event_loop::pump_turn(&mut state);
         assert!(turn.is_continue());
     }
     // The worker sends a request every 10 ms, and none came for 300 ms.

@@ -14,7 +14,9 @@
 
 use elidex_script_session::NavigationType;
 
-use super::test_support::{app_at, base, history_len, pipeline_url, url};
+use super::test_support::{
+    app_at, base, current_url, cursor_over_content, history_len, pipeline_url, url,
+};
 use super::App;
 
 fn scroll_y(app: &App) -> f32 {
@@ -37,6 +39,43 @@ fn app_fragment_nav_no_rebuild_pushes_entry() {
         "pipeline.url is updated in place (no rebuild — a failed rebuild would leave it unchanged)"
     );
     assert_eq!(history_len(&app), 2, "the fragment nav pushed one entry");
+}
+
+/// HTML §7.4.2.2 step 14.1: a navigation to the URL of the page, with a fragment or without
+/// one, replaces its entry.
+#[test]
+fn app_navigation_to_the_same_url_replaces_the_entry() {
+    for page in ["https://example.com/", "https://example.com/#sec"] {
+        let mut app = app_at("<p>doc</p>", url(page));
+        app.navigate_to(&url(page));
+        assert_eq!(history_len(&app), 1, "{page}");
+    }
+}
+
+/// The history handling is decided when the script asks.
+#[test]
+fn app_later_replace_state_does_not_change_the_history_handling() {
+    for (script, len) in [
+        (
+            "location.assign('/b'); history.replaceState(1, '', '/b')",
+            2,
+        ),
+        (
+            "history.replaceState(1, '', '/b'); location.assign('/b')",
+            1,
+        ),
+        ("location.assign('#x')", 2),
+        (
+            "location.assign('#x'); history.replaceState(1, '', '#x')",
+            1,
+        ),
+    ] {
+        let mut app = app_at("<p>doc</p>", base());
+        let runtime = &mut app.interactive.as_mut().unwrap().pipeline.runtime;
+        let _ = runtime.vm().eval(script);
+        app.process_pending_navigation();
+        assert_eq!(history_len(&app), len, "{script}");
+    }
 }
 
 /// A JS `location.reload()` of a fragment-URL page rebuilds and does NOT grow
@@ -115,4 +154,21 @@ fn app_replace_fragment_is_distinguished_from_reload() {
         scroll_y(&app) > 0.0,
         "replace('#x') fragment-skips and scrolls to the off-screen #x target"
     );
+}
+
+/// A link resolves against the document's base URL, a reference to a fragment included.
+#[test]
+fn app_link_resolves_against_the_base_element() {
+    for (href, expected) in [
+        ("x", "https://example.com/b/x"),
+        ("#x", "https://example.com/b/#x"),
+    ] {
+        let html = format!(
+            "<base href=/b/><a href='{href}' style='display:block;width:200px;height:100px'>a</a>"
+        );
+        let mut app = app_at(&html, base());
+        cursor_over_content(&mut app, 50.0, 50.0);
+        app.handle_click(winit::event::MouseButton::Left);
+        assert_eq!(current_url(&app).as_deref(), Some(expected));
+    }
 }

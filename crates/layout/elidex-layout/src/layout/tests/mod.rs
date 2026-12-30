@@ -8,6 +8,7 @@ mod auto_repeat;
 mod basic;
 mod block_level_inline;
 mod break_progress;
+mod button_formatter;
 mod column_flex_cross;
 mod column_flex_main;
 mod containing_flow;

@@ -99,34 +99,29 @@ fn fragment_nav_no_refetch_pushes_one_entry() {
 
 /// Content mode replaces an identical URL, including the fragment, keeping
 /// `history.length` unchanged. This matches HTML §7.4.2.2 step 14.1 for an
-/// automatic, same-origin navigation to the active document's URL
+/// automatic navigation to the active document's URL by browser UI
 /// (§7.4.2.3.3 step 7 selects the entry to replace).
 #[test]
 fn fragment_nav_to_identical_url_replaces_not_pushes() {
     let (mut state, browser) = build_test_content_state_with_url("<p>doc</p>", base());
     drain_browser(&browser);
+    let navigate = |state: &mut ContentState| {
+        super::message_dispatch::handle_message_public(
+            BrowserToContent::Navigate(url("https://example.com/#sec")),
+            state,
+        );
+        state.nav_controller.len()
+    };
 
-    let target = url("https://example.com/#sec");
-    assert!(handle_navigate(
-        &mut state,
-        &target,
-        HistoryCursorOp::Push,
-        None
-    ));
-    let len_after_first = state.nav_controller.len();
+    let len_after_first = navigate(&mut state);
 
     // Navigate to the SAME URL (including the fragment) again — must REPLACE.
-    assert!(handle_navigate(
-        &mut state,
-        &target,
-        HistoryCursorOp::Push,
-        None
-    ));
     assert_eq!(
-        state.nav_controller.len(),
+        navigate(&mut state),
         len_after_first,
         "re-navigating to the identical fragment URL replaces (no history growth)"
     );
+    assert!(!saw_navigation_failed(&browser), "no document was loaded");
 }
 
 /// The scroll lands on the `#id` element AND the resolved offset reaches BOTH

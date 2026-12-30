@@ -7,7 +7,7 @@ use elidex_text::ShapeAxis;
 
 use super::floats::Floats;
 use super::{contribution, intrinsic_contribution, ContentQuestion};
-use crate::block::FlowChild;
+use crate::block::{flow_child, FlowPiece, FlowPieces};
 use crate::inline::IndentLine;
 use crate::items::{next_item, Item};
 
@@ -113,17 +113,11 @@ pub(super) fn block_sizes(
 ) -> IntrinsicSizes {
     let (style, children) = (question.style(), question.children(dom));
     let child_reference = child_reference(style, question.reference());
-    let kinds: Vec<FlowChild> = children
-        .iter()
-        .map(|&child| {
-            let style = dom.world().get::<&ComputedStyle>(child).ok();
-            crate::block::flow_child(style.as_deref())
-        })
-        .collect();
     let has_block_child = question.beside_blocks
-        || kinds
-            .iter()
-            .any(|kind| matches!(kind, FlowChild::InFlow | FlowChild::Float));
+        || children.iter().any(|&child| {
+            let style = dom.world().get::<&ComputedStyle>(child).ok();
+            flow_child(style.as_deref()).ends_inline_run()
+        });
     let walk = BlockWalk {
         parent: question.entity(),
         style,
@@ -136,22 +130,20 @@ pub(super) fn block_sizes(
     };
     let mut total = IntrinsicSizes::default();
     let mut line = IndentLine::First;
-    let mut run: Vec<Entity> = Vec::new();
-    for (&child, kind) in children.iter().zip(kinds) {
-        match kind {
-            FlowChild::Hidden | FlowChild::OutOfFlow => {}
-            FlowChild::Inline => run.push(child),
-            FlowChild::InFlow | FlowChild::Float => {
-                total = largest(total, walk.run_beside(dom, &run, floats, &mut line));
-                run.clear();
-                if kind == FlowChild::InFlow {
-                    line = IndentLine::AfterForcedBreak;
-                }
-                total = largest(total, walk.block(dom, child, floats));
+    let mut pieces = FlowPieces::default();
+    while let Some(piece) = pieces.next(dom, &children) {
+        let sizes = match piece {
+            FlowPiece::OutOfFlow(_) => continue,
+            FlowPiece::Run(run) => walk.run_beside(dom, run.members, floats, &mut line),
+            FlowPiece::Float(_, child) => walk.block(dom, child, floats),
+            FlowPiece::InFlow(_, child) => {
+                line = IndentLine::AfterForcedBreak;
+                walk.block(dom, child, floats)
             }
-        }
+        };
+        total = largest(total, sizes);
     }
-    largest(total, walk.run_beside(dom, &run, floats, &mut line))
+    total
 }
 
 /// The larger of two pairs of sizes, each size apart.
@@ -174,7 +166,7 @@ struct BlockWalk<'s, 'e> {
 }
 
 impl BlockWalk<'_, '_> {
-    /// The sizes of one run, which may be empty, beside `floats`.
+    /// The sizes of one run beside `floats`.
     fn run_beside(
         &self,
         dom: &mut EcsDom,
@@ -182,7 +174,7 @@ impl BlockWalk<'_, '_> {
         floats: &Floats,
         line: &mut IndentLine,
     ) -> IntrinsicSizes {
-        if run.is_empty() || floats.skips(None) {
+        if floats.skips(None) {
             return IntrinsicSizes::default();
         }
         let mut sizes = self.run(dom, run, line);

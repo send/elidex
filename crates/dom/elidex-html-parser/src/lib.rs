@@ -14,6 +14,7 @@
 
 pub mod charset;
 mod convert;
+mod created;
 mod element_init;
 mod recover;
 mod transport;
@@ -41,7 +42,7 @@ pub use elidex_html_parser_strict::{
 
 use convert::convert_document;
 use html5ever::ParseOpts;
-use recover::{ConvertedScripts, Recovery};
+use recover::{Converted, Recovery};
 
 /// Parse an HTML5 document from a UTF-8 string.
 ///
@@ -212,7 +213,7 @@ fn parse_html_fragment_checked<'a>(
     // parent; `root` redirects to the context's node document (*initialize an HTML fragment parser* step 15),
     // so nothing the build creates holds the throwaway `document`, which would
     // dangle once it is destroyed (Codex PR380 R2).
-    let mut converted = ConvertedScripts::default();
+    let mut converted = Converted::default();
     convert::convert_fragment_top_level(&children_owner, root, dom, opts, mode, &mut converted);
     let mut scripts = ParsedScripts::of_fragment(dom, context, opts);
     converted.report(&tree, dom, &mut scripts);
@@ -352,6 +353,9 @@ pub(crate) mod test_helpers;
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod tests_created_before_base;
 
 #[cfg(test)]
 mod tests_dispatcher_window;

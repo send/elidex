@@ -36,7 +36,9 @@ use elidex_plugin::SandboxingFlagSet;
 /// so a fragment-URL reload could not be told apart from a same-page replace.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NavigationType {
-    /// `location.href = …` / `location.assign()` / `<a href>` — push a new entry.
+    /// `location.href = …` / `location.assign()` / `<a href>`. In a request it stands for
+    /// the history handling "auto", which is a push or, for the URL of the document, a
+    /// replacement (HTML §7.4.2.2 step 14); once that is resolved it pushes a new entry.
     Push,
     /// `location.replace()`, and `location.href = …` / `location.assign()` while the
     /// document is not completely loaded and its Window has no transient activation —
@@ -58,6 +60,10 @@ pub struct NavigationRequest {
     /// Location interface": `href` setter step 2 / `assign` step 3 / `replace`
     /// step 2).
     pub url: String,
+    /// The URL of the document when the request was made, fragment included. *navigate*
+    /// (§7.4.2.2) compares with it in step 14, before the script goes on, so a later
+    /// `history.replaceState()` does not count.
+    pub document_url: url::Url,
     /// The navigation type ([`NavigationType`]) the setter recorded — `Push`
     /// (`href=`/`assign`/`<a href>`), `Replace` (`replace()`, and `href=`/`assign`
     /// where [`location_navigation_type`] replaces), or `Reload` (`reload()`). The

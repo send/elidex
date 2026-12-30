@@ -44,6 +44,7 @@ pub(super) fn build_net_request(
         cache,
         credentials,
         mode,
+        use_cors_preflight: false,
     };
     prepare_delivery(ctx, request)
 }
@@ -77,8 +78,14 @@ pub(in crate::vm::host) fn submit(
     request: elidex_net::Request,
     meta: elidex_net::cors::FetchCorsMeta,
     destination: super::FetchDestination,
+    observe_upload: bool,
 ) -> elidex_net::broker::FetchId {
-    let id = vm.submission_client().fetch_async(request);
+    let client = vm.submission_client();
+    let id = if observe_upload {
+        client.fetch_async_with_upload(request)
+    } else {
+        client.fetch_async(request)
+    };
     vm.pending_fetches.insert(id, destination);
     vm.pending_fetch_cors.insert(id, meta);
     id

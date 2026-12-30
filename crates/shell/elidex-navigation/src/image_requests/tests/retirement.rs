@@ -48,8 +48,8 @@ fn root_end_wakes_publication_while_the_last_decoder_is_running() {
     let (done, returned) = crossbeam_channel::bounded(1);
     let thread = std::thread::spawn(move || {
         let mut world = EcsDom::new();
-        let base = page();
-        let mut parsed = Parsed::new(Entity::DANGLING, &base, &[]);
+        let bases = page_bases();
+        let mut parsed = Parsed::new(Entity::DANGLING, &bases, &[]);
         assert!(matches!(
             driver.step(&mut world, &main, &mut parsed, BUDGET),
             Progress::Waiting
