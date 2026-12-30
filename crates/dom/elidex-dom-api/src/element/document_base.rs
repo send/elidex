@@ -41,6 +41,12 @@ use crate::subtree_walk::walk_inclusive_filtered_until;
 /// Disjuncts 3.1 and 3.2 are implemented inline; 3.3 is stubbed.
 #[must_use]
 pub fn compute_frozen_url(href: &str, fallback: &Url) -> Url {
+    let form = if Url::parse(href).is_ok() {
+        "absolute"
+    } else {
+        "relative"
+    };
+    elidex_plugin::tally::count("base", form);
     match fallback.join(href).ok() {
         Some(url) if matches!(url.scheme(), "data" | "javascript") => fallback.clone(),
         Some(url) => url,
