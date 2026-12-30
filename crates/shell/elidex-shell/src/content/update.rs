@@ -27,7 +27,7 @@ impl ContentState {
     pub(super) fn paint_documents(&mut self) {
         if self.pipeline.needs_update() {
             self.re_render();
-        } else if self.wheel_scrolled {
+        } else if self.viewport_scrolled {
             self.after_list(false);
         }
         // The focus of the page can have left the `<iframe>` element: by a script, by the
@@ -75,14 +75,14 @@ impl ContentState {
         self.after_list(tree_changed);
     }
 
-    /// What follows a new list or a scroll by the wheel: the layout observers of the page
+    /// What follows a new list or a scroll by the user: the layout observers of the page
     /// (HTML §8.1.7.3 "update the rendering" steps 16 and 19), the frames that the tree
     /// gained, lost or navigated, and the lazy frames that came near the viewport.
     ///
     /// `tree_changed`: the tree is not the one of the update before, so the frames have to
     /// be compared with it.
     fn after_list(&mut self, tree_changed: bool) {
-        self.wheel_scrolled = false;
+        self.viewport_scrolled = false;
         self.pipeline.deliver_layout_observations();
         if tree_changed {
             iframe::rescan_iframes_by_diff(self);

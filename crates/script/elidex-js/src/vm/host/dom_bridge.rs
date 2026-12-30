@@ -442,6 +442,9 @@ pub(super) fn dom_api_error_to_vm_error(vm: &VmInner, err: DomApiError) -> VmErr
         DomApiErrorKind::InvalidNodeTypeError => {
             VmError::dom_exception(wk.dom_exc_invalid_node_type_error, message)
         }
+        DomApiErrorKind::SecurityError => {
+            VmError::dom_exception(wk.dom_exc_security_error, message)
+        }
         DomApiErrorKind::SyntaxError => VmError::dom_exception(wk.dom_exc_syntax_error, message),
         DomApiErrorKind::NotFoundError => {
             VmError::dom_exception(wk.dom_exc_not_found_error, message)

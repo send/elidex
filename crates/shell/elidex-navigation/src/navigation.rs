@@ -4,6 +4,8 @@
 //! push, and replace operations. Mirrors the browser's session history
 //! for a single browsing context.
 
+use elidex_script_session::{NavigationRequest, NavigationType};
+
 /// Scroll restoration mode — the session-history-entry field (WHATWG HTML §7.4.1.1
 /// `#she-scroll-restoration-mode`); the `ScrollRestoration` WebIDL enum is §7.2.5.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -576,6 +578,51 @@ pub fn classify_navigation(current: &url::Url, target: &url::Url) -> NavClass {
     } else {
         NavClass::CrossDocument
     }
+}
+
+/// The history handling of a navigation that is asked for now (HTML §7.4.2.2 *navigate*
+/// step 14): one to the URL of the document, fragment included, replaces its entry.
+///
+/// `requested` is `Push` for the handling "auto". An explicit replace and a reload stay as
+/// they are.
+///
+/// `document_url` is the URL of the active document at the moment of the request. A change
+/// of it before the navigation runs does not count.
+///
+/// Step 14.1 also wants browser UI or an initiator of the origin of the document. So it is
+/// for the address bar and for what a document asks for itself, not for a request from
+/// another document.
+#[must_use]
+pub fn history_handling(
+    requested: NavigationType,
+    target: &url::Url,
+    document_url: Option<&url::Url>,
+) -> NavigationType {
+    match requested {
+        NavigationType::Push if document_url == Some(target) => NavigationType::Replace,
+        requested => requested,
+    }
+}
+
+/// [`history_handling`] of a request that a script made with `location` or
+/// `window.open`, for the drain that runs it. `target` is its URL, and `now` the URL that
+/// the document has at the drain.
+///
+/// The request keeps the URL of its moment, which step 14 compares with. A fragment
+/// navigation (step 16) is still applied at the drain, after the history updates that came
+/// later, so it is compared with `now`: a replacement would take the entry of such an
+/// update away (`#11-script-fragment-navigation-synchronous-url`).
+#[must_use]
+pub fn script_history_handling(
+    request: &NavigationRequest,
+    target: &url::Url,
+    now: Option<url::Url>,
+) -> NavigationType {
+    let document_url = match classify_navigation(&request.document_url, target) {
+        NavClass::SameDocument => now,
+        NavClass::CrossDocument => Some(request.document_url.clone()),
+    };
+    history_handling(request.nav_type, target, document_url.as_ref())
 }
 
 /// Compare two URLs ignoring their fragments — navigate step 16's "url equals

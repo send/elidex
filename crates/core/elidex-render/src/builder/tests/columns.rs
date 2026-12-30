@@ -21,6 +21,7 @@ mod paper;
 
 mod records;
 mod runs;
+mod splits;
 mod viewport;
 
 const VIEWPORT: Size = Size {

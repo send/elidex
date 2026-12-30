@@ -3,7 +3,7 @@
 //! Walks the DOM in document order to collect `<link rel="stylesheet">`,
 //! and `<img>` elements, producing lists of resources to fetch.
 
-use elidex_ecs::{Attributes, EcsDom, Entity, TagType};
+use elidex_ecs::{Attributes, EcsDom, ElementNameQuery, Entity};
 
 /// An external stylesheet to fetch and associate with a link (CSSOM §6.3).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -77,17 +77,11 @@ pub fn extract_style_sources(dom: &EcsDom, document: Entity) -> Vec<StyleSource>
 }
 
 fn collect_styles(dom: &EcsDom, entity: Entity, sources: &mut Vec<StyleSource>) {
-    if let Ok(tag) = dom.world().get::<&TagType>(entity) {
-        match tag.0.as_str() {
-            "style" => return,
-            "link" => {
-                if let Some(href) = stylesheet_href(dom, entity) {
-                    sources.push(StyleSource { href, entity });
-                }
-                return; // <link> is void element, no children.
-            }
-            _ => {}
+    if dom.matches_element_name(entity, ElementNameQuery::Html("link")) {
+        if let Some(href) = stylesheet_href(dom, entity) {
+            sources.push(StyleSource { href, entity });
         }
+        return; // <link> is void element, no children.
     }
 
     for child in dom.children_iter(entity) {
@@ -115,20 +109,15 @@ pub fn extract_image_sources(dom: &EcsDom, document: Entity) -> Vec<ImageSource>
 }
 
 fn collect_images(dom: &EcsDom, entity: Entity, sources: &mut Vec<ImageSource>) {
-    if let Ok(tag) = dom.world().get::<&TagType>(entity) {
-        if tag.0 == "img" {
-            if let Ok(attrs) = dom.world().get::<&Attributes>(entity) {
-                if let Some(src) = attrs.get("src") {
-                    if !src.is_empty() {
-                        sources.push(ImageSource {
-                            src: src.to_scalar().into_owned(),
-                            entity,
-                        });
-                    }
-                }
-            }
-            return; // <img> is void element, no children.
+    if dom.matches_element_name(entity, ElementNameQuery::Html("img")) {
+        let src = dom.with_attribute(entity, "src", |src| {
+            src.filter(|src| !src.is_empty())
+                .map(|src| src.to_scalar().into_owned())
+        });
+        if let Some(src) = src {
+            sources.push(ImageSource { src, entity });
         }
+        return; // <img> is void element, no children.
     }
 
     for child in dom.children_iter(entity) {
@@ -163,6 +152,16 @@ mod tests {
         let link = dom.create_element_ownerless_fixture("link", attrs);
         let _ = dom.append_child(head, link);
         (dom, doc)
+    }
+
+    #[test]
+    fn a_link_in_an_svg_is_no_style_sheet() {
+        let html =
+            "<svg><link rel=stylesheet href=a.css></link></svg><link rel=stylesheet href=b.css>";
+        let result = elidex_html_parser::parse_progressive_str(html);
+        let sources = extract_style_sources(&result.dom, result.document);
+        let found: Vec<_> = sources.iter().map(|source| source.href.as_str()).collect();
+        assert_eq!(found, ["b.css"]);
     }
 
     #[test]

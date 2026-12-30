@@ -393,40 +393,28 @@ fn subflow_cleared_when_relpos_made_static() {
     );
 }
 
+/// The run at both levels, with a hidden first child: its flow is on the first member that is
+/// painted, where the painter reads it.
 #[test]
-fn top_level_key_matches_render_for_leading_display_none() {
-    // Render's run[0] is the first non-positioned, non-block child — INCLUDING a
-    // leading `display:none` element (render pushes it into the inline run; it just
-    // paints nothing). The persist key must therefore key on that `display:none`
-    // element too, NOT skip it — else render reads no flow and falls to legacy. (The
-    // realigned `first_eligible_child` skips only positioned children, mirroring
-    // render's `is_positioned`.)
-    let Some((mut dom, parent, style, font_db)) = setup_inline_test("") else {
+fn a_hidden_first_child_is_no_key() {
+    let Some((mut dom, parent, style, font_db)) = setup_inline_test("visible") else {
         return;
     };
-    for &c in &dom.composed_children(parent) {
-        dom.remove_child(parent, c);
-    }
-    let hidden = dom.create_element_ownerless_fixture("span", Attributes::default());
-    let _ = dom.world_mut().insert_one(
-        hidden,
-        ComputedStyle {
+    let visible = dom.composed_children(parent)[0];
+    let (span, inner, _) = append_relpos_span(&mut dom, parent, &style.font_family, "b", "c");
+    let hidden = [(parent, visible), (span, inner)].map(|(owner, before)| {
+        let hidden = dom.create_element_ownerless_fixture("span", Attributes::default());
+        let none = ComputedStyle {
             display: Display::None,
-            font_family: style.font_family.clone(),
             ..Default::default()
-        },
-    );
-    let hx = dom.create_text_ownerless_fixture("x");
-    dom.append_child(hidden, hx);
-    dom.append_child(parent, hidden);
-    let visible = dom.create_text_ownerless_fixture("visible");
-    dom.append_child(parent, visible);
+        };
+        let _ = dom.world_mut().insert_one(hidden, none);
+        assert!(dom.insert_before(owner, hidden, before));
+        hidden
+    });
 
     let children = dom.composed_children(parent);
-    assert_eq!(
-        children[0], hidden,
-        "the display:none span is the first child"
-    );
+    assert_eq!(children[0], hidden[0]);
     layout_inline_context(
         &mut dom,
         &children,
@@ -436,25 +424,9 @@ fn top_level_key_matches_render_for_leading_display_none() {
         &env(&font_db),
     );
 
-    // The flow is keyed on the display:none element (render's run[0]), not realigned
-    // past it onto the visible text.
-    let flow = dom
-        .world()
-        .get::<&InlineFlow>(hidden)
-        .expect("InlineFlow keyed on the leading display:none child = render's run[0]");
-    let members: Vec<_> = flow.fragments[0]
-        .lines
-        .iter()
-        .flat_map(|l| l.runs.iter())
-        .collect();
-    assert!(
-        members.iter().any(|m| m.text() == Some("visible")),
-        "the visible text is a member of the flow keyed on the display:none child"
-    );
-    assert!(
-        dom.world().get::<&InlineFlow>(visible).is_err(),
-        "the flow is NOT realigned onto the visible text node (that would mismatch render's run[0])"
-    );
+    let has_flow = |node| dom.world().get::<&InlineFlow>(node).is_ok();
+    assert_eq!([visible, inner].map(has_flow), [true; 2]);
+    assert_eq!(hidden.map(has_flow), [false; 2]);
 }
 
 #[test]

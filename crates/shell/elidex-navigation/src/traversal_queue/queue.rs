@@ -66,6 +66,9 @@ pub struct TraversalQueue {
     ///
     /// [`DrainCoordinator`]: super::DrainCoordinator
     running_nested_apply_history_step: bool,
+    /// Updates of this turn are applied and no frame has shown them: the next drain
+    /// counts them as its own-context effect.
+    owes_frame: bool,
 }
 
 impl TraversalQueue {
@@ -139,6 +142,16 @@ impl TraversalQueue {
     /// re-enqueues (plan §1 loop-bound / Codex PR#469 R3 T1).
     pub(super) fn pending_len(&self) -> usize {
         self.pending.len()
+    }
+
+    /// Leave the frame of updates that are applied to the drain of the turn.
+    pub(super) fn owe_frame(&mut self) {
+        self.owes_frame = true;
+    }
+
+    /// Whether a frame is owed. The caller ships it.
+    pub(super) fn take_owed_frame(&mut self) -> bool {
+        std::mem::take(&mut self.owes_frame)
     }
 
     /// Enter the WHATWG HTML §7.3.1.1 "running nested apply history step" bracket

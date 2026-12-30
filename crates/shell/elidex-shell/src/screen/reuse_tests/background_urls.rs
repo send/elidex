@@ -20,6 +20,7 @@ fn page(sheets: &[(&str, &str)]) -> PipelineResult {
             .insert_one(
                 owner,
                 LinkStylesheet {
+                    origin_clean: true,
                     source: css.into(),
                     version: 1,
                     href: format!("https://example.test/{dir}/t.css"),
@@ -224,6 +225,7 @@ fn history_rebases_inline_but_not_linked_images_in_the_same_callback() {
         .insert_one(
             owner,
             LinkStylesheet {
+                origin_clean: true,
                 source: "#y{background-image:url(icon)}".into(),
                 version: 1,
                 href: "https://example.test/linked/t.css".into(),
