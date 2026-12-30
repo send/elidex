@@ -53,6 +53,15 @@ fn build_deep_dom(depth: usize) -> (EcsDom, String) {
 }
 
 fn bench_style_resolve(c: &mut Criterion) {
+    c.bench_function("resolve_1000_of_3000_classes", |b| {
+        let (mut dom, _) = build_flat_dom(1000);
+        let (_, css) = build_flat_dom(3000);
+        let sheet = parse_stylesheet(&css, Origin::Author);
+        b.iter(|| {
+            resolve_styles(&mut dom, &[&sheet], elidex_plugin::Size::new(1024.0, 768.0));
+        });
+    });
+
     c.bench_function("resolve_100_flat", |b| {
         b.iter_batched(
             || {

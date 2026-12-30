@@ -44,7 +44,7 @@ fn registered_sheet_preserves_builtin_admission() {
             let css = format!("body {{ {name}: initial }}");
             let registered =
                 elidex_css::parse_stylesheet_with_registry(&css, Origin::Author, registry);
-            assert!(!registered.rules[0].declarations.is_empty(), "{name}");
+            assert!(!registered.rules()[0].declarations.is_empty(), "{name}");
             continue;
         }
         let css = format!(
@@ -52,9 +52,10 @@ fn registered_sheet_preserves_builtin_admission() {
         );
         let bare = parse_stylesheet(&css, Origin::Author);
         let registered = elidex_css::parse_stylesheet_with_registry(&css, Origin::Author, registry);
-        assert!(!bare.rules[0].declarations.is_empty(), "{name}");
+        assert!(!bare.rules()[0].declarations.is_empty(), "{name}");
         assert_eq!(
-            bare.rules[0].declarations, registered.rules[0].declarations,
+            bare.rules()[0].declarations,
+            registered.rules()[0].declarations,
             "{name}"
         );
     }

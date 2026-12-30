@@ -361,7 +361,8 @@ fn same_name_sibling_cannot_supply_the_origin_selector() {
     let leaf = append_element(&mut dom, host, "li");
     assert_eq!(dom.assigned_nodes(first, true), [leaf]);
     assert!(dom.assigned_nodes(other, true).is_empty());
-    let selector = &parse_stylesheet(css, Origin::Author).rules[0].selectors[0];
+    let sheet = parse_stylesheet(css, Origin::Author);
+    let selector = &sheet.rules()[0].selectors[0];
     let mut matches = 0;
     dom.visit_flattened_slot(first, |node, path| {
         matches += path

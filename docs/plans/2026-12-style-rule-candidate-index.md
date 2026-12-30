@@ -10,10 +10,16 @@ that cannot be told. What matches, its specificity and its order stay the busine
 
 ## §1. Design
 
-**Where.** `Stylesheet::rules` (crates/css/elidex-css/src/parser.rs) changes its type from a vector to `Rules` (NEW),
-which holds the vector and the index as private fields. It dereferences to a slice of rules, so readers do not change.
-The index is a fact of one sheet's rule list: no ECS component, no second version, no table per pass. The sheet is
-already kept per owner and replaced when `sheet_version` moves.
+**Where.** The rule list of `Stylesheet` (crates/css/elidex-css/src/parser.rs) becomes private to the crate, in a type
+`Rules` (NEW) that holds the vector and the index. Outside, `Stylesheet::rules()` (NEW) gives a shared slice, and the
+three edits of CSSOM are methods of the sheet: insert, remove, and `Stylesheet::set_selector_text` (NEW), which finds
+the rule by its ID. No caller can write a rule or put another list in. The index is a fact of one sheet's rule list: no
+ECS component, no second version, no table per pass.
+
+**When.** `Rules` has one way to its vector for writing, and that way drops the index. The next question builds it, for
+the whole list, once. The sheet that script edits is a copy that the cascade never asks: its text goes back to the
+owner and is parsed again (elidex-dom-api, cssom_sheet.rs). So an edit costs no index, however many follow each other,
+and a sheet of the cascade is built once per parse. A clone takes the index along.
 
 **Key.** One key per selector, from the subject compound, which is stored first (components are right to left, up to the
 first combinator). Of the simple selectors that stand directly in it: an id, else a class, else a type. They hold
@@ -22,8 +28,9 @@ looked into: `:is()`, `:where()`, `:not()`, `:nth-child(… of S)`, attributes, 
 the namespace condition of the user agent rules. A selector without a key puts its rule in the list that is always a
 candidate; so does one with `:host`, `:host()` or `::slotted()` anywhere. Each selector of a list is registered.
 
-**Question.** `Rules::candidates(entity, dom)` (NEW) returns the positions of the rules, ascending and without repeats:
-the always list and the entries of the element's id, each of its classes, and its type. The loop in
+**Question.** `Stylesheet::candidates(entity, dom)` (NEW) returns the positions of the rules, ascending and without repeats:
+the always list and the lists of the element's id, each of its classes, and its type, each list once however often `class` repeats a
+word. The loop in
 `collect_matching_rules` runs over them, with the media, pseudo-element, host and slot conditions where they are now.
 
 **Shadow readers.** `collect_shadow_rules` matches a host or a slotted element, whose subject is not the subject of the
@@ -34,12 +41,12 @@ selector. It keeps visiting every rule.
 | | Invariant | How it holds |
 |---|---|---|
 | A | The candidates include every rule that matches | the key is a conjunct of the subject compound; no key means always |
-| B | The index is that of the present rule list | the list is written only by the methods of `Rules`; each leaves both in step |
+| B | The index is that of the present rule list | `Rules` has one way to write, which drops the index |
 | C | A key compares as the matcher compares | key and question live beside `match_simple`: the folded type name against the stored name, exact id, the matcher's own split of `class` |
 | D | A shadow reader never asks | it uses the slice |
 
-- A × B: a rule whose selectors change would keep an old key. Selectors have no writer after a rule is in a list: the
-  slice is shared and `Rules` gives no mutable access to a rule.
+- A × B: the `selectorText` setter exchanges the selectors of a rule in place, attached or removed. It goes through the
+  one way like the others, so the old key is gone with the index.
 - A × C: a value with unpaired surrogates equals no scalar key, but the other words of the same `class` can. The
   question walks the words as the matcher does. A later change of the comparison (quirks documents, names outside the
   HTML namespace) changes the matcher and the key in one place, or gives that kind no key.
@@ -49,10 +56,10 @@ selector. It keeps visiting every rule.
   is in a key.
 - C × D: none; shadow readers do not compare keys.
 
-**Writers of the list** (`git grep -n -P 'rules\.(push|splice|drain)' -- crates/css/elidex-css/src`, verified
-2026-12-30): the parser appends (parser.rs), `insert_part` appends or splices, `detach` drains (groups/edit.rs).
-`reindex` writes `parent` and `source_order`. The CSSOM insertion and removal go through the last three, and their owner
-write-back moves `sheet_version`, as before. An append adds keys. A splice or a drain builds the index again.
+**Writers of the list** (`git grep -n -P 'rules$|rules\b\s*(\.(push|splice|drain|iter_mut|pop)|\[.*\]\.\w+ =)' -- crates/css crates/dom`,
+verified 2026-12-30): the parser appends (parser.rs); `insert_part` appends or splices, `detach` drains, `relink` writes
+the parent and the order of a rule (groups/edit.rs); the `selectorText` setter (elidex-dom-api, cssom_sheet.rs). One
+test took a rule out by value.
 
 ## §3. Spec coverage map
 
@@ -68,27 +75,28 @@ write-back moves `sheet_version`, as before. An append adds keys. A splice or a 
 
 ### §3.1 User-input touch audit
 
-Selectors, class values and inserted rules come from the page. Keys are bounded by the number of selectors. An element
-asks once per sheet and pseudo-element, and the work is bounded by its words plus the candidates, which is no more than
-the matching it replaces, except for an element with very many words: each word is one look-up per sheet, where today
-each class selector walks those words.
+Selectors, class values and inserted rules come from the page. An element asks once per sheet and pseudo-element: one
+look-up per word of `class`, then a sort of the positions found. Each list is read once, and a selector is in one list,
+so there are at most as many positions as the sheet has selectors, all of which the loop tries today. The index holds
+one position per selector and one copy of each distinct key.
 
 ## §4. Tests
 
-1. In the unit tests of elidex-style every call of `collect_matching_rules` also visits the rules left out, and fails if
-   one of them matches. All style tests thereby compare the two ways; the entries are then equal, since the visited
-   rules keep their order.
+1. In the unit tests of elidex-style every call of `collect_matching_rules` runs the same collection twice, over the
+   candidates and over every position, and compares the two lists of entries before they are sorted: declaration, block,
+   position and priority. So all style tests compare the two ways. One more test has rules whose two selectors come from
+   different lists, in both orders, and a repeated word.
 2. Rules (elidex-css): for one table of selectors, the key or the always list. Direct id, class, type; `.a:not(.b)`; only `:is()`, `:where()`, `:not()`, `:nth-child(of)`, attribute, universal, host, slotted; compound after a
    combinator; list with two keys; type in capitals; class in capitals.
-3. Edits: append, insert in the middle, insert a group, remove; after each, the index equals that of a sheet parsed from
-   the serialized text.
-4. Values: several words, tabs and newlines, repeated words, a word beside an unpaired surrogate, no attributes, text.
+3. Edits: append, insert in the middle, insert a group, remove (both parts), `selectorText`; after each, the candidates.
+4. Values: several words, tabs and newlines, repeated words, capitals that must not be found, a word beside an unpaired surrogate, no attributes, text.
 
 Each must fail when: the always list is not read; a key is taken from an argument; only the first selector of a list is
-registered; a splice or drain keeps the old index; class keys fold case.
+registered; an edit keeps the old index; class keys fold case.
 
-**Speed.** `resolve_styles` on the existing bench and on a sheet of 5,000 class rules with 2,000 elements, before and
-after. A real page that spent 20 seconds in its first pass, before and after on the same machine. No factor is promised.
+**Speed.** `resolve_styles` before and after: the existing benches (one rule; 100 and 1,000 class rules, the sheet parsed
+each time) and a sheet of 3,000 class rules with 1,000 elements. A real page that spent 20 seconds in its first pass,
+before and after on the same machine, and there also the comparison of test 1. No factor is promised.
 
 ## §5. Not here
 
