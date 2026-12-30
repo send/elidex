@@ -6,98 +6,15 @@
 //! issue an `OPTIONS` preflight to confirm the server permits the
 //! actual method + author-specified non-safelisted headers before
 //! dispatching the real request.
-//!
-//! The flow:
-//!
-//! 1. [`requires_preflight`] decides whether the request is "non
-//!    simple" — non-`GET`/`HEAD`/`POST` method or any author
-//!    header outside the §2.2.2 safelist.
-//! 2. [`build_preflight_request`] constructs the OPTIONS request
-//!    with `Access-Control-Request-Method` (ACRM) and
-//!    `Access-Control-Request-Headers` (ACRH, sorted +
-//!    lowercased).  Preflight is always credentials=Omit and
-//!    redirect=Error per spec.
-//! 3. [`validate_preflight_response`] parses the OPTIONS response
-//!    headers (`Access-Control-Allow-Origin` /
-//!    `-Allow-Credentials` / `-Allow-Methods` /
-//!    `-Allow-Headers` / `-Max-Age`) and either returns a
-//!    [`PreflightAllowance`] (cacheable) or a
-//!    [`crate::error::NetErrorKind::CorsBlocked`] error.
-//! 4. [`validate_actual_against_allowance`] is the second-stage
-//!    check that re-asserts the actual request's method/headers
-//!    against the cached allowance (so a cache hit short-circuits
-//!    the OPTIONS round-trip).
-//!
-//! The OPTIONS validator and actual response handling share the
-//! Fetch §4.10 CORS check in `cors.rs`.
-//!
-//! ## File layout
-//!
-//! Originally a single `preflight.rs` (~1758 LoC); split out into
-//! the project's standard 1000-line file convention as part of
-//! M4-12 PR-file-split-b (slot #10.5b):
-//!
-//! - [`builder`] — [`build_preflight_request`] + ACRH collection.
-//! - [`validator`] — [`validate_preflight_response`] +
-//!   [`validate_actual_against_allowance`] + private parsing helpers.
-//! - [`cache`] — [`PreflightCache`] and [`PreflightCacheKey`]
-//!   (was the sibling `preflight_cache.rs` before the split;
-//!   merged into this module so the cache lives next to its
-//!   keys/values).
-
 pub mod builder;
-pub mod cache;
 pub mod validator;
 
 pub use builder::build_preflight_request;
-pub use cache::{PreflightCache, PreflightCacheKey};
-pub use validator::{validate_actual_against_allowance, validate_preflight_response};
-
-use std::time::Duration;
+pub use validator::validate_preflight_response;
 
 use crate::error::{NetError, NetErrorKind};
 use crate::transport::HttpTransport;
 use crate::{Request, RequestMode};
-
-/// Conservative cap on `Access-Control-Max-Age` (§4.8 step 7.10 —
-/// the imposed limit on max-age).
-///
-/// Spec allows arbitrary integers; browsers cap differently
-/// (Chromium 7200s, Firefox 86400s).  We pick **7200s** to match
-/// the more conservative behaviour — preflight cache entries
-/// never live longer than 2 hours regardless of what the server
-/// asserts.
-pub const MAX_AGE_CAP_SECONDS: u64 = 7200;
-
-/// Default `Access-Control-Max-Age` when the response omits the
-/// header (§4.8 step 7.9 — "failure or null → 5" default).
-pub const DEFAULT_MAX_AGE_SECONDS: u64 = 5;
-
-/// Result of validating a preflight response.  Cached by
-/// [`PreflightCache`] so subsequent requests with the same
-/// `(origin, url, method, header-set)` key can skip the OPTIONS
-/// round-trip.
-#[derive(Clone, Debug)]
-pub struct PreflightAllowance {
-    /// Fetch §4.8 step 8.5. Keep literal stars for per-request matching.
-    pub allowed_methods: Vec<String>,
-    /// Fetch §4.8 steps 8.6–8.7. Header names match ASCII case-insensitively.
-    pub allowed_headers: Vec<String>,
-    /// Fetch §4.9, create a new cache entry, step 1. True only when
-    /// the original request used [`crate::CredentialsMode::Include`].
-    /// A server's ACAC header alone cannot upgrade an entry.
-    pub allow_credentials: bool,
-    /// Cached lifetime, capped to [`MAX_AGE_CAP_SECONDS`].  When
-    /// `Duration::ZERO`, callers must NOT cache the entry.
-    pub max_age: Duration,
-}
-
-impl PreflightAllowance {
-    /// Fetch §4.9 cache entry match, credentials condition.
-    fn matches_credentials(&self, mode: crate::CredentialsMode) -> bool {
-        self.allow_credentials || mode != crate::CredentialsMode::Include
-    }
-}
 
 /// Decide whether a request requires a CORS preflight per
 /// WHATWG Fetch §4.4 HTTP fetch step 4.1 (the makeCORSPreflight
@@ -281,63 +198,33 @@ fn is_safelisted_range(value: &str) -> bool {
     (start.len(), start) <= (end.len(), end)
 }
 
-/// Run the CORS preflight stage for `request` against `transport`,
-/// skipping OPTIONS only when the cached allowance covers the request
-/// (Fetch §4.4 step 4.1 and §4.9). On a miss, send one OPTIONS request,
-/// validate its response and cache the resulting allowance.
-///
-/// On any spec-required failure (preflight non-2xx, ACAO mismatch,
-/// method / header not allowed, ACAC mismatch for credentialed)
-/// returns [`NetErrorKind::CorsBlocked`].  On a successful return
-/// the caller is free to dispatch the actual request.
-///
+/// Run the OPTIONS exchange when required by Fetch §4.4 step 4.1.
 pub async fn run_preflight(
     transport: &HttpTransport,
-    cache: &PreflightCache,
     request: &Request,
     cancel: Option<&crate::CancelHandle>,
 ) -> Result<(), NetError> {
-    run_preflight_with_wire_mode(
-        transport,
-        Some(cache),
-        request,
-        request.credentials,
-        cancel,
-        None,
-    )
-    .await
+    run_preflight_timed(transport, request, cancel, None).await
 }
 
 /// Validate with the original credentials mode (Fetch §4.8 and §4.10).
-/// Elidex also limits cache reuse and insertion to the wire mode.
-pub(crate) async fn run_preflight_with_wire_mode(
+pub(crate) async fn run_preflight_timed(
     transport: &HttpTransport,
-    cache: Option<&PreflightCache>,
     request: &Request,
-    wire_credentials: crate::CredentialsMode,
     cancel: Option<&crate::CancelHandle>,
     image: Option<&mut crate::pool::WaitBudget>,
 ) -> Result<(), NetError> {
-    let Some(key) = PreflightCacheKey::from_request(request) else {
+    if request.origin.is_none() {
         return Err(NetError::new(
             NetErrorKind::CorsBlocked,
             "preflight: cors-mode request reached preflight stage without origin context",
         ));
-    };
-    if is_cors_safelisted_method(&request.method) && key.header_set.is_empty() {
+    }
+    let names = unsafe_names(&request.headers);
+    if is_cors_safelisted_method(&request.method) && names.is_empty() {
         return Ok(());
     }
-    // The key matches the method and unsafe header names. The original
-    // credentials mode can still differ from the wire mode after a redirect.
-    // A mismatch requires a fresh preflight (Fetch §4.4 step 4.1 and §4.9).
-    if cache
-        .and_then(|cache| cache.lookup(&key))
-        .filter(|entry| entry.matches_credentials(wire_credentials))
-        .is_some_and(|entry| validator::check_allowance(request, &entry, &key.header_set).is_ok())
-    {
-        return Ok(());
-    }
-    let preflight_req = builder::build_with_names(request, &key.header_set);
+    let preflight_req = builder::build_with_names(request, &names);
     let include = crate::include_credentials(
         preflight_req.credentials,
         preflight_req.origin.as_ref(),
@@ -347,12 +234,7 @@ pub(crate) async fn run_preflight_with_wire_mode(
     let preflight_resp = transport
         .send_timed(&preflight_req, cancel, include, image)
         .await?;
-    let mut allowance = validator::validate_with_names(request, &preflight_resp, &key.header_set)?;
-    allowance.allow_credentials &= wire_credentials == crate::CredentialsMode::Include;
-    if let Some(cache) = cache {
-        cache.store(key, allowance);
-    }
-    Ok(())
+    validator::validate_with_names(request, &preflight_resp, &names)
 }
 
 #[cfg(test)]

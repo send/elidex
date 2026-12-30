@@ -412,7 +412,6 @@ async fn redirected_put_retries_only_the_current_hop_once() {
                 &transport,
                 request.clone(),
                 4,
-                None,
                 Some(&cancel),
                 true,
             )
