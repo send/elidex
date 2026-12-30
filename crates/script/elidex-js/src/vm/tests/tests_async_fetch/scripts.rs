@@ -6,7 +6,7 @@ use elidex_ecs::{EcsDom, ScriptLists, ScriptState};
 use elidex_net::broker::{NetworkHandle, NetworkToRenderer};
 use std::rc::Rc;
 
-const TWO: &str = r#"
+const TWO: &str = r"
 globalThis.log = '';
 function add(name) {
     const s = document.createElement('script');
@@ -22,7 +22,7 @@ function add(name) {
     el.removeChild(s);
 }
 add('a'); add('b');
-"#;
+";
 
 fn mock() -> Rc<NetworkHandle> {
     Rc::new(NetworkHandle::mock_with_responses(vec![]))
@@ -188,7 +188,7 @@ fn invalid_references_queue_errors_and_repeated_failures_yield() {
     with_page(|vm| {
         vm.install_network_handle(mock());
         vm.eval(
-            r#"
+            r"
             globalThis.log = '';
             function fail(src) {
                 const s = document.createElement('script');
@@ -200,7 +200,7 @@ fn invalid_references_queue_errors_and_repeated_failures_yield() {
                 el.appendChild(s);
             }
             fail('https://[');
-        "#,
+        ",
         )
         .unwrap();
         assert!(vm.inner.pending_fetches.is_empty());
@@ -226,7 +226,7 @@ fn a_script_queued_by_a_load_listener_waits_for_the_next_batch() {
             Ok(ok_response(url.as_str(), "ok")),
         )])));
         vm.eval(
-            r#"
+            r"
             globalThis.log = '';
             function add(n) {
                 const s = document.createElement('script');
@@ -239,7 +239,7 @@ fn a_script_queued_by_a_load_listener_waits_for_the_next_batch() {
             }
             add(1);
             fetch('/f').then(() => { log += 'F'; });
-        "#,
+        ",
         )
         .unwrap();
         assert_eq!(vm.inner.pending_fetches.len(), 2);
@@ -257,7 +257,7 @@ fn removing_async_without_adding_it_first_keeps_arrival_order() {
     with_page(|vm| {
         vm.install_network_handle(mock());
         vm.eval(
-            r#"
+            r"
             globalThis.log = '';
             for (let i=0; i<3; i++) {
                 const s = document.createElement('script');
@@ -267,7 +267,7 @@ fn removing_async_without_adding_it_first_keeps_arrival_order() {
                 s.setAttribute('src', 'data:text/javascript,log%2B=' + i);
                 el.appendChild(s);
             }
-        "#,
+        ",
         )
         .unwrap();
         check_waiting(vm, 1);
@@ -305,13 +305,13 @@ fn scripts_and_opaque_fetches_consume_separate_replies() {
             ),
         ])));
         vm.eval(
-            r#"
+            r"
             globalThis.log = '';
             const s = document.createElement('script');
             s.setAttribute('src', 'https://other.example/script');
             el.appendChild(s);
             fetch('https://other.example/fetch', {mode:'no-cors'}).then(r => { log += r.type; });
-        "#,
+        ",
         )
         .unwrap();
         vm.tick_network();

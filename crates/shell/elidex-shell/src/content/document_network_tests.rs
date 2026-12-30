@@ -644,12 +644,12 @@ fn inserted_external_script_fetches_and_runs_in_a_later_turn() {
     let mut response = text_response(&at, "document.body.setAttribute('data-log','ran')");
     response.headers[0].1 = "text/javascript".into();
     let network = NetworkHandle::mock_with_responses(vec![(at.clone(), Ok(response))]);
-    let html = r#"<body><script>
+    let html = r"<body><script>
         const s=document.createElement('script');
         s.setAttribute('src','/inserted.js');
         document.body.appendChild(s);
         document.body.setAttribute('data-log',s.isConnected+':'+s.getAttribute('src'));
-    </script>"#;
+    </script>";
     let (mut state, _browser) = build_test_content_state_with_network(html, base(), &network);
     assert_eq!(
         log(&mut state, Of::Parent).as_deref(),
