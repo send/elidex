@@ -428,8 +428,10 @@ pub(in crate::content) fn check_lazy_iframes(state: &mut crate::content::Content
 
     let vp_width = state.pipeline.viewport.width;
     let vp_height = state.pipeline.viewport.height;
-    let scroll_x = state.viewport_scroll.scroll_offset.x;
-    let scroll_y = state.viewport_scroll.scroll_offset.y;
+    let elidex_plugin::Vector {
+        x: scroll_x,
+        y: scroll_y,
+    } = state.pipeline.scroll_offset();
     let margin = 200.0_f32;
 
     let visible_left = scroll_x - margin;
