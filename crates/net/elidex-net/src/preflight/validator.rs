@@ -615,13 +615,14 @@ mod tests {
         assert!(validate_preflight_response(&request, &mixed).is_err());
         request.headers[0].0 = "*".into();
         validate_preflight_response(&request, &mixed).unwrap();
+        request.method = "*".into();
+        validate_preflight_response(&request, &mixed).unwrap();
         request.method = "DELETE".into();
         assert!(validate_preflight_response(&request, &mixed).is_err());
         request.credentials = CredentialsMode::Omit;
         request.headers[0].0 = "X-Custom".into();
         validate_preflight_response(&request, &mixed).unwrap();
         request.headers[0].0 = "Authorization".into();
-        assert!(validate_preflight_response(&request, &mixed).is_err());
         assert!(validate_preflight_response(&request, &mixed).is_err());
     }
 }

@@ -1,5 +1,5 @@
 //! OPTIONS preflight request construction (WHATWG Fetch §4.8
-//! CORS-preflight fetch steps 1-5).
+//! CORS-preflight fetch steps 1-6).
 
 use bytes::Bytes;
 
@@ -7,12 +7,12 @@ use crate::{CredentialsMode, RedirectMode, Request, RequestMode};
 use std::collections::BTreeSet;
 
 /// Build the OPTIONS preflight request for an actual cross-origin
-/// CORS request (WHATWG Fetch §4.8 steps 1-5).
+/// CORS request (WHATWG Fetch §4.8 steps 1-6).
 ///
 /// The preflight is always:
 /// - method = `OPTIONS`
 /// - URL = a clone of the current URL, including any fragment. Fetch
-///   §4.8 step 1 clones the URL list. This builder carries its last URL.
+///   §4.8 step 2 clones the URL list. This builder carries its last URL.
 ///   The HTTP target excludes the fragment (RFC 9110 §7.1).
 /// - body = empty
 /// - mode = `NoCors` (the preflight is internal — never itself
@@ -21,7 +21,7 @@ use std::collections::BTreeSet;
 ///   `Access-Control-Allow-Credentials: true` response header
 ///   gates the **actual** request)
 /// - redirect = `Error` (3xx responses to a preflight fail the
-///   §4.8 step 7 ok-status requirement → step 8 network error)
+///   §4.8 step 8 ok-status requirement → step 9 network error)
 /// - headers = `Accept: */*` + `Access-Control-Request-Method` (ACRM) +
 ///   `Access-Control-Request-Headers` (ACRH, lowercased + sorted
 ///   non-safelisted header names) + `Origin`
