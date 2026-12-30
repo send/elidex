@@ -174,7 +174,7 @@ fn box_starts_follow_the_elements_own_fragments_in_logical_order() {
             .iter()
             .flat_map(|line| line.boxes.iter().map(|b| (b.element, b.fragment)))
             .collect();
-        let count = dom.inline_border_boxes(first).unwrap().lines().len();
+        let count = dom.output::<InlineClientRects>(first).unwrap().0.len();
         assert!(count > 1);
         assert_eq!(starts.len(), count + 1);
         for (index, start) in starts[..count].iter().enumerate() {

@@ -64,10 +64,9 @@ pub use dom::shadow::{ShadowAttachError, ShadowInit, SlotAssignError};
 pub use dom::{
     layout_output_types, AdoptedContents, AttributeWrite, CloneScope, CreationCause,
     DespawnCapture, DispatcherTake, EcsDom, ElementNameQuery, FragmentInsertion, FragmentView,
-    InlineBorderBoxes, LayoutOutput, MutationDispatcher, MutationEvent, NewNodeOwner, Placement,
-    ScreenGeometry, SinceLayout, SlotExpansion, SlotOrigin, StructuralStop, StyleOutput,
-    SummarySlots, SweepCounts, TemplateContentsWalk, WorldBinding, MAX_ANCESTOR_DEPTH,
-    TRANSIENT_ACTIVATION_DURATION,
+    LayoutOutput, MutationDispatcher, MutationEvent, NewNodeOwner, Placement, ScreenGeometry,
+    SinceLayout, SlotExpansion, SlotOrigin, StructuralStop, StyleOutput, SummarySlots, SweepCounts,
+    TemplateContentsWalk, WorldBinding, MAX_ANCESTOR_DEPTH, TRANSIENT_ACTIVATION_DURATION,
 };
 pub use fragment_tree::{BoxFragment, FragmentContent, FragmentId, FragmentNode, FragmentTree};
 /// The shared bytes of [`ImageData`], not the `Blob` of the File API.

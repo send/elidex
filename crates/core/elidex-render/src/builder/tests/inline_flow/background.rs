@@ -1,6 +1,6 @@
 //! CSS 2 Appendix E.2 step 7.2.1: each line paints behind its own text.
 use super::*;
-use elidex_ecs::{InlineBoxStart, NonAtomicInlineBox, Placement};
+use elidex_ecs::{InlineBoxStart, Placement};
 use elidex_plugin::{ComputedStyle, CssColor, Display, InlineClientRects, LayoutBox};
 
 #[test]
@@ -40,6 +40,7 @@ fn overlapping_lines_interleave_backgrounds_with_text_inside_opacity() {
             .map(|(fragment, rect)| InlineFlowLine {
                 boxes: vec![InlineBoxStart {
                     element: span,
+                    rect: Rect::new(0., 0., rect.size.width, rect.size.height),
                     fragment,
                     before_run: 0,
                 }]
@@ -59,28 +60,35 @@ fn overlapping_lines_interleave_backgrounds_with_text_inside_opacity() {
     dom.begin_layout_pass();
     dom.put_output(
         span,
-        NonAtomicInlineBox {
-            bounds: lines[0].union(&lines[1]),
-            multiple: true,
-            in_flow: true,
-            layout_generation: 0,
-        },
-        placed,
-    );
-    dom.put_output(
-        span,
         LayoutBox {
             content: Rect::new(0., 0., 80., 30.),
             ..Default::default()
         },
         placed,
     );
-    dom.put_output(span, InlineClientRects(lines.to_vec()), placed);
+    // A shift of the flow leaves the client rectangles at their old position.
+    let stale = lines.map(|mut r| {
+        r.origin.y += 10.;
+        r
+    });
+    dom.put_output(span, InlineClientRects(stale.to_vec()), placed);
     dom.put_output(span, flow, placed);
     let dl = build_display_list(&dom, &elidex_text::FontDatabase::new());
     let (boxes, order) = red_boxes_and_order(&dl);
     assert_eq!(boxes, lines);
     assert_eq!(order, "(BTBT)");
+
+    elidex_layout_block::block::shift_descendants(
+        &mut dom,
+        &[span],
+        elidex_plugin::Vector::new(7., 12.),
+        false,
+    );
+    let moved = build_display_list(&dom, &elidex_text::FontDatabase::new());
+    assert_eq!(
+        red_boxes_and_order(&moved).0,
+        [Rect::new(7., 12., 80., 20.), Rect::new(7., 22., 20., 20.)]
+    );
 
     // A legacy text run has no matching flow geometry even if a box remains.
     let _ = dom.take_output::<InlineFlow>(span, placed);

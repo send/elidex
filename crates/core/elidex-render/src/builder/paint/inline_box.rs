@@ -1,7 +1,7 @@
 //! CSS 2 Appendix E.2 step 7.2.1 and CSS Break 3 §5.4.1.
 use std::collections::HashMap;
 
-use elidex_ecs::{EcsDom, Entity};
+use elidex_ecs::{EcsDom, Entity, InlineFragment};
 use elidex_layout_block::slice::{inline_break_edges, square_broken_corners};
 use elidex_plugin::{
     BoxDecorationBreak, Direction, Display, LayoutBox, Position, Rect, Size, Vector, Visibility,
@@ -61,6 +61,7 @@ impl Joined {
 /// Scratch space for one flow. No coordinates survive a new display list.
 #[derive(Default)]
 pub(in crate::builder) struct InlineBackgrounds {
+    lines: Option<HashMap<Entity, Vec<Rect>>>,
     joined: HashMap<Entity, Joined>,
     recorded: std::collections::HashSet<Entity>,
 }
@@ -73,7 +74,37 @@ fn inline_axes(mode: WritingMode, direction: Direction) -> (bool, bool) {
     )
 }
 
+/// Compute physical rectangles once, only for a fragment that paints a background.
+/// Use the current positions of the text, including shifts after layout.
+fn fragment_boxes(fragment: &InlineFragment, vertical: bool) -> HashMap<Entity, Vec<Rect>> {
+    let mut boxes = HashMap::<Entity, Vec<Rect>>::new();
+    let Some(first) = fragment.lines.iter().find_map(|line| line.runs.first()) else {
+        return boxes;
+    };
+    for line in &fragment.lines {
+        for start in &line.boxes {
+            let rect = start.rect;
+            let inline = first.inline_start() + rect.origin.x;
+            let block = line.block_start + rect.origin.y;
+            let physical = if vertical {
+                Rect::new(block, inline, rect.size.height, rect.size.width)
+            } else {
+                Rect::new(inline, block, rect.size.width, rect.size.height)
+            };
+            boxes.entry(start.element).or_default().push(physical);
+        }
+    }
+    boxes
+}
+
 impl InlineBackgrounds {
+    /// The image sites are recorded once per flow. Each page or column
+    /// has its own starts and slice geometry.
+    pub(in crate::builder) fn begin_fragment(&mut self) {
+        self.lines = None;
+        self.joined.clear();
+    }
+
     /// CSS 2 Appendix E.2: a positioned ancestor separates this background
     /// from the enclosing inline run. Its own run can paint the box instead.
     pub(in crate::builder) fn in_run(dom: &EcsDom, parent: Entity, element: Entity) -> bool {
@@ -112,17 +143,17 @@ impl InlineBackgrounds {
         index: usize,
         style: &elidex_plugin::ComputedStyle,
         writing_mode: WritingMode,
-        expected: Option<u32>,
+        fragment: &InlineFragment,
         output: &mut Output<'_>,
         dl: &mut DisplayList,
     ) {
-        let Some(boxes) = dom.inline_border_boxes(element) else {
+        let (vertical, reversed) = inline_axes(writing_mode, style.direction);
+        let boxes = self
+            .lines
+            .get_or_insert_with(|| fragment_boxes(fragment, vertical));
+        let Some(lines) = boxes.get(&element) else {
             return;
         };
-        if expected.is_some_and(|page| page != boxes.layout_generation) {
-            return;
-        }
-        let lines = boxes.lines();
         let Some(&content) = lines.get(index) else {
             return;
         };
@@ -131,7 +162,6 @@ impl InlineBackgrounds {
             ..Default::default()
         };
         let slice = lines.len() > 1 && style.box_decoration_break == BoxDecorationBreak::Slice;
-        let (vertical, reversed) = inline_axes(writing_mode, style.direction);
         let radii = if slice {
             square_broken_corners(
                 style.border_radii,

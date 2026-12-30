@@ -15,18 +15,9 @@
 use hecs::Entity;
 
 /// Layout placed this element as a non-atomic inline box (CSS Display 3 §A).
-/// Line geometry follows the flow independently of the legacy text origin.
+/// This pass output includes single-line boxes without per-line rectangles.
 #[derive(Clone, Copy, Debug)]
-pub struct NonAtomicInlineBox {
-    /// Union of the line rectangles. For a single line this is the line itself.
-    pub bounds: elidex_plugin::Rect,
-    /// Multiple lines share the InlineClientRects component with CSSOM View.
-    pub multiple: bool,
-    /// Whether the box moves with a stored flow when margins collapse.
-    pub in_flow: bool,
-    /// Page owning the line geometry.
-    pub layout_generation: u32,
-}
+pub struct NonAtomicInlineBox;
 
 /// Persisted collapsed + positioned inline runs for one render-run GROUP within an
 /// inline formatting context (CSS 2 §9.4.2) — not one per IFC. `LinePacker` buckets
@@ -114,12 +105,15 @@ pub struct InlineFragment {
 }
 
 /// An inline box starts painting just before its first member on this line
-/// (CSS 2 Appendix E.2, step 7.2.1). Geometry stays with the element.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// (CSS 2 Appendix E.2, step 7.2.1). The rectangle travels with its fragment.
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct InlineBoxStart {
     /// Element that owns the box, independent of the text style owner.
     pub element: Entity,
-    /// Index into this element's border boxes in the current layout.
+    /// Logical rectangle. The inline offset is relative to the first member
+    /// of the fragment, and the block offset to this line's block start.
+    pub rect: elidex_plugin::Rect,
+    /// Index among the element's lines in this fragment.
     pub fragment: usize,
     /// Index in logical run order, or the run count for a trailing box.
     pub before_run: usize,

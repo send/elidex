@@ -13,53 +13,12 @@
 
 use std::any::TypeId;
 
-use elidex_plugin::{InlineClientRects, LayoutBox, MulticolInfo, Rect};
+use elidex_plugin::{InlineClientRects, LayoutBox, MulticolInfo};
 use hecs::Entity;
 
 use super::tree::CheckedPrefix;
 use super::EcsDom;
 use crate::components::{ColumnFlowSlice, InColumn, InlineFlow, NonAtomicInlineBox};
-
-/// Border boxes in line order for one non-atomic inline in this layout pass.
-/// Coordinates are in the document's physical axes, including zero-area lines.
-pub struct InlineBorderBoxes<'a> {
-    lines: InlineLines<'a>,
-    /// The page that owns the lines.
-    pub layout_generation: u32,
-}
-
-enum InlineLines<'a> {
-    Single(Rect),
-    Multiple(hecs::Ref<'a, InlineClientRects>),
-}
-
-impl InlineBorderBoxes<'_> {
-    /// CSSOM View §6. Keep every fragment so line indices remain stable.
-    #[must_use]
-    pub fn lines(&self) -> &[Rect] {
-        match &self.lines {
-            InlineLines::Single(rect) => std::slice::from_ref(rect),
-            InlineLines::Multiple(rects) => &rects.0,
-        }
-    }
-}
-
-impl EcsDom {
-    /// Read the same inline fragments for painting and point queries.
-    #[must_use]
-    pub fn inline_border_boxes(&self, entity: Entity) -> Option<InlineBorderBoxes<'_>> {
-        let inline = self.output::<NonAtomicInlineBox>(entity)?;
-        let lines = if inline.multiple {
-            InlineLines::Multiple(self.output::<InlineClientRects>(entity)?)
-        } else {
-            InlineLines::Single(inline.bounds)
-        };
-        Some(InlineBorderBoxes {
-            lines,
-            layout_generation: inline.layout_generation,
-        })
-    }
-}
 
 /// What a write, a move or a removal of layout output is part of.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -507,62 +466,6 @@ mod tests {
         ];
         assert_eq!(bits.iter().fold(0, |all, bit| all | bit).count_ones(), 7);
         assert!(bits.iter().all(|bit| bit.is_power_of_two()));
-    }
-
-    #[test]
-    fn inline_border_boxes_follow_the_pass_and_preserve_empty_lines() {
-        let (mut dom, node) = after(&[]);
-        let first = Rect::new(12., 4., 30., 10.);
-        let empty = Rect::new(12., 24., 0., 10.);
-        let layout = LayoutBox {
-            content: first,
-            layout_generation: 3,
-            ..LayoutBox::default()
-        };
-        dom.put_output(node, layout, Definitive);
-        assert!(dom.inline_border_boxes(node).is_none());
-        dom.put_output(
-            node,
-            NonAtomicInlineBox {
-                bounds: first,
-                multiple: false,
-                in_flow: true,
-                layout_generation: 3,
-            },
-            Definitive,
-        );
-        assert_eq!(dom.inline_border_boxes(node).unwrap().lines(), &[first]);
-        dom.put_output(
-            node,
-            NonAtomicInlineBox {
-                bounds: first.union(&empty),
-                multiple: true,
-                in_flow: true,
-                layout_generation: 3,
-            },
-            Definitive,
-        );
-        dom.put_output(node, InlineClientRects(vec![first, empty]), Definitive);
-        {
-            let boxes = dom.inline_border_boxes(node).unwrap();
-            assert_eq!(boxes.layout_generation, 3);
-            assert_eq!(boxes.lines(), &[first, empty]);
-        }
-        dom.begin_layout_pass();
-        assert!(dom.inline_border_boxes(node).is_none());
-        dom.put_output(
-            node,
-            NonAtomicInlineBox {
-                bounds: first.union(&empty),
-                multiple: true,
-                in_flow: true,
-                layout_generation: 4,
-            },
-            Definitive,
-        );
-        assert!(dom.inline_border_boxes(node).is_none());
-        dom.put_output(node, LayoutBox::default(), Definitive);
-        assert!(dom.inline_border_boxes(node).is_none());
     }
 
     /// The sets of one stamp do not mix the types.

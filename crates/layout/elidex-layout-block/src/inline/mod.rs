@@ -502,17 +502,9 @@ pub(crate) fn layout_styled_context(
 
     // Only a run that breaks between columns needs the names (`ColumnFlowSlice`).
     let mut laid_out = (do_carrier && !env.is_probe).then(Vec::new);
-    // Keep the original LayoutBox for legacy text, including on later pages.
-    // A new page still publishes its own line geometry. A column continuation
-    // uses the lines from the column that first placed the box.
-    begun.retain(|entity| dom.output::<elidex_plugin::LayoutBox>(*entity).is_some());
-    if frag_is_column && !begun.is_empty() {
-        for (_, line) in packer.flow_lines.values_mut().flatten() {
-            line.boxes.retain(|start| !begun.contains(&start.element));
-        }
+    if !env.is_probe && !begun.is_empty() {
+        packer.fit_continuations(dom, &begun, font_db, is_vertical);
     }
-
-    packer.mark_flow_boxes();
     pack::assign_inline_layout_boxes(
         dom,
         &mut packer.entity_bounds,
@@ -522,10 +514,13 @@ pub(crate) fn layout_styled_context(
         env.layout_generation,
         &unoffset_origins,
         &begun,
-        frag_is_paged,
         env.placement(),
         laid_out.as_mut(),
     );
+
+    if !env.is_probe {
+        packer.attach_flow_rects();
+    }
 
     // Convert static positions from packer-relative to layout coordinates.
     let static_positions: HashMap<Entity, Point> = packer

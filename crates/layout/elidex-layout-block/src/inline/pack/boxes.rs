@@ -32,7 +32,6 @@ pub struct InlineLineRect {
 #[derive(Default)]
 pub(in crate::inline) struct EntityBounds {
     pub(super) line_rects: Vec<InlineLineRect>,
-    in_flow: bool,
 }
 
 impl EntityBounds {
@@ -95,8 +94,8 @@ impl EntityBounds {
 /// Every pass writes the boxes anew: what is shifted after the inline layout (by
 /// `vertical-align` in a cell or a relative offset) is shifted from here again.
 /// Two kinds of entity keep the box they have: an atomic inline (a key of `atomics`),
-/// whose own layout made it, and an element in `begun`, whose earlier fragment
-/// retains the box (including positioned text on an earlier page).
+/// whose own layout made it, and an element that has `begun` in an earlier fragment of
+/// its inline context, which keeps the box of that fragment.
 ///
 /// `laid_out`, if there is one, gets the elements that got their box here.
 #[allow(clippy::too_many_arguments)]
@@ -109,14 +108,14 @@ pub(in crate::inline) fn assign_inline_layout_boxes(
     layout_generation: u32,
     atomics: &HashMap<Entity, Point>,
     begun: &HashSet<Entity>,
-    paged: bool,
     placement: Placement,
     mut laid_out: Option<&mut Vec<Entity>>,
 ) {
     let (origin_x, origin_y) = (content_origin.x, content_origin.y);
     for (entity, bounds) in entity_bounds {
-        let keep_layout = begun.contains(entity);
-        if atomics.contains_key(entity) || (keep_layout && !paged) {
+        if atomics.contains_key(entity)
+            || (begun.contains(entity) && dom.output::<LayoutBox>(*entity).is_some())
+        {
             continue;
         }
         {
@@ -151,27 +150,16 @@ pub(in crate::inline) fn assign_inline_layout_boxes(
             first_baseline: None,
             layout_generation,
         };
-        // logical_rect folded the aligned lines after fitting and fragmentation.
-        let line_bounds = lb.content;
-        if !keep_layout {
-            dom.put_output(*entity, lb, placement);
-        }
-        dom.put_output(
-            *entity,
-            elidex_ecs::NonAtomicInlineBox {
-                bounds: line_bounds,
-                multiple: bounds.line_rects.len() > 1,
-                in_flow: bounds.in_flow,
-                layout_generation,
-            },
-            placement,
-        );
+        dom.put_output(*entity, lb, placement);
+        dom.put_output(*entity, elidex_ecs::NonAtomicInlineBox, placement);
         if let Some(laid_out) = &mut laid_out {
             laid_out.push(*entity);
         }
 
         // Store per-line rects for getClientRects() (CSSOM View §6): one border-box
-        // fragment per line. A single line is already stored inline above.
+        // fragment per line. A single-line element (`len() == 1` after the per-line
+        // merge) exposes its one rect via the LayoutBox border box (the getClientRects
+        // fallback), so no component is stored.
         if bounds.line_rects.len() > 1 {
             let rects: Vec<elidex_plugin::Rect> = bounds
                 .line_rects
@@ -202,15 +190,46 @@ pub(in crate::inline) fn assign_inline_layout_boxes(
 }
 
 impl super::LinePacker {
-    /// A box start alone must not switch a legacy text run to persisted paint.
-    /// Decide after cutting off the suffix and before publishing any boxes.
-    pub(in crate::inline) fn mark_flow_boxes(&mut self) {
-        self.flow_lines
-            .retain(|_, lines| lines.iter().any(|(_, line)| !line.runs.is_empty()));
-        for (_, line) in self.flow_lines.values().flatten() {
-            for start in &line.boxes {
-                if let Some(bounds) = self.entity_bounds.get_mut(&start.element) {
-                    bounds.in_flow = true;
+    /// Earlier fragments retain their published boxes. Fit the new fragment's
+    /// temporary line data for paint where box assignment will skip the element.
+    pub(in crate::inline) fn fit_continuations(
+        &mut self,
+        dom: &EcsDom,
+        begun: &HashSet<Entity>,
+        fonts: &FontDatabase,
+        vertical: bool,
+    ) {
+        for element in begun {
+            let Some(bounds) = self.entity_bounds.get_mut(element) else {
+                continue;
+            };
+            if dom.output::<LayoutBox>(*element).is_none() {
+                continue;
+            }
+            if let Ok(style) = dom.world().get::<&ComputedStyle>(*element) {
+                bounds.fit_content(&style, fonts, vertical);
+            }
+        }
+    }
+
+    /// After line fitting, take a copy in the fragment's own coordinates.
+    /// A group may have a line without text, so anchor inline offsets to the
+    /// first member of the whole group. A shift of the flow moves that member.
+    pub(in crate::inline) fn attach_flow_rects(&mut self) {
+        for lines in self.flow_lines.values_mut() {
+            let Some(first) = lines.iter().find_map(|(_, line)| line.runs.first()) else {
+                continue;
+            };
+            let origin = first.inline_start();
+            for (_, line) in lines {
+                for start in &mut line.boxes {
+                    let rect = &self.entity_bounds[&start.element].line_rects[start.fragment];
+                    start.rect = Rect::new(
+                        rect.inline_start - origin,
+                        rect.block_start - line.block_start,
+                        rect.inline_end - rect.inline_start,
+                        rect.block_size,
+                    );
                 }
             }
         }
@@ -285,6 +304,7 @@ impl super::LinePacker {
                     .boxes
                     .push(elidex_ecs::InlineBoxStart {
                         element: entity,
+                        rect: Rect::default(),
                         before_run: position.before_run,
                         fragment: lines.len(),
                     });
@@ -301,7 +321,6 @@ mod tests {
     #[test]
     fn fragment_keeps_only_the_first_of_two_lines_at_the_same_offset() {
         let mut bounds = EntityBounds {
-            in_flow: false,
             line_rects: vec![
                 InlineLineRect {
                     ordinal: 0,

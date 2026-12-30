@@ -40,8 +40,9 @@ pub fn shift_descendants(dom: &mut EcsDom, children: &[Entity], delta: Vector, i
 
 /// Iterative tree walk that shifts the layout output of a subtree by `delta`.
 ///
-/// When `block_only` is true, only block-level layout boxes move. Line
-/// rectangles and their flows still move throughout the subtree.
+/// When `block_only` is true, only block-level entities (with a `ComputedStyle`)
+/// are shifted; non-block children are skipped (but their descendants are still
+/// walked).
 ///
 /// `is_probe`: the shift belongs to a measurement. A probe writes boxes and the line
 /// rectangles of inline elements, so these two move. It writes no `InlineFlow`, no
@@ -67,20 +68,7 @@ fn shift_descendants_inner(
             if let Some(mut lb) = dom.output_mut::<LayoutBox>(child, placement) {
                 lb.content.origin += delta;
             }
-        }
-        // Only stored lines move independently of the legacy text origin.
-        let shift_lines = if let Some(mut boxes) =
-            dom.output_mut::<elidex_ecs::NonAtomicInlineBox>(child, placement)
-        {
-            let moves = !skip_shift || boxes.in_flow;
-            if moves {
-                boxes.bounds.origin += delta;
-            }
-            moves && boxes.multiple
-        } else {
-            !skip_shift
-        };
-        if shift_lines {
+            // The boxes of an inline element on its lines go with the box around them.
             if let Some(mut rects) = dom.output_mut::<InlineClientRects>(child, placement) {
                 for rect in &mut rects.0 {
                     rect.origin += delta;

@@ -353,12 +353,13 @@ fn continuation_fragment_rebases_to_fragmentainer_top() {
     );
 }
 
-#[test]
-fn paged_fragment_clientrects_single_source_with_flow() {
-    // F2 single-source rebase: the persisted fragment lines and the inline
-    // element's `InlineClientRects` derive from the SAME packer block offset, so a
-    // continuation fragment's flow-line `block_start`s equal its clientRects tops
-    // (and the first is rebased to the fragmentainer top, 0.0).
+fn wrapping_span() -> Option<(
+    EcsDom,
+    elidex_ecs::Entity,
+    elidex_ecs::Entity,
+    elidex_ecs::Entity,
+    FontDatabase,
+)> {
     let mut dom = EcsDom::new();
     let parent = dom.create_element_ownerless_fixture("p", Attributes::default());
     let span = dom.create_element_ownerless_fixture("span", Attributes::default());
@@ -392,10 +393,93 @@ fn paged_fragment_clientrects_single_source_with_flow() {
         word_spacing: 0.0,
     };
     if measure_text(&font_db, &params, "x").is_none() {
-        return;
+        return None;
     }
     let _ = dom.world_mut().insert_one(parent, style.clone());
     let _ = dom.world_mut().insert_one(span, style);
+    Some((dom, parent, span, span_text, font_db))
+}
+
+#[test]
+fn paged_fragment_clientrects_single_source_with_flow() {
+    // F2 single-source rebase: the persisted fragment lines and the inline
+    // element's `InlineClientRects` derive from the SAME packer block offset, so a
+    // continuation fragment's flow-line `block_start`s equal its clientRects tops
+    // (and the first is rebased to the fragmentainer top, 0.0).
+    let Some((mut dom, parent, span, span_text, font_db)) = wrapping_span() else {
+        return;
+    };
+    let children = dom.composed_children(parent);
+    let key = run_start(&dom, parent);
+
+    // Width 1.0 → four single-word lines; skip line 0 → keep [1,2,3] on page 2.
+    let frag = InlineFragConstraint {
+        available_block: 1000.0,
+        orphans: 1,
+        widows: 1,
+        progress: Some({
+            // This fixture isolates fresh CSSOM geometry for the continuation.
+            let mut progress = crate::source_progress::SourceProgress::default();
+            progress.consume(
+                parent,
+                span_text,
+                crate::source_progress::SourcePosition::byte(0)
+                    ..crate::source_progress::SourcePosition::byte(4),
+            );
+            progress
+        }),
+        fragmentation_type: crate::FragmentationType::Page,
+    };
+    layout_inline_context_fragmented(
+        &mut dom,
+        &children,
+        1.0,
+        Some(1.0),
+        parent,
+        None,
+        None,
+        Point::ZERO,
+        &env(&font_db),
+        Some(&frag),
+    );
+
+    let flow = dom
+        .world()
+        .get::<&InlineFlow>(key)
+        .expect("paged continuation persists");
+    assert_eq!(
+        flow.fragments[0].lines.len(),
+        3,
+        "three kept lines (bbb/ccc/ddd) after skipping line 0"
+    );
+    assert_eq!(
+        flow.fragments[0].lines[0].block_start, 0.0,
+        "first kept line rebased to fragmentainer top"
+    );
+    let rects = dom
+        .world()
+        .get::<&elidex_plugin::InlineClientRects>(span)
+        .expect("the multi-line span gets per-line client rects");
+    assert_eq!(
+        rects.0.len(),
+        flow.fragments[0].lines.len(),
+        "one client rect per kept line (sliced consistently with the flow)"
+    );
+    for (i, line) in flow.fragments[0].lines.iter().enumerate() {
+        assert!(
+            (line.block_start - rects.0[i].origin.y).abs() < 0.01,
+            "flow line {i} block_start {} == clientRects top {} (single source)",
+            line.block_start,
+            rects.0[i].origin.y
+        );
+    }
+}
+
+#[test]
+fn page_continuation_keeps_the_box_and_publishes_its_own_background_lines() {
+    let Some((mut dom, parent, span, _, font_db)) = wrapping_span() else {
+        return;
+    };
     let children = dom.composed_children(parent);
     let key = run_start(&dom, parent);
 
@@ -422,7 +506,13 @@ fn paged_fragment_clientrects_single_source_with_flow() {
         &page,
         Some(&frag),
     );
-    assert_eq!(dom.inline_border_boxes(span).unwrap().layout_generation, 1);
+    let original = dom
+        .output::<elidex_plugin::LayoutBox>(span)
+        .unwrap()
+        .content;
+    assert!(dom
+        .output::<elidex_plugin::InlineClientRects>(span)
+        .is_none());
     frag.progress = Some(first.continuation.unwrap());
     frag.available_block = 1000.;
     page.layout_generation = 2;
@@ -438,7 +528,15 @@ fn paged_fragment_clientrects_single_source_with_flow() {
         &page,
         Some(&frag),
     );
-    assert_eq!(dom.inline_border_boxes(span).unwrap().layout_generation, 2);
+    assert_eq!(
+        dom.output::<elidex_plugin::LayoutBox>(span)
+            .unwrap()
+            .content,
+        original
+    );
+    assert!(dom
+        .output::<elidex_plugin::InlineClientRects>(span)
+        .is_none());
     assert_eq!(
         dom.output::<elidex_plugin::LayoutBox>(span)
             .unwrap()
@@ -463,22 +561,11 @@ fn paged_fragment_clientrects_single_source_with_flow() {
         flow.fragments[0].lines[0].block_start, 0.0,
         "first kept line rebased to fragmentainer top"
     );
-    let rects = dom
-        .world()
-        .get::<&elidex_plugin::InlineClientRects>(span)
-        .expect("the multi-line span gets per-line client rects");
-    assert_eq!(
-        rects.0.len(),
-        flow.fragments[0].lines.len(),
-        "one client rect per kept line (sliced consistently with the flow)"
-    );
-    for (i, line) in flow.fragments[0].lines.iter().enumerate() {
-        assert!(
-            (line.block_start - rects.0[i].origin.y).abs() < 0.01,
-            "flow line {i} block_start {} == clientRects top {} (single source)",
-            line.block_start,
-            rects.0[i].origin.y
-        );
+    assert_eq!(flow.fragments[0].generation, 2);
+    for line in &flow.fragments[0].lines {
+        let rect = line.boxes[0].rect;
+        assert!(rect.origin.y.abs() < 0.01);
+        assert!(rect.size.width > 0. && rect.size.height > 0.);
     }
 }
 

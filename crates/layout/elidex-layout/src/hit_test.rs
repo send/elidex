@@ -196,11 +196,7 @@ fn hit_test_box(
     let effective_fixed = ctx.in_fixed || (is_this_fixed && !ctx.in_transform);
 
     let layout_box_opt = dom.world().get::<&LayoutBox>(entity).ok();
-    let inline = dom.output::<elidex_ecs::NonAtomicInlineBox>(entity);
-    let border_box = match &inline {
-        Some(boxes) => Some(boxes.bounds),
-        None => layout_box_opt.as_ref().map(|lb| lb.border_box()),
-    };
+    let border_box = layout_box_opt.as_ref().map(|lb| lb.border_box());
     let box_and_style = border_box.zip(style_opt.as_deref());
     let transform_box = box_and_style.filter(|_| transformable);
     let clip = layout_box_opt.as_ref().zip(style_opt.as_deref());
@@ -232,13 +228,8 @@ fn hit_test_box(
         border_box
             .and_then(|area| point_in_drawn(&area, child_cumulative, point))
             .filter(|local| {
-                // Fetch individual lines only after a hit on the cached bounds.
-                inline.as_ref().is_none_or(|boxes| {
-                    !boxes.multiple
-                        || dom.inline_border_boxes(entity).is_some_and(|fragments| {
-                            fragments.lines().iter().any(|rect| rect.contains(*local))
-                        })
-                })
+                dom.output::<elidex_plugin::InlineClientRects>(entity)
+                    .is_none_or(|rects| rects.0.iter().any(|rect| rect.contains(*local)))
             })
     };
     if let Some((matrix, _)) = outside {

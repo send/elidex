@@ -130,6 +130,7 @@ pub(super) fn emit_inline_flow(
         {
             continue;
         }
+        backgrounds.begin_fragment();
         let mut tree = FragmentPaint::for_fragment(ctx, parent, run, fragment, &mut groups);
         let start = atomics.len();
         for line in &fragment.lines {
@@ -165,14 +166,14 @@ pub(super) fn emit_inline_flow(
                 let dl = buffered.unwrap_or(&mut *ctx.dl);
                 let (text, cursor) = match item {
                     LineItem::Text(text, cursor) => (text, cursor),
-                    LineItem::Background(fragment) => {
+                    LineItem::Background(piece) => {
                         backgrounds.paint(
                             dom,
                             entity,
-                            fragment,
+                            piece,
                             style,
                             writing_mode,
-                            expected,
+                            fragment,
                             &mut ctx.output,
                             dl,
                         );

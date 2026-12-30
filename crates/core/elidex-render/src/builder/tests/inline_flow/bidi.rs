@@ -529,7 +529,7 @@ fn converged_bidi_rtl_base_neutral_runs_reorder() {
 
 #[test]
 fn a_reordered_line_skips_the_logical_background_only_on_that_line() {
-    use elidex_ecs::{InlineBoxStart, NonAtomicInlineBox, Placement};
+    use elidex_ecs::{InlineBoxStart, Placement};
     use elidex_plugin::{ComputedStyle, CssColor, Display, InlineClientRects, LayoutBox};
     let (mut dom, parent) = setup_block_element(
         ComputedStyle {
@@ -560,16 +560,6 @@ fn a_reordered_line_skips_the_logical_background_only_on_that_line() {
     let rects = [Rect::new(0., 0., 40., 20.), Rect::new(0., 30., 40., 20.)];
     dom.put_output(
         mark,
-        NonAtomicInlineBox {
-            bounds: rects[0].union(&rects[1]),
-            multiple: true,
-            in_flow: true,
-            layout_generation: 0,
-        },
-        placed,
-    );
-    dom.put_output(
-        mark,
         LayoutBox {
             content: Rect::new(0., 0., 40., 50.),
             ..Default::default()
@@ -583,6 +573,7 @@ fn a_reordered_line_skips_the_logical_background_only_on_that_line() {
         .map(|(fragment, words)| InlineFlowLine {
             boxes: vec![InlineBoxStart {
                 element: mark,
+                rect: Rect::new(0., 0., 40., 20.),
                 before_run: 0,
                 fragment,
             }]
