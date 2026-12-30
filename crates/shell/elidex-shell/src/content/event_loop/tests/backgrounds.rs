@@ -274,23 +274,19 @@ fn live_background_reuses_selection_until_a_release() {
     state.pipeline.backgrounds = Some(Box::default());
     state.page_changed();
     let p = &mut state.pipeline;
-    assert_eq!(
-        p.background_frame.as_ref().unwrap().selected_generation,
-        Some(p.dom.published_screen_generation().unwrap())
-    );
+    let generation = p.dom.published_screen_generation().unwrap();
+    let selected =
+        |p: &crate::PipelineResult| p.background_frame.as_ref().unwrap().selected_generation;
+    assert_eq!(selected(p), Some(generation));
     p.rebuild_screen_list();
-    assert_eq!(
-        p.background_frame.as_ref().unwrap().selected_generation,
-        Some(p.dom.published_screen_generation().unwrap())
-    );
+    assert_eq!(selected(p), Some(generation));
     let x = p.dom.find_by_id(p.document, "x").unwrap();
     assert!(p.dom.despawn_subtree(x));
     assert!(p.dom.has_background_releases(p.document));
-    state.page_changed();
-    assert!(!state
-        .pipeline
-        .dom
-        .has_background_releases(state.pipeline.document));
+    assert_eq!(p.dom.published_screen_generation(), Some(generation));
+    assert_eq!(selected(p), Some(generation));
+    p.select_backgrounds();
+    assert!(!p.dom.has_background_releases(p.document));
 }
 
 fn live_child_page() -> (ContentState, crate::content::test_support::Browser) {
