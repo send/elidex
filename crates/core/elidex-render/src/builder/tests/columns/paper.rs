@@ -4,7 +4,7 @@ use super::*;
 
 impl Page {
     /// What is painted on each page, 400px wide without a margin.
-    fn printed(&mut self, height: f32) -> Vec<String> {
+    pub(super) fn printed(&mut self, height: f32) -> Vec<String> {
         elidex_style::resolve_styles(&mut self.dom, &[], VIEWPORT);
         let pages = elidex_style::page::fixture(400.0, height, 0.0, "");
         let lists = build_paged_display_lists_interleaved(&mut self.dom, &self.fonts, &pages);
