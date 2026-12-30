@@ -763,3 +763,46 @@ fn xhr_collection_during_conversion_and_notification() {
     vm.teardown_document();
     assert_eq!(vm.inner.xhr.keys().count(), 0);
 }
+
+#[test]
+fn xhr_handle_replacement_fails_active_send() {
+    for received in [false, true] {
+        let mut vm = fixture();
+        vm.eval(
+            r#"
+            var events=[], x=new XMLHttpRequest();
+            x.open("GET","/resource");
+            x.timeout=60000;
+            x.onreadystatechange=()=>events.push(x.readyState);
+            x.onerror=()=>events.push("error");
+            x.onload=()=>events.push("load");
+            x.onloadend=()=>events.push("end");
+            x.send();
+        "#,
+        )
+        .unwrap();
+        if received {
+            vm.tick_network();
+            assert!(eval_bool(&mut vm, "x.readyState===2"));
+        }
+        vm.install_network_handle(std::rc::Rc::new(
+            elidex_net::broker::NetworkHandle::mock_with_responses(vec![]),
+        ));
+        assert!(vm.inner.timer_queue.is_empty());
+        finish(&mut vm);
+        assert!(eval_bool(
+            &mut vm,
+            "x.readyState===4 && x.status===0 && x.responseText===''"
+        ));
+        let expected = if received {
+            "2,4,error,end"
+        } else {
+            "4,error,end"
+        };
+        assert!(eval_bool(
+            &mut vm,
+            &format!("events.join(',')==='{expected}'")
+        ));
+        assert!(vm.inner.xhr.routes_empty());
+    }
+}
