@@ -39,11 +39,11 @@ impl Trace {
         while let Some((action, c)) = next.take() {
             let entry = match action {
                 Action::Dispatch(event, p) => Notify(event, self.x.state(), p.loaded, p.total),
-                Action::Start { id, request, timer } => Start(
+                Action::Start { id, request } => Start(
                     id,
                     request.method,
                     request.url.path().to_owned(),
-                    timer.map(|t| t.deadline),
+                    self.x.submitted(id, self.at).map(|t| t.deadline),
                 ),
                 Action::Stop(id) => Stop(id),
                 Action::ReadBody(id) => Read(id),
@@ -58,7 +58,7 @@ impl Trace {
             if paused {
                 return Some(c);
             }
-            next = self.x.resume(c, self.at);
+            next = self.x.resume(c);
         }
         None
     }
@@ -67,7 +67,7 @@ impl Trace {
         assert!(self.record(step, None).is_none());
     }
     fn resume(&mut self, c: Continuation) {
-        let step = self.x.resume(c, self.at);
+        let step = self.x.resume(c);
         self.run(step);
     }
     fn begin(&mut self, path: &str, method: &str) -> Step {
@@ -78,7 +78,6 @@ impl Trace {
                 method,
                 || Some(url().join(path).unwrap()),
                 Open::TwoArguments,
-                true,
             )
             .unwrap();
         self.run(step);
@@ -198,7 +197,7 @@ fn reopen_on_final_progress_then_abort_on_load() {
     let close = trace.x.end_body(A);
     let c = trace.record(close, Some(Tick)).unwrap();
     trace.go("/slow");
-    let step = trace.x.resume(c, 10);
+    let step = trace.x.resume(c);
     let load = trace.record(step, Some(Load)).unwrap();
     let abort = trace.x.abort();
     trace.run(abort);
@@ -485,8 +484,7 @@ fn allocation_failure_keeps_open_atomic() {
                 Global::ActiveWindow,
                 "CUSTOM",
                 || Some(url()),
-                Open::TwoArguments,
-                true
+                Open::TwoArguments
             )
             .unwrap_err(),
         Error::Capacity
