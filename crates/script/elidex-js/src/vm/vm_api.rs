@@ -367,8 +367,8 @@ impl Vm {
             // `MutationEvent::Insert`, so the `BaseUrlMaintainer`
             // consumer has not attached `BaseFrozenUrl` to those
             // entities. The parse has frozen at most the first one
-            // (`freeze_parsed_base`), which keeps its value.  Walk the existing tree once BEFORE
-            // installing the dispatcher so post-bind reads of
+            // (`freeze_parsed_base`), which keeps its value.  Walk the
+            // existing tree BEFORE installing the dispatcher so post-bind reads of
             // `document.baseURI` / `Node.baseURI` and relative URL
             // resolution see the real `<base href>` immediately
             // (rather than waiting for the next mutation), and so

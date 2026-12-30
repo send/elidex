@@ -38,7 +38,7 @@ A slice of the landed umbrella `docs/plans/2026-12-document-base-url-umbrella.md
 |---|---|---|
 | A × the bind | the bind freezes every `base` with `href` against `about:blank` | it skips an element that has the value, so the first one keeps its own; the others get what they get today |
 | A × B | `pushState` in a page with a relative `base` | the frozen value stays, the document's URL moves; nothing copies one into the other |
-| A × a change of the first | another `base` is inserted or gets an `href` before it, or it is removed | the new first one has the value that it has today: an absolute one counts, a relative one answers with the document's URL. The old one loses the value of the parse (D7), so it answers as today if it is the first again |
+| A × a change of the first | another `base` is inserted or gets an `href` before it, or it is removed | the new first one has the value that it has today: an absolute one whose scheme is allowed and is not `about:` counts, a relative one answers with the document's URL (in an `about:srcdoc` or `about:blank` document: is resolved against the about base URL). The old one loses the value of the parse (D7), so it answers as today if it is the first again |
 | B × no `base` | `DocumentBaseUrl` is `about:blank` | `api_base_url` gives the document's URL, as today (D4) |
 | A × C | a `base` that names another origin | the origin, the sandbox flags and *can have its URL rewritten* keep the document's URL |
 
@@ -60,7 +60,7 @@ The `href` comes from the page and goes to the same URL parser as before, with a
 
 | Piece | Where |
 |---|---|
-| `freeze_parsed_base(dom, doc, fallback)` (NEW): finds the first `base` with `href` in the document's tree, not in a `template`; if there is one, writes its `BaseFrozenUrl` and derives `DocumentBaseUrl` | `crates/dom/elidex-dom-api/src/element/document_base.rs` |
+| `freeze_parsed_base(dom, doc, fallback)` (NEW): finds the first `base` with `href` in the document's tree, which the contents of a `template` are not part of and a child of the `template` element itself is; if there is one, writes its `BaseFrozenUrl` and derives `DocumentBaseUrl` | `crates/dom/elidex-dom-api/src/element/document_base.rs` |
 | `initialize_base_url_for_document`, which the bind calls, touches no `BaseFrozenUrl` that is there: it freezes the ones without a value and derives `DocumentBaseUrl`. Its rustdoc says so today | the same file |
 | the Insert arm of `BaseUrlMaintainer::handle` still writes always: an inserted element is a new candidate | the same file |
 | the AttributeChange arm returns if the name is not `href` | the same file |
@@ -81,21 +81,23 @@ The `href` comes from the page and goes to the same URL parser as before, with a
 | 3 | The first `base` has no `href` and one is in a `template`: the next one counts | red |
 | 4 | `base.target = "_blank"` keeps the value; `base.href = <absolute URL>` replaces it | red in its first half |
 | 5 | A frame's `src` and an inline `background-image` take the relative `base`, and the image is asked for once; `DocumentBaseUrl` has the frozen URL right after the parse, before the first cascade | red |
-| 6 | `<base id=a href="/b/"><base href="">`: `a` is removed after `pushState` to another directory; the document's present URL answers. After the parse the second one has no `BaseFrozenUrl` | green, stays; its last part is red |
+| 6 | `<base id=a href="/b/"><base href="">`: `a` is removed after `pushState` to another directory; the document's present URL answers. After the parse the second one has no `BaseFrozenUrl` | green, stays |
 | 7 | No `base`: `DocumentBaseUrl` is as before right after the parse, before the bind; a relative URL follows `pushState` | green, stays |
 | 9 | `<base id=a target=_blank><base href="">` in `/old/p`: a script gives `a` an absolute `href`, calls `pushState` to `/new/p` and removes `a`; `new Request("x").url` is `/new/x`. The same with a `base` inserted before the first one and removed | green, stays |
+| 10 | A script appends a `base` to the `template` element itself, before the first `base`: it is the first one; without it the other is again | red |
+| 11 | The bind, also a second one, changes no `BaseFrozenUrl` that is there, on the first `base` or a later one | green, stays |
 | 8 | A `base` on another origin: `location.origin` is as without it; `pushState` takes an absolute URL of the document's origin and refuses a relative one, which is on the other origin | red in its last part for a relative-scheme `base` |
 
-Mutants: the bind overwrites (1 red); every `base` is frozen after the parse (6 red in its last part); a write without `base` (7 red before the bind); the old first `base` keeps its value (9 red); any attribute freezes again (4 red).
+Mutants: the bind overwrites (1 and 11 red); the walk leaves out the children of a `template` element (10 red); every `base` is frozen after the parse (6 red in its last part); a write without `base` (7 red before the bind); the old first `base` keeps its value (9 red); any attribute freezes again (4 red).
 
 ## §6. Known differences that stay
 
 | Difference | Until |
 |---|---|
 | A synchronous script or a frame that comes before the `base` sees it, because scripts run after the whole parse. With an absolute `base` it is so today. No test fixes that value. | `#11-parser-blocking-script-execution` |
-| A `base` that a script inserts, moves or changes to a relative `href` answers with the document's URL; so does one that becomes the first by a removal | PR c2 |
+| In a document that was loaded from a URL: a `base` with a relative `href` that a script inserts, moves or changes answers with the document's URL; so does one that becomes the first by a removal | PR c2 |
 | `baseURI` of a document without `base`, the `href` of a `base`, and the `base` of a cloned Document | PR c2 |
-| Style sheets, scripts, images, links and forms take the document's URL | PR d |
+| Style sheets, scripts, images, the navigation of a link and forms take the document's URL | PR d |
 
 ## §7. Other work on the same files; stop line
 
