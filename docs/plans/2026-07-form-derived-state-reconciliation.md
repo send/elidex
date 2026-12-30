@@ -3,7 +3,7 @@
 **Slots subsumed**: `#11-input-live-pseudo-state-elementstate-reconciliation` / `#11-fieldset-disabled-dynamic-insert` / `#11-input-dirty-checkedness-flag` (all carved by #466).
 **Coordinated (NOT subsumed here)**: `#11-focusable-area-fieldset-inherited-disabled` = focus-program A3 hand-off — this umbrella exports `is_effectively_disabled`; **focus-A3 closes the slot**, not this umbrella (§4.1, §6).
 **Lane**: DOM/form (L3) — `elidex-form` + `elidex-css/selector` + thin VM/shell touch.
-**Slice 1**: `docs/plans/2026-12-form-pseudo-classes-at-the-reader.md`. Where it and this file differ, it holds: an element without `FormControlState` is no form control and matches none of the form pseudo-classes (instead of I3′ and the five flips of I6 and §8), and the slices are as §6 has them now.
+**Slice 1** is cut in four (§6): 1a in code, 1b = `docs/plans/2026-12-checked-state-at-the-reader.md`. Where a per-slice plan or §6 and an older part of this file differ, they hold. An element without `FormControlState` answers false; the component is attached to the kinds that `FormControlState::from_element` names, in the HTML namespace and outside of template contents, so its absence does not say that an element is no HTML element (instead of I3′ and the five flips of I6 and §8).
 **Status**: umbrella plan-memo, **`/elidex-plan-review` CONVERGED** over 3 rounds (R1: 13 findings → R2: 9, all real → R3: 0 CRIT/0 IMP, 1 doc-MIN). Design (pull-at-reader; `elidex-form-core` leaf; I1/I2/O1/E0116 all grep-verified) is design-approved. **Next = Slice 0a**, which its own review revealed is a real crate split (E0116) → takes its own `/elidex-plan-review`. Implementation deferred.
 **Base**: `7bafcb9f` (#466 merge). Branch `domform-form-state-reconciliation`.
 
@@ -155,9 +155,9 @@ Deleting the ElementState cache does **not** fix `FormControlState` itself being
 
 | Site | Reads | Lane | Migration |
 |---|---|---|---|
-| `matching.rs` (`:disabled`/`:enabled`) | effective | **this (CSS)** | Slice 1 → the predicate |
-| `validation/mod.rs:29,43` | effective (already `state.disabled \|\| is_fieldset_disabled`) | **this (form)** | **Slice 1** → collapse the manual OR onto the predicate, with the `submit.rs` row |
-| `submit.rs:353` (`collect_control_entry`, submission candidacy) | **effective** — a fieldset-disabled control is *disabled*, so it is barred from constraint validation (§4.10.19.5) and **excluded when constructing the entry list** (§4.10.22.4) | **this (form)** | **Slice 1** → the predicate — **spec-critical**: bundled with `matching.rs`'s `:disabled` flip so no release separates greyed-from-submittable |
+| `matching.rs` (`:disabled`/`:enabled`) | effective | **this (CSS)** | Slice 1d → the predicate |
+| `validation/mod.rs:29,43` | effective (already `state.disabled \|\| is_fieldset_disabled`) | **this (form)** | **Slice 1d** → collapse the manual OR onto the predicate, with the `submit.rs` row |
+| `submit.rs:353` (`collect_control_entry`, submission candidacy) | **effective** — a fieldset-disabled control is *disabled*, so it is barred from constraint validation (§4.10.19.5) and **excluded when constructing the entry list** (§4.10.22.4) | **this (form)** | **Slice 1d** → the predicate — **spec-critical**: bundled with `matching.rs`'s `:disabled` flip so no release separates greyed-from-submittable |
 | `radio.rs:64` | effective | **this (form)** | Slice 2 |
 | `init.rs:30` (autofocus), `init.rs:56/89` | effective | **this (form)** | Slice 2 → and `init.rs` stops writing effective-ness into `FCS.disabled` |
 | (future) UA disabled rendering | — (no current `FormControlState` reader — disabled appearance routes via CSS `:disabled`→`matching.rs` today) | render | n/a — a future direct reader must call the predicate |
@@ -174,11 +174,11 @@ Deleting the ElementState cache does **not** fix `FormControlState` itself being
 
 | Spec | Branch | Derivation | Slice |
 |---|---|---|---|
-| §4.16.3 `:disabled`/`:enabled` | own attr OR fieldset ancestry (§4.10.19.5, first-`<legend>` exempt, nested walk) | `is_effectively_disabled` | 1 |
-| §4.16.3 `:checked` | input checkedness / `<option>` `selected` | `is_checked` | 1 |
-| §4.16.3 `:indeterminate` | FCS.indeterminate | `is_indeterminate` | 1 |
-| §4.16.3 `:required`/`:optional` | `required` attr | `is_required` | 1 |
-| §4.16.3 `:read-only`/`:read-write` | `readonly` attr OR disabled; non-form → contenteditable | `is_read_only` (+ I6 behavior change) | 1 |
+| §4.16.3 `:disabled`/`:enabled` | own attr OR fieldset ancestry (§4.10.19.5, first-`<legend>` exempt, nested walk) | `is_effectively_disabled` | 1d |
+| §4.16.3 `:checked` | input checkedness / `<option>` `selected` | `is_checked` | 1b |
+| §4.16.3 `:indeterminate` | FCS.indeterminate | `is_indeterminate` | 1b |
+| §4.16.3 `:required`/`:optional` | `required` attr | `is_required` | 1c |
+| §4.16.3 `:read-only`/`:read-write` | `readonly` attr OR disabled; non-form → contenteditable | `is_read_only` | 1c |
 | §4.16.3 `:valid`/`:invalid` | §4.10.21.2 constraint validation | `validity` → `validate_control` | **3** |
 | §4.10.5 dirty checkedness flag | unmodeled today | new FCS field + producers/consumers | **4** |
 
@@ -190,15 +190,22 @@ Deleting the ElementState cache does **not** fix `FormControlState` itself being
 |---|---|---|
 | **0a — crate re-layer (`elidex-form-core`)** (hard prereq, §9 O1; **takes its own `/elidex-plan-review`** — a real crate split, not a trivial move) | new leaf crate (deps: `elidex-ecs` + `elidex-plugin` + `regex` + `url` + `tracing`) holding: the **`FormControlState` component *and its entire inherent `impl` block*** (Rust **E0116** forbids the impl in another crate → the value-model methods `settle_value`/`set_value`/`reset_value`/… + their `sanitize.rs`→`elidex-plugin::CssColor` dep move down too — this is *why* `elidex-plugin` is a dep, not "pure data"); the **existing pure derivations** (**`is_fieldset_disabled`** [called by `validation/mod.rs:43`], `validate_control`, `ValidityState`, `input`/`datetime`/`sanitize`/`util`, + the E0116-forced `value-mode` cluster). **0a is MOVE-ONLY** — the NEW §3.1 pull predicates (`is_effectively_disabled`/`is_checked`/`is_indeterminate`/`is_required`/`is_read_only`) are authored in **Slice 1** where `matching.rs` consumes them (no dead code in the 0a→1 window). Detail: `docs/plans/2026-07-form-core-crate-carve-slice-0a.md`. **`fieldset.rs` splits**: pull (`is_fieldset_disabled`) → core, push (`disable_descendants`/`propagate_fieldset_disabled`) stays in `elidex-form` until Slice 5. `elidex-form` depends on it; **0a does NOT touch `elidex-css`** (that dep edge is added in Slice 1 with the first `matching.rs` call). **Behavior-invariant but not trivial** — verify the exact moved set at impl (E0116 closure + repair intra-doc links: **grep every moved module's `///`/`//!` for `crate::`** — the carve-induced breaks are `validation/mod.rs:419`→`crate::radio` AND `sanitize.rs:42`→`crate::clipboard_paste`, both fail CI's `-D warnings` `doc` job once their module moves while `radio`/`clipboard` stay in `elidex-form`). **Without this, Slice 1 does not compile** (`css → form → dom-api → css` cycle). | unblocks the whole program |
 | **0b — L1 reconciliation completeness** (prereq) | missing `checked`/`rows`/`cols` arms; delete the **two input** IDL hand-mirrors (the textarea mirror stays — textContent-derived, unreachable by the AttributeChange reconciler → slot `#11-textarea-defaultvalue-textcontent-reconciliation`). (**No `FCS.disabled` re-layer here** — see Slice 5.) | reset-restores-stale-checkedness; textarea.rows layout bug |
-| **1 — kill the ElementState cache, derive at the reader** (the keystone) | **author the §3.1 pull predicates in `elidex-form-core`** + add the `elidex-css`→`elidex-form-core` dep; `matching.rs` calls them; delete every ElementState form-bit writer (§3.2) incl. `clone.rs:147-149`; delete the 7 form-bit constants in `components.rs:430-436` (B1-core, contingent on re-verifying I2 at impl — provably dead post-migration). **Also bundle `submit.rs:353`** → `is_effectively_disabled` (spec-critical: its entry-list exclusion must flip *with* `:disabled`, else a dynamically-fieldset-disabled control is greyed-but-submittable, §4.1). `matching.rs` is the sole *cache* reader (I2); the added `submit.rs` site is one same-lane call. | `#11-input-live-pseudo-state-elementstate-reconciliation`, G1/G2/G6/G7 |
-| **2 — effective-disabledness consumers (this lane)** | every other reader of `FormControlState.disabled`: `radio.rs`, `init.rs` and the shell's (§4.1). Then the field, `disable_descendants` and `propagate_fieldset_disabled` go. It follows Slice 1 at once and takes Slice 5 in. (`submit.rs` and `validation/mod.rs` = Slice 1.) | `#11-fieldset-disabled-dynamic-insert`, G5; the in-lane share of the `disabled` split |
+| **1a — the state is right before it is read** | a radio button group is validated as one; a type change and a reset keep the checkedness and the indeterminateness as HTML §4.10.5 says | the two slots about a type change, the one about a reset |
+| **1b — `:checked`, `:indeterminate`** | the predicates in `elidex-form-core` and the dependency of `elidex-css` on it; one writer of the checkedness with the exclusivity of a group; the version of the selector state on the Document; the two bits and their writers go | its two pseudo-classes of `#11-input-live-pseudo-state-elementstate-reconciliation` |
+| **1c — `:required`, `:optional`, `:read-only`, `:read-write`** | from the attributes. An input to which `required` does not apply matches neither of the first two. `readonly_applies` counts for `input` and `textarea`; any other element, a `button` too, is `:read-write` if it is editable. Their bits and writers go | the four |
+| **1d — `:disabled`, `:enabled`** (after `fe1`) | `is_effectively_disabled`; the entry list and the candidates of validation change to it in the same PR; with it Slice 2. The last bits and their writers go. A disabled `fieldset` without a `legend` and with many children is measured: the UA sheet asks `:disabled` of each control | the rest of that slot; `#11-fieldset-disabled-dynamic-insert` |
+| **2 — effective-disabledness consumers (this lane)** | in the PR of 1d: every other reader of `FormControlState.disabled`: `radio.rs`, `init.rs`, `key_click.rs`, `reconciler.rs` and the shell's (§4.1). Then the field, `disable_descendants` and `propagate_fieldset_disabled` go. Slice 5 is in it. | G5; the in-lane share of the `disabled` split |
 | **3 — `:valid`/`:invalid` live** | wire to `validate_control`; measure (I7) before deciding cached-vs-derived | G4 (the dead pseudo-classes) |
 | **4 — dirty checkedness flag** | new FCS field + user-toggle producer + `checked`-attr-change / reset consumers | `#11-input-dirty-checkedness-flag` |
 | **5** | in Slice 2. The focus program's `is_actually_disabled` reads the attribute and not the field, so the deletion does not wait for it | — |
 
 **Cross-lane hand-off (not a slice of this umbrella)**: `is_actually_disabled` in `focus/predicate.rs` = **focus-program A3** (slot `#11-focusable-area-fieldset-inherited-disabled`). It reads the attribute, so it holds up nothing here. The shell's readers (slot `#11-shell-effective-disabled-predicate-adoption`) move in Slice 2, which deletes the field.
 
-Slice 0a/0b precede Slice 1 (0a carves the crate; Slice 1 authors the predicates + wires `matching.rs`). Slice 2 depends on **Slice 1** (which authors the exported `is_effectively_disabled`). Slice 2 deletes the field and takes Slice 5 in. 3/4 are independent follow-ons. **Slice 1 irreducibility**: at its own mandated `/elidex-plan-review`, confirm the ElementState-cache flip is atomic against the real diff — do **not** sub-slice by pseudo-class (that recreates the "new seam + N legacy impls" strangler state One-issue-one-way forbids).
+**Order**: 0a and 0b are before Slice 1. 1a → 1b; 1c waits for nothing; `fe1` of `docs/plans/2026-12-form-entry-list-umbrella.md` → 1d with Slice 2. 3 and 4 are independent follow-ons. `fe1` is first because the entry list has to be collected once per form owner before its test for disabled controls changes; it needs nothing from Slice 1.
+
+**One source per pseudo-class**: at any moment each pseudo-class has one source. Each slice deletes all bits of `ElementState` and all writers of the pseudo-classes that it changes, in the same PR, and no slice adds a pseudo-class on the side of the bits. The end is 1d, where the last form bit goes.
+
+**Two ways of notice**: from 1b on, a write of the checkedness or the indeterminateness advances a version on the Document, while hover, focus and active are found by comparing `ElementState`. `#11-pointer-state-restyle-by-comparison` ends that.
 
 ---
 

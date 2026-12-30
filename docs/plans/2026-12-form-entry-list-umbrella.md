@@ -176,76 +176,25 @@ step 7 で script が走ること (EVENT)、flag の置き場所 (FLAG)、発火
   実際の byte 列を一致させるためである (§2 CONTENT × PATH)。§4.10.22.5 *Selecting a form submission encoding*
   (`accept-charset`、文書の encoding) は serializer の encoding の対応と同時にしか入れられないので
   `#11-form-navigation` に残す (§7.2 H3)。 **[仕様: step 5.9 は「encoding の名前」]** **[原則: 設計優先]**
-- **決定 Q1-g**: step 5.1 の「disabled」は、form derived-state reconciliation の umbrella
-  (`docs/plans/2026-07-form-derived-state-reconciliation.md` §3.1) が正準形と決めた pull の述語
-  `is_effectively_disabled(entity, dom)` (planned: その umbrella の Slice 1 が `elidex-form-core` に作る。base の
-  crates には無い、§8 M15) で読む。定義は「自分の `disabled` 属性が在る、または disabled な fieldset の子孫 (最初の
-  legend の中を除く)」で、`Attributes` と tree だけを読み、**`fcs.disabled` を読まない**。
-  **順序の辺を置く** (R1.3、L1。R1.2 までは「先に着地した方が述語を作る」と書いていた): その umbrella の
-  **Slice 1 が `fe1` より先に着地する**。
-  **Slice 1 の中身** (R1.4、PM 1767 (B))。Slice 1 は、disabled について次の 4 つを 1 つの PR で行う (その umbrella の
-  Slice 1 は他の form の pseudo-class も同じ PR で pull にする。本 umbrella が依るのは disabled の分。Slice 1 は自分の
-  `/elidex-plan-review` を通る):
-  1. 述語 `is_effectively_disabled` の定義。
-  2. `elidex-css` の `selector/matching.rs` の `:disabled` / `:enabled` を述語に替える。
-  3. step 5.1 の読み手 (base の `collect_control_entry`、`submit.rs:383` の `fcs.disabled`) を述語に替える。
-  4. constraint validation の候補の判定 (`is_constraint_validation_candidate`、`elidex-form-core`
-     `validation/mod.rs:19`) の disabled の読みを述語に替える。base は保存した `state.disabled` を先に読み (`:27`)、
-     その後で `is_fieldset_disabled` を読む (`:41`) 手書きの OR である。
-
-  1-3 は、その umbrella の §6 の Slice 1 の行 (`:194`) と §4.1 の `collect_control_entry` の行 (`:159`) が既に書いて
-  いる。4 は、その umbrella では §4.1 の `validation/mod.rs` の行 (`:158`) と §6 の Slice 2 の行 (`:195`) が Slice 2 に
-  割り当てている collapse で、PM 1767 (B) がそれを Slice 1 に移した。本 memo はその umbrella の設計の持ち主ではなく、
-  その本文を設計し直さない: **slice の切り方の変更は、本 umbrella が要る入力として書く**。Slice 1 の per-PR plan が 4 を
-  範囲に入れ、その umbrella の本文 (§4.1 `:158`、§6 `:194`-`:195`、§8 の test plan `:229`) を同じ plan の中で直す
-  (§7.4 の「reconciliation の Slice 1」の項)。
-  **その memo に pointer を 3 行置いた** (R1.5、A3-2): PM 1767 (B) を引く 1 行を、§4.1 の表の後 (`:168`)、§6 の表の後
-  (`:200`)、§8 の test plan の Slice 2 の行の次 (`:230`) に足した。表と本文は書き換えていない (pointer だけ)。R1.4 までは
-  この決定が本 memo の §7.4 にしか無く、受け手 (Slice 1 の per-PR plan) がまだ無いので、その memo だけを読んで Slice 1 を
-  書くと候補の判定が Slice 2 のまま残り得た。上の行番号は pointer を足した後のもの (§8 M45)。
-  3 を 2 と束ねる理由は、その umbrella の §4.1 の spec-critical な束ね: step 5.1 の読み手は `:disabled` の切り替えと同じ
-  PR で替え、「`:disabled` に match する (greyed) のに送信される」release を作らない。`fe1` が先に述語を作って
-  step 5.1 だけを pull にすると、`:disabled` は `ElementState::DISABLED` (init の時の写し) を読んだままで、その束ねを
-  本 umbrella が割ることになる。
-  4 を 3 と束ねる理由 (PM 1767 (B)) は、**validation を通らずに送信される窓を作らない**ことである。3 だけを述語にして
-  4 が手書きの OR のままだと、init の後で fieldset の disabled を外した control が「disabled でないので entry は入る /
-  保存した `state.disabled` が true のままなので候補でなく、validation を通る」になり、`required` で空の control が
-  script の `requestSubmit()` で validation なしに送信される (base では entry が入らず、候補でもない)。仕様の disabled は
-  1 つの概念で、entry list の除外 (§4.10.22.4 step 5.1) も barred from constraint validation (HTML §4.10.19.5。
-  statically validate の step 3.1 が候補でない field を飛ばす) もそれを引く。1 つの送信の中で disabled の答えが 2 つに
-  割れる release を作らないために、3 と 4 を同じ PR で替える。R1.3 はこれを「Slice 1 と `fe3` の間に残る窓」として
-  書き、束ねるかを Slice 1 の plan の問いにしていた: PM 1767 (B) が「束ねる」と決めたので、窓は無い。
-  `fe1` の用意ができた時に Slice 1 が未着地なら、同じ持ち主 (L3) が Slice 1 を先に、その umbrella の PR として着地
-  させる。step 5.1 の読み手と候補の判定の切り替えは Slice 1 のもので、`fe1` はその上に建つ: `collect_control_entry` を
-  `collect_entry_list` に置き換える時に、同じ述語の読みを保つ。本 umbrella は述語を作らない。
-  R0 の `fcs.disabled || is_fieldset_disabled(entity, dom)` は誤りだった: fieldset からの push
-  (`fieldset.rs` の `disable_descendants`、`init.rs` の `create_form_control_state`) が `fcs.disabled = true` を
-  書き、false に戻すのは自分の属性を見る reconciler の `"disabled"` の腕 (`reconciler.rs:249`) だけなので、
-  fieldset の disabled を外した後と、control を fieldset の外へ動かした後に `fcs.disabled` が true のまま残る
-  (§8 M16)。保存した派生値を読まず、読む時に導く (PRED と同じ考え方)。
-  送信の algorithm が disabled を読む所の全部と、本 umbrella の slice の持ち分 (R1.4 で直した。R1.2 の J2 と R1.3 の
-  L1 は、候補の判定の切り替えを `fe3` のものとしていた):
-  - step 5.1 (`collect_entry_list`、`fe1`)。述語への切り替えは Slice 1 で、`fe1` は置き換えで読みを保つ。submitter の
-    entry も同じ step 5.1 を通る (Q1-i) ので、自分の属性で disabled な submitter も、disabled な fieldset の中の
-    submitter も entry を作らない。
-  - constraint validation の候補の判定 (`fe3`)。述語への切り替えは Slice 1 で済んでいる。`fe3` は validation の
-    algorithm (列挙、集めてから発火する順、発火の口) を elidex-form に移すだけで、`is_constraint_validation_candidate` の
-    中身に触れない。form の validation (step 5.4、form の `checkValidity` / `reportValidity`) と要素単位の読み手
-    (`validity`、`willValidate`、`validationMessage`、`checkValidity` / `reportValidity`) はすべてこの 1 つの関数を通る
-    ので、Slice 1 の 1 回の切り替えで揃っている。`fe3` が持つのは、移設の前後で答えが変わらないことの pin の cell
-    (`fe3-fieldset-undisabled-candidate`) である。その umbrella の Slice 2 に残るのは `radio.rs` と `init.rs`
-    (§2 の外との交点)。
-  - activation behavior の step 1 と default button (`fe5`)。
-
-  述語は `fe1` の時点で必ず在る (Slice 1 が先に着地する) ので、`fe3` / `fe5` は条件なしにそれを読み、
-  `fcs.disabled` を新しく読まない。push の削除、`ElementState::DISABLED` の writer、`fcs.disabled` の他の読み手
-  (`radio.rs`、`init.rs`、shell) は reconciliation の umbrella の持ち分のまま動かさない (同 §4.1 の audit と §6 の
-  Slice 2 / 5、shell の読み手は `#11-shell-effective-disabled-predicate-adoption`)。2 つ目の述語も 2 つ目の
-  片づけの計画も作らない。
-  **[仕様: HTML §4.10.19.5 の disabled の定義と barred、§4.10.21.2 statically validate step 3.1]**
-  **[原則: ECS-native first (derived は query で導く) / One issue, one way (1 つの送信で disabled の読みは 1 つ。
-  既存の umbrella の正準形に乗る。述語を作る PR も、読み手 2 つを替える PR も 1 つ: Slice 1)]** **[契約: reconciliation の
-  umbrella §4.1 の spec-critical な束ね。順序の辺は Slice 1 → `fe1`]** **[決定: PM 1767 (B)]** **[測定: M15、M16、M40、M43]**
+- **決定 Q1-g**: step 5.1 の「disabled」の読みを、`fe1` は変えない。`collect_control_entry` を `collect_entry_list` に
+  置き換える時に、base の読み (`fcs.disabled`) をそのまま写す。述語 `is_effectively_disabled` への切り替えは
+  form derived-state reconciliation の umbrella (`docs/plans/2026-07-form-derived-state-reconciliation.md` §6) の
+  Slice 1d が行う。Slice 1d は、`:disabled` / `:enabled`、step 5.1 の読み手、constraint validation の候補の判定
+  (`is_constraint_validation_candidate`) を 1 つの PR で替え、その時点で在る送信の algorithm の読み手 (`fe3` / `fe5` の
+  着地したもの) も同じ PR で替える。
+  **順序の辺は `fe1` → Slice 1d の 1 本**。逆の辺 (Slice 1 → `fe1`) は無い。
+  理由: 入れ子の form と `form` 属性の在る頁では、base の列挙は owner を問わずに子孫を集めるので、除外の読みを
+  先に替えると、除外で隠れていた他の owner の control が entry に入る。owner ごとの 1 回の列挙 (`fe1`) が先に要る。
+  保つ条件は 2 つ: (i) step 5.1 と候補の判定は同じ PR で同じ述語に替える (entry は入るが validation を通らない
+  control を作らない)。(ii) その切り替えは owner ごとの列挙より前に来ない。
+  `fe1` が reconciliation の umbrella の Slice 1 から要るものは無い: 述語は Slice 1d が、その使い手と一緒に作る。
+  `fe3` は候補の判定の中身に触れず、`fe5` は base の読みを写す。どちらも Slice 1d を待たない。
+  送信と検証で disabled の読みが割れないことの試験は Slice 1d が持つ。
+  **本 memo のほかの節に、Slice 1 が `fe1` より先に着地する、`fe1` の時点で述語が在る、`fe1` / `fe3` の cell が
+  fieldset の disabled を外した後の答えを pin する、と書いた所が在れば、本決定が勝つ**: それらの cell は Slice 1d の
+  試験になる。
+  **[仕様: HTML §4.10.19.5、§4.10.22.4 step 3 と 5.1、§4.10.21.2 statically validate step 3.1]**
+  **[原則: One issue, one way (1 つの送信で disabled の読みは 1 つ)]**
 - **決定 Q1-h (R1.5 で狭め、R1.5a でさらに狭めた。PM 1824 問2 とその理由の当てはめ)**: step 5.6 (select) について `fe1` が
   行うのは置き換えだけである。**`fe1` は select の観測できる挙動を変えない** (single も multiple も)。
   - **置き換え**: `collect_entry_list` の select の所は、base の `collect_control_entry` の select の扱いを、single と
@@ -1138,7 +1087,7 @@ transformation を slice `fe7` に出したが、これも軸にしない (reset
 | WRAP × PRED | 交点なし (同じ機構)。form の外の textarea (`form` 属性) も `form_owned_controls` の列挙から同じ step 5.10 の枝に届き、同じ transformation が掛かる。transformation は submit button の述語も form owner も読まない | — (列挙は `fe1-external-select-textarea`、枝は `fe7-textarea-wrap-hard` が守る) |
 | WRAP × FLAG / NAV / reset | 交点なし。marker も予約も読まない。reset は raw value を戻すだけで、transformation は保存した状態を持たない | — |
 
-umbrella の外との交点。順序の辺は 3 つ置く: reconciliation の umbrella の Slice 1 → `fe1` (R1.3、L1) と、`fe4b` の前提の 2 つ
+umbrella の外との交点。順序の辺は 3 つ置く: `fe1` → reconciliation の umbrella の Slice 1d (Q1-g) と、`fe4b` の前提の 2 つ
 (R1.9、PM 1871。表の最後の 2 行)。ほかの行は辺を置かない (先に着地した方が作り、後の方が合わせる)。Slice 1 との組ごとの交点は、この表の後に分けて書く (R1.4):
 
 | 相手 | 交点 | 扱い |
@@ -1762,7 +1711,7 @@ R1 で変えたのは 1 か所: R0 の `fe4` を `fe4a` と `fe4b` に割った 
 
 順序: `fe0` → `fe1` → `fe2` → `fe2r` → `fe3` → `fe4a` → `fe4b` → `fe5`。chain の外に `fe6` と `fe7` が在り、辺はそれぞれ
 `fe1` → `fe6`、`fe1` → `fe7` (R1.5) の 1 つずつである。umbrella の外からの辺が 3 つ在る:
-**reconciliation の umbrella の Slice 1 → `fe1`** (R1.3、L1、Q1-g) と、`fe4b` の前提の 2 つ (R1.9、下の表)。`fe4a` の merge も同じ 2 つの着地を待つ (R1.9a、下の段落)。`fe0` はこの辺に掛からないので、Slice 1 と並行に進められる。
+**`fe1` → reconciliation の umbrella の Slice 1d** (Q1-g) と、`fe4b` の前提の 2 つ (R1.9、下の表)。`fe4a` の merge も同じ 2 つの着地を待つ (R1.9a、下の段落)。`fe0` はこの辺に掛からないので、Slice 1 と並行に進められる。
 `fe1` の用意ができた時に Slice 1 が未着地なら、L3 が Slice 1 を先に着地させる。
 **この辺は architect の再提出の依存の順の入力である** (R1.4): `dependency-order.md` に載せる辺は「reconciliation の
 umbrella の Slice 1 (述語 + `:disabled` / `:enabled` + step 5.1 の読み手 + constraint validation の候補の判定、PM 1767 (B))
