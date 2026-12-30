@@ -30,6 +30,7 @@ mod grid_alignment;
 mod grid_block_size;
 mod intrinsic_pr1;
 mod known_height;
+mod min_content_breaks;
 mod multicol_columns;
 mod multicol_fit;
 mod multicol_intrinsic;
