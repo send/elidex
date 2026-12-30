@@ -71,7 +71,15 @@ impl DomApiHandler for GetComputedStyle {
         // resolved-value transform and reconstructs the background shorthand
         // from resolved longhands (CSSOM §6.7.2).
         Ok(JsValue::String(
-            elidex_style::resolved_value_for_element(&property, &style, dom, this, applies).into(),
+            elidex_style::resolved_value_for_element(
+                &property,
+                &style,
+                dom,
+                this,
+                applies,
+                elidex_style::Ancestors::Published,
+            )
+            .into(),
         ))
     }
 }

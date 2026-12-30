@@ -39,15 +39,17 @@ fn compat_extra_ua_and_hints_combined() {
 
     resolve_styles_with_compat(
         &mut dom,
-        &[],
-        &[&extra_ua],
-        &hint_gen,
-        Size::new(1920.0, 1080.0),
-        elidex_css::media::MediaEnvironment::for_viewport(
-            Size::new(1920.0, 1080.0),
-            elidex_css::media::Medium::Screen,
-        ),
-        None,
+        &StyleInputs {
+            author_stylesheets: &[],
+            extra_ua_sheets: &[&extra_ua],
+            hint_generator: &hint_gen,
+            viewport: Size::new(1920.0, 1080.0),
+            media: elidex_css::media::MediaEnvironment::for_viewport(
+                Size::new(1920.0, 1080.0),
+                elidex_css::media::Medium::Screen,
+            ),
+            base: None,
+        },
     );
 
     // <b> should pick up font-weight: bolder from extra UA sheet.
@@ -78,15 +80,17 @@ fn compat_hint_loses_to_author_selector() {
 
     resolve_styles_with_compat(
         &mut dom,
-        &[&author],
-        &[],
-        &hint_gen,
-        Size::new(1920.0, 1080.0),
-        elidex_css::media::MediaEnvironment::for_viewport(
-            Size::new(1920.0, 1080.0),
-            elidex_css::media::Medium::Screen,
-        ),
-        None,
+        &StyleInputs {
+            author_stylesheets: &[&author],
+            extra_ua_sheets: &[],
+            hint_generator: &hint_gen,
+            viewport: Size::new(1920.0, 1080.0),
+            media: elidex_css::media::MediaEnvironment::for_viewport(
+                Size::new(1920.0, 1080.0),
+                elidex_css::media::Medium::Screen,
+            ),
+            base: None,
+        },
     );
 
     let style = get_style(&dom, div);
@@ -449,6 +453,7 @@ fn style_pass_scans_shadow_wrappers_and_named_children_linearly() {
 
 #[test]
 fn manual_named_slot_walks_unnamed_member_once_and_stops_after_move() {
+    let _off = style_path::off();
     let _trace = entered_children::Recording::start();
     let (mut dom, _, _, body) = build_simple_dom();
     let host = dom.create_element_ownerless_fixture("section", Attributes::default());
@@ -484,20 +489,22 @@ fn manual_named_slot_walks_unnamed_member_once_and_stops_after_move() {
             let (_, changes) = dom.with_slot_changes(|dom| {
                 resolve_styles_with_compat(
                     dom,
-                    &[],
-                    &[],
-                    &|e, _| {
-                        if e == x {
-                            seen.set(seen.get() + 1);
-                        }
-                        vec![]
+                    &StyleInputs {
+                        author_stylesheets: &[],
+                        extra_ua_sheets: &[],
+                        hint_generator: &|e, _| {
+                            if e == x {
+                                seen.set(seen.get() + 1);
+                            }
+                            vec![]
+                        },
+                        viewport: Size::new(800., 600.),
+                        media: elidex_css::media::MediaEnvironment::for_viewport(
+                            Size::new(800., 600.),
+                            elidex_css::media::Medium::Screen,
+                        ),
+                        base: None,
                     },
-                    Size::new(800., 600.),
-                    elidex_css::media::MediaEnvironment::for_viewport(
-                        Size::new(800., 600.),
-                        elidex_css::media::Medium::Screen,
-                    ),
-                    None,
                 )
             });
             assert!(changes.is_empty());
@@ -513,6 +520,7 @@ fn manual_named_slot_walks_unnamed_member_once_and_stops_after_move() {
 
 #[test]
 fn cascade_reaches_last_assigned_and_fallback_child_in_wide_shadow_trees() {
+    let _off = style_path::off();
     for preceding in [9_999, 10_000] {
         let (mut dom, _, _, body) = build_simple_dom();
         let element = |dom: &mut EcsDom, tag| {
@@ -545,22 +553,24 @@ fn cascade_reaches_last_assigned_and_fallback_child_in_wide_shadow_trees() {
         let visits = std::cell::Cell::new([0, 0]);
         resolve_styles_with_compat(
             &mut dom,
-            &[],
-            &[],
-            &|node, _| {
-                let [a, f] = visits.get();
-                visits.set([
-                    a + usize::from(node == assigned),
-                    f + usize::from(node == fallback),
-                ]);
-                vec![]
+            &StyleInputs {
+                author_stylesheets: &[],
+                extra_ua_sheets: &[],
+                hint_generator: &|node, _| {
+                    let [a, f] = visits.get();
+                    visits.set([
+                        a + usize::from(node == assigned),
+                        f + usize::from(node == fallback),
+                    ]);
+                    vec![]
+                },
+                viewport: Size::new(800., 600.),
+                media: elidex_css::media::MediaEnvironment::for_viewport(
+                    Size::new(800., 600.),
+                    elidex_css::media::Medium::Screen,
+                ),
+                base: None,
             },
-            Size::new(800., 600.),
-            elidex_css::media::MediaEnvironment::for_viewport(
-                Size::new(800., 600.),
-                elidex_css::media::Medium::Screen,
-            ),
-            None,
         );
         assert_eq!(visits.get(), [1, 1], "{preceding} preceding siblings");
         for node in [assigned, fallback] {

@@ -78,7 +78,7 @@ mod screen_list;
 use elidex_plugin::{EngineMode, Size, Vector, ViewportOverflow};
 use elidex_render::DisplayList;
 use elidex_script_session::{HostDriver, ScriptContext, ScriptEngine, SessionCore};
-use elidex_style::resolve_styles_with_compat;
+use elidex_style::{resolve_styles_with_compat, StyleInputs};
 use elidex_text::FontDatabase;
 use screen::{FrameDuties, LayoutRun, Screen};
 use screen_list::BackgroundFrame;
@@ -139,18 +139,30 @@ fn resolve_with_mode(
     media: elidex_css::media::MediaEnvironment,
     engine_mode: EngineMode,
 ) -> ViewportOverflow {
-    if engine_mode.style_compat_policy().presentational_compat() {
-        let legacy_ua = legacy_ua_stylesheet();
-        resolve_styles_with_compat(
-            dom,
-            author_stylesheets,
-            &[legacy_ua],
-            &get_presentational_hints,
-            viewport,
-            media,
-            base,
-        )
-    } else {
+    let legacy_ua = [legacy_ua_stylesheet()];
+    let inputs = style_inputs(
+        author_stylesheets,
+        &legacy_ua,
+        base,
+        viewport,
+        media,
+        engine_mode,
+    );
+    resolve_styles_with_compat(dom, &inputs)
+}
+
+/// `legacy_ua` holds [`legacy_ua_stylesheet`]; only a compat mode uses it.
+fn style_inputs<'a>(
+    author_stylesheets: &'a [&'a Stylesheet],
+    legacy_ua: &'a [&'a Stylesheet],
+    base: Option<&'a url::Url>,
+    viewport: Size,
+    media: elidex_css::media::MediaEnvironment,
+    engine_mode: EngineMode,
+) -> StyleInputs<'a> {
+    let compat = engine_mode.style_compat_policy().presentational_compat();
+    StyleInputs {
+        author_stylesheets,
         // Core (BrowserCore/App): modern UA baseline only — no legacy UA sheet,
         // no presentational hints. This is the `elidex_style::resolve_styles`
         // surface with the caller's media environment. The modern baseline (core
@@ -158,15 +170,15 @@ fn resolve_with_mode(
         // the UA-sheet reclassification (#408), so dropping the legacy sheet drops
         // only obsolete-element rendering (strike/big/center) + presentational
         // hints — standard rendering (e.g. `<strong>` bold) survives in core.
-        resolve_styles_with_compat(
-            dom,
-            author_stylesheets,
-            &[],
-            &no_hints,
-            viewport,
-            media,
-            base,
-        )
+        extra_ua_sheets: if compat { legacy_ua } else { &[] },
+        hint_generator: if compat {
+            &get_presentational_hints
+        } else {
+            &no_hints
+        },
+        viewport,
+        media,
+        base,
     }
 }
 

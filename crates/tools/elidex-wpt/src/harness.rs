@@ -6,7 +6,7 @@ use elidex_css::{parse_selector_from_str, parse_stylesheet_with_registry, Origin
 use elidex_ecs::{EcsDom, Entity, TagType};
 use elidex_html_parser::parse_html;
 use elidex_plugin::ComputedStyle;
-use elidex_style::{resolve_styles, resolved_value_for_element};
+use elidex_style::{resolve_styles, resolved_value_for_element, Ancestors};
 
 /// A single WPT-style test case.
 #[derive(Debug, Clone, serde::Deserialize)]
@@ -99,6 +99,7 @@ fn run_on_document(test: &WptTestCase, dom: &mut EcsDom, document: Entity) -> Wp
                 dom,
                 entity,
                 needs_layout.then(|| elidex_layout::geometry_applies(dom, entity, prop)),
+                Ancestors::Published,
             );
             if computed_str != *expected_str {
                 failures.push(format!(
