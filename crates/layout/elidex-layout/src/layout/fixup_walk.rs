@@ -23,9 +23,9 @@
 //! [`lays_out_fixed_descendants`]: elidex_layout_block::positioned::lays_out_fixed_descendants
 //! [`is_replaced`]: elidex_layout_block::helpers::is_replaced
 
-use crate::formatting::{formatting_context, FormattingContext};
 use elidex_ecs::{EcsDom, Entity};
 use elidex_layout_block::block::{children_are_block, flow_child, FlowChild};
+use elidex_layout_block::formatting::{formatting_context, FormattingContext};
 use elidex_layout_block::inline::{inline_child, InlineChild};
 use elidex_layout_block::positioned;
 use elidex_layout_block::MAX_LAYOUT_DEPTH;

@@ -172,7 +172,7 @@ pub fn layout_block_inner(
         .width
         .zip(input.assigned.content.height)
         .map(|(w, h)| elidex_plugin::Size::new(w, h));
-    let intrinsic = crate::helpers::replaced_size(dom, entity, established);
+    let intrinsic = crate::helpers::sizing_natural_size(dom, entity, &style, established);
     // CSS 2.1 §10.3.2: the replaced sizing algorithm resolves an auto inline
     // dimension from the opposite axis. An intrinsic fit is only an available size.
     let mut sizing = input.assigned;

@@ -225,7 +225,15 @@ pub(crate) async fn run_preflight_timed(
         false,
     );
     let preflight_resp = transport
-        .send_timed(&preflight_req, cancel, include, image)
+        .send_observed(
+            &preflight_req,
+            cancel,
+            include,
+            crate::upload::Hop {
+                image,
+                upload: None,
+            },
+        )
         .await?;
     validator::validate_with_names(request, &preflight_resp, &names)
 }

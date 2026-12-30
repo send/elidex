@@ -82,18 +82,20 @@ pub(crate) struct Progress {
 
 #[derive(Default)]
 struct Upload {
+    tap: crate::upload::Tap,
     delimiter: usize,
     remaining: Option<usize>,
     flushed: bool,
 }
 
 impl Progress {
-    pub fn begin(&self, length: usize) {
+    pub fn begin(&self, length: usize, tap: crate::upload::Tap) {
         self.read.store(false, Ordering::Release);
         *self
             .write
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Upload {
+            tap,
             remaining: Some(length),
             ..Upload::default()
         };
@@ -125,6 +127,11 @@ impl Progress {
             };
         }
         state.remaining = state.remaining.and_then(|n| n.checked_sub(bytes.len()));
+        if let Some(left) = state.remaining.filter(|_| !bytes.is_empty()) {
+            let tap = state.tap.clone();
+            drop(state);
+            tap.record(left);
+        }
     }
 
     pub fn flushed(&self) {
