@@ -730,7 +730,7 @@ fn pipeline_construction_installs_web_storage_manager() {
     let installed = build_pipeline_interactive_shared(
         "<script>localStorage.setItem('k', 'v');</script>",
         Some(url.clone()),
-        std::sync::Arc::clone(elidex_text::FontDatabase::system()),
+        elidex_text::FontDatabase::system(),
         crate::DocumentInput::offline(),
         std::sync::Arc::new(crate::create_css_property_registry()),
         None, // cookie jar

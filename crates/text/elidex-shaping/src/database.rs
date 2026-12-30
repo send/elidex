@@ -16,9 +16,10 @@ use std::sync::{Arc, OnceLock};
 
 /// Wraps [`fontdb::Database`] for font lookup and metric extraction.
 pub struct FontDatabase {
-    db: fontdb::Database,
-    index: Index,
-    files: FontFiles,
+    db: Arc<fontdb::Database>,
+    index: Arc<Index>,
+    files: Arc<FontFiles>,
+    pub(crate) shapes: Option<crate::shaping::Memo>,
 }
 
 impl std::fmt::Debug for FontDatabase {
@@ -61,9 +62,8 @@ impl FontMetrics {
 impl FontDatabase {
     /// The system fonts, read once per process.
     ///
-    /// The database is a shared resource of the process, not a fact of one
-    /// document. Every document and frame thread gets this one, so the font list,
-    /// the matching caches and the font files exist once.
+    /// Document handles share the font list, matching caches and font files
+    /// from this original. Each handle starts with its own empty shaping table.
     /// A font installed later is found after a restart.
     #[must_use]
     pub fn system() -> &'static Arc<Self> {
@@ -77,6 +77,31 @@ impl FontDatabase {
     #[must_use]
     pub fn new() -> Self {
         Self::load_system()
+    }
+
+    /// Share the immutable font set and start an empty table for one rendering owner.
+    #[must_use]
+    pub fn for_document(&self) -> Self {
+        Self {
+            db: Arc::clone(&self.db),
+            index: Arc::clone(&self.index),
+            files: Arc::clone(&self.files),
+            shapes: Some(crate::shaping::Memo::default()),
+        }
+    }
+
+    /// Stop retaining shaped text even if a layout reader still holds the handle.
+    pub fn retire_document(&self) {
+        if let Some(memo) = &self.shapes {
+            memo.retire();
+        }
+    }
+
+    /// Successful table reads by this rendering owner.
+    #[cfg(any(test, feature = "fixtures"))]
+    #[must_use]
+    pub fn shaping_hits(&self) -> usize {
+        self.shapes.as_ref().map_or(0, crate::shaping::Memo::hits)
     }
 
     fn load_system() -> Self {
@@ -95,9 +120,10 @@ impl FontDatabase {
             db.make_face_data_unshared(id);
         }
         Self {
-            index: Index::new(&db),
-            files: FontFiles::new(&db),
-            db,
+            index: Arc::new(Index::new(&db)),
+            files: Arc::new(FontFiles::new(&db)),
+            db: Arc::new(db),
+            shapes: None,
         }
     }
 

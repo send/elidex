@@ -21,6 +21,7 @@ mod paper;
 
 mod records;
 mod runs;
+mod viewport;
 
 const VIEWPORT: Size = Size {
     width: 800.0,

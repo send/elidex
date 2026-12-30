@@ -124,6 +124,7 @@ pub fn shaped(text: impl Hash, took: Duration) {
 #[derive(Default)]
 struct Shaper {
     calls: u64,
+    runs: u64,
     inputs: HashSet<u64>,
     text_bytes: u64,
     glyphs: u64,
@@ -132,8 +133,13 @@ struct Shaper {
     said: usize,
 }
 
-/// One call of the shaper. `text_bytes` counts the text and both contexts.
-pub fn shaper_ran(input: impl Hash, text_bytes: usize, glyphs: usize) {
+/// The shaper ran, because the document had no such glyphs yet.
+pub fn shaper_ran() {
+    SHAPER.with_borrow_mut(|shaper| shaper.runs += 1);
+}
+
+/// One question for the glyphs of a span. `text_bytes` counts the text and both contexts.
+pub fn shaper_asked(input: impl Hash, text_bytes: usize, glyphs: usize) {
     let mut hasher = DefaultHasher::new();
     input.hash(&mut hasher);
     SHAPER.with_borrow_mut(|shaper| {
@@ -155,9 +161,10 @@ pub fn shaper_sums() {
         }
         shaper.said = shaper.inputs.len();
         stage(&format!(
-            "shaper so far: {} calls, {} distinct inputs of {} bytes and {} glyphs, \
+            "shaper so far: {} asked, {} runs, {} distinct inputs of {} bytes and {} glyphs, \
              the largest {} bytes, {} glyphs",
             shaper.calls,
+            shaper.runs,
             shaper.inputs.len(),
             shaper.text_bytes,
             shaper.glyphs,

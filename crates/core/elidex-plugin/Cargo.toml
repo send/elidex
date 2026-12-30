@@ -17,6 +17,7 @@ bitflags = { workspace = true }
 crossbeam-channel = { workspace = true }
 cssparser.workspace = true
 num-bigint.workspace = true
+percent-encoding.workspace = true
 url = { workspace = true }
 
 [lints]

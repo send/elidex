@@ -16,6 +16,7 @@ mod closing_flag;
 mod color;
 pub mod component_values;
 mod computed_style;
+mod csp;
 mod css_keywords;
 pub mod css_resolve;
 pub mod css_serialization;
@@ -64,6 +65,7 @@ pub use computed_style::{
     TextOrientation, TextTransform, TrackBreadth, TrackRepeat, TrackSection, TrackSize,
     UnicodeBidi, VerticalAlign, ViewportOverflow, Visibility, WhiteSpace, WritingMode,
 };
+pub use csp::{is_framing_allowed, parse_frame_ancestors, FrameAncestorsPolicy};
 pub use css_keywords::{is_css_wide_keyword, is_excluded_custom_ident};
 pub use dom_string::DomString;
 pub use error::ParseError;
@@ -87,8 +89,7 @@ pub use mime::{is_http_token, split_header_value, MimeType};
 pub use navigable::NavigableId;
 pub use numeric_interpolation::weighted_sum;
 pub use origin::{
-    can_have_url_rewritten, check_x_frame_options, is_framing_allowed, parse_frame_ancestors,
-    parse_iframe_allow_attribute, AllowList, FrameAncestorSource, FrameAncestorsPolicy,
+    can_have_url_rewritten, check_x_frame_options, parse_iframe_allow_attribute, AllowList,
     PermissionsPolicy, SecurityOrigin, MAX_IFRAME_DEPTH,
 };
 pub use platform_interface::PlatformInterface;

@@ -1,6 +1,6 @@
 //! CSS Fonts 4 §5.2 steps 6–8 and §5.3 whole-cluster matching.
 use crate::{
-    is_word_separator, shaping::shape_span, FontDatabase, FontId, FontMetrics, ShapedGlyph,
+    is_word_separator, shaping::SelectedFace, FontDatabase, FontId, FontMetrics, ShapedGlyph,
     TextMeasureParams,
 };
 use elidex_plugin::{TextOrientation, WritingMode};
@@ -8,7 +8,7 @@ use icu_properties::{
     props::{DefaultIgnorableCodePoint, VariationSelector},
     CodePointSetData,
 };
-use rustybuzz::{Direction, Face, UnicodeBuffer};
+use rustybuzz::{Direction, UnicodeBuffer};
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use unicode_normalization::UnicodeNormalization;
@@ -142,11 +142,12 @@ struct Segment<'a> {
 impl Segment<'_> {
     fn shape(
         &self,
-        face: &mut Face<'_>,
-        id: FontId,
+        selected: &mut SelectedFace<'_>,
         range: Range<usize>,
         missing: bool,
     ) -> Option<ShapedRun> {
+        let id = selected.id();
+        let face = selected.face();
         // CSS Fonts 4 §5.4: even the metrics must come from .notdef if the
         // first available font happens to map an unrequested private glyph.
         if missing {
@@ -191,26 +192,14 @@ impl Segment<'_> {
             &self.text[..range.start],
             &self.text[range.end..],
         ));
-        let mut glyphs = shape_span(
-            face,
-            self.size,
-            &self.text[range.clone()],
-            self.axis == ShapeAxis::Upright,
-            context,
-        )?
-        .glyphs;
-        elidex_plugin::tally::shaper_ran(
-            (
-                id,
-                self.size.to_bits(),
-                self.text,
-                [range.start, range.end],
+        let mut glyphs = selected
+            .shape(
+                self.size,
+                &self.text[range.clone()],
                 self.axis == ShapeAxis::Upright,
-                format!("{:?}", self.direction),
-            ),
-            self.text.len(),
-            glyphs.len(),
-        );
+                context,
+            )?
+            .glyphs;
         for g in &mut glyphs {
             g.cluster = g.cluster.checked_add(u32::try_from(range.start).ok()?)?;
             if self.axis == ShapeAxis::Sideways {
@@ -328,8 +317,8 @@ impl Segment<'_> {
                     .iter()
                     .all(|c| c.best == Some(first) && c.complete())
             {
-                let mut face = self.db.face(first)?.clone();
-                let run = self.shape(&mut face, first, 0..self.text.len(), false)?;
+                let mut face = SelectedFace::new(self.db, first, self.text.len(), 1)?;
+                let run = self.shape(&mut face, 0..self.text.len(), false)?;
                 return Some((first, metrics, vec![run]));
             }
             let mut by_face: HashMap<FontId, Vec<Span>> = HashMap::new();
@@ -378,9 +367,9 @@ impl Segment<'_> {
         // Only the run-local copy gets a pixels-per-em setting.
         let mut runs: Vec<_> = (0..count).map(|_| None).collect();
         for (id, spans) in by_face {
-            let mut face = self.db.face(id)?.clone();
+            let mut face = SelectedFace::new(self.db, id, self.text.len(), count)?;
             for span in spans {
-                runs[span.order] = Some(self.shape(&mut face, id, span.range, span.missing)?);
+                runs[span.order] = Some(self.shape(&mut face, span.range, span.missing)?);
             }
         }
         if self.direction == Direction::RightToLeft {
