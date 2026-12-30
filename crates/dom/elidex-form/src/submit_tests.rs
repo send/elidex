@@ -3,7 +3,7 @@
 //! under the 1000-line review threshold (sibling-module pattern, cf. `lib_tests.rs`).
 
 use super::*;
-use crate::resolve_form_owner;
+use crate::{find_form_ancestor, resolve_form_owner};
 use elidex_ecs::{Attributes, EcsDom};
 
 /// Unwrap a [`FormSubmission::Navigate`] (the common case in these tests),
