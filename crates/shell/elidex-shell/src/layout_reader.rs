@@ -4,7 +4,7 @@ use super::{
     animation, capture_before_change, screen, AnimationEngine, EcsDom, Entity, FrameDuties,
     LayoutRun, PipelineResult, Screen,
 };
-use elidex_script_session::{DomApiError, DomApiErrorKind};
+use elidex_script_session::{DomApiError, DomApiErrorKind, HostDriver};
 
 struct ScreenRead {
     document_url: url::Url,
