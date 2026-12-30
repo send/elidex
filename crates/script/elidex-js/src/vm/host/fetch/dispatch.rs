@@ -44,6 +44,7 @@ pub(super) fn build_net_request(
         cache,
         credentials,
         mode,
+        use_cors_preflight: false,
     };
     prepare_delivery(ctx, request)
 }
