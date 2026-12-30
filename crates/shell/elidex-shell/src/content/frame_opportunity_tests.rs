@@ -441,9 +441,9 @@ fn a_new_viewport_size_is_an_opportunity_at_once() {
 
 #[test]
 fn sampled_and_painted_are_told_apart() {
-    // The build takes a sample.
-    let clock = TestClock::start();
+    // The build takes a sample, which can have the time of the next reading of the clock.
     let mut p = crate::build_pipeline_interactive("<div></div>", "");
+    let clock = TestClock::start();
     clock.advance(MS);
     let now = frame_clock::now();
     assert_eq!(p.advance_animation_frame(now), Some(false));
