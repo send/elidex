@@ -618,6 +618,7 @@ pub(super) fn mark_roots(
     for destination in roots.pending_fetches.values() {
         use super::super::host::fetch::FetchDestination;
         match destination {
+            FetchDestination::Script(_) => {}
             FetchDestination::Promise(id) => mark_object(*id, obj_marks, work),
             #[cfg(feature = "compat-webapi")]
             FetchDestination::Xhr(_) => {}
