@@ -927,15 +927,16 @@ pub(super) fn trace_work_list(
             ObjectKind::FileReader => {
                 host::file_reader(obj_idx, file_reader_data, obj_marks, work);
             }
-            // `WebSocket` / `EventSource` carry no traceable `ObjectId`
-            // fields: their on* handlers + addEventListener listeners
-            // live in `vm_event_listeners` (traced from the target).
+            // The target already traces its listeners through vm_event_listeners.
             #[cfg(feature = "engine")]
             ObjectKind::WebSocket | ObjectKind::EventSource => {}
             #[cfg(all(feature = "engine", feature = "compat-webapi"))]
-            ObjectKind::Xhr(Some(value)) => mark_value(*value, obj_marks, work),
+            ObjectKind::Xhr { upload, response } => {
+                mark_object(*upload, obj_marks, work);
+                mark_value(response.unwrap_or(JsValue::Undefined), obj_marks, work);
+            }
             #[cfg(all(feature = "engine", feature = "compat-webapi"))]
-            ObjectKind::Xhr(None) => {}
+            ObjectKind::XhrUpload => {}
             // D-16 `#11-wasm-vm` (WASM JS API §5.1) — `WebAssembly.Module`
             // engine-indep `WasmModule` handle holds source bytes
             // (`Arc<[u8]>`) internally; no `ObjectId` references.  Sweep

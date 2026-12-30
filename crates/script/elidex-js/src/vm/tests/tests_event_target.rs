@@ -219,7 +219,10 @@ fn every_non_node_target_holds_its_callbacks_and_no_longer_than_itself() {
         VisualViewport,
     ];
     #[cfg(feature = "compat-webapi")]
-    kinds.push(("Xhr", ObjectKind::Xhr(None)));
+    kinds.extend([
+        ("Xhr", ObjectKind::Ordinary),
+        ("XhrUpload", ObjectKind::XhrUpload),
+    ]);
     let listed = include_str!("../object_kind/predicates.rs")
         .split("fn is_non_node_event_target")
         .nth(1)
@@ -229,7 +232,7 @@ fn every_non_node_target_holds_its_callbacks_and_no_longer_than_itself() {
         .split("Self::")
         .skip(1)
         .map(|name| name.split(|c: char| !c.is_alphanumeric()).next().unwrap())
-        .filter(|name| cfg!(feature = "compat-webapi") || *name != "Xhr")
+        .filter(|name| cfg!(feature = "compat-webapi") || !matches!(*name, "Xhr" | "XhrUpload"))
         .collect();
     let mut covered: Vec<_> = kinds.iter().map(|(name, _)| *name).collect();
     listed.sort_unstable();
@@ -238,6 +241,15 @@ fn every_non_node_target_holds_its_callbacks_and_no_longer_than_itself() {
 
     for (name, kind) in kinds {
         let mut vm = super::tests_abort::new_vm();
+        #[cfg(feature = "compat-webapi")]
+        let kind = if name == "Xhr" {
+            ObjectKind::Xhr {
+                upload: vm.inner.global_object,
+                response: None,
+            }
+        } else {
+            kind
+        };
         assert!(kind.is_non_node_event_target(), "{name}");
         let target = vm.inner.alloc_object(Object {
             kind,

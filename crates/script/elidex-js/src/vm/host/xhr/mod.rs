@@ -24,6 +24,7 @@ pub(crate) use delivery::{Route, Task};
 
 #[derive(Default)]
 pub(crate) struct Registry {
+    pub(in crate::vm) upload_prototype: Option<ObjectId>,
     #[cfg(test)]
     pub(crate) done_first: bool,
     #[cfg(test)]
@@ -140,8 +141,23 @@ fn construct(
             ..Instance::default()
         },
     );
-    ctx.vm.get_object_mut(id).kind = ObjectKind::Xhr(None);
+    let proto = registry
+        .upload_prototype
+        .expect("XMLHttpRequestUpload installed");
+    let upload = prototype(ctx.vm, proto);
+    ctx.vm.get_object_mut(upload).kind = ObjectKind::XhrUpload;
+    ctx.vm.get_object_mut(id).kind = ObjectKind::Xhr {
+        upload,
+        response: None,
+    };
     Ok(this)
+}
+
+fn upload_id(vm: &VmInner, id: ObjectId) -> ObjectId {
+    let ObjectKind::Xhr { upload, .. } = vm.get_object(id).kind else {
+        unreachable!("registered XMLHttpRequest")
+    };
+    upload
 }
 
 fn prototype(vm: &mut VmInner, parent: ObjectId) -> ObjectId {
@@ -195,6 +211,7 @@ impl VmInner {
             "readyState",
             "timeout",
             "withCredentials",
+            "upload",
             "responseURL",
             "status",
             "statusText",
@@ -241,6 +258,23 @@ impl VmInner {
         self.wire_constructor_global("XMLHttpRequestEventTarget", base_ctor, base);
         self.wire_constructor_global("XMLHttpRequest", ctor, proto);
         self.install_xhr_constants(ctor);
+
+        let upload = prototype(self, base);
+        let name = "XMLHttpRequestUpload";
+        let upload_ctor = self.create_illegal_interface(name, base);
+        self.wire_constructor_global(name, upload_ctor, upload);
+        let tag = self.strings.intern(name);
+        // Web IDL §3.7.3, class string.
+        self.define_shaped_property(
+            upload,
+            PropertyKey::Symbol(self.well_known_symbols.to_string_tag),
+            PropertyValue::Data(JsValue::String(tag)),
+            PropertyAttrs {
+                configurable: true,
+                ..PropertyAttrs::BUILTIN
+            },
+        );
+        self.xhr.upload_prototype = Some(upload);
     }
     fn install_xhr_constants(&mut self, owner: ObjectId) {
         for (index, name) in ["UNSENT", "OPENED", "HEADERS_RECEIVED", "LOADING", "DONE"]

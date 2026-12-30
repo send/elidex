@@ -331,6 +331,10 @@ impl VmInner {
         while let Some((action, next)) = step.take() {
             match action {
                 Action::Dispatch(event, p) => fire(&mut vm, id, event, p)?,
+                Action::DispatchUpload(event, p) => {
+                    let upload = super::upload_id(&vm, id);
+                    fire(&mut vm, upload, event, p)?;
+                }
                 Action::Start { id: send, request } => vm.start_xhr(id, send, request)?,
                 Action::Stop(send) => vm.stop_xhr(id, send),
                 Action::Terminate(send) => {

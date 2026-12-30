@@ -54,7 +54,7 @@ impl ObjectKind {
     #[cfg(feature = "engine")]
     pub(crate) fn is_non_node_event_target(&self) -> bool {
         #[cfg(feature = "compat-webapi")]
-        if matches!(self, Self::Xhr(_)) {
+        if matches!(self, Self::Xhr { .. } | Self::XhrUpload) {
             return true;
         }
         matches!(

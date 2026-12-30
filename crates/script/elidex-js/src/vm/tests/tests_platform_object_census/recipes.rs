@@ -284,6 +284,8 @@ pub(super) const INTERFACES: &[(&str, Recipe)] = &[
     ("XMLHttpRequestEventTarget", ABSTRACT),
     #[cfg(feature = "compat-webapi")]
     ("XMLHttpRequest", Any("new XMLHttpRequest()")),
+    #[cfg(feature = "compat-webapi")]
+    ("XMLHttpRequestUpload", Any("new XMLHttpRequest().upload")),
     (
         "Worker",
         Later("const w = new Worker('data:text/javascript,0'); w.terminate(); done(w);"),

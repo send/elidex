@@ -58,7 +58,9 @@ pub(super) fn open(
         .machine
         .open(global, &method, || base.join(&url).ok(), options)
         .map_err(|err| exception(ctx.vm, err))?;
-    ctx.vm.get_object_mut(id).kind = ObjectKind::Xhr(None);
+    if let ObjectKind::Xhr { response, .. } = &mut ctx.vm.get_object_mut(id).kind {
+        *response = None;
+    }
     ctx.vm.drive_xhr(id, step, None)?;
     Ok(JsValue::Undefined)
 }
@@ -207,12 +209,23 @@ pub(super) fn set(
     Ok(JsValue::Undefined)
 }
 
+fn check_handler(ctx: &NativeContext<'_>, this: JsValue) -> Result<(), VmError> {
+    if let JsValue::Object(id) = this {
+        if matches!(ctx.get_object(id).kind, ObjectKind::XhrUpload)
+            && ctx.get_utf8(ctx.bound_key().expect("event type")) != "readystatechange"
+        {
+            return Ok(());
+        }
+    }
+    target(ctx, this).map(|_| ())
+}
+
 pub(super) fn handler_get(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    target(ctx, this)?;
+    check_handler(ctx, this)?;
     event_handler_attrs::native_vm_event_handler_get(ctx, this, args)
 }
 pub(super) fn handler_set(
@@ -220,6 +233,6 @@ pub(super) fn handler_set(
     this: JsValue,
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    target(ctx, this)?;
+    check_handler(ctx, this)?;
     event_handler_attrs::native_vm_event_handler_set(ctx, this, args)
 }

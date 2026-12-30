@@ -3381,6 +3381,7 @@ XMLHttpRequest.prototype .setRequestHeader WEC function "setRequestHeader" 2
 XMLHttpRequest.prototype .status aEC get "get status" 0
 XMLHttpRequest.prototype .statusText aEC get "get statusText" 0
 XMLHttpRequest.prototype .timeout aEC get "get timeout" 0, set "set timeout" 1
+XMLHttpRequest.prototype .upload aEC get "get upload" 0
 XMLHttpRequest.prototype .withCredentials aEC get "get withCredentials" 0, set "set withCredentials" 1
 XMLHttpRequest.prototype 0 parent XMLHttpRequestEventTarget.prototype
 XMLHttpRequest.prototype 1 length absent
@@ -3403,6 +3404,18 @@ XMLHttpRequestEventTarget.prototype .ontimeout aEC get "get ontimeout" 0, set "s
 XMLHttpRequestEventTarget.prototype 0 parent EventTarget.prototype
 XMLHttpRequestEventTarget.prototype 1 length absent
 XMLHttpRequestEventTarget.prototype 2 class string absent
+XMLHttpRequestUpload .length --C number 0
+XMLHttpRequestUpload .name --C string "XMLHttpRequestUpload"
+XMLHttpRequestUpload .prototype --- XMLHttpRequestUpload.prototype
+XMLHttpRequestUpload 0 parent XMLHttpRequestEventTarget
+XMLHttpRequestUpload 1 length 0
+XMLHttpRequestUpload 2 class string absent
+XMLHttpRequestUpload 3 shape IllegalConstructor
+XMLHttpRequestUpload.prototype .@@toStringTag --C string "XMLHttpRequestUpload"
+XMLHttpRequestUpload.prototype .constructor W-C XMLHttpRequestUpload
+XMLHttpRequestUpload.prototype 0 parent XMLHttpRequestEventTarget.prototype
+XMLHttpRequestUpload.prototype 1 length absent
+XMLHttpRequestUpload.prototype 2 class string "XMLHttpRequestUpload"
 XMLSerializer .name --C string "XMLSerializer"
 XMLSerializer .prototype --- XMLSerializer.prototype
 XMLSerializer 0 parent Function.prototype
