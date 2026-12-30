@@ -14,8 +14,8 @@ mod layout;
 
 use std::collections::HashMap;
 
-use elidex_ecs::containing_box::owns_positioned_descendants;
 use elidex_ecs::{EcsDom, Entity};
+use elidex_form::BoxTree;
 use elidex_plugin::{
     ComputedStyle, Dimension, Display, Point, Position, Vector, WritingModeContext,
 };
@@ -237,7 +237,7 @@ fn collect_inner(
             Position::Absolute => abs.push(child),
             Position::Fixed => fixed.push(child),
             Position::Relative | Position::Sticky | Position::Static => {
-                if !owns_positioned_descendants(&style) {
+                if !BoxTree::owns_positioned_descendants(dom, child, &style) {
                     collect_inner(dom, child, abs, fixed, depth + 1);
                 }
             }

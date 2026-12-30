@@ -556,7 +556,10 @@ pub fn layout_flex(
     // CSS Transforms L1 §2: transform establishes CB for all descendants.
     let is_root = dom.get_parent(entity).is_none();
     let is_cb = !input.is_probe
-        && (is_root || elidex_ecs::containing_box::owns_positioned_descendants(&style));
+        && (is_root
+            || elidex_layout_block::helpers::BoxTree::owns_positioned_descendants(
+                dom, entity, &style,
+            ));
     let mut static_positions = elidex_layout_block::positioned::collect_abspos_static_positions(
         dom,
         &children,

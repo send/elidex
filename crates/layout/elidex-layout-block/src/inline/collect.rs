@@ -340,7 +340,7 @@ pub use elidex_ecs::column::InlineChild;
 /// Classify a child with the same form controls as column selection.
 #[must_use]
 pub fn inline_child(dom: &EcsDom, child: Entity, style: &ComputedStyle) -> InlineChild {
-    elidex_form::ColumnSelection::inline_child(dom, child, style)
+    elidex_form::BoxTree::inline_child(dom, child, style)
 }
 
 /// The run of a `br`. `pre-line` gives the break the white-space rules of a preserved segment

@@ -6,6 +6,25 @@ use bytes::Bytes;
 
 use crate::error::{NetError, NetErrorKind};
 
+/// Build the local response for a data URL (Fetch §6).
+///
+/// # Errors
+/// Returns the data URL processing error for invalid input.
+pub fn response(resolved: &url::Url) -> Result<crate::Response, NetError> {
+    let parsed = parse_data_url(resolved)?;
+    Ok(crate::Response {
+        status: 200,
+        headers: vec![("content-type".into(), parsed.media_type)],
+        body: parsed.body,
+        url: resolved.clone(),
+        version: crate::HttpVersion::H1,
+        url_list: vec![resolved.clone()],
+        encoded_size: None,
+        status_message: std::borrow::Cow::Borrowed(&[]),
+        is_redirect_tainted: false,
+    })
+}
+
 /// Maximum decoded data URL body size (2 MB).
 const MAX_DATA_URL_BYTES: usize = 2 * 1024 * 1024;
 

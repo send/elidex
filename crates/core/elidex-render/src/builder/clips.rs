@@ -3,8 +3,8 @@
 //! `overflow` does not clip a box whose containing block is outside the clipping box (CSS 2
 //! §11.1.1), so such a box is painted while the clips inside its containing block are closed.
 
-use elidex_ecs::containing_box::nodes_inside_containing_box;
 use elidex_ecs::Entity;
+use elidex_form::BoxTree;
 use elidex_plugin::transform_math::is_affine_identity;
 use elidex_plugin::{Position, Rect};
 
@@ -159,7 +159,7 @@ impl PaintContext<'_> {
         if !matches!(self.open.last(), Some(Open::Clip(..))) {
             return 0;
         }
-        let mut inside = nodes_inside_containing_box(self.dom, entity, position);
+        let mut inside = BoxTree::nodes_inside_containing_box(self.dom, entity, position);
         let clips = self.open.iter().rev().map_while(|open| match open {
             Open::Clip(entity, _) => Some(*entity),
             Open::Transform => None,

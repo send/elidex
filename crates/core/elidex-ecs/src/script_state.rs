@@ -18,12 +18,15 @@ pub struct ScriptState {
     pub intended_document: Option<Entity>,
     /// *Force async*.
     pub force_async: bool,
+    /// Document whose arrival set owns the pending external script.
+    pub preparation_document: Option<Entity>,
 }
 
 impl Default for ScriptState {
     fn default() -> Self {
         Self {
             already_started: false,
+            preparation_document: None,
             parser_document: None,
             intended_document: None,
             force_async: true,
@@ -38,6 +41,7 @@ impl ScriptState {
     pub fn parsed_in(document: Entity) -> Self {
         Self {
             already_started: false,
+            preparation_document: None,
             parser_document: Some(document),
             intended_document: Some(document),
             force_async: false,
@@ -73,6 +77,8 @@ impl ScriptState {
 pub struct ScriptLists {
     /// The element exposed by Document.currentScript, if any.
     pub current: Option<Entity>,
+    /// HTML §4.12.1.1 scripts that execute as soon as possible.
+    pub as_soon_as_possible: std::collections::HashSet<Entity>,
     /// Connected child changes in operation order, with their inserted roots.
     pub inserted: Vec<(u64, Entity, Vec<Entity>)>,
 }
