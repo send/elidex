@@ -15,6 +15,7 @@
 
 #![cfg(feature = "engine")]
 
+mod access;
 mod child_positions;
 mod generations;
 mod grouping;
@@ -886,6 +887,7 @@ fn build_doc_with_link(
         .insert_one(
             link,
             LinkStylesheet {
+                origin_clean: true,
                 source: css.into(),
                 href: href.to_string(),
                 version: 1,
@@ -1059,6 +1061,7 @@ fn document_style_sheets_link_and_style_in_document_order() {
         .insert_one(
             link,
             LinkStylesheet {
+                origin_clean: true,
                 source: "div {}".into(),
                 href: "https://example.com/a.css".to_string(),
                 version: 1,

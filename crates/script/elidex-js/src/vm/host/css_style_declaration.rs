@@ -363,6 +363,7 @@ fn native_style_parent_rule_get(
     match recv {
         StyleReceiver::Inline(_) | StyleReceiver::Computed(_) => Ok(JsValue::Null),
         StyleReceiver::Rule { sheet, rule_id } => {
+            super::cssom_sheet::check_access(ctx, sheet, Some(rule_id))?;
             let id = ctx.vm.alloc_or_cached_css_style_rule(sheet, rule_id);
             Ok(JsValue::Object(id))
         }

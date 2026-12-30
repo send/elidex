@@ -785,3 +785,125 @@ fn classic_script_queries_use_the_document_encoding() {
         assert!(requests.contains(&expected), "{requests:?}");
     }
 }
+
+#[test]
+fn linked_stylesheets_apply_and_expose_their_cssom_interfaces() {
+    use elidex_net::broker::spawn_network_process;
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpListener;
+
+    let local = TcpListener::bind("127.0.0.1:0").unwrap();
+    let other = TcpListener::bind("127.0.0.1:0").unwrap();
+    let page = url(&format!("http://{}/", local.local_addr().unwrap()));
+    let remote = format!("http://{}", other.local_addr().unwrap());
+    let html = format!(
+        r"<!doctype html>
+        <link rel=stylesheet href='/a.css'>
+        <link rel=stylesheet href='{remote}/b.css'>
+        <link rel=stylesheet crossorigin href='{remote}/c.css'>
+        <link rel=stylesheet href='{remote}/hop'>
+        <body><script>
+        const values = [];
+        for (let i=0;i<document.styleSheets.length;++i) {{
+            const sheet=document.styleSheets[i];
+            try {{ values.push(sheet.cssRules.length); }} catch(e) {{ values.push(e.name); }}
+        }}
+        values.push(getComputedStyle(document.body).width);
+        document.body.setAttribute('data-log', values.join(','));
+        </script>"
+    );
+    let back = page.join("d.css").unwrap();
+    let mut servers = Vec::new();
+    for listener in [local, other] {
+        let html = html.clone();
+        let back = back.clone();
+        servers.push(std::thread::spawn(move || {
+            for stream in listener.incoming().take(3) {
+                let mut stream = stream.unwrap();
+                let mut lines = BufReader::new(&stream).lines();
+                let request = lines.next().unwrap().unwrap();
+                for line in lines {
+                    if line.unwrap().is_empty() {
+                        break;
+                    }
+                }
+                let path = request.split_whitespace().nth(1).unwrap();
+                let (head, body) = match path {
+                    "/" => (
+                        "200 OK\r\nContent-Type: text/html".to_owned(),
+                        html.as_str(),
+                    ),
+                    "/hop" => (format!("302 Found\r\nLocation: {back}"), ""),
+                    "/b.css" => (
+                        "200 OK\r\nContent-Type: text/css".into(),
+                        "body{width:123px}",
+                    ),
+                    _ => (
+                        "200 OK\r\nContent-Type: text/css\r\nAccess-Control-Allow-Origin: *".into(),
+                        "div{width:123px}",
+                    ),
+                };
+                write!(
+                    stream,
+                    "HTTP/1.1 {head}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .unwrap();
+            }
+        }));
+    }
+    let process = spawn_network_process(crate::net_test_support::client(true));
+    let (mut state, _browser) = build_test_content_state_with_network("<body>", base(), &mock(&[]));
+    state.pipeline.network_handle = Rc::new(process.create_renderer_handle());
+    send(&mut state, BrowserToContent::Navigate(page));
+    run_turn(&mut state, Of::Parent);
+    assert_eq!(
+        log(&mut state, Of::Parent).as_deref(),
+        Some("1,SecurityError,1,SecurityError,123px")
+    );
+    for server in servers {
+        server.join().unwrap();
+    }
+}
+
+#[test]
+fn frame_stylesheets_use_the_frames_document_origin() {
+    use super::iframe_error_document_tests::load_frame_with;
+    let page = url("https://example.com/frame");
+    let css = page.join("a.css").unwrap();
+    let html = r"<!doctype html><link rel=stylesheet href='a.css'><body><script>
+        try { parent.postMessage(String(document.styleSheets[0].cssRules.length),'*'); }
+        catch(e) { parent.postMessage(e.name,'*'); }
+        </script>";
+    for (setup, expected) in [
+        ("", "1"),
+        (
+            "f.setAttribute('sandbox','allow-scripts');",
+            "SecurityError",
+        ),
+        (
+            "f.setAttribute('sandbox','allow-scripts allow-same-origin');",
+            "1",
+        ),
+    ] {
+        let mut sheet = text_response(&css, "div{}");
+        sheet.headers[0].1 = "text/css".into();
+        let network = Rc::new(NetworkHandle::mock_with_responses(vec![
+            (page.clone(), Ok(text_response(&page, html))),
+            (css.clone(), Ok(sheet)),
+        ]));
+        let (mut state, _browser) =
+            build_test_content_state_with_network("<body>", base(), &network);
+        super::test_support::eval(&mut state.pipeline,
+            "window.addEventListener('message', e => document.body.setAttribute('data-result', e.data));");
+        load_frame_with(&mut state, page.as_str(), setup);
+        super::document_turn_tests::pump_until(&mut state, setup, |state| {
+            probe_body_attr(&state.pipeline, "data-result").is_some()
+        });
+        assert_eq!(
+            probe_body_attr(&state.pipeline, "data-result").as_deref(),
+            Some(expected),
+            "{setup}"
+        );
+    }
+}
