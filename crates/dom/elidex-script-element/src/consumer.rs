@@ -190,26 +190,12 @@ fn prepare_inserted(
     if dom.is_destroyed(document) || !dom.is_connected(entity) {
         return;
     }
-    if dom.has_attribute(entity, "src") && !is_async(dom, entity) {
-        if dom
-            .world()
-            .get::<&ScriptState>(entity)
-            .is_ok_and(|state| state.already_started)
-        {
-            return;
-        }
-        if !dom.world().satisfies::<&ExternalWarning>(entity) {
-            let _ = dom.world_mut().insert_one(entity, ExternalWarning);
-            eprintln!("Ordered dynamic external script loading is not supported");
-        }
-        return;
-    }
     let Some(script) = crate::prepare(dom, entity, Some(document), flags) else {
         return;
     };
     match script.source {
         crate::ScriptSource::External(src, options) => {
-            crate::external::start(host, document, entity, &src, options);
+            crate::external::start(host, document, entity, &src, options, script.schedule);
         }
         crate::ScriptSource::Inline(text) => {
             crate::ResolvedScript {
@@ -222,8 +208,6 @@ fn prepare_inserted(
         }
     }
 }
-
-struct ExternalWarning;
 
 #[cfg(test)]
 thread_local! {
