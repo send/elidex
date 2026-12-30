@@ -646,28 +646,30 @@ async fn observed_body_finishes_once_before_the_redirect_reply() {
         let id = h.fetch_async_with_upload(Request {
             method: "POST".into(),
             url: first,
-            body: bytes::Bytes::from_static(b"hello"),
+            body: if status == 303 {
+                bytes::Bytes::from(vec![1; 65536])
+            } else {
+                bytes::Bytes::from_static(b"hello")
+            },
             ..Default::default()
         });
-        assert_eq!(read_request(&mut a).await.1, b"hello");
+        if status != 303 {
+            assert_eq!(read_request(&mut a).await.1, b"hello");
+        }
+        // For 303 leave the 4 KiB pipe full so only a prefix can be consumed.
+        let mut sent = 0;
         tokio::time::timeout(TIMEOUT, async {
-            loop {
-                let mut complete = false;
+            while sent == 0 || (status != 303 && sent < 5) {
                 h.visit_fetch_updates(|key, update| {
                     assert_eq!(id, key);
                     let FetchUpdate::Upload(p) = update else {
                         panic!()
                     };
-                    assert!(!complete);
-                    complete = p.complete;
-                    if complete {
-                        assert_eq!(p.sent, 5);
-                    }
+                    assert!(p.sent > sent);
+                    sent = p.sent;
+                    assert_eq!(p.complete, status != 303 && sent == 5);
                     true
                 });
-                if complete {
-                    break;
-                }
                 tokio::task::yield_now().await;
             }
         })
@@ -685,7 +687,30 @@ async fn observed_body_finishes_once_before_the_redirect_reply() {
         b.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
             .await
             .unwrap();
-        assert_eq!(receive(&h, id).await.unwrap().status, 200);
+        tokio::time::timeout(TIMEOUT, async {
+            let mut done = false;
+            while !done {
+                h.visit_fetch_updates(|key, update| {
+                    assert_eq!(key, id);
+                    assert!(!done);
+                    match update {
+                        FetchUpdate::Upload(p) => {
+                            assert_eq!(status, 303);
+                            assert!(!p.complete && p.sent > sent && p.sent <= 4096);
+                            sent = p.sent;
+                        }
+                        FetchUpdate::Response(result) => {
+                            assert_eq!(result.unwrap().status, 200);
+                            done = true;
+                        }
+                    }
+                    true
+                });
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
         broker.shutdown();
     }
 }

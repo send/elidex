@@ -127,12 +127,14 @@ impl Buf for Upload {
         self.0.remaining()
     }
     fn advance(&mut self, n: usize) {
-        self.0.advance(n);
-        if self.0.is_empty() {
-            self.1.store(true, Ordering::Release);
-        }
         if n != 0 {
-            self.2.record(self.0.len());
+            self.2.consume(
+                || {
+                    self.0.advance(n);
+                    self.0.len()
+                },
+                || self.1.store(true, Ordering::Release),
+            );
         }
     }
 }

@@ -817,9 +817,11 @@ mod snapshot_tests {
             };
             drain();
             assert!(stage(3).is_none());
-            stage(0).unwrap()();
             if cancel {
+                stage(1).unwrap()();
                 token.cancel();
+            } else {
+                stage(0).unwrap()();
             }
             drain();
             assert_eq!(
