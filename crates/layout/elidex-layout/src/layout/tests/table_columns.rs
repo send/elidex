@@ -596,7 +596,6 @@ fn the_mark_of_a_measure_does_not_reach_layout() {
                     is_probe: false,
                     no_probe: elidex_layout_block::NoProbe::Off,
                     in_cell_question: false,
-                    max_only: false,
                     measures_cell: false,
                 };
                 let indefinite = Size {

@@ -6,9 +6,9 @@ use elidex_plugin::{ComputedStyle, FlexDirection, FlexWrap, Float, Size, Writing
 use elidex_text::ShapeAxis;
 
 use super::floats::Floats;
-use super::{contribution, intrinsic_contribution, ContentQuestion};
+use super::{contribution, intrinsic_contribution, Asked, ContentQuestion, Room};
 use crate::block::FlowChild;
-use crate::inline::IndentLine;
+use crate::inline::{IndentLine, Wanted};
 use crate::items::{next_item, Item};
 
 #[cfg(test)]
@@ -19,30 +19,31 @@ thread_local! {
         const { std::cell::Cell::new(0) };
 }
 
-/// The inline measure of `children` as one run of `parent` (CSS Sizing 3 §5.1), each atomic
-/// giving `atomic`'s contribution.
+/// `children` as one run of `parent`, and the sizes wanted of it.
+pub(super) struct Run<'a> {
+    pub(super) children: &'a [Entity],
+    pub(super) parent: Entity,
+    pub(super) parent_style: &'a ComputedStyle,
+    pub(super) wanted: Wanted,
+}
+
+/// The inline measure of `run` (CSS Sizing 3 §5.1), each atomic giving `atomic`'s contribution.
 pub(super) fn run_content_sizes(
     dom: &mut EcsDom,
-    children: &[Entity],
-    parent_style: &ComputedStyle,
-    parent: Entity,
+    run: &Run<'_>,
     env: &LayoutEnv<'_>,
     line: &mut IndentLine,
     atomic: &mut dyn FnMut(&mut EcsDom, Entity) -> IntrinsicSizes,
 ) -> IntrinsicSizes {
+    let parent_style = run.parent_style;
     let (items, ..) =
-        inline::collect_inline_items(dom, children, parent_style, parent, None, false);
+        inline::collect_inline_items(dom, run.children, parent_style, run.parent, None, false);
     let axis = ShapeAxis::from_mode(parent_style.writing_mode, parent_style.text_orientation);
-    let wanted = if env.max_only {
-        inline::Wanted::Max
-    } else {
-        inline::Wanted::Both
-    };
     inline::inline_content_sizes(
         &items,
         env.font_db,
         axis,
-        wanted,
+        run.wanted,
         &parent_style.text_indent,
         line,
         &mut |entity| atomic(dom, entity),
@@ -136,6 +137,7 @@ pub(super) fn block_sizes(
             .scroll_limits
             .flow_for_children(dom, question.entity(), style),
         reference: child_reference,
+        wanted: question.wanted,
         env,
         has_block_child,
     };
@@ -174,6 +176,7 @@ struct BlockWalk<'s, 'e> {
     /// The flow the box has as its children's containing block.
     flow: WritingModeContext,
     reference: Size<Option<f32>>,
+    wanted: Wanted,
     env: &'s LayoutEnv<'e>,
     has_block_child: bool,
 }
@@ -198,7 +201,12 @@ impl BlockWalk<'_, '_> {
     /// The contribution of a block-level child beside `floats`, which then has the floats
     /// beside what follows it.
     fn block(&self, dom: &mut EcsDom, child: Entity, floats: &mut Floats) -> IntrinsicSizes {
-        let (flow, reference, room) = (self.flow, self.reference, floats.room);
+        let (flow, room) = (self.flow, floats.room);
+        let asked = Asked {
+            reference: self.reference,
+            room,
+            wanted: self.wanted,
+        };
         // A child without a style is in a run (`flow_child`).
         let Ok((clear, float, establishes_bfc)) =
             dom.world().get::<&ComputedStyle>(child).map(|style| {
@@ -213,7 +221,7 @@ impl BlockWalk<'_, '_> {
         // CSS 2 §9.5: a box that establishes a block formatting context and a replaced one may
         // not overlap a float.
         if !establishes_bfc && crate::helpers::replaced_size(dom, child, None).is_none() {
-            return contribution(dom, child, flow, reference, &env, room, Some(floats));
+            return contribution(dom, child, flow, asked, &env, Some(floats));
         }
         let side = (float != Float::None).then(|| usize::from(float == Float::Right));
         if floats.skips(side) {
@@ -229,7 +237,7 @@ impl BlockWalk<'_, '_> {
             // Layout lays a float out one deeper than a block.
             env = env.deeper();
         }
-        let mut sizes = contribution(dom, child, flow, reference, &env, room, None);
+        let mut sizes = contribution(dom, child, flow, asked, &env, None);
         if let Some(side) = side {
             floats.place(side, sizes.max_content);
             sizes.max_content = 0.0;
@@ -266,13 +274,20 @@ impl BlockWalk<'_, '_> {
         };
         let marked = env.deeper_for_atomics();
         let full = env.deeper();
-        let reference = self.reference;
+        let asked = Asked {
+            reference: self.reference,
+            room: Room::default(),
+            wanted: self.wanted,
+        };
         let mut next_direct = 0;
         let mut sizes = run_content_sizes(
             dom,
-            run,
-            self.style,
-            self.parent,
+            &Run {
+                children: run,
+                parent: self.parent,
+                parent_style: self.style,
+                wanted: self.wanted,
+            },
             self.env,
             line,
             &mut |dom, atomic| {
@@ -287,7 +302,7 @@ impl BlockWalk<'_, '_> {
                 } else {
                     &marked
                 };
-                intrinsic_contribution(dom, atomic, flow, reference, env)
+                contribution(dom, atomic, flow, asked, env, None)
             },
         );
         if self.has_block_child {
@@ -323,9 +338,12 @@ impl BlockWalk<'_, '_> {
         let mut first = IndentLine::First;
         let content = run_content_sizes(
             dom,
-            &own,
-            &style,
-            child,
+            &Run {
+                children: &own,
+                parent: child,
+                parent_style: &style,
+                wanted: self.wanted,
+            },
             self.env,
             &mut first,
             &mut |_, _| IntrinsicSizes::default(),
@@ -405,7 +423,13 @@ pub(crate) fn text_sizes(
     env: &LayoutEnv<'_>,
 ) -> IntrinsicSizes {
     let mut line = IndentLine::First;
-    run_content_sizes(dom, text, style, parent, env, &mut line, &mut |_, _| {
+    let run = Run {
+        children: text,
+        parent,
+        parent_style: style,
+        wanted: Wanted::Both,
+    };
+    run_content_sizes(dom, &run, env, &mut line, &mut |_, _| {
         IntrinsicSizes::default()
     })
 }

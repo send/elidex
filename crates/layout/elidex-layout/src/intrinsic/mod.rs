@@ -32,15 +32,11 @@ pub(crate) fn content_sizes_by_context(
         }
     });
     // `false`: `content_sizes_of` answers for a replaced box and does not come here.
-    let both = &LayoutEnv {
-        max_only: false,
-        ..*env
-    };
     match formatting_context(question.style(), false) {
-        FormattingContext::Flex => compute_flex_intrinsic(dom, question, both),
-        FormattingContext::Grid => compute_grid_intrinsic(dom, question, both),
-        FormattingContext::Table => compute_table_intrinsic(dom, question, both),
-        FormattingContext::Multicol => compute_multicol_intrinsic(dom, question, both),
+        FormattingContext::Flex => compute_flex_intrinsic(dom, question, env),
+        FormattingContext::Grid => compute_grid_intrinsic(dom, question, env),
+        FormattingContext::Table => compute_table_intrinsic(dom, question, env),
+        FormattingContext::Multicol => compute_multicol_intrinsic(dom, question, env),
         // Layout makes no box. Nothing asks this: child lists hold the element's children in
         // its place, and the fit asks for inline-level displays only.
         FormattingContext::Contents | FormattingContext::Block => {
@@ -70,7 +66,6 @@ mod tests {
             is_probe: false,
             no_probe: elidex_layout_block::NoProbe::Off,
             in_cell_question: false,
-            max_only: false,
             measures_cell: false,
         }
     }

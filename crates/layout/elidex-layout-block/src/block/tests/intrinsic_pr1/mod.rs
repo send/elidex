@@ -158,7 +158,6 @@ fn env(fonts: &FontDatabase) -> LayoutEnv<'_> {
         is_probe: false,
         no_probe: crate::NoProbe::Off,
         in_cell_question: false,
-        max_only: false,
         measures_cell: false,
     }
 }

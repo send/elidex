@@ -460,7 +460,6 @@ fn fragments(page: &mut Page, table: Entity, widths: &[f32]) -> Vec<f32> {
         is_probe: false,
         no_probe: elidex_layout_block::NoProbe::Off,
         in_cell_question: false,
-        max_only: false,
         measures_cell: false,
     };
     let page_of_70 = elidex_layout_block::FragmentainerContext {

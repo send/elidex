@@ -306,11 +306,10 @@ pub(super) fn layout_float(
             // asked for it does not, or the layouts would double at each level of such floats.
             env.no_probe = crate::NoProbe::Definite;
         }
-        env.max_only = true;
-        let sizes = crate::intrinsic::content_sizes(dom, child, input.basis.size, &env);
+        let max = crate::intrinsic::max_content_size(dom, child, input.basis.size, &env);
         // The preferred minimum width is no lower limit yet: the measure finds breaks only at white
         // space (`#11-float-width-without-min-content-floor`).
-        sizes.max_content.min(available)
+        max.min(available)
     });
     // The float takes its own edges from the space it is given.
     let space = shrink_inline + edges;
