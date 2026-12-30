@@ -306,10 +306,10 @@ fn an_absolutely_positioned_button_is_measured_by_its_formatter() {
                 [100., 20.],
             ),
             (
-                "height:300px",
-                "display:flex;flex-wrap:wrap;writing-mode:vertical-rl;position:absolute;top:290px",
-                &["width:10px;height:6px", "width:10px;height:6px"],
-                [20., 10.],
+                FLOW,
+                "display:grid;writing-mode:vertical-rl;position:absolute;top:0",
+                &[ITEM],
+                [120., 30.],
             ),
         ],
     );
@@ -323,6 +323,16 @@ fn the_limits_of_an_absolutely_positioned_button_come_before_its_place() {
     for (css, want) in [
         ("right:0;width:300px;max-width:200px", [400., 0.]),
         ("right:0;max-width:100px", [500., 0.]),
+        // The table formatter makes the box 120 wide in the trial layout. HTML §15.5.3 asks for a
+        // `flow-root`, which the stated width holds.
+        (
+            "right:0;display:table;border-spacing:60px;width:100px;max-width:100px",
+            [500., 0.],
+        ),
+        (
+            "right:0;display:table;border-spacing:60px;width:100px;height:40px",
+            [500., 0.],
+        ),
         (
             "left:0;right:0;margin:0 auto;width:300px;max-width:200px",
             [200., 0.],
