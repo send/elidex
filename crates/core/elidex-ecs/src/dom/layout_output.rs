@@ -42,12 +42,6 @@ impl InlineBorderBoxes<'_> {
             InlineLines::Multiple(rects) => &rects.0,
         }
     }
-
-    /// Bounds for the broad phase of inline hit testing.
-    #[must_use]
-    pub fn bounds(&self) -> Option<Rect> {
-        self.lines().iter().copied().reduce(|a, b| a.union(&b))
-    }
 }
 
 impl EcsDom {
@@ -55,9 +49,10 @@ impl EcsDom {
     #[must_use]
     pub fn inline_border_boxes(&self, entity: Entity) -> Option<InlineBorderBoxes<'_>> {
         let inline = self.output::<NonAtomicInlineBox>(entity)?;
-        let lines = match inline.single {
-            Some(rect) => InlineLines::Single(rect),
-            None => InlineLines::Multiple(self.output::<InlineClientRects>(entity)?),
+        let lines = if inline.multiple {
+            InlineLines::Multiple(self.output::<InlineClientRects>(entity)?)
+        } else {
+            InlineLines::Single(inline.bounds)
         };
         Some(InlineBorderBoxes {
             lines,
@@ -529,7 +524,9 @@ mod tests {
         dom.put_output(
             node,
             NonAtomicInlineBox {
-                single: Some(first),
+                bounds: first,
+                multiple: false,
+                in_flow: true,
                 layout_generation: 3,
             },
             Definitive,
@@ -538,7 +535,9 @@ mod tests {
         dom.put_output(
             node,
             NonAtomicInlineBox {
-                single: None,
+                bounds: first.union(&empty),
+                multiple: true,
+                in_flow: true,
                 layout_generation: 3,
             },
             Definitive,
@@ -554,7 +553,9 @@ mod tests {
         dom.put_output(
             node,
             NonAtomicInlineBox {
-                single: None,
+                bounds: first.union(&empty),
+                multiple: true,
+                in_flow: true,
                 layout_generation: 4,
             },
             Definitive,

@@ -18,9 +18,12 @@ use hecs::Entity;
 /// Line geometry follows the flow independently of the legacy text origin.
 #[derive(Clone, Copy, Debug)]
 pub struct NonAtomicInlineBox {
-    /// A single line is stored here without an allocation. Multiple lines
-    /// use the same InlineClientRects component as CSSOM View.
-    pub single: Option<elidex_plugin::Rect>,
+    /// Union of the line rectangles. For a single line this is the line itself.
+    pub bounds: elidex_plugin::Rect,
+    /// Multiple lines share the InlineClientRects component with CSSOM View.
+    pub multiple: bool,
+    /// Whether the box moves with a stored flow when margins collapse.
+    pub in_flow: bool,
     /// Page owning the line geometry.
     pub layout_generation: u32,
 }

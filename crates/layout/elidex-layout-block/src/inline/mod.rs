@@ -512,6 +512,7 @@ pub(crate) fn layout_styled_context(
         }
     }
 
+    packer.mark_flow_boxes();
     pack::assign_inline_layout_boxes(
         dom,
         &mut packer.entity_bounds,

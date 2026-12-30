@@ -654,7 +654,9 @@ fn inline_hits_follow_the_lines_outside_the_original_layout_box() {
     dom.put_output(
         span,
         NonAtomicInlineBox {
-            single: Some(first),
+            bounds: first,
+            multiple: false,
+            in_flow: true,
             layout_generation: 1,
         },
         placed,
@@ -664,7 +666,9 @@ fn inline_hits_follow_the_lines_outside_the_original_layout_box() {
     dom.put_output(
         span,
         NonAtomicInlineBox {
-            single: None,
+            bounds: first.union(&second),
+            multiple: true,
+            in_flow: true,
             layout_generation: 1,
         },
         placed,

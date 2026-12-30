@@ -60,7 +60,9 @@ fn overlapping_lines_interleave_backgrounds_with_text_inside_opacity() {
     dom.put_output(
         span,
         NonAtomicInlineBox {
-            single: None,
+            bounds: lines[0].union(&lines[1]),
+            multiple: true,
+            in_flow: true,
             layout_generation: 0,
         },
         placed,

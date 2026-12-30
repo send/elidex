@@ -15,7 +15,9 @@ fn inline_client_metrics_are_zero() {
         assert!(d.put_output(
             span,
             elidex_ecs::NonAtomicInlineBox {
-                single: Some(lb.border_box()),
+                bounds: lb.border_box(),
+                multiple: false,
+                in_flow: true,
                 layout_generation: 0
             },
             elidex_ecs::Placement::Definitive

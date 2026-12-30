@@ -68,17 +68,23 @@ fn shift_descendants_inner(
                 lb.content.origin += delta;
             }
         }
-        // A line moves with its flow even when margin collapse keeps the
-        // non-block LayoutBox in place as an origin for legacy text.
-        if let Some(mut boxes) = dom.output_mut::<elidex_ecs::NonAtomicInlineBox>(child, placement)
+        // Only stored lines move independently of the legacy text origin.
+        let shift_lines = if let Some(mut boxes) =
+            dom.output_mut::<elidex_ecs::NonAtomicInlineBox>(child, placement)
         {
-            if let Some(single) = &mut boxes.single {
-                single.origin += delta;
+            let moves = !skip_shift || boxes.in_flow;
+            if moves {
+                boxes.bounds.origin += delta;
             }
-        }
-        if let Some(mut rects) = dom.output_mut::<InlineClientRects>(child, placement) {
-            for rect in &mut rects.0 {
-                rect.origin += delta;
+            moves && boxes.multiple
+        } else {
+            !skip_shift
+        };
+        if shift_lines {
+            if let Some(mut rects) = dom.output_mut::<InlineClientRects>(child, placement) {
+                for rect in &mut rects.0 {
+                    rect.origin += delta;
+                }
             }
         }
         // A probe writes none of the output below.

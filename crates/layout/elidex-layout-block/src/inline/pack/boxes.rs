@@ -32,6 +32,7 @@ pub struct InlineLineRect {
 #[derive(Default)]
 pub(in crate::inline) struct EntityBounds {
     pub(super) line_rects: Vec<InlineLineRect>,
+    in_flow: bool,
 }
 
 impl EntityBounds {
@@ -150,14 +151,17 @@ pub(in crate::inline) fn assign_inline_layout_boxes(
             first_baseline: None,
             layout_generation,
         };
-        let single = (bounds.line_rects.len() == 1).then(|| lb.border_box());
+        // logical_rect folded the aligned lines after fitting and fragmentation.
+        let line_bounds = lb.content;
         if !keep_layout {
             dom.put_output(*entity, lb, placement);
         }
         dom.put_output(
             *entity,
             elidex_ecs::NonAtomicInlineBox {
-                single,
+                bounds: line_bounds,
+                multiple: bounds.line_rects.len() > 1,
+                in_flow: bounds.in_flow,
                 layout_generation,
             },
             placement,
@@ -198,6 +202,20 @@ pub(in crate::inline) fn assign_inline_layout_boxes(
 }
 
 impl super::LinePacker {
+    /// A box start alone must not switch a legacy text run to persisted paint.
+    /// Decide after cutting off the suffix and before publishing any boxes.
+    pub(in crate::inline) fn mark_flow_boxes(&mut self) {
+        self.flow_lines
+            .retain(|_, lines| lines.iter().any(|(_, line)| !line.runs.is_empty()));
+        for (_, line) in self.flow_lines.values().flatten() {
+            for start in &line.boxes {
+                if let Some(bounds) = self.entity_bounds.get_mut(&start.element) {
+                    bounds.in_flow = true;
+                }
+            }
+        }
+    }
+
     /// Commit this line's inline-element rectangles into `entity_bounds` in PAINTED
     /// coordinates, merged to one box fragment per line per element.
     ///
@@ -283,6 +301,7 @@ mod tests {
     #[test]
     fn fragment_keeps_only_the_first_of_two_lines_at_the_same_offset() {
         let mut bounds = EntityBounds {
+            in_flow: false,
             line_rects: vec![
                 InlineLineRect {
                     ordinal: 0,

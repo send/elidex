@@ -561,7 +561,9 @@ fn a_reordered_line_skips_the_logical_background_only_on_that_line() {
     dom.put_output(
         mark,
         NonAtomicInlineBox {
-            single: None,
+            bounds: rects[0].union(&rects[1]),
+            multiple: true,
+            in_flow: true,
             layout_generation: 0,
         },
         placed,

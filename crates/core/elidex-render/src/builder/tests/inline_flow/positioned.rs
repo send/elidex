@@ -281,6 +281,15 @@ fn margin_text(fonts: &elidex_text::FontDatabase, margin: f32, anchor: Anchor) -
     let lb = elidex_layout_block::block::layout_block(&mut dom, parent, 800., Point::ZERO, fonts);
     assert!((lb.margin.top - 2. * margin).abs() < 0.01);
     assert!(dom.output::<InlineFlow>(a).is_none());
+    if matches!(anchor, Anchor::Direct) && margin > 0. {
+        let area = dom.output::<LayoutBox>(span).unwrap().border_box();
+        let at =
+            |y| elidex_layout::hit_test(&dom, Point::new(area.center().x, y)).map(|hit| hit.entity);
+        // The lower strip still belongs to the span. A shift up by the
+        // collapsed margin would give it the strip above its top instead.
+        assert_eq!(at(area.bottom() - 1.), Some(span));
+        assert_ne!(at(area.origin.y - 1.), Some(span));
+    }
     let dl = build_display_list(&dom, fonts);
     assert!(!dl
         .0
@@ -464,6 +473,30 @@ fn background_free_long_text() {
             if sample > 0 {
                 println!("inline-ns {siblings} {elapsed}");
             }
+        }
+
+        if siblings == 1 {
+            time_misses(&dom, children[0]);
+        }
+    }
+}
+
+fn time_misses(dom: &EcsDom, span: Entity) {
+    use std::hint::black_box;
+    let area = dom.output::<LayoutBox>(span).unwrap().border_box();
+    let outside = Point::new(area.right() + 1., area.center().y);
+    assert_ne!(
+        elidex_layout::hit_test(dom, outside).map(|hit| hit.entity),
+        Some(span)
+    );
+    for sample in 0..8 {
+        let start = std::time::Instant::now();
+        for _ in 0..10_000 {
+            let _ = black_box(elidex_layout::hit_test(dom, black_box(outside)));
+        }
+        let elapsed = start.elapsed().as_nanos();
+        if sample > 0 {
+            println!("inline-ns miss {elapsed}");
         }
     }
 }
