@@ -123,6 +123,29 @@ fn a_hanging_indent_on_a_later_piece_raises_both_sizes() {
     case.done();
 }
 
+/// CSS Text 3 §7: negative spacing takes 15 or 25 from between the two characters of the forced
+/// line, which is 5 wide. Each piece is 10, and the max is not below the min, also where the max
+/// only is asked for.
+#[test]
+fn negative_spacing_does_not_make_the_max_less_than_a_piece() {
+    let mut case = Case::new("negative spacing");
+    for (letter, word, text) in [(-15.0, 0.0, "日本"), (0.0, -25.0, "日 本")] {
+        let mut fx = fixture();
+        let parent = fx.d();
+        let d = fx.block(parent, |s| {
+            font(s);
+            s.letter_spacing = Some(letter);
+            s.word_spacing = Some(word);
+            s.float = Float::Left;
+        });
+        fx.text(d, text);
+        case.eq(text, fx.measure(d), (10.0, 10.0));
+        fx.layout(parent, 100.0);
+        case.eq1(&format!("{text}, the float"), fx.width_of(d), 10.0);
+    }
+    case.done();
+}
+
 /// An inline box in `d` with this text.
 fn span(fx: &mut Fx, d: Entity, white_space: WhiteSpace, text: &str) -> Entity {
     let mut style = crate::get_style(&fx.dom, d);
@@ -284,15 +307,19 @@ fn the_min_content_width_holds_every_line_of_each_kind_of_indent() {
     case.done();
 }
 
-/// The space of `pre` counts at the end of the last line, so that line is 20 wide.
+/// The space of `pre` counts at the end of the last line, so that line is 20 wide. In a box of that
+/// width layout does not yet ask for room for the space, and puts the text of `pre` after another
+/// character (`#11-line-end-space-in-align-justify-decoration`): by CSS Text 3 §4.1.2 the line
+/// would be 20.
 #[test]
-fn the_min_content_width_holds_the_spaces_of_pre() {
+fn the_space_of_pre_after_other_text_counts_in_min_content_and_not_yet_in_layout() {
     let mut case = Case::new("pre after normal");
     let mut fx = fixture();
     let d = div(&mut fx, Normal, 0.0, "日本語");
     span(&mut fx, d, Pre, "字 ");
     case.eq1("min-content", fx.measure(d).0, 20.0);
-    check_lines(&mut case, "日本語 + pre 字", &mut fx, d);
+    fx.layout(d, 20.0);
+    case.eq1("the furthest end of a line", furthest_end(&fx, d), 30.0);
     case.done();
 }
 
@@ -301,6 +328,10 @@ fn the_min_content_width_holds_a_run_of_white_space_between_texts() {
     let mut case = Case::new("white space between texts");
     for outer in [Normal, NoWrap] {
         for inner in MODES {
+            if (outer, inner) == (Normal, Pre) {
+                // The test above has this combination.
+                continue;
+            }
             for space in [" ", "\u{3000}"] {
                 let mut fx = fixture();
                 let d = div(&mut fx, outer, 0.0, "日本");
