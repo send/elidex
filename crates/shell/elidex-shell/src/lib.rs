@@ -257,7 +257,7 @@ pub struct PipelineResult {
     pub session: SessionCore,
     /// The JavaScript runtime (S5-6b flip: boa `JsRuntime` → VM `ElidexJsEngine`).
     pub runtime: ElidexJsEngine,
-    /// The font database (shared across navigations to avoid re-scanning).
+    /// Document shaping handle backed by shared font resources.
     pub font_db: Arc<FontDatabase>,
     /// The URL of the current page, if loaded from a URL.
     pub url: Option<url::Url>,

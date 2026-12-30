@@ -1,5 +1,8 @@
 //! Text shaping via [`rustybuzz`] (HarfBuzz-compatible OpenType shaping).
 
+mod memo;
+pub(crate) use memo::{Memo, SelectedFace};
+
 use crate::database::{pixel_scale, FontDatabase};
 
 /// A single shaped glyph with positioning information.
@@ -101,18 +104,20 @@ fn shape_with_options(
     text: &str,
     vertical: bool,
 ) -> Option<ShapedText> {
-    let mut face = db.face(font_id)?.clone();
-    shape_span(&mut face, font_size, text, vertical, None)
+    SelectedFace::new(db, font_id, text.len(), 1)?.shape(font_size, text, vertical, None)
 }
 
 /// Face boundaries must not reset segment direction or joining context.
-pub(crate) fn shape_span(
-    face: &mut rustybuzz::Face<'_>,
-    font_size: f32,
-    text: &str,
-    vertical: bool,
-    context: Option<(rustybuzz::Direction, &str, &str)>,
-) -> Option<ShapedText> {
+fn shape_span(face: &mut rustybuzz::Face<'_>, key: memo::Key<'_>) -> Option<ShapedText> {
+    // The selected face already resolves the font ID.
+    let memo::Key {
+        id: _,
+        size,
+        text,
+        vertical,
+        context,
+    } = key;
+    let font_size = f32::from_bits(size);
     // Clamp font_size to valid range: non-negative, finite, within u16 ppem range.
     // NaN.is_finite() is false, so this also handles NaN inputs.
     if !font_size.is_finite() || font_size < 0.0 {

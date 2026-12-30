@@ -181,7 +181,7 @@ pub(super) fn build_test_content_state_with_storage(
     let pipeline = crate::build_pipeline_interactive_shared(
         html,
         Some(url),
-        std::sync::Arc::clone(elidex_text::FontDatabase::system()),
+        elidex_text::FontDatabase::system(),
         crate::DocumentInput::for_test(nh),
         std::sync::Arc::new(crate::create_css_property_registry()),
         None,
@@ -532,7 +532,7 @@ pub(super) fn build_main_document(
     let pipeline = crate::build_pipeline_from_loaded(
         synth_loaded(html, "https://example.com/"),
         std::rc::Rc::new(nh),
-        std::sync::Arc::clone(elidex_text::FontDatabase::system()),
+        elidex_text::FontDatabase::system(),
         Some(jar),
         None,
         elidex_plugin::Size::new(

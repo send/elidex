@@ -421,7 +421,7 @@ pub(in crate::content) fn handle_navigate<P: FnOnce() -> crate::PipelineResult>(
                 },
                 failure.unwrap_or(LoadFailure::NoResponse),
                 url.host_str(),
-                pipeline.font_db.clone(),
+                &pipeline.font_db,
                 input,
                 pipeline.registry.clone(),
                 pipeline.cookie_jar.clone(),

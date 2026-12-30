@@ -279,3 +279,47 @@ fn a_last_resort_font_is_not_a_fallback_match() {
     let shaped = shape_runs(&only, &params(), "ก", ShapeAxis::Horizontal).unwrap();
     assert_eq!(shaped.runs[0].glyphs[0].glyph_id, 3);
 }
+
+#[test]
+fn repeated_runs_keep_local_clusters_and_unspaced_advances() {
+    let db = FontDatabase::from_fixtures(&[LATIN, KANA], "Straße Å");
+    let owner = db.for_document();
+    let bits = |g: &ShapedGlyph| {
+        (
+            g.glyph_id,
+            g.cluster,
+            [g.x_advance, g.y_advance, g.x_offset, g.y_offset].map(f32::to_bits),
+        )
+    };
+    for text in ["A漢A", "A A", "漢", "A\u{e000}", "אA", ""] {
+        for axis in [
+            ShapeAxis::Horizontal,
+            ShapeAxis::Sideways,
+            ShapeAxis::Upright,
+        ] {
+            for spacing in [0., 1.25, -0.5] {
+                let p = TextMeasureParams {
+                    letter_spacing: spacing,
+                    word_spacing: spacing,
+                    ..params()
+                };
+                let expected = shape_runs(&db, &p, text, axis).unwrap();
+                for _ in 0..2 {
+                    let got = shape_runs(&owner, &p, text, axis).unwrap();
+                    assert_eq!(got.first_face, expected.first_face);
+                    assert_eq!(
+                        got.total_advance.to_bits(),
+                        expected.total_advance.to_bits()
+                    );
+                    assert_eq!(got.runs.len(), expected.runs.len());
+                    for (a, b) in got.runs.iter().zip(&expected.runs) {
+                        assert_eq!(a.range, b.range);
+                        assert_eq!(a.font_id, b.font_id);
+                        assert!(a.glyphs.iter().map(bits).eq(b.glyphs.iter().map(bits)));
+                    }
+                }
+            }
+        }
+    }
+    assert!(owner.shaping_hits() > 0);
+}

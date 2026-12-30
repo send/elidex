@@ -51,7 +51,7 @@ pub(super) fn app_at(html: &str, url: url::Url) -> App {
     let pipeline = crate::build_pipeline_interactive_shared(
         html,
         Some(url),
-        std::sync::Arc::clone(elidex_text::FontDatabase::system()),
+        elidex_text::FontDatabase::system(),
         crate::DocumentInput::offline(),
         std::sync::Arc::new(crate::create_css_property_registry()),
         None,
