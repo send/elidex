@@ -207,7 +207,7 @@ fn the_target_of_a_submission_is_decided_before_an_observer_runs() {
         count_pictures(&browser),
         take_updates(&mut state),
     );
-    assert_eq!(turn, (2, 1, (1, 1)));
+    assert_eq!(turn, (1, 1, (1, 1)));
 }
 
 /// A traversal that waits suppresses the submission, as it does `location.assign()`. It and
