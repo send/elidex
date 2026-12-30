@@ -324,7 +324,9 @@ impl VmInner {
         mut reply: Option<(Route, Option<bytes::Bytes>)>,
     ) -> Result<(), VmError> {
         // Host input may change the bytes or response metadata without a state transition.
-        self.xhr.get(id).text = None;
+        let row = self.xhr.get(id);
+        row.text = None;
+        let serial = row.serial;
         let mut vm = self.push_temp_root(JsValue::Object(id));
         while let Some((action, next)) = step.take() {
             match action {
@@ -364,7 +366,6 @@ impl VmInner {
                 Action::Reschedule => {
                     vm.cancel_xhr_timer(id, None);
                     let row = &vm.xhr.rows[&id];
-                    let serial = row.serial;
                     let timers: Vec<_> = row.machine.timers().collect();
                     for timer in timers {
                         vm.schedule_xhr(
@@ -380,7 +381,11 @@ impl VmInner {
                 }
                 Action::Capacity => vm.write_to_console("XMLHttpRequest capacity exceeded"),
             }
-            step = vm.xhr.get(id).machine.resume(next);
+            // A listener can retire the wrapper before dispatch returns.
+            let Some(row) = vm.xhr.rows.get_mut(&id).filter(|row| row.serial == serial) else {
+                break;
+            };
+            step = row.machine.resume(next);
         }
         Ok(())
     }

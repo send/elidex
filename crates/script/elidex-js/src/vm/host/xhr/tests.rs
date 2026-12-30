@@ -42,6 +42,39 @@ fn check(vm: &mut Vm, expr: &str) {
 }
 
 #[test]
+fn listener_retires_xhr_during_dispatch() {
+    for replace in [false, true] {
+        let (mut vm, route) = started("GET");
+        let retire = vm.inner.create_native_function("retire", |ctx, _, args| {
+            let registry = &mut ctx.vm.xhr;
+            let id = *registry.rows.keys().next().unwrap();
+            registry.clear_document();
+            if args.first() == Some(&JsValue::Boolean(true)) {
+                // Model reuse of the object slot by a different wrapper.
+                registry.serial += 1;
+                registry.rows.insert(
+                    id,
+                    super::Instance {
+                        serial: registry.serial,
+                        ..Default::default()
+                    },
+                );
+            }
+            Ok(JsValue::Undefined)
+        });
+        vm.set_global("retire", JsValue::Object(retire));
+        vm.eval(&format!(
+            "x.onreadystatechange = () => {{ events.push('state'); retire({replace}); }};"
+        ))
+        .unwrap();
+        vm.inner.receive_xhr(route, None);
+        vm.inner.settle_tasks_and_reactions();
+        check(&mut vm, "events.join() === 'state'");
+        assert_eq!(vm.inner.xhr.rows.len(), usize::from(replace));
+    }
+}
+
+#[test]
 fn done_before_close_does_not_release_the_reader() {
     let (mut vm, route) = started("GET");
     vm.inner.receive_xhr(route, Some(reply(Some(b"payload"))));
