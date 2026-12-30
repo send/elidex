@@ -104,6 +104,9 @@ pub(crate) struct Parser<'a> {
     /// whether each literal covers a pattern. Keyed by the literal's node;
     /// only literals with an error occupy space.
     cover_errors: std::collections::BTreeMap<u32, CoverErrors>,
+    /// Private names read as references that no class body read so far
+    /// declares.
+    private_references: Vec<(Atom, Span)>,
     aborted: bool,
     /// Recursion depth counter for stack overflow prevention.
     depth: u32,
@@ -135,6 +138,7 @@ impl<'a> Parser<'a> {
             patterns: Arena::new(),
             labels: Vec::new(),
             cover_errors: std::collections::BTreeMap::new(),
+            private_references: Vec::new(),
             aborted: false,
             depth: 0,
         };
@@ -197,6 +201,19 @@ impl<'a> Parser<'a> {
                     span,
                 );
             }
+        }
+
+        // ECMA-262 §16.1.1, §16.2.1.1: what no enclosing class declared.
+        for (name, span) in std::mem::take(&mut self.private_references) {
+            if self.aborted {
+                break;
+            }
+            let name = self.resolve(name);
+            self.error_at(
+                JsParseErrorKind::UnexpectedToken,
+                format!("Private name '{name}' is not declared in an enclosing class"),
+                span,
+            );
         }
 
         // Move lexer errors into parser errors

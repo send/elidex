@@ -82,6 +82,13 @@ pub(super) fn resolve_url_or_syntax_error(
 // Accessors
 // ---------------------------------------------------------------------------
 
+impl VmInner {
+    /// Whether `id` is the `Location` object.
+    pub(crate) fn is_location(&self, id: ObjectId) -> bool {
+        self.location_instance == Some(id)
+    }
+}
+
 /// Web IDL §3.7.6 and §3.7.7: a member runs only on the Location object, also
 /// before its arguments are converted. A null or undefined receiver is the global
 /// object, which is not a Location.
@@ -91,7 +98,7 @@ fn require_location_receiver(
     member: &str,
 ) -> Result<(), VmError> {
     match this {
-        JsValue::Object(id) if ctx.vm.location_instance == Some(id) => Ok(()),
+        JsValue::Object(id) if ctx.vm.is_location(id) => Ok(()),
         _ => Err(VmError::type_error(format!(
             "Failed to access '{member}' on 'Location': Illegal invocation"
         ))),

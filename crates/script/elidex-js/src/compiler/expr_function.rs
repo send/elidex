@@ -251,8 +251,10 @@ pub(super) enum FunctionCreation {
     /// (§15.7.14) creates it by DefineMethod at step 15.a and applies
     /// MakeConstructor at step 17.
     ClassConstructor {
-        /// The class has no ClassHeritage and has a public instance field, so
-        /// the constructor defines the fields before its parameter prologue.
+        /// The class has no ClassHeritage and has an instance field, public
+        /// or private, or a private instance method or accessor, so the
+        /// constructor adds its instance elements before its parameter
+        /// prologue.
         initializes_fields: bool,
     },
 }

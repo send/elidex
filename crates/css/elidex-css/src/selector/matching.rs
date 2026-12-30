@@ -610,6 +610,96 @@ fn is_disableable_element(entity: Entity, dom: &EcsDom) -> bool {
         .is_ok_and(|t| matches!(t.0.as_str(), "input" | "button" | "textarea" | "select"))
 }
 
+/// A condition on the subject itself that [`match_simple`] tests by equality.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Key<'a> {
+    Id(&'a str),
+    Class(&'a str),
+    Type(&'a str),
+}
+
+impl Selector {
+    /// A condition without which this selector does not match: an ID, else a class, else a
+    /// type that stands directly in the subject compound, whose conditions hold together
+    /// (Selectors 4 §3.1). An argument of a pseudo-class is an alternative, a negation or a
+    /// condition on another element, and gives none. The subject of a selector with `:host`
+    /// or `::slotted()` is not the element of the document loop, so it has none either.
+    pub(crate) fn key(&self) -> Option<Key<'_>> {
+        if self.has_host() || self.has_slotted() {
+            return None;
+        }
+        let strength = |key: &Key<'_>| match key {
+            Key::Id(_) => 0,
+            Key::Class(_) => 1,
+            Key::Type(_) => 2,
+        };
+        self.components
+            .iter()
+            .take_while(|component| !rank::shifts_subject(component))
+            .filter_map(|component| match component {
+                SelectorComponent::Id(id) => Some(Key::Id(id)),
+                SelectorComponent::Class(class) => Some(Key::Class(class)),
+                SelectorComponent::Tag(tag) => Some(Key::Type(tag.html_key())),
+                _ => None,
+            })
+            .min_by_key(strength)
+    }
+}
+
+/// The kinds of [`Key`] that are asked for.
+#[derive(Clone, Copy)]
+pub(crate) struct Kinds {
+    pub(crate) ids: bool,
+    pub(crate) classes: bool,
+    pub(crate) types: bool,
+}
+
+/// Every key of `kinds` that `entity` can satisfy. A word can come more than once. A type is
+/// folded as [`Selector::key`] folds it, so that names which differ in case only are asked
+/// together; which of them match is for [`match_simple`] to say.
+pub(crate) fn visit_keys(
+    entity: Entity,
+    dom: &EcsDom,
+    kinds: Kinds,
+    mut visit: impl FnMut(Key<'_>),
+) {
+    if kinds.types {
+        if let Ok(tag) = dom.world().get::<&TagType>(entity) {
+            let folded = super::types::folded(&tag.0);
+            visit(Key::Type(folded.as_deref().unwrap_or(&tag.0)));
+        }
+    }
+    if !kinds.ids && !kinds.classes {
+        return;
+    }
+    let Ok(attrs) = dom.world().get::<&Attributes>(entity) else {
+        return;
+    };
+    if kinds.ids {
+        if let Some(id) = attrs.get("id").and_then(DomString::as_scalar) {
+            visit(Key::Id(id));
+        }
+    }
+    if !kinds.classes {
+        return;
+    }
+    let Some(class) = attrs.get("class") else {
+        return;
+    };
+    if let Some(class) = class.as_scalar() {
+        class
+            .split_ascii_whitespace()
+            .for_each(|word| visit(Key::Class(word)));
+    } else {
+        // An unpaired surrogate equals no selector, but the other words can.
+        for word in class.ascii_whitespace_tokens() {
+            if let Some(word) = word.as_scalar() {
+                visit(Key::Class(word));
+            }
+        }
+    }
+}
+
 fn has_word(value: &DomString, word: &str) -> bool {
     if let Some(s) = value.as_scalar() {
         return s.split_ascii_whitespace().any(|part| part == word);

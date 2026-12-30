@@ -128,67 +128,52 @@ fn assignment_forms_are_stack_balanced() {
 
 // ── Regressions found by the pre-push review ─────────────────────────
 
-/// No store to a private name is compilable until Slice 5
-/// (`#11-vm-class-private-fields`) gives `#x` a store opcode, so **every** form
-/// must raise a loud error — never a panic, never a silently-lost write.
-///
-/// The two original failure modes are different, which is why the guard is not
-/// per-form: the *logical* ops reached `compound_op_to_opcode`'s `unreachable!`
-/// and aborted the process, while the *plain* and *compound* ops emitted a store
-/// that fell to an `Op::Pop` tail — discarding the write and leaving the
-/// **object** as the expression's value (`return A.#x += 5` evaluated to `A`).
+/// Every assignment form stores to a private field, on an instance and on a
+/// static receiver, and gives the stored value.
 #[test]
-fn private_name_assign_is_rejected_not_a_panic_and_not_silent() {
-    for op in [
-        "=", "+=", "-=", "*=", "/=", "%=", "**=", "&=", "|=", "^=", "<<=", ">>=", ">>>=", "||=",
-        "&&=", "??=",
+fn private_name_assign_stores_and_gives_the_value() {
+    for (op, value) in [
+        ("=", "1"),
+        ("+=", "1"),
+        ("-=", "-1"),
+        ("*=", "0"),
+        ("/=", "0"),
+        ("%=", "0"),
+        ("**=", "0"),
+        ("&=", "0"),
+        ("|=", "1"),
+        ("^=", "1"),
+        ("<<=", "0"),
+        (">>=", "0"),
+        (">>>=", "0"),
+        ("||=", "1"),
+        ("&&=", "0"),
+        ("??=", "0"),
     ] {
-        eval_throws(&format!(
-            "class C{{#x=0; m(){{ this.#x {op} 1 }}}}; new C().m()"
-        ));
-        // A static receiver (`A.#x`) reaches the same store path as `this.#x`.
-        eval_throws(&format!(
-            "class A{{ static #x=0; static m(){{ A.#x {op} 1 }} }} A.m()"
-        ));
-        // The silent loss was observable without reading the field back, because
-        // the expression's value was the object rather than the stored value.
-        eval_throws(&format!(
-            "class A{{ static #x=0; static m(){{ return A.#x {op} 1 }} }} A.m()"
-        ));
+        let expected = format!("{value},{value}");
+        for source in [
+            format!(
+                "class C{{#x=0; m(){{ const v = (this.#x {op} 1); return v + ',' + this.#x }}}}; \
+                 new C().m()"
+            ),
+            format!(
+                "class A{{ static #x=0; static m(){{ const v = (A.#x {op} 1); return v + ',' + A.#x }} }} \
+                 A.m()"
+            ),
+        ] {
+            assert_eq!(eval_string(&source), expected, "{source}");
+        }
     }
 }
 
-/// The rejection must be **scoped** (umbrella I-1; the umbrella's decision 5
-/// picks a runtime throw for unimplemented expressions).  A `CompileError` is loud but not
-/// scoped: it yields no bytecode for the whole script, so one unsupported store
-/// anywhere would take every unrelated statement in the file down with it —
-/// strictly worse than the pre-slice behaviour for `=` and `+=`, which at least
-/// let the rest of the script run.  `Op::ThrowTypeError` keeps it local.
 #[test]
-fn private_name_assign_throws_at_runtime_not_at_compile_time() {
-    // Unrelated statements still run, and the script's value is unaffected — the
-    // unsupported store only matters if control actually reaches it.
-    assert_eq!(
-        eval_number("class C{#x=0; m(){ this.#x = 1 }}; 42"),
-        42.0,
-        "an uncalled private store must not fail the whole script"
-    );
-    // It is an ordinary catchable TypeError, not a compile abort.
-    assert_eq!(
-        eval_string(
-            "class C{#x=0; m(){ this.#x += 1 }}; \
-             var r='no throw'; try { new C().m() } catch (e) { r = e.name } r"
-        ),
-        "TypeError"
-    );
-    // And the statements after the catch still execute.
-    assert_eq!(
-        eval_number(
-            "class C{#x=0; m(){ this.#x ??= 1 }}; \
-             var n=0; try { new C().m() } catch (e) { n=1 } n+41"
-        ),
-        42.0
-    );
+fn private_name_assign_gives_the_stored_value() {
+    for store in ["this.#x = 1", "this.#x += 1", "this.#y ??= 1"] {
+        let source = format!(
+            "class C{{#x=0; #y; m(){{ {store}; return this.#x + (this.#y || 0) }}}}; new C().m()"
+        );
+        assert_eq!(eval_number(&source), 1.0, "{source}");
+    }
 }
 
 /// `??=` must not leave a stray beneath its result.  `JumpIfNotNullish` peeks
@@ -372,26 +357,26 @@ fn identifier_logical_assign_semantics() {
 /// iterable does not.
 #[test]
 fn forin_of_heads_share_the_assignment_admissibility_gate() {
-    for src in [
-        "class C{#x=0; m(){ for (this.#x of [1]) {} }}; new C().m()",
-        "class B{}; class D extends B{ m(){ for (super.x of [1]) {} } }; new D().m()",
-    ] {
-        eval_throws(src);
-    }
+    eval_throws("class B{}; class D extends B{ m(){ for (super.x of [1]) {} } }; new D().m()");
     assert_eq!(eval_number("var o={}; for (o.p of []) {} 42"), 42.0);
     assert_eq!(eval_number("var o={}; for (o.p in {}) {} 42"), 42.0);
     // Scoped: an unlowerable head elsewhere does not stop unrelated statements.
     assert_eq!(
-        eval_number("class C{#x=0; m(){ for (this.#x of [1]) {} }} 42"),
+        eval_number("class B{}; class D extends B{ m(){ for (super.x of [1]) {} } } 42"),
         42.0
     );
     // The diagnosis matches the assignment forms for the targets the gate names.
     assert_eq!(
         eval_string(
-            "class C{#x=0; m(){ for (this.#x of [1]) {} }}; \
-             var r=''; try { new C().m() } catch (e) { r = e.message } r"
+            "class B{}; class D extends B{ m(){ for (super.x of [1]) {} } }; \
+             var r=''; try { new D().m() } catch (e) { r = e.message } r"
         ),
-        "assignment to a private name is not yet supported"
+        "assignment to a super property is not yet supported"
+    );
+    // A private head stores.
+    assert_eq!(
+        eval_number("class C{#x=0; m(){ for (this.#x of [1]) {} return this.#x }}; new C().m()"),
+        1.0
     );
     // An identifier head still works — the gate did not widen.
     assert_eq!(eval_number("var x=0; for (x of [7]) {} x"), 7.0);
@@ -493,10 +478,6 @@ fn unsupported_member_targets_are_rejected_by_shape_not_by_lowering() {
         eval_throws(&in_class(&format!("super.x {op} 1")));
         eval_throws(&in_class(&format!("super['x'] {op} 1")));
         eval_throws(&in_class(&format!("super[k()] {op} 1")));
-        // Private names.
-        eval_throws(&format!(
-            "class C{{#x=0; m(){{ this.#x {op} 1 }}}}; new C().m()"
-        ));
     }
 
     // The throw precedes operand evaluation: neither the key expression nor the
@@ -524,7 +505,7 @@ fn unsupported_member_targets_are_rejected_by_shape_not_by_lowering() {
 /// set of targets, so they share `unsupported_member_target` rather than
 /// re-deciding admissibility.
 ///
-/// Before they did: `this.#x++` emitted only the base, so the update was
+/// Before they did: a private update emitted only the base, so it was
 /// silently lost and the expression evaluated to the **object** — the exact mode
 /// the gate exists to ban, still live one file away after the assignment forms
 /// were fixed. `super.x++` lowered its base to `Op::PushUndefined` and gave the
@@ -532,7 +513,7 @@ fn unsupported_member_targets_are_rejected_by_shape_not_by_lowering() {
 #[test]
 fn update_expressions_share_the_assignment_admissibility_gate() {
     for form in ["{t}++", "++{t}", "{t}--", "--{t}"] {
-        for target in ["this.#x", "super.x", "super['x']", "super[k()]"] {
+        for target in ["super.x", "super['x']", "super[k()]"] {
             let expr = form.replace("{t}", target);
             eval_throws(&format!(
                 "function k(){{return 'x'}} class B{{}} \
@@ -540,12 +521,11 @@ fn update_expressions_share_the_assignment_admissibility_gate() {
             ));
         }
     }
-    // Parenthesized and call targets took the outer `else`, which compiled the
-    // operand for side effects and emitted no update at all.
-    eval_throws("var x = 1; (x)++");
-    eval_throws("var a = [1]; (a[0])++");
     // The rejection stays scoped — an unreachable one does not fail the script.
-    assert_eq!(eval_number("class C{#x=0; m(){ this.#x++ }}; 42"), 42.0);
+    assert_eq!(
+        eval_number("class B{}; class D extends B{ m(){ super.x++ }}; 42"),
+        42.0
+    );
 }
 
 /// §13.5.1.2: after key conversion, Delete removes a present dense slot.

@@ -49,11 +49,11 @@ fn has_tag_selector(rule: &elidex_css::CssRule, tag: &str) -> bool {
 }
 
 fn find_rule_for_tag(ss: &Stylesheet, tag: &str) -> bool {
-    ss.rules.iter().any(|r| has_tag_selector(r, tag))
+    ss.rules().iter().any(|r| has_tag_selector(r, tag))
 }
 
 fn find_decl_in_rules(ss: &Stylesheet, tag: &str, prop: &str) -> Option<CssValue> {
-    ss.rules
+    ss.rules()
         .iter()
         .filter(|r| has_tag_selector(r, tag))
         .flat_map(|r| &r.declarations)
@@ -108,7 +108,7 @@ fn legacy_ua_center_block_center() {
 #[test]
 fn legacy_ua_parses_without_error() {
     let ss = legacy_ua_stylesheet();
-    assert!(!ss.rules.is_empty());
+    assert!(!ss.rules().is_empty());
     assert_eq!(ss.origin, Origin::UserAgent);
 }
 

@@ -3,13 +3,18 @@
 //! All visitor functions take `(&Program, &mut ScopeState)` separately,
 //! allowing shared borrows on AST nodes while mutating scope state.
 
+use hashbrown::HashMap;
+
 use crate::arena::NodeId;
 #[allow(clippy::wildcard_imports)]
 // AST module exports 50+ node types used pervasively in scope analysis.
 use crate::ast::*;
+use crate::atom::Atom;
 use crate::span::Span;
 
-use super::{BindingKind, ScopeKind, ScopePart, ScopeState};
+use super::{
+    binding_scope, private_key, BindingKind, PrivateKind, ScopeKind, ScopePart, ScopeState,
+};
 
 /// Visit a statement for scope analysis.
 #[allow(clippy::too_many_lines)]
@@ -293,10 +298,12 @@ pub(super) fn visit_expr(prog: &Program, state: &mut ScopeState, expr_id: NodeId
         | ExprKind::Update { argument, .. }
         | ExprKind::Await(argument)
         | ExprKind::Spread(argument)
-        | ExprKind::Paren(argument)
-        | ExprKind::PrivateIn {
-            right: argument, ..
-        } => visit_expr(prog, state, *argument),
+        | ExprKind::Paren(argument) => visit_expr(prog, state, *argument),
+
+        ExprKind::PrivateIn { name, right } => {
+            visit_private_reference(prog, state, *name, false);
+            visit_expr(prog, state, *right);
+        }
 
         ExprKind::Yield { argument, .. } => {
             if let Some(a) = argument {
@@ -347,8 +354,12 @@ pub(super) fn visit_expr(prog: &Program, state: &mut ScopeState, expr_id: NodeId
             object, property, ..
         } => {
             visit_expr(prog, state, *object);
-            if let MemberProp::Expression(e) = property {
-                visit_expr(prog, state, *e);
+            match property {
+                MemberProp::Expression(e) => visit_expr(prog, state, *e),
+                MemberProp::PrivateIdentifier(name) => {
+                    visit_private_reference(prog, state, *name, true);
+                }
+                MemberProp::Identifier(_) => {}
             }
         }
 
@@ -409,6 +420,10 @@ pub(super) fn visit_expr(prog: &Program, state: &mut ScopeState, expr_id: NodeId
                             }
                         }
                     }
+                    OptionalChainPart::Member {
+                        property: MemberProp::PrivateIdentifier(name),
+                        ..
+                    } => visit_private_reference(prog, state, *name, true),
                     OptionalChainPart::Member { .. } => {}
                 }
             }
@@ -608,8 +623,108 @@ fn visit_class(prog: &Program, state: &mut ScopeState, class: &Class) {
     if let Some(sc) = class.super_class {
         visit_expr(prog, state, sc);
     }
+    // §15.7.14 step 8.b: the heritage is evaluated with the private names
+    // around the class, so its own scope comes after it.
+    state.push_expression_scope(ScopeKind::ClassBody, true, class.span);
+    bind_private_names(prog, state, class);
     visit_class_body(prog, state, class);
     state.pop_scope();
+    state.pop_scope();
+}
+
+/// Declare the class body's private names (ECMA-262 §15.7.14 steps 5-6), one
+/// binding per spelling, before any element is visited.  Methods and accessors
+/// add the brand of their placement, and a getter and setter pair the binding of
+/// the setter's function.
+fn bind_private_names(prog: &Program, state: &mut ScopeState, class: &Class) {
+    let scope = state.current_scope();
+    // The setters' function names, for the pairs.
+    let mut setters = HashMap::new();
+    for member in &class.body {
+        let Some((name, method)) = member.private_name() else {
+            continue;
+        };
+        let is_static = match member.kind {
+            ClassMemberKind::PrivateField { is_static, .. } => is_static,
+            ClassMemberKind::PrivateMethod {
+                is_static,
+                function_name,
+                kind,
+                ..
+            } => {
+                if kind == MethodKind::Set {
+                    setters.insert(name, function_name);
+                }
+                is_static
+            }
+            _ => continue,
+        };
+        let kind = match method {
+            None => PrivateKind::Field,
+            Some(MethodKind::Get) => PrivateKind::Getter,
+            Some(MethodKind::Set) => PrivateKind::Setter,
+            Some(MethodKind::Method | MethodKind::Constructor) => PrivateKind::Method,
+        };
+        let Some(&index) = state.scopes[scope].binding_index.get(&name) else {
+            let binding = BindingKind::PrivateName { kind, is_static };
+            state.add_binding(prog, scope, name, binding, member.span, false);
+            let key = private_key(&prog.atoms, name, kind, is_static);
+            if !state.scopes[scope].binding_index.contains_key(&key) {
+                let brand = BindingKind::PrivateBrand;
+                state.add_binding(prog, scope, key, brand, member.span, false);
+            }
+            continue;
+        };
+        // The one repetition that the parser accepts (§15.7.1): the other half
+        // of an accessor, with the same `static`.
+        let binding = &mut state.scopes[scope].bindings[index];
+        let BindingKind::PrivateName {
+            kind: first,
+            is_static,
+        } = binding.kind
+        else {
+            continue;
+        };
+        if !matches!(
+            (first, kind),
+            (PrivateKind::Getter, PrivateKind::Setter) | (PrivateKind::Setter, PrivateKind::Getter)
+        ) {
+            continue;
+        }
+        let Some(&setter) = setters.get(&name) else {
+            continue;
+        };
+        binding.kind = BindingKind::PrivateName {
+            kind: PrivateKind::Pair { setter },
+            is_static,
+        };
+        let half = BindingKind::PrivateSetter;
+        state.add_binding(prog, scope, setter, half, member.span, false);
+    }
+}
+
+/// Note a use of a private name, so that the functions between it and the class
+/// body capture what the use loads: the key, and for a member reference
+/// (`member`) the functions of the name too.  `#x in o` loads the key only.  It
+/// reports nothing: the parser has refused every undeclared name (ECMA-262
+/// §15.7.7).
+fn visit_private_reference(prog: &Program, state: &mut ScopeState, name: Atom, member: bool) {
+    let Some(scope) = binding_scope(&state.scopes, name, state.current_scope()) else {
+        return;
+    };
+    let declaring = &state.scopes[scope];
+    let Some(&index) = declaring.binding_index.get(&name) else {
+        return;
+    };
+    let BindingKind::PrivateName { kind, is_static } = declaring.bindings[index].kind else {
+        return;
+    };
+    state.mark_private_captured(scope, private_key(&prog.atoms, name, kind, is_static));
+    if member {
+        for closure in kind.closures(name).into_iter().flatten() {
+            state.mark_private_captured(scope, closure);
+        }
+    }
 }
 
 fn visit_class_body(prog: &Program, state: &mut ScopeState, class: &Class) {
@@ -637,13 +752,13 @@ fn visit_class_body(prog: &Program, state: &mut ScopeState, class: &Class) {
                 ..
             } => {
                 let computed = matches!(key, PropertyKey::Computed(_));
-                visit_field_initializer(prog, state, member.span, *v, computed);
+                visit_field_initializer(prog, state, member.span, *v, computed, None);
             }
             ClassMemberKind::PrivateField {
+                name,
                 value: Some(v),
                 is_static: true,
-                ..
-            } => visit_field_initializer(prog, state, member.span, *v, false),
+            } => visit_field_initializer(prog, state, member.span, *v, false, Some(*name)),
             ClassMemberKind::StaticBlock(stmts) => {
                 // B9: class body is always strict
                 state.push_expression_scope(ScopeKind::StaticBlock, true, member.span);
@@ -659,13 +774,15 @@ fn visit_class_body(prog: &Program, state: &mut ScopeState, class: &Class) {
 }
 
 /// The instance fields' initializers share one function scope, keyed by the
-/// class's span: one function defines all the public fields (ECMA-262 §7.3.33
-/// InitializeInstanceElements step 4), so a class with a public field has the
-/// scope even if none has an initializer.  Its parameters are the computed
-/// keys, in source order.  A private field's initializer is visited for its
-/// early errors.
+/// class's span: one function defines all the fields (ECMA-262 §7.3.33
+/// InitializeInstanceElements step 4), so a class with a field has the scope
+/// even if none has an initializer.  Its parameters are the computed keys, in
+/// source order.  The function reads the name of each private field it
+/// defines, with or without an initializer, although the source has no
+/// reference there.
 fn visit_instance_initializers(prog: &Program, state: &mut ScopeState, class: &Class) {
     let mut public = false;
+    let mut private_names = Vec::new();
     let mut computed_keys = Vec::new();
     let mut values = Vec::new();
     for member in &class.body {
@@ -683,20 +800,26 @@ fn visit_instance_initializers(prog: &Program, state: &mut ScopeState, class: &C
                 values.extend(*value);
             }
             ClassMemberKind::PrivateField {
+                name,
                 value,
                 is_static: false,
-                ..
-            } => values.extend(*value),
+            } => {
+                private_names.push(*name);
+                values.extend(*value);
+            }
             _ => {}
         }
     }
-    if !public && values.is_empty() {
+    if !public && private_names.is_empty() {
         return;
     }
     state.push_expression_scope(ScopeKind::FieldInitializer, true, class.span);
     let scope = state.current_scope();
     for span in computed_keys {
         state.add_param_placeholder(scope, span);
+    }
+    for name in private_names {
+        visit_private_reference(prog, state, name, false);
     }
     for value in values {
         visit_expr(prog, state, value);
@@ -705,18 +828,23 @@ fn visit_instance_initializers(prog: &Program, state: &mut ScopeState, class: &C
 }
 
 /// A static field's initializer: its own function scope, keyed by the
-/// member's span, whose one parameter is the computed key.
+/// member's span, whose one parameter is the computed key.  `private_name` is
+/// the name of a private field, which the function reads to define it.
 fn visit_field_initializer(
     prog: &Program,
     state: &mut ScopeState,
     span: Span,
     value: NodeId<Expr>,
     computed_key: bool,
+    private_name: Option<Atom>,
 ) {
     state.push_expression_scope(ScopeKind::FieldInitializer, true, span);
     if computed_key {
         let scope = state.current_scope();
         state.add_param_placeholder(scope, span);
+    }
+    if let Some(name) = private_name {
+        visit_private_reference(prog, state, name, false);
     }
     visit_expr(prog, state, value);
     state.pop_scope();

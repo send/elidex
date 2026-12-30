@@ -219,7 +219,7 @@ fn newline_tracking() {
 #[test]
 fn private_identifier() {
     let mut out = lex("#field");
-    let field = out.atom("field");
+    let field = out.atom("#field");
     assert_eq!(out.tokens, vec![TokenKind::PrivateIdentifier(field)]);
 }
 
@@ -750,8 +750,8 @@ fn combining_mark_as_first_private_id_char_rejected() {
     match tok.kind {
         TokenKind::PrivateIdentifier(name) => {
             let s = lex.interner.get_utf8(name);
-            assert!(
-                s.is_empty() || !s.starts_with('\u{0301}'),
+            assert_eq!(
+                s, "#",
                 "Combining mark should not be accepted as first char of private identifier"
             );
         }
@@ -762,7 +762,7 @@ fn combining_mark_as_first_private_id_char_rejected() {
 #[test]
 fn unicode_letter_as_first_private_id_char_ok() {
     let mut out = lex("#\u{00E9}");
-    let id = out.atom("\u{00E9}");
+    let id = out.atom("#\u{00E9}");
     assert_eq!(out.tokens, vec![TokenKind::PrivateIdentifier(id)]);
 }
 

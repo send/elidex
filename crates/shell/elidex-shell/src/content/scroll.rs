@@ -411,7 +411,7 @@ mod tests {
     #[test]
     fn removing_the_last_element_scrolls_back() {
         let (mut state, _browser) =
-            build_test_content_state("<div></div><div id=last></div>", PAGE_CSS);
+            build_test_content_state("<div style='visibility:hidden' id=hidden></div><div style='display:none' id=none></div><div id=last></div>", PAGE_CSS);
         run(&mut state, "scrollTo(0, 10000)");
         state.page_changed();
         let max = 1200.0 - state.pipeline.viewport.height;
@@ -419,7 +419,11 @@ mod tests {
         assert!((state.pipeline.scroll_offset().y - max).abs() < f32::EPSILON);
         run(
             &mut state,
-            "window.kept = document.getElementById('last'); kept.remove()",
+            "window.kept = document.getElementById('last');
+             if (kept.getBoundingClientRect().top !== 600 - scrollY || !scrollY) throw Error('viewport');
+             if (document.getElementById('none').getBoundingClientRect().top !== 0) throw Error('no box');
+             if (document.getElementById('hidden').getBoundingClientRect().top !== -scrollY) throw Error('hidden');
+             kept.remove()",
         );
         state.page_changed();
         assert!(state.pipeline.scroll_offset().y.abs() < f32::EPSILON);

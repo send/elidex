@@ -232,6 +232,7 @@ impl Vm {
                 bigints: BigIntPool::new(),
                 objects: Vec::new(),
                 free_objects: Vec::new(),
+                private_elements: Vec::new(),
                 compiled_functions: Vec::new(),
                 scripts: Vec::new(),
                 job_script: None,
