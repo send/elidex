@@ -6,6 +6,7 @@ use elidex_ecs::{
 
 use elidex_script_session::{apply_replace_all_checked, MutationRecord};
 
+use crate::checkedness::reset_checkedness;
 use crate::{is_submit_button, FormControlKind, FormControlState};
 
 /// The outcome of running the form submission algorithm
@@ -488,14 +489,10 @@ pub fn reset_form(dom: &mut EcsDom, form_entity: Entity) -> Vec<MutationRecord> 
             dom.world().get::<&FormControlState>(entity).map(|s| s.kind),
             Ok(FormControlKind::Output)
         );
-        let checked = {
-            let Ok(mut fcs) = dom.world_mut().get::<&mut FormControlState>(entity) else {
-                continue;
-            };
+        if let Ok(mut fcs) = dom.world_mut().get::<&mut FormControlState>(entity) {
             fcs.reset_value();
-            fcs.checked
-        };
-        crate::set_checkedness(dom, entity, checked);
+        }
+        reset_checkedness(dom, entity);
         if is_output {
             records.extend(reset_output_value_mode(dom, entity));
         }
@@ -540,11 +537,15 @@ fn reset_output_value_mode(dom: &mut EcsDom, entity: Entity) -> Vec<MutationReco
 ///
 /// A control outside of `form` that names it in its `form` attribute is missing
 /// (`#11-form-owner-ecs-component`).
-#[must_use]
-pub fn owned_form_descendants(dom: &EcsDom, form: Entity) -> Vec<Entity> {
+fn owned_form_descendants(dom: &EcsDom, form: Entity) -> Vec<Entity> {
     let mut result = Vec::new();
-    walk_form_descendants(dom, form, &mut |c| result.push(c), 0);
-    result.retain(|&control| is_form_owner(dom, control, form));
+    dom.traverse_descendants(form, |node| {
+        let is_control = dom.world().get::<&FormControlState>(node).is_ok();
+        if is_control && is_form_owner(dom, node, form) {
+            result.push(node);
+        }
+        true
+    });
     result
 }
 

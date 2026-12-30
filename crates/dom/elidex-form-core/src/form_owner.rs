@@ -1,6 +1,6 @@
 //! The form owner of a control (HTML §4.10.18.3).
 
-use elidex_ecs::{EcsDom, Entity, MAX_ANCESTOR_DEPTH};
+use elidex_ecs::{EcsDom, Entity};
 use elidex_plugin::DomString;
 
 use crate::FormControlState;
@@ -37,16 +37,30 @@ fn find_form_by_id(dom: &EcsDom, control: Entity, id: DomString) -> Option<Entit
         .filter(|&first| dom.is_html_namespace(first) && dom.has_tag(first, "form"))
 }
 
-/// Find the nearest HTML `<form>` ancestor of an entity.
+/// Find the nearest HTML `<form>` ancestor of an entity. A valid chain of parents
+/// has each entity at most once, so the size of the world ends a corrupt one.
 #[must_use]
 pub fn find_form_ancestor(dom: &EcsDom, entity: Entity) -> Option<Entity> {
-    let mut current = Some(entity);
-    for _ in 0..MAX_ANCESTOR_DEPTH {
-        let e = current?;
-        if dom.is_html_namespace(e) && dom.has_tag(e, "form") {
-            return Some(e);
+    std::iter::successors(Some(entity), |&node| dom.get_parent(node))
+        .take(dom.world().len() as usize)
+        .find(|&node| dom.is_html_namespace(node) && dom.has_tag(node, "form"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use elidex_ecs::Attributes;
+
+    #[test]
+    fn a_form_far_above_is_found() {
+        let mut dom = EcsDom::new();
+        let form = dom.create_element_ownerless_fixture("form", Attributes::default());
+        let mut parent = form;
+        for _ in 0..=elidex_ecs::MAX_ANCESTOR_DEPTH {
+            let child = dom.create_element_ownerless_fixture("div", Attributes::default());
+            assert!(dom.append_child(parent, child));
+            parent = child;
         }
-        current = dom.get_parent(e);
+        assert_eq!(find_form_ancestor(&dom, parent), Some(form));
     }
-    None
 }

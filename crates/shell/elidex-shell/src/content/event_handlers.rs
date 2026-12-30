@@ -94,6 +94,7 @@ pub(super) fn handle_click(state: &mut ContentState, click: &crate::ipc::MouseCl
         if *event_type == "click" {
             // DOM §2.9 *dispatch* finds the activation target before a listener runs.
             control = pressed_control(&state.pipeline.dom, hit_entity);
+            elidex_form::click_dirties_checkedness(&mut state.pipeline.dom, hit_entity);
         }
         let mut event = DispatchEvent::new_composed(*event_type, hit_entity);
         // UI Events §3.5: auxclick is not cancelable.
@@ -955,6 +956,10 @@ pub(super) fn try_route_key_to_iframe(
     }
     true
 }
+
+#[cfg(test)]
+#[path = "check_click_tests.rs"]
+mod check_click_tests;
 
 #[cfg(test)]
 #[path = "key_click_tests.rs"]

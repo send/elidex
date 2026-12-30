@@ -61,22 +61,21 @@ fn other_members(dom: &EcsDom, radio: Entity, name: &DomString) -> Vec<Entity> {
 }
 
 /// Whether the radio button `radio`, whose state is `state`, is suffering from
-/// being missing (HTML §4.10.5.1.16, constraint validation): a member of its
-/// group is required and none is checked. A disabled member counts for both.
+/// being missing: it is required and no member of its group is checked.
+///
+/// By HTML §4.10.5.1.16 a required member makes the others missing too. That
+/// needs the controls of a form owner, the candidates of validation and the entry
+/// list to agree first (`#11-form-owner-ecs-component`).
 pub(crate) fn is_radio_missing(dom: &EcsDom, radio: Entity, state: &FormControlState) -> bool {
-    if state.checked {
-        return false;
-    }
-    let mut required = state.required;
-    for member in other_members(dom, radio, &state.name) {
-        if let Ok(other) = dom.world().get::<&FormControlState>(member) {
-            if other.checked {
-                return false;
-            }
-            required |= other.required;
-        }
-    }
-    required
+    state.required
+        && !state.checked
+        && !other_members(dom, radio, &state.name)
+            .iter()
+            .any(|&member| {
+                dom.world()
+                    .get::<&FormControlState>(member)
+                    .is_ok_and(|other| other.checked)
+            })
 }
 
 #[cfg(test)]
@@ -124,12 +123,12 @@ mod tests {
     }
 
     #[test]
-    fn a_required_member_makes_the_whole_unchecked_group_missing() {
+    fn a_required_member_of_an_unchecked_group_is_missing() {
         let (mut dom, form, _) = two_forms();
         let disabled = radio(&mut dom, form, "g", &["required", "disabled"]);
         let plain = radio(&mut dom, form, "g", &[]);
         assert!(missing(&dom, disabled));
-        assert!(missing(&dom, plain));
+        assert!(!missing(&dom, plain));
     }
 
     #[test]

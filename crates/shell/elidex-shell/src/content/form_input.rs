@@ -49,6 +49,9 @@ pub(super) fn handle_label_click(
 
     set_focus(&mut state.pipeline, target);
 
+    if !already_toggled {
+        elidex_form::click_dirties_checkedness(&mut state.pipeline.dom, target);
+    }
     // Dispatch a synthetic click event on the target control.
     let mut synthetic_click = DispatchEvent::new_composed("click", target);
     synthetic_click.payload = EventPayload::Mouse(MouseEventInit::default());

@@ -30,7 +30,7 @@ Found with `git grep -nP 'ElementState::(CHECKED|INDETERMINATE)' -- crates` and 
 
 ## §2. Coupled invariants
 
-- **A. One answer.** `checked`, `:checked` and `required` say the same. The entry list reads the same component; which controls it takes is `fe1`'s.
+- **A. One answer.** `checked`, `:checked` and the check of a required control say the same. The entry list reads the same component; which controls it takes is `fe1`'s.
 - **B. A read is never late.** `matches()` and `getComputedStyle()` right after a write see it; so does the next frame.
 - **C. At most one radio button of a group is checked** after a write of the checkedness.
 - **E. A page pays only for what it writes.** No match looks for a group; no pass compares all controls for this.

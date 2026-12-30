@@ -190,9 +190,9 @@ impl FormControlKind {
     /// type-specific input subtypes that accept user editing (`number`,
     /// `date`, `datetime-local`, `time`, `week`, `month`).  For
     /// non-applicable kinds (`checkbox`, `radio`, `range`, `color`,
-    /// `file`, `hidden`, button-typed) the attribute does not make the
-    /// control immutable, but it still bars an input from constraint
-    /// validation (`is_constraint_validation_candidate`).
+    /// `file`, `hidden`, button-typed) the attribute exists but has
+    /// no effect — including for the constraint-validation barring
+    /// rule.
     #[must_use]
     pub fn readonly_applies(self) -> bool {
         matches!(
@@ -685,8 +685,9 @@ impl FormControlState {
 
     /// Reset to default value (form reset behavior).
     ///
-    /// Restores `default_value` and the default checkedness, and clears both
-    /// dirty flags.
+    /// Restores `default_value` and clears the dirty value flag. The
+    /// checkedness and its dirty flag are not touched here: a write of them can
+    /// uncheck a radio button group.
     ///
     /// HTML §4.10.5 resets an input's value and checkedness from its
     /// attributes, clears the file list and runs any value sanitization.
@@ -707,8 +708,6 @@ impl FormControlState {
             self.value.clone_from(&self.default_value);
         }
         self.dirty_value = false;
-        self.checked = self.default_checked;
-        self.dirty_checkedness = false;
         self.settle_value();
     }
 

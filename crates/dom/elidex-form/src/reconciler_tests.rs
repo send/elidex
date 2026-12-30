@@ -760,6 +760,21 @@ fn multiple_toggle_does_not_resanitize_non_email() {
     });
 }
 
+#[test]
+fn a_type_of_the_same_state_updates_nothing() {
+    // HTML §4.10.5 attribute change steps 3.2. An update would sanitize the value.
+    let (mut dom, e) = setup("input", &[("type", "text")]);
+    let raw = |dom: &mut EcsDom| {
+        let mut state = dom.world_mut().get::<&mut FormControlState>(e).unwrap();
+        state.value = "a\nb".into();
+    };
+    raw(&mut dom);
+    assert!(dom.set_attribute(e, "type", "TEXT").did_set);
+    with_fcs(&dom, e, |s| assert_eq!(s.value, "a\nb"));
+    assert!(dom.set_attribute(e, "type", "search").did_set);
+    with_fcs(&dom, e, |s| assert_eq!(s.value, "ab"));
+}
+
 // -- the `checked` attribute --------------
 
 #[test]
@@ -782,12 +797,11 @@ fn checked_arm_reset_restores_default_checked() {
     // fell through `_ => {}` → reset restored a stale (false) checkedness.
     let (mut dom, e) = setup("input", &[("type", "checkbox")]);
     assert!(dom.set_attribute(e, "checked", "").did_set);
-    {
-        let mut state = dom.world_mut().get::<&mut FormControlState>(e).unwrap();
-        state.reset_value();
-    }
+    crate::set_dirty_checkedness(&mut dom, e, false);
+    crate::checkedness::reset_checkedness(&mut dom, e);
     with_fcs(&dom, e, |s| {
         assert!(s.checked, "reset restores checked from default_checked");
+        assert!(!s.dirty_checkedness);
     });
 }
 

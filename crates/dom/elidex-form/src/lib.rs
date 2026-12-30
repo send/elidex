@@ -47,7 +47,7 @@ pub use elidex_form_core::{
     ValidityState, ValueMode, ValueSetAction, MAX_PATTERN_LENGTH,
 };
 
-pub use checkedness::{set_checkedness, set_dirty_checkedness};
+pub use checkedness::{click_dirties_checkedness, set_dirty_checkedness};
 pub use elidex_form_core::{
     ensure_label_index, find_label_target, is_label, is_labelable_element, resolve_label_for,
 };
@@ -67,7 +67,6 @@ pub use select::{
 pub use sizing::form_intrinsic_size;
 pub use submit::{
     build_form_submission, collect_form_data, encode_form_urlencoded, find_dialog_ancestor,
-    is_form_owner, owned_form_descendants, read_form_attrs, reset_form, FormAttrs, FormDataEntry,
-    FormSubmission,
+    is_form_owner, read_form_attrs, reset_form, FormAttrs, FormDataEntry, FormSubmission,
 };
 pub use user_edit::{apply_user_edit, UserEdit};
