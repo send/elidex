@@ -129,7 +129,7 @@ pub(super) fn emit_persisted_run(
     in_transform: bool,
 ) {
     // Converged path: if layout persisted an `InlineFlow` on this run's key
-    // (`run[0]`, positioned members are left out), consume its collapsed +
+    // (`run[0]`, a member that is painted with the run), consume its collapsed +
     // positioned members instead of re-collecting/re-collapsing/re-measuring the
     // DOM. The generation check reads each fragment's OWN `generation`; off the
     // paged path (`expected_generation == None`) it is a no-op and presence alone

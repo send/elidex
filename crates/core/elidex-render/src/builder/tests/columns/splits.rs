@@ -319,9 +319,9 @@ fn a_run_of_another_page_is_not_painted() {
 
 /// A box `Z` whose `::after` has this style and the text "1", with `content` before it.
 fn with_after(css: &str, after: &str, content: Tree) -> Tree {
-    let rule = text(&format!("div::after{{content:'1';{after}}}"));
+    let rule = text(&format!("section::after{{content:'1';{after}}}"));
     let sheet = node("style", "", "display:none", rule);
-    let shadow = [sheet, div("Z", css, content)].concat();
+    let shadow = [sheet, node("section", "Z", css, content)].concat();
     div("G", "", node("#shadow", "", "", shadow))
 }
 
@@ -410,8 +410,8 @@ fn the_text_of_a_generated_box_is_lost() {
     }
 }
 
-/// Wrong: the flow of "22" is painted by the layer of the inner span, and no layer goes into the
-/// outer one (`#11-static-stacking-context-paint-level`).
+/// Wrong: "22" is in the flow of the inner span, and no layer goes into the outer one to paint it
+/// (`#11-static-stacking-context-paint-level`).
 #[test]
 fn a_relative_inline_in_a_group_is_lost_beside_text() {
     let group = || span("O", "opacity:.5", inline(text("22")));
@@ -426,4 +426,16 @@ fn a_relative_inline_in_a_group_is_lost_beside_text() {
         ),
         ("after a block", NORMAL, after_block, 0, &[(1, 20.)]),
     ]);
+}
+
+/// Wrong: the first member of the runs is the generated text, which has a flow, so the lines that
+/// break between the columns are not painted (`#11-generated-content-text-missing-in-own-box`).
+#[test]
+fn a_broken_run_after_positioned_generated_text_is_lost() {
+    let rule = "section::before{content:'2';position:relative}";
+    let sheet = node("style", "", "display:none", text(rule));
+    let content = [relative(), lines(8)].concat();
+    let shadow = [sheet, node("section", "Z", &filled(2), content)].concat();
+    let page = div("G", "", node("#shadow", "", "", shadow));
+    check_calls(vec![("two columns", BLOCK, page, 0, &[(1, 0.)])]);
 }

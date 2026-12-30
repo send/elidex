@@ -646,7 +646,7 @@ fn paint_stacking_context_layers(
         walk_child_with_fixed_check(ctx, entity, child, depth, child_perspective, in_transform);
     }
 
-    // Layer 5: inline content (DOM order, positioned excluded).
+    // Layer 5: inline content (DOM order).
     if parent_display.is_some_and(elidex_layout_block::items::is_item_container) {
         paint_items(
             ctx,
@@ -681,7 +681,7 @@ fn paint_stacking_context_layers(
 }
 
 /// Paint children of a non-SC element in DOM order, skipping positioned
-/// children (they are painted by the parent stacking context).
+/// children (the parent stacking context paints them), but for generated text.
 ///
 /// The `in_transform` flag is propagated to all children so that
 /// `position: fixed` descendants inside a transform ancestor are
@@ -723,7 +723,8 @@ fn paint_non_sc(
 }
 
 /// Paint the inline runs of a block container where layout ends them, and if `with_blocks`
-/// the block-level children between them. Positioned children are painted in their own layer.
+/// the block-level children between them. Positioned children are painted in their own layer,
+/// but for generated text without a box.
 fn paint_flow(
     ctx: &mut PaintContext,
     entity: Entity,
