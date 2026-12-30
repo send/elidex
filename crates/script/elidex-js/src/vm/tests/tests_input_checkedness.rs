@@ -102,8 +102,9 @@ fn form_reset_keeps_indeterminateness() {
          i.type = 'checkbox'; form.appendChild(i); \
          i.checked = i.indeterminate = true; \
          form.reset(); \
-         i.checked + ',' + i.indeterminate;");
-    assert_eq!(out, "false,true");
+         [i.checked, i.indeterminate, i.matches(':checked'), \
+          i.matches(':indeterminate')].join();");
+    assert_eq!(out, "false,true,false,true");
 }
 
 // HTML §4.10.5.1.16: a checked member satisfies the required ones of its group.

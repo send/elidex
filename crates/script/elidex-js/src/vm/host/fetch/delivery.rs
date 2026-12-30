@@ -1,6 +1,6 @@
 //! Fetch §2.2.6. Only filtered replies reach a destination.
-use super::super::cors::{classify_response_type, CorsOutcome, FetchCorsMeta};
 use super::super::request_response::{RequestCredentials, ResponseType};
+use elidex_net::cors::{classify_reply, CorsOutcome, FetchCorsMeta};
 
 pub(in crate::vm::host) struct FilteredResponse {
     pub(in crate::vm::host) status: u16,
@@ -19,17 +19,7 @@ pub(in crate::vm::host) fn filter_reply(
     // Missing metadata must never turn a CORS response into a basic one.
     let meta = meta.ok_or("missing CORS metadata for pending fetch (internal invariant)")?;
     let include = meta.credentials == RequestCredentials::Include;
-    let CorsOutcome::Ok(classification) = classify_response_type(
-        meta.request_origin.as_ref(),
-        &meta.request_url,
-        meta.request_mode,
-        meta.redirect_mode,
-        &response.url,
-        response.status,
-        &response.headers,
-        response.is_redirect_tainted,
-        include,
-    ) else {
+    let CorsOutcome::Ok(classification) = classify_reply(meta, &response) else {
         return Err("CORS check failed (no matching Access-Control-Allow-Origin)".into());
     };
     let response_type = classification.response_type;
@@ -101,8 +91,73 @@ mod tests {
                 encoded_size: None,
                 status_message: std::borrow::Cow::Borrowed(b"Custom"),
                 is_redirect_tainted: false,
+                checked_cors: None,
             },
         )
+    }
+
+    fn serve_reply(fields: String) -> (Url, std::thread::JoinHandle<()>) {
+        use std::io::{BufRead, BufReader, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = Url::parse(&format!("http://{}/", listener.local_addr().unwrap())).unwrap();
+        let peer = std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            for line in BufReader::new(&socket).lines() {
+                if line.unwrap().is_empty() {
+                    break;
+                }
+            }
+            write!(
+                socket,
+                "HTTP/1.1 {fields}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            )
+            .unwrap();
+        });
+        (url, peer)
+    }
+
+    #[test]
+    fn filter_network_replies() {
+        use elidex_net::{
+            broker::spawn_network_process, NetClient, NetClientConfig, TransportConfig,
+        };
+        let broker = spawn_network_process(NetClient::with_config(NetClientConfig {
+            transport: TransportConfig {
+                allow_private_ips: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        }));
+        let handle = broker.create_renderer_handle();
+        for (list, visible) in [("*, bad name", false), ("X-Example", true)] {
+            let (target, end) = serve_reply(format!(
+                "200 OK\r\nAccess-Control-Allow-Origin: null\r\nAccess-Control-Expose-Headers: {list}\r\nX-Example: one"
+            ));
+            let (start, first) = serve_reply(format!(
+                "302 Found\r\nLocation: {target}\r\nAccess-Control-Allow-Origin: https://a.test"
+            ));
+            let (meta, _) = pair(start.as_str());
+            let response = handle
+                .fetch_blocking(elidex_net::Request {
+                    origin: meta.request_origin.clone(),
+                    mode: meta.request_mode,
+                    ..elidex_net::make_get_request(start)
+                })
+                .unwrap();
+            first.join().unwrap();
+            end.join().unwrap();
+            assert!(response.checked_cors.unwrap().cross_origin());
+            let reply = filter_reply(response, Some(&meta)).unwrap();
+            assert_eq!(reply.response_type, ResponseType::Cors);
+            assert_eq!(
+                reply
+                    .headers
+                    .iter()
+                    .any(|(name, _)| name.eq_ignore_ascii_case("x-example")),
+                visible
+            );
+        }
+        broker.shutdown();
     }
 
     #[test]

@@ -56,6 +56,119 @@ fn press(point: elidex_plugin::Point) -> MouseClickEvent {
     }
 }
 
+const BOX: &str = "<label id=l>x</label><input type=checkbox id=t>";
+const STATE: &str = "t.checked, t.indeterminate, t.matches(':checked'), \
+    t.matches(':indeterminate')";
+
+/// HTML §4.10.5 legacy-pre-activation and legacy-canceled-activation behavior step 1. A
+/// canceled click fires no `input` and no `change`, and leaves the checkedness dirty.
+#[test]
+fn a_click_clears_the_indeterminateness() {
+    let label = |state: &mut ContentState| {
+        eval(
+            &mut state.pipeline,
+            "document.getElementById('l').setAttribute('for', 't')",
+        );
+        let label = entity(state, "l");
+        handle_label_click(state, label, false);
+    };
+    let space = |state: &mut ContentState| {
+        let target = entity(state, "t");
+        set_focus(&mut state.pipeline, target);
+        user_key(state, " ");
+    };
+    let mouse = |state: &mut ContentState| click(state, "t");
+    let ways: [(&str, Act); 3] = [("mouse", mouse), ("label", label), ("space", space)];
+    for (name, act) in ways {
+        let (mut state, _browser) = page(BOX, "t.indeterminate = true");
+        act(&mut state);
+        assert_eq!(logged(&mut state, STATE), "true,false,true,false", "{name}");
+    }
+    for (name, act) in ways {
+        let prevent = "t.indeterminate = true; \
+            t.addEventListener('click', (e) => e.preventDefault()); \
+            for (const n of ['input', 'change']) t.addEventListener(n, () => { seen += n; });";
+        let (mut state, _browser) = page(BOX, prevent);
+        act(&mut state);
+        assert_eq!(logged(&mut state, STATE), "false,true,false,true", "{name}");
+        eval(&mut state.pipeline, "t.defaultChecked = true");
+        assert_eq!(logged(&mut state, "t.checked, seen"), "false,", "{name}");
+    }
+}
+
+/// The listeners of Space see the new state (HTML §4.10.5 legacy-pre-activation behavior).
+#[test]
+fn space_switches_a_check_box_before_its_listeners() {
+    let (mut state, _browser) = page(
+        BOX,
+        "t.indeterminate = true; \
+         t.addEventListener('click', () => { seen = [t.checked, t.indeterminate].join('-'); })",
+    );
+    let target = entity(&state, "t");
+    set_focus(&mut state.pipeline, target);
+    user_key(&mut state, " ");
+    assert_eq!(logged(&mut state, "seen"), "true-false");
+}
+
+/// What a listener of Space writes stays if the click is not canceled. A canceled one goes by
+/// the type of now (HTML §4.10.5 legacy-canceled-activation behavior).
+#[test]
+fn a_listener_of_space_writes_the_state_or_the_type() {
+    for (write, kept, canceled) in [
+        ("t.indeterminate = true", "true,true", "false,false"),
+        ("t.checked = false", "false,false", "false,false"),
+        ("t.type = 'radio'", "true,false", "false,false"),
+        ("t.type = 'text'", "true,false", "true,false"),
+    ] {
+        for (cancel, expected) in [("", kept), ("e.preventDefault()", canceled)] {
+            let script = format!("t.addEventListener('click', (e) => {{ {write}; {cancel} }})");
+            let (mut state, _browser) = page(BOX, &script);
+            let target = entity(&state, "t");
+            set_focus(&mut state.pipeline, target);
+            user_key(&mut state, " ");
+            assert_eq!(
+                logged(&mut state, "t.checked, t.indeterminate"),
+                expected,
+                "{write}; {cancel}"
+            );
+        }
+    }
+}
+
+/// HTML §4.10.5.1.16: the group has two checked buttons after a change of the name. A click
+/// on one that is checked unchecks the other and changes nothing on itself.
+#[test]
+fn a_click_on_a_checked_radio_unchecks_the_group_without_an_event() {
+    let (mut state, _browser) = page(
+        "<input type=radio name=g id=t><input type=radio name=h id=o>",
+        "globalThis.o = document.getElementById('o'); t.checked = o.checked = true; \
+         o.name = 'g'; for (const n of ['input', 'change']) \
+         document.addEventListener(n, () => { seen += n; });",
+    );
+    click(&mut state, "t");
+    assert_eq!(
+        logged(&mut state, "t.checked, o.checked, seen"),
+        "true,false,"
+    );
+}
+
+#[test]
+fn a_click_and_the_arrow_keys_change_the_style_of_a_sibling() {
+    const WIDTHS: &str = "getComputedStyle(x).width, getComputedStyle(y).width";
+    let (mut state, _browser) = page(
+        "<style>i { display: block; width: 10px } :checked + i { width: 80px }</style>\
+         <input type=radio name=g id=t><i id=x></i><input type=radio name=g id=o><i id=y></i>",
+        "globalThis.x = document.getElementById('x'); globalThis.y = document.getElementById('y')",
+    );
+    assert_eq!(logged(&mut state, WIDTHS), "10px,10px");
+    click(&mut state, "t");
+    assert_eq!(logged(&mut state, WIDTHS), "80px,10px", "a click");
+    let target = entity(&state, "t");
+    set_focus(&mut state.pipeline, target);
+    user_key(&mut state, "ArrowDown");
+    assert_eq!(logged(&mut state, WIDTHS), "10px,80px", "ArrowDown");
+}
+
 /// What a test does to the page.
 type Act = fn(&mut ContentState);
 

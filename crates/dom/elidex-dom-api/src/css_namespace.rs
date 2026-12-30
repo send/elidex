@@ -223,7 +223,10 @@ mod tests {
                 elidex_style::default_css_property_registry(),
             );
             assert_eq!(
-                sheet.rules.iter().any(|rule| !rule.declarations.is_empty()),
+                sheet
+                    .rules()
+                    .iter()
+                    .any(|rule| !rule.declarations.is_empty()),
                 expected,
                 "{name}"
             );
@@ -236,7 +239,7 @@ mod tests {
             );
             assert_eq!(
                 grouped.tree.active(
-                    grouped.rules[0].parent,
+                    grouped.rules()[0].parent,
                     &elidex_css::media::MediaEnvironment::default()
                 ),
                 expected,

@@ -245,7 +245,7 @@ fn with_rule<R>(
     };
     let parsed = rule_sheet(sheet, Some(rule_id), session, dom);
     parsed
-        .rules
+        .rules()
         .iter()
         .find(|r| r.rule_id == rule_id)
         .map_or(default, |r| project(r, parsed.grammar_registry.as_deref()))
@@ -580,7 +580,7 @@ impl DomApiHandler for RuleCssText {
         let text = rule_id_arg(args)
             .and_then(|id| {
                 let sheet = rule_sheet(this, Some(id), session, dom);
-                if let Some(rule) = sheet.rules.iter().find(|r| r.rule_id == id) {
+                if let Some(rule) = sheet.rules().iter().find(|r| r.rule_id == id) {
                     return rule.standalone_css_text();
                 }
                 sheet.rule_css_text(id, |rule| {
@@ -624,12 +624,7 @@ impl DomApiHandler for SetRuleSelectorText {
             return Ok(JsValue::Undefined);
         }
         edit_sheet(this, Some(id), session, dom, |sheet, _| {
-            let changed = sheet
-                .rules
-                .iter_mut()
-                .find(|rule| rule.rule_id == id)
-                .is_some_and(|rule| rule.set_selector_text(&text));
-            Ok(if changed {
+            Ok(if sheet.set_selector_text(id, &text) {
                 Edit::Changed(JsValue::Undefined)
             } else {
                 Edit::Unchanged(JsValue::Undefined)
@@ -930,7 +925,7 @@ mod tests {
                 &mut dom,
             )
             .unwrap();
-        let id = session.cssom_sheets[&sheet].parsed.rules[0].rule_id;
+        let id = session.cssom_sheets[&sheet].parsed.rules()[0].rule_id;
         #[allow(clippy::cast_precision_loss)]
         let args = [
             JsValue::Number(id as f64),
@@ -966,7 +961,7 @@ mod tests {
             )
             .unwrap();
         #[allow(clippy::cast_precision_loss)]
-        let id = session.cssom_sheets[&sheet].parsed.rules[0].rule_id as f64;
+        let id = session.cssom_sheets[&sheet].parsed.rules()[0].rule_id as f64;
         for (name, value) in [
             ("flex-grow", "2"),
             ("flex-shrink", "3"),

@@ -11,7 +11,7 @@ use hyper::Request as HyperRequest;
 
 use crate::error::{NetError, NetErrorKind};
 use crate::pool::{ConnectionPool, PooledConnection};
-use crate::{Request, Response};
+use crate::{Request, RequestCache, Response};
 
 /// HTTP version of a response.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -318,6 +318,7 @@ impl HttpTransport {
                 // promotes this to `true` when a chain crosses
                 // origin (WHATWG Fetch §4.4 step 14.3).
                 is_redirect_tainted: false,
+                checked_cors: None,
             })
         };
         let operation = async {
@@ -392,6 +393,34 @@ impl HttpTransport {
             } else {
                 builder = builder.header(http::header::ACCEPT_ENCODING, explicit.join(", "));
             }
+        }
+
+        // Fetch §4.6 steps 8.16–18. Only the outgoing message receives
+        // defaults. Author fields still participate in every preflight.
+        let mode = if request.cache == RequestCache::Default
+            && [
+                "if-modified-since",
+                "if-none-match",
+                "if-unmodified-since",
+                "if-match",
+                "if-range",
+            ]
+            .into_iter()
+            .any(has_header)
+        {
+            RequestCache::NoStore
+        } else {
+            request.cache
+        };
+        if matches!(mode, RequestCache::NoStore | RequestCache::Reload) {
+            if !has_header("pragma") {
+                builder = builder.header(http::header::PRAGMA, "no-cache");
+            }
+            if !has_header("cache-control") {
+                builder = builder.header(http::header::CACHE_CONTROL, "no-cache");
+            }
+        } else if mode == RequestCache::NoCache && !has_header("cache-control") {
+            builder = builder.header(http::header::CACHE_CONTROL, "max-age=0");
         }
 
         // Set User-Agent if not already present

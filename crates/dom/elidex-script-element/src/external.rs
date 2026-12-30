@@ -103,10 +103,23 @@ impl ScriptOptions {
             .parse(src)
     }
 
-    /// The parser and inserted elements use the same GET until X47.
+    /// HTML §8.1.4.2 and §2.5.4. Both paths use the preparation document's origin.
+    /// Without `crossorigin`, classic scripts use `SameOrigin` pending X47.
+    /// HTML #create-a-potential-cors-request step 3 specifies `Include`.
     #[must_use]
-    pub fn request(&self, url: Url) -> elidex_net::Request {
-        elidex_net::make_get_request(url)
+    pub fn request(&self, url: Url, origin: &elidex_plugin::SecurityOrigin) -> elidex_net::Request {
+        use elidex_net::{CredentialsMode, RequestMode};
+        let (mode, credentials) = match self.crossorigin {
+            CrossOrigin::Missing => (RequestMode::NoCors, CredentialsMode::SameOrigin),
+            CrossOrigin::Anonymous => (RequestMode::Cors, CredentialsMode::SameOrigin),
+            CrossOrigin::UseCredentials => (RequestMode::Cors, CredentialsMode::Include),
+        };
+        elidex_net::Request {
+            origin: Some(origin.clone()),
+            mode,
+            credentials,
+            ..elidex_net::make_get_request(url)
+        }
     }
 
     /// HTML §8.1.4.2 fetch a classic script, steps 5.2–5.5.
@@ -123,6 +136,7 @@ impl ScriptOptions {
 
 /// The pending result belongs to the element, even after removal from the tree.
 struct Pending {
+    origin: elidex_plugin::SecurityOrigin,
     url: Url,
     mode: elidex_net::RequestMode,
     options: Box<ScriptOptions>,
@@ -144,12 +158,14 @@ pub(crate) fn start(
         host.queue_error(entity);
         return;
     };
-    let request = options.request(url.clone());
+    let origin = host.script_origin();
+    let request = options.request(url.clone(), &origin);
     let dom = host.dom();
     if let Ok(mut state) = dom.world().get::<&mut elidex_ecs::ScriptState>(entity) {
         state.preparation_document = Some(document);
     }
     let pending = Pending {
+        origin,
         url,
         mode: request.mode,
         options,
@@ -176,7 +192,6 @@ pub fn settle(
     host: &mut impl crate::ScriptHost,
     document: Entity,
     entity: Entity,
-    origin: &elidex_plugin::SecurityOrigin,
     result: Result<elidex_net::Response, elidex_net::broker::FetchFailure>,
 ) {
     let dom = host.dom();
@@ -216,7 +231,7 @@ pub fn settle(
             let text = pending.options.decode(&response)?;
             Some((
                 crate::ScriptResult::External(text.into()),
-                response.is_cors_cross_origin(origin, &pending.url, pending.mode),
+                response.is_cors_cross_origin(&pending.origin, &pending.url, pending.mode),
             ))
         })
         .unwrap_or((crate::ScriptResult::FetchError, false));

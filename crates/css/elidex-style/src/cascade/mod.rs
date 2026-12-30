@@ -6,7 +6,7 @@
 //! source order.
 
 use elidex_css::media::MediaEnvironment;
-use elidex_css::{Declaration, Origin, PseudoElement, Specificity, Stylesheet};
+use elidex_css::{CssRule, Declaration, Origin, PseudoElement, Specificity, Stylesheet};
 use elidex_css::{ImageBlock, SheetLocation};
 use elidex_ecs::{Attributes, EcsDom, Entity};
 use elidex_plugin::CssValue;
@@ -339,9 +339,10 @@ fn collect_matching_rules<'a>(
         } else {
             None
         };
-        for rule in &stylesheet.rules {
+        let rules = stylesheet.rules();
+        let collect = |entries: &mut Vec<CascadeEntry<'a>>, rule: &'a CssRule| {
             if !stylesheet.tree.active(rule.parent, env) {
-                continue;
+                return;
             }
             // Single-pass: find max specificity among matching selectors
             // filtered by pseudo-element.
@@ -360,7 +361,7 @@ fn collect_matching_rules<'a>(
                 .map(|sel| sel.specificity)
                 .max();
             let Some(max_specificity) = max_specificity else {
-                continue;
+                return;
             };
 
             let source = CascadeSource {
@@ -381,8 +382,51 @@ fn collect_matching_rules<'a>(
                     .map(|link| (link, ImageBlock::Rule(rule.rule_id))),
                 &source,
             );
+        };
+        // Both ways visit the rules in the order of the sheet, so that they give the same
+        // entries in the same order.
+        let every_rule = |entries: &mut Vec<CascadeEntry<'a>>| {
+            for rule in rules {
+                collect(entries, rule);
+            }
+        };
+        let candidates = |entries: &mut Vec<CascadeEntry<'a>>| {
+            stylesheet.visit_candidates(entity, dom, |at| collect(entries, &rules[at]));
+        };
+        #[cfg(test)]
+        {
+            let (mut tried, mut found) = (entries.clone(), entries.clone());
+            every_rule(&mut tried);
+            candidates(&mut found);
+            assert_same_entries(&found, &tried);
+        }
+        if rules.len() <= FEW_RULES {
+            every_rule(entries);
+        } else {
+            candidates(entries);
         }
     }
+}
+
+/// Up to so many rules, trying each costs less than asking the index of the sheet, which
+/// reads every word of `class`.
+const FEW_RULES: usize = 16;
+
+/// The index only spares work.
+#[cfg(test)]
+fn assert_same_entries(found: &[CascadeEntry<'_>], every_rule: &[CascadeEntry<'_>]) {
+    let row = |entry: &CascadeEntry<'_>| {
+        (
+            std::ptr::from_ref(entry.declaration),
+            entry.block,
+            entry.position,
+            entry.priority,
+        )
+    };
+    assert!(
+        found.iter().map(row).eq(every_rule.iter().map(row)),
+        "the candidates leave out a rule that matches, or change the order"
+    );
 }
 
 /// Collect and cascade declarations for a pseudo-element.
@@ -466,7 +510,7 @@ fn collect_shadow_rules<'a>(
     env: &MediaEnvironment,
     matches: impl Fn(&elidex_css::Selector) -> bool,
 ) {
-    for rule in &shadow_sheet.rules {
+    for rule in shadow_sheet.rules() {
         if !shadow_sheet.tree.active(rule.parent, env) {
             continue;
         }

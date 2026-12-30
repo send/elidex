@@ -1,25 +1,21 @@
-//! Preflight response validation (WHATWG Fetch §4.8 CORS-preflight
-//! fetch step 8 — substeps 8.1–8.10 — plus the §4.10 CORS check for
-//! `Access-Control-Allow-Origin` / `-Allow-Credentials`) and the
-//! cache-hit re-validator ([`validate_actual_against_allowance`]).
-
-use std::time::Duration;
-
-use super::{
-    is_cors_safelisted_method, is_non_safelisted_author_header, PreflightAllowance,
-    DEFAULT_MAX_AGE_SECONDS, MAX_AGE_CAP_SECONDS,
-};
+//! Fetch §4.8 step 8 and §4.10 CORS checks for an OPTIONS response.
+use super::{is_cors_safelisted_method, unsafe_names};
 use crate::error::{NetError, NetErrorKind};
 use crate::{CredentialsMode, Request, Response};
+use std::collections::BTreeSet;
 
 /// Validate the OPTIONS preflight response per WHATWG Fetch §4.8
 /// CORS-preflight fetch step 8 (+ the §4.10 CORS check for ACAO /
-/// ACAC).  Returns a [`PreflightAllowance`] on success, or
-/// `NetError(CorsBlocked)` on any spec-required failure.
-pub fn validate_preflight_response(
+/// ACAC).
+pub fn validate_preflight_response(orig: &Request, resp: &Response) -> Result<(), NetError> {
+    validate_with_names(orig, resp, &unsafe_names(&orig.headers))
+}
+
+pub(super) fn validate_with_names(
     orig: &Request,
     resp: &Response,
-) -> Result<PreflightAllowance, NetError> {
+    names: &BTreeSet<String>,
+) -> Result<(), NetError> {
     if !(200..300).contains(&resp.status) {
         return Err(NetError::new(
             NetErrorKind::CorsBlocked,
@@ -37,121 +33,32 @@ pub fn validate_preflight_response(
     })?;
     crate::cors::cors_check(&request_origin.serialize(), &resp.headers, credentialed)?;
 
-    // ACAM check (allowed methods).  Same `extracting header
-    // list values` failure semantics as Max-Age (Copilot R5
-    // PR #134): treat duplicate occurrence as a network error
-    // rather than silently falling through to the empty list
-    // (which would let a request with a safelisted method pass
-    // even when the server emitted contradictory duplicate
-    // ACAM headers).
-    let allow_methods_raw =
-        extract_single_header_or_fail_closed(&resp.headers, "access-control-allow-methods")?;
-    // ACAH check (allowed headers).  Same duplicate-fail-closed
-    // semantics — duplicate ACAH must not silently fall through
-    // to an empty list when only safelisted-author headers are
-    // present (Copilot R5 PR #134).
-    let allow_headers_raw =
-        extract_single_header_or_fail_closed(&resp.headers, "access-control-allow-headers")?;
-    // Max-Age (single-valued integer, extracted per WHATWG Fetch
-    // §4.8 step 7.8 "extracting header list values").  elidex fails
-    // closed — duplicate / comma-list / malformed → network error —
-    // rather than applying the step 7.9 "failure or null → 5"
-    // default (Copilot R4 + R5 PR #134).
-    let max_age_raw =
-        extract_single_header_or_fail_closed(&resp.headers, "access-control-max-age")?;
-    let max_age_raw = match max_age_raw {
-        None => None,
-        Some(raw) if raw.contains(',') => {
-            return Err(NetError::new(
-                NetErrorKind::CorsBlocked,
-                "preflight: malformed Access-Control-Max-Age (comma-list)",
-            ));
-        }
-        Some(raw) => Some(raw),
-    };
-    let max_age = parse_max_age(max_age_raw.as_deref());
-
-    let allowance = PreflightAllowance {
-        allowed_methods: parse_allow_list(allow_methods_raw.as_deref()),
-        allowed_headers: parse_allow_list(allow_headers_raw.as_deref()),
-        allow_credentials: credentialed,
-        max_age,
-    };
-    validate_actual_against_allowance(orig, &allowance)?;
-    Ok(allowance)
+    // Fetch §4.8 steps 8.1–8.7, 8.11. Validate both lists before matching.
+    let methods = parse_allow_list(&resp.headers, "access-control-allow-methods")?;
+    let headers = parse_allow_list(&resp.headers, "access-control-allow-headers")?;
+    method_must_be_allowed(&orig.method, &methods, !credentialed)?;
+    headers_must_be_allowed(names, &headers, !credentialed)
 }
 
-/// Check the request against a [`PreflightAllowance`]. A mismatch with
-/// a cached allowance triggers OPTIONS (Fetch §4.4 step 4.1). A mismatch
-/// with the fresh response fails the preflight (§4.8).
-pub fn validate_actual_against_allowance(
-    orig: &Request,
-    allowance: &PreflightAllowance,
-) -> Result<(), NetError> {
-    if !allowance.matches_credentials(orig.credentials) {
-        return Err(NetError::new(
-            NetErrorKind::CorsBlocked,
-            "preflight cache: entry does not cover Include credentials mode",
-        ));
-    }
-    let expand = orig.credentials != CredentialsMode::Include;
-    method_must_be_allowed(&orig.method, &allowance.allowed_methods, expand)?;
-    headers_must_be_allowed(&orig.headers, &allowance.allowed_headers, expand)
-}
-
-/// Look up a header by name, returning the trimmed field-value.
-///
-/// Returns `None` when the header is absent **or** when more
-/// than one occurrence of the name is present in the response.
-/// The §4.10 CORS check separately combines repeated field values.
-pub(super) fn header_value(headers: &[(String, String)], name: &str) -> Option<String> {
-    let mut matches = headers.iter().filter(|(k, _)| k.eq_ignore_ascii_case(name));
-    let value = matches.next()?.1.trim().to_string();
-    if matches.next().is_some() {
-        return None;
-    }
-    Some(value)
-}
-
-/// Distinguish "header absent" from "header present but
-/// duplicate" and surface the latter as a `CorsBlocked` network
-/// error per WHATWG Fetch §4.8 step 7 "extracting header list
-/// values" (step 7.3 returns a network error on failure for
-/// Access-Control-Allow-Methods / -Headers).  Returns:
-///
-/// - `Ok(None)` — header is absent (caller may apply spec default)
-/// - `Ok(Some(value))` — exactly one occurrence; trimmed value
-/// - `Err(CorsBlocked)` — header has 2+ occurrences (fail closed)
-///
-/// Used for ACAM / ACAH / Max-Age which all share the same
-/// "duplicate is a server bug" semantics — silent fall-through
-/// to `None` would let a request with safelisted method/headers
-/// pass even when the server emitted contradictory duplicates
-/// (Copilot R5 PR #134).
-fn extract_single_header_or_fail_closed(
-    headers: &[(String, String)],
-    name: &str,
-) -> Result<Option<String>, NetError> {
-    let present = headers.iter().any(|(k, _)| k.eq_ignore_ascii_case(name));
-    if !present {
-        return Ok(None);
-    }
-    match header_value(headers, name) {
-        Some(v) => Ok(Some(v)),
-        None => Err(NetError::new(
-            NetErrorKind::CorsBlocked,
-            format!("preflight: duplicate {name}"),
-        )),
-    }
-}
-
-/// Keep every list member, including a literal `*`, for cache reuse.
-fn parse_allow_list(raw: Option<&str>) -> Vec<String> {
-    raw.unwrap_or_default()
-        .split(',')
-        .map(str::trim)
+/// Fetch §4.8 steps 8.1–8.3. Combine list fields and check every token
+/// before matching. Ignore empty list elements per RFC 9110 §5.6.1.2.
+fn parse_allow_list(headers: &[(String, String)], name: &str) -> Result<Vec<String>, NetError> {
+    headers
+        .iter()
+        .filter(|(field, _)| field.eq_ignore_ascii_case(name))
+        .flat_map(|(_, value)| value.split(','))
+        .map(|item| item.trim_matches([' ', '\t']))
         .filter(|item| !item.is_empty())
-        .map(str::to_owned)
+        .map(|item| {
+            if elidex_plugin::is_http_token(item) {
+                Ok(item.to_owned())
+            } else {
+                Err(NetError::new(
+                    NetErrorKind::CorsBlocked,
+                    format!("preflight: invalid token in {name}"),
+                ))
+            }
+        })
         .collect()
 }
 
@@ -175,22 +82,13 @@ fn method_must_be_allowed(
 }
 
 /// Fetch §4.8 steps 8.6–8.7. A CORS non-wildcard request-header
-/// name requires an explicit match, including on cache reuse.
+/// name requires an explicit match, even with a wildcard.
 fn headers_must_be_allowed(
-    actual_headers: &[(String, String)],
+    names: &BTreeSet<String>,
     allowed_headers: &[String],
     expand: bool,
 ) -> Result<(), NetError> {
-    for (name, value) in actual_headers {
-        // Skip safelisted headers (always allowed, §4.8 step 8.7)
-        // AND broker-injected ones (`Origin` / `Referer` etc. —
-        // not author-specified, so they don't participate in the
-        // ACAH allow-list check).  Otherwise compliant servers
-        // that don't echo `origin` / `referer` in ACAH would be
-        // rejected.
-        if !is_non_safelisted_author_header(name, value) {
-            continue;
-        }
+    for name in names {
         let wildcard = expand && !name.eq_ignore_ascii_case("authorization");
         let allowed = allowed_headers
             .iter()
@@ -203,25 +101,6 @@ fn headers_must_be_allowed(
         }
     }
     Ok(())
-}
-
-/// Parse `Access-Control-Max-Age` per §4.8 steps 7.8–7.10.
-///
-/// - Missing → [`DEFAULT_MAX_AGE_SECONDS`]
-/// - Negative or non-numeric → `Duration::ZERO` (don't cache)
-/// - Capped to [`MAX_AGE_CAP_SECONDS`]
-fn parse_max_age(raw: Option<&str>) -> Duration {
-    let Some(raw) = raw else {
-        return Duration::from_secs(DEFAULT_MAX_AGE_SECONDS);
-    };
-    let trimmed = raw.trim();
-    // Reject if not a non-negative integer (negatives + floats +
-    // empty all become "don't cache").
-    let secs = match trimmed.parse::<i64>() {
-        Ok(n) if n > 0 => n.cast_unsigned(),
-        _ => return Duration::ZERO,
-    };
-    Duration::from_secs(secs.min(MAX_AGE_CAP_SECONDS))
 }
 
 #[cfg(test)]
@@ -245,6 +124,7 @@ mod tests {
             encoded_size: None,
             status_message: std::borrow::Cow::Borrowed(&[]),
             is_redirect_tainted: false,
+            checked_cors: None,
         }
     }
 
@@ -276,8 +156,7 @@ mod tests {
                 ("Access-Control-Allow-Methods", "PUT, DELETE"),
             ],
         );
-        let allowance = validate_preflight_response(&r, &response).unwrap();
-        assert_eq!(allowance.allowed_methods, ["PUT", "DELETE"]);
+        validate_preflight_response(&r, &response).unwrap();
     }
 
     #[test]
@@ -372,8 +251,7 @@ mod tests {
                 ("Access-Control-Allow-Methods", "*"),
             ],
         );
-        let allowance = validate_preflight_response(&r, &response).unwrap();
-        assert_eq!(allowance.allowed_methods, ["*"]);
+        validate_preflight_response(&r, &response).unwrap();
     }
 
     #[test]
@@ -561,44 +439,8 @@ mod tests {
         assert_eq!(err.kind, NetErrorKind::CorsBlocked);
     }
 
-    /// Regression for Copilot R4 finding 2: a duplicate occurrence
-    /// of the single-valued `Access-Control-Max-Age` makes the §4.8
-    /// step 7.8 "extracting header list values" step return failure.
-    /// Fetch step 7.9 would map that to the 5s default; elidex
-    /// instead **fails closed** with a network error (an elidex
-    /// extension, not a Fetch requirement) — NOT silently falling
-    /// back to 5s.
-    /// The earlier R3 fix only renamed the test; R4 requires
-    /// the actual behaviour to fail closed.
     #[test]
-    fn validate_response_duplicate_max_age_fails_closed() {
-        let r = req_with(
-            "PUT",
-            "https://api.other.com/",
-            "https://example.com/",
-            vec![],
-        );
-        let response = resp(
-            204,
-            vec![
-                ("Access-Control-Allow-Origin", "https://example.com"),
-                ("Access-Control-Allow-Methods", "PUT"),
-                ("Access-Control-Max-Age", "60"),
-                ("Access-Control-Max-Age", "120"),
-            ],
-        );
-        let err = validate_preflight_response(&r, &response).unwrap_err();
-        assert_eq!(err.kind, NetErrorKind::CorsBlocked);
-    }
-
-    /// Regression for Copilot R5 finding 1: duplicate ACAM with
-    /// a safelisted method (GET/HEAD/POST) must fail closed.
-    /// Pre-fix the silent fall-through to an empty allow-list
-    /// passed because `method_must_be_allowed(GET, empty)`
-    /// returns Ok unconditionally for safelisted methods —
-    /// duplicate ACAM was effectively ignored.
-    #[test]
-    fn validate_response_duplicate_acam_with_safelisted_method_fails_closed() {
+    fn malformed_method_list_with_safelisted_method_fails_closed() {
         // GET + custom header → preflight needed.
         let r = req_with(
             "GET",
@@ -611,7 +453,7 @@ mod tests {
             vec![
                 ("Access-Control-Allow-Origin", "https://example.com"),
                 ("Access-Control-Allow-Methods", "GET"),
-                ("Access-Control-Allow-Methods", "HEAD"),
+                ("Access-Control-Allow-Methods", "bad method"),
                 ("Access-Control-Allow-Headers", "x-custom"),
             ],
         );
@@ -619,13 +461,8 @@ mod tests {
         assert_eq!(err.kind, NetErrorKind::CorsBlocked);
     }
 
-    /// Duplicate ACAH with only-safelisted-author headers must
-    /// fail closed.  (Trigger preflight via non-safelisted PUT
-    /// method so requires_preflight=true while no actual headers
-    /// need ACAH validation — pre-fix the duplicate ACAH would
-    /// silently pass.)
     #[test]
-    fn validate_response_duplicate_acah_with_safelisted_headers_fails_closed() {
+    fn malformed_header_list_with_safelisted_headers_fails_closed() {
         let r = req_with(
             "PUT",
             "https://api.other.com/",
@@ -638,57 +475,35 @@ mod tests {
                 ("Access-Control-Allow-Origin", "https://example.com"),
                 ("Access-Control-Allow-Methods", "PUT"),
                 ("Access-Control-Allow-Headers", "x-custom"),
+                ("Access-Control-Allow-Headers", "x-other, bad/name"),
+            ],
+        );
+        let err = validate_preflight_response(&r, &response).unwrap_err();
+        assert_eq!(err.kind, NetErrorKind::CorsBlocked);
+    }
+
+    #[test]
+    fn combine_repeated_allow_lists() {
+        let r = req_with(
+            "PUT",
+            "https://api.other.com/",
+            "https://example.com/",
+            vec![
+                ("X-Custom".into(), "v".into()),
+                ("X-Other".into(), "v".into()),
+            ],
+        );
+        let response = resp(
+            204,
+            vec![
+                ("Access-Control-Allow-Origin", "https://example.com"),
+                ("Access-Control-Allow-Methods", "GET"),
+                ("Access-Control-Allow-Methods", "PUT, DELETE"),
+                ("Access-Control-Allow-Headers", "x-custom"),
                 ("Access-Control-Allow-Headers", "x-other"),
             ],
         );
-        let err = validate_preflight_response(&r, &response).unwrap_err();
-        assert_eq!(err.kind, NetErrorKind::CorsBlocked);
-    }
-
-    /// Comma-list Max-Age (single-valued) must also fail closed.
-    #[test]
-    fn validate_response_max_age_comma_list_fails_closed() {
-        let r = req_with(
-            "PUT",
-            "https://api.other.com/",
-            "https://example.com/",
-            vec![],
-        );
-        let response = resp(
-            204,
-            vec![
-                ("Access-Control-Allow-Origin", "https://example.com"),
-                ("Access-Control-Allow-Methods", "PUT"),
-                ("Access-Control-Max-Age", "60,120"),
-            ],
-        );
-        let err = validate_preflight_response(&r, &response).unwrap_err();
-        assert_eq!(err.kind, NetErrorKind::CorsBlocked);
-    }
-
-    /// Duplicate ACAM (multi-valued list header) must also fail
-    /// closed at the helper level (`header_value` rejects
-    /// duplicates uniformly, even for headers that are normally
-    /// list-valued — multiple field instances in a CORS context
-    /// is still suspicious).
-    #[test]
-    fn validate_response_duplicate_acam_fails_closed() {
-        let r = req_with(
-            "PUT",
-            "https://api.other.com/",
-            "https://example.com/",
-            vec![],
-        );
-        let response = resp(
-            204,
-            vec![
-                ("Access-Control-Allow-Origin", "https://example.com"),
-                ("Access-Control-Allow-Methods", "PUT"),
-                ("Access-Control-Allow-Methods", "DELETE"),
-            ],
-        );
-        let err = validate_preflight_response(&r, &response).unwrap_err();
-        assert_eq!(err.kind, NetErrorKind::CorsBlocked);
+        validate_preflight_response(&r, &response).unwrap();
     }
 
     /// Sentinel: non-"true" values still fail (e.g. "false",
@@ -715,87 +530,7 @@ mod tests {
     }
 
     #[test]
-    fn validate_response_max_age_capped() {
-        let r = req_with(
-            "PUT",
-            "https://api.other.com/",
-            "https://example.com/",
-            vec![],
-        );
-        let response = resp(
-            204,
-            vec![
-                ("Access-Control-Allow-Origin", "https://example.com"),
-                ("Access-Control-Allow-Methods", "PUT"),
-                ("Access-Control-Max-Age", "999999"),
-            ],
-        );
-        let allowance = validate_preflight_response(&r, &response).unwrap();
-        assert_eq!(allowance.max_age, Duration::from_secs(MAX_AGE_CAP_SECONDS));
-    }
-
-    #[test]
-    fn validate_response_max_age_negative_zero() {
-        let r = req_with(
-            "PUT",
-            "https://api.other.com/",
-            "https://example.com/",
-            vec![],
-        );
-        let response = resp(
-            204,
-            vec![
-                ("Access-Control-Allow-Origin", "https://example.com"),
-                ("Access-Control-Allow-Methods", "PUT"),
-                ("Access-Control-Max-Age", "-5"),
-            ],
-        );
-        let allowance = validate_preflight_response(&r, &response).unwrap();
-        assert_eq!(allowance.max_age, Duration::ZERO);
-    }
-
-    #[test]
-    fn validate_response_max_age_default_when_missing() {
-        let r = req_with(
-            "PUT",
-            "https://api.other.com/",
-            "https://example.com/",
-            vec![],
-        );
-        let response = resp(
-            204,
-            vec![
-                ("Access-Control-Allow-Origin", "https://example.com"),
-                ("Access-Control-Allow-Methods", "PUT"),
-            ],
-        );
-        let allowance = validate_preflight_response(&r, &response).unwrap();
-        assert_eq!(
-            allowance.max_age,
-            Duration::from_secs(DEFAULT_MAX_AGE_SECONDS)
-        );
-    }
-
-    #[test]
-    fn validate_actual_against_allowance_include_requires_credentialed_entry() {
-        let mut r = req_with(
-            "PUT",
-            "https://api.other.com/",
-            "https://example.com/",
-            vec![],
-        );
-        r.credentials = CredentialsMode::Include;
-        let allowance = PreflightAllowance {
-            allowed_methods: vec!["PUT".into()],
-            allowed_headers: Vec::new(),
-            allow_credentials: false,
-            max_age: Duration::from_mins(1),
-        };
-        assert!(validate_actual_against_allowance(&r, &allowance).is_err());
-    }
-
-    #[test]
-    fn fetch_method_matching_in_response_and_cache() {
+    fn fetch_method_matching_in_response() {
         let request = |method| {
             req_with(
                 method,
@@ -813,8 +548,7 @@ mod tests {
                 ],
             );
             let expected = request(method);
-            let allowance = validate_preflight_response(&expected, &response).unwrap();
-            assert!(validate_actual_against_allowance(&expected, &allowance).is_ok());
+            validate_preflight_response(&expected, &response).unwrap();
             let other = request(if method == "PATCH" { "patch" } else { "PATCH" });
             assert_eq!(
                 validate_preflight_response(&other, &response)
@@ -822,47 +556,7 @@ mod tests {
                     .kind,
                 NetErrorKind::CorsBlocked
             );
-            assert_eq!(
-                validate_actual_against_allowance(&other, &allowance)
-                    .unwrap_err()
-                    .kind,
-                NetErrorKind::CorsBlocked
-            );
         }
-    }
-
-    #[test]
-    fn validate_actual_against_allowance_method_must_match() {
-        let r = req_with(
-            "PUT",
-            "https://api.other.com/",
-            "https://example.com/",
-            vec![],
-        );
-        let allowance = PreflightAllowance {
-            allowed_methods: vec!["DELETE".into()],
-            allowed_headers: Vec::new(),
-            allow_credentials: false,
-            max_age: Duration::from_mins(1),
-        };
-        assert!(validate_actual_against_allowance(&r, &allowance).is_err());
-    }
-
-    #[test]
-    fn validate_actual_against_allowance_safelisted_method_always_allowed() {
-        let r = req_with(
-            "GET",
-            "https://api.other.com/",
-            "https://example.com/",
-            vec![("X-Custom".into(), "1".into())],
-        );
-        let allowance = PreflightAllowance {
-            allowed_methods: Vec::new(),
-            allowed_headers: vec!["x-custom".into()],
-            allow_credentials: false,
-            max_age: Duration::from_mins(1),
-        };
-        assert!(validate_actual_against_allowance(&r, &allowance).is_ok());
     }
 
     #[test]
@@ -883,17 +577,14 @@ mod tests {
             )
         };
         for names in ["Authorization", "*, AUTHORIZATION"] {
-            let entry = validate_preflight_response(&request, &reply(names)).unwrap();
-            validate_actual_against_allowance(&request, &entry).unwrap();
+            validate_preflight_response(&request, &reply(names)).unwrap();
         }
         let mut ordinary = request.clone();
         ordinary.headers = vec![("X-Custom".into(), "ok".into())];
         let wildcard = reply("*");
-        let entry = validate_preflight_response(&ordinary, &wildcard).unwrap();
-        validate_actual_against_allowance(&ordinary, &entry).unwrap();
+        validate_preflight_response(&ordinary, &wildcard).unwrap();
         let fresh = validate_preflight_response(&request, &wildcard);
-        let cached = validate_actual_against_allowance(&request, &entry);
-        assert_eq!((fresh.is_err(), cached.is_err()), (true, true));
+        assert!(fresh.is_err());
     }
 
     #[test]
@@ -918,21 +609,20 @@ mod tests {
         };
         assert!(validate_preflight_response(&request, &reply("*", "*")).is_err());
         let mixed = reply("PUT, *", "X-Other, *");
-        let entry = validate_preflight_response(&request, &mixed).unwrap();
+        validate_preflight_response(&request, &mixed).unwrap();
         request.headers = vec![("X-Custom".into(), "v".into())];
         assert!(validate_preflight_response(&request, &reply("PUT", "*")).is_err());
-        assert!(validate_actual_against_allowance(&request, &entry).is_err());
+        assert!(validate_preflight_response(&request, &mixed).is_err());
         request.headers[0].0 = "*".into();
         validate_preflight_response(&request, &mixed).unwrap();
-        validate_actual_against_allowance(&request, &entry).unwrap();
+        request.method = "*".into();
+        validate_preflight_response(&request, &mixed).unwrap();
         request.method = "DELETE".into();
-        assert!(validate_actual_against_allowance(&request, &entry).is_err());
+        assert!(validate_preflight_response(&request, &mixed).is_err());
         request.credentials = CredentialsMode::Omit;
         request.headers[0].0 = "X-Custom".into();
         validate_preflight_response(&request, &mixed).unwrap();
-        validate_actual_against_allowance(&request, &entry).unwrap();
         request.headers[0].0 = "Authorization".into();
         assert!(validate_preflight_response(&request, &mixed).is_err());
-        assert!(validate_actual_against_allowance(&request, &entry).is_err());
     }
 }
