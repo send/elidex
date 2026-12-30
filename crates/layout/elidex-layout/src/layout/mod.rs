@@ -591,7 +591,8 @@ pub fn screen_content_extent(dom: &EcsDom) -> Size {
 pub struct ScreenViewport(pub Size);
 
 /// How many inline boxes hold a block-level box in flow with only inline boxes in between
-/// (CSS 2 §9.2.1.1), and how many such blocks there are. An item of a flex or grid container
+/// (CSS 2 §9.2.1.1), and how many such blocks there are, both also by whether an inline is
+/// positioned. An item of a flex or grid container
 /// is no inline box, and what is not displayed does not count. For measurement.
 fn blocks_in_inlines(dom: &EcsDom) -> String {
     let display = |node: Entity| {
@@ -599,7 +600,8 @@ fn blocks_in_inlines(dom: &EcsDom) -> String {
             .get::<&ComputedStyle>(node)
             .map_or(Display::Contents, |style| style.display)
     };
-    let (mut blocks, mut inlines) = (0, std::collections::HashSet::new());
+    let mut blocks = [0, 0];
+    let mut inlines = [(); 2].map(|()| std::collections::HashSet::new());
     for (entity, style) in &mut dom.world().query::<(Entity, &ComputedStyle)>() {
         let block = matches!(
             style.display,
@@ -638,12 +640,58 @@ fn blocks_in_inlines(dom: &EcsDom) -> String {
             }
             above = dom.get_parent(node);
         }
-        blocks += u32::from(!chain.is_empty());
-        inlines.extend(chain);
+        if chain.is_empty() {
+            continue;
+        }
+        let positioned = |node: &Entity| {
+            dom.world()
+                .get::<&ComputedStyle>(*node)
+                .is_ok_and(|style| style.position != Position::Static)
+        };
+        blocks[usize::from(chain.iter().any(positioned))] += 1;
+        for node in chain {
+            inlines[usize::from(positioned(&node))].insert(node);
+        }
+    }
+    let [static_inlines, positioned_inlines] = inlines.map(|set| set.len());
+    let [static_blocks, positioned_blocks] = blocks;
+    format!(
+        "blocks in inlines: {static_inlines} static and {positioned_inlines} positioned inlines, \
+         {static_blocks} blocks in static inlines only and {positioned_blocks} in a positioned one"
+    )
+}
+
+/// How many multi-column boxes have text of their own, how many such text nodes there are,
+/// and how many characters that are not white space they have. For measurement.
+fn text_in_columns(dom: &EcsDom) -> String {
+    let (mut texts, mut characters) = (0, 0);
+    let mut boxes = std::collections::HashSet::new();
+    for (entity, text) in &mut dom.world().query::<(Entity, &elidex_ecs::TextContent)>() {
+        // A `::before` holds its text itself, but is a box of its own.
+        if dom.world().get::<&ComputedStyle>(entity).is_ok() {
+            continue;
+        }
+        let Some(parent) = dom.get_parent(entity) else {
+            continue;
+        };
+        let columns = dom
+            .world()
+            .get::<&ComputedStyle>(parent)
+            .is_ok_and(|style| elidex_plugin::is_multicol(&style));
+        let count = text
+            .0
+            .units()
+            .filter(|&unit| !matches!(unit, 0x20 | 0x09 | 0x0A | 0x0C | 0x0D))
+            .count();
+        if columns && count > 0 {
+            boxes.insert(parent);
+            texts += 1;
+            characters += count;
+        }
     }
     format!(
-        "blocks in inlines: {} inlines, {blocks} blocks",
-        inlines.len()
+        "text in columns: {} boxes, {texts} texts, {characters} characters",
+        boxes.len()
     )
 }
 
@@ -770,6 +818,7 @@ impl LayoutEntry {
         });
         elidex_plugin::tally::stage(&turned_tables(dom));
         elidex_plugin::tally::stage(&blocks_in_inlines(dom));
+        elidex_plugin::tally::stage(&text_in_columns(dom));
         // After the pass, when only the boxes it placed are left.
         let extent = content_extent(dom);
         let _ = dom

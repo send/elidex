@@ -106,3 +106,31 @@ fn blocks_in_inlines_are_said() {
         let _ = build_pipeline_interactive(html, "");
     }
 }
+
+#[test]
+fn positioned_inlines_and_text_in_columns_are_said() {
+    let _off = check_off();
+    for (said, html) in [
+        ("1 static, 1 block", "<a><div>x</div></a>"),
+        (
+            "1 positioned, 1 block",
+            "<a style='position:relative'><div>x</div></a>",
+        ),
+        (
+            "1 and 1, 1 block in a positioned one",
+            "<a style='position:relative'><b><div>x</div></b></a>",
+        ),
+        (
+            "1 box, 1 text, 5",
+            "<div style='columns:2'>a bcde <p>x</p> </div>",
+        ),
+        (
+            "1 box, 2 texts, 2",
+            "<div style='column-width:90px'>a<i>x</i>b</div>",
+        ),
+        ("0", "<div style='columns:2'> <p>x</p></div>"),
+    ] {
+        eprintln!("SPLIT {said}");
+        let _ = build_pipeline_interactive(html, "");
+    }
+}
