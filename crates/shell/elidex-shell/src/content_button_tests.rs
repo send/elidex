@@ -209,6 +209,50 @@ fn the_action_of_a_submission() {
     }
 }
 
+/// HTML §4.10.22.3 steps 1 and 5.9: a form that is not in the page is not submitted, and
+/// a listener of the submission can take it out.
+#[test]
+fn a_form_that_leaves_the_page_is_not_submitted() {
+    const TO_ANOTHER_DOCUMENT: &str =
+        "new DOMParser().parseFromString('<p></p>', 'text/html').body.appendChild(f)";
+    for (target, listener, events, requests) in [
+        ("f", "f.remove()", "1", 0),
+        ("f", "f.parentNode.remove()", "1", 0),
+        ("f", TO_ANOTHER_DOCUMENT, "1", 0),
+        ("f", "f.remove(); document.body.appendChild(f)", "1", 1),
+        ("f", "b.remove()", "1", 1),
+        ("b", "f.remove()", "0", 0),
+    ] {
+        let html = "<!doctype html><div id=log></div><div><form id=f action=/to>\
+                    <button id=b>go</button></form></div>";
+        let page = base().join("/dir/page").unwrap();
+        let (mut state, _browser) = build_test_content_state_with_url(html, page);
+        serve_page(&mut state, &base().join("/to").unwrap(), "<p>done</p>");
+        let network = std::rc::Rc::clone(&state.pipeline.network_handle);
+        let event = if target == "f" { "submit" } else { "click" };
+        click_button(
+            &mut state,
+            &format!(
+                "var n = 0; log.setAttribute('data-n', '0');
+                 f.addEventListener('submit', function() {{
+                     log.setAttribute('data-n', String(++n)); }});
+                 {target}.addEventListener('{event}', function() {{ {listener}; }});"
+            ),
+        );
+        assert_eq!(
+            network.drain_recorded_requests().len(),
+            requests,
+            "{target}: {listener}"
+        );
+        if requests == 0 {
+            assert_eq!(
+                probe_attr(&state.pipeline, "log", "data-n").as_deref(),
+                Some(events)
+            );
+        }
+    }
+}
+
 /// HTML §4.10.18.3: a button's `form` attribute names its form owner, wherever the
 /// button is. A press submits or resets that form and no other.
 #[test]

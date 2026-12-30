@@ -74,7 +74,9 @@ mod properties;
 mod recursive_slots;
 mod selectors_pseudo;
 mod shadow_compat;
+mod shadow_is_where;
 mod shorthand;
+pub(crate) mod style_path;
 mod substitution;
 
 fn build_simple_dom() -> (EcsDom, Entity, Entity, Entity) {
@@ -146,12 +148,17 @@ fn media_medium_threads_through_resolve() {
         let ss = parse_stylesheet(css, Origin::Author);
         resolve_styles_with_compat(
             &mut dom,
-            &[&ss],
-            &[],
-            &no_hints,
-            Size::new(800.0, 600.0),
-            elidex_css::media::MediaEnvironment::for_viewport(Size::new(800.0, 600.0), medium),
-            None,
+            &StyleInputs {
+                author_stylesheets: &[&ss],
+                extra_ua_sheets: &[],
+                hint_generator: &no_hints,
+                viewport: Size::new(800.0, 600.0),
+                media: elidex_css::media::MediaEnvironment::for_viewport(
+                    Size::new(800.0, 600.0),
+                    medium,
+                ),
+                base: None,
+            },
         );
         get_style(&dom, div)
     };

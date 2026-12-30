@@ -57,10 +57,16 @@ impl ClientRegistry {
 
     fn insert(rows: &mut HashMap<u64, Row>, parent: Option<u64>, state: State) -> Option<u64> {
         let id = allocate(&NEXT)?;
+        let mut tree = id;
         if let Some(parent) = parent {
             let row = rows.get_mut(&parent)?;
             if matches!(row.state, State::Reserved(_)) {
                 return None;
+            }
+            // The process root owns independent window branches. A dedicated
+            // broker further down the tree changes lifetime, not accounting.
+            if row.parent.is_some() {
+                tree = row.work.tree;
             }
             row.children.insert(id);
         }
@@ -70,7 +76,7 @@ impl ClientRegistry {
                 parent,
                 children: HashSet::new(),
                 state,
-                work: Arc::default(),
+                work: Arc::new(super::work::ClientWork::new(tree)),
                 destinations: Destinations::default(),
                 tables: Vec::new(),
             },
@@ -366,6 +372,25 @@ mod tests {
                 std::time::Instant::now() + std::time::Duration::from_secs(1),
             )
             .is_ok()
+    }
+
+    #[test]
+    fn registrations_inherit_the_window_across_brokers() {
+        let registry = ClientRegistry::default();
+        let root = registry.root().unwrap();
+        let a = registry.branch(root).unwrap();
+        let b = registry.branch(root).unwrap();
+        let (tx, _rx) = crossbeam_channel::unbounded();
+        let control = Arc::new(tx);
+        let dedicated = registry.dedicated(a, &control).unwrap();
+        for (parent, tree) in [(a, a), (dedicated, a), (b, b)] {
+            let id = registry.reserve(parent, &control).unwrap();
+            assert!(publish(&registry, id));
+            assert_eq!(registry.client_work(id).unwrap().tree, tree);
+            let child = registry.reserve(id, &control).unwrap();
+            assert!(publish(&registry, child));
+            assert_eq!(registry.client_work(child).unwrap().tree, tree);
+        }
     }
 
     #[test]
