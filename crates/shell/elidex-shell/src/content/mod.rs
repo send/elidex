@@ -761,6 +761,8 @@ mod top_level_framing_header_tests;
 #[cfg(test)]
 mod iframe_message_tests;
 #[cfg(test)]
+mod iframe_viewport_tests;
+#[cfg(test)]
 mod reuse_tests;
 
 #[cfg(test)]

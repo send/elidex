@@ -150,6 +150,7 @@ fn frame_admission_requires_current_connection_generation_and_system_opportunity
     entry.handle = IframeHandle::OutOfProcess(iframe::OutOfProcessIframe {
         generation,
         needs_animation_frame: false,
+        sent_viewport: None,
         channel: parent,
         thread: None,
     });
@@ -200,6 +201,7 @@ fn pump_advances_deadline_for_successive_oop_only_frames() {
     entry.handle = IframeHandle::OutOfProcess(iframe::OutOfProcessIframe {
         generation,
         needs_animation_frame: true,
+        sent_viewport: None,
         channel: parent,
         thread: None,
     });

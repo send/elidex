@@ -115,7 +115,7 @@ pub(super) fn iframe_thread_main(
                     dispatch_key_in_pipeline(&mut pipeline, &event_type, &key, &code, repeat, mods);
                 }
                 BrowserToIframe::SetViewport { width, height } => {
-                    pipeline.viewport = Size::new(width, height);
+                    pipeline.deliver_viewport(Size::new(width, height));
                 }
                 BrowserToIframe::ConsumeUserActivation => pipeline.consume_user_activation(),
                 #[cfg(test)]

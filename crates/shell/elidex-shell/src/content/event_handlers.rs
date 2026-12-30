@@ -779,9 +779,8 @@ pub(super) fn try_route_click_to_iframe(
         client_point: point + (click.client_point - click.point.to_f64()),
         button: click.button,
         mods: click.mods,
-        // Pass through the parent's placement seq. The child iframe is a separate
-        // viewport mechanism (its own `BrowserToIframe::SetViewport`, builds at
-        // DEFAULT — slot #11-iframe-build-viewport) and does not act on this seq;
+        // Pass through the parent's placement seq. The frame gets its viewport from the box
+        // of its element (`iframe::deliver_viewports`) and does not act on this seq;
         // the field is carried only to satisfy the shared `MouseClickEvent` shape.
         placement_seq: click.placement_seq,
     };

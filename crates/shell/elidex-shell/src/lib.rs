@@ -699,6 +699,35 @@ impl PipelineResult {
         }
     }
 
+    /// Give the document the viewport `size`: the page, a frame of its thread and a frame with
+    /// its own thread all get it here. The engine gets the size together with the
+    /// [`device_facts`](Self::device_facts), which the caller can have changed, in one call and
+    /// outside any bracket, so a `resize` listener reads the new `matchMedia().matches`.
+    ///
+    /// HTML §8.1.7.3 "update the rendering": step 8 "run the resize steps" is before step 10
+    /// "evaluate media queries and report changes".
+    pub(crate) fn deliver_viewport(&mut self, size: Size) {
+        let resized = std::mem::replace(&mut self.viewport, size) != size;
+        self.runtime.set_media_environment(
+            f64::from(size.width),
+            f64::from(size.height),
+            self.device_facts.dppx,
+            self.device_facts.color_scheme,
+            self.device_facts.reduced_motion,
+        );
+        // CSSOM View §13.1 "run the resize steps" step 1: only for a change since the last run.
+        if resized {
+            // `resize` fires at the Window, whose listeners are on its own entity and not on
+            // the document. Before the first bind there is none.
+            let window = self.runtime.window_entity().unwrap_or(self.document);
+            let mut resize = elidex_script_session::DispatchEvent::new_composed("resize", window);
+            resize.bubbles = false;
+            resize.cancelable = false;
+            self.dispatch_event(&mut resize);
+        }
+        self.deliver_media_query_changes();
+    }
+
     /// Run the CSSOM-View §4.2 "evaluate media queries and report changes" pass and
     /// fire `change` at flipped `MediaQueryList`s, in ONE batch bracket (§4.1). The
     /// media sibling of [`deliver_layout_observations`](Self::deliver_layout_observations):

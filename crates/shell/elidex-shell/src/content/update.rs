@@ -25,6 +25,8 @@ impl ContentState {
         // back the focus that a click in a frame moved. The frame loses its focus here,
         // before its update, so its list in the same message is without it.
         event_handlers::reconcile_focused_iframe(self);
+        // Also without an update of the page: a frame alone can have got a new document.
+        iframe::deliver_viewports(self);
         iframe::render_frames(self) | page
     }
 

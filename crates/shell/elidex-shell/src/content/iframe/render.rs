@@ -3,9 +3,10 @@
 use std::sync::Arc;
 
 use elidex_ecs::Entity;
+use elidex_plugin::Size;
 use elidex_script_session::HostDriver;
 
-use super::types::{IframeEntry, IframeHandle, InProcessIframe};
+use super::types::{BrowserToIframe, IframeEntry, IframeHandle, InProcessIframe};
 use super::IframeRegistry;
 use crate::content::ContentState;
 use crate::PipelineResult;
@@ -49,6 +50,52 @@ fn frames_in_tree_order<'a>(
         .into_iter()
         .map(|(_, entity, frame)| (entity, frame))
         .collect()
+}
+
+/// The viewport of the document in the `<iframe>` element: the content box of its published
+/// layout. `None` if the element has no box.
+fn frame_viewport(page: &PipelineResult, element: Entity) -> Option<Size> {
+    let fragment = page.dom.screen_geometry()?.principal_fragment(element)?;
+    Some(fragment.content.size)
+}
+
+/// Give each current frame whose box has another size than its document that size, in tree
+/// order. A frame without a box keeps the last one.
+pub(in crate::content) fn deliver_viewports(state: &mut ContentState) {
+    let page = &state.pipeline;
+    let mut changed: Vec<_> = state
+        .iframes
+        .iter_mut()
+        .filter(|(&element, entry)| entry.is_current(&page.dom, element))
+        .filter_map(|(&element, entry)| {
+            let size = frame_viewport(page, element)?;
+            let known = match &entry.handle {
+                IframeHandle::InProcess(ip) => Some(ip.pipeline.viewport),
+                IframeHandle::OutOfProcess(oop) => oop.sent_viewport,
+            };
+            if known == Some(size) {
+                return None;
+            }
+            let key = crate::animation::document_order_key(&page.dom, page.document, element)?;
+            Some((key, size, &mut entry.handle))
+        })
+        .collect();
+    changed.sort_unstable_by(|(a, ..), (b, ..)| a.cmp(b));
+    for (_, size, handle) in changed {
+        match handle {
+            IframeHandle::InProcess(ip) => {
+                ip.pipeline.deliver_viewport(size);
+                ip.pipeline.update_due = true;
+            }
+            IframeHandle::OutOfProcess(oop) => {
+                oop.sent_viewport = Some(size);
+                let Size { width, height } = size;
+                let _ = oop
+                    .channel
+                    .send(BrowserToIframe::SetViewport { width, height });
+            }
+        }
+    }
 }
 
 /// Update each current frame of this thread that needs it, in tree order, and record its

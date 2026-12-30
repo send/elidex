@@ -4,7 +4,7 @@ use std::thread::JoinHandle;
 
 use elidex_ecs::ScrollState;
 use elidex_navigation::NavigationController;
-use elidex_plugin::SecurityOrigin;
+use elidex_plugin::{SecurityOrigin, Size};
 use elidex_render::PictureUpdate;
 
 use crate::ipc::LocalChannel;
@@ -131,6 +131,8 @@ pub struct OutOfProcessIframe {
     /// What the thread told last ([`IframeToBrowser::WantsAnimationFrame`]), `true`
     /// before it tells anything. `false` once the thread is gone.
     pub(crate) needs_animation_frame: bool,
+    /// The size that the thread was told last ([`BrowserToIframe::SetViewport`]).
+    pub(crate) sent_viewport: Option<Size>,
     /// IPC channel to the iframe thread.
     pub channel: LocalChannel<BrowserToIframe, IframeToBrowser>,
     /// Handle to the iframe's content thread.
@@ -221,8 +223,8 @@ pub struct IframeLoadContext<'a> {
     /// The parent's current device facts (dppx / color-scheme / geometry). These are **window /
     /// display** facts (the same for every browsing context sharing the output device),
     /// not iframe-box facts, so a sub-frame inherits the parent's — unlike the iframe's
-    /// *viewport size*, which genuinely is unknown until the parent lays out the
-    /// `<iframe>` box (deferred to `#11-iframe-build-viewport`). Seeded into the iframe
+    /// *viewport size*, which comes with the first update after the load
+    /// (`#11-iframe-build-viewport`). Seeded into the iframe
     /// bridge before its initial scripts so `devicePixelRatio` / `matchMedia` are correct
     /// from birth (C3), instead of defaulting to 1×/Light on a HiDPI/dark display.
     pub device_facts: crate::ipc::DeviceFacts,
