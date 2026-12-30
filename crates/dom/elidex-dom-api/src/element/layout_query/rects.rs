@@ -1,4 +1,5 @@
-//! CSSOM View §6. Use the last completed screen layout
+//! CSSOM View §6. Refresh boxes after a deferred style read, otherwise
+//! use the last completed screen layout
 //! (#11-forced-style-layout-flush-on-script-read). Layout supplies the
 //! fragments: #11-split-inline-block-range-not-in-union,
 //! #11-nested-inline-has-no-fragment, #11-inline-fragments-stop-at-first-column,
@@ -35,7 +36,8 @@ fn project(matrix: &[f64; 6], rect: Rect) -> Fragment {
     ([left, top, width, height], [tx, ty])
 }
 
-fn client_rects(dom: &EcsDom, entity: Entity) -> Vec<Fragment> {
+fn client_rects(session: &mut SessionCore, dom: &mut EcsDom, entity: Entity) -> Vec<Fragment> {
+    session.refresh_boxes(dom, entity);
     let Some(screen) = dom.screen_geometry() else {
         return Vec::new();
     };
@@ -57,8 +59,12 @@ fn client_rects(dom: &EcsDom, entity: Entity) -> Vec<Fragment> {
 /// CSSOM View §6, get the bounding box. If every rectangle is degenerate,
 /// return the first. Otherwise include lines and exclude only points.
 #[must_use]
-pub fn bounding_client_rect(dom: &EcsDom, entity: Entity) -> [f64; 4] {
-    union(&client_rects(dom, entity))
+pub fn bounding_client_rect(
+    session: &mut SessionCore,
+    dom: &mut EcsDom,
+    entity: Entity,
+) -> [f64; 4] {
+    union(&client_rects(session, dom, entity))
 }
 
 pub(super) fn union(rects: &[Fragment]) -> ClientRect {
@@ -108,11 +114,11 @@ impl DomApiHandler for GetBoundingClientRect {
         &self,
         this: Entity,
         _args: &[JsValue],
-        _session: &mut SessionCore,
+        session: &mut SessionCore,
         dom: &mut EcsDom,
     ) -> Result<JsValue, DomApiError> {
         Ok(JsValue::String(
-            encode(bounding_client_rect(dom, this)).into(),
+            encode(bounding_client_rect(session, dom, this)).into(),
         ))
     }
 }
@@ -131,10 +137,10 @@ impl DomApiHandler for GetClientRects {
         &self,
         this: Entity,
         _args: &[JsValue],
-        _session: &mut SessionCore,
+        session: &mut SessionCore,
         dom: &mut EcsDom,
     ) -> Result<JsValue, DomApiError> {
-        let entries: Vec<_> = client_rects(dom, this)
+        let entries: Vec<_> = client_rects(session, dom, this)
             .into_iter()
             .map(translate)
             .map(encode)

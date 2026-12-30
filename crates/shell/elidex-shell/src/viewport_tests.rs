@@ -82,7 +82,7 @@ fn content_thread_first_frame_at_spawn_viewport() {
     let (nh, jar, _np) = test_network();
     let handle = crate::content::spawn_content_thread(
         content,
-        nh,
+        (nh, None),
         jar,
         super::test_support::test_web_storage(),
         "<div id=\"box\">Box</div>".to_string(),
@@ -335,7 +335,7 @@ fn content_thread_builds_at_latest_published_cell_size() {
 
     let handle = crate::content::spawn_content_thread(
         content,
-        nh,
+        (nh, None),
         jar,
         super::test_support::test_web_storage(),
         "<div id=\"box\">Box</div>".to_string(),
@@ -394,7 +394,7 @@ fn content_thread_drops_stale_seq_viewport() {
 
     let handle = crate::content::spawn_content_thread(
         content,
-        nh,
+        (nh, None),
         jar,
         super::test_support::test_web_storage(),
         "<div id=\"box\">Box</div>\

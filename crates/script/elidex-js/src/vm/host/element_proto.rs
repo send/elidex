@@ -516,6 +516,8 @@ fn bounding_client_rect(
         |kind| kind == NodeKind::Element,
     )?
     .ok_or_else(|| VmError::type_error("Illegal invocation"))?;
-    let coords = elidex_dom_api::element::bounding_client_rect(ctx.host().dom(), entity);
+    let coords = ctx.host().with_session_and_dom(|session, dom| {
+        elidex_dom_api::element::bounding_client_rect(session, dom, entity)
+    });
     Ok(ctx.vm.build_dom_rect(coords))
 }
