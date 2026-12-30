@@ -845,8 +845,8 @@ pub fn collect_stylesheet_owners(document: Entity, dom: &EcsDom) -> Vec<Entity> 
 }
 
 /// Count stylesheet-owning entities under `document` without
-/// materialising the entity list. Backs `document.styleSheets.length` so
-/// the common length-only read path avoids a per-access `Vec` allocation.
+/// materialising the entity list. Backs `document.styleSheets.length`,
+/// which walks the document at each access.
 #[must_use]
 pub fn count_stylesheet_owners(document: Entity, dom: &EcsDom) -> usize {
     let mut n: usize = 0;
@@ -896,9 +896,9 @@ pub(crate) fn can_own_sheet(entity: Entity, dom: &EcsDom) -> bool {
     has_name(entity, dom, "style") || has_name(entity, dom, "link")
 }
 
-/// ASCII case-insensitive tag match per WHATWG DOM §4.2.6.2: `<STYLE>` (mixed-case via raw
-/// `create_element_with_owner`) is a valid HTML style element and must surface in
-/// `document.styleSheets`.
+/// `createElement()` lowercases the name in an HTML document (WHATWG DOM
+/// #dom-document-createelement step 2). The raw constructors of the DOM do not, and an element
+/// that they made as `STYLE` counts too.
 fn has_name(entity: Entity, dom: &EcsDom, name: &str) -> bool {
     dom.with_tag_name(entity, |tag| {
         tag.is_some_and(|tag| tag.eq_ignore_ascii_case(name))

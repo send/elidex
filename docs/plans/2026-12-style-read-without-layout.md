@@ -128,7 +128,7 @@ Script can reach `offsetWidth`, `offsetHeight`, `offsetTop`, `offsetLeft`, `offs
 | P9 | an effect on an element (running; paused with a negative delay and no fill; filled; a transition), a read of a new one, then of that one and of its child | the sampled value; for the child the value of the pass | values |
 | P10 | passes and real layouts for: reads in a row; read, box member, frame; read, `width`; read, state change, box member, frame | not more than the base in either number | record beside the base |
 | P10b | the removal sequence of §4.3 | one layout more than the base, and no more | record |
-| P10c | many elements added at once and each read once; one leaf read again and again; chains of doubling depth; a tree collected again and again without a change, and after one | cascades and parses grow as §6.1 says; the nodes visited for the owners of the sheets are those of one walk for each version of the tree | record beside the base |
+| P10c | many elements added at once and each read once; one leaf read again and again; chains of doubling depth; a tree collected again and again without a change, and after one; a page with many links that have not loaded, and one new element read again and again | cascades and parses grow as §6.1 says; the nodes visited for the owners of the sheets are those of one walk for each version of the tree | record beside the base |
 | P11 | no renderer; a detached element; an element outside the flat tree | the empty string | values |
 
 Mutations that must turn a cell red: the path writes a style (P2); the path starts at the nearest styled ancestor (P4); no scope change at an assigned node, no slot rules, no font context of the root, no box parent (P1); `BoxesOwed` not set, or not asked (P5); `AnsweredByPath` not set, or removed by a pass for boxes (P4b); `BoxesOwed` not removed (P10); the sheets of the last pass are used (P2c).
@@ -139,7 +139,7 @@ P5, P8, P9 and P11 keep what the base does; P2 to P4 are the ones that show the 
 
 ### §6.1 Cost of a read
 
-One cascade for each ancestor, and one parse of the sheet of each shadow host on the path. A chain of N elements that is read at each level costs N² cascades in all; today it costs N passes over the page. For many elements that are added at once and each read once, today the first read runs a pass and the others collect nothing; here each read compares the owners of the sheets and resolves its path, and the tree is walked for the owners once, because no read moves its version. The numbers of P10c go into the PR.
+One cascade for each ancestor, and one parse of the sheet of each shadow host on the path. A chain of N elements that is read at each level costs N² cascades in all. Today it costs N passes over the page where each element is added and read before the next one is added; where the whole chain is there before the first read, that read runs one pass and the others find a style. For many elements that are added at once and each read once, today the first read runs a pass and the others collect nothing; here each read goes through the elements that can own a sheet and resolves its path. These elements are the `style` elements and every `link`, also one of another kind or one that has not loaded, so R reads cost R times their number. The tree is walked for them once, because no read moves its version. The numbers of P10c go into the PR.
 
 ## §7. Landing
 

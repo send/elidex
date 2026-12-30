@@ -336,11 +336,18 @@ fn a_read_costs_no_pass_later() {
 
     // A state that changed after the answer is in the pass for the box.
     let mut p = page_of(&format!(
-        "{}<input type=checkbox id=c><style>:checked + p{{color:lime}}</style><p>w</p>",
+        "<style>:checked + p{{color:lime}}</style>{}<input type=checkbox id=c><p>w</p>",
         PAGE.replace("#x::before{content:'a'}", "")
     ));
     let check = "document.getElementById('c').checked = true;";
     runs(&mut p, [1, 1], &format!("{ADD}{read}{check}e.offsetWidth;"));
+    let lime = {
+        let world = p.dom.world();
+        let mut styles = world.query::<(Entity, &ComputedStyle)>();
+        let mut found = styles.iter().filter(|(e, _)| p.dom.has_tag(*e, "p"));
+        found.next().expect("the paragraph").1.color
+    };
+    assert_eq!(lime.to_resolved_value_string(), "rgb(0, 255, 0)");
     let before = (SCREEN_PASSES.get(), LAYOUT_RUNS.get());
     re_render(&mut p);
     assert_eq!(
@@ -410,7 +417,7 @@ fn a_transition_starts_in_the_frame() {
         &mut p,
         &format!(
             "{x}.style.opacity = 1; {ADD} {}",
-            style(&format!("e).display"), "'inline'")
+            style("e).display", "'inline'")
         ),
     );
     eval(&mut p, &style(&format!("{x}).opacity"), "'1'"));
