@@ -114,8 +114,10 @@ fn arrow_keys_scroll_a_wide_page_sideways() {
         ("ArrowDown", 0.),
     ] {
         user_key(&mut state, key);
-        assert_eq!(state.pipeline.scroll_offset().x, expected, "{key}");
-        assert_eq!(state.pipeline.runtime.eval_f64("scrollX"), expected.into());
+        let told = state.pipeline.runtime.eval_f64("scrollX");
+        assert_eq!(told, expected, "{key}");
+        let committed = state.pipeline.scroll_offset().x;
+        assert_eq!(f64::from(committed), told, "{key}");
     }
 }
 
