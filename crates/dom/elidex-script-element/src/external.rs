@@ -134,6 +134,7 @@ pub(crate) fn start(
     entity: Entity,
     src: &DomString,
     options: Box<ScriptOptions>,
+    schedule: crate::ScriptSchedule,
 ) {
     if src.is_empty() {
         host.queue_error(entity);
@@ -160,12 +161,17 @@ pub(crate) fn start(
     let Ok(mut lists) = dom.world().get::<&mut elidex_ecs::ScriptLists>(document) else {
         return;
     };
-    lists.as_soon_as_possible.insert(entity);
+    if schedule == crate::ScriptSchedule::InOrderAsSoonAsPossible {
+        lists.in_order.push_back(entity);
+    } else {
+        lists.as_soon_as_possible.insert(entity);
+    }
     drop(lists);
     host.fetch_script(entity, request);
 }
 
-/// HTML §4.12.1.1, prepare step 37. Consume a single arrival before reentry.
+/// HTML §4.12.1.1, prepare step 37. The element holds its result until
+/// all earlier ordered scripts have run.
 pub fn settle(
     host: &mut impl crate::ScriptHost,
     document: Entity,
@@ -179,25 +185,31 @@ pub fn settle(
             return;
         };
         let waiting = std::mem::take(&mut lists.as_soon_as_possible);
+        let ordered = std::mem::take(&mut lists.in_order);
         drop(lists);
-        for script in waiting {
+        for script in waiting.into_iter().chain(ordered) {
             take_pending(dom, script);
+            let _ = dom.world_mut().remove_one::<crate::ResolvedScript>(script);
         }
         return;
     }
-    if !dom
-        .world()
-        .get::<&mut elidex_ecs::ScriptLists>(document)
-        .is_ok_and(|mut lists| lists.as_soon_as_possible.remove(&entity))
-    {
-        return;
-    }
     let Some((prepared, pending)) = take_pending(dom, entity) else {
+        if !dom.contains(entity) {
+            if let Ok(mut lists) = dom.world().get::<&mut elidex_ecs::ScriptLists>(document) {
+                lists.as_soon_as_possible.remove(&entity);
+            }
+            run_ready(host, document);
+        }
         return;
     };
-    if prepared != document || dom.node_document(entity) != Some(prepared) {
+    if prepared != document {
         return;
     }
+    let Ok(mut lists) = dom.world().get::<&mut elidex_ecs::ScriptLists>(document) else {
+        return;
+    };
+    let immediate = lists.as_soon_as_possible.remove(&entity);
+    drop(lists);
     let (result, muted_errors) = result
         .ok()
         .and_then(|response| {
@@ -209,13 +221,60 @@ pub fn settle(
         })
         .unwrap_or((crate::ScriptResult::FetchError, false));
     drop(pending);
-    crate::ResolvedScript {
+    let script = crate::ResolvedScript {
         document,
         entity,
         result,
         muted_errors,
+    };
+    if immediate {
+        script.execute(host);
+    } else if dom.world_mut().insert_one(entity, script).is_ok() {
+        run_ready(host, document);
     }
-    .execute(host);
+}
+
+// HTML §4.12.1.1 prepare 37.3.3.2. Keep the executing element at the
+// front until the call returns. A detached element is still executable.
+fn run_ready(host: &mut impl crate::ScriptHost, document: Entity) {
+    loop {
+        let dom = host.dom();
+        let Ok(mut lists) = dom.world().get::<&mut elidex_ecs::ScriptLists>(document) else {
+            return;
+        };
+        if lists.running_ordered {
+            return;
+        }
+        let Some(&first) = lists.in_order.front() else {
+            return;
+        };
+        if !dom.contains(first) {
+            lists.in_order.pop_front();
+            continue;
+        }
+        if !dom.world().satisfies::<&crate::ResolvedScript>(first) {
+            return;
+        }
+        lists.running_ordered = true;
+        drop(lists);
+        let script = dom
+            .world_mut()
+            .remove_one::<crate::ResolvedScript>(first)
+            .expect("the front script has a result");
+        script.execute(host);
+        let Ok(mut lists) = host
+            .dom()
+            .world()
+            .get::<&mut elidex_ecs::ScriptLists>(document)
+        else {
+            return;
+        };
+        lists.running_ordered = false;
+        if lists.in_order.front() != Some(&first) {
+            return;
+        }
+        lists.in_order.pop_front();
+    }
 }
 
 fn take_pending(dom: &mut EcsDom, entity: Entity) -> Option<(Entity, Pending)> {
