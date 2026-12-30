@@ -517,3 +517,33 @@ mod tests {
         assert!(detected.is_empty());
     }
 }
+
+#[cfg(test)]
+mod indent_tests {
+    use super::*;
+    use elidex_plugin::{ComputedStyle, LengthUnit};
+
+    // Until CSS Text 3 §8.1 interpolation is connected, parsing the
+    // property must not accidentally start a transition or mutate layout.
+    #[test]
+    fn text_indent_transition_and_keyframe_before_interpolation() {
+        let name = "text-indent";
+        let style = AnimStyle {
+            transition_property: vec![TransitionProperty::Property(name.into())],
+            transition_duration: vec![1.],
+            ..AnimStyle::default()
+        };
+        let px = |n| CssValue::Length(n, LengthUnit::Px);
+        assert!(detect_transitions(&style, &[(name.into(), px(0.), px(20.))]).is_empty());
+        let mut engine = crate::engine::AnimationEngine::new();
+        engine.register_keyframes(crate::parse::parse_keyframes(
+            "indent",
+            "from {text-indent:0px} to {text-indent:20px}",
+        ));
+        let values = engine.keyframe_values("indent", 0.5, Some(&TimingFunction::Linear), None);
+        assert_eq!(values, vec![(name.into(), px(10.))]);
+        let mut target = ComputedStyle::default();
+        crate::apply::apply_animated_value(&mut target, name, &values[0].1);
+        assert_eq!(target.text_indent.amount, elidex_plugin::Dimension::ZERO);
+    }
+}

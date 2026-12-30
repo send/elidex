@@ -306,18 +306,17 @@ impl VmInner {
         true
     }
 
-    /// False when tasks cannot run now.
-    fn enter_task_turn(&mut self) -> bool {
-        if self.task_turn != TaskTurn::Idle {
-            return false;
-        }
-        // An embedder may read a global between bind brackets. A Window
-        // without its DOM cannot dispatch events. Workers have no Window.
-        if self
-            .host_data
+    /// An embedder may read a global between bind brackets. A Window
+    /// without its DOM cannot dispatch events. Workers have no Window.
+    pub(super) fn window_is_unbound(&self) -> bool {
+        self.host_data
             .as_deref()
             .is_some_and(|host| !host.is_bound() && host.window_entity().is_some())
-        {
+    }
+
+    /// False when tasks cannot run now.
+    fn enter_task_turn(&mut self) -> bool {
+        if self.task_turn != TaskTurn::Idle || self.window_is_unbound() {
             return false;
         }
         self.selectionchange_count = 0;
