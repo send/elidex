@@ -520,13 +520,12 @@ impl CssPropertyHandler for BoxHandler {
     /// owns — all *structural* (no omit-initial): the value list collapses purely
     /// on component equality, so the shared helpers do the whole job.
     ///
-    /// - rectangular (4 longhands): `margin` / `padding` / `inset` / `border-radius`
+    /// - rectangular (4 longhands): `margin` / `padding` / `inset` / `border-radius` / border components
     /// - axis-pair (2 longhands): `overflow` (x/y), `gap` (row/column)
     fn serialize_shorthand(&self, property: &str, longhands: &[(&str, &str)]) -> Option<String> {
         match property {
-            "margin" | "padding" | "inset" | "border-radius" => {
-                elidex_plugin::serialize_rectangular(longhands)
-            }
+            "margin" | "padding" | "inset" | "border-radius" | "border-width" | "border-style"
+            | "border-color" => elidex_plugin::serialize_rectangular(longhands),
             "overflow" | "gap" => elidex_plugin::serialize_axis_pair(longhands),
             _ => None,
         }
@@ -552,7 +551,7 @@ fn parse_border_width(input: &mut cssparser::Parser<'_, '_>) -> Result<CssValue,
             }),
         };
     }
-    elidex_plugin::css_resolve::strict::parse_scalar_box_length(input)
+    elidex_plugin::css_resolve::strict::parse_non_negative_length(input)
         .map_err(|()| ParseError::simple("expected border width"))
 }
 

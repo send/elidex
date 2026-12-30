@@ -1,24 +1,22 @@
 //! Box model property parsers: margin/padding shorthand, border shorthand/width.
 //!
 //! Shorthand expansion patterns:
-//! - `expand_four_sides()`: Generic 1-4 value → 4 longhands (margin, padding, inset). Takes a
+//! - `expand_four_sides()`: Generic 1-4 value → 4 longhands (margin, padding, inset, border components). Takes a
 //!   parse function, reuses it for each side.
 //! - `parse_border_shorthand()`: Any-order multi-type (width/style/color in any order)
 //!   → 12 longhands (4 sides x 3 properties).
-//! - `parse_border_width_property()`: Single longhand with keyword fallback (thin/medium/thick).
+//! - `parse_border_width()`: Single longhand with keyword fallback (thin/medium/thick).
 
 use cssparser::Parser;
 use elidex_plugin::{CssValue, LengthUnit};
 
-use elidex_plugin::parse_color;
-
-use elidex_plugin::css_resolve::strict::parse_scalar_box_length;
+use elidex_plugin::css_resolve::strict::parse_non_negative_length;
 
 use super::{try_parse_keyword, Declaration};
 
 pub(super) const SIDES: &[&str] = &["top", "right", "bottom", "left"];
 
-/// Expand a 1-4 value shorthand (margin, padding, inset) into four longhand declarations.
+/// Expand a 1-4 value shorthand (margin, padding, inset, border components) into four longhand declarations.
 pub(super) fn expand_four_sides(
     input: &mut Parser,
     shorthand: &str,
@@ -82,16 +80,22 @@ fn parse_border_width_keyword(input: &mut Parser) -> Result<CssValue, ()> {
     }
 }
 
-pub(super) fn parse_border_width_property(input: &mut Parser, name: &str) -> Vec<Declaration> {
+pub(super) fn parse_border_width(input: &mut Parser) -> Result<CssValue, ()> {
     input
-        .try_parse(|i| -> Result<Vec<Declaration>, ()> {
-            // Try keyword first (thin/medium/thick), then fall back to length.
-            let val = i
-                .try_parse(parse_border_width_keyword)
-                .or_else(|()| parse_scalar_box_length(i))?;
-            Ok(super::single_decl(name, val))
-        })
-        .unwrap_or_default()
+        .try_parse(parse_border_width_keyword)
+        .or_else(|()| parse_non_negative_length(input))
+}
+
+pub(super) fn parse_border_style(input: &mut Parser) -> Result<CssValue, ()> {
+    try_parse_keyword(
+        input,
+        &[
+            "none", "hidden", "solid", "dashed", "dotted", "double", "groove", "ridge", "inset",
+            "outset",
+        ],
+    )
+    .map(CssValue::Keyword)
+    .map_err(|_| ())
 }
 
 /// Parse border components: `[width] [style] [color]` in any order.
@@ -111,15 +115,7 @@ fn parse_border_components(input: &mut Parser) -> Option<(CssValue, CssValue, Cs
 
         // Try style keyword first (most distinctive).
         if style.is_none() {
-            if let Ok(s) = input.try_parse(|i| {
-                let ident = i.expect_ident().map_err(|_| ())?;
-                let lower = ident.to_ascii_lowercase();
-                match lower.as_str() {
-                    "none" | "hidden" | "solid" | "dashed" | "dotted" | "double" | "groove"
-                    | "ridge" | "inset" | "outset" => Ok(CssValue::Keyword(lower)),
-                    _ => Err(()),
-                }
-            }) {
+            if let Ok(s) = input.try_parse(parse_border_style) {
                 style = Some(s);
                 continue;
             }
@@ -127,10 +123,7 @@ fn parse_border_components(input: &mut Parser) -> Option<(CssValue, CssValue, Cs
 
         // Try width (keyword or length).
         if width.is_none() {
-            if let Ok(w) = input.try_parse(|i| {
-                i.try_parse(parse_border_width_keyword)
-                    .or_else(|()| parse_scalar_box_length(i))
-            }) {
+            if let Ok(w) = input.try_parse(parse_border_width) {
                 width = Some(w);
                 continue;
             }
@@ -138,8 +131,8 @@ fn parse_border_components(input: &mut Parser) -> Option<(CssValue, CssValue, Cs
 
         // Try color.
         if color.is_none() {
-            if let Ok(c) = input.try_parse(parse_color) {
-                color = Some(CssValue::Color(c));
+            if let Ok(c) = input.try_parse(super::parse_color_value) {
+                color = Some(c);
                 continue;
             }
         }
