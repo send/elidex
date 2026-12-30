@@ -27,6 +27,7 @@ pub(crate) mod connector;
 pub mod cookie_jar;
 pub mod cors;
 pub mod data_url;
+
 mod display_url;
 pub mod error;
 pub(crate) mod fetch_handle;
@@ -50,7 +51,7 @@ use elidex_plugin::{NetworkMiddleware, SecurityOrigin};
 
 pub use cancel::CancelHandle;
 pub use cookie_jar::{CookieJar, CookieSnapshot};
-pub use display_url::display_url;
+pub use display_url::{display_url, strip_url_credentials};
 pub use error::{NetError, NetErrorKind};
 pub use fetch_handle::FetchHandle;
 pub use middleware::MiddlewareChain;
@@ -213,6 +214,16 @@ fn include_credentials(
             None => true,
             Some(source) => source.same_origin_with_url(response_url) && !redirect_tainted,
         },
+    }
+}
+
+/// Create a GET request with no headers or body for the given URL.
+#[must_use]
+pub fn make_get_request(url: url::Url) -> Request {
+    Request {
+        method: "GET".to_owned(),
+        url,
+        ..Request::default()
     }
 }
 

@@ -7,6 +7,7 @@
 //! collection path lives in the sibling [`super::inline`] module; the dispatcher
 //! [`super::inline::emit_inline_run`] routes between the two on `InlineFlow` presence.
 
+use elidex_ecs::containing_box::perspective_for_child;
 use elidex_ecs::{EcsDom, Entity, InlineFlow, InlineFlowRun, InlineFragment};
 use elidex_layout_block::positioned::ColumnPart;
 use elidex_plugin::transform_math::Perspective;
@@ -103,7 +104,8 @@ pub(super) fn emit_inline_flow(
     let in_columns = !ctx.columns.effects.is_empty();
     let mut atomics = Vec::new();
     let paint_atomic = |ctx: &mut PaintContext, atomic| {
-        ctx.paint_child(atomic, child_perspective, |ctx, perspective, columns| {
+        let perspective = perspective_for_child(ctx.dom, parent, atomic, *child_perspective);
+        ctx.paint_child(atomic, &perspective, |ctx, perspective, columns| {
             walk(ctx, atomic, depth + 1, perspective, in_transform, columns);
         });
     };

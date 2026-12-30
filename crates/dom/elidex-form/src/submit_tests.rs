@@ -721,6 +721,11 @@ fn formaction_override_on_submit_button() {
     let _ = dom.append_child(form, btn);
     let (action, ..) = navigate(build_form_submission(&dom, form, Some(btn)));
     assert_eq!(action, "/override");
+
+    // §attr-fs-action asks whether the attribute is there, not what it holds.
+    let _ = dom.set_attribute(btn, "formaction", "");
+    let (action, ..) = navigate(build_form_submission(&dom, form, Some(btn)));
+    assert_eq!(action, "");
 }
 
 #[test]

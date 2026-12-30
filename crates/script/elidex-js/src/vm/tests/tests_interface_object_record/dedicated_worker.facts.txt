@@ -20,7 +20,7 @@ AbortSignal 2 class string absent
 AbortSignal 3 shape IllegalConstructor
 AbortSignal.prototype .aborted aEC get "get aborted" absent
 AbortSignal.prototype .constructor W-C AbortSignal
-AbortSignal.prototype .onabort aEC get "get onabort" absent, set "set onabort" absent
+AbortSignal.prototype .onabort aEC get "get onabort" 0, set "set onabort" 1
 AbortSignal.prototype .reason aEC get "get reason" absent
 AbortSignal.prototype .throwIfAborted W-C function "throwIfAborted" absent
 AbortSignal.prototype 0 parent EventTarget.prototype
@@ -400,12 +400,12 @@ DedicatedWorkerGlobalScope.prototype .indexedDB WEC object
 DedicatedWorkerGlobalScope.prototype .isSecureContext WEC boolean true
 DedicatedWorkerGlobalScope.prototype .location WEC object
 DedicatedWorkerGlobalScope.prototype .navigator WEC object
-DedicatedWorkerGlobalScope.prototype .onerror aEC get "get onerror" absent, set "set onerror" absent
-DedicatedWorkerGlobalScope.prototype .onlanguagechange aEC get "get onlanguagechange" absent, set "set onlanguagechange" absent
-DedicatedWorkerGlobalScope.prototype .onoffline aEC get "get onoffline" absent, set "set onoffline" absent
-DedicatedWorkerGlobalScope.prototype .ononline aEC get "get ononline" absent, set "set ononline" absent
-DedicatedWorkerGlobalScope.prototype .onrejectionhandled aEC get "get onrejectionhandled" absent, set "set onrejectionhandled" absent
-DedicatedWorkerGlobalScope.prototype .onunhandledrejection aEC get "get onunhandledrejection" absent, set "set onunhandledrejection" absent
+DedicatedWorkerGlobalScope.prototype .onerror aEC get "get onerror" 0, set "set onerror" 1
+DedicatedWorkerGlobalScope.prototype .onlanguagechange aEC get "get onlanguagechange" 0, set "set onlanguagechange" 1
+DedicatedWorkerGlobalScope.prototype .onoffline aEC get "get onoffline" 0, set "set onoffline" 1
+DedicatedWorkerGlobalScope.prototype .ononline aEC get "get ononline" 0, set "set ononline" 1
+DedicatedWorkerGlobalScope.prototype .onrejectionhandled aEC get "get onrejectionhandled" 0, set "set onrejectionhandled" 1
+DedicatedWorkerGlobalScope.prototype .onunhandledrejection aEC get "get onunhandledrejection" 0, set "set onunhandledrejection" 1
 DedicatedWorkerGlobalScope.prototype .origin WEC string "https://example.com"
 DedicatedWorkerGlobalScope.prototype .performance WEC object
 DedicatedWorkerGlobalScope.prototype .postMessage W-C function "postMessage" absent
@@ -523,21 +523,21 @@ Event 0 parent Function.prototype
 Event 1 length absent
 Event 2 class string absent
 Event 3 shape ConstructorOnly
-Event.prototype .bubbles aEC get "get bubbles" absent
-Event.prototype .cancelable aEC get "get cancelable" absent
-Event.prototype .composed aEC get "get composed" absent
+Event.prototype .bubbles aEC get "get bubbles" 0
+Event.prototype .cancelable aEC get "get cancelable" 0
+Event.prototype .composed aEC get "get composed" 0
 Event.prototype .composedPath W-C function "composedPath" absent
 Event.prototype .constructor W-C Event
-Event.prototype .currentTarget aEC get "get currentTarget" absent
-Event.prototype .defaultPrevented aEC get "get defaultPrevented" absent
-Event.prototype .eventPhase aEC get "get eventPhase" absent
+Event.prototype .currentTarget aEC get "get currentTarget" 0
+Event.prototype .defaultPrevented aEC get "get defaultPrevented" 0
+Event.prototype .eventPhase aEC get "get eventPhase" 0
 Event.prototype .preventDefault W-C function "preventDefault" absent
-Event.prototype .srcElement aEC get "get srcElement" absent
+Event.prototype .srcElement aEC get "get srcElement" 0
 Event.prototype .stopImmediatePropagation W-C function "stopImmediatePropagation" absent
 Event.prototype .stopPropagation W-C function "stopPropagation" absent
-Event.prototype .target aEC get "get target" absent
-Event.prototype .timeStamp aEC get "get timeStamp" absent
-Event.prototype .type aEC get "get type" absent
+Event.prototype .target aEC get "get target" 0
+Event.prototype .timeStamp aEC get "get timeStamp" 0
+Event.prototype .type aEC get "get type" 0
 Event.prototype 0 parent Object.prototype
 Event.prototype 1 length absent
 Event.prototype 2 class string absent
@@ -555,9 +555,9 @@ EventSource.prototype .CONNECTING --- number 0
 EventSource.prototype .OPEN --- number 1
 EventSource.prototype .close W-C function "close" absent
 EventSource.prototype .constructor W-C EventSource
-EventSource.prototype .onerror aEC get "get onerror" absent, set "set onerror" absent
-EventSource.prototype .onmessage aEC get "get onmessage" absent, set "set onmessage" absent
-EventSource.prototype .onopen aEC get "get onopen" absent, set "set onopen" absent
+EventSource.prototype .onerror aEC get "get onerror" 0, set "set onerror" 1
+EventSource.prototype .onmessage aEC get "get onmessage" 0, set "set onmessage" 1
+EventSource.prototype .onopen aEC get "get onopen" 0, set "set onopen" 1
 EventSource.prototype .readyState aEC get "get readyState" absent
 EventSource.prototype .url aEC get "get url" absent
 EventSource.prototype .withCredentials aEC get "get withCredentials" absent
@@ -618,12 +618,12 @@ FileReader.prototype .LOADING --- number 1
 FileReader.prototype .abort W-C function "abort" absent
 FileReader.prototype .constructor W-C FileReader
 FileReader.prototype .error aEC get "get error" absent
-FileReader.prototype .onabort aEC get "get onabort" absent, set "set onabort" absent
-FileReader.prototype .onerror aEC get "get onerror" absent, set "set onerror" absent
-FileReader.prototype .onload aEC get "get onload" absent, set "set onload" absent
-FileReader.prototype .onloadend aEC get "get onloadend" absent, set "set onloadend" absent
-FileReader.prototype .onloadstart aEC get "get onloadstart" absent, set "set onloadstart" absent
-FileReader.prototype .onprogress aEC get "get onprogress" absent, set "set onprogress" absent
+FileReader.prototype .onabort aEC get "get onabort" 0, set "set onabort" 1
+FileReader.prototype .onerror aEC get "get onerror" 0, set "set onerror" 1
+FileReader.prototype .onload aEC get "get onload" 0, set "set onload" 1
+FileReader.prototype .onloadend aEC get "get onloadend" 0, set "set onloadend" 1
+FileReader.prototype .onloadstart aEC get "get onloadstart" 0, set "set onloadstart" 1
+FileReader.prototype .onprogress aEC get "get onprogress" 0, set "set onprogress" 1
 FileReader.prototype .readAsArrayBuffer W-C function "readAsArrayBuffer" absent
 FileReader.prototype .readAsBinaryString W-C function "readAsBinaryString" absent
 FileReader.prototype .readAsDataURL W-C function "readAsDataURL" absent
@@ -732,25 +732,25 @@ HTMLBaseElement.prototype .target aEC get "get target" absent, set "set target" 
 HTMLBaseElement.prototype 0 parent HTMLElement.prototype
 HTMLBaseElement.prototype 1 length absent
 HTMLBaseElement.prototype 2 class string absent
-HTMLBodyElement.prototype .__a1LegacyHandlerProbe aEC get "get __a1LegacyHandlerProbe" absent, set "set __a1LegacyHandlerProbe" absent
-HTMLBodyElement.prototype .onafterprint aEC get "get onafterprint" absent, set "set onafterprint" absent
-HTMLBodyElement.prototype .onbeforeprint aEC get "get onbeforeprint" absent, set "set onbeforeprint" absent
-HTMLBodyElement.prototype .onbeforeunload aEC get "get onbeforeunload" absent, set "set onbeforeunload" absent
-HTMLBodyElement.prototype .onhashchange aEC get "get onhashchange" absent, set "set onhashchange" absent
-HTMLBodyElement.prototype .onlanguagechange aEC get "get onlanguagechange" absent, set "set onlanguagechange" absent
-HTMLBodyElement.prototype .onmessage aEC get "get onmessage" absent, set "set onmessage" absent
-HTMLBodyElement.prototype .onmessageerror aEC get "get onmessageerror" absent, set "set onmessageerror" absent
-HTMLBodyElement.prototype .onoffline aEC get "get onoffline" absent, set "set onoffline" absent
-HTMLBodyElement.prototype .ononline aEC get "get ononline" absent, set "set ononline" absent
-HTMLBodyElement.prototype .onpagehide aEC get "get onpagehide" absent, set "set onpagehide" absent
-HTMLBodyElement.prototype .onpagereveal aEC get "get onpagereveal" absent, set "set onpagereveal" absent
-HTMLBodyElement.prototype .onpageshow aEC get "get onpageshow" absent, set "set onpageshow" absent
-HTMLBodyElement.prototype .onpageswap aEC get "get onpageswap" absent, set "set onpageswap" absent
-HTMLBodyElement.prototype .onpopstate aEC get "get onpopstate" absent, set "set onpopstate" absent
-HTMLBodyElement.prototype .onrejectionhandled aEC get "get onrejectionhandled" absent, set "set onrejectionhandled" absent
-HTMLBodyElement.prototype .onstorage aEC get "get onstorage" absent, set "set onstorage" absent
-HTMLBodyElement.prototype .onunhandledrejection aEC get "get onunhandledrejection" absent, set "set onunhandledrejection" absent
-HTMLBodyElement.prototype .onunload aEC get "get onunload" absent, set "set onunload" absent
+HTMLBodyElement.prototype .__a1LegacyHandlerProbe aEC get "get __a1LegacyHandlerProbe" 0, set "set __a1LegacyHandlerProbe" 1
+HTMLBodyElement.prototype .onafterprint aEC get "get onafterprint" 0, set "set onafterprint" 1
+HTMLBodyElement.prototype .onbeforeprint aEC get "get onbeforeprint" 0, set "set onbeforeprint" 1
+HTMLBodyElement.prototype .onbeforeunload aEC get "get onbeforeunload" 0, set "set onbeforeunload" 1
+HTMLBodyElement.prototype .onhashchange aEC get "get onhashchange" 0, set "set onhashchange" 1
+HTMLBodyElement.prototype .onlanguagechange aEC get "get onlanguagechange" 0, set "set onlanguagechange" 1
+HTMLBodyElement.prototype .onmessage aEC get "get onmessage" 0, set "set onmessage" 1
+HTMLBodyElement.prototype .onmessageerror aEC get "get onmessageerror" 0, set "set onmessageerror" 1
+HTMLBodyElement.prototype .onoffline aEC get "get onoffline" 0, set "set onoffline" 1
+HTMLBodyElement.prototype .ononline aEC get "get ononline" 0, set "set ononline" 1
+HTMLBodyElement.prototype .onpagehide aEC get "get onpagehide" 0, set "set onpagehide" 1
+HTMLBodyElement.prototype .onpagereveal aEC get "get onpagereveal" 0, set "set onpagereveal" 1
+HTMLBodyElement.prototype .onpageshow aEC get "get onpageshow" 0, set "set onpageshow" 1
+HTMLBodyElement.prototype .onpageswap aEC get "get onpageswap" 0, set "set onpageswap" 1
+HTMLBodyElement.prototype .onpopstate aEC get "get onpopstate" 0, set "set onpopstate" 1
+HTMLBodyElement.prototype .onrejectionhandled aEC get "get onrejectionhandled" 0, set "set onrejectionhandled" 1
+HTMLBodyElement.prototype .onstorage aEC get "get onstorage" 0, set "set onstorage" 1
+HTMLBodyElement.prototype .onunhandledrejection aEC get "get onunhandledrejection" 0, set "set onunhandledrejection" 1
+HTMLBodyElement.prototype .onunload aEC get "get onunload" 0, set "set onunload" 1
 HTMLBodyElement.prototype 0 parent HTMLElement.prototype
 HTMLBodyElement.prototype 1 length absent
 HTMLBodyElement.prototype 2 class string absent
@@ -816,7 +816,7 @@ HTMLDialogElement.prototype 2 class string absent
 HTMLDivElement.prototype 0 parent HTMLElement.prototype
 HTMLDivElement.prototype 1 length absent
 HTMLDivElement.prototype 2 class string absent
-HTMLElement.prototype .__a1LegacyHandlerProbe aEC get "get __a1LegacyHandlerProbe" absent, set "set __a1LegacyHandlerProbe" absent
+HTMLElement.prototype .__a1LegacyHandlerProbe aEC get "get __a1LegacyHandlerProbe" 0, set "set __a1LegacyHandlerProbe" 1
 HTMLElement.prototype .accessKey aEC get "get accessKey" absent, set "set accessKey" absent
 HTMLElement.prototype .autocapitalize aEC get "get autocapitalize" absent, set "set autocapitalize" absent
 HTMLElement.prototype .autofocus aEC get "get autofocus" absent, set "set autofocus" absent
@@ -838,91 +838,91 @@ HTMLElement.prototype .offsetLeft aEC get "get offsetLeft" absent
 HTMLElement.prototype .offsetParent aEC get "get offsetParent" absent
 HTMLElement.prototype .offsetTop aEC get "get offsetTop" absent
 HTMLElement.prototype .offsetWidth aEC get "get offsetWidth" absent
-HTMLElement.prototype .onabort aEC get "get onabort" absent, set "set onabort" absent
-HTMLElement.prototype .onauxclick aEC get "get onauxclick" absent, set "set onauxclick" absent
-HTMLElement.prototype .onbeforeinput aEC get "get onbeforeinput" absent, set "set onbeforeinput" absent
-HTMLElement.prototype .onbeforematch aEC get "get onbeforematch" absent, set "set onbeforematch" absent
-HTMLElement.prototype .onbeforetoggle aEC get "get onbeforetoggle" absent, set "set onbeforetoggle" absent
-HTMLElement.prototype .onblur aEC get "get onblur" absent, set "set onblur" absent
-HTMLElement.prototype .oncancel aEC get "get oncancel" absent, set "set oncancel" absent
-HTMLElement.prototype .oncanplay aEC get "get oncanplay" absent, set "set oncanplay" absent
-HTMLElement.prototype .oncanplaythrough aEC get "get oncanplaythrough" absent, set "set oncanplaythrough" absent
-HTMLElement.prototype .onchange aEC get "get onchange" absent, set "set onchange" absent
-HTMLElement.prototype .onclick aEC get "get onclick" absent, set "set onclick" absent
-HTMLElement.prototype .onclose aEC get "get onclose" absent, set "set onclose" absent
-HTMLElement.prototype .oncontextlost aEC get "get oncontextlost" absent, set "set oncontextlost" absent
-HTMLElement.prototype .oncontextmenu aEC get "get oncontextmenu" absent, set "set oncontextmenu" absent
-HTMLElement.prototype .oncontextrestored aEC get "get oncontextrestored" absent, set "set oncontextrestored" absent
-HTMLElement.prototype .oncopy aEC get "get oncopy" absent, set "set oncopy" absent
-HTMLElement.prototype .oncuechange aEC get "get oncuechange" absent, set "set oncuechange" absent
-HTMLElement.prototype .oncut aEC get "get oncut" absent, set "set oncut" absent
-HTMLElement.prototype .ondblclick aEC get "get ondblclick" absent, set "set ondblclick" absent
-HTMLElement.prototype .ondrag aEC get "get ondrag" absent, set "set ondrag" absent
-HTMLElement.prototype .ondragend aEC get "get ondragend" absent, set "set ondragend" absent
-HTMLElement.prototype .ondragenter aEC get "get ondragenter" absent, set "set ondragenter" absent
-HTMLElement.prototype .ondragleave aEC get "get ondragleave" absent, set "set ondragleave" absent
-HTMLElement.prototype .ondragover aEC get "get ondragover" absent, set "set ondragover" absent
-HTMLElement.prototype .ondragstart aEC get "get ondragstart" absent, set "set ondragstart" absent
-HTMLElement.prototype .ondrop aEC get "get ondrop" absent, set "set ondrop" absent
-HTMLElement.prototype .ondurationchange aEC get "get ondurationchange" absent, set "set ondurationchange" absent
-HTMLElement.prototype .onemptied aEC get "get onemptied" absent, set "set onemptied" absent
-HTMLElement.prototype .onended aEC get "get onended" absent, set "set onended" absent
-HTMLElement.prototype .onerror aEC get "get onerror" absent, set "set onerror" absent
-HTMLElement.prototype .onfocus aEC get "get onfocus" absent, set "set onfocus" absent
-HTMLElement.prototype .onformdata aEC get "get onformdata" absent, set "set onformdata" absent
-HTMLElement.prototype .ongotpointercapture aEC get "get ongotpointercapture" absent, set "set ongotpointercapture" absent
-HTMLElement.prototype .oninput aEC get "get oninput" absent, set "set oninput" absent
-HTMLElement.prototype .oninvalid aEC get "get oninvalid" absent, set "set oninvalid" absent
-HTMLElement.prototype .onkeydown aEC get "get onkeydown" absent, set "set onkeydown" absent
-HTMLElement.prototype .onkeypress aEC get "get onkeypress" absent, set "set onkeypress" absent
-HTMLElement.prototype .onkeyup aEC get "get onkeyup" absent, set "set onkeyup" absent
-HTMLElement.prototype .onload aEC get "get onload" absent, set "set onload" absent
-HTMLElement.prototype .onloadeddata aEC get "get onloadeddata" absent, set "set onloadeddata" absent
-HTMLElement.prototype .onloadedmetadata aEC get "get onloadedmetadata" absent, set "set onloadedmetadata" absent
-HTMLElement.prototype .onloadstart aEC get "get onloadstart" absent, set "set onloadstart" absent
-HTMLElement.prototype .onlostpointercapture aEC get "get onlostpointercapture" absent, set "set onlostpointercapture" absent
-HTMLElement.prototype .onmousedown aEC get "get onmousedown" absent, set "set onmousedown" absent
-HTMLElement.prototype .onmouseenter aEC get "get onmouseenter" absent, set "set onmouseenter" absent
-HTMLElement.prototype .onmouseleave aEC get "get onmouseleave" absent, set "set onmouseleave" absent
-HTMLElement.prototype .onmousemove aEC get "get onmousemove" absent, set "set onmousemove" absent
-HTMLElement.prototype .onmouseout aEC get "get onmouseout" absent, set "set onmouseout" absent
-HTMLElement.prototype .onmouseover aEC get "get onmouseover" absent, set "set onmouseover" absent
-HTMLElement.prototype .onmouseup aEC get "get onmouseup" absent, set "set onmouseup" absent
-HTMLElement.prototype .onpaste aEC get "get onpaste" absent, set "set onpaste" absent
-HTMLElement.prototype .onpause aEC get "get onpause" absent, set "set onpause" absent
-HTMLElement.prototype .onplay aEC get "get onplay" absent, set "set onplay" absent
-HTMLElement.prototype .onplaying aEC get "get onplaying" absent, set "set onplaying" absent
-HTMLElement.prototype .onpointercancel aEC get "get onpointercancel" absent, set "set onpointercancel" absent
-HTMLElement.prototype .onpointerdown aEC get "get onpointerdown" absent, set "set onpointerdown" absent
-HTMLElement.prototype .onpointerenter aEC get "get onpointerenter" absent, set "set onpointerenter" absent
-HTMLElement.prototype .onpointerleave aEC get "get onpointerleave" absent, set "set onpointerleave" absent
-HTMLElement.prototype .onpointermove aEC get "get onpointermove" absent, set "set onpointermove" absent
-HTMLElement.prototype .onpointerout aEC get "get onpointerout" absent, set "set onpointerout" absent
-HTMLElement.prototype .onpointerover aEC get "get onpointerover" absent, set "set onpointerover" absent
-HTMLElement.prototype .onpointerup aEC get "get onpointerup" absent, set "set onpointerup" absent
-HTMLElement.prototype .onprogress aEC get "get onprogress" absent, set "set onprogress" absent
-HTMLElement.prototype .onratechange aEC get "get onratechange" absent, set "set onratechange" absent
-HTMLElement.prototype .onreset aEC get "get onreset" absent, set "set onreset" absent
-HTMLElement.prototype .onresize aEC get "get onresize" absent, set "set onresize" absent
-HTMLElement.prototype .onscroll aEC get "get onscroll" absent, set "set onscroll" absent
-HTMLElement.prototype .onscrollend aEC get "get onscrollend" absent, set "set onscrollend" absent
-HTMLElement.prototype .onsecuritypolicyviolation aEC get "get onsecuritypolicyviolation" absent, set "set onsecuritypolicyviolation" absent
-HTMLElement.prototype .onseeked aEC get "get onseeked" absent, set "set onseeked" absent
-HTMLElement.prototype .onseeking aEC get "get onseeking" absent, set "set onseeking" absent
-HTMLElement.prototype .onselect aEC get "get onselect" absent, set "set onselect" absent
-HTMLElement.prototype .onslotchange aEC get "get onslotchange" absent, set "set onslotchange" absent
-HTMLElement.prototype .onstalled aEC get "get onstalled" absent, set "set onstalled" absent
-HTMLElement.prototype .onsubmit aEC get "get onsubmit" absent, set "set onsubmit" absent
-HTMLElement.prototype .onsuspend aEC get "get onsuspend" absent, set "set onsuspend" absent
-HTMLElement.prototype .ontimeupdate aEC get "get ontimeupdate" absent, set "set ontimeupdate" absent
-HTMLElement.prototype .ontoggle aEC get "get ontoggle" absent, set "set ontoggle" absent
-HTMLElement.prototype .ontransitioncancel aEC get "get ontransitioncancel" absent, set "set ontransitioncancel" absent
-HTMLElement.prototype .ontransitionend aEC get "get ontransitionend" absent, set "set ontransitionend" absent
-HTMLElement.prototype .ontransitionrun aEC get "get ontransitionrun" absent, set "set ontransitionrun" absent
-HTMLElement.prototype .ontransitionstart aEC get "get ontransitionstart" absent, set "set ontransitionstart" absent
-HTMLElement.prototype .onvolumechange aEC get "get onvolumechange" absent, set "set onvolumechange" absent
-HTMLElement.prototype .onwaiting aEC get "get onwaiting" absent, set "set onwaiting" absent
-HTMLElement.prototype .onwheel aEC get "get onwheel" absent, set "set onwheel" absent
+HTMLElement.prototype .onabort aEC get "get onabort" 0, set "set onabort" 1
+HTMLElement.prototype .onauxclick aEC get "get onauxclick" 0, set "set onauxclick" 1
+HTMLElement.prototype .onbeforeinput aEC get "get onbeforeinput" 0, set "set onbeforeinput" 1
+HTMLElement.prototype .onbeforematch aEC get "get onbeforematch" 0, set "set onbeforematch" 1
+HTMLElement.prototype .onbeforetoggle aEC get "get onbeforetoggle" 0, set "set onbeforetoggle" 1
+HTMLElement.prototype .onblur aEC get "get onblur" 0, set "set onblur" 1
+HTMLElement.prototype .oncancel aEC get "get oncancel" 0, set "set oncancel" 1
+HTMLElement.prototype .oncanplay aEC get "get oncanplay" 0, set "set oncanplay" 1
+HTMLElement.prototype .oncanplaythrough aEC get "get oncanplaythrough" 0, set "set oncanplaythrough" 1
+HTMLElement.prototype .onchange aEC get "get onchange" 0, set "set onchange" 1
+HTMLElement.prototype .onclick aEC get "get onclick" 0, set "set onclick" 1
+HTMLElement.prototype .onclose aEC get "get onclose" 0, set "set onclose" 1
+HTMLElement.prototype .oncontextlost aEC get "get oncontextlost" 0, set "set oncontextlost" 1
+HTMLElement.prototype .oncontextmenu aEC get "get oncontextmenu" 0, set "set oncontextmenu" 1
+HTMLElement.prototype .oncontextrestored aEC get "get oncontextrestored" 0, set "set oncontextrestored" 1
+HTMLElement.prototype .oncopy aEC get "get oncopy" 0, set "set oncopy" 1
+HTMLElement.prototype .oncuechange aEC get "get oncuechange" 0, set "set oncuechange" 1
+HTMLElement.prototype .oncut aEC get "get oncut" 0, set "set oncut" 1
+HTMLElement.prototype .ondblclick aEC get "get ondblclick" 0, set "set ondblclick" 1
+HTMLElement.prototype .ondrag aEC get "get ondrag" 0, set "set ondrag" 1
+HTMLElement.prototype .ondragend aEC get "get ondragend" 0, set "set ondragend" 1
+HTMLElement.prototype .ondragenter aEC get "get ondragenter" 0, set "set ondragenter" 1
+HTMLElement.prototype .ondragleave aEC get "get ondragleave" 0, set "set ondragleave" 1
+HTMLElement.prototype .ondragover aEC get "get ondragover" 0, set "set ondragover" 1
+HTMLElement.prototype .ondragstart aEC get "get ondragstart" 0, set "set ondragstart" 1
+HTMLElement.prototype .ondrop aEC get "get ondrop" 0, set "set ondrop" 1
+HTMLElement.prototype .ondurationchange aEC get "get ondurationchange" 0, set "set ondurationchange" 1
+HTMLElement.prototype .onemptied aEC get "get onemptied" 0, set "set onemptied" 1
+HTMLElement.prototype .onended aEC get "get onended" 0, set "set onended" 1
+HTMLElement.prototype .onerror aEC get "get onerror" 0, set "set onerror" 1
+HTMLElement.prototype .onfocus aEC get "get onfocus" 0, set "set onfocus" 1
+HTMLElement.prototype .onformdata aEC get "get onformdata" 0, set "set onformdata" 1
+HTMLElement.prototype .ongotpointercapture aEC get "get ongotpointercapture" 0, set "set ongotpointercapture" 1
+HTMLElement.prototype .oninput aEC get "get oninput" 0, set "set oninput" 1
+HTMLElement.prototype .oninvalid aEC get "get oninvalid" 0, set "set oninvalid" 1
+HTMLElement.prototype .onkeydown aEC get "get onkeydown" 0, set "set onkeydown" 1
+HTMLElement.prototype .onkeypress aEC get "get onkeypress" 0, set "set onkeypress" 1
+HTMLElement.prototype .onkeyup aEC get "get onkeyup" 0, set "set onkeyup" 1
+HTMLElement.prototype .onload aEC get "get onload" 0, set "set onload" 1
+HTMLElement.prototype .onloadeddata aEC get "get onloadeddata" 0, set "set onloadeddata" 1
+HTMLElement.prototype .onloadedmetadata aEC get "get onloadedmetadata" 0, set "set onloadedmetadata" 1
+HTMLElement.prototype .onloadstart aEC get "get onloadstart" 0, set "set onloadstart" 1
+HTMLElement.prototype .onlostpointercapture aEC get "get onlostpointercapture" 0, set "set onlostpointercapture" 1
+HTMLElement.prototype .onmousedown aEC get "get onmousedown" 0, set "set onmousedown" 1
+HTMLElement.prototype .onmouseenter aEC get "get onmouseenter" 0, set "set onmouseenter" 1
+HTMLElement.prototype .onmouseleave aEC get "get onmouseleave" 0, set "set onmouseleave" 1
+HTMLElement.prototype .onmousemove aEC get "get onmousemove" 0, set "set onmousemove" 1
+HTMLElement.prototype .onmouseout aEC get "get onmouseout" 0, set "set onmouseout" 1
+HTMLElement.prototype .onmouseover aEC get "get onmouseover" 0, set "set onmouseover" 1
+HTMLElement.prototype .onmouseup aEC get "get onmouseup" 0, set "set onmouseup" 1
+HTMLElement.prototype .onpaste aEC get "get onpaste" 0, set "set onpaste" 1
+HTMLElement.prototype .onpause aEC get "get onpause" 0, set "set onpause" 1
+HTMLElement.prototype .onplay aEC get "get onplay" 0, set "set onplay" 1
+HTMLElement.prototype .onplaying aEC get "get onplaying" 0, set "set onplaying" 1
+HTMLElement.prototype .onpointercancel aEC get "get onpointercancel" 0, set "set onpointercancel" 1
+HTMLElement.prototype .onpointerdown aEC get "get onpointerdown" 0, set "set onpointerdown" 1
+HTMLElement.prototype .onpointerenter aEC get "get onpointerenter" 0, set "set onpointerenter" 1
+HTMLElement.prototype .onpointerleave aEC get "get onpointerleave" 0, set "set onpointerleave" 1
+HTMLElement.prototype .onpointermove aEC get "get onpointermove" 0, set "set onpointermove" 1
+HTMLElement.prototype .onpointerout aEC get "get onpointerout" 0, set "set onpointerout" 1
+HTMLElement.prototype .onpointerover aEC get "get onpointerover" 0, set "set onpointerover" 1
+HTMLElement.prototype .onpointerup aEC get "get onpointerup" 0, set "set onpointerup" 1
+HTMLElement.prototype .onprogress aEC get "get onprogress" 0, set "set onprogress" 1
+HTMLElement.prototype .onratechange aEC get "get onratechange" 0, set "set onratechange" 1
+HTMLElement.prototype .onreset aEC get "get onreset" 0, set "set onreset" 1
+HTMLElement.prototype .onresize aEC get "get onresize" 0, set "set onresize" 1
+HTMLElement.prototype .onscroll aEC get "get onscroll" 0, set "set onscroll" 1
+HTMLElement.prototype .onscrollend aEC get "get onscrollend" 0, set "set onscrollend" 1
+HTMLElement.prototype .onsecuritypolicyviolation aEC get "get onsecuritypolicyviolation" 0, set "set onsecuritypolicyviolation" 1
+HTMLElement.prototype .onseeked aEC get "get onseeked" 0, set "set onseeked" 1
+HTMLElement.prototype .onseeking aEC get "get onseeking" 0, set "set onseeking" 1
+HTMLElement.prototype .onselect aEC get "get onselect" 0, set "set onselect" 1
+HTMLElement.prototype .onslotchange aEC get "get onslotchange" 0, set "set onslotchange" 1
+HTMLElement.prototype .onstalled aEC get "get onstalled" 0, set "set onstalled" 1
+HTMLElement.prototype .onsubmit aEC get "get onsubmit" 0, set "set onsubmit" 1
+HTMLElement.prototype .onsuspend aEC get "get onsuspend" 0, set "set onsuspend" 1
+HTMLElement.prototype .ontimeupdate aEC get "get ontimeupdate" 0, set "set ontimeupdate" 1
+HTMLElement.prototype .ontoggle aEC get "get ontoggle" 0, set "set ontoggle" 1
+HTMLElement.prototype .ontransitioncancel aEC get "get ontransitioncancel" 0, set "set ontransitioncancel" 1
+HTMLElement.prototype .ontransitionend aEC get "get ontransitionend" 0, set "set ontransitionend" 1
+HTMLElement.prototype .ontransitionrun aEC get "get ontransitionrun" 0, set "set ontransitionrun" 1
+HTMLElement.prototype .ontransitionstart aEC get "get ontransitionstart" 0, set "set ontransitionstart" 1
+HTMLElement.prototype .onvolumechange aEC get "get onvolumechange" 0, set "set onvolumechange" 1
+HTMLElement.prototype .onwaiting aEC get "get onwaiting" 0, set "set onwaiting" 1
+HTMLElement.prototype .onwheel aEC get "get onwheel" 0, set "set onwheel" 1
 HTMLElement.prototype .outerText aEC get "get outerText" absent, set "set outerText" absent
 HTMLElement.prototype .spellcheck aEC get "get spellcheck" absent, set "set spellcheck" absent
 HTMLElement.prototype .style aEC get "get style" absent, set "set style" absent
@@ -1424,10 +1424,10 @@ IDBDatabase.prototype .createObjectStore W-C function "createObjectStore" absent
 IDBDatabase.prototype .deleteObjectStore W-C function "deleteObjectStore" absent
 IDBDatabase.prototype .name aEC get "get name" absent
 IDBDatabase.prototype .objectStoreNames aEC get "get objectStoreNames" absent
-IDBDatabase.prototype .onabort aEC get "get onabort" absent, set "set onabort" absent
-IDBDatabase.prototype .onclose aEC get "get onclose" absent, set "set onclose" absent
-IDBDatabase.prototype .onerror aEC get "get onerror" absent, set "set onerror" absent
-IDBDatabase.prototype .onversionchange aEC get "get onversionchange" absent, set "set onversionchange" absent
+IDBDatabase.prototype .onabort aEC get "get onabort" 0, set "set onabort" 1
+IDBDatabase.prototype .onclose aEC get "get onclose" 0, set "set onclose" 1
+IDBDatabase.prototype .onerror aEC get "get onerror" 0, set "set onerror" 1
+IDBDatabase.prototype .onversionchange aEC get "get onversionchange" 0, set "set onversionchange" 1
 IDBDatabase.prototype .transaction W-C function "transaction" absent
 IDBDatabase.prototype .version aEC get "get version" absent
 IDBDatabase.prototype 0 parent EventTarget.prototype
@@ -1526,8 +1526,8 @@ IDBOpenDBRequest 1 length absent
 IDBOpenDBRequest 2 class string absent
 IDBOpenDBRequest 3 shape IllegalConstructor
 IDBOpenDBRequest.prototype .constructor W-C IDBOpenDBRequest
-IDBOpenDBRequest.prototype .onblocked aEC get "get onblocked" absent, set "set onblocked" absent
-IDBOpenDBRequest.prototype .onupgradeneeded aEC get "get onupgradeneeded" absent, set "set onupgradeneeded" absent
+IDBOpenDBRequest.prototype .onblocked aEC get "get onblocked" 0, set "set onblocked" 1
+IDBOpenDBRequest.prototype .onupgradeneeded aEC get "get onupgradeneeded" 0, set "set onupgradeneeded" 1
 IDBOpenDBRequest.prototype 0 parent IDBRequest.prototype
 IDBOpenDBRequest.prototype 1 length absent
 IDBOpenDBRequest.prototype 2 class string absent
@@ -1553,8 +1553,8 @@ IDBRequest 2 class string absent
 IDBRequest 3 shape IllegalConstructor
 IDBRequest.prototype .constructor W-C IDBRequest
 IDBRequest.prototype .error aEC get "get error" absent
-IDBRequest.prototype .onerror aEC get "get onerror" absent, set "set onerror" absent
-IDBRequest.prototype .onsuccess aEC get "get onsuccess" absent, set "set onsuccess" absent
+IDBRequest.prototype .onerror aEC get "get onerror" 0, set "set onerror" 1
+IDBRequest.prototype .onsuccess aEC get "get onsuccess" 0, set "set onsuccess" 1
 IDBRequest.prototype .readyState aEC get "get readyState" absent
 IDBRequest.prototype .result aEC get "get result" absent
 IDBRequest.prototype .source aEC get "get source" absent
@@ -1577,9 +1577,9 @@ IDBTransaction.prototype .error aEC get "get error" absent
 IDBTransaction.prototype .mode aEC get "get mode" absent
 IDBTransaction.prototype .objectStore W-C function "objectStore" absent
 IDBTransaction.prototype .objectStoreNames aEC get "get objectStoreNames" absent
-IDBTransaction.prototype .onabort aEC get "get onabort" absent, set "set onabort" absent
-IDBTransaction.prototype .oncomplete aEC get "get oncomplete" absent, set "set oncomplete" absent
-IDBTransaction.prototype .onerror aEC get "get onerror" absent, set "set onerror" absent
+IDBTransaction.prototype .onabort aEC get "get onabort" 0, set "set onabort" 1
+IDBTransaction.prototype .oncomplete aEC get "get oncomplete" 0, set "set oncomplete" 1
+IDBTransaction.prototype .onerror aEC get "get onerror" 0, set "set onerror" 1
 IDBTransaction.prototype 0 parent EventTarget.prototype
 IDBTransaction.prototype 1 length absent
 IDBTransaction.prototype 2 class string absent
@@ -2456,10 +2456,10 @@ WebSocket.prototype .bufferedAmount aEC get "get bufferedAmount" absent
 WebSocket.prototype .close W-C function "close" absent
 WebSocket.prototype .constructor W-C WebSocket
 WebSocket.prototype .extensions aEC get "get extensions" absent
-WebSocket.prototype .onclose aEC get "get onclose" absent, set "set onclose" absent
-WebSocket.prototype .onerror aEC get "get onerror" absent, set "set onerror" absent
-WebSocket.prototype .onmessage aEC get "get onmessage" absent, set "set onmessage" absent
-WebSocket.prototype .onopen aEC get "get onopen" absent, set "set onopen" absent
+WebSocket.prototype .onclose aEC get "get onclose" 0, set "set onclose" 1
+WebSocket.prototype .onerror aEC get "get onerror" 0, set "set onerror" 1
+WebSocket.prototype .onmessage aEC get "get onmessage" 0, set "set onmessage" 1
+WebSocket.prototype .onopen aEC get "get onopen" 0, set "set onopen" 1
 WebSocket.prototype .protocol aEC get "get protocol" absent
 WebSocket.prototype .readyState aEC get "get readyState" absent
 WebSocket.prototype .send W-C function "send" absent
@@ -2488,6 +2488,62 @@ WheelEvent.prototype 0 parent MouseEvent.prototype
 WheelEvent.prototype 1 length absent
 WheelEvent.prototype 2 class string absent
 Window.prototype not made
+XMLHttpRequest .DONE -E- number 4
+XMLHttpRequest .HEADERS_RECEIVED -E- number 2
+XMLHttpRequest .LOADING -E- number 3
+XMLHttpRequest .OPENED -E- number 1
+XMLHttpRequest .UNSENT -E- number 0
+XMLHttpRequest .length --C number 0
+XMLHttpRequest .name --C string "XMLHttpRequest"
+XMLHttpRequest .prototype --- XMLHttpRequest.prototype
+XMLHttpRequest 0 parent XMLHttpRequestEventTarget
+XMLHttpRequest 1 length 0
+XMLHttpRequest 2 class string absent
+XMLHttpRequest 3 shape ConstructorOnly
+XMLHttpRequest.prototype .DONE -E- number 4
+XMLHttpRequest.prototype .HEADERS_RECEIVED -E- number 2
+XMLHttpRequest.prototype .LOADING -E- number 3
+XMLHttpRequest.prototype .OPENED -E- number 1
+XMLHttpRequest.prototype .UNSENT -E- number 0
+XMLHttpRequest.prototype .abort WEC function "abort" 0
+XMLHttpRequest.prototype .constructor W-C XMLHttpRequest
+XMLHttpRequest.prototype .getAllResponseHeaders WEC function "getAllResponseHeaders" 0
+XMLHttpRequest.prototype .getResponseHeader WEC function "getResponseHeader" 1
+XMLHttpRequest.prototype .onreadystatechange aEC get "get onreadystatechange" 0, set "set onreadystatechange" 1
+XMLHttpRequest.prototype .open WEC function "open" 2
+XMLHttpRequest.prototype .overrideMimeType WEC function "overrideMimeType" 1
+XMLHttpRequest.prototype .readyState aEC get "get readyState" 0
+XMLHttpRequest.prototype .response aEC get "get response" 0
+XMLHttpRequest.prototype .responseText aEC get "get responseText" 0
+XMLHttpRequest.prototype .responseType aEC get "get responseType" 0, set "set responseType" 1
+XMLHttpRequest.prototype .responseURL aEC get "get responseURL" 0
+XMLHttpRequest.prototype .send WEC function "send" 0
+XMLHttpRequest.prototype .setRequestHeader WEC function "setRequestHeader" 2
+XMLHttpRequest.prototype .status aEC get "get status" 0
+XMLHttpRequest.prototype .statusText aEC get "get statusText" 0
+XMLHttpRequest.prototype .timeout aEC get "get timeout" 0, set "set timeout" 1
+XMLHttpRequest.prototype .withCredentials aEC get "get withCredentials" 0, set "set withCredentials" 1
+XMLHttpRequest.prototype 0 parent XMLHttpRequestEventTarget.prototype
+XMLHttpRequest.prototype 1 length absent
+XMLHttpRequest.prototype 2 class string absent
+XMLHttpRequestEventTarget .length --C number 0
+XMLHttpRequestEventTarget .name --C string "XMLHttpRequestEventTarget"
+XMLHttpRequestEventTarget .prototype --- XMLHttpRequestEventTarget.prototype
+XMLHttpRequestEventTarget 0 parent EventTarget
+XMLHttpRequestEventTarget 1 length 0
+XMLHttpRequestEventTarget 2 class string absent
+XMLHttpRequestEventTarget 3 shape IllegalConstructor
+XMLHttpRequestEventTarget.prototype .constructor W-C XMLHttpRequestEventTarget
+XMLHttpRequestEventTarget.prototype .onabort aEC get "get onabort" 0, set "set onabort" 1
+XMLHttpRequestEventTarget.prototype .onerror aEC get "get onerror" 0, set "set onerror" 1
+XMLHttpRequestEventTarget.prototype .onload aEC get "get onload" 0, set "set onload" 1
+XMLHttpRequestEventTarget.prototype .onloadend aEC get "get onloadend" 0, set "set onloadend" 1
+XMLHttpRequestEventTarget.prototype .onloadstart aEC get "get onloadstart" 0, set "set onloadstart" 1
+XMLHttpRequestEventTarget.prototype .onprogress aEC get "get onprogress" 0, set "set onprogress" 1
+XMLHttpRequestEventTarget.prototype .ontimeout aEC get "get ontimeout" 0, set "set ontimeout" 1
+XMLHttpRequestEventTarget.prototype 0 parent EventTarget.prototype
+XMLHttpRequestEventTarget.prototype 1 length absent
+XMLHttpRequestEventTarget.prototype 2 class string absent
 globalThis .AbortController W-C AbortController
 globalThis .AbortSignal W-C AbortSignal
 globalThis .AggregateError W-C AggregateError
@@ -2618,6 +2674,8 @@ globalThis .WeakSet W-C WeakSet
 globalThis .WebAssembly W-C WebAssembly
 globalThis .WebSocket W-C WebSocket
 globalThis .WheelEvent W-C WheelEvent
+globalThis .XMLHttpRequest W-C XMLHttpRequest
+globalThis .XMLHttpRequestEventTarget W-C XMLHttpRequestEventTarget
 globalThis .__a1LegacyAccessorProbe aEC get "get __a1LegacyAccessorProbe" absent
 globalThis .__a1LegacyProbe WEC boolean true
 globalThis .console W-C object
@@ -2630,8 +2688,8 @@ globalThis .globalThis W-C globalThis
 globalThis .isFinite W-C function "isFinite" absent
 globalThis .isNaN W-C function "isNaN" absent
 globalThis .name WEC string ""
-globalThis .onmessage aEC get "get onmessage" absent, set "set onmessage" absent
-globalThis .onmessageerror aEC get "get onmessageerror" absent, set "set onmessageerror" absent
+globalThis .onmessage aEC get "get onmessage" 0, set "set onmessage" 1
+globalThis .onmessageerror aEC get "get onmessageerror" 0, set "set onmessageerror" 1
 globalThis .parseFloat W-C function "parseFloat" 1
 globalThis .parseInt W-C function "parseInt" 2
 globalThis .undefined --- undefined undefined

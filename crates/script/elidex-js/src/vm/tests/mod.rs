@@ -343,6 +343,7 @@ mod tests_worker_parent;
 mod tests_world_binding;
 mod tests_wrapper_coercion;
 mod tests_wrapper_intern;
+mod tests_xhr;
 
 // Re-export helpers (eval, eval_bool, drain_fetch_replies, etc.)
 // so the sibling `tests_*.rs` files can keep referring to them as

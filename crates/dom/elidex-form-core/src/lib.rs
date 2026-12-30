@@ -473,8 +473,8 @@ pub struct FormControlState {
     pub indeterminate: bool,
 }
 
-/// Shared column lookup for layout, painting, hit testing and geometry.
-pub type ColumnSelection = elidex_ecs::column::ColumnSelection<FormControlState>;
+/// Box classification, containment and column lookup with the same control component.
+pub type BoxTree = elidex_ecs::column::BoxTree<FormControlState>;
 
 impl elidex_ecs::column::InlineControl for FormControlState {
     fn is_atomic_inline(&self) -> bool {
