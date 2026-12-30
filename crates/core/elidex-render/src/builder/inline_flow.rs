@@ -132,6 +132,16 @@ pub(super) fn emit_inline_flow(
         let start = atomics.len();
         for line in &fragment.lines {
             let text_runs = split_runs(&line.runs, &mut atomics);
+            if let Some(&(entity, _, left)) = text_runs.first().filter(|_| !vertical) {
+                let font = dom
+                    .world()
+                    .get::<&elidex_plugin::ComputedStyle>(entity)
+                    .map_or(0.0, |style| style.font_size);
+                elidex_plugin::tally::text_line(
+                    || dom.with_tag_name(entity, |tag| tag.unwrap_or("other").to_owned()),
+                    [left, line.block_start, line.block_size, font],
+                );
+            }
             let fonts = ctx.output.font_db;
             let order = visual_order(&text_runs, direction);
             let mut emit = |entity, text: &str, cursor: &mut f32| {

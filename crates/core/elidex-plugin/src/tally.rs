@@ -283,6 +283,42 @@ pub fn layout_pass(kind: impl Fn(u64) -> String) {
     }
 }
 
+/// Lines of text that are much higher than the font: tag, left, top, height, font size.
+#[derive(Default)]
+struct HighLines {
+    now: Vec<(String, [i64; 4])>,
+    written: Vec<(String, [i64; 4])>,
+}
+
+thread_local!(static HIGH: RefCell<HighLines> = RefCell::default());
+
+pub fn text_line(tag: impl FnOnce() -> String, place: [f32; 4]) {
+    let [.., height, font] = place;
+    if height - 1.2 * font < 6.0 {
+        return;
+    }
+    #[allow(clippy::cast_possible_truncation)]
+    let place = place.map(|n| n.round() as i64);
+    HIGH.with_borrow_mut(|high| high.now.push((tag(), place)));
+}
+
+/// Write the first high lines of a display list, if they differ from the last ones written.
+pub fn high_lines() {
+    HIGH.with_borrow_mut(|high| {
+        let now = std::mem::take(&mut high.now);
+        if now == high.written {
+            return;
+        }
+        stage(&format!("high lines: {}", now.len()));
+        for (tag, [left, top, height, font]) in now.iter().take(60) {
+            stage(&format!(
+                "high line: {tag} at {left} {top}, {height} high, font {font}"
+            ));
+        }
+        high.written = now;
+    });
+}
+
 /// What the rule index did for a sample of the collections of a pass.
 #[derive(Default)]
 struct Index {

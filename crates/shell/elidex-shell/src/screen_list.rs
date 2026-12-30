@@ -127,6 +127,7 @@ impl PipelineResult {
         );
         elidex_plugin::tally::stage("list end");
         elidex_plugin::tally::shaper_sums();
+        elidex_plugin::tally::high_lines();
         self.display_list = Arc::new(list);
         if self.backgrounds.is_some() {
             if self.background_current() {
