@@ -702,7 +702,9 @@ fn orthogonal_floats_in_definite_blocks_are_laid_out_once() {
             assert_eq!(TRACK_TOTAL.get(), 1, "{size:?}, depth {depth}");
         }
     }
-    // With a table cell around each block: the two layouts of a cell, and no more.
+    // With a table cell around each block: the two layouts of a cell, and no more. A float of an
+    // automatic size asks for its own width too, which lays out the box across its writing mode:
+    // less than twice as many layouts at any depth.
     for size in ["width:100px;height:100px", ""] {
         for depth in 1..=4 {
             let mut page = Page::new();
@@ -722,11 +724,12 @@ fn orthogonal_floats_in_definite_blocks_are_laid_out_once() {
             TRACK_CHILD.set(Some(parent));
             TRACK_TOTAL.set(0);
             page.layout();
-            assert_eq!(
-                TRACK_TOTAL.get(),
-                1 << depth,
-                "{size:?}, cells, depth {depth}"
-            );
+            let layouts = TRACK_TOTAL.get();
+            if size.is_empty() {
+                assert!(layouts < 2 << depth, "cells, depth {depth}: {layouts}");
+            } else {
+                assert_eq!(layouts, 1 << depth, "cells, depth {depth}");
+            }
         }
     }
     // A table neither: it counts by its stated size.

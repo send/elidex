@@ -289,13 +289,15 @@ pub(super) fn layout_float(
     let specified = axis.definite_content_size(reference, i_pb);
     let child_wm = WritingModeContext::new(child_style.writing_mode, child_style.direction);
     let child_horizontal = child_wm.is_horizontal();
-    let edges = crate::inline_pb(&child_wm, &padding, &border)
-        + if child_horizontal {
-            margin_left + margin_right
-        } else {
-            margin_top + margin_bottom
-        };
-    let own = specified.filter(|_| child_horizontal == is_horizontal);
+    let (child_margins, child_reference) = if child_horizontal {
+        (margin_left + margin_right, input.basis.size.width)
+    } else {
+        (margin_top + margin_bottom, input.basis.size.height)
+    };
+    let child_pb = crate::inline_pb(&child_wm, &padding, &border);
+    let edges = child_margins + child_pb;
+    let child_axis = super::super::AxisSizing::new(&child_style, child_horizontal);
+    let own = child_axis.definite_content_size(child_reference, child_pb);
     let shrink_inline = own.unwrap_or_else(|| {
         let available = (used_inline_size(input, child_wm) - edges).max(0.);
         let mut env = crate::LayoutEnv::from_input(input, dispatch);
