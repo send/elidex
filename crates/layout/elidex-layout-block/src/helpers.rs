@@ -7,6 +7,7 @@ use elidex_plugin::{
 };
 
 use super::MAX_LAYOUT_DEPTH;
+use crate::formatting::{formatting_context, FormattingContext};
 
 /// CSS Display 3 §1 (anonymous boxes) and CSS 2 §17.2.1. Anonymous
 /// flex/grid text items and table wrappers inherit the same properties.
@@ -455,7 +456,8 @@ pub fn try_get_style(dom: &EcsDom, entity: Entity) -> Option<ComputedStyle> {
 /// Natural dimensions of an element sized as a replaced box (`replaced_size`).
 ///
 /// Returns `Some(Size)` for an image, an iframe, a drawn canvas, a control the engine draws
-/// and a `<button>`, `None` otherwise.
+/// and a `<button>`, `None` otherwise. A `<button>` for which [`is_button_with_formatter`] holds
+/// has one too, but is not sized by it.
 #[must_use]
 pub fn get_intrinsic_size(dom: &EcsDom, entity: Entity) -> Option<Size> {
     replaced_size(dom, entity, None).map(|natural| natural.size)
@@ -496,7 +498,8 @@ enum ControlBox {
     /// it lays out and paints its children, which may overflow the box. Its `value` is the
     /// submission value, not a label, so it is never painted. The natural size is
     /// engine-defined until button layout (HTML §15.5.3–4) sizes the box from its children
-    /// (`#11-button-layout`).
+    /// (`#11-button-layout`). A flex, grid, table or multicol formatter does so already
+    /// ([`is_button_with_formatter`]).
     Button,
     /// An ordinary box that lays out its children: `<meter>` and `<progress>` until their
     /// gauge is drawn (`#11-meter-progress-not-painted`), and `<output>` (HTML §4.10.12).
@@ -731,6 +734,35 @@ pub(crate) fn replaced_size(
             lays_out_children,
         }
     })
+}
+
+/// Whether the element is a `<button>` whose `display` or columns give its contents another
+/// formatting context than block flow. HTML §15.5.3: "The type of this formatting context is
+/// determined by its 'display' value, as usual", and an `auto` inline size is the fit-content
+/// size. For `table` and `inline-table` it asks for `flow-root` and `inline-block`, but layout
+/// hands the box to the table formatter (`#11-button-layout`).
+#[must_use]
+pub fn is_button_with_formatter(dom: &EcsDom, entity: Entity, style: &ComputedStyle) -> bool {
+    formatting_context(style, false) != FormattingContext::Block
+        && with_replaced_content(dom, entity, |content| !content.substitutes()).unwrap_or(false)
+}
+
+/// The natural size of a box that is sized by it: [`replaced_size`], and `None` for a `<button>`
+/// that its formatter sizes ([`is_button_with_formatter`]). Layout and the measure both ask this.
+///
+/// A control that the engine draws (`ControlBox::Drawn`) answers with its natural size whatever
+/// its `display`, since its content is substituted. That is a known difference: layout still
+/// hands an `<input>` with `display: flex` to the flex formatter.
+pub(crate) fn sizing_natural_size(
+    dom: &EcsDom,
+    entity: Entity,
+    style: &ComputedStyle,
+    established: Option<Size>,
+) -> Option<NaturalSize> {
+    if is_button_with_formatter(dom, entity, style) {
+        return None;
+    }
+    replaced_size(dom, entity, established)
 }
 
 #[cfg(test)]
