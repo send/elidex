@@ -368,10 +368,12 @@ fn a_worker_whose_thread_ends_is_released_by_the_next_delivery() {
     });
 }
 
-/// The messages of one delivery reach one `Worker` object, also when the
-/// listener of the first one gives up the last reference to it.
+/// `terminate()` empties the queue of the port (WHATWG HTML §10.2.4 "terminate a worker"
+/// step 4), so what arrived together with the message in delivery does not come any more. The
+/// other listeners of that message still have the one `Worker` object as target.
 #[test]
-fn the_messages_of_one_delivery_share_their_target() {
+fn a_listener_that_terminates_its_worker_gets_no_further_message() {
+    use super::super::host::worker::WorkerRef;
     with_main_vm(|vm| {
         let collect_soon = vm.inner.create_native_function("collectSoon", |ctx, _, _| {
             ctx.vm.force_gc_before_next_alloc = true;
@@ -395,6 +397,8 @@ fn the_messages_of_one_delivery_share_their_target() {
                   seen.push(e.data + ':' + e.target.mark);
                   if (e.data === 1) { this.terminate(); collectSoon(); }
               };
+              w.addEventListener('message', (e) => seen.push(e.data + ':' + e.target.mark + ':2'));
+              w.onmessageerror = () => seen.push('messageerror');
               w = null;",
         )
         .unwrap();
@@ -407,14 +411,21 @@ fn the_messages_of_one_delivery_share_their_target() {
                     let data = data.to_owned();
                     channel.send(WorkerToParent::PostMessage { data }).unwrap();
                 }
+                channel.send(WorkerToParent::MessageError).unwrap();
                 sent.send(()).unwrap();
             },
         ));
+        vm.inner.worker_entities.clear();
         vm.inner.worker_entities.insert(batch, entity);
+        // `terminate()` finds the worker by it.
+        let dom = vm.host_data().unwrap().dom();
+        dom.world_mut()
+            .insert_one(entity, WorkerRef(batch))
+            .unwrap();
         both_sent.recv_timeout(Duration::from_secs(10)).unwrap();
         vm.drain_worker_messages();
 
-        assert_eq!(eval_str_on(vm, "seen.join()"), "1:first,2:first");
+        assert_eq!(eval_str_on(vm, "seen.join()"), "1:first,1:first:2");
         assert!(!vm.inner.force_gc_before_next_alloc, "a collection ran");
         vm.inner.collect_garbage();
         assert!(
