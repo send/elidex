@@ -193,7 +193,11 @@ fn growth_and_insert_at_the_byte_limit() {
             let limit = array + count * charge - short;
             let mut table = Table::default();
             for i in 1..=u16::try_from(count).unwrap() {
-                drop(table.insert(15, family_entry(i), limit));
+                let (_, discarded) = table.insert(15, family_entry(i), limit);
+                if short == 1 && usize::from(i) == count {
+                    let first = discarded[15 % INITIAL_SLOTS].as_ref().unwrap();
+                    assert!(first.entry.key() == Lookup::Family("A", 1, FontStyle::Normal));
+                }
                 assert!(table.bytes <= limit);
             }
             let last = u16::try_from(count).unwrap();
@@ -214,34 +218,67 @@ fn growth_and_insert_at_the_byte_limit() {
     }
 }
 
+// Choose real keys whose home slots are predictable for this table's seed.
+fn weight_for_slot(memo: &Memo, slot: u64) -> u16 {
+    (1..=u16::MAX)
+        .find(|&weight| {
+            memo.hash
+                .hash_one(Lookup::Family("A", weight, FontStyle::Normal))
+                % 16
+                == slot
+        })
+        .unwrap()
+}
+
 #[test]
 fn late_writer_rechecks_current_capacity_before_charging() {
-    let memo = Memo::new(2 * INITIAL_BYTES + 12 * family_entry(1).charge());
-    let select = |weight| memo.family("A", weight, FontStyle::Normal, || None);
-    for weight in 1..=6 {
-        select(weight);
-    }
-    let barrier = std::sync::Barrier::new(2);
-    std::thread::scope(|scope| {
-        let late = scope.spawn(|| {
-            memo.family("A", 7, FontStyle::Normal, || {
-                barrier.wait();
-                barrier.wait();
-                None
-            })
-        });
-        barrier.wait();
-        for weight in 7..=12 {
-            select(weight);
+    let charge = family_entry(1).charge();
+    for clear in [false, true] {
+        let capacity = if clear { 7 } else { 12 };
+        let memo = Memo::new(2 * INITIAL_BYTES + capacity * charge);
+        let select = |weight| memo.family("A", weight, FontStyle::Normal, || None);
+        for slot in 0..6 {
+            select(weight_for_slot(&memo, slot));
         }
-        barrier.wait();
-        assert_eq!(late.join().unwrap(), None);
-    });
-    let guard = memo.table.lock().unwrap();
-    let table = guard.as_ref().unwrap();
-    assert_eq!(table.len, 12);
-    assert_eq!(table.bytes, memo.limit);
-    assert_eq!(table.slots.len(), 16);
+        if clear {
+            select(weight_for_slot(&memo, 8));
+        }
+        // Home moves from 6 to 14 on growth, or from 14 to 6 on clear.
+        // The original probe at 6 must see an empty slot after growth.
+        let target = weight_for_slot(&memo, 14);
+        let barrier = std::sync::Barrier::new(2);
+        std::thread::scope(|scope| {
+            let late = scope.spawn(|| {
+                memo.family("A", target, FontStyle::Normal, || {
+                    barrier.wait();
+                    barrier.wait();
+                    None
+                })
+            });
+            barrier.wait();
+            select(target);
+            if !clear {
+                for slot in 8..13 {
+                    select(weight_for_slot(&memo, slot));
+                }
+            }
+            barrier.wait();
+            assert_eq!(late.join().unwrap(), None);
+        });
+        assert_eq!(
+            memo.family("A", target, FontStyle::Normal, || panic!("lost key")),
+            None
+        );
+        let guard = memo.table.lock().unwrap();
+        let table = guard.as_ref().unwrap();
+        let (slots, entries) = if clear { (8, 1) } else { (16, 12) };
+        assert_eq!(table.slots.len(), slots);
+        assert_eq!(table.len, entries);
+        assert_eq!(table.bytes, slots * size_of::<Slot>() + entries * charge);
+        if !clear {
+            assert!(table.slots[6].is_none());
+        }
+    }
 }
 
 #[test]
