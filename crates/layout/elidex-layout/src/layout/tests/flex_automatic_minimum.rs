@@ -187,6 +187,10 @@ fn a_scroll_container_has_no_automatic_minimum() {
     for (overflow, want) in [
         ("visible", 40.),
         ("clip", 40.),
+        ("clip scroll", 0.),
+        ("scroll clip", 0.),
+        ("hidden clip", 0.),
+        ("clip hidden", 0.),
         ("hidden", 0.),
         ("scroll", 0.),
         ("auto", 0.),
