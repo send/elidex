@@ -41,7 +41,7 @@ impl FormattingDispatch {
         input: &LayoutInput<'_>,
     ) -> LayoutOutcome {
         let caller = std::panic::Location::caller();
-        let _at = elidex_plugin::tally::at((caller.file(), caller.line()), input.is_probe);
+        let _at = elidex_plugin::tally::at((caller.file(), caller.line()), input.probe.is_probe());
         (self.layout)(dom, entity, input)
     }
 
