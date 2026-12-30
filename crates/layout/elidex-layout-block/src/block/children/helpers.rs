@@ -301,7 +301,7 @@ pub(super) fn layout_float(
     let shrink_inline = own.unwrap_or_else(|| {
         let available = (used_inline_size(input, child_wm) - edges).max(0.);
         let mut env = crate::LayoutEnv::from_input(input, dispatch);
-        if input.is_probe {
+        if input.probe.is_probe() {
             // The measure lays out what is across the writing mode. In a layout that a measure
             // asked for it does not, or the layouts would double at each level of such floats.
             env.no_probe = crate::NoProbe::Definite;
@@ -360,7 +360,7 @@ pub(super) fn layout_float(
         break_token: None,
         subgrid: None,
         layout_generation: input.layout_generation,
-        is_probe: input.is_probe,
+        probe: input.probe,
     };
     if input.measures_cell() {
         super::super::size_child_of_measured_cell(dom, child, &child_style, &mut temp_input);
@@ -423,6 +423,6 @@ pub(super) fn layout_float(
     let delta = final_origin - child_box.content.origin;
     if delta.x.abs() > f32::EPSILON || delta.y.abs() > f32::EPSILON {
         let grandchildren = dom.composed_children(child);
-        shift_descendants(dom, &grandchildren, delta, input.is_probe);
+        shift_descendants(dom, &grandchildren, delta, input.probe.is_probe());
     }
 }

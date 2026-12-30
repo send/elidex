@@ -47,7 +47,7 @@ const WIDE: f32 = 100_000.0;
 thread_local! {
     /// Entities whose dispatches are counted by [`test_layout`].
     static TRACKED: RefCell<Vec<Entity>> = const { RefCell::new(Vec::new()) };
-    /// Dispatches of a tracked entity with `is_probe` set.
+    /// Dispatches of a tracked entity in a probe.
     static TRACKED_PROBES: Cell<usize> = const { Cell::new(0) };
     /// Every dispatch through [`test_layout`].
     static DISPATCHES: Cell<usize> = const { Cell::new(0) };
@@ -94,7 +94,7 @@ fn solid(width: f32) -> BorderSide {
 /// doc). Counts dispatches, and the probes of a tracked entity.
 fn test_layout(dom: &mut EcsDom, entity: Entity, input: &LayoutInput<'_>) -> LayoutOutcome {
     DISPATCHES.set(DISPATCHES.get() + 1);
-    if input.is_probe && TRACKED.with_borrow(|t| t.contains(&entity)) {
+    if input.probe.is_probe() && TRACKED.with_borrow(|t| t.contains(&entity)) {
         TRACKED_PROBES.set(TRACKED_PROBES.get() + 1);
     }
     let style = crate::get_style(dom, entity);
@@ -155,7 +155,7 @@ fn env(fonts: &FontDatabase) -> LayoutEnv<'_> {
         scroll_limits: crate::ScrollLimits::default(),
         viewport: None,
         layout_generation: 0,
-        is_probe: false,
+        probe: crate::Probe::No,
         no_probe: crate::NoProbe::Off,
         in_cell_question: false,
         measures_cell: false,

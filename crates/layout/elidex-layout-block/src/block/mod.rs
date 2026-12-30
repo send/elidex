@@ -73,7 +73,7 @@ pub fn layout_block(
         break_token: None,
         subgrid: None,
         layout_generation: 0,
-        is_probe: false,
+        probe: crate::Probe::No,
     };
     layout_block_inner(dom, entity, &input, crate::BLOCK_ONLY).layout_box
 }
@@ -112,7 +112,7 @@ pub fn layout_block_with_height(
         break_token: None,
         subgrid: None,
         layout_generation: 0,
-        is_probe: false,
+        probe: crate::Probe::No,
     };
     layout_block_inner(dom, entity, &input, crate::BLOCK_ONLY).layout_box
 }
@@ -362,7 +362,7 @@ pub fn layout_block_inner(
             break_token: child_bt_for_stack,
             subgrid: None,
             layout_generation: input.layout_generation,
-            is_probe: input.is_probe,
+            probe: input.probe,
         };
         let mut result = stack_block_children(
             dom,
@@ -404,7 +404,7 @@ pub fn layout_block_inner(
             if let Some(first_mbs) = result.first_child_margin_top {
                 let new_mbs = collapse_margins(margin_block_start, first_mbs);
                 let delta = (new_mbs - collapsed_margin_block_start) - first_mbs;
-                shift_block_children(dom, &children, delta, wm, input.is_probe);
+                shift_block_children(dom, &children, delta, wm, input.probe.is_probe());
                 collapsed_margin_block_start = new_mbs;
                 // That margin is now outside the content.
                 content_end = content_end.map(|end| end - first_mbs);
@@ -577,7 +577,7 @@ pub fn layout_block_inner(
     let standalone = root && (!document || input.viewport.is_none());
     // A button uses intrinsic sizing but still places its children (HTML §15.5.3).
     if (intrinsic.is_none() || lays_out_children)
-        && !input.is_probe
+        && !input.probe.is_probe()
         && !matches!(input.item_context, crate::ItemContext::TableCell)
         && (standalone
             || (!document

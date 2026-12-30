@@ -46,7 +46,7 @@ fn a_probe_writes_and_removes_nothing() {
         // The flow is on the first child.
         (columns, records(dom, &atomics), lines(dom, atomics[0]))
     };
-    lay_out_as(&mut dom, owner, true);
+    lay_out_as(&mut dom, owner, elidex_layout_block::Probe::Layout);
     assert_eq!(recorded(&dom), (vec![], vec![None; 4], vec![]));
 
     lay_out(&mut dom, owner);
@@ -61,7 +61,7 @@ fn a_probe_writes_and_removes_nothing() {
         style.height = Dimension::Length(lines * f64::from(LINE));
     };
     height(&mut dom, 2.0);
-    lay_out_as(&mut dom, owner, true);
+    lay_out_as(&mut dom, owner, elidex_layout_block::Probe::Layout);
     assert_eq!(recorded(&dom), before);
 
     lay_out(&mut dom, owner);

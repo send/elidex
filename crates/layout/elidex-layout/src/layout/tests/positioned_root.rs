@@ -320,7 +320,7 @@ fn document_without_viewport_uses_entry_area() {
                 break_token: None,
                 subgrid: None,
                 layout_generation: 0,
-                is_probe: false,
+                probe: elidex_layout_block::Probe::No,
             };
             dispatch_layout_child(&mut dom, doc, &input);
         }

@@ -213,14 +213,14 @@ pub(super) fn reconcile_flows(
                 block_abs,
                 is_vertical,
                 Some(basis),
-                env.is_probe,
+                env.probe.is_probe(),
             );
         }
         // A throwaway probe must NOT write persisted render state: `probe_total_height`
         // (balanced-multicol fill, Step 1) lays the IFC with NO fragmentainer, so a run that
         // breaks reaches the `persist_flow` arm and would replace the flow of all columns, which
         // the probe does not rebuild. The definitive pass writes the real flow.
-        if env.is_probe {
+        if env.probe.is_probe() {
             continue;
         }
         if persist_flow {
@@ -258,7 +258,7 @@ pub(super) fn reconcile_flows(
             block_abs,
             is_vertical,
             Some(basis),
-            env.is_probe,
+            env.probe.is_probe(),
         );
     }
     // Carrier reconcile (insert-or-remove, mirroring `clear_inline_flows`): a run that breaks
@@ -272,7 +272,7 @@ pub(super) fn reconcile_flows(
             laid_out,
         };
         dom.put_output(parent_entity, slice, env.placement());
-    } else if !env.is_probe {
+    } else if !env.probe.is_probe() {
         dom.take_output::<ColumnFlowSlice>(parent_entity, env.placement());
     }
     // Invariant: every persisted key must be a candidate (else it could never be
@@ -289,11 +289,11 @@ pub(super) fn reconcile_flows(
     // erase the live flow of a run group whose lines fall in ANOTHER column (e.g. a
     // `position:relative` inline sub-flow starting in a later column) — a flow the
     // probe deliberately does NOT rebuild (`commit_columns` is
-    // `is_probe`-guarded), dropping that sub-flow to the legacy path until the next
+    // `probe`-guarded), dropping that sub-flow to the legacy path until the next
     // definitive layout. The definitive pass owns clear+rebuild; a probe leaves every
-    // persisted flow untouched (symmetric with the `is_probe`-guarded box-store push
-    // and the shifter's `is_probe` skip, #318).
-    if !env.is_probe {
+    // persisted flow untouched (symmetric with the `probe`-guarded box-store push
+    // and the shifter's `probe` skip, #318).
+    if !env.probe.is_probe() {
         clear_inline_flows(dom, candidate_keys, &persisted_keys, env.placement());
     }
 }

@@ -17,7 +17,7 @@ fn inline_baseline_from_text() {
         scroll_limits: crate::ScrollLimits::default(),
         viewport: None,
         layout_generation: 0,
-        is_probe: false,
+        probe: crate::Probe::No,
         no_probe: crate::NoProbe::Off,
         in_cell_question: false,
         measures_cell: false,
@@ -65,7 +65,7 @@ fn inline_baseline_with_atomic_box() {
         scroll_limits: crate::ScrollLimits::default(),
         viewport: None,
         layout_generation: 0,
-        is_probe: false,
+        probe: crate::Probe::No,
         no_probe: crate::NoProbe::Off,
         in_cell_question: false,
         measures_cell: false,
@@ -93,7 +93,7 @@ fn empty_inline_no_baseline() {
         scroll_limits: crate::ScrollLimits::default(),
         viewport: None,
         layout_generation: 0,
-        is_probe: false,
+        probe: crate::Probe::No,
         no_probe: crate::NoProbe::Off,
         in_cell_question: false,
         measures_cell: false,
@@ -122,7 +122,7 @@ fn vertical_writing_mode_no_baseline() {
         scroll_limits: crate::ScrollLimits::default(),
         viewport: None,
         layout_generation: 0,
-        is_probe: false,
+        probe: crate::Probe::No,
         no_probe: crate::NoProbe::Off,
         in_cell_question: false,
         measures_cell: false,
@@ -162,7 +162,7 @@ fn block_inline_text_baseline() {
         break_token: None,
         subgrid: None,
         layout_generation: 0,
-        is_probe: false,
+        probe: crate::Probe::No,
     };
     let result = crate::block::stack_block_children(
         &mut dom,
@@ -222,7 +222,7 @@ fn nested_block_baseline_propagation() {
         break_token: None,
         subgrid: None,
         layout_generation: 0,
-        is_probe: false,
+        probe: crate::Probe::No,
     };
     let result = crate::block::stack_block_children(
         &mut dom,
@@ -279,7 +279,7 @@ fn block_without_baseline_none() {
         break_token: None,
         subgrid: None,
         layout_generation: 0,
-        is_probe: false,
+        probe: crate::Probe::No,
     };
     let result = crate::block::stack_block_children(
         &mut dom,
@@ -341,7 +341,7 @@ fn mixed_block_inline_baseline() {
         break_token: None,
         subgrid: None,
         layout_generation: 0,
-        is_probe: false,
+        probe: crate::Probe::No,
     };
     let result = crate::block::stack_block_children(
         &mut dom,

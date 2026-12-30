@@ -88,7 +88,7 @@ pub(super) fn layout_atomic_items(
                 break_token: None,
                 subgrid: None,
                 layout_generation: env.layout_generation,
-                is_probe: env.is_probe,
+                probe: env.probe,
             };
             if env.measures_cell {
                 let style = crate::get_style(dom, *entity);

@@ -16,6 +16,7 @@ pub mod limit;
 mod no_probe;
 pub mod paint_order;
 pub mod positioned;
+mod probe;
 pub mod slice;
 pub mod source_progress;
 pub mod table_parts;
@@ -42,6 +43,7 @@ pub use helpers::{
     vertical_pb,
 };
 pub use no_probe::NoProbe;
+pub use probe::Probe;
 
 // ---------------------------------------------------------------------------
 // Fragmentation types (CSS Fragmentation Level 3)
@@ -592,22 +594,22 @@ pub struct LayoutInput<'a> {
     pub subgrid: Option<&'a SubgridContext>,
     /// Layout generation counter for paged media (0 = non-paged, always visible).
     pub layout_generation: u32,
-    /// `true` when this layout is a **throwaway probe** whose outputs are
-    /// discarded — intrinsic sizing (min/max-content, [`probe`](Self::probe)) or a
+    /// Whether this layout is a **throwaway probe** whose outputs are
+    /// discarded — intrinsic sizing (min/max-content, [`probe()`](Self::probe())) or a
     /// multicol balanced-fill search probe. Inherited by every child input
     /// (threaded like `layout_generation`), so a multicol nested inside an
-    /// ancestor's probe sees `is_probe == true` and **suppresses its standalone
+    /// ancestor's probe sees that it is in one and **suppresses its standalone
     /// fragment-tree store write** (`commit_columns` is the only store
     /// writer; the F1 own-probe invariant covers a multicol's OWN search probe,
-    /// this flag covers an ANCESTOR's). `false` on the real (definitive) layout.
-    pub is_probe: bool,
+    /// this flag covers an ANCESTOR's). [`Probe::No`] on the real (definitive) layout.
+    pub probe: Probe,
 }
 
 impl<'a> LayoutInput<'a> {
     /// What the layout output written for this input is.
     #[must_use]
     pub fn placement(&self) -> Placement {
-        Placement::from_probe(self.is_probe)
+        Placement::from_probe(self.probe.is_probe())
     }
 
     /// Whether this box is a cell measured under [`ItemContext::TableCellMeasure`].
@@ -652,7 +654,7 @@ impl<'a> LayoutInput<'a> {
     /// Create a probe `LayoutInput` for intrinsic sizing (min/max-content).
     ///
     /// Sets `offset` to zero, all optional context fields to `None`, and
-    /// `is_probe` to `true` (intrinsic sizing is a throwaway pass — its multicol
+    /// starts a [`Probe`] (intrinsic sizing is a throwaway pass — its multicol
     /// descendants must not write the fragment-tree store). `basis` is the containing
     /// block's, which the available width does not tell.
     /// Use struct update syntax to override individual fields if needed:
@@ -677,7 +679,7 @@ impl<'a> LayoutInput<'a> {
             break_token: None,
             subgrid: None,
             layout_generation: 0,
-            is_probe: true,
+            probe: env.probe.start(),
         }
     }
 }
@@ -699,11 +701,11 @@ pub struct LayoutEnv<'a> {
     pub scroll_limits: ScrollLimits,
     /// Layout generation counter for paged media (propagated to child inputs).
     pub layout_generation: u32,
-    /// Throwaway-probe flag (see [`LayoutInput::is_probe`]) carried through the
+    /// The [`Probe`] of the [`LayoutInput`], carried through the
     /// `LayoutEnv` path so a multicol reached via the env (e.g. an atomic inline
     /// laid by `layout_atomic_items` during an ancestor's intrinsic-sizing /
     /// balanced-fill probe) suppresses its fragment-tree store write.
-    pub is_probe: bool,
+    pub probe: Probe,
     /// Whether the intrinsic measure may lay out a box.
     pub no_probe: NoProbe,
     /// Whether the measure is of the outer min-content width of a table cell, for what it holds:
@@ -726,7 +728,7 @@ impl<'a> LayoutEnv<'a> {
             scroll_limits: input.scroll_limits,
             viewport: input.viewport,
             layout_generation: input.layout_generation,
-            is_probe: input.is_probe,
+            probe: input.probe,
             no_probe: NoProbe::Off,
             in_cell_question: false,
             measures_cell: input.measures_cell(),
@@ -736,7 +738,7 @@ impl<'a> LayoutEnv<'a> {
     /// What the layout output written in this environment is.
     #[must_use]
     pub fn placement(&self) -> Placement {
-        Placement::from_probe(self.is_probe)
+        Placement::from_probe(self.probe.is_probe())
     }
 
     /// Return a copy with `depth` incremented by 1.

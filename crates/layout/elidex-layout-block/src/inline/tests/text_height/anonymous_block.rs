@@ -49,7 +49,7 @@ fn mixed_block_inline_anonymous_box() {
         break_token: None,
         subgrid: None,
         layout_generation: 0,
-        is_probe: false,
+        probe: crate::Probe::No,
     };
     let result = crate::block::stack_block_children(
         &mut dom,
@@ -116,7 +116,7 @@ fn block_only_children_no_anonymous_boxes() {
         break_token: None,
         subgrid: None,
         layout_generation: 0,
-        is_probe: false,
+        probe: crate::Probe::No,
     };
     let result = crate::block::stack_block_children(
         &mut dom,
@@ -182,7 +182,7 @@ fn display_none_skipped_in_block_context() {
         break_token: None,
         subgrid: None,
         layout_generation: 0,
-        is_probe: false,
+        probe: crate::Probe::No,
     };
     let result = crate::block::stack_block_children(
         &mut dom,

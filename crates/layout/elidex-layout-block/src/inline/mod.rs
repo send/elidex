@@ -243,7 +243,7 @@ pub(crate) fn layout_styled_context(
     // The columns that an earlier layout recorded for the boxes of this run: every one of them
     // is in the list, as the child of an element of the run. Not in the collection itself,
     // which also serves callers that only read.
-    if !env.is_probe {
+    if !env.probe.is_probe() {
         for &child in &candidate_keys {
             dom.take_output::<InColumn>(child, env.placement());
         }
@@ -267,7 +267,7 @@ pub(crate) fn layout_styled_context(
     // entity that could have been a run-start key in a prior pass (§ reconcile).
     let no_persisted: std::collections::HashSet<Entity> = std::collections::HashSet::new();
     if items.is_empty() {
-        if !env.is_probe {
+        if !env.probe.is_probe() {
             clear_inline_flows(dom, &candidate_keys, &no_persisted, env.placement());
             dom.take_output::<ColumnFlowSlice>(parent_entity, env.placement());
         }
@@ -311,7 +311,7 @@ pub(crate) fn layout_styled_context(
             InlineItem::Atomic { .. } | InlineItem::Placeholder(_) => false,
         });
         if !any_font && !items.iter().any(|i| matches!(i, InlineItem::Atomic { .. })) {
-            if !env.is_probe {
+            if !env.probe.is_probe() {
                 clear_inline_flows(dom, &candidate_keys, &no_persisted, env.placement());
                 dom.take_output::<ColumnFlowSlice>(parent_entity, env.placement());
             }
@@ -501,7 +501,7 @@ pub(crate) fn layout_styled_context(
     }
 
     // Only a run that breaks between columns needs the names (`ColumnFlowSlice`).
-    let mut laid_out = (do_carrier && !env.is_probe).then(Vec::new);
+    let mut laid_out = (do_carrier && !env.probe.is_probe()).then(Vec::new);
     pack::assign_inline_layout_boxes(
         dom,
         &mut packer.entity_bounds,
