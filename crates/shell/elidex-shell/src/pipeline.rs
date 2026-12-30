@@ -258,11 +258,6 @@ fn prepare_script_runtime(
         // B23: `.bridge().set_*` → trait methods (1:1 name/signature).
         runtime.set_sandbox_flags(state.sandbox_flags);
         runtime.set_origin(state.origin);
-        // Installed with the origin, so that it is there before the first
-        // script and before any `<base>` of the document is frozen.
-        if let Some(about_base_url) = state.about_base_url {
-            elidex_dom_api::set_about_base_url(dom, document, about_base_url);
-        }
         if let Some(url) = state.top_level_creation_url {
             elidex_dom_api::set_top_level_creation_url(dom, document, url);
         }
@@ -545,7 +540,8 @@ pub fn build_pipeline_interactive(html: &str, css: &str) -> PipelineResult {
     let mut dom = parse_result.dom;
     let document = parse_result.document;
     write_csp_list(&mut dom, document, None, None);
-    elidex_dom_api::finish_parsed_document(&mut dom, document, &elidex_ecs::about_blank_url());
+    let document_url = elidex_ecs::about_blank_url();
+    elidex_dom_api::finish_parsed_document(&mut dom, document, None, &document_url);
 
     elidex_form::init_form_controls(&mut dom);
 
@@ -558,7 +554,7 @@ pub fn build_pipeline_interactive(html: &str, css: &str) -> PipelineResult {
         document,
         &parse_result.scripts,
         SandboxingFlagSet::unsandboxed(),
-        None,
+        &document_url,
     );
 
     let device_facts = crate::ipc::DeviceFacts::default();
@@ -659,7 +655,8 @@ pub(crate) fn build_pipeline_interactive_with_network(
     let mut dom = parse_result.dom;
     let document = parse_result.document;
     write_csp_list(&mut dom, document, None, None);
-    elidex_dom_api::finish_parsed_document(&mut dom, document, &elidex_ecs::about_blank_url());
+    let document_url = elidex_ecs::about_blank_url();
+    elidex_dom_api::finish_parsed_document(&mut dom, document, None, &document_url);
 
     elidex_form::init_form_controls(&mut dom);
 
@@ -670,7 +667,7 @@ pub(crate) fn build_pipeline_interactive_with_network(
         document,
         &parse_result.scripts,
         SandboxingFlagSet::unsandboxed(),
-        None,
+        &document_url,
     );
 
     let (session, runtime, viewport_overflow, animation_engine) = prepare_script_runtime(
@@ -760,19 +757,12 @@ pub(crate) fn build_pipeline_interactive_shared(
     }
     let mut dom = parse_result.dom;
     let document = parse_result.document;
-    let taken = pre_eval_state
-        .as_mut()
-        .and_then(|state| state.csp_list.take());
-    write_csp_list(&mut dom, document, taken, url.as_ref());
-    // `prepare_script_runtime` finishes the parse of a document with an about base
-    // URL, by `set_about_base_url`.
-    let has_about_base = pre_eval_state
-        .as_ref()
-        .is_some_and(|state| state.about_base_url.is_some());
-    if !has_about_base {
-        let fallback = url.clone().unwrap_or_else(elidex_ecs::about_blank_url);
-        elidex_dom_api::finish_parsed_document(&mut dom, document, &fallback);
-    }
+    let (csp_list, about_base_url) = pre_eval_state.as_mut().map_or((None, None), |state| {
+        (state.csp_list.take(), state.about_base_url.take())
+    });
+    write_csp_list(&mut dom, document, csp_list, url.as_ref());
+    let document_url = url.clone().unwrap_or_else(elidex_ecs::about_blank_url);
+    elidex_dom_api::finish_parsed_document(&mut dom, document, about_base_url, &document_url);
 
     elidex_form::init_form_controls(&mut dom);
 
@@ -783,11 +773,7 @@ pub(crate) fn build_pipeline_interactive_shared(
         pre_eval_state
             .as_ref()
             .map_or(SandboxingFlagSet::unsandboxed(), |s| s.sandbox_flags),
-        // HTML §2.4.3, fallback base URL step 1 for srcdoc.
-        pre_eval_state
-            .as_ref()
-            .and_then(|state| state.about_base_url.as_ref())
-            .or(url.as_ref()),
+        &document_url,
     );
 
     // Shell-owned frame config (no VM getter — B19): capture off `pre_eval_state`
