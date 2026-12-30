@@ -554,6 +554,9 @@ enum LevelSource { Modern, WebApi(fn() -> WebApiSpecLevel), Dom(fn() -> DomSpecL
 | `PrototypeShape { missing, slot }` | The prototype is an ordinary object, and the spec asks for more: a named properties object as its parent, an immutable prototype, or `@@unscopables` (§5.4). |
 | `Interim { what }` | The installer writes what the site writes today and not what the row says: the prototype's parent (D4) or the attributes of `constructor` (D8). It names no slot, because PR 4 removes the entries and the kind. |
 
+`ParentUnlinked` is only for a link that is missing on main today. A new row does not get it: the test of §5.4 that
+compares the set with its three names turns red.
+
 What a realm gets is computed from the row, and a site does not decide it. The gate of `level` comes first. If it does
 not admit, there is nothing. After it:
 
@@ -852,8 +855,8 @@ no longer fails at the IsConstructor step. This does not depend on the installer
 ### §5.7 The other users of the identity
 
 Three plans share `PlatformInterface` (PM 3696). A PR that adds a variant writes the answer of every user that is on
-main by then: the row of this plan, the `match` of the brand check, and `platform_body` of S2a-2. What each of the other two
-keeps and what this plan gives it:
+main by then: the row of this plan, the `match` of the brand check, and `platform_body` of S2a-2. What each of the
+other two keeps and what this plan gives it:
 
 - **L3's brand check** (`docs/plans/2026-11-vm-host-receiver-brand-check.md` on the branch
   `vm-host-brand-check-plan`). Its `Installer` installs members with their brand, and it is what a `members` hook
@@ -877,6 +880,9 @@ keeps and what this plan gives it:
 - **P0** of the same plan gives prototypes a constructor of their own, `alloc_prototype_object` (NEW). For an
   interface prototype object its callers are phase 1, `alloc_scope_prototype` and `nearest_prototype`, and no hook.
   The second of these allocates without a parent (§5.2), so the form that is agreed takes an optional parent.
+- **The namespace program** (CS lane, PM 4530) does not add a variant. It fixes the interface of an element whose
+  namespace is null or any other URI: `Element`. When PR 3 moves the choice of a wrapper's prototype to the pair table,
+  the code of that program reads the same table through `nearest_prototype`, and keeps no choice of its own.
 
 ## §6. PRs
 
