@@ -431,3 +431,64 @@ fn upload_only_listener_does_not_keep_xhr_alive() {
     assert!(vm.inner.pending_fetches.is_empty());
     check(&mut vm, "typeof u.onload==='function'");
 }
+
+#[test]
+fn xhr_upload_owner_retired_during_progress() {
+    use elidex_net::broker::{spawn_network_process, NetworkRoot};
+    thread_local! {
+        static OWNER: std::cell::RefCell<Option<NetworkRoot>> = const { std::cell::RefCell::new(None) };
+    }
+    let broker = spawn_network_process(elidex_net::NetClient::default());
+    for wait in [false, true] {
+        let mut vm = window();
+        let (owner, client) = broker.create_root();
+        OWNER.with(|slot| slot.replace(Some(owner)));
+        vm.install_network_handle(Rc::new(client));
+        let retire = vm.inner.create_native_function("retire", |ctx, _, args| {
+            if args.first() == Some(&JsValue::Boolean(true)) {
+                let (key, FetchDestination::Xhr(route)) =
+                    ctx.vm.pending_fetches.drain().next().unwrap()
+                else {
+                    panic!()
+                };
+                ctx.vm.pending_fetch_cors.remove(&key);
+                ctx.vm.receive_xhr(route, Some(super::reply(Some(b"old"))));
+            }
+            OWNER.with(|slot| slot.borrow().as_ref().unwrap().end());
+            Ok(JsValue::Undefined)
+        });
+        vm.set_global("retire", JsValue::Object(retire));
+        vm.eval(&format!(
+            r#"
+            var x=new XMLHttpRequest(), log=[];
+            x.open("POST","http://127.0.0.1:1/");
+            x.upload.onprogress=()=>{{ log.push("progress"); if(log.length===1) retire({wait}); }};
+            x.upload.onload=()=>log.push("load");
+            x.upload.onloadend=()=>log.push("end");
+            x.onload=()=>log.push("response");
+            x.send("abc");
+        "#
+        ))
+        .unwrap();
+        let (&key, FetchDestination::Xhr(route)) = vm.inner.pending_fetches.iter().next().unwrap()
+        else {
+            panic!()
+        };
+        let route = *route;
+        vm.inner.xhr.epoch = Some(std::time::Instant::now() - std::time::Duration::from_secs(1));
+        vm.inner.receive_upload(
+            route,
+            key,
+            UploadProgress {
+                sent: 3,
+                complete: true,
+            },
+        );
+        check(&mut vm, "log.join()==='progress'");
+        if wait {
+            assert!(vm.inner.xhr.routes_empty());
+        }
+        OWNER.with(|slot| slot.take());
+    }
+    broker.shutdown();
+}
