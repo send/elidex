@@ -7,7 +7,7 @@ use std::collections::HashMap;
 
 use elidex_ecs::{EcsDom, Entity};
 use elidex_form::BoxTree;
-use elidex_plugin::{CssSize, Point, Position, Rect, Size, Vector, WritingModeContext};
+use elidex_plugin::{CssSize, Dimension, Point, Position, Rect, Size, Vector, WritingModeContext};
 
 use crate::{
     adjust_min_max_for_border_box, clamp_min_max, get_style, horizontal_pb, resolve_min_max,
@@ -454,21 +454,46 @@ pub fn layout_absolutely_positioned(
     // -----------------------------------------------------------------------
     // Resolve inline-size (specified or intrinsic)
     // -----------------------------------------------------------------------
-    let (fitted_inline, fitted_block) = fits_content
-        .then(|| {
-            let insets = inline_start.unwrap_or(0.0) + inline_end.unwrap_or(0.0);
-            let room = (cb_inline_size - insets).max(0.0);
-            let containing = if wm.is_horizontal() {
-                CssSize::width_only(room)
-            } else {
-                CssSize::definite(cb.size.width, room)
-            };
-            trial_size(dom, entity, env, basis, containing, wm)
-        })
-        .unzip();
+    let stated_inline =
+        resolve_size_value(inline_size_dim, cb_inline_size, inline_pb, is_border_box);
+    let block_size_specified = intrinsic_block
+        .or_else(|| resolve_size_value(block_size_dim, cb_block_size, block_pb, is_border_box));
+    let limited = |size: f32, [min, max]: [&Dimension; 2], containing: f32, pb: f32| {
+        if intrinsic.is_some() {
+            return size;
+        }
+        let mut min = resolve_min_max(min, containing, 0.0);
+        let mut max = resolve_min_max(max, containing, f32::INFINITY);
+        if is_border_box {
+            adjust_min_max_for_border_box(&mut min, &mut max, pb);
+        }
+        clamp_min_max(size, min, max)
+    };
+    let limited_inline = |size| limited(size, [inline_min, inline_max], cb_inline_size, inline_pb);
+    let limited_block = |size| limited(size, [block_min, block_max], cb_block_size, block_pb);
+    let (fitted_inline, fitted_block) = (fits_content
+        && (stated_inline.is_none() || block_size_specified.is_none()))
+    .then(|| {
+        let insets = inline_start.unwrap_or(0.0) + inline_end.unwrap_or(0.0);
+        let room = (cb_inline_size - insets).max(0.0);
+        let containing = if wm.is_horizontal() {
+            CssSize::width_only(room)
+        } else {
+            CssSize::definite(cb.size.width, room)
+        };
+        trial_size(dom, entity, env, basis, containing, wm)
+    })
+    .unzip();
     let inline_size_specified = intrinsic_inline
+        .or(stated_inline)
         .or(fitted_inline)
-        .or_else(|| resolve_size_value(inline_size_dim, cb_inline_size, inline_pb, is_border_box));
+        .map(|size| {
+            if fits_content {
+                limited_inline(size)
+            } else {
+                size
+            }
+        });
 
     // -----------------------------------------------------------------------
     // Inline axis constraint equation
@@ -492,35 +517,12 @@ pub fn layout_absolutely_positioned(
         },
     );
 
-    // Map inline result back to physical width/height.
-    let mut content_inline = inline_result.size;
-
     // Apply min/max inline-size.
-    if intrinsic.is_none() {
-        let mut min_i = resolve_min_max(inline_min, cb_inline_size, 0.0);
-        let mut max_i = resolve_min_max(inline_max, cb_inline_size, f32::INFINITY);
-        if is_border_box {
-            adjust_min_max_for_border_box(&mut min_i, &mut max_i, inline_pb);
-        }
-        content_inline = clamp_min_max(content_inline, min_i, max_i);
-    }
+    let content_inline = limited_inline(inline_result.size);
 
     // -----------------------------------------------------------------------
     // Resolve block-size
     // -----------------------------------------------------------------------
-    let block_size_specified = intrinsic_block
-        .or_else(|| resolve_size_value(block_size_dim, cb_block_size, block_pb, is_border_box));
-
-    let block_limits = intrinsic.is_none().then(|| {
-        let mut min_b = resolve_min_max(block_min, cb_block_size, 0.0);
-        let mut max_b = resolve_min_max(block_max, cb_block_size, f32::INFINITY);
-        if is_border_box {
-            adjust_min_max_for_border_box(&mut min_b, &mut max_b, block_pb);
-        }
-        (min_b, max_b)
-    });
-    let limited = |size: f32| block_limits.map_or(size, |(min, max)| clamp_min_max(size, min, max));
-
     // If block-size is auto, do preliminary layout to get content size.
     let content_block_from_layout = block_size_specified.is_none().then(|| {
         fitted_block.unwrap_or_else(|| {
@@ -532,12 +534,14 @@ pub fn layout_absolutely_positioned(
     // -----------------------------------------------------------------------
     // Block axis constraint equation
     // -----------------------------------------------------------------------
-    let limited_content_block = content_block_from_layout.map(limited);
+    let limited_content_block = content_block_from_layout.map(limited_block);
     let block_result = resolve_block_axis(&BlockAxisProps {
         start: block_start,
         end: block_end,
         size: if fits_content {
-            block_size_specified.map(limited).or(limited_content_block)
+            block_size_specified
+                .map(limited_block)
+                .or(limited_content_block)
         } else {
             block_size_specified
         },
@@ -552,7 +556,7 @@ pub fn layout_absolutely_positioned(
     });
 
     // Apply min/max block-size.
-    let content_block = limited(block_result.size);
+    let content_block = limited_block(block_result.size);
 
     // -----------------------------------------------------------------------
     // Convert logical results back to physical coordinates
