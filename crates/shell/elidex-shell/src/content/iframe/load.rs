@@ -348,7 +348,7 @@ fn publish_url(
     let mut pipeline = crate::pipeline::build_pipeline_from_loaded_for_activation(
         loaded,
         input,
-        ctx.font_db.clone(),
+        &ctx.font_db,
         network.cookie_jar,
         network.web_storage,
         elidex_plugin::Size::new(
@@ -437,7 +437,7 @@ pub(super) fn try_make_out_of_process_entry(
             }
         };
         let activation = crate::DocumentActivation::new(visible).after_publication();
-        let font_db = std::sync::Arc::clone(elidex_text::FontDatabase::system());
+        let font_db = elidex_text::FontDatabase::system();
         // OOP iframe initial build at DEFAULT *size* — box delivered later via
         // SetViewport (slot #11-iframe-build-viewport, same as the in-process path). As
         // there, C1 now seeds the bridge from this DEFAULT size before initial scripts
@@ -538,7 +538,7 @@ fn error_entry(
         },
         failure,
         host,
-        ctx.font_db.clone(),
+        &ctx.font_db,
         input,
         ctx.registry.clone(),
         network.cookie_jar,
@@ -638,7 +638,7 @@ fn build_iframe_pipeline(
     let mut pipeline = crate::build_pipeline_interactive_shared(
         html,
         url,
-        ctx.font_db.clone(),
+        &ctx.font_db,
         input,
         ctx.registry.clone(),
         network.cookie_jar,

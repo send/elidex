@@ -502,7 +502,7 @@ pub fn build_pipeline_interactive(html: &str, css: &str) -> PipelineResult {
 
     let registry = Arc::new(create_css_property_registry());
 
-    let font_db = Arc::clone(FontDatabase::system());
+    let font_db = FontDatabase::system();
 
     let scripts = prepare_inline_scripts(
         &mut dom,
@@ -593,7 +593,7 @@ pub(crate) fn build_pipeline_interactive_with_network(
         return crate::document_activation::registration_failure(
             input,
             network_handle,
-            Arc::clone(FontDatabase::system()),
+            FontDatabase::system(),
             Some(cookie_jar),
             viewport,
             device_facts,
@@ -613,7 +613,7 @@ pub(crate) fn build_pipeline_interactive_with_network(
     elidex_form::init_form_controls(&mut dom);
 
     let registry = Arc::new(create_css_property_registry());
-    let font_db = Arc::clone(FontDatabase::system());
+    let font_db = FontDatabase::system();
     let scripts = prepare_inline_scripts(
         &mut dom,
         document,
@@ -692,7 +692,7 @@ pub(crate) fn build_pipeline_interactive_with_network(
 pub(crate) fn build_pipeline_interactive_shared(
     html: &str,
     url: Option<url::Url>,
-    font_db: Arc<FontDatabase>,
+    font_db: &FontDatabase,
     input: crate::DocumentInput,
     registry: Arc<elidex_plugin::CssPropertyRegistry>,
     cookie_jar: Option<Arc<elidex_net::CookieJar>>,
@@ -811,7 +811,7 @@ pub(crate) fn build_pipeline_interactive_shared(
 pub(crate) fn build_pipeline_from_loaded_for_activation(
     loaded: elidex_navigation::LoadedDocument,
     input: crate::DocumentInput,
-    font_db: Arc<FontDatabase>,
+    font_db: &FontDatabase,
     cookie_jar: Option<Arc<elidex_net::CookieJar>>,
     web_storage: Option<Arc<elidex_storage_core::WebStorageManager>>,
     viewport: Size,
