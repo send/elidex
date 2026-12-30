@@ -734,7 +734,6 @@ fn paint_flow(
     with_blocks: bool,
 ) {
     let dom = ctx.dom;
-    let is_painted_here = |child: &Entity| !is_positioned(dom, *child);
     let mut pieces = FlowPieces::default();
     let (mut start, mut members, mut runs) = (0, Vec::new(), Vec::new());
     loop {
@@ -743,16 +742,16 @@ fn paint_flow(
                 let Some(key) = run.key(dom) else { continue };
                 if members.is_empty() {
                     // All that can be here before the key is hidden.
-                    let first = children[start..].iter().copied().find(is_painted_here);
-                    members.extend(first.filter(|&first| first != key));
+                    let mut before = children[start..].iter().take_while(|&&child| child != key);
+                    members.extend(before.find(|&&child| !is_positioned(dom, child)));
                 }
                 let from = members.len();
-                members.extend(run.members.iter().copied().filter(is_painted_here));
+                members.extend(run.painted(dom));
                 runs.push(from..members.len());
                 continue;
             }
             Some(FlowPiece::Float(index, child) | FlowPiece::InFlow(index, child))
-                if is_painted_here(&child) =>
+                if !is_positioned(dom, child) =>
             {
                 start = index + 1;
                 Some(child)

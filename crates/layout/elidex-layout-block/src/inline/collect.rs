@@ -58,7 +58,7 @@ fn has_direct_block_child(dom: &EcsDom, children: &[Entity]) -> bool {
 /// float-in-positioned, etc. — land here):
 /// - a writing mode differing from the IFC root's → layout projects every group
 ///   with the root's axis, but render reads a sub-flow's axis off the span (its
-///   `emit_inline_run` run-parent), so the sub-flow would be transposed (CSS
+///   `emit_inline_runs` run-parent), so the sub-flow would be transposed (CSS
 ///   Writing Modes 4 §3.2 would blockify it to inline-block, which gates anyway).
 /// - a direct block child → render splits the run (anonymous-block-in-inline, CSS 2
 ///   §9.2.1.1); the single-sub-flow model would over-collect and double-paint.

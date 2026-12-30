@@ -1,12 +1,13 @@
 //! The one split of a child list into runs of inline content and the boxes between them.
 
 use elidex_ecs::{EcsDom, Entity};
-use elidex_plugin::ComputedStyle;
+use elidex_plugin::{ComputedStyle, Position};
 
 use super::{flow_child, FlowChild};
-use crate::paint_order::is_positioned;
+use crate::inline::{inline_child, InlineChild};
 
-/// A part of the children of a block container, with the place in the list of its first child.
+/// A part of the children of a block container. A number is the place in the list of the first
+/// child of the part.
 #[derive(Debug, PartialEq, Eq)]
 pub enum FlowPiece<'a> {
     /// Out of flow. It ends no run: one inside a run comes before that run.
@@ -26,13 +27,23 @@ pub struct InlineRun<'a> {
 }
 
 impl InlineRun<'_> {
+    /// The members that are painted with the run. A positioned one is painted in its own layer,
+    /// but for generated text: it has no box, and layout puts it in the flow of the run.
+    pub fn painted<'a>(&'a self, dom: &'a EcsDom) -> impl Iterator<Item = Entity> + 'a {
+        self.members.iter().copied().filter(|&member| {
+            let style = dom.world().get::<&ComputedStyle>(member);
+            style.map_or(true, |style| {
+                style.position == Position::Static
+                    || inline_child(dom, member, &style) == InlineChild::Generated
+            })
+        })
+    }
+
     /// The member that has the [`InlineFlow`](elidex_ecs::InlineFlow) of the run: layout writes
-    /// it there, and the painter reads it there. The first one that is painted with the run; a
-    /// positioned member is painted in its own layer.
+    /// it there, and the painter reads it there.
     #[must_use]
     pub fn key(&self, dom: &EcsDom) -> Option<Entity> {
-        let mut members = self.members.iter().copied();
-        members.find(|&member| !is_positioned(dom, member))
+        self.painted(dom).next()
     }
 }
 

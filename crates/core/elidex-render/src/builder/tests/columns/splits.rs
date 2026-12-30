@@ -316,3 +316,114 @@ fn a_run_of_another_page_is_not_painted() {
     assert!(!has_text(&printed[second..]), "{printed:#?}");
     assert_eq!(calls, 0);
 }
+
+/// A box `Z` whose `::after` has this style and the text "1", with `content` before it.
+fn with_after(css: &str, after: &str, content: Tree) -> Tree {
+    let rule = text(&format!("div::after{{content:'1';{after}}}"));
+    let sheet = node("style", "", "display:none", rule);
+    let shadow = [sheet, div("Z", css, content)].concat();
+    div("G", "", node("#shadow", "", "", shadow))
+}
+
+/// Generated text is in the flow of the run that it is in, positioned or not.
+#[test]
+fn positioned_generated_text_is_painted_once() {
+    let columns = filled(2);
+    for position in ["static", "relative", "sticky"] {
+        let after = &format!("position:{position}");
+        let one: &[(usize, f64)] = &[(1, 0.)];
+        let page = |css, content| with_after(css, after, content);
+        check_calls(vec![
+            ("alone", BLOCK, page("", Tree::new()), 0, one),
+            (
+                "in an atomic box",
+                BLOCK,
+                page("display:inline-block", Tree::new()),
+                0,
+                one,
+            ),
+            ("after a hidden child", BLOCK, page("", hidden()), 0, one),
+            (
+                "in a relative box",
+                BLOCK,
+                page("position:relative", Tree::new()),
+                0,
+                one,
+            ),
+            (
+                "in a stacking context",
+                BLOCK,
+                page("opacity:.5", Tree::new()),
+                0,
+                one,
+            ),
+            ("in a column", &columns, page("", Tree::new()), 0, one),
+            (
+                "after text",
+                BLOCK,
+                page("", text("22\n")),
+                0,
+                &[(2, 0.), (1, 20.)],
+            ),
+            (
+                "after a block",
+                BLOCK,
+                page("", [text("22"), relative()].concat()),
+                0,
+                &[(2, 0.), (1, 40.)],
+            ),
+        ]);
+    }
+    // A run that breaks between the columns has no flow.
+    let broken = with_after(&columns, "position:relative", lines(8));
+    let mut page = Page::new(&div(
+        "M",
+        "",
+        with_after("", "position:relative", Tree::new()),
+    ));
+    let printed = page.printed(100.0);
+    let want = "no clip: G 0,0 400x20; Z 0,0 400x20; t 0: 0;";
+    assert_eq!(printed, ["page 1", want]);
+    check_calls(vec![(
+        "a broken run",
+        BLOCK,
+        broken,
+        1,
+        &[(8, 0.), (1, 0.)],
+    )]);
+}
+
+/// Wrong: layout gives the text of a generated box no size, and it is not painted
+/// (`#11-render-constructs-in-dom-tree`).
+#[test]
+fn the_text_of_a_generated_box_is_lost() {
+    for after in [
+        "display:block",
+        "display:inline-block",
+        "display:inline-block;position:relative",
+        "float:left",
+        "position:absolute",
+        "position:fixed",
+    ] {
+        let page = with_after("", after, Tree::new());
+        check_calls(vec![(after, BLOCK, page, 0, &[])]);
+    }
+}
+
+/// Wrong: the flow of "22" is painted by the layer of the inner span, and no layer goes into the
+/// outer one (`#11-static-stacking-context-paint-level`).
+#[test]
+fn a_relative_inline_in_a_group_is_lost_beside_text() {
+    let group = || span("O", "opacity:.5", inline(text("22")));
+    let after_block = [text(" "), relative(), text("1"), group()].concat();
+    check_calls(vec![
+        (
+            "beside text",
+            NORMAL,
+            [text("1"), group()].concat(),
+            0,
+            &[(1, 0.)],
+        ),
+        ("after a block", NORMAL, after_block, 0, &[(1, 20.)]),
+    ]);
+}
