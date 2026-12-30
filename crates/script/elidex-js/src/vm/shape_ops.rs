@@ -588,6 +588,17 @@ impl VmInner {
         func: super::NativeFn,
         key_sid: StringId,
     ) -> ObjectId {
+        self.bound_accessor(name, func, key_sid, 0)
+    }
+
+    #[cfg(feature = "engine")]
+    pub(in crate::vm) fn bound_accessor(
+        &mut self,
+        name: &str,
+        func: super::NativeFn,
+        key_sid: StringId,
+        arity: u8,
+    ) -> ObjectId {
         let name_id = self.strings.intern(name);
         // WebIDL §3.7.6 attribute accessors are method-shaped: callable via
         // get/set, never `new`-able.  `CallableOnly` matches the historic
@@ -597,7 +608,7 @@ impl VmInner {
             func,
             super::value::CallShape::CallableOnly,
             Some(key_sid),
-            None,
+            Some(arity),
         )
     }
 
@@ -629,7 +640,7 @@ impl VmInner {
             self.create_native_function_bound(&format!("get {display}"), getter, key_sid);
         let setter_id = setter.map(|f| {
             self.push_temp_root(JsValue::Object(getter_id))
-                .create_native_function_bound(&format!("set {display}"), f, key_sid)
+                .bound_accessor(&format!("set {display}"), f, key_sid, 1)
         });
         self.define_shaped_property(
             target,

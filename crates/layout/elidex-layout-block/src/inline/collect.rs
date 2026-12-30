@@ -1,7 +1,7 @@
 //! Styled run collection — walks the inline subtree gathering text runs and
 //! atomic boxes into the ordered [`InlineItem`] list an IFC is packed from.
 
-use elidex_ecs::{EcsDom, Entity, PseudoElementMarker, TextContent};
+use elidex_ecs::{EcsDom, Entity, TextContent};
 use elidex_plugin::{ComputedStyle, Display, EdgeSizes, Position, TextTransform, WhiteSpace};
 use elidex_text::apply_text_transform;
 
@@ -28,15 +28,6 @@ pub fn with_text_style<T>(
         }
     }
     emit(owner, style)
-}
-
-/// Returns true if `display` is an atomic inline-level box that establishes
-/// its own formatting context (e.g. `inline-block`, `inline-flex`).
-fn is_atomic_inline(display: Display) -> bool {
-    matches!(
-        display,
-        Display::InlineBlock | Display::InlineFlex | Display::InlineGrid | Display::InlineTable
-    )
 }
 
 /// Render's `run[0]` for the inline run whose contents-flattened children
@@ -345,54 +336,12 @@ fn apply_text_transforms(items: &mut [InlineItem]) {
     }
 }
 
-/// What an element child of an inline run is to the run.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum InlineChild {
-    /// `display: none`: no box.
-    Hidden,
-    /// Absolutely positioned: a placeholder for its static position.
-    OutOfFlow,
-    /// An atomic inline-level box, laid out by the dispatcher: an `inline-*` display, or an
-    /// element with `display: inline` that `is_atomic_inline_element` names.
-    Atomic,
-    /// A pseudo-element: its generated text, no children.
-    Generated,
-    /// A `br` element: a forced line break, no children.
-    Break,
-    /// An inline element: its composed children continue the run.
-    Inline,
-}
+pub use elidex_ecs::column::InlineChild;
 
-/// How the inline item collection treats the element `child` with `style`. An
-/// [`InlineChild::Inline`] element's `composed_children` are collected in turn, down to
-/// [`MAX_LAYOUT_DEPTH`] levels below the run.
+/// Classify a child with the same form controls as column selection.
 #[must_use]
 pub fn inline_child(dom: &EcsDom, child: Entity, style: &ComputedStyle) -> InlineChild {
-    if style.display == Display::None {
-        InlineChild::Hidden
-    } else if style.display != Display::Contents
-        && crate::positioned::is_absolutely_positioned(style)
-    {
-        InlineChild::OutOfFlow
-    } else if is_atomic_inline(style.display)
-        || (style.display == Display::Inline
-            && crate::helpers::is_atomic_inline_element(dom, child))
-    {
-        // An atomic inline is an inline-level box that establishes a formatting context or
-        // is replaced (CSS Display 3 §A, *atomic inline*): an `inline-*` display, or an
-        // element with `display: inline` that is replaced or a widget HTML §15.5 renders as
-        // `inline-block` (`is_atomic_inline_element`).
-        InlineChild::Atomic
-    } else if dom.world().get::<&PseudoElementMarker>(child).is_ok() {
-        InlineChild::Generated
-    } else if style.display == Display::Inline
-        && dom.has_tag(child, "br")
-        && dom.is_html_namespace(child)
-    {
-        InlineChild::Break
-    } else {
-        InlineChild::Inline
-    }
+    elidex_form::BoxTree::inline_child(dom, child, style)
 }
 
 /// The run of a `br`. `pre-line` gives the break the white-space rules of a preserved segment

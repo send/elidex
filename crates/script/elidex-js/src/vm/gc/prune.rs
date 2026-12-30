@@ -14,6 +14,17 @@ use super::bit_get;
 impl VmInner {
     #[allow(clippy::too_many_lines)]
     pub(super) fn prune_side_stores(&mut self) {
+        #[cfg(feature = "compat-webapi")]
+        {
+            let dead: Vec<_> = self
+                .xhr
+                .keys()
+                .filter(|id| !bit_get(&self.gc_object_marks, id.0))
+                .collect();
+            for id in dead {
+                self.retire_xhr(id);
+            }
+        }
         // 4. AbortSignal out-of-band state cleanup.  Drop entries
         // whose key `ObjectId` was collected — otherwise a recycled
         // slot allocated for a different `ObjectKind` would inherit

@@ -41,12 +41,22 @@ pub struct ResolvedScript {
     pub document: Entity,
     pub entity: Entity,
     pub result: ScriptResult,
+    pub muted_errors: bool,
+}
+
+/// HTML §8.1.4.1, classic script input at the host boundary.
+#[derive(Clone, Copy, Debug)]
+pub struct ClassicScript<'a> {
+    pub source: &'a str,
+    pub muted_errors: bool,
 }
 
 /// The host lends its DOM only between calls that can enter page code.
 pub trait ScriptHost {
     fn dom(&mut self) -> &mut EcsDom;
-    fn run_classic(&mut self, source: &str);
+    fn run_classic(&mut self, script: ClassicScript<'_>);
+    fn base_url(&self) -> url::Url;
+    fn fetch_script(&mut self, element: Entity, request: elidex_net::Request);
     fn queue_error(&mut self, element: Entity);
     fn fire(&mut self, element: Entity, event: &'static str);
 }
@@ -70,7 +80,10 @@ impl ResolvedScript {
                 let current = (!dom.is_shadow_root(dom.find_tree_root(entity))).then_some(entity);
                 let previous = set_current(dom, document, current);
                 // Scalar-only VM input until #11-vm-source-text-code-points.
-                host.run_classic(&text.to_scalar());
+                host.run_classic(ClassicScript {
+                    source: &text.to_scalar(),
+                    muted_errors: self.muted_errors,
+                });
                 set_current(host.dom(), document, previous);
                 if matches!(self.result, ScriptResult::External(_))
                     && !host.dom().is_destroyed(document)

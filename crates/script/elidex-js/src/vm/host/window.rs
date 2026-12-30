@@ -490,11 +490,12 @@ impl VmInner {
             WindowSetter::NoSetter => return None,
             WindowSetter::Replaceable => {
                 let name_sid = self.strings.intern(name);
-                self.create_native_function_bound(
+                return Some(self.bound_accessor(
                     &set_name,
                     native_window_set_replaceable,
                     name_sid,
-                )
+                    1,
+                ));
             }
             WindowSetter::Native(f) => self.create_native_function(&set_name, f),
         };

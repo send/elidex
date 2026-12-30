@@ -42,6 +42,7 @@ mod tree_clone;
 mod world_binding;
 
 pub use attribute::AttributeWrite;
+pub use classify::ElementNameQuery;
 pub use dispatcher_take::DispatcherTake;
 pub use geometry::{FragmentView, ScreenGeometry};
 pub use global_root::TRANSIENT_ACTIVATION_DURATION;

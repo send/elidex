@@ -355,7 +355,7 @@ fn native_worker_constructor(
     let handle = spawn_worker(name, move |channel, closing| {
         crate::vm::worker_thread::run_worker(
             resolved,
-            origin,
+            &origin,
             worker_name,
             is_secure_context,
             credentials,

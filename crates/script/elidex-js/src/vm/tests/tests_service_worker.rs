@@ -125,7 +125,10 @@ impl Harness {
             let scope = url::Url::parse(SCOPE_URL).unwrap();
             let nh = NetworkHandle::mock_with_responses(responses);
             run_service_worker(
-                &source,
+                elidex_script_element::ClassicScript {
+                    source: &source,
+                    muted_errors: false,
+                },
                 &script_url,
                 &scope,
                 &sw_ch,

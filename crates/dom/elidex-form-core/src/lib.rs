@@ -464,6 +464,15 @@ pub struct FormControlState {
     pub indeterminate: bool,
 }
 
+/// Box classification, containment and column lookup with the same control component.
+pub type BoxTree = elidex_ecs::column::BoxTree<FormControlState>;
+
+impl elidex_ecs::column::InlineControl for FormControlState {
+    fn is_atomic_inline(&self) -> bool {
+        !matches!(self.kind, FormControlKind::Output | FormControlKind::Hidden)
+    }
+}
+
 impl Default for FormControlState {
     fn default() -> Self {
         Self {

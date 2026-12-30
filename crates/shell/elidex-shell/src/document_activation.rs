@@ -107,7 +107,13 @@ pub(crate) fn publish_top_level(
     }
     let retry_source = candidate.is_err().then(|| retain_source(Rc::clone(source)));
     let loaded = candidate.flatten().map(|accepted| {
-        elidex_navigation::publish_document(accepted, source, SandboxingFlagSet::unsandboxed())
+        let origin = elidex_plugin::SecurityOrigin::from_url(accepted.url());
+        elidex_navigation::publish_document(
+            accepted,
+            source,
+            SandboxingFlagSet::unsandboxed(),
+            &origin,
+        )
     });
     (!retirement.retired()).then_some(PublishedDocument {
         input,
@@ -310,7 +316,12 @@ pub(crate) fn prepare_url_with_handle(
                 pre_eval_state,
             );
         };
-        let loaded = elidex_navigation::publish_document(accepted, &network_handle, sandbox_flags);
+        let origin = pre_eval_state.as_ref().map_or_else(
+            || elidex_plugin::SecurityOrigin::from_url(accepted.url()),
+            |state| state.origin.clone(),
+        );
+        let loaded =
+            elidex_navigation::publish_document(accepted, &network_handle, sandbox_flags, &origin);
         let font_db = Arc::clone(elidex_text::FontDatabase::system());
         crate::pipeline::build_pipeline_from_loaded_for_activation(
             loaded,

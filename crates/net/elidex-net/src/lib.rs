@@ -27,6 +27,7 @@ pub(crate) mod connector;
 pub mod cookie_jar;
 pub mod cors;
 pub mod data_url;
+
 mod display_url;
 pub mod error;
 pub(crate) mod fetch_handle;
@@ -50,7 +51,7 @@ use elidex_plugin::{NetworkMiddleware, SecurityOrigin};
 
 pub use cancel::CancelHandle;
 pub use cookie_jar::{CookieJar, CookieSnapshot};
-pub use display_url::display_url;
+pub use display_url::{display_url, strip_url_credentials};
 pub use error::{NetError, NetErrorKind};
 pub use fetch_handle::FetchHandle;
 pub use middleware::MiddlewareChain;
@@ -216,6 +217,16 @@ fn include_credentials(
     }
 }
 
+/// Create a GET request with no headers or body for the given URL.
+#[must_use]
+pub fn make_get_request(url: url::Url) -> Request {
+    Request {
+        method: "GET".to_owned(),
+        url,
+        ..Request::default()
+    }
+}
+
 impl Default for Request {
     fn default() -> Self {
         Self {
@@ -273,6 +284,41 @@ pub struct Response {
 }
 
 impl Response {
+    /// Fetch §4.1, Main fetch, and §4.5, HTTP-redirect fetch.
+    /// A redirect back to the request
+    /// origin cannot restore a basic response once the chain is tainted.
+    #[must_use]
+    pub fn same_origin_chain(
+        origin: &SecurityOrigin,
+        request_url: &url::Url,
+        final_url: &url::Url,
+        tainted: bool,
+    ) -> bool {
+        !tainted
+            && origin.same_origin_with_url(request_url)
+            && origin.same_origin_with_url(final_url)
+    }
+
+    /// HTML §8.1.4.2, fetch a classic script, step 5.6. These requests
+    /// follow redirects or fail. Fetch §4.1 gives data URLs basic tainting.
+    #[must_use]
+    pub fn is_cors_cross_origin(
+        &self,
+        origin: &SecurityOrigin,
+        request_url: &url::Url,
+        mode: RequestMode,
+    ) -> bool {
+        if mode != RequestMode::NoCors || request_url.scheme() == "data" {
+            return false;
+        }
+        let tainted = self.is_redirect_tainted
+            || self
+                .url_list
+                .iter()
+                .any(|url| !origin.same_origin_with_url(url));
+        !Self::same_origin_chain(origin, request_url, &self.url, tainted)
+    }
+
     /// Fetch §4.7 body info excludes HTTP framing and trailers.
     #[must_use]
     pub fn encoded_body_size(&self) -> usize {

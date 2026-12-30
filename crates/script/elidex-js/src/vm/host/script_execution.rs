@@ -14,15 +14,25 @@ impl ScriptHost for VmInner {
             .dom()
     }
 
-    fn run_classic(&mut self, source: &str) {
+    fn run_classic(&mut self, script: elidex_script_element::ClassicScript<'_>) {
         // HTML §8.1.4.4, run a classic script and clean up after running script.
-        if let Err(error) = self.evaluate_classic_script(source, false) {
+        if let Err(error) = self.evaluate_classic_script(script.source, script.muted_errors) {
             self.push_temp_root(error.thrown_value())
                 .report_exception("JS Script Error", &error);
         }
         if self.execution_context_stack_is_empty() {
             self.drain_microtasks();
         }
+    }
+
+    fn base_url(&self) -> url::Url {
+        self.api_base_url()
+    }
+
+    fn fetch_script(&mut self, element: Entity, request: elidex_net::Request) {
+        let id = self.submission_client().fetch_script(request);
+        self.pending_fetches
+            .insert(id, super::fetch::FetchDestination::Script(element));
     }
 
     fn queue_error(&mut self, element: Entity) {

@@ -7,11 +7,16 @@
 #[must_use]
 pub fn display_url(url: &url::Url) -> url::Url {
     let mut shown = url.clone();
+    strip_url_credentials(&mut shown);
+    shown
+}
+
+/// Remove URL userinfo before logging or forwarding a URL without HTTP authentication.
+pub fn strip_url_credentials(shown: &mut url::Url) {
     // Both setters fail only for a URL that cannot carry credentials, which then
     // has none to remove.
     let _ = shown.set_username("");
     let _ = shown.set_password(None);
-    shown
 }
 
 #[cfg(test)]

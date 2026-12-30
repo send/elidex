@@ -126,16 +126,32 @@ pub(super) fn handle_click(state: &mut ContentState, click: &crate::ipc::MouseCl
         }
     }
 
+    click_defaults(
+        state,
+        hit_entity,
+        control,
+        click.button == 0 && !click_prevented,
+    );
+}
+
+/// The default actions of a click at `hit_entity`, whose activation target is `control`,
+/// and the end of its turn: the navigations it staged and the picture. No action is taken
+/// unless `performs`, which is false for a canceled click and for another button.
+fn click_defaults(
+    state: &mut ContentState,
+    hit_entity: elidex_ecs::Entity,
+    control: elidex_ecs::Entity,
+    performs: bool,
+) {
     // Checkbox toggle on click (if not prevented).
-    let checkbox_toggled = click.button == 0
-        && !click_prevented
-        && toggle_checkbox_if_needed(&mut state.pipeline.dom, hit_entity);
+    let checkbox_toggled =
+        performs && toggle_checkbox_if_needed(&mut state.pipeline.dom, hit_entity);
     if checkbox_toggled {
         dispatch_state_change_events(state, hit_entity);
     }
 
     // HTML §4.10.6: click listeners can change submit status without changing kind.
-    if click.button == 0 && !click_prevented {
+    if performs {
         let control_kind = state
             .pipeline
             .dom
@@ -174,7 +190,7 @@ pub(super) fn handle_click(state: &mut ContentState, click: &crate::ipc::MouseCl
     // Label click → focus associated control.
     // Skip label-triggered toggle if the hit entity itself was already toggled
     // (prevents double-toggle when clicking a checkbox inside a <label>).
-    if click.button == 0 && !click_prevented {
+    if performs {
         handle_label_click(state, hit_entity, checkbox_toggled);
     }
 
@@ -207,11 +223,7 @@ pub(super) fn handle_click(state: &mut ContentState, click: &crate::ipc::MouseCl
     // `_top` / `_parent` / named-frame sandbox gates + navigate) is a cohesive
     // unit carved into `link_nav` (touch-time split). It owns the click turn's
     // remaining frame shipping, so this handler does NOT ship again.
-    super::link_nav::perform_link_default_navigation(
-        state,
-        hit_entity,
-        click.button == 0 && !click_prevented,
-    );
+    super::link_nav::perform_link_default_navigation(state, hit_entity, performs);
 }
 
 /// Handle mouse button release — clear `:active` state.
@@ -303,7 +315,13 @@ pub(super) fn handle_key(
         focused,
         dispatched,
         default_prevented,
+        used,
     } = state.pipeline.dispatch_key_event(event_type, init);
+
+    if let Some(click) = used {
+        click_defaults(state, click.target, click.target, !click.default_prevented);
+        return;
+    }
 
     // Tab/Shift+Tab: move focus to next/previous focusable element.
     if event_type == "keydown" && !default_prevented && key == "Tab" {
@@ -772,9 +790,8 @@ pub(super) fn try_route_click_to_iframe(
         client_point: point + (click.client_point - click.point.to_f64()),
         button: click.button,
         mods: click.mods,
-        // Pass through the parent's placement seq. The child iframe is a separate
-        // viewport mechanism (its own `BrowserToIframe::SetViewport`, builds at
-        // DEFAULT — slot #11-iframe-build-viewport) and does not act on this seq;
+        // Pass through the parent's placement seq. The frame gets its viewport from the box
+        // of its element (`iframe::render_frames`) and does not act on this seq;
         // the field is carried only to satisfy the shared `MouseClickEvent` shape.
         placement_seq: click.placement_seq,
     };
@@ -927,6 +944,10 @@ pub(super) fn try_route_key_to_iframe(
     }
     true
 }
+
+#[cfg(test)]
+#[path = "key_click_tests.rs"]
+mod key_click_tests;
 
 #[cfg(test)]
 #[path = "event_handlers_tests.rs"]

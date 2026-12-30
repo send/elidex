@@ -11,7 +11,7 @@ use crate::bytecode::opcode::Op;
 use super::function::FunctionCompiler;
 use super::legacy::Lowering;
 use super::resolve::{resolve_identifier, FunctionScope, VarLocation};
-use super::{CompileError, CompileErrorKind};
+use super::{check_step, CompileError, CompileErrorKind, CompileStep};
 use crate::scope::{BindingKind, ScopeAnalysis, ScopeKind};
 use crate::span::Span;
 
@@ -294,6 +294,7 @@ pub(super) fn compile_nested_function(
     func: &Function,
     creation: FunctionCreation,
 ) -> Result<crate::bytecode::compiled::CompiledFunction, CompileError> {
+    check_step(CompileStep::Function)?;
     let param_count = parameter_count(func.params.len())?;
     let child_func_idx = find_func_scope_for_span(analysis, ScopeKind::Function, func.span)
         .ok_or_else(|| CompileError {

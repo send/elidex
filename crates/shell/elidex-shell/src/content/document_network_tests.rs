@@ -605,3 +605,182 @@ fn inserted_inline_script_currently_observes_only_the_end_of_successive_removals
         "between;new;",
     );
 }
+
+#[test]
+fn parser_classic_scripts_apply_html_muted_errors() {
+    check_classic_script_errors(false);
+}
+
+#[test]
+fn inserted_classic_scripts_apply_html_muted_errors() {
+    check_classic_script_errors(true);
+}
+
+fn check_classic_script_errors(inserted: bool) {
+    let (mut state, _browser) = build_test_content_state_with_network("<body>", base(), &mock(&[]));
+    let page = url("https://example.com/scripts");
+    let setup = r"<!doctype html><body>
+        <script>
+            const note = x => document.body.setAttribute('data-log',
+                (document.body.getAttribute('data-log') || '') + x);
+            window.addEventListener('unhandledrejection', e => {
+                e.preventDefault();
+                note(e.reason);
+            });
+        </script>";
+    let scripts = if inserted {
+        r"<script>
+            for (const path of ['https://other.test/a.js', '/b.js']) {
+                const script = document.createElement('script');
+                script.setAttribute('src', path);
+                document.body.appendChild(script);
+            }
+        </script>"
+    } else {
+        r#"<script src="https://other.test/a.js"></script>
+        <script src="/b.js"></script>"#
+    };
+    let mut page_response = text_response(&page, "");
+    page_response.body = format!("{setup}{scripts}").into();
+    let resource = |path: &str, source| {
+        let at = page.join(path).unwrap();
+        let mut response = text_response(&at, source);
+        response.headers[0].1 = "text/javascript".into();
+        (at, Ok(response))
+    };
+    state.pipeline.network_handle = Rc::new(NetworkHandle::mock_with_responses(vec![
+        (page.clone(), Ok(page_response)),
+        resource("https://other.test/a.js", "note('a'); Promise.reject('1')"),
+        resource("/b.js", "note('b'); Promise.reject('2')"),
+    ]));
+    send(&mut state, BrowserToContent::Navigate(page));
+    run_turn(&mut state, Of::Parent);
+    run_turn(&mut state, Of::Parent);
+    assert_eq!(log(&mut state, Of::Parent).as_deref(), Some("ab2"));
+}
+
+#[test]
+fn inserted_external_script_fetches_and_runs_in_a_later_turn() {
+    let at = url("https://example.com/inserted.js");
+    let mut response = text_response(&at, "document.body.setAttribute('data-log','ran')");
+    response.headers[0].1 = "text/javascript".into();
+    let network = NetworkHandle::mock_with_responses(vec![(at.clone(), Ok(response))]);
+    let html = r"<body><script>
+        const s=document.createElement('script');
+        s.setAttribute('src','/inserted.js');
+        document.body.appendChild(s);
+        document.body.setAttribute('data-log',s.isConnected+':'+s.getAttribute('src'));
+    </script>";
+    let (mut state, _browser) = build_test_content_state_with_network(html, base(), &network);
+    assert_eq!(
+        log(&mut state, Of::Parent).as_deref(),
+        Some("true:/inserted.js")
+    );
+    run_turn(&mut state, Of::Parent);
+    let sent = crate::net_test_support::sent_requests(&network);
+    assert_eq!(
+        (sent, log(&mut state, Of::Parent)),
+        (vec![format!("GET {at}")], Some("ran".to_owned()))
+    );
+}
+
+#[test]
+fn inserted_scripts_resolve_against_base_and_consume_the_first_connected_src() {
+    let network = mock(&[
+        ("https://example.com/assets/one.js", "note('1'); throw 1"),
+        ("https://example.com/assets/two.js", "note('2')"),
+    ]);
+    let html = r#"<base href="https://example.com/assets/"><body><script>
+        function note(x) {
+            document.body.setAttribute('data-log', (document.body.getAttribute('data-log') || '') + x);
+        }
+        function add(src) {
+            const s = document.createElement('script');
+            s.addEventListener('load', () => note('L'));
+            s.addEventListener('error', () => note('E'));
+            document.body.appendChild(s);
+            s.setAttribute('src', src);
+            s.setAttribute('src', 'never.js');
+            s.removeAttribute('src');
+        }
+        add('one.js');
+        add('missing.js');
+        add('two.js');
+        add('data:text/javascript,note(3)');
+        note('S');
+    </script>"#;
+    let (mut state, _browser) = build_test_content_state_with_network(html, base(), &network);
+    assert_eq!(log(&mut state, Of::Parent).as_deref(), Some("S"));
+    run_turn(&mut state, Of::Parent);
+    assert_eq!(log(&mut state, Of::Parent).as_deref(), Some("S1LE2L3L"));
+    assert_eq!(
+        crate::net_test_support::sent_requests(&network),
+        [
+            "GET https://example.com/assets/one.js",
+            "GET https://example.com/assets/missing.js",
+            "GET https://example.com/assets/two.js"
+        ]
+    );
+}
+
+#[test]
+fn a_parent_and_a_frame_receive_only_their_own_scripts() {
+    for order in ORDERS {
+        let network = mock(&[
+            (
+                "https://example.com/parent.js",
+                "document.body.setAttribute('data-log','p')",
+            ),
+            (
+                "https://example.com/frame.js",
+                "document.body.setAttribute('data-log','f')",
+            ),
+        ]);
+        let insert = |name: &str| {
+            format!("<body><script>const s=document.createElement('script');s.setAttribute('src','https://example.com/{name}.js');document.body.appendChild(s);</script>")
+        };
+        let html = format!(
+            "{}<iframe srcdoc=\"{}\"></iframe>",
+            insert("parent"),
+            insert("frame")
+        );
+        let (mut state, _browser) = build_test_content_state_with_network(&html, base(), &network);
+        for of in order {
+            run_turn(&mut state, of);
+            assert_eq!(
+                log(&mut state, of).as_deref(),
+                Some(match of {
+                    Of::Parent => "p",
+                    Of::Frame => "f",
+                })
+            );
+        }
+    }
+}
+
+#[test]
+fn classic_script_queries_use_the_document_encoding() {
+    let (mut state, _browser) = build_test_content_state_with_network("<body>", base(), &mock(&[]));
+    let page = url("https://example.com/scripts");
+    let html = r#"<body>
+        <script src="/a.js?q=&#128512;&amp;x=&#12354;;"></script>
+        <script>
+            const s = document.createElement('script');
+            s.setAttribute('src', '/b.js?q=\uD83D\uDE00&x=\u3042;');
+            document.body.appendChild(s);
+        </script>"#;
+    let mut response = text_response(&page, html);
+    response.headers[0].1 = "text/html;charset=Shift_JIS".into();
+    let network = Rc::new(NetworkHandle::mock_with_responses(vec![(
+        page.clone(),
+        Ok(response),
+    )]));
+    state.pipeline.network_handle = network.clone();
+    send(&mut state, BrowserToContent::Navigate(page));
+    run_turn(&mut state, Of::Parent);
+    let requests = crate::net_test_support::sent_requests(&network);
+    for name in ["a", "b"] {
+        let expected = format!("GET https://example.com/{name}.js?q=%26%23128512%3B&x=%82%A0;");
+        assert!(requests.contains(&expected), "{requests:?}");
+    }
+}

@@ -228,8 +228,8 @@ fn a_click_in_a_scrolled_frame_of_this_thread_hits_what_is_painted() {
         });
     }
     frame(&mut state, |p| {
-        let end = 2050. - p.viewport.height;
-        check_frame(p, 99999., end);
+        // The content ends at 2050, and a frame without a stated size is 150 high.
+        check_frame(p, 99999., 2050. - 150.);
     });
 }
 
