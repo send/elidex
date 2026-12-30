@@ -54,8 +54,8 @@ pub(super) fn handle_scroll_key(state: &mut ContentState, key: &str, mods: Modif
 
 /// How far `key` scrolls a viewport of `height`, `None` for a key that scrolls nothing. A
 /// page is the height less 40px, at least half of the height, so that some of what was read
-/// stays visible. Home and End go past the content, and the commit clamps the offset. Shift has a meaning with Space
-/// only: with the other keys it extends a selection.
+/// stays visible. Home and End go past the content, and the commit clamps the offset. Shift
+/// has a meaning with Space only: with the other keys it extends a selection.
 fn key_scroll_delta(key: &str, mods: ModifierState, height: f32) -> Option<Vector<f64>> {
     if mods.ctrl || mods.alt || mods.meta || (mods.shift && key != " ") {
         return None;
