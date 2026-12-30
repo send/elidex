@@ -113,7 +113,7 @@ struct Family {
     charge: usize,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Lookup<'a> {
     Span(Key<'a>),
     Family(&'a str, u16, fontdb::Style),
@@ -293,18 +293,14 @@ impl Memo {
         else {
             return select();
         };
-        let Ok(i) = usize::try_from(self.hash.hash_one((name, weight, style)) % SLOTS as u64)
-        else {
+        let lookup = Lookup::Family(name, weight, style);
+        let Ok(i) = usize::try_from(self.hash.hash_one(lookup) % SLOTS as u64) else {
             return select();
         };
-        match self.read(
-            i,
-            Lookup::Family(name, weight, style),
-            |entry| match entry {
-                Stored::Family(f) => Some(f.selected),
-                Stored::Span(_) => None,
-            },
-        ) {
+        match self.read(i, lookup, |entry| match entry {
+            Stored::Family(f) => Some(f.selected),
+            Stored::Span(_) => None,
+        }) {
             Read::Unavailable => return select(),
             Read::Hit(id) => return id,
             Read::Miss => {}
@@ -328,10 +324,11 @@ impl Memo {
         key: Key<'_>,
         compute: impl FnOnce() -> Option<ShapedText>,
     ) -> Option<ShapedText> {
-        let Ok(i) = usize::try_from(self.hash.hash_one(key) % SLOTS as u64) else {
+        let lookup = Lookup::Span(key);
+        let Ok(i) = usize::try_from(self.hash.hash_one(lookup) % SLOTS as u64) else {
             return compute();
         };
-        match self.read(i, Lookup::Span(key), |entry| match entry {
+        match self.read(i, lookup, |entry| match entry {
             Stored::Span(e) => Some(Arc::clone(e)),
             Stored::Family(_) => None,
         }) {

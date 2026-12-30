@@ -252,6 +252,24 @@ fn selected_face_clones_only_for_computation() {
 }
 
 #[test]
+fn document_queries_distinguish_family_weights() {
+    let latin = include_bytes!("../../../tests/fixtures/latin.ttf");
+    let medium = include_bytes!("../../../tests/fixtures/medium.ttf");
+    let db = FontDatabase::from_fixtures(&[latin, medium], "Straße Å");
+    let owner = db.for_document();
+    let names = &["serif"];
+    let regular = db.query(names, 400, FontStyle::Normal).unwrap();
+    let heavier = db.query(names, 500, FontStyle::Normal).unwrap();
+    assert_ne!(regular, heavier);
+    for (weight, expected) in [(400, regular), (500, heavier), (400, regular)] {
+        assert_eq!(
+            owner.query(names, weight, FontStyle::Normal),
+            Some(expected)
+        );
+    }
+}
+
+#[test]
 fn family_selection_inputs_and_order() {
     let (db, id) = fixture();
     let owner = db.for_document();
