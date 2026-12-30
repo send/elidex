@@ -104,7 +104,7 @@ fn click_at(state: &mut super::ContentState, point: Point) {
         state,
         &crate::ipc::MouseClickEvent {
             point,
-            client_point: point,
+            client_point: point.to_f64(),
             button: 0,
             mods: crate::ipc::ModifierState::default(),
             placement_seq: 0,
