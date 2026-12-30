@@ -13,6 +13,7 @@ pub(super) struct Flight {
     pub(super) id: u64,
     start: Option<u64>,
     revision: u64,
+    pub(super) upload: crate::upload::Upload,
     reader: Option<Reader>,
     done: bool,
     consumed: bool,
@@ -76,6 +77,7 @@ impl Machine {
             return None;
         }
         flight.start = Some(now);
+        flight.upload.last = now;
         flight.timer(self.timeout)
     }
 
@@ -149,10 +151,7 @@ impl Machine {
     }
 
     pub(super) fn error_events(why: Failure, reset: bool) -> Step {
-        Step::event(
-            Event::ReadyStateChange,
-            Next::Result(Event::Failed(why), Progress::default(), reset),
-        )
+        Step::event(Event::ReadyStateChange, Next::UploadError(why, reset))
     }
 
     /// XHR §3.5.6 steps 11.9.1–5. A null body ends in this same task.
@@ -233,11 +232,49 @@ impl Machine {
         )
     }
 
+    // XHR §3.5.6 request error steps 6–8 read shared flags after readystatechange.
+    fn upload_error(&mut self, why: Failure, reset: bool) -> Step {
+        let incomplete = !std::mem::replace(&mut self.upload.complete, true);
+        if incomplete && self.upload.listener {
+            Step::new(
+                Action::DispatchUpload(Event::Failed(why), Progress::default()),
+                Next::UploadErrorEnd(why, reset),
+            )
+        } else {
+            self.resume(Continuation(Next::Result(
+                Event::Failed(why),
+                Progress::default(),
+                reset,
+            )))
+        }
+    }
+
     /// Consume exactly one continuation after dispatch. End-of-body steps
     /// 7–11 do not retest the generation after the final progress event.
     pub fn resume(&mut self, continuation: Continuation) -> Step {
         match continuation.0 {
             Next::Opened(true) => Step::event(Event::ReadyStateChange, Next::End),
+            Next::UploadStart(id, request) => {
+                let total = request.body.as_ref().map_or(0, |body| body.len() as u64);
+                let start = Next::Start(id, request);
+                if self.upload.listener && !self.upload.complete {
+                    Step::new(
+                        Action::DispatchUpload(Event::LoadStart, Progress { loaded: 0, total }),
+                        start,
+                    )
+                } else {
+                    self.resume(Continuation(start))
+                }
+            }
+            Next::UploadLoad(p) => {
+                Step::new(Action::DispatchUpload(Event::Load, p), Next::UploadEnd(p))
+            }
+            Next::UploadEnd(p) => Step::new(Action::DispatchUpload(Event::LoadEnd, p), Next::End),
+            Next::UploadError(why, reset) => self.upload_error(why, reset),
+            Next::UploadErrorEnd(why, reset) => Step::new(
+                Action::DispatchUpload(Event::LoadEnd, Progress::default()),
+                Next::Result(Event::Failed(why), Progress::default(), reset),
+            ),
             // XHR §3.5.6 step 11.6 checks state and send only. A nested
             // send may already have started its own independent request.
             Next::Start(id, request) if self.state == State::Opened && self.sending => {
@@ -247,6 +284,7 @@ impl Machine {
                     revision: 0,
                     done: false,
                     consumed: false,
+                    upload: crate::upload::Upload::new(request.body.as_deref()),
                     reader: None,
                 };
                 let amount = 1;
