@@ -18,8 +18,7 @@ struct Area {
 #[derive(Clone, Copy, Default)]
 struct Path {
     area: usize,
-    clip_x: bool,
-    clip_y: bool,
+    clip: [bool; 2],
     indirect: bool,
     transformed: bool,
 }
@@ -32,10 +31,10 @@ impl Path {
         } else {
             area.padding
         };
-        if !self.clip_x {
+        if !self.clip[0] {
             area.end.width = area.end.width.max(x + pad.width);
         }
-        if !self.clip_y {
+        if !self.clip[1] {
             area.end.height = area.end.height.max(y + pad.height);
         }
     }
@@ -118,8 +117,7 @@ impl Parents {
         if axes.iter().any(|o| o.is_scroll_container()) && !split {
             path = Path {
                 area: areas.len(),
-                clip_x: !axes[0].is_scroll_container(),
-                clip_y: !axes[1].is_scroll_container(),
+                clip: axes.map(|axis| !axis.is_scroll_container()),
                 indirect: false,
                 transformed: false,
             };
@@ -131,8 +129,8 @@ impl Parents {
                 user: axes.map(|o| o.allows_user_scroll() && s.visibility == Visibility::Visible),
             });
         } else {
-            path.clip_x |= axes[0].clips();
-            path.clip_y |= axes[1].clips();
+            path.clip[0] |= axes[0].clips();
+            path.clip[1] |= axes[1].clips();
             path.indirect |= s.display != Display::Inline;
         }
         self.flow = path;
@@ -165,8 +163,7 @@ pub(super) fn measure(dom: &mut EcsDom, doc: Entity) -> ScreenContentExtent {
                 ..Path::default()
             },
             fixed: Path {
-                clip_x: true,
-                clip_y: true,
+                clip: [true; 2],
                 ..Path::default()
             },
             ..Parents::default()
