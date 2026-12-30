@@ -719,6 +719,7 @@ async fn cors_redirect_rechecks_landing_request() {
     let second = client.send(mk_request(origin_port)).await.unwrap();
     assert_eq!(second.status, 200);
 
+    assert_eq!(client.preflight_cache().access_counts(), (2, 1));
     let requests = land_rec.lock().unwrap();
     let methods: Vec<_> = requests
         .iter()

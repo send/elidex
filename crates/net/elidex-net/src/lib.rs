@@ -27,6 +27,7 @@ pub(crate) mod connector;
 pub mod cookie_jar;
 pub mod cors;
 pub mod data_url;
+
 mod display_url;
 pub mod error;
 pub(crate) mod fetch_handle;
@@ -228,6 +229,16 @@ pub enum RequestCache {
     NoCache,
     ForceCache,
     OnlyIfCached,
+}
+
+/// Create a GET request with no headers or body for the given URL.
+#[must_use]
+pub fn make_get_request(url: url::Url) -> Request {
+    Request {
+        method: "GET".to_owned(),
+        url,
+        ..Request::default()
+    }
 }
 
 impl Default for Request {

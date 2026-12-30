@@ -11,7 +11,7 @@ use hyper::Request as HyperRequest;
 
 use crate::error::{NetError, NetErrorKind};
 use crate::pool::{ConnectionPool, PooledConnection};
-use crate::{Request, Response};
+use crate::{Request, RequestCache, Response};
 
 /// HTTP version of a response.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -395,21 +395,32 @@ impl HttpTransport {
             }
         }
 
-        // Fetch §4.6 step 8. Add defaults only to the outgoing message.
-        // Author-supplied fields remain visible to every preflight.
-        if !has_header("cache-control") {
-            let value = match request.cache {
-                crate::RequestCache::NoStore => Some("no-store"),
-                crate::RequestCache::Reload => Some("no-cache"),
-                crate::RequestCache::NoCache => Some("max-age=0"),
-                _ => None,
-            };
-            if let Some(value) = value {
-                builder = builder.header(http::header::CACHE_CONTROL, value);
+        // Fetch §4.6 steps 8.16–18. Only the outgoing message receives
+        // defaults. Author fields still participate in every preflight.
+        let mode = if request.cache == RequestCache::Default
+            && [
+                "if-modified-since",
+                "if-none-match",
+                "if-unmodified-since",
+                "if-match",
+                "if-range",
+            ]
+            .into_iter()
+            .any(has_header)
+        {
+            RequestCache::NoStore
+        } else {
+            request.cache
+        };
+        if matches!(mode, RequestCache::NoStore | RequestCache::Reload) {
+            if !has_header("pragma") {
+                builder = builder.header(http::header::PRAGMA, "no-cache");
             }
-        }
-        if request.cache == crate::RequestCache::Reload && !has_header("pragma") {
-            builder = builder.header(http::header::PRAGMA, "no-cache");
+            if !has_header("cache-control") {
+                builder = builder.header(http::header::CACHE_CONTROL, "no-cache");
+            }
+        } else if mode == RequestCache::NoCache && !has_header("cache-control") {
+            builder = builder.header(http::header::CACHE_CONTROL, "max-age=0");
         }
 
         // Set User-Agent if not already present

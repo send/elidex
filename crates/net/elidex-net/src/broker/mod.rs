@@ -92,7 +92,7 @@ pub use registry::{NetworkRetirement, RetirementRegistration, RetirementTable};
 /// use elidex_net::broker::FetchId;
 /// let id = FetchId::next();
 /// ```
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Ord, PartialOrd)]
 pub struct FetchId(u64);
 
 /// Monotonic counter for fetch request IDs.

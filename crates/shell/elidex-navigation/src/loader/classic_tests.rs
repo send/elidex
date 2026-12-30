@@ -43,7 +43,7 @@ fn classic_script_response_filters_preserve_permissive_and_data_cases() {
             &url,
             src,
             &handle,
-            TextDestination::Script(ScriptEncoding::default(), &origin),
+            TextDestination::Script(&ScriptOptions::default(), &origin),
         )
     };
     let style = resolve_and_fetch_text(
@@ -82,7 +82,7 @@ fn classic_script_response_filters_preserve_permissive_and_data_cases() {
                 .push(("X-Content-Type-Options".into(), "NoSnIfF, other".into()));
         }
         assert_eq!(
-            !blocked_script(&response, response_mime(&response.headers).as_ref()),
+            ScriptOptions::default().decode(&response).is_some(),
             allowed,
             "{status} {mime} {nosniff}"
         );

@@ -108,10 +108,17 @@ const SWEEP_THRESHOLD: usize = 256;
 /// never re-queried (Copilot R4 PR #134).
 #[derive(Debug, Default)]
 pub struct PreflightCache {
+    #[cfg(test)]
+    accesses: Mutex<(usize, usize)>,
     entries: Mutex<HashMap<PreflightCacheKey, PreflightCacheEntry>>,
 }
 
 impl PreflightCache {
+    #[cfg(test)]
+    pub(crate) fn access_counts(&self) -> (usize, usize) {
+        *self.accesses.lock().unwrap()
+    }
+
     /// Construct an empty cache.
     pub fn new() -> Self {
         Self::default()
@@ -122,6 +129,10 @@ impl PreflightCache {
     /// key matches AND the entry has not expired.  Expired
     /// entries are evicted lazily on lookup.
     pub fn lookup(&self, key: &PreflightCacheKey) -> Option<PreflightAllowance> {
+        #[cfg(test)]
+        {
+            self.accesses.lock().unwrap().0 += 1;
+        }
         let mut guard = self.entries.lock().expect("preflight cache mutex poisoned");
         match guard.get(key) {
             Some(entry) if entry.expiry > Instant::now() => Some(entry.allowance.clone()),
@@ -143,6 +154,10 @@ impl PreflightCache {
     /// sweep per `SWEEP_THRESHOLD` inserts rather than one per
     /// insert once the cache is large (Copilot R8 PR #134).
     pub fn store(&self, key: PreflightCacheKey, allowance: PreflightAllowance) {
+        #[cfg(test)]
+        {
+            self.accesses.lock().unwrap().1 += 1;
+        }
         if allowance.max_age.is_zero() {
             return;
         }

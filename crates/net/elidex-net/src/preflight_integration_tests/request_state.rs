@@ -80,20 +80,38 @@ async fn request_sequence_on_follow() {
 #[tokio::test]
 async fn author_header_permission_is_checked_before_sending() {
     let origin = "http://example.com";
-    let allow = "Access-Control-Allow-Headers: user-agent\r\n";
-    for denied in [
-        PUT.to_owned(),
-        format!("{PUT}{allow}Access-Control-Allow-Methods: bad method\r\n"),
-        format!("{PUT}{allow}Access-Control-Allow-Headers: other, bad/name\r\n"),
+    let mut repeated = vec![("Accept".to_owned(), "a".repeat(128)); 8];
+    repeated.push(("Content-Language".into(), "x".into()));
+    let mut cases = vec![(repeated, "accept,content-language", "")];
+    for (name, value) in [
+        ("user-agent", "example"),
+        ("save-data", "on"),
+        ("accept-language", "en_US"),
+        ("content-language", "ja/JP"),
+        ("range", "bytes=11-010"),
     ] {
+        cases.push((vec![(name.into(), value.into())], name, ""));
+    }
+    for malformed in [
+        "Access-Control-Allow-Headers: user-agent\r\nAccess-Control-Allow-Methods: bad method\r\n",
+        "Access-Control-Allow-Headers: user-agent, bad/name\r\n",
+    ] {
+        cases.push((
+            vec![("User-Agent".into(), "example".into())],
+            "user-agent",
+            malformed,
+        ));
+    }
+    for (headers, names, denied) in cases {
+        let allow = format!("Access-Control-Allow-Headers: {names}\r\n");
         let (port, sent) = spawn_scripted_server(vec![
-            reply("204 No Content", origin, &denied),
-            reply("204 No Content", origin, &format!("{PUT}{allow}")),
+            reply("204 No Content", origin, denied),
+            reply("204 No Content", origin, &allow),
             reply("200 OK", origin, ""),
         ])
         .await;
         let client = test_client();
-        let request = cors_request("GET", port, vec![("User-Agent".into(), "example".into())]);
+        let request = cors_request("GET", port, headers);
         assert_eq!(
             client.send(request.clone()).await.unwrap_err().kind,
             NetErrorKind::CorsBlocked
@@ -107,7 +125,7 @@ async fn author_header_permission_is_checked_before_sending() {
             assert!(raw
                 .to_ascii_lowercase()
                 .lines()
-                .any(|line| line == "access-control-request-headers: user-agent"));
+                .any(|line| line.strip_prefix("access-control-request-headers: ") == Some(names)));
         }
         check_request(&requests[2], "GET", origin);
     }
@@ -156,6 +174,7 @@ async fn repeat_after_final_response_error() {
             NetErrorKind::CorsBlocked
         );
     }
+    assert_eq!(client.preflight_cache().access_counts(), (2, 1));
     assert_eq!(sent.lock().unwrap().len(), 3);
     let received = received.lock().unwrap();
     assert_eq!(received.len(), 3);
@@ -193,7 +212,7 @@ async fn same_origin_method_change() {
 async fn cache_mode_headers_on_the_wire() {
     use crate::RequestCache;
     for (cache, expected) in [
-        (RequestCache::NoStore, "no-store"),
+        (RequestCache::NoStore, "no-cache"),
         (RequestCache::Reload, "no-cache"),
         (RequestCache::NoCache, "max-age=0"),
     ] {
@@ -208,7 +227,42 @@ async fn cache_mode_headers_on_the_wire() {
         assert!(raw.contains(&format!("\r\ncache-control: {expected}\r\n")));
         assert_eq!(
             raw.contains("\r\npragma: no-cache\r\n"),
-            cache == RequestCache::Reload
+            cache != RequestCache::NoCache
         );
+    }
+}
+
+#[tokio::test]
+async fn cache_mode_field_defaults() {
+    for field in [
+        "If-Modified-Since",
+        "If-None-Match",
+        "If-Unmodified-Since",
+        "If-Match",
+        "If-Range",
+    ] {
+        for (name, value, control, pragma) in [
+            ("Cache-Control", "private", "private", "no-cache"),
+            ("Pragma", "example", "no-cache", "example"),
+        ] {
+            let (port, sent) = spawn_scripted_server(vec![reply("200 OK", "*", "")]).await;
+            let mut request = cors_request(
+                "GET",
+                port,
+                vec![(field.into(), "1".into()), (name.into(), value.into())],
+            );
+            request.origin = Some(SecurityOrigin::from_url(&request.url));
+            assert_eq!(test_client().send(request).await.unwrap().status, 200);
+            let raw = sent.lock().unwrap()[0].to_ascii_lowercase();
+            for (key, expected) in [("cache-control", control), ("pragma", pragma)] {
+                let values: Vec<_> = raw
+                    .lines()
+                    .filter_map(|line| line.split_once(':'))
+                    .filter(|(k, _)| *k == key)
+                    .map(|(_, v)| v.trim())
+                    .collect();
+                assert_eq!(values, [expected]);
+            }
+        }
     }
 }

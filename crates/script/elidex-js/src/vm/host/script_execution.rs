@@ -25,6 +25,20 @@ impl ScriptHost for VmInner {
         }
     }
 
+    fn script_origin(&self) -> elidex_plugin::SecurityOrigin {
+        self.document_origin()
+    }
+
+    fn base_url(&self) -> url::Url {
+        self.api_base_url()
+    }
+
+    fn fetch_script(&mut self, element: Entity, request: elidex_net::Request) {
+        let id = self.submission_client().fetch_script(request);
+        self.pending_fetches
+            .insert(id, super::fetch::FetchDestination::Script(element));
+    }
+
     fn queue_error(&mut self, element: Entity) {
         self.queue_task(PendingTask::ScriptError(element));
     }
