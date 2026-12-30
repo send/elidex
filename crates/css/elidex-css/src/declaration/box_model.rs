@@ -114,8 +114,8 @@ fn parse_border_components(input: &mut Parser) -> Option<(CssValue, CssValue, Cs
 
         // Try color.
         if color.is_none() {
-            if let Ok(c) = input.try_parse(super::parse_color_value) {
-                color = Some(c);
+            if let Ok(c) = input.try_parse(elidex_plugin::parse_color) {
+                color = Some(CssValue::Color(c));
                 continue;
             }
         }
