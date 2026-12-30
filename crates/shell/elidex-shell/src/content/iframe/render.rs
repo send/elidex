@@ -78,6 +78,29 @@ fn set_viewports(page: &PipelineResult, iframes: &mut IframeRegistry) {
     }
 }
 
+/// Run the resize steps of `frames` and return those that got another size.
+fn run_resize_steps<'a>(
+    frames: &'a mut [(Entity, &mut InProcessIframe)],
+) -> Vec<&'a mut PipelineResult> {
+    let resized = frames.iter_mut().filter_map(|(_, ip)| {
+        let frame = &mut ip.pipeline;
+        frame.run_resize_steps().then_some(frame)
+    });
+    resized.collect()
+}
+
+/// Tell the page and the frames of this thread what they were not told while they were hidden:
+/// HTML §8.1.7.3 "update the rendering" step 8 for each document, then step 10 for each.
+pub(in crate::content) fn report_viewports(state: &mut ContentState) {
+    state.pipeline.run_resize_steps();
+    let mut frames = frames_in_tree_order(&state.pipeline, &mut state.iframes, |_| true);
+    let resized = run_resize_steps(&mut frames);
+    state.pipeline.deliver_media_query_changes();
+    for frame in resized {
+        frame.deliver_media_query_changes();
+    }
+}
+
 /// Update each current frame of this thread that needs it, in tree order, and record its
 /// new display list. Returns whether one was updated.
 pub(in crate::content) fn render_frames(state: &mut ContentState) -> bool {
@@ -87,11 +110,7 @@ pub(in crate::content) fn render_frames(state: &mut ContentState) -> bool {
         ip.pixels || ip.pipeline.needs_update()
     });
     // HTML §8.1.7.3 "update the rendering": step 8 for each document, then step 10 for each.
-    let resized = frames.iter_mut().filter_map(|(_, ip)| {
-        let frame = &mut ip.pipeline;
-        frame.run_resize_steps().then_some(frame)
-    });
-    for frame in resized.collect::<Vec<_>>() {
+    for frame in run_resize_steps(&mut frames) {
         frame.deliver_media_query_changes();
     }
     let mut lists = Vec::with_capacity(frames.len());

@@ -1,6 +1,7 @@
 //! Iframe lifecycle: mutation detection, lazy loading, unloading, DOM scanning.
 
 use elidex_ecs::Entity;
+use elidex_layout::LayoutEntry;
 use elidex_script_session::HostDriver;
 
 use super::load::{load_iframe, IframeSource};
@@ -350,6 +351,10 @@ fn try_load_iframe_entity(
     if refused {
         keep_document(state, entity, &data);
         return;
+    }
+    if matches!(request, FrameLoad::Navigate(_)) {
+        // This is outside an update, and script can have changed the box of the frame.
+        state.pipeline.refresh_layout(LayoutEntry::capture());
     }
     let ctx = build_load_context(state, entity, &parent_origin, creator_base_url);
     let publish = load_iframe(source, &data, &ctx);

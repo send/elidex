@@ -47,7 +47,7 @@ pub(super) use lifecycle::{
 pub(super) use frame_network_tests::make_out_of_process_entry;
 pub(super) use render::{
     advance_document_animation_frames, any_iframe_needs_animation_frame, any_iframe_needs_update,
-    next_iframe_timer_deadline, render_frames,
+    next_iframe_timer_deadline, render_frames, report_viewports,
 };
 pub(super) use thread::{click_event_types, mouse_event_init_from_click};
 #[cfg(test)]
