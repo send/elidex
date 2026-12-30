@@ -49,8 +49,8 @@ pub fn about_srcdoc_url() -> url::Url {
 pub(crate) use components::ShadowHost;
 pub use components::{
     AboutBaseUrl, AnonymousTableMarker, AttributeKey, Attributes, BaseFrozenUrl, ColumnFlowSlice,
-    CommentData, DialogReturnValue, DocTypeData, DocumentBaseUrl, ElementState, IframeData,
-    ImageData, InColumn, InlineBoxStart, InlineBoxStarts, InlineFlow, InlineFlowLine,
+    CommentData, DialogReturnValue, DocTypeData, DocumentBaseUrl, DocumentCspList, ElementState,
+    IframeData, ImageData, InColumn, InlineBoxStart, InlineBoxStarts, InlineFlow, InlineFlowLine,
     InlineFlowRun, InlineFragment, InlineStyle, IsModalDialog, LinkStylesheet, ListItemMarker,
     LoadingAttribute, Namespace, NodeKind, NonAtomicInlineBox, OutputDefaultValue,
     OutputValueOverride, PseudoElementMarker, ScrollState, ShadowRoot, ShadowRootMode,
