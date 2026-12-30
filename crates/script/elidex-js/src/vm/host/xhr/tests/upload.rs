@@ -28,14 +28,14 @@ fn xhr_upload_identity_and_brand() {
     vm.inner.collect_garbage();
     check(
         &mut vm,
-        r#"
+        r"
         u.dispatchEvent(new Event('progress'));
         x.open('GET','/');
         hits===1 && u===x.upload && u!==new XMLHttpRequest().upload &&
         u instanceof XMLHttpRequestUpload && u instanceof XMLHttpRequestEventTarget &&
         Object.prototype.toString.call(u)==='[object XMLHttpRequestUpload]' &&
         Object.getPrototypeOf(XMLHttpRequestUpload)===XMLHttpRequestEventTarget
-    "#,
+    ",
     );
     for expression in [
         "new XMLHttpRequestUpload()",
@@ -124,19 +124,19 @@ fn xhr_upload_preflight_for_simple_post() {
                 Err(e) => panic!("{e}"),
             }
         }
-        if !allow {
-            assert_eq!(methods, ["OPTIONS"]);
-            check(
-                &mut vm,
-                "x.status===0 && x.readyState===4 && events.join()==='error'",
-            );
-        } else {
+        if allow {
             if expected == "OPTIONS" {
                 assert_eq!(methods, ["OPTIONS", "POST"]);
             } else {
                 assert_eq!(methods, ["POST"]);
             }
             check(&mut vm, "x.status===204");
+        } else {
+            assert_eq!(methods, ["OPTIONS"]);
+            check(
+                &mut vm,
+                "x.status===0 && x.readyState===4 && events.join()==='error'",
+            );
         }
     }
     broker.shutdown();
@@ -252,7 +252,7 @@ fn xhr_upload_failure_order_and_early_abort() {
     for abort in [true, false] {
         let (mut vm, handle) = mock();
         vm.eval(
-            r#"
+            r"
             var x=new XMLHttpRequest(), log=[], u=x.upload;
             x.open('POST','/');
             x.onloadstart=()=>log.push('start');
@@ -261,7 +261,7 @@ fn xhr_upload_failure_order_and_early_abort() {
                 u.addEventListener(name,e=>log.push('u'+e.type+e.loaded+e.total));
                 x.addEventListener(name,e=>log.push(e.type));
             }
-        "#,
+        ",
         )
         .unwrap();
         if abort {
@@ -289,7 +289,7 @@ fn xhr_upload_null_body_in_nested_sends() {
     for reverse in [true, false] {
         let (mut vm, handle) = mock();
         vm.eval(
-            r#"
+            r"
             var x=new XMLHttpRequest(), log=[];
             x.open('POST','/outer');
             x.onloadstart=()=>{
@@ -298,7 +298,7 @@ fn xhr_upload_null_body_in_nested_sends() {
                 x.open('POST','/inner'); x.send('a');
             };
             x.send(null);
-        "#,
+        ",
         )
         .unwrap();
         let requests = handle.drain_recorded_requests();
@@ -530,7 +530,7 @@ fn xhr_upload_http_handoff_of_outer_null_post() {
         .unwrap();
     vm.install_network_handle(Rc::new(broker.create_renderer_handle()));
     vm.eval(
-        r#"
+        r"
         var x=new XMLHttpRequest(), log=[];
         x.open('POST','/outer');
         x.onloadstart=()=>{
@@ -539,7 +539,7 @@ fn xhr_upload_http_handoff_of_outer_null_post() {
             x.open('POST','/inner'); x.send('a');
         };
         x.send(null);
-    "#,
+    ",
     )
     .unwrap();
     let limit = Duration::from_secs(5);
@@ -611,7 +611,7 @@ fn xhr_upload_deferred_success_and_abort() {
         });
         vm.set_global("drain", JsValue::Object(drain));
         vm.eval(&format!(
-            r#"
+            r"
             var x=new XMLHttpRequest(), log=[];
             x.open('POST','/');
             x.upload.onprogress=()=>{{
@@ -622,7 +622,7 @@ fn xhr_upload_deferred_success_and_abort() {
             x.upload.onabort=()=>log.push('abort');
             x.onload=()=>log.push(x.responseText);
             x.send('abc');
-        "#
+        "
         ))
         .unwrap();
         let (&key, FetchDestination::Xhr(route)) = vm.inner.pending_fetches.iter().next().unwrap()
