@@ -17,6 +17,7 @@ pub mod media;
 pub mod page;
 pub use groups::{AtRule, GroupId, RuleEditError, RuleKind, RuleTree};
 mod parser;
+mod rules;
 mod supports;
 pub use supports::supports_condition;
 mod selector;

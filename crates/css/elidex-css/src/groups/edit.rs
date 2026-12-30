@@ -147,21 +147,21 @@ impl Stylesheet {
         Ok(())
     }
 
-    fn insert_part(&mut self, parent: Option<GroupId>, pos: usize, child: Child, mut part: Self) {
+    fn insert_part(&mut self, parent: Option<GroupId>, pos: usize, child: Child, part: Self) {
         if parent.is_none() && pos == self.tree.roots.len() && matches!(child, Child::Style(_)) {
             // Appending one root style leaves every existing slot unchanged.
-            let mut rule = part.rules.pop().expect("single style");
+            let rule = part.rules.into_first().expect("single style");
             let index = self.rules.len();
-            rule.source_order = u32::try_from(index).unwrap_or(u32::MAX);
             self.tree.roots.push(Child::Style(index));
             self.rules.push(rule);
+            self.rules.place(index, None);
         } else {
             let offset = self.tree.before(parent, pos);
             self.tree.children_mut(parent).insert(pos, child);
             self.tree
                 .groups
                 .splice(offset.groups..offset.groups, part.tree.groups);
-            self.rules.splice(offset.styles..offset.styles, part.rules);
+            self.rules.insert(offset.styles, part.rules);
             self.page_rules
                 .splice(offset.pages..offset.pages, part.page_rules);
             self.keyframes_raw
@@ -194,7 +194,7 @@ impl Stylesheet {
                 roots: vec![child],
                 groups: self.tree.groups.drain(start.groups..end.groups).collect(),
             },
-            rules: self.rules.drain(start.styles..end.styles).collect(),
+            rules: self.rules.take(start.styles..end.styles),
             page_rules: self.page_rules.drain(start.pages..end.pages).collect(),
             keyframes_raw: self.keyframes_raw.drain(start.frames..end.frames).collect(),
         };
@@ -225,8 +225,7 @@ impl Stylesheet {
                 }
                 Child::Style(i) => {
                     *i = c.styles;
-                    self.rules[*i].parent = parent;
-                    self.rules[*i].source_order = u32::try_from(*i).unwrap_or(u32::MAX);
+                    self.rules.place(*i, parent);
                     c.styles += 1;
                 }
                 Child::Page(i) => {
@@ -257,7 +256,7 @@ impl Stylesheet {
         rule.rule_id = Self::allocate_rule_id(next_rule_id);
         rule.parent = None;
         let part = Self {
-            rules: vec![rule],
+            rules: [rule].into_iter().collect(),
             ..Self::default()
         };
         self.insert_part(None, pos, Child::Style(0), part);

@@ -852,6 +852,7 @@ fn nested_media_gates_on_all_conditions() {
     );
 }
 
+mod candidates;
 mod linked_images;
 
 // CSS Cascade 5 §§6.1, 6.4.3, 6.5. Each adjacent pair changes the deciding
