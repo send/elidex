@@ -1,150 +1,126 @@
-# A read of a style runs style and leaves layout for later
+# The style of a new element is resolved for the read alone
 
-- **What gets better**: a page whose script adds elements and asks for their style (`getComputedStyle(e).display`) no longer waits for a layout of the whole page at each such read.
+- **What gets better**: a page whose script adds elements and asks for their style (`getComputedStyle(e).display`) no longer waits, at each such read, for style and layout of the whole page.
 - **Base for every code cite**: `e5197bdc9` (`origin/main`). Paths are under `crates/shell/elidex-shell/src/` unless they start with `crates/`. Everything here was read, not run, unless a line says otherwise.
-- **Not in this PR**: styles that exist but are old (`#11-forced-style-layout-flush-on-script-read`); style of the added subtree only; a document in a frame that is not rendered (`#11-computed-style-in-unrendered-frame`).
-- One PR. It changes when a pass runs, not what a pass computes.
+- **Not in this PR**: a style that exists but is old, when nothing was added (`#11-forced-style-layout-flush-on-script-read`); a document in a frame that is not rendered (`#11-computed-style-in-unrendered-frame`); reads of `width`, `transform-origin`, `background` and `innerText`, which run a pass as today.
+- One PR: the function of §2 has no user without the entrance of §4.
 
 ## §0. What this PR decides
 
-1. **One entrance, and the caller names what it needs.** `LayoutReader::refresh` and `SessionCore::refresh_layout` take a required argument, `ReadNeeds` (NEW), with three values and no default:
-   - `Style`: the styles are those of the present inputs.
-   - `BoxesOfStyles`: the boxes are not older than the styles that are there now.
-   - `Layout`: the boxes are those of the present inputs.
-
-   For a property of `getComputedStyle`, `elidex_style::needs_screen_geometry` alone decides between `Style` and `Layout`. The box members use `BoxesOfStyles`.
-2. **A read that needs `Style` never touches `Published`.** It leaves its own facts in a second component, `StylesAhead` (NEW), on the document. `StylesAhead` is there exactly while the styles on the nodes are newer than the boxes.
-3. **Whoever needs boxes asks `StylesAhead` first.** Today such a style read also lays out, so what follows it sees new boxes. That must stay true (§4).
-4. **A layout that was put off runs alone** when the styles are still current, so the two halves together cost no more than the one pass of today.
-
-Why a second component and not a second field: with `StylesAhead` absent, every question about `Published` is the one asked today. All new behaviour needs the component to be present.
+1. **The read resolves one path and writes nothing.** For an element without a `ComputedStyle`, the styles from the document down to it are resolved with the function that the pass uses, and the last one answers. No style, box, generated node or animation record changes.
+2. **The published styles and the published boxes stay those of one pass.** The engine's own users of boxes (hit tests, the caret, layout observers, lazy frames, fragments, lists) rest on that. A design that ran the style half of a pass broke it, and every user would have had to be found; that design is dropped.
+3. **A mark says that such a read took place.** Today it runs a whole pass, so what script reads next is new. While the mark is there, a box read runs the pass, and a style read is resolved like the first one (§4).
+4. **The path starts at the document, not at the nearest styled ancestor** (§2.2).
 
 ## §1. Where things live
 
 | File | Symbol | Change |
 |---|---|---|
-| `crates/script/elidex-script-session/src/session.rs` | `ReadNeeds` (NEW), `LayoutReader`, `SessionCore::refresh_layout` | the argument of §0; the answer "does the property apply to the box" moves to the caller that reads such a property |
-| `crates/dom/elidex-dom-api/src/computed_style.rs` | `GetComputedStyle` | the condition for a refresh is unchanged; it passes `Style` or `Layout` |
-| `crates/dom/elidex-dom-api/src/element/layout_query.rs` | `offset*`, `client*`, `getBoundingClientRect`, `getClientRects`, `scrollWidth`, `scrollHeight`, `scrollIntoView` | pass `BoxesOfStyles` before reading a box |
-| `screen.rs` | `StyleFacts` (NEW) | the part of `Published` that says what the styles were made from: `generated`, `screen`, `inputs`, `overflow` |
-| `screen.rs` | `StylesAhead(Option<StyleFacts>)` (NEW) | `None` when the inputs cannot be compared (`Inputs::eligible`) |
-| `screen.rs` | `Screen::current`, `Screen::styles_current` (NEW), `Pass::finish_style` (NEW), `Pass::finish`, `unpublish` | §2 |
-| `lib.rs` | `ScreenRead` | the three needs; the put-off layout |
-| `task_turn.rs`, `content/update.rs`, `content/scroll.rs` | `needs_update`, `settle_backgrounds`, the first scroll | §4.2 |
-| `screen/check.rs` (test only) | `Rerun` | a reuse for `Style` runs style again and compares the styles |
+| `crates/css/elidex-style/src/walk/traversal.rs` | `enter`; `resolve_path` (NEW) | `enter` is split into what it opens (sheets of the scope, slot rules, host sheet, font and display context) and what it does with the style; the walk of a pass writes, `resolve_path` keeps the style |
+| `crates/css/elidex-style/src/walk.rs` | `resolve_and_attach_style`, `propagate_root_overflow` | each gets its pure part as a function, used by both |
+| `crates/css/elidex-style/src/lib.rs` | `resolve_style_of` (NEW) | the entrance next to `resolve_styles_with_compat`, with the same arguments and a target; `keeps_auto_minimum` takes the styles of the ancestors from the caller |
+| `crates/script/elidex-script-session/src/session.rs` | `LayoutReader`, `SessionCore` | the caller says what it needs: a style, boxes that are as new as the last answered style, or a pass |
+| `crates/dom/elidex-dom-api/src/computed_style.rs` | `GetComputedStyle` | §4 |
+| `crates/dom/elidex-dom-api/src/element/layout_query.rs` | box members | §4 |
+| `lib.rs` | `ScreenRead` | answers the three needs with the sheets, viewport, media and mode it already holds |
+| `screen.rs` | `AnsweredWithoutPass` (NEW) | the mark, a component on the document; `Screen::begin` removes it |
 
-## §2. The states, and who moves between them
+## §2. The path
 
-| State | `Published` | `StylesAhead` | Meaning |
-|---|---|---|---|
-| S0 | absent | absent | nothing to compare with (load, print, inputs not comparable) |
-| S1 | present | absent | styles and boxes are of one pass (today's published state) |
-| S2 | as it was | `Some(facts)` | styles are of `facts`; the boxes are older |
-| S3 | as it was | `None` | as S2, and the styles must be made again at the next question |
+`resolve_path` goes through the flat-tree parents of the target, which `in_document_flat_tree` has already verified, and enters them from the document down. The order of the frames is that of the pass, so each context comes from the frame above.
 
-| Event | What happens | Next state |
+### §2.1 What the pass gives to one element, and where the path gets it
+
+| Context | In the pass | On the path |
 |---|---|---|
-| style read, `styles_current` | nothing | same |
-| style read otherwise | `begin` without taking `Published`, samples, `finish_style` | S2 or S3 |
-| `Layout` or `BoxesOfStyles` in S2 with `styles_current` | the layout half only: `finish` with the facts of `StylesAhead` | S1 |
-| `Layout`, or a frame, otherwise not `current` | the whole pass of today; it takes both components | S1 or S0 |
-| `BoxesOfStyles` in S0 or S1 | nothing | same |
-| `BoxesOfStyles` in S3, or in S2 when the inputs moved | the whole pass: layout must not meet a node that has no style yet | S1 or S0 |
-| `unpublish` (print styles) | `Published` goes; `StylesAhead`, if there, becomes `None` | S0 or S3 |
+| parent style | the frame above | the same |
+| sheets of the scope, their depth, the host | `child_scope` of the frame above | the same: a shadow host on the path opens its scope, an assigned node goes back to the outer one |
+| `:host` rules | `host_stylesheet` of the element | the same |
+| `::slotted()` rules | the consecutive slot frames above | the same |
+| root font size, em base | the `ctx` of `WalkState`, from the frames above | the same |
+| display of the box parent | `effective_parent` | the same |
+| document element | the first element child of the document | the same |
+| hints, media, mode, base URL | arguments | the same values, held by `ScreenRead` |
+| implicit list counters | written into the style after the cascade | the same function |
+| `::before` and `::after` nodes of the element | removed before its cascade | they may still be there; they are text nodes, so sibling and child matching passes over them, and `:empty` counts authored text only (`matches_empty`) |
+| overflow of `html` and `body` | moved to the viewport after the walk | the pure part of `propagate_root_overflow`; both are on every path that needs it |
 
-- `current` (boxes) = `StylesAhead` absent, and the question of today.
-- `StylesAhead` is how the record of the boxes says which styles it stands on: absent, the ones that are there.
-- `styles_current` = in S1 the question of today with `FrameDuties::Open`; in S2 the same comparisons with the facts of `StylesAhead`; else false.
+Elements under `display: none` get a style in the pass (the walk enters them), so they are read like others.
 
-### §2.1 Invariants and where they meet
+Two contexts of the pass are not on a path. Both need input that is damaged or extreme, and stay as named limits:
+- The limit on shadow CSS (`MAX_SHADOW_CSS_SIZE`, 1 MB) counts all hosts entered before; the path counts its own. The two differ only on a page with more than 1 MB of CSS in shadow trees.
+- A slot whose earlier assigned sibling could not be entered passes no `::slotted()` rules to later siblings (`complete` of `Frame`). That needs a damaged tree.
 
-- **I1 Boxes**: `Published` describes the last layout. Only a pass that ends in `finish` writes it or takes it.
-- **I2 Changes since layout**: `SinceLayout` compares with the styles that the last layout saw. Only `finish` settles it.
-- **I3 Styles**: the styles on the nodes are those of the present inputs whenever `styles_current` says so.
-- **I4 Baseline**: `BeforeChange` holds the styles of the last frame. Only a frame starts transitions and animations.
-- **I5 Box readers**: nobody reads boxes or builds a list in S2 or S3 without first leaving it, except the readers named in §4.3.
+### §2.2 Why from the document
 
-| Pair | Where they meet | What holds | Cell |
-|---|---|---|---|
-| I1 × I2 | layout, style read that widens a box, frame | `finish_style` does not settle, so `style_outputs_changed` is true and the frame lays out | T3 |
-| I1 × I3 | hover on, style read, hover off, frame. No revision counts a state, so the inputs of `Published` match again while the styles are those of the hover | `StylesAhead` is present, so `current` is false | T5 |
-| I1 × I4 | style read, then a frame with equal inputs | the frame is a whole pass with duties `Done` | T7 |
-| I1 × I5 | style read, then a box read | `BoxesOfStyles` leaves S2 | T4, T6 |
-| I2 × I3 | style A, layout, style B, style A | the value that layout saw stays in `SinceLayout`; the comparison at the end finds it equal, so the boxes are kept | T8 |
-| I2 × I4 | samples are written in a style read | `edit_style_output` keeps the value that layout saw | T7 |
-| I2 × I5 | print between a style read and a frame | `Published` is gone, so the next pass lays out whatever `SinceLayout` says | T9 |
-| I3 × I4 | an animation exists, also a paused or filled one | the inputs are not comparable, S3: each such read runs style again, as today, and never layout | T10 |
-| I3 × I5 | the tree changes between the style read and the box read | the styles are not current, so the whole pass runs | T6 |
-| I4 × I5 | an observer callback reads a style while an animation runs | the page asks for an update; the list is not built from the old boxes | T11 |
+Starting at the nearest styled ancestor would inherit from the last pass. Today the read runs a pass, so after `parent.style.color = 'red'; parent.append(e)` the color of `e` is red. It has to stay red. The published style of an ancestor also differs from what its children inherit in the pass, where an animation was sampled into it or its overflow went to the viewport. From the document, neither case exists. The cost is one cascade for each ancestor, against one for each element of the page.
 
 ## §3. Spec coverage map
 
 | Spec section | Step | Branch | Touch (compile/dispatch site) | Full enum? | User-input flow |
 |---|---|---|---|---|---|
-| CSSOM §7.2 `getComputedStyle()` | step 5 | declarations hold the resolved value | `GetComputedStyle` | no: an existing old style is a defect against the spec, received by `#11-forced-style-layout-flush-on-script-read` | yes |
-| CSSOM §9 Resolved Values | used-value properties | `width`, `transform-origin` need layout | `needs_screen_geometry` | unchanged | yes |
-| CSS Transitions 1 §3 | style change event | the baseline is that of the last event | `capture_before_change` | no: a read does not start transitions, as today; the frame does | no |
-| CSSOM View §6 | `client*` | boxes of the last layout, or of a put-off one | `layout_query.rs` | no: same receiver as the first row | yes |
+| CSSOM §7.2 | step 5 | declarations hold the resolved value | `GetComputedStyle` | no: an old style without a mark is a defect against the spec, received by `#11-forced-style-layout-flush-on-script-read` | yes |
+| CSSOM §9 | used-value properties | `width`, `transform-origin` need layout | `needs_screen_geometry` | unchanged | yes |
+| CSS Shadow 1 §4.1 | flat tree | inheritance along the flat tree | `resolve_path` | yes | yes |
+| CSS Transitions 1 §3 | style change event | the baseline is that of the last event | none: the path writes no style | unchanged | no |
+| CSSOM View §6 | `client*` | boxes of the last layout, or of the entrance | `layout_query.rs` | no: same receiver as the first row | yes |
 | CSSOM View §7 | `offset*` | the same | `layout_query.rs` | no: the same | yes |
 
-**Breadth**: K=3 specs, M=5 rows. Single PR.
+## §4. What a read does
 
-### §3.1 User-input touch audit
+The mark is set by a style read that resolved a path, and removed by `Screen::begin`, that is by every pass.
 
-No new input reaches the engine. A page can now cause a style pass without a layout, never more layouts than before.
-
-## §4. Who reads the boxes
-
-### §4.1 Script
-
-Only three reads lay out by themselves today: `getComputedStyle` of `width` and `transform-origin`, `innerText`, `outerText`. Script can also reach `offsetWidth`, `offsetHeight`, `offsetTop`, `offsetLeft`, `offsetParent`, `clientWidth`, `clientHeight`, `clientTop` and `clientLeft`, which read the last boxes. After a read that styles a new element these are right today, for that element and for others it moved. They pass `BoxesOfStyles`, which does nothing unless a style read put a layout off. The other handlers of `layout_query.rs` have no member in the VM yet; they get the same line, so that they are right when they do.
-
-Cost against today, for any script: layouts are at most as many, because each `BoxesOfStyles` that lays out follows a style read that would have laid out. Styles are at most as many, plus one where the tree changed between the style read and the box read.
-
-### §4.2 Lists built without a pass
-
-A style pass makes the nodes of `::before` and `::after` anew, so in S2 they have no boxes. A list built then loses them.
-
-| Caller of `rebuild_screen_list` without a pass | In S2 or S3 |
-|---|---|
-| `content/event_loop.rs`, only pixels changed | `needs_update` is true, so the update runs instead |
-| `content/iframe/render.rs`, only pixels changed | the same |
-| `content/update.rs`, `settle_backgrounds` | sets `update_due` and builds nothing |
-| `content/scroll.rs`, the first scroll away from 0 | `BoxesOfStyles` first |
-
-`needs_update` gains the condition "styles are ahead". It cannot repeat for ever: the update ends in S1 or S0.
-
-### §4.3 Readers that stay as they are
-
-Hit tests, the origin of mouse events, lazy frames and scrolling to a fragment read the boxes of the last layout, today also after script changed the tree. The update that `needs_update` asks for gives them the new ones. The layout observers collect right after the layout of the update.
-
-## §5. Elements that get no style
-
-The style walk gives a style to every element it enters, also under `display: none`. It leaves one out where it stops, at a slot cycle or in a damaged tree. Such an element is read as the empty string. In S1 and S2 a second read of it does nothing (T2). In S3 it runs style again.
-
-## §6. Tests (each red on the base, unless marked)
-
-| Cell | Page and acts | Expected |
+| Read | No mark | Mark |
 |---|---|---|
-| T1 | add an element, read `display`, `color` | style 1, layout 0, right values |
-| T2 | the same read again; an element that gets no style read twice | style 0, layout 0 |
-| T3 | change a class that widens a box, add an element and read its `display`, frame | the frame lays out; the list has the new width |
-| T4 | after T1, read `width` | layout 1, style 0, the new width |
-| T5 | hover on, style read, hover off, frame | the styles without hover; the list equals that of a new page |
-| T6 | after T1, each of the nine members, on the new element and on one it moved; again with a tree change between | the values of today (green on the base) |
-| T7 | a transition, two style reads, `width`, frame | the transition starts once, in the frame, from the style of the last frame (green on the base) |
-| T8 | style A, layout, style read of B, back to A, frame | the boxes are kept |
-| T9 | style read, print, frame | the frame lays out |
-| T10 | a filled animation, two style reads | style 2, layout 0 |
-| T11 | `::before` text, a running animation, an observer callback that reads a style | the text stays in every list |
+| style, element without `ComputedStyle` | path, set the mark | path |
+| style, element with one | the component, as today | path; an element with running or filled animations: the pass (§4.1) |
+| `width`, `transform-origin`, `background`, `innerText` | as today | as today (they run a pass, because an element was added) |
+| box members (§4.2) | as today: the boxes of the last layout | the entrance of today, then the boxes |
 
-The check of every reuse (`screen/check.rs`) is on in all shell tests and also covers the new reuse.
-Mutations that must turn a cell red: `finish_style` settles (T3); `current` ignores `StylesAhead` (T5); a style read takes `Published` (T8); no `BoxesOfStyles` in one member (T6); no condition in `needs_update` (T11).
+### §4.1 Animations
 
-**Measured before and after** on one own page (400 rows, six added elements, each read once): passes, layouts and seconds up to the first picture.
+Samples are written into styles after the cascade. An element without a `ComputedStyle` has no running effect, so its path needs none; the pass, too, lets children inherit the style without the sample. An element with effects that is read while the mark is there takes the pass, as every such read does today.
+
+A read starts no transition, today and after this PR. Today it takes the baseline of the frame before its pass changes the styles. The path changes none, so the frame takes the baseline itself, from the same styles.
+
+### §4.2 Box members
+
+Script can reach `offsetWidth`, `offsetHeight`, `offsetTop`, `offsetLeft`, `offsetParent`, `clientWidth`, `clientHeight`, `clientTop` and `clientLeft`. The other box readers in `layout_query.rs` have no member in the VM yet and get the same line.
+
+### §4.3 Passes against today
+
+The mark is set only where today's read ran a pass. That pass laid out for certain, because an element without a style was inserted after the last one and an insertion moves the authored revision. The first pass that this PR runs after a mark takes the place of that one. All others run where they run today. So neither styles nor layouts can become more.
+
+## §5. Known differences
+
+1. **The engine's own users of boxes** see the last pass until the next update, as after any script that changed the tree and read nothing. Today a style read of a new element happened to refresh them. Two examples: an observer callback inserts a spacer and reads its `display`, and the intersection observers of the same update still see the boxes before the spacer; a mouse listener does the same, and the caret goes where the text was shown. Accepted until `#11-forced-style-layout-flush-on-script-read`.
+2. **A width that is changed and changed back in one script.** A new element has the width 100, its `display` is read, the width is set to 200, `offsetWidth` is read, the width is set back to 100, `offsetWidth` is read again. The base answers 100 and 100, because it never sees the 200. This PR answers 200, which is right, and then 200, which is old: the pass took the mark away. Accepted until the same slot, whose acceptance tests take this example.
+3. **An element that the pass cannot enter** in a damaged tree has no style after a pass and reads as the empty string today. The path answers with a style.
+
+## §6. Tests
+
+| Cell | Page and acts | Expected | On the base |
+|---|---|---|---|
+| P1 | after a pass, each element with a style is resolved by its path | equal to its `ComputedStyle`, for every page below | new |
+| P1 pages | nested blocks 200 deep; `rem`, `em` and `lh`; custom properties; `@media`; hints; lists; tables with `th`; `display: none` and `contents`; flex and grid items; `overflow` and `overflow: inherit` on `html`, `body` and a child; generated nodes; shadow trees with `:host`, `::slotted()`, nested and forwarded slots, fallback; the own pages of the site rounds | | |
+| P2 | a read of a new element | styles, boxes, generated nodes, both revisions, `SinceLayout`, `BeforeChange` and the animation records are as before the read | red |
+| P3 | add an element, read `display`, `color`, `min-width` in a flex container; twice | pass 0, right values | red by count |
+| P4 | after `parent.style.color` changed: the color of a new child, then of a styled sibling | the new color, pass 0 | red by count |
+| P5 | add an element, read `display`, then each box member on a page of its own, of the new element and of one it moved | the values of the base, one pass | values |
+| P6 | as P5, with a tree change before the member | the values of the page as it is at the member | red |
+| P7 | the example of §5, 100 to 200 and back | 200, 200 | red; the PR for the slot changes it to 200, 100 |
+| P8 | a transition on an old element, a read of a new one, frame | it starts once, in the frame, from the style of the last frame | values |
+| P9 | a running animation on an element, a read of a new one, then of the animated one | the sampled value | values |
+| P10 | passes and real layouts for: reads in a row; read, box member, frame; read, `width`; read, state change, box member, frame | not more than the base in either number | record beside the base |
+| P11 | no renderer; a detached element; an element outside the flat tree | the empty string | values |
+
+Mutations that must turn a cell red: the path writes a style (P2); the path starts at the nearest styled ancestor (P4); no scope change at an assigned node, no slot rules, no font context of the root, no box parent (P1); no mark (P5, P4); the mark is not removed (P10).
+
+**Measured before and after** on one own page (400 rows, six added elements, each read once): passes and real layouts up to the first picture, which must be six fewer, and the seconds.
 
 ## §7. Landing
 
-- Other PRs in the same files: none known in `screen.rs`. `getBoundingClientRect` is being rewritten in `layout_query.rs`; whichever lands second keeps the `BoxesOfStyles` line.
-- `#11-forced-style-layout-flush-on-script-read` widens the condition for calling the entrance, turns every `BoxesOfStyles` into `Layout`, and deletes that value.
-- A plan that adds size container queries must say that a style read of an element that depends on a container needs the layout of that container (`needs_screen_geometry` is where that goes).
+- The rule index of `elidex-css` and the cascade key change `cascade/mod.rs` in the same time. This PR changes `walk.rs` and `traversal.rs` and calls the cascade as it is.
+- `getBoundingClientRect` is being rewritten in `layout_query.rs`; whichever lands second keeps the line of §4.2.
+- `#11-forced-style-layout-flush-on-script-read` can answer every style read by its path, which needs no pass. Then the mark goes.
+- A plan that adds size container queries must say that the path needs the layout of the container.
