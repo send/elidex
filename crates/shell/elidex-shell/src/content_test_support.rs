@@ -441,6 +441,7 @@ pub(super) fn synth_loaded(html: &str, url: &str) -> elidex_navigation::LoadedDo
         dom: parsed.dom,
         document: parsed.document,
         scripts,
+        stylesheet_completions: Vec::new(),
         url: document_url,
         redirected: false,
         manifest_url: None,

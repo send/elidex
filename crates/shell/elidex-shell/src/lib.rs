@@ -241,6 +241,7 @@ fn finish_static_tasks(result: &mut PipelineResult) {
 /// Contains all state needed to handle user events and re-render.
 #[allow(clippy::struct_excessive_bools)] // Independent facts of one document.
 pub struct PipelineResult {
+    stylesheet_completions: Vec<elidex_navigation::loader::StylesheetCompletion>,
     pending_initial_scripts: Option<Vec<elidex_navigation::ResolvedScript>>,
     generation: DocumentGeneration,
     /// The display list of the page. A build makes a new one.

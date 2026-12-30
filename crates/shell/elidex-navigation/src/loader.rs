@@ -20,6 +20,14 @@ use crate::document_scheme::{document_scheme, DocumentScheme};
 use crate::image_requests::load_images;
 use crate::resource::{extract_style_sources, StyleSource};
 
+/// Outcome of an initial stylesheet fetch, awaiting the document's script runtime.
+pub struct StylesheetCompletion {
+    /// Link and original request attribute, before redirects.
+    pub source: StyleSource,
+    /// Whether the loader attached a stylesheet to this link.
+    pub loaded: bool,
+}
+
 /// A fully loaded document with parsed DOM and resolved sub-resources.
 pub struct LoadedDocument {
     /// The ECS DOM tree.
@@ -28,6 +36,8 @@ pub struct LoadedDocument {
     pub document: Entity,
     /// Resolved scripts (inline source + fetched external source), in the order they run.
     pub scripts: Vec<ResolvedScript>,
+    /// Initial link outcomes in fetch order.
+    pub stylesheet_completions: Vec<StylesheetCompletion>,
     /// The final URL after redirects. The document and its history entry take it
     /// (HTML §7.4.5 create navigation params by fetching, step 21.21-21.22).
     pub url: url::Url,
@@ -328,8 +338,15 @@ pub fn publish_document(
 
     // 3. Extract and fetch stylesheets.
     // The cascade parses the attached sources with its own property registry.
-    for StyleSource { href, entity } in &extract_style_sources(&dom, document) {
-        match resolve_and_fetch_text(&response.url, href, network_handle, TextDestination::Style) {
+    let mut stylesheet_completions = Vec::new();
+    for source in extract_style_sources(&dom, document) {
+        let StyleSource { href, entity } = &source;
+        let loaded = match resolve_and_fetch_text(
+            &response.url,
+            href,
+            network_handle,
+            TextDestination::Style,
+        ) {
             Ok(FetchedText {
                 text: css_text,
                 url: sheet_url,
@@ -356,6 +373,9 @@ pub fn publish_document(
                         "Failed to attach loaded stylesheet for {}: {e}",
                         display_reference(&response.url, href)
                     );
+                    false
+                } else {
+                    true
                 }
             }
             Err(e) => {
@@ -363,8 +383,10 @@ pub fn publish_document(
                     "Failed to fetch stylesheet {}: {e}",
                     display_reference(&response.url, href)
                 );
+                false
             }
-        }
+        };
+        stylesheet_completions.push(StylesheetCompletion { source, loaded });
     }
 
     // 4. Prepare the scripts and fetch the external ones.
@@ -404,6 +426,7 @@ pub fn publish_document(
         dom,
         document,
         scripts,
+        stylesheet_completions,
         url: response.url,
         redirected: response.redirected,
         manifest_url,
