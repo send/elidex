@@ -4,6 +4,7 @@ use std::time::{Duration, Instant};
 
 use elidex_css::media::ColorScheme;
 use elidex_plugin::Size;
+use elidex_script_session::HostDriver;
 
 use super::iframe::{self, BrowserToIframe, IframeHandle, IframeToBrowser, OutOfProcessIframe};
 use super::test_support::{
@@ -139,6 +140,35 @@ fn a_document_that_a_navigation_loads_is_built_at_the_box() {
     assert_ne!(child(&mut state).generation, old);
     assert_eq!(child(&mut state).viewport, Size::new(300., 200.));
     assert_built_at_300(&mut state);
+}
+
+/// `window.open` in the task that changed the box, or made the element.
+#[test]
+fn a_document_that_a_script_opens_in_a_changed_frame_is_built_at_its_new_box() {
+    let html = frame_with("name=g", "width:300px;height:200px").replace('\n', " ");
+    for (page_html, change) in [
+        (html.clone(), style("width = '500px'")),
+        (
+            "<div id=d></div>".to_owned(),
+            format!(
+                "document.getElementById('d').innerHTML = `{html}`; {}",
+                style("width = '500px'")
+            ),
+        ),
+    ] {
+        let (mut state, _browser) = page(&page_html);
+        let target = base().join("child").unwrap();
+        serve_page(&mut state, &target, CHILD);
+        eval(
+            &mut state.pipeline,
+            &format!("{change}; window.open('{target}', 'g')"),
+        );
+        let opens = state.pipeline.runtime.take_pending_window_opens();
+        super::navigation::route_window_opens(&mut state, opens);
+        state.update_documents();
+        assert_eq!(read(&mut state, ["first", "innerWidth"]), [500., 500.]);
+        assert_eq!(read(&mut state, ["n", "flips"]), [0., 0.]);
+    }
 }
 
 #[test]
@@ -278,6 +308,26 @@ fn a_frame_of_a_hidden_page_is_told_once_when_it_is_visible() {
     assert_eq!(read(&mut state, ["n", "seen", "flips"]), [1., 450., 1.]);
     state.page_changed();
     assert_eq!(read(&mut state, ["n", "flips"]), [1., 1.]);
+}
+
+/// The listener of the page puts the box back, so there is no change to tell.
+#[test]
+fn a_size_that_visibilitychange_puts_back_is_no_change() {
+    for read_box in ["", "document.getElementById('f').offsetWidth"] {
+        let (mut state, _browser) = page(&frame("width:300px;height:200px"));
+        let back = style("width = '300px'");
+        eval(
+            &mut state.pipeline,
+            &format!(
+                "document.addEventListener('visibilitychange', () => {{
+                     if (document.visibilityState === 'visible') {{ {back}; {read_box} }} }})"
+            ),
+        );
+        show(&mut state, false);
+        update(&mut state, &style("width = '500px'"));
+        show(&mut state, true);
+        assert_eq!(read(&mut state, ["n", "flips"]), [0., 0.], "{read_box:?}");
+    }
 }
 
 #[test]
