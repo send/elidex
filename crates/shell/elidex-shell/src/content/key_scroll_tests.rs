@@ -281,33 +281,44 @@ fn a_listener_that_moves_the_focus_does_not_change_whose_key_it_is() {
 /// One key has one default action, whatever its listeners do to the focused element.
 #[test]
 fn a_key_that_its_element_used_does_not_scroll() {
-    for (body, listener, key) in [
+    for (body, listener, key, done) in [
         // Space presses the summary, which is no summary of a `details` any more.
         (
             "<details><summary id=t>x</summary></details>",
             "addEventListener('keydown', () => t.remove())",
             " ",
+            "t.parentNode === null",
         ),
         // The Space is typed, and then the control is no text field any more.
         (
             "<input id=t>",
             "addEventListener('input', () => t.setAttribute('type', 'hidden'))",
             " ",
+            "t.value === ' ' && t.type === 'hidden'",
         ),
         // The control becomes one that uses the key, and gets it.
         (
-            "<input id=t type=checkbox>",
-            "addEventListener('keydown', () => t.setAttribute('type', 'text'))",
+            "<input id=t type=checkbox value=abc>",
+            "addEventListener('keydown', () => {
+                t.setAttribute('type', 'text');
+                t.setSelectionRange(0, 0);
+            })",
             "End",
+            "t.selectionStart === 3",
         ),
     ] {
         let (mut state, _browser) = page(&format!("{body}{TALL}"));
-        let script = format!("const t = document.getElementById('t'); {listener}");
+        let script = format!("globalThis.t = document.getElementById('t'); {listener}");
         eval(&mut state.pipeline, &script);
         let target = entity(&state, "t");
         set_focus(&mut state.pipeline, target);
         user_key(&mut state, key);
         assert_eq!(offset(&mut state.pipeline), 0., "{listener}");
+        eval(
+            &mut state.pipeline,
+            &format!("globalThis.done = Number({done})"),
+        );
+        assert_eq!(state.pipeline.runtime.eval_f64("done"), 1., "{done}");
     }
 }
 

@@ -42,9 +42,8 @@ pub(super) fn handle_wheel(state: &mut ContentState, delta: Vector<f64>, point: 
     }
 }
 
-/// Scroll the viewport for a `keydown` of `key` that was not canceled. `focused` is the
-/// element that had focus before its dispatch. Returns whether there is a new picture, which
-/// the caller sends.
+/// Scroll the viewport for a `keydown` of `key` that is the page's and was not canceled.
+/// Returns whether there is a new picture, which the caller sends.
 pub(super) fn handle_scroll_key(state: &mut ContentState, key: &str, mods: ModifierState) -> bool {
     let Some(delta) = key_scroll_delta(key, mods, state.pipeline.viewport.height) else {
         return false;
@@ -54,8 +53,8 @@ pub(super) fn handle_scroll_key(state: &mut ContentState, key: &str, mods: Modif
 }
 
 /// How far `key` scrolls a viewport of `height`, `None` for a key that scrolls nothing. A
-/// page is less than the height by 40px, so that some of what was read stays visible. Home and
-/// End go past the content, and the commit clamps the offset. Shift has a meaning with Space
+/// page is the height less 40px, at least half of the height, so that some of what was read
+/// stays visible. Home and End go past the content, and the commit clamps the offset. Shift has a meaning with Space
 /// only: with the other keys it extends a selection.
 fn key_scroll_delta(key: &str, mods: ModifierState, height: f32) -> Option<Vector<f64>> {
     if mods.ctrl || mods.alt || mods.meta || (mods.shift && key != " ") {
