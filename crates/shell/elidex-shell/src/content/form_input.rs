@@ -210,33 +210,19 @@ fn navigate_submission(
 
 /// Resolve and build the submission target URL.
 ///
-/// For GET: replaces query with form-encoded data, preserves fragment from action URL
-/// (WHATWG §4.10.22.3 "Mutate action URL").
-/// For POST: preserves existing query, strips fragment.
+/// HTML §4.10.22.3 "Mutate action URL": GET replaces the query, also with an empty one.
+/// "Submit as entity body": POST goes to the action as it is. Both keep the fragment.
 fn build_submission_url(
     document_url: &url::Url,
     method: &str,
     data: &[elidex_form::FormDataEntry],
     action: &str,
 ) -> Option<url::Url> {
-    let resolved = crate::app::navigation::resolve_nav_url(Some(document_url), action)?;
-    let encoded = elidex_form::encode_form_urlencoded(data);
-
+    let mut url = crate::app::navigation::resolve_nav_url(Some(document_url), action)?;
     if method == "get" {
-        let mut target_url = resolved;
-        // WHATWG §4.10.22.3 "Mutate action URL": GET replaces the query entirely.
-        target_url.set_query(if encoded.is_empty() {
-            None
-        } else {
-            Some(&encoded)
-        });
-        // WHATWG §4.10.22.3 "Mutate action URL": fragment is preserved from the action URL.
-        Some(target_url)
-    } else {
-        let mut target_url = resolved;
-        target_url.set_fragment(None);
-        Some(target_url)
+        url.set_query(Some(&elidex_form::encode_form_urlencoded(data)));
     }
+    Some(url)
 }
 
 /// Execute the form submission (navigate with GET or POST).
