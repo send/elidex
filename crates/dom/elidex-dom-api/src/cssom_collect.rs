@@ -169,6 +169,46 @@ mod tests {
         link
     }
 
+    #[test]
+    fn style_owner_moves_between_shadow_roots_and_into_document() {
+        use elidex_ecs::ShadowRootMode;
+        use elidex_plugin::{ComputedStyle, CssColor, Size};
+
+        let (mut dom, document) = dom_with_root();
+        let mut append = |parent, name: &str| {
+            let node = dom.create_element_ownerless_fixture(name, Attributes::default());
+            assert!(dom.append_child(parent, node));
+            node
+        };
+        let html = append(document, "html");
+        let hosts = [append(html, "div"), append(html, "div")];
+        let light = append(html, "p");
+        let [a, b] = hosts.map(|host| dom.attach_shadow(host, ShadowRootMode::Open).unwrap());
+        let [first, second] = [a, b].map(|root| {
+            let node = dom.create_element_ownerless_fixture("p", Attributes::default());
+            assert!(dom.append_child(root, node));
+            node
+        });
+        let owner = append_style(&mut dom, a, "p { background-color: red }");
+        for (parent, target) in [(a, first), (b, second), (html, light), (a, first)] {
+            if dom.get_parent(owner) != Some(parent) {
+                assert!(dom.append_child(parent, owner));
+            }
+            let sheets = collect_document_stylesheets(document, &mut dom, parse_author);
+            assert_eq!(sheets.len(), usize::from(parent == html));
+            let refs: Vec<_> = sheets.iter().map(Arc::as_ref).collect();
+            elidex_style::resolve_styles(&mut dom, &refs, Size::new(800., 600.));
+            for node in [first, second, light] {
+                let style = dom.world().get::<&ComputedStyle>(node).unwrap();
+                assert_eq!(
+                    style.background_color == CssColor::RED,
+                    node == target,
+                    "owner under {parent:?}, subject {node:?}"
+                );
+            }
+        }
+    }
+
     /// Read again and again, a tree is walked once for each of its versions. The list follows
     /// an owner that is added, moved or removed, and a link whose sheet arrives.
     #[test]
