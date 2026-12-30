@@ -55,7 +55,14 @@ fn valid_tokens(input: &mut Parser) -> bool {
 }
 
 fn declaration(input: &mut Parser, registry: Registry<'_>) -> bool {
-    cssparser::parse_one_declaration(input, &mut DeclarationListParser { registry }).is_ok()
+    cssparser::parse_one_declaration(
+        input,
+        &mut DeclarationListParser {
+            registry,
+            in_page: false,
+        },
+    )
+    .is_ok()
 }
 
 fn condition(input: &mut Parser, registry: Registry<'_>) -> Result<bool, ()> {
