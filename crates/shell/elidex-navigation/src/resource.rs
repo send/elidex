@@ -31,6 +31,28 @@ fn stylesheet_href(dom: &EcsDom, entity: Entity) -> Option<String> {
 }
 
 impl StyleSource {
+    /// HTML §2.5.4. Only an absent attribute selects the missing state.
+    pub(crate) fn crossorigin(&self, dom: &EcsDom) -> elidex_script_element::CrossOrigin {
+        use elidex_dom_api::element::enumerated_reflect::{
+            canonicalize_enumerated_attr, CROSS_ORIGIN_INVALID_DEFAULT,
+            CROSS_ORIGIN_MISSING_DEFAULT, CROSS_ORIGIN_VALUES,
+        };
+        use elidex_script_element::CrossOrigin;
+
+        let Some(raw) = dom.get_attribute(self.entity, "crossorigin") else {
+            return CrossOrigin::Missing;
+        };
+        match canonicalize_enumerated_attr(
+            raw.as_scalar(),
+            CROSS_ORIGIN_VALUES,
+            CROSS_ORIGIN_MISSING_DEFAULT,
+            CROSS_ORIGIN_INVALID_DEFAULT,
+        ) {
+            "use-credentials" => CrossOrigin::UseCredentials,
+            _ => CrossOrigin::Anonymous,
+        }
+    }
+
     /// HTML §4.6.8.23, fetch setup step 1 and process a linked resource
     /// step 2. Only an enabled HTML link can receive this notification.
     /// Changing the alternate keyword would require another fetch.
