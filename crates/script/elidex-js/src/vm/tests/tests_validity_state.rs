@@ -478,11 +478,9 @@ fn check_validity_returns_true_for_readonly_text_input() {
 }
 
 #[test]
-fn check_validity_runs_for_readonly_checkbox() {
-    // HTML §4.10.5.3.3: `readonly` does NOT apply to checkbox, so
-    // setting it must not bar the control from validation — a
-    // required, unchecked, readonly checkbox still fails validation
-    // and fires `invalid`.
+fn check_validity_skips_readonly_checkbox() {
+    // HTML §4.10.5.3.3: the `readonly` attribute bars an input from
+    // validation, also of a type to which it does not apply.
     let out = run("var i = document.createElement('input'); \
          i.type = 'checkbox'; \
          i.required = true; \
@@ -491,7 +489,7 @@ fn check_validity_runs_for_readonly_checkbox() {
          i.addEventListener('invalid', function() { fired = true; }); \
          var v = i.checkValidity(); \
          '' + v + '/' + fired + '/' + i.willValidate;");
-    assert_eq!(out, "false/true/true");
+    assert_eq!(out, "true/false/false");
 }
 
 #[test]

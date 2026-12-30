@@ -2,6 +2,7 @@
 
 use elidex_ecs::{Attributes, EcsDom, ElementState, Entity, TagType};
 
+use crate::checkedness::write_checked_bit;
 use crate::{fieldset, select, FormControlKind, FormControlState};
 
 /// Find the first element with `autofocus` attribute in the DOM tree.
@@ -130,9 +131,6 @@ fn apply_element_state_flags(dom: &mut EcsDom, entity: Entity, state: &FormContr
     if state.disabled {
         elem_state.insert(ElementState::DISABLED);
     }
-    if state.checked {
-        elem_state.insert(ElementState::CHECKED);
-    }
     if state.required {
         elem_state.insert(ElementState::REQUIRED);
     }
@@ -142,6 +140,7 @@ fn apply_element_state_flags(dom: &mut EcsDom, entity: Entity, state: &FormContr
     // All form controls start valid (validation runs later).
     elem_state.insert(ElementState::VALID);
     let _ = dom.world_mut().insert_one(entity, elem_state);
+    write_checked_bit(dom, entity, state.checked);
 }
 
 #[cfg(test)]
