@@ -22,7 +22,7 @@ fn content_thread_wake_fires_on_display_list() {
     });
     let join = spawn_content_thread(
         content,
-        nh,
+        (nh, None),
         jar,
         super::test_support::test_web_storage(),
         "<div>Hi</div>".to_string(),

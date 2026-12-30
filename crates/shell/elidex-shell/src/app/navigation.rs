@@ -299,9 +299,15 @@ impl App {
         }
         let network_handle = std::rc::Rc::clone(interactive.pipeline.navigation_source());
         let font_db = std::sync::Arc::clone(&interactive.pipeline.font_db);
-        let accepted = elidex_navigation::receive_document(url, None, &network_handle)
-            .and_then(|response| response.accept(elidex_navigation::Embedding::TopLevel))
-            .transpose()?;
+        let navigation = interactive
+            .pipeline
+            .broker_keepalive
+            .as_ref()
+            .and_then(|owner| owner.standalone_navigation(&network_handle));
+        let accepted =
+            elidex_navigation::receive_navigation(url, None, &network_handle, navigation)
+                .and_then(|response| response.accept(elidex_navigation::Embedding::TopLevel))
+                .transpose()?;
         if network_handle.retirement().retired() {
             return None;
         }

@@ -247,13 +247,28 @@ pub fn receive_document(
     request: Option<elidex_net::Request>,
     network_handle: &NetworkHandle,
 ) -> Result<DocumentResponse, LoadError> {
+    receive_navigation(url, request, network_handle, None)
+}
+
+/// Receive a document using the authority supplied by its top-level owner.
+///
+/// # Errors
+/// See [`receive_document`] for scheme and transport errors.
+pub fn receive_navigation(
+    url: &url::Url,
+    request: Option<elidex_net::Request>,
+    network_handle: &NetworkHandle,
+    navigation: Option<elidex_net::broker::RootNavigation>,
+) -> Result<DocumentResponse, LoadError> {
     if document_scheme(url) != DocumentScheme::Fetched {
         return Err(LoadError::UnsupportedScheme(url.scheme().to_owned()));
     }
     let req = request.unwrap_or_else(|| make_get_request(url.clone()));
-    let response = network_handle
-        .fetch_blocking(req)
-        .map_err(|e| NetError::new(elidex_net::NetErrorKind::Other, e))?;
+    let response = match navigation {
+        Some(key) => network_handle.fetch_root_document(req, key),
+        None => network_handle.fetch_blocking(req),
+    }
+    .map_err(|e| NetError::new(elidex_net::NetErrorKind::Other, e))?;
     if !is_ok_status(response.status) {
         tracing::warn!("HTTP {}: {}", response.status, elidex_net::display_url(url));
     }

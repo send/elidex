@@ -312,7 +312,7 @@ impl NetworkProcessState {
             BrokerRequest::Subscribe(tx) => {
                 self.subscribers.insert(cid, Arc::new(tx));
             }
-            BrokerRequest::Scheduled(id, request, deadline, blocking, image) => {
+            BrokerRequest::Scheduled(id, request, deadline, blocking, image, navigation) => {
                 self.enqueue(
                     Pending {
                         image,
@@ -323,6 +323,7 @@ impl NetworkProcessState {
                         request,
                         deadline,
                     },
+                    navigation,
                     client,
                 );
             }
@@ -494,6 +495,7 @@ impl NetworkProcessState {
                 request,
                 deadline: None,
             },
+            None,
             client,
         );
     }

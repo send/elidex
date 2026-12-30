@@ -9,7 +9,7 @@ pub(super) fn register(
     RequestSender,
     crossbeam_channel::Receiver<NetworkToRenderer>,
 ) {
-    register_with_work(state, client_id, Arc::default())
+    register_with_work(state, client_id, Arc::new(ClientWork::new(client_id)))
 }
 
 fn register_with_work(
@@ -238,6 +238,53 @@ fn cancellation_and_retirement_drop_all_deadline_entries() {
 }
 
 #[test]
+fn only_the_matching_root_can_enter_and_reuse_a_full_queue() {
+    use crate::broker::{issuer::Scope, registry::ClientRegistry};
+    let owner = Scope::new(ClientRegistry::default());
+    let root = owner.child();
+    let other = owner.child();
+    let navigation = root.standalone_navigation(&owner).unwrap();
+    let mut state = NetworkProcessState::new(1);
+    state.active_workers = 1;
+    let id = test_client_id();
+    let (_sender, replies) = register_with_work(
+        &mut state,
+        id,
+        Arc::new(ClientWork::new(navigation.tree_for_test())),
+    );
+    let client = Arc::new(NetClient::default());
+    let pending = || Pending {
+        blocking: None,
+        image: None,
+        charge: None,
+        client: id,
+        id: FetchId::next(),
+        request: Request::default(),
+        deadline: None,
+    };
+    for _ in 0..1024 {
+        state.waiting.push(pending());
+    }
+    for key in [None, other.standalone_navigation(&owner)] {
+        let item = pending();
+        let fetch = item.id;
+        state.enqueue(item, key, &client);
+        assert!(
+            matches!(replies.try_recv(), Ok(NetworkToRenderer::FetchResponse(k, Err(_))) if k == fetch)
+        );
+    }
+    for _ in 0..2 {
+        let item = pending();
+        let fetch = item.id;
+        state.enqueue(item, Some(navigation), &client);
+        assert!(state.waiting.contains(id, fetch));
+        assert_eq!(state.waiting.len(), 1025);
+        state.handle_cancel_fetch(id, fetch);
+        assert_eq!(state.waiting.len(), 1024);
+    }
+}
+
+#[test]
 fn waiting_limits_are_per_client_and_release_on_removal() {
     let mut state = NetworkProcessState::new(1);
     state.active_workers = 1;
@@ -260,28 +307,28 @@ fn waiting_limits_are_per_client_and_release_on_removal() {
         deadline: None,
     };
     for _ in 0..1024 {
-        state.enqueue(pending(first, bytes::Bytes::new()), &client);
+        state.enqueue(pending(first, bytes::Bytes::new()), None, &client);
     }
     let mut late = pending(first, bytes::Bytes::new());
     late.deadline = Some(Instant::now());
-    state.enqueue(late, &client);
+    state.enqueue(late, None, &client);
     assert!(ordinary.is_empty());
     let excess = pending(first, bytes::Bytes::new());
     let count_id = excess.id;
-    state.enqueue(excess, &client);
+    state.enqueue(excess, None, &client);
     let big = pending(second, bytes::Bytes::from(vec![0; 64 * 1024 * 1024 + 1]));
     let big_id = big.id;
-    state.enqueue(big, &client);
+    state.enqueue(big, None, &client);
     let mut late = pending(second, bytes::Bytes::new());
     let late_id = late.id;
     rx.reserve(late_id);
     late.deadline = Some(Instant::now());
-    state.enqueue(late, &client);
+    state.enqueue(late, None, &client);
     assert!(matches!(rx.try_recv(),Ok(FetchEvent::NotStarted(id)) if id == late_id));
     let excess = pending(second, bytes::Bytes::new());
     let body_id = excess.id;
     rx.reserve(body_id);
-    state.enqueue(excess, &client);
+    state.enqueue(excess, None, &client);
     assert!(
         matches!(ordinary.try_recv(),Ok(NetworkToRenderer::FetchResponse(id,Err(e))) if id==count_id && e == crate::broker::FetchFailure::Network("too many concurrent fetches".into()))
     );
@@ -291,7 +338,7 @@ fn waiting_limits_are_per_client_and_release_on_removal() {
     state.waiting.remove(second, big_id).unwrap();
     state.waiting.pop().unwrap();
     for cid in [first, second] {
-        state.enqueue(pending(cid, bytes::Bytes::new()), &client);
+        state.enqueue(pending(cid, bytes::Bytes::new()), None, &client);
     }
     assert_eq!(state.waiting.len(), 1025);
     assert!(ordinary.is_empty() && rx.try_recv().is_err());
@@ -530,6 +577,7 @@ fn full_broker_resumes_in_client_order_after_retirement() {
             request: Request::default(),
             deadline: Some(deadline),
         },
+        None,
         &client,
     );
     assert!(state.waiting.contains(ids[4], expired));
@@ -573,6 +621,7 @@ fn retirement_aborts_an_unread_blocking_request() {
                     Request::default(),
                     None,
                     Some(tx),
+                    None,
                     None,
                 ))
                 .unwrap();

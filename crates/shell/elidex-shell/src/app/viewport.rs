@@ -347,7 +347,7 @@ impl App {
             PendingSpawn::Html { html, css } => (
                 crate::content::spawn_content_thread(
                     content_ch,
-                    nh,
+                    (nh, Some(network_root.navigation())),
                     jar,
                     web_storage,
                     html,
@@ -363,7 +363,7 @@ impl App {
                 let chrome = crate::chrome::ChromeState::new(Some(&url));
                 let thread = crate::content::spawn_content_thread_url(
                     content_ch,
-                    nh,
+                    (nh, Some(network_root.navigation())),
                     jar,
                     web_storage,
                     url,

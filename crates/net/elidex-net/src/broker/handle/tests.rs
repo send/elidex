@@ -30,7 +30,7 @@ fn unregister_between_check_and_send_settles_each_fetch_once() {
         if blocking {
             assert_eq!(
                 handle
-                    .submit_blocking(last, Request::default(), Duration::from_secs(30))
+                    .submit_blocking(last, Request::default(), Duration::from_secs(30), None)
                     .unwrap_err(),
                 "renderer unregistered"
             );

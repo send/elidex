@@ -46,6 +46,12 @@ pub struct NetworkProcessHandle {
 }
 
 impl NetworkProcessHandle {
+    /// Issue a navigation authority for a standalone top-level window.
+    #[must_use]
+    pub fn standalone_navigation(&self, handle: &NetworkHandle) -> Option<super::RootNavigation> {
+        handle.scope.standalone_navigation(&self.lifetime.scope())
+    }
+
     /// Create a renderer whose branch lasts until its last handle is dropped.
     /// The standalone window moves to [`Self::create_root`] in preparation for
     /// stage 4 and the service worker in stage 7. Remove this entry then.
@@ -558,6 +564,26 @@ impl NetworkHandle {
     /// and realtime events stay in their original queue during the wait.
     /// Retirement drops unread requests and aborts admitted ones.
     pub fn fetch_blocking(&self, request: Request) -> Result<Response, String> {
+        self.fetch_document_or_resource(request, None)
+    }
+
+    /// Fetch a document on behalf of the browser's top-level window.
+    ///
+    /// # Errors
+    /// Returns the same transport and retirement errors as [`Self::fetch_blocking`].
+    pub fn fetch_root_document(
+        &self,
+        request: Request,
+        navigation: super::RootNavigation,
+    ) -> Result<Response, String> {
+        self.fetch_document_or_resource(request, Some(navigation))
+    }
+
+    fn fetch_document_or_resource(
+        &self,
+        request: Request,
+        navigation: Option<super::RootNavigation>,
+    ) -> Result<Response, String> {
         // Test-hooks mock short-circuit: when populated, the map
         // answers directly and the broker is never contacted.  Keeps
         // the blocking-path semantics (sync return) identical to the
@@ -587,7 +613,7 @@ impl NetworkHandle {
         }
 
         let fetch_id = FetchId::next();
-        self.submit_blocking(fetch_id, request, Duration::from_secs(30))
+        self.submit_blocking(fetch_id, request, Duration::from_secs(30), navigation)
     }
 
     pub(super) fn submit_blocking(
@@ -595,6 +621,7 @@ impl NetworkHandle {
         fetch_id: FetchId,
         request: Request,
         timeout: Duration,
+        navigation: Option<super::RootNavigation>,
     ) -> Result<Response, String> {
         if crate::runtime::on_worker() {
             return Err("blocking fetch from network worker".into());
@@ -608,6 +635,7 @@ impl NetworkHandle {
                 Some(deadline),
                 Some(tx.clone()),
                 None,
+                navigation,
             ))
         };
         let accepted = if self.client_id == 0 {

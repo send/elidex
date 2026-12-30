@@ -7,7 +7,12 @@ use std::sync::Arc;
 use std::time::Instant;
 
 impl NetworkProcessState {
-    pub(super) fn enqueue(&mut self, mut item: Pending, client: &Arc<NetClient>) {
+    pub(super) fn enqueue(
+        &mut self,
+        mut item: Pending,
+        navigation: Option<crate::broker::RootNavigation>,
+        client: &Arc<NetClient>,
+    ) {
         let key = (item.client, item.id);
         if self.waiting.contains(item.client, item.id)
             || self
@@ -27,17 +32,15 @@ impl NetworkProcessState {
             self.not_started(&item);
             return;
         }
-        if self.waiting.full(item.client) {
-            self.fail_fetch(
-                item.client,
-                item.id,
-                FetchFailure::Network("too many concurrent fetches".into()),
-                item.blocking.as_ref(),
-            );
-            return;
-        }
         let id = item.client;
-        item.charge = crate::runtime::budget::PROCESS.admit(id, item.request.body.len() as u64);
+        let tree = self.clients[&id].work.tree;
+        item.charge = crate::runtime::budget::PROCESS.admit_request(
+            id,
+            tree,
+            &item.request,
+            self.waiting.full(id),
+            navigation.is_some_and(|key| key.permits(tree)),
+        );
         if item.charge.is_none() {
             self.fail_fetch(
                 id,

@@ -74,7 +74,7 @@ pub(super) fn spawn_test_content_sized(
     let viewport_cell = crate::ipc::ViewportCell::new(viewport);
     spawn_content_thread(
         content,
-        nh,
+        (nh, None),
         jar,
         test_web_storage(),
         html,
