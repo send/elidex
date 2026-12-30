@@ -21,6 +21,7 @@ struct Path {
     clip_x: bool,
     clip_y: bool,
     indirect: bool,
+    transformed: bool,
 }
 
 impl Path {
@@ -39,13 +40,13 @@ impl Path {
         }
     }
 
-    fn include(self, areas: &mut [Area], rect: Rect, transformed: bool) {
+    fn include(self, areas: &mut [Area], rect: Rect) {
         let port = areas[self.area].port;
         if rect.size.width > 0.
             && rect.size.height > 0.
             // A transform can move an otherwise unreachable box back into view.
             // Retain its unprojected far edges until projection is available.
-            && (transformed || (rect.right() > port.origin.x && rect.bottom() > port.origin.y))
+            && (self.transformed || (rect.right() > port.origin.x && rect.bottom() > port.origin.y))
         {
             self.add(areas, rect.right(), rect.bottom());
         }
@@ -59,7 +60,6 @@ struct Parents {
     fixed: Path,
     items: bool,
     vertical: bool,
-    transformed: bool,
 }
 
 impl Parents {
@@ -83,26 +83,24 @@ impl Parents {
         let (Some(s), Some(lb)) = (style, dom.output::<LayoutBox>(node)) else {
             return Some(self);
         };
-        self.transformed |= s.has_transform || s.has_perspective;
         let mut path = match s.position {
             Position::Absolute => self.absolute,
             Position::Fixed => self.fixed,
-            _ => {
-                // CSS Overflow 3 §3.3 only requires margins on flex/grid items.
-                // Negative margins must not subtract from the border box.
-                if self.items {
-                    self.flow.include(areas, lb.margin_box(), self.transformed);
-                }
-                self.flow
-            }
+            _ => self.flow,
         };
+        path.transformed |= s.has_transform || s.has_perspective;
+        // CSS Overflow 3 §3.3 only requires margins on flex/grid items.
+        // Negative margins must not subtract from the border box.
+        if self.items && !matches!(s.position, Position::Absolute | Position::Fixed) {
+            path.include(areas, lb.margin_box());
+        }
         let split = dom.fragment_tree().fragments_for(node).nth(1).is_some();
         if split {
             for fragment in dom.fragment_tree().fragments_for(node) {
-                path.include(areas, fragment.border_box(), self.transformed);
+                path.include(areas, fragment.border_box());
             }
         } else {
-            path.include(areas, lb.border_box(), self.transformed);
+            path.include(areas, lb.border_box());
         }
         self.items = matches!(
             s.display,
@@ -123,6 +121,7 @@ impl Parents {
                 clip_x: !axes[0].is_scroll_container(),
                 clip_y: !axes[1].is_scroll_container(),
                 indirect: false,
+                transformed: false,
             };
             areas.push(Area {
                 node,

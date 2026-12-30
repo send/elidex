@@ -398,15 +398,19 @@ fn direct_floats_and_grid_item_margins_reach_the_end_padding() {
     }
 }
 
-#[test]
-fn a_line_counts_preserved_spaces_along_its_inline_axis() {
-    let fonts = FontDatabase::from_fixtures(
+fn line_fonts() -> FontDatabase {
+    FontDatabase::from_fixtures(
         &[include_bytes!(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../../text/elidex-shaping/tests/fixtures/latin.ttf"
         ))],
         "A ",
-    );
+    )
+}
+
+#[test]
+fn a_line_counts_preserved_spaces_along_its_inline_axis() {
+    let fonts = line_fonts();
     // latin.ttf advances both A and space by 0.5em horizontally and 1em vertically.
     for (mode, ws, expected) in [
         ("horizontal-tb", "normal", 40.),
@@ -463,4 +467,54 @@ fn a_clipped_axis_has_no_range_or_offset() {
             "{overflow}"
         );
     }
+}
+
+#[test]
+fn a_transform_on_the_scroll_container_does_not_move_its_contents_relative_to_it() {
+    for nested in [false, true] {
+        for (child, height) in [("", 100.), ("transform:translateX(150px)", 2100.)] {
+            let mut p = Page::new();
+            let outer = p.add(p.body, "position:relative;overflow:auto;width:100px;height:100px;transform:translateX(1px)");
+            let area = if nested {
+                p.add(
+                    outer,
+                    "position:relative;overflow:auto;width:100px;height:100px",
+                )
+            } else {
+                outer
+            };
+            p.add(
+                area,
+                &format!(
+                    "position:absolute;top:2000px;left:-100px;width:20px;height:100px;{child}"
+                ),
+            );
+            p.layout();
+            assert_eq!(
+                state(&p, area).scroll_size.height,
+                height,
+                "{nested} {child}"
+            );
+        }
+    }
+}
+
+// Known defect: #11-line-end-space-in-align-justify-decoration. The span
+// still includes one collapsed trailing space. Its end should be 40px.
+#[test]
+fn a_span_still_extends_past_the_trimmed_line() {
+    let mut p = Page::new();
+    let area = p.add(
+        p.body,
+        "width:40px;height:20px;overflow:auto;font:20px/20px serif",
+    );
+    let span = p
+        .dom
+        .create_element_ownerless_fixture("span", Attributes::default());
+    assert!(p.dom.append_child(area, span));
+    let text = p.dom.create_text_ownerless_fixture("AAAA  ");
+    assert!(p.dom.append_child(span, text));
+    p.resolve_styles();
+    layout_tree(&mut p.dom, Size::new(800., 600.), &line_fonts());
+    assert_eq!(state(&p, area).scroll_size.width, 50.);
 }
