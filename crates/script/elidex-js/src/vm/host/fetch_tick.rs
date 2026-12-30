@@ -367,21 +367,20 @@ impl VmInner {
     /// A live handle swap queues one task per script. The document may be
     /// unbound, so even retirement is delivered through the next bound tick.
     pub(in crate::vm) fn replace_fetch_client(&mut self, next: &elidex_net::broker::NetworkHandle) {
-        if self.pending_fetches.is_empty() {
-            return;
+        let old = self.realtime_handle().cloned();
+        let mut scripts = Vec::new();
+        if let Some(client) = &old {
+            scripts.extend(
+                self.pending_fetches
+                    .extract_if(|_, dest| matches!(dest, FetchDestination::Script(_))),
+            );
+            scripts.sort_unstable_by_key(|(id, _)| *id);
+            for (id, _) in &mut scripts {
+                *id = client.replace_delivery(*id, next);
+            }
         }
-        let Some(old) = self.realtime_handle().cloned() else {
-            return;
-        };
-        let mut scripts: Vec<_> = self
-            .pending_fetches
-            .extract_if(|_, dest| matches!(dest, FetchDestination::Script(_)))
-            .collect();
-        scripts.sort_unstable_by_key(|(id, _)| *id);
-        for (id, _) in &mut scripts {
-            *id = old.replace_delivery(*id, next);
-        }
-        if old.retirement().retired() {
+        // XHR readers can outlive their fetch destinations.
+        if old.is_some_and(|client| client.retirement().retired()) {
             self.take_and_cancel_pending_fetches();
         } else {
             self.reject_pending_fetches_with_error(
