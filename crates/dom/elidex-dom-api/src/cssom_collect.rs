@@ -8,8 +8,8 @@
 //! CLAUDE.md 1000-line discipline — the re-collection is a distinct
 //! cohesion unit from the CSSOM API surface): `cssom_sheet` keeps the
 //! session sheet cache, the rule handlers, and the `document.styleSheets`
-//! walker; this module consumes its shared owner-source primitives
-//! (`with_owner_source` / `sheet_version` / `owns_sheet`).
+//! walker. This module caches document order and asks elidex-style to
+//! reuse or parse each owner, sharing source identity with shadow scopes.
 
 use std::sync::Arc;
 

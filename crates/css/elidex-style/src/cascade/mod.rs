@@ -230,7 +230,7 @@ impl<'a> ElementSheets<'a> {
 }
 
 /// Origins are ordered along the active forwarding path. Consecutive slots
-/// from one shadow tree share a stylesheet, depth and source order.
+/// from one shadow tree share a sheet sequence, depth and source order.
 pub(crate) struct SlotRuleScope<'a> {
     pub slot: Entity,
     pub host: Entity,

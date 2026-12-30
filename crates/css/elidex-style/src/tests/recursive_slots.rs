@@ -506,7 +506,9 @@ fn shadow_owner_order_drives_host_internal_pseudo_and_forwarded_rules() {
     let bridge = append_element(&mut dom, outer, "section");
     append_element(&mut dom, bridge, "slot");
     let rules = |color: &str| {
-        format!(":host, ::slotted(p), span, span::before {{ color:{color} }} span::before {{ content:'*' }}")
+        // Exercise indexed matching on both sides of the owner reorder.
+        let padding = ".absent { color: green }".repeat(20);
+        format!("{padding}:host, ::slotted(p), span, span::before {{ background-color:{color} }} span::before {{ content:'*' }}")
     };
     let inner = setup_shadow_with_style(&mut dom, bridge, &rules("red"));
     let span = append_element(&mut dom, inner, "span");
@@ -522,8 +524,39 @@ fn shadow_owner_order_drives_host_internal_pseudo_and_forwarded_rules() {
             .find(|e| dom.world().get::<&PseudoElementMarker>(*e).is_ok())
             .unwrap();
         for node in [bridge, span, child, pseudo] {
-            assert_eq!(get_style(&dom, node).color, expected, "{node:?}");
+            assert_eq!(get_style(&dom, node).background_color, expected, "{node:?}");
         }
         assert!(dom.append_child(inner, early));
     }
+}
+
+#[test]
+fn only_sheets_with_style_rules_reach_shadow_matching() {
+    let (mut dom, _, _, body) = build_simple_dom();
+    let host = append_element(&mut dom, body, "div");
+    let root = setup_shadow_with_style(&mut dom, host, "/*empty*/");
+    for _ in 0..64 {
+        append_element(&mut dom, root, "style");
+    }
+    let mut bytes = 0;
+    assert!(crate::walk::host_stylesheet(&mut dom, host, &mut bytes)
+        .unwrap()
+        .is_empty());
+    assert_eq!(bytes, "/*empty*/".len());
+    let owner = append_element(&mut dom, root, "style");
+    let css = "p{color:red}";
+    let text = dom.create_text_ownerless_fixture(css);
+    assert!(dom.append_child(owner, text));
+    let mut bytes = 0;
+    assert_eq!(
+        crate::walk::host_stylesheet(&mut dom, host, &mut bytes)
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(bytes, "/*empty*/".len() + css.len());
+    assert_eq!(
+        crate::sheets::collect_shadow_styles(&mut dom, root, &mut 0).len(),
+        66
+    );
 }

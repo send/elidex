@@ -345,8 +345,12 @@ pub(super) fn host_stylesheet(
     total_css: &mut usize,
 ) -> Option<Vec<Arc<Stylesheet>>> {
     let root = dom.checked_shadow_root(host).ok()??;
+    // Count and cache every owner, but skip ruleless sheets once per root
+    // instead of visiting them again for every subject and pseudo-element.
+    let mut sheets = crate::sheets::collect_shadow_styles(dom, root, total_css);
+    sheets.retain(|sheet| !sheet.rules().is_empty());
     // Even an empty list establishes a new tree scope.
-    Some(crate::sheets::collect_shadow_styles(dom, root, total_css))
+    Some(sheets)
 }
 
 // ---------------------------------------------------------------------------
