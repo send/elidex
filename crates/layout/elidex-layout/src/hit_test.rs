@@ -27,7 +27,7 @@ impl PublicTarget {
         for _ in 0..elidex_ecs::MAX_ANCESTOR_DEPTH {
             if dom.world().satisfies::<&PseudoElementMarker>(node) {
                 node = dom.pseudo_origin(node)?;
-                if !dom.is_connected(node) {
+                if !dom.is_document_root(dom.find_tree_root_composed(node)) {
                     return None;
                 }
             } else if dom.world().satisfies::<&AnonymousTableMarker>(node) {

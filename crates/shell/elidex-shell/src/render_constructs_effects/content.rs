@@ -138,7 +138,7 @@ fn check_table_click(shadow: bool) {
             r#"document.getElementById('table').attachShadow({mode:'open'}).innerHTML = "<div style='margin-left:20px;width:40px;height:30px'>x</div>""#,
         );
     }
-    eval(&mut state.pipeline, "var clicks=[]; document.getElementById('table').addEventListener('click', e => clicks.push(e.target === e.currentTarget))");
+    eval(&mut state.pipeline, "var clicks=[]; document.getElementById('table').addEventListener('click', e => clicks.push(e.target === e.currentTarget && e.target.closest('#table') === e.currentTarget))");
     state.page_changed();
     let point = Point::new(4., 10.);
     let hit = state.pipeline.hit_test(point).unwrap();
@@ -159,25 +159,61 @@ fn check_table_click(shadow: bool) {
     assert_eq!(dom.get_parent(row), Some(parent));
     // Check before dispatch, which can independently retarget at a shadow root.
     assert_eq!(hit.target.entity(), table);
+    event_handlers::handle_mouse_move(&mut state, point);
+    assert_eq!(state.hover_chain.first(), Some(&table));
+    assert_eq!(
+        read(
+            &mut state.pipeline,
+            "document.getElementById('table').matches(':hover')"
+        ),
+        "true"
+    );
     click_at(&mut state, point);
     assert_eq!(read(&mut state.pipeline, "clicks.join(',')"), "true");
+}
+
+const MIXED_TABLE: &str = "<div id='table'><span id='origin'></span><div>tail</div></div>";
+const MIXED_STYLE: &str = "body{margin:0}#table{border-spacing:0}#origin{display:contents}#origin::before{content:'x';display:block;width:24px;height:24px}";
+
+// Trigger the mixed run once, before an existing anonymous row can split it.
+fn make_table(state: &mut super::ContentState) {
+    eval(
+        &mut state.pipeline,
+        "document.getElementById('table').style.display = 'table'",
+    );
+    state.page_changed();
+}
+
+fn generated_point(p: &crate::PipelineResult) -> Point {
+    let mut boxes = p
+        .dom
+        .world()
+        .query::<(&elidex_ecs::PseudoElementMarker, &elidex_plugin::LayoutBox)>();
+    let mut iter = boxes.iter();
+    let (_, layout) = iter.next().expect("generated box in the table");
+    assert!(iter.next().is_none());
+    let rect = layout.content;
+    Point::new(
+        rect.origin.x + rect.size.width * 0.5,
+        rect.origin.y + rect.size.height * 0.5,
+    )
 }
 
 #[test]
 fn table_fixup_preserves_the_origin_of_generated_content_for_input() {
     for click in [true, false] {
-        let (mut state, _browser) = build_test_content_state(
-            "<div id='table'><span id='origin'></span><div>tail</div></div>",
-            &fixture_css("body{margin:0}#table{display:table;border-spacing:0}#origin{display:contents}#origin::before{content:'x';font-size:20px;line-height:24px}"),
-        );
+        let (mut state, _browser) =
+            build_test_content_state(MIXED_TABLE, &fixture_css(MIXED_STYLE));
         eval(&mut state.pipeline, "var clicks=[]; document.getElementById('origin').addEventListener('click', e => clicks.push(e.target === e.currentTarget && e.target.closest('#table') === document.getElementById('table')))");
-        state.page_changed();
-        let point = Point::new(4., 10.);
+        make_table(&mut state);
+        let point = generated_point(&state.pipeline);
         let hit = state.pipeline.hit_test(point).unwrap();
         let origin = id(&state.pipeline, "origin");
         let dom = &state.pipeline.dom;
         assert_eq!(dom.pseudo_origin(hit.box_entity), Some(origin));
         let cell = dom.get_parent(hit.box_entity).unwrap();
+        let row = dom.get_parent(cell).unwrap();
+        assert_eq!(dom.get_parent(row), Some(id(&state.pipeline, "table")));
         assert!(dom
             .world()
             .satisfies::<&elidex_ecs::AnonymousTableMarker>(cell));
@@ -197,4 +233,45 @@ fn table_fixup_preserves_the_origin_of_generated_content_for_input() {
             );
         }
     }
+}
+
+#[test]
+fn a_reparented_pseudo_box_cannot_target_an_origin_in_another_document() {
+    let (mut state, _browser) = build_test_content_state(MIXED_TABLE, &fixture_css(MIXED_STYLE));
+    eval(
+        &mut state.pipeline,
+        "window.kept = new DOMParser().parseFromString('', 'text/html');",
+    );
+    make_table(&mut state);
+    let point = generated_point(&state.pipeline);
+    let origin = id(&state.pipeline, "origin");
+    let hit = state.pipeline.hit_test(point).unwrap();
+    assert_eq!(hit.target.entity(), origin);
+    assert_eq!(
+        state.pipeline.dom.pseudo_origin(hit.box_entity),
+        Some(origin)
+    );
+    let dom = &state.pipeline.dom;
+    let cell = dom.get_parent(hit.box_entity).unwrap();
+    let row = dom.get_parent(cell).unwrap();
+    assert_eq!(dom.get_parent(row), Some(id(&state.pipeline, "table")));
+    assert!(dom
+        .world()
+        .satisfies::<&elidex_ecs::AnonymousTableMarker>(cell));
+    assert_eq!(
+        dom.find_tree_root_composed(hit.box_entity),
+        state.pipeline.document
+    );
+    eval(
+        &mut state.pipeline,
+        "kept.body.appendChild(document.getElementById('origin'));",
+    );
+    let dom = &state.pipeline.dom;
+    assert!(dom.is_connected(origin));
+    assert_ne!(dom.find_tree_root_composed(origin), state.pipeline.document);
+    assert_eq!(
+        dom.find_tree_root_composed(hit.box_entity),
+        state.pipeline.document
+    );
+    assert!(state.pipeline.hit_test(point).is_none());
 }
