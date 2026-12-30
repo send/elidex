@@ -27,7 +27,10 @@ use elidex_text::FontDatabase;
 
 use crate::{sanitize_border, LayoutInput};
 
-pub use children::{flow_child, shift_descendants, stack_block_children, FlowChild, StackResult};
+pub use children::{
+    flow_child, shift_descendants, stack_block_children, FlowChild, FlowPiece, FlowPieces,
+    InlineRun, StackResult,
+};
 pub use inline_geometry::{inline_geometry, InlineGeometry};
 pub use margin::resolve_margin;
 

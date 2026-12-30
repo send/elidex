@@ -4,7 +4,7 @@
 //! boxes, so no size may be measured on a tree that fixup has not finished. One walk runs
 //! fixup on every parent that layout dispatch reaches, outer before inner, before layout
 //! starts. It keeps no description of its own of what layout dispatches: each step asks
-//! the function layout uses ([`formatting_context`], [`flow_child`], [`children_are_block`],
+//! the function layout uses ([`formatting_context`], [`FlowPieces`], [`children_are_block`],
 //! [`inline_child`], [`is_container_item`], [`split_segments`], [`fixup_table`],
 //! [`collect_positioned_descendants`], [`lays_out_fixed_descendants`], [`is_replaced`]).
 //! What the walk carries is what the layout input carries that changes the answer: the
@@ -13,7 +13,7 @@
 //! After the walk, table layout only reads the rows and cells, except for the tables the
 //! walk returns as left out ([`elidex_layout_table::LayoutAfterWalk`]).
 //!
-//! [`flow_child`]: elidex_layout_block::block::flow_child
+//! [`FlowPieces`]: elidex_layout_block::block::FlowPieces
 //! [`children_are_block`]: elidex_layout_block::block::children_are_block
 //! [`inline_child`]: elidex_layout_block::inline::inline_child
 //! [`is_container_item`]: elidex_layout_block::helpers::is_container_item
@@ -25,7 +25,7 @@
 
 use crate::formatting::{formatting_context, FormattingContext};
 use elidex_ecs::{EcsDom, Entity};
-use elidex_layout_block::block::{children_are_block, flow_child, FlowChild};
+use elidex_layout_block::block::{children_are_block, FlowPiece, FlowPieces};
 use elidex_layout_block::inline::{inline_child, InlineChild};
 use elidex_layout_block::positioned;
 use elidex_layout_block::MAX_LAYOUT_DEPTH;
@@ -241,33 +241,27 @@ fn items<'a>(dom: &'a EcsDom, children: &'a [Entity]) -> impl Iterator<Item = En
 /// one deeper without a viewport (`layout_float`), and the atomic inlines of each inline
 /// run one deeper (`flush_inline_run` passes the stack's own input to the inline context).
 fn flow(dom: &EcsDom, children: &[Entity], depth: u32, viewport: bool, next: &mut Vec<Task>) {
-    let mut run = Vec::new();
-    for &child in children {
-        let kind = flow_child(elidex_layout_block::try_get_style(dom, child).as_ref());
-        match kind {
-            FlowChild::Hidden | FlowChild::OutOfFlow => {}
-            FlowChild::Inline => run.push(child),
-            FlowChild::Float | FlowChild::InFlow => {
-                atomic_inlines(dom, &run, depth + 1, next);
-                run.clear();
-                let visit = if kind == FlowChild::Float {
-                    Visit {
-                        entity: child,
-                        depth: depth + 1,
-                        viewport: false,
-                    }
-                } else {
-                    Visit {
-                        entity: child,
-                        depth,
-                        viewport,
-                    }
-                };
-                next.push(Task::Dispatch(visit));
+    let mut pieces = FlowPieces::default();
+    while let Some(piece) = pieces.next(dom, children) {
+        let visit = match piece {
+            FlowPiece::OutOfFlow(_) => continue,
+            FlowPiece::Run(run) => {
+                atomic_inlines(dom, run.members, depth + 1, next);
+                continue;
             }
-        }
+            FlowPiece::Float(_, entity) => Visit {
+                entity,
+                depth: depth + 1,
+                viewport: false,
+            },
+            FlowPiece::InFlow(_, entity) => Visit {
+                entity,
+                depth,
+                viewport,
+            },
+        };
+        next.push(Task::Dispatch(visit));
     }
-    atomic_inlines(dom, &run, depth + 1, next);
 }
 
 /// The atomic inlines of an inline run, at any depth of inline elements, in the order the

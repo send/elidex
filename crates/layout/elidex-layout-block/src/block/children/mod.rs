@@ -1,6 +1,7 @@
 //! Block child stacking, shifting, and height resolution.
 
 mod helpers;
+mod runs;
 mod shift;
 mod stack;
 
@@ -13,6 +14,7 @@ use crate::{BreakToken, BreakTokenData};
 
 pub(crate) use helpers::max_content_width;
 
+pub use runs::{FlowPiece, FlowPieces, InlineRun};
 pub(in crate::block) use shift::shift_block_children;
 pub use shift::shift_descendants;
 pub use stack::{flow_child, stack_block_children, FlowChild};
