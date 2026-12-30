@@ -278,28 +278,13 @@ pub struct FormDataEntry {
     pub value: elidex_plugin::DomString,
 }
 
-/// Find the nearest `<form>` ancestor of an entity.
-#[must_use]
-pub fn find_form_ancestor(dom: &EcsDom, entity: Entity) -> Option<Entity> {
-    let mut current = Some(entity);
-    for _ in 0..MAX_ANCESTOR_DEPTH {
-        let e = current?;
-        let is_form = dom.world().get::<&TagType>(e).is_ok_and(|t| t.0 == "form");
-        if is_form {
-            return Some(e);
-        }
-        current = dom.get_parent(e);
-    }
-    None
-}
-
 /// WHATWG HTML §4.10.3 The form element, `requestSubmit(submitter?)` step 1.2:
 /// the submitter's form owner ([`crate::resolve_form_owner`]) must be `form`.
 ///
 /// Caller maps `false` to `NotFoundError` `DOMException` per spec.
 #[must_use]
 pub fn is_form_owner(dom: &EcsDom, submitter: Entity, form: Entity) -> bool {
-    crate::radio::resolve_form_owner(dom, submitter) == Some(form)
+    crate::resolve_form_owner(dom, submitter) == Some(form)
 }
 
 /// Collect form data from all submittable controls in a form.

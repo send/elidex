@@ -256,7 +256,7 @@ fn handle_attribute_change(
         // Preserve `from_input_element` / `from_button_element`
         // semantics: any `Some(s)` (including empty) stores `Some(s)`;
         // attribute removal stores `None`.  Downstream
-        // `radio::find_form_by_id` treats `Some("")` as a no-match
+        // `resolve_form_owner` treats `Some("")` as a no-match
         // (no form has `id=""`), so empty-string vs `None` are
         // functionally equivalent for form association.
         "form" => fcs.form_owner = new_value.cloned(),

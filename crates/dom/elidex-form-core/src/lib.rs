@@ -4,7 +4,9 @@
 //! `impl` (the value model — Rust coherence E0116 binds it to the type's
 //! crate), plus the pure derivation closure that reads that state:
 //! constraint validation ([`validate_control`] / [`ValidityState`]), the
-//! label association ([`find_label_target`]), the fieldset disabled-ancestry predicate ([`is_fieldset_disabled`]), value
+//! label association ([`find_label_target`]), the fieldset disabled-ancestry predicate ([`is_fieldset_disabled`]), the
+//! form owner ([`resolve_form_owner`]) and the radio button group
+//! ([`find_radio_group_scoped`]), value
 //! sanitization, the step-grid + datetime primitives, the `value` IDL
 //! value-mode cluster ([`ValueMode`] / [`ValueSetAction`]), and the
 //! selection / clipboard value-model helpers ([`select_all`] /
@@ -22,8 +24,10 @@ mod button;
 mod clipboard;
 mod datetime;
 mod fieldset;
+mod form_owner;
 mod input;
 mod label;
+mod radio_group;
 mod reflect;
 mod sanitize;
 mod selection;
@@ -35,6 +39,7 @@ mod value_mode;
 pub use button::{button_type_keyword, is_submit_button};
 pub use clipboard::{clipboard_copy, clipboard_cut, clipboard_paste};
 pub use fieldset::{first_legend_child, is_fieldset_disabled, is_in_first_legend};
+pub use form_owner::{find_form_ancestor, resolve_form_owner};
 pub use input::{
     apply_step, form_control_key_input_action, resolve_input_list, sanitize_for_type_change,
     KeyAction, StepError,
@@ -43,6 +48,7 @@ pub use label::{
     ensure_label_index, find_label_target, is_label, is_labelable_element, labels_for_control,
     resolve_label_for,
 };
+pub use radio_group::find_radio_group_scoped;
 pub use reflect::{
     input_visible_size, parse_nonnegative_integer, parse_positive_with_fallback,
     reflected_nonnegative, MAX_PATTERN_LENGTH,

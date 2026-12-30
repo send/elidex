@@ -7,6 +7,7 @@ use elidex_ecs::{EcsDom, Entity};
 use crate::input::{
     allowed_value_step, convert_value_to_number, is_step_aligned, maximum, minimum, step_base,
 };
+use crate::radio_group::is_radio_missing;
 use crate::{FormControlKind, FormControlState};
 
 /// HTML §4.10.21.1 makes submittable elements candidates unless barred.
@@ -171,8 +172,10 @@ pub fn validate_control(state: &FormControlState, entity: Entity, dom: &EcsDom) 
             check_range(&mut validity, state);
             check_step(&mut validity, state);
         }
-        FormControlKind::Checkbox | FormControlKind::Radio => {
-            check_required_checked(&mut validity, state);
+        // HTML §4.10.5.1.15.
+        FormControlKind::Checkbox => validity.value_missing = state.required && !state.checked,
+        FormControlKind::Radio => {
+            validity.value_missing = is_radio_missing(dom, entity, state);
         }
         FormControlKind::Range => {
             // Range writes attempt to correct underflow, overflow and step
@@ -427,17 +430,6 @@ fn check_step(validity: &mut ValidityState, state: &FormControlState) {
     if !is_step_aligned(val, step_base(state), step) {
         tracing::debug!(kind = ?state.kind, name = ?state.name, "validation: step_mismatch");
         validity.step_mismatch = true;
-    }
-}
-
-/// Check required for checkbox/radio: per-control check.
-///
-/// For radio buttons, this checks the individual control. For group-level
-/// validation (any radio in the group is checked), use
-/// `is_radio_group_satisfied` (in `elidex-form`).
-fn check_required_checked(validity: &mut ValidityState, state: &FormControlState) {
-    if state.required && !state.checked {
-        validity.value_missing = true;
     }
 }
 

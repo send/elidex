@@ -550,3 +550,25 @@ fn validation_message_prefers_custom_then_reports_the_constraint() {
         "Enter your name./Fill in this field or make a selection./"
     );
 }
+
+// HTML §4.10.5.1.16: a required member makes the group missing, and one checked
+// member satisfies it.
+#[test]
+fn a_radio_group_is_validated_as_one() {
+    let out = run("var form = document.createElement('form'); \
+         document.body.appendChild(form); \
+         var fired = []; \
+         function radio(id) { \
+             var r = document.createElement('input'); \
+             r.type = 'radio'; r.name = 'g'; \
+             r.addEventListener('invalid', function () { fired.push(id); }); \
+             form.appendChild(r); return r; \
+         } \
+         var a = radio('a'), b = radio('b'); \
+         a.required = true; \
+         var before = form.checkValidity() + ':' + fired.join(''); \
+         fired = []; b.checked = true; \
+         before + '|' + form.checkValidity() + ':' + fired.join('') \
+             + '|' + a.validity.valueMissing + b.validity.valueMissing;");
+    assert_eq!(out, "false:ab|true:|falsefalse");
+}
