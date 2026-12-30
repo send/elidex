@@ -9,21 +9,21 @@
 
 1. **The read resolves one path and publishes nothing.** For an element without a `ComputedStyle`, the styles from the document down to it are resolved with the function that the pass uses, and the last one answers. It changes no published style or box, no generated node, no animation record, and nothing that a pass compares (versions, the rows of `Inputs`, the publication). It may keep what is derived from the DOM as it is now, under a key that decides when it is derived again: the collected sheets and the slot projections, as reads do today.
 2. **The published styles and the published boxes stay those of one pass.** The engine's own users of boxes (hit tests, the caret, layout observers, lazy frames, fragments, lists) rest on that. A design that ran the style half of a pass broke it, and every user would have had to be found; that design is dropped.
-3. **A mark says that such a read took place.** Today it runs a whole pass, so what script reads next is new. While the mark is there, a box read runs the pass, and a style read is resolved like the first one (§4).
+3. **Two marks say what such a read left open.** Today it runs a whole pass, so every style and box that script reads next is as new as that read. The first mark says that styles are answered by their paths; the second says that the boxes owe a pass. They end at different times (§4).
 4. **The path starts at the document, not at the nearest styled ancestor** (§2.2).
 
 ## §1. Where things live
 
 | File | Symbol | Change |
 |---|---|---|
-| `crates/css/elidex-style/src/walk/traversal.rs` | `enter`; `resolve_path` (NEW) | `enter` is split into what it opens (sheets of the scope, slot rules, host sheet, font and display context) and what it does with the style; the walk of a pass writes, `resolve_path` keeps the style |
-| `crates/css/elidex-style/src/walk.rs` | `resolve_and_attach_style`, `propagate_root_overflow` | each gets its pure part as a function, used by both |
-| `crates/css/elidex-style/src/lib.rs` | `resolve_style_of` (NEW) | the entrance next to `resolve_styles_with_compat`, with the same arguments and a target; `keeps_auto_minimum` takes the styles of the ancestors from the caller |
+| `crates/css/elidex-style/src/walk/traversal.rs` | `enter`; `resolve_path` (NEW) | `enter` takes from its caller what is done with the style: the walk of a pass writes it, `resolve_path` keeps it. The rest of entering (sheets of the scope, slot rules, host sheet, font and display context) is one function for both |
+| `crates/css/elidex-style/src/walk.rs` | `resolve_style` (NEW), `overflow_source` (NEW) | the parts of `resolve_and_attach_style` and `propagate_root_overflow` that write nothing, used by both |
+| `crates/css/elidex-style/src/lib.rs` | `resolve_style_path` (NEW), `StyleInputs` (NEW) | the entrance next to `resolve_styles_with_compat`; both take one value with the sheets, hints, viewport, media and base; `keeps_auto_minimum` takes the styles of the ancestors from the caller |
 | `crates/script/elidex-script-session/src/session.rs` | `LayoutReader`, `SessionCore` | the caller says what it needs: a style, boxes that are as new as the last answered style, or a pass |
 | `crates/dom/elidex-dom-api/src/computed_style.rs` | `GetComputedStyle` | §4 |
 | `crates/dom/elidex-dom-api/src/element/layout_query.rs` | box members | §4 |
 | `lib.rs` | `ScreenRead` | answers the three needs with the viewport, media, registry and mode it holds; for a path it collects the sheets and takes the base URL at each read, as a pass does, so a rule changed just before the read counts |
-| `screen.rs` | `AnsweredWithoutPass` (NEW) | the mark, a component on the document; `Screen::begin` removes it |
+| `screen.rs` | `AnsweredByPath` (NEW), `BoxesOwed` (NEW) | the marks, components on the document; `Screen::begin` removes them |
 
 ## §2. The path
 
@@ -68,18 +68,23 @@ Starting at the nearest styled ancestor would inherit from the last pass. Today 
 
 ## §4. What a read does
 
-The mark is set by a style read that resolved a path, and removed by `Screen::begin`, that is by every pass.
-
-| Read | No mark | Mark |
+| Mark | Set by | Removed by |
 |---|---|---|
-| style, element without `ComputedStyle` | path, set the mark | path |
-| style, element with one | the component, as today | path; an element with an effect of its own (`has_active`: running, paused or filled): the pass (§4.1) |
-| `width`, `transform-origin`, `background`, `background-image`, `innerText` | as today | as today (they run a pass, because an element was added) |
-| box members (§4.2) | as today: the boxes of the last layout | the entrance of today, then the boxes |
+| `AnsweredByPath` | a style read that resolved a path | the pass of a frame |
+| `BoxesOwed` | a style read that resolved the path of an element without a `ComputedStyle` | every pass |
+
+A pass for boxes leaves the first mark, because it can give a style to an element that script then changes and reads for the first time; today that read is what runs the pass.
+
+| Read | No mark | With marks |
+|---|---|---|
+| style, element without `ComputedStyle` | path, set both | path, set both |
+| style, element with one | the component, as today | `AnsweredByPath`: path; an element with an effect of its own (§4.1): what `BoxesOwed` asks for, then the component |
+| `width`, `transform-origin`, `background`, `background-image`, `innerText` | as today | as today |
+| box members (§4.2) | as today: the boxes of the last layout | `BoxesOwed`: the entrance of today, then the boxes |
 
 ### §4.1 Animations
 
-Samples are written into styles after the cascade. An element without a `ComputedStyle` has no running effect, so its path needs none; the pass, too, lets children inherit the style without the sample. An element with an effect of its own that is read while the mark is there takes the pass, because its sample is written only there. When `#11-animation-sampled-value-dependency-reads` lets children inherit a sample, the condition grows to the ancestors; a cell of P1 turns red then.
+Samples are written into styles after the cascade. An element without a `ComputedStyle` has no running effect, so its path needs none; the pass, too, lets children inherit the style without the sample. An element with an effect of its own (`has_active`: running, paused or filled) answers with its published style, because its sample is written only there, and a pass that is owed runs first. When `#11-animation-sampled-value-dependency-reads` lets children inherit a sample, the condition grows to the ancestors; a cell of P1 turns red then.
 
 A read starts no transition, today and after this PR. Today it takes the baseline of the frame before its pass changes the styles. The path changes none, so the frame takes the baseline itself, from the same styles.
 
@@ -89,16 +94,16 @@ Script can reach `offsetWidth`, `offsetHeight`, `offsetTop`, `offsetLeft`, `offs
 
 ### §4.3 Passes against today
 
-The mark is set only where today's read ran a pass, and that pass laid out, because an insertion moves the authored revision. For a sequence that adds elements, reads their style and then reads boxes or draws, with no removal in between, the first pass after a mark takes the place of the one that today's read ran, so neither styles nor layouts become more. Two sequences are outside that statement:
+`BoxesOwed` is set only where today's read ran a pass, and that pass laid out, because an insertion moves the authored revision. For a sequence that adds elements, reads their style and then reads boxes or draws, with no removal in between, the first pass after it takes the place of the one that today's read ran, so neither styles nor layouts become more. Two sequences are outside that statement:
 
-- An element is added, read, removed, a box is read, it is inserted again and read. Today it keeps the style of the first read. Here the box read runs its pass while the element is away, so the second style read sets the mark again. That is one layout more.
+- An element is added, read, removed, a box is read, it is inserted again and read. Today it keeps the style of the first read. Here the box read runs its pass while the element is away, so the second style read sets `BoxesOwed` again. That is one layout more.
 - How many layouts are saved up to the first picture depends on the page: where today's reads leave boxes that the frame can keep, the frame lays out here and did not there.
 
 ## §5. Known differences
 
 1. **The engine's own users of boxes** see the last pass until the next update, as after any script that changed the tree and read nothing. Today a style read of a new element happened to refresh them. Two examples: an observer callback inserts a spacer and reads its `display`, and the intersection observers of the same update still see the boxes before the spacer; a mouse listener does the same, and the caret goes where the text was shown. Accepted until `#11-forced-style-layout-flush-on-script-read`.
 2. **A width that is changed and changed back in one script.** A new element has the width 100, its `display` is read, the width is set to 200, `offsetWidth` is read, the width is set back to 100, `offsetWidth` is read again. The base answers 100 and 100, because it never sees the 200. This PR answers 200, which is right, and then 200, which is old: the pass took the mark away. Accepted until the same slot, whose acceptance tests take this example.
-   The same holds for a style: an element A is added and its style read, an element B is added, a box is read, the color of B is set and read. The pass for the box gave B a style and took the mark away, so the read answers the color before the change; the base, where nothing had given B a style, answers the new one. No test here fixes either value.
+   The same holds where the pass for the box gave an element its style, and script changes the element, reads its style and then a box: the style is the new one, the box is that of the pass. No test here fixes a value of this kind.
 3. **An element that the pass cannot enter** in a damaged tree has no style after a pass and reads as the empty string today. The path answers with a style.
 
 ## §6. Tests
@@ -113,6 +118,7 @@ The mark is set only where today's read ran a pass, and that pass laid out, beca
 | P2c | a rule is changed, added or removed through the sheet and through the text of `style`, right before the read of a new element | the value of the new rule, pass 0 | red by count |
 | P3 | add an element, read `display`, `color`, `min-width` in a flex container; twice | pass 0, right values | red by count |
 | P4 | after `parent.style.color` changed: the color of a new child, then of a styled sibling | the new color, pass 0 | red by count |
+| P4b | A added and read, B added, a box read, B changed and its color read; the same after a frame | the new color; after a frame as on the base | values |
 | P5 | add an element, read `display`, then each box member on a page of its own, of the new element and of one it moved | the values of the base, one pass | values |
 | P6 | as P5, with a tree change before the member; then a member, a change, a member with no style read between | the values of the page at the first member; the second as on the base | red; values |
 | P8 | a transition on an old element, a read of a new one, frame | it starts once, in the frame, from the style of the last frame | values |
@@ -122,7 +128,7 @@ The mark is set only where today's read ran a pass, and that pass laid out, beca
 | P10c | many elements added at once and each read once; one leaf read again and again; chains of doubling depth | cascades, sheet collections and parses grow as §6.1 says | record beside the base |
 | P11 | no renderer; a detached element; an element outside the flat tree | the empty string | values |
 
-Mutations that must turn a cell red: the path writes a style (P2); the path starts at the nearest styled ancestor (P4); no scope change at an assigned node, no slot rules, no font context of the root, no box parent (P1); no mark (P5, P4); the mark is not removed (P10); the sheets of the last pass are used (P2c).
+Mutations that must turn a cell red: the path writes a style (P2); the path starts at the nearest styled ancestor (P4); no scope change at an assigned node, no slot rules, no font context of the root, no box parent (P1); `BoxesOwed` not set, or not asked (P5); `AnsweredByPath` not set, or removed by a pass for boxes (P4b); `BoxesOwed` not removed (P10); the sheets of the last pass are used (P2c).
 
 P5, P8, P9 and P11 keep what the base does; P2 to P4 are the ones that show the change.
 
