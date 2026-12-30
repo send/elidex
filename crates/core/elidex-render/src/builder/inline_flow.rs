@@ -136,10 +136,21 @@ pub(super) fn emit_inline_flow(
             let text_runs = split_runs(&line.runs, &mut atomics);
             let fonts = ctx.output.font_db;
             let order = visual_order(&text_runs, direction);
+            let mut cached_style = None;
             let mut emit = |entity, item: LineItem<'_>| {
+                // The box start and its first text run usually share a style.
+                if !matches!(&cached_style, Some((owner,_)) if *owner == entity) {
+                    let Ok(style) = dom.world().get::<&ComputedStyle>(entity) else {
+                        return;
+                    };
+                    cached_style = Some((entity, style));
+                }
+                let Some((_, style)) = &cached_style else {
+                    return;
+                };
                 if matches!(item, LineItem::Background(_))
                     && (canvas_source == Some(entity)
-                        || !super::paint::InlineBackgrounds::eligible(dom, entity))
+                        || !super::paint::InlineBackgrounds::eligible(style))
                 {
                     return;
                 }
@@ -158,7 +169,8 @@ pub(super) fn emit_inline_flow(
                             dom,
                             entity,
                             fragment,
-                            vertical,
+                            style,
+                            writing_mode,
                             expected,
                             &mut ctx.output,
                             dl,
@@ -167,7 +179,7 @@ pub(super) fn emit_inline_flow(
                     }
                 };
                 emit_flow_text_run(
-                    dom,
+                    style,
                     entity,
                     text,
                     cursor,
@@ -419,7 +431,7 @@ fn visual_order(text_runs: &[(Entity, &str, f32)], direction: Direction) -> Opti
 /// re-transform; CSS Text 3 §2.1, render = paint-only).
 #[allow(clippy::too_many_arguments)]
 fn emit_flow_text_run(
-    dom: &EcsDom,
+    style: &ComputedStyle,
     entity: Entity,
     text: &str,
     cursor: &mut f32,
@@ -431,16 +443,13 @@ fn emit_flow_text_run(
     font_db: &FontDatabase,
     dl: &mut DisplayList,
 ) {
-    let Ok(style) = dom.world().get::<&ComputedStyle>(entity) else {
-        return;
-    };
     // visibility: hidden text reserves its advance but is not painted — pass
     // `visible` to the emit so the shared reorder cursor still moves past a hidden
     // run (CSS 2.1 §11.2; the bidi-reorder branch shares one accumulating cursor).
     let visible = style.visibility == Visibility::Visible;
     // Style-only segment: the collapsed text comes from the flow member (`text`),
     // so the segment's own text field is unused.
-    let mut seg = StyledTextSegment::from_style(entity, String::new(), &style);
+    let mut seg = StyledTextSegment::from_style(entity, String::new(), style);
     seg.text_transform = TextTransform::None;
     if vertical {
         // Vertical text is start-aligned (no inter-word justification on the block

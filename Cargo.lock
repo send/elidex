@@ -1801,6 +1801,7 @@ dependencies = [
  "indexmap",
  "linebender_resource_handle",
  "once_cell",
+ "smallvec",
  "url",
 ]
 

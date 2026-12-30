@@ -5,6 +5,7 @@ use elidex_ecs::{EcsDom, Entity};
 use elidex_layout_block::slice::{inline_break_edges, square_broken_corners};
 use elidex_plugin::{
     BoxDecorationBreak, Direction, Display, LayoutBox, Position, Rect, Size, Vector, Visibility,
+    WritingMode,
 };
 
 use super::super::backgrounds::{BackgroundSite, Output};
@@ -64,16 +65,20 @@ pub(in crate::builder) struct InlineBackgrounds {
     recorded: std::collections::HashSet<Entity>,
 }
 
+fn inline_axes(mode: WritingMode, direction: Direction) -> (bool, bool) {
+    let axes = elidex_plugin::WritingModeContext::new(mode, direction);
+    (
+        !axes.is_horizontal(),
+        axes.start_is_far(axes.is_horizontal()),
+    )
+}
+
 impl InlineBackgrounds {
-    pub(in crate::builder) fn eligible(dom: &EcsDom, element: Entity) -> bool {
-        dom.world()
-            .get::<&elidex_plugin::ComputedStyle>(element)
-            .is_ok_and(|style| {
-                style.display == Display::Inline
-                    && style.position == Position::Static
-                    && style.visibility == Visibility::Visible
-                    && (style.background_color.a != 0 || style.background_lists.is_some())
-            })
+    pub(in crate::builder) fn eligible(style: &elidex_plugin::ComputedStyle) -> bool {
+        style.display == Display::Inline
+            && style.position == Position::Static
+            && style.visibility == Visibility::Visible
+            && (style.background_color.a != 0 || style.background_lists.is_some())
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -82,14 +87,12 @@ impl InlineBackgrounds {
         dom: &EcsDom,
         element: Entity,
         index: usize,
-        vertical: bool,
+        style: &elidex_plugin::ComputedStyle,
+        writing_mode: WritingMode,
         expected: Option<u32>,
         output: &mut Output<'_>,
         dl: &mut DisplayList,
     ) {
-        let Ok(style) = dom.world().get::<&elidex_plugin::ComputedStyle>(element) else {
-            return;
-        };
         let Some(boxes) = dom.inline_border_boxes(element) else {
             return;
         };
@@ -105,7 +108,7 @@ impl InlineBackgrounds {
             ..Default::default()
         };
         let slice = lines.len() > 1 && style.box_decoration_break == BoxDecorationBreak::Slice;
-        let reversed = style.direction == Direction::Rtl;
+        let (vertical, reversed) = inline_axes(writing_mode, style.direction);
         let radii = if slice {
             square_broken_corners(
                 style.border_radii,
@@ -115,7 +118,7 @@ impl InlineBackgrounds {
             style.border_radii
         };
         if content.size.width > 0. && content.size.height > 0. {
-            emit_color(&lb, style.background_color, radii, &style, dl);
+            emit_color(&lb, style.background_color, radii, style, dl);
         }
         let Some(lists) = &style.background_lists else {
             return;
@@ -212,10 +215,21 @@ mod tests {
 
     #[test]
     fn vertical_join_respects_base_direction() {
+        let (vertical, reversed) = inline_axes(WritingMode::SidewaysLr, Direction::Ltr);
+        assert_eq!(
+            inline_break_edges(0, 2, vertical, reversed),
+            [true, false, false, false]
+        );
+        let (v, rev) = inline_axes(WritingMode::SidewaysLr, Direction::Rtl);
+        assert_eq!(
+            inline_break_edges(0, 2, v, rev),
+            [false, false, true, false]
+        );
         let lines = [Rect::new(20., 10., 12., 80.), Rect::new(0., 10., 12., 20.)];
         let joined = Joined::new(&lines, true);
         for (index, rect) in lines.into_iter().enumerate() {
-            let LayerPart::Inline { position, size } = joined.part(rect, index, true, true) else {
+            let LayerPart::Inline { position, size } = joined.part(rect, index, vertical, reversed)
+            else {
                 unreachable!()
             };
             assert_eq!(size, Size::new(12., 100.));

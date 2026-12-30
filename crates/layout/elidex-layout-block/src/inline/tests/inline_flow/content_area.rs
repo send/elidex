@@ -168,6 +168,7 @@ fn box_starts_follow_the_elements_own_fragments_in_logical_order() {
     layout(&mut dom, p, 16.);
     {
         let flow = dom.world().get::<&InlineFlow>(first).unwrap();
+        assert!(!flow.fragments[0].lines[0].boxes.spilled());
         let starts: Vec<_> = flow.fragments[0]
             .lines
             .iter()

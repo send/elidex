@@ -40,9 +40,8 @@ pub fn shift_descendants(dom: &mut EcsDom, children: &[Entity], delta: Vector, i
 
 /// Iterative tree walk that shifts the layout output of a subtree by `delta`.
 ///
-/// When `block_only` is true, only block-level entities (with a `ComputedStyle`)
-/// are shifted; non-block children are skipped (but their descendants are still
-/// walked).
+/// When `block_only` is true, shift block-level entities and the non-atomic inline
+/// boxes whose line rectangles follow their containing block. Walk through other children.
 ///
 /// `is_probe`: the shift belongs to a measurement. A probe writes boxes and the line
 /// rectangles of inline elements, so these two move. It writes no `InlineFlow`, no
@@ -63,6 +62,9 @@ fn shift_descendants_inner(
             continue;
         }
         let skip_shift = block_only
+            && dom
+                .output::<elidex_ecs::NonAtomicInlineBox>(child)
+                .is_none()
             && !crate::try_get_style(dom, child).is_some_and(|s| is_block_level(s.display));
         if !skip_shift {
             if let Some(mut lb) = dom.output_mut::<LayoutBox>(child, placement) {

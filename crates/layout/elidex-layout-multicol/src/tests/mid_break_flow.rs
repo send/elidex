@@ -783,3 +783,43 @@ fn multicol_nested_block_midbreak_gets_no_inline_flow() {
         "nested-block mid-break (D-Z2) gets no InlineFlow — stays legacy/G11"
     );
 }
+
+#[test]
+fn box_starts_only_use_the_column_that_kept_the_geometry() {
+    use elidex_ecs::{ColumnFlowSlice, InlineBoxStart, InlineFlowLine};
+    let mut dom = EcsDom::new();
+    let container = elem(&mut dom, "div");
+    let block = elem(&mut dom, "p");
+    let mark = elem(&mut dom, "mark");
+    let column = || crate::fill::ColumnFragment {
+        box_snapshots: vec![crate::fill::FragmentSnapshot {
+            entity: block,
+            first_child: None,
+            box_fragment: (&LayoutBox::default()).into(),
+            flow: ColumnFlowSlice {
+                laid_out: vec![mark],
+                flow_groups: vec![(
+                    mark,
+                    vec![InlineFlowLine {
+                        boxes: vec![InlineBoxStart {
+                            element: mark,
+                            fragment: 0,
+                            before_run: 0,
+                        }]
+                        .into(),
+                        block_start: 0.,
+                        block_size: 12.,
+                        justify_word_spacing: 0.,
+                        runs: vec![],
+                    }],
+                )],
+            },
+        }],
+        overflows: false,
+        extent: None,
+    };
+    crate::commit_columns(&mut dom, container, &[column(), column()], 0);
+    let flow = dom.output::<InlineFlow>(mark).unwrap();
+    assert!(flow.fragments[0].lines[0].boxes.is_empty());
+    assert_eq!(flow.fragments[1].lines[0].boxes[0].element, mark);
+}

@@ -246,12 +246,16 @@ impl LegacyBoxes {
             groups
                 .path_to(run.dom, run.parent, Some(element))
                 .switch(|item| ctx.opacity_boundary(item));
+            let Ok(style) = run.dom.world().get::<&ComputedStyle>(element) else {
+                continue;
+            };
             for line in 0..boxes.lines().len() {
                 self.backgrounds.paint(
                     run.dom,
                     element,
                     line,
-                    !run.parent_style.writing_mode.is_horizontal(),
+                    &style,
+                    run.parent_style.writing_mode,
                     ctx.expected_generation,
                     &mut ctx.output,
                     ctx.dl,
@@ -279,6 +283,10 @@ fn collect_styled_inline_text(
     }
 
     for &entity in entities {
+        // Positioned descendants paint in their own stacking order (CSS 2 Appendix E).
+        if elidex_layout_block::paint_order::is_positioned(dom, entity) {
+            continue;
+        }
         // Check for display: none on elements.
         if let Ok(style) = dom.world().get::<&ComputedStyle>(entity) {
             if style.display == Display::None {
@@ -288,7 +296,7 @@ fn collect_styled_inline_text(
             // (children can override visibility).
             let visible = style.visibility == Visibility::Visible;
 
-            if super::paint::InlineBackgrounds::eligible(dom, entity) {
+            if super::paint::InlineBackgrounds::eligible(&style) {
                 content.boxes.push((content.segments.len(), entity));
             }
             // Pseudo-element: emit its resolved generated text with its own style

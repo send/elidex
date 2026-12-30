@@ -42,7 +42,8 @@ fn overlapping_lines_interleave_backgrounds_with_text_inside_opacity() {
                     element: span,
                     fragment,
                     before_run: 0,
-                }],
+                }]
+                .into(),
                 block_start: rect.origin.y,
                 block_size: 10.,
                 justify_word_spacing: 0.,
@@ -84,4 +85,60 @@ fn overlapping_lines_interleave_backgrounds_with_text_inside_opacity() {
             .collect();
     assert_eq!(boxes, lines);
     assert_eq!(order, "(BTBT)");
+}
+
+#[test]
+fn legacy_skips_a_positioned_subtree_painted_by_its_own_layer() {
+    let (mut dom, parent) = setup_block_element(
+        ComputedStyle {
+            display: Display::Block,
+            ..Default::default()
+        },
+        LayoutBox {
+            content: Rect::new(0., 0., 100., 50.),
+            ..Default::default()
+        },
+    );
+    let mut child = |parent, position, background_color| {
+        let e = dom.create_element_ownerless_fixture("span", Attributes::default());
+        assert!(dom.append_child(parent, e));
+        dom.world_mut()
+            .insert_one(
+                e,
+                ComputedStyle {
+                    display: Display::Inline,
+                    position,
+                    background_color,
+                    font_family: test_font_family_strings(),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        dom.put_output(
+            e,
+            LayoutBox {
+                content: Rect::new(0., 0., 40., 20.),
+                ..Default::default()
+            },
+            Placement::Definitive,
+        );
+        dom.put_output(e, NonAtomicInlineBox, Placement::Definitive);
+        e
+    };
+    use elidex_plugin::Position::{Relative, Static};
+    let outer = child(parent, Static, CssColor::TRANSPARENT);
+    let positioned = child(outer, Relative, CssColor::TRANSPARENT);
+    let mark = child(positioned, Static, CssColor::RED);
+    let text = dom.create_text_ownerless_fixture("B");
+    assert!(dom.append_child(mark, text));
+    let dl = build_display_list(&dom, &elidex_text::FontDatabase::new());
+    assert_eq!(text_item_glyph_counts(&dl), [1]);
+    assert_eq!(
+        dl.0.iter()
+            .filter(
+                |item| matches!(item, DisplayItem::SolidRect {color,..} if *color == CssColor::RED)
+            )
+            .count(),
+        1
+    );
 }

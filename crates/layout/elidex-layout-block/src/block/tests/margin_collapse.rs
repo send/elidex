@@ -10,7 +10,27 @@ fn shift_block_children_moves_inner_inline_flow() {
     let mut dom = EcsDom::new();
     let block = dom.create_element_ownerless_fixture("div", Attributes::default());
     let text = dom.create_text_ownerless_fixture("x");
-    dom.append_child(block, text);
+    let mark = dom.create_element_ownerless_fixture("mark", Attributes::default());
+    dom.append_child(block, mark);
+    dom.append_child(mark, text);
+    let placed = elidex_ecs::Placement::Definitive;
+    dom.put_output(mark, elidex_ecs::NonAtomicInlineBox, placed);
+    dom.put_output(
+        mark,
+        elidex_plugin::LayoutBox {
+            content: elidex_plugin::Rect::new(0., 5., 40., 25.),
+            ..Default::default()
+        },
+        placed,
+    );
+    dom.put_output(
+        mark,
+        elidex_plugin::InlineClientRects(vec![
+            elidex_plugin::Rect::new(0., 5., 40., 10.),
+            elidex_plugin::Rect::new(0., 20., 15., 10.),
+        ]),
+        placed,
+    );
     dom.world_mut().insert_one(
         block,
         ComputedStyle {
@@ -31,7 +51,12 @@ fn shift_block_children_moves_inner_inline_flow() {
         elidex_ecs::InlineFlow::single(
             0,
             vec![elidex_ecs::InlineFlowLine {
-                boxes: Vec::new(),
+                boxes: vec![elidex_ecs::InlineBoxStart {
+                    element: mark,
+                    fragment: 0,
+                    before_run: 0,
+                }]
+                .into(),
                 block_start: 5.0,
                 block_size: 20.0,
                 justify_word_spacing: 0.0,
@@ -62,6 +87,15 @@ fn shift_block_children_moves_inner_inline_flow() {
     assert!(
         (box_y - 30.0).abs() < 0.01,
         "block box shifted, got y {box_y}"
+    );
+    let bounds = dom.output::<elidex_plugin::LayoutBox>(mark).unwrap();
+    assert_eq!(bounds.content, elidex_plugin::Rect::new(0., 35., 40., 25.));
+    assert_eq!(
+        dom.inline_border_boxes(mark).unwrap().lines(),
+        &[
+            elidex_plugin::Rect::new(0., 35., 40., 10.),
+            elidex_plugin::Rect::new(0., 50., 15., 10.)
+        ]
     );
     let flow_block = dom
         .world()

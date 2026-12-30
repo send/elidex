@@ -132,7 +132,7 @@ pub struct InlineFlowLine {
     /// and [`InlineFlowRun::AtomicBox`] inline-level boxes, interleaved in order).
     pub runs: Vec<InlineFlowRun>,
     /// Box starts in logical order, including boxes without a glyph run.
-    pub boxes: Vec<InlineBoxStart>,
+    pub boxes: InlineBoxStarts,
     /// `text-align: justify` within-run extra advance: render's `place_glyphs` adds
     /// this once per within-run `is_word_separator` cluster (CSS Text 3 §6.4). `0.0`
     /// for every non-justified line (the common case). Layout bakes the *between-run*
@@ -246,3 +246,6 @@ pub struct ColumnFlowSlice {
     /// the next one names some of them again; the last to name one wrote its box.
     pub laid_out: Vec<Entity>,
 }
+
+/// Logical starts on one line. A single wrapped span needs no allocation here.
+pub type InlineBoxStarts = smallvec::SmallVec<[InlineBoxStart; 1]>;

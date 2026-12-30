@@ -504,7 +504,13 @@ pub(crate) fn layout_styled_context(
     let mut laid_out = (do_carrier && !env.is_probe).then(Vec::new);
     // A continuation can keep the box of an earlier column. Its line
     // indices belong only to the fragment that actually placed that box.
-    begun.retain(|entity| dom.output::<elidex_plugin::LayoutBox>(*entity).is_some());
+    // A new page must publish fresh geometry even if the previous page had a box.
+    begun.retain(|entity| {
+        frag_is_column
+            && dom
+                .output::<elidex_plugin::LayoutBox>(*entity)
+                .is_some_and(|lb| lb.layout_generation == env.layout_generation)
+    });
     if !begun.is_empty() {
         for (_, line) in packer.flow_lines.values_mut().flatten() {
             line.boxes.retain(|start| !begun.contains(&start.element));

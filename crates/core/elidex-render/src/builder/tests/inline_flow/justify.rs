@@ -27,7 +27,7 @@ fn paint_justified_line(text: &str, jws: f32) -> Vec<f32> {
     let flow = InlineFlow::single(
         0,
         vec![InlineFlowLine {
-            boxes: Vec::new(),
+            boxes: elidex_ecs::InlineBoxStarts::new(),
             block_start: 0.0,
             block_size: 20.0,
             justify_word_spacing: jws,
@@ -117,7 +117,7 @@ fn bidi_reorder_branch_applies_within_run_justify() {
         let flow = InlineFlow::single(
             0,
             vec![InlineFlowLine {
-                boxes: Vec::new(),
+                boxes: elidex_ecs::InlineBoxStarts::new(),
                 block_start: 0.0,
                 block_size: 20.0,
                 justify_word_spacing: jws,

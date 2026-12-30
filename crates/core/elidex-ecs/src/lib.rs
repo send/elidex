@@ -49,11 +49,11 @@ pub(crate) use components::ShadowHost;
 pub use components::{
     AboutBaseUrl, AnonymousTableMarker, AttributeKey, Attributes, BaseFrozenUrl, ColumnFlowSlice,
     CommentData, DialogReturnValue, DocTypeData, DocumentBaseUrl, ElementState, IframeData,
-    ImageData, InColumn, InlineBoxStart, InlineFlow, InlineFlowLine, InlineFlowRun, InlineFragment,
-    InlineStyle, IsModalDialog, LinkStylesheet, ListItemMarker, LoadingAttribute, Namespace,
-    NodeKind, NonAtomicInlineBox, OutputDefaultValue, OutputValueOverride, PseudoElementMarker,
-    ScrollState, ShadowRoot, ShadowRootMode, SlotAssignmentMode, SrcdocReferrerSource, TagType,
-    TextContent, TopLevelCreationUrl,
+    ImageData, InColumn, InlineBoxStart, InlineBoxStarts, InlineFlow, InlineFlowLine,
+    InlineFlowRun, InlineFragment, InlineStyle, IsModalDialog, LinkStylesheet, ListItemMarker,
+    LoadingAttribute, Namespace, NodeKind, NonAtomicInlineBox, OutputDefaultValue,
+    OutputValueOverride, PseudoElementMarker, ScrollState, ShadowRoot, ShadowRootMode,
+    SlotAssignmentMode, SrcdocReferrerSource, TagType, TextContent, TopLevelCreationUrl,
 };
 pub use dom::equality::{
     DOCUMENT_POSITION_CONTAINED_BY, DOCUMENT_POSITION_CONTAINS, DOCUMENT_POSITION_DISCONNECTED,

@@ -11,7 +11,7 @@
 
 use std::collections::HashMap;
 
-use elidex_ecs::{EcsDom, Entity, InlineBoxStart, InlineFlowLine, InlineFlowRun};
+use elidex_ecs::{EcsDom, Entity, InlineBoxStarts, InlineFlowLine, InlineFlowRun};
 use elidex_plugin::{Direction, LayoutBox, Point, TextAlign};
 use elidex_text::{
     measure_text, trim_mandatory_break, BreakOpportunity, FontDatabase, TextMeasureParams,
@@ -96,7 +96,7 @@ pub(super) struct LineBox {
 #[derive(Default)]
 struct LineMembers {
     runs: Vec<InlineFlowRun>,
-    boxes: Vec<InlineBoxStart>,
+    boxes: InlineBoxStarts,
 }
 
 #[derive(Clone, Copy)]
@@ -839,34 +839,6 @@ impl LinePacker {
         }
         self.current_line_last_hang += (full_width - trimmed_width).max(0.0);
 
-        if box_element != self.parent_entity {
-            // Collect tentatively for the current line; flush_line commits these into
-            // entity_bounds only if the line has rendered content (else discards them).
-            let position = match member {
-                FlowMember::Text(text) if !text.is_empty() || full_width > 0. => {
-                    group_key.map(|group| MemberPosition {
-                        group,
-                        before_run: self
-                            .current_line_runs
-                            .get(&group)
-                            .map_or(0, |members| members.runs.len()),
-                    })
-                }
-                _ => None,
-            };
-            self.current_line_entity_rects.push((
-                box_element,
-                InlineLineRect {
-                    ordinal: self.line_boxes.len(),
-                    inline_start: seg_inline_start.min(self.current_inline),
-                    inline_end: seg_inline_start.max(self.current_inline),
-                    block_start: self.current_block_offset,
-                    block_size: self.current_line_height,
-                },
-                position,
-            ));
-        }
-
         // Record this placed item (recorded unconditionally and optimistically —
         // where a recorded run goes is the caller's `persist_flow` routing: persisted,
         // carried per column, or — for a probe only — discarded):
@@ -879,24 +851,26 @@ impl LinePacker {
         //   records nothing → render legacy). Preserve the
         //   exact span measured by fit, including boundaries between text
         //   nodes sharing an entity: joining them here could change kerning.
-        match member {
+        let position = match member {
             FlowMember::PositionedAtomic => {
                 self.current_line_relpos_atomics
                     .push((entity, seg_inline_start));
+                None
             }
-            FlowMember::Text(text) => {
-                if let Some(gk) = group_key.filter(|_| !text.is_empty()) {
-                    self.current_line_runs
-                        .entry(gk)
-                        .or_default()
-                        .runs
-                        .push(InlineFlowRun::Text {
+            FlowMember::Text(text) => group_key
+                .filter(|_| !text.is_empty() || full_width > 0.)
+                .map(|group| {
+                    let runs = &mut self.current_line_runs.entry(group).or_default().runs;
+                    let before_run = runs.len();
+                    if !text.is_empty() {
+                        runs.push(InlineFlowRun::Text {
                             entity,
                             text: text.to_owned(),
                             inline_start: seg_inline_start,
                         });
-                }
-            }
+                    }
+                    MemberPosition { group, before_run }
+                }),
             FlowMember::Atomic => {
                 if let Some(gk) = group_key {
                     self.current_line_runs.entry(gk).or_default().runs.push(
@@ -906,7 +880,23 @@ impl LinePacker {
                         },
                     );
                 }
+                None
             }
+        };
+        if box_element != self.parent_entity {
+            // Collect tentatively for the current line; flush_line commits these into
+            // entity_bounds only if the line has rendered content (else discards them).
+            self.current_line_entity_rects.push((
+                box_element,
+                InlineLineRect {
+                    ordinal: self.line_boxes.len(),
+                    inline_start: seg_inline_start.min(self.current_inline),
+                    inline_end: seg_inline_start.max(self.current_inline),
+                    block_start: self.current_block_offset,
+                    block_size: self.current_line_height,
+                },
+                position,
+            ));
         }
     }
 

@@ -395,7 +395,17 @@ fn commit_columns(
             });
         }
     }
-    for (run_start, fragments) in flows {
+    for (run_start, mut fragments) in flows {
+        // Only the final owner has the line rectangles addressed by these indices.
+        for fragment in &mut fragments {
+            let column = fragment.column;
+            for line in &mut fragment.lines {
+                line.boxes.retain(|start| {
+                    dom.output::<InColumn>(start.element)
+                        .is_some_and(|owner| Some(owner.0) == column)
+                });
+            }
+        }
         dom.put_output(run_start, InlineFlow { fragments }, Placement::Definitive);
     }
 }

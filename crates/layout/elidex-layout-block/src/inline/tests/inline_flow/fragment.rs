@@ -399,41 +399,55 @@ fn paged_fragment_clientrects_single_source_with_flow() {
     let children = dom.composed_children(parent);
     let key = run_start(&dom, parent);
 
-    // Width 1.0 → four single-word lines; skip line 0 → keep [1,2,3] on page 2.
-    let frag = InlineFragConstraint {
-        available_block: 1000.0,
+    // Keep the preceding page in this pass. The continuation must publish
+    // its own boxes even when it resumes in the middle of the same text node.
+    let mut page = env(&font_db);
+    page.layout_generation = 1;
+    let mut frag = InlineFragConstraint {
+        available_block: 0.,
         orphans: 1,
         widows: 1,
-        progress: Some({
-            // This fixture isolates fresh CSSOM geometry for the continuation.
-            let mut progress = crate::source_progress::SourceProgress::default();
-            progress.consume(
-                parent,
-                span_text,
-                crate::source_progress::SourcePosition::byte(0)
-                    ..crate::source_progress::SourcePosition::byte(4),
-            );
-            progress
-        }),
+        progress: None,
         fragmentation_type: crate::FragmentationType::Page,
     };
-    layout_inline_context_fragmented(
+    let first = layout_inline_context_fragmented(
         &mut dom,
         &children,
-        1.0,
-        Some(1.0),
+        1.,
+        Some(1.),
         parent,
         None,
         None,
         Point::ZERO,
-        &env(&font_db),
+        &page,
         Some(&frag),
     );
+    assert_eq!(dom.inline_border_boxes(span).unwrap().layout_generation, 1);
+    frag.progress = Some(first.continuation.unwrap());
+    frag.available_block = 1000.;
+    page.layout_generation = 2;
+    layout_inline_context_fragmented(
+        &mut dom,
+        &children,
+        1.,
+        Some(1.),
+        parent,
+        None,
+        None,
+        Point::ZERO,
+        &page,
+        Some(&frag),
+    );
+    assert_eq!(dom.inline_border_boxes(span).unwrap().layout_generation, 2);
 
     let flow = dom
         .world()
         .get::<&InlineFlow>(key)
         .expect("paged continuation persists");
+    for (index, line) in flow.fragments[0].lines.iter().enumerate() {
+        assert_eq!(line.boxes[0].element, span);
+        assert_eq!(line.boxes[0].fragment, index);
+    }
     assert_eq!(
         flow.fragments[0].lines.len(),
         3,
