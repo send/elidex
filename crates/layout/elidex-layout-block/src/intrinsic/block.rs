@@ -6,7 +6,7 @@ use elidex_plugin::{ComputedStyle, FlexDirection, FlexWrap, Float, Size, Writing
 use elidex_text::ShapeAxis;
 
 use super::floats::Floats;
-use super::{contribution, intrinsic_contribution, Asked, ContentQuestion, Room};
+use super::{contribution, intrinsic_contribution, ContentQuestion, SizingInput};
 use crate::block::FlowChild;
 use crate::inline::{IndentLine, Wanted};
 use crate::items::{next_item, Item};
@@ -202,7 +202,7 @@ impl BlockWalk<'_, '_> {
     /// beside what follows it.
     fn block(&self, dom: &mut EcsDom, child: Entity, floats: &mut Floats) -> IntrinsicSizes {
         let (flow, room) = (self.flow, floats.room);
-        let asked = Asked {
+        let input = SizingInput {
             reference: self.reference,
             room,
             wanted: self.wanted,
@@ -221,7 +221,7 @@ impl BlockWalk<'_, '_> {
         // CSS 2 §9.5: a box that establishes a block formatting context and a replaced one may
         // not overlap a float.
         if !establishes_bfc && crate::helpers::replaced_size(dom, child, None).is_none() {
-            return contribution(dom, child, flow, asked, &env, Some(floats));
+            return contribution(dom, child, flow, input, &env, Some(floats));
         }
         let side = (float != Float::None).then(|| usize::from(float == Float::Right));
         if floats.skips(side) {
@@ -237,7 +237,7 @@ impl BlockWalk<'_, '_> {
             // Layout lays a float out one deeper than a block.
             env = env.deeper();
         }
-        let mut sizes = contribution(dom, child, flow, asked, &env, None);
+        let mut sizes = contribution(dom, child, flow, input, &env, None);
         if let Some(side) = side {
             floats.place(side, sizes.max_content);
             sizes.max_content = 0.0;
@@ -274,10 +274,9 @@ impl BlockWalk<'_, '_> {
         };
         let marked = env.deeper_for_atomics();
         let full = env.deeper();
-        let asked = Asked {
-            reference: self.reference,
-            room: Room::default(),
+        let input = SizingInput {
             wanted: self.wanted,
+            ..SizingInput::new(self.reference)
         };
         let mut next_direct = 0;
         let mut sizes = run_content_sizes(
@@ -302,7 +301,7 @@ impl BlockWalk<'_, '_> {
                 } else {
                     &marked
                 };
-                contribution(dom, atomic, flow, asked, env, None)
+                contribution(dom, atomic, flow, input, env, None)
             },
         );
         if self.has_block_child {

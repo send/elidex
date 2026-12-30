@@ -56,14 +56,27 @@ pub struct ContentQuestion<'a> {
     wanted: Wanted,
 }
 
-/// What a container asks of a child, beside the child itself.
+/// What the asker of a contribution or of content sizes gives with the question. It holds for the
+/// box asked about; what goes on to the boxes in it is given again.
 #[derive(Clone, Copy)]
-struct Asked {
-    /// As for [`content_sizes`]: the container's content box, where definite.
+struct SizingInput {
+    /// The percentage reference of the box, as for [`content_sizes`].
     reference: Size<Option<f32>>,
+    /// The room in the container of the box.
     room: Room,
-    /// A question asks for both sizes unless its asker says that it reads max-content only.
+    /// Both sizes, unless the asker reads max-content only.
     wanted: Wanted,
+}
+
+impl SizingInput {
+    /// A question for both sizes, in a container of which nothing else is known.
+    fn new(reference: Size<Option<f32>>) -> Self {
+        Self {
+            reference,
+            room: Room::default(),
+            wanted: Wanted::Both,
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -154,8 +167,9 @@ pub fn compute_intrinsic_sizes(
         width: None,
         height: None,
     };
-    own::own_sizing_of(dom, entity, &style, horizontal, None)
-        .border_box(|| content_sizes_of(dom, entity, &style, indefinite, Wanted::Both, env, None))
+    own::own_sizing_of(dom, entity, &style, horizontal, None).border_box(|| {
+        content_sizes_of(dom, entity, &style, SizingInput::new(indefinite), env, None)
+    })
 }
 
 /// Min-content and max-content sizes of `entity`'s content box on its own inline axis (CSS
@@ -169,7 +183,7 @@ pub fn content_sizes(
     reference: Size<Option<f32>>,
     env: &LayoutEnv<'_>,
 ) -> IntrinsicSizes {
-    sizes_wanted(dom, entity, reference, Wanted::Both, env)
+    sizes_for(dom, entity, SizingInput::new(reference), env)
 }
 
 /// The max-content size of [`content_sizes`], for an asker that does not read the min-content
@@ -180,14 +194,17 @@ pub(crate) fn max_content_size(
     reference: Size<Option<f32>>,
     env: &LayoutEnv<'_>,
 ) -> f32 {
-    sizes_wanted(dom, entity, reference, Wanted::Max, env).max_content
+    let input = SizingInput {
+        wanted: Wanted::Max,
+        ..SizingInput::new(reference)
+    };
+    sizes_for(dom, entity, input, env).max_content
 }
 
-fn sizes_wanted(
+fn sizes_for(
     dom: &mut EcsDom,
     entity: Entity,
-    reference: Size<Option<f32>>,
-    wanted: Wanted,
+    input: SizingInput,
     env: &LayoutEnv<'_>,
 ) -> IntrinsicSizes {
     if crate::limit::reached(env.depth) {
@@ -196,7 +213,7 @@ fn sizes_wanted(
     #[cfg(test)]
     count_measure(entity);
     let style = get_style(dom, entity);
-    content_sizes_of(dom, entity, &style, reference, wanted, env, None)
+    content_sizes_of(dom, entity, &style, input, env, None)
 }
 
 /// Outer contribution of `child` on its container's inline axis: the box rule over the content
@@ -209,29 +226,21 @@ pub fn intrinsic_contribution(
     reference: Size<Option<f32>>,
     env: &LayoutEnv<'_>,
 ) -> IntrinsicSizes {
-    let asked = Asked {
-        reference,
-        room: Room::default(),
-        wanted: Wanted::Both,
-    };
-    contribution(dom, child, container_flow, asked, env, None)
+    let input = SizingInput::new(reference);
+    contribution(dom, child, container_flow, input, env, None)
 }
 
-/// [`intrinsic_contribution`] in a container that asks `asked`. `floats` are those
+/// [`intrinsic_contribution`] in a container that gives `input`. `floats` are those
 /// that the child shares with its container, if it does; it leaves them as they are after it.
 fn contribution(
     dom: &mut EcsDom,
     child: Entity,
     container_flow: WritingModeContext,
-    asked: Asked,
+    input: SizingInput,
     env: &LayoutEnv<'_>,
     floats: Option<&mut Floats>,
 ) -> IntrinsicSizes {
-    let Asked {
-        reference,
-        room,
-        wanted,
-    } = asked;
+    let room = input.room;
     if crate::limit::reached(env.depth) {
         return IntrinsicSizes::default();
     }
@@ -260,22 +269,17 @@ fn contribution(
     if let Some(floats) = floats {
         // Asked also where the child's size is a length: its floats can count outside it.
         let mut inside = floats.inside(&style, &own, container_flow);
-        let content = content_sizes_of(
-            dom,
-            child,
-            &style,
-            reference,
-            wanted,
-            env,
-            Some(&mut inside),
-        );
+        let content = content_sizes_of(dom, child, &style, input, env, Some(&mut inside));
         floats.leave(&inside);
         return own.contribution(|| content);
     }
     own.contribution(|| {
-        // The limit below reads both.
-        let wanted = room.limit.map_or(wanted, |_| Wanted::Both);
-        let mut content = content_sizes_of(dom, child, &style, reference, wanted, env, None);
+        let input = SizingInput {
+            // The limit below reads both.
+            wanted: room.limit.map_or(input.wanted, |_| Wanted::Both),
+            ..input
+        };
+        let mut content = content_sizes_of(dom, child, &style, input, env, None);
         // An automatic size is at most what the container leaves (CSS 2 §10.3.5).
         if let Some(limit) = room.limit {
             let available = limit - own.margins - own.edges;
@@ -292,11 +296,11 @@ fn content_sizes_of(
     dom: &mut EcsDom,
     entity: Entity,
     style: &ComputedStyle,
-    mut reference: Size<Option<f32>>,
-    wanted: Wanted,
+    input: SizingInput,
     env: &LayoutEnv<'_>,
     floats: Option<&mut Floats>,
 ) -> IntrinsicSizes {
+    let mut reference = input.reference;
     let horizontal = style.writing_mode.is_horizontal();
     if horizontal {
         reference.width = None;
@@ -345,7 +349,7 @@ fn content_sizes_of(
         },
         beside_blocks: false,
         reference,
-        wanted,
+        wanted: input.wanted,
     };
     match floats {
         Some(floats) => block::block_sizes(dom, &question, env, floats),
@@ -388,7 +392,8 @@ pub fn cell_content_sizes(
             width: None,
             height: None,
         };
-        let content = content_sizes_of(dom, entity, &style, indefinite, Wanted::Both, env, None);
+        let content =
+            content_sizes_of(dom, entity, &style, SizingInput::new(indefinite), env, None);
         return (content, own);
     }
     let [_, extent] = orthogonal_extents(dom, entity, parent_flow, env);
