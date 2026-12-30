@@ -516,5 +516,12 @@ fn a_span_still_extends_past_the_trimmed_line() {
     assert!(p.dom.append_child(span, text));
     p.resolve_styles();
     layout_tree(&mut p.dom, Size::new(800., 600.), &line_fonts());
+    let start = get_layout(&p.dom, area).content.origin.x;
+    let flow = [span, text]
+        .into_iter()
+        .find_map(|node| p.dom.output::<elidex_ecs::InlineFlow>(node))
+        .unwrap();
+    assert_eq!(flow.fragments[0].lines[0].inline_end - start, 40.);
+    assert_eq!(get_layout(&p.dom, span).border_box().right() - start, 50.);
     assert_eq!(state(&p, area).scroll_size.width, 50.);
 }
