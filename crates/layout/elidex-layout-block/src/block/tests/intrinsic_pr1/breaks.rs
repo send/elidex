@@ -3,7 +3,7 @@
 
 use super::indent::fixture;
 use super::*;
-use crate::inline::measure::ASKED;
+use crate::inline::measure::{ASKED, MEASURE_CALLS, WORD_MEASURES};
 use elidex_ecs::InlineFlowRun;
 use WhiteSpace::{NoWrap, Normal, Pre, PreLine, PreWrap};
 
@@ -292,7 +292,8 @@ fn asked(fx: &mut Fx, d: Entity, width: f32) -> f32 {
 
 /// The measure and layout have one rule for the end of a line. The one exception: layout does not
 /// ask for room for the spaces of `pre` there, and advances by them
-/// (`#11-line-end-space-in-align-justify-decoration`).
+/// (`#11-line-end-space-in-align-justify-decoration`). A box of width 0 has one line for each piece
+/// that the measure cuts.
 #[test]
 fn layout_asks_for_the_min_content_width_and_no_more() {
     let mut case = Case::new("min-content and what layout asks for");
@@ -306,16 +307,37 @@ fn layout_asks_for_the_min_content_width_and_no_more() {
                 };
                 let mut fx = fixture();
                 let d = div(&mut fx, white_space, indent, text);
+                MEASURE_CALLS.set(0);
+                WORD_MEASURES.set(0);
                 let min = fx.measure(d).0;
+                let pieces = WORD_MEASURES.get() / MEASURE_CALLS.get();
                 let what = format!("{white_space:?} {indent} {text:?}");
                 let wide = asked(&mut fx, d, min);
                 case.holds(&format!("{what} in {min}"), wide, wide <= min + 0.01);
+                let lines = line_ends(&fx, d).len();
+                case.holds(&format!("{what}: lines"), lines, lines <= pieces);
                 let narrow = asked(&mut fx, d, 0.0);
                 case.eq1(&format!("{what} in 0"), narrow, min - spaces_of_pre);
+                let lines = line_ends(&fx, d).len();
+                case.holds(&format!("{what} in 0: lines"), lines, lines == pieces);
             }
         }
     }
     case.done();
+}
+
+/// The space after "A" is between "A" and the box, so the piece is 本, "A", the space and the box.
+/// Layout takes a box of width 0 for nothing and does not ask for room for the space before it; the
+/// box then needs 40 (`#11-space-before-zero-width-atomic-dropped`).
+#[test]
+fn layout_forgets_the_space_before_an_atomic_of_no_width() {
+    let mut fx = fixture();
+    let d = div(&mut fx, NoWrap, 0.0, "");
+    span(&mut fx, d, Normal, "日本");
+    fx.text(d, "A ");
+    fx.ib(d, 0.0);
+    assert_eq!(fx.measure(d).0, 30.0);
+    assert_eq!(asked(&mut fx, d, 30.0), 40.0);
 }
 
 /// By CSS Text 3 §4.1.2 step 4 the ideographic space hangs: a min-content of 10 and 3 lines in 20.
