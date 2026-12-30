@@ -368,7 +368,7 @@ fn upload_reaches_the_live_send_before_the_response() {
                 Err(e)
                     if e.kind() == std::io::ErrorKind::WouldBlock && Instant::now() < deadline =>
                 {
-                    std::thread::yield_now()
+                    std::thread::yield_now();
                 }
                 Err(e) => panic!("{e}"),
             }
