@@ -348,10 +348,7 @@ pub(super) fn host_stylesheet(
     let css = collect_shadow_styles(dom, root, total_css);
     if css.trim_matches([' ', '\t', '\r', '\n', '\x0c']).is_empty() {
         // Some still marks a shadow boundary for the tree walk.
-        return Some(Stylesheet {
-            origin: Origin::Author,
-            ..Stylesheet::default()
-        });
+        return Some(Stylesheet::empty(Origin::Author));
     }
     Some(parse_stylesheet_with_registry(
         &css,

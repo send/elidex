@@ -112,7 +112,7 @@ fn receiver_survives_collection_during_conversion() {
     vm.unbind();
     let (&(owner, id), _) = session.detached_rules.roots().iter().next().unwrap();
     assert_eq!(
-        session.detached_rules.get(owner, id).unwrap().rules[0].selector_text,
+        session.detached_rules.get(owner, id).unwrap().rules()[0].selector_text,
         "a"
     );
     // SAFETY: the preceding binding ended and neither input is borrowed.

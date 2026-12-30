@@ -14,6 +14,7 @@ use crate::declaration::{parse_property_value, Declaration, Origin};
 use crate::groups::{AtRule, Child, Condition, GroupId, RuleTree};
 use crate::media::parse_media_query_list;
 use crate::page::{self, PageAlternative, PageRule};
+use crate::rules::Rules;
 use crate::selector::{parse_selector_list, Selector};
 
 /// Maximum combined `@media` and `@supports` nesting depth before a
@@ -34,8 +35,7 @@ pub struct Stylesheet {
     pub location: Option<std::sync::Arc<crate::SheetLocation>>,
     /// The cascade origin of this stylesheet.
     pub origin: Origin,
-    /// Rules in source order.
-    pub rules: Vec<CssRule>,
+    pub(crate) rules: Rules,
     /// Ordered roots and conditional groups for CSSOM and leaf activation.
     pub tree: RuleTree,
     /// Raw `@keyframes` blocks: `(name, body_text)`.
@@ -104,7 +104,7 @@ pub fn parse_single_rule_with_registry(
 ) -> Option<CssRule> {
     let sheet = parse_one(css, registry, &mut 0, 0)?;
     match sheet.tree.roots.as_slice() {
-        [Child::Style(_)] => sheet.rules.into_iter().next(),
+        [Child::Style(_)] => sheet.rules.into_first(),
         _ => None,
     }
 }
@@ -564,7 +564,7 @@ mod tests {
         let ss = parse_stylesheet(&css, Origin::Author);
         // Either the rule is dropped (over cap) or retained with a bounded
         // chain; the contract is "no panic" + bounded depth.
-        for rule in &ss.rules {
+        for rule in ss.rules() {
             assert!(ss.tree.depth(rule.parent) <= MAX_AT_RULE_NESTING_DEPTH);
         }
         // A sane nesting depth still parses + retains the chain.

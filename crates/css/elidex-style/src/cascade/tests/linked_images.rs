@@ -80,7 +80,7 @@ fn only_static_winners_initialize_and_unchanged_values_are_not_copied() {
     let sheet = linked("div{background-image:url(losing);background-image:url(data:,icon)}");
     let (dom, _, div) = setup_with_element("div");
     let location = sheet.location.as_ref().unwrap();
-    let block = ImageBlock::Rule(sheet.rules[0].rule_id);
+    let block = ImageBlock::Rule(sheet.rules()[0].rule_id);
     let winner = location.image(block, 1).unwrap();
     assert!(winner.get().is_none());
     for _ in 0..2 {
@@ -135,7 +135,7 @@ fn reinserted_style_rebuilds_the_cell_after_an_image_edit() {
             &ShadowCascade::default(),
             &test_env(),
         );
-        let key = ImageBlock::Rule(sheet.rules[0].rule_id);
+        let key = ImageBlock::Rule(sheet.rules()[0].rule_id);
         assert!(sheet
             .location
             .as_ref()
@@ -147,7 +147,7 @@ fn reinserted_style_rebuilds_the_cell_after_an_image_edit() {
         winners["background-image"].clone()
     };
     assert_eq!(image(&sheet), expected("old"));
-    let mut rule = sheet.remove_style(0).rules.pop().unwrap();
+    let mut rule = sheet.remove_style(0).rules()[0].clone();
     rule.declarations[0].value = CssValue::Url("new".into());
     let mut next = rule.rule_id + 1;
     sheet.insert_style(0, rule, &mut next);
