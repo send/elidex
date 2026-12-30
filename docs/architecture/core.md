@@ -36,3 +36,8 @@ The first check queries the OS and caches the result. This assumes the
 thread stays on its original stack, so `deny.toml` bans stack switching.
 Callers decide how to handle a failed check. The interpreter raises a
 `RangeError` and layout stops descending into the affected subtree.
+When a script reads a value that requires a screen update, the shell
+checks for room to enter layout before starting the pass. Failure raises
+the same interpreter error. Reads that reuse the current screen skip
+this extra check. If the OS supplies no bound, the interpreter and
+rendering each estimate one from their own first check.

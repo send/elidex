@@ -47,6 +47,22 @@ pub fn ensure_stack() -> Result<(), StackExhausted> {
     ensure_stack_with_extra(0)
 }
 
+/// Check the entry from script into a synchronous rendering pass.
+///
+/// # Errors
+/// Returns `StackExhausted` if the interpreter cannot also leave room for layout.
+pub fn ensure_render_entry() -> Result<(), StackExhausted> {
+    const RENDER_ENTRY: usize = 384 * 1024;
+    const FALLBACK_ENTRY: usize = 192 * 1024;
+    // An estimated stack must leave space for script frames within FALLBACK_SPAN.
+    let extra = if known_low().is_some() {
+        RENDER_ENTRY
+    } else {
+        FALLBACK_ENTRY
+    };
+    ensure_stack_with_extra(extra)
+}
+
 /// Require additional space for work that cannot probe again while recursing.
 ///
 /// # Errors
@@ -57,6 +73,10 @@ pub fn ensure_stack_with_extra(extra: usize) -> Result<(), StackExhausted> {
         0 => init_low(),
         low => low,
     };
+    #[cfg(any(test, feature = "fixtures"))]
+    if extra != 0 && test_seam::extra_limit().is_some_and(|limit| extra > limit) {
+        return Err(StackExhausted);
+    }
     if fits(stack_pointer(), low, extra) {
         Ok(())
     } else {
@@ -206,7 +226,24 @@ pub mod test_seam {
     use std::cell::Cell;
 
     thread_local! {
+        static EXTRA: Cell<Option<usize>> = const { Cell::new(None) };
         static BOUND_UNKNOWN: Cell<bool> = const { Cell::new(false) };
+    }
+
+    pub(super) fn extra_limit() -> Option<usize> {
+        EXTRA.with(Cell::get)
+    }
+
+    /// Keep ordinary interpreter entries available while limiting extra work.
+    pub fn with_extra_limit<T>(bytes: usize, f: impl FnOnce() -> T) -> T {
+        struct Restore(Option<usize>);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                EXTRA.with(|cell| cell.set(self.0));
+            }
+        }
+        let _restore = Restore(EXTRA.with(|cell| cell.replace(Some(bytes))));
+        f()
     }
 
     pub(super) fn unknown() -> bool {
@@ -273,6 +310,21 @@ pub mod test_seam {
 
 #[cfg(test)]
 mod extra_tests {
+    #[test]
+    fn synchronous_rendering_fits_a_fresh_estimated_stack() {
+        std::thread::spawn(|| {
+            super::test_seam::forget_bound();
+            assert!(super::ensure_stack().is_ok());
+            assert!(super::ensure_render_entry().is_ok());
+            super::test_seam::with_extra_limit(0, || {
+                assert_eq!(super::ensure_render_entry(), Err(super::StackExhausted));
+                assert!(super::ensure_stack().is_ok());
+            });
+        })
+        .join()
+        .unwrap();
+    }
+
     #[test]
     fn additional_reserve_is_checked_without_wrapping() {
         assert!(super::ensure_stack_with_extra(32).is_ok());

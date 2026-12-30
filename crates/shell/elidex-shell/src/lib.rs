@@ -77,7 +77,9 @@ mod screen;
 mod screen_list;
 use elidex_plugin::{EngineMode, Size, Vector, ViewportOverflow};
 use elidex_render::DisplayList;
-use elidex_script_session::{HostDriver, ScriptContext, ScriptEngine, SessionCore};
+use elidex_script_session::{
+    DomApiError, DomApiErrorKind, HostDriver, ScriptContext, ScriptEngine, SessionCore,
+};
 use elidex_style::resolve_styles_with_compat;
 use elidex_text::FontDatabase;
 use screen::{FrameDuties, LayoutRun, Screen};
@@ -379,12 +381,18 @@ fn screen_cascade(
 }
 
 impl ScreenRead {
-    fn update_layout(&mut self, dom: &mut EcsDom, target: Entity) {
+    fn update_layout(&mut self, dom: &mut EcsDom, target: Entity) -> Result<(), DomApiError> {
         self.screen.base =
             elidex_dom_api::api_base_url(dom, self.screen.document, &self.document_url);
+        let current = self.screen.current(dom, FrameDuties::Open);
+        if !current {
+            elidex_stack::ensure_render_entry().map_err(|_| DomApiError {
+                kind: DomApiErrorKind::StackExhausted,
+                message: "Insufficient stack for synchronous layout".into(),
+            })?;
+        }
         capture_before_change(dom, self.screen.document);
-        let kept = self.screen.current(dom, FrameDuties::Open)
-            || self.run_pass(dom, FrameDuties::Open) == LayoutRun::Kept;
+        let kept = current || self.run_pass(dom, FrameDuties::Open) == LayoutRun::Kept;
         #[cfg(not(test))]
         let _ = (target, kept);
         #[cfg(test)]
@@ -394,6 +402,7 @@ impl ScreenRead {
             let _ = self.run_pass(dom, rerun.duties());
             rerun.finish(dom, document, Some(target));
         }
+        Ok(())
     }
 
     fn run_pass(&mut self, dom: &mut EcsDom, duties: FrameDuties) -> LayoutRun {
@@ -415,18 +424,23 @@ impl elidex_script_session::LayoutReader for ScreenRead {
     fn document_url_changed(&mut self, url: &url::Url) {
         self.document_url.clone_from(url);
     }
-    fn refresh(&mut self, dom: &mut EcsDom, target: Entity, property: &str) -> bool {
-        self.update_layout(dom, target);
-        elidex_layout::geometry_applies(dom, target, property)
+    fn refresh(
+        &mut self,
+        dom: &mut EcsDom,
+        target: Entity,
+        property: &str,
+    ) -> Result<bool, DomApiError> {
+        self.update_layout(dom, target)?;
+        Ok(elidex_layout::geometry_applies(dom, target, property))
     }
 
     fn rendered_text(
         &mut self,
         dom: &mut EcsDom,
         target: Entity,
-    ) -> Option<Vec<elidex_plugin::RenderedTextItem>> {
-        self.update_layout(dom, target);
-        elidex_layout::rendered_text_items(dom, target)
+    ) -> Result<Option<Vec<elidex_plugin::RenderedTextItem>>, DomApiError> {
+        self.update_layout(dom, target)?;
+        Ok(elidex_layout::rendered_text_items(dom, target))
     }
 }
 

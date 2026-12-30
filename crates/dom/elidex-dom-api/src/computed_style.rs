@@ -44,7 +44,7 @@ impl DomApiHandler for GetComputedStyle {
             || elidex_style::needs_screen_geometry(&property)
             || (in_flat_tree && !dom.world().satisfies::<&ComputedStyle>(this))
         {
-            session.refresh_layout(dom, this, &property)
+            session.refresh_layout(dom, this, &property)?
         } else {
             None
         };
@@ -347,7 +347,12 @@ mod tests {
         impl elidex_script_session::LayoutReader for StyleReader {
             fn document_url_changed(&mut self, _: &url::Url) {}
 
-            fn refresh(&mut self, dom: &mut EcsDom, target: Entity, _: &str) -> bool {
+            fn refresh(
+                &mut self,
+                dom: &mut EcsDom,
+                target: Entity,
+                _: &str,
+            ) -> Result<bool, DomApiError> {
                 assert!(dom
                     .world()
                     .get::<&elidex_plugin::ComputedStyle>(target)
@@ -355,14 +360,14 @@ mod tests {
                 self.0.store(true, std::sync::atomic::Ordering::Relaxed);
                 let _ =
                     elidex_style::resolve_styles(dom, &[], elidex_plugin::Size::new(800., 600.));
-                true
+                Ok(true)
             }
 
             fn rendered_text(
                 &mut self,
                 _: &mut EcsDom,
                 _: Entity,
-            ) -> Option<Vec<elidex_plugin::RenderedTextItem>> {
+            ) -> Result<Option<Vec<elidex_plugin::RenderedTextItem>>, DomApiError> {
                 unreachable!()
             }
         }
