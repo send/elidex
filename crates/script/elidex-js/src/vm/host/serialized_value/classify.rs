@@ -43,7 +43,7 @@ pub(in crate::vm::host) fn classify(kind: &ObjectKind) -> CloneKind {
             let interface = interface_of(slots.brand());
             match platform_body(interface) {
                 PlatformBody::Generic(Some(steps)) => CloneKind::Platform(interface.name(), steps),
-                PlatformBody::Generic(None) | PlatformBody::OwnKind(_) => {
+                PlatformBody::Abstract | PlatformBody::Generic(None) | PlatformBody::OwnKind(_) => {
                     CloneKind::Unclonable(interface.name())
                 }
             }
@@ -253,8 +253,8 @@ pub(in crate::vm::host) fn classify(kind: &ObjectKind) -> CloneKind {
         // with StructuredSerializeInternal step 21.
         ObjectKind::WebSocket => CloneKind::Unclonable("WebSocket"),
         ObjectKind::EventSource => CloneKind::Unclonable("EventSource"),
-        #[cfg(feature = "compat-webapi")]
-        ObjectKind::Xhr(_) => CloneKind::Unclonable("XMLHttpRequest"),
+        #[cfg(all(feature = "engine", feature = "compat-webapi"))]
+        ObjectKind::Xhr { .. } => CloneKind::Unclonable("XMLHttpRequest"),
         // D-17 `#11-custom-elements-vm` — `CustomElementRegistry` is a
         // per-realm singleton (HTML §4.13.4); cloning would require
         // duplicating registered constructor `ObjectId`s + the

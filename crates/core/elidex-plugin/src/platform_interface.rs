@@ -62,6 +62,8 @@ platform_interfaces! {
     TextMetrics,
     WorkerLocation,
     WorkerNavigator,
+    XMLHttpRequestEventTarget: EventTarget,
+    XMLHttpRequestUpload: XMLHttpRequestEventTarget,
 }
 
 #[cfg(test)]
@@ -97,6 +99,14 @@ mod tests {
                 (
                     PlatformInterface::Performance,
                     PlatformInterface::EventTarget
+                ),
+                (
+                    PlatformInterface::XMLHttpRequestEventTarget,
+                    PlatformInterface::EventTarget
+                ),
+                (
+                    PlatformInterface::XMLHttpRequestUpload,
+                    PlatformInterface::XMLHttpRequestEventTarget
                 ),
             ]
         );

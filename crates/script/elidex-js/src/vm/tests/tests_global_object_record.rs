@@ -200,13 +200,13 @@ const ANNEX_B_GLOBALS: &str = if cfg!(feature = "compat-webapi") {
     ""
 };
 
-/// Web Storage is there with its compat feature only.
 const XHR: &str = if cfg!(feature = "compat-webapi") {
-    "XMLHttpRequest XMLHttpRequestEventTarget"
+    "XMLHttpRequest XMLHttpRequestEventTarget XMLHttpRequestUpload"
 } else {
     ""
 };
 
+/// Web Storage is there with its compat feature only.
 const STORAGE: &str = if cfg!(feature = "compat-webapi") {
     "Storage StorageEvent"
 } else {

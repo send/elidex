@@ -1547,7 +1547,10 @@ pub enum ObjectKind {
     EventSource,
     #[cfg(all(feature = "engine", feature = "compat-webapi"))]
     /// XHR §3.6.9. A successful object response is cached on the wrapper.
-    Xhr(Option<JsValue>),
+    Xhr {
+        upload: ObjectId,
+        response: Option<JsValue>,
+    },
     /// `CustomElementRegistry` instance (WHATWG HTML §4.13.4) — the
     /// singleton exposed as `window.customElements`. Payload-free brand;
     /// the actual registry (definitions) plus
