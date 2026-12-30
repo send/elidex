@@ -318,7 +318,7 @@ fn a_style_path_leaves_the_stack_check_for_the_first_box_read() {
                 throw Error('expected a stack exception');
             }
             expectLimit(() => leaf.offsetWidth);
-            expectLimit(() => leaf.getBoundingClientRect());
+            expectLimit(() => leaf.offsetHeight);
         ")
     });
     assert!(result.error.is_none(), "{:?}", result.error);
