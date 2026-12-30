@@ -631,3 +631,101 @@ async fn request_preflight_delivery() {
         assert!(pair[1].ends_with("\r\n\r\ndata"));
     }
 }
+
+#[tokio::test]
+async fn observed_body_finishes_once_before_the_redirect_reply() {
+    use crate::broker::FetchUpdate;
+    for status in [303, 307, 308] {
+        let client = scripted_client();
+        let first = Url::parse("https://a.example.test/start").unwrap();
+        let last = Url::parse("https://b.example.test/end").unwrap();
+        let mut a = client.transport.return_idle_sender(&first).await;
+        let mut b = client.transport.return_idle_sender(&last).await;
+        let broker = spawn_network_process(client);
+        let h = broker.create_renderer_handle();
+        let id = h.fetch_async_with_upload(Request {
+            method: "POST".into(),
+            url: first,
+            body: bytes::Bytes::from_static(b"hello"),
+            ..Default::default()
+        });
+        assert_eq!(read_request(&mut a).await.1, b"hello");
+        tokio::time::timeout(TIMEOUT, async {
+            loop {
+                let mut complete = false;
+                h.visit_fetch_updates(|key, update| {
+                    assert_eq!(id, key);
+                    let FetchUpdate::Upload(p) = update else {
+                        panic!()
+                    };
+                    assert!(!complete);
+                    complete = p.complete;
+                    if complete {
+                        assert_eq!(p.sent, 5);
+                    }
+                    true
+                });
+                if complete {
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        a.write_all(format!("HTTP/1.1 {status} Redirect\r\nLocation: {last}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").as_bytes()).await.unwrap();
+        let (head, body) = read_request(&mut b).await;
+        if status == 303 {
+            assert_eq!(head[0], "GET /end HTTP/1.1");
+            assert!(body.is_empty());
+        } else {
+            assert_eq!(head[0], "POST /end HTTP/1.1");
+            assert_eq!(body, b"hello");
+        }
+        b.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            .await
+            .unwrap();
+        assert_eq!(receive(&h, id).await.unwrap().status, 200);
+        broker.shutdown();
+    }
+}
+
+#[tokio::test]
+async fn denied_preflight_never_reports_the_empty_options_body() {
+    use crate::broker::FetchUpdate;
+    use crate::preflight_integration_tests::{cors_reply, spawn_scripted_server, test_client};
+    let (port, recorded) = spawn_scripted_server(vec![cors_reply("403 Forbidden", "")]).await;
+    let broker = spawn_network_process(test_client());
+    let renderer = broker.create_renderer_handle();
+    let id = renderer.fetch_async_with_upload(Request {
+        url: Url::parse(&format!("http://127.0.0.1:{port}/")).unwrap(),
+        method: "POST".into(),
+        mode: crate::RequestMode::Cors,
+        origin: Some(elidex_plugin::SecurityOrigin::from_url(
+            &Url::parse("https://example.com/").unwrap(),
+        )),
+        use_cors_preflight: true,
+        ..Default::default()
+    });
+    tokio::time::timeout(TIMEOUT, async {
+        loop {
+            let mut rejected = false;
+            renderer.visit_fetch_updates(|key, update| {
+                assert_eq!(key, id);
+                assert!(matches!(update, FetchUpdate::Response(Err(_))));
+                rejected = true;
+                true
+            });
+            if rejected {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    broker.shutdown();
+    let wire = recorded.lock().unwrap();
+    assert_eq!(wire.len(), 1);
+    assert!(wire[0].starts_with("OPTIONS "));
+}

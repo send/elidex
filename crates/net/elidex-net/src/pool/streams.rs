@@ -118,7 +118,7 @@ impl Drop for Observer {
 
 // Hyper can hand an entire body to h2 before flow control allows it onto
 // the wire. Track consumption of the DATA buffer rather than Body polling.
-pub(crate) struct Upload(pub Bytes, pub Arc<AtomicBool>);
+pub(crate) struct Upload(pub Bytes, pub Arc<AtomicBool>, pub crate::upload::Tap);
 impl Buf for Upload {
     fn chunk(&self) -> &[u8] {
         self.0.chunk()
@@ -130,6 +130,9 @@ impl Buf for Upload {
         self.0.advance(n);
         if self.0.is_empty() {
             self.1.store(true, Ordering::Release);
+        }
+        if n != 0 {
+            self.2.record(self.0.len());
         }
     }
 }

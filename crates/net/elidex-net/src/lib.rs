@@ -42,6 +42,7 @@ mod runtime;
 pub mod sse;
 pub(crate) mod tls;
 pub mod transport;
+mod upload;
 pub mod ws;
 
 use std::sync::Arc;
@@ -473,7 +474,7 @@ impl NetClient {
         request: Request,
         cancel: Option<&CancelHandle>,
     ) -> Result<Response, NetError> {
-        self.send_assigned(request, cancel, None).await
+        self.send_assigned(request, cancel, None, None).await
     }
 
     async fn send_assigned(
@@ -481,6 +482,7 @@ impl NetClient {
         mut request: Request,
         cancel: Option<&CancelHandle>,
         assigned: Option<std::time::Instant>,
+        upload: Option<&upload::Observer>,
     ) -> Result<Response, NetError> {
         let mut image = assigned.map(pool::WaitBudget::image);
         if let Some(budget) = &image {
@@ -570,7 +572,10 @@ impl NetClient {
             max_redirects,
             cancel,
             !self.credentialless,
-            image.as_mut(),
+            upload::Hop {
+                image: image.as_mut(),
+                upload,
+            },
         )
         .await?;
 

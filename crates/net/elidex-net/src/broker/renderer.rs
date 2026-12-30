@@ -6,10 +6,19 @@ use crossbeam_channel::{Receiver, Sender};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Weak};
 
+pub(super) mod upload;
+use upload::FetchUpdate;
+
+#[derive(Default, Debug)]
+struct Row {
+    result: Option<Value>,
+    upload: Option<Box<upload::Progress>>,
+}
+
 type Value = Result<Response, super::FetchFailure>;
 #[derive(Default, Debug)]
 pub(super) struct Slots {
-    fetch: std::collections::BTreeMap<u64, Option<Value>>,
+    fetch: std::collections::BTreeMap<u64, Row>,
     pub(super) streams: Streams,
 }
 type Rows = Store<Slots, Notice>;
@@ -17,6 +26,7 @@ pub(super) type Batch = Flush<Slots, Notice>;
 
 #[derive(Debug)]
 pub(super) enum Notice {
+    Upload(FetchId),
     Fetch(FetchId),
     Event(NetworkToRenderer),
     Stream(Position),
@@ -67,13 +77,13 @@ impl Output {
                 let notice = if let Some(NetworkToRenderer::FetchResponse(id, _)) = pending.as_ref()
                 {
                     let slot = slots.fetch.get_mut(&id.0).ok_or(())?;
-                    if slot.is_some() {
+                    if slot.result.is_some() {
                         return Err(());
                     }
                     let Some(NetworkToRenderer::FetchResponse(id, result)) = pending.take() else {
                         unreachable!("checked fetch reply");
                     };
-                    *slot = Some(result);
+                    slot.result = Some(result);
                     Notice::Fetch(id)
                 } else {
                     Notice::Event(pending.take().ok_or(())?)
@@ -97,12 +107,13 @@ impl Output {
                 super::visits::record(|v| v.replies += slots.fetch.len());
                 slots.streams.retire(queue, events);
                 for (&id, slot) in &mut slots.fetch {
-                    match slot {
+                    slot.upload = None;
+                    match slot.result {
                         Some(Err(_)) => continue,
                         Some(Ok(_)) => {}
                         None => queue.push_back(Notice::Fetch(FetchId(id))),
                     }
-                    if let Some(Ok(body)) = slot.replace(Err(super::FetchFailure::Retired)) {
+                    if let Some(Ok(body)) = slot.result.replace(Err(super::FetchFailure::Retired)) {
                         discard.push(body);
                     }
                 }
@@ -142,12 +153,16 @@ impl Pending {
     }
 
     pub(super) fn reserve(&self, id: FetchId) {
-        self.lock().rows.fetch.insert(id.0, None);
+        self.lock().rows.fetch.insert(id.0, Row::default());
     }
 
     #[cfg(test)]
     pub(super) fn ready(&self, id: FetchId) -> bool {
-        matches!(self.lock().rows.fetch.get(&id.0), Some(Some(_)))
+        self.lock()
+            .rows
+            .fetch
+            .get(&id.0)
+            .is_some_and(|r| r.result.is_some())
     }
 
     #[cfg(test)]
@@ -156,7 +171,7 @@ impl Pending {
     }
 
     fn take(&self, id: FetchId) -> Option<Value> {
-        self.lock().rows.fetch.remove(&id.0).flatten()
+        self.lock().rows.fetch.remove(&id.0)?.result
     }
 }
 
@@ -164,15 +179,16 @@ impl Pending {
 /// unvisited notices ahead of any arrivals collected by the callback.
 struct FetchBatch<'a> {
     handle: &'a NetworkHandle,
-    remaining: std::vec::IntoIter<FetchId>,
+    remaining: std::vec::IntoIter<Notice>,
 }
 
 impl Drop for FetchBatch<'_> {
     fn drop(&mut self) {
         if self.remaining.len() != 0 {
             let mut queue = self.handle.buffered.borrow_mut();
-            for id in self.remaining.by_ref().rev() {
-                queue.push_front(Notice::Fetch(id));
+            self.handle.pending.mark(self.remaining.as_slice(), false);
+            for notice in self.remaining.by_ref().rev() {
+                queue.push_front(notice);
             }
         }
     }
@@ -198,8 +214,13 @@ impl NetworkHandle {
     pub fn replace_delivery(&self, old: FetchId, next: &Self) -> FetchId {
         let retired = self.retirement().retired()
             || matches!(
-                self.pending.lock().rows.fetch.get(&old.0),
-                Some(Some(Err(super::FetchFailure::Retired)))
+                self.pending
+                    .lock()
+                    .rows
+                    .fetch
+                    .get(&old.0)
+                    .and_then(|r| r.result.as_ref()),
+                Some(Err(super::FetchFailure::Retired))
             );
         let _ = self.cancel_fetch(old);
         let failure = if retired {
@@ -226,7 +247,13 @@ impl NetworkHandle {
             let _ = outbox::flush(self.stage_local(id, value));
             return;
         }
-        self.pending.lock().rows.fetch.insert(id.0, Some(value));
+        self.pending.lock().rows.fetch.insert(
+            id.0,
+            Row {
+                result: Some(value),
+                upload: None,
+            },
+        );
         self.buffered.borrow_mut().push_back(Notice::Fetch(id));
     }
 
@@ -264,6 +291,10 @@ impl NetworkHandle {
                 .pending
                 .take(id)
                 .map(|r| NetworkToRenderer::FetchResponse(id, self.checked_result(r))),
+            Notice::Upload(id) => {
+                self.pending.take_upload(id);
+                None
+            }
             Notice::Event(event) => Some(event),
             Notice::Stream(position) => {
                 let event = self.pending.lock().rows.streams.take(position)?;
@@ -290,27 +321,47 @@ impl NetworkHandle {
         &self,
         mut visit: impl FnMut(FetchId, Result<Response, super::FetchFailure>) -> bool,
     ) -> super::RealtimeBatch<'_> {
+        self.visit_fetch_updates(|id, update| match update {
+            FetchUpdate::Upload(_) => true,
+            FetchUpdate::Response(value) => visit(id, value),
+        })
+    }
+
+    /// Like [`Self::visit_fetches`], including coalesced body progress before the reply.
+    pub fn visit_fetch_updates(
+        &self,
+        mut visit: impl FnMut(FetchId, FetchUpdate) -> bool,
+    ) -> super::RealtimeBatch<'_> {
         self.collect_arrivals();
-        let mut batch = Vec::new();
-        self.buffered.borrow_mut().retain(|notice| {
-            if let Notice::Fetch(id) = notice {
-                batch.push(*id);
-                false
-            } else {
-                true
-            }
-        });
+        let batch = self.partition_notices(false);
+        self.pending.mark(&batch, true);
         let realtime = self.realtime_batch();
         let mut guard = FetchBatch {
             handle: self,
             remaining: batch.into_iter(),
         };
         let mut active = true;
-        for id in guard.remaining.by_ref() {
-            if let Some(value) = self.pending.take(id) {
-                if active {
-                    active = visit(id, self.checked_result(value));
+        for notice in guard.remaining.by_ref() {
+            let (id, update) = match notice {
+                Notice::Upload(id) => {
+                    let Some(progress) = self.pending.take_upload(id) else {
+                        continue;
+                    };
+                    if self.retirement().retired() {
+                        continue;
+                    }
+                    (id, FetchUpdate::Upload(progress))
                 }
+                Notice::Fetch(id) => {
+                    let Some(result) = self.pending.take(id) else {
+                        continue;
+                    };
+                    (id, FetchUpdate::Response(self.checked_result(result)))
+                }
+                Notice::Event(_) | Notice::Stream(_) => unreachable!("fetch batch"),
+            };
+            if active {
+                active = visit(id, update);
             }
         }
         realtime
@@ -325,7 +376,13 @@ impl NetworkHandle {
         for event in events.into_iter().rev() {
             let notice = match event {
                 NetworkToRenderer::FetchResponse(id, result) => {
-                    self.pending.lock().rows.fetch.insert(id.0, Some(result));
+                    self.pending.lock().rows.fetch.insert(
+                        id.0,
+                        Row {
+                            result: Some(result),
+                            upload: None,
+                        },
+                    );
                     Notice::Fetch(id)
                 }
                 other => Notice::Event(other),
