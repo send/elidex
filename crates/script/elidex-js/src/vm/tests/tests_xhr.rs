@@ -811,3 +811,70 @@ fn xhr_handle_replacement_fails_active_send() {
         assert!(vm.inner.xhr.routes_empty());
     }
 }
+
+#[test]
+#[allow(unsafe_code)]
+fn xhr_delivers_once_after_window_rebind() {
+    use super::super::{test_helpers::bind_vm, value::JsValue};
+    use elidex_ecs::EcsDom;
+    use elidex_script_session::SessionCore;
+
+    for (received, replace) in [(false, false), (true, false), (true, true)] {
+        let mut session = SessionCore::new();
+        let mut dom = EcsDom::new();
+        let document = dom.create_document_root();
+        let mut vm = fixture();
+        // SAFETY: the session and DOM outlive both bindings and are only
+        // accessed through the VM until unbind.
+        unsafe { bind_vm(&mut vm, &mut session, &mut dom, document) };
+        vm.eval(
+            r#"
+            globalThis.events = "";
+            var x = new XMLHttpRequest();
+            x.open("GET", "/resource");
+            x.onprogress = () => events += "p";
+            x.onload = () => events += "load";
+            x.onerror = () => events += "error";
+            x.onloadend = () => events += "end";
+            x.send();
+            "#,
+        )
+        .unwrap();
+        if received {
+            vm.tick_network();
+            assert!(!vm.inner.pending_tasks.is_empty());
+        }
+        vm.unbind();
+        if replace {
+            vm.install_network_handle(std::rc::Rc::new(
+                elidex_net::broker::NetworkHandle::mock_with_responses(vec![]),
+            ));
+        }
+        vm.inner.collect_garbage();
+        vm.tick_network();
+        vm.inner.deliver_arrivals();
+        vm.inner.settle_tasks_and_reactions();
+        // Read without eval, which would run a checkpoint.
+        let empty = vm.inner.strings.intern("");
+        assert_eq!(vm.get_global("events"), Some(JsValue::String(empty)));
+        if received {
+            assert!(!vm.inner.pending_tasks.is_empty());
+        } else {
+            assert!(vm.has_deliveries());
+        }
+        // SAFETY: same live session and DOM as above.
+        unsafe { bind_vm(&mut vm, &mut session, &mut dom, document) };
+        vm.inner.deliver_arrivals();
+        finish(&mut vm);
+        let expected = if replace {
+            "events === 'errorend' && x.status === 0"
+        } else {
+            "/^p+loadend$/.test(events) && x.status === 200"
+        };
+        assert!(eval_bool(&mut vm, expected));
+        vm.inner.deliver_arrivals();
+        assert!(eval_bool(&mut vm, expected));
+        assert!(vm.inner.xhr.routes_empty());
+        vm.unbind();
+    }
+}
