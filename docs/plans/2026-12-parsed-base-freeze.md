@@ -64,7 +64,7 @@ The `href` comes from the page and goes to the same URL parser as before, with a
 | `initialize_base_url_for_document`, which the bind calls, touches no `BaseFrozenUrl` that is there: it freezes the ones without a value and derives `DocumentBaseUrl`. Its rustdoc says so today | the same file |
 | the Insert arm of `BaseUrlMaintainer::handle` still writes always: an inserted element is a new candidate | the same file |
 | the AttributeChange arm returns if the name is not `href` | the same file |
-| `recompute_document_base`, which the arms of `BaseUrlMaintainer::handle` call after a change of the tree or of an `href`, freezes every other `base` with a `BaseFrozenUrl` again against `fallback_base_url`. That is the value they have, except for one that was the first (D7). It leaves a `DOMParser` document alone: its URL never changes, so no value of it is out of date | the same file |
+| `recompute_document_base`, which the arms of `BaseUrlMaintainer::handle` call after a change of the tree or of an `href`, freezes the `base` with the value of the parse again against `fallback_base_url` if it is the first no more (D7). The marker component `BaseFrozenAtParse` (NEW) is on that element; `freeze_parsed_base` puts it there and every other write of a frozen base URL takes it away. The others have that value already, so none of them is written | the same file |
 | the two calls of §1 | `loader.rs`, `pipeline.rs` |
 
 - *Is base allowed for Document?* is called in `compute_frozen_url`, which every write goes through, after the parse and the test of the scheme. PR e-min gives it the policies.
