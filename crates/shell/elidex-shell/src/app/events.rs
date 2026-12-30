@@ -1,6 +1,6 @@
 //! Mouse and keyboard event handling.
 
-use elidex_ecs::{Entity, TagType, MAX_ANCESTOR_DEPTH};
+use elidex_ecs::{ElementNameQuery, Entity, MAX_ANCESTOR_DEPTH};
 use elidex_plugin::{EventPayload, KeyboardEventInit, MouseEventInit};
 use elidex_script_session::DispatchEvent;
 
@@ -209,8 +209,8 @@ pub(crate) fn find_link_ancestor(dom: &elidex_ecs::EcsDom, entity: Entity) -> Op
     find_link_ancestor_with_target(dom, entity).map(|(href, _)| href)
 }
 
-/// Find the nearest `<a href="...">` ancestor, returning both the `href` and
-/// the optional `target` attribute value.
+/// Find the nearest `<a href="...">` ancestor of HTML or SVG, returning both the
+/// `href` and the optional `target` attribute value.
 ///
 /// Returns `Some((href, target))` where `target` is `None` when not specified.
 pub(crate) fn find_link_ancestor_with_target(
@@ -223,12 +223,11 @@ pub(crate) fn find_link_ancestor_with_target(
         if depth > MAX_ANCESTOR_DEPTH {
             break;
         }
-        if let Ok(tag) = dom.world().get::<&TagType>(e) {
-            if tag.0 == "a" {
-                if let Some(href) = dom.href_reference(e).filter(|href| !href.is_empty()) {
-                    let target = dom.get_attribute(e, "target");
-                    return Some((href.to_scalar().into_owned(), target));
-                }
+        let is = |query| dom.matches_element_name(e, query);
+        if is(ElementNameQuery::Html("a")) || is(ElementNameQuery::Svg("a")) {
+            if let Some(href) = dom.href_reference(e).filter(|href| !href.is_empty()) {
+                let target = dom.get_attribute(e, "target");
+                return Some((href.to_scalar().into_owned(), target));
             }
         }
         current = dom.get_parent(e);
@@ -260,6 +259,14 @@ mod tests {
                 assert_eq!(found.as_deref(), expected, "{html}");
             }
         }
+    }
+
+    #[test]
+    fn an_element_named_a_of_mathml_is_no_link() {
+        let html = "<a href=outer><math><a href=inner><mi></mi></a></math></a>";
+        let dom = elidex_html_parser::parse_progressive_str(html).dom;
+        let inner = dom.query_by_tag("mi")[0];
+        assert_eq!(find_link_ancestor(&dom, inner).as_deref(), Some("outer"));
     }
 
     #[test]

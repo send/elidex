@@ -32,7 +32,7 @@
 //! The blur's verdict is computed in one place, [`take_change_on_blur`]; every
 //! focus sink calls it and only dispatches `change`.
 
-use elidex_ecs::{EcsDom, Entity};
+use elidex_ecs::{EcsDom, ElementNameQuery, Entity};
 
 use crate::{FormControlKind, FormControlState};
 
@@ -83,9 +83,8 @@ pub fn record_focus_snapshot(dom: &mut EcsDom, entity: Entity) {
         let Ok(fcs) = dom.world().get::<&FormControlState>(entity) else {
             return;
         };
-        if !(dom.is_html_namespace(entity)
-            && (dom.has_tag(entity, "input") || dom.has_tag(entity, "textarea")))
-        {
+        let is = |name| dom.matches_element_name(entity, ElementNameQuery::Html(name));
+        if !is("input") && !is("textarea") {
             return;
         }
         fcs.api_value()
