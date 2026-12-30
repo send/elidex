@@ -224,8 +224,7 @@ mod tests {
         finish_sequence(&mut m, id, 0);
     }
 
-    #[test]
-    fn nested_end_and_response_wait_for_first_progress() {
+    fn pending_end_and_response() -> (Machine, u64) {
         let (mut m, id) = start(b"ab");
         let input = UploadInput {
             sent: 1,
@@ -246,6 +245,22 @@ mod tests {
         assert!(m.begin_upload(id, last).is_none());
         assert!(m.defer_response(id));
         assert!(m.resume(c).take().is_none());
+        (m, id)
+    }
+
+    #[test]
+    fn rejecting_pending_progress_still_delivers_the_response_once() {
+        let (mut m, id) = pending_end_and_response();
+        assert!(matches!(
+            m.finish_upload_input(id, false),
+            UploadNext::Response
+        ));
+        assert!(matches!(m.finish_upload_input(id, false), UploadNext::Idle));
+    }
+
+    #[test]
+    fn nested_end_and_response_wait_for_first_progress() {
+        let (mut m, id) = pending_end_and_response();
         let UploadNext::Progress(next) = m.finish_upload_input(id, true) else {
             panic!()
         };
