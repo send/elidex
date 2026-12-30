@@ -227,6 +227,10 @@ fn element_name_queries_separate_html_expanded_and_local_matches() {
     assert!(!dom.matches_element_name(upper, Html("base")));
 
     let text = dom.create_text_ownerless_fixture("a");
+    // Give the non-element a matching tag so only the node kind rules it out.
+    dom.world_mut()
+        .insert_one(text, crate::TagType("a".into()))
+        .unwrap();
     for query in [Html("a"), Expanded(Namespace::Html, "a"), Local("a")] {
         assert!(!dom.matches_element_name(text, query));
     }
