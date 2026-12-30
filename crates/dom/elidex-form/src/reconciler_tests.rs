@@ -760,7 +760,7 @@ fn multiple_toggle_does_not_resanitize_non_email() {
     });
 }
 
-// -- Slice 0b: `checked` arm (default-checkedness only) --------------
+// -- the `checked` attribute --------------
 
 #[test]
 fn checked_arm_sets_and_clears_default_checked() {
@@ -792,33 +792,20 @@ fn checked_arm_reset_restores_default_checked() {
 }
 
 #[test]
-fn checked_arm_does_not_touch_live_checked() {
-    // Non-regression / Slice-4 deferral guard: arm A maintains ONLY
-    // `default_checked`.  Live checkedness (`FCS.checked`) is gated on the
-    // unmodeled dirty checkedness flag (HTML §4.10.5
-    // `#concept-input-checked-dirty-flag` → Slice 4), so the arm must NOT
-    // touch it.  Seed a user-toggled live `checked = true`, then flip the
-    // content attribute both ways: live `checked` stays `true` while
-    // `default_checked` tracks the attribute.  A future Slice-4 change that
-    // starts writing live checkedness from the arm trips the removal branch
-    // (a spurious `checked = is_some()` would clobber it to false).
+fn checked_attribute_moves_the_checkedness_until_it_is_dirty() {
+    // HTML §4.10.5 attribute change steps 2.
     let (mut dom, e) = setup("input", &[("type", "checkbox")]);
-    {
-        let mut state = dom.world_mut().get::<&mut FormControlState>(e).unwrap();
-        state.checked = true; // user-toggled live checkedness
-    }
     assert!(dom.set_attribute(e, "checked", "").did_set);
-    with_fcs(&dom, e, |s| {
-        assert!(s.default_checked, "default half tracks the attribute");
-        assert!(s.checked, "live checkedness untouched (Slice-4 deferral)");
-    });
+    with_fcs(&dom, e, |s| assert!(s.checked));
+    dom.remove_attribute(e, "checked");
+    with_fcs(&dom, e, |s| assert!(!s.checked));
+
+    crate::set_dirty_checkedness(&mut dom, e, true);
+    assert!(dom.set_attribute(e, "checked", "").did_set);
     dom.remove_attribute(e, "checked");
     with_fcs(&dom, e, |s| {
-        assert!(!s.default_checked, "default half cleared on removal");
-        assert!(
-            s.checked,
-            "live checkedness STILL untouched by removal (would clobber to false if the arm wrote it)"
-        );
+        assert!(s.checked);
+        assert!(!s.default_checked);
     });
 }
 

@@ -92,13 +92,14 @@ fn cloned_source(dom: &EcsDom, e: Entity) -> Option<Entity> {
 /// never-materialized control whose only state is its attribute default, which
 /// the reconciler re-derives identically on the clone.
 fn copy_form_state(dom: &mut EcsDom, source: Entity, dst: Entity) {
-    let Some((kind, value, dirty_value, checked, indeterminate)) =
+    let Some((kind, value, dirty_value, checked, dirty_checkedness, indeterminate)) =
         dom.world().get::<&FormControlState>(source).ok().map(|s| {
             (
                 s.kind,
                 s.value.clone(),
                 s.dirty_value,
                 s.checked,
+                s.dirty_checkedness,
                 s.indeterminate,
             )
         })
@@ -140,14 +141,13 @@ fn copy_form_state(dom: &mut EcsDom, source: Entity, dst: Entity) {
             return;
         };
         // §4.10.11 textarea cloning steps: raw value + dirty value flag.
-        // §4.10.5 input cloning steps: + checkedness + indeterminateness. (The
-        // dirty *checkedness* flag is unmodeled in `FormControlState` — deferred,
-        // `#11-input-dirty-checkedness-flag`; a cloned control's observable
-        // value / checkedness / indeterminateness are correct regardless.)
+        // §4.10.5 input cloning steps: + checkedness + dirty checkedness flag
+        // + indeterminateness.
         d.value = value;
         d.dirty_value = dirty_value;
         if kind != FormControlKind::TextArea {
             d.checked = checked;
+            d.dirty_checkedness = dirty_checkedness;
             d.indeterminate = indeterminate;
         }
         d.update_char_count();

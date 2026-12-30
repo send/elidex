@@ -409,6 +409,9 @@ pub struct FormControlState {
     pub dirty_value: bool,
     /// Default checked state (for form reset).
     pub default_checked: bool,
+    /// The dirty checkedness flag (HTML §4.10.5): a script or the user has set
+    /// the checkedness, so the `checked` attribute no longer does.
+    pub dirty_checkedness: bool,
     /// Whether the control is required.
     pub required: bool,
     /// Minimum length constraint (`minlength` attribute).
@@ -486,6 +489,7 @@ impl Default for FormControlState {
             default_value: elidex_plugin::DomString::default(),
             dirty_value: false,
             default_checked: false,
+            dirty_checkedness: false,
             required: false,
             minlength: None,
             maxlength: None,
@@ -672,15 +676,13 @@ impl FormControlState {
 
     /// Reset to default value (form reset behavior).
     ///
-    /// Restores `default_value` and the default checkedness, and clears the
-    /// dirty flag.
+    /// Restores `default_value` and the default checkedness, and clears both
+    /// dirty flags.
     ///
     /// HTML §4.10.5 resets an input's value and checkedness from its
     /// attributes, clears the file list and runs any value sanitization.
-    /// It clears user validity (`#11-focus-change-user-validity`) and
-    /// both dirty flags. Only the dirty value flag is modeled here
-    /// (`#11-input-dirty-checkedness-flag`). Reset leaves indeterminateness
-    /// unchanged.
+    /// It also clears user validity (`#11-focus-change-user-validity`).
+    /// Reset leaves indeterminateness unchanged.
     ///
     /// `settle_value` sanitizes the value and snaps the stored cursor and
     /// selection byte offsets to character boundaries, preserving direction.
@@ -697,6 +699,7 @@ impl FormControlState {
         }
         self.dirty_value = false;
         self.checked = self.default_checked;
+        self.dirty_checkedness = false;
         self.settle_value();
     }
 

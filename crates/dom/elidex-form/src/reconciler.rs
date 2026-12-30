@@ -22,7 +22,7 @@
 
 use elidex_ecs::{CreationCause, EcsDom, Entity, MutationEvent, TagType};
 
-use crate::checkedness::uncheck_other_members;
+use crate::checkedness::{checked_attribute_changed, uncheck_other_members};
 use crate::value_mode::apply_type_change_value_migration;
 use crate::{create_form_control_state, parse_positive_with_fallback, sanitize_for_type_change};
 use crate::{FormControlKind, FormControlState};
@@ -174,6 +174,10 @@ fn handle_attribute_change(
         reconcile_type_change(dom, node, new_value);
         return;
     }
+    if name == "checked" {
+        checked_attribute_changed(dom, node, new_value.is_some());
+        return;
+    }
 
     let Ok(mut fcs) = dom.world().get::<&mut FormControlState>(node) else {
         return;
@@ -267,12 +271,6 @@ fn handle_attribute_change(
         "readonly" => fcs.readonly = new_value.is_some(),
         "autofocus" => fcs.autofocus = new_value.is_some(),
 
-        // HTML §4.10.5 `#attr-input-checked` / `#concept-input-checked-dirty-flag`.
-        // The `checked` content attribute gives the DEFAULT checkedness; setting
-        // LIVE checkedness is gated on the (unmodeled → Slice 4) dirty checkedness
-        // flag, so 0b maintains only the default half — the half `reset_value`
-        // (elidex-form-core) consumes.
-        "checked" => fcs.default_checked = new_value.is_some(),
         "multiple" => {
             fcs.multiple = new_value.is_some();
             // HTML §4.10.5.1.5 (Email state): "When the multiple attribute

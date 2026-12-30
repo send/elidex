@@ -14,6 +14,31 @@ pub fn set_checkedness(dom: &mut EcsDom, entity: Entity, checked: bool) {
     }
 }
 
+/// Set the checkedness of `entity` as a script or the user does: from now on the
+/// `checked` attribute does not change it (HTML §4.10.5 dirty checkedness flag).
+pub fn set_dirty_checkedness(dom: &mut EcsDom, entity: Entity, checked: bool) {
+    if let Ok(mut fcs) = dom.world_mut().get::<&mut FormControlState>(entity) {
+        fcs.dirty_checkedness = true;
+    }
+    set_checkedness(dom, entity, checked);
+}
+
+/// The `checked` attribute of `entity` was added, set or removed (HTML §4.10.5
+/// attribute change steps 2): without a dirty checkedness, its addition checks the
+/// input and its removal unchecks it.
+pub(crate) fn checked_attribute_changed(dom: &mut EcsDom, entity: Entity, present: bool) {
+    let follows = {
+        let Ok(mut fcs) = dom.world_mut().get::<&mut FormControlState>(entity) else {
+            return;
+        };
+        let was_present = std::mem::replace(&mut fcs.default_checked, present);
+        was_present != present && !fcs.dirty_checkedness
+    };
+    if follows {
+        set_checkedness(dom, entity, present);
+    }
+}
+
 /// If `entity` is a checked radio button, set the checkedness of the other
 /// members of its group to false (HTML §4.10.5.1.16).
 pub(crate) fn uncheck_other_members(dom: &mut EcsDom, entity: Entity) {

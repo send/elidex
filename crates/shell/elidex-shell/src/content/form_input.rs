@@ -23,7 +23,7 @@ pub(super) fn toggle_checkbox_if_needed(dom: &mut elidex_ecs::EcsDom, entity: En
     let Some(checked) = checked else {
         return false;
     };
-    elidex_form::set_checkedness(dom, entity, !checked);
+    elidex_form::set_dirty_checkedness(dom, entity, !checked);
     true
 }
 

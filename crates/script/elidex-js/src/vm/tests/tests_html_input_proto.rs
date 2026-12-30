@@ -154,17 +154,13 @@ fn input_default_value_deletion_equivalence() {
 
 #[test]
 fn input_default_checked_reset_restores_checked() {
-    // Slice 0b end-to-end (mirror deletion + arm A): `defaultChecked = true`
-    // sets the `checked` content attribute (retained `attr_set`), which the NEW
-    // reconciler `checked` arm reflects into `default_checked`.  Live
-    // checkedness stays `false` (the arm does not write it — Slice-4
-    // dirty-checkedness-flag deferral), and `form.reset()` restores `checked`
-    // from `default_checked`.  Before 0b, `setAttribute("checked")` never
-    // updated `default_checked`, so reset restored a stale (false) checkedness.
+    // `defaultChecked` sets the `checked` content attribute. After the script has
+    // set `checked`, only `form.reset()` brings the default back.
     let out = run("var f = document.createElement('form'); \
          var i = document.createElement('input'); \
          i.type = 'checkbox'; \
          f.appendChild(i); \
+         i.checked = false; \
          i.defaultChecked = true; \
          var before = '' + i.checked; \
          f.reset(); \

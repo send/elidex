@@ -179,3 +179,29 @@ fn a_control_that_another_form_owns_does_not_stop_the_form() {
          [inner.validity.valueMissing, a.checkValidity()].join();");
     assert_eq!(out, "true,true");
 }
+
+// HTML §4.10.5 attribute change steps 2 and the cloning steps: the `checked`
+// attribute moves the checkedness until a script or the user has set it.
+#[test]
+fn the_checked_attribute_counts_until_the_checkedness_is_dirty() {
+    let out = run("var form = document.createElement('form'); \
+         function radio() { \
+             var r = document.createElement('input'); \
+             r.type = 'radio'; r.name = 'g'; form.appendChild(r); return r; \
+         } \
+         var a = radio(), b = radio(), out = []; \
+         a.required = true; \
+         b.setAttribute('checked', ''); \
+         out.push(b.checked, form.checkValidity()); \
+         b.removeAttribute('checked'); \
+         out.push(b.checked, form.checkValidity()); \
+         b.checked = true; \
+         var copy = b.cloneNode(); \
+         [b, copy].forEach(function (r) { \
+             r.setAttribute('checked', ''); r.removeAttribute('checked'); \
+             out.push(r.checked); \
+         }); \
+         form.reset(); b.setAttribute('checked', ''); out.push(b.checked); \
+         out.join();");
+    assert_eq!(out, "true,true,false,false,true,true,true");
+}

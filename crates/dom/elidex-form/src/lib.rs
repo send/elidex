@@ -47,7 +47,7 @@ pub use elidex_form_core::{
     ValueMode, ValueSetAction, MAX_PATTERN_LENGTH,
 };
 
-pub use checkedness::set_checkedness;
+pub use checkedness::{set_checkedness, set_dirty_checkedness};
 pub use elidex_form_core::{
     ensure_label_index, find_label_target, is_label, is_labelable_element, resolve_label_for,
 };

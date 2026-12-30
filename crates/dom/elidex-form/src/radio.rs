@@ -2,7 +2,7 @@
 
 use elidex_ecs::{EcsDom, Entity};
 
-use crate::{find_radio_group_scoped, set_checkedness, FormControlKind, FormControlState};
+use crate::{find_radio_group_scoped, set_dirty_checkedness, FormControlKind, FormControlState};
 
 /// Toggle a radio button: uncheck all others in the same name group, check this one.
 ///
@@ -27,7 +27,7 @@ pub fn toggle_radio(dom: &mut EcsDom, entity: Entity) -> bool {
         return false;
     }
 
-    set_checkedness(dom, entity, true);
+    set_dirty_checkedness(dom, entity, true);
     true
 }
 
