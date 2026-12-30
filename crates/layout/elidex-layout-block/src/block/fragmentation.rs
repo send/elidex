@@ -68,11 +68,11 @@ pub fn is_avoid_break_value(value: BreakValue, frag_type: FragmentationType) -> 
 /// Replaced elements, elements with `overflow != visible`, and transformed
 /// elements are monolithic.
 #[must_use]
-pub fn is_monolithic(style: &ComputedStyle, has_intrinsic: bool) -> bool {
+pub fn is_monolithic(style: &ComputedStyle, has_intrinsic: bool, transformable: bool) -> bool {
     has_intrinsic
         || style.overflow_x != Overflow::Visible
         || style.overflow_y != Overflow::Visible
-        || style.has_transform
+        || (transformable && style.has_transform)
 }
 
 // ---------------------------------------------------------------------------
@@ -266,8 +266,8 @@ mod tests {
     #[test]
     fn monolithic_replaced() {
         let style = ComputedStyle::default();
-        assert!(is_monolithic(&style, true));
-        assert!(!is_monolithic(&style, false));
+        assert!(is_monolithic(&style, true, true));
+        assert!(!is_monolithic(&style, false, true));
     }
 
     #[test]
@@ -276,13 +276,13 @@ mod tests {
             overflow_x: Overflow::Hidden,
             ..ComputedStyle::default()
         };
-        assert!(is_monolithic(&style, false));
+        assert!(is_monolithic(&style, false, true));
 
         let style2 = ComputedStyle {
             overflow_y: Overflow::Scroll,
             ..ComputedStyle::default()
         };
-        assert!(is_monolithic(&style2, false));
+        assert!(is_monolithic(&style2, false, true));
     }
 
     #[test]
@@ -291,7 +291,8 @@ mod tests {
             has_transform: true,
             ..ComputedStyle::default()
         };
-        assert!(is_monolithic(&style, false));
+        assert!(is_monolithic(&style, false, true));
+        assert!(!is_monolithic(&style, false, false));
     }
 
     #[test]

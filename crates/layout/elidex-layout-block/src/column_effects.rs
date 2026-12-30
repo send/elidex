@@ -94,6 +94,14 @@ pub struct FragmentEffects {
 }
 
 impl FragmentEffects {
+    fn identity() -> Self {
+        Self {
+            matrix: Some(elidex_plugin::transform_math::IDENTITY),
+            perspective: Perspective::default(),
+            clip: None,
+        }
+    }
+
     fn new(style: &ComputedStyle, border_box: Rect, outer: &Perspective) -> Self {
         Self {
             matrix: compute_element_transform(style, &border_box, outer),
@@ -135,13 +143,18 @@ impl BoxEffects {
             .boxes
             .last()
             .filter(|_| perspective.distance.is_some());
+        let transformable = crate::helpers::transformable_box(dom, entity, style);
         let is_sliced = style.box_decoration_break == BoxDecorationBreak::Slice;
         let sliced = is_sliced.then(|| fragment_flow(dom, style, fragments));
         let of_fragment = |(i, node): (usize, &&FragmentNode)| {
             let perspective =
                 parent.map_or(*perspective, |p| p.at(Some(node.fragmentainer)).perspective);
             let clip = overflow_clip(style, slice::padding_box(fragments, i, sliced));
-            let effects = FragmentEffects::new(style, node.border_box(), &perspective);
+            let effects = if transformable {
+                FragmentEffects::new(style, node.border_box(), &perspective)
+            } else {
+                FragmentEffects::identity()
+            };
             FragmentEffects { clip, ..effects }
         };
         Self {
@@ -156,28 +169,22 @@ impl BoxEffects {
     ///
     /// It is here because a block-level box inside an inline box stays in the line: its text
     /// can be in another column than its box, and its own transform and clip go with the text.
-    /// A plain inline box should have neither (css-transforms-1 #transformable-element excludes
-    /// "non-replaced inline boxes" from the transformable elements, and css-overflow-3 §3.1
-    /// applies `overflow` to block, flex and grid containers), but the painter and hit testing
-    /// do not ask for the `display`, here as for any other box.
+    /// Pass the border box and style only for transformable boxes (CSS Transforms 1
+    /// #transformable-element). The clip is attached separately.
     #[must_use]
     pub fn open(
         entity: Entity,
         box_and_style: Option<(Rect, &ComputedStyle)>,
         perspective: &Perspective,
     ) -> Self {
-        let none = FragmentEffects {
-            matrix: Some(elidex_plugin::transform_math::IDENTITY),
-            perspective: Perspective::default(),
-            clip: None,
-        };
         Self {
             entity,
             container: None,
             first_column: 0,
-            fragments: vec![box_and_style.map_or(none, |(border_box, style)| {
-                FragmentEffects::new(style, border_box, perspective)
-            })],
+            fragments: vec![box_and_style
+                .map_or_else(FragmentEffects::identity, |(border_box, style)| {
+                    FragmentEffects::new(style, border_box, perspective)
+                })],
         }
     }
 

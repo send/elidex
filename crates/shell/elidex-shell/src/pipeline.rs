@@ -378,7 +378,13 @@ impl PipelineResult {
         flush_with_ce_reactions(runtime, session, dom, document);
 
         // Dispatch lifecycle events.
-        dispatch_lifecycle_events(runtime, session, dom, document);
+        dispatch_lifecycle_events(
+            runtime,
+            session,
+            dom,
+            document,
+            std::mem::take(&mut self.stylesheet_completions),
+        );
         flush_with_ce_reactions(runtime, session, dom, document);
 
         // Initial scripts can edit the live sheets before the first frame.
@@ -536,6 +542,7 @@ pub fn build_pipeline_interactive(html: &str, css: &str) -> PipelineResult {
 
     let mut result = PipelineResult {
         retry_source: None,
+        stylesheet_completions: Vec::new(),
         pending_initial_scripts: Some(scripts),
         generation,
         display_list: Arc::default(),
@@ -642,6 +649,7 @@ pub(crate) fn build_pipeline_interactive_with_network(
 
     let mut result = PipelineResult {
         retry_source: None,
+        stylesheet_completions: Vec::new(),
         pending_initial_scripts: Some(scripts),
         generation,
         display_list: Arc::default(),
@@ -752,6 +760,7 @@ pub(crate) fn build_pipeline_interactive_shared(
 
     let mut result = PipelineResult {
         retry_source: None,
+        stylesheet_completions: Vec::new(),
         pending_initial_scripts: Some(scripts),
         generation,
         display_list: Arc::default(),
@@ -825,6 +834,7 @@ pub(crate) fn build_pipeline_from_loaded_for_activation(
         mut dom,
         document,
         scripts,
+        stylesheet_completions,
         url,
         redirected,
         manifest_url: _, // Handled by content thread → IPC → browser thread.
@@ -858,6 +868,7 @@ pub(crate) fn build_pipeline_from_loaded_for_activation(
 
     let mut result = PipelineResult {
         retry_source: None,
+        stylesheet_completions,
         pending_initial_scripts: Some(scripts),
         generation,
         display_list: Arc::default(),
