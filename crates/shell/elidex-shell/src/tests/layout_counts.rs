@@ -191,3 +191,24 @@ fn generated_text_in_an_empty_element_is_said() {
         let _ = build_pipeline_interactive(html, css);
     }
 }
+
+#[test]
+fn generated_text_is_said_by_its_box() {
+    let _off = check_off();
+    for (said, style) in [
+        ("inline 1 (2)", ""),
+        ("inline 1 (2)", "position: relative"),
+        ("inline-block 1 (2)", "display: inline-block"),
+        ("inline-block 1 (2)", "display: inline-flex"),
+        ("block 1 (2)", "display: block"),
+        ("block 1 (2)", "display: flex"),
+        ("float 1 (2)", "float: left"),
+        ("absolute 1 (2)", "position: absolute; float: left"),
+        ("absolute 1 (2)", "position: fixed"),
+        ("0", "display: none"),
+    ] {
+        eprintln!("BOX {said}");
+        let css = format!("p::after {{ content: 'a b'; {style} }}");
+        let _ = build_pipeline_interactive("<p>text</p>", &css);
+    }
+}

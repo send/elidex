@@ -722,6 +722,53 @@ fn in_hidden(dom: &EcsDom, node: Entity) -> bool {
         .any(|node| is_hidden(dom, node))
 }
 
+/// How many `::before` and `::after` have text, by the box that they make, with the
+/// characters. Out of flow comes first, then a float, then the computed `display`. For
+/// measurement.
+fn generated_text_by_box(dom: &EcsDom) -> String {
+    let names = [
+        "inline",
+        "inline-block",
+        "block",
+        "float",
+        "absolute or fixed",
+    ];
+    let mut counts = [(0_usize, 0_usize); 5];
+    for (entity, _, style, text) in &mut dom.world().query::<(
+        Entity,
+        &elidex_ecs::PseudoElementMarker,
+        &ComputedStyle,
+        &elidex_ecs::TextContent,
+    )>() {
+        let units = visible_units(&text.0);
+        if units == 0 || style.display == Display::None || in_hidden(dom, entity) {
+            continue;
+        }
+        let at = if matches!(style.position, Position::Absolute | Position::Fixed) {
+            4
+        } else if style.float != elidex_plugin::Float::None {
+            3
+        } else {
+            match style.display {
+                Display::Inline | Display::Contents => 0,
+                Display::InlineBlock
+                | Display::InlineFlex
+                | Display::InlineGrid
+                | Display::InlineTable => 1,
+                _ => 2,
+            }
+        };
+        counts[at].0 += 1;
+        counts[at].1 += units;
+    }
+    let parts = names.iter().zip(counts);
+    let parts = parts.map(|(name, (boxes, units))| format!("{name} {boxes} ({units})"));
+    format!(
+        "generated text by box, boxes (characters): {}",
+        parts.collect::<Vec<_>>().join(", ")
+    )
+}
+
 /// How many `::before` and `::after` with text are in an element without a child of its own
 /// that is displayed, by their position, with the characters. An element whose children are
 /// only white space is counted apart. For measurement.
@@ -977,6 +1024,7 @@ impl LayoutEntry {
         elidex_plugin::tally::stage(&text_in_columns(dom));
         elidex_plugin::tally::stage(&inline_after_positioned(dom));
         elidex_plugin::tally::stage(&generated_text_in_empty(dom));
+        elidex_plugin::tally::stage(&generated_text_by_box(dom));
         // After the pass, when only the boxes it placed are left.
         let extent = content_extent(dom);
         let _ = dom
