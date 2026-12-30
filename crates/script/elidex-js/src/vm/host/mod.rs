@@ -249,6 +249,8 @@ pub(super) mod shadow_root_proto;
 mod slottable;
 #[cfg(feature = "engine")]
 mod svg_animated_string;
+#[cfg(all(feature = "engine", feature = "compat-webapi"))]
+pub(super) mod xhr;
 
 #[cfg(feature = "engine")]
 pub(crate) mod crypto_key;

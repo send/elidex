@@ -11,7 +11,7 @@ pub struct Timer {
 #[derive(Debug)]
 pub(super) struct Flight {
     pub(super) id: u64,
-    start: u64,
+    start: Option<u64>,
     revision: u64,
     reader: Option<Reader>,
     done: bool,
@@ -27,10 +27,11 @@ struct Reader {
 
 impl Flight {
     fn timer(&self, timeout: u32) -> Option<Timer> {
+        let start = self.start?;
         (timeout != 0 && !self.consumed && !self.done).then(|| Timer {
             id: self.id,
             revision: self.revision,
-            deadline: self.start.saturating_add(u64::from(timeout)),
+            deadline: start.saturating_add(u64::from(timeout)),
         })
     }
 }
@@ -51,12 +52,31 @@ impl Machine {
         Some(id)
     }
 
+    /// Only the current send can be failed by loss of its transport.
+    /// Older flights may still own independent Fetch completion tasks.
+    #[must_use]
+    pub fn active_controller(&self) -> Option<u64> {
+        self.controller.filter(|_| self.sending)
+    }
+
     /// Host bookkeeping after the last Fetch task, including done and
     /// any reader tasks. No XHR event or controller change is implied.
     pub fn release(&mut self, id: u64) {
         if let Some(i) = self.index(id) {
             self.flights.swap_remove(i);
         }
+    }
+
+    /// XHR §3.5.6 steps 11.10–12. The host reports the time after submission,
+    /// before any response, reader or timer task can run.
+    pub fn submitted(&mut self, id: u64, now: u64) -> Option<Timer> {
+        let index = self.index(id)?;
+        let flight = &mut self.flights[index];
+        if flight.start.is_some() {
+            return None;
+        }
+        flight.start = Some(now);
+        flight.timer(self.timeout)
     }
 
     pub fn timers(&self) -> impl Iterator<Item = Timer> + '_ {
@@ -140,7 +160,10 @@ impl Machine {
         if self.index(id).is_none() {
             return Step::idle();
         }
-        self.response = Some(response);
+        self.response = Some(crate::CurrentResponse {
+            metadata: response,
+            null_body,
+        });
         if let Some(step) = self.handle_errors(false) {
             return step;
         }
@@ -149,7 +172,7 @@ impl Machine {
     }
 
     fn total(&self) -> u64 {
-        self.response.as_ref().and_then(|r| r.length).unwrap_or(0)
+        self.response().and_then(|r| r.length).unwrap_or(0)
     }
 
     /// XHR §3.5.6 step 11.9.10. Only deliver after ReadBody.
@@ -212,7 +235,7 @@ impl Machine {
 
     /// Consume exactly one continuation after dispatch. End-of-body steps
     /// 7–11 do not retest the generation after the final progress event.
-    pub fn resume(&mut self, continuation: Continuation, now: u64) -> Step {
+    pub fn resume(&mut self, continuation: Continuation) -> Step {
         match continuation.0 {
             Next::Opened(true) => Step::event(Event::ReadyStateChange, Next::End),
             // XHR §3.5.6 step 11.6 checks state and send only. A nested
@@ -220,13 +243,12 @@ impl Machine {
             Next::Start(id, request) if self.state == State::Opened && self.sending => {
                 let f = Flight {
                     id,
-                    start: now,
+                    start: None,
                     revision: 0,
                     done: false,
                     consumed: false,
                     reader: None,
                 };
-                let timer = f.timer(self.timeout);
                 let amount = 1;
                 #[cfg(test)]
                 let amount = self.reservation_override.unwrap_or(amount);
@@ -236,7 +258,7 @@ impl Machine {
                 }
                 self.controller = Some(id);
                 self.flights.push(f);
-                Step::new(Action::Start { id, request, timer }, Next::End)
+                Step::new(Action::Start { id, request }, Next::End)
             }
             Next::CapacityFailure => {
                 self.clear_response();
@@ -254,9 +276,12 @@ impl Machine {
                 let Some(i) = self.index(id) else {
                     return Step::idle();
                 };
+                let Some(start) = self.flights[i].start else {
+                    return Step::idle();
+                };
                 self.flights[i].reader = Some(Reader {
                     total: self.total(),
-                    last: self.flights[i].start,
+                    last: start,
                 });
                 Step::new(Action::ReadBody(id), Next::End)
             }

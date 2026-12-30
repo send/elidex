@@ -790,6 +790,8 @@ pub(crate) struct VmInner {
     /// `None` until `register_event_source_global()` runs.
     #[cfg(feature = "engine")]
     pub(crate) event_source_prototype: Option<ObjectId>,
+    #[cfg(all(feature = "engine", feature = "compat-webapi"))]
+    pub(crate) xhr: host::xhr::Registry,
     /// Cached `Crypto` wrapper for `window.crypto` (`[SameObject]`
     /// per WebIDL — same `ObjectId` returned across reads for the
     /// lifetime of one bind cycle).  Eager-initialised at
@@ -2608,6 +2610,7 @@ pub(crate) struct VmInner {
     pub(crate) current_timer: Option<natives_timer::TimerEntry>,
     /// Monotonically-increasing IDs returned by `setTimeout` / `setInterval`.
     pub(crate) next_timer_id: u32,
+    pub(crate) timer_order: u64,
     /// IDs of currently-live timers: inserted on schedule, removed on
     /// fire (for one-shot) or cancel.  Intervals stay in the set across
     /// re-arm because their id is reused.  This lets `clearTimeout` /

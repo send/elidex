@@ -441,9 +441,10 @@ pub fn uses_document_base(dom: &EcsDom, document: Entity) -> bool {
 ///
 /// - `extra_ua_sheets`: additional UA-origin stylesheets (e.g. legacy tag rules).
 /// - `hint_generator`: per-entity function producing presentational hint declarations
-///   (e.g. HTML `bgcolor`, `width` attributes → CSS declarations). These participate
-///   in the cascade at author-origin, specificity (0,0,0), ordered before all author
-///   rules.
+///   (e.g. HTML `bgcolor`, `width` attributes → CSS declarations). Normal hints rank
+///   between normal UA and author declarations (CSS Cascade 5 §§6.1, 6.5).
+///   Custom important declarations retain author-important precedence with
+///   zero specificity, before stylesheet rules in source order.
 pub fn resolve_styles_with_compat(
     dom: &mut EcsDom,
     author_stylesheets: &[&Stylesheet],
