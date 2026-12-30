@@ -40,7 +40,7 @@ far take room for the distinct ones, not for the words.
 index: matching stops at the first word that decides, and the question reads them all. It is 16. Measured
 over 1,000 elements and 30 sheets, that is about where the time that the index saves on an element that matches nothing
 is as long as the time that it costs on an element that every rule matches by its first word. In a larger sheet the
-second kind of element still pays a little for the question; there is no size at which it does not.
+second kind of element still pays for the question; there is no size at which it does not (§4.1).
 
 **Shadow readers.** `collect_shadow_rules` matches a host or a slotted element, whose subject is not the subject of the
 selector. It keeps visiting every rule.
@@ -110,6 +110,28 @@ each time), a sheet of 3,000 class rules with 1,000 elements, 300 sheets of two 
 sheets of two class rules that match every element by the first words of its `class`, and a `class` of 1,000 repeated
 words. A real page that spent 20 seconds in its first pass,
 before and after on the same machine, and there also the comparison of test 1. No factor is promised.
+
+### §4.1 What it costs where most rules match
+
+An element that most rules of a sheet match gains nothing from the index and pays for the question. Measured with
+`resolve_styles` in a release build, the base and this PR in turn, six times, medians:
+
+1. **For each rule and element**, where every rule of 30 sheets matches every element by the first word of its `class`:
+   17 ns more with 24 rules in a sheet, 14 ns with 32, 10 ns with 64 (1.27, 1.23 and 1.18 times the base). For 24
+   rules on `*` it is 6 ns (1.14 times). In one sheet of 3,000 rules that all match it is 5 ns (1.09 times).
+2. **The share of rules that match**, one sheet, every element alike:
+
+   | Rules | 0% | 10% | 25% | 50% | 75% | 100% |
+   |---|---|---|---|---|---|---|
+   | 100 | 0.40 | 0.48 | 0.56 | 0.70 | 0.82 | 0.95 |
+   | 3,000 | 0.03 | 0.18 | 0.37 | 0.64 | 0.87 | 1.09 |
+
+   One sheet of 100 rules is never slower, and one of 3,000 only where more than three quarters of the rules match.
+3. **Pages as they are.** Six pages of installed documentation, from four generators, with their own sheets (37 to 15,878
+   elements, sheets of up to 515 rules): 0.39 to 0.59 times the base. In their sheets of more than 16 rules an element
+   has at most 24% of the rules as candidates, and half of the elements have 14% or less. A sheet in the form of a reset
+   (three rules on `*`, one list of 54 types, 30 rules on one type each) takes 0.83 times the base. A page where every
+   rule of many sheets matches every element was only found by making one, so its cost is accepted.
 
 ## §5. Not here
 

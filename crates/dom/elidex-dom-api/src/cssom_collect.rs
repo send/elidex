@@ -259,7 +259,7 @@ mod tests {
             for _ in 0..100 {
                 names = collect_document_stylesheets(root, dom, parse_author)
                     .iter()
-                    .map(|sheet| sheet.rules[0].selector_text.clone())
+                    .map(|sheet| sheet.rules()[0].selector_text.clone())
                     .collect();
             }
             assert_eq!(super::VISITS.get(), visits);

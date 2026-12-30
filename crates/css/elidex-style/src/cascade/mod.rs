@@ -386,7 +386,9 @@ fn collect_matching_rules<'a>(
         // Both ways visit the rules in the order of the sheet, so that they give the same
         // entries in the same order.
         let every_rule = |entries: &mut Vec<CascadeEntry<'a>>| {
-            rules.iter().for_each(|rule| collect(entries, rule));
+            for rule in rules {
+                collect(entries, rule);
+            }
         };
         let candidates = |entries: &mut Vec<CascadeEntry<'a>>| {
             stylesheet.visit_candidates(entity, dom, |at| collect(entries, &rules[at]));
