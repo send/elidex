@@ -9,6 +9,7 @@ use crate::error::JsParseErrorKind;
 use crate::span::Span;
 use crate::token::TokenKind;
 
+use super::context::{FunctionKind, SuperUse};
 use super::{CoverErrors, Parser};
 
 impl Parser<'_> {
@@ -22,6 +23,7 @@ impl Parser<'_> {
         let mut has_proto = false;
         let mut duplicate = None;
         let mut initialized_name = None;
+        let mut spread_comma = None;
 
         while !matches!(self.at(), TokenKind::RBrace | TokenKind::Eof) && !self.aborted {
             let prop_start = self.span();
@@ -40,6 +42,9 @@ impl Parser<'_> {
                     flags,
                     span: prop_start.merge(end),
                 });
+                if matches!(self.at(), TokenKind::Comma) {
+                    spread_comma.get_or_insert(self.span());
+                }
                 self.expect_comma_unless(&TokenKind::RBrace);
                 continue;
             }
@@ -123,6 +128,7 @@ impl Parser<'_> {
                 }
 
                 if let PropertyKey::Identifier(name) = key {
+                    self.check_shorthand_name(name, prop_start);
                     let ident = self.exprs.alloc(Expr {
                         kind: ExprKind::Identifier(name),
                         span: prop_start,
@@ -176,6 +182,9 @@ impl Parser<'_> {
                 initialized_name,
             };
             self.cover_errors.insert(id.index(), errors);
+        }
+        if let Some(span) = spread_comma {
+            self.spread_commas.insert(id.index(), span);
         }
         id
     }
@@ -339,8 +348,7 @@ impl Parser<'_> {
 
     /// Parse method function body (for object/class methods). `start` is the first
     /// token of the MethodDefinition: `get`, `set`, `async`, `*` or the key.
-    /// A7: when `is_constructor` is true, sets `in_constructor` for `super()` validation.
-    /// V11: when `is_derived_constructor` is true, `super()` is allowed.
+    /// `super()` is allowed if both `is_constructor` and `is_derived_constructor`.
     #[allow(clippy::fn_params_excessive_bools)] // ECMAScript MethodDefinition has independent async/generator/constructor flags.
     pub(crate) fn parse_method_function(
         &mut self,
@@ -350,17 +358,17 @@ impl Parser<'_> {
         is_constructor: bool,
         is_derived_constructor: bool,
     ) -> Function {
-        let params = self.parse_formal_params(is_async, is_generator);
-        let body = self.with_function_context(is_async, is_generator, |this| {
-            // S4: methods have [[HomeObject]] — super.prop is valid
-            this.context.in_method = true;
-            if is_constructor {
-                this.context.in_constructor = true;
-            }
-            // V11: only derived constructors allow super()
-            this.context.in_derived_constructor = is_derived_constructor;
-            this.parse_function_body()
-        });
+        let kind = FunctionKind {
+            is_async,
+            is_generator,
+            super_use: match (is_constructor, is_derived_constructor) {
+                (true, true) => SuperUse::DerivedConstructor,
+                (true, false) => SuperUse::BaseConstructor,
+                (false, _) => SuperUse::Property,
+            },
+        };
+        let params = self.within(kind.parameters(), Self::parse_formal_params);
+        let body = self.within(kind.body(), Self::parse_function_body);
 
         Function {
             name: None,

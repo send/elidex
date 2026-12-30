@@ -511,3 +511,16 @@ fn derived_binding_escaped_super_survives_gc() {
         JsValue::Boolean(true)
     );
 }
+
+/// `super()` in the parameters of a constructor is the constructor's own.
+#[test]
+fn super_call_in_constructor_parameters() {
+    let out = super::eval_global_string(
+        "class B { constructor(v){ this.v = v; } } \
+         class C extends B { constructor(a = super(1), b = this.v){ this.b = b; } } \
+         var c = new C(); \
+         globalThis.out = [c.v, c.b, c instanceof C].join('|');",
+        "out",
+    );
+    assert_eq!(out, "1|1|true");
+}

@@ -229,9 +229,12 @@ fn visit_export(prog: &Program, state: &mut ScopeState, decl: &ExportDecl, span:
             state.check_duplicate_export(prog, state.default_atom, span);
             bind_and_visit_class(prog, state, c, span);
         }
-        ExportKind::Named { specifiers, .. } => {
+        ExportKind::Named { specifiers, source } => {
             for s in specifiers {
                 state.check_duplicate_export(prog, s.exported, s.span);
+                if source.is_none() {
+                    state.exported_locals.push((s.local, s.span));
+                }
             }
         }
         ExportKind::AllFrom { .. } => {}
