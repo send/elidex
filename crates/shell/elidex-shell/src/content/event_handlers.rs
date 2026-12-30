@@ -2,7 +2,7 @@
 
 use elidex_ecs::ElementState as DomElementState;
 use elidex_form::{FormControlKind, FormControlState, KeyAction};
-use elidex_layout::{HitTestQuery, HitTestResult};
+use elidex_layout::HitTestResult;
 use elidex_navigation::DrainCoordinator;
 use elidex_plugin::{EventPayload, KeyboardEventInit, MouseEventInit, Point};
 use elidex_script_session::DispatchEvent;
@@ -37,11 +37,7 @@ fn clear_active_chain(state: &mut ContentState) {
 
 #[allow(clippy::too_many_lines)]
 pub(super) fn handle_click(state: &mut ContentState, click: &crate::ipc::MouseClickEvent) {
-    let query = HitTestQuery {
-        point: click.point,
-        scroll: state.viewport_scroll.scroll_offset,
-    };
-    let Some(hit) = state.pipeline.hit_test(&query) else {
+    let Some(hit) = state.pipeline.hit_test(click.point) else {
         return;
     };
     let hit_entity = hit.entity;
@@ -94,6 +90,7 @@ pub(super) fn handle_click(state: &mut ContentState, click: &crate::ipc::MouseCl
         if *event_type == "click" {
             // DOM §2.9 *dispatch* finds the activation target before a listener runs.
             control = pressed_control(&state.pipeline.dom, hit_entity);
+            elidex_form::click_dirties_checkedness(&mut state.pipeline.dom, hit_entity);
         }
         let mut event = DispatchEvent::new_composed(*event_type, hit_entity);
         // UI Events §3.5: auxclick is not cancelable.
@@ -246,10 +243,7 @@ pub(super) fn handle_mouse_move(state: &mut ContentState, point: Point) {
     let new_chain = if point.x >= 0.0 && point.y >= 0.0 {
         state
             .pipeline
-            .hit_test(&HitTestQuery {
-                point,
-                scroll: state.viewport_scroll.scroll_offset,
-            })
+            .hit_test(point)
             .map(|hit| collect_hover_chain(&state.pipeline.dom, hit.entity))
             .unwrap_or_default()
     } else {
@@ -797,9 +791,8 @@ pub(super) fn try_route_click_to_iframe(
         client_point: point + (click.client_point - click.point.to_f64()),
         button: click.button,
         mods: click.mods,
-        // Pass through the parent's placement seq. The child iframe is a separate
-        // viewport mechanism (its own `BrowserToIframe::SetViewport`, builds at
-        // DEFAULT — slot #11-iframe-build-viewport) and does not act on this seq;
+        // Pass through the parent's placement seq. The frame gets its viewport from the box
+        // of its element (`iframe::render_frames`) and does not act on this seq;
         // the field is carried only to satisfy the shared `MouseClickEvent` shape.
         placement_seq: click.placement_seq,
     };
@@ -809,10 +802,7 @@ pub(super) fn try_route_click_to_iframe(
     };
     let (frame_hit, activates) = match &mut entry.handle {
         IframeHandle::InProcess(iframe) => {
-            let hit = iframe.pipeline.hit_test(&HitTestQuery {
-                point: local_click.point,
-                scroll: iframe.scroll_state.scroll_offset,
-            });
+            let hit = iframe.pipeline.hit_test(local_click.point);
             (hit, hit.is_some())
         }
         // The frame thread does its own hit test.
@@ -863,6 +853,10 @@ pub(super) fn try_route_click_to_iframe(
                     let mut event = DispatchEvent::new_composed(event_type, hit.entity);
                     if event_type == "auxclick" {
                         event.cancelable = false;
+                    }
+                    if event_type == "click" {
+                        let dom = &mut iframe.pipeline.dom;
+                        elidex_form::click_dirties_checkedness(dom, hit.entity);
                     }
                     event.payload = elidex_plugin::EventPayload::Mouse(mouse_init.clone());
                     let prevented = iframe.pipeline.dispatch_event(&mut event);
@@ -955,6 +949,10 @@ pub(super) fn try_route_key_to_iframe(
     }
     true
 }
+
+#[cfg(test)]
+#[path = "check_click_tests.rs"]
+mod check_click_tests;
 
 #[cfg(test)]
 #[path = "key_click_tests.rs"]

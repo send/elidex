@@ -546,33 +546,22 @@ pub fn apply_step(state: &mut FormControlState, n: f64, direction: f64) -> Resul
 /// new value, to bring `FormControlState` back into a consistent
 /// shape per the new type's invariants:
 ///
-/// 1. **Known defect** (#11-input-type-change-checkable-state-preservation):
-///    when a checkbox or radio becomes a non-checkable input, this function
-///    incorrectly clears `checked` and `indeterminate`. HTML §4.10.5 preserves
-///    both states across that transition. Scripts can still read them via
-///    `checked` (§4.10.5.4) and `indeterminate` (§4.10.5).
-/// 2. **Value sanitization** (type-change step 6): settle the value under
+/// 1. **Value sanitization** (type-change step 6): settle the value under
 ///    the new kind (HTML §4.10.5.1.x) via `settle_value` — the policy-free
 ///    value-establishment primitive (sanitize + bounds clamp), NOT
 ///    `set_value`, because a `type` change is not a dirty-value-flag
 ///    trigger (routing through `set_value` would wrongly mark the value
 ///    dirty and apply the §4.10.5.4 step-5 end-collapse policy).
-/// 3. **Selectability transition** (type-change steps 7–9): if the control
+/// 2. **Selectability transition** (type-change steps 7–9): if the control
 ///    was NOT selectable before the change and IS selectable after it,
 ///    set the text entry cursor position to the beginning and the
 ///    selection direction to "none".
+///
+/// Checkedness and indeterminateness stay as they are, also under a kind to
+/// which they do not apply.
 pub fn sanitize_for_type_change(state: &mut FormControlState, old_kind: FormControlKind) {
     if state.kind == old_kind {
         return;
-    }
-    let was_checkable = matches!(old_kind, FormControlKind::Checkbox | FormControlKind::Radio);
-    let is_checkable = matches!(
-        state.kind,
-        FormControlKind::Checkbox | FormControlKind::Radio
-    );
-    if was_checkable && !is_checkable {
-        state.checked = false;
-        state.indeterminate = false;
     }
     // Step 6: value sanitization + bounds clamp under the new kind.
     state.settle_value();

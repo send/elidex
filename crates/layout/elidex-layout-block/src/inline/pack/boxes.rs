@@ -8,6 +8,7 @@ use std::collections::{HashMap, HashSet};
 
 use elidex_ecs::{EcsDom, Entity, Placement};
 use elidex_plugin::{ComputedStyle, EdgeSizes, LayoutBox, Point, Rect};
+use elidex_text::{measure_text, to_fontdb_style, FontDatabase, TextMeasureParams};
 
 // ---------------------------------------------------------------------------
 // Line box geometry — per-line rectangles for inline entities
@@ -37,6 +38,33 @@ impl EntityBounds {
     pub(super) fn truncate_fragment(&mut self, line_count: usize) {
         self.line_rects
             .truncate(self.line_rects.partition_point(|r| r.ordinal < line_count));
+    }
+
+    /// CSS 2 §10.6.1: size the content area from the box owner's font.
+    /// Horizontal glyphs start at line top + ascent, vertical glyphs use
+    /// the column center (render's emit_text_segment and emit_vertical_text_segment).
+    fn fit_content(&mut self, style: &ComputedStyle, db: &FontDatabase, vertical: bool) {
+        let size = if vertical {
+            style.font_size
+        } else {
+            let families: Vec<_> = style.font_family.iter().map(String::as_str).collect();
+            let params = TextMeasureParams {
+                families: &families,
+                font_size: style.font_size,
+                weight: style.font_weight,
+                style: to_fontdb_style(style.font_style),
+                letter_spacing: 0.,
+                word_spacing: 0.,
+            };
+            // The first available face supplies the baseline even for fallback runs.
+            measure_text(db, &params, "").map_or(style.font_size, |m| m.ascent - m.descent)
+        };
+        for line in &mut self.line_rects {
+            if vertical {
+                line.block_start += (line.block_size - size) / 2.;
+            }
+            line.block_size = size;
+        }
     }
 
     /// Fold only the lines kept in this fragment, before converting to physical axes.
@@ -73,7 +101,8 @@ impl EntityBounds {
 #[allow(clippy::too_many_arguments)]
 pub(in crate::inline) fn assign_inline_layout_boxes(
     dom: &mut EcsDom,
-    entity_bounds: &HashMap<Entity, EntityBounds>,
+    entity_bounds: &mut HashMap<Entity, EntityBounds>,
+    font_db: &FontDatabase,
     content_origin: Point,
     is_vertical: bool,
     layout_generation: u32,
@@ -84,13 +113,16 @@ pub(in crate::inline) fn assign_inline_layout_boxes(
 ) {
     let (origin_x, origin_y) = (content_origin.x, content_origin.y);
     for (entity, bounds) in entity_bounds {
-        if dom.world().get::<&ComputedStyle>(*entity).is_err() {
-            continue;
-        }
         if atomics.contains_key(entity)
             || (begun.contains(entity) && dom.output::<LayoutBox>(*entity).is_some())
         {
             continue;
+        }
+        {
+            let Ok(style) = dom.world().get::<&ComputedStyle>(*entity) else {
+                continue;
+            };
+            bounds.fit_content(&style, font_db, is_vertical);
         }
         let Some(rect) = bounds.logical_rect() else {
             continue;

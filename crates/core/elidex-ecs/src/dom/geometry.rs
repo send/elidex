@@ -29,6 +29,13 @@
 //! BoxFragment` is the single field correspondence, so the projection needs zero
 //! new type machinery (plan-memo §1).
 
+use crate::column::{BoxTree, ColumnPart, InlineControl};
+use crate::containing_box::box_parent_of_reached_child;
+use crate::ScrollState;
+use elidex_plugin::transform_math::{
+    geometry_transform, mul_affine, resolve_child_perspective, IDENTITY,
+};
+use elidex_plugin::ComputedStyle;
 use elidex_plugin::{BoxModel, LayoutBox, Rect};
 use hecs::Entity;
 
@@ -96,6 +103,11 @@ impl EcsDom {
             .then_some(ScreenGeometry { dom: self })
     }
 
+    /// Publish a screen pass that places the entire document.
+    pub fn screen_layout_pass<R>(&mut self, lay_out: impl FnOnce(&mut Self) -> R) -> R {
+        self.screen_layout_pass_with_limit(|dom| (lay_out(dom), None))
+    }
+
     /// The screen-layout bracket — the **only** path that can publish
     /// `CompletedScreen` (plan §2 single-publisher).
     ///
@@ -104,19 +116,31 @@ impl EcsDom {
     /// one production caller. `FragmentTree::publish_completed_screen` is `pub(crate)`,
     /// so no other crate can reach the phase's promoting edge at all — see that method
     /// for why this narrows rather than seals, and why a true seal is not reachable.
-    pub fn screen_layout_pass<R>(&mut self, lay_out: impl FnOnce(&mut Self) -> R) -> R {
+    ///
+    /// Return the entry space with the result only when the pass stopped for lack of space.
+    pub fn screen_layout_pass_with_limit<R>(
+        &mut self,
+        lay_out: impl FnOnce(&mut Self) -> (R, Option<usize>),
+    ) -> R {
         // Clearing the fragments is what makes the pass honest: an emptied store is
         // definitionally not a completed pass, so the phase is `Invalid` for the whole window
         // below.
         self.begin_layout_pass();
-        let result = lay_out(self);
+        let (result, partial_entry) = lay_out(self);
         self.sweep_output();
+        self.partial_screen_entry = partial_entry;
         self.fragment_tree.publish_completed_screen();
         result
     }
 }
 
 impl ScreenGeometry<'_> {
+    /// Entry space of this publication if layout stopped for lack of space.
+    #[must_use]
+    pub fn partial_entry(&self) -> Option<usize> {
+        self.dom.partial_screen_entry
+    }
+
     /// The projection primitive: an entity's box geometry as its sequence of box
     /// fragments, each carrying its `fragmentainer` id (plan-memo §1).
     ///
@@ -201,14 +225,96 @@ impl ScreenGeometry<'_> {
             // fragmentainer — the store knows of none, and inventing `0` would be
             // indistinguishable from a real column 0 (see `FragmentView`). A boxless
             // entity has no `LayoutBox` here → stays empty (box-absent).
-            if let Ok(lb) = self.dom.world().get::<&LayoutBox>(entity) {
-                out.push(FragmentView {
-                    fragmentainer: None,
-                    box_model: BoxFragment::from(&*lb),
-                });
-            }
+            out.extend(self.unfragmented_box(entity).map(|box_model| FragmentView {
+                fragmentainer: None,
+                box_model,
+            }));
         }
         out
+    }
+
+    fn unfragmented_box(&self, entity: Entity) -> Option<BoxFragment> {
+        if let Ok(lb) = self.dom.world().get::<&LayoutBox>(entity) {
+            Some(BoxFragment::from(&*lb))
+        } else {
+            None
+        }
+    }
+}
+
+impl<C: InlineControl> BoxTree<C> {
+    /// CSSOM View §6 and CSS Transforms 1 §3. Map a document-space
+    /// fragment to the viewport. Compose before measuring its corners.
+    /// Use the fragment's stored column, or None for a line or single box.
+    #[must_use]
+    pub fn viewport_transform(
+        screen: &ScreenGeometry<'_>,
+        entity: Entity,
+        border_box: Rect,
+        fragmentainer: Option<u32>,
+    ) -> [f64; 6] {
+        let dom = screen.dom;
+        let tree = dom.fragment_tree();
+        let part = ColumnPart::Node(entity);
+        // Broken children supply their own column. For an unbroken child
+        // use its recorded placement, including the positioned-box fallback.
+        let reference = |node| {
+            if node == entity {
+                return Some(border_box);
+            }
+            if let Some(first) = tree.fragments_for(node).next() {
+                let container = first.container;
+                let column = fragmentainer
+                    .filter(|_| tree.fragment_or_last(entity, container, None).is_some())
+                    .or_else(|| Self::column_of(dom, part, container).map(|place| place.column));
+                return tree
+                    .fragment_or_last(node, container, column)
+                    .map(crate::FragmentNode::border_box);
+            }
+            screen.unfragmented_box(node).map(|b| b.border_box())
+        };
+        // CSS Transforms 2 §4.1.4 step 4.3. Perspective comes from
+        // the box parent, even when absolute positioning skips it.
+        let perspective = |child| {
+            let parent = box_parent_of_reached_child(dom, child)?;
+            let style = dom.world().get::<&ComputedStyle>(parent).ok()?;
+            style.perspective?;
+            Self::transformable_box(dom, parent, &style).then_some(())?;
+            Some(resolve_child_perspective(&style, &reference(parent)?))
+        };
+        let local = |node| {
+            let style = dom.world().get::<&ComputedStyle>(node).ok()?;
+            if !style.has_transform || !Self::transformable_box(dom, node, &style) {
+                return None;
+            }
+            let bb = reference(node)?;
+            Some(geometry_transform(
+                &style,
+                &bb,
+                &perspective(node).unwrap_or_default(),
+            ))
+        };
+        // Match painting and hit testing even when ancestor translations
+        // cancel: (parent * local) * child can differ from parent * (local * child).
+        let ancestors: Vec<_> = Self::containing_nodes(dom, entity).collect();
+        let mut matrix = IDENTITY;
+        for node in ancestors.into_iter().rev().chain(std::iter::once(entity)) {
+            if let Some(own) = local(node) {
+                matrix = mul_affine(matrix, own);
+            }
+            // The document carries the viewport scroll even without a box.
+            // A scroll moves the content, never the scroller's own box.
+            if node != entity {
+                if let Ok(scroll) = dom.world().get::<&ScrollState>(node) {
+                    let offset = scroll.scroll_offset;
+                    matrix = mul_affine(
+                        matrix,
+                        [1., 0., 0., 1., -f64::from(offset.x), -f64::from(offset.y)],
+                    );
+                }
+            }
+        }
+        matrix
     }
 }
 
@@ -294,6 +400,19 @@ mod tests {
             0,
             "box-absent is empty WITHIN a valid view — not a gate failure"
         );
+    }
+
+    #[test]
+    fn partial_entry_belongs_to_one_publication() {
+        let mut dom = EcsDom::new();
+        dom.screen_layout_pass_with_limit(|_| ((), Some(0)));
+        let generation = dom.published_screen_generation().unwrap();
+        assert_eq!(dom.screen_geometry().unwrap().partial_entry(), Some(0));
+        dom.screen_layout_pass(|d| {
+            assert!(d.screen_geometry().is_none());
+        });
+        assert_ne!(dom.published_screen_generation().unwrap(), generation);
+        assert_eq!(dom.screen_geometry().unwrap().partial_entry(), None);
     }
 
     #[test]

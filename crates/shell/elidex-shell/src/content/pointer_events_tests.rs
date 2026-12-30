@@ -2,17 +2,10 @@
 use super::test_support::{build_test_content_state, entity, eval, in_process_entry, user_key};
 use super::{event_handlers, scroll, ContentState};
 use crate::ipc::{ModifierState, MouseClickEvent};
-use elidex_layout::HitTestQuery;
 use elidex_plugin::{Point, Vector};
 
 fn check_hit(state: &mut ContentState, point: Point, id: &str) {
-    let hit = state
-        .pipeline
-        .hit_test(&HitTestQuery {
-            point,
-            scroll: state.viewport_scroll.scroll_offset,
-        })
-        .unwrap();
+    let hit = state.pipeline.hit_test(point).unwrap();
     assert_eq!(hit.entity, entity(state, id), "{id} at {point:?}");
 }
 
@@ -89,7 +82,7 @@ fn pointer_events_iframe_click_and_wheel() {
     // The wheel chain currently only scrolls the viewport.
     check_hit(&mut state, point, "back");
     scroll::handle_wheel(&mut state, Vector::new(0., 10.), point);
-    assert!(state.viewport_scroll.scroll_offset.y > 0.);
+    assert!(state.pipeline.scroll_offset().y > 0.);
     eval(
         &mut state.pipeline,
         "document.getElementById('front').style.pointerEvents='auto';",

@@ -428,8 +428,10 @@ pub(in crate::content) fn check_lazy_iframes(state: &mut crate::content::Content
 
     let vp_width = state.pipeline.viewport.width;
     let vp_height = state.pipeline.viewport.height;
-    let scroll_x = state.viewport_scroll.scroll_offset.x;
-    let scroll_y = state.viewport_scroll.scroll_offset.y;
+    let elidex_plugin::Vector {
+        x: scroll_x,
+        y: scroll_y,
+    } = state.pipeline.scroll_offset();
     let margin = 200.0_f32;
 
     let visible_left = scroll_x - margin;
@@ -524,7 +526,7 @@ pub(in crate::content) fn navigate_iframe(
 /// for nested same-origin iframes.
 fn build_load_context<'a>(
     state: &crate::content::ContentState,
-    _entity: Entity,
+    entity: Entity,
     parent_origin: &'a elidex_plugin::SecurityOrigin,
     creator_base_url: url::Url,
 ) -> IframeLoadContext<'a> {
@@ -563,6 +565,12 @@ fn build_load_context<'a>(
         // `SetDeviceFacts`/`SetViewport` arms fold every device-fact change into
         // `state.pipeline.device_facts`, so it is current by construction at build time).
         device_facts: state.pipeline.device_facts,
+        viewport: super::render::frame_viewport(&state.pipeline, entity).unwrap_or(
+            elidex_plugin::Size::new(
+                crate::DEFAULT_VIEWPORT_WIDTH,
+                crate::DEFAULT_VIEWPORT_HEIGHT,
+            ),
+        ),
     }
 }
 

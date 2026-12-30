@@ -33,7 +33,7 @@ fn app_on(html: &str, network: &NetworkHandle) -> (App, Arc<WebStorageManager>, 
     let pipeline = crate::build_pipeline_interactive_shared(
         html,
         Some(base()),
-        Arc::clone(elidex_text::FontDatabase::system()),
+        elidex_text::FontDatabase::system(),
         crate::DocumentInput::for_test(network),
         Arc::new(crate::create_css_property_registry()),
         None,

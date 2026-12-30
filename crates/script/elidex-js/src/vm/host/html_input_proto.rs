@@ -885,8 +885,8 @@ fn native_input_set_type(
     let sid = super::super::coerce::to_string(ctx.vm, val)?;
     let s = ctx.vm.strings.dom_string(sid);
     // Write the type attribute; the form reconciler handles value-mode migration,
-    // kind changes, value sanitization and selection transitions (HTML §4.10.5).
-    // The missing radio-group update is tracked by #11-input-type-change-radio-group.
+    // kind changes, value sanitization, selection transitions (HTML §4.10.5) and the
+    // radio button group (§4.10.5.1.16).
     super::element_attrs::attr_set(ctx, entity, "type", s);
     Ok(JsValue::Undefined)
 }

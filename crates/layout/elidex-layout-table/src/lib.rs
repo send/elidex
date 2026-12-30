@@ -36,7 +36,6 @@ use elidex_ecs::{EcsDom, Entity};
 use elidex_layout_block::{
     block::{inline_geometry, AxisSizing, InlineGeometry},
     block_pb, inline_pb, sanitize_border, BreakTokenData, FormattingDispatch, LayoutInput,
-    MAX_LAYOUT_DEPTH,
 };
 use elidex_plugin::{
     BorderCollapse, CaptionSide, ComputedStyle, CssSize, Direction, Display, LayoutBox, Point,
@@ -170,8 +169,8 @@ pub fn layout_table(
     let offset_y = input.offset.y;
     let font_db = input.font_db;
     let depth = input.depth;
-    if depth >= MAX_LAYOUT_DEPTH && input.assigned == elidex_layout_block::UsedAssignment::default()
-    {
+    let limited = elidex_layout_block::limit::reached(depth);
+    if limited && input.assigned == elidex_layout_block::UsedAssignment::default() {
         return LayoutBox::default().into();
     }
 
@@ -226,7 +225,7 @@ pub fn layout_table(
         }
     };
 
-    if depth >= MAX_LAYOUT_DEPTH {
+    if limited {
         let lb = build_table_layout_box(
             &padding,
             &border,

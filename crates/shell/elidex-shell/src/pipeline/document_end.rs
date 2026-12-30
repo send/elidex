@@ -144,6 +144,7 @@ impl PipelineResult {
         self.backgrounds = None;
         self.dom.mark_destroyed(self.document);
         self.teardown_document();
+        self.font_db.retire_document();
     }
 
     /// Whether this document is destroyed.

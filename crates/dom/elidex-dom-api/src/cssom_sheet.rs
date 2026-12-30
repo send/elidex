@@ -845,8 +845,8 @@ pub fn collect_stylesheet_owners(document: Entity, dom: &EcsDom) -> Vec<Entity> 
 }
 
 /// Count stylesheet-owning entities under `document` without
-/// materialising the entity list. Backs `document.styleSheets.length` so
-/// the common length-only read path avoids a per-access `Vec` allocation.
+/// materialising the entity list. Backs `document.styleSheets.length`,
+/// which walks the document at each access.
 #[must_use]
 pub fn count_stylesheet_owners(document: Entity, dom: &EcsDom) -> usize {
     let mut n: usize = 0;
@@ -874,29 +874,35 @@ pub fn link_sheet_href(entity: Entity, dom: &EcsDom) -> Option<String> {
         .map(|link| link.href.clone())
 }
 
-fn walk_styles(entity: Entity, dom: &EcsDom, mut visit: impl FnMut(Entity)) {
-    walk_styles_inner(entity, dom, &mut visit);
+fn walk_styles(document: Entity, dom: &EcsDom, mut visit: impl FnMut(Entity)) {
+    dom.traverse_descendants(document, |entity| {
+        if owns_sheet(entity, dom) {
+            visit(entity);
+        }
+        true
+    });
 }
 
-fn walk_styles_inner(entity: Entity, dom: &EcsDom, visit: &mut impl FnMut(Entity)) {
-    // ASCII case-insensitive tag match per WHATWG DOM §4.2.6.2 — `<STYLE>`
-    // (mixed-case via raw `create_element_with_owner`) is a valid HTML style element
-    // and must surface in `document.styleSheets`.
-    let is_style = dom.with_tag_name(entity, |t| {
-        t.is_some_and(|t| t.eq_ignore_ascii_case("style"))
-    });
-    // CSSOM §§6.2 and 6.2.3 include document-associated sheets in tree order.
-    // A `<link rel="stylesheet">`
-    // gains one once its resource loads (CSSOM §6.3) — signalled by the
-    // `LinkStylesheet` component attached by the resource loader. The
-    // component lookup short-circuits behind the tag match — a `<style>`
-    // never carries one.
-    if is_style || dom.world().get::<&LinkStylesheet>(entity).is_ok() {
-        visit(entity);
-    }
-    for child in dom.children_iter(entity) {
-        walk_styles_inner(child, dom, visit);
-    }
+/// CSSOM §§6.2 and 6.2.3 include document-associated sheets in tree order: that of a `<style>`,
+/// and that of a `<link rel="stylesheet">` once its resource has loaded (CSSOM §6.3), which the
+/// `LinkStylesheet` component attached by the resource loader says.
+pub(crate) fn owns_sheet(entity: Entity, dom: &EcsDom) -> bool {
+    has_name(entity, dom, "style") || dom.world().get::<&LinkStylesheet>(entity).is_ok()
+}
+
+/// An element that has a sheet, or gets one when its resource has loaded. Its name says it, so
+/// the answer changes for no element.
+pub(crate) fn can_own_sheet(entity: Entity, dom: &EcsDom) -> bool {
+    has_name(entity, dom, "style") || has_name(entity, dom, "link")
+}
+
+/// `createElement()` lowercases the name in an HTML document (WHATWG DOM
+/// #dom-document-createelement step 2). The raw constructors of the DOM do not, and an element
+/// that they made as `STYLE` counts too.
+fn has_name(entity: Entity, dom: &EcsDom, name: &str) -> bool {
+    dom.with_tag_name(entity, |tag| {
+        tag.is_some_and(|tag| tag.eq_ignore_ascii_case(name))
+    })
 }
 
 #[cfg(test)]
