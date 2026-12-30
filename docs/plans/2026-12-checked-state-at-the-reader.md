@@ -106,7 +106,7 @@ The algorithms are in the two form crates. The two setters of `vm/host/` call th
 | 7 | A click and the arrow keys change the style of a sibling | stays |
 | 8 | A clone keeps both values and matches so, also while it is not in a document; an SVG `input`, `progress` and `option` match neither (elements made in Rust with their namespace) | red for the SVG `option` |
 | 9 | Between two frames, a write of `indeterminate`: a second pass runs. Layout runs if the style of an element changes, also only by a color, and is kept if none does. A write of the same value runs no pass | the first part is red |
-| 10 | A `fetch` answer writes `checked`, `select.selectedIndex`, and calls `reset()`, each in a turn of its own: the frame differs; one without a write sends none | stays |
+| 10 | A `fetch` answer writes `checked`, and calls `reset()`, each in a turn of its own: the frame differs; one without a write sends none. The selection of a `select` belongs to `#11-select-value-split-sot` | stays |
 | 11 | After a write of either value the picture of the backgrounds counts as stale, so the next frame makes it anew; which image a rule selects is the style pass of tests 1 and 2 | red for `indeterminate` |
 
 Mutants: the version not advanced (1, 9); its row left out of `BackgroundFrame` (11); the group left out (3); the condition for `switch` left out (2); the exclusivity left out for a button that is checked (3); the namespace left out (8).

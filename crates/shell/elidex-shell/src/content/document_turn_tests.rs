@@ -324,9 +324,7 @@ const FIELD: &str = "<body><input id=x \
     style='font-family:Arial,Liberation Sans,DejaVu Sans,Noto Sans'></body>";
 /// Controls whose state an arrival changes. The check box `d` differs from its default.
 const CONTROLS: &str = "<body><form id=f><input type=checkbox id=c>\
-    <input type=checkbox id=d checked>\
-    <select id=s style='font-family:Arial,Liberation Sans,DejaVu Sans,Noto Sans'>\
-    <option>one<option>two</select></form>\
+    <input type=checkbox id=d checked></form>\
     <script>document.getElementById('d').checked = false</script></body>";
 
 /// Runs `effect` in the callback `by` of the top document or of its frame, and says
@@ -402,7 +400,6 @@ fn what_an_arrival_changes_in_a_frame_is_painted() {
 fn a_control_state_that_an_answer_sets_is_painted() {
     for (effect, painted) in [
         ("document.getElementById('c').checked = true;", true),
-        ("document.getElementById('s').selectedIndex = 1;", true),
         ("document.getElementById('f').reset();", true),
         ("", false),
     ] {
