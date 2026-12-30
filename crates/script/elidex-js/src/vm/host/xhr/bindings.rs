@@ -134,18 +134,31 @@ pub(super) fn send(
     };
     // Conversion above may reenter. Extraction below cannot invoke script.
     let mut machine = std::mem::take(&mut ctx.vm.xhr.get(id).machine);
-    let result = machine.send_body(|| {
+    let result = machine.send_with_upload(|| {
         if document {
             return Err(SendError::Document);
         }
         Ok(converted.map(|body| {
             let text = matches!(body, BodyInit::Text(_) | BodyInit::Params(_));
             let (bytes, mime) = body.extract(ctx);
-            elidex_api_xhr::Body {
+            let body = elidex_api_xhr::Body {
                 bytes,
                 content_type: mime.map(|sid| ctx.get_utf8(sid)),
                 text,
-            }
+            };
+            // XHR §3.5.6 step 5 includes registrations of any event type.
+            let upload = super::upload_id(ctx.vm, id);
+            let listening = ctx
+                .vm
+                .vm_event_listeners
+                .get(&upload)
+                .is_some_and(|entries| {
+                    let host = ctx.vm.host_data.as_deref();
+                    entries
+                        .ids()
+                        .any(|key| host.is_some_and(|h| h.get_listener(key).is_some()))
+                });
+            (body, listening)
         }))
     });
     ctx.vm.xhr.get(id).machine = machine;

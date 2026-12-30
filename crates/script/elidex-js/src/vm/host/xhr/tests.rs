@@ -418,7 +418,9 @@ fn upload_reaches_the_live_send_before_the_response() {
         vm.inner.navigation.current_url = url.clone();
         vm.install_network_handle(std::rc::Rc::new(broker.create_renderer_handle()));
         vm.eval(&format!(
-            "var x = new XMLHttpRequest(); x.open('POST','{url}'); x.timeout=10000; x.send('abc');"
+            "var x = new XMLHttpRequest(), log=[]; x.open('POST','{url}'); x.timeout=10000;
+             x.upload.onload=e=>log.push([e.loaded,e.total,e.lengthComputable].join());
+             x.upload.onloadend=()=>log.push('end'); x.send('abc');"
         ))
         .unwrap();
         let (&id, FetchDestination::Xhr(route)) = vm.inner.pending_fetches.iter().next().unwrap()
@@ -453,11 +455,9 @@ fn upload_reaches_the_live_send_before_the_response() {
         assert_eq!(&buf, b"abc");
         loop {
             vm.inner.tick_network();
-            if let Some(p) = vm.inner.xhr.rows[&route.target].routes[&route.send].upload {
-                if p.complete {
-                    assert_eq!(p.sent, 3);
-                    break;
-                }
+            if vm.eval("log.length===2").unwrap() == JsValue::Boolean(true) {
+                check(&mut vm, "log.join()==='3,3,true,end'");
+                break;
             }
             assert!(Instant::now() < deadline);
             std::thread::yield_now();
