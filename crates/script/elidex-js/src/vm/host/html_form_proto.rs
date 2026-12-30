@@ -5,7 +5,7 @@
 //!
 //! Per CLAUDE.md "Layering mandate", form submission and reset
 //! algorithms live in [`elidex_form::submit`](elidex_form) (`reset_form` /
-//! `read_form_attrs` / `find_form_ancestor`).  This module reflects
+//! `read_form_attrs` / `resolve_form_owner`).  This module reflects
 //! content attributes, dispatches the cancelable `reset` event, and
 //! delegates the reset side-effect to elidex-form.
 //!

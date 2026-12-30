@@ -7,8 +7,9 @@
 //! - Reflected attribute getter/setter round-trip.
 //! - Brand check (calling on non-brand receiver throws TypeError).
 //! - `label.control` walks via `elidex_form::find_label_target`.
-//! - `label.form` and `legend.form` in fixtures without explicit form
-//!   associations (HTML §§4.10.4 and 4.10.16).
+//! - `label.form` and `legend.form` (HTML §§4.10.4 and 4.10.16).
+//! - The `form` getter of each element when a `form` attribute names the owner
+//!   (HTML §4.10.18.3).
 
 #![cfg(feature = "engine")]
 
@@ -315,4 +316,78 @@ fn label_control_uses_descendants_only_without_for() {
         String(empty && missing && blocked && resolved && l.control === i);
     ");
     assert_eq!(out, "true");
+}
+
+// ---------------------------------------------------------------------------
+// The form owner that a `form` attribute names
+// ---------------------------------------------------------------------------
+
+/// Two forms in the page: `around` holds the elements, `named` is elsewhere.
+const TWO_FORMS: &str = "var around = document.createElement('form'); \
+     var named = document.createElement('form'); \
+     named.id = 'named'; \
+     document.body.appendChild(around); \
+     document.body.appendChild(named); \
+     function make(tag, parent, form) { \
+         var e = document.createElement(tag); \
+         if (form !== undefined) e.setAttribute('form', form); \
+         parent.appendChild(e); \
+         return e; \
+     } \
+     function owner(e) { \
+         return e.form === named ? 'named' : e.form === around ? 'around' : String(e.form); \
+     } ";
+
+#[test]
+fn a_form_attribute_names_the_form_of_each_listed_element() {
+    let out = run(&format!(
+        "{TWO_FORMS} \
+         ['button', 'fieldset', 'input', 'output', 'select', 'textarea'].map(function (tag) {{ \
+             return tag + ':' + [make(tag, around), make(tag, around, 'named'), \
+                 make(tag, around, 'nothing')].map(owner).join(); \
+         }}).join(' ');"
+    ));
+    assert_eq!(
+        out,
+        "button:around,named,null fieldset:around,named,null input:around,named,null \
+         output:around,named,null select:around,named,null textarea:around,named,null"
+    );
+}
+
+#[test]
+fn a_label_a_legend_and_an_option_ask_for_the_owner_of_another_element() {
+    let out = run(&format!(
+        "{TWO_FORMS} \
+         [['label', 'input'], ['fieldset', 'legend'], ['select', 'option']].map(function (pair) {{ \
+             var outer = make(pair[0], around, pair[0] === 'label' ? undefined : 'named'); \
+             var inner = make(pair[1], outer, pair[0] === 'label' ? 'named' : undefined); \
+             return owner(pair[0] === 'label' ? outer : inner); \
+         }}).join();"
+    ));
+    assert_eq!(out, "named,named,named");
+}
+
+#[test]
+fn a_label_of_a_control_that_has_no_owner_has_no_form() {
+    let out = run(&format!(
+        "{TWO_FORMS} \
+         ['meter', 'progress', 'output'].map(function (tag) {{ \
+             var label = make('label', around); \
+             var control = make(tag, label); \
+             return (label.control === control) + ':' + owner(label); \
+         }}).join();"
+    ));
+    assert_eq!(out, "true:null,true:null,true:around");
+}
+
+#[test]
+fn a_form_attribute_has_no_effect_outside_the_document() {
+    let out = run(&format!(
+        "{TWO_FORMS} \
+         var i = make('input', around, 'named'); \
+         var before = owner(i); \
+         around.remove(); \
+         before + ',' + owner(i);"
+    ));
+    assert_eq!(out, "named,around");
 }
