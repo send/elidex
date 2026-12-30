@@ -356,11 +356,39 @@ impl VmInner {
             }
             match destination {
                 FetchDestination::Promise(promise) => promises.push(promise),
+                FetchDestination::Script(_) => {}
                 #[cfg(feature = "compat-webapi")]
                 FetchDestination::Xhr(_) => {}
             }
         }
         promises
+    }
+
+    /// A live handle swap queues one task per script. The document may be
+    /// unbound, so even retirement is delivered through the next bound tick.
+    pub(in crate::vm) fn replace_fetch_client(&mut self, next: &elidex_net::broker::NetworkHandle) {
+        if self.pending_fetches.is_empty() {
+            return;
+        }
+        let Some(old) = self.realtime_handle().cloned() else {
+            return;
+        };
+        let mut scripts: Vec<_> = self
+            .pending_fetches
+            .extract_if(|_, dest| matches!(dest, FetchDestination::Script(_)))
+            .collect();
+        scripts.sort_unstable_by_key(|(id, _)| *id);
+        for (id, _) in &mut scripts {
+            *id = old.replace_delivery(*id, next);
+        }
+        if old.retirement().retired() {
+            self.take_and_cancel_pending_fetches();
+        } else {
+            self.reject_pending_fetches_with_error(
+                "NetworkHandle replaced while request in flight",
+            );
+        }
+        self.pending_fetches.extend(scripts);
     }
 
     /// Cancel old fetches, queue errors for active XHRs (including
@@ -411,22 +439,38 @@ impl VmInner {
             }
         }
         let cors_meta = self.pending_fetch_cors.remove(&fetch_id);
-        // No VM allocation or reentry until the destination has a temporary root.
-        if matches!(result, Err(elidex_net::broker::FetchFailure::Retired)) {
-            #[cfg(feature = "compat-webapi")]
-            if let FetchDestination::Xhr(route) = destination {
-                self.discard_xhr_route(route);
-            }
-            return;
-        }
-        let reply = result.and_then(|response| {
-            filter_reply(response, cors_meta.as_ref())
-                .map_err(elidex_net::broker::FetchFailure::Network)
-        });
+        // Scripts consume the original response and must clear the document's
+        // waiting set even when the network handle was retired.
+        let filtered = |result: Result<elidex_net::Response, elidex_net::broker::FetchFailure>| {
+            result.and_then(|response| {
+                filter_reply(response, cors_meta.as_ref())
+                    .map_err(elidex_net::broker::FetchFailure::Network)
+            })
+        };
         match destination {
+            FetchDestination::Script(entity) => {
+                if let Some(document) = self
+                    .host_data
+                    .as_deref()
+                    .and_then(super::super::host_data::HostData::document_entity_opt)
+                {
+                    let origin = self.document_origin();
+                    elidex_script_element::settle(self, document, entity, &origin, result);
+                }
+            }
             #[cfg(feature = "compat-webapi")]
-            FetchDestination::Xhr(route) => self.receive_xhr(route, reply.ok()),
+            FetchDestination::Xhr(route) => {
+                if matches!(result, Err(elidex_net::broker::FetchFailure::Retired)) {
+                    self.discard_xhr_route(route);
+                } else {
+                    self.receive_xhr(route, filtered(result).ok());
+                }
+            }
             FetchDestination::Promise(promise) => {
+                if matches!(result, Err(elidex_net::broker::FetchFailure::Retired)) {
+                    return;
+                }
+                let reply = filtered(result);
                 let mut g = self.push_temp_root(JsValue::Object(promise));
 
                 match reply

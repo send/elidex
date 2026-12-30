@@ -81,9 +81,10 @@ use dispatch::build_net_request;
 pub(super) use dispatch::submit;
 use elidex_dom_api::abort::AbortSignalGraph;
 
-/// The receiver of a classified, filtered broker reply.
+/// The receiver determines how to filter the broker reply.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum FetchDestination {
+    Script(elidex_ecs::Entity),
     Promise(super::super::value::ObjectId),
     #[cfg(feature = "compat-webapi")]
     Xhr(super::xhr::Route),
