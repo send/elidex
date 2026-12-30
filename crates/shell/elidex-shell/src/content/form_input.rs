@@ -1,31 +1,11 @@
 //! Form control interaction: checkbox toggle, label click, and event dispatch.
 
 use elidex_ecs::Entity;
-use elidex_form::{FormControlKind, FormControlState};
 use elidex_plugin::{EventPayload, MouseEventInit};
 use elidex_script_session::{DispatchEvent, HostDriver};
 
 use super::focus::set_focus;
 use super::ContentState;
-
-/// Toggle a checkbox's checked state on click.
-///
-/// Returns `true` after toggling a checkbox whose own disabled flag is clear.
-/// HTML §4.10.19.5 requires disabled controls to suppress clicks queued on
-/// the user interaction task source. A disabled fieldset can also disable a control.
-pub(super) fn toggle_checkbox_if_needed(dom: &mut elidex_ecs::EcsDom, entity: Entity) -> bool {
-    let checked = dom
-        .world()
-        .get::<&FormControlState>(entity)
-        .ok()
-        .filter(|fcs| fcs.kind == FormControlKind::Checkbox && !fcs.disabled)
-        .map(|fcs| fcs.checked);
-    let Some(checked) = checked else {
-        return false;
-    };
-    elidex_form::set_dirty_checkedness(dom, entity, !checked);
-    true
-}
 
 /// Handle label click: dispatch a synthetic click on the associated form control.
 ///
@@ -59,7 +39,9 @@ pub(super) fn handle_label_click(
 
     // If the target is a checkbox, toggle it (unless already toggled by direct click
     // or the synthetic click was prevented).
-    if !already_toggled && !prevented && toggle_checkbox_if_needed(&mut state.pipeline.dom, target)
+    if !already_toggled
+        && !prevented
+        && elidex_form::toggle_checkbox(&mut state.pipeline.dom, target).is_some()
     {
         dispatch_state_change_events(state, target);
     }

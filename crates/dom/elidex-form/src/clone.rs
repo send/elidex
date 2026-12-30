@@ -19,7 +19,7 @@
 //! correctly too.
 
 use elidex_dom_api::ClonedFrom;
-use elidex_ecs::{CloneScope, EcsDom, ElementState, Entity, TemplateContentsWalk};
+use elidex_ecs::{CloneScope, EcsDom, Entity, TemplateContentsWalk};
 
 use crate::checkedness::write_checkedness;
 use crate::{create_form_control_state, FormControlKind, FormControlState};
@@ -118,7 +118,7 @@ fn copy_form_state(dom: &mut EcsDom, source: Entity, dst: Entity) {
     // load-bearing: `ElementState` is a clone-policy *non-copy*, so it is
     // re-derived by whoever creates the control's form state. By creating that
     // state here at clone time we trip the insert-time absence guard, meaning
-    // the reconciler never gets its second chance — so `:checked` / `:disabled`
+    // the reconciler never gets its second chance — so `:disabled`
     // / `:required` / `:read-only` on the inserted clone would regress unless we
     // set `ElementState` on this path.
     //
@@ -153,13 +153,10 @@ fn copy_form_state(dom: &mut EcsDom, source: Entity, dst: Entity) {
     }
 
     // The clone joins no radio button group yet, so this unchecks no other
-    // control. The bits follow the copied state, which can differ from the
-    // `checked` attribute; the indeterminateness has no attribute at all.
+    // control. No kept style pass has seen it either: its insertion is a change
+    // of the tree.
     if kind != FormControlKind::TextArea {
         write_checkedness(dom, dst, checked, Some(dirty_checkedness));
-        if let Ok(mut es) = dom.world_mut().get::<&mut ElementState>(dst) {
-            es.set(ElementState::INDETERMINATE, indeterminate);
-        }
     }
 }
 
@@ -304,16 +301,10 @@ mod tests {
         let d = dom.world().get::<&FormControlState>(dst).unwrap();
         assert!(d.checked);
         assert!(d.indeterminate);
-        // :checked / :indeterminate ElementState flags re-synced to the live
-        // state even though the clone has no `checked` content attribute and
-        // `indeterminate` has no content attribute at all — so the selector
-        // engine's `:checked` / `:indeterminate` reads match the copied FCS.
-        let es = dom.world().get::<&ElementState>(dst).unwrap();
-        assert!(es.contains(ElementState::CHECKED));
-        assert!(
-            es.contains(ElementState::INDETERMINATE),
-            ":indeterminate must mirror the copied indeterminateness (Codex PR466 R5)"
-        );
+        drop(d);
+        // The selector engine reads the copied state.
+        assert!(crate::is_checked(&dom, dst));
+        assert!(crate::is_indeterminate(&dom, dst));
     }
 
     #[test]
@@ -335,11 +326,8 @@ mod tests {
 
         let d = dom.world().get::<&FormControlState>(dst).unwrap();
         assert!(!d.checked, "live-unchecked checkedness propagates");
-        let es = dom.world().get::<&ElementState>(dst).unwrap();
-        assert!(
-            !es.contains(ElementState::CHECKED),
-            ":checked must clear when the live checkedness is false despite the attribute"
-        );
+        drop(d);
+        assert!(!crate::is_checked(&dom, dst));
     }
 
     #[test]

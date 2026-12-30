@@ -20,6 +20,7 @@ pub(super) struct ShowCursor;
 pub(super) struct BackgroundFrame {
     sites: elidex_render::BackgroundUses,
     states: screen::Snapshot<elidex_ecs::ElementState, elidex_ecs::ElementState>,
+    selector_state: u64,
     pub(super) selected: bool,
     authored: u64,
     generated: u64,
@@ -30,6 +31,7 @@ impl PipelineResult {
     pub(super) fn background_inputs_changed(&self) -> bool {
         self.background_frame.as_ref().is_some_and(|frame| {
             frame.authored != self.dom.authored_revision()
+                || frame.selector_state != self.dom.selector_state_version(self.document)
                 || !frame.states.matches(&self.dom)
                 || frame
                     .base
@@ -109,6 +111,7 @@ impl PipelineResult {
             }
             self.background_frame = Some(Box::new(BackgroundFrame {
                 states: screen::Snapshot::read(&self.dom, |state| *state),
+                selector_state: self.dom.selector_state_version(self.document),
                 selected: false,
                 sites,
                 authored: self.dom.authored_revision(),

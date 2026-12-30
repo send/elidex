@@ -2,9 +2,10 @@
 
 use elidex_ecs::{EcsDom, Entity};
 
+use crate::checkedness::uncheck_other_members;
 use crate::{find_radio_group_scoped, set_dirty_checkedness, FormControlKind, FormControlState};
 
-/// Toggle a radio button: uncheck all others in the same name group, check this one.
+/// Check an enabled radio button, which unchecks all others of its group.
 ///
 /// Returns `true` if the radio was toggled (enabled, unchecked → checked).
 /// Uses the radio button group per HTML §4.10.5.1.16.
@@ -22,8 +23,9 @@ pub fn toggle_radio(dom: &mut EcsDom, entity: Entity) -> bool {
 
     // HTML §4.10.5 The input element, legacy-pre-activation behavior step 2:
     // the clicked radio's checkedness is set to true, so an already-checked
-    // radio stays checked.
+    // radio stays checked, and its dirty checkedness flag stays as it is.
     if was_checked {
+        uncheck_other_members(dom, entity);
         return false;
     }
 

@@ -99,6 +99,7 @@ struct Inputs {
     revision: u64,
     scripting_disabled: bool,
     states: Snapshot<ElementState, ElementState>,
+    selector_state: u64,
     defined: Snapshot<CustomElementState, bool>,
     controls: Snapshot<FormControlState, (FormControlKind, Size)>,
     frames: Snapshot<IframeData, (u32, u32)>,
@@ -129,6 +130,7 @@ impl Inputs {
             revision: dom.authored_revision(),
             scripting_disabled: Self::scripting_disabled(dom, document),
             states: Snapshot::read(dom, |s| *s),
+            selector_state: dom.selector_state_version(document),
             defined: Snapshot::read(dom, |s| s.state.is_defined()),
             controls: Snapshot::read(dom, |c| (c.kind, elidex_form::form_intrinsic_size(c))),
             frames: Snapshot::read(dom, |f| (f.width, f.height)),
@@ -139,10 +141,15 @@ impl Inputs {
     }
 
     fn matches(&self, dom: &EcsDom, document: Entity) -> bool {
-        self.match_for_layout(dom, document) && self.states.matches(dom)
+        self.match_for_layout(dom, document) && self.match_for_selectors(dom, document)
     }
 
-    /// Every row but `states`, which only selector matching reads: a state that changes a
+    /// The two rows that only selector matching reads.
+    fn match_for_selectors(&self, dom: &EcsDom, document: Entity) -> bool {
+        self.selector_state == dom.selector_state_version(document) && self.states.matches(dom)
+    }
+
+    /// Every row but those of [`Self::match_for_selectors`]: a state that changes a
     /// box does so through a style.
     fn match_for_layout(&self, dom: &EcsDom, document: Entity) -> bool {
         self.revision == dom.authored_revision()
@@ -228,7 +235,7 @@ impl Screen {
             && (!elidex_style::uses_document_base(dom, self.document)
                 || same_base(&self.base, &last.screen.base))
             && last.layout_inputs_hold(dom, self)
-            && last.inputs.states.matches(dom)
+            && last.inputs.match_for_selectors(dom, self.document)
     }
 
     pub(super) fn open_overflow(&self, dom: &EcsDom) -> Option<ViewportOverflow> {
@@ -327,6 +334,8 @@ pub(super) fn unpublish(dom: &mut EcsDom) {
 
 #[cfg(test)]
 pub(crate) mod check;
+#[cfg(test)]
+mod form_state_tests;
 #[cfg(test)]
 mod frame_reuse_tests;
 #[cfg(test)]

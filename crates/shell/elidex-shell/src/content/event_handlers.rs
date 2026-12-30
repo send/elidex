@@ -18,7 +18,6 @@ use super::focus::set_focus;
 use super::form_input::{
     dispatch_input_event, dispatch_input_event_typed, dispatch_state_change_events,
     handle_form_reset, handle_form_submit, handle_label_click, pressed_control,
-    toggle_checkbox_if_needed,
 };
 use super::user_activation::{key_activates, InputDocument};
 use super::ContentState;
@@ -150,7 +149,7 @@ fn click_defaults(
 ) {
     // Checkbox toggle on click (if not prevented).
     let checkbox_toggled =
-        performs && toggle_checkbox_if_needed(&mut state.pipeline.dom, hit_entity);
+        performs && elidex_form::toggle_checkbox(&mut state.pipeline.dom, hit_entity).is_some();
     if checkbox_toggled {
         dispatch_state_change_events(state, hit_entity);
     }
@@ -581,14 +580,19 @@ fn handle_key_widget(
     control_info: Option<FormControlKind>,
 ) {
     match control_info {
-        Some(FormControlKind::Checkbox)
-            if key == " " && toggle_checkbox_if_needed(&mut state.pipeline.dom, target) =>
-        {
+        Some(FormControlKind::Checkbox) if key == " " => {
+            let dom = &mut state.pipeline.dom;
+            let Some(replaced) = elidex_form::toggle_checkbox(dom, target) else {
+                return;
+            };
             // S15: Checkbox Space fires a synthetic click event.
             let mut click_event = DispatchEvent::new_composed("click", target);
             click_event.payload = EventPayload::Mouse(MouseEventInit::default());
-            state.pipeline.dispatch_event(&mut click_event);
-            dispatch_state_change_events(state, target);
+            if state.pipeline.dispatch_event(&mut click_event) {
+                elidex_form::undo_checkbox_toggle(&mut state.pipeline.dom, target, replaced);
+            } else {
+                dispatch_state_change_events(state, target);
+            }
         }
         Some(FormControlKind::Radio) => {
             if key == " " {

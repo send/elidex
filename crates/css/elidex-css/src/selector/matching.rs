@@ -417,27 +417,17 @@ fn match_pseudo_class(pseudo: PseudoClass, entity: Entity, dom: &EcsDom) -> bool
                 && form_element_state(entity, dom)
                     .is_some_and(|s| s.contains(ElementState::DISABLED))
         }
-        // HTML §4.16.3 defines the checkbox, radio group and progress cases.
+        // HTML §4.16.3: a check box, and a progress element without a value.
         PseudoClass::Indeterminate => {
-            is_indeterminate_candidate(entity, dom)
-                && form_element_state(entity, dom)
-                    .is_some_and(|s| s.contains(ElementState::INDETERMINATE))
+            elidex_form_core::is_indeterminate(dom, entity)
+                || (is_html_tag(entity, "progress", dom) && !dom.has_attribute(entity, "value"))
         }
         PseudoClass::Valid => matches_validity(entity, dom, ElementState::VALID),
         PseudoClass::Invalid => matches_validity(entity, dom, ElementState::INVALID),
         // :checked matches <input type=checkbox|radio> AND <option selected>.
         PseudoClass::Checked => {
-            if is_checkable_element(entity, dom) {
-                form_element_state(entity, dom).is_some_and(|s| s.contains(ElementState::CHECKED))
-            } else {
-                dom.world()
-                    .get::<&TagType>(entity)
-                    .is_ok_and(|t| t.0 == "option")
-                    && dom
-                        .world()
-                        .get::<&Attributes>(entity)
-                        .is_ok_and(|a| a.contains("selected"))
-            }
+            elidex_form_core::is_checked(dom, entity)
+                || (is_html_tag(entity, "option", dom) && dom.has_attribute(entity, "selected"))
         }
         // :required only matches input/select/textarea (HTML §4.16.3 Pseudo-classes).
         PseudoClass::Required => {
@@ -608,34 +598,9 @@ fn is_form_element(entity: Entity, dom: &EcsDom) -> bool {
     })
 }
 
-/// Check if an entity is a checkable form element (`<input type=checkbox|radio>`).
-///
-/// Per CSS Selectors L4, `:checked` only matches these input types (plus `<option>`
-/// which is handled separately).
-fn is_checkable_element(entity: Entity, dom: &EcsDom) -> bool {
-    let Ok(tag) = dom.world().get::<&TagType>(entity) else {
-        return false;
-    };
-    if tag.0 != "input" {
-        return false;
-    }
-    dom.world().get::<&Attributes>(entity).is_ok_and(|a| {
-        a.get("type")
-            .and_then(DomString::as_scalar)
-            .is_some_and(|t| t.eq_ignore_ascii_case("checkbox") || t.eq_ignore_ascii_case("radio"))
-    })
-}
-
-/// Filter by the input types and element names listed for `:indeterminate` in HTML §4.16.3.
-fn is_indeterminate_candidate(entity: Entity, dom: &EcsDom) -> bool {
-    let Ok(tag) = dom.world().get::<&TagType>(entity) else {
-        return false;
-    };
-    match tag.0.as_str() {
-        "progress" => true,
-        "input" => is_checkable_element(entity, dom),
-        _ => false,
-    }
+/// Whether `entity` is the HTML element `tag`.
+fn is_html_tag(entity: Entity, tag: &str, dom: &EcsDom) -> bool {
+    dom.has_tag(entity, tag) && dom.is_html_namespace(entity)
 }
 
 /// Element types currently checked for enabled and disabled state by this matcher.
@@ -702,17 +667,6 @@ mod tests {
         let _ = dom.world_mut().insert_one(div, es);
 
         assert!(!match_pseudo_class(PseudoClass::Disabled, div, &dom));
-    }
-
-    #[test]
-    fn checked_does_not_match_non_form_element() {
-        let mut dom = EcsDom::new();
-        let div = dom.create_element_ownerless_fixture("div", Attributes::default());
-        let mut es = ElementState::default();
-        es.insert(ElementState::CHECKED);
-        let _ = dom.world_mut().insert_one(div, es);
-
-        assert!(!match_pseudo_class(PseudoClass::Checked, div, &dom));
     }
 
     #[test]
@@ -794,18 +748,6 @@ mod tests {
         // Disabled elements are :read-only and not :read-write per HTML spec.
         assert!(match_pseudo_class(PseudoClass::ReadOnly, input, &dom));
         assert!(!match_pseudo_class(PseudoClass::ReadWrite, input, &dom));
-    }
-
-    #[test]
-    fn indeterminate_matches_checkbox() {
-        let mut dom = EcsDom::new();
-        let mut attrs = Attributes::default();
-        attrs.set("type", "checkbox");
-        let input = dom.create_element_ownerless_fixture("input", attrs);
-        let mut es = ElementState::default();
-        es.insert(ElementState::INDETERMINATE);
-        let _ = dom.world_mut().insert_one(input, es);
-        assert!(match_pseudo_class(PseudoClass::Indeterminate, input, &dom));
     }
 
     #[test]
