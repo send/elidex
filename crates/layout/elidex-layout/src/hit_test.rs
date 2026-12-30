@@ -21,8 +21,14 @@ use elidex_plugin::{ComputedStyle, Display, LayoutBox, Point, Vector, Visibility
 pub struct PublicTarget(Entity);
 
 impl PublicTarget {
-    /// A hit on a `::before` or `::after` box is reported on its originating element.
-    /// Table fixup can move a pseudo-element out of its originating element.
+    /// Selectors Level 4 §3.6.2 binds a pseudo-element to its originating element.
+    /// CSS Pseudo-Elements Level 4 §4.1: when computed `content` is not `none`,
+    /// `::before` and `::after` generate boxes as if they were its immediate children.
+    /// CSSOM View §5 leaves the details of hit testing unspecified.
+    ///
+    /// elidex-defined: report a hit on either pseudo-element to its recorded origin.
+    /// Table fixup can change the box parent. If the origin is missing or outside
+    /// the document being rendered, report no hit.
     fn from_box(dom: &EcsDom, node: Entity) -> Option<Self> {
         if dom.world().satisfies::<&PseudoElementMarker>(node) {
             let origin = dom.pseudo_origin(node)?;
