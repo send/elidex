@@ -1,7 +1,9 @@
 use super::super::{idle_wait_timeout, pump_turn_within, wait_for_browser, ContentState};
+use crate::content::frame_clock::test_clock::TestClock;
 use crate::content::test_support::{
     build_test_content_state, drain_browser, forget_sends, take_sends,
 };
+use crate::content::FRAME_INTERVAL;
 use crate::ipc::BrowserToContent;
 use crate::screen::check::{check_off, SCREEN_PASSES};
 use crate::task_turn::SNAPSHOTS;
@@ -324,14 +326,16 @@ fn live_child_background_wakes_and_ships_only_child_pixels() {
     };
     assert!(busy(&state));
     let start = Instant::now();
-    let mut last = start;
-    assert!(idle_wait_timeout(&mut state, last, start).is_zero());
+    let clock = TestClock::start();
+    clock.advance(Duration::from_secs(1));
+    let opportunity = state.frame_clock.last_opportunity;
+    assert!(idle_wait_timeout(&mut state, start).is_zero());
     let before = (SCREEN_PASSES.get(), SNAPSHOTS.get());
     while busy(&state) {
         assert!(start.elapsed() < Duration::from_secs(10));
-        assert!(pump_turn_within(&mut state, &mut last, Duration::from_millis(100)).is_continue());
+        assert!(pump_turn_within(&mut state, Duration::from_millis(100)).is_continue());
     }
-    assert_eq!(last, start);
+    assert_eq!(state.frame_clock.last_opportunity, opportunity);
     assert_eq!(before, (SCREEN_PASSES.get(), SNAPSHOTS.get()));
     let pictures = sent(&browser);
     assert_eq!(pictures.len(), 1);
@@ -358,7 +362,7 @@ fn live_child_background_disconnect_excludes_pending_work_before_rescan() {
     assert_ne!(state.pipeline.dom.iframe_navigable(frame).unwrap(), old);
     assert_eq!(super::super::image_work(&state).count(), 0);
     iframe::run_frame_turns(&mut state);
-    assert!(!iframe::render_frames(&mut state));
+    iframe::render_frames(&mut state);
     state.send_picture();
     assert!(sent(&browser).is_empty());
     let child = &in_process_entry(&state).pipeline;
@@ -425,13 +429,14 @@ fn live_child_background_offscreen_in_a_hidden_tab_wakes_among_idle_siblings() {
     drain_browser(&browser);
     assert_eq!(super::super::image_work(&state).count(), 1);
     let start = Instant::now();
-    let before = start.checked_sub(Duration::from_secs(1)).unwrap();
-    let mut last = before;
+    let clock = TestClock::start();
+    clock.advance(Duration::from_secs(1));
+    let opportunity = state.frame_clock.last_opportunity;
     while super::super::image_work(&state).next().is_some() {
         assert!(start.elapsed() < Duration::from_secs(10));
-        assert!(pump_turn_within(&mut state, &mut last, Duration::from_millis(100)).is_continue());
+        assert!(pump_turn_within(&mut state, Duration::from_millis(100)).is_continue());
     }
-    assert_eq!(last, before);
+    assert_eq!(state.frame_clock.last_opportunity, opportunity);
     let pictures = sent(&browser);
     assert_eq!(pictures.len(), 1);
     assert!(pictures[0].page.is_none());
@@ -479,16 +484,24 @@ fn live_child_background_does_not_move_the_animation_deadline_on_a_timer_paint()
     let (mut state, _browser) = live_frames(
         r#"<style>@keyframes a {from {opacity:0} to {opacity:1}} #x {animation:a 4s linear infinite}</style><div id=x>x</div><iframe srcdoc="<div style='height:20px;background:url(data:,bad)'></div>"></iframe>"#,
     );
+    let clock = TestClock::start();
+    clock.advance(FRAME_INTERVAL);
+    state.page_changed();
+    let opportunity = state.frame_clock.last_opportunity;
+    assert_eq!(
+        opportunity,
+        Some(crate::content::frame_clock::now()),
+        "the deadline is an interval from here"
+    );
     assert!(state.pipeline.needs_animation_frame());
     assert_eq!(super::super::image_work(&state).count(), 1);
     eval(
         &mut state.pipeline,
         "setTimeout(() => document.getElementById('x').setAttribute('tick','yes'), 0)",
     );
-    // Keep this turn before the deadline even on a slow test host.
-    let before = Instant::now() + Duration::from_secs(10);
-    let mut last = before;
-    assert!(pump_turn_within(&mut state, &mut last, Duration::ZERO).is_continue());
+    // This turn is before the deadline.
+    clock.advance(Duration::from_millis(5));
+    assert!(pump_turn_within(&mut state, Duration::ZERO).is_continue());
     assert_eq!(
         state
             .pipeline
@@ -496,7 +509,7 @@ fn live_child_background_does_not_move_the_animation_deadline_on_a_timer_paint()
             .get_attribute(entity(&state, "x"), "tick"),
         Some("yes".into())
     );
-    assert_eq!(last, before);
+    assert_eq!(state.frame_clock.last_opportunity, opportunity);
 }
 
 #[test]

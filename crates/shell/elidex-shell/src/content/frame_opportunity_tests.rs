@@ -473,6 +473,7 @@ fn a_frames_listener_message_reaches_the_parent_in_the_next_turn() {
     entry.handle = IframeHandle::OutOfProcess(OutOfProcessIframe {
         generation: crate::DocumentGeneration::fresh(),
         needs_animation_frame: false,
+        sent_viewport: elidex_plugin::Size::ZERO,
         channel: parent,
         thread: None,
     });
