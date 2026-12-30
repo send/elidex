@@ -196,6 +196,7 @@ impl HttpTransport {
         let guard = SendGuard {
             conn: Some(conn),
             uploaded: None,
+            attempt: None,
             pool: self.pool.clone(),
             url: url.clone(),
             credentials,
@@ -218,16 +219,18 @@ impl HttpTransport {
         cancel: Option<&crate::CancelHandle>,
         credentials: bool,
     ) -> Result<Response, NetError> {
-        self.send_timed(request, cancel, credentials, None).await
+        self.send_observed(request, cancel, credentials, crate::upload::Hop::default())
+            .await
     }
 
-    pub(crate) async fn send_timed(
+    pub(crate) async fn send_observed(
         &self,
         request: &Request,
         cancel: Option<&crate::CancelHandle>,
         credentials: bool,
-        image: Option<&mut crate::pool::WaitBudget>,
+        hop: crate::upload::Hop<'_>,
     ) -> Result<Response, NetError> {
+        let image = hop.image;
         // Fast-path: caller already cancelled before we even
         // entered the transport.  Skip the connection checkout
         // entirely so cancel-spam workloads don't consume pool
@@ -265,6 +268,7 @@ impl HttpTransport {
                 let (mut guard, reused) = self
                     .acquire_guard(&url, credentials, fresh, budget, cancel)
                     .await?;
+                guard.attempt = hop.upload.map(crate::upload::Attempt::new);
                 match budget.transfer(guard.send(hyper_req)).await? {
                     Ok((response, version)) => break (response, version, guard),
                     Err((error, retry)) => {
@@ -552,6 +556,7 @@ fn build_authority(url: &url::Url) -> Result<String, NetError> {
 /// If the sender is consumed without sending (e.g. on error), the `active_h1`
 /// counter is decremented on drop.
 struct SendGuard {
+    attempt: Option<crate::upload::Attempt>,
     credentials: bool,
     conn: Option<PooledConnection>,
     uploaded: Option<Arc<std::sync::atomic::AtomicBool>>,
@@ -602,21 +607,24 @@ fn h2_disconnected(
 impl SendGuard {
     /// Retain the sender until the caller finishes reading the body.
     ///
-    /// Holds the connection in `self.conn` *across* the
-    /// `send_request().await` so that if the future is dropped
-    /// (e.g. via [`crate::CancelHandle`] or the request_timeout),
-    /// `Drop::drop` still observes `Some(_)` and routes through
-    /// `release_h1()` — without this, a cancellation mid-await
-    /// leaks the per-origin `active_h1` counter and eventually
-    /// exhausts `max_connections_per_origin` (Copilot R1).
+    /// Drop must still release the pool slot if the send is cancelled mid-await.
     async fn send(
         &mut self,
         req: HyperRequest<Bytes>,
     ) -> Result<(hyper::Response<hyper::body::Incoming>, HttpVersion), (NetError, bool)> {
+        let tap = self
+            .attempt
+            .as_ref()
+            .map(crate::upload::Attempt::tap)
+            .unwrap_or_default();
+        // An explicit empty body has no bytes left to consume at handoff.
+        if req.body().is_empty() {
+            tap.record(0);
+        }
         let idempotent = req.method().is_idempotent();
         let (result, version, empty) = match self.conn.as_mut() {
             Some(PooledConnection::H1(h1)) => {
-                h1.progress.begin(req.body().len());
+                h1.progress.begin(req.body().len(), tap);
                 let result = h1
                     .sender
                     .try_send_request(req.map(Full::new))
@@ -627,7 +635,8 @@ impl SendGuard {
             Some(PooledConnection::H2(h2)) => {
                 let uploaded = Arc::new(std::sync::atomic::AtomicBool::new(req.body().is_empty()));
                 self.uploaded = Some(uploaded.clone());
-                let req = req.map(|data| Full::new(crate::pool::streams::Upload(data, uploaded)));
+                let req =
+                    req.map(|data| Full::new(crate::pool::streams::Upload(data, uploaded, tap)));
                 // A SETTINGS reduction racing admission can still allow a cancelled request to be sent later.
                 let result = h2
                     .sender
@@ -685,6 +694,7 @@ impl SendGuard {
         limit: Duration,
         transfer: Option<tokio::time::Instant>,
     ) {
+        self.attempt.take();
         if let Some(PooledConnection::H2(h)) = &self.conn {
             if self
                 .uploaded
@@ -728,6 +738,7 @@ impl SendGuard {
 
 impl Drop for SendGuard {
     fn drop(&mut self) {
+        self.attempt.take();
         match self.conn.take() {
             Some(PooledConnection::H1(_)) => self.pool.release_h1(&self.url),
             // Cancellation, a discarded body or an unfinished upload does

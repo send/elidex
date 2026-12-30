@@ -310,7 +310,15 @@ async fn check_deadline(member: &[u8], expected: &[u8]) {
     transport.pool.seed_http1(&request.url, client).await;
     let mut budget = crate::pool::WaitBudget::image(Instant::now().into_std());
     let end = budget.transfer_end().unwrap();
-    let mut pending = Box::pin(transport.send_timed(&request, None, true, Some(&mut budget)));
+    let mut pending = Box::pin(transport.send_observed(
+        &request,
+        None,
+        true,
+        crate::upload::Hop {
+            image: Some(&mut budget),
+            upload: None,
+        },
+    ));
     tokio::select! {
         result = &mut pending => panic!("{result:?}"),
         () = async {

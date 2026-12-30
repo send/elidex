@@ -141,6 +141,7 @@ async fn closed_sender_returns_unsent_post() {
     let task = tokio::spawn(async {});
     let mut guard = SendGuard {
         uploaded: None,
+        attempt: None,
         conn: Some(PooledConnection::H1(crate::pool::H1 {
             sender,
             progress: Arc::default(),
@@ -680,7 +681,7 @@ async fn split_h1_delimiter_counts_only_body_bytes_and_requires_flush() {
     let (_other, _) = peer.accept().await.unwrap();
     let progress = Arc::new(crate::pool::Progress::default());
     let mut stream = StreamWrapper(ConnectedStream::Plain(tcp), Some(progress.clone()));
-    progress.begin(3);
+    progress.begin(3, crate::upload::Tap::default());
     for part in [
         b"PUT / HTTP/1.1\r\nContent-Length: 3\r".as_slice(),
         b"\n",
@@ -945,3 +946,4 @@ async fn pool_deadline_retires_reuse_but_finishes_the_h2_sibling() {
 }
 
 mod image_deadlines;
+mod upload;

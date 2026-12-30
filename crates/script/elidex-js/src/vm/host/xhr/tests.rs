@@ -316,3 +316,99 @@ fn replacement_error_cannot_follow_a_reopen_or_document_retirement() {
         assert_eq!(vm.inner.pending_fetches.len(), usize::from(reopen));
     }
 }
+
+#[cfg(feature = "engine")]
+#[test]
+fn upload_reaches_the_live_send_before_the_response() {
+    use elidex_net::{broker::spawn_network_process, NetClient, NetClientConfig, TransportConfig};
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::time::{Duration, Instant};
+    let broker = spawn_network_process(NetClient::with_config(NetClientConfig {
+        transport: TransportConfig {
+            allow_private_ips: true,
+            ..Default::default()
+        },
+        ..Default::default()
+    }));
+    for worker in [false, true] {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url: url::Url = format!("http://{}/", listener.local_addr().unwrap())
+            .parse()
+            .unwrap();
+        let mut vm = if worker {
+            Vm::new_worker(
+                String::new(),
+                url.clone(),
+                true,
+                elidex_net::CredentialsMode::SameOrigin,
+                elidex_plugin::EngineMode::BrowserCompat,
+            )
+        } else {
+            let mut vm = Vm::new();
+            vm.install_host_data(HostData::new());
+            vm
+        };
+        vm.inner.navigation.current_url = url.clone();
+        vm.install_network_handle(std::rc::Rc::new(broker.create_renderer_handle()));
+        vm.eval(&format!(
+            "var x = new XMLHttpRequest(); x.open('POST','{url}'); x.timeout=10000; x.send('abc');"
+        ))
+        .unwrap();
+        let (&id, FetchDestination::Xhr(route)) = vm.inner.pending_fetches.iter().next().unwrap()
+        else {
+            panic!()
+        };
+        let route = *route;
+        let limit = Duration::from_secs(5);
+        let deadline = Instant::now() + limit;
+        listener.set_nonblocking(true).unwrap();
+        let mut peer = loop {
+            match listener.accept() {
+                Ok((stream, _)) => break stream,
+                Err(e)
+                    if e.kind() == std::io::ErrorKind::WouldBlock && Instant::now() < deadline =>
+                {
+                    std::thread::yield_now();
+                }
+                Err(e) => panic!("{e}"),
+            }
+        };
+        peer.set_nonblocking(false).unwrap();
+        peer.set_read_timeout(Some(limit)).unwrap();
+        let mut input = BufReader::new(&peer);
+        for line in input.by_ref().lines() {
+            if line.unwrap().is_empty() {
+                break;
+            }
+        }
+        let mut buf = [0; 3];
+        input.read_exact(&mut buf).unwrap();
+        assert_eq!(&buf, b"abc");
+        loop {
+            vm.inner.tick_network();
+            if let Some(p) = vm.inner.xhr.rows[&route.target].routes[&route.send].upload {
+                if p.complete {
+                    assert_eq!(p.sent, 3);
+                    break;
+                }
+            }
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        assert!(vm.inner.pending_fetches.contains_key(&id));
+        assert!(vm.inner.pending_fetch_cors.contains_key(&id));
+        check(&mut vm, "x.readyState === 1");
+        peer.write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n")
+            .unwrap();
+        while vm.inner.pending_fetches.contains_key(&id) {
+            vm.inner.tick_network();
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        vm.inner.settle_tasks_and_reactions();
+        assert!(!vm.inner.pending_fetch_cors.contains_key(&id));
+        assert!(vm.inner.xhr.rows[&route.target].routes.is_empty());
+        check(&mut vm, "x.status === 204");
+    }
+    broker.shutdown();
+}
