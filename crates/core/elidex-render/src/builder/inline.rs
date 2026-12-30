@@ -103,14 +103,11 @@ pub(crate) fn emit_inline_runs(
     let has_text = |run: &Range<usize>| {
         let style = dom.world().get::<&ComputedStyle>(parent);
         style.is_ok_and(|style| {
-            !legacy_text(dom, parent, &members[run.clone()], &style)
-                .1
-                .is_empty()
+            let (_, text) = legacy_text(dom, parent, &members[run.clone()], &style);
+            !text.is_empty()
         })
     };
-    let begins_with_flow = runs
-        .first()
-        .is_some_and(|run| run.start == 0 && has_flow(run));
+    let begins_with_flow = runs[0].start == 0 && has_flow(&runs[0]);
     if !begins_with_flow
         && (!runs.iter().any(has_flow) || runs.iter().any(|run| !has_flow(run) && has_text(run)))
     {
