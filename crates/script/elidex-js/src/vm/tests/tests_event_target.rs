@@ -200,9 +200,10 @@ fn callback_cycles_die_but_shared_callback_still_fires() {
 fn every_non_node_target_holds_its_callbacks_and_no_longer_than_itself() {
     use super::super::{shape, value::Object, value::PropertyStorage};
     macro_rules! kinds {
-        ($($kind:ident),+ $(,)?) => { [$((stringify!($kind), ObjectKind::$kind)),+] };
+        ($($kind:ident),+ $(,)?) => { vec![$((stringify!($kind), ObjectKind::$kind)),+] };
     }
-    let kinds = kinds![
+    #[cfg_attr(not(feature = "compat-webapi"), allow(unused_mut))]
+    let mut kinds = kinds![
         EventTarget,
         AbortSignal,
         IdbRequest,
@@ -217,15 +218,18 @@ fn every_non_node_target_holds_its_callbacks_and_no_longer_than_itself() {
         MediaQueryList,
         VisualViewport,
     ];
+    #[cfg(feature = "compat-webapi")]
+    kinds.push(("Xhr", ObjectKind::Xhr(None)));
     let listed = include_str!("../object_kind/predicates.rs")
         .split("fn is_non_node_event_target")
         .nth(1)
-        .and_then(|rest| rest.split('}').next())
+        .and_then(|rest| rest.split("\n    }").next())
         .unwrap();
     let mut listed: Vec<_> = listed
         .split("Self::")
         .skip(1)
-        .map(|name| name.split_whitespace().next().unwrap())
+        .map(|name| name.split(|c: char| !c.is_alphanumeric()).next().unwrap())
+        .filter(|name| cfg!(feature = "compat-webapi") || *name != "Xhr")
         .collect();
     let mut covered: Vec<_> = kinds.iter().map(|(name, _)| *name).collect();
     listed.sort_unstable();
