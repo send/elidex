@@ -11,6 +11,7 @@ keywords = ["browser-engine", "layout", "block"]
 categories = ["web-programming"]
 
 [dependencies]
+elidex-stack.workspace = true
 elidex-plugin.workspace = true
 elidex-ecs.workspace = true
 elidex-text.workspace = true

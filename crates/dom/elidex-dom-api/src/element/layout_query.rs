@@ -33,7 +33,7 @@ macro_rules! impl_layout_handler {
                 $dom: &mut EcsDom,
             ) -> Result<JsValue, DomApiError> {
                 let $entity = this;
-                session.refresh_boxes($dom, $entity);
+                session.refresh_boxes($dom, $entity)?;
                 Ok($body)
             }
         }
@@ -105,7 +105,7 @@ impl DomApiHandler for GetOffsetParent {
         session: &mut SessionCore,
         dom: &mut EcsDom,
     ) -> Result<JsValue, DomApiError> {
-        session.refresh_boxes(dom, this);
+        session.refresh_boxes(dom, this)?;
         match find_offset_parent(dom, this) {
             Some(parent) => Ok(JsValue::ObjectRef(
                 session
@@ -262,7 +262,7 @@ impl DomApiHandler for ScrollIntoView {
         session: &mut SessionCore,
         dom: &mut EcsDom,
     ) -> Result<JsValue, DomApiError> {
-        session.refresh_boxes(dom, this);
+        session.refresh_boxes(dom, this)?;
         let block = match args.first() {
             Some(JsValue::String(s)) => s.to_scalar(),
             _ => "start".into(),

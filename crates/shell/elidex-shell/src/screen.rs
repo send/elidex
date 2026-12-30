@@ -186,8 +186,14 @@ impl Published {
     /// nodes ([`EcsDom::style_outputs_changed`]).
     /// The size of an image or a canvas is no style output: a request or the canvas writes it,
     /// and its row in [`Inputs`] compares it. Its pixels are read only by the paint.
-    fn layout_inputs_hold(&self, dom: &EcsDom, screen: &Screen) -> bool {
+    fn layout_inputs_hold(
+        &self,
+        dom: &EcsDom,
+        screen: &Screen,
+        entry: elidex_layout::LayoutEntry,
+    ) -> bool {
         dom.published_screen_generation() == Some(self.generation)
+            && !entry.can_extend(dom)
             && dom.generated_revision() == self.generated
             && screen.viewport == self.screen.viewport
             && screen.mode == self.screen.mode
@@ -217,6 +223,7 @@ pub(super) enum LayoutRun {
 }
 
 pub(super) struct Pass {
+    entry: elidex_layout::LayoutEntry,
     screen: Screen,
     /// The publication that this pass replaces.
     last: Option<Published>,
@@ -230,19 +237,33 @@ pub(super) fn same_base(a: &url::Url, b: &url::Url) -> bool {
 }
 
 impl Screen {
+    #[cfg(test)]
     pub fn current(&self, dom: &EcsDom, needs: FrameDuties) -> bool {
+        self.current_at(dom, needs, elidex_layout::LayoutEntry::capture())
+    }
+
+    pub(super) fn current_at(
+        &self,
+        dom: &EcsDom,
+        needs: FrameDuties,
+        entry: elidex_layout::LayoutEntry,
+    ) -> bool {
         let Ok(last) = dom.world().get::<&Published>(self.document) else {
             return false;
         };
         (needs == FrameDuties::Open || last.duties == FrameDuties::Done)
             && (!elidex_style::uses_document_base(dom, self.document)
                 || same_base(&self.base, &last.screen.base))
-            && last.layout_inputs_hold(dom, self)
+            && last.layout_inputs_hold(dom, self, entry)
             && last.inputs.states.matches(dom)
     }
 
-    pub(super) fn open_overflow(&self, dom: &EcsDom) -> Option<ViewportOverflow> {
-        if !self.current(dom, FrameDuties::Open) {
+    pub(super) fn open_overflow(
+        &self,
+        dom: &EcsDom,
+        entry: elidex_layout::LayoutEntry,
+    ) -> Option<ViewportOverflow> {
+        if !self.current_at(dom, FrameDuties::Open, entry) {
             return None;
         }
         Some(dom.world().get::<&Published>(self.document).ok()?.overflow)
@@ -274,6 +295,7 @@ impl Screen {
         dom: &mut EcsDom,
         animations: &mut AnimationEngine,
         duties: FrameDuties,
+        entry: elidex_layout::LayoutEntry,
     ) -> Pass {
         #[cfg(test)]
         check::SCREEN_PASSES.set(check::SCREEN_PASSES.get() + 1);
@@ -299,6 +321,7 @@ impl Screen {
         }
         Pass {
             screen: self.clone(),
+            entry,
             last,
             before,
             duties,
@@ -317,7 +340,7 @@ impl Pass {
         // layout reads.
         let held = self
             .last
-            .is_some_and(|last| last.layout_inputs_hold(dom, &screen))
+            .is_some_and(|last| last.layout_inputs_hold(dom, &screen, self.entry))
             && !dom.style_outputs_changed()
             && self
                 .before
@@ -328,7 +351,7 @@ impl Pass {
         } else {
             #[cfg(test)]
             check::LAYOUT_RUNS.set(check::LAYOUT_RUNS.get() + 1);
-            elidex_layout::layout_tree(dom, screen.viewport, &screen.fonts);
+            self.entry.layout(dom, screen.viewport, &screen.fonts);
             LayoutRun::Ran
         };
         dom.settle_style_outputs();

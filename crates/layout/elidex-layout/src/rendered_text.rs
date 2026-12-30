@@ -173,6 +173,7 @@ impl Contributions {
                 return;
             }
         }
+        let stops = elidex_layout_block::limit::Stops::now();
         let children = text_children(dom, parent);
         let mut entries = Vec::new();
         Self::visit_runs(
@@ -201,7 +202,9 @@ impl Contributions {
             text: text.into_boxed_str(),
         };
         index.select(scope, self);
-        let _ = dom.world_mut().insert_one(parent, index);
+        if !stops.interrupted() {
+            let _ = dom.world_mut().insert_one(parent, index);
+        }
     }
 
     fn table(&mut self, dom: &EcsDom, node: Entity) {

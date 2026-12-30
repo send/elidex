@@ -136,7 +136,7 @@ fn a_node_without_a_box_has_no_rectangle_when_the_page_is_scrolled() {
     }
     place_boxes(&mut dom, &[in_page, detached, absolute]);
     let tops = [in_page, detached, absolute]
-        .map(|n| bounding_client_rect(&mut SessionCore::new(), &mut dom, n)[1]);
+        .map(|n| bounding_client_rect(&mut SessionCore::new(), &mut dom, n).unwrap()[1]);
     assert_eq!(tops, [-50., 0., 0.]);
 }
 
@@ -161,7 +161,7 @@ fn a_scroller_around_a_slot_scrolls_the_slotted_box() {
     let _ = dom.world_mut().insert_one(scroller, state);
     place_boxes(&mut dom, &[child]);
     assert_eq!(
-        bounding_client_rect(&mut SessionCore::new(), &mut dom, child),
+        bounding_client_rect(&mut SessionCore::new(), &mut dom, child).unwrap(),
         [-2., -7., 0., 0.]
     );
 }
@@ -592,7 +592,7 @@ fn lines_are_included_only_when_there_is_a_non_degenerate_rect() {
                 elidex_ecs::Placement::Definitive
             ));
         });
-        bounding_client_rect(&mut SessionCore::new(), &mut dom, node)
+        bounding_client_rect(&mut SessionCore::new(), &mut dom, node).unwrap()
     };
     let point = Rect::new(-90., -90., 0., 0.);
     let line = Rect::new(-4., 0., 0., 3.);
@@ -701,7 +701,7 @@ fn large_translation_preserves_single_and_multiline_widths() {
 fn large_vertical_translation_preserves_line_separation() {
     let (mut dom, _, child) = translated_lines(0., 1e20);
     assert_eq!(
-        bounding_client_rect(&mut SessionCore::new(), &mut dom, child),
+        bounding_client_rect(&mut SessionCore::new(), &mut dom, child).unwrap(),
         [0., 1e20, 8., 12.]
     );
 }

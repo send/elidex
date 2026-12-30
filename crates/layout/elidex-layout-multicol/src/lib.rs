@@ -107,7 +107,12 @@ pub fn layout_multicol(
     let known_height = assigned_block.known_or_else(|| definite_height);
 
     // --- Collect children and split into segments ---
-    let children = composed_children_flat(dom, entity);
+    let limited = elidex_layout_block::limit::reached(input.depth);
+    let children = if limited {
+        Vec::new()
+    } else {
+        composed_children_flat(dom, entity)
+    };
     let segments = split_segments(dom, &children);
 
     // Collect static positions for absolutely positioned children.
@@ -279,7 +284,7 @@ pub fn layout_multicol(
             || elidex_layout_block::helpers::BoxTree::owns_positioned_descendants(
                 dom, entity, &style,
             ));
-    if is_cb {
+    if is_cb && !limited {
         let pb = lb.padding_box();
         let pos_env = elidex_layout_block::LayoutEnv::from_input(input, dispatch);
         elidex_layout_block::positioned::layout_positioned_children(

@@ -257,3 +257,74 @@ fn indexing_button_contents_runs_no_new_pass() {
     assert!(result.error.is_none(), "{:?}", result.error);
     assert_eq!(SCREEN_PASSES.get(), passes);
 }
+
+#[test]
+fn synchronous_reads_report_the_interpreter_error_before_layout() {
+    let _off = super::check::check_off();
+    let mut p = build_pipeline_interactive("<div id=x>ok</div>", "#x { width: 31px }");
+    re_render(&mut p);
+    let before = SCREEN_PASSES.get();
+    let clean = elidex_stack::test_seam::with_extra_limit(0, || {
+        p.eval_script(
+            "
+            const initial = document.getElementById('x');
+            if (getComputedStyle(initial).width !== '31px') throw Error('current width');
+            if (initial.innerText !== 'ok') throw Error('current text');
+        ",
+        )
+    });
+    assert!(clean.error.is_none(), "{:?}", clean.error);
+    assert_eq!(SCREEN_PASSES.get(), before);
+    let result = elidex_stack::test_seam::with_extra_limit(0, || {
+        p.eval_script(r"
+        const target = document.getElementById('x');
+        target.style.width = '47px';
+        function expectLimit(read) {
+            try { read(); }
+            catch (e) {
+                if (e instanceof RangeError && e.message === 'Maximum call stack size exceeded') return;
+                throw e;
+            }
+            throw Error('expected a stack exception');
+        }
+        expectLimit(() => getComputedStyle(target).width);
+        expectLimit(() => target.innerText);
+    ")
+    });
+    assert!(result.error.is_none(), "{:?}", result.error);
+    assert_eq!(SCREEN_PASSES.get(), before);
+    let retry = p.eval_script("if (getComputedStyle(document.getElementById('x')).width !== '47px' || document.getElementById('x').innerText !== 'ok') throw Error('retry')");
+    assert!(retry.error.is_none(), "{:?}", retry.error);
+}
+
+#[test]
+fn a_style_path_leaves_the_stack_check_for_the_first_box_read() {
+    let _off = super::check::check_off();
+    let mut p = build_pipeline_interactive("<main></main>", "span { display: block; width: 47px }");
+    re_render(&mut p);
+    let before = SCREEN_PASSES.get();
+    let result = elidex_stack::test_seam::with_extra_limit(0, || {
+        p.eval_script(r"
+            const leaf = document.createElement('span');
+            leaf.id = 'new-box';
+            document.body.append(leaf);
+            if (getComputedStyle(leaf).display !== 'block') throw Error('style path');
+            function expectLimit(read) {
+                try { read(); }
+                catch (e) {
+                    if (e instanceof RangeError && e.message === 'Maximum call stack size exceeded') return;
+                    throw e;
+                }
+                throw Error('expected a stack exception');
+            }
+            expectLimit(() => leaf.offsetWidth);
+            expectLimit(() => leaf.getBoundingClientRect());
+        ")
+    });
+    assert!(result.error.is_none(), "{:?}", result.error);
+    assert_eq!(SCREEN_PASSES.get(), before);
+    let retry = p.eval_script(
+        "if (document.getElementById('new-box').offsetWidth !== 47) throw Error('retry box read')",
+    );
+    assert!(retry.error.is_none(), "{:?}", retry.error);
+}
