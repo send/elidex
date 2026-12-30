@@ -89,7 +89,7 @@ const MAX_INLINE_DEPTH: u32 = 100;
 /// page. A run without one but with text goes to the legacy route, which puts everything on
 /// one line, so all of them go together, those with a flow too. But if `members` begin with a
 /// flow, the text of the others is not painted (`#11-block-in-inline-anonymous-block-split`).
-pub(super) fn emit_inline_runs(
+pub(crate) fn emit_inline_runs(
     ctx: &mut PaintContext,
     parent: Entity,
     members: &[Entity],
