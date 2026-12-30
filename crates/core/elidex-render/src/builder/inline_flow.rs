@@ -8,7 +8,7 @@
 //! [`super::inline::emit_inline_run`] routes between the two on `InlineFlow` presence.
 
 use elidex_ecs::containing_box::perspective_for_child;
-use elidex_ecs::{Entity, InlineFlow, InlineFlowRun, InlineFragment};
+use elidex_ecs::{Entity, InlineFlow, InlineFlowLine, InlineFlowRun, InlineFragment};
 use elidex_layout_block::positioned::ColumnPart;
 use elidex_plugin::transform_math::Perspective;
 use elidex_plugin::{
@@ -92,14 +92,17 @@ pub(super) fn emit_inline_flow(
     in_transform: bool,
 ) {
     let first = run[0];
-    let vertical = !writing_mode.is_horizontal();
-    let orient = vertical_text_orientation(writing_mode, text_orientation);
+    let style = FlowStyle {
+        parent,
+        writing_mode,
+        orient: vertical_text_orientation(writing_mode, text_orientation),
+        direction,
+    };
     // On the paged path, paint only the fragment(s) belonging to this page
     // (`expected_generation`); off it (`None`), paint every fragment — a
     // non-fragmented flow has exactly one (generation 0). The matching
     // gate mirrors the consume check in `emit_inline_run`.
     let expected = ctx.expected_generation;
-    let canvas_source = ctx.canvas_source;
     let dom = ctx.dom;
     let mut groups = InlineGroups::default();
     let mut backgrounds = super::paint::InlineBackgrounds::default();
@@ -130,15 +133,64 @@ pub(super) fn emit_inline_flow(
         {
             continue;
         }
-        backgrounds.begin_fragment();
         let mut tree = FragmentPaint::for_fragment(ctx, parent, run, fragment, &mut groups);
         let start = atomics.len();
+        style.emit_lines(
+            ctx,
+            fragment,
+            tree.as_mut(),
+            &mut groups,
+            &mut backgrounds,
+            &mut atomics,
+        );
+        let last = index == flow.fragments.len();
+        drop(flow);
+        groups.close(|item| ctx.opacity_boundary(item));
+        if let Some(mut tree) = tree {
+            tree.add_atomics(ctx, parent, &mut groups, atomics.drain(start..));
+            tree.paint(ctx, parent, &paint_atomic);
+        }
+        if last {
+            break;
+        }
+    }
+    // Preserve the deferred order for boxes without a translucent inline ancestor.
+    for atomic in atomics {
+        paint_atomic(ctx, atomic);
+    }
+}
+
+struct FlowStyle {
+    parent: Entity,
+    writing_mode: WritingMode,
+    orient: TextOrientation,
+    direction: Direction,
+}
+
+impl FlowStyle {
+    fn emit_lines(
+        &self,
+        ctx: &mut PaintContext,
+        fragment: &InlineFragment,
+        mut tree: Option<&mut FragmentPaint>,
+        groups: &mut InlineGroups,
+        backgrounds: &mut super::paint::InlineBackgrounds,
+        atomics: &mut Vec<Entity>,
+    ) {
+        let Self {
+            parent,
+            writing_mode,
+            orient,
+            direction,
+        } = *self;
+        let vertical = !writing_mode.is_horizontal();
+        let dom = ctx.dom;
+        let canvas_source = ctx.canvas_source;
+        backgrounds.begin_fragment();
         for line in &fragment.lines {
-            let text_runs = split_runs(&line.runs, &mut atomics);
             let fonts = ctx.output.font_db;
-            let order = visual_order(&text_runs, direction);
             let mut cached_style = None;
-            let mut emit = |entity, item: LineItem<'_>| {
+            visit_line(line, direction, atomics, |entity, item| {
                 // The box start and its first text run usually share a style.
                 if !matches!(&cached_style, Some((owner,_)) if *owner == entity) {
                     let Ok(style) = dom.world().get::<&ComputedStyle>(entity) else {
@@ -157,7 +209,7 @@ pub(super) fn emit_inline_flow(
                     return;
                 }
                 groups.path_to(dom, parent, Some(entity));
-                let buffered = if let Some(tree) = &mut tree {
+                let buffered = if let Some(tree) = tree.as_deref_mut() {
                     Some(tree.text(parent, &groups.path))
                 } else {
                     groups.switch(|item| ctx.opacity_boundary(item));
@@ -193,75 +245,73 @@ pub(super) fn emit_inline_flow(
                     fonts,
                     dl,
                 );
-            };
-            if let Some(order) = order {
-                // The line needs reorder: paint runs in visual order from the line's
-                // visual inline-start, the shared cursor advancing by each run's shaped
-                // width (exactly the legacy `emit_styled_segments` loop, now per line).
-                //
-                // justify + bidi LIMITATION: this branch re-derives positions from a
-                // fresh visual-order cursor (it must — the runs paint in visual, not
-                // logical, order), so it discards layout's baked between-run `cum` and
-                // re-accrues the justify expansion at *visually*-adjacent boundaries via
-                // `justify_word_spacing`. For a single-direction line (pure RTL) that
-                // matches (visual order = reversed logical, same word pairs), but for a
-                // MIXED-direction justified line the expanded gaps can land between
-                // different word pairs than layout measured. Full justify-through-bidi
-                // fidelity (carry the per-run cumulative offsets through the reorder) is
-                // part of the deferred UBA program, slot `#11-bidi-full-uba-fidelity`.
-                let line_start = text_runs
-                    .iter()
-                    .map(|&(_, _, inline_start)| inline_start)
-                    .fold(f32::INFINITY, f32::min);
-                let mut cursor = line_start;
-                for &vi in &order {
-                    let (entity, text, _) = text_runs[vi];
-                    emit(entity, LineItem::Text(text, &mut cursor));
-                }
-            } else {
-                // Logical order (LTR fast path, single RTL run, or empty line): paint
-                // each run at its baked logical `inline_start` — unchanged behavior, no
-                // LTR regression. The cursor is reset per run (positions are absolute).
-                let mut starts = line.boxes.iter().peekable();
-                for (index, member) in line.runs.iter().enumerate() {
-                    while let Some(start) = starts.next_if(|start| start.before_run == index) {
-                        emit(start.element, LineItem::Background(start.fragment));
-                    }
-                    if let InlineFlowRun::Text {
-                        entity,
-                        text,
-                        inline_start,
-                    } = member
-                    {
-                        let mut cursor = *inline_start;
-                        emit(*entity, LineItem::Text(text, &mut cursor));
-                    }
-                }
-                for start in starts {
-                    emit(start.element, LineItem::Background(start.fragment));
-                }
-            }
+            });
         }
-        let last = index == flow.fragments.len();
-        drop(flow);
-        groups.close(|item| ctx.opacity_boundary(item));
-        if let Some(mut tree) = tree {
-            tree.add_atomics(ctx, parent, &mut groups, atomics.drain(start..));
-            tree.paint(ctx, parent, &paint_atomic);
-        }
-        if last {
-            break;
-        }
-    }
-    // Preserve the deferred order for boxes without a translucent inline ancestor.
-    for atomic in atomics {
-        paint_atomic(ctx, atomic);
     }
 }
 
 enum LineItem<'a> {
     Background(usize),
     Text(&'a str, &'a mut f32),
+}
+
+/// Visit backgrounds and text in paint order. Atomic boxes are collected for
+/// traversal once the borrow of the stored flow has ended.
+fn visit_line(
+    line: &InlineFlowLine,
+    direction: Direction,
+    atomics: &mut Vec<Entity>,
+    mut emit: impl FnMut(Entity, LineItem<'_>),
+) {
+    let text_runs = split_runs(&line.runs, atomics);
+    let order = visual_order(&text_runs, direction);
+    if let Some(order) = order {
+        // The line needs reorder: paint runs in visual order from the line's
+        // visual inline-start, the shared cursor advancing by each run's shaped
+        // width (exactly the legacy `emit_styled_segments` loop, now per line).
+        //
+        // justify + bidi LIMITATION: this branch re-derives positions from a
+        // fresh visual-order cursor (it must — the runs paint in visual, not
+        // logical, order), so it discards layout's baked between-run `cum` and
+        // re-accrues the justify expansion at *visually*-adjacent boundaries via
+        // `justify_word_spacing`. For a single-direction line (pure RTL) that
+        // matches (visual order = reversed logical, same word pairs), but for a
+        // MIXED-direction justified line the expanded gaps can land between
+        // different word pairs than layout measured. Full justify-through-bidi
+        // fidelity (carry the per-run cumulative offsets through the reorder) is
+        // part of the deferred UBA program, slot `#11-bidi-full-uba-fidelity`.
+        let line_start = text_runs
+            .iter()
+            .map(|&(_, _, inline_start)| inline_start)
+            .fold(f32::INFINITY, f32::min);
+        let mut cursor = line_start;
+        for &vi in &order {
+            let (entity, text, _) = text_runs[vi];
+            emit(entity, LineItem::Text(text, &mut cursor));
+        }
+    } else {
+        // Logical order (LTR fast path, single RTL run, or empty line): paint
+        // each run at its baked logical `inline_start` — unchanged behavior, no
+        // LTR regression. The cursor is reset per run (positions are absolute).
+        let mut starts = line.boxes.iter().peekable();
+        for (index, member) in line.runs.iter().enumerate() {
+            while let Some(start) = starts.next_if(|start| start.before_run == index) {
+                emit(start.element, LineItem::Background(start.fragment));
+            }
+            if let InlineFlowRun::Text {
+                entity,
+                text,
+                inline_start,
+            } = member
+            {
+                let mut cursor = *inline_start;
+                emit(*entity, LineItem::Text(text, &mut cursor));
+            }
+        }
+        for start in starts {
+            emit(start.element, LineItem::Background(start.fragment));
+        }
+    }
 }
 
 fn split_runs<'a>(

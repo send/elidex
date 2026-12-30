@@ -8,7 +8,7 @@ use elidex_plugin::{
     WritingMode,
 };
 
-use super::super::backgrounds::{BackgroundSite, Output};
+use super::super::backgrounds::{BackgroundSite, Layers, Output};
 use super::{background_layer, emit_color, DisplayList, LayerPart};
 
 /// Prefixes are in logical line order, independent of which lines paint.
@@ -185,7 +185,7 @@ impl InlineBackgrounds {
         let mut layers = if self.recorded.insert(element) {
             output.layers(BackgroundSite::Fragment(0), element)
         } else {
-            Default::default()
+            Layers::default()
         };
         let images = dom.background_source(element);
         for (i, layer) in lists.layers().enumerate().rev() {

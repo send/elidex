@@ -16,17 +16,8 @@ pub(super) enum Case {
     Atomic,
 }
 
-pub(super) fn paint(case: Case) -> crate::display_list::DisplayList {
-    let (mut dom, parent) = setup_block_element(
-        ComputedStyle {
-            display: Display::Block,
-            ..Default::default()
-        },
-        LayoutBox {
-            content: Rect::new(0., 0., 100., 50.),
-            ..Default::default()
-        },
-    );
+fn positioned_subtree(dom: &mut EcsDom, parent: Entity, case: Case) -> (Entity, Entity, Entity) {
+    use elidex_plugin::Position::{Relative, Static};
     let mut child = |parent, display, position, background_color| {
         let e = dom.create_element_ownerless_fixture("span", Attributes::default());
         assert!(dom.append_child(parent, e));
@@ -52,8 +43,6 @@ pub(super) fn paint(case: Case) -> crate::display_list::DisplayList {
         );
         e
     };
-    use elidex_plugin::Position::{Relative, Static};
-
     let outer = child(parent, Display::Inline, Static, CssColor::TRANSPARENT);
     let display = if matches!(case, Case::Contents) {
         Display::Contents
@@ -71,6 +60,21 @@ pub(super) fn paint(case: Case) -> crate::display_list::DisplayList {
         Case::Generated => positioned,
         _ => child(positioned, Display::Inline, Static, CssColor::RED),
     };
+    (outer, positioned, inner)
+}
+
+pub(super) fn paint(case: Case) -> crate::display_list::DisplayList {
+    let (mut dom, parent) = setup_block_element(
+        ComputedStyle {
+            display: Display::Block,
+            ..Default::default()
+        },
+        LayoutBox {
+            content: Rect::new(0., 0., 100., 50.),
+            ..Default::default()
+        },
+    );
+    let (outer, positioned, inner) = positioned_subtree(&mut dom, parent, case);
     if matches!(case, Case::Legacy) {
         dom.world_mut()
             .get::<&mut LayoutBox>(positioned)

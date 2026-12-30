@@ -545,10 +545,32 @@ fn shared_inline_opacity_per_column() {
             _ => None,
         })
         .collect();
-    // Five text lines in the first column and three in the second, then each atomic.
-    let mut expected = vec![("S", vec![0.5]); 5];
+    // Each 100px column has five 20px lines. A occupies the first line
+    // in column one and the second in column two. S paints behind each digit.
+    let painted = page.painted(&list);
+    let positions = |name: &str| {
+        painted
+            .iter()
+            .filter(|item| item.what == name)
+            .map(|item| rect(item.rect))
+            .collect::<Vec<_>>()
+    };
+    let lines = [
+        "2,20 10x20",
+        "2,40 10x20",
+        "2,60 10x20",
+        "2,80 10x20",
+        "202,0 10x20",
+        "202,40 10x20",
+        "202,60 10x20",
+        "202,80 10x20",
+    ];
+    assert_eq!(positions("A"), ["2,0 20x20", "202,20 20x20"]);
+    assert_eq!(positions("t"), lines);
+    assert_eq!(positions("S"), lines);
+    let mut expected = vec![("S", vec![0.5]); 4];
     expected.push(("A", vec![0.5]));
-    expected.extend(vec![("S", vec![0.5]); 3]);
+    expected.extend(vec![("S", vec![0.5]); 4]);
     expected.push(("A", vec![0.5, 0.25]));
     assert_eq!(layers, expected);
 }
