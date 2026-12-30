@@ -30,6 +30,7 @@ mod dispatch_helpers;
 mod dispatch_ic;
 mod dispatch_iter;
 mod dispatch_objects;
+mod dynamic_import;
 mod error;
 #[cfg(feature = "engine")]
 mod event_state;

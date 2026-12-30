@@ -531,6 +531,17 @@ impl Parser<'_> {
             );
         }
 
+        // §13.3: ImportCall is a CallExpression, not a MemberExpression, so it
+        // is no operand of `new` without parentheses.  `import.meta` is one.
+        if matches!(self.at(), TokenKind::Keyword(Keyword::Import))
+            && matches!(self.peek_kind(), TokenKind::LParen)
+        {
+            self.error(
+                JsParseErrorKind::UnexpectedToken,
+                "'import()' cannot be the operand of 'new'".into(),
+            );
+        }
+
         // new Expr(args) — parse callee at member level (no call)
         let callee = if matches!(self.at(), TokenKind::Keyword(Keyword::New)) {
             self.parse_new_expression()

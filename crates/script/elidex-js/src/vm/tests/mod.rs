@@ -100,6 +100,7 @@ mod tests_dom_exception;
 mod tests_dom_handler_dispatch;
 mod tests_dom_parser;
 mod tests_dom_rect;
+mod tests_dynamic_import;
 mod tests_element_attributes;
 mod tests_element_methods;
 mod tests_element_mutation;

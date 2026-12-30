@@ -40,14 +40,14 @@ mod value_mode;
 pub use button::{button_type_keyword, is_submit_button};
 pub use clipboard::{clipboard_copy, clipboard_cut, clipboard_paste};
 pub use fieldset::{first_legend_child, is_fieldset_disabled, is_in_first_legend};
-pub use form_owner::{find_form_ancestor, resolve_form_owner};
+pub use form_owner::{legend_form_owner, resolve_form_owner};
 pub use input::{
     apply_step, form_control_key_input_action, resolve_input_list, sanitize_for_type_change,
     KeyAction, StepError,
 };
 pub use label::{
-    ensure_label_index, find_label_target, is_label, is_labelable_element, labels_for_control,
-    resolve_label_for,
+    ensure_label_index, find_label_target, is_label, is_labelable_element, label_form_owner,
+    labels_for_control, resolve_label_for,
 };
 pub use pseudo_class::{is_checked, is_indeterminate};
 pub use radio_group::{checked_radio_group_members, find_radio_group_scoped};

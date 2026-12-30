@@ -164,14 +164,6 @@ fn native_label_get_form(
     let Some(entity) = require_label_receiver(ctx, this, "form")? else {
         return Ok(JsValue::Null);
     };
-    // HTML §4.10.4 form getter steps 1–3 return null without a control
-    // or if it is not form-associated, otherwise its form owner. This
-    // ancestor walk misses explicit owners and can return a form for
-    // meter or progress (§4.10.2, #11-form-owner-ecs-component).
-    let dom = ctx.host().dom();
-    let Some(control) = elidex_form::find_label_target(dom, entity) else {
-        return Ok(JsValue::Null);
-    };
-    let form = elidex_form::find_form_ancestor(dom, control);
+    let form = elidex_form::label_form_owner(ctx.host().dom(), entity);
     Ok(super::dom_bridge::wrap_entity_or_null(ctx.vm, form))
 }

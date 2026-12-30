@@ -152,7 +152,7 @@ fn output_get_form(
     if ctx.host_if_bound().is_none() {
         return Ok(JsValue::Null);
     }
-    let Some(form_entity) = elidex_form::find_form_ancestor(ctx.host().dom(), entity) else {
+    let Some(form_entity) = elidex_form::resolve_form_owner(ctx.host().dom(), entity) else {
         return Ok(JsValue::Null);
     };
     let id = ctx.vm.create_element_wrapper(form_entity);
