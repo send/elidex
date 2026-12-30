@@ -7,6 +7,14 @@ fn window() -> Vm {
     vm
 }
 
+fn backdate_epoch(vm: &mut Vm) {
+    vm.inner.xhr.epoch = Some(
+        std::time::Instant::now()
+            .checked_sub(std::time::Duration::from_secs(1))
+            .expect("test clock needs one second of history"),
+    );
+}
+
 #[test]
 fn xhr_upload_prototype_survives_without_an_instance() {
     let mut vm = window();
@@ -205,7 +213,7 @@ fn nested_upload_response_waits_for_end() {
         panic!()
     };
     let route = *route;
-    vm.inner.xhr.epoch = Some(std::time::Instant::now() - std::time::Duration::from_secs(1));
+    backdate_epoch(&mut vm);
     vm.inner.receive_upload(
         route,
         key,
@@ -372,7 +380,7 @@ fn xhr_upload_rechecks_before_end() {
             panic!()
         };
         let route = *route;
-        vm.inner.xhr.epoch = Some(std::time::Instant::now() - std::time::Duration::from_secs(1));
+        backdate_epoch(&mut vm);
         vm.inner.receive_upload(
             route,
             key,
@@ -491,7 +499,7 @@ fn xhr_upload_owner_retired_during_progress() {
             panic!()
         };
         let route = *route;
-        vm.inner.xhr.epoch = Some(std::time::Instant::now() - std::time::Duration::from_secs(1));
+        backdate_epoch(&mut vm);
         vm.inner.receive_upload(
             route,
             key,
@@ -504,7 +512,7 @@ fn xhr_upload_owner_retired_during_progress() {
         if wait {
             assert!(vm.inner.xhr.routes_empty());
         }
-        OWNER.with(|slot| slot.take());
+        OWNER.with(std::cell::RefCell::take);
     }
     broker.shutdown();
 }
@@ -630,7 +638,7 @@ fn xhr_upload_deferred_success_and_abort() {
             panic!()
         };
         let route = *route;
-        vm.inner.xhr.epoch = Some(std::time::Instant::now() - std::time::Duration::from_secs(1));
+        backdate_epoch(&mut vm);
         vm.inner.receive_upload(
             route,
             key,
