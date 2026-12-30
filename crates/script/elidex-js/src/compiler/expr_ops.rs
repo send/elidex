@@ -3,6 +3,7 @@
 use crate::arena::NodeId;
 #[allow(clippy::wildcard_imports)]
 use crate::ast::*;
+use crate::atom::Atom;
 use crate::bytecode::opcode::Op;
 use crate::scope::ScopeAnalysis;
 
@@ -10,7 +11,9 @@ use super::expr::compile_expr;
 use super::expr_assign::{
     emit_const_error, emit_unsupported, rejects_write, unsupported_member_target, Store,
 };
-use super::expr_member::{compile_member_ref, compile_optional_chain, peel_paren, ChainUse};
+use super::expr_member::{
+    compile_member_ref, compile_optional_chain, compile_private_name, peel_paren, ChainUse,
+};
 use super::function::FunctionCompiler;
 use super::resolve::{resolve_identifier, FunctionScope, VarLocation};
 use super::CompileError;
@@ -186,6 +189,72 @@ fn emit_const_update(
     Ok(())
 }
 
+/// The update of an identifier (ECMA-262 §13.4.2.1–§13.4.5.1).
+fn compile_identifier_update(
+    fc: &mut FunctionCompiler,
+    prog: &Program,
+    analysis: &ScopeAnalysis,
+    func_scopes: &mut [FunctionScope],
+    atom: Atom,
+    op: UpdateOp,
+    prefix: bool,
+) -> Result<(), CompileError> {
+    let loc = resolve_identifier(
+        atom,
+        fc.func_scope_idx,
+        fc.current_scope_idx,
+        func_scopes,
+        analysis,
+    )?;
+    let owner = fc.func_scope_idx;
+    if rejects_write(fc, analysis, &func_scopes[owner], atom, loc, Store::Assign) {
+        emit_const_update(fc, loc, op)?;
+        return Ok(());
+    }
+    match loc {
+        VarLocation::Local(slot) => {
+            let inc_op = match op {
+                UpdateOp::Increment => Op::IncLocal,
+                UpdateOp::Decrement => Op::DecLocal,
+            };
+            fc.emit_u16_u8(inc_op, slot, u8::from(prefix));
+        }
+        VarLocation::Global => {
+            let name = prog.interner.get(atom);
+            let name_idx = fc.add_name_u16(name)?;
+            let update_op = match op {
+                UpdateOp::Increment => Op::IncGlobal,
+                UpdateOp::Decrement => Op::DecGlobal,
+            };
+            let ic = fc.alloc_ic_slot()?;
+            fc.emit_u32_u32_u8(update_op, name_idx, ic, u8::from(prefix));
+        }
+        VarLocation::Upvalue(uv_idx) => {
+            let step = match op {
+                UpdateOp::Increment => Op::IncrementNumeric,
+                UpdateOp::Decrement => Op::DecrementNumeric,
+            };
+            fc.emit_u16(Op::GetUpvalue, uv_idx);
+            if prefix {
+                fc.emit(step);
+                fc.emit_u16(Op::SetUpvalue, uv_idx);
+            } else {
+                // The converted old value stays under the new one.
+                fc.emit(Op::ToNumeric);
+                fc.emit(Op::Dup);
+                fc.emit(step);
+                fc.emit_u16(Op::SetUpvalue, uv_idx);
+                fc.emit(Op::Pop);
+            }
+        }
+        // Slot: `#11-vm-assignment-target-completeness`.
+        VarLocation::Module(_) => {
+            emit_unsupported(fc, "assignment to an imported binding is not supported")?;
+        }
+    }
+    Ok(())
+}
+
 /// Compile a prefix/postfix update expression (++/--).
 pub(super) fn compile_update_expr(
     fc: &mut FunctionCompiler,
@@ -196,65 +265,10 @@ pub(super) fn compile_update_expr(
     prefix: bool,
     argument: NodeId<Expr>,
 ) -> Result<(), CompileError> {
-    let arg = prog.exprs.get(argument);
+    // Parentheses keep a Reference (ECMA-262 §13.2.9.2).
+    let arg = prog.exprs.get(peel_paren(prog, argument));
     if let ExprKind::Identifier(atom) = &arg.kind {
-        let loc = resolve_identifier(
-            *atom,
-            fc.func_scope_idx,
-            fc.current_scope_idx,
-            func_scopes,
-            analysis,
-        )?;
-        let owner = fc.func_scope_idx;
-        if rejects_write(fc, analysis, &func_scopes[owner], *atom, loc, Store::Assign) {
-            emit_const_update(fc, loc, op)?;
-            return Ok(());
-        }
-        match loc {
-            VarLocation::Local(slot) => {
-                let inc_op = match op {
-                    UpdateOp::Increment => Op::IncLocal,
-                    UpdateOp::Decrement => Op::DecLocal,
-                };
-                fc.emit_u16_u8(inc_op, slot, u8::from(prefix));
-                return Ok(());
-            }
-            VarLocation::Global => {
-                let name = prog.interner.get(*atom);
-                let name_idx = fc.add_name_u16(name)?;
-                let update_op = match op {
-                    UpdateOp::Increment => Op::IncGlobal,
-                    UpdateOp::Decrement => Op::DecGlobal,
-                };
-                let ic = fc.alloc_ic_slot()?;
-                fc.emit_u32_u32_u8(update_op, name_idx, ic, u8::from(prefix));
-                return Ok(());
-            }
-            VarLocation::Upvalue(uv_idx) => {
-                let step = match op {
-                    UpdateOp::Increment => Op::IncrementNumeric,
-                    UpdateOp::Decrement => Op::DecrementNumeric,
-                };
-                fc.emit_u16(Op::GetUpvalue, uv_idx);
-                if prefix {
-                    fc.emit(step);
-                    fc.emit_u16(Op::SetUpvalue, uv_idx);
-                } else {
-                    // The converted old value stays under the new one.
-                    fc.emit(Op::ToNumeric);
-                    fc.emit(Op::Dup);
-                    fc.emit(step);
-                    fc.emit_u16(Op::SetUpvalue, uv_idx);
-                    fc.emit(Op::Pop);
-                }
-                return Ok(());
-            }
-            // Slot: `#11-vm-assignment-target-completeness`.
-            VarLocation::Module(_) => {
-                emit_unsupported(fc, "assignment to an imported binding is not supported")?;
-                return Ok(());
-            }
-        }
+        return compile_identifier_update(fc, prog, analysis, func_scopes, *atom, op, prefix);
     }
     // Member expression updates (++obj.prop, obj[key]++).
     if let ExprKind::Member {
@@ -264,10 +278,7 @@ pub(super) fn compile_update_expr(
     } = &arg.kind
     {
         // The SAME admissibility gate the assignment forms use, for the same
-        // reason: `this.#x++` used to emit only the base, so the update was
-        // silently lost and the expression evaluated to the *object* — the exact
-        // failure mode `unsupported_member_target` exists to ban — and
-        // `super.x++` lowered its base to `Op::PushUndefined` and reported a
+        // reason: `super.x++` lowered its base to `Op::PushUndefined` and reported a
         // misleading "cannot read property of undefined".  Update expressions
         // are a second *lowering* of the same targets, not a second set of
         // targets, so they must not re-decide admissibility.  ECMA-262 §13.4's
@@ -280,7 +291,14 @@ pub(super) fn compile_update_expr(
             return Ok(());
         }
         compile_expr(fc, prog, analysis, func_scopes, *object)?;
-        if *computed {
+        if let MemberProp::PrivateIdentifier(name) = property {
+            compile_private_name(fc, prog, analysis, func_scopes, *name)?;
+            let inc_op = match op {
+                UpdateOp::Increment => Op::IncPrivate,
+                UpdateOp::Decrement => Op::DecPrivate,
+            };
+            fc.emit_u8(inc_op, u8::from(prefix));
+        } else if *computed {
             let MemberProp::Expression(prop_expr_id) = property else {
                 unreachable!("gate admits only Expression for a computed target")
             };
@@ -305,7 +323,7 @@ pub(super) fn compile_update_expr(
             fc.emit_u32_u8(inc_op, name_idx, u8::from(prefix));
         }
     } else {
-        // A parenthesized or call target (`(x)++`, `f()++`).  Previously this
+        // A call target (`f()++`).  Previously this
         // compiled the operand for side effects and emitted no update at all —
         // the same silent-no-op shape the member gate above rejects.
         // Owned by `#11-vm-assignment-target-completeness`; the slot id stays

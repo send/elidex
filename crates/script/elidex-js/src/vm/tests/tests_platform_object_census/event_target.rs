@@ -45,8 +45,6 @@ fn event_target_interface_object() {
 fn event_target_construction_and_brand() {
     for realm in REALMS {
         in_realm(realm, |vm| {
-            // Instance private fields are pending for all classes
-            // (#11-vm-class-private-fields). Pin the current result.
             assert!(
                 eval_bool_on(
                     vm,
@@ -63,7 +61,7 @@ fn event_target_construction_and_brand() {
                 }
                 class D extends A { field = 3; }
                 const y = new D();
-                if (seen !== D || escaped !== y || y.id() !== undefined || y.field !== 3 ||
+                if (seen !== D || escaped !== y || y.id() !== 7 || y.field !== 3 ||
                     !(y instanceof A && y instanceof D && y instanceof C)) return false;
                 class Replace extends A { constructor(){super(); return fake;} }
                 if (new Replace() !== fake || !(escaped instanceof Replace)) return false;

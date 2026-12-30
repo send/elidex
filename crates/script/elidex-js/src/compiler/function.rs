@@ -429,7 +429,10 @@ pub(super) fn emit_scope_entry(
     let scope = &analysis.scopes[scope_idx];
     for binding in &scope.bindings {
         let op = match binding.kind {
-            BindingKind::Let | BindingKind::Const | BindingKind::Class => Op::FreshLocal,
+            BindingKind::Let
+            | BindingKind::Const
+            | BindingKind::Class
+            | BindingKind::PrivateName(_) => Op::FreshLocal,
             BindingKind::Function | BindingKind::CatchParam => {
                 if !scope.is_captured(binding.name) {
                     continue;

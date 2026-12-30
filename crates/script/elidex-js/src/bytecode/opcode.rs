@@ -158,11 +158,12 @@ pub enum Op {
     DeleteProp,
     /// `[object key -- bool]`
     DeleteElem,
-    /// Operand: u32 (constant index for #name). `[object -- value]`
+    /// `[object name -- value]`  PrivateGet (ECMA-262 §7.3.30); `name` is the
+    /// cell of a private name.
     GetPrivate,
-    /// Operand: u32 (constant index for #name). `[object value -- value]`
+    /// `[object name value -- value]`  PrivateSet (ECMA-262 §7.3.31).
     SetPrivate,
-    /// Operand: u32 (constant index). `[object -- bool]`
+    /// `[object name -- bool]`  `#x in object` (ECMA-262 §13.10.1).
     PrivateIn,
     /// Operand: u32 (constant index for name). `[ -- value]`
     GetSuperProp,
@@ -276,11 +277,11 @@ pub enum Op {
     DefineComputedProperty,
     /// Like DefineComputedProperty but non-enumerable (for class methods). `[object key value -- object]`
     DefineComputedMethod,
-    /// Operand: u32 (constant index for name), u8 (flags: bit 0 = enumerable,
-    /// bit 1 = private name). `[object closure -- object]`
+    /// Operand: u32 (constant index for name), u8 (flags: bit 0 = enumerable).
+    /// `[object closure -- object]`
     DefineGetter,
-    /// Operand: u32 (constant index for name), u8 (flags: bit 0 = enumerable,
-    /// bit 1 = private name). `[object closure -- object]`
+    /// Operand: u32 (constant index for name), u8 (flags: bit 0 = enumerable).
+    /// `[object closure -- object]`
     DefineSetter,
     /// Computed-key getter: `[object key closure -- object]`. Operand: u8 (bit 0 = enumerable).
     DefineComputedGetter,
@@ -448,6 +449,18 @@ pub enum Op {
     /// `EndFinally` resumes with its script. The first instruction of a `catch`
     /// target that is not a page's `catch`. `[ -- ]`
     HoldException,
+    /// Operand: u32 (constant index, the description). `[ -- name]`  A new
+    /// private name (ECMA-262 §15.7.14 step 6).
+    NewPrivateName,
+    /// `[object name value -- object]`  PrivateFieldAdd (ECMA-262 §7.3.27).
+    DefinePrivateField,
+    /// `[object name -- object name value]`  A read that keeps the reference,
+    /// for a write to it.
+    GetPrivateRef,
+    /// Operand: u8 (1 for prefix). `[object name -- numeric]`
+    IncPrivate,
+    /// Operand: u8 (1 for prefix). `[object name -- numeric]`
+    DecPrivate,
     /// Operands: u32 (constant index for name), u32 (inline cache slot).
     /// `[reference value -- value]`  PutValue (ECMA-262 §6.2.5.6) through what
     /// `ResolveGlobal` answered, for a reference that is not strict. An
@@ -476,7 +489,7 @@ const _: () = assert!(Op::LegacySetGlobalRef as u8 == Op::LAST_CORE as u8 + 1);
 
 impl Op {
     /// The core instruction with the largest number, named here for every build.
-    const LAST_CORE: Self = Self::HoldException;
+    const LAST_CORE: Self = Self::DecPrivate;
     /// The instruction with the largest number.
     #[cfg(all(feature = "engine", feature = "compat-webapi"))]
     const LAST: Self = Self::LegacySetGlobalRef;
@@ -675,7 +688,12 @@ impl Op {
             | Self::FreshLocal
             | Self::Wide
             | Self::ToNumeric
-            | Self::HoldException => ThisEnvRead::No,
+            | Self::HoldException
+            | Self::NewPrivateName
+            | Self::DefinePrivateField
+            | Self::GetPrivateRef
+            | Self::IncPrivate
+            | Self::DecPrivate => ThisEnvRead::No,
             #[cfg(all(feature = "engine", feature = "compat-webapi"))]
             Self::LegacySetGlobalRef => ThisEnvRead::No,
         }
@@ -780,7 +798,12 @@ impl Op {
             | Self::DecrementNumeric
             | Self::Wide
             | Self::ToNumeric
-            | Self::HoldException => 0,
+            | Self::HoldException
+            | Self::GetPrivate
+            | Self::SetPrivate
+            | Self::PrivateIn
+            | Self::DefinePrivateField
+            | Self::GetPrivateRef => 0,
 
             // 1-byte operand (u8 or i8)
             Self::PushI8
@@ -791,7 +814,9 @@ impl Op {
             | Self::SuperCall
             | Self::TaggedTemplate
             | Self::IncElem
-            | Self::DecElem => 1,
+            | Self::DecElem
+            | Self::IncPrivate
+            | Self::DecPrivate => 1,
 
             // 2-byte operand (u16)
             Self::SpreadObject
@@ -810,9 +835,7 @@ impl Op {
             | Self::InitializeGlobalBinding
             | Self::GlobalDeclarationInstantiation
             | Self::DeleteProp
-            | Self::GetPrivate
-            | Self::SetPrivate
-            | Self::PrivateIn
+            | Self::NewPrivateName
             | Self::GetSuperProp
             | Self::SetSuperProp
             | Self::TypeOfGlobal

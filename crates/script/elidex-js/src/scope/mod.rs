@@ -114,6 +114,11 @@ pub enum ScopeKind {
     /// member's span), the instance fields one per class (keyed by the class's
     /// span).  The computed keys are the function's parameters.
     FieldInitializer,
+    /// The body of a class, keyed by the class's span: it holds the class's
+    /// private names, one new set per evaluation of the class (ECMA-262
+    /// §15.7.14 steps 4-6).  Every element is inside it and the ClassHeritage
+    /// is not.  Not a `var` boundary.
+    ClassBody,
 }
 
 impl ScopeKind {
@@ -171,6 +176,20 @@ pub enum BindingKind {
     /// Not subject to the restriction on `eval`/`arguments` as binding names,
     /// which holds in all code.
     Implicit,
+    /// A private name of a class body.  Its atom starts with `#`, so no
+    /// identifier refers to it.
+    PrivateName(PrivateKind),
+}
+
+/// What a private name is declared as.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PrivateKind {
+    Field,
+    Method,
+    Getter,
+    Setter,
+    /// A getter and a setter of one name.
+    Pair,
 }
 
 impl From<VarKind> for BindingKind {
@@ -188,8 +207,7 @@ impl ScopeAnalysis {
     /// nearest one, outward, that declares it (GetIdentifierReference,
     /// ECMA-262 §9.1.2.1).  `None` if no scope does.
     pub(crate) fn binding_scope(&self, name: Atom, scope: usize) -> Option<usize> {
-        std::iter::successors(Some(scope), |&idx| self.scopes[idx].parent)
-            .find(|&idx| self.scopes[idx].binding_index.contains_key(&name))
+        binding_scope(&self.scopes, name, scope)
     }
 
     /// Whether what `scope` declares is in the global environment: it is the
@@ -245,6 +263,13 @@ impl ScopeAnalysis {
         }
         looked_at
     }
+}
+
+/// [`ScopeAnalysis::binding_scope`], also for the walk that is still making
+/// the scopes.
+fn binding_scope(scopes: &[Scope], name: Atom, scope: usize) -> Option<usize> {
+    std::iter::successors(Some(scope), |&idx| scopes[idx].parent)
+        .find(|&idx| scopes[idx].binding_index.contains_key(&name))
 }
 
 /// Analyze scopes of a parsed program.
@@ -514,8 +539,9 @@ impl ScopeState {
                 }
                 // CatchParam only conflicts with existing import
                 BindingKind::CatchParam => existing.kind == BindingKind::Import,
-                // Implicit (e.g. `arguments`) is silently overridden by any explicit binding
-                BindingKind::Implicit => false,
+                // Implicit (e.g. `arguments`) is silently overridden by any explicit binding.
+                // The parser has refused the duplicate private names of §15.7.1.
+                BindingKind::Implicit | BindingKind::PrivateName(_) => false,
             };
             if conflict {
                 self.duplicate_binding(prog, name, span);
@@ -619,6 +645,8 @@ impl ScopeState {
     }
 }
 
+#[cfg(test)]
+mod private_name_tests;
 #[cfg(test)]
 mod strictness_tests;
 #[cfg(test)]

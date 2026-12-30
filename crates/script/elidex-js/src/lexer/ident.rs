@@ -374,6 +374,18 @@ impl Lexer<'_> {
     pub(super) fn lex_private_identifier(&mut self) -> TokenKind {
         let hash_pos = self.pos as u32;
         self.pos += 1; // skip #
+                       // ECMA-262 §12.7: the first character of the name is an
+                       // IdentifierStart. A digit is reported here and read on, so that the
+                       // characters are consumed.
+        if self.peek().is_some_and(|b| b.is_ascii_digit()) {
+            self.push_error(JsParseError {
+                kind: JsParseErrorKind::UnexpectedToken,
+                span: Span::new(hash_pos, self.pos as u32),
+                message: "A private name cannot start with a digit".into(),
+            });
+        }
+        // Without the `#`: `lex_identifier_chars` knows the first character by
+        // the buffer being empty.
         let mut name = String::new();
         let mut has_escape = false;
         self.lex_identifier_chars(&mut name, hash_pos, &mut has_escape);
@@ -385,7 +397,9 @@ impl Lexer<'_> {
                 message: "Empty private identifier".into(),
             });
         }
-        let atom = self.interner.intern(&name);
+        // The atom is the StringValue of the PrivateIdentifier, `#` included,
+        // so it never equals the atom of an identifier.
+        let atom = self.interner.intern(&format!("#{name}"));
         TokenKind::PrivateIdentifier(atom)
     }
 }

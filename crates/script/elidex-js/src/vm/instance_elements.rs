@@ -1,4 +1,4 @@
-//! A class's public instance fields: the record on its constructor
+//! A class's instance fields: the record on its constructor
 //! (ECMA-262 §15.7.14 ClassDefinitionEvaluation step 30, `[[Fields]]`), and the
 //! op that defines them on an instance (§7.3.33 InitializeInstanceElements).
 
@@ -6,7 +6,7 @@ use super::frame::FrameThisEnv;
 use super::value::{CallMode, JsValue, ObjectId, ObjectKind, PropertyKey, VmError};
 use super::VmInner;
 
-/// What defining a class's public instance fields needs at run time.
+/// What defining a class's instance fields needs at run time.
 ///
 /// VM-defined: one function defines all the fields in source order, so the
 /// names that are not computed and the initializers are in its bytecode.

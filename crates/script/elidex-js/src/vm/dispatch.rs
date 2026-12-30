@@ -935,21 +935,25 @@ impl VmInner {
                     }
                 }
 
-                // ── Private (Step 9 stubs) ──────────────────────────
-                Op::GetPrivate | Op::SetPrivate | Op::PrivateIn => {
-                    self.read_u32_op();
-                    // Simplified: leave as-is or push undefined.
-                    if op == Op::GetPrivate {
-                        self.pop()?;
-                        self.stack.push(JsValue::Undefined);
-                    } else if op == Op::SetPrivate {
-                        // [obj val -- val]
-                        let val = self.pop()?;
-                        self.pop()?;
-                        self.stack.push(val);
-                    } else {
-                        self.pop()?;
-                        self.stack.push(JsValue::Boolean(false));
+                // ── Private fields (`private_elements.rs`) ──────────
+                Op::GetPrivate => {
+                    if let Err(e) = self.op_private_get() {
+                        self.throw_error(e, entry_frame_depth)?;
+                    }
+                }
+                Op::SetPrivate => {
+                    if let Err(e) = self.op_private_set() {
+                        self.throw_error(e, entry_frame_depth)?;
+                    }
+                }
+                Op::PrivateIn
+                | Op::NewPrivateName
+                | Op::DefinePrivateField
+                | Op::GetPrivateRef
+                | Op::IncPrivate
+                | Op::DecPrivate => {
+                    if let Err(e) = self.op_private(op, func_id) {
+                        self.throw_error(e, entry_frame_depth)?;
                     }
                 }
                 Op::GetSuperProp | Op::SetSuperProp | Op::GetSuperElem => {
