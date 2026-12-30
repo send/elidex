@@ -70,6 +70,7 @@ fn same_version_replacement_sheet_reparses() {
             .insert_one(
                 link,
                 LinkStylesheet {
+                    origin_clean: true,
                     source: format!("div{{width:{width}px}}").into(),
                     href: "sheet.css".into(),
                     version: 1,

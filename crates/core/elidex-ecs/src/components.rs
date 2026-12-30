@@ -518,6 +518,8 @@ pub struct ImageData {
 /// failed — so component presence == "associated CSS style sheet exists".
 #[derive(Clone, Debug)]
 pub struct LinkStylesheet {
+    /// CSSOM §6.1 origin-clean flag of this fetched sheet.
+    pub origin_clean: bool,
     /// Raw CSS source text as fetched (parsed lazily by the CSSOM cache,
     /// mirroring how `<style>` text content is parsed lazily).
     pub source: Arc<str>,

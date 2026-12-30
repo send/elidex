@@ -194,16 +194,16 @@ fn with_rule<R>(
     dom: &mut EcsDom,
     default: R,
     project: impl FnOnce(&elidex_css::CssRule, Option<&elidex_plugin::CssPropertyRegistry>) -> R,
-) -> R {
+) -> Result<R, DomApiError> {
     let Some(rule_id) = rule_id_arg(args) else {
-        return default;
+        return Ok(default);
     };
-    let parsed = rule_sheet(sheet, Some(rule_id), session, dom);
-    parsed
+    let parsed = rule_sheet(sheet, Some(rule_id), session, dom)?;
+    Ok(parsed
         .rules()
         .iter()
         .find(|r| r.rule_id == rule_id)
-        .map_or(default, |r| project(r, parsed.grammar_registry.as_deref()))
+        .map_or(default, |r| project(r, parsed.grammar_registry.as_deref())))
 }
 
 fn syntax_error(message: impl Into<String>) -> DomApiError {
@@ -221,20 +221,52 @@ fn index_size_error(message: impl Into<String>) -> DomApiError {
 }
 
 // ---------------------------------------------------------------------------
+/// CSSOM §6.1.2, step 1 of cssRules, insertRule and deleteRule.
+/// A removed rule belongs to an independent tree. A live wrapper must
+/// check the current sheet even when the parsed source is cached.
+///
+/// # Errors
+/// Returns SecurityError if the associated sheet is not origin-clean.
+pub fn check_rule_access(
+    owner: Entity,
+    target: Option<u64>,
+    session: &SessionCore,
+    dom: &EcsDom,
+) -> Result<(), DomApiError> {
+    if target.is_some_and(|id| session.detached_rules.get(owner, id).is_some()) {
+        return Ok(());
+    }
+    if dom
+        .world()
+        .get::<&LinkStylesheet>(owner)
+        .is_ok_and(|sheet| !sheet.origin_clean)
+    {
+        return Err(DomApiError {
+            kind: DomApiErrorKind::SecurityError,
+            message: "Cannot access stylesheet rules".into(),
+        });
+    }
+    Ok(())
+}
+
 /// CSSOM §6.4. All reads follow the original rule ID after removal.
+///
+/// # Errors
+/// See [`check_rule_access`].
 pub fn rule_sheet<'a>(
     owner: Entity,
     parent: Option<u64>,
     session: &'a mut SessionCore,
     dom: &mut EcsDom,
-) -> &'a Stylesheet {
+) -> Result<&'a Stylesheet, DomApiError> {
+    check_rule_access(owner, parent, session, dom)?;
     if let Some(id) = parent.filter(|&id| session.detached_rules.get(owner, id).is_some()) {
-        return session
+        return Ok(session
             .detached_rules
             .get(owner, id)
-            .expect("membership checked");
+            .expect("membership checked"));
     }
-    &sync_and_get_state(owner, session, dom).parsed
+    Ok(&sync_and_get_state(owner, session, dom).parsed)
 }
 
 /// CSSOM §6.4.2. Deletion severs the parent sheet connection even
@@ -250,6 +282,9 @@ pub fn parent_style_sheet(owner: Entity, id: u64, session: &SessionCore) -> Opti
 
 /// CSS Conditional 3 §7.3. Only an attached rule can match the given
 /// document's Window. A matching query alone is insufficient.
+///
+/// # Errors
+/// See [`check_rule_access`].
 pub fn media_rule_matches(
     document: Entity,
     owner: Entity,
@@ -257,13 +292,14 @@ pub fn media_rule_matches(
     environment: &elidex_css::media::MediaEnvironment,
     session: &mut SessionCore,
     dom: &mut EcsDom,
-) -> bool {
-    dom.is_connected(owner)
+) -> Result<bool, DomApiError> {
+    check_rule_access(owner, Some(id), session, dom)?;
+    Ok(dom.is_connected(owner)
         && dom.owner_document(owner) == Some(document)
         && parent_style_sheet(owner, id, session).is_some()
         && sync_and_get_state(owner, session, dom)
             .parsed
-            .condition_matches(id, Some(environment))
+            .condition_matches(id, Some(environment)))
 }
 
 enum Edit<R> {
@@ -278,6 +314,7 @@ fn edit_sheet<R>(
     dom: &mut EcsDom,
     edit: impl FnOnce(&mut Stylesheet, &mut u64) -> Result<Edit<R>, DomApiError>,
 ) -> Result<R, DomApiError> {
+    check_rule_access(owner, target, session, dom)?;
     let detached = target.filter(|&id| session.detached_rules.get(owner, id).is_some());
     let result = if let Some(id) = detached {
         let ids = &mut session.cssom_next_rule_id;
@@ -332,10 +369,10 @@ impl DomApiHandler for MediaEdit {
             return Ok(JsValue::Undefined);
         };
         let text = require_string_arg(args, 1)?;
-        let mut list = elidex_css::media::parse_media_query_list(&text);
-        let Some(current) = rule_sheet(this, Some(id), session, dom).media_list(id) else {
+        let Some(current) = rule_sheet(this, Some(id), session, dom)?.media_list(id) else {
             return Ok(JsValue::Undefined);
         };
+        let mut list = elidex_css::media::parse_media_query_list(&text);
         if !matches!(self, Self::Set) {
             if list.0.len() != 1 {
                 return Ok(JsValue::Undefined);
@@ -532,25 +569,26 @@ impl DomApiHandler for RuleCssText {
         session: &mut SessionCore,
         dom: &mut EcsDom,
     ) -> Result<JsValue, DomApiError> {
-        let text = rule_id_arg(args)
-            .and_then(|id| {
-                let sheet = rule_sheet(this, Some(id), session, dom);
-                if let Some(rule) = sheet.rules().iter().find(|r| r.rule_id == id) {
-                    return rule.standalone_css_text();
-                }
-                sheet.rule_css_text(id, |rule| {
-                    let mut out = String::new();
-                    for declaration in unique_properties(&rule.declarations) {
-                        if !out.is_empty() {
-                            out.push(' ');
-                        }
-                        push_declaration(&mut out, declaration);
-                        out.push(';');
+        let Some(id) = rule_id_arg(args) else {
+            return Ok(JsValue::String(String::new().into()));
+        };
+        let sheet = rule_sheet(this, Some(id), session, dom)?;
+        let text = if let Some(rule) = sheet.rules().iter().find(|r| r.rule_id == id) {
+            rule.standalone_css_text()
+        } else {
+            sheet.rule_css_text(id, |rule| {
+                let mut out = String::new();
+                for declaration in unique_properties(&rule.declarations) {
+                    if !out.is_empty() {
+                        out.push(' ');
                     }
-                    out
-                })
+                    push_declaration(&mut out, declaration);
+                    out.push(';');
+                }
+                out
             })
-            .unwrap_or_default();
+        }
+        .unwrap_or_default();
         Ok(JsValue::String(text.into()))
     }
 }
@@ -605,7 +643,7 @@ impl DomApiHandler for RuleSelectorText {
     ) -> Result<JsValue, DomApiError> {
         let text = with_rule(this, args, session, dom, String::new(), |r, _| {
             r.serialized_selector().unwrap_or_default()
-        });
+        })?;
         Ok(JsValue::String(text.into()))
     }
 }
@@ -645,7 +683,7 @@ impl DomApiHandler for RuleStyleGetPropertyValue {
             )
             .or_else(|| value_of(&normalized).map(|(value, _)| value))
             .unwrap_or_default()
-        });
+        })?;
         Ok(JsValue::String(value.into()))
     }
 }
@@ -685,7 +723,7 @@ impl DomApiHandler for RuleStyleGetPropertyPriority {
             } else {
                 longhands.iter().all(|name| is_important(name))
             }
-        });
+        })?;
         Ok(JsValue::String(
             if important { "important" } else { "" }.to_string().into(),
         ))
@@ -711,7 +749,7 @@ impl DomApiHandler for RuleStyleLength {
         #[allow(clippy::cast_precision_loss)]
         let len = with_rule(this, args, session, dom, 0.0, |r, _| {
             unique_properties(&r.declarations).len() as f64
-        });
+        })?;
         Ok(JsValue::Number(len))
     }
 }
@@ -742,7 +780,7 @@ impl DomApiHandler for RuleStyleItem {
             unique_properties(&r.declarations)
                 .get(idx)
                 .map_or_else(String::new, |d| d.property.clone())
-        });
+        })?;
         Ok(JsValue::String(name.into()))
     }
 }
@@ -774,7 +812,7 @@ impl DomApiHandler for RuleStyleCssText {
                 push_declaration(&mut out, d);
             }
             out
-        });
+        })?;
         Ok(JsValue::String(text.into()))
     }
 }

@@ -109,6 +109,7 @@ fn many_rows_page(css: &str) -> PipelineResult {
     }
     for link in p.dom.query_by_tag("link") {
         let sheet = LinkStylesheet {
+            origin_clean: true,
             source: "input { color: black }".into(),
             href: "sheet.css".into(),
             version: 1,

@@ -21,6 +21,7 @@ pub mod focus_snapshot;
 mod inert_document;
 mod init;
 mod key_click;
+mod key_scroll;
 pub mod radio;
 mod reconciler;
 mod select;
@@ -61,6 +62,7 @@ pub use focus_snapshot::{record_focus_snapshot, take_change_on_blur, FocusValueS
 pub use inert_document::parse_into_inert_document;
 pub use init::{create_form_control_state, find_autofocus_target, init_form_controls};
 pub use key_click::key_fires_click;
+pub use key_scroll::control_uses_scroll_key;
 pub use radio::{radio_arrow_navigate, toggle_radio};
 pub use reconciler::FormControlReconciler;
 pub use select::{
