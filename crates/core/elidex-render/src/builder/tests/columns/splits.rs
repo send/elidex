@@ -394,7 +394,7 @@ fn positioned_generated_text_is_painted_once() {
 }
 
 /// Wrong: layout gives the text of a generated box no size, and it is not painted
-/// (`#11-render-constructs-in-dom-tree`).
+/// (`#11-generated-content-text-missing-in-own-box`).
 #[test]
 fn the_text_of_a_generated_box_is_lost() {
     for after in [
