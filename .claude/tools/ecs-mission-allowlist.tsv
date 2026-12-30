@@ -33,7 +33,6 @@ T	#11-core-browser-parity-deviations	crates/dom/elidex-form/src/select/mod.rs	//
 T	#11-core-browser-parity-deviations	crates/net/elidex-net/src/connector.rs	/// (h2c) is intentionally not supported, matching browser behavior.
 T	#11-core-browser-parity-deviations	crates/net/elidex-net/src/cookie_jar.rs	// SameSite: default to Lax per modern browser behavior
 D	#11-core-browser-parity-deviations	crates/net/elidex-net/src/cookie_jar.rs	/// Maximum cookies per domain (Chromium uses 180).
-D	#11-core-browser-parity-deviations	crates/net/elidex-net/src/preflight/mod.rs	/// (Chromium 7200s, Firefox 86400s). We pick **7200s** to match
 T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/parser/control_flow.rs	// V8: resolve Atom to string for user-facing error message
 T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/parser/expr_tests_validation.rs	// ── V8: Break/continue label display ──
 T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/coerce.rs	/// Error messages mirror V8's

@@ -63,10 +63,11 @@ async fn range_overrides_internal_encoding_on_each_redirect_hop() {
 }
 
 #[tokio::test]
-async fn internal_encoding_does_not_change_preflight_or_cache_key() {
+async fn internal_encoding_does_not_change_preflight() {
     let (port, seen) = spawn_scripted_server(vec![
         response("200 OK", "Access-Control-Allow-Headers: x-custom\r\nAccess-Control-Allow-Methods: GET\r\nAccess-Control-Max-Age: 60\r\n", false),
         response("200 OK", "", false),
+        response("200 OK", "Access-Control-Allow-Headers: x-custom\r\nAccess-Control-Allow-Methods: GET\r\nAccess-Control-Max-Age: 60\r\n", false),
         response("200 OK", "", false),
     ]).await;
     let client = test_client();
@@ -80,17 +81,22 @@ async fn internal_encoding_does_not_change_preflight_or_cache_key() {
         assert_eq!(client.send(request).await.unwrap().body, "hello");
     }
     let requests = seen.lock().unwrap();
-    assert_eq!(requests.len(), 3);
-    assert!(requests[0].starts_with("OPTIONS "));
-    assert_eq!(
-        header(&requests[0], "access-control-request-headers"),
-        ["x-custom"]
-    );
-    assert_eq!(header(&requests[0], "accept-encoding"), ["gzip, deflate"]);
-    assert!(requests[1].starts_with("GET "));
-    assert_eq!(header(&requests[1], "accept-encoding"), ["deflate"]);
-    assert!(requests[2].starts_with("GET "));
-    assert_eq!(header(&requests[2], "accept-encoding"), ["gzip, deflate"]);
+    assert_eq!(requests.len(), 4);
+    for ([options, get], encoding) in requests
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .zip(["deflate", "gzip, deflate"])
+    {
+        assert!(options.starts_with("OPTIONS "));
+        assert_eq!(
+            header(options, "access-control-request-headers"),
+            ["x-custom"]
+        );
+        assert_eq!(header(options, "accept-encoding"), ["gzip, deflate"]);
+        assert!(get.starts_with("GET "));
+        assert_eq!(header(get, "accept-encoding"), [encoding]);
+    }
 }
 
 #[tokio::test]

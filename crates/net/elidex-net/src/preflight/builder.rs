@@ -64,8 +64,16 @@ pub(super) fn build_with_names(orig: &Request, names: &BTreeSet<String>) -> Requ
 #[cfg(test)]
 mod tests {
     use super::super::req_with;
-    use super::super::validator::header_value;
     use super::*;
+
+    fn header_value(headers: &[(String, String)], name: &str) -> Option<String> {
+        let mut matches = headers.iter().filter(|(k, _)| k.eq_ignore_ascii_case(name));
+        let value = matches.next()?.1.trim().to_string();
+        if matches.next().is_some() {
+            return None;
+        }
+        Some(value)
+    }
 
     #[test]
     fn build_preflight_uses_options_method_and_omit_credentials() {
@@ -105,6 +113,7 @@ mod tests {
             vec![
                 ("X-Zebra".into(), "1".into()),
                 ("X-Alpha".into(), "1".into()),
+                ("x-alpha".into(), "2".into()),
                 ("Authorization".into(), "Bearer t".into()),
             ],
         );
