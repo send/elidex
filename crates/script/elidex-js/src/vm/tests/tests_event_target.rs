@@ -198,7 +198,9 @@ fn callback_cycles_die_but_shared_callback_still_fires() {
 #[cfg(feature = "engine")]
 #[test]
 fn every_non_node_target_holds_its_callbacks_and_no_longer_than_itself() {
-    use super::super::{shape, value::Object, value::PropertyStorage};
+    use super::super::{
+        host::platform_object::generic_interface, shape, value::Object, value::PropertyStorage,
+    };
     macro_rules! kinds {
         ($($kind:ident),+ $(,)?) => { vec![$((stringify!($kind), ObjectKind::$kind)),+] };
     }
@@ -254,34 +256,63 @@ fn every_non_node_target_holds_its_callbacks_and_no_longer_than_itself() {
             prototype: None,
             extensible: true,
         });
-        vm.set_global("t", JsValue::Object(target));
-        vm.eval(
-            "globalThis.hits = 0;
+        check_lifetime(&mut vm, name, target);
+    }
+    // Generic brands inherit through the interface table. Use fresh objects
+    // so neither the global performance property nor an XHR roots the target.
+    for (name, interface) in [
+        ("Performance", generic_interface!(Performance)),
+        (
+            "XMLHttpRequestUpload",
+            generic_interface!(XMLHttpRequestUpload),
+        ),
+    ] {
+        let mut vm = super::tests_abort::new_vm();
+        let target = vm.inner.alloc_platform_object(interface, None);
+        check_lifetime(&mut vm, name, target);
+    }
+}
+
+#[cfg(feature = "engine")]
+fn check_lifetime(vm: &mut Vm, name: &str, target: super::super::value::ObjectId) {
+    vm.set_global("t", JsValue::Object(target));
+    vm.eval(
+        "globalThis.hits = 0;
              ((held) => EventTarget.prototype.addEventListener.call(
                  held, 'x', (e) => { if (e.target === held) hits++; }))(t);",
-        )
-        .unwrap();
-        vm.inner.collect_garbage();
-        assert_eq!(
-            vm.eval("EventTarget.prototype.dispatchEvent.call(t, new Event('x')); hits")
-                .unwrap(),
-            JsValue::Number(1.0),
-            "{name}: the callback lives with its target"
-        );
+    )
+    .unwrap();
+    vm.inner.collect_garbage();
+    assert_eq!(
+        vm.eval("EventTarget.prototype.dispatchEvent.call(t, new Event('x')); hits")
+            .unwrap(),
+        JsValue::Number(1.0),
+        "{name}: the callback lives with its target"
+    );
 
-        vm.eval("t = null;").unwrap();
-        vm.inner.collect_garbage();
-        assert!(vm.inner.objects[target.0 as usize].is_none(), "{name}");
-        assert!(vm.inner.vm_event_listeners.is_empty(), "{name}");
-        let host = vm.inner.host_data.as_ref().unwrap();
-        assert!(host.listener_store.is_empty(), "{name}");
-    }
+    vm.eval("t = null;").unwrap();
+    vm.inner.collect_garbage();
+    assert!(vm.inner.objects[target.0 as usize].is_none(), "{name}");
+    assert!(vm.inner.vm_event_listeners.is_empty(), "{name}");
+    let host = vm.inner.host_data.as_ref().unwrap();
+    assert!(host.listener_store.is_empty(), "{name}");
 }
 
 #[cfg(feature = "engine")]
 #[test]
 fn performance_accepts_event_target_operations() {
-    let mut vm = super::tests_abort::new_vm();
+    check_performance(&mut super::tests_abort::new_vm());
+    super::tests_worker::with_worker_vm(
+        "test",
+        "https://example.com/w.js",
+        true,
+        check_performance,
+    );
+    super::tests_worker::with_service_worker_vm(check_performance);
+}
+
+#[cfg(feature = "engine")]
+fn check_performance(vm: &mut Vm) {
     assert_eq!(
         vm.eval(
             r"

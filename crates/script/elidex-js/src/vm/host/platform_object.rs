@@ -66,7 +66,7 @@ pub(in crate::vm) struct GenericInterface(PlatformInterface);
 
 impl GenericInterface {
     /// # Panics
-    /// For an interface whose instances have a kind of their own.
+    /// For an abstract interface or one whose instances have a kind of their own.
     pub(in crate::vm) const fn new(interface: PlatformInterface) -> Self {
         match platform_body(interface) {
             PlatformBody::Generic(_) => Self(interface),

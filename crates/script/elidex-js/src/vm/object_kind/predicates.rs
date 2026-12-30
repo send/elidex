@@ -66,10 +66,8 @@ impl ObjectKind {
     /// `Touch.target`). Node EventTargets are `HostObject` wrappers, gated
     /// separately by the entity check at each site.
     ///
-    /// Single SoT so the brand list cannot drift across the three sites —
-    /// the `match_event_target` helper the `events_ui` accept-list doc
-    /// anticipated. Adding a new non-Node EventTarget brand updates here
-    /// only.
+    /// List dedicated kinds here. Generic platform objects inherit
+    /// EventTarget through the parent links in the interface table.
     #[cfg(feature = "engine")]
     pub(crate) fn is_non_node_event_target(&self) -> bool {
         #[cfg(feature = "compat-webapi")]
