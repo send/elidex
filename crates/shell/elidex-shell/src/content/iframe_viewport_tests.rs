@@ -141,6 +141,35 @@ fn a_document_that_a_navigation_loads_is_built_at_the_box() {
     assert_built_at_300(&mut state);
 }
 
+/// `window.open` in the task that changed the box, or made the element.
+#[test]
+fn a_document_that_a_script_opens_in_a_changed_frame_is_built_at_its_new_box() {
+    let html = frame_with("name=g", "width:300px;height:200px").replace('\n', " ");
+    for (page_html, change) in [
+        (html.clone(), style("width = '500px'")),
+        (
+            "<div id=d></div>".to_owned(),
+            format!(
+                "document.getElementById('d').innerHTML = `{html}`; {}",
+                style("width = '500px'")
+            ),
+        ),
+    ] {
+        let (mut state, _browser) = page(&page_html);
+        let target = base().join("child").unwrap();
+        serve_page(&mut state, &target, CHILD);
+        eval(
+            &mut state.pipeline,
+            &format!("{change}; window.open('{target}', 'g')"),
+        );
+        let opens = state.pipeline.runtime.take_pending_window_opens();
+        super::navigation::route_window_opens(&mut state, opens);
+        state.update_documents();
+        assert_eq!(read(&mut state, ["first", "innerWidth"]), [500., 500.]);
+        assert_eq!(read(&mut state, ["n", "flips"]), [0., 0.]);
+    }
+}
+
 #[test]
 fn resize_fires_once_for_a_change_and_not_for_the_same_size() {
     let (mut state, _browser) = page(&frame("width:300px;height:200px"));
@@ -278,6 +307,44 @@ fn a_frame_of_a_hidden_page_is_told_once_when_it_is_visible() {
     assert_eq!(read(&mut state, ["n", "seen", "flips"]), [1., 450., 1.]);
     state.page_changed();
     assert_eq!(read(&mut state, ["n", "flips"]), [1., 1.]);
+}
+
+/// HTML §8.1.7.3 "update the rendering" steps 8 and 10, for a page and a frame that both got
+/// another size while they were hidden.
+#[test]
+fn a_shown_page_and_its_frames_get_resize_before_one_gets_a_media_query_change() {
+    let script = |name: &str| {
+        format!(
+            "const log = (what) => localStorage.setItem('log', (localStorage.getItem('log') || '') + what + ' ');
+             const narrow = matchMedia('(max-width: 400px)');
+             narrow.addEventListener('change', () => log('{name}-change'));
+             addEventListener('resize', () => log('{name}-resize'))"
+        )
+    };
+    let (mut state, _browser) = page(&format!(
+        "<iframe style='width:100vw' srcdoc=\"<script>{}</script>\"></iframe><script>{}</script>",
+        script("frame"),
+        script("page")
+    ));
+    show(&mut state, false);
+    send(
+        &mut state,
+        BrowserToContent::SetViewport {
+            width: 300.,
+            height: 480.,
+            seq: 1,
+            color_scheme: ColorScheme::Light,
+            dppx: 1.,
+            facts_seq: 1,
+            geometry: elidex_script_session::WindowGeometry::default(),
+        },
+    );
+    show(&mut state, true);
+    eval(
+        &mut state.pipeline,
+        "{ const got = localStorage.getItem('log');
+           if (got !== 'page-resize frame-resize page-change frame-change ') throw Error(got) }",
+    );
 }
 
 #[test]
