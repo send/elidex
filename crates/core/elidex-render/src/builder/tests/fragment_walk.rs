@@ -81,6 +81,7 @@ fn make_consumable_midbreak(
         generation: 0,
         column: Some(column),
         lines: vec![InlineFlowLine {
+            boxes: Vec::new(),
             block_start: 0.0,
             block_size: 20.0,
             justify_word_spacing: 0.0,
@@ -255,6 +256,7 @@ fn bordered_midbreak_border_rects(
     let flow = InlineFlow::single(
         0,
         vec![InlineFlowLine {
+            boxes: Vec::new(),
             block_start: 0.0,
             block_size: 20.0,
             justify_word_spacing: 0.0,

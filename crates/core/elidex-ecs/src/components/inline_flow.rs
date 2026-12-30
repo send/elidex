@@ -104,6 +104,18 @@ pub struct InlineFragment {
     pub lines: Vec<InlineFlowLine>,
 }
 
+/// An inline box starts painting just before its first member on this line
+/// (CSS 2 Appendix E.2, step 7.2.1). Geometry stays with the element.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct InlineBoxStart {
+    /// Element that owns the box, independent of the text style owner.
+    pub element: Entity,
+    /// Index into this element's border boxes in the current layout.
+    pub fragment: usize,
+    /// Index in logical run order, or the run count for a trailing box.
+    pub before_run: usize,
+}
+
 /// One positioned line box within an [`InlineFragment`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct InlineFlowLine {
@@ -119,6 +131,8 @@ pub struct InlineFlowLine {
     /// Logical-order paintable members on this line ([`InlineFlowRun::Text`] runs
     /// and [`InlineFlowRun::AtomicBox`] inline-level boxes, interleaved in order).
     pub runs: Vec<InlineFlowRun>,
+    /// Box starts in logical order, including boxes without a glyph run.
+    pub boxes: Vec<InlineBoxStart>,
     /// `text-align: justify` within-run extra advance: render's `place_glyphs` adds
     /// this once per within-run `is_word_separator` cluster (CSS Text 3 §6.4). `0.0`
     /// for every non-justified line (the common case). Layout bakes the *between-run*

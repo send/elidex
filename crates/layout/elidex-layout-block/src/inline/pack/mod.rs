@@ -11,7 +11,7 @@
 
 use std::collections::HashMap;
 
-use elidex_ecs::{EcsDom, Entity, InlineFlowLine, InlineFlowRun};
+use elidex_ecs::{EcsDom, Entity, InlineBoxStart, InlineFlowLine, InlineFlowRun};
 use elidex_plugin::{Direction, LayoutBox, Point, TextAlign};
 use elidex_text::{
     measure_text, trim_mandatory_break, BreakOpportunity, FontDatabase, TextMeasureParams,
@@ -93,6 +93,18 @@ pub(super) struct LineBox {
 // Line packer
 // ---------------------------------------------------------------------------
 
+#[derive(Default)]
+struct LineMembers {
+    runs: Vec<InlineFlowRun>,
+    boxes: Vec<InlineBoxStart>,
+}
+
+#[derive(Clone, Copy)]
+struct MemberPosition {
+    group: Entity,
+    before_run: usize,
+}
+
 /// Line packer state — extracted to keep the main function under the line limit.
 pub(super) struct LinePacker {
     pub line_boxes: Vec<LineBox>,
@@ -136,7 +148,7 @@ pub(super) struct LinePacker {
     /// discarded if the line is suppressed (collapsible-whitespace-only), so a
     /// whitespace-only inline element does not get a phantom `getClientRects()`
     /// rectangle on a line that generates no box.
-    current_line_entity_rects: Vec<(Entity, InlineLineRect)>,
+    current_line_entity_rects: Vec<(Entity, InlineLineRect, Option<MemberPosition>)>,
     parent_entity: Entity,
     /// First baseline offset from the inline formatting context top.
     /// Captured from the first text run on the first line.
@@ -153,7 +165,7 @@ pub(super) struct LinePacker {
     /// `flow_lines` on a rendered-content flush (the same commit-on-content seam as
     /// `current_line_entity_rects`), discarded on a suppressed line. The line's
     /// `text-align` offset is shared across all groups on the line (line-level).
-    current_line_runs: HashMap<Entity, Vec<InlineFlowRun>>,
+    current_line_runs: HashMap<Entity, LineMembers>,
     /// Trailing collapsible-whitespace "hang" of the last segment placed on the
     /// current line (`full_width − trimmed_width`), subtracted from the line
     /// advance to get the trimmed line width for `text-align` (CSS Text 3 §4.1.2
@@ -342,7 +354,7 @@ impl LinePacker {
                 .current_line_runs
                 .iter()
                 .filter(|(k, _)| Some(**k) != fa.top_level_key)
-                .flat_map(|(_, r)| r.iter())
+                .flat_map(|(_, members)| members.runs.iter())
                 .filter(|run| {
                     run.text()
                         .is_none_or(|text| !text.chars().all(super::is_collapsible_space))
@@ -353,7 +365,7 @@ impl LinePacker {
             let top_run_opportunities = justify_eligible
                 .then(|| {
                     fa.top_level_key
-                        .and_then(|k| self.current_line_runs.get(&k))
+                        .and_then(|k| self.current_line_runs.get(&k).map(|members| &members.runs))
                 })
                 .flatten()
                 .map(|runs| justify_opportunity_counts(runs, others_start));
@@ -402,7 +414,7 @@ impl LinePacker {
                 let extra = free / per_run.iter().sum::<usize>() as f32;
                 let positions: Vec<(f32, usize)> = fa
                     .top_level_key
-                    .and_then(|k| self.current_line_runs.get(&k))
+                    .and_then(|k| self.current_line_runs.get(&k).map(|members| &members.runs))
                     .map(|runs| {
                         runs.iter()
                             .map(InlineFlowRun::inline_start)
@@ -435,8 +447,8 @@ impl LinePacker {
             // transform the runs (`bake_justify`) and relpos placements use (`offset`
             // + `cum_at`), merged to one box fragment per line per element.
             self.commit_aligned_entity_rects(line_height, offset, cum_at);
-            for (group_key, mut runs) in self.current_line_runs.drain() {
-                if runs.is_empty() {
+            for (group_key, LineMembers { mut runs, boxes }) in self.current_line_runs.drain() {
+                if runs.is_empty() && boxes.is_empty() {
                     continue;
                 }
                 let justify_word_spacing =
@@ -464,6 +476,7 @@ impl LinePacker {
                         block_start,
                         block_size: line_height,
                         runs,
+                        boxes,
                         justify_word_spacing,
                     },
                 ));
@@ -506,68 +519,6 @@ impl LinePacker {
         self.pending_space_height = 0.;
         self.current_line_last_hang = 0.0;
         self.any_rendered_content = false;
-    }
-
-    /// Commit this line's inline-element rectangles into `entity_bounds` in PAINTED
-    /// coordinates, merged to one box fragment per line per element.
-    ///
-    /// `getClientRects()` (CSSOM VIEW 1 §6 Extensions to the Element Interface) returns
-    /// one border-box fragment per line per inline element, in painted coordinates. The
-    /// per-break-segment rects `place_item` collected at the natural cursor are folded
-    /// per entity into a single `[min start, max end]` line rect, then mapped
-    /// natural→painted by the SAME per-line transform the persisted runs / positioned
-    /// atomics use: `offset` (the line-level `text-align` shift) plus `cum_at` (CSS Text 3
-    /// §6.4.1 Expanding and Compressing Text — the cumulative inter-word justify expansion
-    /// to the left of a position; the trailing collapsible-space hang is already excluded
-    /// from `cum_at`, §4.1.2). This is
-    /// the 4th consumer of that one transform — runs (via [`bake_justify`]), sub-flow
-    /// runs, and positioned atomics being the other three (one-issue-one-way: a single
-    /// natural→painted map, not a 4th ad-hoc shift). For non-justify lines `cum_at ≡ 0`,
-    /// so the rect is a uniform per-line translation by `offset` (correct for
-    /// center/right); for start-aligned lines it is the identity.
-    ///
-    /// Folding *before* the transform makes it exact at element granularity:
-    /// `cum_at(max_end)` counts the element's own interior separators (the element's run
-    /// start `< max_end`), so the rect widens by its internal justify expansion, while
-    /// `cum_at(min_start)` counts only separators to the element's left. The union into
-    /// `entity_bounds` therefore runs over merged rects only (one per line) — a
-    /// multi-segment line contributes exactly one `line_rects` entry, matching the CSSOM
-    /// one-fragment-per-line shape and keeping the single-line fallback (`len() == 1` →
-    /// `LayoutBox` border box in `getClientRects`).
-    fn commit_aligned_entity_rects(
-        &mut self,
-        line_height: f32,
-        offset: f32,
-        cum_at: impl Fn(f32) -> f32,
-    ) {
-        // Fold this line's per-break-segment rects into one (min_start, max_end,
-        // block_start) per entity. All segments on a line share `block_start` (the
-        // `current_block_offset` snapshot at place time), so any segment's is the line's.
-        // A small Vec (not a HashMap) keeps deterministic order and is cheap — at most a
-        // handful of distinct inline elements per line.
-        let mut merged: Vec<(Entity, f32, f32, f32)> = Vec::new();
-        for (entity, rect) in self.current_line_entity_rects.drain(..) {
-            if let Some(m) = merged.iter_mut().find(|(e, ..)| *e == entity) {
-                m.1 = m.1.min(rect.inline_start);
-                m.2 = m.2.max(rect.inline_end);
-            } else {
-                merged.push((entity, rect.inline_start, rect.inline_end, rect.block_start));
-            }
-        }
-        for (entity, min_start, max_end, block_start) in merged {
-            let painted = InlineLineRect {
-                ordinal: self.line_boxes.len() - 1,
-                inline_start: min_start + offset + cum_at(min_start),
-                inline_end: max_end + offset + cum_at(max_end),
-                block_start,
-                block_size: line_height,
-            };
-            self.entity_bounds
-                .entry(entity)
-                .or_default()
-                .line_rects
-                .push(painted);
-        }
     }
 
     pub fn reserve_lookahead(&mut self, pieces: &[PackItem]) {
@@ -740,7 +691,7 @@ impl LinePacker {
                     run.box_element,
                     contributes_content,
                     FlowMember::Text(shown),
-                    run.group_key.filter(|_| !shown.is_empty()),
+                    run.group_key,
                 );
 
                 // A final preserved break has no following piece to set the
@@ -891,6 +842,18 @@ impl LinePacker {
         if box_element != self.parent_entity {
             // Collect tentatively for the current line; flush_line commits these into
             // entity_bounds only if the line has rendered content (else discards them).
+            let position = match member {
+                FlowMember::Text(text) if !text.is_empty() || full_width > 0. => {
+                    group_key.map(|group| MemberPosition {
+                        group,
+                        before_run: self
+                            .current_line_runs
+                            .get(&group)
+                            .map_or(0, |members| members.runs.len()),
+                    })
+                }
+                _ => None,
+            };
             self.current_line_entity_rects.push((
                 box_element,
                 InlineLineRect {
@@ -900,6 +863,7 @@ impl LinePacker {
                     block_start: self.current_block_offset,
                     block_size: self.current_line_height,
                 },
+                position,
             ));
         }
 
@@ -921,10 +885,11 @@ impl LinePacker {
                     .push((entity, seg_inline_start));
             }
             FlowMember::Text(text) => {
-                if let Some(gk) = group_key {
+                if let Some(gk) = group_key.filter(|_| !text.is_empty()) {
                     self.current_line_runs
                         .entry(gk)
                         .or_default()
+                        .runs
                         .push(InlineFlowRun::Text {
                             entity,
                             text: text.to_owned(),
@@ -934,13 +899,12 @@ impl LinePacker {
             }
             FlowMember::Atomic => {
                 if let Some(gk) = group_key {
-                    self.current_line_runs
-                        .entry(gk)
-                        .or_default()
-                        .push(InlineFlowRun::AtomicBox {
+                    self.current_line_runs.entry(gk).or_default().runs.push(
+                        InlineFlowRun::AtomicBox {
                             entity,
                             inline_start: seg_inline_start,
-                        });
+                        },
+                    );
                 }
             }
         }

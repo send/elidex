@@ -99,8 +99,10 @@ pub(super) fn emit_inline_flow(
     // non-fragmented flow has exactly one (generation 0). The matching
     // gate mirrors the consume check in `emit_inline_run`.
     let expected = ctx.expected_generation;
+    let canvas_source = ctx.canvas_source;
     let dom = ctx.dom;
     let mut groups = InlineGroups::default();
+    let mut backgrounds = super::paint::InlineBackgrounds::default();
     let in_columns = !ctx.columns.effects.is_empty();
     let mut atomics = Vec::new();
     let paint_atomic = |ctx: &mut PaintContext, atomic| {
@@ -134,13 +136,35 @@ pub(super) fn emit_inline_flow(
             let text_runs = split_runs(&line.runs, &mut atomics);
             let fonts = ctx.output.font_db;
             let order = visual_order(&text_runs, direction);
-            let mut emit = |entity, text: &str, cursor: &mut f32| {
+            let mut emit = |entity, item: LineItem<'_>| {
+                if matches!(item, LineItem::Background(_))
+                    && (canvas_source == Some(entity)
+                        || !super::paint::InlineBackgrounds::eligible(dom, entity))
+                {
+                    return;
+                }
                 groups.path_to(dom, parent, Some(entity));
-                let dl = if let Some(tree) = &mut tree {
-                    tree.text(parent, &groups.path)
+                let buffered = if let Some(tree) = &mut tree {
+                    Some(tree.text(parent, &groups.path))
                 } else {
                     groups.switch(|item| ctx.opacity_boundary(item));
-                    &mut *ctx.dl
+                    None
+                };
+                let dl = buffered.unwrap_or(&mut *ctx.dl);
+                let (text, cursor) = match item {
+                    LineItem::Text(text, cursor) => (text, cursor),
+                    LineItem::Background(fragment) => {
+                        backgrounds.paint(
+                            dom,
+                            entity,
+                            fragment,
+                            vertical,
+                            expected,
+                            &mut ctx.output,
+                            dl,
+                        );
+                        return;
+                    }
                 };
                 emit_flow_text_run(
                     dom,
@@ -178,15 +202,29 @@ pub(super) fn emit_inline_flow(
                 let mut cursor = line_start;
                 for &vi in &order {
                     let (entity, text, _) = text_runs[vi];
-                    emit(entity, text, &mut cursor);
+                    emit(entity, LineItem::Text(text, &mut cursor));
                 }
             } else {
                 // Logical order (LTR fast path, single RTL run, or empty line): paint
                 // each run at its baked logical `inline_start` — unchanged behavior, no
                 // LTR regression. The cursor is reset per run (positions are absolute).
-                for &(entity, text, inline_start) in &text_runs {
-                    let mut cursor = inline_start;
-                    emit(entity, text, &mut cursor);
+                let mut starts = line.boxes.iter().peekable();
+                for (index, member) in line.runs.iter().enumerate() {
+                    while let Some(start) = starts.next_if(|start| start.before_run == index) {
+                        emit(start.element, LineItem::Background(start.fragment));
+                    }
+                    if let InlineFlowRun::Text {
+                        entity,
+                        text,
+                        inline_start,
+                    } = member
+                    {
+                        let mut cursor = *inline_start;
+                        emit(*entity, LineItem::Text(text, &mut cursor));
+                    }
+                }
+                for start in starts {
+                    emit(start.element, LineItem::Background(start.fragment));
                 }
             }
         }
@@ -205,6 +243,11 @@ pub(super) fn emit_inline_flow(
     for atomic in atomics {
         paint_atomic(ctx, atomic);
     }
+}
+
+enum LineItem<'a> {
+    Background(usize),
+    Text(&'a str, &'a mut f32),
 }
 
 fn split_runs<'a>(

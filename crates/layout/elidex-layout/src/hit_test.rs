@@ -228,8 +228,8 @@ fn hit_test_box(
         border_box
             .and_then(|area| point_in_drawn(&area, child_cumulative, point))
             .filter(|local| {
-                dom.output::<elidex_plugin::InlineClientRects>(entity)
-                    .is_none_or(|rects| rects.0.iter().any(|rect| rect.contains(*local)))
+                dom.inline_border_boxes(entity)
+                    .is_none_or(|boxes| boxes.lines().iter().any(|rect| rect.contains(*local)))
             })
     };
     if let Some((matrix, _)) = outside {

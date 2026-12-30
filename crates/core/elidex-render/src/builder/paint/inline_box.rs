@@ -1,0 +1,228 @@
+//! CSS 2 Appendix E.2 step 7.2.1 and CSS Break 3 §5.4.1.
+use std::collections::HashMap;
+
+use elidex_ecs::{EcsDom, Entity};
+use elidex_layout_block::slice::{inline_break_edges, square_broken_corners};
+use elidex_plugin::{
+    BoxDecorationBreak, Direction, Display, LayoutBox, Position, Rect, Size, Vector, Visibility,
+};
+
+use super::super::backgrounds::{BackgroundSite, Output};
+use super::{background_layer, emit_color, DisplayList, LayerPart};
+
+/// Prefixes are in logical line order, independent of which lines paint.
+struct Joined {
+    offsets: Vec<f32>,
+    size: Size,
+}
+
+impl Joined {
+    fn new(lines: &[Rect], vertical: bool) -> Self {
+        let mut offsets = Vec::with_capacity(lines.len());
+        let mut size = Size::ZERO;
+        for line in lines {
+            if vertical {
+                offsets.push(size.height);
+                size.height += line.size.height;
+                size.width = size.width.max(line.size.width);
+            } else {
+                offsets.push(size.width);
+                size.width += line.size.width;
+                size.height = size.height.max(line.size.height);
+            }
+        }
+        Self { offsets, size }
+    }
+
+    fn part(&self, mut position: Rect, index: usize, vertical: bool, reversed: bool) -> LayerPart {
+        let offset = self.offsets[index];
+        let start = |total: f32, length: f32| {
+            if reversed {
+                total - offset - length
+            } else {
+                offset
+            }
+        };
+        if vertical {
+            position.origin.y -= start(self.size.height, position.size.height);
+            position.size.height = self.size.height;
+        } else {
+            position.origin.x -= start(self.size.width, position.size.width);
+            position.size.width = self.size.width;
+        }
+        LayerPart::Inline {
+            position,
+            size: self.size,
+        }
+    }
+}
+
+/// Scratch space for one flow. No coordinates survive a new display list.
+#[derive(Default)]
+pub(in crate::builder) struct InlineBackgrounds {
+    joined: HashMap<Entity, Joined>,
+    recorded: std::collections::HashSet<Entity>,
+}
+
+impl InlineBackgrounds {
+    pub(in crate::builder) fn eligible(dom: &EcsDom, element: Entity) -> bool {
+        dom.world()
+            .get::<&elidex_plugin::ComputedStyle>(element)
+            .is_ok_and(|style| {
+                style.display == Display::Inline
+                    && style.position == Position::Static
+                    && style.visibility == Visibility::Visible
+                    && (style.background_color.a != 0 || style.background_lists.is_some())
+            })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(in crate::builder) fn paint(
+        &mut self,
+        dom: &EcsDom,
+        element: Entity,
+        index: usize,
+        vertical: bool,
+        expected: Option<u32>,
+        output: &mut Output<'_>,
+        dl: &mut DisplayList,
+    ) {
+        let Ok(style) = dom.world().get::<&elidex_plugin::ComputedStyle>(element) else {
+            return;
+        };
+        let Some(boxes) = dom.inline_border_boxes(element) else {
+            return;
+        };
+        if expected.is_some_and(|page| page != boxes.layout_generation) {
+            return;
+        }
+        let lines = boxes.lines();
+        let Some(&content) = lines.get(index) else {
+            return;
+        };
+        let lb = LayoutBox {
+            content,
+            ..Default::default()
+        };
+        let slice = lines.len() > 1 && style.box_decoration_break == BoxDecorationBreak::Slice;
+        let reversed = style.direction == Direction::Rtl;
+        let radii = if slice {
+            square_broken_corners(
+                style.border_radii,
+                inline_break_edges(index, lines.len(), vertical, reversed),
+            )
+        } else {
+            style.border_radii
+        };
+        if content.size.width > 0. && content.size.height > 0. {
+            emit_color(&lb, style.background_color, radii, &style, dl);
+        }
+        let Some(lists) = &style.background_lists else {
+            return;
+        };
+        let part = slice.then(|| {
+            self.joined
+                .entry(element)
+                .or_insert_with(|| Joined::new(lines, vertical))
+                .part(content, index, vertical, reversed)
+        });
+        let mut layers = if self.recorded.insert(element) {
+            output.layers(BackgroundSite::Fragment(0), element)
+        } else {
+            Default::default()
+        };
+        let images = dom.background_source(element);
+        for (i, layer) in lists.layers().enumerate().rev() {
+            layers.record(i, &layer);
+            if let Some(item) = background_layer(
+                &layer,
+                i,
+                &lb,
+                radii,
+                part,
+                style.color,
+                Some(images),
+                Vector::<f32>::ZERO,
+            ) {
+                dl.push(item);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use elidex_plugin::background::{
+        BackgroundList, BackgroundLists, BgPosition, BgPositionAxis, BgRepeat, BgRepeatAxis, BgSize,
+    };
+
+    #[test]
+    fn slice_sizes_on_joined_lines_and_positions_at_each_bottom() {
+        let lines = [Rect::new(10., 20., 80., 30.), Rect::new(10., 52., 20., 12.)];
+        let joined = Joined::new(&lines, false);
+        let lists = BackgroundLists {
+            sizes: BackgroundList::single(BgSize::Explicit(
+                Some(BgPositionAxis::Percentage(50.)),
+                Some(BgPositionAxis::Percentage(50.)),
+            )),
+            positions: BackgroundList::single(BgPosition {
+                x: BgPositionAxis::Length(0.),
+                y: BgPositionAxis::Percentage(100.),
+            }),
+            repeats: BackgroundList::single(BgRepeat {
+                x: BgRepeatAxis::NoRepeat,
+                y: BgRepeatAxis::NoRepeat,
+            }),
+            ..BackgroundLists::initial().clone()
+        };
+        let layer = lists.layers().next().unwrap();
+        for (index, content) in lines.into_iter().enumerate() {
+            let lb = LayoutBox {
+                content,
+                ..Default::default()
+            };
+            let resolve = |part| {
+                super::super::geometry::resolve(
+                    &lb,
+                    [0.; 4],
+                    part,
+                    &layer,
+                    None,
+                    Vector::<f32>::ZERO,
+                )
+                .unwrap()
+            };
+            let (clip, slice) = resolve(Some(joined.part(content, index, false, false)));
+            assert_eq!(clip, content);
+            assert_eq!(
+                slice.tile,
+                [
+                    Rect::new(10., 35., 50., 15.),
+                    Rect::new(-70., 49., 50., 15.)
+                ][index]
+            );
+            let (_, cloned) = resolve(None);
+            assert_eq!(
+                cloned.tile.size,
+                [Size::new(40., 15.), Size::new(10., 6.)][index]
+            );
+        }
+    }
+
+    #[test]
+    fn vertical_join_respects_base_direction() {
+        let lines = [Rect::new(20., 10., 12., 80.), Rect::new(0., 10., 12., 20.)];
+        let joined = Joined::new(&lines, true);
+        for (index, rect) in lines.into_iter().enumerate() {
+            let LayerPart::Inline { position, size } = joined.part(rect, index, true, true) else {
+                unreachable!()
+            };
+            assert_eq!(size, Size::new(12., 100.));
+            assert_eq!(
+                position,
+                Rect::new(rect.origin.x, [-10., 10.][index], 12., 100.)
+            );
+        }
+    }
+}

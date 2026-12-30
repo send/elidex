@@ -46,7 +46,9 @@ pub use classify::ElementNameQuery;
 pub use dispatcher_take::DispatcherTake;
 pub use geometry::{FragmentView, ScreenGeometry};
 pub use global_root::TRANSIENT_ACTIVATION_DURATION;
-pub use layout_output::{layout_output_types, LayoutOutput, Placement, SweepCounts};
+pub use layout_output::{
+    layout_output_types, InlineBorderBoxes, LayoutOutput, Placement, SweepCounts,
+};
 pub use mutation_event::{
     AdoptedContents, CloneScope, CreationCause, MutationDispatcher, MutationEvent,
 };

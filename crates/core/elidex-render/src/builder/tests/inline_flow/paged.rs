@@ -32,6 +32,7 @@ fn paged_consume_paints_only_matching_generation() {
                     generation: 1,
                     column: None,
                     lines: vec![InlineFlowLine {
+                        boxes: Vec::new(),
                         block_start: 0.0,
                         block_size: 20.0,
                         justify_word_spacing: 0.0,
@@ -46,6 +47,7 @@ fn paged_consume_paints_only_matching_generation() {
                     generation: 2,
                     column: None,
                     lines: vec![InlineFlowLine {
+                        boxes: Vec::new(),
                         block_start: 0.0,
                         block_size: 20.0,
                         justify_word_spacing: 0.0,

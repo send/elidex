@@ -502,6 +502,15 @@ pub(crate) fn layout_styled_context(
 
     // Only a run that breaks between columns needs the names (`ColumnFlowSlice`).
     let mut laid_out = (do_carrier && !env.is_probe).then(Vec::new);
+    // A continuation can keep the box of an earlier column. Its line
+    // indices belong only to the fragment that actually placed that box.
+    begun.retain(|entity| dom.output::<elidex_plugin::LayoutBox>(*entity).is_some());
+    if !begun.is_empty() {
+        for (_, line) in packer.flow_lines.values_mut().flatten() {
+            line.boxes.retain(|start| !begun.contains(&start.element));
+        }
+    }
+
     pack::assign_inline_layout_boxes(
         dom,
         &mut packer.entity_bounds,
