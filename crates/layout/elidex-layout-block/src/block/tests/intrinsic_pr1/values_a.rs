@@ -491,10 +491,10 @@ fn text_of_a_float_with_edges() {
     case.done();
 }
 
-/// Case 16 (guard): a float and an absolutely positioned box are still measured by
-/// `max_content_width`, which counts atomics as zero until PR 3; their used content width is 0.
+/// Case 16: a float is as wide as the atomic in it. An absolutely positioned box is still
+/// measured by `max_content_width`, which counts atomics as zero (guard).
 #[test]
-fn case16_float_and_positioned_box_stay_zero() {
+fn case16_float_and_positioned_box() {
     let mut case = Case::new("case 16");
     for float in [true, false] {
         for image in [false, true] {
@@ -523,7 +523,12 @@ fn case16_float_and_positioned_box_stay_zero() {
                 if float { "float" } else { "absolute" },
                 if image { "img" } else { "ib(40)" }
             );
-            case.eq1(&what, width, 0.0);
+            let want = match (float, image) {
+                (false, _) => 0.0,
+                (true, false) => 40.0,
+                (true, true) => 60.0,
+            };
+            case.eq1(&what, width, want);
         }
     }
     case.done();

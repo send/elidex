@@ -48,7 +48,6 @@ enum Holder {
     /// An item of a 1px wide row flex container, at its automatic minimum size: its
     /// min-content size.
     FlexItem,
-    /// Its width comes from `max_content_width`, which does not count the floats in it.
     Float,
 }
 
@@ -890,13 +889,12 @@ fn a_vertical_container_counts_its_floats_down_the_page() {
     differences.done();
 }
 
-/// A float takes its own size from `max_content_width`.
 #[test]
-fn a_float_holder_keeps_the_largest_child() {
+fn a_float_counts_the_floats_in_it() {
     let mut differences = Differences::default();
     for (what, children, want) in [
-        ("left, right", vec![left(40), right(60)], 60.),
-        ("float, context", vec![left(40), context(100)], 100.),
+        ("left, right", vec![left(40), right(60)], 100.),
+        ("float, context", vec![left(40), context(100)], 140.),
     ] {
         let got = Holder::Float.lay_out("", &children).size().width;
         differences.check(what, got, want);

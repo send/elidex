@@ -1,0 +1,163 @@
+//! The `auto` size of a float on the inline axis of its container: shrink-to-fit (CSS 2 §10.3.5)
+//! from the content sizes that every other box is measured with (CSS Sizing 3 §5.1).
+
+use super::column_flex_cross::Page;
+use super::*;
+use std::fmt::Write as _;
+
+/// A box with these declarations and children.
+struct Node(&'static str, &'static [Node]);
+
+const IB_40: Node = Node("display:inline-block;width:40px;height:20px", &[]);
+const IB_50: Node = Node("display:inline-block;width:50px;height:20px", &[]);
+const ITEM_40: Node = Node("width:40px;height:20px", &[]);
+const UPRIGHT: Node = Node("width:30px;height:40px", &[]);
+
+fn add(page: &mut Page, parent: Entity, children: &[Node]) {
+    for Node(css, children) in children {
+        let node = page.add(parent, css);
+        add(page, node, children);
+    }
+}
+
+/// The border box of `float`, laid out alone in a container.
+fn fit(container: &str, Node(css, children): &Node) -> Size {
+    let mut page = Page::new();
+    let container = page.add(page.body, container);
+    let float = page.add(container, &format!("float:left;{css}"));
+    add(&mut page, float, children);
+    page.layout();
+    get_layout(&page.dom, float).border_box().size
+}
+
+/// Each case: what, the container, the float, its border box.
+#[track_caller]
+fn check(cases: &[(&str, &str, Node, [f32; 2])]) {
+    let mut wrong = String::new();
+    for (what, container, float, want) in cases {
+        let got = fit(container, float);
+        if (got.width - want[0]).abs() > 0.05 || (got.height - want[1]).abs() > 0.05 {
+            write!(wrong, "\n  {what}: got {got:?}, want {want:?}").unwrap();
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong}");
+}
+
+#[test]
+fn a_float_holds_what_is_in_it() {
+    const ATOMICS: &[Node] = &[IB_40, IB_50];
+    const FLOATS: &[Node] = &[
+        Node("float:left;width:40px;height:20px", &[]),
+        Node("float:left;width:60px;height:20px", &[]),
+    ];
+    check(&[
+        ("inline-block", "", Node("", &[IB_40]), [40., 20.]),
+        ("two inline-blocks", "", Node("", ATOMICS), [90., 20.]),
+        (
+            "flex items",
+            "",
+            Node("display:flex", &[ITEM_40, ITEM_40]),
+            [80., 20.],
+        ),
+        (
+            "grid without items",
+            "",
+            Node("display:grid;grid-template:20px / 40px 50px", &[]),
+            [90., 20.],
+        ),
+        ("two floats", "", Node("", FLOATS), [100., 20.]),
+        ("minimum", "", Node("min-width:60px", &[IB_40]), [60., 20.]),
+        ("maximum", "", Node("max-width:30px", &[IB_40]), [30., 20.]),
+    ]);
+}
+
+/// CSS 2 §10.3.5: the available width, up to the preferred width.
+#[test]
+fn a_float_is_as_wide_as_its_room() {
+    const ATOMICS: &[Node] = &[IB_40, IB_50];
+    check(&[
+        ("in between", "width:70px", Node("", ATOMICS), [70., 40.]),
+        (
+            "the edges take from the room once",
+            "width:70px",
+            Node(
+                "padding:0 4px;border-left:1px solid;border-right:1px solid",
+                ATOMICS,
+            ),
+            [70., 40.],
+        ),
+    ]);
+}
+
+/// Not the value of the specification, which is 40: a float is no narrower than its preferred
+/// minimum width. `#11-float-width-without-min-content-floor` adds that limit, once the measure
+/// finds the breaks inside words.
+#[test]
+fn a_float_does_not_hold_its_widest_piece_yet() {
+    check(&[(
+        "a negative margin and a wide block",
+        "width:20px",
+        Node("margin-right:-10px", &[ITEM_40]),
+        [30., 20.],
+    )]);
+}
+
+#[test]
+fn a_float_across_the_writing_mode_of_its_container() {
+    const VERTICAL: &str = "writing-mode:vertical-rl;width:300px;height:600px";
+    check(&[
+        (
+            "a vertical float in a horizontal box",
+            "",
+            Node("writing-mode:vertical-rl", &[UPRIGHT]),
+            [30., 40.],
+        ),
+        (
+            "a horizontal float in a vertical box",
+            VERTICAL,
+            Node("writing-mode:horizontal-tb", &[UPRIGHT]),
+            [30., 40.],
+        ),
+        (
+            "a vertical float in a vertical box",
+            VERTICAL,
+            Node(
+                "",
+                &[Node("display:inline-block;width:30px;height:40px", &[])],
+            ),
+            [30., 40.],
+        ),
+        (
+            "a vertical float with padding",
+            "",
+            Node("writing-mode:vertical-rl;padding:5px 2px", &[UPRIGHT]),
+            [34., 50.],
+        ),
+    ]);
+}
+
+/// An image that is alone in a float, and one that is the float.
+#[test]
+fn a_float_with_only_an_image_is_as_wide_as_the_image() {
+    for alone in [false, true] {
+        let mut page = Page::new();
+        let float = page.add(page.body, "float:left");
+        let image = if alone {
+            float
+        } else {
+            page.add(float, "display:inline")
+        };
+        let data = elidex_ecs::ImageData {
+            width: 40,
+            height: 30,
+            pixels: vec![0; 4800].into(),
+        };
+        page.dom.set_image_fixture(image, Some(data));
+        page.layout();
+        let size = get_layout(&page.dom, float).content.size.width;
+        assert!(
+            (size - 40.).abs() < 0.05,
+            "the image is the float: {alone}, {size}"
+        );
+    }
+}

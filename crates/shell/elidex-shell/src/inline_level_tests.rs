@@ -447,10 +447,7 @@ fn direct_text_link_size_and_hit_area() {
         assert!(width > 0.);
         assert_near(width, *unpadded.get_or_insert(width));
         let padded = measure(4.);
-        // The float width still uses max_content_width (intrinsic plan §8).
-        if display.starts_with("inline") {
-            assert_near(padded - width, 8.);
-        }
+        assert_near(padded - width, 8.);
     }
 }
 

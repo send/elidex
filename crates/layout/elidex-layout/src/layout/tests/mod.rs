@@ -24,6 +24,7 @@ mod flex_collapsed;
 mod flex_placement;
 mod flexible_lengths;
 mod float_edges;
+mod float_fit;
 mod float_inline_position;
 mod float_intrinsic;
 mod formatting_contexts;
