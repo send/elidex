@@ -140,14 +140,23 @@ impl VmInner {
             else {
                 continue;
             };
+            // A listener can call `terminate()`, which leaves the wrapper to the
+            // references of the page. The messages still to come have it as target.
+            let mut batch = self.push_temp_root(JsValue::Object(target_wrapper));
 
             for msg in messages {
                 match msg {
                     // origin = "" per the message-port post-message steps —
                     // see `elidex_api_workers::ParentToWorker`.
                     WorkerToParent::PostMessage { data } => {
-                        let type_sid = self.well_known.message;
-                        self.dispatch_message_event_at(type_sid, entity, target_wrapper, &data, "");
+                        let type_sid = batch.well_known.message;
+                        batch.dispatch_message_event_at(
+                            type_sid,
+                            entity,
+                            target_wrapper,
+                            &data,
+                            "",
+                        );
                     }
                     WorkerToParent::Error {
                         message,
@@ -156,7 +165,7 @@ impl VmInner {
                         colno,
                         error_value,
                     } => {
-                        self.dispatch_worker_error_event_at(
+                        batch.dispatch_worker_error_event_at(
                             entity,
                             &message,
                             &filename,
@@ -172,8 +181,8 @@ impl VmInner {
                     // bare `Event`. Like `message` (step 7.7), its `origin`
                     // stays `""`.
                     WorkerToParent::MessageError => {
-                        let type_sid = self.strings.intern("messageerror");
-                        self.dispatch_message_event_at(
+                        let type_sid = batch.strings.intern("messageerror");
+                        batch.dispatch_message_event_at(
                             type_sid,
                             entity,
                             target_wrapper,
@@ -186,14 +195,14 @@ impl VmInner {
             }
 
             if closed {
-                self.worker_registry.remove(worker_id);
-                self.worker_entities.remove(&worker_id);
+                batch.worker_registry.remove(worker_id);
+                batch.worker_entities.remove(&worker_id);
                 // No further events will dispatch at this entity — drop the
                 // cached `Worker` wrapper so it is no longer GC-rooted (it
                 // survives only as long as live JS still references it). The
                 // brand check reads `WorkerRef` off the still-live entity, so
                 // `postMessage` after close stays a silent no-op (not a throw).
-                self.release_worker_root(entity);
+                batch.release_worker_root(entity);
             }
         }
     }

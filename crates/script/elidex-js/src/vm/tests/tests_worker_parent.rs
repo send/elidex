@@ -368,6 +368,62 @@ fn a_worker_whose_thread_ends_is_released_by_the_next_delivery() {
     });
 }
 
+/// The messages of one delivery reach one `Worker` object, also when the
+/// listener of the first one gives up the last reference to it.
+#[test]
+fn the_messages_of_one_delivery_share_their_target() {
+    with_main_vm(|vm| {
+        let collect_soon = vm.inner.create_native_function("collectSoon", |ctx, _, _| {
+            ctx.vm.force_gc_before_next_alloc = true;
+            Ok(JsValue::Undefined)
+        });
+        vm.set_global("collectSoon", JsValue::Object(collect_soon));
+        vm.eval(
+            r#"globalThis.seen = [];
+               (() => {
+                   const w = new Worker("data:text/javascript,self.onmessage=function(){}");
+                   w.mark = "first";
+               })();"#,
+        )
+        .unwrap();
+        let entity = *vm.inner.worker_entities.values().next().unwrap();
+        vm.inner.collect_garbage();
+        let wrapper = vm.inner.create_element_wrapper(entity);
+        vm.set_global("w", JsValue::Object(wrapper));
+        vm.eval(
+            r"w.onmessage = function (e) {
+                  seen.push(e.data + ':' + e.target.mark);
+                  if (e.data === 1) { this.terminate(); collectSoon(); }
+              };
+              w = null;",
+        )
+        .unwrap();
+
+        let (sent, both_sent) = std::sync::mpsc::channel();
+        let batch = vm.inner.worker_registry.register(spawn_worker(
+            String::new(),
+            move |channel, _closing| {
+                for data in ["1", "2"] {
+                    let data = data.to_owned();
+                    channel.send(WorkerToParent::PostMessage { data }).unwrap();
+                }
+                sent.send(()).unwrap();
+            },
+        ));
+        vm.inner.worker_entities.insert(batch, entity);
+        both_sent.recv_timeout(Duration::from_secs(10)).unwrap();
+        vm.drain_worker_messages();
+
+        assert_eq!(eval_str_on(vm, "seen.join()"), "1:first,2:first");
+        assert!(!vm.inner.force_gc_before_next_alloc, "a collection ran");
+        vm.inner.collect_garbage();
+        assert!(
+            vm.inner.objects[wrapper.0 as usize].is_none(),
+            "the delivery does not keep the object afterwards"
+        );
+    });
+}
+
 #[test]
 fn drain_live_set_drops_terminated_workers() {
     with_main_vm(|vm| {

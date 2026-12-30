@@ -192,3 +192,75 @@ fn callback_cycles_die_but_shared_callback_still_fires() {
         JsValue::Number(1.0)
     );
 }
+
+/// Every kind of non-node target holds its callbacks, and a callback that
+/// captures its target does not keep the two alive.
+#[cfg(feature = "engine")]
+#[test]
+fn every_non_node_target_holds_its_callbacks_and_no_longer_than_itself() {
+    use super::super::{shape, value::Object, value::PropertyStorage};
+    macro_rules! kinds {
+        ($($kind:ident),+ $(,)?) => { [$((stringify!($kind), ObjectKind::$kind)),+] };
+    }
+    let kinds = kinds![
+        EventTarget,
+        AbortSignal,
+        IdbRequest,
+        IdbTransaction,
+        IdbDatabase,
+        WebSocket,
+        EventSource,
+        FileReader,
+        ServiceWorkerContainer,
+        ServiceWorker,
+        ServiceWorkerRegistration,
+        MediaQueryList,
+        VisualViewport,
+    ];
+    let listed = include_str!("../object_kind/predicates.rs")
+        .split("fn is_non_node_event_target")
+        .nth(1)
+        .and_then(|rest| rest.split('}').next())
+        .unwrap();
+    let mut listed: Vec<_> = listed
+        .split("Self::")
+        .skip(1)
+        .map(|name| name.split_whitespace().next().unwrap())
+        .collect();
+    let mut covered: Vec<_> = kinds.iter().map(|(name, _)| *name).collect();
+    listed.sort_unstable();
+    covered.sort_unstable();
+    assert_eq!(covered, listed);
+
+    for (name, kind) in kinds {
+        let mut vm = super::tests_abort::new_vm();
+        assert!(kind.is_non_node_event_target(), "{name}");
+        let target = vm.inner.alloc_object(Object {
+            kind,
+            storage: PropertyStorage::shaped(shape::ROOT_SHAPE),
+            prototype: None,
+            extensible: true,
+        });
+        vm.set_global("t", JsValue::Object(target));
+        vm.eval(
+            "globalThis.hits = 0;
+             ((held) => EventTarget.prototype.addEventListener.call(
+                 held, 'x', (e) => { if (e.target === held) hits++; }))(t);",
+        )
+        .unwrap();
+        vm.inner.collect_garbage();
+        assert_eq!(
+            vm.eval("EventTarget.prototype.dispatchEvent.call(t, new Event('x')); hits")
+                .unwrap(),
+            JsValue::Number(1.0),
+            "{name}: the callback lives with its target"
+        );
+
+        vm.eval("t = null;").unwrap();
+        vm.inner.collect_garbage();
+        assert!(vm.inner.objects[target.0 as usize].is_none(), "{name}");
+        assert!(vm.inner.vm_event_listeners.is_empty(), "{name}");
+        let host = vm.inner.host_data.as_ref().unwrap();
+        assert!(host.listener_store.is_empty(), "{name}");
+    }
+}
