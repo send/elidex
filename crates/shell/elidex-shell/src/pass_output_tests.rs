@@ -901,10 +901,11 @@ fn declarative_reuse_reassigns_slots_and_replaces_layout_output() {
 /// leaves two flat fragments even though their contents occupy two lines.
 #[test]
 fn a_zero_font_inline_returns_its_first_flat_fragment() {
+    // The contents span supplies the text advances without creating a box.
+    // The outer span owns both line fragments and supplies their height.
     let mut p = page(
-        "<div style='line-height:24px'><span id='s' style='font-size:0'>\
-         <span style='display:inline-block;width:12px;height:8px'></span><br>\
-         <span style='display:inline-block;width:36px;height:8px'></span></span></div>",
+        "<div style='width:50px;line-height:24px'><span id='s' style='font-size:0'>\
+         <span style='display:contents;font-size:16px'>aaaa aaaaa</span></span></div>",
     );
     let lines = box_and_rects(&p, "s").1.unwrap();
     let [first, second] = lines.as_slice() else {
@@ -921,7 +922,9 @@ fn a_zero_font_inline_returns_its_first_flat_fragment() {
         ),
         format!(
             "{},{},{},0",
-            first.origin.x, first.origin.y, first.size.width
+            f64::from(first.origin.x),
+            f64::from(first.origin.y),
+            f64::from(first.size.width)
         )
     );
 }
