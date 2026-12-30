@@ -620,7 +620,11 @@ impl Vm {
     /// reply) are silently dropped because their entry in
     /// `VmInner::pending_fetches` was already removed.
     ///
-    /// Runs a microtask checkpoint after each task (a settled reply, a
+    /// While a Window is unbound, this returns without consuming any
+    /// deliveries or running a checkpoint. Buffered notifications stay in
+    /// order until the next tick after binding.
+    ///
+    /// Otherwise runs a microtask checkpoint after each task (a settled reply, a
     /// socket event), and once at the end, so `.then` reactions fire
     /// before the next task and before this call returns.
     ///

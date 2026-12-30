@@ -491,6 +491,7 @@ pub(in crate::vm) fn native_import_scripts(
             mode: elidex_net::RequestMode::SameOrigin,
             ..Default::default()
         };
+        let mode = request.mode;
         let response = handle.fetch_blocking(request).map_err(|_| failed())?;
         let source = elidex_api_workers::validate_fetched_script(
             elidex_api_workers::ScriptKind::Imported,
@@ -501,10 +502,33 @@ pub(in crate::vm) fn native_import_scripts(
         )
         .map_err(|_| failed())?;
 
-        ctx.vm.evaluate_classic_script(&source, false)?;
+        let muted_errors = response.is_cors_cross_origin(&worker_origin, &resolved, mode);
+        ctx.vm
+            .run_imported_script(elidex_script_element::ClassicScript {
+                source: &source,
+                muted_errors,
+            })?;
     }
 
     Ok(JsValue::Undefined)
+}
+
+impl VmInner {
+    /// HTML §8.1.4.4, run a classic script, steps 8.1–8.2. Only
+    /// importScripts requests rethrowing here.
+    pub(in crate::vm) fn run_imported_script(
+        &mut self,
+        script: elidex_script_element::ClassicScript<'_>,
+    ) -> Result<(), VmError> {
+        match self.evaluate_classic_script(script.source, script.muted_errors) {
+            Ok(_) => Ok(()),
+            Err(_) if script.muted_errors => Err(VmError::dom_exception(
+                self.well_known.dom_exc_network_error,
+                "Imported script failed",
+            )),
+            Err(error) => Err(error),
+        }
+    }
 }
 
 /// `WorkerLocation.prototype.toString()` / stringifier (WHATWG HTML §10.3.3):

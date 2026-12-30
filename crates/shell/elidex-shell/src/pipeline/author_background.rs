@@ -25,7 +25,8 @@ fn load(url: &Url, handle: &NetworkHandle) -> LoadedDocument {
         .and_then(|response| response.accept(Embedding::TopLevel))
         .unwrap()
         .expect("a document");
-    publish_document(accepted, handle, SandboxingFlagSet::unsandboxed())
+    let origin = elidex_plugin::SecurityOrigin::from_url(accepted.url());
+    publish_document(accepted, handle, SandboxingFlagSet::unsandboxed(), &origin)
 }
 
 #[test]
