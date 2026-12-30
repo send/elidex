@@ -138,3 +138,61 @@ fn positioned_layer_paints_the_background_only_in_its_own_run() {
         assert!(red_boxes_and_order(&dl).0.is_empty(), "{case:?}");
     }
 }
+
+/// A forced empty line has a client rectangle but no background start.
+/// Every subsequent background still belongs just before its own text.
+fn check_after_empty_line(text: &str, painted: &[usize]) {
+    use elidex_plugin::{LineHeight, Point, WhiteSpace};
+    let fonts = elidex_text::FontDatabase::new();
+    let style = ComputedStyle {
+        display: Display::Block,
+        white_space: WhiteSpace::Pre,
+        font_family: test_font_family_strings(),
+        line_height: LineHeight::Px(32.),
+        ..Default::default()
+    };
+    let (mut dom, parent) = setup_block_element(style.clone(), LayoutBox::default());
+    let mark = dom.create_element_ownerless_fixture("mark", Attributes::default());
+    assert!(dom.append_child(parent, mark));
+    dom.world_mut()
+        .insert_one(
+            mark,
+            ComputedStyle {
+                display: Display::Inline,
+                background_color: CssColor::RED,
+                ..style
+            },
+        )
+        .unwrap();
+    let node = dom.create_text_ownerless_fixture(text);
+    assert!(dom.append_child(mark, node));
+
+    let _ = elidex_layout_block::block::layout_block(&mut dom, parent, 200., Point::ZERO, &fonts);
+    let dl = build_display_list(&dom, &fonts);
+    let (boxes, order) = red_boxes_and_order(&dl);
+    let lines = dom.output::<InlineClientRects>(mark).unwrap();
+    assert_eq!(lines.0.len(), painted.len() + 1);
+    assert!(lines.0[1].size.width.abs() < 0.01);
+    let expected: Vec<_> = painted.iter().map(|&i| lines.0[i]).collect();
+    assert_eq!(
+        boxes, expected,
+        "backgrounds after an empty line, order {order}"
+    );
+    assert_eq!(order, "BT".repeat(painted.len()));
+    let glyphs = text_item_glyphs(&dl);
+    for (rect, run) in boxes.iter().zip(glyphs) {
+        assert_eq!(run.len(), 1);
+        let baseline = run[0].position.y;
+        assert!(rect.origin.y <= baseline && baseline <= rect.bottom());
+    }
+}
+
+#[test]
+fn background_after_empty_line_at_end() {
+    check_after_empty_line("A\n\nB", &[0, 2]);
+}
+
+#[test]
+fn background_after_empty_line_with_another_line() {
+    check_after_empty_line("A\n\nB\nC", &[0, 2, 3]);
+}
