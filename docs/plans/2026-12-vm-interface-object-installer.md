@@ -749,8 +749,8 @@ the VM its function and its prototype inherit from those of `CSSRule`. The censu
 alone would be wrong: the three members of `CSSGroupingRule` refuse a style rule (`group` in
 `vm/host/cssom_sheet/grouping.rs`), so `rule.cssRules` would change from `undefined` to a TypeError for every style
 rule. The link belongs with members that work on a style rule. So the row carries
-`ParentUnlinked { realms: Window, instead: CSSRule }` with `#11-cssstylerule-grouping-rule-members` (NEW, §7), and that
-slot removes it.
+`ParentUnlinked { realms: Window, instead: CSSRule }` with `#11-css-nesting-missing` (L1, §7). The PR of that slot that
+makes the members work on a style rule links the parent and removes the entry.
 
 **The edge that the ruling asks for**: "every user has its right parent" is not closed by this plan. After PR 4 it is
 open for three interfaces: `Range`, `StaticRange` and `CSSStyleRule`. A test computes this set from the table and
@@ -764,7 +764,7 @@ is not the one the spec describes. Each such row is in the list of the same test
 | `Range`, `StaticRange` | the prototype inherits from %Object.prototype% | computed: `NodeRange` is `Absent` | `#11-range-interface-prototype-chain` (L3) |
 | `CSSStyleSheet` | the same | computed: `StyleSheet` is `Absent` | `#11-cssom-stylesheet-interface-missing` (L3) |
 | `DedicatedWorkerGlobalScope`, `ServiceWorkerGlobalScope` | the prototype inherits from `EventTarget.prototype` and has the members of `WorkerGlobalScope` | computed: `WorkerGlobalScope` is `Absent` | `#11-webidl-global-interface-members-own` (L3) |
-| `CSSStyleRule` | the prototype inherits from `CSSRule.prototype` | `ParentUnlinked` | `#11-cssstylerule-grouping-rule-members` (NEW) |
+| `CSSStyleRule` | the prototype inherits from `CSSRule.prototype` | `ParentUnlinked` | `#11-css-nesting-missing` (L1) |
 | `Attr`, in workers only | the prototype inherits from %Object.prototype% though `Node.prototype` exists | `ParentUnlinked`, beside `PrototypeStays` | `#11-worker-scope-exposes-window-only-interfaces` |
 | `Window` | no named properties object between it and `EventTarget.prototype` (Web IDL §3.7.3 step 2, §3.7.4) | `PrototypeShape` | `#11-window-named-properties-object` (NEW) |
 | `Window`, the two worker scopes, `EventTarget` | not an immutable prototype exotic object (§3.7.3 step 9) | `PrototypeShape` | `#11-webidl-prototype-unscopables-and-immutable` (NEW) |
@@ -960,6 +960,7 @@ show yet, and "proposed" is what this plan asks for.
 | `#11-storage-event-mode-aware-delivery` | none, 2026-12-31 | untouched | With it, no `StorageEvent` is made where the row is gated (§2, I × G). |
 | `#11-dom-api-attr-entity-model-unification` | L3, 2026-12-26 | untouched | No row waits for it any more: in a Window the prototype of `Attr` inherits from `Node.prototype` since #1613 (§5.4). |
 | `#11-cssom-stylesheet-interface-missing` | decided L3, 2027-03-31 (PM 3672) | untouched | `StyleSheet` loses `Absent` and becomes the parent of `CSSStyleSheet` (§5.4). Proposed: it also publishes `CSSStyleSheet` and `StyleSheetList`. |
+| `#11-css-nesting-missing` | L1, 2027-01-15 | untouched | The PR that makes `cssRules`, `insertRule` and `deleteRule` work on a style rule also links `CSSStyleRule` to `CSSGroupingRule` and removes `ParentUnlinked` (§5.4). |
 | `#11-cssstyleproperties-interface` | L3, 2027-01-31 | untouched | Proposed: it ends `OnFirstUse` of `CSSStyleDeclaration` and makes the measurement of §5.3. |
 | `#11-webidl-global-interface-members-own` | L3, 2027-03-31 | untouched | It receives `WorkerGlobalScope` (§5.4) and the members of the `[Global]` interfaces (§7.1). |
 | `#11-window-platform-object-rigor-engine-wide` | none, 2026-12-31; decided 2027-03-31 (PM 3659) | untouched | See §7.1. |
@@ -977,16 +978,13 @@ show yet, and "proposed" is what this plan asks for.
 | `#11-elidex-js-no-default-features-support` | VM P4, 2027-01-15 | untouched | The build without `engine` keeps its `EventTarget` prototype outside the installer (§11). |
 
 New slots. The first two are decided (PM 3659: Owner VM P4, Re-eval-date 2027-03-31), the last two are proposed with
-the same owner and date, and the third is new:
+the same owner and date:
 
 - `#11-service-worker-interfaces-in-workers` (NEW): `ServiceWorker`, `ServiceWorkerContainer` and
   `ServiceWorkerRegistration` are `Exposed=(Window,Worker)`, and workers do not have them.
 - `#11-webidl-legacy-window-alias` (NEW): `DOMRect` and `URL` have a `[LegacyWindowAlias]` (Web IDL §3.4.11, defined by
   §3.8, define the global property references, step 3.1.4) that the VM does not define. It is a legacy name, so it
   belongs behind the compat gate, with a level of its own and not that of its interface's row.
-- `#11-cssstylerule-grouping-rule-members` (NEW): the members of `CSSGroupingRule` work on a style rule, and
-  `CSSStyleRule` inherits from `CSSGroupingRule` (§5.4). Found in the revision of 2026-12-30; the PM decides its owner
-  and date.
 - `#11-window-named-properties-object` (NEW) and `#11-webidl-prototype-unscopables-and-immutable` (NEW): the last
   three lines of the table of §5.4.
 
