@@ -7,7 +7,7 @@ use elidex_text::{
     TextMeasureParams,
 };
 
-use super::{indent::Indents, is_collapsible_space, IndentLine, InlineItem};
+use super::{indent::Indents, kept_at_line_end, IndentLine, InlineItem};
 use crate::IntrinsicSizes;
 
 /// A min-content piece or a max-content forced line. Accumulate signed
@@ -32,8 +32,8 @@ impl MeasureLine {
         }
     }
 
-    /// `trimmed` is the width without the white space that the end of a line removes, `None`
-    /// if nothing is left: the line then still ends at what is before.
+    /// `trimmed` is the width of what counts at the end of a line, `None` if nothing does: the
+    /// line then still ends at what is before.
     fn add(&mut self, width: f32, trimmed: Option<f32>, occupied: bool) {
         if let Some(trimmed) = trimmed {
             self.trimmed = self.full + trimmed;
@@ -131,21 +131,18 @@ pub(crate) fn inline_content_sizes(
                     if want_min {
                         #[cfg(test)]
                         WORD_MEASURES.set(WORD_MEASURES.get() + 1);
-                        let (full, trimmed) = measure_segment_widths(font_db, &params, shown, axis);
-                        // The spaces of `pre` stay at the end of a line (CSS Text 3 §4.1.2).
-                        let kept = match run.white_space {
-                            WhiteSpace::Pre if !shown.is_empty() => Some(full),
-                            _ if shown.chars().all(is_collapsible_space) => None,
-                            _ => Some(trimmed),
-                        };
-                        piece.add(full, kept, occupies(shown));
+                        let (full, trimmed) =
+                            measure_segment_widths(font_db, &params, shown, run.white_space, axis);
+                        let kept = kept_at_line_end(shown, run.white_space);
+                        piece.add(full, (!kept.is_empty()).then_some(trimmed), occupies(shown));
                     }
                     if soft {
                         piece.finish(indents, false);
                         continue;
                     }
                     // A forced line, or the end of the run. Max-content is the measure of the
-                    // whole text: only forced breaks are taken (CSS Sizing 3 §2.1).
+                    // whole text: only forced breaks are taken (CSS Sizing 3 §2.1). It counts the
+                    // spaces that hang at the end (`#11-max-content-counts-hanging-spaces`).
                     let whole = &run.text[line_start..range.start + shown.len()];
                     let full =
                         measure_on_axis(font_db, &params, whole, axis).map_or(0., |m| m.width);
@@ -186,24 +183,19 @@ pub(crate) enum Wanted {
     Max,
 }
 
-/// Measure a segment's full and trimmed widths.
-///
-/// Returns `(full_width, trimmed_width)` where `trimmed_width` excludes trailing
-/// *collapsible* white space per CSS Text Level 3 §4.1.2 (trailing spaces/tabs
-/// "hang" and don't trigger line overflow). Only collapsible white space
-/// (ASCII space/tab, via [`super::is_collapsible_space`]) hangs — non-collapsible
-/// characters such as a no-break space (U+00A0) count toward overflow, so Rust's
-/// Unicode-aware `trim_end` (which would also strip NBSP) is not used here.
+/// The width of a segment, and the width of what counts of it at the end of a line
+/// ([`kept_at_line_end`]).
 pub(super) fn measure_segment_widths(
     font_db: &FontDatabase,
     params: &TextMeasureParams<'_>,
     segment: &str,
+    white_space: WhiteSpace,
     axis: ShapeAxis,
 ) -> (f32, f32) {
     #[cfg(test)]
     PACK_BYTES.with(|n| n.set(n.get() + segment.len()));
     let seg_width = measure_on_axis(font_db, params, segment, axis).map_or(0.0, |m| m.width);
-    let trimmed = segment.trim_end_matches(super::is_collapsible_space);
+    let trimmed = kept_at_line_end(segment, white_space);
     let trimmed_width = if trimmed.len() == segment.len() {
         seg_width
     } else if trimmed.is_empty() {

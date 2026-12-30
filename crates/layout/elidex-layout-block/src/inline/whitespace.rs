@@ -1,6 +1,7 @@
 //! White space collapsing (CSS Text 3 §4.1.1 Phase I).
 
 use elidex_plugin::WhiteSpace;
+use elidex_text::is_word_separator;
 
 use super::InlineItem;
 
@@ -149,6 +150,16 @@ pub(in crate::inline) fn allows_soft_wraps(white_space: WhiteSpace) -> bool {
 /// transformation depends on `white-space` (§4.1.3).
 pub(in crate::inline) fn is_collapsible_space(c: char) -> bool {
     matches!(c, ' ' | '\t')
+}
+
+/// What of `text` still counts where a line ends after it (CSS Text 3 §4.1.2 steps 3 and 4):
+/// all of it under `pre`, else what is before the spaces, tabs and other space separators (§4.1:
+/// general category Zs, U+00A0 excepted) at its end, which are removed or hang.
+pub(in crate::inline) fn kept_at_line_end(text: &str, white_space: WhiteSpace) -> &str {
+    if white_space == WhiteSpace::Pre {
+        return text;
+    }
+    text.trim_end_matches(|c| c == '\t' || (is_word_separator(c) && c != '\u{a0}'))
 }
 
 /// Whether text collapses away under `white_space` where no other content is on its line, so

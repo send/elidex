@@ -318,6 +318,7 @@ fn trailing_nbsp_does_not_hang_for_overflow() {
         &font_db,
         &params,
         "a ",
+        elidex_plugin::WhiteSpace::Normal,
         elidex_text::ShapeAxis::Horizontal,
     );
     assert!(
@@ -328,6 +329,7 @@ fn trailing_nbsp_does_not_hang_for_overflow() {
         &font_db,
         &params,
         "a\u{00A0}",
+        elidex_plugin::WhiteSpace::Normal,
         elidex_text::ShapeAxis::Horizontal,
     );
     assert!(

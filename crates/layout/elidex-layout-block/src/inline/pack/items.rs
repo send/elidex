@@ -113,8 +113,9 @@ pub(in crate::inline) fn joined_widths(
             (InlineItem::Text(run), PackItem::Text { text, .. }) => {
                 let families = run.family_refs();
                 let params = run.measure_params(&families);
+                let shown = trim_mandatory_break(text);
                 (
-                    measure_segment_widths(font_db, &params, trim_mandatory_break(text), axis),
+                    measure_segment_widths(font_db, &params, shown, run.white_space, axis),
                     if super::super::collapses_away(text, run.white_space)
                         && joined[index].and_then(|j| j.width).is_none()
                     {

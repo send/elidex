@@ -622,7 +622,8 @@ impl LinePacker {
                 };
                 let axis = self.flow_align.axis;
                 let measure = |s: &str| {
-                    measure_segment_widths(font_db, &params, trim_mandatory_break(s), axis)
+                    let shown = trim_mandatory_break(s);
+                    measure_segment_widths(font_db, &params, shown, run.white_space, axis)
                 };
                 let single = pieces.get(1).is_none_or(|p| p.source().0 != index);
                 let first_widths = measure(first);

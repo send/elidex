@@ -56,7 +56,7 @@ pub use collect::{inline_child, with_text_style, InlineChild};
 pub(crate) use styled_run::InlineItem;
 pub use styled_run::StyledRun;
 pub use whitespace::collapses_away;
-pub(in crate::inline) use whitespace::{allows_soft_wraps, is_collapsible_space};
+pub(in crate::inline) use whitespace::{allows_soft_wraps, is_collapsible_space, kept_at_line_end};
 
 // ---------------------------------------------------------------------------
 // Inline layout entry point
