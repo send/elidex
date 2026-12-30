@@ -73,6 +73,7 @@ struct Pass {
 
 thread_local! {
     static PASS: RefCell<Pass> = RefCell::default();
+    static SHAPER: RefCell<Shaper> = RefCell::default();
 }
 
 /// While it lives, the work belongs to a measurement and not to the final layout.
@@ -119,6 +120,53 @@ pub fn shaped(text: impl Hash, took: Duration) {
     });
 }
 
+/// What the thread has given the shaper so far. Texts are kept as hashes only.
+#[derive(Default)]
+struct Shaper {
+    calls: u64,
+    inputs: HashSet<u64>,
+    text_bytes: u64,
+    glyphs: u64,
+    longest_text: usize,
+    most_glyphs: usize,
+    said: usize,
+}
+
+/// One call of the shaper. `text_bytes` counts the text and both contexts.
+pub fn shaper_ran(input: impl Hash, text_bytes: usize, glyphs: usize) {
+    let mut hasher = DefaultHasher::new();
+    input.hash(&mut hasher);
+    SHAPER.with_borrow_mut(|shaper| {
+        shaper.calls += 1;
+        if shaper.inputs.insert(hasher.finish()) {
+            shaper.text_bytes += text_bytes as u64;
+            shaper.glyphs += glyphs as u64;
+            shaper.longest_text = shaper.longest_text.max(text_bytes);
+            shaper.most_glyphs = shaper.most_glyphs.max(glyphs);
+        }
+    });
+}
+
+/// Says the sums since the thread began, when an input was new since the last time.
+pub fn shaper_sums() {
+    SHAPER.with_borrow_mut(|shaper| {
+        if shaper.said == shaper.inputs.len() {
+            return;
+        }
+        shaper.said = shaper.inputs.len();
+        stage(&format!(
+            "shaper so far: {} calls, {} distinct inputs of {} bytes and {} glyphs, \
+             the largest {} bytes, {} glyphs",
+            shaper.calls,
+            shaper.inputs.len(),
+            shaper.text_bytes,
+            shaper.glyphs,
+            shaper.longest_text,
+            shaper.most_glyphs
+        ));
+    });
+}
+
 fn spread(counts: impl Iterator<Item = u32>) -> String {
     let (mut all, mut most, mut elements) = (0_u64, 0, 0_u64);
     let mut bins = [0_u64; 12];
@@ -156,6 +204,7 @@ pub fn layout_pass(kind: impl Fn(u64) -> String) {
         pass.shape_time.as_secs_f32(),
         pass.families
     ));
+    shaper_sums();
     let mut most: Vec<_> = pass.laid_out.iter().collect();
     most.sort_by_key(|(entity, n)| (std::cmp::Reverse(sum(n)), **entity));
     for (entity, n) in most.into_iter().take(12) {

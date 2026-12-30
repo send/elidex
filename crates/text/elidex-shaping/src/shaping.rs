@@ -102,7 +102,13 @@ fn shape_with_options(
     vertical: bool,
 ) -> Option<ShapedText> {
     let mut face = db.face(font_id)?.clone();
-    shape_span(&mut face, font_size, text, vertical, None)
+    let shaped = shape_span(&mut face, font_size, text, vertical, None)?;
+    elidex_plugin::tally::shaper_ran(
+        (font_id, font_size.to_bits(), text, vertical),
+        text.len(),
+        shaped.glyphs.len(),
+    );
+    Some(shaped)
 }
 
 /// Face boundaries must not reset segment direction or joining context.

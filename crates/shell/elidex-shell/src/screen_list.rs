@@ -104,6 +104,7 @@ impl PipelineResult {
             self.scroll_offset,
         );
         elidex_plugin::tally::stage("list end");
+        elidex_plugin::tally::shaper_sums();
         self.display_list = Arc::new(list);
         if self.backgrounds.is_some() {
             if self.background_current() {

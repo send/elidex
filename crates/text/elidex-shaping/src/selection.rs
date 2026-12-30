@@ -199,6 +199,18 @@ impl Segment<'_> {
             context,
         )?
         .glyphs;
+        elidex_plugin::tally::shaper_ran(
+            (
+                id,
+                self.size.to_bits(),
+                self.text,
+                [range.start, range.end],
+                self.axis == ShapeAxis::Upright,
+                format!("{:?}", self.direction),
+            ),
+            self.text.len(),
+            glyphs.len(),
+        );
         for g in &mut glyphs {
             g.cluster = g.cluster.checked_add(u32::try_from(range.start).ok()?)?;
             if self.axis == ShapeAxis::Sideways {
