@@ -146,6 +146,20 @@ mod tests {
     }
 
     #[test]
+    fn a_foreign_form_does_not_part_a_group() {
+        let (mut dom, form, _) = two_forms();
+        let foreign = dom.create_element_ownerless_fixture("form", Attributes::default());
+        let _ = dom
+            .world_mut()
+            .insert_one(foreign, elidex_ecs::Namespace::Svg);
+        let _ = dom.append_child(form, foreign);
+        let inner = radio(&mut dom, foreign, "g", &["required"]);
+        let checked = radio(&mut dom, form, "g", &["checked"]);
+        assert_eq!(find_radio_group_scoped(&dom, inner), [inner, checked]);
+        assert!(!missing(&dom, inner));
+    }
+
+    #[test]
     fn a_radio_without_a_name_is_alone() {
         let (mut dom, form, _) = two_forms();
         let required = radio(&mut dom, form, "", &["required"]);

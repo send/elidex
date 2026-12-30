@@ -71,6 +71,63 @@ fn input_type_change_to_radio_unchecks_the_group() {
     assert_eq!(out, "true,false,true,true");
 }
 
+// HTML §4.10.5 attribute change steps 3.2: a new spelling of the same state is
+// no type change.
+#[test]
+fn a_type_of_the_same_state_does_not_change_the_group() {
+    let out = run("var form = document.createElement('form'); \
+         function radio() { \
+             var r = document.createElement('input'); \
+             r.type = 'radio'; r.name = 'g'; form.appendChild(r); return r; \
+         } \
+         var a = radio(), b = radio(); \
+         a.checked = true; b.checked = true; \
+         a.type = 'RADIO'; \
+         String(b.checked);");
+    assert_eq!(out, "true");
+}
+
+// HTML §4.10.5.3.3: `readonly` bars a radio button although it does not apply to
+// it. The button stays in its group.
+#[test]
+fn a_readonly_radio_is_no_candidate_but_a_member() {
+    let out = run("var form = document.createElement('form'); \
+         function radio() { \
+             var r = document.createElement('input'); \
+             r.type = 'radio'; r.name = 'g'; form.appendChild(r); return r; \
+         } \
+         var a = radio(), b = radio(); \
+         a.required = a.disabled = true; \
+         b.setAttribute('readonly', ''); \
+         [a.willValidate, b.willValidate, b.validity.valueMissing, \
+             form.checkValidity()].join();");
+    assert_eq!(out, "false,false,true,true");
+}
+
+// HTML §4.10.5.1.16: a radio button that is checked, for whatever reason, unchecks
+// the others of its group.
+#[test]
+fn checking_a_radio_by_script_or_reset_unchecks_the_group() {
+    let out = run("var form = document.createElement('form'); \
+         function radio(name) { \
+             var r = document.createElement('input'); \
+             r.type = 'radio'; r.name = name; form.appendChild(r); return r; \
+         } \
+         var a = radio('g'), b = radio('g'), other = radio('h'); \
+         function state() { \
+             return [a, b, other].map(function (r) { \
+                 return +r.checked + (r.matches(':checked') ? 'm' : '-'); \
+             }).join(''); \
+         } \
+         other.checked = a.checked = true; \
+         b.checked = true; var out = [state()]; \
+         a.checked = true; a.checked = false; out.push(state()); \
+         a.defaultChecked = b.defaultChecked = true; \
+         form.reset(); out.push(state()); \
+         out.join();");
+    assert_eq!(out, "0-1m1m,0-0-1m,0-1m0-");
+}
+
 #[test]
 fn form_reset_keeps_indeterminateness() {
     let out = run("var form = document.createElement('form'); \
@@ -102,4 +159,23 @@ fn a_radio_group_is_validated_as_one() {
          before + '|' + form.checkValidity() + ':' + fired.join('') \
              + '|' + a.validity.valueMissing + b.validity.valueMissing;");
     assert_eq!(out, "false:ab|true:|falsefalse");
+}
+
+// HTML §4.10.21.2 static validation step 1: a control inside the form that another
+// form owns is not validated with it.
+#[test]
+fn a_control_that_another_form_owns_does_not_stop_the_form() {
+    let out = run("function form(id) { \
+             var f = document.createElement('form'); f.id = id; \
+             document.body.appendChild(f); return f; \
+         } \
+         function radio(parent) { \
+             var r = document.createElement('input'); \
+             r.type = 'radio'; r.name = 'g'; parent.appendChild(r); return r; \
+         } \
+         var a = form('A'), b = form('B'); \
+         var inner = radio(a); inner.setAttribute('form', 'B'); \
+         var required = radio(b); required.required = required.disabled = true; \
+         [inner.validity.valueMissing, a.checkValidity()].join();");
+    assert_eq!(out, "true,true");
 }

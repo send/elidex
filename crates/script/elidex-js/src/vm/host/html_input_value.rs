@@ -232,10 +232,7 @@ pub(super) fn native_input_set_checked(
     };
     let val = args.first().copied().unwrap_or(JsValue::Undefined);
     let flag = super::super::coerce::to_boolean(ctx.vm, val);
-    let dom = ctx.host().dom();
-    if let Ok(mut state) = dom.world_mut().get::<&mut FormControlState>(entity) {
-        state.checked = flag;
-    }
+    elidex_form::set_checkedness(ctx.host().dom(), entity, flag);
     Ok(JsValue::Undefined)
 }
 

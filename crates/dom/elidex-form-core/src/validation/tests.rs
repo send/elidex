@@ -715,9 +715,9 @@ fn candidate_readonly_textarea_barred() {
 }
 
 #[test]
-fn candidate_readonly_checkbox_still_candidate() {
-    // `readonly` does not apply to checkbox per HTML §4.10.5.3.3,
-    // so setting it must not bar the control from validation.
+fn candidate_readonly_checkbox_barred() {
+    // HTML §4.10.5.3.3 bars an input with `readonly` even if the
+    // attribute does not apply to its type.
     let mut dom = elidex_ecs::EcsDom::new();
     let entity = dom.create_element_ownerless_fixture("input", Attributes::default());
     let mut attrs = Attributes::default();
@@ -725,11 +725,11 @@ fn candidate_readonly_checkbox_still_candidate() {
     attrs.set("required", "");
     let mut state = FormControlState::from_element("input", &attrs).unwrap();
     state.readonly = true;
-    assert!(is_constraint_validation_candidate(&state, entity, &dom));
+    assert!(!is_constraint_validation_candidate(&state, entity, &dom));
 }
 
 #[test]
-fn candidate_readonly_range_still_candidate() {
+fn candidate_readonly_range_barred() {
     // Same: `readonly` doesn't apply to `<input type=range>`.
     let mut dom = elidex_ecs::EcsDom::new();
     let entity = dom.create_element_ownerless_fixture("input", Attributes::default());
@@ -737,7 +737,7 @@ fn candidate_readonly_range_still_candidate() {
     attrs.set("type", "range");
     let mut state = FormControlState::from_element("input", &attrs).unwrap();
     state.readonly = true;
-    assert!(is_constraint_validation_candidate(&state, entity, &dom));
+    assert!(!is_constraint_validation_candidate(&state, entity, &dom));
 }
 
 #[test]

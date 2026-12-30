@@ -1,8 +1,8 @@
 //! Radio button group management.
 
-use elidex_ecs::{EcsDom, ElementState, Entity};
+use elidex_ecs::{EcsDom, Entity};
 
-use crate::{find_radio_group_scoped, FormControlKind, FormControlState};
+use crate::{find_radio_group_scoped, set_checkedness, FormControlKind, FormControlState};
 
 /// Toggle a radio button: uncheck all others in the same name group, check this one.
 ///
@@ -27,38 +27,8 @@ pub fn toggle_radio(dom: &mut EcsDom, entity: Entity) -> bool {
         return false;
     }
 
-    // Check this one.
-    if let Ok(mut fcs) = dom.world_mut().get::<&mut FormControlState>(entity) {
-        fcs.checked = true;
-    }
-    if let Ok(mut es) = dom.world_mut().get::<&mut ElementState>(entity) {
-        es.insert(ElementState::CHECKED);
-    }
-    uncheck_other_members(dom, entity);
+    set_checkedness(dom, entity, true);
     true
-}
-
-/// If `entity` is a checked radio button, set the checkedness of the other
-/// members of its group to false (HTML §4.10.5.1.16).
-pub(crate) fn uncheck_other_members(dom: &mut EcsDom, entity: Entity) {
-    let is_checked_radio = dom
-        .world()
-        .get::<&FormControlState>(entity)
-        .is_ok_and(|fcs| fcs.kind == FormControlKind::Radio && fcs.checked);
-    if !is_checked_radio {
-        return;
-    }
-    for member in find_radio_group_scoped(dom, entity) {
-        if member == entity {
-            continue;
-        }
-        if let Ok(mut fcs) = dom.world_mut().get::<&mut FormControlState>(member) {
-            fcs.checked = false;
-        }
-        if let Ok(mut es) = dom.world_mut().get::<&mut ElementState>(member) {
-            es.remove(ElementState::CHECKED);
-        }
-    }
 }
 
 /// Navigate within a radio group (ArrowUp/ArrowDown).
@@ -90,7 +60,7 @@ pub fn radio_arrow_navigate(dom: &EcsDom, current: Entity, forward: bool) -> Opt
 #[cfg(test)]
 mod tests {
     use super::*;
-    use elidex_ecs::{Attributes, EcsDom};
+    use elidex_ecs::{Attributes, EcsDom, ElementState};
 
     fn make_radio(dom: &mut EcsDom, name: &str, checked: bool) -> Entity {
         let mut attrs = Attributes::default();

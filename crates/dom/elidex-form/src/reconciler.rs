@@ -22,7 +22,7 @@
 
 use elidex_ecs::{CreationCause, EcsDom, Entity, MutationEvent, TagType};
 
-use crate::radio::uncheck_other_members;
+use crate::checkedness::uncheck_other_members;
 use crate::value_mode::apply_type_change_value_migration;
 use crate::{create_form_control_state, parse_positive_with_fallback, sanitize_for_type_change};
 use crate::{FormControlKind, FormControlState};
@@ -253,13 +253,9 @@ fn handle_attribute_change(
         // HTML §4.10.19.1 "Naming form controls: the `name` attribute".
         "name" => fcs.name = new_value.cloned().unwrap_or_default(),
 
-        // HTML §4.10.18.3 "Association of controls and forms".
-        // Preserve `from_input_element` / `from_button_element`
-        // semantics: any `Some(s)` (including empty) stores `Some(s)`;
-        // attribute removal stores `None`.  Downstream
-        // `resolve_form_owner` treats `Some("")` as a no-match
-        // (no form has `id=""`), so empty-string vs `None` are
-        // functionally equivalent for form association.
+        // HTML §4.10.18.3 "Association of controls and forms". An empty
+        // attribute is stored too: it names no form, while without the
+        // attribute the nearest ancestor form is the owner.
         "form" => fcs.form_owner = new_value.cloned(),
 
         // Boolean attributes (HTML §2.3.2 — presence ⇒ true).
@@ -362,22 +358,26 @@ fn reconcile_type_change(
     let Ok(old_kind) = dom.world().get::<&FormControlState>(node).map(|s| s.kind) else {
         return;
     };
+    // HTML §4.10.5 attribute change steps 3.2: only another state updates.
+    if new_kind == old_kind {
+        return;
+    }
     // HTML §4.10.5 type-change steps 1–3: value-mode value migration.
     // Run migration before replacing the kind and settling the new value.
     // Step 1 writes the `value` content attribute via the
     // non-dispatching primitive (re-entry contract — see fn docs).
     apply_type_change_value_migration(old_kind, new_kind, dom, node);
-    // Set the kind (step 4), settle the value (step 6), and move the cursor
-    // when the input becomes selectable (steps 7–9).
-    {
-        let Ok(mut state) = dom.world_mut().get::<&mut FormControlState>(node) else {
-            return;
-        };
+    // Step 4 sets the state. Step 5 signals the change to the radio button
+    // group (§4.10.5.1.16).
+    if let Ok(mut state) = dom.world_mut().get::<&mut FormControlState>(node) {
         state.kind = new_kind;
+    }
+    uncheck_other_members(dom, node);
+    // Settle the value (step 6), and move the cursor when the input becomes
+    // selectable (steps 7–9).
+    if let Ok(mut state) = dom.world_mut().get::<&mut FormControlState>(node) {
         sanitize_for_type_change(&mut state, old_kind);
     }
-    // Step 5 signals the type change to the radio button group (§4.10.5.1.16).
-    uncheck_other_members(dom, node);
 }
 
 #[cfg(test)]

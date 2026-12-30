@@ -1,6 +1,6 @@
 //! The form owner of a control (HTML §4.10.18.3).
 
-use elidex_ecs::{EcsDom, Entity, TagType, MAX_ANCESTOR_DEPTH};
+use elidex_ecs::{EcsDom, Entity, MAX_ANCESTOR_DEPTH};
 use elidex_plugin::DomString;
 
 use crate::FormControlState;
@@ -37,14 +37,13 @@ fn find_form_by_id(dom: &EcsDom, control: Entity, id: DomString) -> Option<Entit
         .filter(|&first| dom.is_html_namespace(first) && dom.has_tag(first, "form"))
 }
 
-/// Find the nearest `<form>` ancestor of an entity.
+/// Find the nearest HTML `<form>` ancestor of an entity.
 #[must_use]
 pub fn find_form_ancestor(dom: &EcsDom, entity: Entity) -> Option<Entity> {
     let mut current = Some(entity);
     for _ in 0..MAX_ANCESTOR_DEPTH {
         let e = current?;
-        let is_form = dom.world().get::<&TagType>(e).is_ok_and(|t| t.0 == "form");
-        if is_form {
+        if dom.is_html_namespace(e) && dom.has_tag(e, "form") {
             return Some(e);
         }
         current = dom.get_parent(e);

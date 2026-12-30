@@ -190,9 +190,9 @@ impl FormControlKind {
     /// type-specific input subtypes that accept user editing (`number`,
     /// `date`, `datetime-local`, `time`, `week`, `month`).  For
     /// non-applicable kinds (`checkbox`, `radio`, `range`, `color`,
-    /// `file`, `hidden`, button-typed) the attribute exists but has
-    /// no effect — including for the constraint-validation barring
-    /// rule.
+    /// `file`, `hidden`, button-typed) the attribute does not make the
+    /// control immutable, but it still bars an input from constraint
+    /// validation (`is_constraint_validation_candidate`).
     #[must_use]
     pub fn readonly_applies(self) -> bool {
         matches!(

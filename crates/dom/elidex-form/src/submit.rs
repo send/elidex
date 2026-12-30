@@ -489,9 +489,14 @@ pub fn reset_form(dom: &mut EcsDom, form_entity: Entity) -> Vec<MutationRecord> 
             dom.world().get::<&FormControlState>(entity).map(|s| s.kind),
             Ok(FormControlKind::Output)
         );
-        if let Ok(mut fcs) = dom.world_mut().get::<&mut FormControlState>(entity) {
+        let checked = {
+            let Ok(mut fcs) = dom.world_mut().get::<&mut FormControlState>(entity) else {
+                continue;
+            };
             fcs.reset_value();
-        }
+            fcs.checked
+        };
+        crate::set_checkedness(dom, entity, checked);
         if is_output {
             records.extend(reset_output_value_mode(dom, entity));
         }

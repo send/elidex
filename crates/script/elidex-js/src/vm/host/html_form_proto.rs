@@ -612,8 +612,9 @@ fn native_form_reset(
 // ---------------------------------------------------------------------------
 
 /// HTML §4.10.21.2 static validation step 1 selects submittable elements
-/// by form owner. This descendant walk can miss externally associated
-/// controls (`#11-form-owner-ecs-component`). The snapshot fixes membership
+/// by form owner. This descendant walk leaves out a control that another form
+/// owns, but it can miss externally associated controls
+/// (`#11-form-owner-ecs-component`). The snapshot fixes membership
 /// only. Step 3 must collect all failures before step 6 fires `invalid` in
 /// tree order. Here a listener can change a later control before its check
 /// (`#11-form-validation-snapshot-before-invalid-events`).
@@ -628,6 +629,9 @@ fn run_form_check_validity(ctx: &mut NativeContext<'_>, entity: Entity) -> Resul
     let mut all_valid = true;
     for control in snap {
         let dom = ctx.host().dom();
+        if elidex_form::resolve_form_owner(dom, control) != Some(entity) {
+            continue;
+        }
         let Some(state) = dom.world().get::<&FormControlState>(control).ok() else {
             continue;
         };
