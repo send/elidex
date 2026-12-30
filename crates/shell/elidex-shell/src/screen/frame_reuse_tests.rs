@@ -407,7 +407,7 @@ fn each_screen_value_refuses_the_reuse() {
     assert!(reused.is_empty(), "{reused:?}");
 }
 
-const GENERATED_PAGE: &str = "<body><div id=x></div>";
+pub(super) const GENERATED_PAGE: &str = "<body><div id=x></div>";
 const GENERATED_CSS: &str = "#x::before{content:'a'}";
 const REMOVE_GENERATED: &str = "document.getElementById('x').replaceChildren()";
 
@@ -484,7 +484,7 @@ fn leaves_no_old_output(name: &str, css: &str, before: &str, script: &str, after
     });
 }
 
-const SET_CLASS: &str = "document.getElementById('x').setAttribute('class','k')";
+pub(super) const SET_CLASS: &str = "document.getElementById('x').setAttribute('class','k')";
 const REMOVE_CLASS: &str = "document.getElementById('x').removeAttribute('class')";
 
 /// The page with and without the class `k` on `#x`, in both directions.
@@ -731,7 +731,7 @@ fn a_canvas_draw_reuses_the_pass() {
 
 const FADE_CSS: &str = "#x{width:100px;opacity:0;transition:opacity 1s linear} #x.k{opacity:1}";
 
-fn style<T>(p: &PipelineResult, value: impl Fn(&ComputedStyle) -> T) -> T {
+pub(super) fn style<T>(p: &PipelineResult, value: impl Fn(&ComputedStyle) -> T) -> T {
     value(&p.dom.world().get::<&ComputedStyle>(x(p)).unwrap())
 }
 
@@ -893,32 +893,6 @@ fn the_frame_after_a_transition_with_a_reading_listener_runs() {
     frame(&mut p, 1, "ended");
     assert_opacity(&p, 1., "ended");
     assert_full_pass(&mut p, "ended");
-}
-
-/// A3: an effect that does not move now still makes every frame run.
-#[test]
-fn a_delayed_paused_or_filling_effect_runs_each_frame() {
-    let _off = check_off();
-    for (name, animation, millis) in [
-        ("delayed", "z 1s linear 100s", 10),
-        ("paused", "z 1s linear paused", 10),
-        ("filling", "z 1s linear forwards", 2000),
-    ] {
-        let (mut p, now) = timed_page(
-            GENERATED_PAGE,
-            &format!(
-                "@keyframes z{{from{{opacity:0}} to{{opacity:.5}}}} .k{{animation:{animation}}}"
-            ),
-        );
-        eval(&mut p, SET_CLASS);
-        frame(&mut p, 1, name);
-        p.advance_animation_frame(now + Duration::from_millis(millis));
-        for _ in 0..2 {
-            assert_eq!(effects(&p), (0, 1), "{name}: control, one effect");
-            assert!(!reusable(&p), "{name}");
-            frame(&mut p, 1, name);
-        }
-    }
 }
 
 /// K4: with the check on, the frame after a checked read hit reuses the pass.
