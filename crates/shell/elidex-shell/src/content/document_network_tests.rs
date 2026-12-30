@@ -801,7 +801,7 @@ fn linked_stylesheets_apply_and_expose_their_cssom_interfaces() {
         <link rel=stylesheet href='/a.css'>
         <link rel=stylesheet href='{remote}/b.css'>
         <link rel=stylesheet crossorigin href='{remote}/c.css'>
-        <link rel=stylesheet href='{remote}/hop'>
+        <link rel=stylesheet href='/start'>
         <body><script>
         const values = [];
         for (let i=0;i<document.styleSheets.length;++i) {{
@@ -814,11 +814,12 @@ fn linked_stylesheets_apply_and_expose_their_cssom_interfaces() {
     );
     let back = page.join("d.css").unwrap();
     let mut servers = Vec::new();
-    for listener in [local, other] {
+    for (listener, requests) in [(local, 4), (other, 3)] {
+        let hop = format!("{remote}/hop");
         let html = html.clone();
         let back = back.clone();
         servers.push(std::thread::spawn(move || {
-            for stream in listener.incoming().take(3) {
+            for stream in listener.incoming().take(requests) {
                 let mut stream = stream.unwrap();
                 let mut lines = BufReader::new(&stream).lines();
                 let request = lines.next().unwrap().unwrap();
@@ -833,6 +834,7 @@ fn linked_stylesheets_apply_and_expose_their_cssom_interfaces() {
                         "200 OK\r\nContent-Type: text/html".to_owned(),
                         html.as_str(),
                     ),
+                    "/start" => (format!("302 Found\r\nLocation: {hop}"), ""),
                     "/hop" => (format!("302 Found\r\nLocation: {back}"), ""),
                     "/b.css" => (
                         "200 OK\r\nContent-Type: text/css".into(),
