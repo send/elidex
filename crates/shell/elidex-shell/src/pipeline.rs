@@ -717,6 +717,14 @@ pub(crate) fn build_pipeline_interactive_shared(
     }
     let mut dom = parse_result.dom;
     let document = parse_result.document;
+    // A document with an about base URL is frozen against that one, by
+    // `prepare_script_runtime`.
+    let has_about_base = pre_eval_state
+        .as_ref()
+        .is_some_and(|state| state.about_base_url.is_some());
+    if let Some(url) = url.as_ref().filter(|_| !has_about_base) {
+        elidex_dom_api::freeze_parsed_base(&mut dom, document, url);
+    }
 
     elidex_form::init_form_controls(&mut dom);
 
