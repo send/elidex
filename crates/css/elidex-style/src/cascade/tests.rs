@@ -337,7 +337,6 @@ fn extra_decl_beats_ua_rule() {
         &ShadowCascade::default(),
         &test_env(),
     );
-    // Hint (author origin) beats UA normal.
     assert_eq!(winners.get("color"), Some(&CssValue::Color(CssColor::BLUE)));
 }
 
@@ -361,7 +360,6 @@ fn extra_decl_loses_to_author_selector() {
         &ShadowCascade::default(),
         &test_env(),
     );
-    // Author selector rule beats hint (same origin, higher source_order).
     assert_eq!(winners.get("color"), Some(&CssValue::Color(CssColor::RED)));
 }
 
@@ -855,3 +853,137 @@ fn nested_media_gates_on_all_conditions() {
 }
 
 mod linked_images;
+
+// CSS Cascade 5 §§6.1, 6.4.3, 6.5. Each adjacent pair changes the deciding
+// rank. Check both directions, ties and all transitive pairs.
+#[test]
+fn cascade_priority_orders_all_supported_bands() {
+    let mut source = CascadeSource {
+        origin: CascadeOrigin::Sheet(Origin::UserAgent),
+        context: 0,
+        is_inline: false,
+        specificity: Specificity::default(),
+        stylesheet_index: 0,
+        source_order: 0,
+    };
+    let ua_important = source.priority(true, UNLAYERED);
+    let mut keys = vec![source.priority(false, UNLAYERED)];
+    source.origin = CascadeOrigin::Hint;
+    keys.push(source.priority(false, UNLAYERED));
+    source.origin = CascadeOrigin::Sheet(Origin::Author);
+    source.context = 1;
+    keys.push(source.priority(false, UNLAYERED));
+    source.context = 0;
+    keys.push(source.priority(false, 0));
+    keys.push(source.priority(false, UNLAYERED));
+    source.source_order = u32::MAX;
+    keys.push(source.priority(false, UNLAYERED));
+    source.stylesheet_index = 1;
+    source.source_order = 0;
+    keys.push(source.priority(false, UNLAYERED));
+    source.specificity.tag = 1;
+    keys.push(source.priority(false, UNLAYERED));
+    source.specificity = Specificity::default();
+    source.is_inline = true;
+    keys.push(source.priority(false, UNLAYERED));
+    source.is_inline = false;
+    keys.push(source.priority(true, UNLAYERED));
+    keys.push(source.priority(true, 0));
+    source.is_inline = true;
+    keys.push(source.priority(true, UNLAYERED));
+    source.is_inline = false;
+    source.context = 1;
+    keys.push(source.priority(true, UNLAYERED));
+    keys.push(ua_important);
+    for (i, a) in keys.iter().enumerate() {
+        for (j, b) in keys.iter().enumerate() {
+            assert_eq!(a.cmp(b), i.cmp(&j), "{a:?} vs {b:?}");
+        }
+    }
+}
+
+#[test]
+fn callback_priority_and_zero_specificity_author_rules() {
+    let mut dom = EcsDom::new();
+    let root = dom.create_document_root();
+    let div = elem(&mut dom, "div");
+    let _ = dom.append_child(root, div);
+    let red = Declaration::new("color", CssValue::Color(CssColor::RED));
+    let blue = Declaration::new("color", CssValue::Color(CssColor::BLUE));
+    let mut hints = [red.clone(), blue.clone()];
+    let check = |hints: &[Declaration], css, origin, inline: &[Declaration], expected| {
+        let sheet = parse_stylesheet(css, origin);
+        let winners = ordinary_winners(
+            div,
+            &dom,
+            &[&sheet],
+            inline,
+            hints,
+            &ShadowCascade::default(),
+            &test_env(),
+        );
+        assert_eq!(
+            winners.get("color"),
+            Some(&CssValue::Color(expected)),
+            "{css}"
+        );
+    };
+    check(&hints, "", Origin::Author, &[], CssColor::BLUE);
+    for css in ["* {color:red}", ":where(div) {color:red}"] {
+        check(&hints, css, Origin::Author, &[], CssColor::RED);
+    }
+    check(
+        &hints,
+        "",
+        Origin::Author,
+        std::slice::from_ref(&red),
+        CssColor::RED,
+    );
+    hints[1].important = true;
+    check(
+        &hints,
+        "div {color:red}",
+        Origin::Author,
+        &[red],
+        CssColor::BLUE,
+    );
+    for origin in [Origin::Author, Origin::UserAgent] {
+        check(
+            &hints,
+            "* {color:red!important}",
+            origin,
+            &[],
+            CssColor::RED,
+        );
+    }
+}
+
+#[test]
+fn margin_block_ties_use_collection_order_before_declaration_position() {
+    let sheet = parse_stylesheet("", Origin::Author);
+    let normal = Declaration::new("color", CssValue::Color(CssColor::RED));
+    let mut important = Declaration::new("color", CssValue::Color(CssColor::BLUE));
+    important.important = true;
+    let first = [normal.clone(), important.clone(), normal, important.clone()];
+    let last = [important];
+    let mut entries = Vec::new();
+    for (i, block) in [first.as_slice(), last.as_slice()].into_iter().enumerate() {
+        push_page_block(
+            &mut entries,
+            block,
+            &sheet,
+            0,
+            0,
+            Some(i),
+            Specificity::default(),
+        );
+    }
+    for (i, a) in entries.iter().enumerate() {
+        for (j, b) in entries.iter().enumerate() {
+            assert_eq!(
+                a.wins(*b),
+                (a.declaration.important, i) >= (b.declaration.important, j)
+            );
+        }
+    }
+}
