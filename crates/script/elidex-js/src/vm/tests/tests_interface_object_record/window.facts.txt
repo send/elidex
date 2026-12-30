@@ -3592,6 +3592,7 @@ globalThis .WheelEvent W-C WheelEvent
 globalThis .Worker W-C Worker
 globalThis .XMLHttpRequest W-C XMLHttpRequest
 globalThis .XMLHttpRequestEventTarget W-C XMLHttpRequestEventTarget
+globalThis .XMLHttpRequestUpload W-C XMLHttpRequestUpload
 globalThis .XMLSerializer W-C XMLSerializer
 globalThis .__a1LegacyAccessorProbe aEC get "get __a1LegacyAccessorProbe" absent
 globalThis .__a1LegacyHandlerProbe aEC get "get __a1LegacyHandlerProbe" 0, set "set __a1LegacyHandlerProbe" 1

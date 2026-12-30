@@ -2690,6 +2690,7 @@ globalThis .WebSocket W-C WebSocket
 globalThis .WheelEvent W-C WheelEvent
 globalThis .XMLHttpRequest W-C XMLHttpRequest
 globalThis .XMLHttpRequestEventTarget W-C XMLHttpRequestEventTarget
+globalThis .XMLHttpRequestUpload W-C XMLHttpRequestUpload
 globalThis .__a1LegacyAccessorProbe aEC get "get __a1LegacyAccessorProbe" absent
 globalThis .__a1LegacyProbe WEC boolean true
 globalThis .console W-C object
