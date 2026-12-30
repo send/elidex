@@ -133,7 +133,7 @@ pub(crate) fn max_content_width(
         return 0.0;
     }
     let style = crate::get_style(dom, entity);
-    // #11-intrinsic-contribution-producer: float and positioned sizing miss an empty grid’s own tracks.
+    // #11-intrinsic-contribution-producer: positioned sizing misses an empty grid’s own tracks.
     let children = crate::composed_children_flat(dom, entity);
     if children.is_empty() {
         return 0.0;
@@ -203,9 +203,9 @@ pub(crate) fn max_content_width(
 }
 
 /// The max-content of `children` as one inline run of `entity`, with atomics counted zero:
-/// `max_content_width` holds no `&mut EcsDom` to measure them, so a float or an absolutely
-/// positioned box whose only content is an atomic is 0 wide
-/// (`#11-intrinsic-contribution-producer`, PR 3 deletes `max_content_width`).
+/// `max_content_width` holds no `&mut EcsDom` to measure them, so an absolutely positioned box
+/// whose only content is an atomic is 0 wide (`#11-intrinsic-contribution-producer`, PR 3b
+/// deletes `max_content_width`).
 fn run_max_content(
     dom: &EcsDom,
     children: &[Entity],
@@ -282,19 +282,35 @@ pub(super) fn layout_float(
         (margin_left, margin_right)
     };
 
-    // CSS 2 §10.3.5: resolve specified floats once, shrink auto floats to fit.
+    // CSS 2 §10.3.5: resolve specified floats once, shrink auto floats to fit. The fit is on the
+    // inline axis of the float itself, which can be the block axis of its container.
     let axis = super::super::AxisSizing::new(&child_style, is_horizontal);
     let reference = input.basis.inline();
     let specified = axis.definite_content_size(reference, i_pb);
-    let shrink_inline = specified.unwrap_or_else(|| {
-        let available =
-            (used_inline_size(input, wm) - margin_inline_start - margin_inline_end - i_pb).max(0.);
-        max_content_width(dom, child, input.font_db, input.depth)
-            .min(available)
-            .max(0.)
+    let child_wm = WritingModeContext::new(child_style.writing_mode, child_style.direction);
+    let child_horizontal = child_wm.is_horizontal();
+    let edges = crate::inline_pb(&child_wm, &padding, &border)
+        + if child_horizontal {
+            margin_left + margin_right
+        } else {
+            margin_top + margin_bottom
+        };
+    let own = specified.filter(|_| child_horizontal == is_horizontal);
+    let shrink_inline = own.unwrap_or_else(|| {
+        let available = (used_inline_size(input, child_wm) - edges).max(0.);
+        let mut env = crate::LayoutEnv::from_input(input, dispatch);
+        if input.is_probe {
+            // The measure lays out what is across the writing mode. In a layout that a measure
+            // asked for it does not, or the layouts would double at each level of such floats.
+            env.no_probe = crate::NoProbe::Definite;
+        }
+        let sizes = crate::intrinsic::content_sizes(dom, child, input.basis.size, &env);
+        // The preferred minimum width is no lower limit yet: the measure finds breaks only at white
+        // space (`#11-float-width-without-min-content-floor`).
+        sizes.max_content.min(available)
     });
     // The float takes its own edges from the space it is given.
-    let space = shrink_inline + margin_inline_start + margin_inline_end + i_pb;
+    let space = shrink_inline + edges;
     let mut assigned = crate::UsedAssignment {
         margin: EdgeSizes {
             top: Some(margin_top),
@@ -321,12 +337,12 @@ pub(super) fn layout_float(
         item_context: crate::ItemContext::NormalFlow,
         assigned,
         containing: elidex_plugin::CssSize {
-            width: if is_horizontal {
+            width: if child_horizontal {
                 space
             } else {
                 input.containing.width
             },
-            height: if is_horizontal {
+            height: if child_horizontal {
                 input.containing.height
             } else {
                 Some(space)
