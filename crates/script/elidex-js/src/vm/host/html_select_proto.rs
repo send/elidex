@@ -50,7 +50,7 @@ use super::super::shape;
 use super::super::value::{JsValue, NativeContext, Object, ObjectKind, PropertyStorage, VmError};
 use super::super::{NativeFn, VmInner};
 
-use elidex_ecs::{Entity, NodeKind};
+use elidex_ecs::Entity;
 
 impl VmInner {
     #[allow(clippy::too_many_lines)] // Phase 7 install — 5 read-only + 4 mutable accessors + 4 methods, single-purpose.
@@ -202,19 +202,7 @@ fn require_select_receiver(
     this: JsValue,
     method: &str,
 ) -> Result<Option<Entity>, VmError> {
-    let Some(entity) =
-        super::event_target::require_receiver(ctx, this, "HTMLSelectElement", method, |k| {
-            k == NodeKind::Element
-        })?
-    else {
-        return Ok(None);
-    };
-    if !ctx.host().tag_matches_ascii_case(entity, "select") {
-        return Err(VmError::type_error(format!(
-            "Failed to execute '{method}' on 'HTMLSelectElement': Illegal invocation"
-        )));
-    }
-    Ok(Some(entity))
+    super::event_target::require_html_receiver(ctx, this, "HTMLSelectElement", method, "select")
 }
 
 // ---------------------------------------------------------------------------

@@ -49,7 +49,7 @@ use elidex_dom_api::element::enumerated_reflect::{
     FORM_ENCTYPE_DEFAULT, FORM_ENCTYPE_VALUES, FORM_METHOD_DEFAULT, FORM_METHOD_VALUES,
 };
 
-use elidex_ecs::{Entity, NodeKind};
+use elidex_ecs::Entity;
 use elidex_form::FormControlState;
 
 impl VmInner {
@@ -161,19 +161,7 @@ fn require_form_receiver(
     this: JsValue,
     method: &str,
 ) -> Result<Option<Entity>, VmError> {
-    let Some(entity) =
-        super::event_target::require_receiver(ctx, this, "HTMLFormElement", method, |k| {
-            k == NodeKind::Element
-        })?
-    else {
-        return Ok(None);
-    };
-    if !ctx.host().tag_matches_ascii_case(entity, "form") {
-        return Err(VmError::type_error(format!(
-            "Failed to execute '{method}' on 'HTMLFormElement': Illegal invocation"
-        )));
-    }
-    Ok(Some(entity))
+    super::event_target::require_html_receiver(ctx, this, "HTMLFormElement", method, "form")
 }
 
 // ---------------------------------------------------------------------------

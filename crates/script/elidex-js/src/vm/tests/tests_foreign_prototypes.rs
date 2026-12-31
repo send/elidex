@@ -250,7 +250,10 @@ fn html_getters_reject_svg_homonyms() {
                           ['datalist', 'options'], ['output', 'name'],
                           ['progress', 'value'], ['meter', 'value'],
                           ['area', 'alt'], ['base', 'target'], ['data', 'value'],
-                          ['button', 'type'], ['fieldset', 'disabled'], ['option', 'label']]) {
+                          ['button', 'type'], ['fieldset', 'disabled'], ['option', 'label'],
+                          ['input', 'disabled'], ['form', 'name'], ['optgroup', 'label'],
+                          ['label', 'htmlFor'], ['legend', 'form'], ['select', 'type'],
+                          ['textarea', 'disabled']]) {
             var tag = pair[0];
             var html = document.createElement(tag);
             var getter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(html), pair[1]).get;
