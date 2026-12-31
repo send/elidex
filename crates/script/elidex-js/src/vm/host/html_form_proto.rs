@@ -50,7 +50,6 @@ use elidex_dom_api::element::enumerated_reflect::{
 };
 
 use elidex_ecs::{Entity, NodeKind};
-use elidex_form::FormControlState;
 
 impl VmInner {
     pub(in crate::vm) fn register_html_form_prototype(&mut self) {
@@ -585,8 +584,8 @@ fn native_form_request_submit(
 /// This method omits the lock (`#11-form-reset-reentrancy-lock`).
 ///
 /// HTML §4.10.23 fires reset first. Cancellation skips the per-element
-/// reset algorithms. [`elidex_form::reset_form`] describes which controls
-/// the current walk reaches after an uncanceled event.
+/// reset algorithms. [`elidex_form::reset_form`] lists the controls after the
+/// event, so a listener can change which ones the form owns.
 fn native_form_reset(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
@@ -611,52 +610,25 @@ fn native_form_reset(
 // checkValidity / reportValidity (HTML §4.10.3)
 // ---------------------------------------------------------------------------
 
-/// HTML §4.10.21.2 static validation step 1 selects submittable elements
-/// by form owner. This descendant walk can miss externally associated
-/// controls (`#11-form-owner-ecs-component`). The snapshot fixes membership
-/// only. Step 3 must collect all failures before step 6 fires `invalid` in
-/// tree order. Here a listener can change a later control before its check
-/// (`#11-form-validation-snapshot-before-invalid-events`).
+/// HTML §4.10.21.2 *statically validate the constraints*: whether the result is
+/// positive. `invalid` is fired at each failing control of
+/// [`elidex_form::static_validation_failures`] (step 6).
+///
+/// The result of each event is dropped. The list of the controls whose event was not
+/// canceled is only needed to report them to the user (`#11-validation-ui`).
 fn run_form_check_validity(ctx: &mut NativeContext<'_>, entity: Entity) -> Result<bool, VmError> {
-    let mut coll = elidex_dom_api::LiveCollection::new(
-        entity,
-        elidex_dom_api::CollectionFilter::FormControls,
-        elidex_dom_api::CollectionKind::HtmlCollection,
-    );
-    let snap: Vec<Entity> = coll.snapshot(ctx.host().dom()).to_vec();
-
-    let mut all_valid = true;
-    for control in snap {
-        let dom = ctx.host().dom();
-        let Some(state) = dom.world().get::<&FormControlState>(control).ok() else {
-            continue;
-        };
-        // HTML §4.10.21.2 static validation step 3.1 — skip
-        // non-candidates, centralised in
-        // `elidex_form::is_constraint_validation_candidate`.
-        if !elidex_form::is_constraint_validation_candidate(&state, control, dom) {
-            continue;
-        }
-        let valid = elidex_form::validate_control(&state, control, dom).is_valid();
-        drop(state);
-        if !valid {
-            all_valid = false;
-            let invalid_sid = ctx.vm.well_known.invalid_event;
-            // HTML §4.10.21.2 steps 6–7: canceling invalid keeps this
-            // control off the unhandled list. The result stays negative.
-            // This loop discards the dispatch result. Form entry-list
-            // fe3 tracks collecting unhandled controls for reportValidity()
-            // and requestSubmit().
-            let _ = super::event_target_dispatch::dispatch_simple_event(
-                ctx,
-                control,
-                invalid_sid,
-                /*bubbles=*/ false,
-                /*cancelable=*/ true,
-            )?;
-        }
+    let failures = elidex_form::static_validation_failures(ctx.host().dom(), entity);
+    let invalid_sid = ctx.vm.well_known.invalid_event;
+    for &control in &failures {
+        let _ = super::event_target_dispatch::dispatch_simple_event(
+            ctx,
+            control,
+            invalid_sid,
+            /*bubbles=*/ false,
+            /*cancelable=*/ true,
+        )?;
     }
-    Ok(all_valid)
+    Ok(failures.is_empty())
 }
 
 fn native_form_check_validity(

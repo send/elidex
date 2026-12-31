@@ -67,15 +67,6 @@ fn e2_set_type_attribute_full_rederives_kind() {
 }
 
 #[test]
-fn e3_set_form_attribute_reflects_form_owner() {
-    let (mut dom, e) = setup("input", &[]);
-    assert!(dom.set_attribute(e, "form", "login").did_set);
-    with_fcs(&dom, e, |s| {
-        assert_eq!(s.form_owner, Some("login".into()));
-    });
-}
-
-#[test]
 fn e4_required_boolean_presence_and_removal() {
     let (mut dom, e) = setup("input", &[]);
     // A present boolean attribute represents true (HTML §2.3.2).

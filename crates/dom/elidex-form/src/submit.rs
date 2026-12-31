@@ -6,7 +6,9 @@ use elidex_ecs::{
 
 use elidex_script_session::{apply_replace_all_checked, MutationRecord};
 
-use crate::{is_submit_button, FormControlKind, FormControlState};
+use crate::{
+    form_owned_controls, is_resettable, is_submit_button, FormControlKind, FormControlState,
+};
 use elidex_form_core::reset_checkedness;
 
 /// The outcome of running the form submission algorithm
@@ -278,46 +280,13 @@ pub fn is_form_owner(dom: &EcsDom, submitter: Entity, form: Entity) -> bool {
     crate::resolve_form_owner(dom, submitter) == Some(form)
 }
 
-/// Collect form data from all submittable controls in a form.
-///
-/// HTML §4.10.22.4 step 3 selects submittable elements whose form owner
-/// is the form, in tree order. HTML §4.10.18.3 defines form ownership,
-/// including associations through the `form` attribute.
+/// The entries of the submittable elements whose form owner is `form_entity`, in
+/// tree order (HTML §4.10.22.4 step 3).
 #[must_use]
 pub fn collect_form_data(dom: &EcsDom, form_entity: Entity) -> Vec<FormDataEntry> {
     let mut entries = Vec::new();
-    // Collect descendants.
-    walk_form_descendants(
-        dom,
-        form_entity,
-        &mut |c| {
-            collect_control_entry(dom, c, &mut entries);
-        },
-        0,
-    );
-    // Collect controls associated via `form` attribute (HTML
-    // §4.10.18.3).  Empty `id=""` is filtered for symmetry with the
-    // submitter-side lookup (WHATWG DOM §4.2.5 / HTML §3.2.5 —
-    // empty IDREF is unreachable),
-    // so a `<form id="">` does not silently sweep up cross-tree
-    // controls that happen to carry `form_owner = Some(String::new())`.
-    let form_id = dom
-        .world()
-        .get::<&elidex_ecs::Attributes>(form_entity)
-        .ok()
-        .and_then(|a| a.get("id").cloned())
-        .filter(|s| !s.is_empty());
-    if let Some(ref id) = form_id {
-        let associated: Vec<Entity> = dom
-            .world()
-            .query::<(Entity, &FormControlState)>()
-            .iter()
-            .filter(|(_, fcs)| fcs.form_owner.as_ref() == Some(id))
-            .map(|(e, _)| e)
-            .collect();
-        for entity in associated {
-            collect_control_entry(dom, entity, &mut entries);
-        }
+    for control in form_owned_controls(dom, form_entity) {
+        collect_control_entry(dom, control, &mut entries);
     }
     entries
 }
@@ -329,8 +298,7 @@ fn is_barred_from_entry_list(dom: &EcsDom, field: Entity) -> bool {
     crate::has_datalist_ancestor(dom, field) || crate::is_effectively_disabled(dom, field)
 }
 
-/// Collect entries for a control found by either the descendant walk
-/// or the form attribute lookup.
+/// Collect the entries of one control that the form owns.
 ///
 /// HTML §4.10.22.4 step 5.11 applies after the field's own entry. For an
 /// auto-directionality form-associated element (§3.2.6.4) with a nonempty
@@ -423,32 +391,8 @@ fn collect_control_entry(dom: &EcsDom, entity: Entity, entries: &mut Vec<FormDat
     }
 }
 
-/// Walk form descendants recursively, calling `visitor` on each entity with
-/// a `FormControlState`.
-fn walk_form_descendants(
-    dom: &EcsDom,
-    entity: Entity,
-    visitor: &mut dyn FnMut(Entity),
-    depth: usize,
-) {
-    if depth >= MAX_ANCESTOR_DEPTH {
-        return;
-    }
-    let mut child = dom.get_first_child(entity);
-    while let Some(c) = child {
-        if dom.world().get::<&FormControlState>(c).is_ok() {
-            visitor(c);
-        }
-        walk_form_descendants(dom, c, visitor, depth + 1);
-        child = dom.get_next_sibling(c);
-    }
-}
-
-/// HTML §4.10.23 step 2 calls each resettable element's own reset
-/// algorithm if this form is its owner. Callers handle the event first.
-/// `owned_form_descendants` can miss external controls
-/// (`#11-form-owner-ecs-component`). It also visits non-resettable kinds
-/// such as buttons (HTML §4.10.2).
+/// HTML §4.10.23 step 2: invoke the reset algorithm of each resettable element
+/// whose form owner is `form_entity`. Callers handle the event first.
 ///
 /// HTML §§4.10.5, 4.10.7 and 4.10.11 also require input, select and
 /// textarea to clear user validity, which is missing here
@@ -458,31 +402,29 @@ fn walk_form_descendants(
 #[must_use]
 pub fn reset_form(dom: &mut EcsDom, form_entity: Entity) -> Vec<MutationRecord> {
     let mut records = Vec::new();
-    let controls: Vec<Entity> = owned_form_descendants(dom, form_entity);
-    for entity in controls {
+    // The reset of an output changes the tree, so the list is complete before it.
+    for entity in resettable_controls(dom, form_entity) {
         if is_select(dom, entity) {
             elidex_form_core::reset_select(dom, entity);
             continue;
         }
-        // Distinguish `<output>` controls before borrowing the
-        // FormControlState mutably so the same source-of-truth
-        // (`fcs.kind`) drives both the per-kind reset and the
-        // dispatch decision.  Re-reading `TagType` would add an
-        // independent ECS lookup whose answer can drift from
-        // `FormControlState::from_element`'s classification.
-        let is_output = matches!(
-            dom.world().get::<&FormControlState>(entity).map(|s| s.kind),
-            Ok(FormControlKind::Output)
-        );
         if let Ok(mut fcs) = dom.world_mut().get::<&mut FormControlState>(entity) {
             fcs.reset_value();
         }
         reset_checkedness(dom, entity);
-        if is_output {
+        // By the name, because an output in template contents has no FormControlState.
+        if dom.matches_element_name(entity, ElementNameQuery::Html("output")) {
             records.extend(reset_output_value_mode(dom, entity));
         }
     }
     records
+}
+
+/// The elements that a reset of `form` goes through, in tree order.
+fn resettable_controls(dom: &EcsDom, form: Entity) -> Vec<Entity> {
+    let mut controls = form_owned_controls(dom, form);
+    controls.retain(|&control| is_resettable(dom, control));
+    controls
 }
 
 /// HTML §4.10.12: string replace all with the default value even in
@@ -521,24 +463,6 @@ fn is_select(dom: &EcsDom, node: Entity) -> bool {
     dom.matches_element_name(node, ElementNameQuery::Html("select"))
 }
 
-/// The descendants of `form` that are a select or have a [`FormControlState`], and
-/// whose form owner is `form` (HTML §4.10.18.3), in tree order. A select in template
-/// contents has no such state.
-///
-/// A control outside of `form` that names it in its `form` attribute is missing
-/// (`#11-form-owner-ecs-component`).
-fn owned_form_descendants(dom: &EcsDom, form: Entity) -> Vec<Entity> {
-    let mut result = Vec::new();
-    dom.traverse_descendants(form, |node| {
-        let is_control = is_select(dom, node) || dom.world().get::<&FormControlState>(node).is_ok();
-        if is_control && is_form_owner(dom, node, form) {
-            result.push(node);
-        }
-        true
-    });
-    result
-}
-
 #[cfg(test)]
 #[path = "submit_tests.rs"]
 mod tests;
@@ -550,3 +474,7 @@ mod submitter_entry_tests;
 #[cfg(test)]
 #[path = "select_entry_tests.rs"]
 mod select_entry_tests;
+
+#[cfg(test)]
+#[path = "submit_owner_tests.rs"]
+mod owner_tests;
