@@ -1,5 +1,7 @@
 //! Reconcile the union of painted sites before dropping any old use.
-use super::{Arc, DocumentImages, EcsDom, Entity, HashMap, ImageAttempt, ImageData, Source, Url};
+use super::{
+    Arc, DocumentImages, EcsDom, Entity, HashMap, ImageAttempt, ImageData, NewSource, Url,
+};
 use elidex_plugin::{
     background::{BackgroundImage, BackgroundLists},
     ComputedStyle,
