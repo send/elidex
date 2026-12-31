@@ -6,7 +6,7 @@
 
 use std::sync::Arc;
 
-use elidex_ecs::{Attributes, EcsDom, Entity};
+use elidex_ecs::{EcsDom, ElementNameQuery, Entity};
 use elidex_plugin::{LayoutBox, Point, Vector};
 
 use super::ContentState;
@@ -90,8 +90,8 @@ fn scroll_viewport_by(state: &mut ContentState, delta: Vector<f64>) -> bool {
     #[allow(clippy::cast_possible_truncation)] // render space is f32
     let moved = |at: f32, by: f64, can: bool| if can { at + by as f32 } else { at };
     let wanted = Vector::new(
-        moved(so.x, delta.x, vp.overflow_x.is_scroll_container()),
-        moved(so.y, delta.y, vp.overflow_y.is_scroll_container()),
+        moved(so.x, delta.x, vp.overflow_x.allows_user_scroll()),
+        moved(so.y, delta.y, vp.overflow_y.allows_user_scroll()),
     );
     if !state.pipeline.commit_page_scroll(Some(wanted)) {
         return false;
@@ -222,11 +222,10 @@ fn find_indicated_element(dom: &EcsDom, root: Entity, fragment: &str) -> Option<
     }
     let mut result = None;
     dom.traverse_descendants(root, |entity| {
-        let is_named_anchor = dom.with_tag_name(entity, |t| t == Some("a"))
-            && dom
-                .world()
-                .get::<&Attributes>(entity)
-                .is_ok_and(|a| a.get("name").is_some_and(|name| name == fragment));
+        let is_named_anchor = dom.matches_element_name(entity, ElementNameQuery::Html("a"))
+            && dom.with_attribute(entity, "name", |name| {
+                name.is_some_and(|name| name == fragment)
+            });
         if is_named_anchor {
             result = Some(entity);
             return false;
@@ -282,10 +281,10 @@ fn inline_nearest(target_left: f32, target_width: f32, current_x: f32, viewport_
 
 #[cfg(test)]
 mod tests {
-    use elidex_ecs::ScrollState;
+    use elidex_ecs::{ElementNameQuery, ScrollState};
     use elidex_layout::screen_content_extent;
-    use elidex_plugin::{Overflow, ViewportOverflow};
 
+    use super::find_indicated_element;
     use crate::content::test_support::build_test_content_state;
     use crate::content::ContentState;
 
@@ -354,18 +353,15 @@ mod tests {
 
     #[test]
     fn viewport_scroll_no_change_overflow_hidden() {
-        // When overflow is Hidden, allows_scroll is false so handle_wheel
-        // returns early. Here: a clamp alone moves nothing.
-        let mut scroll = ScrollState::new(1024.0, 2000.0, 1024.0, 768.0);
-        let old_y = scroll.scroll_offset.y;
-        // Simulate: can_scroll_y = false
-        // (don't add delta)
-        scroll.clamp_scroll();
-        assert!((scroll.scroll_offset.y - old_y).abs() < f32::EPSILON);
-
-        // Double-check: Hidden does not create scroll container
-        let vp = ViewportOverflow::from_propagated(Overflow::Hidden, Overflow::Hidden);
-        assert!(!vp.allows_scroll());
+        use elidex_plugin::{Point, Vector};
+        let (mut state, _browser) = build_test_content_state(
+            "<html><body><div></div></body></html>",
+            "html { overflow:hidden } body { margin:0 } div { height:5000px }",
+        );
+        state.page_changed();
+        assert!(screen_content_extent(&state.pipeline.dom).height > state.pipeline.viewport.height);
+        super::handle_wheel(&mut state, Vector::new(0., 50.), Point::new(5., 5.));
+        assert_eq!(state.pipeline.scroll_offset().y, 0.);
     }
 
     #[test]
@@ -374,6 +370,17 @@ mod tests {
         scroll.scroll_offset.x += 200.0;
         scroll.clamp_scroll();
         assert!((scroll.scroll_offset.x - 200.0).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn a_fragment_names_an_html_anchor() {
+        let html = "<svg><a name=x></a></svg><a name=x></a>";
+        let parsed = elidex_html_parser::parse_progressive_str(html);
+        let found = find_indicated_element(&parsed.dom, parsed.document, "x").unwrap();
+        let is_html = parsed
+            .dom
+            .matches_element_name(found, ElementNameQuery::Html("a"));
+        assert!(is_html);
     }
 
     #[test]
@@ -475,15 +482,18 @@ mod tests {
     }
 
     #[test]
-    fn the_extent_counts_every_box_of_the_flat_tree() {
-        const FAR: &str = "<div style='position: absolute; top: 2000px; height: 100px'></div>";
-        const FIXED: &str = "<div style='position: fixed; top: 2000px; height: 100px'></div>";
+    fn the_extent_counts_flat_tree_boxes_that_reach_the_page() {
+        const FAR: &str =
+            "<div style='position: absolute; top: 2000px; width: 20px; height: 100px'></div>";
+        const FIXED: &str =
+            "<div style='position: fixed; top: 2000px; width: 20px; height: 100px'></div>";
         const HOST: &str = "<section id=host></section>";
         const HELD: &str =
             "<div></div><section id=host><div style='height: 700px'></div></section>";
         for (name, html, script, expected) in [
             ("absolute", FAR, "", 2100.0),
-            ("fixed", FIXED, "", 2100.0),
+            ("fixed", FIXED, "", 0.0),
+            ("empty", "<div style='position:absolute;top:2000px;width:0;height:100px'></div>", "", 0.0),
             (
                 "in a shadow tree",
                 HOST,

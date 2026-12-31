@@ -473,6 +473,7 @@ impl LinePacker {
                 self.flow_lines.entry(group_key).or_default().push((
                     ordinal,
                     InlineFlowLine {
+                        inline_end: offset + line_width + if distribute { free } else { 0. },
                         block_start,
                         block_size: line_height,
                         runs,
@@ -699,7 +700,12 @@ impl LinePacker {
                 };
                 self.place_item(
                     line.full,
-                    line.trimmed,
+                    // CSS Text 3 §4.1.2: trailing spaces in pre do not hang.
+                    if run.white_space == elidex_plugin::WhiteSpace::Pre {
+                        line.full
+                    } else {
+                        line.trimmed
+                    },
                     advance,
                     run.entity,
                     run.box_element,

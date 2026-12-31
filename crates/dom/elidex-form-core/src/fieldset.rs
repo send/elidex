@@ -5,18 +5,14 @@
 //! system (`propagate_fieldset_disabled` / `disable_descendants`) lives in
 //! `elidex-form`, which calls [`first_legend_child`] cross-crate (UP→DOWN).
 
-use elidex_ecs::{Attributes, EcsDom, Entity, TagType, MAX_ANCESTOR_DEPTH};
+use elidex_ecs::{EcsDom, ElementNameQuery, Entity, MAX_ANCESTOR_DEPTH};
 
 /// Find the first `<legend>` child of a fieldset.
 #[must_use]
 pub fn first_legend_child(dom: &EcsDom, fieldset: Entity) -> Option<Entity> {
     let mut child = dom.get_first_child(fieldset)?;
     loop {
-        let is_legend = dom
-            .world()
-            .get::<&TagType>(child)
-            .is_ok_and(|t| t.0 == "legend");
-        if is_legend {
+        if dom.matches_element_name(child, ElementNameQuery::Html("legend")) {
             return Some(child);
         }
         child = dom.get_next_sibling(child)?;
@@ -50,13 +46,8 @@ pub fn is_fieldset_disabled(entity: Entity, dom: &EcsDom) -> bool {
             return false;
         };
         let is_disabled_fieldset = dom
-            .world()
-            .get::<&TagType>(ancestor)
-            .is_ok_and(|t| t.0 == "fieldset")
-            && dom
-                .world()
-                .get::<&Attributes>(ancestor)
-                .is_ok_and(|a| a.contains("disabled"));
+            .matches_element_name(ancestor, ElementNameQuery::Html("fieldset"))
+            && dom.has_attribute(ancestor, "disabled");
         if is_disabled_fieldset {
             // Check first-legend exemption: if the entity is inside the first
             // <legend> child of this fieldset, it is NOT disabled.
@@ -113,5 +104,40 @@ mod tests {
         let legend = dom.create_element_ownerless_fixture("legend", Attributes::default());
         let other = dom.create_element_ownerless_fixture("div", Attributes::default());
         assert!(!is_in_first_legend(&dom, other, legend));
+    }
+
+    /// An SVG `fieldset` disables nothing, and an SVG `legend` exempts nothing.
+    #[test]
+    fn only_html_elements_disable_and_exempt() {
+        for (foreign, disabled) in [
+            (None, false),
+            (Some("fieldset"), false),
+            (Some("legend"), true),
+        ] {
+            let mut dom = EcsDom::new();
+            let mut attributes = Attributes::default();
+            attributes.set("disabled", "");
+            let fieldset = dom.create_element_ownerless_fixture("fieldset", attributes);
+            let legend = dom.create_element_ownerless_fixture("legend", Attributes::default());
+            let inside = dom.create_element_ownerless_fixture("input", Attributes::default());
+            let outside = dom.create_element_ownerless_fixture("input", Attributes::default());
+            assert!(dom.append_child(fieldset, legend));
+            assert!(dom.append_child(legend, inside));
+            assert!(dom.append_child(fieldset, outside));
+            let element = match foreign {
+                Some("fieldset") => Some(fieldset),
+                Some(_) => Some(legend),
+                None => None,
+            };
+            if let Some(element) = element {
+                let world = dom.world_mut();
+                world
+                    .insert_one(element, elidex_ecs::Namespace::Svg)
+                    .unwrap();
+            }
+            assert_eq!(is_fieldset_disabled(inside, &dom), disabled, "{foreign:?}");
+            let expected = foreign != Some("fieldset");
+            assert_eq!(is_fieldset_disabled(outside, &dom), expected, "{foreign:?}");
+        }
     }
 }

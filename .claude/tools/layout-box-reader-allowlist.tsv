@@ -151,10 +151,11 @@ pending-migration:C-3c	crates/layout/elidex-layout/src/hit_test.rs	let layout_bo
 import	crates/layout/elidex-layout/src/hit_test.rs	use elidex_plugin::{ComputedStyle, Display, LayoutBox, Point, Vector, Visibility};
 import	crates/layout/elidex-layout/src/layout/mod.rs	ComputedStyle, CssSize, Display, LayoutBox, PageSelector, Position, PreparedPages, Size,
 producer	crates/layout/elidex-layout/src/layout/mod.rs	FormattingContext::Contents => LayoutBox {
-pending-migration:C-3d	crates/layout/elidex-layout/src/layout/mod.rs	if let Some(layout_box) = dom.output::<LayoutBox>(entity) {
 producer	crates/layout/elidex-layout/src/layout/mod.rs	if let Some(mut lb) = dom.output_mut::<LayoutBox>(entity, input.placement()) {
 producer	crates/layout/elidex-layout/src/layout/mod.rs	lb: &LayoutBox,
 producer	crates/layout/elidex-layout/src/layout/mod.rs	pub layout_box: LayoutBox,
+import	crates/layout/elidex-layout/src/layout/scroll.rs	ComputedStyle, Display, EcsDom, Entity, LayoutBox, Position, ScreenContentExtent, Size,
+pending-migration:C-3d	crates/layout/elidex-layout/src/layout/scroll.rs	let (Some(s), Some(lb)) = (style, dom.output::<LayoutBox>(node)) else {
 pending-migration:C-3d	crates/script/elidex-js/src/vm/host/intersection_observer.rs	let lb = d.world().get::<&elidex_plugin::LayoutBox>(entity).ok()?;
 pending-migration:C-3d	crates/script/elidex-js/src/vm/host/resize_observer.rs	let lb = d.world().get::<&elidex_plugin::LayoutBox>(entity).ok()?;
 pending-migration:C-4	crates/script/elidex-js/src/vm/test_helpers.rs	..LayoutBox::default()

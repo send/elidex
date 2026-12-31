@@ -44,6 +44,7 @@ mod provenance;
 mod references;
 mod replaced_display;
 mod row_flex_height;
+mod scroll;
 mod shadow_positioned;
 mod styles_unchanged;
 mod table_cell_sizes;

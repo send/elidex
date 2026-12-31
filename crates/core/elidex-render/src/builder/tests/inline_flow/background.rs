@@ -38,6 +38,7 @@ fn overlapping_lines_interleave_backgrounds_with_text_inside_opacity() {
             .iter()
             .enumerate()
             .map(|(fragment, rect)| InlineFlowLine {
+                inline_end: rect.size.width,
                 boxes: vec![InlineBoxStart {
                     element: span,
                     rect: Rect::new(0., 0., rect.size.width, rect.size.height),

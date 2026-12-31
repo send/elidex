@@ -96,6 +96,10 @@ impl VmInner {
                 self.promise_prototype,
                 self.generator_prototype,
                 self.event_target_prototype,
+                #[cfg(all(feature = "engine", feature = "compat-webapi"))]
+                self.xhr.upload_prototype,
+                #[cfg(not(all(feature = "engine", feature = "compat-webapi")))]
+                None,
                 self.node_prototype,
                 self.element_prototype,
                 self.window_prototype,

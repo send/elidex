@@ -41,7 +41,7 @@ fn find_form_by_id(dom: &EcsDom, control: Entity, id: DomString) -> Option<Entit
         return None;
     }
     dom.find_by_id(dom.find_tree_root(control), id)
-        .filter(|&first| dom.is_html_namespace(first) && dom.has_tag(first, "form"))
+        .filter(|&first| dom.matches_element_name(first, ElementNameQuery::Html("form")))
 }
 
 /// Find the nearest HTML `<form>` ancestor of an entity. A valid chain of parents
@@ -49,7 +49,7 @@ fn find_form_by_id(dom: &EcsDom, control: Entity, id: DomString) -> Option<Entit
 fn find_form_ancestor(dom: &EcsDom, entity: Entity) -> Option<Entity> {
     std::iter::successors(Some(entity), |&node| dom.get_parent(node))
         .take(dom.world().len() as usize)
-        .find(|&node| dom.is_html_namespace(node) && dom.has_tag(node, "form"))
+        .find(|&node| dom.matches_element_name(node, ElementNameQuery::Html("form")))
 }
 
 #[cfg(test)]

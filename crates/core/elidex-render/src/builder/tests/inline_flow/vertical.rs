@@ -37,6 +37,7 @@ fn consumes_inline_flow_vertical_columns() {
         0,
         vec![
             InlineFlowLine {
+                inline_end: 0.,
                 boxes: elidex_ecs::InlineBoxStarts::new(),
                 block_start: 0.0,
                 block_size: 20.0,
@@ -48,6 +49,7 @@ fn consumes_inline_flow_vertical_columns() {
                 }],
             },
             InlineFlowLine {
+                inline_end: 0.,
                 boxes: elidex_ecs::InlineBoxStarts::new(),
                 block_start: 20.0,
                 block_size: 20.0,

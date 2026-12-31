@@ -130,6 +130,7 @@ fn shift_lines(lines: &mut [InlineFlowLine], delta: Vector, is_vertical: bool) {
     };
     for line in lines {
         line.block_start += d_block;
+        line.inline_end += d_inline;
         for run in &mut line.runs {
             *run.inline_start_mut() += d_inline;
         }

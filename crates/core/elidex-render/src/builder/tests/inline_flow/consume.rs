@@ -29,6 +29,7 @@ fn consumes_inline_flow_per_line() {
         0,
         vec![
             InlineFlowLine {
+                inline_end: 0.,
                 boxes: elidex_ecs::InlineBoxStarts::new(),
                 block_start: 0.0,
                 block_size: 20.0,
@@ -40,6 +41,7 @@ fn consumes_inline_flow_per_line() {
                 }],
             },
             InlineFlowLine {
+                inline_end: 0.,
                 boxes: elidex_ecs::InlineBoxStarts::new(),
                 block_start: 20.0,
                 block_size: 20.0,
@@ -123,6 +125,7 @@ fn consumes_atomic_box_member_paints_box() {
     let flow = InlineFlow::single(
         0,
         vec![InlineFlowLine {
+            inline_end: 0.,
             boxes: elidex_ecs::InlineBoxStarts::new(),
             block_start: 0.0,
             block_size: 20.0,
@@ -230,6 +233,7 @@ fn converged_path_does_not_re_transform() {
         let flow = InlineFlow::single(
             0,
             vec![InlineFlowLine {
+                inline_end: 0.,
                 boxes: elidex_ecs::InlineBoxStarts::new(),
                 block_start: 0.0,
                 block_size: 20.0,
@@ -307,6 +311,7 @@ fn interspersed_abspos_does_not_double_paint() {
     let flow = InlineFlow::single(
         0,
         vec![InlineFlowLine {
+            inline_end: 0.,
             boxes: elidex_ecs::InlineBoxStarts::new(),
             block_start: 0.0,
             block_size: 20.0,

@@ -20,7 +20,7 @@
 //! Per-attr arms cite their respective HTML sections (§4.10.5.3.x for
 //! input-common attrs, §4.10.19.x for naming/disabled/autofill).
 
-use elidex_ecs::{CreationCause, EcsDom, Entity, MutationEvent, TagType};
+use elidex_ecs::{CreationCause, EcsDom, ElementNameQuery, Entity, MutationEvent};
 
 use crate::checkedness::{checked_attribute_changed, uncheck_other_members};
 use crate::value_mode::apply_type_change_value_migration;
@@ -296,7 +296,7 @@ fn handle_attribute_change(
         "maxlength" => fcs.maxlength = crate::parse_nonnegative_integer(scalar().as_deref()),
         "minlength" => fcs.minlength = crate::parse_nonnegative_integer(scalar().as_deref()),
 
-        "size" if dom.has_tag(node, "input") => {
+        "size" if dom.matches_element_name(node, ElementNameQuery::Html("input")) => {
             fcs.size = elidex_form_core::input_visible_size(scalar().as_deref());
         }
         "size" => {
@@ -343,12 +343,9 @@ fn reconcile_type_change(
 ) {
     // Missing and invalid input use the same default for the type keyword grammar.
     let keyword = new_value.and_then(elidex_plugin::DomString::as_scalar);
-    let Some(new_kind) = dom
-        .world()
-        .get::<&TagType>(node)
-        .ok()
-        .and_then(|tag| FormControlKind::from_tag_and_type_attr(&tag.0, keyword))
-    else {
+    let Some(new_kind) = dom.with_tag_name(node, |tag| {
+        FormControlKind::from_tag_and_type_attr(tag?, keyword)
+    }) else {
         return;
     };
     // Read the old kind before any mutation (short borrow, dropped

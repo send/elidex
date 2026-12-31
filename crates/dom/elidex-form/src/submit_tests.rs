@@ -976,3 +976,15 @@ fn auto_button_commands_do_not_reclassify_input() {
     let _ = dom.set_attribute(input, "command", "");
     assert!(is_submit_button(&dom, input));
 }
+
+#[test]
+fn a_foreign_dialog_is_not_the_ancestor_dialog() {
+    let mut dom = EcsDom::new();
+    let [outer, inner, form] = ["dialog", "dialog", "form"]
+        .map(|tag| dom.create_element_ownerless_fixture(tag, Attributes::default()));
+    assert!(dom.append_child(outer, inner) && dom.append_child(inner, form));
+    assert_eq!(find_dialog_ancestor(&dom, form), Some(inner));
+    let world = dom.world_mut();
+    world.insert_one(inner, elidex_ecs::Namespace::Svg).unwrap();
+    assert_eq!(find_dialog_ancestor(&dom, form), Some(outer));
+}

@@ -217,7 +217,7 @@ pub fn find_option_index_in_tree(dom: &EcsDom, option: Entity) -> Option<i32> {
     let select = std::iter::successors(dom.get_parent(option), |&node| dom.get_parent(node))
         .take(dom.world().len() as usize)
         .take_while(|&node| !dom.is_shadow_root(node))
-        .find(|&node| dom.is_html_namespace(node) && dom.has_tag(node, "select"))?;
+        .find(|&node| dom.matches_element_name(node, ElementNameQuery::Html("select")))?;
     LiveCollection::new(
         select,
         CollectionFilter::Options,
@@ -242,52 +242,39 @@ fn try_mark_selected(options: &[crate::SelectOption], selected_index: &mut i32) 
     }
 }
 
-/// Initialize select options by walking child `<option>` and `<optgroup>` elements.
+fn is_option(dom: &EcsDom, node: Entity) -> bool {
+    dom.matches_element_name(node, ElementNameQuery::Html("option"))
+}
+
+/// The nearest `<optgroup>` between `option` and its `select`.
+fn option_group(dom: &EcsDom, option: Entity, select: Entity) -> Option<Entity> {
+    std::iter::successors(dom.get_parent(option), |&node| dom.get_parent(node))
+        .take(dom.world().len() as usize)
+        .take_while(|&node| node != select)
+        .find(|&node| dom.matches_element_name(node, ElementNameQuery::Html("optgroup")))
+}
+
+/// Initialize the options of a select from its list of options (HTML §4.10.7).
 pub fn init_select_options(dom: &EcsDom, entity: Entity, state: &mut FormControlState) {
     let mut options = Vec::new();
     let mut selected_index: i32 = -1;
 
-    let mut child = dom.get_first_child(entity);
-    while let Some(c) = child {
-        if dom.has_tag(c, "option") {
-            let opt = parse_option(dom, c, None);
-            options.push(opt);
-            try_mark_selected(&options, &mut selected_index);
-        } else if dom.has_tag(c, "optgroup") {
-            // HTML §4.10.9 group name steps 1–3: if the first element child
-            // is a legend, use its HTML-aware text including image alternatives
-            // (§4.10.10). Otherwise use the label attribute or the empty string.
-            // This snapshot reads only the attribute and misses the legend
-            // (#11-optgroup-display-label).
-            let (group_label, group_disabled) =
-                dom.world()
-                    .get::<&Attributes>(c)
-                    .ok()
-                    .map_or((None, false), |a| {
-                        (
-                            a.get("label").map(|v| v.to_scalar().into_owned()),
-                            a.contains("disabled"),
-                        )
-                    });
-
-            let mut opt_child = dom.get_first_child(c);
-            while let Some(oc) = opt_child {
-                if dom.has_tag(oc, "option") {
-                    let mut opt = parse_option(dom, oc, group_label.clone());
-                    // HTML §4.10.10 step 2.2: a disabled parent optgroup
-                    // disables this option without setting its attribute.
-                    // The tag checks here omit the HTML namespace check
-                    // made by is_option_disabled (#11-select-value-split-sot).
-                    if group_disabled {
-                        opt.disabled = true;
-                    }
-                    options.push(opt);
-                    try_mark_selected(&options, &mut selected_index);
-                }
-                opt_child = dom.get_next_sibling(oc);
-            }
-        }
-        child = dom.get_next_sibling(c);
+    let mut list = elidex_dom_api::LiveCollection::new(
+        entity,
+        elidex_dom_api::CollectionFilter::Options,
+        elidex_dom_api::CollectionKind::HtmlCollection,
+    );
+    for &option in list.snapshot(dom) {
+        // HTML §4.10.9 group name steps 1–3: if the first element child
+        // is a legend, use its HTML-aware text including image alternatives
+        // (§4.10.10). Otherwise use the label attribute or the empty string.
+        // This snapshot reads only the attribute and misses the legend
+        // (#11-optgroup-display-label).
+        let group = option_group(dom, option, entity)
+            .and_then(|group| dom.get_attribute(group, "label"))
+            .map(|label| label.to_scalar().into_owned());
+        options.push(parse_option(dom, option, group));
+        try_mark_selected(&options, &mut selected_index);
     }
 
     // Guard: option count must fit in i32 for selected_index.
@@ -326,7 +313,7 @@ pub fn init_select_options(dom: &EcsDom, entity: Entity, state: &mut FormControl
 fn parse_option(dom: &EcsDom, entity: Entity, group: Option<String>) -> SelectOption {
     let attrs = dom.world().get::<&Attributes>(entity).ok();
     let value = option_value_string(dom, entity);
-    let disabled = attrs.as_ref().is_some_and(|a| a.contains("disabled"));
+    let disabled = is_option_disabled(dom, entity);
     let selected = attrs.as_ref().is_some_and(|a| a.contains("selected"));
     SelectOption {
         entity,
@@ -353,9 +340,9 @@ fn display_label(dom: &EcsDom, option: Entity) -> String {
 
 /// Attribute inputs of display_label and the HTML-aware text traversal below.
 pub(super) fn refresh_label_for_attribute(dom: &EcsDom, node: Entity, name: &str) {
-    if name == "label" && dom.has_tag(node, "option") {
+    if name == "label" && is_option(dom, node) {
         refresh_display_label(dom, node);
-    } else if name == "alt" && dom.has_tag(node, "img") && dom.is_html_namespace(node) {
+    } else if name == "alt" && dom.matches_element_name(node, ElementNameQuery::Html("img")) {
         // DOM APIs can nest options and insert arbitrary wrappers between an
         // option and the image. Each cached ancestor label reads its own subtree.
         refresh_ancestor_labels(dom, dom.get_parent(node));
@@ -366,7 +353,7 @@ pub(super) fn refresh_ancestor_labels(dom: &EcsDom, first: Option<Entity>) {
     for ancestor in
         std::iter::successors(first, |&n| dom.get_parent(n)).take(dom.world().len() as usize)
     {
-        if dom.has_tag(ancestor, "option") {
+        if is_option(dom, ancestor) {
             refresh_display_label(dom, ancestor);
         }
     }
@@ -413,24 +400,16 @@ fn html_aware_text(dom: &EcsDom, entity: Entity, include_alt: bool) -> DomString
             units.extend(text.0.units());
             continue;
         }
-        let ignored = dom.with_tag_name(node, |tag| match tag {
-            Some("script") => matches!(
-                dom.namespace_of(node),
-                elidex_ecs::Namespace::Html | elidex_ecs::Namespace::Svg
-            ),
-            Some("img") if dom.is_html_namespace(node) => {
-                if include_alt {
-                    if let Ok(attrs) = dom.world().get::<&Attributes>(node) {
-                        if let Some(alt) = attrs.get("alt") {
-                            units.extend(alt.units());
-                        }
-                    }
-                }
-                true
+        let is = |query| dom.matches_element_name(node, query);
+        if is(ElementNameQuery::Html("img")) {
+            if include_alt {
+                dom.with_attribute(node, "alt", |alt| {
+                    units.extend(alt.into_iter().flat_map(DomString::units));
+                });
             }
-            _ => false,
-        });
-        if !ignored {
+            continue;
+        }
+        if !is(ElementNameQuery::Html("script")) && !is(ElementNameQuery::Svg("script")) {
             pending.extend(dom.children(node).into_iter().rev());
         }
     }

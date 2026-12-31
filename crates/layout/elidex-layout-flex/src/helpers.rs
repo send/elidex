@@ -191,7 +191,7 @@ pub(crate) fn collect_flex_items<'a>(
             (&child_style.min_height, child_style.overflow_y)
         };
         let main_is_own_inline = child_style.writing_mode.is_horizontal() == ctx.horizontal;
-        if !minimum.is_auto() || overflow.allows_programmatic_scroll() {
+        if !minimum.is_auto() || overflow.is_scroll_container() {
             // `limits` gives 0 for `auto`. `clip` does not make a scroll container.
         } else {
             // The size of the content, or the preferred or the maximum size if that is smaller.
