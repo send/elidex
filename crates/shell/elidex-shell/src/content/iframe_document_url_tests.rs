@@ -251,7 +251,7 @@ fn frame_thread_keeps_initial_storage_in_its_vm() {
         );
         assert!(event_loop::pump_turn(state).is_continue());
     }
-    state.iframes.destroy_all();
+    state.iframes.destroy_all(&mut state.pipeline.dom);
     assert_eq!(
         state
             .web_storage
@@ -324,7 +324,7 @@ fn a_frame_in_a_thread_takes_the_secure_context_of_the_top_level() {
         assert!(event_loop::pump_turn(&mut state).is_continue());
         seen = probe_attr(&state.pipeline, "log", "data-seen").unwrap();
     }
-    state.iframes.destroy_all();
+    state.iframes.destroy_all(&mut state.pipeline.dom);
     assert_eq!(seen, "SecurityError");
 }
 
@@ -587,7 +587,12 @@ fn a_srcdoc_frame_in_a_srcdoc_document_takes_the_outer_page_facts() {
     let mut parent = Parent::new("<body></body>");
     parent.srcdoc("outer", "<body></body>", "");
     let element = super::test_support::entity(&parent.state, "outer");
-    let IframeHandle::InProcess(outer) = parent.state.iframes.remove(element).unwrap().handle
+    let IframeHandle::InProcess(outer) = parent
+        .state
+        .iframes
+        .remove(element, &mut parent.state.pipeline.dom)
+        .unwrap()
+        .handle
     else {
         panic!("expected an in-process frame")
     };

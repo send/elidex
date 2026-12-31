@@ -25,8 +25,9 @@ pub struct UserEdit<R> {
 }
 
 /// Run a **user** edit `edit` on `entity`'s [`FormControlState`] and report
-/// whether it changed the value. If it did, the change-on-blur snapshot (if
-/// any) is marked as user-changed, before the caller builds its `input` event,
+/// whether it changed the value. If it did, the value counts as last changed by
+/// a user edit ([`FormControlState::user_edited`]), and the change-on-blur
+/// snapshot (if any) is marked as user-changed, before the caller builds its `input` event,
 /// so a blur caused by an `input` listener sees the mark. Returns `None` when
 /// `entity` has no `FormControlState`.
 ///
@@ -56,12 +57,14 @@ pub fn apply_user_edit<R>(
         let mut fcs = dom.world_mut().get::<&mut FormControlState>(entity).ok()?;
         // HTML §4.10.5 and §4.10.11 use the raw value for the dirty
         // flag. The API value used for events normalizes textarea newlines.
-        let was_dirty = fcs.dirty_value;
+        let (was_dirty, was_user_edited) = (fcs.dirty_value, fcs.user_edited);
         let before = fcs.api_value();
         // Reuse the event snapshot unless newline folding changed its contents.
-        let raw_before = (!was_dirty && fcs.value != before).then(|| fcs.value.clone());
+        let raw_before = (fcs.value != before).then(|| fcs.value.clone());
         let result = edit(&mut fcs);
-        fcs.dirty_value = was_dirty || &fcs.value != raw_before.as_ref().unwrap_or(&before);
+        let raw_changed = &fcs.value != raw_before.as_ref().unwrap_or(&before);
+        fcs.dirty_value = was_dirty || raw_changed;
+        fcs.user_edited = was_user_edited || raw_changed;
         let changed = fcs.api_value() != before;
         (result, before, changed)
     };
@@ -161,6 +164,7 @@ mod tests {
                     {
                         let mut state = dom.world_mut().get::<&mut FormControlState>(e).unwrap();
                         state.dirty_value = dirty;
+                        state.user_edited = dirty;
                         state.readonly = readonly;
                         state.set_cursor(2);
                     }
@@ -175,7 +179,7 @@ mod tests {
                         assert!(!edit.changed);
                         let state = dom.world().get::<&FormControlState>(e).unwrap();
                         assert_eq!(state.cursor_pos(), cursor);
-                        assert_eq!(state.dirty_value, dirty);
+                        assert_eq!((state.dirty_value, state.user_edited), (dirty, dirty));
                     }
                     let edit = apply_user_edit(&mut dom, e, |s| {
                         s.set_selection_range(1, 2, SelectionDirection::None);
@@ -184,7 +188,7 @@ mod tests {
                     .unwrap();
                     assert!(!edit.changed);
                     let state = dom.world().get::<&FormControlState>(e).unwrap();
-                    assert_eq!(state.dirty_value, dirty);
+                    assert_eq!((state.dirty_value, state.user_edited), (dirty, dirty));
                     if readonly {
                         assert_eq!(edit.result, crate::KeyAction::None);
                         assert_eq!(state.safe_selection_range(), (1, 2));
@@ -231,7 +235,7 @@ mod tests {
             .unwrap();
             assert!(edit.changed, "{key}");
             let state = dom.world().get::<&FormControlState>(e).unwrap();
-            assert!(state.dirty_value, "{key}");
+            assert!(state.dirty_value && state.user_edited, "{key}");
             let expected = match key {
                 "insert" => "axbcd",
                 "backward" => "bcd",

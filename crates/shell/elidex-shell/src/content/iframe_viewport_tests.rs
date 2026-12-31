@@ -436,7 +436,7 @@ fn a_frame_thread_is_told_each_new_size_once() {
     assert_eq!(told(&mut state, &style("display = ''")), []);
     let flat = told(&mut state, &style("height = '0'"));
     assert_eq!(flat, [Size::new(300., 0.)]);
-    state.iframes.destroy_all();
+    state.iframes.destroy_all(&mut state.pipeline.dom);
 }
 
 /// What the document in a frame thread posts to its parent about its viewport.
@@ -476,7 +476,7 @@ fn a_document_in_a_frame_thread_is_built_at_its_box_and_told_of_a_change() {
         posts(&mut state, 2),
         ["resize:500x200:false", "change:500x200:false"]
     );
-    state.iframes.destroy_all();
+    state.iframes.destroy_all(&mut state.pipeline.dom);
 }
 
 #[test]
@@ -492,5 +492,5 @@ fn a_document_in_a_frame_thread_of_a_hidden_page_is_told_once() {
         posts(&mut state, 2),
         ["resize:450x200:false", "change:450x200:false"]
     );
-    state.iframes.destroy_all();
+    state.iframes.destroy_all(&mut state.pipeline.dom);
 }

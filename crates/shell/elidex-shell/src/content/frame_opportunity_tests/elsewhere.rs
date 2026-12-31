@@ -25,7 +25,11 @@ impl Elsewhere {
     fn new() -> Self {
         let mut page = Page::with_frame();
         let element = iframe_entity(&page.state);
-        let mut entry = page.state.iframes.remove(element).unwrap();
+        let mut entry = page
+            .state
+            .iframes
+            .remove(element, &mut page.state.pipeline.dom)
+            .unwrap();
         let generation = entry.document_generation();
         let (parent, to_page) = channel_pair();
         let (to_frame, child) = channel_pair();

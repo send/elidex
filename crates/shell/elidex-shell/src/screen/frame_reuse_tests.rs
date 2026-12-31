@@ -573,7 +573,7 @@ fn rects(list: &DisplayList) -> usize {
 
 fn scrolled_to(list: &DisplayList, offset: Vector) -> bool {
     list.iter().any(|item| {
-        matches!(item, DisplayItem::PushScrollOffset { scroll_offset } if *scroll_offset == offset)
+        matches!(item, DisplayItem::PushScrollOffset { scroll_offset, .. } if *scroll_offset == offset)
     })
 }
 

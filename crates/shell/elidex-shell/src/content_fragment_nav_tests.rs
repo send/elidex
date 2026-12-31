@@ -160,7 +160,7 @@ fn fragment_nav_scrolls_to_id_and_echoes_offset() {
     );
     assert!(
         state.pipeline.display_list.iter().any(|item| matches!(item,
-            elidex_render::DisplayItem::PushScrollOffset { scroll_offset } if scroll_offset.y == top)),
+            elidex_render::DisplayItem::PushScrollOffset { scroll_offset, .. } if scroll_offset.y == top)),
         "the resolved offset reaches the display list"
     );
     #[allow(clippy::cast_possible_truncation)]

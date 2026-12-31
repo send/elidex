@@ -182,7 +182,7 @@ fn dispatch_focus_event_with_related(
     event.payload = EventPayload::Focus(FocusEventInit {
         related_target: related_target.map(|e| e.to_bits().get()),
     });
-    pipeline.dispatch_event(&mut event);
+    pipeline.dispatch_during_turn(&mut event);
 }
 
 /// Dispatch "change" at the blur of an element `elidex_form::record_focus_snapshot`
@@ -194,7 +194,7 @@ fn dispatch_change_on_blur(pipeline: &mut PipelineResult, entity: Entity) {
         // "change" does NOT compose (does not cross shadow boundaries).
         let mut event = DispatchEvent::new("change", entity);
         event.cancelable = false;
-        pipeline.dispatch_event(&mut event);
+        pipeline.dispatch_during_turn(&mut event);
     }
 }
 

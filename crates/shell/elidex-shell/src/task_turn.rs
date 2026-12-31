@@ -103,6 +103,7 @@ impl PipelineResult {
     pub(crate) fn needs_update(&self) -> bool {
         self.update_due
             || self.listed_version != Some(self.tree_version())
+            || self.listed_scroll != self.scroll_revision()
             || self.runtime.has_pending_scroll()
             || self.has_dirty_canvas()
             // Only a visible document delivers, so only there does an update end this.

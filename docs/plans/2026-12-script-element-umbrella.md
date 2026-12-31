@@ -6,8 +6,8 @@
 
 ## §0. What this decides
 
-A `<script>` that a page creates and inserts never runs, and no error says so. `async` and `defer` are not read: every script runs after the parse, in document order.
-The shell collects the scripts once from the parsed document (`collect_scripts`) and evaluates them in one loop (`run_initial_scripts`).
+At the original baseline (`34937f76f`), inserted scripts did not run. The shell collected scripts once from the parsed document and evaluated them in document order, ignoring `async` and `defer`.
+
 
 After this program, parser scripts and inserted scripts take the same path: *prepare the script element*, one of the document's lists, *execute the script element* (HTML §4.12.1.1).
 `collect_scripts`, `ResolvedScript` and the loop are gone.
@@ -19,7 +19,7 @@ After this program, parser scripts and inserted scripts take the same path: *pre
 | Stopping the parser for a script without `async` or `defer`. Such scripts still run after the parse, in document order | `#11-parser-blocking-script-execution` |
 | `document.write` and the ignore-destructive-writes counter | compat layer |
 | `type="module"`, `nomodule`, import maps | umbrella M (VM P4). `nomodule` scripts keep running until module scripts do, or pages lose both bundles |
-| Content Security Policy, `integrity`, `crossorigin`, `nonce`, `referrerpolicy` | X47. Prepare reads the attributes into the request (§4), and the loader ignores them as it does today. Security attributes that are ignored silently belong in the security gate's list of what is not offered; CI/tools adds them (PM 2136) |
+| Content Security Policy, `integrity`, `crossorigin`, `nonce`, `referrerpolicy` | X47 covers policy enforcement. Script preparation captures request attributes (§4). |
 | Render blocking (prepare 35.7 and 35.9, execute 3) | none of it exists, and a page is first painted after its parser scripts ran, so nothing is visible until a page is painted while it is being parsed. `#11-parser-blocking-script-execution` |
 | `speculationrules` | not planned; the type is recognised and nothing runs |
 
@@ -61,7 +61,7 @@ A source is plain text. No part holds an `ObjectId`.
 | force async × `s.async` | The setter clears force async even if no attribute changes, and the getter reads it. A consumer of attribute changes sees nothing of `s.async = false` on a new script, so the setter and the getter go through the crate |
 | I3 × I6 | The consumer appends to *inserted*. The exit of the native takes the whole list and runs it. A nested native finds an empty list and takes only its own |
 | I3 × microtasks | A script that runs inside another script must not drain microtasks, tasks or custom element reactions of the outer one. `Vm::eval` drains all three, so it can't be the entry for nested scripts. S3 writes no rule of its own: it uses the one definition of the checkpoint from VM P4's microtask program (only when no script is running) |
-| I4 × fetch | Prepare names the element, the URL and the options, and knows no generation. The shell writes the target document into the request when it takes it, with the attempt number of the navigation that made it. An `Entity` alone is not enough: the next document is a new World, where the same index can exist |
+| I4 × fetch | Each document has a receiving endpoint. The VM maps each FetchId on that endpoint to a script element. Another document can reuse the same entity index in its own World. It cannot consume the first document's response. |
 | I5 × scripting | Prepare step 20 reads the existing `scripting_disabled_for_platform_object`. It already says yes for a node of any document but the bound one, and for a sandbox without `allow-scripts` |
 | I6 × shadow trees | `fire_after_insert` sends no event when the parent is a shadow root. A script directly under one would not be noticed. See §5 |
 
@@ -86,19 +86,13 @@ A source is plain text. No part holds an `ObjectId`.
 
 ## §4. Fetching
 
-Prepare returns what to run and when: the text, or the URL as written. It keeps only HTML's four marks on the element (`ScriptState`). The type, the request and the document at preparation are not kept, because
-S1 uses them at once. S4 adds the request with its fetch options, and what it needs to recognise the document when the answer arrives. The shell takes the request, adds the target document, and hands it to the loader function that parser
-scripts use today and writes the answer back. The algorithm never sees the network, and X47's step N4 replaces the loader's side for both kinds of script at once.
+Preparation records the document on the element and captures the source and fetch options. The loader resolves parser script references against the base at the element. An external classic script marked `async` runs in a task when its result is available (HTML §4.12.1.1). It delays the Window’s `load` event and allows `DOMContentLoaded` to proceed (HTML §13.2.7).
 
-- Parser scripts keep the blocking fetch in S1. Inserted ones (S4) and parser scripts with `async` (S5) use `NetworkHandle::fetch_async`, and the answer arrives as an event-loop task.
-- **New traffic**: a page's inserted external scripts are fetched. That is the same kind of request that parser scripts make today, with the same checks and the same missing ones. S4's PR lists it.
-- S4 needs a number for each navigation attempt, so that an answer for a replaced document is recognised. L3 adds it in a PR of its own before S4.
+For an inserted external script, the VM sends the request on the document's client. Its pending fetch map associates the returned `FetchId` with the element. The element holds the decoding options and then the result. The script runs on arrival or when it reaches the front of the ordered list. Execution checks that the element still belongs to the preparation document.
 
 ## §5. The exit of a native, and a premise that does not hold
 
-The ruling runs an inserted inline script "at the exit of the native, where custom element reactions run". **Custom element reactions do not run there today.** `flush_ce_reactions` is
-called at the end of `eval`, after a timer, in `define()` and when a listener or timer turn settles. No native drains anything when it returns
-(`#11-ce-reactions-method-scope-drain`, L3, found earlier). So the place must be built, and it should be built once, for both:
+At the original baseline (`34937f76f`), native calls returned without draining custom element reactions. The plan calls for one shared exit point for both kinds of work:
 
 - The native arm of `call_dispatch_rooted` is the one place that calls natives (`git grep -nP 'nf\.func\b'` finds no other outside tests). After the native returns and the collector is on again, it asks whether anything was queued since it was entered, and returns at once if
   not. Every native call pays for that question, so it reads one number and looks up no component. A test counts the lookups of a native that changes nothing. S2's plan picks the form. The native's result or error stays rooted, and is handed on afterwards.
@@ -132,19 +126,10 @@ program can take it over: it holds entities, and only the function it calls is a
 | **S1** marks and prepare | Components, the crate, prepare. Both parsers set the marks, for documents and for fragments; cloning copies. A script cut off by the end of the input is started. The loader calls prepare in the order of the end tags, template contents and shadow trees included, with the frame's sandbox flags. `DOMParser`'s documents are prepared too. `collect_scripts` and `is_classic_script_type` go away. Scripts still run after the parse in the old loop, now with deferred ones last | — | 3–4 days |
 | **S2** the exit of a native | §5, for custom element reactions, with one queue per element, no microtasks in the synchronous run, and `define()` at the same exit. Closes `#11-ce-reactions-method-scope-drain` and `#11-ce-element-queue-grouping` | VM P4's review | 3–4 days |
 | **S3** execute, and inserted inline scripts | One entry that runs a script: `document.currentScript`, the error report, `load` and `error` events, no draining inside another script. The consumer. `s.async` through the crate. A replace's mutation record after its scripts. Inserted inline scripts run at S2's exit | S1, S2, GDI-2 (the engine's entry), the microtask program's definition of the checkpoint, the shadow-root PR | 3 days |
-| **S4** inserted external scripts | The consumer takes elements with a `src`. The request, the answer as a task, the two lists *in order* and *as soon as possible*. The shell's event loop gets one call, "a script's answer arrived", which leads into S3's entry | S3, the attempt number (§4), the classic script decoder | 2–3 days |
-| **S5** parser scripts and the document's phases | Parser scripts with `async` leave the blocking fetch. `DOMContentLoaded` after the deferred ones, `load` after every pending script. `run_initial_scripts`' loop and `ResolvedScript` go away | S4, O1 | 3 days |
+| **S4** inserted external scripts | Document-scoped fetch responses, the ordered list and the set of scripts to execute as soon as possible | S3, the classic script decoder | 2–3 days |
+| **S5** parser scripts and the document's phases | Parser notifications, deferred scripts and document completion tasks | S4 | 3 days |
 
-Each lands green and right alone:
-
-- After S1, inserted scripts still don't run, and the marks that keep `innerHTML` inert are in place and tested.
-- After S3, inserted external scripts still don't run. S3's consumer passes over an element with a `src`, with one warning for each, and does not prepare it. Preparing it would mark it as started
-  without anyone fetching it.
-- S4 does not wait for O1, because external scripts are most of what pages lose today (PM 2132). Whichever of the two comes second moves that one call.
-- From S3 to S5 there are two schedules. Parser scripts are still walked by the loop in `run_initial_scripts`, inserted ones come from the lists. Both call S3's one entry, so `currentScript` and the events are right for both.
-  I2 holds in full when S5 lands, and **S5 closes `#11-script-element-prepare-lifecycle`**.
-- Between S4 and S5, the `load` event does not wait for an inserted script, because the events after the parse still fire in one go. It is no worse than today, when the script never runs.
-- `#11-window-load-does-not-wait-for-frames` needs the same split of the end of loading as S5, with one wait for everything that delays the `load` event. Whichever comes first builds it, and the other adds its reason.
+The parser and inserted scripts share the element's result and the execution entry. Deferred scripts run after the change to interactive. The document queues `DOMContentLoaded` after deferred scripts and initial stylesheet notifications. An outstanding inserted script delays the decision to queue Window `load` (C26a). An insertion after that decision cannot retract the queued task (C26b). A child document reports its own completion to the parent. The parent's Window `load` does not yet wait for its frames.
 
 ## §7. Cells
 
@@ -191,8 +176,9 @@ In S1 no inserted script runs, so a "does not run" cell is always green there. I
 | C23b | `setAttribute("async", "")`, then `removeAttribute("async")`; and `removeAttribute` alone | in order; by arrival | red | S4 |
 | C24 | the same without `async = false` | order of arrival | red | S4 |
 | C25 | navigate while a script is being fetched; the answer is delivered afterwards, and the new World has a script at the same `Entity` | it runs in neither document; no event | guard | S4 |
-| C26 | an external script is inserted before the `load` event | `load` waits for it, also when it fails | red | S5 |
-| C27 | a parser script with `async` and a slow answer | `DOMContentLoaded` does not wait, `load` does | red | S5 |
+| C26a | an external script is pending when DOMContentLoaded is queued. Its listener and a microtask insert more scripts | Window load waits for all of them, including failures | red | S5 |
+| C26b | nothing delays load when DOMContentLoaded is queued. Its listener and the load listener insert scripts | the queued load fires once without waiting for those scripts | guard | S5 |
+| C27 | a parser script with `async` and a slow answer | `DOMContentLoaded` does not wait, `load` does | guard | S5 |
 | C28 | a script moved to another document while it is fetched | does not run | guard | S4 |
 | C29 | a test-only native that inserts two scripts in two insertions; the first script looks for the second | both run once; the first one finds the second. HTML: it does not | red | S3 |
 | C30 | an observer on `p`; `s` logs `observer.takeRecords().length`; `p.append(s)`, and `p.replaceChildren(s)` | 1; 0, and 1 after the call returns | red | S3 |
@@ -214,5 +200,5 @@ One exit for scripts and reactions, scripts first, each native with its own shar
 - All "today" columns are by reading. Each PR runs its red cells first.
 - Whether the collector or a detach can despawn a script element that is waiting for its answer and that the page no longer references. HTML keeps it alive. S4 settles it.
 - What the strict parser needs to stop at a script's end tag. S1 only keeps the order of the end tags.
-- Whether a frame's parent can reach the frame's document and insert a script there. Step 20's reading would refuse it, which is safe and not HTML.
+- Cross-document insertion by a frame’s parent belongs to the work on access between browsing contexts.
 - How many existing tests assume that custom element callbacks run at the end of the script.

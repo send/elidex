@@ -246,9 +246,11 @@ pub(super) fn serve_page(state: &mut ContentState, url: &url::Url, html: &'stati
         crate::net_test_support::redirected_page_handle(std::slice::from_ref(url), html);
 }
 
-/// Fire the `load` events that wait for the next turn, without a turn.
+/// Deliver queued child events and notify the parent without advancing
+/// image requests, timers or rendering in the fixture.
 pub(super) fn fire_frame_loads(state: &mut ContentState) {
-    super::iframe::fire_finished_frame_loads(state, &mut crate::task_turn::TurnRender::default());
+    super::iframe::run_frame_tasks(state);
+    super::iframe::deliver_frame_tasks(state, &mut crate::task_turn::TurnRender::default());
 }
 
 /// Serve one HTML response whose **final** URL (`landed`) differs from the requested

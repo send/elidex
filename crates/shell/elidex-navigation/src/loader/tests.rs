@@ -13,7 +13,9 @@ pub(super) fn take_scripts(
         .take()
         .unwrap();
     parser
-        .into_order()
+        .ordinary
+        .into_iter()
+        .chain(parser.deferred)
         .map(|entity| {
             let ready = dom
                 .world_mut()
@@ -51,6 +53,7 @@ fn fetch_redirect_steps_document_status() {
         &handle,
         SandboxingFlagSet::unsandboxed(),
         &SecurityOrigin::from_url(&url),
+        crate::AsyncScriptFetch::BeforePublication,
     );
     assert!(!doc.redirected);
     assert_eq!(doc.url, url);
@@ -77,6 +80,7 @@ fn resolved(html: &str, sandbox_flags: SandboxingFlagSet) -> Vec<DomString> {
         &parsed.scripts,
         sandbox_flags,
         &bases,
+        AsyncScriptFetch::BeforePublication,
         |_, src, _| {
             Some((
                 if src == "missing" {
@@ -273,6 +277,7 @@ fn parser_script_fetch_failure_keeps_its_place() {
         &parsed.scripts,
         SandboxingFlagSet::unsandboxed(),
         &bases,
+        AsyncScriptFetch::BeforePublication,
         |_, _, _| Some((ScriptResult::FetchError, false)),
     );
     let scripts = take_scripts(&mut dom, parsed.document);
@@ -314,6 +319,7 @@ fn sandboxed_document_runs_and_fetches_nothing() {
         &parsed.scripts,
         flags,
         &bases,
+        AsyncScriptFetch::BeforePublication,
         |_, src, _| panic!("fetched {src}"),
     );
     assert!(take_scripts(&mut dom, parsed.document).is_empty());
@@ -372,6 +378,7 @@ fn mime_record_document(content_type: &str, body: &'static [u8]) {
         &handle,
         SandboxingFlagSet::unsandboxed(),
         &SecurityOrigin::from_url(&url),
+        crate::AsyncScriptFetch::BeforePublication,
     );
     assert_eq!(
         take_scripts(&mut doc.dom, doc.document)[0].1.result(),

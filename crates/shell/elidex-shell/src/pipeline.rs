@@ -6,14 +6,14 @@
 use std::rc::Rc;
 use std::sync::Arc;
 
-use elidex_css::Stylesheet;
 use elidex_ecs::EcsDom;
 use elidex_ecs::Entity;
 use elidex_html_parser::parse_progressive_str;
 use elidex_js::ElidexJsEngine;
+use elidex_style::sheets::OwnerSheet;
 
 use elidex_navigation::prepare_inline_scripts;
-use elidex_script_session::{HostDriver, ScriptContext, ScriptEngine, SessionCore};
+use elidex_script_session::{HostDriver, ScriptContext, SessionCore};
 use elidex_text::FontDatabase;
 
 use elidex_plugin::ViewportOverflow;
@@ -124,7 +124,7 @@ fn document_font_limits() {
 /// the bound `*mut dom` aliasing contract forbids overlapping). Only when it
 /// yields records — under the VM the common VM-native case is EMPTY (see
 /// [`re_render`](crate::re_render)) — is a single bracket opened for the
-/// assume-bound `deliver_mutation_records` + `drain_reactions`.
+/// assume-bound `deliver_mutation_records` and a script checkpoint.
 #[allow(unsafe_code)]
 fn flush_with_ce_reactions(
     runtime: &mut ElidexJsEngine,
@@ -142,9 +142,9 @@ fn flush_with_ce_reactions(
     // use the bound pointers). `records` is owned outside and does not alias
     // `ctx`. Same `with_bound` contract as the `PipelineResult` chokepoints.
     unsafe {
-        runtime.with_bound(&mut ctx, |engine, ctx| {
+        runtime.with_bound(&mut ctx, |engine, _| {
             engine.deliver_mutation_records(&records);
-            engine.drain_reactions(ctx);
+            engine.script_checkpoint();
         });
     }
 }
@@ -171,6 +171,7 @@ fn prepare_script_runtime(
     ViewportOverflow,
     elidex_css_anim::engine::AnimationEngine,
 ) {
+    assert!(dom.advance_document_loading(document, elidex_ecs::DocumentLoading::Building));
     dom.activate_iframe_containers(document);
     if pre_eval_state
         .as_ref()
@@ -321,7 +322,7 @@ fn prepare_script_runtime(
     runtime.set_history_state(history_state);
 
     let mut animation_engine = elidex_css_anim::engine::AnimationEngine::new();
-    animation_engine.sync_stylesheets(&stylesheets, &media);
+    crate::animation::sync_animation_sheets(&mut animation_engine, &stylesheets, &media);
     (
         SessionCore::new(),
         runtime,
@@ -344,15 +345,11 @@ impl PipelineResult {
     }
 
     #[cfg(test)]
-    pub(crate) fn print_sheets(&mut self) -> Vec<Stylesheet> {
+    pub(crate) fn print_sheets(&mut self) -> Vec<OwnerSheet> {
         screen_sheets(&mut self.dom, self.document, &self.registry)
-            .iter()
-            .map(|sheet| (**sheet).clone())
-            .collect()
     }
 
     /// Release parser scripts and lifecycle callbacks once the owner publishes this Document.
-    #[allow(unsafe_code)]
     pub(crate) fn run_initial_scripts(&mut self) {
         let Some(scripts) = self
             .dom
@@ -363,37 +360,23 @@ impl PipelineResult {
         else {
             return;
         };
-        self.bind_layout_reader();
         let document = self.document;
-        let (session, runtime, dom) = (&mut self.session, &mut self.runtime, &mut self.dom);
-        // Reuse one context while bound. A fresh mutable DOM borrow would
-        // invalidate the bound pointer. End the borrow before flushing.
+        if !self
+            .dom
+            .advance_document_loading(document, elidex_ecs::DocumentLoading::Parsing)
         {
-            let mut ctx = ScriptContext::new(session, dom, document);
-            // SAFETY: `ctx` outlives the bracket; the loop body only drives the
-            // assume-bound trait methods (run_microtasks / run_parser_scripts / drain_timers), never touching
-            // `ctx.session` / `ctx.dom` directly — the `with_bound` contract.
-            unsafe {
-                runtime.with_bound(&mut ctx, |engine, ctx| {
-                    // HTML §13.2.6.4.8, script end tag: checkpoint before script
-                    // preparation. Parsing currently finishes before this batch.
-                    engine.run_microtasks(ctx);
-                    engine.run_parser_scripts(document, scripts);
-                    engine.drain_timers(ctx);
-                });
-            }
+            return;
         }
-        flush_with_ce_reactions(runtime, session, dom, document);
-
-        // Dispatch lifecycle events.
+        self.bind_layout_reader();
+        let (session, runtime, dom) = (&mut self.session, &mut self.runtime, &mut self.dom);
         dispatch_lifecycle_events(
             runtime,
             session,
             dom,
             document,
+            scripts,
             std::mem::take(&mut self.stylesheet_completions),
         );
-        flush_with_ce_reactions(runtime, session, dom, document);
 
         // Initial scripts can edit the live sheets before the first frame.
         let run = self.initial_pass();
@@ -434,7 +417,7 @@ impl PipelineResult {
 #[allow(dead_code)] // Exposed for future print/PDF integration.
 pub(super) fn build_paged_pipeline(
     dom: &mut EcsDom,
-    stylesheets: &[Stylesheet],
+    stylesheets: &[OwnerSheet],
     font_db: &elidex_text::FontDatabase,
     device: elidex_plugin::PageGeometry,
     engine_mode: EngineMode,
@@ -448,7 +431,7 @@ pub(super) fn build_paged_pipeline(
 /// The output density affects style computation even at a fixed sheet size.
 pub(super) fn build_paged_pipeline_at_scale(
     dom: &mut EcsDom,
-    stylesheets: &[Stylesheet],
+    stylesheets: &[OwnerSheet],
     font_db: &elidex_text::FontDatabase,
     device: elidex_plugin::PageGeometry,
     engine_mode: EngineMode,
@@ -457,23 +440,22 @@ pub(super) fn build_paged_pipeline_at_scale(
     elidex_render::PagedDisplayList,
     elidex_plugin::PreparedPages,
 ) {
-    let sheets: Vec<_> = stylesheets.iter().collect();
     // The styles that the walk below replaces stay beside the new ones until the next pass of
     // the screen, which lays out because nothing is published, and settles.
     crate::screen::unpublish(dom);
     let pages = if engine_mode.style_compat_policy().presentational_compat() {
-        elidex_style::page::prepare_print_style_at_scale(
+        elidex_style::page::prepare_owner_print_style(
             dom,
-            &sheets,
+            stylesheets,
             &[crate::legacy_ua_stylesheet()],
             &crate::get_presentational_hints,
             device,
             resolution_dppx,
         )
     } else {
-        elidex_style::page::prepare_print_style_at_scale(
+        elidex_style::page::prepare_owner_print_style(
             dom,
-            &sheets,
+            stylesheets,
             &[],
             &crate::no_hints,
             device,
@@ -519,7 +501,7 @@ fn write_csp_list(
 /// of just the display list. This allows the shell to handle user events,
 /// dispatch DOM events, and re-render.
 #[must_use]
-pub fn build_pipeline_interactive(html: &str, css: &str) -> PipelineResult {
+pub(crate) fn build_pipeline_interactive(html: &str, css: &str) -> PipelineResult {
     let activation = crate::DocumentActivation::new(true);
     let (generation, network_handle) = crate::DocumentInput::offline().into_parts();
     let html = html_with_author_style(html, css);
@@ -573,6 +555,7 @@ pub fn build_pipeline_interactive(html: &str, css: &str) -> PipelineResult {
         retry_source: None,
         stylesheet_completions: Vec::new(),
         generation,
+        parent_load: None,
         display_list: Arc::default(),
         backgrounds: None,
         background_frame: None,
@@ -597,6 +580,7 @@ pub fn build_pipeline_interactive(html: &str, css: &str) -> PipelineResult {
         broker_keepalive: None,
         engine_mode: EngineMode::BrowserCompat,
         listed_version: None,
+        listed_scroll: 0,
         update_due: false,
         #[cfg(test)]
         render_passes: 0,
@@ -681,6 +665,7 @@ pub(crate) fn build_pipeline_interactive_with_network(
         retry_source: None,
         stylesheet_completions: Vec::new(),
         generation,
+        parent_load: None,
         display_list: Arc::default(),
         backgrounds: None,
         background_frame: None,
@@ -705,6 +690,7 @@ pub(crate) fn build_pipeline_interactive_with_network(
         broker_keepalive: None,
         engine_mode: EngineMode::BrowserCompat,
         listed_version: None,
+        listed_scroll: 0,
         update_due: false,
         #[cfg(test)]
         render_passes: 0,
@@ -793,6 +779,7 @@ pub(crate) fn build_pipeline_interactive_shared(
         retry_source: None,
         stylesheet_completions: Vec::new(),
         generation,
+        parent_load: None,
         display_list: Arc::default(),
         backgrounds: None,
         background_frame: None,
@@ -817,6 +804,7 @@ pub(crate) fn build_pipeline_interactive_shared(
         broker_keepalive: None,
         engine_mode: EngineMode::BrowserCompat,
         listed_version: None,
+        listed_scroll: 0,
         update_due: false,
         #[cfg(test)]
         render_passes: 0,
@@ -899,6 +887,7 @@ pub(crate) fn build_pipeline_from_loaded_for_activation(
         retry_source: None,
         stylesheet_completions,
         generation,
+        parent_load: None,
         display_list: Arc::default(),
         backgrounds: None,
         background_frame: None,
@@ -923,6 +912,7 @@ pub(crate) fn build_pipeline_from_loaded_for_activation(
         broker_keepalive: None,
         engine_mode: EngineMode::BrowserCompat,
         listed_version: None,
+        listed_scroll: 0,
         update_due: false,
         #[cfg(test)]
         render_passes: 0,

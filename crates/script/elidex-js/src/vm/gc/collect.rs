@@ -32,6 +32,7 @@ impl VmInner {
         resize_marks(&mut self.gc_upvalue_marks, self.upvalues.len());
         clear_marks(&mut self.gc_object_marks);
         clear_marks(&mut self.gc_upvalue_marks);
+        let mut module_marks = self.modules.take_marks();
 
         // Snapshot live CSSOM rule_ids (per `<style>` entity) from the
         // bound session so the mark-roots fan-out for the rule-keyed
@@ -61,6 +62,7 @@ impl VmInner {
             completion_value: self.completion_value,
             saved_completion_stack: &self.saved_completion_stack,
             current_exception: self.current_exception.0,
+            modules: &self.modules,
             regexp_protocols: &self.regexp_protocols,
             regexp_flag_getters: &self.regexp_flag_getters,
             error_proto_roots: &self.error_prototypes,
@@ -830,6 +832,10 @@ impl VmInner {
                 #[cfg(not(feature = "engine"))]
                 None,
                 #[cfg(feature = "engine")]
+                self.html_unknown_element_prototype,
+                #[cfg(not(feature = "engine"))]
+                None,
+                #[cfg(feature = "engine")]
                 self.html_data_prototype,
                 #[cfg(not(feature = "engine"))]
                 None,
@@ -1308,6 +1314,7 @@ impl VmInner {
             &roots,
             &mut self.gc_object_marks,
             &mut self.gc_upvalue_marks,
+            &mut module_marks,
             &mut self.gc_work_list,
         );
 
@@ -1588,6 +1595,7 @@ impl VmInner {
             &mut self.free_upvalues,
             &self.gc_upvalue_marks,
         );
+        self.modules.sweep(module_marks);
 
         // 4. Side-store prune (`prune.rs`).
         #[cfg(feature = "engine")]

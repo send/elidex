@@ -9,11 +9,27 @@ use elidex_plugin::{AnimationEventInit, ComputedStyle, EventPayload, TransitionE
 use elidex_script_session::DispatchEvent;
 
 use crate::PipelineResult;
+
 mod frame;
 use frame::enqueue_events;
 #[cfg(test)]
 use frame::PendingAnimationEvents;
 pub(crate) use frame::{document_order_key, initialize_document_animations};
+
+/// A matching owner wins over a dormant one. A name defined only by
+/// dormant sheets still resolves, so an existing animation can start
+/// even before its owner matches. Preserve tree order within each group.
+pub(crate) fn sync_animation_sheets(
+    engine: &mut elidex_css_anim::engine::AnimationEngine,
+    sheets: &[elidex_style::sheets::OwnerSheet],
+    media: &elidex_css::media::MediaEnvironment,
+) {
+    let (dormant, matching): (Vec<_>, Vec<_>) = sheets
+        .iter()
+        .filter(|s| !s.parsed.keyframes_raw.is_empty())
+        .partition(|s| !s.applies(media));
+    engine.sync_stylesheets(dormant.iter().chain(&matching).map(|s| &s.parsed), media);
+}
 
 /// CSS Transitions 1 §3, Level 2 §3.3 and CSS Animations §2. A target
 /// absent from the last rendered frame has neither a transition baseline

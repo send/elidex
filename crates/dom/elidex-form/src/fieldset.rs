@@ -1,7 +1,7 @@
 //! Fieldset disabled propagation to descendant form controls (the push
 //! system).
 //!
-//! The pull predicates (`first_legend_child` / `is_in_first_legend` /
+//! The pull predicates (`first_legend_child` /
 //! `is_fieldset_disabled`) live in `elidex-form-core`; this module calls
 //! [`first_legend_child`] cross-crate (UP→DOWN, sound: `elidex-form`
 //! depends on `elidex-form-core`).

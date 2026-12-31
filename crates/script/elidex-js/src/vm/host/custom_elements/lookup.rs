@@ -69,7 +69,7 @@ pub(crate) fn native_ce_when_defined(
     // Invalid-name path returns a rejected Promise per HTML §4.13.4
     // step 2 — the spec uses a SyntaxError DOMException, not a
     // synchronous throw.
-    if !elidex_custom_elements::is_valid_custom_element_name(&name) {
+    if !elidex_custom_elements::is_accepted_custom_element_name(&name) {
         let promise = natives_promise::create_promise(ctx.vm);
         let reason = VmError::dom_exception(
             ctx.vm.well_known.dom_exc_syntax_error,

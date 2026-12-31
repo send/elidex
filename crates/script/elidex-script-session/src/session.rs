@@ -8,7 +8,7 @@ use elidex_ecs::{EcsDom, Entity};
 use crate::event_queue::{EventQueue, QueuedEvent};
 use crate::identity_map::IdentityMap;
 use crate::mutation::{apply_mutation, Mutation, MutationRecord};
-use crate::types::{ComponentKind, DomApiError, JsObjectRef, ReadyState};
+use crate::types::{ComponentKind, DomApiError, JsObjectRef};
 
 /// Synchronous DOM effects, matched before the next operation can change ancestry.
 /// A Wasm host that permits JS reentry (#11-wasm-user-import-host-fn-builder)
@@ -113,8 +113,6 @@ pub struct SessionCore {
     /// this once per bridge op (`invoke_dom_api`) into `queue_mutation_record`.
     notify_records: Vec<MutationRecord>,
     event_queue: EventQueue,
-    /// Current document ready state.
-    pub document_ready_state: ReadyState,
     /// Per-`<style>` parsed-stylesheet cache for CSSOM rule-list APIs.
     pub cssom_sheets: HashMap<Entity, CssomSheetState>,
     /// Upper bound across all sheets, including evicted cache entries. A
@@ -273,7 +271,6 @@ impl SessionCore {
             pending: Vec::new(),
             notify_records: Vec::new(),
             event_queue: EventQueue::new(),
-            document_ready_state: ReadyState::default(),
             cssom_sheets: HashMap::new(),
             cssom_next_rule_id: 0,
             detached_rules: DetachedRules::default(),

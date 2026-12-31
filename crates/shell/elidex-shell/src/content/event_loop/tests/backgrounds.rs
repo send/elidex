@@ -565,3 +565,37 @@ fn live_child_background_reply_is_in_the_browser_wait_set() {
     }
     process.shutdown();
 }
+
+#[test]
+fn a_background_reply_repaints_at_both_committed_offsets() {
+    use crate::content::{scroll::handle_wheel, test_support::entity};
+    use elidex_plugin::{Point, Vector};
+
+    let _off = check_off();
+    let (mut state, _browser) = build_test_content_state(
+        "<div id=port><div id=x></div></div><div id=tail></div>",
+        &format!("body{{margin:0}} #port{{overflow:auto;height:100px}} #x{{height:300px;background:url({RED})}} #tail{{height:1200px}}"),
+    );
+    let port = entity(&state, "port");
+    let check = |page: &crate::PipelineResult| {
+        assert_eq!(
+            format!("{:?}", page.display_list),
+            format!("{:?}", page.paint_screen_list())
+        );
+    };
+    check(&state.pipeline);
+    for y in [5., 110.] {
+        handle_wheel(&mut state, Vector::new(0., 50.), Point::new(5., y));
+        check(&state.pipeline);
+    }
+    start(&mut state);
+    finish(&mut state);
+    let page = &state.pipeline;
+    assert_eq!(page.scroll_offset().y, 50.);
+    assert_eq!(elidex_ecs::scroll_offset(&page.dom, port).y, 50.);
+    assert!(page
+        .display_list
+        .iter()
+        .any(|item| matches!(item, elidex_render::DisplayItem::Image { .. })));
+    check(page);
+}

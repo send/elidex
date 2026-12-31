@@ -183,7 +183,7 @@ fn e4_initial_body_weh_attribute_delivered_to_window() {
 // ---- T-E1 (red, T3 memo §6.3): an initial <body onload> is the Window's and runs once ----
 #[test]
 fn t_e1_initial_body_onload_runs_once_at_the_window() {
-    let (pipeline, _np) = build_main_document(concat!(
+    let (mut pipeline, _np) = build_main_document(concat!(
         "<body onload=\"window.n = (window.n || 0) + 1; ",
         "document.body.dataset.l = [window.n, event.target === document, this === window].join()\">",
         "<script>document.body.dataset.ran=1;",
@@ -191,6 +191,7 @@ fn t_e1_initial_body_onload_runs_once_at_the_window() {
         ctl_end!(),
         "</script>"
     ));
+    let _ = pipeline.pump_host_turn();
     assert_ran(&pipeline);
     assert_head_control(&pipeline, "1");
     assert_eq!(

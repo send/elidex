@@ -86,13 +86,13 @@ impl DomApiHandler for GetReadyState {
 
     fn invoke(
         &self,
-        _this: Entity,
+        this: Entity,
         _args: &[JsValue],
-        session: &mut SessionCore,
-        _dom: &mut EcsDom,
+        _session: &mut SessionCore,
+        dom: &mut EcsDom,
     ) -> Result<JsValue, DomApiError> {
         Ok(JsValue::String(
-            session.document_ready_state.as_str().into(),
+            dom.document_ready_state(this).as_str().into(),
         ))
     }
 }

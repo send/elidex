@@ -299,12 +299,6 @@ fn handle_attribute_change(
         "size" if dom.matches_element_name(node, ElementNameQuery::Html("input")) => {
             fcs.size = elidex_form_core::input_visible_size(scalar().as_deref());
         }
-        "size" => {
-            fcs.size = scalar()
-                .as_deref()
-                .and_then(elidex_plugin::html_integer::parse_html_u32)
-                .unwrap_or(0);
-        }
 
         // HTML §4.10.5.3.10 "The `placeholder` attribute".
         "placeholder" => fcs.placeholder = scalar().unwrap_or_default().into_owned(),

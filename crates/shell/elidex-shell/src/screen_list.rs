@@ -127,6 +127,7 @@ impl PipelineResult {
             self.scroll_offset(),
         );
         self.display_list = Arc::new(list);
+        self.listed_scroll = self.scroll_revision();
         if self.backgrounds.is_some() {
             if self.background_current() {
                 return;

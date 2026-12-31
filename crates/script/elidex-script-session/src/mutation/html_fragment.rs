@@ -49,7 +49,8 @@ pub struct SetInnerHtmlOptions {
 
 /// Apply the `innerHTML` / `setHTMLUnsafe` setter algorithm (§8.5.4): parse
 /// `html` as a fragment in the context element, then replace all of the
-/// target's children with the parsed nodes.
+/// target's children with the parsed nodes. The return value is the record to
+/// queue, if any. An empty replacement of an empty target produces none.
 ///
 /// Per the HTML fragment parsing algorithm the fragment-parse **context** is the
 /// target if it is an Element, otherwise the target's host ("Let context be target
@@ -71,7 +72,6 @@ pub struct SetInnerHtmlOptions {
 /// layering mandate — DOM mutation logic lives engine-indep, not in
 /// `vm/host/`); the [`Mutation::SetInnerHtml`](super::Mutation::SetInnerHtml)
 /// queue path also routes through here for boa-compat (defaulted opts).
-#[allow(clippy::unnecessary_wraps)] // Signature matches apply_mutation's Option<> convention.
 pub fn apply_set_inner_html<'a>(
     dom: &mut EcsDom,
     entity: Entity,
@@ -108,6 +108,11 @@ pub fn apply_set_inner_html<'a>(
     // disconnectedCallback gate, captured before the clear (unchanged by it).
     let parent_was_connected = dom.is_connected(placement_target);
     let removed: Vec<Entity> = dom.children(placement_target);
+    // DOM §4.2.3, replace all, step 7. Test the parsed nodes, since even
+    // nonempty markup can leave the fragment empty.
+    if removed.is_empty() && added.is_empty() {
+        return None;
+    }
     for &child in &removed {
         let _ = dom.remove_child(placement_target, child);
     }
@@ -217,6 +222,19 @@ mod tests {
 
     fn elem(dom: &mut EcsDom, tag: &str) -> Entity {
         dom.create_element_ownerless_fixture(tag, Attributes::default())
+    }
+
+    #[test]
+    fn queued_inner_html_only_records_actual_additions_or_removals() {
+        let mut dom = EcsDom::new();
+        let entity = elem(&mut dom, "div");
+        for (html, count) in [("", 0), ("</span>", 0), ("x", 1), ("", 1), ("", 0)] {
+            let change = Mutation::SetInnerHtml {
+                entity,
+                html: html.into(),
+            };
+            assert_eq!(apply_mutation(&change, &mut dom).len(), count, "{html:?}");
+        }
     }
 
     #[test]

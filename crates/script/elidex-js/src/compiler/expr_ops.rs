@@ -124,8 +124,8 @@ pub(super) fn compile_unary_expr(
 /// parentheses and optional chains; an operand that is not a Reference is
 /// evaluated and the result is `true`.
 ///
-/// Defect against §13.5.1.1: `delete (x)` and `delete o.#x` are early errors,
-/// but the parser accepts them and the result here is `true`.
+/// Defect against §13.5.1.1: `delete (x)` is an early error, but the parser
+/// accepts it and the result here is `true`.
 fn compile_delete(
     fc: &mut FunctionCompiler,
     prog: &Program,
@@ -230,30 +230,41 @@ fn compile_identifier_update(
             let ic = fc.alloc_ic_slot()?;
             fc.emit_u32_u32_u8(update_op, name_idx, ic, u8::from(prefix));
         }
-        VarLocation::Upvalue(uv_idx) => {
-            let step = match op {
-                UpdateOp::Increment => Op::IncrementNumeric,
-                UpdateOp::Decrement => Op::DecrementNumeric,
-            };
-            fc.emit_u16(Op::GetUpvalue, uv_idx);
-            if prefix {
-                fc.emit(step);
-                fc.emit_u16(Op::SetUpvalue, uv_idx);
-            } else {
-                // The converted old value stays under the new one.
-                fc.emit(Op::ToNumeric);
-                fc.emit(Op::Dup);
-                fc.emit(step);
-                fc.emit_u16(Op::SetUpvalue, uv_idx);
-                fc.emit(Op::Pop);
-            }
+        VarLocation::Upvalue(idx) => {
+            emit_slot_update(fc, (Op::GetUpvalue, Op::SetUpvalue), idx, op, prefix);
         }
-        // Slot: `#11-vm-assignment-target-completeness`.
-        VarLocation::Module(_) => {
-            emit_unsupported(fc, "assignment to an imported binding is not supported")?;
+        VarLocation::Module(idx) => {
+            emit_slot_update(fc, (Op::GetModuleVar, Op::SetModuleVar), idx, op, prefix);
         }
     }
     Ok(())
+}
+
+/// The update of a binding that one instruction reads and another writes, both
+/// with the operand `idx`.
+fn emit_slot_update(
+    fc: &mut FunctionCompiler,
+    (get, set): (Op, Op),
+    idx: u16,
+    op: UpdateOp,
+    prefix: bool,
+) {
+    let step = match op {
+        UpdateOp::Increment => Op::IncrementNumeric,
+        UpdateOp::Decrement => Op::DecrementNumeric,
+    };
+    fc.emit_u16(get, idx);
+    if prefix {
+        fc.emit(step);
+        fc.emit_u16(set, idx);
+    } else {
+        // The converted old value stays under the new one.
+        fc.emit(Op::ToNumeric);
+        fc.emit(Op::Dup);
+        fc.emit(step);
+        fc.emit_u16(set, idx);
+        fc.emit(Op::Pop);
+    }
 }
 
 /// `++` or `--` of a private member: `[object key -- value]` (ECMA-262

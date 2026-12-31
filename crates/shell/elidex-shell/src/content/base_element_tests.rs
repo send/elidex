@@ -244,7 +244,8 @@ fn a_document_from_a_string_has_its_base_before_its_scripts() {
              document.body.setAttribute('data-n', n); }}, true)</script>{base}\
              <script src=x></script></body>"
         );
-        let page = crate::build_pipeline_interactive(&html, "");
+        let mut page = crate::build_pipeline_interactive(&html, "");
+        let _ = page.pump_host_turn();
         probe_body_attr(&page, "data-n")
     };
     assert_eq!(errors(""), Some("1".to_owned()));

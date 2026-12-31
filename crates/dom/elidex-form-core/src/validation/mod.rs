@@ -12,8 +12,8 @@ use crate::{FormControlKind, FormControlState};
 
 /// HTML §4.10.21.1 makes submittable elements candidates unless barred.
 /// This predicate drives willValidate and the checks in §§4.10.21.2–3.
-/// It excludes submit buttons and misses the datalist ancestor rule
-/// (§§4.10.2, 4.10.6, 4.10.8, #11-constraint-validation-candidate-coverage).
+/// It excludes submit buttons
+/// (§§4.10.2, 4.10.6, #11-constraint-validation-candidate-coverage).
 /// A disabled control can still have a custom error. ValidityState getters
 /// therefore read the constraints independently of this predicate.
 #[must_use]
@@ -25,9 +25,6 @@ pub fn is_constraint_validation_candidate(
     if !state.kind.is_submittable() {
         return false;
     }
-    if state.disabled {
-        return false;
-    }
     if matches!(state.kind, FormControlKind::Hidden) {
         return false;
     }
@@ -37,7 +34,7 @@ pub fn is_constraint_validation_candidate(
     if state.readonly && (state.kind.readonly_applies() || is_input()) {
         return false;
     }
-    !crate::is_fieldset_disabled(entity, dom)
+    !crate::is_effectively_disabled(dom, entity) && !crate::has_datalist_ancestor(dom, entity)
 }
 
 /// Single-address validation regex from HTML §4.10.5.1.5, Email state.
@@ -233,9 +230,8 @@ fn check_required(
     // inputs and textarea. Other control kinds have their own missing rules.
     if state.required
         && state.value.is_empty()
-        && !state.disabled
         && !(state.readonly && state.kind.readonly_applies())
-        && !crate::is_fieldset_disabled(entity, dom)
+        && !crate::is_effectively_disabled(dom, entity)
     {
         tracing::debug!(kind = ?state.kind, name = ?state.name, "validation: value_missing (required)");
         validity.value_missing = true;
@@ -246,17 +242,17 @@ fn check_length(validity: &mut ValidityState, state: &FormControlState) {
     // HTML §§4.10.19.3–4 measure UTF-16 code units. This cache counts Unicode
     // scalars, undercounting astral characters (#11-form-length-utf16-units).
     let char_count = state.char_count;
+    // Both apply to a dirty value that a user edit was the last to change.
+    if !state.user_edited {
+        return;
+    }
     if let Some(min) = state.minlength {
-        // HTML §4.10.19.4 requires a dirty, nonempty value last edited by the user.
-        // A script assignment can also set dirty_value (#11-form-length-user-edit).
-        if state.dirty_value && !state.value.is_empty() && char_count < min {
+        if !state.value.is_empty() && char_count < min {
             tracing::debug!(kind = ?state.kind, name = ?state.name, minlength = min, char_count, "validation: too_short");
             validity.too_short = true;
         }
     }
     if let Some(max) = state.maxlength {
-        // HTML §4.10.19.3 also requires a dirty value last changed by a user
-        // edit. This check uses length alone (#11-form-length-user-edit).
         if char_count > max {
             validity.too_long = true;
         }

@@ -306,6 +306,7 @@ fn publish_url(
             &network.handle,
             sandbox_flags,
             &state.origin,
+            input.async_fetch,
         );
         if ctx.network_handle.retirement().retired() {
             return None;
@@ -340,8 +341,13 @@ fn publish_url(
             ctx,
         ));
     };
-    let loaded =
-        elidex_navigation::publish_document(accepted, &network.handle, sandbox_flags, &origin);
+    let loaded = elidex_navigation::publish_document(
+        accepted,
+        &network.handle,
+        sandbox_flags,
+        &origin,
+        input.async_fetch,
+    );
     if ctx.network_handle.retirement().retired() {
         return None;
     }
@@ -462,7 +468,7 @@ pub(super) fn try_make_out_of_process_entry(
         oop_pipeline.transition_generation = transition_generation;
         oop_pipeline.runtime.install_window_routes(routes.clone());
         oop_pipeline.run_initial_scripts();
-        let _ = iframe_chan.send(IframeToBrowser::DocumentLoaded(oop_pipeline.generation));
+        oop_pipeline.parent_load = Some(oop_pipeline.generation);
         FrameThread::new(oop_pipeline, iframe_chan, routes, parent_origin).run();
     };
     let thread = super::spawn_frame(body)?;

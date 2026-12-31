@@ -535,17 +535,6 @@ fn nothing_leaks() {
     )]);
 }
 
-/// Until PR 3: `delete` of a private method is accepted, gives `true` and leaves
-/// the method.
-#[test]
-fn delete_is_kept_for_pr_3() {
-    check_bodies(&[(
-        "class C { #m() { return 1 } t() { return [delete this.#m, this.#m()].join() } } \
-         return new C().t();",
-        "true,1",
-    )]);
-}
-
 /// §15.7.1: a getter and a setter of one name are both static or both not.
 #[test]
 fn halves_that_differ_in_static() {
