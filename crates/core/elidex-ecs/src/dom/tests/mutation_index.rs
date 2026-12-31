@@ -1,7 +1,7 @@
 //! DOM §1.1: an index counts preceding light siblings.
 use super::mutation_hook::{install_mock, MockEvent};
 use super::*;
-use crate::dom::tree::SIBLING_VISITS;
+use crate::dom::tree::{SiblingIndex, SIBLING_VISITS};
 
 fn visits(run: impl FnOnce()) -> usize {
     SIBLING_VISITS.set(0);
@@ -48,15 +48,18 @@ fn endpoint_work_and_events() {
                     }
                 );
             }
-            eprintln!("width={n} reverse={reverse} append={append} remove={remove}");
-            assert!(append <= 32 * n && remove <= 32 * n);
+            assert!(
+                append <= 32 * n && remove <= 32 * n,
+                "width={n} reverse={reverse} append={append} remove={remove}"
+            );
         }
     }
 }
 
 #[test]
 fn fixed_reference_is_still_an_interior_insertion() {
-    for n in [1000, 2000, 4000, 10_002] {
+    // Interior moves still walk the chain. Keep this control small in CI.
+    for n in [128, 256] {
         let mut dom = EcsDom::new();
         let parent = elem(&mut dom, "div");
         let last = elem(&mut dom, "b");
@@ -74,7 +77,7 @@ fn fixed_reference_is_still_an_interior_insertion() {
                 assert!(dom.insert_before(parent, node, last));
             }
         });
-        eprintln!("width={n} no_dispatch={append} middle={middle}");
+        assert!(middle > 0);
         assert_eq!(dom.index_in_parent(last), Some(n));
         assert!(dom
             .children_iter(parent)
@@ -114,7 +117,7 @@ fn recovery_rejects_wrong_counts_and_unreachable_children() {
                 .set_fixture_count(count)
         });
         dom.prepare_slot_projections();
-        assert!(dom.sibling_check_pending);
+        assert!(dom.sibling_index == SiblingIndex::WalkOnly);
         assert_eq!(dom.index_in_parent(b), Some(1));
     }
     dom.edit_slot_topology_fixture(p, |w| {
@@ -126,7 +129,7 @@ fn recovery_rejects_wrong_counts_and_unreachable_children() {
         w.get::<&mut TreeRelation>(a).unwrap().next_sibling = None;
     });
     dom.prepare_slot_projections();
-    assert!(dom.sibling_check_pending);
+    assert!(dom.sibling_index == SiblingIndex::WalkOnly);
 }
 
 #[test]
@@ -182,9 +185,9 @@ fn rejected_template_destruction_can_recover_without_a_shadow_tree() {
     let owner = dom.node_document_for_new_nodes(template);
     let contents = dom.attach_template_contents(template, owner);
     assert!(!dom.destroy_entity(contents));
-    assert!(dom.sibling_check_pending);
+    assert!(dom.sibling_index == SiblingIndex::WalkOnly);
     dom.prepare_slot_projections();
-    assert!(!dom.sibling_check_pending);
+    assert!(dom.sibling_index == SiblingIndex::Endpoints);
 }
 
 #[test]

@@ -1,5 +1,6 @@
 //! Live direct assignment shared by readers after exclusive preparation.
 use super::{EcsDom, ManualNodes, SlotProjection, StructuralStop};
+use crate::dom::tree::SiblingIndex;
 use crate::Entity;
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -29,7 +30,7 @@ impl EcsDom {
     pub(in crate::dom) fn invalidate_world_projections(&mut self) {
         #[cfg(any(test, feature = "fixtures"))]
         RECOVERY_SWEEPS.with(|count| count.set(count.get() + 1));
-        self.sibling_check_pending = true;
+        self.sibling_index = SiblingIndex::WalkOnly;
         self.projection_recovery_pending = true;
         self.versions.authored = self.versions.authored.saturating_add(1);
         self.versions.descendants = self.versions.descendants.wrapping_add(1);
@@ -273,7 +274,7 @@ impl EcsDom {
 
     #[cfg(any(test, feature = "fixtures"))]
     pub(in crate::dom) fn topology_fixture(&mut self) -> &mut hecs::World {
-        self.sibling_check_pending = true;
+        self.sibling_index = SiblingIndex::WalkOnly;
         self.advance_link_revision();
         &mut self.world
     }
@@ -342,11 +343,11 @@ impl EcsDom {
                     })
                 });
         }
-        if self.sibling_check_pending
+        if self.sibling_index == SiblingIndex::WalkOnly
             && !self.version_propagation_suppressed
             && self.sibling_lists_valid()
         {
-            self.sibling_check_pending = false;
+            self.sibling_index = SiblingIndex::Endpoints;
         }
     }
 

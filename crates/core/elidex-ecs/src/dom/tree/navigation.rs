@@ -2,6 +2,7 @@
 //! element-filtered and shadow-exposed navigation, tag helpers, and the
 //! children iterators.
 
+use crate::dom::tree::SiblingIndex;
 use std::collections::HashSet;
 
 use super::super::{ChildrenIter, ChildrenIterRev, EcsDom};
@@ -139,7 +140,7 @@ impl EcsDom {
             {
                 return Err(InconsistentLink(parent).into());
             }
-        } else if !self.sibling_check_pending {
+        } else if self.sibling_index == SiblingIndex::Endpoints {
             debug_assert_eq!(self.exposed_child_count(parent), exposed);
             debug_assert_eq!(self.child_element_count(parent), elements);
         }
@@ -150,7 +151,7 @@ impl EcsDom {
     // child. Only a complete check in both directions restores trust.
     pub(in crate::dom) fn sibling_lists_valid(&self) -> bool {
         let mut reached = HashSet::new();
-        for (parent, _) in self.world.query::<(Entity, &TreeRelation)>().iter() {
+        for (parent, _) in &mut self.world.query::<(Entity, &TreeRelation)>() {
             let mut unique = true;
             if self
                 .check_list::<true>(parent, parent, |child| {
@@ -162,7 +163,7 @@ impl EcsDom {
                 return false;
             }
         }
-        for (node, rel) in self.world.query::<(Entity, &TreeRelation)>().iter() {
+        for (node, rel) in &mut self.world.query::<(Entity, &TreeRelation)>() {
             if rel.parent.is_some() != reached.contains(&node)
                 || (rel.parent.is_none()
                     && (rel.prev_sibling.is_some() || rel.next_sibling.is_some()))
@@ -170,10 +171,9 @@ impl EcsDom {
                 return false;
             }
         }
-        for (host, link) in self
+        for (host, link) in &mut self
             .world
             .query::<(Entity, &crate::components::ShadowHost)>()
-            .iter()
         {
             if !self.reciprocal_shadow_links(host, link.shadow_root)
                 || self.get_parent(link.shadow_root) != Some(host)
@@ -270,7 +270,7 @@ impl EcsDom {
         let shadow_root = self.get_shadow_root(parent);
         // DOM §1.1: only an endpoint can use the exposed count. An
         // adjacent hidden root can also leave us at an exposed endpoint.
-        if !self.sibling_check_pending
+        if self.sibling_index == SiblingIndex::Endpoints
             && !self.version_propagation_suppressed
             && (prev.is_none() || next.is_none() || prev == shadow_root || next == shadow_root)
             && !self.is_shadow_root(entity)

@@ -39,6 +39,12 @@ use super::EcsDom;
 use crate::components::TreeRelation;
 use hecs::Entity;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum SiblingIndex {
+    Endpoints,
+    WalkOnly,
+}
+
 impl EcsDom {
     // ---- Internal helpers ----
 

@@ -220,6 +220,7 @@ pub struct TreeRelation {
 
 mod element_ends;
 
+#[derive(Clone, Copy)]
 pub(crate) enum ChildCountChange {
     Link { exposed: bool },
     Detach { exposed: bool },
@@ -234,7 +235,7 @@ impl crate::EcsDom {
             match change {
                 ChildCountChange::Link { exposed } => rel.exposed_child_count += u32::from(exposed),
                 ChildCountChange::Detach { exposed } => {
-                    rel.exposed_child_count -= u32::from(exposed)
+                    rel.exposed_child_count -= u32::from(exposed);
                 }
                 ChildCountChange::Clear => rel.exposed_child_count = 0,
             }

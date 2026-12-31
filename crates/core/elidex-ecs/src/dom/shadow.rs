@@ -3,6 +3,7 @@
 use crate::components::{
     NodeKind, ShadowHost, ShadowRoot, ShadowRootMode, SlotAssignmentMode, TagType, TreeRelation,
 };
+use crate::dom::tree::SiblingIndex;
 use hecs::Entity;
 
 use super::EcsDom;
@@ -117,7 +118,7 @@ struct Attaching<'a> {
 impl Drop for Attaching<'_> {
     fn drop(&mut self) {
         if !self.registered {
-            self.dom.sibling_check_pending = true;
+            self.dom.sibling_index = SiblingIndex::WalkOnly;
         }
     }
 }
