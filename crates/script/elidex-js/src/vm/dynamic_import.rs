@@ -13,8 +13,8 @@ use super::VmInner;
 /// - Step 9: an abrupt ToString of the specifier rejects the promise with the
 ///   thrown value.
 /// - Steps 10-11: so do the options, see [`check_import_options`].
-/// - Otherwise the promise is rejected with a TypeError (VM-defined: there is
-///   no loader, so no step 13).
+/// - Otherwise the promise is rejected with a TypeError (VM-defined: step 13
+///   is not implemented, so the module loader is not asked).
 ///
 /// The operands stay on the stack, and the promise goes above them, so a
 /// collection during ToString, a getter of the options or the making of the

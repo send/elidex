@@ -236,6 +236,7 @@ impl Vm {
                 compiled_functions: Vec::new(),
                 scripts: Vec::new(),
                 job_script: None,
+                modules: super::module::Modules::default(),
                 upvalues: Vec::new(),
                 free_upvalues: Vec::new(),
                 symbols,
