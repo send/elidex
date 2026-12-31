@@ -326,9 +326,9 @@ fn fixed_children_share_one_principal_mode_scan() {
         style.padding.top = Dimension::Percentage(10.);
         fixed.push(add(&mut dom, body, "i", style));
     }
-    PRINCIPAL_SCANS.set(0);
+    elidex_ecs::PRINCIPAL_SCANS.set(0);
     run(&mut dom);
-    assert_eq!(PRINCIPAL_SCANS.get(), 1);
+    assert_eq!(elidex_ecs::PRINCIPAL_SCANS.get(), 1);
     for child in fixed {
         assert_eq!(get_layout(&dom, child).padding.top, 30.);
     }

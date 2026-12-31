@@ -18,36 +18,7 @@ use elidex_text::FontDatabase;
 
 mod fixup_walk;
 
-#[cfg(test)]
-thread_local! {static PRINCIPAL_SCANS:std::cell::Cell<usize>=const{std::cell::Cell::new(0)};}
-
-/// The principal writing mode and direction (CSS Writing Modes 4 §§8, 8.1): the viewport and
-/// the initial containing block share the root element's used values. Those of an `html` root
-/// come from its first `body` child whose `display` is not `none`.
-/// CSS Containment 1 §2 suppresses propagation across containment.
-pub fn principal_flow(dom: &EcsDom) -> WritingModeContext {
-    #[cfg(test)]
-    PRINCIPAL_SCANS.set(PRINCIPAL_SCANS.get() + 1);
-    let Some(root) = dom
-        .document_root()
-        .and_then(|doc| dom.first_element_child(doc))
-    else {
-        return WritingModeContext::default();
-    };
-    let style = elidex_layout_block::get_style(dom, root);
-    if !style.contain_stacking && dom.is_html_namespace(root) && dom.has_tag(root, "html") {
-        let body = std::iter::successors(dom.first_element_child(root), |&node| {
-            dom.next_element_sibling(node)
-        })
-        .filter(|&node| dom.is_html_namespace(node) && dom.has_tag(node, "body"))
-        .map(|node| elidex_layout_block::get_style(dom, node))
-        .find(|body| body.display != Display::None);
-        if let Some(body) = body.filter(|body| !body.contain_stacking) {
-            return WritingModeContext::new(body.writing_mode, body.direction);
-        }
-    }
-    WritingModeContext::new(style.writing_mode, style.direction)
-}
+use elidex_ecs::principal_flow;
 
 /// Dispatch child layout based on the element's display type.
 ///

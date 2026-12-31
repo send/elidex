@@ -15,6 +15,10 @@ mod custom_element_name;
 mod dom;
 mod fragment_tree;
 mod images;
+mod principal_flow;
+pub use principal_flow::principal_flow;
+#[cfg(feature = "fixtures")]
+pub use principal_flow::PRINCIPAL_SCANS;
 mod script_state;
 mod scroll;
 
