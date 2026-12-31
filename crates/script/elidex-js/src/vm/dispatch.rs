@@ -1005,25 +1005,10 @@ impl VmInner {
                 Op::DynamicImport => {
                     super::dynamic_import::evaluate_import_call(self);
                 }
-                Op::GetModuleVar => {
-                    let slot = self.read_u16_op();
-                    match self.get_module_var(self.running_module()?, slot) {
-                        Ok(val) => self.stack.push(val),
-                        Err(e) => self.throw_error(e, entry_frame_depth)?,
-                    }
-                }
-                Op::SetModuleVar => {
-                    let slot = self.read_u16_op();
-                    let val = self.peek()?;
-                    if let Err(e) = self.set_module_var(self.running_module()?, slot, val) {
-                        self.throw_error(e, entry_frame_depth)?;
-                    }
-                }
-                Op::InitModuleVar => {
-                    let slot = self.read_u16_op();
-                    let val = self.peek()?;
-                    self.init_module_var(self.running_module()?, slot, val)?;
-                }
+                // Bodies in `module/environment.rs`.
+                Op::GetModuleVar => self.op_get_module_var(entry_frame_depth)?,
+                Op::SetModuleVar => self.op_set_module_var(entry_frame_depth)?,
+                Op::InitModuleVar => self.op_init_module_var()?,
                 Op::Wide => {
                     return Err(VmError::internal("Wide prefix not yet supported"));
                 }

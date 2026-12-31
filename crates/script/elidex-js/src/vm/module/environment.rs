@@ -132,10 +132,43 @@ fn namespace_refused() -> VmError {
 
 // ── The instructions on a slot ─────────────────────────────────────
 
+// The three bodies are not inlined: in the dispatch loop they would make every
+// other instruction slower.
+impl VmInner {
+    #[inline(never)]
+    pub(in crate::vm) fn op_get_module_var(&mut self, entry_depth: usize) -> Result<(), VmError> {
+        let slot = self.read_u16_op();
+        match self.get_module_var(self.running_module()?, slot) {
+            Ok(value) => {
+                self.stack.push(value);
+                Ok(())
+            }
+            Err(error) => self.throw_error(error, entry_depth),
+        }
+    }
+
+    #[inline(never)]
+    pub(in crate::vm) fn op_set_module_var(&mut self, entry_depth: usize) -> Result<(), VmError> {
+        let slot = self.read_u16_op();
+        let value = self.peek()?;
+        match self.set_module_var(self.running_module()?, slot, value) {
+            Ok(()) => Ok(()),
+            Err(error) => self.throw_error(error, entry_depth),
+        }
+    }
+
+    #[inline(never)]
+    pub(in crate::vm) fn op_init_module_var(&mut self) -> Result<(), VmError> {
+        let slot = self.read_u16_op();
+        let value = self.peek()?;
+        self.init_module_var(self.running_module()?, slot, value)
+    }
+}
+
 impl VmInner {
     /// The module whose slots the running function names.
     #[inline]
-    pub(in crate::vm) fn running_module(&self) -> Result<ModuleId, VmError> {
+    fn running_module(&self) -> Result<ModuleId, VmError> {
         let module = self.frames.last().and_then(|frame| frame.module);
         module.ok_or_else(|| VmError::internal("the running function has no module"))
     }
