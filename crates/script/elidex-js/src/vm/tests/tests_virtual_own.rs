@@ -298,7 +298,7 @@ fn a_cross_origin_window() {
     });
 }
 
-/// Web IDL §3.9.3 through the two other callers of [[DefineOwnProperty]]: a
+/// Web IDL §3.9.3 through the two other callers of `[[DefineOwnProperty]]`: a
 /// class field (ECMA-262 §7.3.32) and the reviver of `JSON.parse`
 /// (ECMA-262 §25.5.1.1).
 #[test]

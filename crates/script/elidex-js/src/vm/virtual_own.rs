@@ -11,7 +11,7 @@ use super::host::legacy_own;
 use super::value::{JsValue, ObjectId, ObjectKind, Property, PropertyKey, StringId, VmError};
 use super::VmInner;
 
-/// How far [`set`] has taken a [[Set]].
+/// How far [`set`] has taken a `[[Set]]`.
 pub(super) enum SetOutcome {
     /// Not answered: the ordinary steps go on.
     Ordinary,
@@ -24,7 +24,7 @@ fn asked(vm: &VmInner, id: ObjectId) -> bool {
     vm.get_object(id).kind.has_virtual_names()
 }
 
-/// [[Get]] of an own name. `None` has the caller look in the storage. The
+/// `[[Get]]` of an own name. `None` has the caller look in the storage. The
 /// caller has asked for `has_virtual_names`.
 #[cold]
 #[inline(never)]
@@ -80,7 +80,7 @@ pub(super) fn owns_name(vm: &mut VmInner, id: ObjectId, name: StringId) -> Resul
     }
 }
 
-/// [[GetOwnProperty]]. `None` has the caller look in the storage.
+/// `[[GetOwnProperty]]`. `None` has the caller look in the storage.
 #[inline]
 pub(super) fn own_property(
     vm: &mut VmInner,
@@ -110,7 +110,7 @@ fn window_descriptor(
     }))
 }
 
-/// [[OwnPropertyKeys]]. `None` has the caller list the storage.
+/// `[[OwnPropertyKeys]]`. `None` has the caller list the storage.
 #[inline]
 pub(super) fn keys(vm: &mut VmInner, id: ObjectId) -> Result<Option<Vec<OwnKey>>, VmError> {
     if !asked(vm, id) {
@@ -125,7 +125,7 @@ pub(super) fn keys(vm: &mut VmInner, id: ObjectId) -> Result<Option<Vec<OwnKey>>
     }
 }
 
-/// [[Delete]]. `None` leaves it to the ordinary steps.
+/// `[[Delete]]`. `None` leaves it to the ordinary steps.
 #[inline]
 pub(super) fn delete(
     vm: &mut VmInner,
@@ -141,7 +141,7 @@ pub(super) fn delete(
     }
 }
 
-/// [[DefineOwnProperty]].
+/// `[[DefineOwnProperty]]`.
 #[inline]
 pub(super) fn define(
     vm: &mut VmInner,
@@ -157,7 +157,7 @@ pub(super) fn define(
     legacy_own::try_define(vm, id, key, value)
 }
 
-/// [[Set]] with the object as the target.
+/// `[[Set]]` with the object as the target.
 #[inline]
 pub(super) fn set(
     vm: &mut VmInner,
@@ -181,7 +181,7 @@ pub(super) fn set(
     }
 }
 
-/// [[Set]] with the object as a prototype, for an index: whether the property
+/// `[[Set]]` with the object as a prototype, for an index: whether the property
 /// that it has there is writable. `None` when it has none.
 #[inline]
 pub(super) fn index_for_set(
