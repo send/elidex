@@ -286,7 +286,7 @@ impl TreeBuilder<'_> {
     /// `tags` has been popped.
     pub(super) fn pop_until_any(&mut self, tags: &[&str]) {
         while let Some(entity) = self.pop() {
-            if self.entity_has_any_tag(entity, tags) {
+            if self.entity_is_any_html(entity, tags) {
                 break;
             }
         }
@@ -339,7 +339,7 @@ impl TreeBuilder<'_> {
     /// context-specific tags.
     fn clear_stack_to(&mut self, boundary: &[&str]) {
         while let Some(node) = self.state.current_node() {
-            if self.entity_has_any_tag(node, boundary) {
+            if self.entity_is_any_html(node, boundary) {
                 break;
             }
             self.pop();
@@ -364,13 +364,13 @@ impl TreeBuilder<'_> {
     // ----- tag-name inspection helpers -----
 
     /// Whether `entity` is an HTML element with tag name `tag`.
-    pub(super) fn entity_has_tag(&self, entity: Entity, tag: &str) -> bool {
+    pub(super) fn entity_is_html(&self, entity: Entity, tag: &str) -> bool {
         self.dom
             .matches_element_name(entity, elidex_ecs::ElementNameQuery::Html(tag))
     }
 
     /// Whether `entity` is an HTML element whose tag name is one of `tags`.
-    pub(super) fn entity_has_any_tag(&self, entity: Entity, tags: &[&str]) -> bool {
+    pub(super) fn entity_is_any_html(&self, entity: Entity, tags: &[&str]) -> bool {
         self.dom
             .with_element_name(entity, |ns, name| {
                 ns == elidex_ecs::Namespace::Html && tags.contains(&name)
@@ -379,7 +379,7 @@ impl TreeBuilder<'_> {
     }
 
     /// Whether the current node is an HTML element with tag name `tag`.
-    pub(super) fn current_node_has_tag(&self, tag: &str) -> bool {
+    pub(super) fn current_node_is_html(&self, tag: &str) -> bool {
         self.state.current_node().is_some_and(|entity| {
             self.dom
                 .matches_element_name(entity, elidex_ecs::ElementNameQuery::Html(tag))
@@ -388,10 +388,10 @@ impl TreeBuilder<'_> {
 
     /// Whether the current node is an HTML element whose tag name is one of
     /// `tags`.
-    pub(super) fn current_node_has_any_tag(&self, tags: &[&str]) -> bool {
+    pub(super) fn current_node_is_any_html(&self, tags: &[&str]) -> bool {
         self.state
             .current_node()
-            .is_some_and(|entity| self.entity_has_any_tag(entity, tags))
+            .is_some_and(|entity| self.entity_is_any_html(entity, tags))
     }
 
     // ----- scope predicates (§13.2.4.2) -----

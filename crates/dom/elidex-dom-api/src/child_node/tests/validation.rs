@@ -316,7 +316,7 @@ fn ensure_validity_parent_with_tag_but_no_node_kind_rejected() {
     let mut dom = EcsDom::new();
     let parent = dom
         .world_mut()
-        .spawn((elidex_ecs::TagType("div".to_string()),));
+        .spawn((elidex_ecs::malformed_tag_fixture("div"),));
     let child = dom.create_element_ownerless_fixture("span", Attributes::default());
     let err = ensure_pre_insertion_validity(parent, child, None, &dom).unwrap_err();
     assert_eq!(err.kind, DomApiErrorKind::HierarchyRequestError);

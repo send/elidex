@@ -768,7 +768,9 @@ fn clone_node_of_kindless_entity_is_not_found() {
     // A source without a `NodeKind` is not a live node: `cloneNode` maps the
     // ECS cloner's `None` to NotFoundError.
     let (mut dom, mut session) = setup();
-    let src = dom.world_mut().spawn((TagType("div".to_string()),));
+    let src = dom
+        .world_mut()
+        .spawn((elidex_ecs::malformed_tag_fixture("div"),));
     wrap(src, &mut session);
     let err = CloneNode
         .invoke(src, &[JsValue::Bool(true)], &mut session, &mut dom)

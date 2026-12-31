@@ -344,24 +344,6 @@ impl EcsDom {
         self.world.get::<&TagType>(entity).is_ok_and(|t| t.0 == tag)
     }
 
-    /// Returns the tag name of an entity.
-    ///
-    /// Returns `None` for non-element entities (text / comment /
-    /// document / window — anything without a `TagType` component)
-    /// AND for any `World::get::<&TagType>` failure (entity
-    /// destroyed, hecs borrow conflict).  Callers cannot
-    /// distinguish these from a genuinely tagless entity.
-    ///
-    /// Allocates a fresh `String` for the present-value arm;
-    /// prefer [`Self::with_tag_name`] for borrow-only consumers
-    /// (equality comparisons, case-insensitive matching,
-    /// intern-on-Some) — that path keeps the value as
-    /// `Option<&str>` and skips the per-call `String` allocation.
-    #[must_use]
-    pub fn get_tag_name(&self, entity: Entity) -> Option<String> {
-        self.with_tag_name(entity, |t| t.map(String::from))
-    }
-
     /// Borrow the tag name of `entity` and project through `f`.
     ///
     /// `f` is called with `Some(tag)` for elements carrying a
@@ -458,7 +440,9 @@ impl EcsDom {
         self.world
             .query::<(Entity, &TagType)>()
             .iter()
-            .filter(|(_, t)| t.0 == tag)
+            .filter(|(entity, _)| {
+                self.matches_element_name(*entity, crate::ElementNameQuery::Local(tag))
+            })
             .map(|(entity, _)| entity)
             .collect()
     }

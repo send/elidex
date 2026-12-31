@@ -46,7 +46,7 @@ impl TreeBuilder<'_> {
     /// row elements). Used when closing a `<template>`.
     pub(super) fn generate_all_implied_end_tags_thoroughly(&mut self) {
         while let Some(node) = self.state.current_node() {
-            let should_pop = self.entity_has_any_tag(node, THOROUGH_END_TAGS);
+            let should_pop = self.entity_is_any_html(node, THOROUGH_END_TAGS);
             if should_pop {
                 self.pop();
             } else {

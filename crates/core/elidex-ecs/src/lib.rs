@@ -46,6 +46,8 @@ pub fn about_srcdoc_url() -> url::Url {
         .clone()
 }
 
+#[cfg(any(test, feature = "fixtures"))]
+pub use components::malformed_tag_fixture;
 pub(crate) use components::ShadowHost;
 pub use components::{
     AboutBaseUrl, AnonymousTableMarker, AttributeKey, Attributes, BaseFrozenUrl, ColumnFlowSlice,

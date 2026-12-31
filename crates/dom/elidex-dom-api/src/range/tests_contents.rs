@@ -614,7 +614,7 @@ fn missing_destination_relation_rejects_before_source_removal() {
     // The ownerless element fixture's components except the private TreeRelation.
     let destination = dom.world_mut().spawn((
         NodeKind::Element,
-        elidex_ecs::TagType("p".into()),
+        elidex_ecs::malformed_tag_fixture("p"),
         Attributes::default(),
     ));
     let source = dom.create_element_ownerless_fixture("div", Attributes::default());

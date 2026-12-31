@@ -370,7 +370,7 @@ impl<'d> TreeBuilder<'d> {
     pub(super) fn fragment_context_is_select(&self) -> bool {
         self.state
             .fragment_context
-            .is_some_and(|ctx| self.entity_has_tag(ctx, "select"))
+            .is_some_and(|ctx| self.entity_is_html(ctx, "select"))
     }
 
     /// The §13.2.6 tree-construction driver loop: pull tokens and dispatch

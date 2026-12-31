@@ -15,10 +15,8 @@
 //!
 //! Boundary: node factories (`create_*`), tree/attribute mutation, and
 //! queries that merely *use* a classification (e.g. `is_contenteditable`,
-//! `resolve_attribute_qname`) stay in the parent module. Two predicates of
-//! the same shape live in `tree/navigation.rs`, not here: `is_shadow_root`
-//! (which `is_document_fragment` calls) and `has_tag` (a case-sensitive
-//! tag-name match, unlike the ASCII case-insensitive ones above).
+//! `resolve_attribute_qname`) stay in the parent module. Shadow root navigation lives
+//! in `tree/navigation.rs`.
 
 use elidex_plugin::DomString;
 use hecs::Entity;
@@ -114,16 +112,19 @@ impl EcsDom {
     #[must_use]
     pub fn matches_element_name(&self, entity: Entity, query: ElementNameQuery<'_>) -> bool {
         // The name first: a walk asks about many nodes, and few have it.
-        let matches_local = self.with_tag_name(entity, |tag| {
-            let Some(tag) = tag else { return false };
-            match query {
-                ElementNameQuery::Html(local)
-                | ElementNameQuery::Svg(local)
-                | ElementNameQuery::MathMl(local)
-                | ElementNameQuery::Local(local) => tag == local,
-                ElementNameQuery::Expanded(_, local) => local == tag,
-            }
-        });
+        let matches_local = self
+            .world
+            .get::<&crate::TagType>(entity)
+            .is_ok_and(|component| {
+                let tag = component.0.as_str();
+                match query {
+                    ElementNameQuery::Html(local)
+                    | ElementNameQuery::Svg(local)
+                    | ElementNameQuery::MathMl(local)
+                    | ElementNameQuery::Local(local) => tag == local,
+                    ElementNameQuery::Expanded(_, local) => local == tag,
+                }
+            });
         matches_local
             && self.is_element(entity)
             && match query {

@@ -11,9 +11,16 @@ use elidex_plugin::{DomString, Size, Vector};
 mod attribute_key;
 pub use attribute_key::AttributeKey;
 
-/// The HTML tag name of an element (e.g., "div", "span", "a").
+/// Stored local name. Use the DOM element name queries for classification.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct TagType(pub String);
+
+/// Construct a detached payload for tests of malformed node bundles.
+#[cfg(any(test, feature = "fixtures"))]
+#[must_use]
+pub fn malformed_tag_fixture(local: &str) -> TagType {
+    TagType(local.to_owned())
+}
 
 /// The namespace of an element, stored as a sparse ECS component.
 ///
