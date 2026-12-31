@@ -329,19 +329,11 @@ impl EcsDom {
         None
     }
 
-    /// Return the first direct child of `parent` whose tag name
-    /// matches `tag` (ASCII case-insensitive).  Non-element children
-    /// are skipped.
+    /// First direct HTML child with this exact local name.
     #[must_use]
     pub fn first_child_with_tag(&self, parent: Entity, tag: &str) -> Option<Entity> {
-        for child in self.children_iter(parent) {
-            if let Ok(tag_comp) = self.world.get::<&TagType>(child) {
-                if tag_comp.0.eq_ignore_ascii_case(tag) {
-                    return Some(child);
-                }
-            }
-        }
-        None
+        self.children_iter(parent)
+            .find(|&child| self.matches_element_name(child, crate::ElementNameQuery::Html(tag)))
     }
 
     /// Check if the entity's tag matches `tag`.

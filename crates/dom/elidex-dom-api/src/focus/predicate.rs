@@ -136,9 +136,7 @@ pub fn is_first_summary_of_details(dom: &EcsDom, summary: Entity) -> bool {
     {
         return false;
     }
-    // The control is the first HTML `<summary>` child — a foreign `<summary>`
-    // sibling does not count, so `first_child_with_tag` (namespace-blind) is not
-    // sufficient; scan children for the first HTML-namespaced summary.
+    // A foreign summary sibling does not count as the disclosure control.
     dom.children(parent).into_iter().find(|&c| {
         dom.is_html_namespace(c)
             && dom.with_tag_name(c, |t| t.is_some_and(|s| s.eq_ignore_ascii_case("summary")))

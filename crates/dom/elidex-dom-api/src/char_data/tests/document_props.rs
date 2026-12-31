@@ -95,8 +95,8 @@ fn document_body_missing() {
 #[test]
 fn title_get() {
     let (mut dom, doc, mut session) = setup_document();
-    let html = find_child_element(&dom, doc, "html").unwrap();
-    let head = find_child_element(&dom, html, "head").unwrap();
+    let html = dom.first_child_with_tag(doc, "html").unwrap();
+    let head = dom.first_child_with_tag(html, "head").unwrap();
     let title = dom.create_element_ownerless_fixture("title", Attributes::default());
     let text = dom.create_text_ownerless_fixture("  Hello  World  ");
     dom.append_child(head, title);
@@ -121,8 +121,8 @@ fn title_get_preserves_non_ascii_whitespace() {
     // preserved as content.  Rust's `split_whitespace` would collapse
     // them too — pinning the ASCII-only behaviour here.
     let (mut dom, doc, mut session) = setup_document();
-    let html = find_child_element(&dom, doc, "html").unwrap();
-    let head = find_child_element(&dom, html, "head").unwrap();
+    let html = dom.first_child_with_tag(doc, "html").unwrap();
+    let head = dom.first_child_with_tag(html, "head").unwrap();
     let title = dom.create_element_ownerless_fixture("title", Attributes::default());
     let text = dom.create_text_ownerless_fixture("a\u{00A0}b\u{3000}c");
     dom.append_child(head, title);
@@ -161,73 +161,98 @@ fn title_set_creates_element() {
         )
         .unwrap();
 
-    let html = find_child_element(&dom, doc, "html").unwrap();
-    let head = find_child_element(&dom, html, "head").unwrap();
-    assert!(find_child_element(&dom, head, "title").is_some());
+    let html = dom.first_child_with_tag(doc, "html").unwrap();
+    let head = dom.first_child_with_tag(html, "head").unwrap();
+    assert!(dom.first_child_with_tag(head, "title").is_some());
 }
 
 #[test]
-fn document_accessors_match_html_tags_case_insensitively() {
-    // Pre-arch-hoist-c, the VM-side getters used
-    // `EcsDom::first_child_with_tag` which is ASCII case-insensitive
-    // (matching HTML element identity rules — TagType stores the
-    // raw tag, not the normalized localName).  After migration the
-    // handlers must preserve that policy: `<HTML>` / `<HEAD>` /
-    // `<BODY>` / `<TITLE>` constructed via
-    // `dom.create_element_ownerless_fixture` with upper-case tags must still
-    // resolve through
-    // `document.{documentElement, head, body, title}` accessors.
-    let mut dom = EcsDom::new();
-    let doc = dom.create_document_root();
-    let html = dom.create_element_ownerless_fixture("HTML", Attributes::default());
-    let head = dom.create_element_ownerless_fixture("HEAD", Attributes::default());
-    let body = dom.create_element_ownerless_fixture("BODY", Attributes::default());
-    let title = dom.create_element_ownerless_fixture("TITLE", Attributes::default());
-    let title_text = dom.create_text_ownerless_fixture("Mixed Case");
-    dom.append_child(doc, html);
-    dom.append_child(html, head);
-    dom.append_child(html, body);
-    dom.append_child(head, title);
-    dom.append_child(title, title_text);
-
-    let mut session = SessionCore::new();
-
-    assert!(matches!(
-        GetDocumentElement
-            .invoke(doc, &[], &mut session, &mut dom)
-            .unwrap(),
-        JsValue::ObjectRef(_)
-    ));
-    assert!(matches!(
-        GetHead.invoke(doc, &[], &mut session, &mut dom).unwrap(),
-        JsValue::ObjectRef(_)
-    ));
-    assert!(matches!(
-        GetBody.invoke(doc, &[], &mut session, &mut dom).unwrap(),
-        JsValue::ObjectRef(_)
-    ));
-    assert_eq!(
-        GetTitle.invoke(doc, &[], &mut session, &mut dom).unwrap(),
-        JsValue::String("Mixed Case".into())
-    );
+fn document_accessors_require_exact_html_names() {
+    use elidex_ecs::{Namespace, NewNodeOwner};
+    for (ns, names) in [
+        (Namespace::Html, ["HEAD", "BODY", "FRAMESET", "TITLE"]),
+        (Namespace::Svg, ["head", "body", "frameset", "title"]),
+        (Namespace::MathMl, ["head", "body", "frameset", "title"]),
+    ] {
+        let mut dom = EcsDom::new();
+        let doc = dom.create_document_root();
+        let html = dom.create_element_ownerless_fixture("html", Attributes::default());
+        assert!(dom.append_child(doc, html));
+        let [head, body, frameset, title] = names.map(|name| {
+            let child = dom.create_element_ns(
+                name,
+                ns,
+                Attributes::default(),
+                NewNodeOwner::ownerless_fixture(),
+            );
+            assert_eq!(dom.namespace_of(child).uri(), ns.uri());
+            child
+        });
+        for child in [head, frameset, body] {
+            assert!(dom.append_child(html, child));
+        }
+        let mut session = SessionCore::new();
+        assert_eq!(
+            GetHead.invoke(doc, &[], &mut session, &mut dom).unwrap(),
+            JsValue::Null
+        );
+        assert_eq!(
+            GetBody.invoke(doc, &[], &mut session, &mut dom).unwrap(),
+            JsValue::Null
+        );
+        let real_head = dom.create_element_ownerless_fixture("head", Attributes::default());
+        assert!(dom.append_child(html, real_head));
+        assert!(dom.append_child(real_head, title));
+        let text = dom.create_text_ownerless_fixture("foreign");
+        assert!(dom.append_child(title, text));
+        assert_eq!(
+            GetTitle.invoke(doc, &[], &mut session, &mut dom).unwrap(),
+            JsValue::String("".into())
+        );
+        SetTitle
+            .invoke(
+                doc,
+                &[JsValue::String("new".into())],
+                &mut session,
+                &mut dom,
+            )
+            .unwrap();
+        assert_eq!(dom.get_first_child(title), Some(text));
+        assert_eq!(
+            GetTitle.invoke(doc, &[], &mut session, &mut dom).unwrap(),
+            JsValue::String("new".into())
+        );
+    }
 }
 
 #[test]
-fn document_body_accepts_uppercase_frameset() {
-    // Same case-insensitive policy for the `<frameset>` branch of
-    // GetBody.
-    let mut dom = EcsDom::new();
-    let doc = dom.create_document_root();
-    let html = dom.create_element_ownerless_fixture("HTML", Attributes::default());
-    let frameset = dom.create_element_ownerless_fixture("FRAMESET", Attributes::default());
-    dom.append_child(doc, html);
-    dom.append_child(html, frameset);
-    let mut session = SessionCore::new();
-
-    assert!(matches!(
-        GetBody.invoke(doc, &[], &mut session, &mut dom).unwrap(),
-        JsValue::ObjectRef(_)
-    ));
+fn document_element_need_not_be_the_html_root() {
+    use elidex_ecs::{Namespace, NewNodeOwner};
+    for (ns, name) in [(Namespace::Html, "HTML"), (Namespace::Svg, "html")] {
+        let mut dom = EcsDom::new();
+        let doc = dom.create_document_root();
+        let root = dom.create_element_ns(
+            name,
+            ns,
+            Attributes::default(),
+            NewNodeOwner::ownerless_fixture(),
+        );
+        assert!(dom.append_child(doc, root));
+        assert_eq!(dom.namespace_of(root).uri(), ns.uri());
+        let body = dom.create_element_ownerless_fixture("body", Attributes::default());
+        assert!(dom.append_child(root, body));
+        let mut session = SessionCore::new();
+        assert!(matches!(
+            GetDocumentElement
+                .invoke(doc, &[], &mut session, &mut dom)
+                .unwrap(),
+            JsValue::ObjectRef(_)
+        ));
+        assert_eq!(
+            GetBody.invoke(doc, &[], &mut session, &mut dom).unwrap(),
+            JsValue::Null
+        );
+    }
 }
 
 #[test]
@@ -267,14 +292,16 @@ fn title_set_anchors_synthesised_nodes_to_receiver_document() {
         )
         .unwrap();
 
-    let title = find_child_element(&dom, target_head, "title").expect("title created in target");
+    let title = dom
+        .first_child_with_tag(target_head, "title")
+        .expect("title created in target");
     assert_eq!(dom.owner_document(title), Some(target_doc));
     let text = dom.children_iter(title).next().expect("text child");
     assert_eq!(dom.owner_document(text), Some(target_doc));
 
     // Distractor doc must not have a synthesised title.
     assert!(
-        find_child_element(&dom, other_head, "title").is_none(),
+        dom.first_child_with_tag(other_head, "title").is_none(),
         "SetTitle must not touch a non-receiver document"
     );
 }
@@ -282,8 +309,8 @@ fn title_set_anchors_synthesised_nodes_to_receiver_document() {
 #[test]
 fn title_set_replaces_existing() {
     let (mut dom, doc, mut session) = setup_document();
-    let html = find_child_element(&dom, doc, "html").unwrap();
-    let head = find_child_element(&dom, html, "head").unwrap();
+    let html = dom.first_child_with_tag(doc, "html").unwrap();
+    let head = dom.first_child_with_tag(html, "head").unwrap();
     let title = dom.create_element_ownerless_fixture("title", Attributes::default());
     let text = dom.create_text_ownerless_fixture("Old Title");
     dom.append_child(head, title);
