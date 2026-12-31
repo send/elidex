@@ -647,6 +647,16 @@ impl ScopeState {
                 self.duplicate_binding(prog, name, span);
                 return;
             }
+            // A module makes one binding for a name that several `var`s
+            // declare (ECMA-262 §16.2.1.7.3.1 InitializeEnvironment step
+            // 21.a.i).  Its position in the list is the binding's address, so
+            // the list holds it once.
+            if kind == BindingKind::Var
+                && existing.kind == BindingKind::Var
+                && self.scopes[scope_idx].kind == ScopeKind::Module
+            {
+                return;
+            }
         }
         if self.scopes[scope_idx].var_names_through.contains(&name) {
             self.duplicate_binding(prog, name, span);

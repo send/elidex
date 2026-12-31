@@ -219,14 +219,21 @@ fn visit_export(prog: &Program, state: &mut ScopeState, decl: &ExportDecl, span:
         }
         ExportKind::Default(e) => {
             state.check_duplicate_export(prog, state.default_atom, span);
+            bind_default_export(prog, state, BindingKind::Let, span);
             visit_expr(prog, state, *e);
         }
         ExportKind::DefaultFunction(f) => {
             state.check_duplicate_export(prog, state.default_atom, span);
+            if f.name.is_none() {
+                bind_default_export(prog, state, BindingKind::Function, span);
+            }
             bind_and_visit_function(prog, state, f, span);
         }
         ExportKind::DefaultClass(c) => {
             state.check_duplicate_export(prog, state.default_atom, span);
+            if c.name.is_none() {
+                bind_default_export(prog, state, BindingKind::Class, span);
+            }
             bind_and_visit_class(prog, state, c, span);
         }
         ExportKind::Named { specifiers, source } => {
@@ -242,6 +249,14 @@ fn visit_export(prog: &Program, state: &mut ScopeState, decl: &ExportDecl, span:
             state.check_duplicate_export(prog, *exported, span);
         }
     }
+}
+
+/// Declare `*default*`, the binding of the value of an `export default` that
+/// has no name of its own.  A named function or class has its name as its only
+/// binding.  IsConstantDeclaration (ECMA-262 §8.2.3) is false for every form.
+fn bind_default_export(prog: &Program, state: &mut ScopeState, kind: BindingKind, span: Span) {
+    let scope = state.current_scope();
+    state.add_binding(prog, scope, prog.atoms.default_binding, kind, span, false);
 }
 
 /// Visit an expression for scope analysis.
