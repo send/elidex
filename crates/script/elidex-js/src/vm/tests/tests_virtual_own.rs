@@ -355,6 +355,11 @@ fn variants<'a>(source: &'a str, prefix: &str) -> Vec<&'a str> {
     names
 }
 
+/// A checkout may end the lines of a source with CR LF.
+fn with_lf(source: &str) -> String {
+    source.replace("\r\n", "\n")
+}
+
 fn body<'a>(source: &'a str, start: &str, end: &str) -> &'a str {
     let rest = source.split_once(start).unwrap().1;
     rest.split_once(end).unwrap().0
@@ -457,16 +462,16 @@ fn the_kinds_with_names_outside_storage() {
     }
     expected.sort_unstable();
 
-    let declared: Vec<_> = body(
-        include_str!("../object_kind.rs"),
-        "pub enum ObjectKind {\n",
-        "\n}",
-    )
-    .lines()
-    .filter_map(|line| line.strip_prefix("    "))
-    .filter(|line| line.starts_with(|c: char| c.is_ascii_uppercase()))
-    .map(|line| line.split(|c: char| !c.is_alphanumeric()).next().unwrap())
-    .collect();
+    let kinds = with_lf(include_str!("../object_kind.rs"));
+    let legacy = with_lf(include_str!("../host/legacy_own.rs"));
+    let properties = with_lf(include_str!("../ops_property.rs"));
+
+    let declared: Vec<_> = body(&kinds, "pub enum ObjectKind {\n", "\n}")
+        .lines()
+        .filter_map(|line| line.strip_prefix("    "))
+        .filter(|line| line.starts_with(|c: char| c.is_ascii_uppercase()))
+        .map(|line| line.split(|c: char| !c.is_alphanumeric()).next().unwrap())
+        .collect();
     let at = declared
         .iter()
         .position(|name| *name == "TypedArray")
@@ -476,17 +481,12 @@ fn the_kinds_with_names_outside_storage() {
     assert_eq!(after, expected, "the end of the declaration");
 
     let mut named = variants(
-        body(
-            include_str!("../host/legacy_own.rs"),
-            "fn supports(kind: &ObjectKind) -> bool {",
-            "\n}",
-        ),
+        body(&legacy, "fn supports(kind: &ObjectKind) -> bool {", "\n}"),
         "ObjectKind::",
     );
-    let properties = include_str!("../ops_property.rs");
     named.extend(variants(
         body(
-            properties,
+            &properties,
             "fn has_virtual_names(&self) -> bool {",
             "\n    }",
         ),
@@ -497,7 +497,7 @@ fn the_kinds_with_names_outside_storage() {
     assert_eq!(
         variants(
             body(
-                properties,
+                &properties,
                 "fn answers_names_outside_storage(&self) -> bool {",
                 "\n    }"
             ),
