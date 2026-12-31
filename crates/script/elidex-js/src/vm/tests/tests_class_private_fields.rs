@@ -774,3 +774,16 @@ fn a_chain_on_a_private_reference_asks_for_stack() {
         }
     }
 }
+
+/// ECMA-262 §13.3: the inner `new` of `new new F().x()` takes `.x`.
+#[test]
+fn member_after_a_nested_new() {
+    for source in [
+        "function G() {} function F() { this.x = G } new new F().x() instanceof G",
+        "function F() { return C } \
+         class C { static #x = function () {}; static m() { return delete new new F().#x } } \
+         C.m() === true",
+    ] {
+        assert!(super::eval_bool(source), "{source}");
+    }
+}

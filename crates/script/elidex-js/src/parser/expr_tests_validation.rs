@@ -709,6 +709,8 @@ fn private_names_that_are_early_errors() {
         ]
         .map(String::from),
     );
+    // §13.3: the member suffix is inside the operand of the outer `new`.
+    invalid.extend(["delete new new F()().#x", "delete new F().#x"].map(String::from));
     for form in &invalid {
         for source in in_class(form) {
             if parse_script(&source).errors.is_empty() {
@@ -723,6 +725,7 @@ fn private_names_that_are_early_errors() {
         "delete o.#x[0]",
         "delete o?.#x.y",
         "delete (a.b)",
+        "delete new new F().#x",
         "x = {\"#a\": 1}",
         "({\"#a\": b} = c)",
     ] {
@@ -734,4 +737,16 @@ fn private_names_that_are_early_errors() {
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// The error of a private `delete` points at the operand of `delete`.
+#[test]
+fn private_delete_error_spans_the_operand() {
+    let source = "class C { #x; m() { delete (this.#x) ; } }";
+    let errors = parse_script(source).errors;
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    let start = source.find("(this").unwrap();
+    let end = start + "(this.#x)".len();
+    let span = errors[0].span;
+    assert_eq!((span.start as usize, span.end as usize), (start, end));
 }
