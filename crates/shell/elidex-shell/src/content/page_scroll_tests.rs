@@ -279,6 +279,12 @@ fn wheel_moves_content_then_chains_at_the_edge() {
         scroll::handle_wheel(&mut state, Vector::new(0., delta), point);
         let page = &mut state.pipeline;
         assert_eq!(elidex_ecs::scroll_offset(&page.dom, port).y, inner);
+        eval(
+            page,
+            &format!(
+                "if (document.getElementById('port').scrollTop !== {inner}) throw 'wheel offset';"
+            ),
+        );
         assert_eq!(offset(page), outer);
         let hit = page.hit_test(point).unwrap();
         assert_eq!(hit.box_entity, target);

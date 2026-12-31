@@ -121,6 +121,10 @@ impl elidex_script_session::LayoutReader for ScreenRead {
         Ok(path)
     }
 
+    fn ensure_layout(&mut self, dom: &mut EcsDom, target: Entity) -> Result<(), DomApiError> {
+        self.update_layout(dom, target)
+    }
+
     fn refresh_boxes(&mut self, dom: &mut EcsDom, target: Entity) -> Result<(), DomApiError> {
         self.pay_boxes(dom, target)
     }

@@ -61,6 +61,7 @@ use super::element_attrs::{
     native_element_set_attribute_node, native_element_set_class_name, native_element_set_id,
     native_element_toggle_attribute,
 };
+use elidex_dom_api::element::ScrollAxis;
 
 use elidex_ecs::NodeKind;
 
@@ -117,6 +118,22 @@ impl VmInner {
             super::super::GlobalScopeKind::Window
         ) {
             self.install_adjacent_html_and_has_attributes(proto_id);
+            let top = self.strings.intern("scrollTop");
+            self.install_accessor_pair(
+                proto_id,
+                top,
+                |ctx, this, _| scroll_offset(ctx, this, ScrollAxis::Top, None),
+                Some(|ctx, this, args| scroll_offset(ctx, this, ScrollAxis::Top, Some(args))),
+                shape::PropertyAttrs::WEBIDL_RO_ACCESSOR,
+            );
+            let left = self.strings.intern("scrollLeft");
+            self.install_accessor_pair(
+                proto_id,
+                left,
+                |ctx, this, _| scroll_offset(ctx, this, ScrollAxis::Left, None),
+                Some(|ctx, this, args| scroll_offset(ctx, this, ScrollAxis::Left, Some(args))),
+                shape::PropertyAttrs::WEBIDL_RO_ACCESSOR,
+            );
         }
         self.install_element_shadow_dom(proto_id);
         self.install_element_inner_html(proto_id);
@@ -487,6 +504,54 @@ pub(super) fn native_element_get_elements_by_class_name(
         elidex_dom_api::CollectionKind::HtmlCollection,
     ));
     Ok(JsValue::Object(id))
+}
+
+fn scroll_offset(
+    ctx: &mut NativeContext<'_>,
+    this: JsValue,
+    axis: ScrollAxis,
+    args: Option<&[JsValue]>,
+) -> Result<JsValue, VmError> {
+    let name = match axis {
+        ScrollAxis::Top => "scrollTop",
+        ScrollAxis::Left => "scrollLeft",
+    };
+    let target = super::event_target::require_receiver(ctx, this, "Element", name, |kind| {
+        kind == elidex_ecs::NodeKind::Element
+    })?
+    .ok_or_else(|| VmError::type_error("Illegal invocation"))?;
+    // A valueOf hook can change the document, layout or the other axis.
+    let value = args
+        .map(|args| {
+            super::super::coerce::to_number(
+                ctx.vm,
+                args.first().copied().unwrap_or(JsValue::Undefined),
+            )
+        })
+        .transpose()?;
+    let active = ctx.host().document_entity_opt();
+    let offset = ctx
+        .host()
+        .with_session_and_dom(|session, dom| {
+            elidex_dom_api::element::element_scroll_offset(
+                session, dom, active, target, axis, value,
+            )
+        })
+        .map_err(|err| super::dom_bridge::dom_api_error_to_vm_error(ctx.vm, err))?;
+    if let Some(value) = value {
+        if offset.is_none() {
+            let (left, top) = match axis {
+                ScrollAxis::Left => (Some(value), None),
+                ScrollAxis::Top => (None, Some(value)),
+            };
+            super::window_viewport::request_scroll(ctx, left, top);
+        }
+        return Ok(JsValue::Undefined);
+    }
+    Ok(JsValue::Number(offset.unwrap_or(match axis {
+        ScrollAxis::Left => ctx.vm.viewport.scroll_x,
+        ScrollAxis::Top => ctx.vm.viewport.scroll_y,
+    })))
 }
 
 // CSSOM View §6. Pass the host dimension, never the replaceable JS innerWidth/Height.

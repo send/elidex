@@ -27,9 +27,10 @@ pub use attrs::{
 };
 pub use inheritance::is_content_editable;
 pub use layout_query::{
-    bounding_client_rect, GetBoundingClientRect, GetClientHeight, GetClientLeft, GetClientRects,
-    GetClientTop, GetClientWidth, GetOffsetHeight, GetOffsetLeft, GetOffsetParent, GetOffsetTop,
-    GetOffsetWidth, GetScrollHeight, GetScrollLeft, GetScrollTop, GetScrollWidth, ScrollIntoView,
+    bounding_client_rect, element_scroll_offset, GetBoundingClientRect, GetClientHeight,
+    GetClientLeft, GetClientRects, GetClientTop, GetClientWidth, GetOffsetHeight, GetOffsetLeft,
+    GetOffsetParent, GetOffsetTop, GetOffsetWidth, GetScrollHeight, GetScrollLeft, GetScrollTop,
+    GetScrollWidth, ScrollAxis, ScrollIntoView,
 };
 pub use markup::{
     serialize_inner_html, serialize_inner_html_with_options, serialize_node_to_string,

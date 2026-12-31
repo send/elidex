@@ -238,6 +238,12 @@ pub(super) fn native_window_scroll_to(
     // dictionary member holds the current offset on that axis (step 1.2/1.3),
     // not 0 — so `scrollTo({ top: 100 })` keeps `scrollX`.
     let (left, top) = parse_scroll_args(ctx, args)?;
+    request_scroll(ctx, left, top);
+    Ok(JsValue::Undefined)
+}
+
+/// CSSOM View §4 absolute scrolling, including requests from the root element.
+pub(super) fn request_scroll(ctx: &mut NativeContext<'_>, left: Option<f64>, top: Option<f64>) {
     let x = left.unwrap_or(ctx.vm.viewport.scroll_x);
     let y = top.unwrap_or(ctx.vm.viewport.scroll_y);
     // Normalize non-finite values to 0 (CSSOM-View step 3).
@@ -248,7 +254,6 @@ pub(super) fn native_window_scroll_to(
     // update above keeps `scrollX`/`scrollY` self-consistent for JS reads
     // until the shell clamps + echoes the applied value back.
     ctx.vm.viewport.pending_scroll = Some((ctx.vm.viewport.scroll_x, ctx.vm.viewport.scroll_y));
-    Ok(JsValue::Undefined)
 }
 
 pub(super) fn native_window_scroll_by(

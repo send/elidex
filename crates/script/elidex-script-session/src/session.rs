@@ -153,6 +153,12 @@ pub trait LayoutReader: std::fmt::Debug + Send + Sync {
         target: Entity,
     ) -> Result<Option<Vec<(Entity, elidex_plugin::ComputedStyle)>>, DomApiError>;
 
+    /// Publish current screen layout before reading a scroll range.
+    ///
+    /// # Errors
+    /// Returns the renderer's error if synchronous layout cannot proceed.
+    fn ensure_layout(&mut self, dom: &mut EcsDom, target: Entity) -> Result<(), DomApiError>;
+
     /// Before a read of boxes: publish a pass where [`Self::style_path`] has answered for an
     /// element that no pass has laid out.
     ///
@@ -221,7 +227,18 @@ impl SessionCore {
             .map_or(Ok(None), |reader| reader.style_path(dom, target))
     }
 
-    /// [`LayoutReader::refresh_boxes`]. Every member that reads a box calls it first.
+    /// [`LayoutReader::ensure_layout`]. Without a renderer use existing output.
+    ///
+    /// # Errors
+    /// Returns the renderer's error if synchronous layout cannot proceed.
+    pub fn ensure_layout(&mut self, dom: &mut EcsDom, target: Entity) -> Result<(), DomApiError> {
+        if let Some(reader) = self.layout_reader.as_mut() {
+            reader.ensure_layout(dom, target)?;
+        }
+        Ok(())
+    }
+
+    /// [`LayoutReader::refresh_boxes`] for reads of previously published boxes.
     ///
     /// # Errors
     /// Returns the renderer’s error if a required synchronous layout cannot proceed.
