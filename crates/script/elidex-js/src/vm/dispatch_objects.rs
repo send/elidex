@@ -501,7 +501,12 @@ impl VmInner {
             self.stack.push(JsValue::Boolean(true));
             Ok(())
         } else {
-            let pk = self.to_property_key(key)?;
+            // §13.5.1.2 step 4.e deletes from the object of step 4.c.
+            let pk = {
+                let mut scope = self.push_stack_scope();
+                scope.stack.push(JsValue::Object(id));
+                scope.to_property_key(key)?
+            };
             self.finish_delete(id, pk)
         }
     }

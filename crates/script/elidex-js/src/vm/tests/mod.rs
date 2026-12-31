@@ -79,6 +79,7 @@ mod tests_data_view;
 mod tests_dataset;
 mod tests_date_api;
 mod tests_define_properties;
+mod tests_delete_operator;
 mod tests_destructuring_assignment;
 mod tests_destructuring_declaration;
 mod tests_destructuring_order;
