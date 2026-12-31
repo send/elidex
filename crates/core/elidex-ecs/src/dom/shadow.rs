@@ -3,6 +3,7 @@
 use crate::components::{
     NodeKind, ShadowHost, ShadowRoot, ShadowRootMode, SlotAssignmentMode, TagType, TreeRelation,
 };
+use crate::dom::tree::SiblingIndex;
 use hecs::Entity;
 
 use super::EcsDom;
@@ -106,6 +107,22 @@ fn is_valid_shadow_host(tag: &str) -> bool {
     is_accepted_custom_element_name(tag) || VALID_SHADOW_HOST_TAGS.contains(&tag)
 }
 
+// InsertionFinished may unwind after the physical append but before the
+// host names the hidden child. From then on the stored count cannot be
+// used as the length of the exposed list until all links are verified.
+struct Attaching<'a> {
+    dom: &'a mut EcsDom,
+    registered: bool,
+}
+
+impl Drop for Attaching<'_> {
+    fn drop(&mut self) {
+        if !self.registered {
+            self.dom.sibling_index = SiblingIndex::WalkOnly;
+        }
+    }
+}
+
 impl EcsDom {
     /// Attach a shadow root to the given host element with default init.
     ///
@@ -178,17 +195,27 @@ impl EcsDom {
         );
         let shadow_root_entity = self.spawn_node(NodeKind::DocumentFragment, shadow_root, owner);
 
-        if !self.append_child(host, shadow_root_entity) {
-            self.despawn_with_link_revision(shadow_root_entity);
-            return Err(ShadowAttachError::InvalidEntity);
+        {
+            let mut guard = Attaching {
+                dom: self,
+                registered: false,
+            };
+            if !guard.dom.append_child(host, shadow_root_entity) {
+                guard.dom.despawn_with_link_revision(shadow_root_entity);
+                return Err(ShadowAttachError::InvalidEntity);
+            }
+            guard
+                .dom
+                .world
+                .insert_one(
+                    host,
+                    ShadowHost {
+                        shadow_root: shadow_root_entity,
+                    },
+                )
+                .map_err(|_| ShadowAttachError::InvalidEntity)?;
+            guard.registered = true;
         }
-
-        let _ = self.world.insert_one(
-            host,
-            ShadowHost {
-                shadow_root: shadow_root_entity,
-            },
-        );
 
         self.mark_projection_dirty(shadow_root_entity);
         Ok(shadow_root_entity)

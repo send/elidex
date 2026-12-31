@@ -154,6 +154,8 @@ pub struct EcsDom {
     versions: TreeVersions,
     last_dispatch_edit: u64,
     projection_recovery_pending: bool,
+    /// A broken physical chain can invalidate even a healthy tail's index.
+    sibling_index: tree::SiblingIndex,
     /// When set, [`rev_version`](Self::rev_version) marks its target with
     /// `DeferredTeardownVersion` instead of walking the ancestors. Scoped on by
     /// `TeardownWindow` so the per-node version bump (O(depth)) does not turn a
@@ -252,6 +254,7 @@ impl EcsDom {
             versions: TreeVersions::default(),
             last_dispatch_edit: 0,
             projection_recovery_pending: false,
+            sibling_index: tree::SiblingIndex::Endpoints,
             version_propagation_suppressed: false,
             focus_clear_suppressed: false,
             #[cfg(any(test, feature = "fixtures"))]

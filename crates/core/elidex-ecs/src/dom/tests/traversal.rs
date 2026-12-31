@@ -443,11 +443,11 @@ fn w4_uncapped_walk_terminates_on_cyclic_links() {
     assert!(dom.append_child(root, b));
     // Corrupt: a cyclic sibling chain (b → a) and a child link back to an
     // ancestor (a's first child is root).
-    dom.world_mut()
+    dom.topology_fixture()
         .get::<&mut TreeRelation>(b)
         .expect("relation")
         .next_sibling = Some(a);
-    dom.world_mut()
+    dom.topology_fixture()
         .get::<&mut TreeRelation>(a)
         .expect("relation")
         .first_child = Some(root);

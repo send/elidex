@@ -304,10 +304,10 @@ impl EcsDom {
             self.update_rel(entity, |rel| {
                 rel.first_child = None;
                 rel.last_child = None;
-                rel.exposed_child_count = 0;
                 rel.child_element_count = 0;
                 rel.update_element_ends(None);
             });
+            self.change_child_count(entity, crate::components::ChildCountChange::Clear);
             self.rev_version(entity);
         }
     }
