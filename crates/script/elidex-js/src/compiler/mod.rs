@@ -20,6 +20,8 @@ mod expr_object;
 mod expr_ops;
 pub mod function;
 mod legacy;
+#[cfg(test)]
+mod module_tests;
 mod pattern_node;
 pub mod resolve;
 mod stmt;

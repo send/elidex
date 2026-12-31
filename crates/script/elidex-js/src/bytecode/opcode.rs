@@ -424,7 +424,10 @@ pub enum Op {
     DynamicImport,
     /// No-op in production.
     Debugger,
-    /// Operand: u16 (module binding index). `[ -- value]`
+    /// Operand: u16 (position in the module's slots). `[ -- value]`
+    /// GetBindingValue of a module environment (ECMA-262 §9.1.1.5.1).  There
+    /// is no module environment yet, so it and the two other instructions on
+    /// a slot are an internal error.
     GetModuleVar,
     /// Operand: u32 (jump table constant index). `[discriminant -- ]`
     SwitchJump,
@@ -481,6 +484,12 @@ pub enum Op {
     /// Operand: u32 (constant index, the private name). `[object brand value
     /// setter -- value]`  PrivateSet of an accessor (ECMA-262 §7.3.31).
     SetPrivateAccessor,
+    /// Operand: u16 (position in the module's slots). `[value -- value]`
+    /// SetMutableBinding (ECMA-262 §9.1.1.1.5) of a module slot, strict.
+    SetModuleVar,
+    /// Operand: u16 (position in the module's slots). `[value -- value]`
+    /// InitializeBinding (ECMA-262 §9.1.1.1.4) of a module slot.
+    InitModuleVar,
     /// Operands: u32 (constant index for name), u32 (inline cache slot).
     /// `[reference value -- value]`  PutValue (ECMA-262 §6.2.5.6) through what
     /// `ResolveGlobal` answered, for a reference that is not strict. An
@@ -509,7 +518,7 @@ const _: () = assert!(Op::LegacySetGlobalRef as u8 == Op::LAST_CORE as u8 + 1);
 
 impl Op {
     /// The core instruction with the largest number, named here for every build.
-    const LAST_CORE: Self = Self::SetPrivateAccessor;
+    const LAST_CORE: Self = Self::InitModuleVar;
     /// The instruction with the largest number.
     #[cfg(all(feature = "engine", feature = "compat-webapi"))]
     const LAST: Self = Self::LegacySetGlobalRef;
@@ -718,7 +727,9 @@ impl Op {
             | Self::AddPrivateBrand
             | Self::CheckPrivateBrand
             | Self::CheckPrivateBrandRef
-            | Self::SetPrivateAccessor => ThisEnvRead::No,
+            | Self::SetPrivateAccessor
+            | Self::SetModuleVar
+            | Self::InitModuleVar => ThisEnvRead::No,
             #[cfg(all(feature = "engine", feature = "compat-webapi"))]
             Self::LegacySetGlobalRef => ThisEnvRead::No,
         }
@@ -854,6 +865,8 @@ impl Op {
             | Self::GetUpvalue
             | Self::SetUpvalue
             | Self::GetModuleVar
+            | Self::SetModuleVar
+            | Self::InitModuleVar
             | Self::SetInstanceElements
             | Self::CloseLocal
             | Self::FreshLocal => 2,
