@@ -579,6 +579,7 @@ fn a_reordered_line_skips_the_logical_background_only_on_that_line() {
         .into_iter()
         .enumerate()
         .map(|(fragment, words)| InlineFlowLine {
+            inline_end: 40.,
             boxes: vec![InlineBoxStart {
                 element: mark,
                 rect: Rect::new(0., 0., 40., 20.),
