@@ -159,3 +159,34 @@ fn wrapped_fragments_use_content_height_until_they_fit_on_one_line() {
     assert!(dom.world().get::<&InlineClientRects>(span).is_err());
     near(rect(&dom, span).size.height, 10.);
 }
+
+#[test]
+fn box_starts_follow_the_elements_own_fragments_in_logical_order() {
+    let (mut dom, p) = page(style());
+    let first = element(&mut dom, p, style(), "AB AB");
+    let second = element(&mut dom, p, style(), "AB");
+    layout(&mut dom, p, 16.);
+    {
+        let flow = dom.world().get::<&InlineFlow>(first).unwrap();
+        assert!(!flow.fragments[0].lines[0].boxes.spilled());
+        let starts: Vec<_> = flow.fragments[0]
+            .lines
+            .iter()
+            .flat_map(|line| line.boxes.iter().map(|b| (b.element, b.fragment)))
+            .collect();
+        let count = dom.output::<InlineClientRects>(first).unwrap().0.len();
+        assert!(count > 1);
+        assert_eq!(starts.len(), count + 1);
+        for (index, start) in starts[..count].iter().enumerate() {
+            assert_eq!(*start, (first, index));
+        }
+        assert_eq!(starts[count], (second, 0));
+    }
+    layout(&mut dom, p, 200.);
+    let flow = dom.world().get::<&InlineFlow>(first).unwrap();
+    let line = &flow.fragments[0].lines[0];
+    assert_eq!(line.boxes.len(), 2);
+    assert_eq!(line.boxes[0].before_run, 0);
+    assert_eq!(line.boxes[1].before_run, line.runs.len() - 1);
+    assert!(line.boxes.iter().all(|start| start.fragment == 0));
+}

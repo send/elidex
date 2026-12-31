@@ -206,6 +206,7 @@ the per-page `LayoutBox` path "until paged×multicol store unification" — so C
 | `builder/walk.rs` list marker | get<&LayoutBox> → `.content` | the item without fragments to paint; a broken item has its marker beside its first fragment | N=1 only | pending-migration | C-3e |
 | `builder/paint/mod.rs:789-792` `find_nearest_layout_box` | fn→`Option<LayoutBox>`, get<&LayoutBox> | inline-text anchor (seed 5) | **selection problem, no store signal** — `box_fragments(ancestor)` yields N; nothing maps an inline run to its column (I-lines) | pending-migration | C-3e |
 | `builder/transform.rs:19` `element_transform` | helper-param `&LayoutBox` → `.border_box()` | computes the PushTransform basis | render is the transform *producer*; reads pre-transform (correct) | pending-migration | C-3e |
+| `builder/paint/inline_box.rs` `paint` | imports and constructs a local `LayoutBox` | passes the current inline content rect to background painting | one rect from the current flow fragment and line, no ECS box lookup | pending-migration | C-3e |
 | `builder/paint/mod.rs` `emit_background` | helper-param `&dyn BoxModel` | forwards to color clip and layers | | pending-migration | C-3e |
 | `builder/paint/mod.rs` `clip_box` | helper-param `&dyn BoxModel` | border, padding and content boxes and insets | | pending-migration | C-3e |
 | `builder/paint/mod.rs` `emit_bg_layer` | helper-param `&dyn BoxModel` | forwards to layer geometry | | pending-migration | C-3e |
@@ -265,6 +266,7 @@ writes; see plan §2 for what it does and does not bound.
 |---|---|---|
 | `&mut LayoutBox` read-modify-write (**via `EcsDom::output_mut`**) | `block/children/shift.rs:164` (probe-lag shift, I-phase fact 1), `inline/mod.rs:705` (atomic reposition), `layout/mod.rs:157` (layout_generation stamp), `positioned/mod.rs:101` (`apply_relative_offset` param) | producer |
 | multicol committer read (feeds store) | `multicol/fill.rs:76` (`snapshot_box` get<&LayoutBox>) + `:77` `BoxFragment::from`, `multicol/fill.rs:421` (monolithic block extent) | producer |
+| in-layout presence check | `inline/pack/boxes.rs` `fit_continuations` checks `output::<LayoutBox>` for a box begun in an earlier fragment before fitting the continuation to the owner font | producer |
 | in-layout presence check | `inline/pack/boxes.rs:62` (`get<&LayoutBox>.is_ok()` — "skip if already laid"; since the table track boxes PR only for an element with content in an earlier fragment) | producer |
 | table tracks and cells | `elidex-layout-table/src/tracks.rs` (construction + `EcsDom::put_output` / `take_output`), `src/cell_box.rs` (extends the box a cell was given) | producer |
 | in-layout derived-value helper (LOCAL box) | `table/helpers.rs` `layout_caption` (the margin box of the caption), `table/lib.rs` `cell_baseline` and `cell_edges`, `table/cell_box.rs` `block_extent` and `block_edges` (local cell returned by child layout, before row fill) | producer |

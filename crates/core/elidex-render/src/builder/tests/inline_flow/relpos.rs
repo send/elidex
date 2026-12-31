@@ -65,6 +65,7 @@ fn consumes_relpos_inline_subflow_with_gap() {
             0,
             vec![InlineFlowLine {
                 inline_end: 0.,
+                boxes: elidex_ecs::InlineBoxStarts::new(),
                 block_start: 0.0,
                 block_size: 20.0,
                 justify_word_spacing: 0.0,
@@ -91,6 +92,7 @@ fn consumes_relpos_inline_subflow_with_gap() {
             0,
             vec![InlineFlowLine {
                 inline_end: 0.,
+                boxes: elidex_ecs::InlineBoxStarts::new(),
                 block_start: 0.0,
                 block_size: 20.0,
                 justify_word_spacing: 0.0,
