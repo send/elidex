@@ -362,7 +362,7 @@ The VM has no table of internal methods, so each of the eleven is met where its 
 | Internal method | Answer | Paths that must have the arm |
 |---|---|---|
 | [[Get]] | the binding's value; ReferenceError if not initialised; a symbol is ordinary | named reads (`walk_property` in `vm/ops_property.rs`, which also serves a namespace found on a prototype chain); computed reads (`get_element`, `lookup_element` in `vm/ops_element.rs`); no inline cache entry |
-| [[HasProperty]] | true for an export, initialised or not | `op_in` and the same walk |
+| [[HasProperty]] | true for an export, initialised or not | `op_in`, with a walk of its own that asks for presence and reads no value |
 | [[Set]] | false | `ordinary_set_with_throw` (`vm/ops_property.rs`), `set_element`; also as a prototype of the receiver |
 | [[Delete]] | false for an export, true for any other string | `try_delete_property` |
 | [[GetOwnProperty]] | { value, W, E, ¬C }; throws if not initialised | `own_property` and the descriptor natives (`vm/natives_object/descriptor.rs`), `hasOwnProperty`, `propertyIsEnumerable`, object spread, `Object.assign`, `JSON.stringify` |
@@ -371,15 +371,15 @@ The VM has no table of internal methods, so each of the eleven is met where its 
 | [[GetPrototypeOf]] | null | the object's prototype field, set once |
 | [[SetPrototypeOf]] | true for null, false otherwise | `native_object_set_prototype_of` |
 | [[IsExtensible]] | false | the object's flag, set once |
-| [[PreventExtensions]] | true | `prevent_extensions` (`vm/natives_object/integrity.rs`). `Object.seal` and `Object.freeze` read the storage there (`collect_keys`), which has no export: a namespace goes through [[OwnPropertyKeys]], [[GetOwnProperty]] and [[DefineOwnProperty]] instead. With every binding initialised, `seal` succeeds and `freeze` of a namespace with an export is a TypeError. While one is not, both are a ReferenceError (§7.3.15 steps 4 and 5, §10.4.6.6 step 2, §10.4.6.5) |
+| [[PreventExtensions]] | true | `prevent_extensions` (`vm/natives_object/integrity.rs`). `Object.seal` and `Object.freeze` read the storage there (`collect_keys`), which has no export: a namespace goes through [[OwnPropertyKeys]], [[GetOwnProperty]] and [[DefineOwnProperty]] instead. With every binding initialised, `seal` succeeds and `freeze` of a namespace with an export is a TypeError. While one is not, `seal` is a ReferenceError; `freeze` stops at the first name in code unit order: a TypeError if it has a value, a ReferenceError if not (§7.3.15 steps 4 and 5, §10.4.6.6 step 2, §10.4.6.5) |
 
 `has_plain_own_properties` of `ObjectKind` is false for the kind, so no fast path reads its storage as the whole answer.
-The VM already has kinds whose names are not in their storage (`has_virtual_names`); M1c's plan says whether the
-namespace joins that hook or gets a core one beside it, and lists every caller of each path with a cell for each row. The
-hook it chooses must also serve `Proxy` (slice plan, row 10b), so that there is one mechanism for objects with their own
-internal methods.
+The VM already has kinds whose names are not in their storage (`has_virtual_names`). The namespace joins them, and all
+questions to such an object go through one file, `vm/virtual_own.rs` (NEW), which will also serve `Proxy` (slice plan, row
+10b). `docs/plans/2026-12-vm-es-modules-m1c-namespace.md` has the census of the paths; it adds the global
+object's record, writes below a namespace and the visibility of a collection's names to this table.
 
-`import.meta` (same PR): `Op::ImportMeta` reads the frame's module, creates the object once with a null prototype, asks
+`import.meta` (M1c-3): `Op::ImportMeta` reads the frame's module, creates the object once with a null prototype, asks
 the loader's `import_meta_properties` (NEW) for its properties, and keeps it in the record (§13.3.12.1 steps 3 to 6).
 
 ### §4.7 The loader trait and both outcomes (M1b)
@@ -566,7 +566,7 @@ A resource limit of the compiler stays a limit and is not turned into a SyntaxEr
 | **M1a-1** what is refused | the early errors of §16.2.1.1, §16.2.2.1 and §16.2.3.1; the parser's Module defects, with the 44 Script rows that share their sites; one reading of `async(`; HasTLA from the parser | M0, private names PR 2 | 260 | none from modules | yes, one plan for both: scope analysis × lowering × early errors |
 | **M1a-2** what a module compiles to | §4.3 and the compile side of §4.4: `compile_module`, both functions, `ModuleDeclarations` with its unique requests and names, every root binding as `VarLocation::Module`, the three ops emitted, `*default*`. Tests read tables and bytecode | M1a-1 | 650 | none | the same plan |
 | **M1b** records and the graph | §4.2, the run side of §4.4, §4.5, §4.7, §4.9, §4.10: `vm/module/`, `ModuleLoader`, load, link, InitializeEnvironment, ResolveExport, synchronous evaluation, the kept error, cycles, record marking, module rows in the script table, the form of each walk (§4.2), the refusals of §4.11 for `await` and namespaces. Two PRs with one plan (`2026-12-vm-es-modules-m1b-records.md`): **M1b-1** records and loading, **M1b-2** environment, link and evaluation | M1a | 660 + 950 | none | yes: status × bindings × roots × loader answers |
-| **M1c** namespace object, `import.meta` | §4.6: the kind, GetExportedNames, the eleven internal methods at every path, `Object.seal` and `freeze` through them, namespace imports and `export * as`, `Op::ImportMeta` | M1b | 600 | none | yes: internal methods × property paths × not-initialised state |
+| **M1c** namespace object, `import.meta` | §4.6: the kind, GetExportedNames, the eleven internal methods at every path, `Object.seal` and `freeze` through them, namespace imports and `export * as`, `Op::ImportMeta`. Three PRs (`docs/plans/2026-12-vm-es-modules-m1c-namespace.md`): the seam for objects with names outside their storage; the namespace; `import.meta` | M1b | 880 | none | yes: internal methods × property paths × not-initialised state |
 | **M2a** module scripts in the host | §4.8 without the element: specifier resolution, `SettingsOwner`, `ModuleScript`, `ModuleMap`, `ModuleFetches`, `GraphLoad`, `ModuleEngine`, the host hook, base URL and options of a module's row, fetch a single module script through S's seam, fetch the descendants and link, run a module script, `import.meta.url` and `resolve`, the release at the end of the document, how limits are treated (§4.2). Nothing on a page reaches it until M3; tests drive it with scripted answers | M1c, S4a (landed), the network prerequisites of module requests | 1,100 | none | yes: map × fetch × owner × errors |
 | **M3** `import()` | EvaluateImportCall in full, ContinueDynamicImport, the capability payload, script and realm referrers; base URL and options for every classic script, as required fields up to `run_classic` (the table of §4.8) | M2a; S4a (landed), whose options it carries on | 600 | a classic script that calls `import()` gets the module | yes: referrer × payload × promise order |
 | **M4** top-level `await` | the body as an asynchronous block, ExecuteAsyncModule, the fulfilled and rejected steps, GatherAvailableAncestors, the order number; top-level `for await` | M1b-2 | 700 | a module that awaits at its top runs (reached by `import()` once M3 is there) | yes: status × order × promise jobs |
@@ -637,7 +637,7 @@ All module tests of M1 use the in-memory loader. A cell is red at its PR's base 
 | T15 | `this` at the top of a module; in an arrow there | `undefined` | M1b | I8 |
 | T16 | ten thousand modules: in a chain of imports; in a chain of `export * from`; in a chain of `export { x } from`; then a collection. The answers come at once | each links and evaluates, or ends in the resource-limit error if its walk stands under the check; after the error the VM runs other code. The collection always ends | M1b | I6 |
 | T17 | for a namespace `ns`: `Object.keys`, `in`, `delete`, assignment, `Object.defineProperty` with each field, `Object.getOwnPropertyDescriptor` before and after initialisation, `Object.setPrototypeOf(ns, null)` and with an object, spread, `for-in`, `Object.create(ns).x` | the table of §4.6, one assertion per row and path | M1c | I1 × I5 |
-| T17b | `Object.seal`, `Object.freeze`, `Object.isSealed`, `Object.isFrozen` of a namespace, before a `let` of the module is initialised and after | before: a ReferenceError from each. After: succeeds, TypeError, true, false | M1c | I1 × I5 |
+| T17b | `Object.seal`, `Object.freeze`, `Object.isSealed`, `Object.isFrozen` of a namespace, before a `let` of the module is initialised and after | before: `seal` and `isSealed` a ReferenceError; `freeze` and `isFrozen` by the first name in code unit order, a ReferenceError if it has no value, else a TypeError and false. After: succeeds, TypeError, true, false | M1c | I1 × I5 |
 | T18 | `import.meta` twice in one module, and in two modules | the same object; different objects; prototype null | M1c | I9 |
 | T19 | two request URLs that redirect to one URL; one URL imported under two specifiers | two records; one | M2a | I2 × I7 |
 | T20 | a module at a redirected URL imports `./x.js` | resolved against the final URL | M2a | I7 |
@@ -719,8 +719,8 @@ on, a classic script that calls it gets the module.
 | `vm/dispatch.rs` | 1,047 | M0 and M1: arms of one call each | no split first: the opcode match is a flat case table |
 | `vm/mod.rs` | 2,759 | M1b: one field | no seam for a field; `#11-vm-inner-substruct-decomposition` owns the split |
 | `vm/gc/collect.rs` | 1,603 | M1b: root entries. Record marking goes in a new file | no split first for a root entry |
-| `vm/object_kind.rs` | 1,658 | M1c: one variant | M1c's plan reads the file and decides; not read here |
-| `vm/coerce.rs` | 1,019 | M1c, if `find_inherited_property` needs the arm | the same |
+| `vm/object_kind.rs` | 1,658 | M1c: one variant | no split: one enum, a flat list of kinds |
+| `vm/coerce.rs` | 1,019 | M1c: `find_inherited_property` | split first: the walk over prototypes goes to `vm/property_lookup.rs` |
 
 Near the limit, so new code goes in new files: `compiler/function.rs` (981; `compile_module` goes in `compiler/module.rs`
 (NEW)), `vm/gc/trace.rs` (1,000 at `1a5d75437`; split before M1b-2), `crates/shell/elidex-navigation/src/loader.rs` (930), `crates/shell/elidex-shell/src/pipeline.rs` (904).
@@ -786,7 +786,6 @@ tells the host of every element (§4.9, case 2).
 ## §10. Not checked
 
 - No test, probe or benchmark was run. Every "today" is by reading.
-- The census of §4.6's paths is the list of files read, not of every caller. M1c's plan makes it.
 - S4b and S5 are not on main, so the *in order* list and the parser's lists that M2b uses are S's plan, not code.
 - That the parser refuses source phase imports and `import defer` was inferred from `parse_import_declaration`, not tried.
 - The test262 and WPT directory and feature names of §6 are from memory; neither suite is in the tree.
