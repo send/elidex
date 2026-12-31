@@ -229,6 +229,7 @@ fn invoke_void_handler(
     entity: Entity,
     args: &[JsValue],
 ) {
+    caller.data_mut().before_mutation();
     invoke_handler(caller, handler_name, entity, args);
 }
 

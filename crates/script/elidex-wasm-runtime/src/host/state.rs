@@ -152,19 +152,39 @@ impl HostState {
         }
     }
 
-    /// Match while the ancestry of this operation is still current.
+    /// Run an effect with the bound observer registry.
     #[allow(unsafe_code)]
-    pub(crate) fn match_effects(&mut self) {
+    fn with_effects(
+        &mut self,
+        f: impl FnOnce(
+            &mut SessionCore,
+            &mut EcsDom,
+            &mut dyn elidex_script_session::DomOperationEffects,
+        ),
+    ) {
         if let Some(mut effects) = self.effects {
             self.with(|session, dom| {
                 // SAFETY: UnbindGuard borrows the sink exclusively alongside
                 // session and dom, and clears its pointer on every exit.
                 let sink = unsafe { effects.as_mut() };
-                for record in &session.take_notify_records() {
-                    sink.match_record(dom, record);
-                }
+                f(session, dom, sink);
             });
         }
+    }
+
+    /// A later import can move the target to a different observed subtree.
+    pub(crate) fn before_mutation(&mut self) {
+        self.with_effects(|session, dom, sink| {
+            session.finish_replacement(dom, sink);
+        });
+    }
+
+    pub(crate) fn match_effects(&mut self) {
+        self.with_effects(|session, dom, sink| {
+            for record in &session.take_notify_records() {
+                session.commit_record(dom, sink, record);
+            }
+        });
     }
 
     /// Returns the document root entity.

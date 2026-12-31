@@ -39,6 +39,7 @@ fn guest_mutation_then(body: &str, script: &str, after: Option<&str>) -> JsValue
         r#"(module
         (import "elidex" "get_document" (func $doc (result i64)))
         (import "elidex" "query_selector" (func $find (param i64 i32 i32) (result i64)))
+        (import "elidex" "set_text_content" (func $text (param i64 i32 i32)))
         (import "elidex" "set_attribute" (func $set (param i64 i32 i32 i32 i32)))
         (import "elidex" "append_child" (func $append (param i64 i64)))
         (memory (export "memory") 1)
@@ -172,5 +173,52 @@ fn start_records_are_scheduled_on_return() {
         assert_eq!(eval_bool(&mut vm, "trapped"), !end.is_empty());
         assert_eq!(eval_string(&mut vm, "log"), "PMQ");
         vm.unbind();
+    }
+}
+
+#[test]
+fn replacement_is_matched_before_a_guest_moves_its_target() {
+    for end in ["", "unreachable"] {
+        for between in [
+            "",
+            "(call $set (local.get $node) (i32.const 5) (i32.const 1) (i32.const 7) (i32.const 1))",
+        ] {
+            let result = guest_mutation(
+                &format!(
+                    r"
+                (call $text (local.get $node) (i32.const 6) (i32.const 1))
+                {between}
+                (call $append (call $find (call $doc) (i32.const 4) (i32.const 1)) (local.get $node))
+                {end}
+            "
+                ),
+                r"
+                mo.observe(dest, {subtree:true, attributes:true, childList:true});
+                var direct = new MutationObserver(function(){});
+                direct.observe(node, {childList:true});
+                try { run(); } catch (_) {}
+                var r = mo.takeRecords();
+                r.length === 1 && r[0].target === dest && r[0].addedNodes[0] === node &&
+                    direct.takeRecords().length === 1
+            ",
+            );
+            assert_eq!(result, JsValue::Boolean(true), "{between} {end}");
+        }
+    }
+}
+
+#[test]
+fn a_final_replacement_is_published_even_on_a_trap() {
+    for end in ["", "unreachable"] {
+        let result = guest_mutation(
+            &format!("(call $text (local.get $node) (i32.const 6) (i32.const 1)) {end}"),
+            r"
+                mo.observe(node, {childList:true});
+                try { run(); } catch (_) {}
+                var r = mo.takeRecords();
+                r.length === 1 && r[0].target === node && r[0].addedNodes[0] === node.firstChild
+            ",
+        );
+        assert_eq!(result, JsValue::Boolean(true), "{end}");
     }
 }

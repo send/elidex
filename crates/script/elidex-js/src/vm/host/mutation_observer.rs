@@ -569,13 +569,12 @@ impl VmInner {
     /// Whether the record needs the microtask of DOM §4.3: an observer is
     /// interested, or a transient observer has to be removed.
     fn notify_one(&mut self, record: &elidex_script_session::MutationRecord) -> bool {
-        use elidex_script_session::DomOperationEffects;
-        let host = self
-            .host_data
+        self.host_data
             .as_deref_mut()
-            .expect("HostData required when bound");
-        let (dom, observers) = host.split_dom_mut_and_observers();
-        observers.match_record(dom, record)
+            .expect("bound host")
+            .with_session_dom_and_observers(|session, dom, observers| {
+                session.commit_record(dom, observers, record)
+            })
     }
 }
 

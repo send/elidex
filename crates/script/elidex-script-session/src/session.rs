@@ -1,6 +1,10 @@
 //! Core session state coordinating identity mapping and mutation buffering.
 
 use std::collections::HashMap;
+use std::sync::{
+    atomic::{AtomicU64, Ordering},
+    Arc,
+};
 
 use elidex_css::Stylesheet;
 use elidex_ecs::{EcsDom, Entity};
@@ -14,7 +18,10 @@ use crate::types::{ComponentKind, DomApiError, JsObjectRef};
 /// A Wasm host that permits JS reentry (#11-wasm-user-import-host-fn-builder)
 /// must schedule pending observer and slot notifications before reentering JS.
 pub trait DomOperationEffects {
-    /// DOM §4.3.2. Return whether delivery or transient cleanup is needed.
+    /// DOM §4.2.3 remove step 15, even when observer notification is suppressed.
+    fn follow_removals(&mut self, dom: &mut EcsDom, record: &MutationRecord) -> bool;
+
+    /// DOM §4.3.2. Return whether delivery is needed.
     fn match_record(&mut self, dom: &mut EcsDom, record: &MutationRecord) -> bool;
 }
 
@@ -112,6 +119,8 @@ pub struct SessionCore {
     /// `EcsDom` chokepoint, so they preserve read-your-writes. The VM drains
     /// this once per bridge op (`invoke_dom_api`) into `queue_mutation_record`.
     notify_records: Vec<MutationRecord>,
+    operation_sequence: Option<Arc<AtomicU64>>,
+    replacement: Option<(u64, MutationRecord)>,
     event_queue: EventQueue,
     /// Per-`<style>` parsed-stylesheet cache for CSSOM rule-list APIs.
     pub cssom_sheets: HashMap<Entity, CssomSheetState>,
@@ -263,6 +272,49 @@ impl SessionCore {
         dom.slot_assign(slot, nodes)
     }
 
+    /// Share the native exit boundary with reactions and inserted scripts.
+    /// A record cannot cross a binding change.
+    pub fn set_operation_sequence(&mut self, sequence: Option<Arc<AtomicU64>>) {
+        self.operation_sequence = sequence;
+        self.replacement = None;
+    }
+
+    /// Detach this operation's record before running any reentrant script.
+    pub fn take_replacement(&mut self, mark: u64) -> Option<MutationRecord> {
+        self.replacement
+            .take_if(|(stamp, _)| *stamp >= mark)
+            .map(|(_, record)| record)
+    }
+
+    /// Match the last replacement before the next operation can change its ancestry.
+    pub fn finish_replacement(
+        &mut self,
+        dom: &mut EcsDom,
+        sink: &mut dyn DomOperationEffects,
+    ) -> bool {
+        self.take_replacement(0)
+            .is_some_and(|record| sink.match_record(dom, &record))
+    }
+
+    /// Commit in operation order. Only the final replacement can still be
+    /// waiting for scripts when control returns to the native exit.
+    pub fn commit_record(
+        &mut self,
+        dom: &mut EcsDom,
+        sink: &mut dyn DomOperationEffects,
+        record: &MutationRecord,
+    ) -> bool {
+        let mut pending = self.finish_replacement(dom, sink);
+        pending |= sink.follow_removals(dom, record);
+        if record.after_insertion {
+            if let Some(sequence) = &self.operation_sequence {
+                self.replacement = Some((sequence.fetch_add(1, Ordering::Relaxed), record.clone()));
+                return pending;
+            }
+        }
+        sink.match_record(dom, record) || pending
+    }
+
     /// Create a new session with empty identity map and mutation buffer.
     pub fn new() -> Self {
         Self {
@@ -270,6 +322,8 @@ impl SessionCore {
             identity: IdentityMap::new(),
             pending: Vec::new(),
             notify_records: Vec::new(),
+            operation_sequence: None,
+            replacement: None,
             event_queue: EventQueue::new(),
             cssom_sheets: HashMap::new(),
             cssom_next_rule_id: 0,
