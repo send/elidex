@@ -40,13 +40,13 @@ pub use elidex_form_core::util;
 pub use elidex_form_core::{
     apply_step, button_type_keyword, checked_radio_group_members, clipboard_copy, clipboard_cut,
     clipboard_paste, delete_selection, extend_selection, find_radio_group_scoped,
-    first_legend_child, form_control_key_input_action, is_checked,
-    is_constraint_validation_candidate, is_fieldset_disabled, is_in_first_legend, is_indeterminate,
-    is_submit_button, parse_nonnegative_integer, parse_positive_with_fallback,
-    reflected_nonnegative, resolve_form_owner, resolve_input_list, sanitize_for_type_change,
-    select_all, validate_control, BoxTree, FormControlKind, FormControlState, KeyAction,
-    SelectOption, SelectionDirection, SetRangeTextError, StepError, ValidityState, ValueMode,
-    ValueSetAction, MAX_PATTERN_LENGTH,
+    first_legend_child, form_control_key_input_action, has_datalist_ancestor, is_checked,
+    is_constraint_validation_candidate, is_effectively_disabled, is_fieldset_disabled,
+    is_in_first_legend, is_indeterminate, is_submit_button, parse_nonnegative_integer,
+    parse_positive_with_fallback, reflected_nonnegative, resolve_form_owner, resolve_input_list,
+    sanitize_for_type_change, select_all, validate_control, BoxTree, FormControlKind,
+    FormControlState, KeyAction, SelectOption, SelectionDirection, SetRangeTextError, StepError,
+    ValidityState, ValueMode, ValueSetAction, MAX_PATTERN_LENGTH,
 };
 
 pub use checkedness::{

@@ -1,5 +1,5 @@
-//! Fieldset disabled detection — legend lookup + disabled-ancestry pull
-//! predicate (HTML §4.10.19.5).
+//! Disabledness of a form control, with that of its fieldsets — legend lookup +
+//! disabled-ancestry pull predicates (HTML §4.10.19.5).
 //!
 //! Pure read-only derivations (no `&mut EcsDom`). The push-propagation
 //! system (`propagate_fieldset_disabled` / `disable_descendants`) lives in
@@ -31,6 +31,18 @@ pub fn is_in_first_legend(dom: &EcsDom, entity: Entity, first_legend: Entity) ->
         current = dom.get_parent(e);
     }
     false
+}
+
+/// Whether a form control is disabled (HTML §4.10.19.5): by its own `disabled`
+/// attribute, which counts on a button, input, select or textarea, or by a
+/// fieldset. Reads the attributes and the tree as they are now.
+#[must_use]
+pub fn is_effectively_disabled(dom: &EcsDom, control: Entity) -> bool {
+    let own = dom.has_attribute(control, "disabled")
+        && ["button", "input", "select", "textarea"]
+            .iter()
+            .any(|name| dom.matches_element_name(control, ElementNameQuery::Html(name)));
+    own || is_fieldset_disabled(control, dom)
 }
 
 /// Check if an entity is inside a disabled `<fieldset>` ancestor.
