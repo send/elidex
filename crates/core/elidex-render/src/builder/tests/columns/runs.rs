@@ -78,7 +78,7 @@ fn span_lines(x: u16, rows: &[u16]) -> String {
     lines
 }
 
-// #11-inline-fragments-stop-at-first-column: only the second column still hits P.
+// Both columns must hit the painted span.
 // Include the grid and paragraph probes, then the four corners of each S background.
 fn check_split_span(
     pages: &mut Differences,
@@ -97,11 +97,10 @@ fn check_split_span(
             points.extend([(x + 0.6, y + dy), (x + 9.4, y + dy)]);
         }
     }
-    let expected: Vec<_> = points
-        .into_iter()
-        .map(|(x, y)| format!("at {x:.1},{y:.1}: hit P, painted S"))
-        .collect();
-    assert_eq!(page.wrong_hits(&painted), expected, "{name}");
+    for (x, y) in points {
+        assert_eq!(page.hit(x, y), "S", "{name} at {x},{y}");
+    }
+    pages.check(name, &page.wrong_hits(&painted), &[]);
 }
 
 /// What is in a line, and what is on another layer than the lines.
@@ -758,4 +757,241 @@ fn inline_slice_continues_across_columns() {
     );
     assert_eq!(parts.len(), 2);
     assert_eq!([parts[0].2, parts[1].2], [LEFT_CORNERS, RIGHT_CORNERS]);
+}
+
+#[test]
+fn a_link_sized_inline_uses_each_retained_column_and_skips_the_gap() {
+    let columns = "columns:2;column-gap:20px;width:220px;height:20px;column-fill:auto";
+    let page = Page::laid_out(
+        columns,
+        p("orphans:1;widows:1", span("S", "", text("1111\n111111"))),
+    );
+    let owner = page.named("S");
+    let rects = page.dom.inline_rects(owner, None).unwrap();
+    assert_eq!(
+        rects,
+        vec![Rect::new(0., 0., 40., 20.), Rect::new(120., 0., 60., 20.)]
+    );
+    assert_eq!(rects[0].union(&rects[1]), Rect::new(0., 0., 180., 20.));
+    for x in [20., 150.] {
+        assert_eq!(page.hit(x, 10.), "S");
+    }
+    for x in [80., 110.] {
+        assert_ne!(page.hit(x, 10.), "S");
+    }
+    assert!(page.wrong_hits(&page.paint()).is_empty());
+}
+
+#[test]
+fn a_discarded_leading_blank_column_has_no_persisted_piece_yet() {
+    // C-3 restores main's leading zero-width getClientRects entry and
+    // offsetLeft = 0. C-1 has only the second column's retained line.
+    let page = Page::laid_out(
+        "columns:2;column-gap:20px;width:220px;height:20px;column-fill:auto",
+        p("orphans:1;widows:1", span("S", "", text("\n1"))),
+    );
+    let rects = page.dom.inline_rects(page.named("S"), None).unwrap();
+    assert_eq!(rects, vec![Rect::new(120., 0., 10., 20.)]);
+}
+
+#[test]
+fn rebalancing_and_reflow_replace_three_columns_without_a_stale_hit() {
+    let mut page = Page::laid_out(
+        "columns:3;column-gap:20px;width:340px;height:20px;column-fill:auto",
+        p("orphans:1;widows:1", span("S", "", text("11\n111\n1111"))),
+    );
+    let owner = page.named("S");
+    for fill in ["balance", "auto"] {
+        page.restyle(
+            "M",
+            &format!("columns:3;column-gap:20px;width:340px;height:20px;column-fill:{fill}"),
+        );
+        page.lay_out();
+        let rects = page.dom.inline_rects(owner, None).unwrap();
+        assert_eq!(
+            rects,
+            vec![
+                Rect::new(0., 0., 20., 20.),
+                Rect::new(120., 0., 30., 20.),
+                Rect::new(240., 0., 40., 20.)
+            ]
+        );
+        for x in [5., 125., 245.] {
+            assert_eq!(page.hit(x, 10.), "S");
+        }
+        for x in [110., 230.] {
+            assert_ne!(page.hit(x, 10.), "S");
+        }
+        page.restyle("M", "width:340px");
+        page.lay_out();
+        assert_ne!(page.hit(245., 10.), "S");
+        assert_eq!(page.hit(5., 50.), "S");
+        assert_eq!(
+            page.dom.inline_rects(owner, None).unwrap()[2],
+            Rect::new(0., 40., 40., 20.)
+        );
+    }
+}
+
+/// Regression guards that also hold before the retained-piece reader.
+#[test]
+fn an_inline_collected_block_keeps_its_own_transform() {
+    for css in ["width:400px", &filled(2)] {
+        let moved = div(
+            "D",
+            "position:relative;transform:translateX(5px)",
+            text("123"),
+        );
+        let content = [span("S", "", moved), text("\n"), lines(7)].concat();
+        let page = Page::laid_out(css, p("overflow:hidden;opacity:0.5", content));
+        assert_ne!(page.hit(2., 10.), "D");
+        assert_eq!(page.hit(7., 10.), "D");
+        assert_eq!(page.hit(32., 10.), "D");
+        assert_ne!(page.hit(37., 10.), "D");
+    }
+}
+
+#[test]
+fn a_short_second_line_scales_about_the_full_box_center() {
+    let child = div(
+        "D",
+        "position:relative;transform:scaleX(.5);transform-origin:50% 50%",
+        text("1111\n11"),
+    );
+    let page = Page::laid_out("width:400px", p("", span("S", "", child)));
+    // The two lines share a center at x=20. The shorter line spans
+    // 10..20 after projection, whereas a per-line pivot would give 5..15.
+    assert_ne!(page.hit(7., 30.), "D");
+    assert_eq!(page.hit(18., 30.), "D");
+    assert_ne!(page.hit(23., 30.), "D");
+    assert_eq!(page.hit(23., 10.), "D");
+
+    assert!(page.dom.inline_pieces(page.named("D")).is_none());
+}
+
+#[test]
+fn a_distant_first_line_does_not_round_the_following_link_position() {
+    let content = [text("1\n1"), node("a", "A", "", text("1"))].concat();
+    let page = Page::laid_out("width:400px", p("text-indent:-134217728px", content));
+    let a = page.named("A");
+    let area = page
+        .dom
+        .screen_geometry()
+        .unwrap()
+        .union_border_boxes(a)
+        .unwrap();
+    assert_eq!(area, Rect::new(10., 20., 10., 20.));
+    let painted = page.paint();
+    let background = painted
+        .iter()
+        .find(|item| item.background == Some(a))
+        .unwrap();
+    assert_eq!(background.rect, area);
+    assert_eq!(page.hit(12., 30.), "A");
+    assert_ne!(page.hit(23., 30.), "A");
+}
+
+#[test]
+fn a_direct_multicol_child_keeps_its_first_column_lines() {
+    // #11-multicol-direct-inline-flow owns publication of later columns.
+    let page = Page::laid_out(
+        "columns:2;width:220px;height:40px;column-gap:20px;column-fill:auto;orphans:1;widows:1",
+        node("a", "A", "", text("1111\n1\n1111\n1")),
+    );
+    let a = page.named("A");
+    let legacy = page
+        .dom
+        .output::<elidex_plugin::InlineClientRects>(a)
+        .unwrap();
+    assert_eq!(
+        legacy.0,
+        [Rect::new(0., 0., 40., 20.), Rect::new(0., 20., 10., 20.)]
+    );
+    assert_eq!(page.hit(5., 30.), "A");
+    assert_ne!(page.hit(30., 30.), "A");
+}
+
+#[test]
+fn scrolled_hits_in_transformed_columns_use_the_outer_matrix_once() {
+    use elidex_layout::{hit_test_with_scroll, HitTestQuery};
+    let columns="columns:2;width:220px;height:20px;column-gap:20px;column-fill:auto;transform:translate(40px,30px)";
+    for wrapper in [
+        "float:left;width:220px",
+        "position:absolute;left:0;top:0;width:220px",
+    ] {
+        let content = p("orphans:1;widows:1", span("S", "", text("11\n11")));
+        let mut page = Page::new(&div("W", wrapper, div("M", columns, content)));
+        page.lay_out();
+        let hit = |x| {
+            hit_test_with_scroll(
+                &page.dom,
+                &HitTestQuery {
+                    point: Point::new(x, 30.),
+                    scroll: elidex_plugin::Vector::new(10., 10.),
+                },
+            )
+            .map(|hit| hit.target.entity())
+        };
+        assert_eq!(hit(35.), Some(page.named("S")), "{wrapper}");
+        assert_eq!(hit(155.), Some(page.named("S")), "{wrapper}");
+        assert_ne!(hit(195.), Some(page.named("S")), "{wrapper}");
+    }
+}
+
+#[test]
+fn relative_paragraph_moves_pending_lines_once() {
+    let page = Page::laid_out(
+        "columns:2;column-gap:20px;width:220px;height:20px;column-fill:auto",
+        p(
+            "margin:0;position:relative;left:10px;orphans:1;widows:1",
+            span("S", "", text("1111\n111111")),
+        ),
+    );
+    let owner = page.named("S");
+    let expected = [Rect::new(10., 0., 40., 20.), Rect::new(130., 0., 60., 20.)];
+    assert_eq!(page.dom.inline_rects(owner, None).unwrap(), expected);
+    let painted = page.paint();
+    assert_eq!(
+        painted
+            .iter()
+            .filter(|p| p.background == Some(owner))
+            .map(|p| p.rect)
+            .collect::<Vec<_>>(),
+        expected
+    );
+    for x in [10., 130.] {
+        assert!(painted
+            .iter()
+            .any(|p| p.what == "t" && p.rect.origin.x == x));
+    }
+    for x in [45., 185.] {
+        assert_eq!(page.hit(x, 10.), "S");
+    }
+    for x in [5., 125.] {
+        assert_ne!(page.hit(x, 10.), "S");
+    }
+}
+
+#[test]
+fn relative_link_with_a_block_child_keeps_its_unkeyed_lines() {
+    let content = [
+        text("1111\n1\n"),
+        span("B", "display:block", text("1111\n1")),
+    ]
+    .concat();
+    let page = Page::laid_out(
+        "columns:2;width:220px;height:40px;column-gap:20px;column-fill:auto",
+        p(
+            "orphans:1;widows:1",
+            node("a", "A", "position:relative", content),
+        ),
+    );
+    let link = page.named("A");
+    assert!(page.dom.inline_pieces(link).is_none());
+    assert_eq!(
+        page.dom.inline_rects(link, None).unwrap(),
+        [Rect::new(0., 0., 40., 20.), Rect::new(0., 20., 10., 20.)]
+    );
+    assert_eq!(page.hit(5., 30.), "A");
+    assert_ne!(page.hit(30., 30.), "A");
 }

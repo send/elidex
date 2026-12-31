@@ -224,17 +224,24 @@ the per-page `LayoutBox` path "until paged×multicol store unification" — so C
 | `builder/form.rs:93,208,314,367,385,425,502,528` (×8) | helper-param `&LayoutBox` | form-control chrome paint: `emit_form_control`, `emit_text_input`, `emit_password`, `emit_check_indicator`, `emit_button`, `emit_select`, `emit_caret`, `emit_selection_highlight` | shared profile (see 8-axis §C-3e) | pending-migration | C-3e |
 | `builder/form.rs` `with_field_layout` | get<&LayoutBox> → `.content` | text field layout for the caret position at a point and the caret x | screen-post-layout | pending-migration | C-3e |
 
-### `elidex-ecs` — the seam (single site)
+### `elidex-ecs` — geometry and output lifetime
 
 | file:line | reader-kind | CLASS |
 |---|---|---|
 | `dom/geometry.rs` (N=1 fallback, inside `ScreenGeometry::collect`) + `BoxFragment::from(&*lb)` | get<&LayoutBox> + From<&LayoutBox> | **seam** |
+| `dom/inline_pieces.rs` (`EcsDom::inline_rects`) | output reference, field read of `layout_generation` | **seam** |
+| `dom/layout_output.rs` (`EcsDom::put_output`) | output type bit at definitive placement | **seam** |
 
-This is the **only** consumer-path `LayoutBox` read that is not a producer: the router's N=1
-fallback (memo §1 req 2). Every migrated consumer reads through `screen_geometry().box_fragments()`,
-which routes here. The trip-wire allowlists this **one** site as `seam` — NOT a blanket `elidex-ecs`
-exclusion — so a future low-level reader still trips (impl §3 hole 2). (`geometry.rs` `use` import
-and the `#[cfg(test)] mod tests` are infrastructure/test, not readers.)
+The principal box fallback remains in `ScreenGeometry`. Inline diagnostics
+read the current pass stamp and check the owner's generation only when
+the column index cannot answer. Screen reads require publication and
+generation zero. Page reads require the requested generation. Missing
+or mismatched owners yield no list. This check reads no coordinates,
+applies no transforms and returns the existing document-space line list
+in source order. The output type bit clears the old run key on definitive
+replacement without reading the box. Moves and probes preserve the key.
+The direct writes and move in the inline test module are fixtures. The
+hit-test import adds `Rect` without changing its box read.
 
 ### `elidex-plugin` + `elidex-ecs` + `elidex-render` — type-defs (grouped)
 

@@ -148,12 +148,12 @@ fn wrapped_fragments_use_content_height_until_they_fit_on_one_line() {
     let span = element(&mut dom, p, style(), "AB AB");
     layout(&mut dom, p, 16.);
     {
-        let lines = dom.world().get::<&InlineClientRects>(span).unwrap();
-        assert_eq!(lines.0.len(), 2);
-        for line in &lines.0 {
+        let lines = dom.inline_rects(span, Some(0)).unwrap();
+        assert_eq!(lines.len(), 2);
+        for line in &lines {
             near(line.size.height, 10.);
         }
-        near(lines.0[1].origin.y, 30.);
+        near(lines[1].origin.y, 30.);
     }
     layout(&mut dom, p, 100.);
     assert!(dom.world().get::<&InlineClientRects>(span).is_err());
@@ -174,7 +174,7 @@ fn box_starts_follow_the_elements_own_fragments_in_logical_order() {
             .iter()
             .flat_map(|line| line.boxes.iter().map(|b| (b.element, b.fragment)))
             .collect();
-        let count = dom.output::<InlineClientRects>(first).unwrap().0.len();
+        let count = dom.inline_rects(first, Some(0)).unwrap().len();
         assert!(count > 1);
         assert_eq!(starts.len(), count + 1);
         for (index, start) in starts[..count].iter().enumerate() {

@@ -583,12 +583,8 @@ fn float_beside_lines_hits_individual_inline_fragments() {
             .target
             .entity()
     };
-    let lines = p
-        .dom
-        .world()
-        .get::<&elidex_plugin::InlineClientRects>(id("e"))
-        .unwrap();
-    assert_eq!(lines.0.len(), 3);
+    let lines = p.dom.inline_rects(id("e"), None).unwrap();
+    assert_eq!(lines.len(), 3);
     assert_eq!(hit(5., 8.), id("f"));
     assert_eq!(hit(31., 8.), id("e"));
     assert_eq!(hit(5., 40.), id("e"));
@@ -825,5 +821,122 @@ fn text_indent_button_clips_its_label_and_keeps_background_and_hit() {
             }
         }
         assert!(background && label);
+    }
+}
+
+// Element.prototype exposes the bounding rectangle but not getClientRects.
+// Exercise the registered DOM handler for the list and JS for the other metrics.
+pub(crate) fn link_rects(p: &mut PipelineResult) -> Vec<[f64; 4]> {
+    use elidex_script_session::{DomApiHandler, SessionCore};
+    let link = p.dom.find_by_id(p.document, "link").unwrap();
+    let elidex_plugin::JsValue::String(rows) = elidex_dom_api::GetClientRects
+        .invoke(link, &[], &mut SessionCore::new(), &mut p.dom)
+        .unwrap()
+    else {
+        panic!("expected encoded client rectangles")
+    };
+    rows.to_scalar()
+        .lines()
+        .map(|row| {
+            row.split(',')
+                .map(|n| n.parse::<f64>().unwrap())
+                .collect::<Vec<_>>()
+                .try_into()
+                .unwrap()
+        })
+        .collect()
+}
+
+#[test]
+fn the_first_retained_link_line_changes_after_a_script_edit() {
+    let mut p = page(
+        "<div><p><a id='link' href='#end'>\nA</a></p></div>",
+        "div{width:220px;columns:2;column-gap:20px;height:20px;column-fill:auto} \
+         p{width:auto;white-space:pre;line-height:20px;orphans:1;widows:1}",
+    );
+    let read = |p: &mut PipelineResult| {
+        let rows = link_rects(p);
+        let result = p.eval_script("var a=document.getElementById('link');a.setAttribute('data-observed',String(a.offsetLeft));");
+        assert!(result.error.is_none(), "{:?}", result.error);
+        let owner = p.dom.find_by_id(p.document, "link").unwrap();
+        let offset = p.dom.get_attribute(owner, "data-observed").unwrap();
+        format!("{},{},{}", rows.len(), rows[0][0], offset.to_scalar())
+    };
+    // Main and C-3 include the leading zero-width fragment ("2,0,0").
+    // C-1 intentionally does not mix it into the retained list.
+    assert_eq!(read(&mut p), "1,120,120");
+    let result = p.eval_script("document.getElementById('link').textContent='A\\nA'");
+    assert!(result.error.is_none());
+    super::re_render(&mut p);
+    assert_eq!(read(&mut p), "2,0,0");
+}
+
+/// Repeat definitive layout before publishing a single screen pass. A fresh
+/// layout_tree for each height would sweep the very key under test.
+#[test]
+fn same_pass_link_reflows_from_split_to_whole_and_back() {
+    use elidex_layout::{dispatch_layout_child, hit_test, principal_flow, LayoutInput};
+    use elidex_layout_block::{ItemContext, PercentageBasis, Probe, ScrollLimits, UsedAssignment};
+    use elidex_plugin::{ComputedStyle, CssSize, Dimension, JsValue};
+    use elidex_script_session::{DomApiHandler, SessionCore};
+
+    let mut p = page(
+        "<div id='cols'><p><a id='link' href='#end'>AAA\nAAA</a></p></div>",
+        "div{width:220px;columns:2;column-gap:20px;height:20px;column-fill:auto} \
+         p{width:auto;white-space:pre;line-height:20px;orphans:1;widows:1}",
+    );
+    let cols = p.dom.find_by_id(p.document, "cols").unwrap();
+    let link = p.dom.find_by_id(p.document, "link").unwrap();
+    let root = p.dom.get_parent(p.dom.get_parent(cols).unwrap()).unwrap();
+    let containing = CssSize::definite(p.viewport.width, p.viewport.height);
+    let fonts = p.font_db.clone();
+    let input = LayoutInput {
+        available_height_if_indefinite: None,
+        basis: PercentageBasis::from_size(containing, principal_flow(&p.dom)),
+        item_context: ItemContext::default(),
+        assigned: UsedAssignment::default(),
+        containing,
+        offset: Point::ZERO,
+        font_db: &fonts,
+        depth: 0,
+        float_ctx: None,
+        scroll_limits: ScrollLimits::default(),
+        viewport: Some(p.viewport),
+        fragmentainer: None,
+        break_token: None,
+        subgrid: None,
+        layout_generation: 0,
+        probe: Probe::No,
+    };
+    for split in [false, true] {
+        p.dom.screen_layout_pass(|dom| {
+            for &height in if split {
+                &[20., 100., 20.][..]
+            } else {
+                &[20., 100.][..]
+            } {
+                dom.world().get::<&mut ComputedStyle>(cols).unwrap().height =
+                    Dimension::Length(height);
+                let _ = dispatch_layout_child(dom, root, &input);
+                assert_eq!(dom.inline_rects(link, Some(0)).unwrap().len(), 2);
+            }
+        });
+        let rows = link_rects(&mut p);
+        assert_eq!(rows.len(), 2);
+        let (x, y) = if split { (120., 0.) } else { (0., 20.) };
+        assert_eq!([rows[1][0], rows[1][1]], [x, y]);
+        for (point, expected) in [
+            (Point::new(125., 10.), split),
+            (Point::new(5., 30.), !split),
+        ] {
+            assert_eq!(
+                hit_test(&p.dom, point).is_some_and(|hit| hit.target.entity() == link),
+                expected
+            );
+        }
+        let width = elidex_dom_api::GetOffsetWidth
+            .invoke(link, &[], &mut SessionCore::new(), &mut p.dom)
+            .unwrap();
+        assert_eq!(width, JsValue::Number((x + rows[1][2]).round()));
     }
 }

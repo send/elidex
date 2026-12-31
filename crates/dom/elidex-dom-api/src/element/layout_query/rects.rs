@@ -51,6 +51,13 @@ fn client_rects(
             rect,
         )
     };
+    let mut pieces = Vec::new();
+    if dom.visit_inline_pieces(entity, None, |rect, part| {
+        let matrix = BoxTree::part_transform(&screen, entity, rect, None, part);
+        pieces.push(project(&matrix, rect));
+    }) {
+        return Ok(pieces);
+    }
     if let Some(lines) = dom.output::<InlineClientRects>(entity) {
         return Ok(lines.0.iter().map(|&line| map(line, None)).collect());
     }

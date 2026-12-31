@@ -374,11 +374,8 @@ fn justify_widens_inline_element_client_rect() {
             line_count >= 2,
             "text wraps into ≥2 lines, got {line_count}"
         );
-        let rects = dom
-            .world()
-            .get::<&elidex_plugin::InlineClientRects>(span)
-            .expect("a multi-line span gets per-line InlineClientRects");
-        let r0 = rects.0[0];
+        let rects = dom.inline_rects(span, Some(0)).unwrap();
+        let r0 = rects[0];
         assert!(
             r0.origin.x < 1.0,
             "first-line rect starts at the line start"

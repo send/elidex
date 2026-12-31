@@ -56,13 +56,12 @@ fn sheet_size(value: Option<&&CssValue>, device: Size, ctx: &ResolveContext) -> 
 fn print_rules(
     sheet: &Stylesheet,
     media: MediaEnvironment,
-) -> impl Iterator<Item = (usize, &elidex_css::PageRule)> {
+) -> impl Iterator<Item = (usize, &elidex_css::AtRule<elidex_css::PageRule>)> {
     sheet
         .page_rules
         .iter()
         .enumerate()
         .filter(move |(_, leaf)| sheet.tree.active(leaf.parent, &media))
-        .map(|(index, leaf)| (index, &leaf.value))
 }
 
 fn matching_specificity(
@@ -124,7 +123,8 @@ fn prepare_geometry(
     let mut boxes: BTreeMap<&str, Vec<CascadeEntry>> = BTreeMap::new();
     for (sheet_index, sheet) in sheets.iter().enumerate() {
         let sheet_index = u32::try_from(sheet_index).unwrap_or(u32::MAX);
-        for (order, rule) in print_rules(sheet, media) {
+        for (order, leaf) in print_rules(sheet, media) {
+            let rule = &leaf.value;
             let Some(specificity) =
                 matching_specificity(rule, number, blank, &mut matched_selectors)
             else {
@@ -141,7 +141,15 @@ fn prepare_geometry(
                     specificity,
                 );
             };
+            let start = candidates.len();
             push(&mut candidates, &rule.declarations, None);
+            // CSS Page 3 §7.1: ignore only this rule's size declarations
+            // before choosing winners, leaving earlier sizes eligible.
+            if sheet.tree.depends_on_paper_size(leaf.parent) {
+                candidates
+                    .extract_if(start.., |entry| entry.declaration.property == "size")
+                    .for_each(drop);
+            }
             for (index, (position, decls)) in rule.boxes.iter().enumerate() {
                 push(
                     boxes.entry(position.as_str()).or_default(),

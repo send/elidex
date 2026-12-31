@@ -118,6 +118,10 @@ fn outputs(dom: &EcsDom, entity: Entity) -> Vec<&'static str> {
             "InlineClientRects",
             world.get::<&InlineClientRects>(entity).is_ok(),
         ),
+        (
+            "InlineBoxPieces",
+            world.get::<&elidex_ecs::InlineBoxPieces>(entity).is_ok(),
+        ),
         ("InlineFlow", world.get::<&InlineFlow>(entity).is_ok()),
         (
             "ColumnFlowSlice",
@@ -133,9 +137,8 @@ fn outputs(dom: &EcsDom, entity: Entity) -> Vec<&'static str> {
 
 fn line_rects(p: &PipelineResult, id: &str) -> usize {
     p.dom
-        .world()
-        .get::<&InlineClientRects>(by_id(p, id))
-        .map_or(0, |rects| rects.0.len())
+        .inline_rects(by_id(p, id), None)
+        .map_or(0, |rects| rects.len())
 }
 
 /// A1: the extent does not keep the box of an element that now has `display: contents`.
@@ -244,10 +247,7 @@ fn box_and_rects(p: &PipelineResult, id: &str) -> (Option<String>, Option<Vec<Re
             .get::<&LayoutBox>(entity)
             .ok()
             .map(|b| format!("{:?}", *b)),
-        world
-            .get::<&InlineClientRects>(entity)
-            .ok()
-            .map(|rects| rects.0.clone()),
+        p.dom.inline_rects(entity, None),
     )
 }
 

@@ -454,21 +454,18 @@ fn paged_fragment_clientrects_single_source_with_flow() {
         flow.fragments[0].lines[0].block_start, 0.0,
         "first kept line rebased to fragmentainer top"
     );
-    let rects = dom
-        .world()
-        .get::<&elidex_plugin::InlineClientRects>(span)
-        .expect("the multi-line span gets per-line client rects");
+    let rects = dom.inline_rects(span, Some(0)).unwrap();
     assert_eq!(
-        rects.0.len(),
+        rects.len(),
         flow.fragments[0].lines.len(),
         "one client rect per kept line (sliced consistently with the flow)"
     );
     for (i, line) in flow.fragments[0].lines.iter().enumerate() {
         assert!(
-            (line.block_start - rects.0[i].origin.y).abs() < 0.01,
+            (line.block_start - rects[i].origin.y).abs() < 0.01,
             "flow line {i} block_start {} == clientRects top {} (single source)",
             line.block_start,
-            rects.0[i].origin.y
+            rects[i].origin.y
         );
     }
 }

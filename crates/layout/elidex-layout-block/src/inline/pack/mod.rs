@@ -104,11 +104,13 @@ struct LineMembers {
 #[derive(Clone, Copy)]
 struct MemberPosition {
     group: Entity,
+    geometry_only: bool,
     before_run: usize,
 }
 
 /// Line packer state — extracted to keep the main function under the line limit.
 pub(super) struct LinePacker {
+    pub(super) column: bool,
     pub line_boxes: Vec<LineBox>,
     pub placed_line: usize,
     pub indent_line: super::IndentLine,
@@ -252,6 +254,7 @@ impl LinePacker {
             flow_align,
             current_line_runs: HashMap::new(),
             current_line_last_hang: 0.0,
+            column: false,
             flow_lines: HashMap::new(),
             current_line_relpos_atomics: Vec::new(),
             relpos_atomic_placements: Vec::new(),
@@ -616,7 +619,7 @@ impl LinePacker {
                 None
             }
             FlowMember::Text(text) => group_key
-                .filter(|_| !text.is_empty() || full_width > 0.)
+                .filter(|_| self.column || !text.is_empty() || full_width > 0.)
                 .map(|group| {
                     let runs = &mut self.current_line_runs.entry(group).or_default().runs;
                     let before_run = runs.len();
@@ -627,7 +630,11 @@ impl LinePacker {
                             inline_start: seg_inline_start,
                         });
                     }
-                    MemberPosition { group, before_run }
+                    MemberPosition {
+                        group,
+                        before_run,
+                        geometry_only: text.is_empty() && full_width <= 0.,
+                    }
                 }),
             FlowMember::Atomic => {
                 if let Some(gk) = group_key {

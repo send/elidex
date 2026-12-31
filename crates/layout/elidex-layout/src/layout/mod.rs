@@ -298,6 +298,9 @@ fn publish_relative_offset(
     dom.put_output(entity, offset_lb, input.placement());
     if delta.x.abs() > f32::EPSILON || delta.y.abs() > f32::EPSILON {
         let children: Vec<_> = positioned::positioned_children(dom, entity).collect();
+        if !input.probe.is_probe() {
+            elidex_layout_block::block::shift_column_slice(dom, entity, delta);
+        }
         elidex_layout_block::block::shift_descendants(
             dom,
             &children,

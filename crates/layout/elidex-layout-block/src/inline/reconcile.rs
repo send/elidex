@@ -189,6 +189,7 @@ pub(super) fn reconcile_flows(
         let lines: Vec<elidex_ecs::InlineFlowLine> = group_lines
             .into_iter()
             .map(|(_, mut line)| {
+                line.inline_origin = inline_origin;
                 line.block_start += block_origin;
                 line.inline_end += inline_origin;
                 for run in &mut line.runs {
