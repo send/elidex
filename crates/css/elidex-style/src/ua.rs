@@ -263,14 +263,9 @@ fn stylesheet(disabled: bool) -> &'static Stylesheet {
         };
         // Keep a single UA sheet so shadow and slotted rules share one author index.
         let mut next_rule_id = 0;
-        let mut sheet = Stylesheet::parse_with_ids(
-            UA_CSS,
-            Origin::UserAgent,
-            crate::default_css_property_registry(),
-            &mut next_rule_id,
-        );
+        let mut sheet = Stylesheet::empty(Origin::UserAgent);
         let html = parse_stylesheet_with_registry(
-            &format!("{LISTS}{HIDDEN_ELEMENTS}{noscript}{DIALOG}{TABLES}"),
+            &format!("{UA_CSS}{LISTS}{HIDDEN_ELEMENTS}{noscript}{DIALOG}{TABLES}"),
             Origin::UserAgent,
             crate::default_css_property_registry(),
         );

@@ -131,7 +131,10 @@ pub(crate) fn emit_form_control(
         | FormControlKind::Week
         | FormControlKind::Month
         | FormControlKind::File => {
-            if ctx.dom.has_tag(entity, "input") {
+            if ctx
+                .dom
+                .matches_element_name(entity, elidex_ecs::ElementNameQuery::Html("input"))
+            {
                 ctx.dom.with_attribute(entity, "value", |value| {
                     let live = fcs.value();
                     let display = value.map(elidex_plugin::DomString::to_scalar);

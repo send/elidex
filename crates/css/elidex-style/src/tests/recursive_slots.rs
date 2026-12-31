@@ -323,7 +323,8 @@ fn prepared_fallback_chain_visits_each_slot_and_leaf_once() {
                     author_stylesheets: &[],
                     extra_ua_sheets: &[],
                     hint_generator: &|node, dom| {
-                        if dom.has_tag(node, "li") {
+                        if dom.matches_element_name(node, elidex_ecs::ElementNameQuery::Html("li"))
+                        {
                             visits.borrow_mut().push(node);
                         }
                         vec![]

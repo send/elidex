@@ -75,10 +75,10 @@ fn element_subject(dom: &EcsDom, entity: Entity, document_element: Option<Entity
         return StyleSubject::DocumentElement;
     }
     let suppress = match dom.namespace_of(entity) {
-        Namespace::Html => dom.with_tag_name(entity, |tag| {
-            matches!(
-                tag,
-                Some(
+        Namespace::Html => dom
+            .with_element_name(entity, |_, tag| {
+                matches!(
+                    tag,
                     "br" | "wbr"
                         | "meter"
                         | "progress"
@@ -95,8 +95,8 @@ fn element_subject(dom: &EcsDom, entity: Entity, document_element: Option<Entity
                         | "textarea"
                         | "select"
                 )
-            )
-        }),
+            })
+            .unwrap_or(false),
         Namespace::MathMl => true,
         Namespace::Svg => !svg_keeps_contents(dom, entity),
     };
@@ -112,17 +112,17 @@ fn element_subject(dom: &EcsDom, entity: Entity, document_element: Option<Entity
 /// a use-instance root, which this engine does not construct. SVG 2
 /// §11.1.1 defines the two text content child elements.
 fn svg_keeps_contents(dom: &EcsDom, entity: Entity) -> bool {
-    dom.with_tag_name(entity, |tag| match tag {
-        Some("a" | "g" | "switch" | "textPath" | "tspan" | "use") => true,
-        // Recheck CSS box layout after reparenting on every style pass.
-        Some("svg") => dom.get_parent(entity).is_some_and(|parent| {
-            dom.namespace_of(parent) == Namespace::Svg
-                && dom.with_tag_name(parent, |name| {
-                    name.is_some_and(|tag| tag != "foreignObject")
-                })
+    dom.with_element_name(entity, |_, tag| match tag {
+        "a" | "g" | "switch" | "textPath" | "tspan" | "use" => true,
+        "svg" => dom.get_parent(entity).is_some_and(|parent| {
+            dom.with_element_name(parent, |ns, tag| {
+                ns == Namespace::Svg && tag != "foreignObject"
+            })
+            .unwrap_or(false)
         }),
         _ => false,
     })
+    .unwrap_or(false)
 }
 
 /// Resolve the style of one node without writing it: the style, the animation declarations
@@ -361,14 +361,14 @@ pub(super) fn host_stylesheet(
 fn find_html_child(dom: &EcsDom, document: Entity) -> Option<Entity> {
     dom.children(document)
         .into_iter()
-        .find(|&child| dom.has_tag(child, "html"))
+        .find(|&child| dom.matches_element_name(child, elidex_ecs::ElementNameQuery::Html("html")))
 }
 
 /// Find the first `<body>` child of `html`.
 fn find_body_child(dom: &EcsDom, html: Entity) -> Option<Entity> {
     dom.children(html)
         .into_iter()
-        .find(|&child| dom.has_tag(child, "body"))
+        .find(|&child| dom.matches_element_name(child, elidex_ecs::ElementNameQuery::Html("body")))
 }
 
 /// The element whose overflow the viewport takes (CSS Overflow L3 §3.1), with that overflow:

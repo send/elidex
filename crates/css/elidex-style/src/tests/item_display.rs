@@ -245,3 +245,23 @@ fn pair_content_does_not_change_ordinary_normal() {
         elidex_plugin::ContentValue::Normal
     );
 }
+
+#[test]
+fn article_ua_display_is_html_only_but_author_type_selectors_are_not() {
+    let (mut dom, _, _, body) = build_simple_dom();
+    let html = child(&mut dom, body, "article");
+    let svg = dom.create_element_ns(
+        "article",
+        elidex_ecs::Namespace::Svg,
+        Attributes::default(),
+        elidex_ecs::NewNodeOwner::ownerless_fixture(),
+    );
+    assert!(dom.append_child(body, svg));
+    resolve(&mut dom, "");
+    assert_eq!(get_style(&dom, html).display, Display::Block);
+    assert_eq!(get_style(&dom, svg).display, Display::Inline);
+    resolve(&mut dom, "article {display:grid}");
+    for item in [html, svg] {
+        assert_eq!(get_style(&dom, item).display, Display::Grid);
+    }
+}

@@ -514,7 +514,9 @@ fn control_box(
     use elidex_form::FormControlKind as Kind;
     match control.kind {
         Kind::Output | Kind::Meter | Kind::Progress => ControlBox::Ordinary,
-        Kind::SubmitButton | Kind::ResetButton | Kind::Button if dom.has_tag(entity, "button") => {
+        Kind::SubmitButton | Kind::ResetButton | Kind::Button
+            if dom.matches_element_name(entity, elidex_ecs::ElementNameQuery::Html("button")) =>
+        {
             ControlBox::Button
         }
         _ => ControlBox::Drawn,

@@ -283,10 +283,8 @@ pub fn count_li_children(dom: &elidex_ecs::EcsDom, entity: elidex_ecs::Entity) -
     let mut count = 0;
     let mut child = dom.get_first_child(entity);
     while let Some(c) = child {
-        if let Ok(tag) = dom.world().get::<&elidex_ecs::TagType>(c) {
-            if tag.0 == "li" {
-                count += 1;
-            }
+        if dom.matches_element_name(c, elidex_ecs::ElementNameQuery::Html("li")) {
+            count += 1;
         }
         child = dom.get_next_sibling(c);
     }
@@ -389,21 +387,19 @@ pub fn apply_implicit_list_counters_from_dom(
     entity: elidex_ecs::Entity,
     style: &mut ComputedStyle,
 ) {
-    let Ok(tag) = dom
-        .world()
-        .get::<&elidex_ecs::TagType>(entity)
-        .map(|t| t.0.clone())
+    let Some(tag) = dom
+        .with_element_name(entity, |ns, local| match (ns, local) {
+            (elidex_ecs::Namespace::Html, "ol") => Some("ol"),
+            (elidex_ecs::Namespace::Html, "ul") => Some("ul"),
+            (elidex_ecs::Namespace::Html, "li") => Some("li"),
+            _ => None,
+        })
+        .flatten()
     else {
         return;
     };
-    // Only <ol>/<ul>/<li> carry implicit list counters; bail before touching
-    // Attributes for every other element (this runs on every restyle, for every
-    // element, from the cascade walk).
-    if !matches!(tag.as_str(), "ol" | "ul" | "li") {
-        return;
-    }
     // Only <ol> (start/reversed) and <li> (value) read attributes; <ul> reads none.
-    let attrs = if matches!(tag.as_str(), "ol" | "li") {
+    let attrs = if matches!(tag, "ol" | "li") {
         dom.world()
             .get::<&elidex_ecs::Attributes>(entity)
             .ok()
@@ -417,7 +413,7 @@ pub fn apply_implicit_list_counters_from_dom(
     } else {
         0
     };
-    apply_implicit_list_counters(style, &tag, &attrs, li_count);
+    apply_implicit_list_counters(style, tag, &attrs, li_count);
 }
 
 #[cfg(test)]

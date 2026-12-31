@@ -22,9 +22,7 @@
 
 use std::fmt::Write as _;
 
-use elidex_ecs::{
-    Attributes, EcsDom, Entity, ListItemMarker, PseudoElementMarker, TagType, TextContent,
-};
+use elidex_ecs::{Attributes, EcsDom, Entity, ListItemMarker, PseudoElementMarker, TextContent};
 use elidex_plugin::{ComputedStyle, ContentItem, ContentValue, Display, ListStyleType};
 
 use crate::counter::{apply_implicit_list_counters_from_dom, CounterState};
@@ -142,9 +140,10 @@ fn enter(dom: &mut EcsDom, entity: Entity, state: &mut CounterState) -> Option<S
     state.push_scope();
 
     let is_list_tag = dom
-        .world()
-        .get::<&TagType>(entity)
-        .is_ok_and(|t| matches!(t.0.as_str(), "ol" | "ul" | "li"));
+        .with_element_name(entity, |ns, name| {
+            ns == elidex_ecs::Namespace::Html && matches!(name, "ol" | "ul" | "li")
+        })
+        .unwrap_or(false);
 
     // The order below is the code's (`CounterState::process_element`): counter-reset
     // (incl. reversed) → set → increment. CSS Lists 3 §4 orders it reset → increment
