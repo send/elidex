@@ -43,6 +43,7 @@ fn mutation_observer_delivers_child_list_record() {
         next_sibling: None,
         attribute_name: None,
         old_value: None,
+        after_insertion: false,
         parent_was_connected: false,
     };
     vm.deliver_mutation_records(std::slice::from_ref(&record));
@@ -88,6 +89,7 @@ fn mutation_observer_delivers_attribute_record_with_old_value() {
         next_sibling: None,
         attribute_name: Some("class".into()),
         old_value: Some("old-class".into()),
+        after_insertion: false,
         parent_was_connected: false,
     };
     vm.deliver_mutation_records(std::slice::from_ref(&record));
@@ -135,6 +137,7 @@ fn mutation_observer_record_properties_are_readonly() {
         next_sibling: None,
         attribute_name: Some("class".into()),
         old_value: None,
+        after_insertion: false,
         parent_was_connected: false,
     };
     vm.deliver_mutation_records(std::slice::from_ref(&record));
@@ -188,6 +191,7 @@ fn mutation_observer_attribute_filter_excludes_unmatched() {
         next_sibling: None,
         attribute_name: Some("id".into()),
         old_value: None,
+        after_insertion: false,
         parent_was_connected: false,
     };
     vm.deliver_mutation_records(std::slice::from_ref(&id_record));
@@ -223,6 +227,7 @@ fn mutation_observer_subtree_observes_descendant() {
         next_sibling: None,
         attribute_name: Some("class".into()),
         old_value: None,
+        after_insertion: false,
         parent_was_connected: false,
     };
     vm.deliver_mutation_records(std::slice::from_ref(&record));
@@ -257,6 +262,7 @@ fn mutation_observer_subtree_off_skips_descendant() {
         next_sibling: None,
         attribute_name: Some("class".into()),
         old_value: None,
+        after_insertion: false,
         parent_was_connected: false,
     };
     vm.deliver_mutation_records(std::slice::from_ref(&record));
@@ -288,6 +294,7 @@ fn mutation_observer_take_records_drains_pending() {
         next_sibling: None,
         attribute_name: Some("class".into()),
         old_value: None,
+        after_insertion: false,
         parent_was_connected: false,
     };
     // Notify but do NOT drive the callback; instead use takeRecords()
@@ -332,6 +339,7 @@ fn mutation_observer_disconnect_clears_pending() {
         next_sibling: None,
         attribute_name: None,
         old_value: None,
+        after_insertion: false,
         parent_was_connected: false,
     };
     // Notify but don't deliver yet; then disconnect.
@@ -372,6 +380,7 @@ fn mutation_observer_added_nodes_are_element_wrappers() {
         next_sibling: None,
         attribute_name: None,
         old_value: None,
+        after_insertion: false,
         parent_was_connected: false,
     };
     vm.deliver_mutation_records(std::slice::from_ref(&record));
@@ -418,6 +427,7 @@ fn mutation_observer_delivers_character_data_record() {
         next_sibling: None,
         attribute_name: None,
         old_value: Some("hello".into()),
+        after_insertion: false,
         parent_was_connected: false,
     };
     vm.deliver_mutation_records(std::slice::from_ref(&record));
@@ -476,6 +486,7 @@ fn mutation_observer_records_array_survives_gc() {
         next_sibling: None,
         attribute_name: None,
         old_value: None,
+        after_insertion: false,
         parent_was_connected: false,
     };
     // Force GC immediately before delivery so the rooting path is the
@@ -537,6 +548,7 @@ fn mutation_observer_callback_can_re_observe_other_target() {
         next_sibling: None,
         attribute_name: None,
         old_value: None,
+        after_insertion: false,
         parent_was_connected: false,
     };
     vm.deliver_mutation_records(std::slice::from_ref(&r1));
@@ -552,6 +564,7 @@ fn mutation_observer_callback_can_re_observe_other_target() {
         next_sibling: None,
         attribute_name: Some("class".into()),
         old_value: None,
+        after_insertion: false,
         parent_was_connected: false,
     };
     vm.deliver_mutation_records(std::slice::from_ref(&r2));
@@ -595,6 +608,7 @@ fn mutation_observer_two_observers_both_receive_record() {
         next_sibling: None,
         attribute_name: None,
         old_value: None,
+        after_insertion: false,
         parent_was_connected: false,
     };
     vm.deliver_mutation_records(std::slice::from_ref(&record));
@@ -634,6 +648,7 @@ fn mutation_observer_observe_replaces_existing_options_for_same_target() {
         next_sibling: None,
         attribute_name: None,
         old_value: None,
+        after_insertion: false,
         parent_was_connected: false,
     };
     vm.deliver_mutation_records(std::slice::from_ref(&r1));
@@ -649,6 +664,7 @@ fn mutation_observer_observe_replaces_existing_options_for_same_target() {
         next_sibling: None,
         attribute_name: Some("class".into()),
         old_value: None,
+        after_insertion: false,
         parent_was_connected: false,
     };
     vm.deliver_mutation_records(std::slice::from_ref(&r2));
@@ -689,6 +705,7 @@ fn mutation_observer_observes_multiple_distinct_targets() {
         next_sibling: None,
         attribute_name: None,
         old_value: None,
+        after_insertion: false,
         parent_was_connected: false,
     }]);
     vm.deliver_mutation_records(&[SessionRecord {
@@ -700,6 +717,7 @@ fn mutation_observer_observes_multiple_distinct_targets() {
         next_sibling: None,
         attribute_name: Some("data-x".into()),
         old_value: None,
+        after_insertion: false,
         parent_was_connected: false,
     }]);
 
@@ -737,6 +755,7 @@ fn mutation_observer_callback_throw_does_not_block_sibling_observer() {
         next_sibling: None,
         attribute_name: None,
         old_value: None,
+        after_insertion: false,
         parent_was_connected: false,
     }]);
 
