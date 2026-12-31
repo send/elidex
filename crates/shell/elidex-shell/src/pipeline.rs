@@ -335,13 +335,20 @@ impl PipelineResult {
     /// The API base URL of this document's Window (HTML §7.2.2.6), which is
     /// also what it hands to a frame it makes.
     pub(crate) fn api_base_url(&self) -> url::Url {
-        // The VM's URL: a script's `pushState` changes it at once, the shell's
-        // copy only when the history work is drained.
-        let document_url = self
-            .runtime
+        elidex_dom_api::api_base_url(&self.dom, self.document, &self.document_url())
+    }
+
+    /// What a URL of this document is encoding-parsed in (HTML §2.4.2).
+    pub(crate) fn url_environment(&self) -> elidex_ecs::UrlEnvironment {
+        elidex_dom_api::url_environment(&self.dom, self.document, &self.document_url())
+    }
+
+    /// The VM's URL: a script's `pushState` changes it at once, the shell's
+    /// copy only when the history work is drained.
+    fn document_url(&self) -> url::Url {
+        self.runtime
             .current_url()
-            .unwrap_or_else(elidex_ecs::about_blank_url);
-        elidex_dom_api::api_base_url(&self.dom, self.document, &document_url)
+            .unwrap_or_else(elidex_ecs::about_blank_url)
     }
 
     #[cfg(test)]

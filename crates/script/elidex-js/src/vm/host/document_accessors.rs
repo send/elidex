@@ -1,5 +1,5 @@
 //! Document accessor natives — `documentElement` / `head` / `body` /
-//! `title` / `URL` / `readyState` / `compatMode` / `defaultView` /
+//! `title` / `URL` / `readyState` / `compatMode` / `characterSet` / `defaultView` /
 //! `doctype` / `cookie` / `referrer` / `forms` / `images` /
 //! `activeElement` / `hasFocus` / `hidden` / `visibilityState` /
 //! `links` / `baseURI` / `documentURI`.  Pure-move split from
@@ -242,6 +242,26 @@ pub(super) fn native_document_get_compat_mode(
     let empty = JsValue::String(ctx.vm.well_known.empty);
     invoke_document_accessor(ctx, this, "compatMode", "document.compatMode.get", empty)
 }
+
+/// Define the getter `$name` of one of the three names of the document's encoding (WHATWG
+/// DOM §4.5), routed to the engine-independent `GetCharacterSet` handler. An unbound
+/// receiver answers the empty string, as for `compatMode`.
+macro_rules! character_set_getter {
+    ($name:ident, $member:literal) => {
+        pub(super) fn $name(
+            ctx: &mut NativeContext<'_>,
+            this: JsValue,
+            _args: &[JsValue],
+        ) -> Result<JsValue, VmError> {
+            let empty = JsValue::String(ctx.vm.well_known.empty);
+            invoke_document_accessor(ctx, this, $member, "document.characterSet.get", empty)
+        }
+    };
+}
+
+character_set_getter!(native_document_get_character_set, "characterSet");
+character_set_getter!(native_document_get_charset, "charset");
+character_set_getter!(native_document_get_input_encoding, "inputEncoding");
 
 /// `document.defaultView` — WHATWG HTML §7.2.2 The Window object.  Returns the Window
 /// (`globalThis`) wrapper for the bound VM; a Document that is not

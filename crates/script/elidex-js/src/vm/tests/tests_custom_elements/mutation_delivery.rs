@@ -78,6 +78,7 @@ fn no_double_fire_vm_native_and_external_record_same_turn() {
         next_sibling: None,
         attribute_name: Some("data-ext".into()),
         old_value: None,
+        after_insertion: false,
         parent_was_connected: false,
     };
     vm.deliver_mutation_records(&[external]);
@@ -201,6 +202,7 @@ fn record_leg_disconnected_gate_uses_captured_parent_connectedness() {
         next_sibling: None,
         attribute_name: None,
         old_value: None,
+        after_insertion: false,
         parent_was_connected: true,
     };
     vm.deliver_mutation_records(&[rec]);
@@ -284,6 +286,7 @@ fn record_leg_added_gate_uses_captured_parent_connectedness() {
         next_sibling: None,
         attribute_name: None,
         old_value: None,
+        after_insertion: false,
         parent_was_connected: true,
     };
     vm.deliver_mutation_records(&[rec]);

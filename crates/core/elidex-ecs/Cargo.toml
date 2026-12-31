@@ -18,6 +18,7 @@ hashbrown = { version = "0.17", default-features = false }
 indexmap = "2"
 smallvec = "1"
 url.workspace = true
+encoding_rs.workspace = true
 linebender_resource_handle.workspace = true
 elidex-plugin.workspace = true
 

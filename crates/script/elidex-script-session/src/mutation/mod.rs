@@ -178,6 +178,18 @@ pub struct MutationRecord {
     /// apply path captures it; `false` only where `target` genuinely was not
     /// connected (e.g. a fragment source, never in the tree).
     pub parent_was_connected: bool,
+    /// DOM §4.2.3 replace / replace all publishes this destination record
+    /// after the suppressed insertion and its post-connection steps.
+    pub after_insertion: bool,
+}
+
+impl MutationRecord {
+    /// DOM §4.3.2, inclusive ancestors in target-first order. Bound the
+    /// walk in case of a corrupted parent chain.
+    pub fn observer_path<'a>(&self, dom: &'a EcsDom) -> impl Iterator<Item = Entity> + 'a {
+        std::iter::successors(Some(self.target), move |&node| dom.get_parent(node))
+            .take(elidex_ecs::MAX_ANCESTOR_DEPTH)
+    }
 }
 
 /// Apply a single [`Mutation`] to the ECS DOM.
@@ -286,6 +298,17 @@ pub fn attribute_record(
     }
 }
 
+fn child_record(parent: Entity) -> MutationRecord {
+    empty_record(MutationKind::ChildList, parent)
+}
+
+fn replacement_record(parent: Entity) -> MutationRecord {
+    MutationRecord {
+        after_insertion: true,
+        ..child_record(parent)
+    }
+}
+
 // `pub(super)`: the cross-crate need is served by `character_data_record`
 // (which couples kind + old_value), so `empty_record` stays in-crate
 // (in-crate use by `apply_*` + tests + `html_fragment`).
@@ -300,6 +323,7 @@ pub(super) fn empty_record(kind: MutationKind, target: Entity) -> MutationRecord
         attribute_name: None,
         old_value: None,
         parent_was_connected: false,
+        after_insertion: false,
     }
 }
 

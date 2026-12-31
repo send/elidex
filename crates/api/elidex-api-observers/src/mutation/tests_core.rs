@@ -25,6 +25,7 @@ fn notify_child_list() {
     );
 
     let session_record = SessionRecord {
+        after_insertion: false,
         parent_was_connected: false,
         kind: MutationKind::ChildList,
         target: parent,
@@ -66,6 +67,7 @@ fn notify_attribute_with_filter() {
 
     // "class" attribute should match.
     let record_class = SessionRecord {
+        after_insertion: false,
         parent_was_connected: false,
         kind: MutationKind::Attribute,
         target: el,
@@ -80,6 +82,7 @@ fn notify_attribute_with_filter() {
 
     // "id" attribute should NOT match the filter.
     let record_id = SessionRecord {
+        after_insertion: false,
         parent_was_connected: false,
         kind: MutationKind::Attribute,
         target: el,
@@ -116,6 +119,7 @@ fn disconnect_clears_records_and_targets() {
     );
 
     let record = SessionRecord {
+        after_insertion: false,
         parent_was_connected: false,
         kind: MutationKind::ChildList,
         target: el,
@@ -159,6 +163,7 @@ fn despawn_auto_cleans_targets() {
     let _ = dom.destroy_entity(el);
 
     let record = SessionRecord {
+        after_insertion: false,
         parent_was_connected: false,
         kind: MutationKind::ChildList,
         target: el,
@@ -196,6 +201,7 @@ fn subtree_observer() {
     // Record on the child is matched via inclusive-ancestor walk to the
     // parent's subtree observer.
     let record = SessionRecord {
+        after_insertion: false,
         parent_was_connected: false,
         kind: MutationKind::Attribute,
         target: child,
@@ -229,6 +235,7 @@ fn two_observers_same_target() {
     reg.observe(&mut dom, id_b, el, init);
 
     let record = SessionRecord {
+        after_insertion: false,
         parent_was_connected: false,
         kind: MutationKind::ChildList,
         target: el,
@@ -287,6 +294,7 @@ fn take_pending_observers_drains_in_creation_order() {
     }
 
     let record = SessionRecord {
+        after_insertion: false,
         parent_was_connected: false,
         kind: MutationKind::ChildList,
         target: el,
@@ -445,6 +453,7 @@ fn retire_collected_clears_pending_membership() {
 /// A `ChildList` mutation record on `target` adding `added`.
 fn child_list_added(target: Entity, added: Vec<Entity>) -> SessionRecord {
     SessionRecord {
+        after_insertion: false,
         parent_was_connected: false,
         kind: MutationKind::ChildList,
         target,

@@ -17,6 +17,7 @@ mod fragment_tree;
 mod images;
 mod script_state;
 mod scroll;
+mod url_environment;
 
 pub use custom_element_name::is_valid_custom_element_name;
 pub use elidex_plugin::NavigableId;
@@ -84,3 +85,4 @@ pub use scroll::{
 
 // Re-export hecs Entity for downstream consumers.
 pub use hecs::Entity;
+pub use url_environment::{DocumentEncoding, EncodingParsedUrl, UrlEnvironment};
