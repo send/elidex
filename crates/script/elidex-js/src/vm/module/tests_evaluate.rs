@@ -76,6 +76,44 @@ fn a_write_to_an_import_without_a_value_reads_only_if_the_operator_does() {
     );
 }
 
+/// E10.  ToNumeric (ECMA-262 §13.4.2.1 step 3) is between the read and the write.
+#[test]
+fn an_update_writes_the_step_from_the_value_that_it_read() {
+    for (source, logged) in [
+        (
+            "var i = 1; log(i++); log(i); log(++i); log(i--); log(--i)",
+            "1,2,3,3,1",
+        ),
+        (
+            "let n = 1n; log(typeof n++); log(n === 2n); log(--n === 1n)",
+            "bigint,true,true",
+        ),
+        (
+            "let x = { valueOf() { x = 10; return 1 } }; log(x++); log(x)",
+            "1,2",
+        ),
+        (
+            "const c = { valueOf() { log('v'); return 1 } }; \
+             try { c++ } catch (e) { log(e.name) } log(typeof c)",
+            "v,TypeError,object",
+        ),
+        (
+            "try { t++ } catch (e) { log(e.name) } let t = 1; log(++t)",
+            "ReferenceError,2",
+        ),
+    ] {
+        assert_eq!(run(&[("m", source)], "m"), logged, "{source}");
+    }
+    let sources = [
+        ("a", "export let v = { valueOf() { log('v'); return 1 } }"),
+        (
+            "b",
+            "import { v } from 'a'; try { ++v } catch (e) { log(e.name) } log(typeof v)",
+        ),
+    ];
+    assert_eq!(run(&sources, "b"), "v,TypeError,object");
+}
+
 /// E4.
 #[test]
 fn in_a_cycle_only_functions_and_vars_have_a_value_early() {

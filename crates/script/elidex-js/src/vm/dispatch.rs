@@ -1009,6 +1009,9 @@ impl VmInner {
                 Op::GetModuleVar => self.op_get_module_var(entry_frame_depth)?,
                 Op::SetModuleVar => self.op_set_module_var(entry_frame_depth)?,
                 Op::InitModuleVar => self.op_init_module_var()?,
+                Op::IncModuleVar | Op::DecModuleVar => {
+                    self.op_update_module_var(op == Op::IncModuleVar, entry_frame_depth)?;
+                }
                 Op::Wide => {
                     return Err(VmError::internal("Wide prefix not yet supported"));
                 }

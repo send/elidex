@@ -132,7 +132,7 @@ fn namespace_refused() -> VmError {
 
 // ── The instructions on a slot ─────────────────────────────────────
 
-// The three bodies are not inlined: in the dispatch loop they would make every
+// The bodies are not inlined: in the dispatch loop they would make every
 // other instruction slower.
 impl VmInner {
     #[inline(never)]
@@ -162,6 +162,23 @@ impl VmInner {
         let slot = self.read_u16_op();
         let value = self.peek()?;
         self.init_module_var(self.running_module()?, slot, value)
+    }
+
+    #[inline(never)]
+    pub(in crate::vm) fn op_update_module_var(
+        &mut self,
+        increment: bool,
+        entry_depth: usize,
+    ) -> Result<(), VmError> {
+        let slot = self.read_u16_op();
+        let prefix = self.read_u8_op() != 0;
+        match self.update_module_var(self.running_module()?, slot, increment) {
+            Ok((old, new)) => {
+                self.stack.push(if prefix { new } else { old });
+                Ok(())
+            }
+            Err(error) => self.throw_error(error, entry_depth),
+        }
     }
 }
 
@@ -210,6 +227,21 @@ impl VmInner {
             None => return Err(broken(NO_ENVIRONMENT)),
         };
         written.map_err(|refusal| self.module_binding_refused(module, position, refusal))
+    }
+
+    /// `++` or `--` (ECMA-262 §13.4.2.1 to §13.4.5.1): the numeric value before it
+    /// and the one that is stored.
+    #[inline]
+    fn update_module_var(
+        &mut self,
+        module: ModuleId,
+        position: u16,
+        increment: bool,
+    ) -> Result<(JsValue, JsValue), VmError> {
+        let value = self.get_module_var(module, position)?;
+        let (old, new) = self.update_numeric(value, increment)?;
+        self.set_module_var(module, position, new)?;
+        Ok((old, new))
     }
 
     /// InitializeBinding (ECMA-262 §9.1.1.1.4).
