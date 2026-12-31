@@ -4,8 +4,10 @@
 
 use super::*;
 use elidex_ecs::{EcsDom, Entity};
-use elidex_plugin::{CssColor, InlineClientRects, LayoutBox, Size, Vector};
-use elidex_text::FontDatabase;
+use elidex_plugin::{
+    ComputedStyle, CssColor, Display, InlineClientRects, LayoutBox, Size, Vector, WritingMode,
+};
+use elidex_text::{FontDatabase, ShapeAxis};
 
 const VIEWPORT: Size = Size {
     width: 800.0,
@@ -226,4 +228,106 @@ fn runs_of_two_sizes_move_together_to_the_next_column() {
     doc.lay_out();
     let next = moved(&whole[first..], 200.0, -60.0);
     check_pens(&pens(&doc.paint()), &[&whole[..first], &next].concat());
+}
+
+const FACES: [&[u8]; 2] = [
+    include_bytes!("../../../../../../text/elidex-shaping/tests/fixtures/latin.ttf"),
+    include_bytes!("../../../../../../text/elidex-shaping/tests/fixtures/kana.ttf"),
+];
+const BLOCK_START: f32 = 30.0;
+
+/// Text runs on one line of a flow that is made by hand, each with its `baseline`: the glyphs
+/// of each painted item.
+fn by_hand(
+    fonts: &FontDatabase,
+    writing_mode: WritingMode,
+    runs: &[(&str, f32)],
+) -> Vec<Vec<crate::display_list::GlyphEntry>> {
+    let style = ComputedStyle {
+        display: Display::Block,
+        font_family: vec!["serif".into(), "Kana".into()],
+        writing_mode,
+        ..Default::default()
+    };
+    let (mut dom, block) = setup_block_element(style, LayoutBox::default());
+    let node = dom.create_text_ownerless_fixture("x");
+    assert!(dom.append_child(block, node));
+    let runs = runs.iter().map(|&(text, baseline)| InlineFlowRun::Text {
+        entity: block,
+        text: text.into(),
+        inline_start: 0.0,
+        baseline,
+    });
+    let line = InlineFlowLine {
+        inline_end: 0.0,
+        inline_origin: 0.0,
+        boxes: elidex_ecs::InlineBoxStarts::new(),
+        block_start: BLOCK_START,
+        block_size: 20.0,
+        justify_word_spacing: 0.0,
+        runs: runs.collect(),
+    };
+    let flow = InlineFlow::single(0, vec![line]);
+    dom.world_mut().insert_one(node, flow).unwrap();
+    let list = build_display_list(&dom, fonts);
+    text_item_glyphs(&list).into_iter().cloned().collect()
+}
+
+/// The ascent of the first font at the size of [`by_hand`], and the first glyph of `text`
+/// shaped on this axis.
+fn shaped(fonts: &FontDatabase, text: &str, axis: ShapeAxis) -> (f32, elidex_text::ShapedGlyph) {
+    let params = elidex_text::TextMeasureParams {
+        families: &["serif", "Kana"],
+        font_size: ComputedStyle::default().font_size,
+        weight: 400,
+        style: fontdb::Style::Normal,
+        letter_spacing: 0.0,
+        word_spacing: 0.0,
+    };
+    let shaped = elidex_text::shape_runs(fonts, &params, text, axis).unwrap();
+    (shaped.metrics.ascent, shaped.runs[0].glyphs[0])
+}
+
+fn heights(items: &[Vec<crate::display_list::GlyphEntry>]) -> Vec<f32> {
+    let glyphs = items.iter().flatten();
+    glyphs.map(|glyph| glyph.position.y).collect()
+}
+
+/// The baseline is 7px below the ascent, where no reader can get it from the font.
+#[test]
+fn horizontal_glyphs_are_at_the_baseline_of_their_run() {
+    let fonts = FontDatabase::from_fixtures(&FACES, "Straße Å");
+    let (ascent, _) = shaped(&fonts, "A", ShapeAxis::Horizontal);
+    let y = |baseline: f32| BLOCK_START + baseline;
+    let (low, lower) = (ascent + 7.0, ascent + 9.0);
+    let paint = |runs: &[(&str, f32)]| by_hand(&fonts, WritingMode::HorizontalTb, runs);
+
+    let items = paint(&[("A", low), ("B", lower)]);
+    assert_eq!(heights(&items), [y(low), y(lower)]);
+
+    // One run in three faces: three items.
+    let items = paint(&[("Aあ漢B", low)]);
+    assert_eq!(items.len(), 3);
+    assert_eq!(heights(&items), [y(low); 4]);
+
+    // Painted from the second run to the first.
+    let items = paint(&[("אא", low), ("ב", lower)]);
+    assert_eq!(items.iter().map(Vec::len).collect::<Vec<_>>(), [1, 2]);
+    assert_eq!(heights(&items), [y(lower), y(low), y(low)]);
+}
+
+#[test]
+fn vertical_glyphs_are_around_the_baseline_of_their_run() {
+    let fonts = FontDatabase::from_fixtures(&FACES, "Straße Å");
+    let (ascent, _) = shaped(&fonts, "A", ShapeAxis::Horizontal);
+    let baseline = ascent + 7.0;
+    for mode in [WritingMode::VerticalRl, WritingMode::VerticalLr] {
+        let axis = ShapeAxis::from_mode(mode, ComputedStyle::default().text_orientation);
+        for text in ["A", "あ"] {
+            let (_, glyph) = shaped(&fonts, text, axis);
+            let items = by_hand(&fonts, mode, &[(text, baseline)]);
+            let x = BLOCK_START + baseline + glyph.x_offset;
+            assert_eq!(items[0][0].position.x, x, "{text} in {mode:?}");
+        }
+    }
 }

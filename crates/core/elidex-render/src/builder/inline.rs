@@ -21,7 +21,7 @@ use super::{
     place_glyphs_vertical, PaintContext, DECORATION_THICKNESS_DIVISOR,
     LINE_THROUGH_POSITION_FACTOR, OVERLINE_POSITION_FACTOR, UNDERLINE_POSITION_FACTOR,
 };
-use elidex_text::ShapeAxis;
+use elidex_text::{ShapeAxis, ShapedTextWithFonts};
 
 /// A segment of text with its own style properties.
 ///
@@ -366,12 +366,15 @@ fn emit_styled_segments(ctx: &InlineRunContext<'_>, font_db: &FontDatabase, dl: 
         // The whole horizontal run shares one line at the parent content-box top
         // (this legacy path does not line-break — see `emit_inline_flow` for the
         // converged, per-line-positioned path).
+        let extra = align_result.justify_extra_word_spacing;
+        let Some(shaped) = shape_segment(text, seg, font_db, ShapeAxis::Horizontal, extra) else {
+            continue;
+        };
         emit_text_segment(
-            text,
+            &shaped,
             seg,
             &mut cursor_x,
-            lb.content.origin.y,
-            align_result.justify_extra_word_spacing,
+            lb.content.origin.y + shaped.metrics.ascent,
             // Legacy `collect_styled_inline_text` already drops hidden text, so every
             // collected segment is visible.
             true,
@@ -382,12 +385,12 @@ fn emit_styled_segments(ctx: &InlineRunContext<'_>, font_db: &FontDatabase, dl: 
     groups.close(|item| dl.push(item));
 }
 
-/// Shape one collapsed text segment and emit its glyphs + text-decoration at the
-/// current inline cursor, on the line whose top edge is `line_top_y`.
+/// Emit the glyphs + text-decoration of one shaped text segment at the current inline
+/// cursor, on the baseline `baseline_y`.
 ///
 /// Shared by the legacy single-line `emit_styled_segments` and the converged
-/// `emit_inline_flow` (per-line positioned). The baseline is `line_top_y + ascent`
-/// (CSS 2 §10.8.1 leading is not yet modelled — preserved from the legacy path).
+/// `emit_inline_flow` (per-line positioned, baseline from layout). The baseline of the former is
+/// line top + ascent (CSS 2 §10.8.1 leading is not yet modelled).
 /// `cursor_x` is advanced past the segment so the caller can place the next one;
 /// the converged path sets it explicitly per run instead.
 ///
@@ -397,30 +400,18 @@ fn emit_styled_segments(ctx: &InlineRunContext<'_>, font_db: &FontDatabase, dl: 
 /// converged bidi-reorder path, where runs share one accumulating cursor: a hidden
 /// run between visible ones must reserve its width so the next run is not painted
 /// over it. The legacy path filters hidden text upstream and always passes `true`.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn emit_text_segment(
-    text: &str,
+    shaped: &ShapedTextWithFonts,
     seg: &StyledTextSegment,
     cursor_x: &mut f32,
-    line_top_y: f32,
-    justify_extra_word_spacing: f32,
+    baseline_y: f32,
     visible: bool,
     font_db: &FontDatabase,
     dl: &mut DisplayList,
 ) {
-    let Some(shaped) = shape_segment(
-        text,
-        seg,
-        font_db,
-        ShapeAxis::Horizontal,
-        justify_extra_word_spacing,
-    ) else {
-        return;
-    };
     let text_color = seg.color;
     let ascent = shaped.metrics.ascent;
     let descent = shaped.metrics.descent;
-    let baseline_y = line_top_y + ascent;
 
     let seg_start_x = *cursor_x;
     *cursor_x += shaped.total_advance;
@@ -429,7 +420,7 @@ pub(super) fn emit_text_segment(
     }
     let seg_width = shaped.total_advance;
     super::glyph::emit_horizontal(
-        &shaped,
+        shaped,
         elidex_plugin::Point::new(seg_start_x, baseline_y),
         seg.font_size,
         text_color,

@@ -159,10 +159,10 @@ pub struct InlineFlowLine {
     /// Absolute block-axis offset of this line box's block-start edge — physical y
     /// (line top) for horizontal, physical x (column block-start edge) for vertical.
     pub block_start: f32,
-    /// Line box block size (CSS 2 §10.8 line height calculations). Horizontal render
+    /// Line box block size (CSS 2 §10.8 line height calculations). Horizontal layout
     /// places each run's baseline at `block_start + ascent` (the leading-naive
     /// legacy behaviour) and does not yet read this (a later slice distributes
-    /// half-leading, CSS 2 §10.8.1). Vertical render **does** consume it: the glyph
+    /// half-leading, CSS 2 §10.8.1). Vertical layout **does** consume it: the glyph
     /// column center is `block_start + block_size / 2`.
     pub block_size: f32,
     /// Logical-order paintable members on this line ([`InlineFlowRun::Text`] runs
