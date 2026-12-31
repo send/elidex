@@ -46,6 +46,27 @@ pub enum ElementNameQuery<'a> {
 }
 
 impl EcsDom {
+    /// Borrow the namespace and exact local spelling together for the duration
+    /// of a classification or serialization. The component borrow cannot escape.
+    pub fn with_element_name<R>(
+        &self,
+        entity: Entity,
+        read: impl FnOnce(Namespace, &str) -> R,
+    ) -> Option<R> {
+        let tag = self.world.get::<&crate::TagType>(entity).ok()?;
+        self.is_element(entity)
+            .then(|| read(self.namespace_of(entity), &tag.0))
+    }
+
+    /// Compare element types by expanded name, ignoring prefixes (Selectors §14.4).
+    #[must_use]
+    pub fn same_expanded_name(&self, a: Entity, b: Entity) -> bool {
+        self.with_element_name(a, |ns, local| {
+            self.matches_element_name(b, ElementNameQuery::Local(local))
+                && self.namespace_of(b) == ns
+        }) == Some(true)
+    }
+
     /// Match an element by name. Non-elements never match, even though
     /// [`Self::namespace_of`] defaults to HTML for an absent component.
     #[must_use]

@@ -196,12 +196,17 @@ pub(crate) fn has_in_scope(
     is_target: impl Fn(Namespace, &str) -> bool,
 ) -> bool {
     for &entity in stack.iter().rev() {
-        let namespace = dom.namespace_of(entity);
-        let verdict = dom.with_tag_name(entity, |tag| match tag {
-            Some(name) if is_target(namespace, name) => Some(true),
-            Some(name) if is_scope_boundary(namespace, name, scope) => Some(false),
-            _ => None,
-        });
+        let verdict = dom
+            .with_element_name(entity, |ns, name| {
+                if is_target(ns, name) {
+                    Some(true)
+                } else if is_scope_boundary(ns, name, scope) {
+                    Some(false)
+                } else {
+                    None
+                }
+            })
+            .flatten();
         if let Some(matched) = verdict {
             return matched;
         }
@@ -224,11 +229,9 @@ pub(crate) fn has_entity_in_scope(
         if entity == target {
             return true;
         }
-        let namespace = dom.namespace_of(entity);
-        let boundary = dom.with_tag_name(entity, |tag| match tag {
-            Some(name) => is_scope_boundary(namespace, name, scope),
-            None => false,
-        });
+        let boundary = dom
+            .with_element_name(entity, |ns, name| is_scope_boundary(ns, name, scope))
+            .unwrap_or(false);
         if boundary {
             return false;
         }
@@ -361,17 +364,12 @@ pub(crate) fn is_html_whitespace(ch: char) -> bool {
 
 /// Whether `tag` is in the "special" category of WHATWG HTML §13.2.4.2.
 ///
-/// Deliberately HTML-namespace only: the MathML
-/// (`mi`/`mo`/`mn`/`ms`/`mtext`/`annotation-xml`) and SVG
-/// (`foreignObject`/`desc`/`title`/…) special types are omitted even though
-/// foreign elements now reach the stack (§13.2.6.5). The "special" category
-/// drives only the adoption agency algorithm and the "any other end tag"
-/// HTML-content walk — both error-recovery machinery — and foreign content
-/// runs its own end-tag walk (§13.2.6.5), never the HTML special check. A
-/// misnested foreign end tag is rejected by the current-node identity check,
-/// not by reaching a foreign "special" element, so the discriminator stays
-/// tag-only without affecting strict accept/reject behaviour.
-pub(crate) fn is_special_tag(tag: &str) -> bool {
+pub(crate) fn is_special_tag(namespace: Namespace, tag: &str) -> bool {
+    if namespace != Namespace::Html {
+        // The foreign entries in the special category and the default
+        // scope boundary list are identical (HTML §13.2.4.2).
+        return is_scope_boundary(namespace, tag, Scope::Default);
+    }
     matches!(
         tag,
         "address"

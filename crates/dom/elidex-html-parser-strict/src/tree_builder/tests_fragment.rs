@@ -167,7 +167,7 @@ fn noscript_context_scripting_disabled_leaves_data_state() {
     };
     let roots = parse_fragment_strict("<p>x</p>", ctx, &mut dom, opts).unwrap();
     assert_eq!(roots.len(), 1);
-    assert!(dom.has_tag(roots[0], "p"));
+    assert!(dom.matches_element_name(roots[0], elidex_ecs::ElementNameQuery::Html("p")));
 }
 
 // ----- detached-return contract (§13.4: return fragment) -----
@@ -271,7 +271,7 @@ fn no_form_ancestor_allows_form() {
     // is accepted — proves the rejection above is the pointer, not the markup.
     let (dom, roots) = frag("div", "<form></form>");
     assert_eq!(roots.len(), 1);
-    assert!(dom.has_tag(roots[0], "form"));
+    assert!(dom.matches_element_name(roots[0], elidex_ecs::ElementNameQuery::Html("form")));
 }
 
 // ----- non-element context guard -----
@@ -286,7 +286,7 @@ fn non_element_context_falls_back_to_in_body() {
     let roots =
         parse_fragment_strict("<p>x</p>", ctx, &mut dom, ParseFragmentOptions::default()).unwrap();
     assert_eq!(roots.len(), 1);
-    assert!(dom.has_tag(roots[0], "p"));
+    assert!(dom.matches_element_name(roots[0], elidex_ecs::ElementNameQuery::Html("p")));
 }
 
 // ----- declarative shadow opt threading (§13.4: allowDeclarativeShadowRoots) -----
@@ -309,7 +309,7 @@ fn declarative_shadow_opt_off_keeps_template_element() {
     let kids = dom.children(roots[0]);
     assert_eq!(kids.len(), 1);
     assert!(
-        dom.has_tag(kids[0], "template"),
+        dom.matches_element_name(kids[0], elidex_ecs::ElementNameQuery::Html("template")),
         "flag off ⇒ template is a plain element"
     );
 }
@@ -337,7 +337,7 @@ fn declarative_shadow_opt_on_attaches_shadow_root() {
     .unwrap();
     assert_eq!(roots.len(), 1);
     let section = roots[0];
-    assert!(dom.has_tag(section, "section"));
+    assert!(dom.matches_element_name(section, elidex_ecs::ElementNameQuery::Html("section")));
     assert!(
         dom.get_shadow_root(section).is_some(),
         "flag on ⇒ declarative shadow attached to the host element"
@@ -421,7 +421,7 @@ fn all_fragment_node_types_are_created_in_the_context_document() {
     let p = roots
         .iter()
         .copied()
-        .find(|&r| dom.has_tag(r, "p"))
+        .find(|&r| dom.matches_element_name(r, elidex_ecs::ElementNameQuery::Html("p")))
         .expect("a <p> root");
     for child in dom.children(p) {
         assert_eq!(
@@ -548,7 +548,7 @@ fn svg_context_parses_children_as_svg() {
     )
     .expect("a conforming SVG-context fragment parses");
     assert_eq!(roots.len(), 2);
-    assert!(dom.has_tag(roots[0], "circle"));
+    assert!(dom.matches_element_name(roots[0], elidex_ecs::ElementNameQuery::Svg("circle")));
     assert_eq!(
         dom.namespace_of(roots[0]),
         Namespace::Svg,
@@ -606,7 +606,7 @@ fn foreign_context_with_raw_text_local_name_does_not_switch_to_raw_text() {
     .expect("an SVG-style-context fragment parses");
     assert_eq!(roots.len(), 1);
     assert!(
-        dom.has_tag(roots[0], "circle"),
+        dom.matches_element_name(roots[0], elidex_ecs::ElementNameQuery::Svg("circle")),
         "the child is an SVG element, not RAWTEXT text"
     );
     assert_eq!(dom.namespace_of(roots[0]), Namespace::Svg);
@@ -632,7 +632,7 @@ fn foreign_template_context_does_not_seed_template_mode() {
     )
     .expect("an SVG-template-context fragment parses");
     assert_eq!(roots.len(), 1);
-    assert!(dom.has_tag(roots[0], "circle"));
+    assert!(dom.matches_element_name(roots[0], elidex_ecs::ElementNameQuery::Svg("circle")));
     assert_eq!(dom.namespace_of(roots[0]), Namespace::Svg);
 }
 
@@ -695,13 +695,19 @@ fn top_level_declarative_shadow_is_plain_template() {
         "the context element is never given a shadow root"
     );
     assert_eq!(roots.len(), 1);
-    assert!(dom.has_tag(roots[0], "template"), "plain template element");
+    assert!(
+        dom.matches_element_name(roots[0], elidex_ecs::ElementNameQuery::Html("template")),
+        "plain template element"
+    );
     let content = dom
         .template_contents_fragment(roots[0])
         .expect("a plain template carries a content fragment");
     let inner = dom.children(content);
     assert_eq!(inner.len(), 1);
-    assert!(dom.has_tag(inner[0], "p"), "content holds the <p>");
+    assert!(
+        dom.matches_element_name(inner[0], elidex_ecs::ElementNameQuery::Html("p")),
+        "content holds the <p>"
+    );
 }
 
 /// A mutation dispatcher that only counts the events it receives.

@@ -594,10 +594,8 @@ const EOF_CLOSEABLE_TAGS: &[&str] = &[
 /// Whether the stack of open elements contains an element that is not
 /// implicitly closeable at EOF / `</body>`.
 fn has_unexpected_open_element(tb: &TreeBuilder) -> bool {
-    tb.state.open_elements.iter().any(|&entity| {
-        tb.dom.with_tag_name(entity, |tag| match tag {
-            Some(name) => !EOF_CLOSEABLE_TAGS.contains(&name),
-            None => true,
-        })
-    })
+    tb.state
+        .open_elements
+        .iter()
+        .any(|&entity| !tb.entity_has_any_tag(entity, EOF_CLOSEABLE_TAGS))
 }

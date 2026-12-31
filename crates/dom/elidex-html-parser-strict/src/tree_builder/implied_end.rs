@@ -25,9 +25,14 @@ impl TreeBuilder<'_> {
     /// exclude nothing.
     pub(super) fn generate_implied_end_tags_except(&mut self, exclude: &str) {
         while let Some(node) = self.state.current_node() {
-            let should_pop = self.dom.with_tag_name(node, |tag| {
-                matches!(tag, Some(name) if name != exclude && IMPLIED_END_TAGS.contains(&name))
-            });
+            let should_pop = self
+                .dom
+                .with_element_name(node, |ns, name| {
+                    ns == elidex_ecs::Namespace::Html
+                        && name != exclude
+                        && IMPLIED_END_TAGS.contains(&name)
+                })
+                .unwrap_or(false);
             if should_pop {
                 self.pop();
             } else {
@@ -41,10 +46,7 @@ impl TreeBuilder<'_> {
     /// row elements). Used when closing a `<template>`.
     pub(super) fn generate_all_implied_end_tags_thoroughly(&mut self) {
         while let Some(node) = self.state.current_node() {
-            let should_pop = self.dom.with_tag_name(
-                node,
-                |tag| matches!(tag, Some(name) if THOROUGH_END_TAGS.contains(&name)),
-            );
+            let should_pop = self.entity_has_any_tag(node, THOROUGH_END_TAGS);
             if should_pop {
                 self.pop();
             } else {

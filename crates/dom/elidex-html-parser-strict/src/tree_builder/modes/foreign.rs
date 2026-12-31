@@ -65,8 +65,9 @@ pub(crate) fn in_foreign_content(tb: &TreeBuilder, token: &Token) -> bool {
                 return false;
             }
             // Condition 5: a MathML annotation-xml element + an "svg" start tag.
-            if namespace == Namespace::MathMl
-                && tb.dom.has_tag(node, "annotation-xml")
+            if tb
+                .dom
+                .matches_element_name(node, elidex_ecs::ElementNameQuery::MathMl("annotation-xml"))
                 && tag.name == "svg"
             {
                 return false;
@@ -94,9 +95,12 @@ pub(crate) fn in_foreign_content(tb: &TreeBuilder, token: &Token) -> bool {
 /// a MathML `mi` / `mo` / `mn` / `ms` / `mtext` element.
 fn is_mathml_text_integration_point(tb: &TreeBuilder, entity: Entity) -> bool {
     tb.dom.namespace_of(entity) == Namespace::MathMl
-        && tb.dom.with_tag_name(entity, |t| {
-            matches!(t, Some("mi" | "mo" | "mn" | "ms" | "mtext"))
-        })
+        && tb
+            .dom
+            .with_element_name(entity, |_, name| {
+                matches!(name, "mi" | "mo" | "mn" | "ms" | "mtext")
+            })
+            .unwrap_or(false)
 }
 
 /// Whether `entity` is an HTML integration point (WHATWG HTML §13.2.6): a
@@ -106,18 +110,23 @@ fn is_mathml_text_integration_point(tb: &TreeBuilder, entity: Entity) -> bool {
 fn is_html_integration_point(tb: &TreeBuilder, entity: Entity) -> bool {
     match tb.dom.namespace_of(entity) {
         Namespace::MathMl => {
-            tb.dom.has_tag(entity, "annotation-xml")
-                && tb.dom.with_attribute(entity, "encoding", |enc| {
-                    enc.and_then(elidex_plugin::DomString::as_scalar)
-                        .is_some_and(|e| {
-                            e.eq_ignore_ascii_case("text/html")
-                                || e.eq_ignore_ascii_case("application/xhtml+xml")
-                        })
-                })
+            tb.dom.matches_element_name(
+                entity,
+                elidex_ecs::ElementNameQuery::MathMl("annotation-xml"),
+            ) && tb.dom.with_attribute(entity, "encoding", |enc| {
+                enc.and_then(elidex_plugin::DomString::as_scalar)
+                    .is_some_and(|e| {
+                        e.eq_ignore_ascii_case("text/html")
+                            || e.eq_ignore_ascii_case("application/xhtml+xml")
+                    })
+            })
         }
-        Namespace::Svg => tb.dom.with_tag_name(entity, |t| {
-            matches!(t, Some("foreignObject" | "desc" | "title"))
-        }),
+        Namespace::Svg => tb
+            .dom
+            .with_element_name(entity, |_, name| {
+                matches!(name, "foreignObject" | "desc" | "title")
+            })
+            .unwrap_or(false),
         Namespace::Html => false,
     }
 }
@@ -285,10 +294,9 @@ fn any_other_end_tag(tb: &mut TreeBuilder, token_name: &str) -> Result<Flow, Str
     // names); SVG elements store a camel-cased tag name, so compare
     // case-insensitively.
     let matches_current = tb.state.current_node().is_some_and(|node| {
-        tb.dom.with_tag_name(
-            node,
-            |t| matches!(t, Some(name) if name.eq_ignore_ascii_case(token_name)),
-        )
+        tb.dom
+            .with_element_name(node, |_, name| name.eq_ignore_ascii_case(token_name))
+            .unwrap_or(false)
     });
     if matches_current {
         tb.pop_ended();

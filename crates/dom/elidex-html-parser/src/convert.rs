@@ -335,15 +335,19 @@ mod tests {
     use super::*;
     use crate::test_helpers::{child_text, find_tag};
     use crate::{parse_html, parse_strict};
-    use elidex_ecs::{InlineStyle, TagType};
+    use elidex_ecs::InlineStyle;
 
     /// Serialize a subtree (tag + sorted attrs + text, recursively) into a
     /// tier-independent string for the cross-tier parity AC.
     fn serialize_subtree(dom: &EcsDom, entity: Entity, out: &mut String) {
         use std::fmt::Write as _;
-        if let Ok(t) = dom.world().get::<&TagType>(entity) {
-            out.push('<');
-            out.push_str(&t.0);
+        if dom
+            .with_element_name(entity, |_, local| {
+                out.push('<');
+                out.push_str(local);
+            })
+            .is_some()
+        {
             let mut attrs: Vec<(String, String)> = dom
                 .world()
                 .get::<&elidex_ecs::Attributes>(entity)
@@ -502,8 +506,7 @@ mod tests {
         // All 3 children should be <p> elements
         assert_eq!(children.len(), 3);
         for child in &children {
-            let tag = dom.world().get::<&TagType>(*child).unwrap();
-            assert_eq!(tag.0, "p");
+            assert!(dom.matches_element_name(*child, elidex_ecs::ElementNameQuery::Html("p")));
         }
         assert_eq!(child_text(dom, children[0]), "A");
         assert_eq!(child_text(dom, children[1]), "B");
@@ -621,7 +624,7 @@ mod tests {
         let frag_children = dom.children(fragment);
         assert_eq!(frag_children.len(), 1, "one child <div> in the fragment");
         let div = frag_children[0];
-        assert!(dom.has_tag(div, "div"));
+        assert!(dom.matches_element_name(div, elidex_ecs::ElementNameQuery::Html("div")));
         assert_eq!(child_text(dom, div), "x");
     }
 
@@ -640,13 +643,16 @@ mod tests {
         let inner = dom.children(outer_frag);
         assert_eq!(inner.len(), 1);
         let inner = inner[0];
-        assert!(dom.has_tag(inner, "template"), "inner is a <template>");
+        assert!(
+            dom.matches_element_name(inner, elidex_ecs::ElementNameQuery::Html("template")),
+            "inner is a <template>"
+        );
         let inner_frag = dom
             .template_contents_fragment(inner)
             .expect("inner content fragment");
         let span = dom.children(inner_frag);
         assert_eq!(span.len(), 1);
-        assert!(dom.has_tag(span[0], "span"));
+        assert!(dom.matches_element_name(span[0], elidex_ecs::ElementNameQuery::Html("span")));
         assert_eq!(child_text(dom, span[0]), "y");
     }
 

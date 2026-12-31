@@ -275,3 +275,29 @@ fn base_and_template_require_exact_html_names() {
         assert_eq!(dom.is_template_element(template), expected);
     }
 }
+
+#[test]
+fn element_equality_includes_namespace_and_exact_local_name() {
+    let mut dom = EcsDom::new();
+    let [html, other, upper, svg] = [
+        (Namespace::Html, "slot"),
+        (Namespace::Html, "slot"),
+        (Namespace::Html, "SLOT"),
+        (Namespace::Svg, "slot"),
+    ]
+    .map(|(ns, name)| {
+        dom.create_element_ns(
+            name,
+            ns,
+            Attributes::default(),
+            crate::NewNodeOwner::ownerless_fixture(),
+        )
+    });
+    assert!(dom.nodes_equal(html, other));
+    assert!(dom.is_slot_element(html));
+    for node in [upper, svg] {
+        assert!(!dom.same_expanded_name(html, node));
+        assert!(!dom.nodes_equal(html, node));
+        assert!(!dom.is_slot_element(node));
+    }
+}

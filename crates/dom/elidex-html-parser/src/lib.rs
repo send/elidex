@@ -132,7 +132,9 @@ fn parse_html_fragment_checked<'a>(
     // eliminates the old HTML-ns fork (One-issue-one-way). A context with no
     // `TagType` falls back to "div" (HTML §13.4 "Any other element" generic
     // context, the safe default).
-    let local = dom.with_tag_name(context, |t| t.unwrap_or("div").to_owned());
+    let local = dom
+        .with_element_name(context, |_, local| local.to_owned())
+        .unwrap_or_else(|| "div".to_owned());
     let context_ns = match dom.namespace_of(context) {
         elidex_ecs::Namespace::Svg => ns!(svg),
         elidex_ecs::Namespace::MathMl => ns!(mathml),

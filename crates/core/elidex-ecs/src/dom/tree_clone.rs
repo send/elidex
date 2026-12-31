@@ -282,7 +282,7 @@ impl EcsDom {
         }
         builder.add(kind);
         if let Some(tag) = tag {
-            if namespace.unwrap_or(Namespace::Html) == Namespace::Html && tag.0 == "iframe" {
+            if self.matches_element_name(src, crate::ElementNameQuery::Html("iframe")) {
                 builder.add(super::iframe_connection::IframeConnection::default());
             }
             builder.add(tag);

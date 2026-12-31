@@ -272,8 +272,7 @@ impl EcsDom {
         let completion = self.walk_attached_host(host, root, |child| {
             if self.is_slottable(child) {
                 if primary.is_empty()
-                    && self.is_html_namespace(child)
-                    && self.has_tag(child, "summary")
+                    && self.matches_element_name(child, crate::ElementNameQuery::Html("summary"))
                 {
                     primary.push(child);
                 } else {

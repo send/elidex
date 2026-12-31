@@ -29,7 +29,7 @@ fn children(dom: &EcsDom, entity: Entity) -> Vec<Entity> {
 /// Find the first light-tree descendant of `root` with tag `tag` (depth-first).
 fn find_descendant_tag(dom: &EcsDom, root: Entity, tag: &str) -> Option<Entity> {
     for child in children(dom, root) {
-        if dom.has_tag(child, tag) {
+        if dom.matches_element_name(child, elidex_ecs::ElementNameQuery::Local(tag)) {
             return Some(child);
         }
         if let Some(found) = find_descendant_tag(dom, child, tag) {
@@ -67,7 +67,9 @@ pub(super) fn serialize_node(dom: &EcsDom, entity: Entity, depth: usize, out: &m
     let indent = "  ".repeat(depth);
     match dom.node_kind(entity) {
         Some(NodeKind::Element) => {
-            let tag = dom.get_tag_name(entity).unwrap_or_default();
+            let tag = dom
+                .with_element_name(entity, |_, name| name.to_owned())
+                .unwrap_or_default();
             // html5lib prefixes foreign elements with their namespace
             // (`<svg svg>`, `<math math>`); HTML elements have no prefix.
             let ns_prefix = match dom.namespace_of(entity) {
@@ -371,7 +373,7 @@ fn template_content_in_detached_fragment_not_light_children() {
         .expect("content fragment");
     let frag_children = children(dom, fragment);
     assert_eq!(frag_children.len(), 1);
-    assert!(dom.has_tag(frag_children[0], "div"));
+    assert!(dom.matches_element_name(frag_children[0], elidex_ecs::ElementNameQuery::Html("div")));
 }
 
 #[test]
@@ -420,21 +422,21 @@ fn declarative_shadow_attaches_to_host() {
     // Locate body > div.
     let html_el = children(dom, result.document)
         .into_iter()
-        .find(|&e| dom.has_tag(e, "html"))
+        .find(|&e| dom.matches_element_name(e, elidex_ecs::ElementNameQuery::Html("html")))
         .expect("html");
     let body = children(dom, html_el)
         .into_iter()
-        .find(|&e| dom.has_tag(e, "body"))
+        .find(|&e| dom.matches_element_name(e, elidex_ecs::ElementNameQuery::Html("body")))
         .expect("body");
     let div = children(dom, body)
         .into_iter()
-        .find(|&e| dom.has_tag(e, "div"))
+        .find(|&e| dom.matches_element_name(e, elidex_ecs::ElementNameQuery::Html("div")))
         .expect("div");
     // The div has no light-DOM template child.
     assert!(
         children(dom, div)
             .iter()
-            .all(|&e| !dom.has_tag(e, "template")),
+            .all(|&e| !dom.matches_element_name(e, elidex_ecs::ElementNameQuery::Html("template"))),
         "declarative shadow template must not remain in the light DOM"
     );
     // The div is a shadow host; the shadow root holds the <span>.
@@ -443,7 +445,7 @@ fn declarative_shadow_attaches_to_host() {
         .expect("div should have an attached shadow root");
     let span = children(dom, shadow)
         .into_iter()
-        .find(|&e| dom.has_tag(e, "span"))
+        .find(|&e| dom.matches_element_name(e, elidex_ecs::ElementNameQuery::Html("span")))
         .expect("shadow root should contain the span");
     assert_eq!(
         children(dom, span)
@@ -468,20 +470,20 @@ fn declarative_shadow_disallowed_leaves_template() {
     let dom = &result.dom;
     let html_el = children(dom, result.document)
         .into_iter()
-        .find(|&e| dom.has_tag(e, "html"))
+        .find(|&e| dom.matches_element_name(e, elidex_ecs::ElementNameQuery::Html("html")))
         .expect("html");
     let body = children(dom, html_el)
         .into_iter()
-        .find(|&e| dom.has_tag(e, "body"))
+        .find(|&e| dom.matches_element_name(e, elidex_ecs::ElementNameQuery::Html("body")))
         .expect("body");
     let div = children(dom, body)
         .into_iter()
-        .find(|&e| dom.has_tag(e, "div"))
+        .find(|&e| dom.matches_element_name(e, elidex_ecs::ElementNameQuery::Html("div")))
         .expect("div");
     assert!(
         children(dom, div)
             .iter()
-            .any(|&e| dom.has_tag(e, "template")),
+            .any(|&e| dom.matches_element_name(e, elidex_ecs::ElementNameQuery::Html("template"))),
         "without declarative shadow the template stays in the light DOM"
     );
     assert!(
@@ -512,7 +514,7 @@ fn failed_declarative_shadow_template_falls_back_to_ordinary_with_content_fragme
     );
     let fallback = children(dom, div)
         .into_iter()
-        .find(|&e| dom.has_tag(e, "template"))
+        .find(|&e| dom.matches_element_name(e, elidex_ecs::ElementNameQuery::Html("template")))
         .expect("fallback ordinary template in light DOM");
     assert!(
         children(dom, fallback).is_empty(),
@@ -523,7 +525,7 @@ fn failed_declarative_shadow_template_falls_back_to_ordinary_with_content_fragme
         .expect("fallback template has a content fragment");
     let frag_children = children(dom, fragment);
     assert_eq!(frag_children.len(), 1);
-    assert!(dom.has_tag(frag_children[0], "span"));
+    assert!(dom.matches_element_name(frag_children[0], elidex_ecs::ElementNameQuery::Html("span")));
 }
 
 // ----- strict-reject cases (no error recovery) -----

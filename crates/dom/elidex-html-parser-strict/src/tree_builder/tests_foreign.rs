@@ -41,7 +41,7 @@ fn assert_reject(body: &str) {
 fn find_tag(dom: &EcsDom, parent: Entity, tag: &str) -> Option<Entity> {
     let mut next = dom.get_first_child(parent);
     while let Some(child) = next {
-        if dom.has_tag(child, tag) {
+        if dom.matches_element_name(child, elidex_ecs::ElementNameQuery::Local(tag)) {
             return Some(child);
         }
         if let Some(found) = find_tag(dom, child, tag) {
