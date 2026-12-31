@@ -580,6 +580,7 @@ pub(crate) fn build_pipeline_interactive(html: &str, css: &str) -> PipelineResul
         broker_keepalive: None,
         engine_mode: EngineMode::BrowserCompat,
         listed_version: None,
+        listed_scroll: 0,
         update_due: false,
         #[cfg(test)]
         render_passes: 0,
@@ -689,6 +690,7 @@ pub(crate) fn build_pipeline_interactive_with_network(
         broker_keepalive: None,
         engine_mode: EngineMode::BrowserCompat,
         listed_version: None,
+        listed_scroll: 0,
         update_due: false,
         #[cfg(test)]
         render_passes: 0,
@@ -802,6 +804,7 @@ pub(crate) fn build_pipeline_interactive_shared(
         broker_keepalive: None,
         engine_mode: EngineMode::BrowserCompat,
         listed_version: None,
+        listed_scroll: 0,
         update_due: false,
         #[cfg(test)]
         render_passes: 0,
@@ -909,6 +912,7 @@ pub(crate) fn build_pipeline_from_loaded_for_activation(
         broker_keepalive: None,
         engine_mode: EngineMode::BrowserCompat,
         listed_version: None,
+        listed_scroll: 0,
         update_due: false,
         #[cfg(test)]
         render_passes: 0,

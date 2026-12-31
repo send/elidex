@@ -9,6 +9,13 @@ use crate::content::scroll::scroll_offset_from_position;
 use crate::PipelineResult;
 
 impl PipelineResult {
+    pub(crate) fn scroll_revision(&self) -> u64 {
+        self.dom
+            .world()
+            .get::<&elidex_ecs::ScrollRevision>(self.document)
+            .map_or(0, |v| v.0)
+    }
+
     /// The committed scroll offset of the viewport.
     pub(crate) fn scroll_offset(&self) -> Vector {
         elidex_ecs::scroll_offset(&self.dom, self.document)

@@ -237,6 +237,7 @@ fn scroll_offset_translates() {
     let mut scene = Scene::new();
     let dl = DisplayList(vec![
         DisplayItem::PushScrollOffset {
+            owner: None,
             scroll_offset: Vector::new(50.0, 100.0),
         },
         DisplayItem::SolidRect {
@@ -254,6 +255,7 @@ fn scroll_offset_zero_identity() {
     let mut scene = Scene::new();
     let dl = DisplayList(vec![
         DisplayItem::PushScrollOffset {
+            owner: None,
             scroll_offset: Vector::<f32>::ZERO,
         },
         DisplayItem::SolidRect {
@@ -271,6 +273,7 @@ fn nested_scroll_transform() {
     let mut scene = Scene::new();
     let dl = DisplayList(vec![
         DisplayItem::PushScrollOffset {
+            owner: None,
             scroll_offset: Vector::new(10.0, 20.0),
         },
         DisplayItem::PushTransform {
@@ -296,6 +299,7 @@ fn fixed_element_scroll_exclusion() {
     let dl = DisplayList(vec![
         // Root scroll
         DisplayItem::PushScrollOffset {
+            owner: None,
             scroll_offset: Vector::new(0.0, 100.0),
         },
         // Normal (scrolled) content
@@ -312,6 +316,7 @@ fn fixed_element_scroll_exclusion() {
         },
         // Re-apply scroll
         DisplayItem::PushScrollOffset {
+            owner: None,
             scroll_offset: Vector::new(0.0, 100.0),
         },
         // More normal content
@@ -331,6 +336,7 @@ fn fixed_element_scroll_exclusion_update() {
     // including the re-push after a fixed element.
     let mut dl = DisplayList(vec![
         DisplayItem::PushScrollOffset {
+            owner: None,
             scroll_offset: Vector::<f32>::ZERO,
         },
         DisplayItem::SolidRect {
@@ -340,17 +346,18 @@ fn fixed_element_scroll_exclusion_update() {
         DisplayItem::PopScrollOffset,
         // Fixed element re-push
         DisplayItem::PushScrollOffset {
+            owner: None,
             scroll_offset: Vector::<f32>::ZERO,
         },
         DisplayItem::PopScrollOffset,
     ]);
 
-    dl.update_scroll_offset(Vector::new(30.0, 80.0));
+    dl.update_scroll_offset(None, Vector::new(30.0, 80.0));
 
     let offsets: Vec<_> = dl
         .iter()
         .filter_map(|item| match item {
-            DisplayItem::PushScrollOffset { scroll_offset } => Some(*scroll_offset),
+            DisplayItem::PushScrollOffset { scroll_offset, .. } => Some(*scroll_offset),
             _ => None,
         })
         .collect();

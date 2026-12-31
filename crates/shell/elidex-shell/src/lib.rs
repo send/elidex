@@ -343,6 +343,7 @@ pub struct PipelineResult {
     /// The version of the tree in the list of the last update. `None`: no update has built
     /// a list yet. A paint without the settling before it is no update.
     listed_version: Option<u64>,
+    listed_scroll: u64,
     /// An update is due for a reason that the version does not show. An update clears it
     /// before it settles, so a reason that is raised later stays for the next one.
     update_due: bool,

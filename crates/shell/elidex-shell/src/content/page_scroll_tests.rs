@@ -35,7 +35,10 @@ pub(crate) fn offset(p: &mut PipelineResult) -> f32 {
     let state = p.dom.world().get::<&ScrollState>(p.document);
     let committed = state.expect("a committed offset").scroll_offset;
     let listed = p.display_list.iter().find_map(|item| match item {
-        DisplayItem::PushScrollOffset { scroll_offset } => Some(*scroll_offset),
+        DisplayItem::PushScrollOffset {
+            owner: None,
+            scroll_offset,
+        } => Some(*scroll_offset),
         _ => None,
     });
     assert_eq!(listed.unwrap_or(Vector::<f32>::ZERO), committed, "the list");
@@ -252,4 +255,152 @@ fn a_click_in_a_scrolled_frame_of_another_thread_hits_what_is_painted() {
         eval(&mut p, &format!("if (hit !== '{hit}') throw Error(hit)"));
     }
     check_frame(&mut p, 99999., 2050. - 768.);
+}
+
+fn assert_repaint_matches(page: &PipelineResult) {
+    assert_eq!(
+        format!("{:?}", page.display_list),
+        format!("{:?}", page.paint_screen_list())
+    );
+}
+
+#[test]
+fn wheel_moves_content_then_chains_at_the_edge() {
+    let (mut state, _browser) = build_test_content_state_with_url(
+        "<body style='margin:0'><div id=port style='overflow:auto;height:100px'>\
+        <div style='height:50px'></div><div id=target style='height:250px;background:red'></div>\
+        </div><div style='height:1300px'></div>",
+        base(),
+    );
+    let port = entity(&state, "port");
+    let target = entity(&state, "target");
+    let point = Point::new(5., 5.);
+    for (delta, inner, outer) in [(50., 50., 0.), (300., 200., 0.), (50., 200., 50.)] {
+        scroll::handle_wheel(&mut state, Vector::new(0., delta), point);
+        let page = &mut state.pipeline;
+        assert_eq!(elidex_ecs::scroll_offset(&page.dom, port).y, inner);
+        assert_eq!(offset(page), outer);
+        let hit = page.hit_test(point).unwrap();
+        assert_eq!(hit.box_entity, target);
+        assert_eq!(top_of(page, "target"), 50. - inner - outer);
+        assert_eq!(hit.point.y, 5. + inner + outer);
+        assert_repaint_matches(page);
+    }
+}
+
+#[test]
+fn nested_scrollers_take_independent_axes_over_text() {
+    let (mut state, _browser) = build_test_content_state_with_url(
+        "<body style='margin:0;overflow:hidden'><div id=outer style='height:100px;overflow:auto'>\
+         <div id=inner style='width:100px;height:220px;overflow:auto'>text\
+         <div style='width:200px;height:20px'></div></div></div>",
+        base(),
+    );
+    let inner = entity(&state, "inner");
+    let outer = entity(&state, "outer");
+    scroll::handle_wheel(&mut state, Vector::new(12., 25.), Point::new(5., 5.));
+    let page = &mut state.pipeline;
+    assert_eq!(
+        elidex_ecs::scroll_offset(&page.dom, inner),
+        Vector::new(12., 0.)
+    );
+    assert_eq!(
+        elidex_ecs::scroll_offset(&page.dom, outer),
+        Vector::new(0., 25.)
+    );
+    assert_eq!(offset(page), 0.);
+    assert_repaint_matches(page);
+}
+
+#[test]
+fn hidden_scrollers_pass_the_wheel_to_the_outer_box() {
+    for css in ["overflow:hidden", "visibility:hidden;overflow:auto"] {
+        let html = format!("<body style='margin:0'><div id=outer style='height:100px;overflow:auto'>\
+             <div id=inner style='height:200px;{css}'><div style='height:400px;visibility:visible'></div></div></div>");
+        let (mut state, _browser) = build_test_content_state_with_url(&html, base());
+        scroll::handle_wheel(&mut state, Vector::new(0., 20.), Point::new(5., 5.));
+        for (id, y) in [("inner", 0.), ("outer", 20.)] {
+            assert_eq!(
+                elidex_ecs::scroll_offset(&state.pipeline.dom, entity(&state, id)).y,
+                y,
+                "{css} {id}"
+            );
+        }
+        assert_repaint_matches(&state.pipeline);
+    }
+}
+
+#[test]
+fn a_wheel_rebuilds_an_older_list_after_an_independent_scroll() {
+    let (mut state, _browser) = build_test_content_state_with_url(
+        "<body style='margin:0'><div id=a style='height:100px;overflow:auto'><div style='height:300px'></div></div>\
+         <div id=b style='height:100px;overflow:auto'><div style='height:300px'></div></div>", base());
+    let a = entity(&state, "a");
+    let b = entity(&state, "b");
+    assert!(elidex_ecs::scroll_to(
+        &mut state.pipeline.dom,
+        a,
+        Vector::new(0., 31.)
+    ));
+    assert!(state.pipeline.needs_update());
+    scroll::handle_wheel(&mut state, Vector::new(0., 25.), Point::new(5., 105.));
+    let page = &state.pipeline;
+    assert_eq!(elidex_ecs::scroll_offset(&page.dom, b).y, 25.);
+    assert_eq!(page.listed_scroll, page.scroll_revision());
+    assert_repaint_matches(page);
+}
+
+#[test]
+fn a_positioned_box_escapes_only_the_scrollports_outside_its_chain() {
+    for (position, port_style, moves) in [
+        ("absolute", "", false),
+        ("fixed", "", false),
+        ("absolute", "position:relative", true),
+    ] {
+        let html = format!("<body style='margin:0'><div id=port style='overflow:auto;height:100px;{port_style}'>\
+          <div style='opacity:0.5'><div style='height:120px;background:blue'></div>\
+          <div id=box style='position:{position};top:60px;left:0;width:30px;height:20px;background:red'></div>\
+          <div style='height:180px;background:green'></div></div></div>");
+        let (mut state, _browser) = build_test_content_state_with_url(&html, base());
+        let port = entity(&state, "port");
+        let target = entity(&state, "box");
+        scroll::handle_wheel(&mut state, Vector::new(0., 50.), Point::new(5., 5.));
+        let page = &mut state.pipeline;
+        let y = if moves { 10. } else { 60. };
+        assert_eq!(top_of(page, "box"), y);
+        let hit = page.hit_test(Point::new(5., y + 5.)).unwrap();
+        assert_eq!(hit.box_entity, target, "{position} {port_style}");
+        assert_eq!(hit.point.y, 65.);
+        let offsets: Vec<_> = page
+            .display_list
+            .iter()
+            .filter_map(|item| match item {
+                DisplayItem::PushScrollOffset {
+                    owner: Some(node),
+                    scroll_offset,
+                } if *node == port => Some(scroll_offset.y),
+                _ => None,
+            })
+            .collect();
+        assert!(offsets.len() >= if moves { 1 } else { 3 }, "{offsets:?}");
+        assert!(offsets.iter().all(|&y| y == 50.));
+        assert_repaint_matches(page);
+    }
+}
+
+#[test]
+fn the_scroll_translation_is_inside_the_transform() {
+    let (mut state, _browser) = build_test_content_state_with_url(
+        "<body style='margin:0'><div style='transform:scale(2);transform-origin:0 0'>\
+         <div style='overflow:auto;height:100px'><div style='height:50px'></div>\
+         <div id=target style='height:220px;background:red'></div></div></div>",
+        base(),
+    );
+    let point = Point::new(10., 10.);
+    let target = entity(&state, "target");
+    scroll::handle_wheel(&mut state, Vector::new(0., 50.), point);
+    let hit = state.pipeline.hit_test(point).unwrap();
+    assert_eq!(hit.box_entity, target);
+    assert_eq!(hit.point, Point::new(5., 55.));
+    assert_repaint_matches(&state.pipeline);
 }

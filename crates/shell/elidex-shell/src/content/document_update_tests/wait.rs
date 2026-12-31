@@ -207,7 +207,7 @@ fn a_scroll_by_script_of_a_frame_updates_the_frame_once() {
 
     assert_eq!(take_updates(&mut state), (0, 1));
     assert!(child(&mut state, "f").display_list.iter().any(|item| {
-        matches!(item, elidex_render::DisplayItem::PushScrollOffset { scroll_offset }
+        matches!(item, elidex_render::DisplayItem::PushScrollOffset { scroll_offset, .. }
             if scroll_offset.y == 100.0)
     }));
     turn(&mut state);

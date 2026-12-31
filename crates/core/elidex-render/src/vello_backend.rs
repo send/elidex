@@ -648,7 +648,7 @@ fn build_scene_with_transform(
                     }
                 }
             }
-            DisplayItem::PushScrollOffset { scroll_offset } => {
+            DisplayItem::PushScrollOffset { scroll_offset, .. } => {
                 debug_assert!(scroll_offset.is_finite(), "scroll offset must be finite");
                 if transform_stack.len() < 256 {
                     let parent = *transform_stack

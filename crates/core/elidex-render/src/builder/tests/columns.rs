@@ -250,14 +250,10 @@ impl Page {
                     matrices.pop();
                     assert!(!matrices.is_empty());
                 }
-                // Without scrolling the page is not in an offset that a fixed box can close.
                 DisplayItem::PopScrollOffset => {
-                    if matrices.len() > 1 {
-                        matrices.pop();
-                    }
+                    matrices.pop();
+                    assert!(!matrices.is_empty());
                 }
-                DisplayItem::PushScrollOffset { scroll_offset }
-                    if *scroll_offset == elidex_plugin::Vector::<f32>::ZERO => {}
                 DisplayItem::PushClip { rect, .. } => {
                     let rect = mapped(matrix, *rect);
                     let outer = clips.last();
@@ -294,7 +290,7 @@ impl Page {
                     paint(if is_joined { "joined" } else { "t" }, rect, None);
                 }
                 // On the same stack as the transforms, as in the renderer.
-                DisplayItem::PushScrollOffset { scroll_offset } => {
+                DisplayItem::PushScrollOffset { scroll_offset, .. } => {
                     let (x, y) = (f64::from(scroll_offset.x), f64::from(scroll_offset.y));
                     matrices.push(mul_affine(matrix, [1.0, 0.0, 0.0, 1.0, -x, -y]));
                 }

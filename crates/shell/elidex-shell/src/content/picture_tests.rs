@@ -213,17 +213,20 @@ fn a_wheel_scroll_sends_the_page_and_leaves_the_frame() {
 /// The offset of the page's list.
 pub(super) fn list_offset(list: &DisplayList) -> Option<f32> {
     list.iter().find_map(|item| match item {
-        DisplayItem::PushScrollOffset { scroll_offset } => Some(scroll_offset.y),
+        DisplayItem::PushScrollOffset {
+            owner: None,
+            scroll_offset,
+        } => Some(scroll_offset.y),
         _ => None,
     })
 }
 
 /// C8f of `docs/plans/2026-12-beforeunload-prompt.md`: the page is at the top, so the list
-/// that was sent before has no offset to patch.
+/// that was sent before records a zero translation.
 #[test]
 fn a_scroll_by_script_is_in_the_list_of_its_turn() {
     let (mut state, browser, picture) = shown("<div style='height:3000px'></div>");
-    assert_eq!(list_offset(picture.page()), None);
+    assert_eq!(list_offset(picture.page()), Some(0.));
     eval(&mut state.pipeline, "window.scrollTo(0, 100)");
     turn(&mut state);
     let page = sent_once(&browser).page.expect("a list of the page");

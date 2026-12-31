@@ -820,7 +820,7 @@ fn walk_child_with_fixed_check(
     let position = style.map_or(Position::Static, |style| style.position);
     // CSS Transforms L1 §2: a transform ancestor establishes a containing block for fixed
     // descendants, so they scroll with the transform ancestor.
-    let is_fixed_vp = position == Position::Fixed && !in_transform;
+    let is_fixed_vp = !ctx.paged && position == Position::Fixed && !in_transform;
     // In a viewport-fixed box the scroll offset is closed already, so a fixed box in it does
     // not close it again.
     let in_transform = in_transform || is_fixed_vp;
@@ -836,6 +836,7 @@ fn walk_child_with_fixed_check(
         walk(ctx, child, depth + 1, perspective, in_transform, columns);
         if is_fixed_vp {
             ctx.dl.push(DisplayItem::PushScrollOffset {
+                owner: None,
                 scroll_offset: ctx.scroll_offset,
             });
         }
