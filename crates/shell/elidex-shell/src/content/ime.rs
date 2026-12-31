@@ -90,7 +90,7 @@ pub(super) fn handle_ime(state: &mut ContentState, kind: ImeKind) {
                     start_event.payload = EventPayload::Composition(CompositionEventInit {
                         data: selected_text,
                     });
-                    state.pipeline.dispatch_event(&mut start_event);
+                    state.pipeline.dispatch_during_turn(&mut start_event);
                 }
 
                 // Dispatch compositionupdate event.
@@ -98,7 +98,7 @@ pub(super) fn handle_ime(state: &mut ContentState, kind: ImeKind) {
                 event.cancelable = false;
                 event.payload =
                     EventPayload::Composition(CompositionEventInit { data: capped_text });
-                state.pipeline.dispatch_event(&mut event);
+                state.pipeline.dispatch_during_turn(&mut event);
 
                 // Re-render to show preedit text visually (P12).
                 state.page_changed();
@@ -144,7 +144,7 @@ pub(super) fn handle_ime(state: &mut ContentState, kind: ImeKind) {
                 end_event.cancelable = false;
                 end_event.payload =
                     EventPayload::Composition(CompositionEventInit { data: text.clone() });
-                state.pipeline.dispatch_event(&mut end_event);
+                state.pipeline.dispatch_during_turn(&mut end_event);
 
                 // Dispatch input event — only for a value change (a full
                 // `maxlength` with no selection inserts nothing).

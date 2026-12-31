@@ -91,12 +91,14 @@ impl FormControlState {
             return Err(SetRangeTextError::ReversedRange);
         }
         let (current_start, current_end) = self.safe_selection_range();
+        let old_api_value = self.api_value();
         let value = self.value();
         let offset = |u| crate::util::utf16_to_byte_offset(&value, u);
         let start = start.map_or(current_start, offset);
         let end = end.map_or(current_end, offset);
         self.set_selection_range(start, end, SelectionDirection::None);
         self.replace_selection_units(replacement);
+        self.user_edited &= self.api_value() == old_api_value;
         Ok(())
     }
 }

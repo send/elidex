@@ -205,6 +205,38 @@ fn real_replace_child_delivers_single_coalesced_record() {
 }
 
 #[test]
+fn empty_inner_html_records_only_the_removal() {
+    let mut vm = Vm::new();
+    let mut session = SessionCore::new();
+    let mut dom = EcsDom::new();
+    let _ = setup_with_root(&mut vm, &mut session, &mut dom);
+    vm.eval(
+        "function check(box, target) {
+            const observer = new MutationObserver(() => {});
+            observer.observe(target, {childList: true});
+            box.innerHTML = '';
+            const empty = observer.takeRecords().length;
+            box.innerHTML = 'x';
+            observer.takeRecords();
+            box.innerHTML = '';
+            const records = observer.takeRecords();
+            return empty === 0 && records.length === 1 && records[0].removedNodes.length === 1;
+        }
+        const t = document.createElement('template');
+        const shadow = document.createElement('div').attachShadow({mode:'open'});",
+    )
+    .unwrap();
+    for call in [
+        "check(root, root)",
+        "check(t, t.content)",
+        "check(shadow, shadow)",
+    ] {
+        assert_eq!(vm.eval(call).unwrap(), JsValue::Boolean(true), "{call}");
+    }
+    vm.unbind();
+}
+
+#[test]
 fn real_inner_html_delivers_on_microtask_not_synchronously() {
     let mut vm = Vm::new();
     let mut session = SessionCore::new();

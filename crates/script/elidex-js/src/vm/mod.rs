@@ -56,6 +56,7 @@ mod interpreter_call;
 #[cfg(all(feature = "engine", feature = "compat-webapi"))]
 mod legacy;
 mod lifecycle;
+pub mod module;
 mod native_context;
 mod natives;
 mod natives_array;
@@ -240,6 +241,8 @@ pub(crate) struct VmInner {
     pub(crate) scripts: Vec<script_table::ScriptRecord>,
     /// The active script that was kept for the callback of the running job.
     pub(crate) job_script: Option<script_table::ScriptId>,
+    /// The module records and what loads them.
+    pub(crate) modules: module::Modules,
     pub(crate) upvalues: Vec<frame::Upvalue>,
     pub(crate) free_upvalues: Vec<u32>,
     /// Symbol table: indexed by `SymbolId`.
@@ -1117,6 +1120,9 @@ pub(crate) struct VmInner {
     /// `HTMLPictureElement.prototype` (HTML §4.8.1).  Brand-only.
     #[cfg(feature = "engine")]
     pub(crate) html_picture_prototype: Option<ObjectId>,
+    /// `HTMLUnknownElement.prototype` (HTML §3.2.2).  Brand-only.
+    #[cfg(feature = "engine")]
+    pub(crate) html_unknown_element_prototype: Option<ObjectId>,
     /// `HTMLDataElement.prototype` (HTML §4.5.13).  Carries `value`
     /// (string reflect, attr `value`).
     #[cfg(feature = "engine")]

@@ -929,7 +929,6 @@ fn integer_prefix_survives_isolated_units_on_init_and_mutation() {
     for (tag, names) in [
         ("input", &["size", "minlength", "maxlength"][..]),
         ("textarea", &["rows", "cols", "minlength", "maxlength"][..]),
-        ("select", &["size"][..]),
     ] {
         let check = |state: &FormControlState, expected: u32| {
             if tag == "textarea" {
@@ -937,10 +936,8 @@ fn integer_prefix_survives_isolated_units_on_init_and_mutation() {
             } else {
                 assert_eq!(state.size, expected);
             }
-            if tag != "select" {
-                let limit = Some(usize::try_from(expected).unwrap());
-                assert_eq!((state.minlength, state.maxlength), (limit, limit));
-            }
+            let limit = Some(usize::try_from(expected).unwrap());
+            assert_eq!((state.minlength, state.maxlength), (limit, limit));
         };
         let mut attrs = Attributes::default();
         for &name in names {

@@ -175,6 +175,36 @@ fn a_deletion_in_the_unload_of_a_frame_is_done() {
     assert_eq!(announced(&browser), []);
 }
 
+#[test]
+fn a_put_requested_during_beforeunload_only_runs_if_the_document_stays() {
+    for stay in [false, true] {
+        let (mut state, _browser, backend) = page("<body></body>");
+        eval(
+            &mut state.pipeline,
+            "const r = indexedDB.open('d', 1);
+             r.onupgradeneeded = () => r.result.createObjectStore('s');
+             r.onsuccess = () => { globalThis.db = r.result; };
+             window.addEventListener('beforeunload', () => {
+                 db.transaction('s', 'readwrite').objectStore('s').put('value', 1);
+                 document.body.setAttribute('requested', 'yes');
+             });",
+        );
+        let count = || elidex_indexeddb::ops::count(&backend, "d", "s", None).unwrap();
+        let _ = state.pipeline.fire_beforeunload();
+        assert_eq!(
+            probe_body_attr(&state.pipeline, "requested").as_deref(),
+            Some("yes")
+        );
+        assert_eq!(count(), 0);
+        if stay {
+            assert!(pump_turn(&mut state).is_continue());
+        } else {
+            let _ = state.pipeline.unload();
+        }
+        assert_eq!(count(), u64::from(stay));
+    }
+}
+
 /// Leaves a mark and a key in the globals.
 const MARK: &str = "globalThis.mark = 1;
     crypto.subtle.generateKey({ name: 'HMAC', hash: 'SHA-256' }, true, ['sign'])

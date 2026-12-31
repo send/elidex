@@ -146,8 +146,8 @@ pub fn read_form_attrs(dom: &EcsDom, form_entity: Entity) -> FormAttrs {
 ///
 /// HTML §4.10.22.3 step 7 passes the submitter to entry-list construction.
 /// Section 4.10.22.4 step 5.1 skips buttons other than the submitter.
-/// Even the submitter must pass the disabledness and datalist ancestor
-/// checks. This navigation path appends the named submit button separately.
+/// This navigation path appends the named submit button separately, if it
+/// passes the disabledness and datalist ancestor checks of that step.
 #[must_use]
 pub fn build_form_submission(
     dom: &EcsDom,
@@ -170,10 +170,7 @@ pub fn build_form_submission(
     }
 
     let mut data = collect_form_data(dom, form_entity);
-    // Checking only kind and name can include a disabled submitter
-    // (#11-form-disabled-submitter-entry) or one under a datalist
-    // (#11-form-entry-datalist-ancestor).
-    if let Some(submitter_entity) = submitter {
+    if let Some(submitter_entity) = submitter.filter(|&s| !is_barred_from_entry_list(dom, s)) {
         if let Ok(fcs) = dom.world().get::<&FormControlState>(submitter_entity) {
             if fcs.kind == FormControlKind::SubmitButton && !fcs.name.is_empty() {
                 // A submit button submits its OPTIONAL VALUE — the `value`
@@ -325,11 +322,15 @@ pub fn collect_form_data(dom: &EcsDom, form_entity: Entity) -> Vec<FormDataEntry
     entries
 }
 
+/// HTML §4.10.22.4 step 5.1: a field with a datalist ancestor and a disabled
+/// field have no entry, not even as the submitter. An input's `list` attribute
+/// alone does not imply ancestry (§4.10.8).
+fn is_barred_from_entry_list(dom: &EcsDom, field: Entity) -> bool {
+    crate::has_datalist_ancestor(dom, field) || crate::is_effectively_disabled(dom, field)
+}
+
 /// Collect entries for a control found by either the descendant walk
-/// or the form attribute lookup. HTML §4.10.22.4 step 5.1 excludes a
-/// field with a datalist ancestor in either case. This check is missing
-/// (#11-form-entry-datalist-ancestor). An input's list attribute alone
-/// does not imply ancestry (§4.10.8).
+/// or the form attribute lookup.
 ///
 /// HTML §4.10.22.4 step 5.11 applies after the field's own entry. For an
 /// auto-directionality form-associated element (§3.2.6.4) with a nonempty
@@ -340,7 +341,7 @@ fn collect_control_entry(dom: &EcsDom, entity: Entity, entries: &mut Vec<FormDat
     let Ok(fcs) = dom.world().get::<&FormControlState>(entity) else {
         return;
     };
-    if fcs.disabled || fcs.name.is_empty() || !fcs.kind.is_submittable() {
+    if fcs.name.is_empty() || !fcs.kind.is_submittable() || is_barred_from_entry_list(dom, entity) {
         return;
     }
     match fcs.kind {
@@ -545,3 +546,7 @@ fn owned_form_descendants(dom: &EcsDom, form: Entity) -> Vec<Entity> {
 #[cfg(test)]
 #[path = "submit_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "submitter_entry_tests.rs"]
+mod submitter_entry_tests;

@@ -170,24 +170,21 @@ impl VmInner {
         match kind {
             super::super::host_data::PrototypeKind::Element => {
                 let host = self.host_data.as_deref().expect("bound element");
-                match host.dom_shared().namespace_of(entity) {
-                    elidex_ecs::Namespace::Html => self
-                        .tag_specific_html_prototype(entity)
-                        .or(self.html_element_prototype),
-                    elidex_ecs::Namespace::MathMl => self.mathml_element_prototype,
-                    elidex_ecs::Namespace::Svg => host
-                        .dom_shared()
-                        .with_element_name(entity, |_, tag| match tag {
+                host.dom_shared()
+                    .with_element_name(entity, |ns, tag| match ns {
+                        elidex_ecs::Namespace::Html => self.html_interface_prototype(tag),
+                        elidex_ecs::Namespace::MathMl => self.mathml_element_prototype,
+                        elidex_ecs::Namespace::Svg => match tag {
                             "svg" => self.svg_svg_prototype,
                             "a" => self.svg_a_prototype,
                             "style" => self.svg_style_prototype,
                             "script" => self.svg_script_prototype,
                             _ => self.svg_element_prototype,
-                        })
-                        .flatten(),
-                }
-                .or(self.element_prototype)
-                .expect("element prototype registered")
+                        },
+                    })
+                    .flatten()
+                    .or(self.element_prototype)
+                    .expect("element prototype registered")
             }
             super::super::host_data::PrototypeKind::Text => {
                 // Text wrappers chain `Text.prototype →
@@ -246,250 +243,87 @@ impl VmInner {
         }
     }
 
-    /// Resolve a per-tag HTML element prototype from a tag string.
-    /// Returns `None` for any tag without a registered tag-specific
-    /// prototype, in which case `create_element_wrapper` falls back
-    /// to `HTMLElement.prototype`.  Slot `#11-tags-T1-v2` extends
-    /// the dispatch with the 10 form-control tags (Group α K-3
-    /// fold); slot `#11-tags-T2a-url-bearing` adds 5 URL-bearing
-    /// tags; slot `#11-tags-T2b-passive` adds the 7 head, 17
-    /// grouping, and empty tags (h1-h6 and blockquote+q each route
-    /// to a single shared prototype).
-    fn tag_specific_html_prototype(&self, entity: elidex_ecs::Entity) -> Option<ObjectId> {
-        let host = self.host_data.as_deref()?;
-        // Linear chain of `is_html_tag` checks.  Each
-        // call walks the entity's `TagType` component without
-        // allocating; for the ~40 tags in scope this is still well
-        // below the cost of a per-call `to_ascii_lowercase`.  An
-        // O(1) lookup table remains a separate, benchmark-driven
-        // optimisation (defer slot in the master roadmap §H-7).
-        if host.is_html_tag(entity, "iframe") {
-            return self.html_iframe_prototype;
+    /// The prototype of an element in the HTML namespace: that of the element
+    /// interface of its local name (HTML §3.2.2).  An interface for which the
+    /// VM has no prototype has `HTMLElement.prototype`, by name, so that it is
+    /// never taken for an unknown element.
+    fn html_interface_prototype(&self, tag: &str) -> Option<ObjectId> {
+        use elidex_dom_api::HtmlElementInterface as I;
+        let interface = elidex_dom_api::html_element_interface(tag);
+        match interface {
+            I::Element
+            | I::Audio
+            | I::Directory
+            | I::Embed
+            | I::Font
+            | I::Frame
+            | I::FrameSet
+            | I::Marquee
+            | I::Mod
+            | I::Object
+            | I::Param
+            | I::SelectedContent
+            | I::Source
+            | I::Track
+            | I::Video => self.html_element_prototype,
+            I::Unknown => self.html_unknown_element_prototype,
+            I::Anchor => self.html_anchor_prototype,
+            I::Area => self.html_area_prototype,
+            I::Base => self.html_base_prototype,
+            I::Body => self.html_body_prototype,
+            I::Br => self.html_br_prototype,
+            I::Button => self.html_button_prototype,
+            I::Canvas => self.html_canvas_prototype,
+            I::TableCaption => self.html_table_caption_prototype,
+            I::Quote => self.html_quote_prototype,
+            I::TableCol => self.html_table_col_prototype,
+            I::Data => self.html_data_prototype,
+            I::DataList => self.html_datalist_prototype,
+            I::Details => self.html_details_prototype,
+            I::Dialog => self.html_dialog_prototype,
+            I::Div => self.html_div_prototype,
+            I::DList => self.html_dlist_prototype,
+            I::FieldSet => self.html_fieldset_prototype,
+            I::Form => self.html_form_prototype,
+            I::Heading => self.html_heading_prototype,
+            I::Head => self.html_head_prototype,
+            I::Hr => self.html_hr_prototype,
+            I::Html => self.html_html_prototype,
+            I::IFrame => self.html_iframe_prototype,
+            I::Image => self.html_image_prototype,
+            I::Input => self.html_input_prototype,
+            I::Label => self.html_label_prototype,
+            I::Legend => self.html_legend_prototype,
+            I::Li => self.html_li_prototype,
+            I::Link => self.html_link_prototype,
+            I::Map => self.html_map_prototype,
+            I::Menu => self.html_menu_prototype,
+            I::Meta => self.html_meta_prototype,
+            I::Meter => self.html_meter_prototype,
+            I::OList => self.html_olist_prototype,
+            I::OptGroup => self.html_optgroup_prototype,
+            I::Option => self.html_option_prototype,
+            I::Output => self.html_output_prototype,
+            I::Paragraph => self.html_p_prototype,
+            I::Picture => self.html_picture_prototype,
+            I::Pre => self.html_pre_prototype,
+            I::Progress => self.html_progress_prototype,
+            I::Script => self.html_script_prototype,
+            I::Select => self.html_select_prototype,
+            I::Slot => self.html_slot_prototype,
+            I::Span => self.html_span_prototype,
+            I::Style => self.html_style_prototype,
+            I::Table => self.html_table_prototype,
+            I::TableSection => self.html_table_section_prototype,
+            I::TableCell => self.html_table_cell_prototype,
+            I::Template => self.html_template_prototype,
+            I::TextArea => self.html_textarea_prototype,
+            I::Time => self.html_time_prototype,
+            I::Title => self.html_title_prototype,
+            I::TableRow => self.html_table_row_prototype,
+            I::UList => self.html_ulist_prototype,
         }
-        if host.is_html_tag(entity, "a") {
-            return self.html_anchor_prototype;
-        }
-        if host.is_html_tag(entity, "area") {
-            return self.html_area_prototype;
-        }
-        if host.is_html_tag(entity, "img") {
-            return self.html_image_prototype;
-        }
-        if host.is_html_tag(entity, "script") {
-            return self.html_script_prototype;
-        }
-        if host.is_html_tag(entity, "link") {
-            return self.html_link_prototype;
-        }
-        if host.is_html_tag(entity, "canvas") {
-            return self.html_canvas_prototype;
-        }
-        if host.is_html_tag(entity, "label") {
-            return self.html_label_prototype;
-        }
-        if host.is_html_tag(entity, "optgroup") {
-            return self.html_optgroup_prototype;
-        }
-        if host.is_html_tag(entity, "legend") {
-            return self.html_legend_prototype;
-        }
-        if host.is_html_tag(entity, "option") {
-            return self.html_option_prototype;
-        }
-        if host.is_html_tag(entity, "fieldset") {
-            return self.html_fieldset_prototype;
-        }
-        if host.is_html_tag(entity, "form") {
-            return self.html_form_prototype;
-        }
-        if host.is_html_tag(entity, "button") {
-            return self.html_button_prototype;
-        }
-        if host.is_html_tag(entity, "textarea") {
-            return self.html_textarea_prototype;
-        }
-        if host.is_html_tag(entity, "select") {
-            return self.html_select_prototype;
-        }
-        if host.is_html_tag(entity, "input") {
-            return self.html_input_prototype;
-        }
-        self.tag_specific_t2b_prototype(entity)
-    }
-
-    /// T2b passive head + grouping/empty bundle dispatch.  Split out
-    /// of `tag_specific_html_prototype` to keep each function under
-    /// the 100-line cap; the two halves share the same linear-`if`
-    /// structure and could be refactored into a `[(name, slot)]` table
-    /// later (deferred to the bench-driven O(1) optimisation slot in
-    /// the master roadmap §H-7 — that work touches **all** dispatch
-    /// arms, not just the T2b half).
-    fn tag_specific_t2b_prototype(&self, entity: elidex_ecs::Entity) -> Option<ObjectId> {
-        let host = self.host_data.as_deref()?;
-        // Head bundle.
-        if host.is_html_tag(entity, "html") {
-            return self.html_html_prototype;
-        }
-        if host.is_html_tag(entity, "head") {
-            return self.html_head_prototype;
-        }
-        // Namespace already checked at wrapper allocation.
-        if host.is_html_tag(entity, "body") {
-            return self.html_body_prototype;
-        }
-        if host.is_html_tag(entity, "title") {
-            return self.html_title_prototype;
-        }
-        if host.is_html_tag(entity, "base") {
-            return self.html_base_prototype;
-        }
-        if host.is_html_tag(entity, "meta") {
-            return self.html_meta_prototype;
-        }
-        if host.is_html_tag(entity, "style") {
-            return self.html_style_prototype;
-        }
-        // Grouping/empty bundle.
-        if host.is_html_tag(entity, "div") {
-            return self.html_div_prototype;
-        }
-        if host.is_html_tag(entity, "span") {
-            return self.html_span_prototype;
-        }
-        if host.is_html_tag(entity, "br") {
-            return self.html_br_prototype;
-        }
-        if host.is_html_tag(entity, "hr") {
-            return self.html_hr_prototype;
-        }
-        if host.is_html_tag(entity, "pre") {
-            return self.html_pre_prototype;
-        }
-        if host.is_html_tag(entity, "p") {
-            return self.html_p_prototype;
-        }
-        // h1-h6 share HTMLHeadingElement.prototype; six explicit
-        // arms keep each `is_html_tag` call monomorphic.
-        if host.is_html_tag(entity, "h1")
-            || host.is_html_tag(entity, "h2")
-            || host.is_html_tag(entity, "h3")
-            || host.is_html_tag(entity, "h4")
-            || host.is_html_tag(entity, "h5")
-            || host.is_html_tag(entity, "h6")
-        {
-            return self.html_heading_prototype;
-        }
-        // blockquote + q share HTMLQuoteElement.prototype.
-        if host.is_html_tag(entity, "blockquote") || host.is_html_tag(entity, "q") {
-            return self.html_quote_prototype;
-        }
-        if host.is_html_tag(entity, "ol") {
-            return self.html_olist_prototype;
-        }
-        if host.is_html_tag(entity, "ul") {
-            return self.html_ulist_prototype;
-        }
-        if host.is_html_tag(entity, "li") {
-            return self.html_li_prototype;
-        }
-        if host.is_html_tag(entity, "dl") {
-            return self.html_dlist_prototype;
-        }
-        if host.is_html_tag(entity, "menu") {
-            return self.html_menu_prototype;
-        }
-        if host.is_html_tag(entity, "map") {
-            return self.html_map_prototype;
-        }
-        if host.is_html_tag(entity, "picture") {
-            return self.html_picture_prototype;
-        }
-        if host.is_html_tag(entity, "data") {
-            return self.html_data_prototype;
-        }
-        if host.is_html_tag(entity, "time") {
-            return self.html_time_prototype;
-        }
-        // Pass `host` through so the T2c chain doesn't re-resolve
-        // `host_data.as_deref()?` — the parent call already owns a
-        // borrow of the same `HostData`.
-        self.tag_specific_t2c_prototype(host, entity)
-    }
-
-    /// T2c HTMLTable family bundle dispatch (slot
-    /// `#11-tags-T2c-table`).  Six prototypes routed across ten
-    /// dispatch arms — `<thead>`/`<tbody>`/`<tfoot>` share section,
-    /// `<td>`/`<th>` share cell, `<col>`/`<colgroup>` share col.
-    /// Split out of `tag_specific_html_prototype` to keep each
-    /// function under the 100-line cap; the same linear-`if`
-    /// structure as the T2b helper.  Takes `host` by reference so
-    /// the dispatch chain doesn't redundantly re-resolve
-    /// `host_data.as_deref()` (caller already holds the borrow).
-    fn tag_specific_t2c_prototype(
-        &self,
-        host: &super::super::host_data::HostData,
-        entity: elidex_ecs::Entity,
-    ) -> Option<ObjectId> {
-        if host.is_html_tag(entity, "table") {
-            return self.html_table_prototype;
-        }
-        if host.is_html_tag(entity, "thead")
-            || host.is_html_tag(entity, "tbody")
-            || host.is_html_tag(entity, "tfoot")
-        {
-            return self.html_table_section_prototype;
-        }
-        if host.is_html_tag(entity, "tr") {
-            return self.html_table_row_prototype;
-        }
-        if host.is_html_tag(entity, "td") || host.is_html_tag(entity, "th") {
-            return self.html_table_cell_prototype;
-        }
-        if host.is_html_tag(entity, "caption") {
-            return self.html_table_caption_prototype;
-        }
-        if host.is_html_tag(entity, "col") || host.is_html_tag(entity, "colgroup") {
-            return self.html_table_col_prototype;
-        }
-        self.tag_specific_t2d_prototype(host, entity)
-    }
-
-    /// T2d interactive bundle dispatch (slot
-    /// `#11-tags-T2d-interactive`).  7 prototypes routed across 7
-    /// dispatch arms — no shared prototypes (each tag has a distinct
-    /// IDL surface).  Same chain shape as the T2b/T2c helpers; takes
-    /// `host` by reference so the dispatch chain doesn't redundantly
-    /// re-resolve `host_data.as_deref()`.
-    fn tag_specific_t2d_prototype(
-        &self,
-        host: &super::super::host_data::HostData,
-        entity: elidex_ecs::Entity,
-    ) -> Option<ObjectId> {
-        if host.is_html_tag(entity, "dialog") {
-            return self.html_dialog_prototype;
-        }
-        if host.is_html_tag(entity, "details") {
-            return self.html_details_prototype;
-        }
-        if host.is_html_tag(entity, "template") {
-            return self.html_template_prototype;
-        }
-        if host.is_html_tag(entity, "datalist") {
-            return self.html_datalist_prototype;
-        }
-        if host.is_html_tag(entity, "output") {
-            return self.html_output_prototype;
-        }
-        if host.is_html_tag(entity, "progress") {
-            return self.html_progress_prototype;
-        }
-        if host.is_html_tag(entity, "meter") {
-            return self.html_meter_prototype;
-        }
-        if host.is_bound() && host.dom_shared().is_slot_element(entity) {
-            return self.html_slot_prototype;
-        }
-        None
+        .or(self.html_element_prototype)
     }
 }
 
@@ -500,7 +334,10 @@ pub(super) fn is_html_body_element(
     host: &super::super::host_data::HostData,
     entity: elidex_ecs::Entity,
 ) -> bool {
-    host.is_html_tag(entity, "body")
+    host.is_bound()
+        && host
+            .dom_shared()
+            .matches_element_name(entity, elidex_ecs::ElementNameQuery::Html("body"))
 }
 
 /// Whether `entity` is an `SVGSVGElement`: the namespace and local name that

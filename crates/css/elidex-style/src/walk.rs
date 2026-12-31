@@ -311,7 +311,7 @@ pub(crate) fn preliminary_root(
         return parent;
     };
     remove_pseudo_entities(dom, root);
-    let sheet = host_stylesheet(dom, root, &mut 0);
+    let sheet = host_stylesheet(dom, root, &mut 0, media);
     let shadow = ShadowCascade {
         host: sheet.as_deref(),
         slots: &[],
@@ -343,11 +343,12 @@ pub(super) fn host_stylesheet(
     dom: &mut EcsDom,
     host: Entity,
     total_css: &mut usize,
+    media: &MediaEnvironment,
 ) -> Option<Vec<Arc<Stylesheet>>> {
     let root = dom.checked_shadow_root(host).ok()??;
     // Count and cache every owner, but skip ruleless sheets once per root
     // instead of visiting them again for every subject and pseudo-element.
-    let mut sheets = crate::sheets::collect_shadow_styles(dom, root, total_css);
+    let mut sheets = crate::sheets::collect_shadow_styles(dom, root, total_css, media);
     sheets.retain(|sheet| !sheet.rules().is_empty());
     // Even an empty list establishes a new tree scope.
     Some(sheets)

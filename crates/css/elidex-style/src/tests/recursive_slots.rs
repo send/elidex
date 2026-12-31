@@ -175,8 +175,20 @@ fn assert_competing_display_rules(
 ) {
     use crate::cascade::{collect_and_cascade, ElementSheets, ShadowCascade, SlotRuleScope};
     let mut total_css = 0;
-    let outer_sheet = crate::walk::host_stylesheet(dom, a, &mut total_css).unwrap();
-    let inner_sheet = crate::walk::host_stylesheet(dom, b, &mut total_css).unwrap();
+    let outer_sheet = crate::walk::host_stylesheet(
+        dom,
+        a,
+        &mut total_css,
+        &elidex_css::media::MediaEnvironment::default(),
+    )
+    .unwrap();
+    let inner_sheet = crate::walk::host_stylesheet(
+        dom,
+        b,
+        &mut total_css,
+        &elidex_css::media::MediaEnvironment::default(),
+    )
+    .unwrap();
     for reverse in [false, true] {
         let mut scopes = [(near, a, 1, &outer_sheet), (far, b, 2, &inner_sheet)];
         if reverse {
@@ -540,9 +552,14 @@ fn only_sheets_with_style_rules_reach_shadow_matching() {
         append_element(&mut dom, root, "style");
     }
     let mut bytes = 0;
-    assert!(crate::walk::host_stylesheet(&mut dom, host, &mut bytes)
-        .unwrap()
-        .is_empty());
+    assert!(crate::walk::host_stylesheet(
+        &mut dom,
+        host,
+        &mut bytes,
+        &elidex_css::media::MediaEnvironment::default()
+    )
+    .unwrap()
+    .is_empty());
     assert_eq!(bytes, "/*empty*/".len());
     let owner = append_element(&mut dom, root, "style");
     let css = "p{color:red}";
@@ -550,14 +567,25 @@ fn only_sheets_with_style_rules_reach_shadow_matching() {
     assert!(dom.append_child(owner, text));
     let mut bytes = 0;
     assert_eq!(
-        crate::walk::host_stylesheet(&mut dom, host, &mut bytes)
-            .unwrap()
-            .len(),
+        crate::walk::host_stylesheet(
+            &mut dom,
+            host,
+            &mut bytes,
+            &elidex_css::media::MediaEnvironment::default()
+        )
+        .unwrap()
+        .len(),
         1
     );
     assert_eq!(bytes, "/*empty*/".len() + css.len());
     assert_eq!(
-        crate::sheets::collect_shadow_styles(&mut dom, root, &mut 0).len(),
+        crate::sheets::collect_shadow_styles(
+            &mut dom,
+            root,
+            &mut 0,
+            &elidex_css::media::MediaEnvironment::default()
+        )
+        .len(),
         66
     );
 }

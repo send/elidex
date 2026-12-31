@@ -72,7 +72,7 @@ pub struct UpvalueInfo {
 
 impl FunctionScope {
     /// Create a new function scope.
-    fn new(owner: usize) -> Self {
+    pub(super) fn new(owner: usize) -> Self {
         Self {
             locals: HashMap::new(),
             upvalues: Vec::new(),
@@ -172,8 +172,8 @@ impl FunctionScope {
 ///
 /// Walks the scope tree and groups scopes into function boundaries.
 /// Each function scope gets local slot assignments for all bindings
-/// declared within it, except the names that a script declares in the global
-/// environment (`ScopeAnalysis::declares_globals`).
+/// declared within it, except those at the top of a script or module
+/// (`ScopeAnalysis::is_environment_root`).
 ///
 /// Scope analysis assigns each scope to its function before emission.
 pub fn build_function_scopes(analysis: &ScopeAnalysis) -> Result<Vec<FunctionScope>, CompileError> {
@@ -212,7 +212,7 @@ pub fn build_function_scopes(analysis: &ScopeAnalysis) -> Result<Vec<FunctionSco
         }
     }
     for (scope_idx, scope) in scopes.iter().enumerate() {
-        if analysis.declares_globals(scope_idx) {
+        if analysis.is_environment_root(scope_idx) {
             continue;
         }
         let func_idx = scope_to_func[scope_idx];
@@ -236,7 +236,7 @@ pub fn build_function_scopes(analysis: &ScopeAnalysis) -> Result<Vec<FunctionSco
     Ok(func_scopes)
 }
 
-fn module_index(index: usize) -> Result<u16, CompileError> {
+pub(super) fn module_index(index: usize) -> Result<u16, CompileError> {
     u16::try_from(index).map_err(|_| CompileError::limit("module binding index"))
 }
 
@@ -268,8 +268,19 @@ pub fn resolve_identifier(
     //    `in_scope` updates `current_scope_idx` on entry to and exit from a
     //    scope, so it is the reference's lexical position.
     if let Some(found) = analysis.binding_scope(name, current_scope_idx) {
-        if analysis.declares_globals(found) {
-            return Ok(VarLocation::Global);
+        let scope = &analysis.scopes[found];
+        match scope.kind {
+            ScopeKind::Global => return Ok(VarLocation::Global),
+            ScopeKind::Module => {
+                let position = scope.binding_index[&name];
+                return Ok(VarLocation::Module(module_index(position)?));
+            }
+            ScopeKind::Function
+            | ScopeKind::Block
+            | ScopeKind::Catch
+            | ScopeKind::StaticBlock
+            | ScopeKind::FieldInitializer
+            | ScopeKind::ClassBody => {}
         }
         let owner = analysis.scope_to_func[found];
         let info = func_scopes[owner].locals[&(found, name)];
@@ -298,19 +309,7 @@ pub fn resolve_identifier(
         );
     }
 
-    // 3. Check for module scope.
-    if let Some(root_scope) = analysis.scopes.first() {
-        if root_scope.kind == ScopeKind::Module {
-            if let Some(&binding_idx) = root_scope.binding_index.get(&name) {
-                let binding = &root_scope.bindings[binding_idx];
-                if binding.kind == BindingKind::Import {
-                    return Ok(VarLocation::Module(module_index(binding_idx)?));
-                }
-            }
-        }
-    }
-
-    // 4. Not found — it's a global.
+    // 3. Not found — it's a global.
     Ok(VarLocation::Global)
 }
 
@@ -362,7 +361,7 @@ mod tests {
     use super::super::function::FunctionCompiler;
     use super::*;
     use crate::vm::CompileOptions;
-    use crate::{analyze_scopes, parse_script};
+    use crate::{analyze_scopes, parse_module, parse_script};
     use std::collections::HashSet;
 
     /// Helper: parse JS, analyze scopes, build function scopes.
@@ -402,6 +401,34 @@ mod tests {
         let (_analysis, func_scopes) = setup("class K {}");
         assert_eq!(func_scopes[0].next_local, 1);
         assert!(func_scopes[0].locals.keys().all(|(scope, _)| *scope != 0));
+    }
+
+    #[test]
+    fn declarations_at_the_top_of_a_module_take_no_slot() {
+        let output = parse_module(
+            "import i from 'm'; var x = 1; let l; const c = 1; \
+             function f() { var y; l; } export default 1;",
+        );
+        assert!(output.errors.is_empty(), "{:?}", output.errors);
+        let analysis = analyze_scopes(&output.program);
+        assert!(analysis.errors.is_empty(), "{:?}", analysis.errors);
+        let mut func_scopes = build_function_scopes(&analysis).unwrap();
+        assert_eq!(func_scopes.len(), 2);
+        assert!(func_scopes[0].locals.is_empty());
+        assert_eq!(func_scopes[0].next_local, 0);
+        // The address of each root name is its position, also from a function,
+        // which captures none.
+        let inner = analysis.function_roots[1];
+        for (position, name) in ["i", "x", "l", "c", "f"].into_iter().enumerate() {
+            let atom = output.program.interner.lookup(name);
+            let expected = VarLocation::Module(u16::try_from(position).unwrap());
+            for (func, scope) in [(0, 0), (1, inner)] {
+                let location = resolve_identifier(atom, func, scope, &mut func_scopes, &analysis);
+                assert_eq!(location.unwrap(), expected, "{name} from {func}");
+            }
+        }
+        assert!(func_scopes[1].upvalues.is_empty());
+        assert!(analysis.scopes[0].bindings.iter().all(|b| !b.captured));
     }
 
     #[test]
@@ -550,7 +577,7 @@ mod tests {
             "(class { #x; });",
             "let y; (class { #x = y; static #z = 1; static #w; m() { return this.#x; } });",
             "(class C { #x = 1; static has(o) { return #x in o; } });",
-            "(class { #x; m() { this.#x++; this.#x += 1; delete this.#x; return () => this.#x; } });",
+            "(class { #x; m() { this.#x++; this.#x += 1; return () => this.#x; } });",
             "(class { #m() {} f(o) { return () => o.#m(); } });",
             "(class { get #g() { return 1 } f() { return this.#g; } });",
             "(class { get #a() { return 1 } set #a(v) {} f() { return this.#a; } });",

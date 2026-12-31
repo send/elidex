@@ -86,45 +86,24 @@ pub(super) const VALID_SHADOW_HOST_TAGS: &[&str] = &[
     "span",
 ];
 
-/// Reserved custom element names per HTML 4.13.2.
-/// These contain a hyphen but are NOT valid custom element names.
-const RESERVED_CUSTOM_ELEMENT_NAMES: &[&str] = &[
-    "annotation-xml",
-    "color-profile",
-    "font-face",
-    "font-face-format",
-    "font-face-name",
-    "font-face-src",
-    "font-face-uri",
-    "missing-glyph",
-];
-
-/// Check if a tag name is a valid custom element name per HTML 4.13.2.
-///
-/// A valid custom element name must:
-/// - Start with a lowercase ASCII letter
-/// - Contain a hyphen
-/// - Not be a reserved name
-/// - Contain no uppercase ASCII letters
-/// - Contain only `PCENChar` characters (simplified: ASCII lowercase, digits,
-///   `-`, `_`, `.`, and non-ASCII)
-fn is_valid_custom_element_name(name: &str) -> bool {
-    name.starts_with(|c: char| c.is_ascii_lowercase())
-        && name.contains('-')
-        && !RESERVED_CUSTOM_ELEMENT_NAMES.contains(&name)
+/// The custom element names that `attach_shadow` accepts today on a shadow
+/// host: the names that HTML §4.13.3 allows
+/// ([`crate::is_valid_custom_element_name`]), of which only those whose ASCII
+/// characters are lowercase letters, digits, `-`, `_` and `.`, until
+/// `#11-custom-element-name-acceptance-narrow`.
+fn is_accepted_custom_element_name(name: &str) -> bool {
+    crate::is_valid_custom_element_name(name)
         && name.chars().all(|c| {
             c.is_ascii_lowercase()
                 || c.is_ascii_digit()
-                || c == '-'
-                || c == '_'
-                || c == '.'
+                || matches!(c, '-' | '_' | '.')
                 || !c.is_ascii()
         })
 }
 
 /// Check if a tag name is valid as a shadow host (custom element or WHATWG whitelist).
 fn is_valid_shadow_host(tag: &str) -> bool {
-    is_valid_custom_element_name(tag) || VALID_SHADOW_HOST_TAGS.contains(&tag)
+    is_accepted_custom_element_name(tag) || VALID_SHADOW_HOST_TAGS.contains(&tag)
 }
 
 impl EcsDom {

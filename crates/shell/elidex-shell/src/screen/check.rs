@@ -3,7 +3,7 @@
 //! compare what the two leave. It repairs nothing: a difference ends the process.
 use super::{EcsDom, Entity, FrameDuties, PipelineResult, Published, ViewportOverflow};
 use elidex_ecs::{MutationDispatcher, MutationEvent};
-use elidex_plugin::{ComputedStyle, DomString, InlineClientRects, Rect, RenderedTextItem, Size};
+use elidex_plugin::{ComputedStyle, DomString, Rect, RenderedTextItem, Size};
 use std::cell::Cell;
 use std::io::Write as _;
 use std::sync::{atomic::AtomicU64, atomic::Ordering, Arc};
@@ -124,11 +124,7 @@ pub(super) fn observe(
             generated_index: generated.then(|| dom.index_in_parent(e).expect("connected")),
             style: style.clone(),
             fragments: geometry.box_fragments(e).collect(),
-            rects: dom
-                .world()
-                .get::<&InlineClientRects>(e)
-                .ok()
-                .map(|rects| rects.0.clone()),
+            rects: dom.inline_rects(e, None),
             text: dom
                 .world()
                 .get::<&elidex_ecs::TextContent>(e)

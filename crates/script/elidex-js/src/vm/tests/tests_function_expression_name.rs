@@ -7,9 +7,7 @@
 //! (§15.5.4, §15.8.3, §15.6.4).
 
 use super::{eval_bool, eval_global_string};
-use crate::vm::value::JsValue;
 use crate::vm::CompileOptions;
-use crate::vm::Vm;
 
 /// Each source ends in an expression that is `true`.
 fn check(sources: &[&str]) {
@@ -134,19 +132,17 @@ fn name_binds_in_every_position() {
 fn name_binds_in_a_module() {
     let source = "const g = function f(n) { return n ? f(n - 1) : f === g; }; \
                   globalThis.out = g(2) && typeof f === 'undefined';";
-    let parsed = crate::parse_module(source);
-    assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
-    let analysis = crate::scope::analyze(&parsed.program);
-    let script = crate::compiler::compile(
-        &parsed.program,
-        &analysis,
-        source,
-        CompileOptions::not_installed(),
-    )
-    .unwrap();
-    let mut vm = Vm::new();
-    vm.run_script(script).unwrap();
-    assert!(matches!(vm.get_global("out"), Some(JsValue::Boolean(true))));
+    let module = crate::compiler::compile_module(source).unwrap();
+    // `g` is the module's only binding; `f` is not one.
+    assert_eq!(module.declarations.slots.len(), 1);
+    let code = crate::bytecode::disasm::disassemble_module(&module);
+    let (_, body) = code.split_once("--- <body>").unwrap();
+    let (body, f) = body.split_once("--- f (").unwrap();
+    assert!(body.contains("TypeOfGlobal"), "{code}");
+    assert!(f.contains("upvalues=1"), "{code}");
+    assert!(f.contains("GetUpvalue 0"), "{code}");
+    assert!(f.contains("GetModuleVar 0"), "{code}");
+    assert!(!f.contains("GetGlobal"), "{code}");
 }
 
 /// §15.2.5 step 4: the name's scope is inside the running one, not part of it.

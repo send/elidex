@@ -57,6 +57,9 @@ use elidex_script_session::{TargetOrigin, WindowMessage};
 // Task variants
 // ---------------------------------------------------------------------------
 
+#[cfg(feature = "engine")]
+use elidex_script_element::{loading, ScriptHost};
+
 /// A queued task awaiting dispatch on the HTML event loop (§8.1.7.1).
 ///
 /// Each variant captures the minimum state needed to re-run the task
@@ -74,6 +77,17 @@ pub(crate) enum PendingTask {
     /// HTML §4.12.1.1, prepare 35.3 and 35.6.
     #[cfg(feature = "engine")]
     ScriptError(elidex_ecs::Entity),
+    /// HTML §4.12.1.1 prepare 37.2, result available before publication.
+    #[cfg(feature = "engine")]
+    ParserResult(elidex_ecs::Entity, elidex_ecs::Entity),
+    /// HTML §13.2.7 steps 8 and 11. The document entity includes its
+    /// generation and is scoped to this VM's single World.
+    #[cfg(feature = "engine")]
+    ContentLoaded(elidex_ecs::Entity),
+    #[cfg(feature = "engine")]
+    LoadDocument(elidex_ecs::Entity),
+    #[cfg(feature = "engine")]
+    FrameLoad(loading::FrameLoad),
     /// HTML §9.3.3 step 8.1 checks the receiving document at dispatch.
     PostMessage {
         target_origin: TargetOrigin,
@@ -214,7 +228,14 @@ impl TaskTurn {
             return false;
         }
         #[cfg(feature = "engine")]
-        if matches!(task, PendingTask::ScriptError(_)) {
+        if matches!(
+            task,
+            PendingTask::ScriptError(_)
+                | PendingTask::ParserResult(..)
+                | PendingTask::ContentLoaded(_)
+                | PendingTask::FrameLoad(_)
+                | PendingTask::LoadDocument(_)
+        ) {
             return true;
         }
         #[cfg(feature = "engine")]
@@ -500,9 +521,15 @@ impl VmInner {
                 super::cache::dispatch_cache_deliver(self, promise_id, outcome);
             }
             #[cfg(feature = "engine")]
-            PendingTask::ScriptError(element) => {
-                elidex_script_element::ScriptHost::fire(self, element, "error");
-            }
+            PendingTask::ParserResult(d, e) => loading::parser_result(self, d, e),
+            #[cfg(feature = "engine")]
+            PendingTask::FrameLoad(task) => task.run(self),
+            #[cfg(feature = "engine")]
+            PendingTask::ContentLoaded(doc) => loading::content_loaded(self, doc),
+            #[cfg(feature = "engine")]
+            PendingTask::LoadDocument(doc) => loading::finish_load(self, doc),
+            #[cfg(feature = "engine")]
+            PendingTask::ScriptError(element) => ScriptHost::fire(self, element, "error"),
             #[cfg(feature = "engine")]
             PendingTask::SelectionChange(document) => {
                 super::dom_selection_proto::dispatch_selectionchange(self, document);

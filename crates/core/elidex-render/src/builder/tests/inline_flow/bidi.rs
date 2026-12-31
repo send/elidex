@@ -35,6 +35,7 @@ fn converged_bidi_reorders_runs() {
         0,
         vec![InlineFlowLine {
             inline_end: 0.,
+            inline_origin: 0.,
             boxes: elidex_ecs::InlineBoxStarts::new(),
             block_start: 0.0,
             block_size: 20.0,
@@ -96,6 +97,7 @@ fn converged_ltr_identity_no_reorder() {
         0,
         vec![InlineFlowLine {
             inline_end: 0.,
+            inline_origin: 0.,
             boxes: elidex_ecs::InlineBoxStarts::new(),
             block_start: 0.0,
             block_size: 20.0,
@@ -158,6 +160,7 @@ fn converged_bidi_multi_line() {
         vec![
             InlineFlowLine {
                 inline_end: 0.,
+                inline_origin: 0.,
                 boxes: elidex_ecs::InlineBoxStarts::new(),
                 block_start: 0.0,
                 block_size: 20.0,
@@ -177,6 +180,7 @@ fn converged_bidi_multi_line() {
             },
             InlineFlowLine {
                 inline_end: 0.,
+                inline_origin: 0.,
                 boxes: elidex_ecs::InlineBoxStarts::new(),
                 block_start: 20.0,
                 block_size: 20.0,
@@ -241,6 +245,7 @@ fn converged_bidi_vertical() {
         0,
         vec![InlineFlowLine {
             inline_end: 0.,
+            inline_origin: 0.,
             boxes: elidex_ecs::InlineBoxStarts::new(),
             block_start: 0.0,
             block_size: 20.0,
@@ -324,6 +329,7 @@ fn converged_bidi_line_with_atomic() {
         0,
         vec![InlineFlowLine {
             inline_end: 0.,
+            inline_origin: 0.,
             boxes: elidex_ecs::InlineBoxStarts::new(),
             block_start: 0.0,
             block_size: 20.0,
@@ -421,6 +427,7 @@ fn trailing_run_x_with_middle(middle_hidden: bool) -> Option<f32> {
         0,
         vec![InlineFlowLine {
             inline_end: 0.,
+            inline_origin: 0.,
             boxes: elidex_ecs::InlineBoxStarts::new(),
             block_start: 0.0,
             block_size: 20.0,
@@ -506,6 +513,7 @@ fn converged_bidi_rtl_base_neutral_runs_reorder() {
         0,
         vec![InlineFlowLine {
             inline_end: 0.,
+            inline_origin: 0.,
             boxes: elidex_ecs::InlineBoxStarts::new(),
             block_start: 0.0,
             block_size: 20.0,
@@ -580,7 +588,10 @@ fn a_reordered_line_skips_the_logical_background_only_on_that_line() {
         .enumerate()
         .map(|(fragment, words)| InlineFlowLine {
             inline_end: 40.,
+            inline_origin: 0.,
             boxes: vec![InlineBoxStart {
+                next: None,
+                geometry_only: false,
                 element: mark,
                 rect: Rect::new(0., 0., 40., 20.),
                 before_run: 0,

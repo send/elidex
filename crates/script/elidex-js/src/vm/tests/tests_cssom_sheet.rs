@@ -661,20 +661,21 @@ fn document_style_sheets_indexed_returns_css_style_sheet() {
     assert_eq!(out, "same");
 }
 
+/// HTML §3.2.2 chooses the element interface by the local name as it is, so an
+/// element with the local name `STYLE` is an unknown element without `sheet`.
+/// Neither the parser nor `createElement` gives this name, so the element is
+/// made in the ECS.
 #[test]
-fn uppercase_style_has_no_sheet_accessor() {
+fn an_element_with_the_local_name_in_uppercase_is_not_a_style_element() {
     let mut vm = Vm::new();
     let mut session = SessionCore::new();
     let mut dom = EcsDom::new();
     let doc = build_doc_with_style(&mut dom, "div {}");
-    // Inject a sibling `<STYLE>` (uppercase) element under <head>.
     let head = dom
         .first_child_with_tag(dom.first_child_with_tag(doc, "html").unwrap(), "head")
         .unwrap();
-    let upper_style = dom.create_element_ownerless_fixture("STYLE", Attributes::default());
-    let upper_text = dom.create_text_ownerless_fixture("p { color: red; }".to_string());
-    assert!(dom.append_child(upper_style, upper_text));
-    assert!(dom.append_child(head, upper_style));
+    let upper = dom.create_element_ownerless_fixture("STYLE", Attributes::default());
+    assert!(dom.append_child(head, upper));
 
     #[allow(unsafe_code)]
     unsafe {
@@ -682,8 +683,11 @@ fn uppercase_style_has_no_sheet_accessor() {
     }
     let result = vm
         .eval(
-            "var head = document.head; \
-        (head.firstChild.sheet && head.lastChild.sheet === undefined) ? 'ok' : 'fail';",
+            "var upper = document.head.lastChild; \
+             var lower = document.querySelector('style'); \
+             var unknown = Object.getPrototypeOf(document.createElement('foo')); \
+             [upper !== lower, 'sheet' in lower, 'sheet' in upper, \
+              Object.getPrototypeOf(upper) === unknown].join();",
         )
         .unwrap();
     let JsValue::String(sid) = result else {
@@ -691,7 +695,7 @@ fn uppercase_style_has_no_sheet_accessor() {
     };
     let out = vm.inner.strings.get_utf8(sid);
     vm.unbind();
-    assert_eq!(out, "ok");
+    assert_eq!(out, "true,true,false,true");
 }
 
 #[test]

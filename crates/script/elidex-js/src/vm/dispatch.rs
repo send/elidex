@@ -1005,9 +1005,8 @@ impl VmInner {
                 Op::DynamicImport => {
                     super::dynamic_import::evaluate_import_call(self);
                 }
-                Op::GetModuleVar => {
-                    self.read_u16_op();
-                    self.stack.push(JsValue::Undefined);
+                Op::GetModuleVar | Op::SetModuleVar | Op::InitModuleVar => {
+                    return Err(VmError::internal("no module environment"));
                 }
                 Op::Wide => {
                     return Err(VmError::internal("Wide prefix not yet supported"));

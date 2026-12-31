@@ -41,7 +41,7 @@ pub(super) fn run_event_loop(state: &mut ContentState) {
     // document then ends without events, by HTML §7.3.1.6 *Navigable destruction*:
     // the user agent may destroy a top-level traversable at any time.
     if !state.pipeline.is_destroyed() {
-        state.iframes.destroy_all();
+        state.iframes.destroy_all(&mut state.pipeline.dom);
         state.pipeline.destroy();
     }
 }
@@ -360,7 +360,7 @@ pub(super) fn pump_turn_within(state: &mut ContentState, max_wait: Duration) -> 
         // === Step 5: tasks, then the updates (timers / network / iframe / render) ===
         // Every JS phase that may STAGE a nav intent (drained by the step-6 bottom
         // drain): `run_turn` (tasks, timers, network events, worker messages) and
-        // `WindowInbox::deliver`, plus the updates of the documents, whose head runs the
+        // `iframe::deliver_frame_tasks`, plus the updates of the documents, whose head runs the
         // animation events of a rendering opportunity.
         let mut render = crate::task_turn::TurnRender::default();
         state.pipeline.run_turn(&mut render);
@@ -368,13 +368,7 @@ pub(super) fn pump_turn_within(state: &mut ContentState, max_wait: Duration) -> 
         state
             .iframes
             .drain_frames(&state.pipeline.dom, state.system_visible);
-        state
-            .iframes
-            .inbox
-            .deliver(&mut state.pipeline, &mut render);
-        // After the delivery: what a frame posted in its initial scripts arrives
-        // before its element's `load`.
-        iframe::fire_finished_frame_loads(state, &mut render);
+        iframe::deliver_frame_tasks(state, &mut render);
 
         state.collect_for_others();
 
@@ -412,7 +406,7 @@ pub(super) fn pump_turn_within(state: &mut ContentState, max_wait: Duration) -> 
         // updates) — the R9 BOTTOM drain, the FULL `drain_synchronous_phase` (1a
         // window-opens + 1b same-document sync + 1c CROSS-document nav), run AFTER
         // every frame-tick JS phase above: `run_turn` (timers, fetch callbacks,
-        // worker messages), `WindowInbox::deliver` (postMessage),
+        // worker messages), `iframe::deliver_frame_tasks` (postMessage),
         // and any non-input step-4 held message handler (e.g. a
         // `resize`/`visibilitychange` listener). Any of those callbacks may call
         // `location.assign()` / `history.pushState()` / `history.back()`, staging

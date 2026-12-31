@@ -602,6 +602,7 @@ fn app_same_document_navigate_mid_loop_does_not_end_the_turn() {
         ),
         base(),
     );
+    app.pump_inline_tasks();
     seed_same_document_pair(&mut app); // [base, /a], cursor on /a
     let marker_before = document_marker(&app);
 
@@ -660,6 +661,8 @@ fn inline_wait_pumps_one_generation_and_applies_navigation() {
 #[test]
 fn inline_turn_runs_its_due_timer() {
     let mut app = app_at(crate::TURN_TIMER_PAGE, base());
+    app.pump_inline_tasks();
+    app.pump_inline_tasks();
     app.pump_inline_tasks();
     let p = &mut app.inline_state_mut().pipeline;
     let body = p.dom.query_by_tag("body")[0];

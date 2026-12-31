@@ -51,6 +51,12 @@ fn offset_bounds(dom: &EcsDom, entity: Entity) -> Rect {
     let Some(screen) = dom.screen_geometry() else {
         return Rect::default();
     };
+    let mut union: Option<Rect> = None;
+    if dom.visit_inline_pieces(entity, None, |rect, _| {
+        union = Some(union.map_or(rect, |old| old.union(&rect)));
+    }) {
+        return union.unwrap_or_default();
+    }
     dom.output::<InlineClientRects>(entity)
         .and_then(|lines| lines.0.iter().copied().reduce(|a, b| a.union(&b)))
         .or_else(|| screen.union_border_boxes(entity))
@@ -358,6 +364,14 @@ fn hidden_from(dom: &EcsDom, mut ancestor: Entity, entity: Entity) -> bool {
 
 fn first_border_box(dom: &EcsDom, entity: Entity) -> Option<Rect> {
     let screen = dom.screen_geometry()?;
+    if let Some(index) = dom.inline_pieces(entity) {
+        let mut first = None;
+        index.visit_until(|rect, _| {
+            first = Some(rect);
+            true
+        });
+        return first;
+    }
     dom.output::<InlineClientRects>(entity)
         .and_then(|lines| lines.0.first().copied())
         .or_else(|| screen.principal_fragment(entity).map(|b| b.border_box()))
@@ -367,6 +381,10 @@ fn first_border_box(dom: &EcsDom, entity: Entity) -> Option<Rect> {
 // does not yet publish the full fixed containing-block chain or effective zoom.
 fn find_offset_parent(dom: &mut EcsDom, entity: Entity) -> Option<Entity> {
     first_border_box(dom, entity)?;
+    offset_parent_of_box(dom, entity)
+}
+
+fn offset_parent_of_box(dom: &mut EcsDom, entity: Entity) -> Option<Entity> {
     if is_document_body(dom, entity)
         || dom
             .get_parent(entity)
@@ -415,7 +433,7 @@ fn offset_from_parent(dom: &mut EcsDom, entity: Entity) -> (f32, f32) {
     if is_document_body(dom, entity) {
         return (0., 0.);
     }
-    let Some(parent) = find_offset_parent(dom, entity) else {
+    let Some(parent) = offset_parent_of_box(dom, entity) else {
         return (first.origin.x, first.origin.y);
     };
     let origin = first_border_box(dom, parent).unwrap_or_default().origin;

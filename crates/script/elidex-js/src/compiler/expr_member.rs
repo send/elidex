@@ -10,6 +10,7 @@ use crate::scope::{private_key, BindingKind, PrivateKind, ScopeAnalysis};
 use super::expr::compile_expr;
 use super::expr_assign::emit_type_error;
 use super::function::FunctionCompiler;
+use super::pattern_node::syntax_error;
 use super::resolve::{resolve_identifier, FunctionScope, VarLocation};
 use super::{check_step, CompileError, CompileErrorKind, CompileStep};
 
@@ -364,13 +365,8 @@ impl MemberRef {
                 fc.emit_u32(Op::DeleteProp, idx);
             }
             Self::Elem => fc.emit(Op::DeleteElem),
-            // Defect against ECMA-262 §13.5.1.1: `delete o.#x` is an early error,
-            // which the parser does not report yet.
-            Self::Private(_) => {
-                fc.emit(Op::Pop);
-                fc.emit(Op::Pop);
-                fc.emit(Op::PushTrue);
-            }
+            // An early error of the parser (ECMA-262 §13.5.1.1).
+            Self::Private(_) => return Err(syntax_error("Cannot delete a private member")),
         }
         Ok(())
     }

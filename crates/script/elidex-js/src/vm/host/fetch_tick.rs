@@ -396,6 +396,7 @@ impl VmInner {
                     } else {
                         elidex_script_element::settle(self, document, entity, result.ok());
                     }
+                    elidex_script_element::loading::check_load(self, document);
                 }
             }
             #[cfg(feature = "compat-webapi")]

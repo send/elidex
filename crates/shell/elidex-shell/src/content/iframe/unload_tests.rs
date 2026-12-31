@@ -89,7 +89,7 @@ pub(super) fn stub_frame(
         loaded_src: None,
         loaded_srcdoc: None,
     };
-    drop(state.iframes.remove(element));
+    drop(state.iframes.remove(element, &mut state.pipeline.dom));
     state
         .iframes
         .insert(element, entry, true, &mut state.pipeline);
@@ -594,8 +594,10 @@ fn a_busy_frame_thread_is_asked_after_its_initial_scripts() {
         top: parent,
         send: Arc::new(move |message| posts.lock().unwrap().push(message.data)),
     };
-    drop(state.iframes.remove(element));
-    state.iframes.activate(element, entry, true, routes);
+    drop(state.iframes.remove(element, &mut state.pipeline.dom));
+    state
+        .iframes
+        .activate(element, entry, true, routes, &mut state.pipeline.dom);
 
     let next = server.join("next").unwrap();
     send(&mut state, BrowserToContent::Navigate(next.clone()));
@@ -739,12 +741,20 @@ fn a_frame_thread_sends_no_list_while_the_parent_waits() {
         origin: "https://example.com".to_owned(),
     };
     frame.channel.send(change).unwrap();
+    // The thread tells of the animation after the frame that starts it. A list of that frame
+    // would come before.
+    loop {
+        match frame.channel.recv_timeout(Duration::from_secs(20)).unwrap() {
+            IframeToBrowser::WantsAnimationFrame(true) => break,
+            IframeToBrowser::Picture(_) => panic!("a list during the wait"),
+            _ => {}
+        }
+    }
+    // Nor does a later frame send one.
     std::thread::sleep(Duration::from_millis(300));
-    let unread: Vec<_> = std::iter::from_fn(|| frame.channel.try_recv().ok()).collect();
     let is_list = |message: &IframeToBrowser| matches!(message, IframeToBrowser::Picture(_));
-    assert!(!unread.iter().any(is_list));
-    let is_wish = |m: &IframeToBrowser| matches!(m, IframeToBrowser::WantsAnimationFrame(true));
-    assert!(unread.iter().any(is_wish));
+    let mut unread = std::iter::from_fn(|| frame.channel.try_recv().ok());
+    assert!(!unread.any(|message| is_list(&message)));
 
     drop(end);
     assert!(next_list(), "the change comes after the wait");

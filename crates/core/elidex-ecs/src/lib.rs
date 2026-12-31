@@ -11,12 +11,14 @@
 pub mod column;
 mod components;
 pub mod containing_box;
+mod custom_element_name;
 mod dom;
 mod fragment_tree;
 mod images;
 mod script_state;
 mod scroll;
 
+pub use custom_element_name::is_valid_custom_element_name;
 pub use elidex_plugin::NavigableId;
 pub use images::{
     BackgroundChanges, BackgroundOwner, BackgroundSource, ImageAttempt, ImageCompletions, ImageRef,
@@ -59,6 +61,7 @@ pub use components::{
     ShadowRoot, ShadowRootMode, SlotAssignmentMode, SrcdocReferrerSource, TagType, TextContent,
     TopLevelCreationUrl,
 };
+pub use dom::document_loading::{DocumentLoading, ReadyState};
 pub use dom::equality::{
     DOCUMENT_POSITION_CONTAINED_BY, DOCUMENT_POSITION_CONTAINS, DOCUMENT_POSITION_DISCONNECTED,
     DOCUMENT_POSITION_FOLLOWING, DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC,
@@ -66,12 +69,12 @@ pub use dom::equality::{
 };
 pub use dom::shadow::{ShadowAttachError, ShadowInit, SlotAssignError};
 pub use dom::{
-    layout_output_types, AdoptedContents, AttributeWrite, CloneScope, CreationCause,
-    DespawnCapture, DispatcherTake, EcsDom, ElementNameCounts, ElementNameQuery, FragmentInsertion,
-    FragmentView, LayoutOutput, MutationDispatcher, MutationEvent, NewNodeOwner, Placement,
-    ScreenGeometry, SinceLayout, SlotExpansion, SlotOrigin, StructuralStop, StyleOutput,
-    SummarySlots, SweepCounts, TemplateContentsWalk, WorldBinding, MAX_ANCESTOR_DEPTH,
-    TRANSIENT_ACTIVATION_DURATION,
+    layout_output_types, AdoptedContents, AttributeWrite, CloneScope, ColumnBoxOwners,
+    CreationCause, DespawnCapture, DispatcherTake, EcsDom, ElementNameCounts, ElementNameQuery,
+    FragmentInsertion, FragmentView, InlineBoxPieces, InlinePieces, LayoutOutput,
+    MutationDispatcher, MutationEvent, NewNodeOwner, Placement, ScreenGeometry, SinceLayout,
+    SlotExpansion, SlotOrigin, StructuralStop, StyleOutput, SummarySlots, SweepCounts,
+    TemplateContentsWalk, WorldBinding, MAX_ANCESTOR_DEPTH, TRANSIENT_ACTIVATION_DURATION,
 };
 pub use fragment_tree::{BoxFragment, FragmentContent, FragmentId, FragmentNode, FragmentTree};
 /// The shared bytes of [`ImageData`], not the `Blob` of the File API.

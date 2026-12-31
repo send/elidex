@@ -1,8 +1,8 @@
 //! BX-0 §4.3. Measure render writes independently of the contract cells.
 use crate::screen::check::put_back;
 use crate::{
-    build_pipeline_interactive, parse_compat_stylesheet_with_registry, re_render,
-    resolve_with_mode, HostDriver, PipelineResult, ScriptContext, ScriptEngine,
+    build_pipeline_interactive, re_render, screen_cascade, screen_sheets, HostDriver,
+    PipelineResult, ScriptContext, ScriptEngine,
 };
 use elidex_ecs::{
     AnonymousTableMarker, EcsDom, Entity, MutationDispatcher, MutationEvent, PseudoElementMarker,
@@ -255,17 +255,10 @@ pub(super) fn bracket(
             let dom = engine.bound_dom_mut().unwrap();
             let counts = install(dom).expect("bound dispatcher");
             if style {
-                let sheets = elidex_dom_api::collect_document_stylesheets(p.document, dom, |css| {
-                    Arc::new(parse_compat_stylesheet_with_registry(
-                        css,
-                        elidex_css::Origin::Author,
-                        &p.registry,
-                    ))
-                });
-                let refs: Vec<_> = sheets.iter().map(AsRef::as_ref).collect();
-                resolve_with_mode(
+                let sheets = screen_sheets(dom, p.document, &p.registry);
+                screen_cascade(
                     dom,
-                    &refs,
+                    &sheets,
                     None,
                     p.viewport,
                     p.device_facts.media_environment(p.viewport),

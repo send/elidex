@@ -77,7 +77,7 @@ impl WindowInbox {
         self.senders = Arc::new(());
     }
 
-    /// Whether a message waits for [`Self::deliver`].
+    /// Whether a message waits for [`Self::enqueue`].
     pub(in crate::content) fn has_mail(&self) -> bool {
         !self.mailbox.lock().unwrap().is_empty()
     }
@@ -86,11 +86,7 @@ impl WindowInbox {
         std::mem::take(&mut *self.mailbox.lock().unwrap())
     }
 
-    pub(in crate::content) fn deliver(
-        &self,
-        pipeline: &mut PipelineResult,
-        render: &mut crate::task_turn::TurnRender,
-    ) {
+    pub(super) fn enqueue(&self, pipeline: &mut PipelineResult) -> bool {
         let mut accepted = false;
         for (target, msg) in self.take() {
             if self.permits(pipeline, &target, &msg) {
@@ -102,10 +98,7 @@ impl WindowInbox {
                 accepted = true;
             }
         }
-        if accepted {
-            render.before_tasks(pipeline);
-            pipeline.run_queued_tasks();
-        }
+        accepted
     }
 
     pub(in crate::content) fn permits(
@@ -174,7 +167,10 @@ mod tests {
         assert_eq!(p.runtime.eval_string("order"), "ab");
         send("d");
         let mut render = crate::task_turn::TurnRender::default();
-        inbox.deliver(p, &mut render);
+        if inbox.enqueue(p) {
+            render.before_tasks(p);
+            p.run_queued_tasks();
+        }
         assert!(!render.needs_render(p));
         assert_eq!(p.runtime.eval_string("order"), "abcd");
     }
@@ -204,7 +200,10 @@ mod tests {
             data: "c".into(),
         });
         let mut render = crate::task_turn::TurnRender::default();
-        inbox.deliver(p, &mut render);
+        if inbox.enqueue(p) {
+            render.before_tasks(p);
+            p.run_queued_tasks();
+        }
         assert!(!render.needs_render(p));
         assert_eq!(p.runtime.eval_string("order"), "abc");
     }

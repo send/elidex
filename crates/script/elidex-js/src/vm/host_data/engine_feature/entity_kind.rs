@@ -2,7 +2,7 @@
 //!
 //! [`PrototypeKind`] and the read-only ECS brand probes
 //! (`is_element_entity` / `is_shadow_root_entity` /
-//! `is_html_tag` / `prototype_kind_for`) that
+//! `prototype_kind_for`) that
 //! `VmInner::create_element_wrapper` uses to pick a wrapper prototype.
 //! Carved out of `host_data/mod.rs` as a cohesion seam (pure move).
 
@@ -112,14 +112,6 @@ impl HostData {
         // SAFETY: see `is_element_entity` — same contract.
         let dom = unsafe { &*self.dom_ptr };
         dom.world().get::<&elidex_ecs::ShadowRoot>(entity).is_ok()
-    }
-
-    /// Exact HTML type for the bound wrapper dispatcher.
-    pub fn is_html_tag(&self, entity: Entity, tag: &str) -> bool {
-        self.is_bound()
-            && self
-                .dom_shared()
-                .matches_element_name(entity, elidex_ecs::ElementNameQuery::Html(tag))
     }
 
     /// Classify `entity` into a [`PrototypeKind`] used by

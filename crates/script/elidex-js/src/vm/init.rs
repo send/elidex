@@ -236,6 +236,7 @@ impl Vm {
                 compiled_functions: Vec::new(),
                 scripts: Vec::new(),
                 job_script: None,
+                modules: super::module::Modules::default(),
                 upvalues: Vec::new(),
                 free_upvalues: Vec::new(),
                 symbols,
@@ -564,6 +565,8 @@ impl Vm {
                 html_map_prototype: None,
                 #[cfg(feature = "engine")]
                 html_picture_prototype: None,
+                #[cfg(feature = "engine")]
+                html_unknown_element_prototype: None,
                 #[cfg(feature = "engine")]
                 html_data_prototype: None,
                 #[cfg(feature = "engine")]

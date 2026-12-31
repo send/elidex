@@ -213,26 +213,29 @@ impl super::LinePacker {
     }
 
     /// After line fitting, take a copy in the fragment's own coordinates.
-    /// A group may have a line without text, so anchor inline offsets to the
-    /// first member of the whole group. A shift of the flow moves that member.
+    /// Keep the fitted range local to its own line member. Subtracting a
+    /// distant indented run and adding it back loses low bits on other lines.
     pub(in crate::inline) fn attach_flow_rects(&mut self) {
         for lines in self.flow_lines.values_mut() {
-            let Some(first) = lines.iter().find_map(|(_, line)| line.runs.first()) else {
-                continue;
-            };
-            let origin = first.inline_start();
             let mut starts = HashMap::<Entity, usize>::new();
             for (_, line) in lines {
                 for start in &mut line.boxes {
                     let rect = &self.entity_bounds[&start.element].line_rects[start.fragment];
+                    let anchor = line
+                        .runs
+                        .get(start.before_run)
+                        .map_or(0., elidex_ecs::InlineFlowRun::inline_start);
                     start.rect = Rect::new(
-                        rect.inline_start - origin,
+                        rect.inline_start - anchor,
                         rect.block_start - line.block_start,
                         rect.inline_end - rect.inline_start,
                         rect.block_size,
                     );
                     // A forced empty line can have a client rect without a
                     // paint start. Count only starts in this flow fragment.
+                    if start.geometry_only {
+                        continue;
+                    }
                     let next = starts.entry(start.element).or_default();
                     start.fragment = *next;
                     *next += 1;
@@ -253,7 +256,7 @@ impl super::LinePacker {
     /// §6.4.1 Expanding and Compressing Text — the cumulative inter-word justify expansion
     /// to the left of a position; the trailing collapsible-space hang is already excluded
     /// from `cum_at`, §4.1.2). This is
-    /// the 4th consumer of that one transform — runs (via [`super::bake_justify`]), sub-flow
+    /// the 4th consumer of that one transform — runs (via [`super::justify::bake_justify`]), sub-flow
     /// runs, and positioned atomics being the other three (one-issue-one-way: a single
     /// natural→painted map, not a 4th ad-hoc shift). For non-justify lines `cum_at ≡ 0`,
     /// so the rect is a uniform per-line translation by `offset` (correct for
@@ -281,7 +284,7 @@ impl super::LinePacker {
         let mut merged: Vec<(Entity, InlineLineRect, Option<super::MemberPosition>)> = Vec::new();
         for (entity, rect, position) in self.current_line_entity_rects.drain(..) {
             if let Some(m) = merged.iter_mut().find(|(e, ..)| *e == entity) {
-                m.2 = m.2.or(position);
+                m.2 = m.2.filter(|p| !p.geometry_only).or(position).or(m.2);
                 m.1.inline_start = m.1.inline_start.min(rect.inline_start);
                 m.1.inline_end = m.1.inline_end.max(rect.inline_end);
             } else {
@@ -309,6 +312,8 @@ impl super::LinePacker {
                     .or_default()
                     .boxes
                     .push(elidex_ecs::InlineBoxStart {
+                        next: None,
+                        geometry_only: position.geometry_only,
                         element: entity,
                         rect: Rect::default(),
                         before_run: position.before_run,

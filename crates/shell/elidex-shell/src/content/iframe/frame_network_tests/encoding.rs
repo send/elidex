@@ -22,7 +22,7 @@ fn compressed_frame_runs_script_applies_style_and_decodes_image() {
         if (getComputedStyle(document.getElementById('x')).pointerEvents !== 'none') throw Error('style');");
     let image = crate::content::test_support::by_id(doc, "pic");
     assert_eq!(doc.dom.image_dimensions(image), Some((2, 3)));
-    state.iframes.destroy_all();
+    state.iframes.destroy_all(&mut state.pipeline.dom);
     drop(state);
     broker.shutdown();
     peer.join().unwrap();

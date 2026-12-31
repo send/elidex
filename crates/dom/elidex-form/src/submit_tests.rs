@@ -115,8 +115,7 @@ fn collect_form_data_file_does_not_submit_value_attribute() {
 #[test]
 fn collect_form_data_skips_disabled() {
     // This direct child exercises only the disabled condition in HTML
-    // §4.10.22.4 step 5.1. An enabled field under a datalist must also
-    // be skipped (#11-form-entry-datalist-ancestor).
+    // §4.10.22.4 step 5.1.
     let mut dom = EcsDom::new();
     let form = dom.create_element_ownerless_fixture("form", Attributes::default());
     let mut attrs = Attributes::default();

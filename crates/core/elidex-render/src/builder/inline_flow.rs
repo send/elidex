@@ -293,7 +293,7 @@ fn visit_line(
         // Logical order (LTR fast path, single RTL run, or empty line): paint
         // each run at its baked logical `inline_start` — unchanged behavior, no
         // LTR regression. The cursor is reset per run (positions are absolute).
-        let mut starts = line.boxes.iter().peekable();
+        let mut starts = line.boxes.iter().filter(|b| !b.geometry_only).peekable();
         for (index, member) in line.runs.iter().enumerate() {
             while let Some(start) = starts.next_if(|start| start.before_run == index) {
                 emit(start.element, LineItem::Background(start.fragment));

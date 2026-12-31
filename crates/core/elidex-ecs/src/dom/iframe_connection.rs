@@ -9,6 +9,9 @@ use std::sync::Arc;
 #[derive(Default)]
 pub(super) struct IframeConnection(Option<Arc<NavigableId>>);
 
+// Replaced by the frame registry, independently of DOM connection changes.
+struct IframeRegistration(Arc<()>);
+
 /// Installed by the browsing-context owner. Parser and cloned Documents stay inert
 /// even when they own a connected subtree in this World.
 struct NavigableDocument;
@@ -56,6 +59,29 @@ impl EcsDom {
             .get::<&IframeConnection>(entity)
             .ok()
             .and_then(|connection| connection.0.as_ref().map(Arc::downgrade))
+            .unwrap_or_default()
+    }
+
+    /// A document was registered for this container. Only this component
+    /// owns the registration, so despawning the element ends it too.
+    pub fn register_iframe_document(&mut self, entity: Entity) {
+        self.world
+            .insert_one(entity, IframeRegistration(Arc::new(())))
+            .expect("live frame container");
+    }
+
+    /// The registry can retire a frame after its element has gone.
+    pub fn unregister_iframe_document(&mut self, entity: Entity) {
+        let _ = self.world.remove_one::<IframeRegistration>(entity);
+    }
+
+    /// Observe a registration without keeping the registered document current.
+    #[must_use]
+    pub fn iframe_registration_lifetime(&self, entity: Entity) -> std::sync::Weak<()> {
+        self.world
+            .get::<&IframeRegistration>(entity)
+            .ok()
+            .map(|registration| Arc::downgrade(&registration.0))
             .unwrap_or_default()
     }
 

@@ -300,6 +300,9 @@ fn publish_relative_offset(
     dom.put_output(entity, offset_lb, input.placement());
     if delta.x.abs() > f32::EPSILON || delta.y.abs() > f32::EPSILON {
         let children: Vec<_> = positioned::positioned_children(dom, entity).collect();
+        if !input.is_probe {
+            elidex_layout_block::block::shift_column_slice(dom, entity, delta);
+        }
         elidex_layout_block::block::shift_descendants(dom, &children, delta, input.is_probe);
     }
 }
@@ -553,6 +556,19 @@ fn fragment_chain(
 mod scroll;
 
 struct ScreenContentExtent(Size, [bool; 2]);
+
+/// Axes on which the last screen layout found a user-scrollable element with range.
+#[must_use]
+pub fn element_scroll_axes(dom: &EcsDom) -> [bool; 2] {
+    dom.document_root()
+        .and_then(|doc| {
+            dom.world()
+                .get::<&ScreenContentExtent>(doc)
+                .ok()
+                .map(|extent| extent.1)
+        })
+        .unwrap_or_default()
+}
 
 /// Far edges measured by the last screen layout, before viewport clamping.
 /// The shell and scrolling canvas layers use the same document bounds.
