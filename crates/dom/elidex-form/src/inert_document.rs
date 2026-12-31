@@ -217,6 +217,8 @@ pub fn parse_into_inert_document(
     // paths.
     elidex_dom_api::initialize_base_url_for_document(dom, doc, caller_base_url);
 
+    let advanced = dom.advance_document_loading(doc, elidex_ecs::DocumentLoading::Inert);
+    debug_assert!(advanced);
     window.close();
     doc
 }
@@ -238,6 +240,25 @@ mod tests {
 
         // No <base> in the markup → the document's base URL is the caller URL.
         assert_eq!(document_base_url(&dom, doc), caller);
+    }
+
+    #[test]
+    fn inert_readiness_belongs_to_the_parsed_document() {
+        use elidex_script_session::{DomApiHandler, SessionCore};
+
+        let mut dom = EcsDom::new();
+        let page = dom.create_document_root();
+        assert!(dom.advance_document_loading(page, elidex_ecs::DocumentLoading::Building));
+        let doc = parse_into_inert_document(&mut dom, "<p></p>", &elidex_ecs::about_blank_url());
+        let mut session = SessionCore::new();
+        for (receiver, expected) in [(doc, "interactive"), (page, "loading")] {
+            let state = elidex_dom_api::GetReadyState
+                .invoke(receiver, &[], &mut session, &mut dom)
+                .unwrap();
+            assert_eq!(state, elidex_plugin::JsValue::String(expected.into()));
+        }
+        assert!(!dom.is_completely_loaded(doc));
+        assert!(!dom.advance_document_loading(doc, elidex_ecs::DocumentLoading::Waiting));
     }
 
     /// A parsed `<base href>` overrides the caller-URL fallback (HTML §2.4.3

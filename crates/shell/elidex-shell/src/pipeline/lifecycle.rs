@@ -1,6 +1,6 @@
 //! Lifecycle event dispatch for the pipeline builders.
 
-use elidex_ecs::{EcsDom, Entity};
+use elidex_ecs::{DocumentLoading, EcsDom, Entity};
 use elidex_js::ElidexJsEngine;
 use elidex_script_session::{DispatchEvent, HostDriver, ScriptContext, SessionCore};
 
@@ -74,28 +74,22 @@ pub(super) fn dispatch_lifecycle_events(
     }
 
     // 1. Transition to "interactive" and fire readystatechange.
-    transition_ready_state(
-        runtime,
-        session,
-        dom,
-        document,
-        elidex_script_session::ReadyState::Interactive,
-    );
+    transition_ready_state(runtime, session, dom, document, DocumentLoading::Deferred);
 
+    if !dom.advance_document_loading(document, DocumentLoading::Waiting) {
+        return;
+    }
     // 2. DOMContentLoaded: bubbles, not cancelable.
     let mut dcl_event = DispatchEvent::new("DOMContentLoaded", document);
     dcl_event.cancelable = false;
     dispatch_event_bracketed(runtime, session, dom, document, &mut dcl_event);
     flush_with_ce_reactions(runtime, session, dom, document);
 
+    if !dom.advance_document_loading(document, DocumentLoading::LoadQueued) {
+        return;
+    }
     // 3. Transition to "complete" and fire readystatechange.
-    transition_ready_state(
-        runtime,
-        session,
-        dom,
-        document,
-        elidex_script_session::ReadyState::Complete,
-    );
+    transition_ready_state(runtime, session, dom, document, DocumentLoading::Notifying);
 
     // 4. load: does NOT bubble (spec), not cancelable.
     //
@@ -113,7 +107,9 @@ pub(super) fn dispatch_lifecycle_events(
     load_event.legacy_target_override = true;
     dispatch_event_bracketed(runtime, session, dom, document, &mut load_event);
 
-    dom.mark_completely_loaded(document);
+    if dom.advance_document_loading(document, DocumentLoading::Showing) {
+        let _ = dom.advance_document_loading(document, DocumentLoading::Finished);
+    }
 }
 
 /// Transition `document.readyState` and dispatch `readystatechange`.
@@ -125,9 +121,11 @@ fn transition_ready_state(
     session: &mut SessionCore,
     dom: &mut EcsDom,
     document: Entity,
-    new_state: elidex_script_session::ReadyState,
+    step: DocumentLoading,
 ) {
-    session.document_ready_state = new_state;
+    if !dom.advance_document_loading(document, step) {
+        return;
+    }
     let mut event = DispatchEvent::new("readystatechange", document);
     event.bubbles = false;
     event.cancelable = false;

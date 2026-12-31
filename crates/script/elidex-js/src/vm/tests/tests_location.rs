@@ -259,7 +259,7 @@ fn nav_type_in_document(script: &str, completely_loaded: bool) -> NavigationType
     with_bound_vm(
         |vm, session, dom, doc| {
             if completely_loaded {
-                dom.mark_completely_loaded(doc);
+                dom.finish_loading_fixture(doc);
             }
             // SAFETY: `with_bound_vm` keeps `session` / `dom` live until its guard
             // unbinds, and nothing touches them through a Rust reference meanwhile.

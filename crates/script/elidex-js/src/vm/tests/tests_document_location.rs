@@ -15,7 +15,7 @@ use super::super::Vm;
 fn with_page(f: impl FnOnce(&mut Vm)) {
     with_bound_vm(
         |vm, session, dom, doc| {
-            dom.mark_completely_loaded(doc);
+            dom.finish_loading_fixture(doc);
             // SAFETY: `with_bound_vm` keeps `session` / `dom` live until its guard
             // unbinds, and nothing touches them through a Rust reference meanwhile.
             unsafe { bind_vm(vm, session, dom, doc) };

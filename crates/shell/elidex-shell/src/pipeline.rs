@@ -171,6 +171,7 @@ fn prepare_script_runtime(
     ViewportOverflow,
     elidex_css_anim::engine::AnimationEngine,
 ) {
+    assert!(dom.advance_document_loading(document, elidex_ecs::DocumentLoading::Building));
     dom.activate_iframe_containers(document);
     if pre_eval_state
         .as_ref()
@@ -363,8 +364,14 @@ impl PipelineResult {
         else {
             return;
         };
-        self.bind_layout_reader();
         let document = self.document;
+        if !self
+            .dom
+            .advance_document_loading(document, elidex_ecs::DocumentLoading::Parsing)
+        {
+            return;
+        }
+        self.bind_layout_reader();
         let (session, runtime, dom) = (&mut self.session, &mut self.runtime, &mut self.dom);
         // Reuse one context while bound. A fresh mutable DOM borrow would
         // invalidate the bound pointer. End the borrow before flushing.
