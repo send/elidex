@@ -30,6 +30,7 @@ fn an_auto_fit_list_and_fixed_lists() {
 
 /// CSS Grid 2 §9: neither a stated size nor a limit counts on a subgridded axis. In a document
 /// these pages have an `auto` track (#11-css-property-handler-dual-implementation).
+/// With padding, §12.8 gives the first column 10 + (300 - 10 - 50) / 2 = 130.
 #[test]
 fn subgrids() {
     check(
@@ -42,7 +43,7 @@ fn subgrids() {
         0 0 300 40 | 0 10 300 30 | 0 0 300 10
         = padding on the columns
         G;grid-template-columns:auto auto{display:grid;grid-template-columns:subgrid;width:80px;padding:0 5px{~height:10px}}{width:50px;height:10px}
-        0 0 300 10 | 0 0 170 10 | 170 0 50 10
+        0 0 300 10 | 0 0 130 10 | 130 0 50 10
         = min-height
         G;{SUBROWS;min-height:100px{~height:20px}}
         0 0 300 20 | 0 0 300 20

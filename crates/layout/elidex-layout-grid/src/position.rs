@@ -216,59 +216,57 @@ impl GridPlacement<'_> {
             Size::new(area_width, area_height),
         )
     }
-    fn child_subgrid(
-        &self,
-        item: &GridItem,
-        child_style: &elidex_plugin::ComputedStyle,
-    ) -> Option<SubgridContext> {
-        if let Some(parent) = self
-            .subgrid_ctx
-            .as_ref()
-            .filter(|_| item.is_subgrid_cols || item.is_subgrid_rows)
-        {
-            let parallel =
-                self.writing_mode.is_horizontal() == child_style.writing_mode.is_horizontal();
-            let (child_col_sizes, child_col_names) = extract_axis_subgrid(
-                item.is_subgrid_cols,
-                parent.col_sizes.as_ref(),
-                &parent.col_line_names,
-                item.col_start,
-                item.col_span,
-                if parallel {
-                    &child_style.grid_template_columns
-                } else {
-                    &child_style.grid_template_rows
-                },
-            );
-            let (child_row_sizes, child_row_names) = extract_axis_subgrid(
-                item.is_subgrid_rows,
-                parent.row_sizes.as_ref(),
-                &parent.row_line_names,
-                item.row_start,
-                item.row_span,
-                if parallel {
-                    &child_style.grid_template_rows
-                } else {
-                    &child_style.grid_template_columns
-                },
-            );
-            let mut context = SubgridContext {
-                col_sizes: child_col_sizes,
-                row_sizes: child_row_sizes,
-                col_line_names: child_col_names,
-                row_line_names: child_row_names,
-                col_gap: parent.col_gap,
-                row_gap: parent.row_gap,
-            };
-            if !parallel {
-                std::mem::swap(&mut context.col_sizes, &mut context.row_sizes);
-                std::mem::swap(&mut context.col_line_names, &mut context.row_line_names);
-                std::mem::swap(&mut context.col_gap, &mut context.row_gap);
-            }
-            Some(context)
-        } else {
-            None
+}
+
+/// CSS Grid 2 §9. Slice once in the parent axes, then map to the child's axes.
+pub(super) fn child_subgrid(
+    context: Option<&SubgridContext>,
+    horizontal: bool,
+    item: &GridItem,
+    child_style: &elidex_plugin::ComputedStyle,
+) -> Option<SubgridContext> {
+    if let Some(parent) = context.filter(|_| item.is_subgrid_cols || item.is_subgrid_rows) {
+        let parallel = horizontal == child_style.writing_mode.is_horizontal();
+        let (child_col_sizes, child_col_names) = extract_axis_subgrid(
+            item.is_subgrid_cols,
+            parent.col_sizes.as_ref(),
+            &parent.col_line_names,
+            item.col_start,
+            item.col_span,
+            if parallel {
+                &child_style.grid_template_columns
+            } else {
+                &child_style.grid_template_rows
+            },
+        );
+        let (child_row_sizes, child_row_names) = extract_axis_subgrid(
+            item.is_subgrid_rows,
+            parent.row_sizes.as_ref(),
+            &parent.row_line_names,
+            item.row_start,
+            item.row_span,
+            if parallel {
+                &child_style.grid_template_rows
+            } else {
+                &child_style.grid_template_columns
+            },
+        );
+        let mut context = SubgridContext {
+            col_sizes: child_col_sizes,
+            row_sizes: child_row_sizes,
+            col_line_names: child_col_names,
+            row_line_names: child_row_names,
+            col_gap: parent.col_gap,
+            row_gap: parent.row_gap,
+        };
+        if !parallel {
+            std::mem::swap(&mut context.col_sizes, &mut context.row_sizes);
+            std::mem::swap(&mut context.col_line_names, &mut context.row_line_names);
+            std::mem::swap(&mut context.col_gap, &mut context.row_gap);
         }
+        Some(context)
+    } else {
+        None
     }
 }
 
@@ -346,6 +344,8 @@ pub(super) fn area_input<'a>(
     if let Some(text) = &item.text {
         sizing.inner_inline = text.sizes;
     } else if sizing.uses_inner_inline(&item_style, &basis) {
+        #[cfg(test)]
+        crate::tests::count_call(crate::tests::Call::Inner);
         sizing.inner_inline = elidex_layout_block::intrinsic::content_sizes(
             dom,
             item.entity,
@@ -404,6 +404,8 @@ fn measure_in_area<'a>(
     let mut prelim_lb = if let Some((_, lb)) = cached {
         lb.clone()
     } else {
+        #[cfg(test)]
+        crate::tests::count_call(crate::tests::Call::Preliminary);
         elidex_layout_block::items::layout_item(
             dom,
             item.entity,
@@ -528,7 +530,12 @@ pub(crate) fn position_items(
     let is_horizontal_wm = placement.writing_mode.is_horizontal();
     let measure = |dom: &mut EcsDom, item: &GridItem, rect| {
         let style = item.style(dom);
-        let subgrid = placement.child_subgrid(item, &style);
+        let subgrid = child_subgrid(
+            placement.subgrid_ctx,
+            placement.writing_mode.is_horizontal(),
+            item,
+            &style,
+        );
         let (input, lb) = measure_in_area(
             dom,
             item,
@@ -575,6 +582,8 @@ pub(crate) fn position_items(
     // last-baseline groups yet (#11-last-baseline-alignment-missing).
     let mut first = None;
     let mut place = |dom: &mut EcsDom, item: &GridItem, input: &LayoutInput<'_>, top: f32| {
+        #[cfg(test)]
+        crate::tests::count_call(crate::tests::Call::Final);
         let lb = elidex_layout_block::items::layout_item(
             dom,
             item.entity,

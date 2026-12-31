@@ -165,12 +165,13 @@ pub(crate) fn expand_flexible_tracks(
     items: &[&TrackContribution],
     available: Option<f32>,
     gap: f32,
+    constraint: Constraint,
 ) {
     let fr_in = |tracks: &[ResolvedTrack], space| {
         fr_size(
             tracks,
             space - total_gutters(tracks, gap),
-            available.is_some(),
+            constraint == Constraint::Rows && available.is_some(),
         )
     };
     let fraction = if let Some(space) = available {
@@ -200,10 +201,10 @@ pub(crate) fn expand_flexible_tracks(
 /// Find the size of an fr (§12.7.1): the largest size with which `tracks` do not exceed `space`,
 /// which is without gutters. Not below 0.
 ///
-/// Step 2 raises the sum of the flex factors to 1. In a `definite` space this is done once and
+/// Step 2 raises the sum of the flex factors to 1. For definite rows this is done once and
 /// not in every restart: the base size of a track that is still flexible can lack the content of
 /// its items (#11-grid-track-ignores-minimum-contribution), which the full rule would cut.
-fn fr_size(tracks: &[ResolvedTrack], space: f32, definite: bool) -> f32 {
+fn fr_size(tracks: &[ResolvedTrack], space: f32, definite_rows: bool) -> f32 {
     let all_factors: f32 = tracks.iter().filter_map(ResolvedTrack::flex_factor).sum();
     let raised_once = (1.0 - all_factors).max(0.0);
     let mut inflexible = vec![false; tracks.len()];
@@ -218,7 +219,7 @@ fn fr_size(tracks: &[ResolvedTrack], space: f32, definite: bool) -> f32 {
                 None => leftover -= track.size,
             }
         }
-        let sum = if definite {
+        let sum = if definite_rows {
             factors + raised_once
         } else {
             factors.max(1.0)

@@ -616,11 +616,11 @@ fn a_fixed_box_in_an_absolutely_positioned_box_has_its_final_static_position() {
     assert_eq!(get_layout(&dom, fixed).content.origin, Point::new(50., 55.));
 }
 
-/// The parent assigns the margins of a flex item and of a grid item. An item is laid out as
-/// often as before.
+/// The parent assigns the margins of a flex item and of a grid item. Grid uses one row
+/// measurement, one preliminary layout for the margins and one final layout.
 #[test]
 fn items_keep_the_margins_their_container_assigns() {
-    for (container, layouts) in [("flex", 3), ("grid", 5)] {
+    for (container, layouts) in [("flex", 3), ("grid", 3)] {
         for display in [Display::Block, Display::Flex] {
             let (mut dom, body) = page();
             let mut style = container_style(container);

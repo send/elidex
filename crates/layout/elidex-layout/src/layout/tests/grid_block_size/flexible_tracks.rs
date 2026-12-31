@@ -200,6 +200,7 @@ fn a_huge_flex_factor_gives_finite_boxes() {
 
 /// The width of these grids is their max-content width, where the flexible tracks are sized in an
 /// indefinite space (CSS Grid 2 §12.7).
+/// §§6.6, 12.5: the bases 20 + 50 consume all 70 and still hold when only 50 is available.
 /// Absolutely positioned boxes do not ask for it yet: row 9 of the plan of
 /// `#11-intrinsic-contribution-producer`.
 #[test]
@@ -212,9 +213,9 @@ fn columns_of_a_shrink_to_fit_grid() {
         = C-float-1fr-1fr
         ~position:relative;width:300px{display:grid;float:left;grid-template-columns:1fr 1fr{{~width:20px;height:10px}}{{~width:50px;height:10px}}}
         0 0 100 10 | 0 0 50 10 | 50 0 50 10
-        = C-float-auto-1fr: S4
+        = C-float-auto-1fr
         ~position:relative;width:300px{display:grid;float:left;grid-template-columns:auto 1fr{{~width:20px;height:10px}}{{~width:50px;height:10px}}}
-        0 0 70 10 | 0 0 70 10 | 70 0 0 10
+        0 0 70 10 | 0 0 20 10 | 20 0 50 10
         = C-float-minmax0
         ~position:relative;width:300px{display:grid;float:left;grid-template-columns:minmax(0,1fr){{~width:50px;height:10px}}}
         0 0 50 10 | 0 0 50 10
@@ -227,9 +228,9 @@ fn columns_of_a_shrink_to_fit_grid() {
         = C-inline-grid-1fr-1fr
         ~position:relative;width:300px{display:inline-grid;grid-template-columns:1fr 1fr{{~width:20px;height:10px}}{{~width:50px;height:10px}}}
         0 0 100 10 | 0 0 50 10 | 50 0 50 10
-        = C-inline-grid-auto-1fr: S4
+        = C-inline-grid-auto-1fr
         ~position:relative;width:300px{display:inline-grid;grid-template-columns:auto 1fr{{~width:20px;height:10px}}{{~width:50px;height:10px}}}
-        0 0 70 10 | 0 0 70 10 | 70 0 0 10
+        0 0 70 10 | 0 0 20 10 | 20 0 50 10
         = C-inline-grid-minmax0
         ~position:relative;width:300px{display:inline-grid;grid-template-columns:minmax(0,1fr){{~width:50px;height:10px}}}
         0 0 50 10 | 0 0 50 10
@@ -241,16 +242,16 @@ fn columns_of_a_shrink_to_fit_grid() {
         0 0 50 10 | 0 0 50 10
         = C-abspos-1fr-1fr: #11-intrinsic-contribution-producer
         ~position:relative;width:300px{display:grid;position:absolute;grid-template-columns:1fr 1fr{{~width:20px;height:10px}}{{~width:50px;height:10px}}}
-        0 0 50 10 | 0 0 25 10 | 25 0 25 10
+        0 0 50 10 | 0 0 20 10 | 20 0 50 10
         = C-abspos-auto-1fr: #11-intrinsic-contribution-producer
         ~position:relative;width:300px{display:grid;position:absolute;grid-template-columns:auto 1fr{{~width:20px;height:10px}}{{~width:50px;height:10px}}}
-        0 0 50 10 | 0 0 50 10 | 50 0 0 10
+        0 0 50 10 | 0 0 20 10 | 20 0 50 10
         = C-abspos-minmax0
         ~position:relative;width:300px{display:grid;position:absolute;grid-template-columns:minmax(0,1fr){{~width:50px;height:10px}}}
         0 0 50 10 | 0 0 50 10
         = C-abspos-1fr-2fr: #11-intrinsic-contribution-producer
         ~position:relative;width:300px{display:grid;position:absolute;grid-template-columns:1fr 2fr{{~width:20px;height:10px}}{{~width:50px;height:10px}}}
-        0 0 50 10 | 0 0 16.67 10 | 16.67 0 33.33 10
+        0 0 50 10 | 0 0 20 10 | 20 0 50 10
         = C-control-300
         G;grid-template-columns:1fr 1fr{{~width:20px;height:10px}}{{~width:50px;height:10px}}
         0 0 300 10 | 0 0 150 10 | 150 0 150 10
@@ -288,20 +289,21 @@ fn columns_of_a_shrink_to_fit_grid() {
     );
 }
 
-/// CSS Grid 2 §6.6. An item with `width: auto` also needs the true column contributions (S4).
+/// CSS Grid 2 §§6.6, 12.7.1: freezing 80 or 60 leaves 20 or 40. Two gaps and 50 leave 2 × 20.
+/// §12.5 step 4 assigns the spanning 200 entirely to the one flexible column.
 #[test]
 fn the_automatic_minimum_of_a_definite_space() {
     check(
         "
-        = G1: G4, S4
+        = G1
         display:grid;width:100px;grid-template-columns:1fr 1fr{{~width:80px;height:10px}}{{~width:10px;height:10px}}
-        0 0 100 10 | 0 0 50 10 | 50 0 50 10
-        = G2: G4
+        0 0 100 10 | 0 0 80 10 | 80 0 20 10
+        = G2
         display:grid;width:100px;grid-template-columns:1fr 1fr{width:80px{~height:10px}}{{~width:10px;height:10px}}
-        0 0 100 10 | 0 0 80 10 | 50 0 50 10
-        = G3-word: G4, S4
+        0 0 100 10 | 0 0 80 10 | 80 0 20 10
+        = G3-word
         display:grid;width:100px;grid-template-columns:1fr 1fr{{~text:AAAAAAAA}}{{~width:10px;height:10px}}
-        0 0 100 20 | 0 0 50 20 | 50 0 50 20
+        0 0 100 20 | 0 0 80 20 | 80 0 20 20
         = G3-two-words
         display:grid;width:100px;grid-template-columns:1fr 1fr{{~text:AAA AAA}}{{~width:10px;height:10px}}
         0 0 100 40 | 0 0 50 40 | 50 0 50 40
@@ -320,12 +322,12 @@ fn the_automatic_minimum_of_a_definite_space() {
         = G6-min-width-30px
         display:grid;width:100px;grid-template-columns:1fr 1fr{min-width:30px{~width:80px;height:10px}}{{~width:10px;height:10px}}
         0 0 100 10 | 0 0 50 10 | 50 0 50 10
-        = G7-1fr-2fr: G4, S4
+        = G7-1fr-2fr
         display:grid;width:100px;grid-template-columns:1fr 2fr{{~width:60px;height:10px}}{{~width:10px;height:10px}}
-        0 0 100 10 | 0 0 33.33 10 | 33.33 0 66.67 10
-        = G7-repeat: G4, S4
+        0 0 100 10 | 0 0 60 10 | 60 0 40 10
+        = G7-repeat
         display:grid;width:100px;grid-template-columns:repeat(3,1fr);column-gap:5px{{~width:10px;height:10px}}{{~width:50px;height:10px}}{{~width:10px;height:10px}}
-        0 0 100 10 | 0 0 30 10 | 35 0 30 10 | 70 0 30 10
+        0 0 100 10 | 0 0 20 10 | 25 0 50 10 | 80 0 20 10
         = G8
         display:grid;width:100px;grid-template-columns:1fr 1fr{grid-column:span 2{~width:120px;height:10px}}{10}{10}
         0 0 100 20 | 0 0 100 10 | 0 10 50 10 | 50 10 50 10
@@ -335,9 +337,9 @@ fn the_automatic_minimum_of_a_definite_space() {
         = minmax(auto, 1fr) twice
         display:grid;position:relative;width:100px;grid-template-columns:minmax(auto,1fr) minmax(auto,1fr){width:80px;height:10px}{ABS;grid-column:2 / 3}
         0 0 100 10 | 0 0 80 10 | 80 0 20 10
-        = auto 1fr auto, an item across the flexible column: G4
+        = auto 1fr auto, an item across the flexible column
         display:grid;position:relative;width:100px;grid-template-columns:auto 1fr auto{grid-column:span 2;width:200px;height:10px}{width:10px;height:10px}{ABS;grid-column:2 / 3}
-        0 0 100 10 | 0 0 200 10 | 200 0 10 10 | 200 0 0 10
+        0 0 100 10 | 0 0 200 10 | 200 0 10 10 | 0 0 200 10
         = rows minmax(10%, 50px)
         G;grid-template-rows:minmax(10%,50px){80}
         0 0 300 50 | 0 0 300 50

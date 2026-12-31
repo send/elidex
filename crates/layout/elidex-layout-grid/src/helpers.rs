@@ -7,16 +7,14 @@ use elidex_layout_block::{
     block::AxisSizing,
     block_pb,
     content_alignment::{ContentAlignment, ContentDistribution},
-    effective_align, inline_pb, resolve_gap, sanitize_border, sanitize_padding, FormattingDispatch,
-    LayoutEnv, LayoutInput, SizeOrigin, UsedAssignment,
+    effective_align, inline_pb, resolve_gap, sanitize_border, sanitize_padding, LayoutEnv,
+    UsedAssignment,
 };
 use elidex_plugin::{
-    AlignItems, AlignmentSafety, ComputedStyle, CssSize, Display, EdgeSizes, GridAutoFlow,
-    GridLine, JustifyItems, JustifySelf, LayoutBox, Rect, Size, TrackBreadth, TrackSize,
-    WritingModeContext,
+    AlignItems, AlignmentSafety, ComputedStyle, Display, EdgeSizes, GridAutoFlow, GridLine,
+    JustifyItems, JustifySelf, LayoutBox, Rect, Size, TrackBreadth, TrackSize, WritingModeContext,
 };
 
-use elidex_layout_block::block::resolve_margin;
 use elidex_plugin::TrackRepeat;
 
 /// Axis-specific grid track info for abs-pos containing block resolution.
@@ -106,16 +104,12 @@ pub(crate) fn collect_grid_items<'a>(
             grid_row_end: child_style.grid_row_end.clone(),
             grid_column_start: child_style.grid_column_start.clone(),
             grid_column_end: child_style.grid_column_end.clone(),
-            margin: EdgeSizes::default(),
-            pb: EdgeSizes::default(),
             inline_safety,
             block_safety,
             align,
             justify,
             has_auto_margin: auto_x || auto_y,
             self_flow: WritingModeContext::new(child_style.writing_mode, child_style.direction),
-            content_size: Size::ZERO,
-            min_content_size: Size::ZERO,
             is_subgrid_cols,
             is_subgrid_rows,
         });
@@ -126,164 +120,6 @@ pub(crate) fn collect_grid_items<'a>(
 // ---------------------------------------------------------------------------
 // Content measurement
 // ---------------------------------------------------------------------------
-
-/// Measure each item's content size via a preliminary layout.
-///
-/// `parent_subgrid` is the parent's `SubgridContext`, passed through to subgrid
-/// items during min/max-content probes so nested subgrids receive parent track
-/// sizes (CSS Grid Level 2 §2).
-pub(crate) fn measure_item_content(
-    dom: &mut EcsDom,
-    items: &mut [GridItem],
-    container_inline: f32,
-    (rows, row_gap): (&[Option<f32>], f32),
-    owner_flow: WritingModeContext,
-    input: &LayoutInput<'_>,
-    dispatch: FormattingDispatch,
-) {
-    // CSS Grid 2 §12.1 step 1: the space in the block axis is that of the rows, each with its
-    // definite maximum. A row without one is infinite there; here the size of the grid stands for
-    // it, so that the lines of a vertical item end where the grid does.
-    let probe_area = |inline, rows: Option<f32>| {
-        if owner_flow.is_horizontal() {
-            CssSize {
-                width: inline,
-                height: rows.or(input.containing.height),
-            }
-        } else {
-            CssSize::definite(rows.unwrap_or(input.containing.width), inline)
-        }
-    };
-    // A height that a parent set is space for the items and no reference for percentages. That of
-    // the content is neither: it was found without a height.
-    let set_height = input
-        .available_height_if_indefinite
-        .filter(|(_, origin)| owner_flow.is_horizontal() && *origin == SizeOrigin::Set);
-    let containing_inline_size = input.basis.inline().unwrap_or(0.0);
-    let parent_subgrid = input.subgrid;
-    let probe_env = LayoutEnv::from_input(input, dispatch);
-    for item in items.iter_mut() {
-        if let Some(text) = &item.text {
-            let along =
-                |inline| elidex_plugin::LogicalSize { inline, block: 0. }.to_physical(owner_flow);
-            item.min_content_size = along(text.sizes.min_content);
-            item.content_size = along(text.sizes.max_content);
-            continue;
-        }
-        let spanned = &rows[item.row_start..item.row_start + item.row_span];
-        let rows_size = (spanned.iter().copied().sum::<Option<f32>>())
-            .map(|size| size + elidex_layout_block::total_gap(item.row_span, row_gap));
-        let probe_area = |inline| probe_area(inline, rows_size);
-        let child_style = item.style(dom);
-        let padding = elidex_layout_block::resolve_padding(&child_style, containing_inline_size);
-        let border = sanitize_border(&child_style);
-        item.pb = EdgeSizes::new(
-            padding.top + border.top,
-            padding.right + border.right,
-            padding.bottom + border.bottom,
-            padding.left + border.left,
-        );
-        item.margin = EdgeSizes::new(
-            resolve_margin(&child_style.margin_top, containing_inline_size),
-            resolve_margin(&child_style.margin_right, containing_inline_size),
-            resolve_margin(&child_style.margin_bottom, containing_inline_size),
-            resolve_margin(&child_style.margin_left, containing_inline_size),
-        );
-
-        // For subgrid items, pass parent's subgrid context through so nested
-        // subgrids receive parent track sizes during intrinsic probes.
-        let probe_subgrid = if item.is_subgrid_cols || item.is_subgrid_rows {
-            parent_subgrid
-        } else {
-            None
-        };
-        // The item's own inline axis keeps its stated size and limits
-        // (#11-intrinsic-contribution-producer).
-        let mut subgridded = item.subgridded(owner_flow.is_horizontal());
-        if child_style.writing_mode.is_horizontal() {
-            subgridded.width = false;
-        } else {
-            subgridded.height = false;
-        }
-        let assigned = UsedAssignment {
-            subgridded,
-            ..Default::default()
-        };
-
-        // Min-content probe: layout at near-zero width (CSS Grid §12.3).
-        let min_input = LayoutInput {
-            item_context: elidex_layout_block::ItemContext::Independent,
-            assigned,
-            available_height_if_indefinite: set_height,
-            containing: probe_area(1.),
-            subgrid: probe_subgrid,
-            ..LayoutInput::probe(
-                &probe_env,
-                elidex_layout_block::PercentageBasis::from_size(probe_area(1.), owner_flow),
-                1.0,
-            )
-        };
-        let min_lb = dispatch.layout(dom, item.entity, &min_input).layout_box;
-        item.min_content_size = Size::new(
-            min_lb.content.size.width + item.pb.horizontal(),
-            min_lb.content.size.height + item.pb.vertical(),
-        );
-
-        // Max-content probe: layout at container width.
-        let max_input = LayoutInput {
-            item_context: elidex_layout_block::ItemContext::Independent,
-            assigned,
-            available_height_if_indefinite: set_height,
-            containing: probe_area(container_inline),
-            subgrid: probe_subgrid,
-            ..LayoutInput::probe(
-                &probe_env,
-                elidex_layout_block::PercentageBasis::from_size(
-                    probe_area(container_inline),
-                    owner_flow,
-                ),
-                container_inline,
-            )
-        };
-        let max_lb = dispatch.layout(dom, item.entity, &max_input).layout_box;
-        item.content_size = Size::new(
-            max_lb.content.size.width + item.pb.horizontal(),
-            max_lb.content.size.height + item.pb.vertical(),
-        );
-    }
-}
-
-/// Keep the two existing column probes independent of row sizing.
-pub(crate) fn column_contributions(
-    items: &[GridItem],
-    horizontal: bool,
-) -> Vec<track::TrackContribution> {
-    items
-        .iter()
-        .map(|item| {
-            let (min, max, margin) = if horizontal {
-                (
-                    item.min_content_size.width,
-                    item.content_size.width,
-                    item.margin.horizontal(),
-                )
-            } else {
-                (
-                    item.min_content_size.height,
-                    item.content_size.height,
-                    item.margin.vertical(),
-                )
-            };
-            track::TrackContribution {
-                start: item.col_start,
-                span: item.col_span,
-                min_content: min + margin,
-                max_content: max + margin,
-                minimum: None,
-            }
-        })
-        .collect()
-}
 
 /// CSS Grid 2 §§12.1, 11.5: after column sizing the entire span, including
 /// distributed space between its tracks, is available for row measurement.
@@ -314,6 +150,8 @@ pub(super) fn row_contributions(
             if item.is_subgrid_cols || item.is_subgrid_rows {
                 input.subgrid = parent;
             }
+            #[cfg(test)]
+            crate::tests::count_call(crate::tests::Call::Row);
             let lb = elidex_layout_block::items::layout_item(
                 dom,
                 item.entity,
@@ -487,12 +325,16 @@ pub(crate) fn percentage_tracks_to_auto(defs: Vec<TrackSize>) -> Vec<TrackSize> 
 }
 
 /// The size of a track by its maximum, if that is definite (CSS Grid 2 §12.1, §12.4).
-pub(crate) fn fixed_maximum(track: &TrackSize, available: f32) -> Option<f32> {
-    let TrackSize::MinMax(min, max) = track else {
-        return track.fixed_size(available);
+pub(crate) fn fixed_maximum(track: &TrackSize, available: Option<f32>) -> Option<f32> {
+    let fixed = |value: &TrackBreadth| match value {
+        TrackBreadth::Length(px) => Some(*px),
+        _ => value.fixed_size(available?),
     };
-    let min = min.fixed_size(available).unwrap_or(0.0);
-    max.fixed_size(available).map(|max| max.max(min))
+    match track {
+        TrackSize::Length(px) => Some(*px),
+        TrackSize::MinMax(min, max) => Some(fixed(max)?.max(fixed(min).unwrap_or(0.))),
+        _ => track.fixed_size(available?),
+    }
 }
 
 /// Build the full list of track definitions (explicit + implicit).
@@ -764,35 +606,31 @@ pub(crate) fn auto_repeat_space(
     }
 }
 
-fn intrinsic_track_contribution(
-    item: &GridItem,
-    dom: &mut EcsDom,
-    owner_flow: WritingModeContext,
-    env: &LayoutEnv<'_>,
-) -> track::TrackContribution {
-    // No percentage reference: the column measure has not sized the grid area
-    // yet (PR 4 hands it, plan §7.1(b)).
-    let sizes = if let Some(text) = &item.text {
-        text.sizes
-    } else {
-        elidex_layout_block::intrinsic::intrinsic_contribution(
-            dom,
-            item.entity,
-            owner_flow,
-            Size {
-                width: None,
-                height: None,
-            },
-            env,
-        )
-    };
-    track::TrackContribution {
-        start: item.col_start,
-        span: item.col_span,
-        min_content: sizes.min_content,
-        max_content: sizes.max_content,
-        minimum: None,
-    }
+pub(super) fn place_in_order(
+    items: &mut [GridItem<'_>],
+    flow: GridAutoFlow,
+    explicit_cols: usize,
+    explicit_rows: usize,
+    col_name_map: &placement::LineNameMap,
+    row_name_map: &placement::LineNameMap,
+) {
+    items.sort_by(|a, b| {
+        a.order
+            .cmp(&b.order)
+            .then(a.source_order.cmp(&b.source_order))
+    });
+
+    let column_flow = matches!(flow, GridAutoFlow::Column | GridAutoFlow::ColumnDense);
+    let dense = matches!(flow, GridAutoFlow::RowDense | GridAutoFlow::ColumnDense);
+    placement::place_items(
+        items,
+        explicit_cols,
+        explicit_rows,
+        column_flow,
+        dense,
+        col_name_map,
+        row_name_map,
+    );
 }
 
 /// Compute intrinsic sizes for a grid container using actual placement.
@@ -815,14 +653,28 @@ pub fn compute_grid_intrinsic(
     let col_repeat = repeat(horizontal, None, inline_pb(&wm, &padding, &border));
     let block_edges = block_pb(&wm, &padding, &border);
     let row_repeat = repeat(!horizontal, block_reference, block_edges);
-    let gap = resolve_gap(&style.column_gap, None, 0.0);
+    let parent = question.subgrid();
+    let gap = parent
+        .and_then(|p| p.col_gap)
+        .filter(|_| style.grid_template_columns.is_subgrid())
+        .unwrap_or_else(|| resolve_gap(&style.column_gap, None, 0.0));
     let (cols, rows) = (&style.grid_template_columns, &style.grid_template_rows);
-    let col_section = cols.expand_with_names(col_repeat, gap);
+    if let Some(tracks) = inherited_parent_tracks(cols, parent, true) {
+        let extent = track::total_track_size(&tracks, gap);
+        return elidex_layout_block::IntrinsicSizes {
+            min_content: extent,
+            max_content: extent,
+        };
+    }
+    let col_section = crate::columns::section(cols, col_repeat, gap, parent, true);
     // A percentage row gap resolves where the style makes the block size definite, as in the layout.
     let block_size =
         AxisSizing::new(style, !horizontal).definite_content_size(block_reference, block_edges);
-    let row_section =
-        rows.expand_with_names(row_repeat, resolve_gap(&style.row_gap, block_size, 0.0));
+    let row_gap = parent
+        .and_then(|p| p.row_gap)
+        .filter(|_| rows.is_subgrid())
+        .unwrap_or_else(|| resolve_gap(&style.row_gap, block_size, 0.0));
+    let row_section = crate::columns::section(rows, row_repeat, row_gap, parent, false);
     // #11-intrinsic-contribution-producer: area-defined tracks are missing from the intrinsic count.
     let explicit_cols = col_section.tracks.len();
     let explicit_rows = row_section.tracks.len();
@@ -836,41 +688,14 @@ pub fn compute_grid_intrinsic(
     // Collect and place items
     let mut items =
         collect_grid_items(dom, question.entity(), question.item_children(), style, env);
-    // CSS Grid 2 §5.2: empty explicit tracks still contribute to intrinsic size.
-    items.sort_by(|a, b| {
-        a.order
-            .cmp(&b.order)
-            .then(a.source_order.cmp(&b.source_order))
-    });
-
-    let column_flow = matches!(
-        style.grid_auto_flow,
-        GridAutoFlow::Column | GridAutoFlow::ColumnDense
-    );
-    let dense = matches!(
-        style.grid_auto_flow,
-        GridAutoFlow::RowDense | GridAutoFlow::ColumnDense
-    );
-    placement::place_items(
+    place_in_order(
         &mut items,
+        style.grid_auto_flow,
         explicit_cols,
         explicit_rows,
-        column_flow,
-        dense,
         &col_name_map,
         &row_name_map,
     );
-
-    // Intrinsic track contributions use the child's content and outer edges
-    // even when the grid has no definite available size (Grid 2 §12.3).
-    let deeper = env.deeper();
-    let owner_flow = env
-        .scroll_limits
-        .flow_for_children(dom, question.entity(), style);
-    let col_contribs: Vec<_> = items
-        .iter()
-        .map(|item| intrinsic_track_contribution(item, dom, owner_flow, &deeper))
-        .collect();
 
     // Determine actual column count
     let actual_cols = items
@@ -886,6 +711,32 @@ pub fn compute_grid_intrinsic(
     let col_defs = intrinsic_columns(col_defs);
     let collapsed =
         crate::collapsed_auto_fit_tracks(cols, col_repeat, gap, &items, true, actual_cols);
+    let actual_rows = items
+        .iter()
+        .map(|item| item.row_start + item.row_span)
+        .max()
+        .unwrap_or(0)
+        .max(explicit_rows);
+    let row_defs = build_track_definitions(&row_section.tracks, &style.grid_auto_rows, actual_rows);
+    let measure = crate::columns::Columns {
+        inline: None,
+        definitions: &col_defs,
+        collapsed: &collapsed,
+        gap,
+        rows: &row_defs,
+        row_gap,
+        block: block_size,
+        parent,
+        style,
+        flow: env
+            .scroll_limits
+            .flow_for_children(dom, question.entity(), style),
+        col_names: &col_section.line_names,
+        row_names: &row_section.line_names,
+        available: block_reference,
+        set: None,
+    };
+    let col_contribs = measure.contributions(dom, &items, env);
     let columns = |constraint| {
         track::resolve_tracks(&track::TrackInput {
             definitions: &col_defs,

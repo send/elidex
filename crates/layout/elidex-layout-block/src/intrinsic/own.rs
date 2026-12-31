@@ -157,6 +157,16 @@ pub(super) fn own_sizing_of(
     horizontal: bool,
     reference: Option<f32>,
 ) -> OwnSizing {
+    sizing_and_ratio(dom, entity, style, horizontal, reference).0
+}
+
+pub(super) fn sizing_and_ratio(
+    dom: &EcsDom,
+    entity: Entity,
+    style: &ComputedStyle,
+    horizontal: bool,
+    reference: Option<f32>,
+) -> (OwnSizing, Option<f32>) {
     let basis = reference.unwrap_or(0.0);
     let padding = resolve_padding(style, basis);
     let border = sanitize_border(style);
@@ -220,17 +230,21 @@ pub(super) fn own_sizing_of(
             }
         })
     });
-    OwnSizing {
-        preferred: stated(preferred),
-        min,
-        max: stated(max),
-        replaced: natural.is_some(),
-        compressible: crate::helpers::is_compressible_replaced(dom, entity),
-        table: natural.is_none() && matches!(style.display, Display::Table | Display::InlineTable),
-        transferred_min,
-        edges,
-        margins,
-    }
+    (
+        OwnSizing {
+            preferred: stated(preferred),
+            min,
+            max: stated(max),
+            replaced: natural.is_some(),
+            compressible: crate::helpers::is_compressible_replaced(dom, entity),
+            table: natural.is_none()
+                && matches!(style.display, Display::Table | Display::InlineTable),
+            transferred_min,
+            edges,
+            margins,
+        },
+        natural.and_then(|n| n.ratio),
+    )
 }
 
 #[cfg(test)]

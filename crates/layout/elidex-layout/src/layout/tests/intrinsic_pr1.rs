@@ -66,7 +66,7 @@ fn ib(dom: &mut EcsDom, parent: Entity, w: f32) -> Entity {
     )
 }
 
-fn env(fonts: &FontDatabase) -> elidex_layout_block::LayoutEnv<'_> {
+pub(super) fn env(fonts: &FontDatabase) -> elidex_layout_block::LayoutEnv<'_> {
     elidex_layout_block::LayoutEnv {
         font_db: fonts,
         dispatch: DISPATCH,

@@ -102,3 +102,20 @@ type TrackSizingCase = (
     f32,
     &'static [(f32, f32)],
 );
+
+// Per-thread so parallel tests cannot contribute to another fixture's totals.
+thread_local! {
+    static CALLS: std::cell::Cell<[usize; 5]> = const {std::cell::Cell::new([0;5])};
+}
+pub(super) enum Call {
+    Column,
+    Row,
+    Preliminary,
+    Final,
+    Inner,
+}
+pub(super) fn count_call(source: Call) {
+    let mut calls = CALLS.get();
+    calls[source as usize] += 1;
+    CALLS.set(calls);
+}

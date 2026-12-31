@@ -28,6 +28,7 @@ fn auto_rows() {
     );
 }
 
+/// CSS Grid 2 §§9, 12.8: ignore the inherited axis width, then share (300 - 50) / 2.
 #[test]
 fn auto_columns() {
     check(
@@ -47,15 +48,15 @@ fn auto_columns() {
         = no item, justify-content start
         G;position:relative;grid-template-columns:auto auto;justify-content:start{ABS;grid-column:1 / 2}{ABS;grid-column:2 / 3}
         0 0 300 0 | 0 0 0 0 | 0 0 0 0
-        = a subgrid with a width: S4
+        = a subgrid with a width
         G;grid-template-columns:auto auto{display:grid;grid-template-columns:subgrid;width:80px{~height:10px}}{width:50px;height:10px}
-        0 0 300 10 | 0 0 165 10 | 165 0 50 10
+        0 0 300 10 | 0 0 125 10 | 125 0 50 10
         ",
     );
 }
 
 /// CSS Grid 2 §12.7.1 step 2: beside a track that keeps its base size, a `0.5fr` track without
-/// content takes half of the space that is left. With content that fills this space, it takes all.
+/// content takes (100 - 80) × 0.5 = 10. With content that fills this space, it takes all.
 #[test]
 fn flex_factors_beside_a_track_at_its_base() {
     check(
@@ -63,9 +64,9 @@ fn flex_factors_beside_a_track_at_its_base() {
         = columns, 20px of content
         display:grid;width:100px;grid-template-columns:minmax(80px,0.5fr) 0.5fr{10}{{width:20px;height:10px}}
         0 0 100 10 | 0 0 80 10 | 80 0 20 10 | 80 0 20 10
-        = columns, an empty track: G4
+        = columns, an empty track
         display:grid;position:relative;width:100px;grid-template-columns:minmax(80px,0.5fr) 0.5fr{10}{ABS;grid-column:2 / 3}
-        0 0 100 10 | 0 0 80 10 | 80 0 20 10
+        0 0 100 10 | 0 0 80 10 | 80 0 10 10
         = rows, 20px of content
         G;height:100px;grid-template-rows:minmax(80px,0.5fr) 0.5fr{10}{{height:20px}}
         0 0 300 100 | 0 0 300 80 | 0 80 300 20 | 0 80 300 20
@@ -76,23 +77,23 @@ fn flex_factors_beside_a_track_at_its_base() {
     );
 }
 
-/// Until G4 a `0fr` track in a definite space does not hold its content.
+/// CSS Grid 2 §§6.6, 12.5 step 4: 0fr adds nothing to the automatic base of 80 or 10.
 #[test]
 fn flex_factors_below_one() {
     check(
         "
-        = 0fr 100px, a word: G4, S4
+        = 0fr 100px, a word
         G;grid-template-columns:0fr 100px{{~text:AAAAAAAA}}{10}
-        0 0 300 20 | 0 0 0 20 | 0 0 100 20
+        0 0 300 20 | 0 0 80 20 | 80 0 100 20
         = 0fr 100px, the first column empty
         G;grid-template-columns:0fr 100px{grid-column:2{~height:10px}}
         0 0 300 10 | 0 0 100 10
-        = 0fr 100px, a stated width: G4
+        = 0fr 100px, a stated width
         G;grid-template-columns:0fr 100px{width:10px;height:10px}{10}
-        0 0 300 10 | 0 0 10 10 | 0 0 100 10
-        = 0fr 1fr: G4
+        0 0 300 10 | 0 0 10 10 | 10 0 100 10
+        = 0fr 1fr
         G;grid-template-columns:0fr 1fr{width:10px;height:10px}{width:10px;height:10px}
-        0 0 300 10 | 0 0 10 10 | 0 0 10 10
+        0 0 300 10 | 0 0 10 10 | 10 0 10 10
         = rows 0fr 100px: G4
         G;height:300px;grid-template-rows:0fr 100px{40}{10}
         0 0 300 300 | 0 0 300 0 | 0 0 300 100

@@ -7,6 +7,7 @@
 // Current simplifications:
 // - `inline-grid` treated as block-level
 
+mod columns;
 mod expand;
 mod fragment;
 mod helpers;
@@ -34,14 +35,13 @@ use elidex_layout_block::{
     LayoutInput, SubgridContext,
 };
 use elidex_plugin::{
-    AlignContent, AlignItems, EdgeSizes, GridAutoFlow, GridLine, GridTrackList, JustifyContent,
-    LayoutBox, Point, Rect, Size, TrackSize, WritingModeContext,
+    AlignContent, AlignItems, GridLine, GridTrackList, JustifyContent, LayoutBox, Point, Rect,
+    Size, TrackSize, WritingModeContext,
 };
 
 use helpers::{
-    build_track_definitions, collect_grid_items, column_contributions, distribute_tracks,
-    fixed_maximum, measure_item_content, percentage_tracks_to_auto, resolve_grid_abspos_cb,
-    row_contributions, set_row_minimums,
+    build_track_definitions, collect_grid_items, distribute_tracks, percentage_tracks_to_auto,
+    resolve_grid_abspos_cb, row_contributions, set_row_minimums,
 };
 
 // ---------------------------------------------------------------------------
@@ -70,10 +70,6 @@ struct GridItem<'a> {
     grid_column_end: GridLine,
     /// Column span and measured box for alignment within this sizing pass.
     row_measurement: Option<(f32, LayoutBox)>,
-    /// Resolved margins.
-    margin: EdgeSizes,
-    /// Padding + border on each side.
-    pb: EdgeSizes,
     /// Align-self for this item.
     align: AlignItems,
     inline_safety: Option<elidex_plugin::AlignmentSafety>,
@@ -83,10 +79,6 @@ struct GridItem<'a> {
     /// Resolves self-start/end on either physical axis, including orthogonal items.
     self_flow: WritingModeContext,
     has_auto_margin: bool,
-    /// Max-content size from initial layout (at container width).
-    content_size: Size,
-    /// Min-content size from narrow-probe layout.
-    min_content_size: Size,
     /// Whether this item is a subgrid on the column axis (CSS Grid Level 2 §2).
     is_subgrid_cols: bool,
     /// Whether this item is a subgrid on the row axis (CSS Grid Level 2 §2).
@@ -218,14 +210,7 @@ pub fn layout_grid(
     let grid_env = elidex_layout_block::LayoutEnv::from_input(input, dispatch);
     let mut items = collect_grid_items(dom, entity, &children, &style, &grid_env);
 
-    // --- 3. Sort by order (stable) ---
-    items.sort_by(|a, b| {
-        a.order
-            .cmp(&b.order)
-            .then(a.source_order.cmp(&b.source_order))
-    });
-
-    // --- 4. Expand auto-repeat and determine explicit grid size ---
+    // --- 3. Expand auto-repeat and determine explicit grid size ---
     let col_track_list = &style.grid_template_columns;
     let row_track_list = &style.grid_template_rows;
 
@@ -246,8 +231,14 @@ pub fn layout_grid(
     let inline_edges = inline_pb(&wm, &padding, &border);
     let col_repeat = repeat(is_horizontal_wm, inline, None, inline_edges);
     let row_repeat = repeat(!is_horizontal_wm, block, block_reference, block_edges);
-    let col_section = col_track_list.expand_with_names(col_repeat, gap_col);
-    let row_section = row_track_list.expand_with_names(row_repeat, unsized_gap_row);
+    let col_section = columns::section(col_track_list, col_repeat, gap_col, input.subgrid, true);
+    let row_section = columns::section(
+        row_track_list,
+        row_repeat,
+        unsized_gap_row,
+        input.subgrid,
+        false,
+    );
     let expanded_cols = &col_section.tracks;
     let expanded_rows = &row_section.tracks;
     // #11-intrinsic-contribution-producer: area-defined tracks are missing from the layout count.
@@ -260,21 +251,12 @@ pub fn layout_grid(
     let row_name_map =
         placement::build_line_name_map(&row_section.line_names, &style.grid_template_areas, false);
 
-    // --- 5-7. Placement ---
-    let column_flow = matches!(
-        style.grid_auto_flow,
-        GridAutoFlow::Column | GridAutoFlow::ColumnDense
-    );
-    let dense = matches!(
-        style.grid_auto_flow,
-        GridAutoFlow::RowDense | GridAutoFlow::ColumnDense
-    );
-    placement::place_items(
+    // --- 4-7. Sort and place items ---
+    helpers::place_in_order(
         &mut items,
+        style.grid_auto_flow,
         explicit_cols,
         explicit_rows,
-        column_flow,
-        dense,
         &col_name_map,
         &row_name_map,
     );
@@ -312,29 +294,7 @@ pub fn layout_grid(
     let item_flow = input.flow_for_children(dom, entity, &style);
     let row_defs = build_track_definitions(expanded_rows, &style.grid_auto_rows, actual_rows);
     let auto_row_defs = percentage_tracks_to_auto(row_defs.clone());
-    // The rows of a subgrid have the sizes of the parent's tracks, not of its own definitions.
-    let inherits_rows = inherited_parent_tracks(row_track_list, input.subgrid, false).is_some();
-    let sized_defs = block_available.map_or(&auto_row_defs, |_| &row_defs);
-    let fixed_rows: Vec<_> = sized_defs
-        .iter()
-        .map(|row| fixed_maximum(row, block_available.unwrap_or(0.0)).filter(|_| !inherits_rows))
-        .collect();
     for pass in 0..max_passes {
-        // --- 8. Measure content sizes (initial layout) ---
-        // Measure at inline-available width (column = inline axis).
-        measure_item_content(
-            dom,
-            &mut items,
-            container_inline_size,
-            (&fixed_rows, unsized_gap_row),
-            item_flow,
-            input,
-            dispatch,
-        );
-
-        // --- Build per-item intrinsic size contributions ---
-        let col_contribs = column_contributions(&items, is_horizontal_wm);
-
         // --- 9. Resolve column tracks ---
         // If this grid is itself a subgrid on columns, use parent track sizes.
         col_tracks =
@@ -351,6 +311,29 @@ pub fn layout_grid(
                     true,
                     actual_cols,
                 );
+                let measure = columns::Columns {
+                    inline: Some(container_inline_size),
+                    definitions: &col_defs,
+                    collapsed: &collapsed,
+                    gap: gap_col,
+                    rows: &row_defs,
+                    row_gap: unsized_gap_row,
+                    block: block_available,
+                    parent: input.subgrid,
+                    style: &style,
+                    flow: item_flow,
+                    col_names: &col_section.line_names,
+                    row_names: &row_section.line_names,
+                    available: if is_horizontal_wm {
+                        input.containing.height
+                    } else {
+                        Some(input.containing.width)
+                    },
+                    set: input.available_height_if_indefinite.filter(|(_, origin)| {
+                        is_horizontal_wm && *origin == elidex_layout_block::SizeOrigin::Set
+                    }),
+                };
+                let col_contribs = measure.contributions(dom, &items, &grid_env);
                 track::resolve_tracks(&track::TrackInput {
                     definitions: &col_defs,
                     contributions: &col_contribs,

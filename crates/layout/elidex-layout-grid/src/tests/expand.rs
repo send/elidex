@@ -188,10 +188,10 @@ fn rows_share_the_free_space_up_to_their_growth_limits() {
     ] {
         assert_eq!(rows(&definitions, &[], available), want, "{available:?}");
     }
-    // #11-grid-maximize-tracks-takes-the-growth-limit: columns take their growth limits.
+    // Columns also get 10 + (60 - 3 × 10) / 3 each under §12.6.
     assert_eq!(
         sizes(&definitions, None, &[false; 3], 60.0, true),
-        [30.0, 100.0, 100.0]
+        [20.0, 20.0, 20.0]
     );
 }
 
@@ -500,4 +500,163 @@ fn flexible_auto_minimum_distinguishes_both_intrinsic_constraints() {
         });
         assert_eq!(tracks[0].base, expected);
     }
+}
+
+fn column_item(
+    start: usize,
+    span: usize,
+    minimum: f32,
+    min_content: f32,
+    max_content: f32,
+) -> TrackContribution {
+    TrackContribution {
+        start,
+        span,
+        minimum: Some(minimum),
+        min_content,
+        max_content,
+    }
+}
+
+fn columns(
+    definitions: &[TrackSize],
+    contributions: &[TrackContribution],
+    width: Option<f32>,
+    gap: f32,
+) -> Vec<(f32, f32, f32)> {
+    use crate::track::Constraint;
+    resolve_tracks(&TrackInput {
+        definitions,
+        contributions,
+        collapsed: &vec![false; definitions.len()],
+        available: width,
+        gap,
+        constraint: if width.is_some() {
+            Constraint::Columns
+        } else {
+            Constraint::MinContent
+        },
+        stretch: false,
+    })
+    .iter()
+    .map(|t| (t.base, t.limit, t.size))
+    .collect()
+}
+
+#[test]
+fn a_column_uses_the_minimum_only_in_normal_layout() {
+    for minimum in [0., 100.] {
+        let items = [column_item(0, 1, minimum, 100., 100.)];
+        let sizes = |def, width| columns(&[def], &items, width, 0.)[0].2;
+        assert_eq!(sizes(TrackSize::Auto, Some(50.)), minimum.max(50.));
+        assert_eq!(sizes(TrackSize::Auto, None), 100.);
+        assert_eq!(
+            sizes(TrackSize::FitContent(Dimension::Length(60.)), None),
+            minimum.max(60.)
+        );
+    }
+}
+
+#[test]
+fn columns_share_space_until_a_growth_limit_freezes() {
+    use TrackBreadth::{Length, MaxContent, MinContent};
+    let items = [column_item(0, 1, 0., 40., 100.)];
+    assert_eq!(
+        columns(&[minmax(MinContent, MinContent)], &items, Some(150.), 0.)[0].2,
+        40.
+    );
+    assert_eq!(
+        columns(&[minmax(Length(0.), MaxContent)], &items, Some(20.), 0.)[0].2,
+        20.
+    );
+    let pair = [TrackSize::Auto, TrackSize::Auto];
+    let unequal = [
+        column_item(0, 1, 0., 20., 20.),
+        column_item(1, 1, 0., 100., 100.),
+    ];
+    assert_eq!(
+        columns(&pair, &unequal, Some(80.), 0.),
+        [(20., 20., 20.), (60., 100., 60.)]
+    );
+    let large = [
+        column_item(0, 1, 300., 300., 300.),
+        column_item(1, 1, 300., 300., 300.),
+    ];
+    assert_eq!(
+        columns(&pair, &large, Some(300.), 0.),
+        [(300., 300., 300.); 2]
+    );
+}
+
+#[test]
+fn equal_spans_plan_increases_together_and_count_each_gutter_once() {
+    let defs = vec![TrackSize::Auto; 3];
+    let mut items = [
+        column_item(0, 2, 50., 50., 110.),
+        column_item(1, 2, 50., 50., 110.),
+    ];
+    for _ in 0..2 {
+        assert_eq!(columns(&defs, &items, Some(80.), 10.), [(20., 50., 20.); 3]);
+        items.reverse();
+    }
+}
+
+#[test]
+fn an_unbounded_column_takes_the_remainder_of_a_span() {
+    let defs = [TrackSize::Auto, TrackSize::Auto];
+    let mut items = [
+        column_item(0, 1, 10., 10., 10.),
+        column_item(0, 2, 30., 30., 100.),
+    ];
+    for _ in 0..2 {
+        assert_eq!(
+            columns(&defs, &items, Some(30.), 0.),
+            [(10., 10., 10.), (20., 90., 20.)]
+        );
+        items.reverse();
+    }
+}
+
+#[test]
+fn a_fractional_column_restarts_after_freezing_its_neighbor() {
+    let defs = [
+        minmax(TrackBreadth::Length(80.), TrackBreadth::Fr(0.5)),
+        TrackSize::Fr(0.5),
+    ];
+    for (minimum, want) in [(0., 10.), (20., 20.)] {
+        let tracks = columns(
+            &defs,
+            &[column_item(1, 1, minimum, minimum, minimum)],
+            Some(100.),
+            0.,
+        );
+        assert_eq!((tracks[0].2, tracks[1].2), (80., want));
+    }
+}
+
+#[test]
+fn a_previous_items_intrinsic_limit_is_not_a_fixed_cap() {
+    let mut items = [
+        column_item(0, 1, 0., 10., 10.),
+        column_item(0, 1, 0., 40., 100.),
+    ];
+    for _ in 0..2 {
+        let tracks = resolve_tracks(&TrackInput {
+            definitions: &[TrackSize::Auto],
+            contributions: &items,
+            collapsed: &[false],
+            available: None,
+            gap: 0.,
+            constraint: crate::track::Constraint::MinContent,
+            stretch: false,
+        });
+        assert_eq!((tracks[0].base, tracks[0].limit), (40., 100.));
+        items.reverse();
+    }
+}
+
+#[test]
+fn a_fixed_maximum_cannot_reduce_a_fixed_minimum() {
+    let def = minmax(TrackBreadth::Length(60.), TrackBreadth::Length(20.));
+    assert_eq!(columns(&[def], &[], Some(100.), 0.), [(60., 60., 60.)]);
 }
