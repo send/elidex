@@ -46,6 +46,29 @@ impl EntryValue {
     }
 }
 
+/// `text` with each lone CR and each lone LF replaced by CRLF, as a form submission
+/// sends the name and the string value of an entry (HTML §4.10.22.6 steps 2.1 and 2.3,
+/// §4.10.22.8 step 1).
+#[must_use]
+pub fn with_crlf_newlines(text: &str) -> Cow<'_, str> {
+    if !text.contains(['\r', '\n']) {
+        return Cow::Borrowed(text);
+    }
+    let mut out = String::with_capacity(text.len() + 1);
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\r' => {
+                let _ = chars.next_if_eq(&'\n');
+                out.push_str("\r\n");
+            }
+            '\n' => out.push_str("\r\n"),
+            _ => out.push(c),
+        }
+    }
+    Cow::Owned(out)
+}
+
 /// Steps 3 to 5 of *constructing the entry list* (HTML §4.10.22.4): the entries of the
 /// submittable elements whose form owner is `form`, in tree order.
 ///

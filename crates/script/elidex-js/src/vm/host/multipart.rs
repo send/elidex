@@ -44,6 +44,8 @@ use std::collections::hash_map::{DefaultHasher, RandomState};
 use std::hash::{BuildHasher, Hash, Hasher};
 use std::sync::{Arc, OnceLock};
 
+use elidex_form::with_crlf_newlines;
+
 use super::super::value::ObjectId;
 use super::super::VmInner;
 use super::form_data::{FormDataEntry, FormDataValue};
@@ -162,13 +164,16 @@ struct MaterialisedEntry {
 }
 
 fn materialise(vm: &VmInner, entry: &FormDataEntry) -> MaterialisedEntry {
-    let quoted_name = header_quote(vm.strings.get_utf8(entry.name).as_bytes());
+    // Steps 1.1 and 1.2: the name and a string value have CRLF newlines. The name of a
+    // file keeps its own.
+    let name = vm.strings.get_utf8(entry.name);
+    let quoted_name = header_quote(with_crlf_newlines(&name).as_bytes());
     match &entry.value {
         FormDataValue::String(sid) => MaterialisedEntry {
             quoted_name,
             quoted_filename: None,
             content_type: None,
-            bytes: Arc::from(vm.strings.get_utf8(*sid).into_bytes()),
+            bytes: Arc::from(with_crlf_newlines(&vm.strings.get_utf8(*sid)).as_bytes()),
             is_blob: false,
         },
         FormDataValue::File(file_id) => {

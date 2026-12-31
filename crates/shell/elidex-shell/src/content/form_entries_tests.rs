@@ -112,3 +112,15 @@ fn an_implicit_submission_has_no_submitter() {
         );
     }
 }
+
+/// HTML §4.10.22.6: a textarea and the name of a field have CRLF newlines in the URL.
+#[test]
+fn a_submission_has_crlf_newlines() {
+    let html = "<body><form id=f action=/go><textarea name=t>1\n2</textarea>\
+         <input type=hidden id=h value=v>\
+         <button id=go style='display:block;height:20px'>Go</button></form></body>";
+    assert_eq!(
+        sent_by_a_click(html, "document.getElementById('h').name = 'a\\nb';"),
+        ["GET https://example.com/go?t=1%0D%0A2&a%0D%0Ab=v"]
+    );
+}
