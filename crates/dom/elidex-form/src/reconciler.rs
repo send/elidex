@@ -46,11 +46,11 @@ impl FormControlReconciler {
         match *event {
             MutationEvent::Insert { node, parent, .. } => {
                 handle_insert(node, dom);
-                update_nearest_selects(dom, node);
+                update_nearest_selects(dom, node, parent);
                 sync_child_text(dom, parent);
             }
             MutationEvent::Remove { node, parent, .. } => {
-                update_nearest_selects(dom, node);
+                update_nearest_selects(dom, node, parent);
                 sync_child_text(dom, parent);
             }
             MutationEvent::TextChange { node, .. } | MutationEvent::ReplaceData { node, .. } => {

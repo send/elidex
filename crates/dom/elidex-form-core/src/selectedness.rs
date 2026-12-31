@@ -6,11 +6,10 @@
 //! ([`selection_version`]), and a call that changes a selection moves the selector
 //! state version of the document once ([`EcsDom::selector_state_changed`]).
 
-use std::collections::HashMap;
-
 use elidex_ecs::{EcsDom, ElementNameQuery, Entity, TemplateContentsWalk};
 use elidex_plugin::DomString;
 
+use crate::select::select_around;
 use crate::{
     display_size, find_option_select, list_of_options, option_value_string, options_of, OptionLabel,
 };
@@ -229,61 +228,57 @@ pub fn settle_created_selects(dom: &mut EcsDom, root: Entity) {
     }
 }
 
-/// The subtree of `root` was inserted or removed: *update an option's nearest
-/// ancestor select* (HTML §4.10.10) for each option in it.
+/// The subtree of `root` was inserted into `parent` or removed from it: *update an
+/// option's nearest ancestor select* (HTML §4.10.10) for each option in it.
 ///
 /// Only an option of the same tree can get another select. One in a shadow tree or
-/// in template contents keeps its own.
-pub fn update_nearest_selects(dom: &mut EcsDom, root: Entity) {
+/// in template contents keeps its own. An option of the subtree gets or loses only the
+/// select around `parent`, so without one there is nothing to look for.
+pub fn update_nearest_selects(dom: &mut EcsDom, root: Entity, parent: Entity) {
+    let Some(select) = select_around(dom, parent) else {
+        return;
+    };
     let mut options = Vec::new();
     if is_html(dom, root, "option") {
+        // Those below it have no select.
         options.push(root);
+    } else {
+        dom.traverse_descendants(root, |node| {
+            if is_html(dom, node, "option") {
+                options.push(node);
+            }
+            true
+        });
     }
-    dom.traverse_descendants(root, |node| {
-        if is_html(dom, node, "option") {
-            options.push(node);
-        }
-        true
-    });
-    // The selects whose lists changed, each with the options that it got selected.
-    let mut lists: Vec<(Entity, Vec<Entity>)> = Vec::new();
-    let mut place = HashMap::new();
+    let mut moved = false;
+    let mut selected = Vec::new();
     for option in options {
         let old = option_state(dom, option);
-        let select = find_option_select(dom, option);
-        if select == old.select {
+        let new = find_option_select(dom, option);
+        if new == old.select {
             continue;
         }
-        put_state(dom, option, OptionState { select, ..old });
-        for (list, got) in [(old.select, false), (select, old.selected)] {
-            let Some(list) = list else { continue };
-            let at = *place.entry(list).or_insert_with(|| {
-                lists.push((list, Vec::new()));
-                lists.len() - 1
-            });
-            if got {
-                lists[at].1.push(option);
-            }
+        put_state(dom, option, OptionState { select: new, ..old });
+        moved = true;
+        if new.is_some() && old.selected {
+            selected.push(option);
         }
     }
-    for (select, mut selected) in lists {
-        // The old select can be gone.
-        if !is_html(dom, select, "select") {
-            continue;
-        }
-        let mut changed = false;
-        match selected.pop() {
-            Some(last) if !has_multiple(dom, select) => {
-                for option in selected {
-                    changed |= assign(dom, option, false, None);
-                }
-                changed |= deselect_others(dom, select, last);
+    if !moved {
+        return;
+    }
+    let mut changed = false;
+    match selected.pop() {
+        Some(last) if !has_multiple(dom, select) => {
+            for option in selected {
+                changed |= assign(dom, option, false, None);
             }
-            _ => changed = set_selectedness(dom, select).is_some(),
+            changed |= deselect_others(dom, select, last);
         }
-        if changed {
-            dom.selector_state_changed(select);
-        }
+        _ => changed = set_selectedness(dom, select).is_some(),
+    }
+    if changed {
+        dom.selector_state_changed(select);
     }
 }
 

@@ -152,7 +152,7 @@ fn entries_are_the_selected_options_that_are_not_disabled() {
     let group = element(&mut dom, "optgroup", &[DISABLED]);
     let grouped = element(&mut dom, "option", &[SELECTED]);
     assert!(dom.append_child(group, grouped) && dom.append_child(select, group));
-    update_nearest_selects(&mut dom, group);
+    update_nearest_selects(&mut dom, group, select);
     assert!(is_selected(&dom, grouped));
     assert_eq!(select_entries(&dom, select), [options[0], options[3]]);
 }
@@ -206,7 +206,7 @@ fn a_select_misses_a_value_without_a_selection_or_with_its_placeholder() {
     let group = element(&mut dom, "optgroup", &[]);
     let option = element(&mut dom, "option", &[EMPTY]);
     assert!(dom.append_child(group, option) && dom.append_child(select, group));
-    update_nearest_selects(&mut dom, group);
+    update_nearest_selects(&mut dom, group, select);
     assert!(is_selected(&dom, option));
     assert!(!select_is_missing(&dom, select));
 }
@@ -243,7 +243,7 @@ fn visits(
     taken();
     for &option in &options {
         assert!(dom.append_child(select, option));
-        update_nearest_selects(&mut dom, option);
+        update_nearest_selects(&mut dom, option, select);
     }
     let added = taken();
     prepare(&mut dom, select);
@@ -253,7 +253,7 @@ fn visits(
     }
     for option in options {
         assert!(dom.remove_child(select, option));
-        update_nearest_selects(&mut dom, option);
+        update_nearest_selects(&mut dom, option, select);
     }
     (added, taken())
 }

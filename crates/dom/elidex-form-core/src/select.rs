@@ -39,28 +39,47 @@ thread_local! {
 /// The nearest ancestor select of an option (HTML §4.10.10). A `datalist`, `hr`,
 /// `option` or `selectedcontent`, or a second `optgroup`, between the two means
 /// that the option belongs to no select.
+#[must_use]
+pub fn find_option_select(dom: &EcsDom, option: Entity) -> Option<Entity> {
+    climb_to_select(dom, dom.get_parent(option), 1)
+}
+
+/// The select that an option below `parent` can have in its nearest ancestor select,
+/// whatever is between the option and `parent`.
+pub(crate) fn select_around(dom: &EcsDom, parent: Entity) -> Option<Entity> {
+    climb_to_select(dom, Some(parent), usize::MAX)
+}
+
+/// The first select from `first` up, over at most `optgroups` of them.
 ///
 /// A valid chain of parents has each entity at most once, so the size of the
 /// world ends a corrupt one.
-#[must_use]
-pub fn find_option_select(dom: &EcsDom, option: Entity) -> Option<Entity> {
-    let is = |node, name| dom.matches_element_name(node, ElementNameQuery::Html(name));
-    let mut in_optgroup = false;
-    for node in std::iter::successors(dom.get_parent(option), |&node| dom.get_parent(node))
-        .take(dom.world().len() as usize)
-        .take_while(|&node| !dom.is_shadow_root(node))
+fn climb_to_select(dom: &EcsDom, first: Option<Entity>, mut optgroups: usize) -> Option<Entity> {
+    enum Role {
+        Select,
+        Optgroup,
+        End,
+        Other,
+    }
+    for node in
+        std::iter::successors(first, |&node| dom.get_parent(node)).take(dom.world().len() as usize)
     {
-        if ["datalist", "hr", "option", "selectedcontent"]
-            .iter()
-            .any(|name| is(node, name))
-        {
+        if dom.is_shadow_root(node) {
             return None;
         }
-        if is(node, "optgroup") && std::mem::replace(&mut in_optgroup, true) {
-            return None;
+        let role = dom.with_tag_name(node, |tag| match tag {
+            Some("select") => Role::Select,
+            Some("optgroup") => Role::Optgroup,
+            Some("datalist" | "hr" | "option" | "selectedcontent") => Role::End,
+            _ => Role::Other,
+        });
+        if matches!(role, Role::Other) || !dom.is_html_namespace(node) {
+            continue;
         }
-        if is(node, "select") {
-            return Some(node);
+        match role {
+            Role::Select => return Some(node),
+            Role::Optgroup if optgroups > 0 => optgroups -= 1,
+            _ => return None,
         }
     }
     None
