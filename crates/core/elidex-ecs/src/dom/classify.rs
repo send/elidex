@@ -24,7 +24,7 @@ use elidex_plugin::DomString;
 use hecs::Entity;
 
 use super::EcsDom;
-use crate::components::{Namespace, NodeKind, TagType};
+use crate::components::{Namespace, NodeKind};
 
 /// Which parts of an element name to compare (DOM §4.9).
 /// All variants compare the local name exactly, without case folding.
@@ -89,10 +89,7 @@ impl EcsDom {
     pub fn is_base_element(&self, entity: Entity) -> bool {
         // WHATWG HTML §4.2.3 restricts `<base>` to the HTML namespace, so
         // a foreign `<base>` (SVG / MathML) is not the document base.
-        self.world
-            .get::<&TagType>(entity)
-            .is_ok_and(|t| t.0.eq_ignore_ascii_case("base"))
-            && self.is_html_namespace(entity)
+        self.matches_element_name(entity, ElementNameQuery::Html("base"))
     }
 
     /// The first `<base>` element of `document` with an `href` attribute, in tree order
@@ -116,13 +113,9 @@ impl EcsDom {
     /// `<template>` element (HTML §4.12.3). Its parsed content is in the template
     /// contents fragment, which no walk of the document reaches; a node appended to
     /// the element itself is a child of it like any other.
-    ///
-    /// Tag-string compare matches the [`Self::is_base_element`] precedent.
     #[must_use]
     pub fn is_template_element(&self, entity: Entity) -> bool {
-        self.world
-            .get::<&TagType>(entity)
-            .is_ok_and(|t| t.0.eq_ignore_ascii_case("template"))
+        self.matches_element_name(entity, ElementNameQuery::Html("template"))
     }
 
     /// The [`Namespace`] of an element entity.

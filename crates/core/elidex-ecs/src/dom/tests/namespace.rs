@@ -255,3 +255,23 @@ fn element_name_queries_separate_html_expanded_and_local_matches() {
         assert!(!dom.matches_element_name(text, query));
     }
 }
+
+#[test]
+fn base_and_template_require_exact_html_names() {
+    let mut dom = EcsDom::new();
+    for (ns, base, template, expected) in [
+        (Namespace::Html, "base", "template", true),
+        (Namespace::Html, "BASE", "TEMPLATE", false),
+        (Namespace::Svg, "base", "template", false),
+        (Namespace::MathMl, "base", "template", false),
+    ] {
+        let mut create =
+            |tag: &str| dom.create_element_ns(tag, ns, Attributes::default(), NewNodeOwner::NONE);
+        let base = create(base);
+        let template = create(template);
+        assert_eq!(dom.namespace_of(base).uri(), ns.uri());
+        assert_eq!(dom.namespace_of(template).uri(), ns.uri());
+        assert_eq!(dom.is_base_element(base), expected);
+        assert_eq!(dom.is_template_element(template), expected);
+    }
+}
