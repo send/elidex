@@ -15,6 +15,7 @@
 use std::sync::Arc;
 
 use super::coroutine_types::FrameCompletion;
+use super::module::ModuleId;
 use super::shape;
 use super::value::{
     CallMode, FuncId, JsValue, Object, ObjectId, ObjectKind, PropertyStorage, UpvalueId, VmError,
@@ -356,6 +357,9 @@ pub enum FrameKind {
 pub struct CallFrame {
     /// The compiled function being executed.
     pub func_id: FuncId,
+    /// The module of that function: `Op::GetModuleVar` and the other
+    /// instructions on a module slot act on its environment.
+    pub(crate) module: Option<ModuleId>,
     /// Instruction pointer (byte offset into bytecode).
     pub ip: usize,
     /// Stack base: `stack[base..base+local_count]` are this frame's locals.

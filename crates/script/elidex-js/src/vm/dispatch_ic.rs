@@ -198,11 +198,8 @@ impl VmInner {
         let step = |old: f64| if increment { old + 1.0 } else { old - 1.0 };
         let result = |old, new| Ok(JsValue::Number(if prefix { new } else { old }));
         if let Some(binding) = self.ic_declarative(func_id, ic_idx) {
-            if let Ok(JsValue::Number(old)) = binding.get_value() {
-                let new = step(old);
-                if binding.set_mutable(JsValue::Number(new)).is_ok() {
-                    return result(old, new);
-                }
+            if let Some((old, new)) = binding.step_number(increment) {
+                return result(old, new);
             }
         } else if let Some(stored) = self.ic_global_data(func_id, ic_idx) {
             if let JsValue::Number(old) = *stored {

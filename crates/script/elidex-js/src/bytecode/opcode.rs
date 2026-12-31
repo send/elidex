@@ -425,9 +425,9 @@ pub enum Op {
     /// No-op in production.
     Debugger,
     /// Operand: u16 (position in the module's slots). `[ -- value]`
-    /// GetBindingValue of a module environment (ECMA-262 §9.1.1.5.1).  There
-    /// is no module environment yet, so it and the two other instructions on
-    /// a slot are an internal error.
+    /// GetBindingValue of a module environment (ECMA-262 §9.1.1.5.1).  The
+    /// module is that of the frame, for the two other instructions on a slot
+    /// too; in a frame without one, each of the three is an internal error.
     GetModuleVar,
     /// Operand: u32 (jump table constant index). `[discriminant -- ]`
     SwitchJump,
@@ -490,6 +490,10 @@ pub enum Op {
     /// Operand: u16 (position in the module's slots). `[value -- value]`
     /// InitializeBinding (ECMA-262 §9.1.1.1.4) of a module slot.
     InitModuleVar,
+    /// Operands: u16 (position in the module's slots), u8 (prefix flag).
+    /// `[ -- value]`
+    IncModuleVar,
+    DecModuleVar,
     /// Operands: u32 (constant index for name), u32 (inline cache slot).
     /// `[reference value -- value]`  PutValue (ECMA-262 §6.2.5.6) through what
     /// `ResolveGlobal` answered, for a reference that is not strict. An
@@ -518,7 +522,7 @@ const _: () = assert!(Op::LegacySetGlobalRef as u8 == Op::LAST_CORE as u8 + 1);
 
 impl Op {
     /// The core instruction with the largest number, named here for every build.
-    const LAST_CORE: Self = Self::InitModuleVar;
+    const LAST_CORE: Self = Self::DecModuleVar;
     /// The instruction with the largest number.
     #[cfg(all(feature = "engine", feature = "compat-webapi"))]
     const LAST: Self = Self::LegacySetGlobalRef;
@@ -729,7 +733,9 @@ impl Op {
             | Self::CheckPrivateBrandRef
             | Self::SetPrivateAccessor
             | Self::SetModuleVar
-            | Self::InitModuleVar => ThisEnvRead::No,
+            | Self::InitModuleVar
+            | Self::IncModuleVar
+            | Self::DecModuleVar => ThisEnvRead::No,
             #[cfg(all(feature = "engine", feature = "compat-webapi"))]
             Self::LegacySetGlobalRef => ThisEnvRead::No,
         }
@@ -870,7 +876,7 @@ impl Op {
             | Self::SetInstanceElements
             | Self::CloseLocal
             | Self::FreshLocal => 2,
-            Self::IncLocal | Self::DecLocal => 3,
+            Self::IncLocal | Self::DecLocal | Self::IncModuleVar | Self::DecModuleVar => 3,
             Self::PushConst
             | Self::InitializeGlobalBinding
             | Self::GlobalDeclarationInstantiation
