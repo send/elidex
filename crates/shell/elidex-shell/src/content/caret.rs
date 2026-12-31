@@ -28,7 +28,7 @@ pub(super) fn place_on_mousedown(
     hit: &HitTestResult,
     click: &MouseClickEvent,
 ) -> bool {
-    let control = hit.entity;
+    let control = hit.box_entity;
     if click.button != 0
         || elidex_form::is_fieldset_disabled(control, &pipeline.dom)
         || !pipeline

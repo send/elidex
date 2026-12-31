@@ -42,7 +42,7 @@ fn press(state: &mut ContentState, target: elidex_ecs::Entity) {
         .pipeline
         .hit_test(point)
         .expect("hit the centre of the target");
-    assert_eq!(hit.entity, target);
+    assert_eq!(hit.target.entity(), target);
     event_handlers::handle_click(
         state,
         &MouseClickEvent {

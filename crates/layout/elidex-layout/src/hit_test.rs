@@ -5,7 +5,7 @@
 //! later DOM-order entities win (painter's order = front-most).
 
 use elidex_ecs::containing_box::perspective_for_child;
-use elidex_ecs::{EcsDom, Entity};
+use elidex_ecs::{EcsDom, Entity, PseudoElementMarker};
 use elidex_layout_block::column_effects::{
     is_clipped_away, overflow_clip, point_in_drawn, BoxEffects, ColumnEffects, InColumns,
 };
@@ -16,14 +16,52 @@ use elidex_plugin::transform_math::{
 };
 use elidex_plugin::{ComputedStyle, Display, LayoutBox, Point, Vector, Visibility};
 
+/// The node a hit is reported for, before event dispatch and shadow retargeting.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PublicTarget(Entity);
+
+impl PublicTarget {
+    /// Selectors Level 4 §3.6.2 binds a pseudo-element to its originating element.
+    /// CSS Pseudo-Elements Level 4 §4.1: when computed `content` is not `none`,
+    /// `::before` and `::after` generate boxes as if they were its immediate children.
+    /// CSSOM View §5 leaves the details of hit testing unspecified.
+    ///
+    /// elidex-defined: report a hit on either pseudo-element to its recorded origin.
+    /// Table fixup can change the box parent. If the origin is missing or outside
+    /// the document being rendered, report no hit.
+    fn from_box(dom: &EcsDom, node: Entity) -> Option<Self> {
+        if dom.world().satisfies::<&PseudoElementMarker>(node) {
+            let origin = dom.pseudo_origin(node)?;
+            // A different document can still be connected before the next layout.
+            return dom
+                .is_document_root(dom.find_tree_root_composed(origin))
+                .then_some(Self(origin));
+        }
+        Some(Self(node))
+    }
+
+    /// The node for input, focus and scrolling.
+    #[must_use]
+    pub fn entity(self) -> Entity {
+        self.0
+    }
+}
+
 /// Result of a hit test.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct HitTestResult {
-    /// The entity at the hit point (front-most in painter's order).
-    pub entity: Entity,
-    /// The hit point in the coordinates of the entity's `LayoutBox`: without the scroll
-    /// and the transforms under which it is drawn.
+    /// The node to which the hit is reported.
+    pub target: PublicTarget,
+    /// The front-most box, for geometry.
+    pub box_entity: Entity,
+    /// The hit point in the coordinates of that box, without scroll or transforms.
     pub point: Point,
+}
+
+#[derive(Clone, Copy)]
+struct BoxHit {
+    entity: Entity,
+    point: Point,
 }
 
 /// Immutable query parameters for a hit test.
@@ -104,12 +142,17 @@ pub fn hit_test_with_scroll(dom: &EcsDom, query: &HitTestQuery) -> Option<HitTes
     if let Some(document) = dom.document_root() {
         hit_test_subtree(dom, document, query, &mut pass, 0, ctx);
     }
-    pass.result
+    let hit = pass.result?;
+    Some(HitTestResult {
+        target: PublicTarget::from_box(dom, hit.entity)?,
+        box_entity: hit.entity,
+        point: hit.point,
+    })
 }
 
 #[derive(Default)]
 struct HitTestPass {
-    result: Option<HitTestResult>,
+    result: Option<BoxHit>,
     /// The boxes around the current one that are broken over columns. Their matrices are not
     /// in [`TransformContext::cumulative`].
     columns: ColumnEffects,
@@ -243,7 +286,7 @@ fn hit_test_box(
             && !is_clipped(dom, entity, &pass.missed)
             && !(is_table_row_track(display) && cell_is_hit(dom, entity, pass))
     }) {
-        pass.result = Some(HitTestResult { entity, point });
+        pass.result = Some(BoxHit { entity, point });
     }
     let around = outside.map_or(pass.missed.len(), |(_, missed)| missed);
     pass.missed.truncate(around);

@@ -414,7 +414,8 @@ mod tests {
                     }]),
                     ..Default::default()
                 };
-                dom.world_mut().insert(pseudo, (style, side)).unwrap();
+                dom.mark_pseudo_element(pseudo, leaf, side);
+                dom.world_mut().insert_one(pseudo, style).unwrap();
                 assert!(dom.append_child(leaf, pseudo));
                 pseudo
             });
@@ -458,9 +459,7 @@ mod tests {
                 ..Default::default()
             },
         );
-        let _ = dom
-            .world_mut()
-            .insert_one(pseudo, elidex_ecs::PseudoElementMarker::Before);
+        dom.mark_pseudo_element(pseudo, p, elidex_ecs::PseudoElementMarker::Before);
         let first = dom.get_first_child(p);
         if let Some(fc) = first {
             let _ = dom.insert_before(p, pseudo, fc);

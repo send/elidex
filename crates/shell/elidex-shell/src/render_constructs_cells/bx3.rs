@@ -34,7 +34,6 @@ fn c_range() {
 }
 
 #[test]
-#[ignore = "#11-render-constructs-in-dom-tree C-hit: passes once BX-3 lands"]
 fn c_hit() {
     let mut p = hit_fixture("G");
     assert_eq!(hit(&mut p, 4., 10.), Some(id(&p, "p")));
@@ -54,7 +53,6 @@ fn c_hit_hover() {
     crate::content::render_constructs_content::input(false);
 }
 #[test]
-#[ignore = "#11-render-constructs-in-dom-tree C-hit: passes once BX-3 lands"]
 fn c_hit_click() {
     crate::content::render_constructs_content::input(true);
 }

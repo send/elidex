@@ -610,6 +610,12 @@ Their paths are scanned, so the allowlist records two imports and four test read
 geometry and the presence of a child box. These assertions examine layout output
 directly and introduce no production consumer.
 
+The shell's `content/mod.rs` also gates `render_constructs_effects/content.rs` with
+`#[cfg(test)]`. Its single test query reads the generated box's content rectangle
+after screen layout to choose the center for input and hit testing. The mixed table
+fixture has one unfragmented pseudo-element. The test reuses the same viewport
+point after moving the origin to another document, before the next layout.
+
 ---
 
 ## Reader-universe exhaustiveness cross-check

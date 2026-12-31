@@ -167,6 +167,7 @@ pending-migration:C-3d	crates/shell/elidex-shell/src/content/scroll.rs	let borde
 import	crates/shell/elidex-shell/src/content/scroll.rs	use elidex_plugin::{LayoutBox, Point, Vector};
 test	crates/shell/elidex-shell/src/render_constructs_cells/bx1.rs	let has_box = p.dom.world().get::<&LayoutBox>(e).is_ok();
 import	crates/shell/elidex-shell/src/render_constructs_cells/mod.rs	use elidex_plugin::{LayoutBox, Point, Rect};
+test	crates/shell/elidex-shell/src/render_constructs_effects/content.rs	.query::<(&elidex_ecs::PseudoElementMarker, &elidex_plugin::LayoutBox)>();
 test	crates/shell/elidex-shell/src/render_constructs_effects/hypotheses.rs	.get::<&LayoutBox>(id(&p, "inner"))
 test	crates/shell/elidex-shell/src/render_constructs_effects/hypotheses.rs	let cell = p.dom.world().get::<&LayoutBox>(child).unwrap();
 test	crates/shell/elidex-shell/src/render_constructs_effects/hypotheses.rs	p.dom.world().get::<&LayoutBox>(child).is_ok(),
