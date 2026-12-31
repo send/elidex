@@ -759,7 +759,7 @@ fn single_object_fields(vm: &super::super::VmInner) -> Vec<(&'static str, Option
         html_br_prototype, html_hr_prototype, html_pre_prototype, html_p_prototype,
         html_heading_prototype, html_quote_prototype, html_olist_prototype,
         html_ulist_prototype, html_li_prototype, html_dlist_prototype, html_menu_prototype,
-        html_map_prototype, html_picture_prototype, html_data_prototype, html_time_prototype,
+        html_map_prototype, html_picture_prototype, html_unknown_element_prototype, html_data_prototype, html_time_prototype,
         html_table_prototype, html_table_section_prototype, html_table_row_prototype,
         html_table_cell_prototype, html_table_caption_prototype, html_table_col_prototype,
         html_dialog_prototype, html_details_prototype, html_template_prototype,

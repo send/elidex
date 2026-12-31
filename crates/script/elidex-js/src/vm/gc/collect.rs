@@ -830,6 +830,10 @@ impl VmInner {
                 #[cfg(not(feature = "engine"))]
                 None,
                 #[cfg(feature = "engine")]
+                self.html_unknown_element_prototype,
+                #[cfg(not(feature = "engine"))]
+                None,
+                #[cfg(feature = "engine")]
                 self.html_data_prototype,
                 #[cfg(not(feature = "engine"))]
                 None,

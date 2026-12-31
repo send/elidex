@@ -297,8 +297,7 @@ impl VmInner {
             // T2a per-tag prototypes (slot `#11-tags-T2a-url-bearing`).
             // Each chains to `HTMLElement.prototype` (same pattern as
             // iframe and the T1-v2 form-control protos above).
-            // Registration order matches `tag_specific_html_prototype`
-            // dispatch chain extension.  Each `register_html_*` body
+            // Each `register_html_*` body
             // allocates the prototype, installs its accessors / methods,
             // and (for hyperlink-bearing protos) installs the
             // HTMLHyperlinkElementUtils mixin.
@@ -323,7 +322,7 @@ impl VmInner {
 
             // T2b passive head + grouping prototypes (slot
             // `#11-tags-T2b-passive`).  Brand-only bundle first so
-            // the 14 shared-pattern prototypes land before the 10
+            // the 15 shared-pattern prototypes land before the 10
             // accessor-bearing ones — no ordering dependency between
             // them (each chains to `HTMLElement.prototype` via the
             // existing parent), but grouping the brand-only install

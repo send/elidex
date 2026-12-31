@@ -1117,6 +1117,9 @@ pub(crate) struct VmInner {
     /// `HTMLPictureElement.prototype` (HTML §4.8.1).  Brand-only.
     #[cfg(feature = "engine")]
     pub(crate) html_picture_prototype: Option<ObjectId>,
+    /// `HTMLUnknownElement.prototype` (HTML §3.2.2).  Brand-only.
+    #[cfg(feature = "engine")]
+    pub(crate) html_unknown_element_prototype: Option<ObjectId>,
     /// `HTMLDataElement.prototype` (HTML §4.5.13).  Carries `value`
     /// (string reflect, attr `value`).
     #[cfg(feature = "engine")]
