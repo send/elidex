@@ -676,3 +676,62 @@ fn proto_setter_duplicate_in_a_pattern_expression_is_still_an_error() {
         );
     }
 }
+
+/// ECMA-262 §13.5.1.1 (`delete` of a private member) and §13.2.5, §14.3.3 (no
+/// property name is a private name). Read from the parser's errors: the
+/// compiler also refuses such a `delete`.
+#[test]
+fn private_names_that_are_early_errors() {
+    let in_class = |form: &str| {
+        [
+            format!("class C {{ #a; #x; m() {{ {form}; }} }}"),
+            format!("class C {{ #a; #x; f = () => {{ {form}; }}; }}"),
+            format!("class C {{ #a; #x; static {{ {form}; }} }}"),
+        ]
+    };
+    let mut wrong = Vec::new();
+    let mut invalid = Vec::new();
+    for member in ["this.#x", "f().#x", "o?.#x", "o?.a.#x"] {
+        invalid.push(format!("delete {member}"));
+        invalid.push(format!("delete ({member})"));
+        invalid.push(format!("delete (({member}))"));
+    }
+    invalid.extend(
+        [
+            "x = {#a: 1}",
+            "x = {#a}",
+            "x = {#a(){}}",
+            "x = {get #a(){}}",
+            "let {#a: b} = c",
+            "({#a: b} = c)",
+            "({#p: a} = b)",
+            "function f({#a: b}){}",
+        ]
+        .map(String::from),
+    );
+    for form in &invalid {
+        for source in in_class(form) {
+            if parse_script(&source).errors.is_empty() {
+                wrong.push(format!("accepted: {source}"));
+            }
+        }
+    }
+    for form in [
+        "delete (a, o.#x)",
+        "delete o.#x.y",
+        "delete o.#x()",
+        "delete o.#x[0]",
+        "delete o?.#x.y",
+        "delete (a.b)",
+        "x = {\"#a\": 1}",
+        "({\"#a\": b} = c)",
+    ] {
+        for source in in_class(form) {
+            let errors = parse_script(&source).errors;
+            if !errors.is_empty() {
+                wrong.push(format!("refused: {source}: {errors:?}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}

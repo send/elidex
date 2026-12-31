@@ -587,20 +587,6 @@ fn no_public_property() {
     )]);
 }
 
-/// Until PR 3: `delete` of a private member is accepted and gives `true`, and
-/// `#a` is a property key.
-#[test]
-fn kept_for_pr_3() {
-    check_bodies(&[
-        (
-            "class C { #x = 1; m() { return [delete this.#x, this.#x].join() } } \
-             return new C().m();",
-            "true,1",
-        ),
-        ("return Object.keys({#a: 1}).join();", "#a"),
-    ]);
-}
-
 #[test]
 fn name_never_leaves() {
     let code = disassemble_script(
@@ -708,9 +694,6 @@ fn stack_balance() {
         ("o?.#f()", "c"),
         ("o.#f?.()", "c"),
         ("null?.#f().z", "undefined"),
-        ("delete o.#x", "true"),
-        ("delete o?.#x", "true"),
-        ("delete null?.#x", "true"),
         // Methods and accessors: the forms that do not throw, taken and short.
         ("o.#m()", "m"),
         ("o?.#m()", "m"),
@@ -719,7 +702,6 @@ fn stack_balance() {
         ("typeof o.#m", "function"),
         ("(o.#m ||= 4) === o.#m", "true"),
         ("(o.#m ??= 4) === o.#m", "true"),
-        ("delete o.#m", "true"),
         ("#m in o", "true"),
         ("o.#a", "1"),
         ("o.#g", "2"),
