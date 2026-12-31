@@ -10,6 +10,41 @@ fn visits(run: impl FnOnce()) -> usize {
 }
 
 #[test]
+fn short_tails_and_heads_after_a_shadow_root_do_not_exceed_walk_cost() {
+    for shadow in [false, true] {
+        let mut dom = EcsDom::new();
+        let parent = elem(&mut dom, "div");
+        if shadow {
+            dom.attach_shadow(parent, ShadowRootMode::Open).unwrap();
+        }
+        let events = install_mock(&mut dom);
+        let mut children = Vec::new();
+        for width in 1..=9 {
+            let node = elem(&mut dom, "i");
+            let append = visits(|| assert!(dom.append_child(parent, node)));
+            // Original walk: parent, subject, then each physical predecessor.
+            let budget = width + 1 + usize::from(shadow);
+            assert!(append <= budget, "{width} {shadow} {append}");
+            children.push(node);
+        }
+        for width in (1..=9).rev() {
+            let node = children.remove(if shadow { 0 } else { width - 1 });
+            let remove = visits(|| assert!(dom.remove_child(parent, node)));
+            let budget = if shadow { 3 } else { width + 1 };
+            assert!(remove <= budget, "{width} {shadow} {remove}");
+            assert_eq!(
+                events.lock().unwrap().last(),
+                Some(&MockEvent::Remove {
+                    node,
+                    parent,
+                    index: if shadow { 0 } else { width - 1 },
+                })
+            );
+        }
+    }
+}
+
+#[test]
 fn endpoint_work_and_events() {
     for n in [1000, 2000, 4000, 10_002] {
         for reverse in [true, false] {

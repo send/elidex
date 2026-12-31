@@ -23,6 +23,10 @@ pub(super) use membership::CheckedPrefix;
 mod mutation;
 pub use mutation::FragmentInsertion;
 mod navigation;
+#[cfg(test)]
+thread_local! {
+    static RELATION_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 pub use navigation::StructuralStop;
 #[cfg(test)]
 pub(super) use navigation::SIBLING_VISITS;
@@ -74,6 +78,8 @@ impl EcsDom {
     where
         R: Default,
     {
+        #[cfg(test)]
+        RELATION_READS.set(RELATION_READS.get() + 1);
         self.world
             .get::<&TreeRelation>(entity)
             .ok()

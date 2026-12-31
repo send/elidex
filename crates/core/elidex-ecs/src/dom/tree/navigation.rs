@@ -264,31 +264,46 @@ impl EcsDom {
     /// so it cannot precede another child before that link is installed.
     #[must_use]
     pub fn index_in_parent(&self, entity: Entity) -> Option<usize> {
+        // Count actual relation reads, including validation, instead of
+        // charging get_prev_sibling again for the same reads.
+        #[cfg(test)]
+        let before = (super::RELATION_READS.get(), SIBLING_VISITS.get());
+        let index = self.exposed_index(entity);
+        #[cfg(test)]
+        SIBLING_VISITS.set(before.1 + (super::RELATION_READS.get() - before.0));
+        index
+    }
+
+    fn exposed_index(&self, entity: Entity) -> Option<usize> {
         let (parent, prev, next) =
             self.read_rel(entity, |r| (r.parent, r.prev_sibling, r.next_sibling));
         let parent = parent?;
-        // No predecessor is the walk's base case, even during recovery.
-        // It needs neither a count nor any lookups on the parent.
-        if prev.is_none() {
-            #[cfg(test)]
-            SIBLING_VISITS.set(SIBLING_VISITS.get() + 1);
+        let Some(prev) = prev else {
             return Some(0);
-        }
+        };
         let shadow_root = self.get_shadow_root(parent);
-        // DOM §1.1: only an endpoint can use the exposed count. An
-        // adjacent hidden root can also leave us at an exposed endpoint.
+        let mut remaining = self.world.len();
+        let mut current = Some(prev);
+        if current == shadow_root {
+            remaining = remaining.checked_sub(1)?;
+            current = self.get_prev_sibling(prev);
+            if current.is_none() {
+                return Some(0);
+            }
+        }
+        // DOM §1.1: only a light tail can use the exposed count here.
         if self.sibling_index == SiblingIndex::Endpoints
             && !self.version_propagation_suppressed
-            && (next.is_none() || prev == shadow_root || next == shadow_root)
+            && (next.is_none() || next == shadow_root)
             && !self.is_shadow_root(entity)
         {
-            if let Some(index) = self.endpoint_index(parent, entity, prev, next) {
-                return Some(index);
+            let count = self.exposed_child_count(parent);
+            // Two ends + four gap reads cost six after the count; walk up to six predecessors.
+            if count > 7 && self.verified_tail(parent, entity, prev, next) {
+                return Some(count - 1);
             }
         }
         let mut index = 0usize;
-        let mut current = self.get_prev_sibling(entity);
-        let mut remaining = self.world.len();
         while let Some(prev) = current {
             remaining = remaining.checked_sub(1)?;
             if Some(prev) != shadow_root {
@@ -299,33 +314,17 @@ impl EcsDom {
         Some(index)
     }
 
-    fn endpoint_index(
+    fn verified_tail(
         &self,
         parent: Entity,
         entity: Entity,
-        prev: Option<Entity>,
+        prev: Entity,
         next: Option<Entity>,
-    ) -> Option<usize> {
-        // Charge both endpoints, both neighbors and the four gap reads
-        // to the same test budget as the predecessor walk.
-        #[cfg(test)]
-        SIBLING_VISITS.set(SIBLING_VISITS.get() + 8);
-        let first = self.first_exposed_child(parent) == Some(entity);
-        let last = self.last_exposed_child(parent) == Some(entity);
-        let count = self.exposed_child_count(parent);
-        if (!first && !last)
-            || count == 0
-            || (first && last) != (count == 1)
-            || !self.verified_gap(parent, prev, Some(entity))
-            || !self.verified_gap(parent, Some(entity), next)
-        {
-            return None;
-        }
-        if first {
-            Some(0)
-        } else {
-            count.checked_sub(1)
-        }
+    ) -> bool {
+        self.first_exposed_child(parent) != Some(entity)
+            && self.last_exposed_child(parent) == Some(entity)
+            && self.verified_gap(parent, Some(prev), Some(entity))
+            && self.verified_gap(parent, Some(entity), next)
     }
 
     /// Returns `true` if `entity` carries a [`ShadowRoot`] component.
