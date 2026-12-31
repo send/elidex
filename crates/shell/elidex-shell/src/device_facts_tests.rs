@@ -811,7 +811,10 @@ fn child_owner_and_inner_query_use_the_childs_resolution() {
     let (mut state, _browser) = build_test_content_state("<body></body>", "");
     let result = state.pipeline.eval_script(
         r#"var f = document.createElement('iframe');
-        f.srcdoc = '<style>p{background-color:red}@media (resolution:1dppx){#inner{background-color:blue}}</style><style media="(resolution:1dppx)">#owner{background-color:blue}</style><p id=inner>A</p><p id=owner>B</p>';
+        f.srcdoc = '<style>p{background-color:red} @media (resolution:1dppx){#inner1{background-color:blue}} @media (resolution:2dppx){#inner2{background-color:blue}}</style>' +
+          '<style media="(resolution:1dppx)">#owner1{background-color:blue}</style>' +
+          '<style media="(resolution:2dppx)">#owner2{background-color:blue}</style>' +
+          '<p id=inner1>A</p><p id=owner1>B</p><p id=inner2>C</p><p id=owner2>D</p>';
         document.body.appendChild(f);"#,
     );
     assert!(result.outcome.is_ok(), "{:?}", result.error);
@@ -828,13 +831,18 @@ fn child_owner_and_inner_query_use_the_childs_resolution() {
             panic!("srcdoc must load in process");
         };
         let child = &mut ip.pipeline;
-        // Device changes currently stop at the parent.
-        assert_eq!(child.device_facts.dppx, 1.);
         crate::re_render(child);
-        for id in ["owner", "inner"] {
-            let node = child.dom.find_by_id(child.document, id).unwrap();
-            let style = child.dom.world().get::<&ComputedStyle>(node).unwrap();
-            assert_eq!(style.background_color, CssColor::BLUE, "{seq}: {id}");
+        for (scale, ids) in [(1., ["inner1", "owner1"]), (2., ["inner2", "owner2"])] {
+            let expected = if child.device_facts.dppx == scale {
+                CssColor::BLUE
+            } else {
+                CssColor::RED
+            };
+            for id in ids {
+                let node = child.dom.find_by_id(child.document, id).unwrap();
+                let style = child.dom.world().get::<&ComputedStyle>(node).unwrap();
+                assert_eq!(style.background_color, expected, "{seq}: {id}");
+            }
         }
     }
 }

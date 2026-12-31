@@ -30,6 +30,39 @@ fn load(url: &Url, handle: &NetworkHandle) -> LoadedDocument {
     publish_document(accepted, handle, SandboxingFlagSet::unsandboxed(), &origin)
 }
 
+fn check_owner_viewport(
+    page: &mut LoadedDocument,
+    parsed: &[elidex_style::sheets::OwnerSheet],
+) -> elidex_css::media::MediaEnvironment {
+    let viewport = Size::new(800., 600.);
+    let media = elidex_css::media::MediaEnvironment::for_viewport(
+        viewport,
+        elidex_css::media::Medium::Screen,
+    );
+    crate::screen_cascade(
+        &mut page.dom,
+        parsed,
+        None,
+        viewport,
+        media,
+        elidex_plugin::EngineMode::BrowserCompat,
+    );
+    assert_eq!(parsed.len(), 4);
+    for id in ["outer", "inner"] {
+        let node = page.dom.find_by_id(page.document, id).unwrap();
+        assert_eq!(
+            page.dom
+                .world()
+                .get::<&ComputedStyle>(node)
+                .unwrap()
+                .column_count,
+            None,
+            "{id}"
+        );
+    }
+    media
+}
+
 #[test]
 fn loaded_author_backgrounds() {
     let url = Url::parse("https://example.test/page/index.html").unwrap();
@@ -43,6 +76,9 @@ fn loaded_author_backgrounds() {
         <style>#short {background:url(short.png) no-repeat} #inline {background-image:url(local.png); background-size:cover; transform: translateX(12px);
         transition: opacity 2s; animation: pulse 3s; column-count:3; break-before:page}
         @keyframes pulse {from {transform:scale(1)} to {transform:scale(2)}}</style>
+        <style media="(min-width:900px)">#outer { column-count: 9 }</style>
+        <style>@media (min-width:900px) { #inner { column-count: 9 } }</style>
+        <div id="outer"></div><div id="inner"></div>
         <div id="short"></div><div id="external"></div><div id="inline"></div><div id="linked"></div>"#,
         ),
         response(
@@ -54,10 +90,7 @@ fn loaded_author_backgrounds() {
     let mut page = load(&url, &handle);
     let registry = std::sync::Arc::new(crate::create_css_property_registry());
     let parsed = crate::screen_sheets(&mut page.dom, page.document, &registry);
-    let sheets =
-        elidex_style::sheets::applicable(&parsed, &elidex_css::media::MediaEnvironment::default());
-    elidex_style::resolve_styles(&mut page.dom, &sheets, Size::new(800., 600.));
-    assert_eq!(parsed.len(), 2);
+    let media = check_owner_viewport(&mut page, &parsed);
     let again = crate::screen_sheets(&mut page.dom, page.document, &registry);
     assert_eq!(again.len(), parsed.len());
     assert!(parsed
@@ -65,10 +98,7 @@ fn loaded_author_backgrounds() {
         .zip(&again)
         .all(|(a, b)| std::sync::Arc::ptr_eq(&a.parsed, &b.parsed)));
     let mut engine = elidex_css_anim::engine::AnimationEngine::new();
-    engine.sync_stylesheets(
-        parsed.iter().map(|s| &s.parsed),
-        &elidex_css::media::MediaEnvironment::default(),
-    );
+    engine.sync_stylesheets(parsed.iter().map(|s| &s.parsed), &media);
     let frames = &engine.get_keyframes("pulse").unwrap().keyframes;
     assert_eq!(frames.len(), 2);
     assert!(frames.iter().all(|frame| frame

@@ -359,7 +359,7 @@ fn screen_sheets(
     document: Entity,
     registry: &Arc<elidex_plugin::CssPropertyRegistry>,
 ) -> Vec<elidex_style::sheets::OwnerSheet> {
-    elidex_dom_api::collect_with_registry(document, dom, Some(registry), |css| {
+    elidex_dom_api::collect_document_stylesheets(document, dom, Some(registry), |css| {
         Arc::new(parse_compat_stylesheet_with_registry(
             css,
             elidex_css::Origin::Author,

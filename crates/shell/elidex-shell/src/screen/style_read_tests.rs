@@ -538,3 +538,25 @@ fn dormant_sheet_edits_reach_both_style_reads_and_frames() {
         eval(&mut p, &read);
     }
 }
+
+#[test]
+fn shadow_owner_media_agrees_on_new_paths_and_frames() {
+    let _off = check_off();
+    let mut p = page_of("<body></body>");
+    for width in [599., 600., 599.] {
+        p.viewport = elidex_plugin::Size::new(width, 600.);
+        re_render(&mut p);
+        let (host, child) = if width >= 600. {
+            ("'rgb(255, 0, 0)'", "'rgb(0, 0, 255)'")
+        } else {
+            ("'rgb(0, 0, 0)'", "'rgb(0, 0, 0)'")
+        };
+        let read = format!("{}{}", style("h).color", host), style("u).color", child));
+        let create = r#"var h = document.createElement('div'), u = document.createElement('u');
+            h.attachShadow({mode:'open'}).innerHTML = '<style media="(min-width:600px)">:host{color:red} ::slotted(u){color:blue}</style><slot></slot>';
+            h.append(u); document.body.append(h);"#;
+        runs(&mut p, [0, 0], &format!("{create}{read}"));
+        re_render(&mut p);
+        eval(&mut p, &read);
+    }
+}
