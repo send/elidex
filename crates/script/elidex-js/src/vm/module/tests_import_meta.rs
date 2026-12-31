@@ -156,7 +156,7 @@ fn the_record_alone_keeps_the_object_and_its_values() {
     assert_eq!(graph.meta_calls(), [graph.id("m")]);
 }
 
-/// I6.
+/// I6.  Nothing keeps the object after its last reference either.
 #[test]
 fn the_object_does_not_keep_its_record() {
     let source = "globalThis.kept = import.meta; import.meta.x = 'held'";
@@ -166,6 +166,12 @@ fn the_object_does_not_keep_its_record() {
     assert!(!graph.is_there("m"));
     let value = graph.vm.eval("kept.x").unwrap();
     assert_eq!(string(&mut graph, value), "held");
+    let JsValue::Object(object) = graph.vm.eval("kept").unwrap() else {
+        panic!("not an object")
+    };
+    graph.vm.eval("kept = undefined; 0").unwrap();
+    graph.collect();
+    assert!(graph.vm.inner.objects[object.0 as usize].is_none());
 }
 
 /// I7, with no loader.
@@ -229,10 +235,14 @@ fn the_host_is_not_asked_before_the_expression_runs() {
 #[cfg(feature = "engine")]
 #[test]
 fn a_name_or_a_value_without_room_in_the_string_pool_is_a_limit() {
-    for property in [text("unheardOfKey", ""), text("value", "unheard of value")] {
-        let source = "export function f() { return import.meta }";
+    for (key, value) in [("unheardOfKey", ""), ("value", "unheard of value")] {
+        let source = "export function f() { return import.meta } \
+                      export function seen() { \
+                        const keys = Object.keys(import.meta); \
+                        const d = Object.getOwnPropertyDescriptor(import.meta, keys[0]); \
+                        return [...keys, d.value, d.writable, d.enumerable, d.configurable].join('|') }";
         let mut graph = Graph::evaluated(&[("m", source)], "m");
-        graph.set_meta("m", vec![property]);
+        graph.set_meta("m", vec![text(key, value)]);
         let JsValue::Object(f) = graph.read("m", "f").unwrap() else {
             panic!("not a function")
         };
@@ -247,5 +257,10 @@ fn a_name_or_a_value_without_room_in_the_string_pool_is_a_limit() {
         let kept = graph.record("m").unwrap().import_meta;
         assert_eq!(object, JsValue::Object(kept.unwrap()));
         assert_eq!(graph.meta_calls().len(), 3);
+        let seen = graph.call("m", "seen", &[]);
+        assert_eq!(
+            string(&mut graph, seen),
+            format!("{key}|{value}|true|true|true")
+        );
     }
 }
