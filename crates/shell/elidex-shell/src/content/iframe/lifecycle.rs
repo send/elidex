@@ -679,7 +679,6 @@ fn register_iframe_entry(
         .get_mut(entity)
         .expect("newly registered iframe");
     let mut first_list = None;
-    let mut finished = None;
     if let IframeHandle::InProcess(ref mut ip) = entry.handle {
         ip.pipeline.transition_generation = state.pipeline.transition_generation.clone();
         if state.pipeline.backgrounds.is_some() {
@@ -694,14 +693,11 @@ fn register_iframe_entry(
         first_list = Some(std::sync::Arc::clone(&ip.pipeline.display_list));
         // A frame thread reports this itself (`IframeToBrowser::DocumentLoaded`).
         if matches!(load_event, FrameLoadEvent::AfterLoading) {
-            finished = Some(ip.pipeline.generation);
+            ip.pipeline.parent_load = Some(ip.pipeline.generation);
         }
     }
     if let Some(list) = first_list {
         state.iframes.show(&state.pipeline.dom, entity, list);
-    }
-    if let Some(generation) = finished {
-        state.iframes.finished_documents.push((entity, generation));
     }
     if matches!(load_event, FrameLoadEvent::Now) {
         // Outside a turn, or in an update of the page after its settling.
@@ -738,7 +734,7 @@ fn dispatch_iframe_load_event(page: &mut crate::PipelineResult, iframe_entity: E
     let mut event = elidex_script_session::DispatchEvent::new("load", iframe_entity);
     event.bubbles = false;
     event.cancelable = false;
-    page.dispatch_event(&mut event);
+    page.dispatch_during_turn(&mut event);
 }
 
 /// Walk connected iframe containers, including those in shadow trees.

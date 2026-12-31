@@ -191,7 +191,8 @@ In S1 no inserted script runs, so a "does not run" cell is always green there. I
 | C23b | `setAttribute("async", "")`, then `removeAttribute("async")`; and `removeAttribute` alone | in order; by arrival | red | S4 |
 | C24 | the same without `async = false` | order of arrival | red | S4 |
 | C25 | navigate while a script is being fetched; the answer is delivered afterwards, and the new World has a script at the same `Entity` | it runs in neither document; no event | guard | S4 |
-| C26 | an external script is inserted before the `load` event | `load` waits for it, also when it fails | red | S5 |
+| C26a | an external script is pending when DOMContentLoaded is queued. Its listener and a microtask insert more scripts | Window load waits for all of them, including failures | red | S5 |
+| C26b | nothing delays load when DOMContentLoaded is queued. Its listener and the load listener insert scripts | the queued load fires once without waiting for those scripts | guard | S5 |
 | C27 | a parser script with `async` and a slow answer | `DOMContentLoaded` does not wait, `load` does | red | S5 |
 | C28 | a script moved to another document while it is fetched | does not run | guard | S4 |
 | C29 | a test-only native that inserts two scripts in two insertions; the first script looks for the second | both run once; the first one finds the second. HTML: it does not | red | S3 |

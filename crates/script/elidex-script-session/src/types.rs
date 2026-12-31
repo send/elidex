@@ -6,7 +6,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use elidex_ecs::NodeKind;
 
 /// Identity of one live document, including a document rebuilt from history.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Generations compare in allocation order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct DocumentGeneration(u64);
 
 impl DocumentGeneration {

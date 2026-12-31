@@ -596,7 +596,7 @@ fn handle_key_widget(
             // S15: Checkbox Space fires a synthetic click event.
             let mut click_event = DispatchEvent::new_composed("click", target);
             click_event.payload = EventPayload::Mouse(MouseEventInit::default());
-            if state.pipeline.dispatch_event(&mut click_event) {
+            if state.pipeline.dispatch_during_turn(&mut click_event) {
                 elidex_form::undo_checkbox_toggle(&mut state.pipeline.dom, target, replaced);
             } else {
                 dispatch_state_change_events(state, target);

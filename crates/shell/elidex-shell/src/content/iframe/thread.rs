@@ -132,6 +132,7 @@ impl FrameThread {
             self.asked = self.channel.send(request).is_ok().then(frame_clock::now);
         }
         self.tell_wish();
+        report_document_load(&mut self.pipeline, &self.channel);
         ControlFlow::Continue(())
     }
 
@@ -477,6 +478,15 @@ pub(in crate::content) fn handle_navigate<P: FnOnce() -> crate::PipelineResult>(
     pipeline.runtime.install_window_routes(routes.clone());
     pipeline.run_initial_scripts();
     send_list(pipeline, channel);
-    let _ = channel.send(IframeToBrowser::DocumentLoaded(pipeline.generation));
+    pipeline.parent_load = Some(pipeline.generation);
     true
+}
+
+pub(in crate::content) fn report_document_load(
+    page: &mut crate::PipelineResult,
+    channel: &LocalChannel<IframeToBrowser, BrowserToIframe>,
+) {
+    if let Some(generation) = page.take_parent_load() {
+        let _ = channel.send(IframeToBrowser::DocumentLoaded(generation));
+    }
 }

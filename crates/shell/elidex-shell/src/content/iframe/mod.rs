@@ -54,9 +54,9 @@ pub(super) use thread::{click_event_types, mouse_event_init_from_click};
 pub(super) use thread::{
     dispatch_click_in_pipeline, dispatch_key_in_pipeline, FrameThread, FRAME_ANSWER_LIMIT,
 };
-#[cfg(test)]
-pub(super) use turn::run_frame_turn;
 pub(super) use turn::run_frame_turns;
+#[cfg(test)]
+pub(super) use turn::{run_frame_tasks, run_frame_turn};
 pub use types::*;
 
 use lifecycle::destroy_iframe_handle;

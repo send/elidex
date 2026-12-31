@@ -76,19 +76,6 @@ impl ScriptState {
 pub struct ParserScripts {
     pub ordinary: Vec<Entity>,
     pub deferred: Vec<Entity>,
-    pub errors: Vec<Entity>,
-}
-
-impl ParserScripts {
-    /// HTML §13.2.7 step 7 runs deferred scripts. Placing preparation
-    /// errors last is a batching choice. HTML §4.12.1.1 prepare steps
-    /// 35.3 and 35.6 queue tasks to fire those errors.
-    pub fn into_order(self) -> impl Iterator<Item = Entity> {
-        self.ordinary
-            .into_iter()
-            .chain(self.deferred)
-            .chain(self.errors)
-    }
 }
 
 /// Per-Document state for script execution (HTML §4.12.1.1).

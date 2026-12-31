@@ -52,7 +52,7 @@ fn log(state: &mut ContentState, of: Of) -> Option<String> {
     probe_body_attr(document(state, of), "data-log")
 }
 
-fn text_response(at: &url::Url, body: &'static str) -> elidex_net::Response {
+pub(super) fn text_response(at: &url::Url, body: &'static str) -> elidex_net::Response {
     elidex_net::Response {
         status: 200,
         headers: vec![("content-type".into(), "text/html".into())],
@@ -367,6 +367,11 @@ fn parser_script_events_distinguish_a_throw_from_a_failed_fetch() {
     send(&mut state, BrowserToContent::Navigate(page));
     assert_eq!(
         log(&mut state, Of::Parent).as_deref(),
+        Some("ran;okload:true;baderror:true;end;")
+    );
+    run_turn(&mut state, Of::Parent);
+    assert_eq!(
+        log(&mut state, Of::Parent).as_deref(),
         Some("ran;okload:true;baderror:true;end;emptyerror:true;invaliderror:true;")
     );
 }
@@ -442,7 +447,7 @@ fn parser_scripts_continue_after_a_navigation_request() {
 }
 
 #[test]
-fn parser_script_srcdoc_preparation_errors_follow_scripts_but_messages_still_settle() {
+fn parser_script_srcdoc_errors_wait_until_after_listener_removal() {
     let html = r#"<!doctype html><iframe srcdoc="<!doctype html><body>
         <script>
           const note = x => document.body.setAttribute('data-log',
@@ -461,9 +466,11 @@ fn parser_script_srcdoc_preparation_errors_follow_scripts_but_messages_still_set
         <script>window.removeEventListener('message', listen); note('last;')</script>
         "></iframe>"#;
     let (mut state, _browser) = build_test_content_state_with_network(html, base(), &mock(&[]));
+    assert_eq!(log(&mut state, Of::Frame).as_deref(), Some("last;"));
+    run_turn(&mut state, Of::Frame);
     assert_eq!(
         log(&mut state, Of::Frame).as_deref(),
-        Some("message;last;bad;empty;")
+        Some("last;bad;empty;")
     );
 }
 
@@ -493,10 +500,7 @@ fn parser_script_fetch_failure_fires_error_without_an_extra_message_turn() {
         (bad, Ok(response)),
     ]));
     send(&mut state, BrowserToContent::Navigate(page));
-    assert_eq!(
-        log(&mut state, Of::Parent).as_deref(),
-        Some("1;error;last;")
-    );
+    assert_eq!(log(&mut state, Of::Parent).as_deref(), Some("error;last;"));
 }
 
 // HTML §4.12.1.1. The parser script records the value before it returns,

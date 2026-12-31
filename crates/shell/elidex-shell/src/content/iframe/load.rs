@@ -462,7 +462,7 @@ pub(super) fn try_make_out_of_process_entry(
         oop_pipeline.transition_generation = transition_generation;
         oop_pipeline.runtime.install_window_routes(routes.clone());
         oop_pipeline.run_initial_scripts();
-        let _ = iframe_chan.send(IframeToBrowser::DocumentLoaded(oop_pipeline.generation));
+        oop_pipeline.parent_load = Some(oop_pipeline.generation);
         FrameThread::new(oop_pipeline, iframe_chan, routes, parent_origin).run();
     };
     let thread = super::spawn_frame(body)?;

@@ -359,6 +359,8 @@ const FIRST: &str = r#"<div id="x"></div><script>
 let x = document.getElementById("x");
 x.setAttribute("first", document.visibilityState + "/" + document.hidden);
 document.addEventListener("visibilitychange", () => x.setAttribute("event","seen"));
+window.addEventListener("pageshow", e => x.setAttribute("shows",
+    (x.getAttribute("shows") || "") + document.visibilityState + "/" + e.persisted));
 </script>"#;
 
 #[test]
@@ -426,6 +428,7 @@ fn reconnecting_same_container_revokes_registration_before_rescan() {
 fn fresh_fragment_and_back_preserve_generation_and_only_back_reinitializes_visibility() {
     let url = base();
     let (mut state, _browser) = build_test_content_state_with_url(FIRST, url.clone());
+    let _ = state.pipeline.pump_host_turn();
     state.nav_controller.push(url.clone());
     let generation = state.pipeline.generation;
     state.system_visible = false;
@@ -446,6 +449,11 @@ fn fresh_fragment_and_back_preserve_generation_and_only_back_reinitializes_visib
     assert_eq!(state.pipeline.generation, generation);
     assert!(!state.pipeline.is_visible());
     assert_eq!(probe_attr(&state.pipeline, "x", "event"), None);
+    let _ = state.pipeline.pump_host_turn();
+    assert_eq!(
+        probe_attr(&state.pipeline, "x", "shows").as_deref(),
+        Some("visible/false")
+    );
 }
 
 #[test]
@@ -681,6 +689,11 @@ fn hidden_reload_initializes_before_first_script_and_preserves_url_origin() {
         state.pipeline.runtime.origin().serialize(),
         url.origin().ascii_serialization()
     );
+    let _ = state.pipeline.pump_host_turn();
+    assert_eq!(
+        probe_attr(&state.pipeline, "x", "shows").as_deref(),
+        Some("hidden/false")
+    );
 }
 
 /// A rejection that waits for the next turn is reported in an embedded document that nothing else wakes, and what its listener
@@ -729,6 +742,7 @@ fn posted_turns_only_render_changes() {
                 .dom
                 .set_attribute(frame, "srcdoc", "<body>child</body>");
             iframe::rescan_iframes_by_diff(&mut state);
+            super::test_support::fire_frame_loads(&mut state);
             state.page_changed();
             let p = if child {
                 let iframe::IframeHandle::InProcess(ip) =

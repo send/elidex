@@ -169,6 +169,8 @@ fn a_navigated_frame_loads_in_the_next_turn() {
         state.pipeline.network_handle = page_with_headers(&child, &[], "<p>x</p>");
         append(&mut state, attribute);
         assert_eq!(log(&state), "", "{attribute}");
+        turn(&mut state);
+        assert_eq!(log(&state), "", "{attribute}");
         // Only the event that waits can shorten the wait.
         update_frame(&mut state);
         assert_eq!(
@@ -294,6 +296,7 @@ fn a_change_made_by_a_load_listener_is_rendered_in_that_turn() {
         );
         assert!(iframe::rescan_iframes_by_diff(&mut state));
         state.page_changed();
+        iframe::run_frame_turns(&mut state);
         forget_sends(&mut state);
         turn(&mut state);
         assert_eq!(state.pipeline.runtime.eval_string("String(loads)"), "1");
@@ -305,6 +308,7 @@ fn a_change_made_by_a_load_listener_is_rendered_in_that_turn() {
 fn shutting_down_the_frames_empties_the_queue() {
     let (mut state, _browser) = page();
     append(&mut state, "srcdoc = '<p>x</p>'");
+    iframe::run_frame_turns(&mut state);
     assert!(state.iframes.has_finished_documents());
     state.iframes.destroy_all();
     assert!(!state.iframes.has_finished_documents());
@@ -350,6 +354,10 @@ fn a_navigation_in_a_frame_thread_reports_the_new_document_once() {
         ["GET https://child.example/next.css"]
     );
     assert_eq!(frame.url.as_ref(), Some(&target));
+    iframe::run_frame_turn(frame);
+    iframe::thread::report_document_load(frame, &child);
+    iframe::run_frame_turn(frame);
+    iframe::thread::report_document_load(frame, &child);
     let loaded: Vec<_> = std::iter::from_fn(|| parent.try_recv().ok())
         .filter_map(|message| match message {
             IframeToBrowser::DocumentLoaded(generation) => Some(generation),
@@ -357,4 +365,57 @@ fn a_navigation_in_a_frame_thread_reports_the_new_document_once() {
         })
         .collect();
     assert_eq!(loaded, [frame.generation]);
+}
+
+#[test]
+fn initial_blank_loads_do_not_run_the_parents_tasks_between_registrations() {
+    let html = format!(
+        r"<body><script>{SETUP}
+        window.addEventListener('message', () => record('message'));
+        for (const id of ['first', 'second']) {{
+            const f = frame(id);
+            if (id === 'first') f.addEventListener('load', () => {{
+                Promise.resolve().then(() => record('promise'));
+                window.postMessage('later', '*');
+            }});
+            document.body.appendChild(f);
+        }}
+        document.addEventListener('DOMContentLoaded', () => {{
+            record('start');
+            document.body.appendChild(frame('third'));
+            record('end');
+        }});
+        </script>"
+    );
+    let (mut state, _browser) = build_test_content_state_with_url(&html, base());
+    turn(&mut state);
+    turn(&mut state);
+    assert_eq!(log(&state), "first;promise;second;start;end;message;third;");
+}
+
+#[test]
+fn lazy_blank_never_reports_and_its_replacement_reports_once_after_input() {
+    let (mut state, _browser) = page();
+    append(&mut state, "loading = 'lazy'; a.srcdoc = '<body>child'");
+    assert!(state.iframes.has_lazy_pending());
+    fire_frame_loads(&mut state);
+    assert_eq!(log(&state), "");
+    let frame = entity(&state, "a");
+    state.pipeline.dom.set_attribute(frame, "loading", "eager");
+    assert!(iframe::rescan_iframes_by_diff(&mut state));
+    let IframeHandle::InProcess(ip) = &mut state.iframes.get_mut(frame).unwrap().handle else {
+        panic!("expected a local child");
+    };
+    let child = &mut ip.pipeline;
+    assert!(!child.dom.is_completely_loaded(child.document));
+    let mut click = elidex_script_session::DispatchEvent::new("click", child.document);
+    child.dispatch_event(&mut click);
+    assert!(child.dom.is_completely_loaded(child.document));
+    assert!(!state.iframes.has_finished_documents());
+    turn(&mut state);
+    assert_eq!(log(&state), "");
+    turn(&mut state);
+    assert_eq!(log(&state), "a;");
+    turn(&mut state);
+    assert_eq!(log(&state), "a;");
 }

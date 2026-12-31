@@ -224,6 +224,7 @@ fn stylesheet_events_precede_window_load_and_skip_obsolete_links() {
         None,
     );
     page.run_initial_scripts();
+    crate::finish_static_tasks(&mut page);
     let out = page.dom.find_by_id(page.document, "out").unwrap();
     let attrs = page
         .dom

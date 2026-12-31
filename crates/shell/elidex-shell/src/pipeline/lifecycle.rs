@@ -1,27 +1,27 @@
 //! Lifecycle event dispatch for the pipeline builders.
 
-use elidex_ecs::{DocumentLoading, EcsDom, Entity};
+use elidex_ecs::{EcsDom, Entity};
 use elidex_js::ElidexJsEngine;
 use elidex_script_session::{DispatchEvent, HostDriver, ScriptContext, SessionCore};
 
 use super::flush_with_ce_reactions;
 
-/// Dispatch one UA/lifecycle event through the §4.1 batch-bind bracket — the
-/// free-function analog of [`crate::PipelineResult::dispatch_event`] for the pipeline
-/// builders (`transition_ready_state` / `dispatch_lifecycle_events`), which hold
-/// `session`/`dom`/`document` as separate `&mut` params rather than as a
-/// `PipelineResult`. Under the VM, `script_dispatch_event` → `call_listener`
-/// asserts the VM BOUND for every listener kind; a bare (unbracketed) dispatch
-/// panics "call_listener while unbound".
-/// So every dispatch is bracketed exactly like `dispatch_event`: build
-/// `ScriptContext` ONCE, bind, drive `script_dispatch_event` under the SAME
-/// `&mut ctx`, unbind (RAII-guarded, panic-safe). The post-dispatch
-/// microtask/CE-reaction checkpoint is owned by `script_dispatch_event` (it
-/// drains after the listener walk), so this fn must NOT drain again — a second
-/// checkpoint would run a reaction-queued task (e.g. `postMessage`) in THIS
-/// dispatch turn instead of the next. Sequential brackets (this + a following
-/// `flush_with_ce_reactions`) never overlap, so the bound `*mut dom` aliasing
-/// contract holds.
+impl crate::PipelineResult {
+    /// An event within an ongoing operation. Run the script checkpoint,
+    /// leaving queued tasks for the outer turn.
+    pub(crate) fn dispatch_during_turn(&mut self, event: &mut DispatchEvent) -> bool {
+        self.bind_layout_reader();
+        dispatch_event_bracketed(
+            &mut self.runtime,
+            &mut self.session,
+            &mut self.dom,
+            self.document,
+            event,
+        )
+    }
+}
+
+/// Dispatch without allowing queued tasks to interrupt parsing or unload.
 #[allow(unsafe_code)]
 pub(super) fn dispatch_event_bracketed(
     runtime: &mut ElidexJsEngine,
@@ -29,7 +29,7 @@ pub(super) fn dispatch_event_bracketed(
     dom: &mut EcsDom,
     document: Entity,
     event: &mut DispatchEvent,
-) {
+) -> bool {
     let mut ctx = ScriptContext::new(session, dom, document);
     // SAFETY: mirrors `PipelineResult::dispatch_event` — `ctx` outlives the
     // bracket and neither this fn nor the trait methods touch `ctx.session` /
@@ -37,20 +37,16 @@ pub(super) fn dispatch_event_bracketed(
     unsafe {
         runtime.with_bound(&mut ctx, |engine, ctx| {
             let active = engine.active_document();
-            elidex_script_session::script_dispatch_event(engine, event, ctx, active);
-        });
+            let prevented =
+                elidex_script_session::script_dispatch_event_core(engine, event, ctx, active);
+            engine.script_checkpoint();
+            prevented
+        })
     }
 }
 
-/// Dispatch lifecycle events on the document per the HTML spec.
-///
-/// Sequence:
-/// 1. `readystatechange` (Interactive) — document transitions to "interactive"
-/// 2. `DOMContentLoaded` — HTML parsing and script execution complete
-/// 3. `readystatechange` (Complete) — document transitions to "complete"
-/// 4. `load` — all sub-resources have loaded
-///
-/// The Document is completely loaded after that (HTML §13.2.7 *the end* step 11.12).
+/// Deliver the stylesheet notifications and queue completion events.
+#[allow(unsafe_code)]
 pub(super) fn dispatch_lifecycle_events(
     runtime: &mut ElidexJsEngine,
     session: &mut SessionCore,
@@ -73,62 +69,10 @@ pub(super) fn dispatch_lifecycle_events(
         flush_with_ce_reactions(runtime, session, dom, document);
     }
 
-    // 1. Transition to "interactive" and fire readystatechange.
-    transition_ready_state(runtime, session, dom, document, DocumentLoading::Deferred);
-
-    if !dom.advance_document_loading(document, DocumentLoading::Waiting) {
-        return;
+    let mut ctx = ScriptContext::new(session, dom, document);
+    // SAFETY: the context outlives this bracket and only the bound engine
+    // accesses the document while queuing completion tasks.
+    unsafe {
+        runtime.with_bound(&mut ctx, |engine, _| engine.finish_parsing(document));
     }
-    // 2. DOMContentLoaded: bubbles, not cancelable.
-    let mut dcl_event = DispatchEvent::new("DOMContentLoaded", document);
-    dcl_event.cancelable = false;
-    dispatch_event_bracketed(runtime, session, dom, document, &mut dcl_event);
-    flush_with_ce_reactions(runtime, session, dom, document);
-
-    if !dom.advance_document_loading(document, DocumentLoading::LoadQueued) {
-        return;
-    }
-    // 3. Transition to "complete" and fire readystatechange.
-    transition_ready_state(runtime, session, dom, document, DocumentLoading::Notifying);
-
-    // 4. load: does NOT bubble (spec), not cancelable.
-    //
-    // Per HTML "the end" processing model, the document `load` event fires at
-    // the **Window**. After the VM flip `window.onload` /
-    // `window.addEventListener('load', …)` register on the dedicated Window
-    // entity. Document's get the parent returns null for load (DOM §4.5),
-    // so even Window capture listeners need this direct dispatch.
-    let window_target = runtime.window_entity().unwrap_or(document);
-    let mut load_event = DispatchEvent::new("load", window_target);
-    load_event.bubbles = false;
-    load_event.cancelable = false;
-    // HTML §13.2.7 step 11.5: legacy target override flag set, so `event.target`
-    // is the Document.
-    load_event.legacy_target_override = true;
-    dispatch_event_bracketed(runtime, session, dom, document, &mut load_event);
-
-    if dom.advance_document_loading(document, DocumentLoading::Showing) {
-        let _ = dom.advance_document_loading(document, DocumentLoading::Finished);
-    }
-}
-
-/// Transition `document.readyState` and dispatch `readystatechange`.
-///
-/// Per HTML spec §3.1.5: The `readystatechange` event fires on the Document
-/// object each time the readyState attribute's value changes.
-fn transition_ready_state(
-    runtime: &mut ElidexJsEngine,
-    session: &mut SessionCore,
-    dom: &mut EcsDom,
-    document: Entity,
-    step: DocumentLoading,
-) {
-    if !dom.advance_document_loading(document, step) {
-        return;
-    }
-    let mut event = DispatchEvent::new("readystatechange", document);
-    event.bubbles = false;
-    event.cancelable = false;
-    dispatch_event_bracketed(runtime, session, dom, document, &mut event);
-    flush_with_ce_reactions(runtime, session, dom, document);
 }

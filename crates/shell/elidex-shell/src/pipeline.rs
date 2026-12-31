@@ -142,9 +142,9 @@ fn flush_with_ce_reactions(
     // use the bound pointers). `records` is owned outside and does not alias
     // `ctx`. Same `with_bound` contract as the `PipelineResult` chokepoints.
     unsafe {
-        runtime.with_bound(&mut ctx, |engine, ctx| {
+        runtime.with_bound(&mut ctx, |engine, _| {
             engine.deliver_mutation_records(&records);
-            engine.drain_reactions(ctx);
+            engine.script_checkpoint();
         });
     }
 }
@@ -378,7 +378,7 @@ impl PipelineResult {
         {
             let mut ctx = ScriptContext::new(session, dom, document);
             // SAFETY: `ctx` outlives the bracket; the loop body only drives the
-            // assume-bound trait methods (run_microtasks / run_parser_scripts / drain_timers), never touching
+            // assume-bound trait methods (run_microtasks / run_parser_scripts), never touching
             // `ctx.session` / `ctx.dom` directly — the `with_bound` contract.
             unsafe {
                 runtime.with_bound(&mut ctx, |engine, ctx| {
@@ -386,7 +386,6 @@ impl PipelineResult {
                     // preparation. Parsing currently finishes before this batch.
                     engine.run_microtasks(ctx);
                     engine.run_parser_scripts(document, scripts);
-                    engine.drain_timers(ctx);
                 });
             }
         }
@@ -526,7 +525,7 @@ fn write_csp_list(
 /// of just the display list. This allows the shell to handle user events,
 /// dispatch DOM events, and re-render.
 #[must_use]
-pub fn build_pipeline_interactive(html: &str, css: &str) -> PipelineResult {
+pub(crate) fn build_pipeline_interactive(html: &str, css: &str) -> PipelineResult {
     let activation = crate::DocumentActivation::new(true);
     let (generation, network_handle) = crate::DocumentInput::offline().into_parts();
     let html = html_with_author_style(html, css);
@@ -580,6 +579,7 @@ pub fn build_pipeline_interactive(html: &str, css: &str) -> PipelineResult {
         retry_source: None,
         stylesheet_completions: Vec::new(),
         generation,
+        parent_load: None,
         display_list: Arc::default(),
         backgrounds: None,
         background_frame: None,
@@ -688,6 +688,7 @@ pub(crate) fn build_pipeline_interactive_with_network(
         retry_source: None,
         stylesheet_completions: Vec::new(),
         generation,
+        parent_load: None,
         display_list: Arc::default(),
         backgrounds: None,
         background_frame: None,
@@ -800,6 +801,7 @@ pub(crate) fn build_pipeline_interactive_shared(
         retry_source: None,
         stylesheet_completions: Vec::new(),
         generation,
+        parent_load: None,
         display_list: Arc::default(),
         backgrounds: None,
         background_frame: None,
@@ -906,6 +908,7 @@ pub(crate) fn build_pipeline_from_loaded_for_activation(
         retry_source: None,
         stylesheet_completions,
         generation,
+        parent_load: None,
         display_list: Arc::default(),
         backgrounds: None,
         background_frame: None,

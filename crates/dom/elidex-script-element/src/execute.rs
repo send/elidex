@@ -98,9 +98,9 @@ impl ReadyScript {
         entity: Entity,
         schedule: crate::ScriptSchedule,
     ) {
-        let list = if self.result == ScriptResult::PreparationError {
-            &mut parser.errors
-        } else if schedule == crate::ScriptSchedule::AfterParsing {
+        let list = if self.result != ScriptResult::PreparationError
+            && schedule == crate::ScriptSchedule::AfterParsing
+        {
             &mut parser.deferred
         } else {
             &mut parser.ordinary
@@ -153,4 +153,19 @@ impl ReadyScript {
         }
         false
     }
+}
+
+/// HTML §13.2.7 steps 9–10. The executing head stays in the list until
+/// execution returns. A later insertion cannot rescind a queued load.
+#[must_use]
+pub fn queue_load_if_ready(dom: &mut EcsDom, document: Entity) -> bool {
+    if dom.is_destroyed(document)
+        || dom
+            .world()
+            .get::<&ScriptLists>(document)
+            .is_ok_and(|lists| !lists.in_order.is_empty() || !lists.as_soon_as_possible.is_empty())
+    {
+        return false;
+    }
+    dom.advance_document_loading(document, elidex_ecs::DocumentLoading::LoadQueued)
 }

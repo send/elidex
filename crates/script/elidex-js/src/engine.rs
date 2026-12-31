@@ -45,15 +45,39 @@ impl ElidexJsEngine {
         document: elidex_ecs::Entity,
         scripts: elidex_ecs::ParserScripts,
     ) {
-        for entity in scripts.into_order() {
-            let host = self.vm.inner.host_data.as_deref();
-            if self.scripts_allowed()
-                && host.and_then(HostData::document_entity_opt) == Some(document)
-                && elidex_script_element::execute_ready(&mut self.vm.inner, document, entity)
-            {
-                self.settle_tasks_and_reactions();
+        use elidex_script_element::ScriptHost;
+        for (deferred, list) in [(false, scripts.ordinary), (true, scripts.deferred)] {
+            if deferred {
+                let vm = &mut self.vm.inner;
+                if !vm
+                    .dom()
+                    .advance_document_loading(document, elidex_ecs::DocumentLoading::Deferred)
+                {
+                    return;
+                }
+                vm.fire(document, "readystatechange");
+                vm.script_checkpoint();
+            }
+            for entity in list {
+                let host = self.vm.inner.host_data.as_deref();
+                if self.scripts_allowed()
+                    && host.and_then(HostData::document_entity_opt) == Some(document)
+                    && elidex_script_element::execute_ready(&mut self.vm.inner, document, entity)
+                {
+                    self.vm.inner.script_checkpoint();
+                }
             }
         }
+    }
+
+    /// HTML §13.2.7 step 8, after the initial stylesheet notifications.
+    pub fn finish_parsing(&mut self, document: elidex_ecs::Entity) {
+        self.vm.inner.finish_parsing(document);
+    }
+
+    /// Run reactions without starting another task during parsing or unload.
+    pub fn script_checkpoint(&mut self) {
+        self.vm.inner.script_checkpoint();
     }
 
     /// Create a new engine with a fresh VM under [`EngineMode::BrowserCompat`]
