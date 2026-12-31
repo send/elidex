@@ -101,6 +101,10 @@ pub(super) fn dispatch_input_event_typed(
 /// trigger is §4.10.22.2): finds the form owner, dispatches a "submit"
 /// event, and if not prevented, runs the method-dispatched submission.
 ///
+/// `target` is the pressed submit button, or the text control of an implicit
+/// submission. That one is no submitter: the form is submitted from itself (HTML
+/// §4.10.22.2 step 3).
+///
 /// Sandbox `allow-forms` enforcement: if this document is inside a sandboxed
 /// iframe without `allow-forms`, form submission is silently blocked
 /// (WHATWG HTML §4.8.5).
@@ -117,6 +121,7 @@ pub(super) fn handle_form_submit(state: &mut ContentState, target: Entity) {
     if cannot_navigate(state, form_entity) {
         return;
     }
+    let submitter = elidex_form::is_submit_button(&state.pipeline.dom, target).then_some(target);
 
     // Dispatch the "submit" event on the form element.
     let mut submit_event = DispatchEvent::new("submit", form_entity);
@@ -132,7 +137,7 @@ pub(super) fn handle_form_submit(state: &mut ContentState, target: Entity) {
     let entries = elidex_form::collect_entry_list(
         &state.pipeline.dom,
         form_entity,
-        Some(target),
+        submitter,
         DocumentEncoding::default(),
     );
 
@@ -142,7 +147,7 @@ pub(super) fn handle_form_submit(state: &mut ContentState, target: Entity) {
     // `build_form_submission`. `None` = method=dialog with no ancestor
     // `<dialog>` (step 11.1 silent return).
     let Some(submission) =
-        elidex_form::build_form_submission(&state.pipeline.dom, form_entity, Some(target), entries)
+        elidex_form::build_form_submission(&state.pipeline.dom, form_entity, submitter, entries)
     else {
         return;
     };

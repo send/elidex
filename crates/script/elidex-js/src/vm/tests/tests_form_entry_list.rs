@@ -16,7 +16,7 @@ use super::super::Vm;
 /// `$(id)` is an element and `f` is the form with that ID. `text(data)` gives the
 /// entries of a `FormData`, `sent(submitter)` those of a new one of `f`, `posted(b)`
 /// those that the `formdata` event of `f.requestSubmit(b)` carries, and `thrown(run)`
-/// the name of what `run` throws.
+/// the name of what `run` throws, after its interface if that is `DOMException`.
 fn run(markup: &str, scripts: &[&str]) -> String {
     let mut vm = Vm::new();
     let mut session = SessionCore::new();
@@ -42,7 +42,7 @@ fn run(markup: &str, scripts: &[&str]) -> String {
              f.addEventListener('formdata', listen); f.requestSubmit(submitter); \
              f.removeEventListener('formdata', listen); return seen; }}; \
          var thrown = function(run) {{ try {{ run(); return 'none'; }} \
-             catch (e) {{ return e.name; }} }};"
+             catch (e) {{ return (e instanceof DOMException ? 'DOMException ' : '') + e.name; }} }};"
     ))
     .unwrap();
     let mut result = JsValue::Undefined;
@@ -80,7 +80,10 @@ fn a_submitter_is_a_submit_button_of_the_form() {
               return [thrown(function() { new FormData(f, $(id)); }), \
                       thrown(function() { f.requestSubmit($(id)); })].join(); }).join('|')"],
     );
-    assert_eq!(out, "TypeError,TypeError|NotFoundError,NotFoundError");
+    assert_eq!(
+        out,
+        "TypeError,TypeError|DOMException NotFoundError,DOMException NotFoundError"
+    );
 }
 
 #[test]
@@ -96,6 +99,26 @@ fn the_constructor_converts_both_arguments_first() {
                new FormData(args[0], args[1]); }); }).join()"],
     );
     assert_eq!(out, ["TypeError"; 10].join(","));
+}
+
+/// Without a document no object is an element.
+#[test]
+fn the_constructor_converts_its_arguments_also_without_a_document() {
+    let mut vm = Vm::new();
+    let result = vm
+        .eval(
+            "[[{}], [undefined, {}], [null]].map(function(args) { \
+                 try { new FormData(args[0], args[1]); return 'none'; } \
+                 catch (e) { return e.name; } }).join()",
+        )
+        .unwrap();
+    let JsValue::String(sid) = result else {
+        panic!("expected string, got {result:?}")
+    };
+    assert_eq!(
+        vm.inner.strings.get_utf8(sid),
+        "TypeError,TypeError,TypeError"
+    );
 }
 
 #[test]

@@ -250,6 +250,9 @@ fn a_select_has_an_entry_for_each_selected_enabled_option() {
         (&[], &[&[], off], &[]),
         (&[], &[&["disabled"]], &[]),
         (&[], &[], &[]),
+        (&["multiple"], &[&[], &[]], &[]),
+        (&["multiple"], &[], &[]),
+        (&[], &[&[], &[]], &["0"]),
     ] {
         let mut dom = EcsDom::new();
         let mut element = |tag: &str, names: &[&str]| {

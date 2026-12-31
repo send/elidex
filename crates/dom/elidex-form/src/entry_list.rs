@@ -85,11 +85,6 @@ fn append_field(
         return;
     };
     // Step 3 takes the submittable elements only.
-    if !state.kind.is_submittable() || is_barred_from_entry_list(dom, field) {
-        return;
-    }
-    // Step 5.1: a button that is not the submitter, an unchecked checkbox or radio
-    // button.
     let is_button = matches!(
         state.kind,
         FormControlKind::SubmitButton | FormControlKind::ResetButton | FormControlKind::Button
@@ -98,14 +93,19 @@ fn append_field(
         state.kind,
         FormControlKind::Checkbox | FormControlKind::Radio
     );
-    if (is_button && submitter != Some(field)) || (is_checkable && !state.checked) {
-        return;
-    }
+    // Steps 5.1, 5.4 and 5.5: a button that is not the submitter, an unchecked checkbox
+    // or radio button, a field without a name, a barred field. The conditions read
+    // only, and the last one walks the tree.
+    //
     // Step 5.2, the selected coordinate of an image button, is missing
     // (`#11-input-image-state`). Step 5.3 is for form-associated custom elements,
-    // which the engine does not have.
-    // Steps 5.4 and 5.5.
-    if state.name.is_empty() {
+    // which the engine does not have. Neither asks for a name.
+    if !state.kind.is_submittable()
+        || (is_button && submitter != Some(field))
+        || (is_checkable && !state.checked)
+        || state.name.is_empty()
+        || is_barred_from_entry_list(dom, field)
+    {
         return;
     }
     let mut append = |value| {

@@ -433,15 +433,38 @@ fn update_pattern_rebuilds_cache() {
 
 #[test]
 fn is_submittable_kinds() {
-    assert!(FormControlKind::TextInput.is_submittable());
-    assert!(FormControlKind::Hidden.is_submittable());
-    assert!(FormControlKind::Select.is_submittable());
-    // HTML §4.10.2 includes buttons.
-    assert!(FormControlKind::SubmitButton.is_submittable());
-    assert!(FormControlKind::ResetButton.is_submittable());
-    assert!(FormControlKind::Button.is_submittable());
-    assert!(!FormControlKind::Output.is_submittable());
-    assert!(!FormControlKind::Meter.is_submittable());
+    use FormControlKind as Kind;
+    // The kinds of `input`, `button`, `select` and `textarea` (HTML §4.10.2).
+    for kind in [
+        Kind::TextInput,
+        Kind::Password,
+        Kind::Checkbox,
+        Kind::Radio,
+        Kind::SubmitButton,
+        Kind::ResetButton,
+        Kind::Button,
+        Kind::TextArea,
+        Kind::Select,
+        Kind::Email,
+        Kind::Url,
+        Kind::Tel,
+        Kind::Search,
+        Kind::Number,
+        Kind::Range,
+        Kind::Color,
+        Kind::Date,
+        Kind::DatetimeLocal,
+        Kind::Time,
+        Kind::Week,
+        Kind::Month,
+        Kind::File,
+        Kind::Hidden,
+    ] {
+        assert!(kind.is_submittable(), "{kind:?}");
+    }
+    for kind in [Kind::Output, Kind::Meter, Kind::Progress] {
+        assert!(!kind.is_submittable(), "{kind:?}");
+    }
 }
 
 #[test]

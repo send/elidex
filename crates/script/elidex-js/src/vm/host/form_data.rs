@@ -189,11 +189,9 @@ fn native_form_data_constructor(
         unreachable!("constructor `this` is always an Object after `do_new`");
     };
 
-    // Web IDL converts both arguments before the steps run. Without a bound DOM no
-    // object stands for an element, and the list stays empty.
+    // Web IDL converts both arguments before the steps run.
     let form = match args.first().copied().unwrap_or(JsValue::Undefined) {
         JsValue::Undefined => None,
-        JsValue::Object(_) if !ctx.vm.is_bound() => None,
         value => Some(
             html_element_argument(ctx, value)
                 .filter(|&e| {
@@ -210,7 +208,6 @@ fn native_form_data_constructor(
     };
     let submitter = match args.get(1).copied().unwrap_or(JsValue::Undefined) {
         JsValue::Undefined | JsValue::Null => None,
-        JsValue::Object(_) if !ctx.vm.is_bound() => None,
         value => Some(html_element_argument(ctx, value).ok_or_else(|| {
             VmError::type_error(format!(
                 "{CONSTRUCTOR}: parameter 2 is not of type 'HTMLElement'."

@@ -783,17 +783,14 @@ fn validity_message_distinguishes_the_failure_flags() {
     }
 }
 
-/// No button is a candidate, a submit button neither
-/// (`#11-constraint-validation-candidate-coverage`).
+/// A button that does not submit is no candidate (HTML §§4.10.5.1.20, 4.10.5.1.21 and
+/// 4.10.6).
 #[test]
 fn candidate_buttons_barred() {
     let mut dom = elidex_ecs::EcsDom::new();
     for (tag, kind) in [
-        ("button", ""),
-        ("button", "submit"),
         ("button", "reset"),
         ("button", "button"),
-        ("input", "submit"),
         ("input", "reset"),
         ("input", "button"),
     ] {

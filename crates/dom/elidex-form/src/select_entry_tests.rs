@@ -70,6 +70,22 @@ fn an_option_or_its_group_that_is_disabled_later_has_no_entry() {
     }
 }
 
+#[test]
+fn an_option_in_a_group_that_is_disabled_from_the_start_has_no_entry() {
+    for multiple in [&[][..], &[("multiple", "")][..]] {
+        let mut dom = EcsDom::new();
+        let form = dom.create_element_ownerless_fixture("form", Attributes::default());
+        let attrs = [&[("name", "s")][..], multiple].concat();
+        let select = element(&mut dom, form, "select", &attrs);
+        let group = element(&mut dom, select, "optgroup", &[DISABLED]);
+        element(&mut dom, group, "option", &[A, SELECTED]);
+        element(&mut dom, select, "option", &[B]);
+        assert!(create_form_control_state(&mut dom, select));
+        elidex_form_core::settle_created_selects(&mut dom, form);
+        assert_eq!(sent(&dom, form, None), [""; 0], "{multiple:?}");
+    }
+}
+
 /// Without `multiple` the last option with the `selected` attribute is selected.
 #[test]
 fn the_last_of_two_selected_options_has_the_entry() {
