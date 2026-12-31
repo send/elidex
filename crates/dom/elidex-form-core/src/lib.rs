@@ -31,6 +31,7 @@ mod pseudo_class;
 mod radio_group;
 mod reflect;
 mod sanitize;
+mod select;
 mod selection;
 mod text_value;
 pub mod util;
@@ -54,6 +55,9 @@ pub use radio_group::{checked_radio_group_members, find_radio_group_scoped};
 pub use reflect::{
     input_visible_size, parse_nonnegative_integer, parse_positive_with_fallback,
     reflected_nonnegative, MAX_PATTERN_LENGTH,
+};
+pub use select::{
+    display_size, list_of_options, select_uses_implicit_default, OptionStep, OptionWalk,
 };
 pub use selection::{delete_selection, extend_selection, select_all, SetRangeTextError};
 pub use validation::{is_constraint_validation_candidate, validate_control, ValidityState};

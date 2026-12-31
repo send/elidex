@@ -166,7 +166,7 @@ pub(super) fn native_options_get_selected_index(
         return Ok(JsValue::Number(-1.0));
     };
     let value = elidex_form::select_selected_index(ctx.host().dom(), select_entity);
-    Ok(JsValue::Number(value))
+    Ok(JsValue::Number(f64::from(value)))
 }
 
 pub(super) fn native_options_set_selected_index(

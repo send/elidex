@@ -834,10 +834,9 @@ fn selected_options_listbox_size_gt_one_no_implicit_default() {
 }
 
 #[test]
-fn selected_options_size_zero_falls_to_implicit_default() {
-    // HTML §4.10.7 parses size="0" as display size 0, so the display-size-1
-    // fallback does not apply. This test records the collection's current
-    // fallback to 1 (#11-form-numeric-attr-html-integer-parsing).
+fn selected_options_size_zero_no_implicit_default() {
+    // HTML §4.10.7: the display size is 0, and only a display size of 1 has a
+    // default option.
     let mut dom = EcsDom::new();
     let mut s_attrs = Attributes::default();
     s_attrs.set("size", "0");
@@ -849,8 +848,7 @@ fn selected_options_size_zero_falls_to_implicit_default() {
         CollectionFilter::SelectedOptions,
         CollectionKind::HtmlCollection,
     );
-    assert_eq!(coll.length(&dom), 1);
-    assert_eq!(coll.item(0, &dom), Some(o1));
+    assert_eq!(coll.length(&dom), 0);
 }
 
 #[test]

@@ -496,42 +496,6 @@ fn foreign_options_are_no_choices_and_foreign_groups_no_groups() {
     }
 }
 
-// -- select_uses_implicit_default tests (D-3 hoist target) -----
-
-#[test]
-fn implicit_default_true_for_default_select() {
-    let mut dom = EcsDom::new();
-    let sel = dom.create_element_ownerless_fixture("select", Attributes::default());
-    assert!(select_uses_implicit_default(&dom, sel));
-}
-
-#[test]
-fn implicit_default_false_when_multiple() {
-    let mut dom = EcsDom::new();
-    let mut attrs = Attributes::default();
-    attrs.set("multiple", "");
-    let sel = dom.create_element_ownerless_fixture("select", attrs);
-    assert!(!select_uses_implicit_default(&dom, sel));
-}
-
-#[test]
-fn implicit_default_false_when_size_gt_one() {
-    let mut dom = EcsDom::new();
-    let mut attrs = Attributes::default();
-    attrs.set("size", "5");
-    let sel = dom.create_element_ownerless_fixture("select", attrs);
-    assert!(!select_uses_implicit_default(&dom, sel));
-}
-
-#[test]
-fn implicit_default_true_when_size_invalid() {
-    let mut dom = EcsDom::new();
-    let mut attrs = Attributes::default();
-    attrs.set("size", "0");
-    let sel = dom.create_element_ownerless_fixture("select", attrs);
-    assert!(select_uses_implicit_default(&dom, sel));
-}
-
 // -- shared test fixture (used across D-3 and D-4 hoist tests) -
 
 /// Per-option spec for [`build_select`].  All fields default to
@@ -593,7 +557,7 @@ fn selected_index_explicit_selection_wins() {
         Attributes::default(),
         &[TestOpt::marked(false, false), TestOpt::marked(true, false)],
     );
-    assert_eq!(select_selected_index(&dom, sel), 1.0);
+    assert_eq!(select_selected_index(&dom, sel), 1);
 }
 
 #[test]
@@ -606,7 +570,7 @@ fn selected_index_implicit_default_first_non_disabled() {
             TestOpt::marked(false, false),
         ],
     );
-    assert_eq!(select_selected_index(&dom, sel), 2.0);
+    assert_eq!(select_selected_index(&dom, sel), 2);
 }
 
 #[test]
@@ -615,7 +579,7 @@ fn selected_index_returns_neg1_when_all_disabled_and_none_selected() {
         Attributes::default(),
         &[TestOpt::marked(false, true), TestOpt::marked(false, true)],
     );
-    assert_eq!(select_selected_index(&dom, sel), -1.0);
+    assert_eq!(select_selected_index(&dom, sel), -1);
 }
 
 #[test]
@@ -623,7 +587,30 @@ fn selected_index_returns_neg1_for_listbox_with_no_selection() {
     let mut attrs = Attributes::default();
     attrs.set("size", "5");
     let (dom, sel) = build_select(attrs, &[TestOpt::default(), TestOpt::default()]);
-    assert_eq!(select_selected_index(&dom, sel), -1.0);
+    assert_eq!(select_selected_index(&dom, sel), -1);
+}
+
+/// A size of 0 is a display size of 0, which has no default option, and the select
+/// is not a list box either (HTML §4.10.7, §15.5.16).
+#[test]
+fn a_size_of_zero_selects_no_option_by_default() {
+    let mut attrs = Attributes::default();
+    attrs.set("size", "0");
+    let (mut dom, sel) = build_select(attrs, &[TestOpt::valued("a"), TestOpt::valued("b")]);
+    assert_eq!(select_selected_index(&dom, sel), -1);
+    assert_eq!(select_get_value(&dom, sel), "");
+    assert!(crate::create_form_control_state(&mut dom, sel));
+    {
+        let state = dom.world().get::<&FormControlState>(sel).unwrap();
+        assert_eq!((state.selected_index, state.options.len()), (-1, 2));
+    }
+    assert!(is_drop_down_select(&dom, sel));
+}
+
+#[test]
+fn a_position_above_the_range_of_long_gives_its_greatest_value() {
+    assert_eq!(idl_index(7), 7);
+    assert_eq!(idl_index(usize::MAX), i32::MAX);
 }
 
 #[test]
@@ -631,7 +618,7 @@ fn selected_index_returns_neg1_for_multiple_with_no_selection() {
     let mut attrs = Attributes::default();
     attrs.set("multiple", "");
     let (dom, sel) = build_select(attrs, &[TestOpt::default(), TestOpt::default()]);
-    assert_eq!(select_selected_index(&dom, sel), -1.0);
+    assert_eq!(select_selected_index(&dom, sel), -1);
 }
 
 #[test]
@@ -648,7 +635,7 @@ fn selected_index_explicit_overrides_disabled_and_listbox() {
             TestOpt::default(),
         ],
     );
-    assert_eq!(select_selected_index(&dom, sel), 1.0);
+    assert_eq!(select_selected_index(&dom, sel), 1);
 }
 
 #[test]
@@ -657,7 +644,7 @@ fn selected_index_first_explicit_wins_over_later_explicit() {
         Attributes::default(),
         &[TestOpt::marked(true, false), TestOpt::marked(true, false)],
     );
-    assert_eq!(select_selected_index(&dom, sel), 0.0);
+    assert_eq!(select_selected_index(&dom, sel), 0);
 }
 
 // -- option_value_string / select_get_value tests (D-4 hoist) --
@@ -751,7 +738,7 @@ fn select_set_value_marks_first_matching_option() {
         ],
     );
     select_set_value(&mut dom, sel, &"b".into());
-    assert_eq!(select_selected_index(&dom, sel), 1.0);
+    assert_eq!(select_selected_index(&dom, sel), 1);
     assert_eq!(select_get_value(&dom, sel), "b");
 }
 
@@ -805,7 +792,7 @@ fn select_set_value_first_match_wins() {
         ],
     );
     select_set_value(&mut dom, sel, &"dup".into());
-    assert_eq!(select_selected_index(&dom, sel), 0.0);
+    assert_eq!(select_selected_index(&dom, sel), 0);
 }
 
 // -- select_set_selected_index tests (D-4 hoist) ---------------
@@ -817,7 +804,7 @@ fn select_set_selected_index_in_range() {
         &[TestOpt::valued("a"), TestOpt::valued("b")],
     );
     select_set_selected_index(&mut dom, sel, 1);
-    assert_eq!(select_selected_index(&dom, sel), 1.0);
+    assert_eq!(select_selected_index(&dom, sel), 1);
 }
 
 #[test]

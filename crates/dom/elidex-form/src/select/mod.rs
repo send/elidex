@@ -10,43 +10,19 @@ use crate::{FormControlState, SelectOption};
 /// [`select_get_value`] use this predicate for implicit default selection.
 /// The DOM API also uses it to populate the live selectedOptions collection.
 pub use elidex_dom_api::element::is_option_disabled;
+pub use elidex_form_core::select_uses_implicit_default;
+use elidex_form_core::{display_size, list_of_options};
 
-/// HTML §15.5.16. The closed single-select paints its label in place of
-/// its option subtree. Keep multiple selects on the list-box path even
-/// when size is one. Read live attributes as for default selection.
+/// Whether a select is rendered as a closed drop-down box, which paints a label
+/// in place of its options (HTML §15.5.16): without `multiple`, unless its display
+/// size is greater than 1. One with `multiple` is a list box, also at size 1.
 #[must_use]
 pub fn is_drop_down_select(dom: &EcsDom, entity: Entity) -> bool {
     dom.world()
         .get::<&FormControlState>(entity)
         .is_ok_and(|control| control.kind == crate::FormControlKind::Select)
-        && select_uses_implicit_default(dom, entity)
-}
-
-/// Engine predicate for the HTML §4.10.7 selectedness setting algorithm’s fallback.
-///
-/// Step 1 excludes multiple selects. Step 6 requires display size 1.
-/// HTML parses "0" as 0. It becomes 1 here, incorrectly
-/// enabling the fallback (`#11-form-numeric-attr-html-integer-parsing`).
-#[must_use]
-pub fn select_uses_implicit_default(dom: &EcsDom, select: Entity) -> bool {
-    if dom
-        .world()
-        .get::<&Attributes>(select)
-        .is_ok_and(|a| a.contains("multiple"))
-    {
-        return false;
-    }
-    let display_size = dom
-        .world()
-        .get::<&Attributes>(select)
-        .ok()
-        .and_then(|a| {
-            a.get("size")
-                .and_then(|s| elidex_plugin::html_integer::parse_html_u32(&s.to_scalar()))
-        })
-        .filter(|&n| n > 0)
-        .unwrap_or(1);
-    display_size <= 1
+        && !dom.has_attribute(entity, "multiple")
+        && display_size(dom, entity) <= 1
 }
 
 /// Resolve `<select>.selectedIndex` (HTML §4.10.7, The select element).
@@ -55,33 +31,32 @@ pub fn select_uses_implicit_default(dom: &EcsDom, select: Entity) -> bool {
 /// an index after `selectedIndex = -1`, when the result should be −1
 /// (`#11-select-value-split-sot`).
 ///
-/// The VM-defined cap of `u32::MAX` lets indices exceed the IDL `long` upper
-/// bound of `i32::MAX` (`#11-select-selectedindex-long-cap`).
 #[must_use]
-pub fn select_selected_index(dom: &EcsDom, select: Entity) -> f64 {
-    let mut opts = elidex_dom_api::LiveCollection::new(
-        select,
-        elidex_dom_api::CollectionFilter::Options,
-        elidex_dom_api::CollectionKind::HtmlCollection,
-    );
-    let snap = opts.snapshot(dom).to_vec();
+pub fn select_selected_index(dom: &EcsDom, select: Entity) -> i32 {
+    let snap = list_of_options(dom, select);
     for (idx, opt) in snap.iter().enumerate() {
         if dom
             .world()
             .get::<&Attributes>(*opt)
             .is_ok_and(|a| a.contains("selected"))
         {
-            return f64::from(u32::try_from(idx).unwrap_or(u32::MAX));
+            return idl_index(idx);
         }
     }
     if select_uses_implicit_default(dom, select) {
         for (idx, opt) in snap.iter().enumerate() {
             if !is_option_disabled(dom, *opt) {
-                return f64::from(u32::try_from(idx).unwrap_or(u32::MAX));
+                return idl_index(idx);
             }
         }
     }
-    -1.0
+    -1
+}
+
+/// A position in a list of options as an IDL `long`. A position above its range,
+/// for which HTML has no rule, gives the greatest one.
+fn idl_index(position: usize) -> i32 {
+    i32::try_from(position).unwrap_or(i32::MAX)
 }
 
 /// Compute a single `<option>`'s value (HTML §4.10.10).
@@ -108,12 +83,7 @@ pub fn option_value_string(dom: &EcsDom, option: Entity) -> DomString {
 /// after clearing the selection (`#11-select-value-split-sot`).
 #[must_use]
 pub fn select_get_value(dom: &EcsDom, select: Entity) -> DomString {
-    let mut opts = elidex_dom_api::LiveCollection::new(
-        select,
-        elidex_dom_api::CollectionFilter::Options,
-        elidex_dom_api::CollectionKind::HtmlCollection,
-    );
-    let snap = opts.snapshot(dom).to_vec();
+    let snap = list_of_options(dom, select);
     for opt in &snap {
         if dom
             .world()
@@ -139,12 +109,7 @@ pub fn select_get_value(dom: &EcsDom, select: Entity) -> DomString {
 /// content attributes, allowing the getter fallback to report a value after a
 /// nonmatching assignment (`#11-select-value-split-sot`).
 pub fn select_set_value(dom: &mut EcsDom, select: Entity, target: &DomString) {
-    let mut opts = elidex_dom_api::LiveCollection::new(
-        select,
-        elidex_dom_api::CollectionFilter::Options,
-        elidex_dom_api::CollectionKind::HtmlCollection,
-    );
-    let snap = opts.snapshot(dom).to_vec();
+    let snap = list_of_options(dom, select);
     let mut found_first = false;
     for opt in &snap {
         let candidate = option_value_string(dom, *opt);
@@ -163,12 +128,7 @@ pub fn select_set_value(dom: &mut EcsDom, select: Entity, target: &DomString) {
 /// dirtiness. This setter changes content attributes. With index −1 it clears
 /// them all, but getters can then report a selection (`#11-select-value-split-sot`).
 pub fn select_set_selected_index(dom: &mut EcsDom, select: Entity, n: i32) {
-    let mut opts = elidex_dom_api::LiveCollection::new(
-        select,
-        elidex_dom_api::CollectionFilter::Options,
-        elidex_dom_api::CollectionKind::HtmlCollection,
-    );
-    let snap = opts.snapshot(dom).to_vec();
+    let snap = list_of_options(dom, select);
     for opt in &snap {
         dom.remove_attribute(*opt, "selected");
     }
@@ -212,21 +172,11 @@ pub fn find_option_select(dom: &EcsDom, option: Entity) -> Option<Entity> {
 /// HTML §4.10.10 option index: position in a select element's list of options.
 #[must_use]
 pub fn find_option_index_in_tree(dom: &EcsDom, option: Entity) -> Option<i32> {
-    use elidex_dom_api::{CollectionFilter, CollectionKind, LiveCollection};
-
-    let select = std::iter::successors(dom.get_parent(option), |&node| dom.get_parent(node))
-        .take(dom.world().len() as usize)
-        .take_while(|&node| !dom.is_shadow_root(node))
-        .find(|&node| dom.matches_element_name(node, ElementNameQuery::Html("select")))?;
-    LiveCollection::new(
-        select,
-        CollectionFilter::Options,
-        CollectionKind::HtmlCollection,
-    )
-    .snapshot(dom)
-    .iter()
-    .position(|&node| node == option)
-    .map(|index| i32::try_from(index).unwrap_or(i32::MAX))
+    let select = find_option_select(dom, option)?;
+    list_of_options(dom, select)
+        .iter()
+        .position(|&node| node == option)
+        .map(idl_index)
 }
 
 /// If the most recently appended option carries `selected` AND no
@@ -259,12 +209,7 @@ pub fn init_select_options(dom: &EcsDom, entity: Entity, state: &mut FormControl
     let mut options = Vec::new();
     let mut selected_index: i32 = -1;
 
-    let mut list = elidex_dom_api::LiveCollection::new(
-        entity,
-        elidex_dom_api::CollectionFilter::Options,
-        elidex_dom_api::CollectionKind::HtmlCollection,
-    );
-    for &option in list.snapshot(dom) {
+    for option in list_of_options(dom, entity) {
         // HTML §4.10.9 group name steps 1–3: if the first element child
         // is a legend, use its HTML-aware text including image alternatives
         // (§4.10.10). Otherwise use the label attribute or the empty string.
@@ -283,10 +228,8 @@ pub fn init_select_options(dom: &EcsDom, entity: Entity, state: &mut FormControl
         return;
     }
 
-    // HTML §4.10.7, selectedness setting algorithm: step 1 excludes multiple
-    // selects. Step 6 requires no selection and display size 1. This comparison
-    // also accepts explicit zero (#11-form-numeric-attr-html-integer-parsing).
-    if selected_index < 0 && !options.is_empty() && !state.multiple && state.size <= 1 {
+    // HTML §4.10.7, selectedness setting algorithm step 6.
+    if selected_index < 0 && select_uses_implicit_default(dom, entity) {
         for (i, opt) in options.iter().enumerate() {
             if !opt.disabled {
                 #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)]
