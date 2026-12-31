@@ -84,7 +84,9 @@ pub(crate) fn fit_flexible_tracks(
     let definite = available.is_some();
     grow_by_factors(tracks, items, gap, is_intrinsic_breadth, |item| {
         item.minimum
-            .filter(|_| definite)
+            .filter(|_| {
+                constraint == Constraint::Columns || (constraint == Constraint::Rows && definite)
+            })
             .unwrap_or(item.min_content)
     });
     grow_by_factors(

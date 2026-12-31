@@ -295,6 +295,14 @@ pub fn layout_grid(
     let item_flow = input.flow_for_children(dom, entity, &style);
     let row_defs = build_track_definitions(expanded_rows, &style.grid_auto_rows, actual_rows);
     let auto_row_defs = percentage_tracks_to_auto(row_defs.clone());
+    let collapsed_rows = collapsed_auto_fit_tracks(
+        row_track_list,
+        row_repeat,
+        unsized_gap_row,
+        &items,
+        false,
+        actual_rows,
+    );
     for pass in 0..max_passes {
         // --- 9. Resolve column tracks ---
         // If this grid is itself a subgrid on columns, use parent track sizes.
@@ -318,6 +326,7 @@ pub fn layout_grid(
                     collapsed: &collapsed,
                     gap: gap_col,
                     rows: &row_defs,
+                    collapsed_rows: &collapsed_rows,
                     row_gap: unsized_gap_row,
                     block: block_available,
                     parent: input.subgrid,
@@ -382,14 +391,6 @@ pub fn layout_grid(
             gap_row = row_gap_in(Some(content_block));
             row_positions = track::compute_track_positions(&row_tracks, gap_row);
         } else {
-            let collapsed = collapsed_auto_fit_tracks(
-                row_track_list,
-                row_repeat,
-                unsized_gap_row,
-                &items,
-                false,
-                actual_rows,
-            );
             set_row_minimums(
                 dom,
                 &items,
@@ -402,7 +403,7 @@ pub fn layout_grid(
                 track::resolve_tracks(&track::TrackInput {
                     definitions,
                     contributions: &row_contribs,
-                    collapsed: &collapsed,
+                    collapsed: &collapsed_rows,
                     available,
                     gap,
                     constraint: crate::track::Constraint::Rows,

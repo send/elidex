@@ -23,91 +23,105 @@ pub(super) fn resolve(
             continue;
         }
         let mut growable = vec![false; tracks.len()];
-        let mut planned = vec![0.; tracks.len()];
         for step in [
             Step::Minimum,
             Step::MinContent,
+            Step::LimitedMaxContent,
             Step::MaxContent,
             Step::MinLimit,
             Step::MaxLimit,
         ] {
-            planned.fill(0.);
-            for item in group {
-                let span = item.spanned(tracks);
-                if span.is_empty() {
-                    continue;
-                }
-                let gutters = total_gutters(span, gap);
-                let wanted = step.contribution(item, span, constraint, gutters);
-                let mut scratch = span.to_vec();
-                for (i, t) in scratch.iter_mut().enumerate() {
-                    let eligible = step.affects(t, constraint);
-                    if step.limit() {
-                        let can_grow = t.limit.is_infinite() || growable[item.start + i];
-                        t.base = t.effective_non_fr_size();
-                        t.limit = if can_grow && eligible {
-                            fit_cap(t).max(t.base)
-                        } else {
-                            t.base
-                        };
-                    } else if !eligible {
-                        t.limit = t.base;
-                    }
-                }
-                let free = wanted - gutters - scratch.iter().map(|t| t.base).sum::<f32>();
-                if free <= 0. {
-                    continue;
-                }
-                let rest = grow_bases(&mut scratch, free, |_| true);
-                if rest > 0. && !step.limit() {
-                    // §12.5.1. Grow beyond limits only for the affected minima.
-                    let preferred = |t: &ResolvedTrack| {
-                        step.affects(t, constraint)
-                            && if step == Step::MaxContent {
-                                max_content(&t.max_fn)
-                            } else {
-                                is_intrinsic_breadth(&t.max_fn)
-                            }
-                    };
-                    let any = scratch.iter().any(preferred);
-                    for t in &mut scratch {
-                        if preferred(t) || (!any && step.affects(t, constraint)) {
-                            t.limit = f32::INFINITY;
-                        }
-                    }
-                    grow_bases(&mut scratch, rest, |_| true);
-                }
-                for (i, (old, new)) in span.iter().zip(scratch).enumerate() {
-                    let start = if step.limit() {
-                        old.effective_non_fr_size()
-                    } else {
-                        old.base
-                    };
-                    let change = &mut planned[item.start + i];
-                    *change = f32::max(*change, new.base - start);
-                }
-            }
-            for (i, t) in tracks.iter_mut().enumerate() {
-                if !step.affects(t, constraint) {
-                    continue;
-                }
-                if step.limit() {
-                    if step == Step::MinLimit && t.limit.is_infinite() && planned[i] > 0. {
-                        growable[i] = true;
-                    }
-                    if planned[i] > 0. {
-                        t.limit = t.effective_non_fr_size() + planned[i];
-                    }
-                } else {
-                    t.base += planned[i];
-                    t.limit = t.limit.max(t.base);
-                }
+            if step != Step::LimitedMaxContent || constraint == Constraint::MaxContent {
+                distribute(tracks, group, step, constraint, gap, &mut growable);
             }
         }
     }
     for track in tracks {
         if !track.is_flexible() && track.limit.is_infinite() {
             track.limit = track.base;
+        }
+    }
+}
+
+/// CSS Grid 2 §12.5.1. Each item sees the same sizes within this round.
+fn distribute(
+    tracks: &mut [ResolvedTrack],
+    group: &[&TrackContribution],
+    step: Step,
+    constraint: Constraint,
+    gap: f32,
+    growable: &mut [bool],
+) {
+    // 1. A zero increase still makes an infinite growth limit finite.
+    let mut planned = vec![None; tracks.len()];
+    let size = |t: &ResolvedTrack| {
+        if step.limit() {
+            t.effective_non_fr_size()
+        } else {
+            t.base
+        }
+    };
+    let affected = |t: &ResolvedTrack| step.affects(t);
+    for item in group {
+        let span = item.spanned(tracks);
+        if !span.iter().any(affected) {
+            continue;
+        }
+        // 2.1. Include gutters and every spanned track, even the frozen ones.
+        let gutters = total_gutters(span, gap);
+        let wanted = step.contribution(item, span, constraint, gutters);
+        let free = (wanted - gutters - span.iter().map(size).sum::<f32>()).max(0.);
+        let mut scratch = span.to_vec();
+        for (i, t) in scratch.iter_mut().enumerate() {
+            t.base = size(t);
+            t.limit = if !step.limit() {
+                t.limit.min(fit_cap(t)).max(t.base)
+            } else if t.limit.is_infinite() || growable[item.start + i] {
+                fit_cap(t).max(t.base)
+            } else {
+                t.base
+            };
+        }
+        // 2.2–3. Use room in other tracks before exceeding any limit.
+        let rest = grow_bases(&mut scratch, free, affected);
+        let rest = grow_bases(&mut scratch, rest, |t| !affected(t));
+        if rest > 0. {
+            // 2.4. At its argument fit-content becomes fixed. If all
+            // preferred tracks freeze, base sizes can use all affected tracks.
+            for t in scratch.iter_mut().filter(|t| affected(t)) {
+                let preferred = match step {
+                    Step::LimitedMaxContent | Step::MaxContent => max_content(&t.max_fn),
+                    _ => is_intrinsic_breadth(&t.max_fn),
+                };
+                if preferred {
+                    t.limit = fit_cap(t).max(t.base);
+                }
+            }
+            let rest = grow_bases(&mut scratch, rest, affected);
+            if rest > 0. && !step.limit() {
+                for t in &mut scratch {
+                    t.limit = f32::INFINITY;
+                }
+                grow_bases(&mut scratch, rest, affected);
+            }
+        }
+        // 2.5. Only affected tracks participate in the plan.
+        for (i, (old, new)) in span.iter().zip(scratch).enumerate() {
+            if affected(old) {
+                let delta = planned[item.start + i].get_or_insert(0_f32);
+                *delta = delta.max(new.base - size(old));
+            }
+        }
+    }
+    // 3. Only §12.5 step 3.6 can reuse the flag set in 3.5.
+    for (i, (t, delta)) in tracks.iter_mut().zip(planned).enumerate() {
+        let Some(delta) = delta else { continue };
+        if step.limit() {
+            growable[i] = step == Step::MinLimit && t.limit.is_infinite();
+            t.limit = size(t) + delta;
+        } else {
+            t.base += delta;
+            t.limit = t.limit.max(t.base);
         }
     }
 }
@@ -170,6 +184,7 @@ fn single(track: &mut ResolvedTrack, item: &TrackContribution, constraint: Const
 enum Step {
     Minimum,
     MinContent,
+    LimitedMaxContent,
     MaxContent,
     MinLimit,
     MaxLimit,
@@ -179,17 +194,17 @@ impl Step {
     fn limit(self) -> bool {
         matches!(self, Self::MinLimit | Self::MaxLimit)
     }
-    fn affects(self, t: &ResolvedTrack, constraint: Constraint) -> bool {
+    fn affects(self, t: &ResolvedTrack) -> bool {
         match self {
             Self::Minimum => is_intrinsic_breadth(&t.min_fn),
             Self::MinContent => matches!(
                 t.min_fn,
                 TrackBreadth::MinContent | TrackBreadth::MaxContent
             ),
-            Self::MaxContent => {
-                t.min_fn == TrackBreadth::MaxContent
-                    || (constraint == Constraint::MaxContent && t.min_fn == TrackBreadth::Auto)
+            Self::LimitedMaxContent => {
+                matches!(t.min_fn, TrackBreadth::Auto | TrackBreadth::MaxContent)
             }
+            Self::MaxContent => t.min_fn == TrackBreadth::MaxContent,
             Self::MinLimit => is_intrinsic_breadth(&t.max_fn),
             Self::MaxLimit => max_content(&t.max_fn),
         }
@@ -203,7 +218,7 @@ impl Step {
         gutters: f32,
     ) -> f32 {
         match self {
-            Self::Minimum => {
+            Self::Minimum | Self::LimitedMaxContent => {
                 let minimum = item.minimum.unwrap_or(item.min_content);
                 if constraint == Constraint::Columns {
                     return minimum;
@@ -219,7 +234,12 @@ impl Step {
                     })
                     .sum::<f32>()
                     + gutters;
-                item.min_content.min(cap).max(minimum)
+                let wanted = if self == Self::Minimum {
+                    item.min_content
+                } else {
+                    item.max_content
+                };
+                wanted.min(cap).max(minimum)
             }
             Self::MinContent | Self::MinLimit => item.min_content,
             Self::MaxContent | Self::MaxLimit => item.max_content,

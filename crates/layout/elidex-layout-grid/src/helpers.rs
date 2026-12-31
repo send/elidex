@@ -694,13 +694,13 @@ pub fn compute_grid_intrinsic(
         &row_name_map,
     );
 
-    // Determine actual column count
+    // Include implicit tracks on both axes.
     let actual_cols = items
         .iter()
-        .map(|item| item.col_start + item.col_span)
-        .max()
-        .unwrap_or(explicit_cols)
-        .max(explicit_cols);
+        .fold(explicit_cols, |n, i| n.max(i.col_start + i.col_span));
+    let actual_rows = items
+        .iter()
+        .fold(explicit_rows, |n, i| n.max(i.row_start + i.row_span));
 
     // CSS Grid 2 §7.2.1. Neither intrinsic constraint supplies a percentage basis.
     let col_defs =
@@ -708,14 +708,11 @@ pub fn compute_grid_intrinsic(
     let col_defs = intrinsic_columns(col_defs);
     let collapsed =
         crate::collapsed_auto_fit_tracks(cols, col_repeat, gap, &items, true, actual_cols);
-    let actual_rows = items
-        .iter()
-        .map(|item| item.row_start + item.row_span)
-        .max()
-        .unwrap_or(0)
-        .max(explicit_rows);
     let row_defs = build_track_definitions(&row_section.tracks, &style.grid_auto_rows, actual_rows);
+    let collapsed_rows =
+        crate::collapsed_auto_fit_tracks(rows, row_repeat, row_gap, &items, false, actual_rows);
     let measure = crate::columns::Columns {
+        collapsed_rows: &collapsed_rows,
         inline: None,
         definitions: &col_defs,
         collapsed: &collapsed,

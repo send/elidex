@@ -267,6 +267,8 @@ fn centered_image_uses_the_same_fit_width_in_row_sizing_and_placement() {
 
 #[test]
 fn sizing_passes_are_counted_at_their_call_sites() {
+    // Count item visits during layout in isolation. The recursive content
+    // dispatch is exercised by parallel_subgrid_asks_once_unless_the_columns_are_known.
     fn visit(dom: &mut EcsDom, item: Entity, input: &LayoutInput<'_>) -> LayoutOutcome {
         assert_ne!(input.probe, elidex_layout_block::Probe::ForMeasure);
         if get_style(dom, item).display == Display::Grid {
@@ -544,6 +546,7 @@ fn contribution(
     let columns = crate::columns::Columns {
         definitions: &[def],
         collapsed: &[false],
+        collapsed_rows: &[false],
         gap: 0.,
         inline: Some(50.),
         rows: &[TrackSize::Auto],
@@ -645,4 +648,100 @@ fn transferred_minimum_uses_opposite_limits_before_converting() {
         );
     });
     assert_eq!(contribution(&mut dom, root, item, def).minimum, Some(20.));
+}
+
+/// CSS Grid 2 §9, §12.1: count actual questions, including the nested
+/// grid's question for its child, independently of the item walk.
+#[test]
+fn parallel_subgrid_asks_once_unless_the_columns_are_known() {
+    use elidex_layout_block::{
+        intrinsic::{grid_contribution, ContentQuestion, ContentSizes, SizingInput},
+        SubgridContext,
+    };
+    use elidex_plugin::{Size, WritingModeContext};
+    thread_local! {static QUESTIONS: std::cell::Cell<usize> = const {std::cell::Cell::new(0)};}
+    fn ask(dom: &mut EcsDom, q: &ContentQuestion<'_>, env: &LayoutEnv<'_>) -> ContentSizes {
+        if q.style().display == Display::Grid {
+            if q.style().grid_template_rows.is_subgrid() {
+                let rows = q.subgrid().unwrap();
+                assert_eq!(rows.row_sizes.as_deref(), Some([40., 80.].as_slice()));
+                assert_eq!(rows.row_line_names[1], ["inside"]);
+                assert_eq!(rows.row_gap, Some(7.));
+            }
+            crate::compute_grid_intrinsic(dom, q, env).into()
+        } else {
+            QUESTIONS.set(QUESTIONS.get() + 1);
+            compute_block_intrinsic(dom, q, env)
+        }
+    }
+    let (mut dom, root) = grid(vec![TrackSize::Auto]);
+    edit(&mut dom, root, |s| {
+        s.width = Dimension::Auto;
+        let mut rows = TrackSection::from_tracks(vec![
+            TrackSize::Length(20.),
+            TrackSize::Length(40.),
+            TrackSize::Length(80.),
+        ]);
+        rows.line_names = vec![vec![], vec![], vec!["inside".into()], vec![]];
+        s.grid_template_rows = GridTrackList::Explicit(rows);
+        s.row_gap = elidex_plugin::Gap::Value(Dimension::Length(7.));
+    });
+    let child = make_grid_child(&mut dom, root, 20.);
+    edit(&mut dom, child, |s| {
+        s.display = Display::Grid;
+        s.grid_template_rows = GridTrackList::Subgrid { line_names: vec![] };
+        s.grid_row_start = GridLine::Line(2);
+        s.grid_row_end = GridLine::Line(4);
+    });
+    let leaf = make_grid_child(&mut dom, child, 20.);
+    edit(&mut dom, leaf, |s| {
+        s.grid_row_start = GridLine::Named("inside".into());
+    });
+    let env = LayoutEnv {
+        font_db: &FontDatabase::new(),
+        dispatch: FormattingDispatch::new(dispatch, ask),
+        depth: 0,
+        viewport: None,
+        scroll_limits: elidex_layout_block::ScrollLimits::default(),
+        layout_generation: 0,
+        probe: elidex_layout_block::Probe::No,
+        no_probe: elidex_layout_block::NoProbe::Off,
+        in_cell_question: false,
+        measures_cell: false,
+    };
+    let parent = SubgridContext {
+        col_sizes: Some(vec![70.]),
+        row_sizes: None,
+        col_line_names: vec![vec![], vec![]],
+        row_line_names: vec![],
+        col_gap: None,
+        row_gap: None,
+    };
+    for known in [false, true] {
+        if known {
+            edit(&mut dom, root, |s| {
+                s.grid_template_columns = GridTrackList::Subgrid { line_names: vec![] };
+            });
+        }
+        let mut input = SizingInput::new(Size {
+            width: None,
+            height: None,
+        });
+        input.subgrid = known.then_some(&parent);
+        input.subgridded.width = known;
+        QUESTIONS.set(0);
+        let style = get_style(&dom, root);
+        let (sizes, _, _) = grid_contribution(
+            &mut dom,
+            root,
+            &style,
+            WritingModeContext::default(),
+            input,
+            &env,
+        );
+        assert_eq!(QUESTIONS.get(), usize::from(!known));
+        if known {
+            assert_eq!((sizes.min_content, sizes.max_content), (70., 70.));
+        }
+    }
 }

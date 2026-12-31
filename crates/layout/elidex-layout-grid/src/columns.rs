@@ -46,6 +46,7 @@ pub(super) struct Columns<'a> {
     pub gap: f32,
     pub inline: Option<f32>,
     pub rows: &'a [TrackSize],
+    pub collapsed_rows: &'a [bool],
     pub row_gap: f32,
     pub block: Option<f32>,
     pub parent: Option<&'a SubgridContext>,
@@ -99,7 +100,7 @@ impl Columns<'_> {
             .iter()
             .map(|item| {
                 #[cfg(test)]
-                crate::tests::count_call(crate::tests::Call::Column);
+                crate::tests::count_call(crate::tests::Call::ColumnItem);
                 let span = &rows[item.row_start..item.row_start + item.row_span];
                 let basis = span
                     .iter()
@@ -144,13 +145,16 @@ impl Columns<'_> {
         let Some(space) = self.block else {
             return self.row_gap;
         };
-        if rows.len() < 2 || rows.iter().any(Option::is_none) {
+        let visible = || {
+            rows.iter()
+                .zip(self.collapsed_rows)
+                .filter_map(|(row, hidden)| (!hidden).then_some(*row))
+        };
+        if visible().count() < 2 || visible().any(|row| row.is_none()) {
             return self.row_gap;
         }
-        let tracks: Vec<_> = rows
-            .iter()
+        let tracks: Vec<_> = visible()
             .flatten()
-            .copied()
             .map(ResolvedTrack::from_fixed_size)
             .collect();
         let mut positions = crate::track::compute_track_positions(&tracks, self.row_gap);
@@ -266,6 +270,14 @@ fn automatic_minimum(
     let edges = own.edges + own.margins;
     let limit = (cap - edges).max(0.);
     let mut content = (outer - edges).max(0.);
+    // CSS Sizing 3 §5.2.1 rule 3: a compressible cyclic preferred
+    // size supplies the specified suggestion before ratio transfer (§6.6).
+    if own.compressible && matches!(own.preferred, Stated::Cyclic(_)) {
+        return content
+            .min(limit)
+            .min(own.maximum().unwrap_or(f32::INFINITY))
+            + edges;
+    }
     if let Some((ratio, opposite)) = transfer.filter(|(r, _)| *r > 0.) {
         let padding = sanitize_padding(style);
         let border = sanitize_border(style);

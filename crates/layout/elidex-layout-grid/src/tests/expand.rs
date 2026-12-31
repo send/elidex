@@ -480,6 +480,7 @@ fn flexible_auto_minimum_distinguishes_both_intrinsic_constraints() {
     use crate::track::Constraint;
     for (constraint, available, expected) in [
         (Constraint::Columns, Some(0.), 0.),
+        (Constraint::Columns, None, 0.),
         (Constraint::MinContent, None, 40.),
         (Constraint::MaxContent, None, 100.),
     ] {
