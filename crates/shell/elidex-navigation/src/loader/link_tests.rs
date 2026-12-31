@@ -17,6 +17,7 @@ fn link(handle: &NetworkHandle, url: &url::Url, origin: &SecurityOrigin, attr: &
         handle,
         SandboxingFlagSet::unsandboxed(),
         origin,
+        crate::AsyncScriptFetch::BeforePublication,
     );
     let owner = page.dom.find_by_id(page.document, "l").unwrap();
     let attached = page.dom.world().satisfies::<&LinkStylesheet>(owner);

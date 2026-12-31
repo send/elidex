@@ -27,7 +27,13 @@ fn load(url: &Url, handle: &NetworkHandle) -> LoadedDocument {
         .unwrap()
         .expect("a document");
     let origin = elidex_plugin::SecurityOrigin::from_url(accepted.url());
-    publish_document(accepted, handle, SandboxingFlagSet::unsandboxed(), &origin)
+    publish_document(
+        accepted,
+        handle,
+        SandboxingFlagSet::unsandboxed(),
+        &origin,
+        elidex_navigation::AsyncScriptFetch::BeforePublication,
+    )
 }
 
 fn check_owner_viewport(
