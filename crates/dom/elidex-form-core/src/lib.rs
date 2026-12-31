@@ -39,9 +39,7 @@ mod value_mode;
 
 pub use button::{button_type_keyword, is_submit_button};
 pub use clipboard::{clipboard_copy, clipboard_cut, clipboard_paste};
-pub use fieldset::{
-    first_legend_child, is_effectively_disabled, is_fieldset_disabled, is_in_first_legend,
-};
+pub use fieldset::{first_legend_child, is_effectively_disabled, is_fieldset_disabled};
 pub use form_owner::{legend_form_owner, resolve_form_owner};
 pub use input::{
     apply_step, form_control_key_input_action, has_datalist_ancestor, resolve_input_list,
