@@ -273,90 +273,100 @@ pub fn grid_contribution(
     input: SizingInput<'_>,
     env: &LayoutEnv<'_>,
 ) -> (IntrinsicSizes, OwnSizing, Option<f32>) {
-    let horizontal = flow.is_horizontal();
-    let (mut own, ratio) =
-        own::sizing_and_ratio(dom, child, style, horizontal, None, input.subgridded);
-    let deeper = env.deeper();
-    if crate::limit::reached(deeper.depth) {
-        return (IntrinsicSizes::default(), own, None);
-    }
-    #[cfg(test)]
-    count_measure(child);
-    if env.in_cell_question && matches!(own.preferred, Stated::Cyclic(_)) {
-        own.preferred = Stated::Auto;
-    }
-    let sizes = if style.writing_mode.is_horizontal() == horizontal {
-        own.contribution(|| content_sizes_of(dom, child, style, input, &deeper, None))
-            .both()
-    } else if matches!(own.preferred, Stated::Length(_)) && (!own.table || env.no_probe.is_set()) {
-        own.contribution(|| ContentSizes::ZERO).both()
-    } else {
-        let extent = orthogonal_extents(dom, child, flow, env, Some(input))[0] + own.margins;
-        IntrinsicSizes {
-            min_content: extent,
-            max_content: extent,
-        }
-    };
-    (sizes, own, ratio)
+    let (sizes, own, ratio) =
+        outer_contribution(dom, child, style, flow, input, env, Context::Grid);
+    (sizes.both(), own, ratio)
 }
 
-/// [`intrinsic_contribution`] in a container that gives `input`. `floats` are those
-/// that the child shares with its container, if it does; it leaves them as they are after it.
+enum Context<'a> {
+    // The caller already entered the child. It may share its floats.
+    Flow(Option<&'a mut Floats>),
+    // Enter once, using the row estimate for an orthogonal probe (§12.1).
+    Grid,
+}
+
 fn contribution(
     dom: &mut EcsDom,
     child: Entity,
-    container_flow: WritingModeContext,
+    flow: WritingModeContext,
     input: SizingInput<'_>,
     env: &LayoutEnv<'_>,
     floats: Option<&mut Floats>,
 ) -> ContentSizes {
-    let room = input.room;
     if crate::limit::reached(env.depth) {
         return ContentSizes::ZERO;
     }
+    let style = get_style(dom, child);
+    outer_contribution(dom, child, &style, flow, input, env, Context::Flow(floats)).0
+}
+
+fn outer_contribution(
+    dom: &mut EcsDom,
+    child: Entity,
+    style: &ComputedStyle,
+    container_flow: WritingModeContext,
+    input: SizingInput<'_>,
+    env: &LayoutEnv<'_>,
+    context: Context<'_>,
+) -> (ContentSizes, OwnSizing, Option<f32>) {
+    let room = input.room;
+    let horizontal = container_flow.is_horizontal();
+    let (mut own, ratio) =
+        own::sizing_and_ratio(dom, child, style, horizontal, room.size, input.subgridded);
+    let deeper;
+    let (content_env, probe, floats) = match context {
+        Context::Flow(floats) => (env, None, floats),
+        Context::Grid => {
+            deeper = env.deeper();
+            if crate::limit::reached(deeper.depth) {
+                return (ContentSizes::ZERO, own, None);
+            }
+            (&deeper, Some(input), None)
+        }
+    };
     #[cfg(test)]
     count_measure(child);
-    let style = get_style(dom, child);
-    let horizontal = container_flow.is_horizontal();
-    let mut own = own::own_sizing_of(dom, child, &style, horizontal, room.size);
     if env.in_cell_question && matches!(own.preferred, Stated::Cyclic(_)) {
         own.preferred = Stated::Auto;
     }
-    if style.writing_mode.is_horizontal() != horizontal {
+    let sizes = if style.writing_mode.is_horizontal() != horizontal {
         // The child's block size: a length, or else that of a probe layout at its max-content
         // inline size. The rows of a table can make it larger than its length (CSS Tables 3
         // §3.10.1), so a table is probed too; without probes its length can be too little.
-        let table = matches!(style.display, Display::Table | Display::InlineTable);
-        if matches!(own.preferred, own::Stated::Length(_)) && (!table || env.no_probe.is_set()) {
-            return own.contribution(|| ContentSizes::ZERO);
+        if matches!(own.preferred, own::Stated::Length(_)) && (!own.table || env.no_probe.is_set())
+        {
+            own.contribution(|| ContentSizes::ZERO)
+        } else {
+            let extent =
+                orthogonal_extents(dom, child, container_flow, env, probe)[0] + own.margins;
+            ContentSizes {
+                min: Some(extent),
+                max: extent,
+            }
         }
-        let extent = orthogonal_extents(dom, child, container_flow, env, None)[0] + own.margins;
-        return ContentSizes {
-            min: Some(extent),
-            max: extent,
-        };
-    }
-    if let Some(floats) = floats {
+    } else if let Some(floats) = floats {
         // Asked also where the child's size is a length: its floats can count outside it.
-        let mut inside = floats.inside(&style, &own, container_flow);
-        let content = content_sizes_of(dom, child, &style, input, env, Some(&mut inside));
+        let mut inside = floats.inside(style, &own, container_flow);
+        let content = content_sizes_of(dom, child, style, input, content_env, Some(&mut inside));
         floats.leave(&inside);
-        return own.contribution(|| content);
-    }
-    own.contribution(|| {
-        let mut input = input;
-        if room.limit.is_some() || own.table {
-            // The limit below and the box rule of a table read both.
-            input.wanted = Wanted::Both;
-        }
-        let mut content = content_sizes_of(dom, child, &style, input, env, None);
-        // An automatic size is at most what the container leaves (CSS 2 §10.3.5).
-        if let Some(limit) = room.limit {
-            let available = limit - own.margins - own.edges;
-            content.max = content.max.min(available.max(content.both().min_content));
-        }
-        content
-    })
+        own.contribution(|| content)
+    } else {
+        own.contribution(|| {
+            let mut input = input;
+            if room.limit.is_some() || own.table {
+                // The limit below and the box rule of a table read both.
+                input.wanted = Wanted::Both;
+            }
+            let mut content = content_sizes_of(dom, child, style, input, content_env, None);
+            // An automatic size is at most what the container leaves (CSS 2 §10.3.5).
+            if let Some(limit) = room.limit {
+                let available = limit - own.margins - own.edges;
+                content.max = content.max.min(available.max(content.both().min_content));
+            }
+            content
+        })
+    };
+    (sizes, own, ratio)
 }
 
 /// The content measure of `entity`, with `style` its style, on its own inline axis: a replaced
