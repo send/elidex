@@ -7,8 +7,9 @@
 use elidex_ecs::{Attributes, EcsDom};
 use elidex_script_session::{NavigableId, SessionCore, WindowRoutes};
 
+use super::super::object_kind::{DomTokenListSource, ElementKind};
 use super::super::test_helpers::bind_vm;
-use super::super::value::JsValue;
+use super::super::value::{JsValue, ObjectKind};
 use super::super::Vm;
 
 /// Answers of a probe, separated by spaces. An abrupt completion gives the
@@ -341,4 +342,162 @@ fn definitions_on_a_collection() {
             "false false"
         );
     });
+}
+
+/// The names of the variants that a piece of source mentions.
+fn variants<'a>(source: &'a str, prefix: &str) -> Vec<&'a str> {
+    let mut names: Vec<_> = source
+        .split(prefix)
+        .skip(1)
+        .map(|rest| rest.split(|c: char| !c.is_alphanumeric()).next().unwrap())
+        .collect();
+    names.sort_unstable();
+    names
+}
+
+fn body<'a>(source: &'a str, start: &str, end: &str) -> &'a str {
+    let rest = source.split_once(start).unwrap().1;
+    rest.split_once(end).unwrap().0
+}
+
+/// Every kind of the declaration, not only those of which a test makes an
+/// object: the kinds after `TypedArray` are the ones that the predicates name.
+#[test]
+fn the_kinds_with_names_outside_storage() {
+    let method = Vm::new().inner.global_object;
+    let entity_bits = 1;
+    let sheet_entity_bits = 1;
+    let virtual_kinds = [
+        (
+            "RestrictedWindow",
+            ObjectKind::RestrictedWindow {
+                target: NavigableId::fresh(),
+                method,
+            },
+        ),
+        ("HtmlCollection", ObjectKind::HtmlCollection),
+        ("FileList", ObjectKind::FileList),
+        ("DOMStringList", ObjectKind::DOMStringList(Box::new([]))),
+        ("TouchList", ObjectKind::TouchList),
+        (
+            "DataTransferItemList",
+            ObjectKind::DataTransferItemList {
+                parent_dt_id: method,
+            },
+        ),
+        ("NodeList", ObjectKind::NodeList),
+        ("NamedNodeMap", ObjectKind::NamedNodeMap),
+        (
+            "DOMTokenList",
+            ObjectKind::DOMTokenList {
+                entity_bits,
+                source: DomTokenListSource::Class,
+            },
+        ),
+        ("DOMStringMap", ObjectKind::DOMStringMap { entity_bits }),
+        (
+            "CSSStyleDeclaration",
+            ObjectKind::CSSStyleDeclaration {
+                source: 0,
+                key_bits: 1,
+            },
+        ),
+        (
+            "CSSRuleStyleDeclaration",
+            ObjectKind::CSSRuleStyleDeclaration {
+                sheet_entity_bits,
+                rule_id: 0,
+            },
+        ),
+        (
+            "CSSRuleList",
+            ObjectKind::CSSRuleList {
+                sheet_entity_bits,
+                parent: None,
+            },
+        ),
+        (
+            "MediaList",
+            ObjectKind::MediaList {
+                sheet_entity_bits,
+                rule_id: 0,
+            },
+        ),
+        (
+            "StyleSheetList",
+            ObjectKind::StyleSheetList {
+                document_entity_bits: 1,
+            },
+        ),
+        #[cfg(feature = "compat-webapi")]
+        ("Storage", ObjectKind::Storage { is_local: true }),
+    ];
+    for (name, kind) in &virtual_kinds {
+        assert!(kind.has_virtual_names(), "{name}");
+        assert!(kind.answers_names_outside_storage(), "{name}");
+    }
+    let typed_array = ObjectKind::TypedArray {
+        buffer_id: method,
+        byte_offset: 0,
+        byte_length: 0,
+        element_kind: ElementKind::Uint8,
+    };
+    assert!(!typed_array.has_virtual_names());
+    assert!(typed_array.answers_names_outside_storage());
+
+    let mut expected: Vec<_> = virtual_kinds.iter().map(|(name, _)| *name).collect();
+    if cfg!(not(feature = "compat-webapi")) {
+        expected.push("Storage");
+    }
+    expected.sort_unstable();
+
+    let declared: Vec<_> = body(
+        include_str!("../object_kind.rs"),
+        "pub enum ObjectKind {\n",
+        "\n}",
+    )
+    .lines()
+    .filter_map(|line| line.strip_prefix("    "))
+    .filter(|line| line.starts_with(|c: char| c.is_ascii_uppercase()))
+    .map(|line| line.split(|c: char| !c.is_alphanumeric()).next().unwrap())
+    .collect();
+    let at = declared
+        .iter()
+        .position(|name| *name == "TypedArray")
+        .unwrap();
+    let mut after = declared[at + 1..].to_vec();
+    after.sort_unstable();
+    assert_eq!(after, expected, "the end of the declaration");
+
+    let mut named = variants(
+        body(
+            include_str!("../host/legacy_own.rs"),
+            "fn supports(kind: &ObjectKind) -> bool {",
+            "\n}",
+        ),
+        "ObjectKind::",
+    );
+    let properties = include_str!("../ops_property.rs");
+    named.extend(variants(
+        body(
+            properties,
+            "fn has_virtual_names(&self) -> bool {",
+            "\n    }",
+        ),
+        "Self::",
+    ));
+    named.sort_unstable();
+    assert_eq!(named, expected, "has_virtual_names");
+    assert_eq!(
+        variants(
+            body(
+                properties,
+                "fn answers_names_outside_storage(&self) -> bool {",
+                "\n    }"
+            ),
+            "Self::",
+        ),
+        ["TypedArray"],
+        "answers_names_outside_storage",
+    );
 }

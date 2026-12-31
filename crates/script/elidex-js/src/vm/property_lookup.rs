@@ -1,6 +1,6 @@
 //! Property lookup on a prototype chain (ECMA-262 §10.1.8, §10.1.9).
 
-use super::value::{JsValue, ObjectId, PropertyKey, VmError};
+use super::value::{JsValue, ObjectId, PropertyKey, PropertyValue, VmError};
 use super::VmInner;
 
 // ---------------------------------------------------------------------------
@@ -16,11 +16,24 @@ pub(crate) enum PropertyResult {
     Getter(ObjectId),
 }
 
+impl PropertyResult {
+    /// What a read of the stored property `slot` gives.
+    pub(super) fn of(slot: &PropertyValue) -> Self {
+        match slot {
+            PropertyValue::Data(v) => Self::Data(*v),
+            PropertyValue::Accessor {
+                getter: Some(g), ..
+            } => Self::Getter(*g),
+            PropertyValue::Accessor { getter: None, .. } => Self::Data(JsValue::Undefined),
+        }
+    }
+}
+
 /// A property found on a prototype chain and where it is stored, for the
-/// inline caches.
+/// inline caches. `T` is `()` for a caller that asks only whether it is there.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct FoundProperty {
-    pub(super) result: PropertyResult,
+pub(super) struct FoundProperty<T = PropertyResult> {
+    pub(super) result: T,
     pub(super) holder: ObjectId,
     /// Prototype links from the start of the walk to `holder`.
     pub(super) hops: usize,
@@ -67,9 +80,10 @@ pub(super) fn locate_property(
     obj_id: ObjectId,
     key: PropertyKey,
 ) -> Option<FoundProperty> {
-    let Ok(found) = super::ops_property::walk_property(vm, obj_id, key, |_, _| {
-        Ok::<_, std::convert::Infallible>(super::ops_property::HolderAnswer::Absent)
-    });
+    let Ok(found) =
+        super::ops_property::walk_property(vm, obj_id, key, PropertyResult::of, |_, _| {
+            Ok::<_, std::convert::Infallible>(super::ops_property::HolderAnswer::Absent)
+        });
     found
 }
 

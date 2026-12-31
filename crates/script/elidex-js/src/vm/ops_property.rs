@@ -84,13 +84,15 @@ pub(super) enum HolderAnswer<T> {
 
 /// OrdinaryGet and HasProperty examine each holder before moving to its
 /// prototype. A host descriptor may shadow an inherited ordinary property, and
-/// a `TypedArray` may end the search.
-pub(super) fn walk_property<V: std::ops::Deref<Target = VmInner>, E>(
+/// a `TypedArray` may end the search. `take` says what the caller wants of a
+/// stored property, and `outside_storage` gives the same of another one.
+pub(super) fn walk_property<V: std::ops::Deref<Target = VmInner>, T, E>(
     mut vm: V,
     id: ObjectId,
     key: PropertyKey,
-    mut outside_storage: impl FnMut(&mut V, ObjectId) -> Result<HolderAnswer<JsValue>, E>,
-) -> Result<Option<FoundProperty>, E> {
+    take: impl Fn(&PropertyValue) -> T,
+    mut outside_storage: impl FnMut(&mut V, ObjectId) -> Result<HolderAnswer<T>, E>,
+) -> Result<Option<FoundProperty<T>>, E> {
     let mut current = Some(id);
     for hops in 0..super::property_lookup::PROTO_CHAIN_LIMIT {
         let Some(holder) = current else { break };
@@ -110,17 +112,8 @@ pub(super) fn walk_property<V: std::ops::Deref<Target = VmInner>, E>(
                 .map(|(position, slot)| (Some(position), slot)),
         };
         if let Some((position, slot)) = stored {
-            let result = match slot {
-                PropertyValue::Data(v) => PropertyResult::Data(*v),
-                PropertyValue::Accessor {
-                    getter: Some(g), ..
-                } => PropertyResult::Getter(*g),
-                PropertyValue::Accessor { getter: None, .. } => {
-                    PropertyResult::Data(JsValue::Undefined)
-                }
-            };
             return Ok(Some(FoundProperty {
-                result,
+                result: take(slot),
                 holder,
                 hops,
                 position,
@@ -130,9 +123,9 @@ pub(super) fn walk_property<V: std::ops::Deref<Target = VmInner>, E>(
         if obj.kind.answers_names_outside_storage() {
             match outside_storage(&mut vm, holder)? {
                 HolderAnswer::Absent => {}
-                HolderAnswer::Present(value) => {
+                HolderAnswer::Present(result) => {
                     return Ok(Some(FoundProperty {
-                        result: PropertyResult::Data(value),
+                        result,
                         holder,
                         hops,
                         position: None,
@@ -162,32 +155,59 @@ impl VmInner {
     ) -> Result<Option<FoundProperty>, VmError> {
         #[cfg(feature = "engine")]
         {
-            walk_property(self, id, key, |vm, holder| vm.outside_storage(holder, key))
+            walk_property(self, id, key, PropertyResult::of, |vm, holder| {
+                vm.outside_storage(
+                    holder,
+                    key,
+                    |vm, index| {
+                        vm.get_element(JsValue::Object(holder), index)
+                            .map(PropertyResult::Data)
+                    },
+                    PropertyResult::Data,
+                )
+            })
         }
         #[cfg(not(feature = "engine"))]
         Ok(super::property_lookup::locate_property(self, id, key))
     }
 
+    /// HasProperty (ECMA-262 §7.3.11): the walk of [`Self::locate_property`]
+    /// without the value. An element of a `TypedArray` is not read.
+    pub(super) fn property_exists(
+        &mut self,
+        id: ObjectId,
+        key: PropertyKey,
+    ) -> Result<bool, VmError> {
+        #[cfg(feature = "engine")]
+        let outside_storage =
+            |vm: &mut &mut Self, holder| vm.outside_storage(holder, key, |_, _| Ok(()), |_| ());
+        #[cfg(not(feature = "engine"))]
+        let outside_storage = |_: &mut &mut Self, _| Ok(HolderAnswer::Absent);
+        let found: Result<_, VmError> = walk_property(self, id, key, |_| (), outside_storage);
+        Ok(found?.is_some())
+    }
+
     /// The answer of a holder for which
-    /// [`ObjectKind::answers_names_outside_storage`] holds.
+    /// [`ObjectKind::answers_names_outside_storage`] holds. `element` gives
+    /// what the caller wants of a valid index, `virtual_own` of a virtual name.
     #[cfg(feature = "engine")]
-    fn outside_storage(
+    fn outside_storage<T>(
         &mut self,
         holder: ObjectId,
         key: PropertyKey,
-    ) -> Result<HolderAnswer<JsValue>, VmError> {
+        element: impl FnOnce(&mut Self, JsValue) -> Result<T, VmError>,
+        virtual_own: impl FnOnce(JsValue) -> T,
+    ) -> Result<HolderAnswer<T>, VmError> {
         use super::ops_element::TypedIndex;
-        let value = match self.typed_index(holder, key) {
-            Some(TypedIndex::Valid(i)) => {
-                Some(self.get_element(JsValue::Object(holder), JsValue::Number(f64::from(i)))?)
-            }
+        let answer = match self.typed_index(holder, key) {
+            Some(TypedIndex::Valid(i)) => Some(element(self, JsValue::Number(f64::from(i)))?),
             Some(TypedIndex::Invalid) => return Ok(HolderAnswer::End),
             None if self.get_object(holder).kind.has_virtual_names() => {
-                super::virtual_own::get(self, holder, key)?
+                super::virtual_own::get(self, holder, key)?.map(virtual_own)
             }
             None => None,
         };
-        Ok(value.map_or(HolderAnswer::Absent, HolderAnswer::Present))
+        Ok(answer.map_or(HolderAnswer::Absent, HolderAnswer::Present))
     }
 
     // §10.4.3 String exotic objects expose non-writable, non-configurable indices.

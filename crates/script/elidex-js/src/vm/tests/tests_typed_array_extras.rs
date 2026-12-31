@@ -885,3 +885,28 @@ fn detached_typed_array_in_the_chain_ends_the_search_for_an_index() {
         ["false,undefined,undefined"; 3].join(";"),
     );
 }
+
+/// `in` asks whether an index is valid (§10.4.5.3) and reads no element.
+#[test]
+fn has_property_reads_no_element() {
+    let mut vm = Vm::new();
+    vm.eval(
+        "globalThis.big = new BigUint64Array(1); \
+         globalThis.words = new Uint32Array(big.buffer); \
+         globalThis.below = Object.create(big);",
+    )
+    .unwrap();
+    // The ids of the pool are consecutive, so an entry between the two shows.
+    let before = vm.inner.bigints.alloc((1_u64 << 40).into());
+    assert_eq!(
+        eval_string(
+            &mut vm,
+            "let all = true; \
+             for (let i = 2; i < 50; i++) { words[0] = i; all = all && 0 in big && 0 in below; } \
+             String(all);"
+        ),
+        "true",
+    );
+    let after = vm.inner.bigints.alloc((1_u64 << 41).into());
+    assert_eq!(after.0, before.0 + 1);
+}
