@@ -87,7 +87,7 @@ pub(super) fn scroll_target(
         // A positioned descendant may skip the DOM scroller. Preserve the
         // original border alignment until ancestor selection follows boxes.
         // The legacy layout output was overwritten by the last column.
-        let target = screen.box_fragments(entity).last()?.border_box();
+        let target = screen.box_fragments(entity).last()?.box_model.border_box();
         let outer = container.map(|b| b.border_box()).unwrap_or_default();
         let y = match block {
             "end" => target.origin.y + target.size.height - outer.origin.y - outer.size.height,
