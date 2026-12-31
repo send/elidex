@@ -68,7 +68,7 @@ pub(super) fn locate_property(
     key: PropertyKey,
 ) -> Option<FoundProperty> {
     let Ok(found) = super::ops_property::walk_property(vm, obj_id, key, |_, _| {
-        Ok::<_, std::convert::Infallible>(None)
+        Ok::<_, std::convert::Infallible>(super::ops_property::HolderAnswer::Absent)
     });
     found
 }

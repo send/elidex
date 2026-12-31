@@ -749,3 +749,139 @@ fn overlapping_views_on_shared_buffer_method_composition() {
         f64::from(0x34 + 0x1234 + 0xFE)
     );
 }
+
+// ---------------------------------------------------------------------------
+// A TypedArray in a prototype chain (§10.4.5.3, §10.4.5.5, §10.4.5.6)
+// ---------------------------------------------------------------------------
+
+/// `ta` has one element, 3. Its prototype `p` is an ordinary object with a
+/// property 7 for each name asked. `child` and `grand` inherit from `ta`.
+const CHAIN: &str = r"
+const p = {0: 7, 5: 7, '1.5': 7, '-0': 7, NaN: 7, Infinity: 7, x: 7, '1.50': 7, '+1': 7};
+const ta = new Uint8Array([3]);
+const buffer = ta.buffer;
+Object.setPrototypeOf(ta, p);
+const child = Object.create(ta);
+const grand = Object.create(child);
+const all = [ta, child, grand];
+const names = ['0', '5', '1.5', '-0', 'NaN', 'Infinity'];
+const numbers = [0, 5, 1.5, -0, NaN, Infinity];
+";
+
+fn eval_in_chain(source: &str) -> String {
+    let mut vm = Vm::new();
+    eval_string(&mut vm, &format!("{CHAIN}{source}"))
+}
+
+#[test]
+fn numeric_name_ends_at_typed_array_for_has_property() {
+    assert_eq!(
+        eval_in_chain("all.map(o => names.map(n => n in o).join()).join(';');"),
+        ["true,false,false,false,false,false"; 3].join(";"),
+    );
+}
+
+#[test]
+fn numeric_name_ends_at_typed_array_for_get_by_string() {
+    assert_eq!(
+        eval_in_chain("all.map(o => names.map(n => String(o[n])).join()).join(';');"),
+        ["3,undefined,undefined,undefined,undefined,undefined"; 3].join(";"),
+    );
+}
+
+/// ToString(-0) is "0", so a Number -0 names the element.
+#[test]
+fn numeric_name_ends_at_typed_array_for_get_by_number() {
+    assert_eq!(
+        eval_in_chain("all.map(o => numbers.map(n => String(o[n])).join()).join(';');"),
+        ["3,undefined,undefined,3,undefined,undefined"; 3].join(";"),
+    );
+}
+
+#[test]
+fn numeric_name_ends_at_typed_array_for_named_get() {
+    assert_eq!(
+        eval_in_chain("all.map(o => [o.NaN, o.Infinity].map(String).join()).join(';');"),
+        ["undefined,undefined"; 3].join(";"),
+    );
+}
+
+#[test]
+fn fraction_without_a_name_ends_at_typed_array() {
+    assert_eq!(
+        eval_in_chain("all.map(o => String(o[2.25])).join();"),
+        "undefined,undefined,undefined",
+    );
+}
+
+#[test]
+fn repeated_reads_do_not_cache_past_typed_array() {
+    assert_eq!(
+        eval_in_chain(
+            "function read(o) { return String(o.NaN); } \
+             const plain = Object.create(p); \
+             const seen = []; \
+             for (let i = 0; i < 3; i++) { \
+                 seen.push([plain, ta, child, grand].map(read).join()); \
+             } \
+             seen.join(';');"
+        ),
+        ["7,undefined,undefined,undefined"; 3].join(";"),
+    );
+}
+
+#[test]
+fn non_numeric_name_passes_typed_array() {
+    assert_eq!(
+        eval_in_chain(
+            "all.map(o => ['x', '1.50', '+1'].map(n => (n in o) + ':' + o[n]).join()).join(';');"
+        ),
+        ["true:7,true:7,true:7"; 3].join(";"),
+    );
+}
+
+#[test]
+fn invalid_numeric_write_below_typed_array_creates_nothing() {
+    assert_eq!(
+        eval_in_chain(
+            "for (const n of names.slice(1)) { child[n] = 1; grand[n] = 1; } \
+             [Object.keys(child).length, Object.keys(grand).length, \
+              names.map(n => p[n]).join()].join(';');"
+        ),
+        "0;0;7,7,7,7,7,7",
+    );
+}
+
+#[test]
+fn valid_index_write_below_typed_array_creates_own_property() {
+    assert_eq!(
+        eval_in_chain(
+            "child['0'] = 1; \
+             [Object.keys(child).join(), child[0], grand[0], ta[0], p[0]].join(';');"
+        ),
+        "0;1;1;3;7",
+    );
+}
+
+#[test]
+fn detached_typed_array_in_the_chain_ends_the_search_for_an_index() {
+    let mut vm = Vm::new();
+    let detach = vm.inner.create_native_function("detach", |ctx, _, args| {
+        let JsValue::Object(buffer) = args[0] else {
+            unreachable!()
+        };
+        crate::vm::host::array_buffer::array_buffer_detach(ctx.vm, buffer);
+        Ok(JsValue::Undefined)
+    });
+    vm.set_global("detach", JsValue::Object(detach));
+    assert_eq!(
+        eval_string(
+            &mut vm,
+            &format!(
+                "{CHAIN}detach(buffer); \
+                 all.map(o => [0 in o, String(o[0]), String(o['0'])].join()).join(';');"
+            )
+        ),
+        ["false,undefined,undefined"; 3].join(";"),
+    );
+}

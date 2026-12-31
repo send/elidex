@@ -471,42 +471,6 @@ impl VmInner {
                     }
                 }
             }
-            // A canonical numeric string (§7.1.23) bypasses ordinary lookup.
-            // A valid index such as "0" reads the element. Invalid indices,
-            // including "-0" and "NaN", return undefined (§10.4.5.17 step 1).
-            #[cfg(feature = "engine")]
-            {
-                if let ObjectKind::TypedArray {
-                    buffer_id,
-                    byte_offset,
-                    byte_length,
-                    element_kind,
-                } = self.get_object(id).kind
-                {
-                    match classify_typed_array_string_key(self, key_id) {
-                        TypedArrayStringKey::IntegerIndex(i) => {
-                            let len_elem =
-                                byte_length / u32::from(element_kind.bytes_per_element());
-                            if i < len_elem
-                                && !super::host::array_buffer::is_detached_buffer(self, buffer_id)
-                            {
-                                return Ok(super::host::typed_array::read_element_raw(
-                                    self,
-                                    buffer_id,
-                                    byte_offset,
-                                    i,
-                                    element_kind,
-                                ));
-                            }
-                            return Ok(missing);
-                        }
-                        TypedArrayStringKey::CanonicalNonInteger => {
-                            return Ok(missing);
-                        }
-                        TypedArrayStringKey::NotNumeric => {}
-                    }
-                }
-            }
             let pk = PropertyKey::String(key_id);
             if let Some(i) = parse_array_index_u16(self.strings.get(key_id)) {
                 return match super::array_index::lookup_for_get(self, id, i, Some(pk))? {

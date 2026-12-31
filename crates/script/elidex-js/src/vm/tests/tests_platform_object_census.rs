@@ -329,6 +329,34 @@ fn platform_object_census() {
     );
 }
 
+/// The kinds that a walk asks about their own names are `TypedArray` and the
+/// kinds with virtual names, over every object that the census makes.
+#[test]
+fn the_kinds_with_names_outside_storage() {
+    let mut census = Census::default();
+    let mut kinds = Vec::new();
+    for realm in REALMS {
+        in_realm(realm, |vm| {
+            vm.eval("census.walk();").expect("the walk runs");
+            census.constructors(vm, realm);
+            census.values(vm, realm);
+            for object in vm.inner.objects.iter().flatten() {
+                let kind = &object.kind;
+                let either =
+                    matches!(kind, ObjectKind::TypedArray { .. }) || kind.has_virtual_names();
+                assert_eq!(kind.answers_names_outside_storage(), either);
+                let kind = std::mem::discriminant(kind);
+                if !kinds.contains(&(kind, either)) {
+                    kinds.push((kind, either));
+                }
+            }
+        });
+    }
+    let asked = kinds.iter().filter(|(_, asked)| *asked).count();
+    println!("{} kinds, {asked} with names outside storage", kinds.len());
+    assert!(asked > 1 && asked < kinds.len());
+}
+
 #[test]
 fn the_serializable_platform_interfaces() {
     let serializable: Vec<_> = PlatformInterface::ALL
