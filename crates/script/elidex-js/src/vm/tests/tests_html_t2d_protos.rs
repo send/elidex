@@ -110,6 +110,33 @@ fn borrowed_details_accessors_require_html_details() {
 }
 
 #[test]
+fn interactive_getters_reject_svg_homonyms() {
+    let out = run(r"
+        var box = document.createElement('div');
+        var results = [];
+        for (var pair of [['dialog', 'open'], ['template', 'content'],
+                          ['datalist', 'options'], ['output', 'name'],
+                          ['progress', 'value'], ['meter', 'value']]) {
+            var tag = pair[0];
+            var html = document.createElement(tag);
+            var getter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(html), pair[1]).get;
+            getter.call(html);
+            box.innerHTML = '<svg><' + tag + '></' + tag + '></svg>';
+            var foreign = box.firstChild.firstChild;
+            if (!(foreign instanceof SVGElement)) throw Error(tag);
+            try {
+                getter.call(foreign);
+                results.push(tag);
+            } catch (e) {
+                if (!(e instanceof TypeError)) throw e;
+            }
+        }
+        results.join(',');
+    ");
+    assert_eq!(out, "");
+}
+
+#[test]
 fn template_brand_distinct() {
     let out = run("var t = document.createElement('template'); \
          var v = document.createElement('div'); \

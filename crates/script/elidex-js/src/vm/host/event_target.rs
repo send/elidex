@@ -390,6 +390,34 @@ pub(super) fn require_receiver(
     }
 }
 
+/// For interfaces installed on a single HTML element type. Preserve
+/// the unbound and non-wrapper behavior of [`require_receiver`].
+#[cfg(feature = "engine")]
+pub(super) fn require_html_receiver(
+    ctx: &mut NativeContext<'_>,
+    this: JsValue,
+    interface: &str,
+    method: &str,
+    tag: &str,
+) -> Result<Option<elidex_ecs::Entity>, super::super::value::VmError> {
+    let Some(entity) = require_receiver(ctx, this, interface, method, |kind| {
+        kind == elidex_ecs::NodeKind::Element
+    })?
+    else {
+        return Ok(None);
+    };
+    if !ctx
+        .host()
+        .dom_shared()
+        .matches_element_name(entity, elidex_ecs::ElementNameQuery::Html(tag))
+    {
+        return Err(super::super::value::VmError::type_error(format!(
+            "Failed to execute '{method}' on '{interface}': Illegal invocation"
+        )));
+    }
+    Ok(Some(entity))
+}
+
 /// Parsed listener options — capture / once / passive / signal.
 ///
 /// `signal` — `Some(signal_id)` when the caller passed an
