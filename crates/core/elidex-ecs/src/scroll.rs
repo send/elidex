@@ -132,24 +132,50 @@ mod tests {
     }
 
     #[test]
+    fn malformed_edges_and_requests_cannot_displace_the_origin() {
+        let mut dom = EcsDom::new();
+        let doc = dom.create_document_root();
+        let client = Size::new(100., 100.);
+        let range = ScrollRange::new(Vector::new(1., f32::NAN), Vector::new(-1., 2.));
+        assert_eq!(range.min(), Vector::<f32>::ZERO);
+        assert_eq!(range.max(), Vector::new(0., 2.));
+        assert!(!commit_scroll(
+            &mut dom,
+            doc,
+            range,
+            client,
+            Some(Vector::new(1., f32::NAN))
+        ));
+        assert!(commit_scroll(
+            &mut dom,
+            doc,
+            range,
+            client,
+            Some(Vector::new(f32::NEG_INFINITY, f32::INFINITY))
+        ));
+        assert_eq!(scroll_offset(&dom, doc), range.max());
+        assert_eq!(
+            ScrollRange::from_sizes(Size::new(f32::NAN, f32::INFINITY), client),
+            ScrollRange::default()
+        );
+    }
+
+    #[test]
     fn signed_scroll_survives_requests_until_layout_shrinks_or_removes_the_range() {
         let mut dom = EcsDom::new();
         let doc = dom.create_document_root();
         let node = dom.create_element_ownerless_fixture("div", crate::Attributes::default());
         assert!(dom.append_child(doc, node));
         let client = Size::new(100., 100.2);
-        let mut range = ScrollRange {
-            min: Vector::new(-100., -200.),
-            max: Vector::new(100., 0.),
-        };
+        let mut range = ScrollRange::new(Vector::new(-100., -200.), Vector::new(100., 0.));
         reconcile_scroll(&mut dom, [(node, range, client)].into_iter());
         assert!(!scroll_to(&mut dom, node, Vector::new(0., 1.)));
         assert!(dom.world().get::<&ScrollRevision>(doc).is_err());
         assert!(scroll_to(&mut dom, node, Vector::new(-300., -201.)));
-        assert_eq!(scroll_offset(&dom, node), range.min);
+        assert_eq!(scroll_offset(&dom, node), range.min());
         assert!(scroll_to(&mut dom, node, Vector::new(120., -150.)));
         assert_eq!(scroll_offset(&dom, node), Vector::new(100., -150.));
-        range.min.y = -50.;
+        range = ScrollRange::new(Vector::new(-100., -50.), range.max());
         reconcile_scroll(&mut dom, [(node, range, client)].into_iter());
         assert_eq!(scroll_offset(&dom, node), Vector::new(100., -50.));
         assert_eq!(dom.world().get::<&ScrollRevision>(doc).unwrap().0, 3);

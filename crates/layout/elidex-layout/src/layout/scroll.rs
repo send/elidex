@@ -182,8 +182,8 @@ pub(super) fn measure(dom: &mut EcsDom, doc: Entity) -> ScreenContentExtent {
             let width = (area.end.width - area.port.origin.x).max(client.width);
             let height = (area.end.height - area.port.origin.y).max(client.height);
             let range = ScrollRange::from_sizes(Size::new(width, height), client);
-            result.1[0] |= area.user[0] && range.min.x < range.max.x;
-            result.1[1] |= area.user[1] && range.min.y < range.max.y;
+            result.1[0] |= area.user[0] && range.min().x < range.max().x;
+            result.1[1] |= area.user[1] && range.min().y < range.max().y;
             (area.node, range, client)
         }),
     );

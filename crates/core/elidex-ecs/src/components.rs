@@ -692,23 +692,41 @@ pub(crate) struct FragmentParseRoot {
 /// rounded total can turn a wheel at the edge into a small movement.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct ScrollRange {
-    /// Leftmost and topmost offsets.
-    pub min: Vector,
-    /// Rightmost and bottommost offsets.
-    pub max: Vector,
+    min: Vector,
+    max: Vector,
 }
 
 impl ScrollRange {
+    /// Each edge must include the initial position. An invalid or non-finite
+    /// edge contributes no travel on its side.
+    #[must_use]
+    pub fn new(min: Vector, max: Vector) -> Self {
+        let finite = |edge: f32| if edge.is_finite() { edge } else { 0. };
+        Self {
+            min: Vector::new(finite(min.x).min(0.), finite(min.y).min(0.)),
+            max: Vector::new(finite(max.x).max(0.), finite(max.y).max(0.)),
+        }
+    }
+
+    /// Leftmost and topmost offsets.
+    #[must_use]
+    pub fn min(self) -> Vector {
+        self.min
+    }
+
+    /// Rightmost and bottommost offsets.
+    #[must_use]
+    pub fn max(self) -> Vector {
+        self.max
+    }
+
     /// A range starting at zero, as for the viewport.
     #[must_use]
     pub fn from_sizes(content: Size, client: Size) -> Self {
-        Self {
-            min: Vector::<f32>::ZERO,
-            max: Vector::new(
-                (content.width - client.width).max(0.),
-                (content.height - client.height).max(0.),
-            ),
-        }
+        Self::new(
+            Vector::<f32>::ZERO,
+            Vector::new(content.width - client.width, content.height - client.height),
+        )
     }
 }
 
@@ -753,16 +771,12 @@ impl ScrollState {
         )
     }
 
-    /// Clamp scroll offsets to valid range.
+    /// Clamp requests to the range. NaN means zero and infinities
+    /// select the corresponding finite endpoint.
     pub fn clamp_scroll(&mut self) {
-        self.scroll_offset.x = self
-            .scroll_offset
-            .x
-            .clamp(self.range.min.x, self.range.max.x);
-        self.scroll_offset.y = self
-            .scroll_offset
-            .y
-            .clamp(self.range.min.y, self.range.max.y);
+        let clamp = |x: f32, min, max| if x.is_nan() { 0. } else { x.clamp(min, max) };
+        self.scroll_offset.x = clamp(self.scroll_offset.x, self.range.min.x, self.range.max.x);
+        self.scroll_offset.y = clamp(self.scroll_offset.y, self.range.min.y, self.range.max.y);
     }
 }
 

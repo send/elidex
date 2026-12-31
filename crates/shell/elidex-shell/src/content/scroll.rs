@@ -267,6 +267,10 @@ mod tests {
     #[test]
     fn inline_nearest_keeps_visible_reveals_offscreen() {
         use super::inline_nearest;
+        assert_eq!(
+            inline_nearest(20.1, 990., 0., 1000.),
+            (20.1_f32 + 990.) - 1000.
+        );
         let vw = 800.0;
         // Already fully visible (target [100,300) ⊂ view [0,800)) → stay put.
         assert_eq!(inline_nearest(100.0, 200.0, 0.0, vw), 0.0);

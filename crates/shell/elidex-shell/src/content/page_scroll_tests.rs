@@ -421,10 +421,7 @@ fn a_signed_range_keeps_its_zero_edge_and_chains_the_first_wheel() {
         .get::<&ScrollState>(port)
         .unwrap()
         .client_size;
-    let range = elidex_ecs::ScrollRange {
-        min: Vector::new(0., -200.),
-        max: Vector::new(0., 0.),
-    };
+    let range = elidex_ecs::ScrollRange::new(Vector::new(0., -200.), Vector::new(0., 0.));
     assert!(!elidex_ecs::commit_scroll(
         &mut page.dom,
         port,

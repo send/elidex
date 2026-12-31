@@ -259,10 +259,13 @@ impl<C: InlineControl> BoxTree<C> {
             border_box,
             fragmentainer,
             ColumnPart::Node(entity),
+            None,
         )
     }
 
-    /// Project a retained line through its own containing column.
+    /// Project a box or retained line through its own containing column.
+    /// Stop before the specified containing ancestor's scroll and transform,
+    /// leaving coordinates in its unscrolled content space (None: viewport).
     #[must_use]
     pub fn part_transform(
         screen: &ScreenGeometry<'_>,
@@ -270,6 +273,7 @@ impl<C: InlineControl> BoxTree<C> {
         border_box: Rect,
         fragmentainer: Option<u32>,
         part: ColumnPart,
+        stop: Option<Entity>,
     ) -> [f64; 6] {
         let dom = screen.dom;
         let tree = dom.fragment_tree();
@@ -318,7 +322,9 @@ impl<C: InlineControl> BoxTree<C> {
         };
         // Match painting and hit testing even when ancestor translations
         // cancel: (parent * local) * child can differ from parent * (local * child).
-        let ancestors: Vec<_> = Self::containing_nodes(dom, entity).collect();
+        let ancestors: Vec<_> = Self::containing_nodes(dom, entity)
+            .take_while(|&node| Some(node) != stop)
+            .collect();
         let mut matrix = IDENTITY;
         for node in ancestors.into_iter().rev().chain(std::iter::once(entity)) {
             if let Some(own) = local(node) {

@@ -248,13 +248,14 @@ impl ScrollIntoView {
     /// current offset. The nearest choice is symmetric under axis reversal.
     #[must_use]
     pub fn nearest(low: f32, extent: f32, port: f32, current: f32) -> f32 {
-        let high = low + (extent - port);
-        if low < current && high > current {
+        let right = low + extent;
+        let past_end = right > current + port;
+        if low < current && past_end {
             current
-        } else if (low < current && extent < port) || (high > current && extent > port) {
+        } else if (low < current && extent < port) || (past_end && extent > port) {
             low
-        } else if (low < current && extent > port) || (high > current && extent < port) {
-            high
+        } else if (low < current && extent > port) || (past_end && extent < port) {
+            right - port
         } else {
             current
         }
@@ -279,8 +280,6 @@ impl DomApiHandler for ScrollIntoView {
             _ => "start".into(),
         };
 
-        let (x, y, width, height) = get_border_box(dom, this);
-
         // Walk up ancestors to find the nearest scroll container.
         let mut current = dom.get_parent(this);
         let mut depth = 0;
@@ -292,13 +291,27 @@ impl DomApiHandler for ScrollIntoView {
                 .world()
                 .get::<&elidex_ecs::ScrollState>(ancestor)
                 .ok()
-                .map(|state| state.scroll_offset);
-            if let Some(current) = offset {
-                let (left, top, port_width, port_height) = get_padding_box(dom, ancestor);
-                let axes = dom.world().get::<&ComputedStyle>(ancestor).map_or_else(
-                    |_| elidex_plugin::WritingModeContext::default(),
-                    |s| elidex_plugin::WritingModeContext::new(s.writing_mode, s.direction),
-                );
+                .map(|state| (state.scroll_offset, state.client_size));
+            if let Some((current, client)) = offset {
+                let target = match rects::scroll_target(dom, this, ancestor, &block) {
+                    Some(rects::ScrollTarget::Bounds(bounds)) => bounds,
+                    Some(rects::ScrollTarget::Skipped(wanted)) => {
+                        elidex_ecs::scroll_to(dom, ancestor, wanted);
+                        break;
+                    }
+                    None => break,
+                };
+                let (x, y) = (target.origin.x, target.origin.y);
+                let (width, height) = (target.size.width, target.size.height);
+                let (port_width, port_height) = (client.width, client.height);
+                let axes = if dom.is_document_root(ancestor) {
+                    elidex_ecs::principal_flow(dom)
+                } else {
+                    dom.world().get::<&ComputedStyle>(ancestor).map_or_else(
+                        |_| elidex_plugin::WritingModeContext::default(),
+                        |s| elidex_plugin::WritingModeContext::new(s.writing_mode, s.direction),
+                    )
+                };
                 let align_block = |low: f32, extent: f32, port: f32, offset: f32| match block
                     .as_ref()
                 {
@@ -309,13 +322,13 @@ impl DomApiHandler for ScrollIntoView {
                 };
                 let (target_x, target_y) = if axes.is_horizontal() {
                     (
-                        Self::nearest(x - left, width, port_width, current.x),
-                        align_block(y - top, height, port_height, current.y),
+                        Self::nearest(x, width, port_width, current.x),
+                        align_block(y, height, port_height, current.y),
                     )
                 } else {
                     (
-                        align_block(x - left, width, port_width, current.x),
-                        Self::nearest(y - top, height, port_height, current.y),
+                        align_block(x, width, port_width, current.x),
+                        Self::nearest(y, height, port_height, current.y),
                     )
                 };
 
@@ -337,22 +350,6 @@ impl DomApiHandler for ScrollIntoView {
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
-
-/// Get border box as (x, y, width, height).
-fn get_border_box(dom: &EcsDom, entity: Entity) -> (f32, f32, f32, f32) {
-    border_box(dom, entity).unwrap_or_default()
-}
-
-/// The border box as (x, y, width, height); `None` for a node without a box.
-fn border_box(dom: &EcsDom, entity: Entity) -> Option<(f32, f32, f32, f32)> {
-    dom.world()
-        .get::<&LayoutBox>(entity)
-        .map(|lb| {
-            let bb = lb.border_box();
-            (bb.origin.x, bb.origin.y, bb.size.width, bb.size.height)
-        })
-        .ok()
-}
 
 /// Get padding box as (x, y, width, height).
 fn get_padding_box(dom: &EcsDom, entity: Entity) -> (f32, f32, f32, f32) {
