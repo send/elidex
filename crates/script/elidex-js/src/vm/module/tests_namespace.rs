@@ -696,6 +696,36 @@ fn import_options_are_read_from_a_namespace() {
     assert!(got[2].starts_with("ReferenceError:"), "{out}");
 }
 
+/// N36. The global object has the names of a namespace that is its prototype.
+#[test]
+fn the_global_object_inherits_the_names_of_a_namespace() {
+    let inherit = "Object.setPrototypeOf(globalThis, ns);";
+    check(
+        &format!(
+            "import * as ns from 'd'; import {{ bump }} from 'd'; {inherit} \
+             function read() {{ return x }}"
+        ),
+        "",
+        &[("d", "export let x = 1; export function bump() { x = 2 }")],
+        &[
+            ("x", "1"),
+            ("typeof x", "number"),
+            ("x = 1", "TypeError"),
+            ("[read(), bump(), read()].join()", "1,,2"),
+        ],
+    );
+    check(
+        &format!("import * as ns from 'main'; {inherit}"),
+        "let y = 1; export { y as x };",
+        &[],
+        &[
+            ("x", "ReferenceError"),
+            ("typeof x", "ReferenceError"),
+            ("x = 1", "TypeError"),
+        ],
+    );
+}
+
 /// N38. No inline cache answers for a namespace.
 #[test]
 fn a_namespace_is_read_and_written_without_a_cache() {

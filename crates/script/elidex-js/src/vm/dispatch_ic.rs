@@ -105,7 +105,7 @@ impl VmInner {
             return Ok(());
         }
         let name_id = self.constant_to_string_id(func_id, name_idx)?;
-        let (reference, _) = self.resolve_global_binding(name_id);
+        let (reference, _) = self.resolve_global_binding(name_id)?;
         if let GlobalReference::Declarative(position) = reference {
             self.fill_declarative_ic(position, func_id, ic_idx);
         }
@@ -129,11 +129,11 @@ impl VmInner {
             return Ok(GlobalReference::Object);
         }
         let name_id = self.constant_to_string_id(func_id, name_idx)?;
-        let (reference, found) = self.resolve_global_binding(name_id);
+        let (reference, place) = self.resolve_global_binding(name_id)?;
         if let GlobalReference::Declarative(position) = reference {
             self.fill_declarative_ic(position, func_id, ic_idx);
-        } else if let Some(found) = found {
-            self.fill_get_prop_ic(global, &found.place, func_id, ic_idx);
+        } else if let Some(place) = place {
+            self.fill_get_prop_ic(global, &place, func_id, ic_idx);
         }
         Ok(reference)
     }

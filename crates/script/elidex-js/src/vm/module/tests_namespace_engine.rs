@@ -1,12 +1,24 @@
 //! Module namespaces and the objects of the host.
 
-use elidex_ecs::{Attributes, EcsDom};
+use elidex_ecs::{Attributes, EcsDom, Entity};
 use elidex_script_session::SessionCore;
 
 use super::super::test_helpers::bind_vm;
 use super::super::value::JsValue;
 use super::tests_namespace::check;
 use super::tests_support::Graph;
+
+/// A document with one `i` element, whose id is `x`.
+fn document_with_item(dom: &mut EcsDom) -> Entity {
+    let doc = dom.create_document_root();
+    let html = dom.create_element_ownerless_fixture("html", Attributes::default());
+    let mut attributes = Attributes::default();
+    attributes.set("id", "x");
+    let item = dom.create_element_ownerless_fixture("i", attributes);
+    assert!(dom.append_child(doc, html));
+    assert!(dom.append_child(html, item));
+    doc
+}
 
 /// N40.
 #[test]
@@ -50,13 +62,7 @@ fn an_export_hides_a_named_property_of_a_collection() {
     let mut graph = Graph::new(&[("d", d), ("main", main)]);
     let mut session = SessionCore::new();
     let mut dom = EcsDom::new();
-    let doc = dom.create_document_root();
-    let html = dom.create_element_ownerless_fixture("html", Attributes::default());
-    let mut attributes = Attributes::default();
-    attributes.set("id", "x");
-    let item = dom.create_element_ownerless_fixture("i", attributes);
-    assert!(dom.append_child(doc, html));
-    assert!(dom.append_child(html, item));
+    let doc = document_with_item(&mut dom);
     #[allow(unsafe_code)]
     unsafe {
         bind_vm(&mut graph.vm, &mut session, &mut dom, doc);
@@ -72,5 +78,40 @@ fn an_export_hides_a_named_property_of_a_collection() {
         };
         assert_eq!(graph.vm.get_string(text), expected, "{function}");
     }
+    graph.vm.unbind();
+}
+
+/// N46. The global object has the named properties of a collection that is its
+/// prototype (Web IDL §3.9.1). A write makes an own property (§3.9.2 step 2).
+#[test]
+fn the_global_object_inherits_the_names_of_a_collection() {
+    let main = "export function run() { \
+                  const c = document.getElementsByTagName('i'), item = c.x, out = []; \
+                  const read = () => { try { return x === item || x } \
+                    catch (e) { return e.name } }; \
+                  Object.setPrototypeOf(globalThis, c); \
+                  out.push(read(), typeof x); \
+                  item.remove(); out.push(read()); \
+                  document.documentElement.appendChild(item); out.push(read()); \
+                  x = 1; \
+                  out.push(read(), Object.hasOwn(globalThis, 'x'), c.x === item); \
+                  return out.join() }";
+    let mut graph = Graph::new(&[("main", main)]);
+    let mut session = SessionCore::new();
+    let mut dom = EcsDom::new();
+    let doc = document_with_item(&mut dom);
+    #[allow(unsafe_code)]
+    unsafe {
+        bind_vm(&mut graph.vm, &mut session, &mut dom, doc);
+    }
+    graph.load("main");
+    graph.link("main").unwrap();
+    let JsValue::String(text) = graph.call("main", "run", &[]) else {
+        panic!("not a string")
+    };
+    assert_eq!(
+        graph.vm.get_string(text),
+        "true,object,ReferenceError,true,1,true,true"
+    );
     graph.vm.unbind();
 }

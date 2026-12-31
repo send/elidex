@@ -55,8 +55,8 @@ impl VmInner {
             GlobalReference::Object => {
                 let position = self.global_declarative.position(name);
                 if position.is_none() {
-                    if let Some(found) = self.locate_in_object_record(name) {
-                        self.cache_own_global_data(&found.place, cache);
+                    if let Some(place) = self.locate_in_object_record(name)? {
+                        self.cache_own_global_data(&place, cache);
                     }
                 }
                 position
