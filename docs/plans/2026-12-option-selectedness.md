@@ -22,7 +22,11 @@ Not taken: to make a copy on the `select` again at each insert. It would stay a 
 | E4 | The label of an option is a component, `OptionLabel` (NEW), for layout and paint. `option.label` and `option.text` do not read it: they read the tree, so they are right in the same task as a change of the text. Its writer is the function that computes the label in `crates/dom/elidex-form/src/select/mod.rs` | HTML §4.10.10; §15.5.16 |
 | E5 | `SelectedOption(Entity)` (NEW) on a `select` without `multiple` is a hint, private to the module and written in the same call as the option. It is used only after a check: the entity is an option, it is selected, and its cached select is this one. Else the list is walked | cost, §6 |
 | E6 | The getters make up no default. A `select` can have no selected option after `selectedIndex = -1`, and stays so until the next trigger | HTML §4.10.7, *This can result in no element having a selectedness set to true* |
-| E7 | What submission and validation ask of one `select` are two functions, `select_entries` (NEW) and `select_is_missing` (NEW). This PR puts the present rules on the live options; se3 gives them the rules of HTML §4.10.22.4 step 5.6 and §4.10.7 | umbrella D5 |
+| E7 | What submission and validation ask of one `select` are two functions on the control. `select_entries` (NEW): an entry for each option that is selected and not disabled, with and without `multiple`. `select_is_missing` (NEW): no option is selected, or the placeholder label option is the only one. `fe1` calls the first and keeps no branch of its own for a `select` | HTML §4.10.22.4 step 5.6; §4.10.7, *placeholder label option* and *Constraint validation* |
+| E8 | The value and the text of an option are pure reads. `option_value_string` and `option_text` move from `elidex-form` to `elidex-form-core`, where E7, the getters and the setters use the same ones | HTML §4.10.10, *value*, *text*; no second test for an empty value |
+| E9 | One function, `settle_created_selects(dom, root)` (NEW), finishes the selects of a subtree that was just made: it sets the cached select of each option and runs the algorithm once for each `select`. It walks template contents, nested ones too, and shadow trees. Every way to make a subtree calls it: the parse of a document (`init_form_controls`), the parse of a fragment and **a clone** (both arms of `CreationCause`, matched without a wildcard, so a new cause does not compile without an answer), and `DOMParser` (`parse_into_inert_document`) | HTML §4.10.10, insertion steps, for a parser and a clone that make the whole subtree at once |
+| E10 | An option without the component has not been through its insertion steps. That is how a new option is told from one that was there, and it needs no other mark. To attach `FormControlState` runs nothing, so a `select` that a script left without a selected option keeps none when it is inserted later | E1; HTML §4.10.10, *update an option's nearest ancestor select* step 4 |
+| E11 | The setters `select.value`, `select.selectedIndex`, `options.selectedIndex` and `option.selected` are synchronous operations of the `ScriptSession`: a `DomApiHandler` for each, in `elidex-dom-api`, whose registry the VM calls. The handler calls the writer, and the version has moved when it returns. The VM host converts the argument and does no more. They write no attribute, so they give no mutation record | `CLAUDE.md`, ScriptSession as the sole Script↔ECS boundary, Layering mandate |
 
 ## §2. Coupled invariants
 
@@ -33,12 +37,12 @@ Not taken: to make a copy on the `select` again at each insert. It would stay a 
 | J3 | At display size 1 it has one if an option is enabled, unless a setter took it away since the last trigger |
 | J4 | Only the page writes the `selected` attribute |
 | J5 | The cached select of an option is what the tree says after each insertion and removal |
-| J6 | To fill a `select` with N options costs O(N) runs of constant work |
+| J6 | To add an option that is not selected takes constant work for the selection if the `select` has a selected option or a display size other than 1; to remove one that is not selected always does |
 | J7 | A changed selection asks for a new style pass, a new picture and a new `selectedOptions` |
 
 | Pair | Meeting point |
 |---|---|
-| J1 × J4 | A clone copies the attributes and not the component, so it starts from its default: §4.10.10 has no cloning steps. The options of a cloned `select` were inserted into the clone, so the algorithm runs once for each cloned `select` |
+| J1 × J4 | A clone copies the attributes and not the component, so it starts from its default: §4.10.10 has no cloning steps. The options of a cloned `select` were inserted into the clone, so the algorithm runs once for each cloned `select` (E9) |
 | J1 × J7 | `selectedOptions` keeps its result until the version of its subtree moves, and a write of the component moves no such version. That collection keeps the selector state version of the document beside it, also while it is read in part: its cursor starts again. The version is one for the document, so a write in one `select` makes the collections of the others stale too (§6) |
 | J2 × J3 | The *selectedness setting algorithm*, at the triggers of §4 and nowhere else |
 | J2 × J5 | An insertion is one event for the root of a subtree. The walk first sets the cached select of each option in it, then runs the algorithm once for each `select` that got or lost one. The specification runs it for each option. No script runs between, and the result differs only through E2: if a new option is selected, the walk first clears the one that was selected before |
@@ -48,7 +52,8 @@ Not taken: to make a copy on the `select` again at each insert. It would stay a 
 | J5 × `optgroup` | A change of `disabled` on an `optgroup` uses its nearest ancestor select in the tree, not a cached one (§4.10.9 step 2) |
 | J7 × paint | `RenderInputs` and `PipelineResult::needs_update` in `crates/shell/elidex-shell/src/task_turn.rs` compare the selector state version of the document. A call of the writer compares the selection before and after it and moves the version once if they differ, so a setter that clears all options and sets the same one again moves nothing. Its dirtiness stays. The label moves with the tree, whose version they compare already |
 | J7 × size | The width of the control is that of the longest label. The retained layout inputs in `crates/shell/elidex-shell/src/screen.rs` take the size through the function that reads the options from the world |
-| J6 × J2 | E5. An option that is added unselected can change nothing while the hint holds, so the insertion does not walk |
+| J6 × J2 | At most one is selected, so the algorithm cannot clear anything that E2 has not cleared, and it can only select the first enabled option at display size 1. So an added option that is not selected asks for a run only at display size 1 without a hint that holds, and a run stops at the first enabled option. That no option is selected is not kept anywhere: it could not be checked without a walk (§6) |
+| J3 × E9 | The walk of a made subtree is the only place that runs for a `select` as a whole. If markup without an option is exchanged inside of a `select`, no cached select changes and nothing runs, so `selectedIndex = -1` stays |
 | J4 × observers | `selectedIndex` and `value` write no attribute, so an observer of attributes gets no record from them, and `selected_snapshots` in `html_select_proto.rs` goes |
 
 ## §3. Spec coverage map
@@ -68,11 +73,12 @@ Not taken: to make a copy on the `select` again at each insert. It would stay a 
 | WHATWG HTML §4.10.7 The select element | selectedOptions | — | `live_collection` | ✓ | yes |
 | WHATWG HTML §4.16.3 Pseudo-classes | `:checked` | an option | `matching.rs` | ✓ | yes |
 | WHATWG HTML §15.5.16 The select element | the drop-down box | an option is selected; none is | `emit_select`, `sizing.rs` | ✓ | yes |
-| WHATWG HTML §4.10.22.4 Constructing the entry list | step 5.6 | the present rules, through E7 | `submit.rs` | se3 | yes |
+| WHATWG HTML §4.10.22.4 Constructing the entry list | step 5.6 | selected; disabled; none; with and without `multiple` | `select_entries` (NEW), from `submit.rs` | ✓ | yes |
+| WHATWG HTML §4.10.7 The select element | Constraint validation | none selected; only the placeholder; another empty value | `select_is_missing` (NEW), from `validation/mod.rs` | ✓ | yes |
 | WHATWG DOM §4.2.3 Mutation algorithms | insert, remove | one node, fragment, subtree | `MutationEvent::Insert`, `MutationEvent::Remove` | ✓ | yes |
 | WHATWG DOM §4.4 Interface Node | clone a node | an option, a select | `MutationEvent::SubtreeCreated` | ✓ | yes |
 
-**Breadth**: K = 2 specifications, M = 16 rows: one PR. A cut between readers would make the page and the submission answer differently.
+**Breadth**: K = 2 specifications, M = 17 rows: one PR. A cut between readers would make the page and the submission answer differently.
 
 ## §4. The triggers, and their tests
 
@@ -86,6 +92,7 @@ Not taken: to make a copy on the `select` again at each insert. It would stay a 
 | an option is removed, alone or with its `optgroup` | yes, for the old select | a | §4.10.10, removing steps |
 | an option is inserted into another `select` | yes, for both | a | *update an option's nearest ancestor select* step 6 |
 | an option is inserted again in its own `select` | yes, twice: it is removed and then inserted. A selected one wins again by E2 | a | DOM §4.2.3 |
+| markup without an option is exchanged inside of a `select` | no: no cached select changes | — | step 4 |
 | the `select` itself is inserted, removed or moved, alone or with an ancestor | no: the cached select stays | — | *update an option's nearest ancestor select* step 4 |
 | `selected` is added or removed, without dirtiness | yes, after the option follows the attribute | r | §4.10.10, attribute change steps 4, 7 |
 | `selected` is added or removed, with dirtiness | yes; the option keeps its selectedness | r | steps 4, 7 |
@@ -99,12 +106,16 @@ Not taken: to make a copy on the `select` again at each insert. It would stay a 
 | `selectedIndex = n`, `value = s` | no: they clear all, then set at most one option and its dirtiness | — | §4.10.7, setters |
 | the reset of the form | yes, after the default of each option. Nothing if the `reset` event is canceled | a | §4.10.7, reset algorithm |
 | the arrow keys | no: the new option is set with dirtiness and wins by E2. Nothing with `multiple` or in a disabled `select` | — | *pick an option* 1, 4, 5 |
-| the parser, `innerHTML`, `DOMParser` | yes, once for each `select` | a | §4.10.10, insertion steps |
-| a clone of a `select` | yes, once for each `select`, after each option starts from its attribute | a | DOM §4.4; §4.10.10 |
+| the parse of a document, `innerHTML`, `DOMParser`, a `template` in each of them | yes, once for each `select` (E9) | a | §4.10.10, insertion steps |
+| a clone of a `select`, in the tree or not, in a `template` or a shadow tree | yes, once for each `select` (E9), after each option starts from its attribute | a | DOM §4.4; §4.10.10 |
 
 Rows for E2: a selected option inserted before the selected one wins; of two selected ones in one fragment the last one wins; `add` of a selected option to a `select` with `multiple` clears none.
 
 Rows for the pairs: `selectedOptions` read before and after a setter; a timer that sets `selectedIndex` gives one new picture, and one that sets the same index gives none; an observer of attributes gets no record from a setter; `option.text` in the same task as a change of the text; an option whose old `select` is gone.
+
+Rows for E9, one for each way to make a subtree: the first option is selected before the subtree is put anywhere; with two `selected` ones the last. After `selectedIndex = -1`: the `select` is put into the page and still has none.
+
+Rows for E7: `select_entry_tests.rs` of the PR before this one stays as it is, and a script that adds a disabled selected option to an empty `select` sends nothing for it. Required: a second option with an empty value satisfies it, the placeholder does not; a size of 2, `multiple`, and a first option in an `optgroup` have no placeholder.
 
 Rows for the list: an option in a wrapper belongs to the `select`; one below a `datalist`, an `hr`, an option, a `selectedcontent`, a second `optgroup` or a shadow root does not.
 
@@ -116,12 +127,12 @@ The tests of the default selection in `crates/dom/elidex-dom-api/src/live_collec
 
 ### §5.1 Where
 
-- `crates/dom/elidex-form-core`: `OptionState`, `OptionLabel`, `SelectedOption`, `is_selected`, the writer, `select_is_missing`.
-- `crates/dom/elidex-form`: the reconciler and the walk that attaches `FormControlState` call the writer for the rows of §4; `select/mod.rs` keeps the getters and the labels; `submit.rs` calls `select_entries`, and `reset_form` the reset.
-- `crates/css/elidex-css`, `crates/dom/elidex-dom-api`: `:checked` and `selectedOptions` read `is_selected`.
+- `crates/dom/elidex-form-core`: `OptionState`, `OptionLabel`, `SelectedOption`, `is_selected`, the writer, `settle_created_selects`, `select_entries`, `select_is_missing`, and the reads of E8.
+- `crates/dom/elidex-form`: the reconciler calls the writer for the rows of §4, and the four ways of E9 call `settle_created_selects`, apart from the walk that attaches `FormControlState`; `select/mod.rs` keeps the getters and the labels; `submit.rs` calls `select_entries`, and `reset_form` the reset.
+- `crates/css/elidex-css`, `crates/dom/elidex-dom-api`: `:checked` and `selectedOptions` read `is_selected`. The handlers of E11 are in `elidex-dom-api`, in a file of their own.
 - `crates/core/elidex-render`, `sizing.rs`: they read the options through a function that takes the world.
 - The `AttributeChange` arm of the reconciler gets the old value, and asks for an option, an `optgroup` and a `select` before it asks for the state of a control, which an option does not have.
-- `crates/script/elidex-js`: `option.selected` gets accessors of its own; `defaultSelected` stays the reflection of the attribute.
+- `crates/script/elidex-js`: the setters call the handlers through `invoke_dom_api`; `option.selected` gets accessors of its own; `defaultSelected` stays the reflection of the attribute.
 - `crates/shell/elidex-shell`: the arrow keys call the writer, with the live disabledness; §2 for `task_turn.rs` and `screen.rs`.
 
 ### §5.2 What goes
@@ -132,8 +143,8 @@ The fields `options` and `selected_index` of `FormControlState`, `SelectOption`,
 
 | | Sites |
 |---|---|
-| write, by script | `select_set_value`, `select_set_selected_index` (from the `select` and from its `options`), `option.selected` |
-| write, by the page | the reconciler's arms for insertion, removal, attributes and creation; `init_form_controls`; `parse_into_inert_document` |
+| write, by script | the handlers of E11, in place of `select_set_value` and `select_set_selected_index` |
+| write, by the page | the reconciler's arms for insertion, removal, attributes and creation (a clone, a fragment); `init_form_controls`; `parse_into_inert_document` |
 | write, by the user | the arrow keys in `event_handlers.rs`. A click only opens and closes |
 | write, by a reset | `reset_form`, from `html_form_proto.rs` and from `form_input.rs` |
 | read | `select_get_value`, `select_selected_index`, `option.selected`, `selectedOptions` (`live_collection/cursor.rs`), `:checked` (`matching.rs`), `emit_select`, the size of the control (`sizing.rs`, asked by `elidex-layout-block` and by `screen.rs`), `RenderInputs`, the entry list, validation |
@@ -141,7 +152,19 @@ The fields `options` and `selected_index` of `FormControlState`, `SelectOption`,
 
 ## §6. Cost
 
-To be measured before the code review, against the parent and as the number of options that the writer visits, with N = 10,000 options: N calls of `appendChild` with the `select` in the page; one fragment of N; `innerHTML`; one layout and one picture of the result; a page with 1,000 `select` elements and a kept `selectedOptions` of each, where one of them changes; `:checked` in a rule; typing in a text control of the same page. Limit for each: 1.05. Also measured, without a limit: N calls with options that are all disabled, where the algorithm of the specification walks the list each time.
+To be measured before the code review, against the parent and as the number of options that the writer visits, with N = 10,000 options: N calls of `appendChild` with the `select` in the page; one fragment of N; `innerHTML`; one layout and one picture of the result; a page with 1,000 `select` elements and a kept `selectedOptions` of each, where one of them changes; `:checked` in a rule; typing in a text control of the same page. Limit for each: 1.05.
+
+Where J6 does not hold, the algorithm of the specification has to look for an enabled option. Options visited by the writer, for N = 10,000 added or removed one by one, by the rules of §2; the PR puts the counted visits and the times beside them:
+
+| Case | Visits |
+|---|---|
+| display size 1, enabled options, added | at most one for each |
+| display size 2 or more, or `multiple`, none selected, added | none |
+| display size 1, all options disabled, added | N(N+1)/2 = 50,005,000 |
+| display size 1, the first and selected option removed, the next one enabled | one for each |
+| display size 1, the selected option removed, all others disabled | N(N−1)/2 = 49,995,000 |
+
+The insertion of a node visits siblings by itself (`crates/core/elidex-ecs/src/dom/tree/mutation.rs`); the times are given with and without the writer, so that its part can be seen. A fragment is one insertion event for each of its children.
 
 ## §7. Outside
 

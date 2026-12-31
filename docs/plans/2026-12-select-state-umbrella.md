@@ -1,6 +1,6 @@
 # The state of a `select`: one home for the selectedness of an option
 
-Umbrella. Slots: `#11-select-value-split-sot`, `#11-select-single-entry-list`, `#11-select-required-placeholder-validity`, `#11-select-selectedindex-long-cap`.
+Umbrella of two PRs. Slots: `#11-select-value-split-sot`, `#11-select-single-entry-list`, `#11-select-required-placeholder-validity`, `#11-select-selectedindex-long-cap`.
 
 ## §1. The shape
 
@@ -23,8 +23,7 @@ What a page gets: a `select` whose options a script fills or replaces shows, sub
 | PR | Content | Closes |
 |---|---|---|
 | se1 | D4, and `selectedIndex` and `index` as IDL `long` | `#11-select-selectedindex-long-cap` |
-| se2 | D1, D2, D3: the component, all writers, all triggers, all readers. One PR: with a part of the readers, the page and the submission would answer differently. Plan: `docs/plans/2026-12-option-selectedness.md` | `#11-select-value-split-sot` |
-| se3 | the entry list of a `select` (HTML §4.10.22.4 step 5.6) and *suffering from being missing* (HTML §4.10.7) | `#11-select-single-entry-list`, `#11-select-required-placeholder-validity` |
+| se2 | D1, D2, D3: the component, all writers, all triggers, all readers, and with the readers the entries of a `select` (HTML §4.10.22.4 step 5.6) and *suffering from being missing* (HTML §4.10.7). One PR: with a part of the readers, the page and the submission would answer differently. Plan: `docs/plans/2026-12-option-selectedness.md` | `#11-select-value-split-sot`, `#11-select-single-entry-list`, `#11-select-required-placeholder-validity` |
 
 ## §4. Outside
 
