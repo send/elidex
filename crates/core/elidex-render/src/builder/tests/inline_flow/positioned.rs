@@ -287,8 +287,10 @@ fn margin_text(fonts: &elidex_text::FontDatabase, margin: f32, anchor: Anchor) -
     assert!(dom.output::<InlineFlow>(a).is_none());
     if matches!(anchor, Anchor::Direct) && margin > 0. {
         let area = dom.output::<LayoutBox>(span).unwrap().border_box();
-        let at =
-            |y| elidex_layout::hit_test(&dom, Point::new(area.center().x, y)).map(|hit| hit.entity);
+        let at = |y| {
+            elidex_layout::hit_test(&dom, Point::new(area.center().x, y))
+                .map(|hit| hit.target.entity())
+        };
         // The lower strip still belongs to the span. A shift up by the
         // collapsed margin would give it the strip above its top instead.
         assert_eq!(at(area.bottom() - 1.), Some(span));
@@ -490,7 +492,7 @@ fn time_misses(dom: &EcsDom, span: Entity) {
     let area = dom.output::<LayoutBox>(span).unwrap().border_box();
     let outside = Point::new(area.right() + 1., area.center().y);
     assert_ne!(
-        elidex_layout::hit_test(dom, outside).map(|hit| hit.entity),
+        elidex_layout::hit_test(dom, outside).map(|hit| hit.target.entity()),
         Some(span)
     );
     // Vary only the miss count to subtract fixture setup from process instruction counts.
