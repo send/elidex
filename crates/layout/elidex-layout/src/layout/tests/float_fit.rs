@@ -212,6 +212,51 @@ fn a_float_of_no_height_is_beside_nothing() {
     assert!(wrong.is_empty(), "{wrong}");
 }
 
+/// CSS 2 §9.5.1, rules 2 and 3: a float of no height is itself beside the floats before it, and
+/// takes no room from the floats after it.
+#[test]
+fn a_float_of_no_height_has_the_floats_before_it_beside_it() {
+    const FLOAT_40: &str = "float:left;width:40px;height:20px";
+    const FLAT_60: &str = "float:left;width:60px;height:0";
+    const BLOCK_10: &str = "width:0;height:10px";
+    let cases: [(&[&str], f32); 6] = [
+        (&[FLOAT_40, BLOCK_10, FLAT_60], 100.),
+        (&[FLOAT_40, FLAT_60], 100.),
+        (&[FLOAT_40, "float:right;width:60px;height:0"], 100.),
+        (
+            &[FLOAT_40, "float:left;clear:left;width:60px;height:0"],
+            60.,
+        ),
+        (&[FLAT_60, FLOAT_40], 60.),
+        (&[FLOAT_40, FLAT_60, FLOAT_40], 100.),
+    ];
+    let mut wrong = String::new();
+    for (children, want) in cases {
+        let mut page = Page::new();
+        let float = page.add(page.body, "float:left");
+        let last = children.iter().map(|css| page.add(float, css)).last();
+        page.layout();
+        let got = get_layout(&page.dom, float).content;
+        if (got.size.width - want).abs() > 0.05 {
+            write!(
+                wrong,
+                "\n  {children:?}: got {}, want {want}",
+                got.size.width
+            )
+            .unwrap();
+        }
+        if children == [FLOAT_40, BLOCK_10, FLAT_60] {
+            let flat = get_layout(&page.dom, last.unwrap()).content.origin - got.origin;
+            assert_eq!(
+                [flat.x, flat.y],
+                [40., 10.],
+                "beside the float, not below it"
+            );
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong}");
+}
+
 /// Not the value of the specification, which is 40 for the first: the `auto` block size of a
 /// vertical flex container is the width it is given (`#11-vertical-flex-auto-block-size`).
 #[test]
