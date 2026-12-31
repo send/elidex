@@ -6,8 +6,8 @@ use elidex_ecs::{
 
 use elidex_script_session::{apply_replace_all_checked, MutationRecord};
 
-use crate::checkedness::reset_checkedness;
 use crate::{is_submit_button, FormControlKind, FormControlState};
+use elidex_form_core::reset_checkedness;
 
 /// The outcome of running the form submission algorithm
 /// (WHATWG HTML §4.10.22.3) for a given submitter.

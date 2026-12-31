@@ -109,10 +109,11 @@ pub use element::{
     GetClientHeight, GetClientLeft, GetClientRects, GetClientTop, GetClientWidth, GetId,
     GetInnerHtml, GetOffsetHeight, GetOffsetLeft, GetOffsetParent, GetOffsetTop, GetOffsetWidth,
     GetScrollHeight, GetScrollLeft, GetScrollTop, GetScrollWidth, HasAttribute, HasAttributes,
-    InsertAdjacentElement, InsertAdjacentHtml, InsertAdjacentText, InsertBefore, OptionSetSelected,
-    OptionsAdd, OptionsRemove, OptionsSetIndex, OptionsSetLength, RemoveAttribute, RemoveChild,
-    ReplaceChild, ScrollIntoView, SelectSetSelectedIndex, SelectSetValue, SerializeOptions,
-    SetAttribute, SetClassName, SetId, SetInnerHtml, ToggleAttribute,
+    InputSetChecked, InputSetIndeterminate, InsertAdjacentElement, InsertAdjacentHtml,
+    InsertAdjacentText, InsertBefore, OptionSetSelected, OptionsAdd, OptionsRemove,
+    OptionsSetIndex, OptionsSetLength, RemoveAttribute, RemoveChild, ReplaceChild, ScrollIntoView,
+    SelectSetSelectedIndex, SelectSetValue, SerializeOptions, SetAttribute, SetClassName, SetId,
+    SetInnerHtml, ToggleAttribute,
 };
 pub use element_interface::{html_element_interface, HtmlElementInterface};
 pub use live_collection::{CollectionFilter, CollectionKind, LiveCollection};

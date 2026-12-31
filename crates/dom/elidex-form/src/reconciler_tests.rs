@@ -790,8 +790,8 @@ fn checked_arm_reset_restores_default_checked() {
     // fell through `_ => {}` → reset restored a stale (false) checkedness.
     let (mut dom, e) = setup("input", &[("type", "checkbox")]);
     assert!(dom.set_attribute(e, "checked", "").did_set);
-    crate::set_dirty_checkedness(&mut dom, e, false);
-    crate::checkedness::reset_checkedness(&mut dom, e);
+    elidex_form_core::set_dirty_checkedness(&mut dom, e, false);
+    elidex_form_core::reset_checkedness(&mut dom, e);
     with_fcs(&dom, e, |s| {
         assert!(s.checked, "reset restores checked from default_checked");
         assert!(!s.dirty_checkedness);
@@ -807,7 +807,7 @@ fn checked_attribute_moves_the_checkedness_until_it_is_dirty() {
     dom.remove_attribute(e, "checked");
     with_fcs(&dom, e, |s| assert!(!s.checked));
 
-    crate::set_dirty_checkedness(&mut dom, e, true);
+    elidex_form_core::set_dirty_checkedness(&mut dom, e, true);
     assert!(dom.set_attribute(e, "checked", "").did_set);
     dom.remove_attribute(e, "checked");
     with_fcs(&dom, e, |s| {
