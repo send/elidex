@@ -41,28 +41,24 @@ thread_local! {
 /// that the option belongs to no select.
 #[must_use]
 pub fn find_option_select(dom: &EcsDom, option: Entity) -> Option<Entity> {
-    climb_to_select(dom, dom.get_parent(option), 1)
+    select_around(dom, dom.get_parent(option)?)
 }
 
-/// The select that an option below `parent` can have in its nearest ancestor select,
-/// whatever is between the option and `parent`.
-pub(crate) fn select_around(dom: &EcsDom, parent: Entity) -> Option<Entity> {
-    climb_to_select(dom, Some(parent), usize::MAX)
-}
-
-/// The first select from `first` up, over at most `optgroups` of them.
+/// The nearest ancestor select of an option that is a child of `parent`. An option
+/// deeper below `parent` has this one or none.
 ///
 /// A valid chain of parents has each entity at most once, so the size of the
 /// world ends a corrupt one.
-fn climb_to_select(dom: &EcsDom, first: Option<Entity>, mut optgroups: usize) -> Option<Entity> {
+pub(crate) fn select_around(dom: &EcsDom, parent: Entity) -> Option<Entity> {
     enum Role {
         Select,
         Optgroup,
         End,
         Other,
     }
-    for node in
-        std::iter::successors(first, |&node| dom.get_parent(node)).take(dom.world().len() as usize)
+    let mut optgroup = false;
+    for node in std::iter::successors(Some(parent), |&node| dom.get_parent(node))
+        .take(dom.world().len() as usize)
     {
         if dom.is_shadow_root(node) {
             return None;
@@ -78,7 +74,7 @@ fn climb_to_select(dom: &EcsDom, first: Option<Entity>, mut optgroups: usize) ->
         }
         match role {
             Role::Select => return Some(node),
-            Role::Optgroup if optgroups > 0 => optgroups -= 1,
+            Role::Optgroup if !optgroup => optgroup = true,
             _ => return None,
         }
     }
