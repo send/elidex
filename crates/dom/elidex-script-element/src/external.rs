@@ -160,16 +160,13 @@ pub(crate) fn start(
     };
     let origin = host.script_origin();
     let request = options.request(url.clone(), &origin);
-    let dom = host.dom();
-    if let Ok(mut state) = dom.world().get::<&mut elidex_ecs::ScriptState>(entity) {
-        state.preparation_document = Some(document);
-    }
     let pending = Pending {
         origin,
         url,
         mode: request.mode,
         options,
     };
+    let dom = host.dom();
     if dom.world_mut().insert_one(entity, pending).is_err() {
         return;
     }
@@ -192,23 +189,10 @@ pub fn settle(
     host: &mut impl crate::ScriptHost,
     document: Entity,
     entity: Entity,
-    result: Result<elidex_net::Response, elidex_net::broker::FetchFailure>,
+    result: Option<elidex_net::Response>,
 ) {
     let dom = host.dom();
-    if matches!(result, Err(elidex_net::broker::FetchFailure::Retired)) {
-        let Ok(mut lists) = dom.world().get::<&mut elidex_ecs::ScriptLists>(document) else {
-            return;
-        };
-        let waiting = std::mem::take(&mut lists.as_soon_as_possible);
-        let ordered = std::mem::take(&mut lists.in_order);
-        drop(lists);
-        for script in waiting.into_iter().chain(ordered) {
-            take_pending(dom, script);
-            let _ = dom.world_mut().remove_one::<crate::ResolvedScript>(script);
-        }
-        return;
-    }
-    let Some((prepared, pending)) = take_pending(dom, entity) else {
+    let Ok(pending) = dom.world_mut().remove_one::<Pending>(entity) else {
         if !dom.contains(entity) {
             if let Ok(mut lists) = dom.world().get::<&mut elidex_ecs::ScriptLists>(document) {
                 lists.as_soon_as_possible.remove(&entity);
@@ -217,16 +201,11 @@ pub fn settle(
         }
         return;
     };
-    if prepared != document {
-        return;
-    }
-    let Ok(mut lists) = dom.world().get::<&mut elidex_ecs::ScriptLists>(document) else {
-        return;
-    };
-    let immediate = lists.as_soon_as_possible.remove(&entity);
-    drop(lists);
+    let immediate = dom
+        .world()
+        .get::<&elidex_ecs::ScriptLists>(document)
+        .is_ok_and(|lists| lists.as_soon_as_possible.contains(&entity));
     let (result, muted_errors) = result
-        .ok()
         .and_then(|response| {
             let text = pending.options.decode(&response)?;
             Some((
@@ -235,17 +214,36 @@ pub fn settle(
             ))
         })
         .unwrap_or((crate::ScriptResult::FetchError, false));
+    let ready = crate::ReadyScript::new(result, muted_errors);
     drop(pending);
-    let script = crate::ResolvedScript {
-        document,
-        entity,
-        result,
-        muted_errors,
-    };
     if immediate {
-        script.execute(host);
-    } else if dom.world_mut().insert_one(entity, script).is_ok() {
+        ready.execute(host, document, entity);
+        if let Ok(mut lists) = host
+            .dom()
+            .world()
+            .get::<&mut elidex_ecs::ScriptLists>(document)
+        {
+            lists.as_soon_as_possible.remove(&entity);
+        }
+    } else if dom.world_mut().insert_one(entity, ready).is_ok() {
         run_ready(host, document);
+    }
+}
+
+/// Discard this document's outstanding requests and buffered results.
+/// Only the outer runner releases the executing head, even if its entity
+/// was destroyed during evaluation.
+pub fn retire_scripts(dom: &mut EcsDom, document: Entity) {
+    let Ok(mut lists) = dom.world().get::<&mut elidex_ecs::ScriptLists>(document) else {
+        return;
+    };
+    let keep = usize::from(lists.running_ordered);
+    let retired = lists.in_order.split_off(keep);
+    let immediate = std::mem::take(&mut lists.as_soon_as_possible);
+    drop(lists);
+    for node in retired.into_iter().chain(immediate) {
+        let _ = dom.world_mut().remove_one::<Pending>(node);
+        let _ = dom.world_mut().remove_one::<crate::ReadyScript>(node);
     }
 }
 
@@ -267,16 +265,12 @@ fn run_ready(host: &mut impl crate::ScriptHost, document: Entity) {
             lists.in_order.pop_front();
             continue;
         }
-        if !dom.world().satisfies::<&crate::ResolvedScript>(first) {
+        if !dom.world().satisfies::<&crate::ReadyScript>(first) {
             return;
         }
         lists.running_ordered = true;
         drop(lists);
-        let script = dom
-            .world_mut()
-            .remove_one::<crate::ResolvedScript>(first)
-            .expect("the front script has a result");
-        script.execute(host);
+        crate::execute_ready(host, document, first);
         let Ok(mut lists) = host
             .dom()
             .world()
@@ -284,23 +278,10 @@ fn run_ready(host: &mut impl crate::ScriptHost, document: Entity) {
         else {
             return;
         };
-        lists.running_ordered = false;
-        if lists.in_order.front() != Some(&first) {
-            return;
-        }
+        debug_assert_eq!(lists.in_order.front(), Some(&first));
         lists.in_order.pop_front();
+        lists.running_ordered = false;
     }
-}
-
-fn take_pending(dom: &mut EcsDom, entity: Entity) -> Option<(Entity, Pending)> {
-    let pending = dom.world_mut().remove_one::<Pending>(entity).ok()?;
-    let document = dom
-        .world()
-        .get::<&mut elidex_ecs::ScriptState>(entity)
-        .ok()?
-        .preparation_document
-        .take()?;
-    Some((document, pending))
 }
 
 // URL §1.3 percent-encode after encoding, step 7.4. The URL parser

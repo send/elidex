@@ -453,7 +453,16 @@ impl VmInner {
                     .as_deref()
                     .and_then(super::super::host_data::HostData::document_entity_opt)
                 {
-                    elidex_script_element::settle(self, document, entity, result);
+                    if matches!(result, Err(elidex_net::broker::FetchFailure::Retired)) {
+                        self.pending_fetches
+                            .retain(|_, dest| !matches!(dest, FetchDestination::Script(_)));
+                        elidex_script_element::retire_scripts(
+                            elidex_script_element::ScriptHost::dom(self),
+                            document,
+                        );
+                    } else {
+                        elidex_script_element::settle(self, document, entity, result.ok());
+                    }
                 }
             }
             #[cfg(feature = "compat-webapi")]

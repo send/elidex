@@ -72,7 +72,7 @@ pub use dom::{
 pub use fragment_tree::{BoxFragment, FragmentContent, FragmentId, FragmentNode, FragmentTree};
 /// The shared bytes of [`ImageData`], not the `Blob` of the File API.
 pub use linebender_resource_handle::Blob;
-pub use script_state::{ScriptLists, ScriptState};
+pub use script_state::{ParserScripts, ScriptLists, ScriptState};
 pub use scroll::{
     commit_scroll, reconcile_scroll, scroll_offset, scroll_to, ScrollRevision, WantedScroll,
 };

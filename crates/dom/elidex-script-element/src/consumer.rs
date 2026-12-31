@@ -198,13 +198,8 @@ fn prepare_inserted(
             crate::external::start(host, document, entity, &src, options, script.schedule);
         }
         crate::ScriptSource::Inline(text) => {
-            crate::ResolvedScript {
-                muted_errors: false,
-                document,
-                entity,
-                result: crate::ScriptResult::Inline(text),
-            }
-            .execute(host);
+            crate::ReadyScript::new(crate::ScriptResult::Inline(text), false)
+                .execute(host, document, entity);
         }
     }
 }

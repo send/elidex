@@ -7,7 +7,7 @@ use super::pending_tasks::PendingTask;
 
 impl ScriptHost for VmInner {
     fn dom(&mut self) -> &mut EcsDom {
-        // Binding check: git grep -A10 "pub fn execute_script_element" -- crates/script/elidex-js/src/engine.rs
+        // Binding check: git grep -A10 "pub fn run_parser_scripts" -- crates/script/elidex-js/src/engine.rs
         self.host_data
             .as_deref_mut()
             .expect("bound script host")
