@@ -25,6 +25,7 @@ fn classic_script_decode_uses_response_element_then_document_encoding() {
         &NetworkHandle::disconnected(),
         SandboxingFlagSet::unsandboxed(),
         &origin,
+        crate::AsyncScriptFetch::BeforePublication,
     );
     let scripts = tests::take_scripts(&mut page.dom, page.document);
     assert_eq!(scripts.len(), 4);
@@ -140,6 +141,7 @@ fn classic_script_muted_errors() {
             &handle,
             flags,
             &origin,
+            crate::AsyncScriptFetch::BeforePublication,
         );
         assert_eq!(
             tests::take_scripts(&mut doc.dom, doc.document)

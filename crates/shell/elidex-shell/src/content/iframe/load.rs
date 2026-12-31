@@ -306,6 +306,7 @@ fn publish_url(
             &network.handle,
             sandbox_flags,
             &state.origin,
+            input.async_fetch,
         );
         if ctx.network_handle.retirement().retired() {
             return None;
@@ -340,8 +341,13 @@ fn publish_url(
             ctx,
         ));
     };
-    let loaded =
-        elidex_navigation::publish_document(accepted, &network.handle, sandbox_flags, &origin);
+    let loaded = elidex_navigation::publish_document(
+        accepted,
+        &network.handle,
+        sandbox_flags,
+        &origin,
+        input.async_fetch,
+    );
     if ctx.network_handle.retirement().retired() {
         return None;
     }

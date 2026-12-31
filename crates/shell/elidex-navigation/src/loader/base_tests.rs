@@ -28,6 +28,7 @@ fn publish_on(network: &NetworkHandle, policy: &str, html: &'static [u8]) -> Loa
         network,
         SandboxingFlagSet::unsandboxed(),
         &origin,
+        crate::AsyncScriptFetch::BeforePublication,
     )
 }
 

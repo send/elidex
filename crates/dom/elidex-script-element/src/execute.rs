@@ -98,6 +98,14 @@ impl ReadyScript {
         entity: Entity,
         schedule: crate::ScriptSchedule,
     ) {
+        if self.result != ScriptResult::PreparationError
+            && schedule == crate::ScriptSchedule::AsSoonAsPossible
+        {
+            if dom.world_mut().insert_one(entity, self).is_ok() {
+                crate::ParserAsync::Fetched.store(dom, parser, entity);
+            }
+            return;
+        }
         let list = if self.result != ScriptResult::PreparationError
             && schedule == crate::ScriptSchedule::AfterParsing
         {

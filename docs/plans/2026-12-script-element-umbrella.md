@@ -86,7 +86,7 @@ A source is plain text. No part holds an `ObjectId`.
 
 ## §4. Fetching
 
-Preparation records the document on the element and captures the source and fetch options. The loader resolves parser script references against the base at the element. The parser currently fetches external scripts synchronously, including those marked `async`.
+Preparation records the document on the element and captures the source and fetch options. The loader resolves parser script references against the base at the element. An external classic script marked `async` runs in a task when its result is available (HTML §4.12.1.1). It delays the Window’s `load` event and allows `DOMContentLoaded` to proceed (HTML §13.2.7).
 
 For an inserted external script, the VM sends the request on the document's client. Its pending fetch map associates the returned `FetchId` with the element. The element holds the decoding options and then the result. The script runs on arrival or when it reaches the front of the ordered list. Execution checks that the element still belongs to the preparation document.
 
@@ -178,7 +178,7 @@ In S1 no inserted script runs, so a "does not run" cell is always green there. I
 | C25 | navigate while a script is being fetched; the answer is delivered afterwards, and the new World has a script at the same `Entity` | it runs in neither document; no event | guard | S4 |
 | C26a | an external script is pending when DOMContentLoaded is queued. Its listener and a microtask insert more scripts | Window load waits for all of them, including failures | red | S5 |
 | C26b | nothing delays load when DOMContentLoaded is queued. Its listener and the load listener insert scripts | the queued load fires once without waiting for those scripts | guard | S5 |
-| C27 | a parser script with `async` and a slow answer | `DOMContentLoaded` does not wait, `load` does | red | S5 |
+| C27 | a parser script with `async` and a slow answer | `DOMContentLoaded` does not wait, `load` does | guard | S5 |
 | C28 | a script moved to another document while it is fetched | does not run | guard | S4 |
 | C29 | a test-only native that inserts two scripts in two insertions; the first script looks for the second | both run once; the first one finds the second. HTML: it does not | red | S3 |
 | C30 | an observer on `p`; `s` logs `observer.takeRecords().length`; `p.append(s)`, and `p.replaceChildren(s)` | 1; 0, and 1 after the call returns | red | S3 |

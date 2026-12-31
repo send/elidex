@@ -88,6 +88,10 @@ impl elidex_script_element::loading::DocumentHost for VmInner {
         self.queue_task(PendingTask::ContentLoaded(doc));
     }
 
+    fn queue_parser_result(&mut self, doc: Entity, element: Entity) {
+        self.queue_task(PendingTask::ParserResult(doc, element));
+    }
+
     fn queue_load(&mut self, doc: Entity) {
         self.queue_task(PendingTask::LoadDocument(doc));
     }
