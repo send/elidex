@@ -55,27 +55,12 @@ pub fn tab_index_default_for(dom: &EcsDom, entity: Entity) -> i32 {
     if !dom.is_html_namespace(entity) {
         return -1;
     }
-    let kind = dom.with_tag_name(entity, |t| match t {
-        None => None,
-        Some(s) => {
-            if s.eq_ignore_ascii_case("button")
-                || s.eq_ignore_ascii_case("select")
-                || s.eq_ignore_ascii_case("textarea")
-                || s.eq_ignore_ascii_case("iframe")
-                || s.eq_ignore_ascii_case("object")
-                || s.eq_ignore_ascii_case("embed")
-            {
-                Some(TagDefault::Zero)
-            } else if s.eq_ignore_ascii_case("a") || s.eq_ignore_ascii_case("area") {
-                Some(TagDefault::Link)
-            } else if s.eq_ignore_ascii_case("input") {
-                Some(TagDefault::Input)
-            } else if s.eq_ignore_ascii_case("summary") {
-                Some(TagDefault::Summary)
-            } else {
-                Some(TagDefault::Generic)
-            }
-        }
+    let kind = dom.with_element_name(entity, |_, name| match name {
+        "button" | "select" | "textarea" | "iframe" | "object" | "embed" => TagDefault::Zero,
+        "a" | "area" => TagDefault::Link,
+        "input" => TagDefault::Input,
+        "summary" => TagDefault::Summary,
+        _ => TagDefault::Generic,
     });
     let focusable = match kind {
         None => false,
@@ -129,18 +114,14 @@ pub fn is_first_summary_of_details(dom: &EcsDom, summary: Entity) -> bool {
     let Some(parent) = dom.get_parent(summary) else {
         return false;
     };
-    if !dom.is_html_namespace(parent)
-        || !dom.with_tag_name(parent, |t| {
-            t.is_some_and(|s| s.eq_ignore_ascii_case("details"))
-        })
-    {
+    if !dom.matches_element_name(parent, elidex_ecs::ElementNameQuery::Html("details")) {
         return false;
     }
     // A foreign summary sibling does not count as the disclosure control.
-    dom.children(parent).into_iter().find(|&c| {
-        dom.is_html_namespace(c)
-            && dom.with_tag_name(c, |t| t.is_some_and(|s| s.eq_ignore_ascii_case("summary")))
-    }) == Some(summary)
+    dom.children(parent)
+        .into_iter()
+        .find(|&c| dom.matches_element_name(c, elidex_ecs::ElementNameQuery::Html("summary")))
+        == Some(summary)
 }
 
 /// Whether `entity` is a focusable area (WHATWG HTML §6.6.2 "Data model").
@@ -257,17 +238,12 @@ pub fn parse_tab_index_value(raw: &str) -> Option<i32> {
 fn is_actually_disabled(dom: &EcsDom, entity: Entity) -> bool {
     dom.is_html_namespace(entity)
         && dom.has_attribute(entity, "disabled")
-        && dom.with_tag_name(entity, |t| {
-            t.is_some_and(|s| {
-                s.eq_ignore_ascii_case("button")
-                    || s.eq_ignore_ascii_case("input")
-                    || s.eq_ignore_ascii_case("select")
-                    || s.eq_ignore_ascii_case("textarea")
-                    || s.eq_ignore_ascii_case("optgroup")
-                    || s.eq_ignore_ascii_case("option")
-                    || s.eq_ignore_ascii_case("fieldset")
-            })
-        })
+        && dom.with_element_name(entity, |_, s| {
+            matches!(
+                s,
+                "button" | "input" | "select" | "textarea" | "optgroup" | "option" | "fieldset"
+            )
+        }) == Some(true)
 }
 
 /// `<input type=hidden>` — a hidden input is never "being rendered" (WHATWG HTML
@@ -280,10 +256,7 @@ fn is_actually_disabled(dom: &EcsDom, entity: Entity) -> bool {
 /// an HTML hidden input, so this exclusion must not suppress its explicit-
 /// `tabindex` focusability (mirrors [`tab_index_default_for`]'s namespace gate).
 fn is_hidden_input(dom: &EcsDom, entity: Entity) -> bool {
-    dom.is_html_namespace(entity)
-        && dom.with_tag_name(entity, |t| {
-            t.is_some_and(|s| s.eq_ignore_ascii_case("input"))
-        })
+    dom.matches_element_name(entity, elidex_ecs::ElementNameQuery::Html("input"))
         && dom.with_attribute(entity, "type", |v| {
             v.and_then(elidex_plugin::DomString::as_scalar)
                 .is_some_and(|s| s.eq_ignore_ascii_case("hidden"))

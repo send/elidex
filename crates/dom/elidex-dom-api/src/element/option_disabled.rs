@@ -22,12 +22,12 @@ pub fn is_option_disabled(dom: &EcsDom, entity: Entity) -> bool {
             break;
         }
         if dom.is_html_namespace(ancestor) {
-            let decision = dom.with_tag_name(ancestor, |tag| match tag {
-                Some("select" | "hr" | "datalist" | "option") => Some(false),
-                Some("optgroup") => Some(dom.has_attribute(ancestor, "disabled")),
+            let decision = dom.with_element_name(ancestor, |_, tag| match tag {
+                "select" | "hr" | "datalist" | "option" => Some(false),
+                "optgroup" => Some(dom.has_attribute(ancestor, "disabled")),
                 _ => None,
             });
-            if let Some(disabled) = decision {
+            if let Some(Some(disabled)) = decision {
                 return disabled;
             }
         }

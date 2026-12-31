@@ -158,13 +158,13 @@ impl Cursor {
         if !dom.is_html_namespace(node) {
             return (false, true);
         }
-        dom.with_tag_name(node, |tag| match tag {
-            Some("option") => {
+        dom.with_element_name(node, |_, tag| match tag {
+            "option" => {
                 let matched = !selected_only || self.selected(node, dom);
                 (matched, !self.select)
             }
-            Some("select" | "hr" | "datalist" | "selectedcontent") => (false, !self.select),
-            Some("optgroup") if self.select => {
+            "select" | "hr" | "datalist" | "selectedcontent" => (false, !self.select),
+            "optgroup" if self.select => {
                 let enter = self.group.is_none();
                 if enter {
                     self.group = Some(node);
@@ -173,6 +173,7 @@ impl Cursor {
             }
             _ => (false, true),
         })
+        .unwrap_or((false, true))
     }
 
     // Preserve the current attribute-based approximation (#11-select-value-split-sot).

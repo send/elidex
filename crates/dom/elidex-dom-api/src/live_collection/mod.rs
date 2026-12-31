@@ -7,7 +7,7 @@
 mod cursor;
 
 use cursor::Cursor;
-use elidex_ecs::{Attributes, EcsDom, ElementNameQuery, Entity, TagType};
+use elidex_ecs::{Attributes, EcsDom, ElementNameQuery, Entity};
 use elidex_plugin::DomString;
 
 // ---------------------------------------------------------------------------
@@ -445,10 +445,8 @@ fn matches_filter(entity: Entity, filter: &CollectionFilter, dom: &EcsDom) -> bo
             // insensitively for HTML documents") and the pre-hoist VM
             // walker's behaviour. The constructor still lowercases
             // `tag`, so only the element side needs the CI compare.
-            match dom.world().get::<&TagType>(entity) {
-                Ok(tt) => tt.0.eq_ignore_ascii_case(tag),
-                Err(_) => false,
-            }
+            dom.with_element_name(entity, |_, name| name.eq_ignore_ascii_case(tag))
+                .unwrap_or(false)
         }
         CollectionFilter::ByClassNames(names) => {
             // WHATWG §4.2.6.2 "descendant elements" — non-Element entities

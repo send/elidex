@@ -3,7 +3,7 @@
 //! plus node info accessors (tagName, nodeName, nodeType, nodeValue,
 //! childElementCount, hasChildNodes).
 
-use elidex_ecs::{CommentData, DocTypeData, EcsDom, Entity, NodeKind, TagType, TextContent};
+use elidex_ecs::{CommentData, DocTypeData, EcsDom, Entity, NodeKind, TextContent};
 use elidex_plugin::JsValue;
 use elidex_script_session::{ComponentKind, DomApiError, DomApiHandler, SessionCore};
 
@@ -312,11 +312,7 @@ impl DomApiHandler for GetTagName {
         _session: &mut SessionCore,
         dom: &mut EcsDom,
     ) -> Result<JsValue, DomApiError> {
-        if let Ok(tag) = dom.world().get::<&TagType>(this) {
-            Ok(JsValue::String(tag.0.to_ascii_uppercase().into()))
-        } else {
-            Ok(JsValue::Null)
-        }
+        Ok(element_node_name(dom, this).map_or(JsValue::Null, |name| JsValue::String(name.into())))
     }
 }
 
@@ -326,6 +322,16 @@ impl DomApiHandler for GetTagName {
 
 /// `node.nodeName` getter — returns the appropriate name per WHATWG DOM §4.4.
 pub struct GetNodeName;
+
+fn element_node_name(dom: &EcsDom, node: Entity) -> Option<String> {
+    dom.with_element_name(node, |ns, name| {
+        if ns == elidex_ecs::Namespace::Html {
+            name.to_ascii_uppercase()
+        } else {
+            name.to_owned()
+        }
+    })
+}
 
 impl DomApiHandler for GetNodeName {
     fn method_name(&self) -> &str {
@@ -341,13 +347,7 @@ impl DomApiHandler for GetNodeName {
     ) -> Result<JsValue, DomApiError> {
         let kind = dom.node_kind(this);
         let name = match kind {
-            Some(NodeKind::Element) => {
-                if let Ok(tag) = dom.world().get::<&TagType>(this) {
-                    tag.0.to_ascii_uppercase()
-                } else {
-                    String::new()
-                }
-            }
+            Some(NodeKind::Element) => element_node_name(dom, this).unwrap_or_default(),
             Some(NodeKind::Text) => "#text".to_string(),
             Some(NodeKind::Document) => "#document".to_string(),
             Some(NodeKind::Comment) => "#comment".to_string(),

@@ -9,7 +9,7 @@
 //! §8.5.9 The XMLSerializer interface
 //! §13.3 Serializing HTML fragments
 
-use elidex_ecs::{Attributes, EcsDom, Entity, TagType, TextContent};
+use elidex_ecs::{Attributes, EcsDom, Entity, TextContent};
 use elidex_plugin::{DomString, JsValue};
 use elidex_script_session::{
     apply_insert_adjacent_html, DomApiError, DomApiHandler, Mutation, SessionCore,
@@ -316,14 +316,17 @@ fn serialize(entry: Entry, dom: &EcsDom, walk: &Walk<'_>) -> Output {
     match entry {
         Entry::Node(node) => emit_node(node, dom, &mut out.html, false, walk, &mut pending),
         Entry::Contents(node) => {
-            let tag = dom.world().get::<&TagType>(node).ok();
-            if tag
-                .as_ref()
-                .is_some_and(|tag| walk.serializes_as_void(dom, node, &tag.0))
-            {
+            let (void, literal) = dom
+                .with_element_name(node, |_, tag| {
+                    (
+                        walk.serializes_as_void(dom, node, tag),
+                        text_children_literal(dom, node, tag),
+                    )
+                })
+                .unwrap_or_default();
+            if void {
                 return out;
             }
-            let literal = tag.is_some_and(|tag| text_children_literal(dom, node, &tag.0));
             schedule_contents(node, dom, &mut out.html, literal, walk.opts, &mut pending);
         }
     }
@@ -343,11 +346,11 @@ fn serialize(entry: Entry, dom: &EcsDom, walk: &Walk<'_>) -> Output {
                 emit_node(next, dom, &mut out.html, literal, walk, &mut pending);
             }
             Action::EndElement(node) => {
-                if let Ok(tag) = dom.world().get::<&TagType>(node) {
+                dom.with_element_name(node, |_, tag| {
                     out.html.extend("</".encode_utf16());
-                    out.html.extend(tag.0.encode_utf16());
+                    out.html.extend(tag.encode_utf16());
                     out.html.push(u16::from(b'>'));
-                }
+                });
             }
             Action::EndTemplate => out.html.extend("</template>".encode_utf16()),
         }
@@ -510,54 +513,58 @@ fn emit_node(
         html.push(u16::from(b'>'));
         return;
     }
-    if let Ok(tag) = dom.world().get::<&TagType>(entity) {
-        html.push(u16::from(b'<'));
-        html.extend(tag.0.encode_utf16());
-        // HTML §13.3 "Serializing HTML fragments": if the node's *is
-        // value* is non-null and the element has no `is` attribute in
-        // its attribute list, append ` is="..."` (the spec places this
-        // BEFORE the attribute loop) — this is what lets a customized
-        // built-in created via `createElement(tag, {is})` (which sets
-        // NO `is` attribute per DOM §4.5) survive a serialize→parse
-        // round-trip.  The sparse `CustomElementState` probe runs
-        // first so the overwhelmingly common no-CE element pays one
-        // failed lookup; the membership check is the spec condition
-        // (`has_attribute`), independent of emission filtering.
-        // Use the same attribute escaping for the synthetic is value
-        // and for the attributes in the element's list.
-        if let Ok(ce) = dom
-            .world()
-            .get::<&elidex_custom_elements::CustomElementState>(entity)
-        {
-            if let Some(is_value) = ce.is_value() {
-                if !dom.has_attribute(entity, "is") {
-                    html.extend(" is=\"".encode_utf16());
-                    walk.push_attribute_value(html, is_value.units());
+    if dom
+        .with_element_name(entity, |_, tag| {
+            html.push(u16::from(b'<'));
+            html.extend(tag.encode_utf16());
+            // HTML §13.3 "Serializing HTML fragments": if the node's *is
+            // value* is non-null and the element has no `is` attribute in
+            // its attribute list, append ` is="..."` (the spec places this
+            // BEFORE the attribute loop) — this is what lets a customized
+            // built-in created via `createElement(tag, {is})` (which sets
+            // NO `is` attribute per DOM §4.5) survive a serialize→parse
+            // round-trip.  The sparse `CustomElementState` probe runs
+            // first so the overwhelmingly common no-CE element pays one
+            // failed lookup; the membership check is the spec condition
+            // (`has_attribute`), independent of emission filtering.
+            // Use the same attribute escaping for the synthetic is value
+            // and for the attributes in the element's list.
+            if let Ok(ce) = dom
+                .world()
+                .get::<&elidex_custom_elements::CustomElementState>(entity)
+            {
+                if let Some(is_value) = ce.is_value() {
+                    if !dom.has_attribute(entity, "is") {
+                        html.extend(" is=\"".encode_utf16());
+                        walk.push_attribute_value(html, is_value.units());
+                        html.push(u16::from(b'"'));
+                    }
+                }
+            }
+            if let Ok(attrs) = dom.world().get::<&Attributes>(entity) {
+                let mut sorted: Vec<_> = attrs.iter().collect();
+                sorted.sort_by(|(a, _), (b, _)| name_code_points(a).cmp(name_code_points(b)));
+                for (name, value) in sorted {
+                    if !is_safe_attr_name(name) {
+                        continue;
+                    }
+                    html.push(u16::from(b' '));
+                    html.extend(name.units());
+                    html.extend("=\"".encode_utf16());
+                    walk.push_attribute_value(html, value.units());
                     html.push(u16::from(b'"'));
                 }
             }
-        }
-        if let Ok(attrs) = dom.world().get::<&Attributes>(entity) {
-            let mut sorted: Vec<_> = attrs.iter().collect();
-            sorted.sort_by(|(a, _), (b, _)| name_code_points(a).cmp(name_code_points(b)));
-            for (name, value) in sorted {
-                if !is_safe_attr_name(name) {
-                    continue;
-                }
-                html.push(u16::from(b' '));
-                html.extend(name.units());
-                html.extend("=\"".encode_utf16());
-                walk.push_attribute_value(html, value.units());
-                html.push(u16::from(b'"'));
+            html.push(u16::from(b'>'));
+            if walk.serializes_as_void(dom, entity, tag) {
+                return;
             }
-        }
-        html.push(u16::from(b'>'));
-        if walk.serializes_as_void(dom, entity, &tag.0) {
-            return;
-        }
-        let literal = text_children_literal(dom, entity, &tag.0);
-        pending.push(Action::EndElement(entity));
-        schedule_contents(entity, dom, html, literal, walk.opts, pending);
+            let literal = text_children_literal(dom, entity, tag);
+            pending.push(Action::EndElement(entity));
+            schedule_contents(entity, dom, html, literal, walk.opts, pending);
+        })
+        .is_some()
+    {
         return;
     }
     schedule_children(entity, dom, false, pending);
