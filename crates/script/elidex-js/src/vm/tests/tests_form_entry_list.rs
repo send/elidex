@@ -85,16 +85,15 @@ fn a_submitter_is_a_submit_button_of_the_form() {
 
 #[test]
 fn the_constructor_converts_both_arguments_first() {
+    // An `svg` element and a `form` element of its namespace.
+    let markup = format!("{FORM}<svg id=svg><form id=drawn></form></svg>");
     let out = run(
-        FORM,
-        &[
-            "var svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); \
-           [[null], [document.createElement('div')], [{}], [1], \
-            [document.createElementNS('http://www.w3.org/2000/svg', 'form')], \
+        &markup,
+        &["var svg = $('svg'); \
+           [[null], [document.createElement('div')], [{}], [1], [$('drawn')], \
             [undefined, {}], [undefined, svg], [f, svg], [f, document], [f, 'x']] \
            .map(function(args) { return thrown(function() { \
-               new FormData(args[0], args[1]); }); }).join()",
-        ],
+               new FormData(args[0], args[1]); }); }).join()"],
     );
     assert_eq!(out, ["TypeError"; 10].join(","));
 }
