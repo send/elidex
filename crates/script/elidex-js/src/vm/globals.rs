@@ -356,9 +356,7 @@ impl VmInner {
             // T2d interactive prototypes (slot
             // `#11-tags-T2d-interactive`).  7 prototypes routed across
             // 7 dispatch arms (no shared prototypes).  Each chains to
-            // `HTMLElement.prototype` via the existing parent.  Order
-            // matches the dispatch chain extension in
-            // `tag_specific_t2d_prototype`.
+            // `HTMLElement.prototype` via the existing parent.
             self.register_html_dialog_prototype();
             self.register_html_details_prototype();
             self.register_html_template_prototype();

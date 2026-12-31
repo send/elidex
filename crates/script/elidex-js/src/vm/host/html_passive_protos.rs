@@ -53,8 +53,10 @@ impl VmInner {
         self.html_dlist_prototype = Some(self.alloc_html_subclass_prototype(parent));
         self.html_menu_prototype = Some(self.alloc_html_subclass_prototype(parent));
         self.html_picture_prototype = Some(self.alloc_html_subclass_prototype(parent));
-        // HTML §3.2.2: the interface of a name that HTML does not know.  It
-        // has no members either.
+        // HTML §3.2.2, the element interface of a name: step 1 (`applet`
+        // and seven more) and step 7 (a name that no step before it takes; a
+        // valid custom element name is taken by step 6).  It has no members
+        // either.
         self.html_unknown_element_prototype = Some(self.alloc_html_subclass_prototype(parent));
 
         // WHATWG HTML §8.1.8.2: `<body>` delegates the WindowEventHandlers
