@@ -134,7 +134,7 @@ fn the_load_of_a_frame_uses_the_network_of_the_frame() {
         } else {
             assert_eq!(sent_requests(&network), [format!("GET {target}")]);
         }
-        state.iframes.destroy_all();
+        state.iframes.destroy_all(&mut state.pipeline.dom);
     }
 }
 
@@ -245,7 +245,7 @@ fn check_failed_start(failure: StartFailure) {
     assert_eq!(entry.navigable.as_ref(), Some(&id));
     assert!(matches!(entry.handle, IframeHandle::OutOfProcess(_)));
     assert_eq!(sent_requests(&network), [format!("GET {next}")]);
-    state.iframes.destroy_all();
+    state.iframes.destroy_all(&mut state.pipeline.dom);
     assert!(state.iframes.is_empty());
 }
 

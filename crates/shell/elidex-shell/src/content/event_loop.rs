@@ -41,7 +41,7 @@ pub(super) fn run_event_loop(state: &mut ContentState) {
     // document then ends without events, by HTML §7.3.1.6 *Navigable destruction*:
     // the user agent may destroy a top-level traversable at any time.
     if !state.pipeline.is_destroyed() {
-        state.iframes.destroy_all();
+        state.iframes.destroy_all(&mut state.pipeline.dom);
         state.pipeline.destroy();
     }
 }

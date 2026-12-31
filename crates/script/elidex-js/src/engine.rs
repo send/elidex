@@ -129,13 +129,8 @@ impl ElidexJsEngine {
     }
 
     /// Queue the element task on the same VM that receives child messages.
-    pub fn queue_frame_load(
-        &mut self,
-        dom: &elidex_ecs::EcsDom,
-        element: Entity,
-        registration: std::sync::Weak<()>,
-    ) {
-        let task = elidex_script_element::loading::FrameLoad::new(dom, element, registration);
+    pub fn queue_frame_load(&mut self, dom: &elidex_ecs::EcsDom, element: Entity) {
+        let task = elidex_script_element::loading::FrameLoad::new(dom, element);
         self.vm.inner.queue_frame_load(task);
     }
 

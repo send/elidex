@@ -132,14 +132,10 @@ pub struct FrameLoad {
 
 impl FrameLoad {
     #[must_use]
-    pub fn new(
-        dom: &elidex_ecs::EcsDom,
-        element: Entity,
-        registration: std::sync::Weak<()>,
-    ) -> Self {
+    pub fn new(dom: &elidex_ecs::EcsDom, element: Entity) -> Self {
         Self {
             element,
-            registration,
+            registration: dom.iframe_registration_lifetime(element),
             connection: dom.iframe_connection_lifetime(element),
         }
     }

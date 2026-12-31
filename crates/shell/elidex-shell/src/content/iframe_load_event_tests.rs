@@ -145,7 +145,7 @@ fn a_frame_thread_document_loads_after_its_initial_scripts() {
         turn(&mut state);
     }
     assert_eq!(log(&state), "message;load;");
-    state.iframes.destroy_all();
+    state.iframes.destroy_all(&mut state.pipeline.dom);
 }
 
 #[test]
@@ -310,7 +310,7 @@ fn shutting_down_the_frames_empties_the_queue() {
     append(&mut state, "srcdoc = '<p>x</p>'");
     iframe::run_frame_turns(&mut state);
     assert!(state.iframes.has_finished_documents());
-    state.iframes.destroy_all();
+    state.iframes.destroy_all(&mut state.pipeline.dom);
     assert!(!state.iframes.has_finished_documents());
 }
 
@@ -461,7 +461,7 @@ fn a_child_message_precedes_its_load_even_when_the_parent_posts_during_parsing_c
             "child;self;load;"
         };
         assert_eq!(log(&state), expected);
-        state.iframes.destroy_all();
+        state.iframes.destroy_all(&mut state.pipeline.dom);
     }
 }
 

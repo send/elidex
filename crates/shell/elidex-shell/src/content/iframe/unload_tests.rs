@@ -89,7 +89,7 @@ pub(super) fn stub_frame(
         loaded_src: None,
         loaded_srcdoc: None,
     };
-    drop(state.iframes.remove(element));
+    drop(state.iframes.remove(element, &mut state.pipeline.dom));
     state
         .iframes
         .insert(element, entry, true, &mut state.pipeline);
@@ -594,8 +594,10 @@ fn a_busy_frame_thread_is_asked_after_its_initial_scripts() {
         top: parent,
         send: Arc::new(move |message| posts.lock().unwrap().push(message.data)),
     };
-    drop(state.iframes.remove(element));
-    state.iframes.activate(element, entry, true, routes);
+    drop(state.iframes.remove(element, &mut state.pipeline.dom));
+    state
+        .iframes
+        .activate(element, entry, true, routes, &mut state.pipeline.dom);
 
     let next = server.join("next").unwrap();
     send(&mut state, BrowserToContent::Navigate(next.clone()));
