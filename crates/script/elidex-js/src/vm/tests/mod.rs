@@ -163,6 +163,7 @@ mod tests_history;
 mod tests_history_events;
 mod tests_host_object;
 mod tests_html_button_proto;
+mod tests_html_element_interface;
 mod tests_html_element_proto;
 mod tests_html_fieldset_proto;
 mod tests_html_form_minor_protos;

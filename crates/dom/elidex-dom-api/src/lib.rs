@@ -31,6 +31,7 @@ pub mod dialog;
 pub mod document;
 pub mod document_environment;
 pub mod element;
+pub mod element_interface;
 pub mod focus;
 pub mod live_collection;
 pub mod location_url;
@@ -112,6 +113,7 @@ pub use element::{
     ScrollIntoView, SerializeOptions, SetAttribute, SetClassName, SetId, SetInnerHtml,
     ToggleAttribute,
 };
+pub use element_interface::{html_element_interface, HtmlElementInterface};
 pub use live_collection::{CollectionFilter, CollectionKind, LiveCollection};
 pub use node_methods::{
     CloneNode, ClonedFrom, CompareDocumentPosition, Contains, GetRootNode, GetTextContentNodeKind,

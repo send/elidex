@@ -134,6 +134,7 @@ fn unpublished(vm: &Vm) -> Vec<(&'static str, Option<ObjectId>)> {
         "HTMLTimeElement" html_time_prototype,
         "HTMLTitleElement" html_title_prototype,
         "HTMLUListElement" html_ulist_prototype,
+        "HTMLUnknownElement" html_unknown_element_prototype,
     }
 }
 

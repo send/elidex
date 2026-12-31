@@ -565,6 +565,8 @@ impl Vm {
                 #[cfg(feature = "engine")]
                 html_picture_prototype: None,
                 #[cfg(feature = "engine")]
+                html_unknown_element_prototype: None,
+                #[cfg(feature = "engine")]
                 html_data_prototype: None,
                 #[cfg(feature = "engine")]
                 html_time_prototype: None,

@@ -1613,6 +1613,9 @@ HTMLTitleElement.prototype 2 class string absent
 HTMLUListElement.prototype 0 parent HTMLElement.prototype
 HTMLUListElement.prototype 1 length absent
 HTMLUListElement.prototype 2 class string absent
+HTMLUnknownElement.prototype 0 parent HTMLElement.prototype
+HTMLUnknownElement.prototype 1 length absent
+HTMLUnknownElement.prototype 2 class string absent
 HashChangeEvent .name --C string "HashChangeEvent"
 HashChangeEvent .prototype --- HashChangeEvent.prototype
 HashChangeEvent 0 parent Function.prototype
