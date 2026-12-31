@@ -685,6 +685,27 @@ fn element_scroll_offsets_posted_change_repaints_the_second_row() {
 }
 
 #[test]
+fn reading_another_documents_text_or_width_keeps_the_current_pages_color_fresh() {
+    let _off = check_off();
+    for read in [
+        "if (getComputedStyle(other.documentElement).width !== '') throw 'width';",
+        "if (other.documentElement.innerText !== 'kept') throw 'text';",
+    ] {
+        let mut p = page_of("<div id=x>kept</div>");
+        eval(
+            &mut p,
+            &format!(
+                "const x = document.getElementById('x');
+                 const other = document.cloneNode(true);
+                 x.style.color = 'blue';
+                 {read}
+                 if (getComputedStyle(x).color !== 'rgb(0, 0, 255)') throw 'stale color';"
+            ),
+        );
+    }
+}
+
+#[test]
 fn element_scroll_offsets_inactive_document_does_not_commit_a_temporary_shrink() {
     let _off = check_off();
     // Known gap (#11-forced-style-layout-flush-on-script-read): a parent
@@ -692,8 +713,6 @@ fn element_scroll_offsets_inactive_document_does_not_commit_a_temporary_shrink()
     // This reader can only leave its last published boxes in place. The VM
     // still exposes null for contentDocument, so use a clone for isolation.
     for read in [
-        "if (getComputedStyle(other.documentElement).width !== '') throw 'width';",
-        "if (other.documentElement.innerText !== 'kept') throw 'text';",
         "if (other.documentElement.scrollTop !== 0) throw 'clone';",
         "other.documentElement.scrollLeft = 3;",
         "node.scrollTop = {valueOf(){other.adoptNode(node);return 1}};",

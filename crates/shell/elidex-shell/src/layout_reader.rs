@@ -22,11 +22,6 @@ impl std::fmt::Debug for ScreenRead {
 
 impl ScreenRead {
     fn update_layout(&mut self, dom: &mut EcsDom, target: Entity) -> Result<(), DomApiError> {
-        // A read in another document must not commit an intermediate
-        // layout here: it could clamp an unrelated scroller permanently.
-        if dom.node_document(target) != Some(self.screen.document) {
-            return Ok(());
-        }
         // The reader can outlive the call that bound it to the VM.
         let entry = elidex_layout::LayoutEntry::capture();
         self.screen.base =
@@ -41,7 +36,7 @@ impl ScreenRead {
         capture_before_change(dom, self.screen.document);
         let kept = current || self.run_pass(dom, FrameDuties::Open, entry) == LayoutRun::Kept;
         #[cfg(not(test))]
-        let _ = kept;
+        let _ = (target, kept);
         #[cfg(test)]
         if kept && screen::check::enabled() {
             let document = self.screen.document;
@@ -127,6 +122,11 @@ impl elidex_script_session::LayoutReader for ScreenRead {
     }
 
     fn ensure_layout(&mut self, dom: &mut EcsDom, target: Entity) -> Result<(), DomApiError> {
+        // A read in another document must not commit an intermediate
+        // layout here: it could clamp an unrelated scroller permanently.
+        if dom.node_document(target) != Some(self.screen.document) {
+            return Ok(());
+        }
         self.update_layout(dom, target)
     }
 
