@@ -73,6 +73,18 @@ impl DeclarativeBinding {
         Ok(())
     }
 
+    /// `++` or `--` (ECMA-262 §13.4.2.1 to §13.4.5.1) of a writable Number, which runs
+    /// no script: the old value and the new one.  Otherwise `None`, and nothing is done.
+    #[inline]
+    pub(super) fn step_number(&mut self, increment: bool) -> Option<(f64, f64)> {
+        let Ok(JsValue::Number(old)) = self.get_value() else {
+            return None;
+        };
+        let new = if increment { old + 1.0 } else { old - 1.0 };
+        self.set_mutable(JsValue::Number(new)).ok()?;
+        Some((old, new))
+    }
+
     /// InitializeBinding (ECMA-262 §9.1.1.1.4).
     pub(super) fn initialize(&mut self, value: JsValue) {
         debug_assert!(self.value.is_none(), "a declaration runs once");

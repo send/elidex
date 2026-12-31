@@ -238,6 +238,11 @@ impl VmInner {
         position: u16,
         increment: bool,
     ) -> Result<(JsValue, JsValue), VmError> {
+        if let Some(ModuleSlot::Own(binding)) = self.modules.slot_mut(module, position) {
+            if let Some((old, new)) = binding.step_number(increment) {
+                return Ok((JsValue::Number(old), JsValue::Number(new)));
+            }
+        }
         let value = self.get_module_var(module, position)?;
         let (old, new) = self.update_numeric(value, increment)?;
         self.set_module_var(module, position, new)?;

@@ -98,6 +98,10 @@ fn an_update_writes_the_step_from_the_value_that_it_read() {
             "v,TypeError,object",
         ),
         (
+            "const c = 1; try { c++ } catch (e) { log(e.name) } log(c)",
+            "TypeError,1",
+        ),
+        (
             "const e = {}; const x = { valueOf() { throw e } }; \
              try { x-- } catch (thrown) { log(thrown === e) }",
             "true",
@@ -117,6 +121,14 @@ fn an_update_writes_the_step_from_the_value_that_it_read() {
         ),
     ];
     assert_eq!(run(&sources, "b"), "v,TypeError,object");
+    let sources = [
+        ("a", "export let v = 1"),
+        (
+            "b",
+            "import { v } from 'a'; try { v-- } catch (e) { log(e.name) } log(v)",
+        ),
+    ];
+    assert_eq!(run(&sources, "b"), "TypeError,1");
 }
 
 /// E4.
