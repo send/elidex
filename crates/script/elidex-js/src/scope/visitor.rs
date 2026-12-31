@@ -875,61 +875,68 @@ fn has_non_simple_params(prog: &Program, params: &[Param]) -> bool {
         .any(|p| p.rest || p.default.is_some() || !p.is_simple_identifier(&prog.patterns))
 }
 
-/// Visit a pattern for binding registration.
+/// What is left of a pattern, for [`visit_pattern_binding`].
+enum PatternPart {
+    Pattern(NodeId<Pattern>),
+    /// A default value or a computed key.
+    Expr(NodeId<Expr>),
+}
+
+/// Declare the names of a pattern and visit its expressions, in source order.
+///
+/// It is a loop, so it declares every name of the pattern, whatever the nesting:
+/// the positions and the exports of a module's names need them all.
 fn visit_pattern_binding(
     prog: &Program,
     state: &mut ScopeState,
     pat_id: NodeId<Pattern>,
     kind: BindingKind,
 ) {
-    // S4: depth guard for recursive pattern visiting
-    if !state.enter_recursion() {
-        return;
-    }
-
-    let pat = prog.patterns.get(pat_id);
-    match &pat.kind {
-        PatternKind::Error => {}
-        PatternKind::Identifier(name) => {
-            if kind == BindingKind::Var {
-                state.declare_var(prog, *name, pat.span);
-            } else {
-                let scope = state.current_scope();
-                state.add_binding(prog, scope, *name, kind, pat.span, false);
-            }
-        }
-        PatternKind::Assign { left, right } => {
-            let left = *left;
-            let right = *right;
-            visit_pattern_binding(prog, state, left, kind);
-            visit_expr(prog, state, right);
-        }
-        PatternKind::Array { elements, rest } => {
-            for ae in elements.iter().flatten() {
-                visit_pattern_binding(prog, state, ae.pattern, kind);
-                if let Some(d) = ae.default {
-                    visit_expr(prog, state, d);
+    let mut todo = Vec::new();
+    let mut next = Some(PatternPart::Pattern(pat_id));
+    while let Some(part) = next {
+        // The parts of a pattern are put on the stack from the last.
+        let added = todo.len();
+        match part {
+            PatternPart::Expr(e) => visit_expr(prog, state, e),
+            PatternPart::Pattern(id) => {
+                let pat = prog.patterns.get(id);
+                match &pat.kind {
+                    PatternKind::Error => {}
+                    PatternKind::Identifier(name) => {
+                        if kind == BindingKind::Var {
+                            state.declare_var(prog, *name, pat.span);
+                        } else {
+                            let scope = state.current_scope();
+                            state.add_binding(prog, scope, *name, kind, pat.span, false);
+                        }
+                    }
+                    PatternKind::Assign { left, right } => {
+                        todo.push(PatternPart::Pattern(*left));
+                        todo.push(PatternPart::Expr(*right));
+                    }
+                    PatternKind::Array { elements, rest } => {
+                        for element in elements.iter().flatten() {
+                            todo.push(PatternPart::Pattern(element.pattern));
+                            todo.extend(element.default.map(PatternPart::Expr));
+                        }
+                        todo.extend(rest.map(PatternPart::Pattern));
+                    }
+                    PatternKind::Object { properties, rest } => {
+                        for prop in properties {
+                            if let PropertyKey::Computed(key) = &prop.key {
+                                todo.push(PatternPart::Expr(*key));
+                            }
+                            todo.push(PatternPart::Pattern(prop.value));
+                        }
+                        todo.extend(rest.map(PatternPart::Pattern));
+                    }
                 }
             }
-            if let Some(r) = rest {
-                visit_pattern_binding(prog, state, *r, kind);
-            }
         }
-        PatternKind::Object { properties, rest } => {
-            for prop in properties {
-                // M2: visit computed key expressions
-                if let PropertyKey::Computed(e) = &prop.key {
-                    visit_expr(prog, state, *e);
-                }
-                visit_pattern_binding(prog, state, prop.value, kind);
-            }
-            if let Some(r) = rest {
-                visit_pattern_binding(prog, state, *r, kind);
-            }
-        }
+        todo[added..].reverse();
+        next = todo.pop();
     }
-
-    state.leave_recursion();
 }
 
 /// A2: Register all declared names from `export const/let/var/function/class` as exported.
