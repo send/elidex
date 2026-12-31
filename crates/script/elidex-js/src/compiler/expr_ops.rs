@@ -124,8 +124,8 @@ pub(super) fn compile_unary_expr(
 /// parentheses and optional chains; an operand that is not a Reference is
 /// evaluated and the result is `true`.
 ///
-/// Defect against §13.5.1.1: `delete (x)` and `delete o.#x` are early errors,
-/// but the parser accepts them and the result here is `true`.
+/// Defect against §13.5.1.1: `delete (x)` is an early error, but the parser
+/// accepts it and the result here is `true`.
 fn compile_delete(
     fc: &mut FunctionCompiler,
     prog: &Program,

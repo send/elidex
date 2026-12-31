@@ -90,6 +90,83 @@ fn new_expression() {
     }
 }
 
+/// The shape of the expression statement in `function f(){ src }`, without spans
+/// and parentheses.
+fn shape(src: &str) -> String {
+    let out = parse_script(&format!("function f(){{ {src} }}"));
+    assert!(out.errors.is_empty(), "{src}: {:?}", out.errors);
+    let prog = out.program;
+    let StmtKind::FunctionDeclaration(function) = &prog.stmts.get(prog.body[0]).kind else {
+        panic!("Expected function declaration");
+    };
+    let StmtKind::Expression(expr) = prog.stmts.get(function.body[0]).kind else {
+        panic!("Expected expression statement");
+    };
+    expr_shape(&prog, expr)
+}
+
+fn expr_shape(prog: &Program, id: NodeId<Expr>) -> String {
+    let args = |arguments: &[Argument]| {
+        arguments
+            .iter()
+            .map(|argument| match argument {
+                Argument::Expression(e) => expr_shape(prog, *e),
+                Argument::Spread(e) => format!("...{}", expr_shape(prog, *e)),
+            })
+            .collect::<Vec<_>>()
+            .join(",")
+    };
+    match &prog.exprs.get(id).kind {
+        ExprKind::Paren(inner) => expr_shape(prog, *inner),
+        ExprKind::Identifier(name) => r(prog, *name),
+        ExprKind::MetaProperty(MetaPropertyKind::NewTarget) => "new.target".into(),
+        ExprKind::New { callee, arguments } => {
+            format!("New({};{})", expr_shape(prog, *callee), args(arguments))
+        }
+        ExprKind::Call { callee, arguments } => {
+            format!("Call({};{})", expr_shape(prog, *callee), args(arguments))
+        }
+        ExprKind::Member {
+            object,
+            property: MemberProp::Identifier(name),
+            ..
+        } => format!("Dot({};{})", expr_shape(prog, *object), r(prog, *name)),
+        ExprKind::Member {
+            object,
+            property: MemberProp::Expression(property),
+            ..
+        } => format!(
+            "Index({};{})",
+            expr_shape(prog, *object),
+            expr_shape(prog, *property)
+        ),
+        ExprKind::TaggedTemplate { tag, .. } => format!("Tag({})", expr_shape(prog, *tag)),
+        other => panic!("unexpected expression: {other:?}"),
+    }
+}
+
+/// ECMA-262 §13.3: a suffix after `new MemberExpression Arguments` belongs to
+/// that `new`, so it is part of the operand of an enclosing `new`.
+#[test]
+fn suffix_after_nested_new() {
+    for (source, grouped) in [
+        ("new new F().x", "new ((new F()).x)"),
+        ("new new F().x()", "new ((new F()).x)()"),
+        ("new new F()[x](y)", "new ((new F())[x])(y)"),
+        ("new new F()`t`()", "new ((new F())`t`)()"),
+        ("new new new F().x().y()", "new ((new ((new F()).x)()).y)()"),
+        ("new new.target.a()", "new (new.target.a)()"),
+        // No suffix between the two argument lists.
+        ("new new F", "new (new F)"),
+        ("new new F()", "new (new F())"),
+        ("new new F()()", "new (new F())()"),
+        ("new new F()().x", "(new (new F())()).x"),
+        ("new new F.x()()", "new (new F.x())()"),
+    ] {
+        assert_eq!(shape(source), shape(grouped), "{source}");
+    }
+}
+
 #[test]
 fn optional_chain() {
     let (prog, e) = parse_expr("a?.b");

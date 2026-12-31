@@ -37,7 +37,7 @@ impl Parser<'_> {
     }
 
     /// Apply suffix operators (member, call, optional chain, tagged template).
-    /// When `allow_call` is false, `LParen` and templates are not consumed (for `new` callee).
+    /// When `allow_call` is false, calls and optional chains are not consumed (for `new` callee).
     // Single match dispatcher over token/AST variants.
     pub(crate) fn parse_suffix_loop(
         &mut self,
@@ -561,7 +561,10 @@ impl Parser<'_> {
 
         // new Expr(args) — parse callee at member level (no call)
         let callee = if matches!(self.at(), TokenKind::Keyword(Keyword::New)) {
-            self.parse_new_expression()
+            // §13.3: `new MemberExpression Arguments` is itself a MemberExpression,
+            // so member and template suffixes belong to the inner `new`.
+            let inner = self.parse_new_expression();
+            self.parse_suffix_loop(inner, false)
         } else {
             self.parse_member_expression()
         };

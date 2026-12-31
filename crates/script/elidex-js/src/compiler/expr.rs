@@ -404,9 +404,7 @@ pub fn compile_expr(
 /// [`compile_property_key`] returns as a constant.
 pub(super) fn constant_key(key: &PropertyKey) -> Option<Atom> {
     match key {
-        PropertyKey::Identifier(name)
-        | PropertyKey::PrivateIdentifier(name)
-        | PropertyKey::Literal(Literal::String(name)) => Some(*name),
+        PropertyKey::Identifier(name) | PropertyKey::Literal(Literal::String(name)) => Some(*name),
         _ => None,
     }
 }
