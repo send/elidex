@@ -159,6 +159,25 @@ struct HitTestPass {
     /// The boxes around the current one whose `overflow` clips the point away. They cut only
     /// what they contain (CSS 2 §11.1.1), so nothing is skipped before it has the point.
     missed: Vec<Entity>,
+    /// Matrix before translating each moving scrollport's contents.
+    scrolling: Vec<(Entity, [f64; 6])>,
+}
+
+impl HitTestPass {
+    fn enter_scroll(&mut self, dom: &EcsDom, entity: Entity, outside: [f64; 6]) -> [f64; 6] {
+        let Ok(scroll) = dom.world().get::<&elidex_ecs::ScrollState>(entity) else {
+            return outside;
+        };
+        let offset = scroll.scroll_offset;
+        if offset == Vector::<f32>::ZERO {
+            return outside;
+        }
+        self.scrolling.push((entity, outside));
+        mul_affine(
+            outside,
+            [1., 0., 0., 1., -f64::from(offset.x), -f64::from(offset.y)],
+        )
+    }
 }
 
 /// Walk the subtree of a child, under the matrices of its own column if the box is broken.
@@ -173,6 +192,44 @@ fn hit_test_subtree(
     if elidex_layout_block::helpers::is_text_node(dom, entity) {
         return;
     }
+    // CSS 2 §11.1.1. Leave the same scrollports as painting before
+    // applying the child's own effects, and restore them for its siblings.
+    let mut keep = pass.scrolling.len();
+    if keep != 0 {
+        let position = dom
+            .world()
+            .get::<&ComputedStyle>(entity)
+            .map_or(elidex_plugin::Position::Static, |s| s.position);
+        if matches!(
+            position,
+            elidex_plugin::Position::Absolute | elidex_plugin::Position::Fixed
+        ) {
+            let mut inside = elidex_layout_block::helpers::BoxTree::nodes_inside_containing_box(
+                dom, entity, position,
+            );
+            for &(port, outside) in pass.scrolling.iter().rev() {
+                if !inside.any(|node| node == port) {
+                    break;
+                }
+                ctx.cumulative = outside;
+                keep -= 1;
+            }
+        }
+    }
+    let left = pass.scrolling.split_off(keep);
+    hit_in_columns(dom, entity, query, pass, depth, ctx);
+    pass.scrolling.truncate(keep);
+    pass.scrolling.extend(left);
+}
+
+fn hit_in_columns(
+    dom: &EcsDom,
+    entity: Entity,
+    query: &HitTestQuery,
+    pass: &mut HitTestPass,
+    depth: u32,
+    mut ctx: TransformContext,
+) {
     // The first column can be clipped or singular while a later line is
     // visible. Keep ancestor effects open for the lines and their children.
     let index = dom.inline_pieces(entity);
@@ -355,6 +412,9 @@ fn hit_test_box(
         pass.missed.push(entity);
     }
 
+    if clip.is_some() {
+        child_cumulative = pass.enter_scroll(dom, entity, child_cumulative);
+    }
     let child_ctx = TransformContext {
         cumulative: child_cumulative,
         perspective: transform_box.map_or(Perspective::default(), |(area, style)| {

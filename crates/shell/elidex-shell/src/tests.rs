@@ -52,7 +52,7 @@ fn build_pipeline_interactive_returns_all_fields() {
         "<div id=\"test\">Hello</div>",
         "div { display: block; background-color: red; }",
     );
-    assert!(!result.display_list.is_empty());
+    assert!(result.display_list.iter().any(|item| matches!(item, DisplayItem::SolidRect { color, .. } if *color == elidex_plugin::CssColor::RED)));
     // Document entity should be valid.
     assert!(result.dom.contains(result.document));
 }
@@ -130,7 +130,7 @@ fn event_listener_with_pipeline_interactive() {
         "div { display: block; }",
     );
     // The pipeline should complete without panic.
-    assert!(!result.display_list.is_empty());
+    assert!(result.display_list.iter().any(|item| matches!(item, DisplayItem::SolidRect { color, .. } if *color == elidex_plugin::CssColor::BLUE)));
     assert!(result.dom.contains(result.document));
 
     // Simulate a click dispatch and re-render.
@@ -384,7 +384,7 @@ fn pipeline_interactive_event_with_promise() {
          </script>",
         "div { display: block; }",
     );
-    assert!(!result.display_list.is_empty());
+    assert!(result.display_list.iter().any(|item| matches!(item, DisplayItem::SolidRect { color, .. } if *color == elidex_plugin::CssColor::BLUE)));
 
     // Simulate click dispatch.
     if let Some(btn_entity) = find_by_id(&result, "div", "btn") {

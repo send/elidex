@@ -555,6 +555,19 @@ mod scroll;
 
 struct ScreenContentExtent(Size, [bool; 2]);
 
+/// Axes on which the last screen layout found a user-scrollable element with range.
+#[must_use]
+pub fn element_scroll_axes(dom: &EcsDom) -> [bool; 2] {
+    dom.document_root()
+        .and_then(|doc| {
+            dom.world()
+                .get::<&ScreenContentExtent>(doc)
+                .ok()
+                .map(|extent| extent.1)
+        })
+        .unwrap_or_default()
+}
+
 /// Far edges measured by the last screen layout, before viewport clamping.
 /// The shell and scrolling canvas layers use the same document bounds.
 #[must_use]

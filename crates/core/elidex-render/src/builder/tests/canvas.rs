@@ -75,7 +75,7 @@ fn check_paragraph_group(opacity: &str) {
         list
     };
     let control = paragraph("1");
-    let [DisplayItem::Text { color, glyphs, .. }] = control.0.as_slice() else {
+    let [DisplayItem::Text { color, glyphs, .. }] = super::viewport_items(&control) else {
         panic!("expected only paragraph text in the opaque control");
     };
     assert_eq!(*color, CssColor::RED);
@@ -88,7 +88,7 @@ fn check_paragraph_group(opacity: &str) {
         color,
         glyphs: grouped,
         ..
-    }, DisplayItem::PopOpacity] = list.0.as_slice()
+    }, DisplayItem::PopOpacity] = super::viewport_items(&list)
     else {
         panic!(
             "opacity {opacity}: expected a group around the text, got {} items",
@@ -253,7 +253,7 @@ fn canvas_image_and_color_propagate_together() {
     let canvas = Rect::new(0., 0., 300., 200.);
     assert_eq!(fills(&list), [(canvas, CssColor::RED)]);
     assert!(
-        matches!(list.0.as_slice(), [DisplayItem::SolidRect { .. }, DisplayItem::LinearGradient { painting_area, .. }] if *painting_area == canvas)
+        matches!(list.0.as_slice(), [DisplayItem::SolidRect { .. }, DisplayItem::PushScrollOffset {owner:None,..}, DisplayItem::LinearGradient { painting_area, .. }, DisplayItem::PopScrollOffset, DisplayItem::PushScrollOffset {owner:None,..}, DisplayItem::PopScrollOffset] if *painting_area == canvas)
     );
 }
 
@@ -274,7 +274,7 @@ fn canvas_image_repeats_from_the_root_box_through_the_margin_after_scroll() {
         .padding_box()
         .origin;
     assert!(origin.x > 0.);
-    let [DisplayItem::PushScrollOffset { scroll_offset }, DisplayItem::LinearGradient {
+    let [DisplayItem::PushScrollOffset { scroll_offset, .. }, DisplayItem::LinearGradient {
         painting_area,
         pattern,
         ..
@@ -312,7 +312,7 @@ fn canvas_image_uses_body_resources_and_root_geometry_in_layer_order() {
         .principal_fragment(root)
         .unwrap()
         .content;
-    let [DisplayItem::PushScrollOffset { scroll_offset }, DisplayItem::Image {
+    let [DisplayItem::PushScrollOffset { scroll_offset, .. }, DisplayItem::Image {
         painting_area,
         pattern: url,
         ..
@@ -377,7 +377,7 @@ fn canvas_image_is_confined_to_its_frame() {
     assert_eq!(Some(navigable), dom.iframe_navigable(frame).as_ref());
     assert_eq!(clip, Rect::from_origin_size(offset, size));
     assert!(
-        matches!(inner.0.as_slice(), [DisplayItem::PushOpacity{alpha:0.5},DisplayItem::LinearGradient{painting_area,..},DisplayItem::PopOpacity] if *painting_area == Rect::from_origin_size(Point::ZERO,size))
+        matches!(inner.0.as_slice(), [DisplayItem::PushOpacity{alpha:0.5},DisplayItem::PushScrollOffset{owner:None,..},DisplayItem::LinearGradient{painting_area,..},DisplayItem::PopScrollOffset,DisplayItem::PushScrollOffset{owner:None,..},DisplayItem::PopScrollOffset,DisplayItem::PopOpacity] if *painting_area == Rect::from_origin_size(Point::ZERO,size))
     );
 }
 
@@ -411,7 +411,7 @@ fn inline_opacity_spans_sibling_runs_and_their_decorations() {
     }
     let list = screen(&mut dom, Size::new(300., 200.), Vector::<f32>::ZERO);
     let [DisplayItem::PushOpacity { alpha: 0.75 }, DisplayItem::PushOpacity { alpha: 0.5 }, content @ .., DisplayItem::PopOpacity, DisplayItem::PopOpacity] =
-        list.0.as_slice()
+        super::viewport_items(&list)
     else {
         panic!("{list:?}")
     };
@@ -449,10 +449,10 @@ fn scroll_patch_keeps_root_and_fixed_descendant_in_one_group() {
     );
     let mut list = screen(&mut dom, Size::new(300., 200.), Vector::new(0., 20.));
     let offset = Vector::new(0., 30.);
-    list.update_scroll_offset(offset);
+    list.update_scroll_offset(None, offset);
     let mut stack = Vec::new();
     let mut count = 0;
-    let mut scrolled = false;
+    let mut scrolling = Vec::new();
     for item in &list.0 {
         match item {
             DisplayItem::PushOpacity { alpha } => stack.push(*alpha),
@@ -461,21 +461,32 @@ fn scroll_patch_keeps_root_and_fixed_descendant_in_one_group() {
             }
             DisplayItem::PushClip { .. } => stack.push(-1.),
             DisplayItem::PopClip => assert_eq!(stack.pop(), Some(-1.)),
-            DisplayItem::PushScrollOffset { scroll_offset } => {
-                assert_eq!(*scroll_offset, offset);
-                scrolled = true;
+            DisplayItem::PushScrollOffset {
+                owner,
+                scroll_offset,
+            } => {
+                let expected = if owner.is_some() {
+                    assert_eq!(*owner, Some(container));
+                    Vector::<f32>::ZERO
+                } else {
+                    offset
+                };
+                assert_eq!(*scroll_offset, expected);
+                scrolling.push(*owner);
             }
-            DisplayItem::PopScrollOffset => scrolled = false,
+            DisplayItem::PopScrollOffset => {
+                scrolling.pop().unwrap();
+            }
             DisplayItem::SolidRect { color, .. } => {
                 match count {
                     0 => assert_eq!(stack, [0.5]),
                     1 => {
-                        assert!(scrolled);
+                        assert_eq!(scrolling, [None]);
                         assert_eq!(stack, [0.5, 0.25]);
                         assert_eq!(*color, CssColor::new(0, 0, 255, 128));
                     }
                     2 => {
-                        assert!(!scrolled);
+                        assert!(scrolling.is_empty());
                         assert_eq!(stack, [0.5, 0.25]);
                         assert_eq!(*color, CssColor::RED);
                     }
@@ -487,6 +498,7 @@ fn scroll_patch_keeps_root_and_fixed_descendant_in_one_group() {
         }
     }
     assert_eq!(count, 3);
+    assert!(scrolling.is_empty());
     assert!(stack.is_empty());
 }
 
@@ -502,7 +514,7 @@ fn list_marker_and_background_are_in_the_same_group() {
     let list = screen(&mut dom, Size::new(300., 200.), Vector::<f32>::ZERO);
     assert!(
         matches!(
-            list.0.as_slice(),
+            super::viewport_items(&list),
             [
                 DisplayItem::PushOpacity { alpha: 0.5 },
                 DisplayItem::RoundedRect { .. },
