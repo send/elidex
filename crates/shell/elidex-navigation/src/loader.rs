@@ -70,18 +70,23 @@ pub struct LoadedDocument {
     pub manifest_url: Option<url::Url>,
 }
 
-/// Prepare in parser order and run deferred scripts last (HTML §13.2.7
-/// The end, step 7). The loader appends preparation errors after the batch
-/// so their tasks cannot run between parser evaluations.
-///
-/// Without a loader, only inline scripts and preparation errors are available.
-/// A script with `async` runs in document order with the others.
+/// Which client can fetch the parser's async scripts (HTML §4.12.1.1
+/// prepare 37.2). Only a document published without a client needs the
+/// loader to fetch these scripts before publication.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum AsyncScriptFetch {
+    BeforePublication,
+    AfterPublication,
+}
+
+/// Prepare in parser order, preserving the base URL at each element.
 fn resolve_scripts(
     dom: &mut EcsDom,
     document: Entity,
     scripts: &[Entity],
     sandbox_flags: SandboxingFlagSet,
     bases: &ParserBases,
+    timing: AsyncScriptFetch,
     mut fetch: impl FnMut(&url::Url, &str, &ScriptOptions) -> Option<(ScriptResult, bool)>,
 ) {
     let mut parser = ParserScripts::default();
@@ -98,10 +103,27 @@ fn resolve_scripts(
             }
             ScriptSource::External(src, options) => {
                 let base = bases.for_element(dom, entity);
-                let Some(result) = fetch(base, &src.to_scalar(), &options) else {
-                    continue;
-                };
-                result
+                let src = src.to_scalar();
+                if timing == AsyncScriptFetch::AfterPublication
+                    && script.schedule == elidex_script_element::ScriptSchedule::AsSoonAsPossible
+                {
+                    match options.resolve(base, &src) {
+                        Ok(url) => {
+                            elidex_script_element::ParserAsync::Unsent(url, options).store(
+                                dom,
+                                &mut parser,
+                                entity,
+                            );
+                            continue;
+                        }
+                        Err(_) => (ScriptResult::PreparationError, false),
+                    }
+                } else {
+                    let Some(result) = fetch(base, &src, &options) else {
+                        continue;
+                    };
+                    result
+                }
             }
         };
         ReadyScript::new(result, muted_errors).store_parser_result(
@@ -143,7 +165,15 @@ pub fn prepare_inline_scripts(
             .is_err()
             .then_some((ScriptResult::PreparationError, false))
     };
-    resolve_scripts(dom, document, scripts, sandbox_flags, &bases, fetch);
+    resolve_scripts(
+        dom,
+        document,
+        scripts,
+        sandbox_flags,
+        &bases,
+        AsyncScriptFetch::BeforePublication,
+        fetch,
+    );
 }
 
 /// Why a load has no document: an error of [`receive_document`] or of
@@ -342,6 +372,7 @@ pub fn publish_document(
     network_handle: &NetworkHandle,
     sandbox_flags: SandboxingFlagSet,
     origin: &SecurityOrigin,
+    timing: AsyncScriptFetch,
 ) -> LoadedDocument {
     let AcceptedResponse(response) = accepted;
 
@@ -424,13 +455,14 @@ pub fn publish_document(
         }
     }
 
-    // 4. Prepare the scripts and fetch the external ones.
+    // 4. Prepare scripts and fetch those that need the loader.
     resolve_scripts(
         &mut dom,
         document,
         &parse_result.scripts,
         sandbox_flags,
         &bases,
+        timing,
         |base, src, options| {
             let destination = TextDestination::Script(options, origin);
             match resolve_and_fetch_text(base, src, network_handle, destination) {

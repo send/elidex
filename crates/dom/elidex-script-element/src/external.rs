@@ -158,6 +158,17 @@ pub(crate) fn start(
         host.queue_error(entity);
         return;
     };
+    submit(host, document, entity, url, options, schedule);
+}
+
+fn submit(
+    host: &mut impl crate::ScriptHost,
+    document: Entity,
+    entity: Entity,
+    url: Url,
+    options: Box<ScriptOptions>,
+    schedule: crate::ScriptSchedule,
+) {
     let origin = host.script_origin();
     let request = options.request(url.clone(), &origin);
     let pending = Pending {
@@ -216,17 +227,87 @@ pub fn settle(
         .unwrap_or((crate::ScriptResult::FetchError, false));
     let ready = crate::ReadyScript::new(result, muted_errors);
     drop(pending);
-    if immediate {
-        ready.execute(host, document, entity);
-        if let Ok(mut lists) = host
-            .dom()
-            .world()
-            .get::<&mut elidex_ecs::ScriptLists>(document)
-        {
-            lists.as_soon_as_possible.remove(&entity);
+    if dom.world_mut().insert_one(entity, ready).is_ok() {
+        if immediate {
+            run_async(host, document, entity);
+        } else {
+            run_ready(host, document);
         }
-    } else if dom.world_mut().insert_one(entity, ready).is_ok() {
-        run_ready(host, document);
+    }
+}
+
+/// HTML §4.12.1.1 prepare 37.2. Keep the element in the set through
+/// execution and event dispatch, including any reentrant script.
+pub(crate) fn run_async(host: &mut impl crate::ScriptHost, document: Entity, entity: Entity) {
+    if !host
+        .dom()
+        .world()
+        .get::<&elidex_ecs::ScriptLists>(document)
+        .is_ok_and(|lists| lists.as_soon_as_possible.contains(&entity))
+    {
+        return;
+    }
+    crate::execute_ready(host, document, entity);
+    if let Ok(mut lists) = host
+        .dom()
+        .world()
+        .get::<&mut elidex_ecs::ScriptLists>(document)
+    {
+        lists.as_soon_as_possible.remove(&entity);
+    }
+}
+
+/// State between preparation and the parser reaching this script.
+/// A document without a client after publication already has its result.
+pub enum ParserAsync {
+    Unsent(Url, Box<ScriptOptions>),
+    Fetched,
+}
+
+impl ParserAsync {
+    /// Keep the original URL even if an earlier script changes the base.
+    pub fn store(self, dom: &mut EcsDom, parser: &mut elidex_ecs::ParserScripts, entity: Entity) {
+        if dom.world_mut().insert_one(entity, self).is_ok() {
+            parser.ordinary.push(entity);
+        }
+    }
+}
+
+/// HTML §4.12.1.1 prepare 37–38. Consume each parser notification once.
+pub(crate) fn parser_step(
+    host: &mut impl crate::loading::DocumentHost,
+    document: Entity,
+    entity: Entity,
+) {
+    let notification = host.dom().world_mut().remove_one::<ParserAsync>(entity);
+    match notification {
+        Ok(ParserAsync::Unsent(url, options)) => {
+            submit(
+                host,
+                document,
+                entity,
+                url,
+                options,
+                crate::ScriptSchedule::AsSoonAsPossible,
+            );
+        }
+        Ok(ParserAsync::Fetched) => {
+            let Ok(mut lists) = host
+                .dom()
+                .world()
+                .get::<&mut elidex_ecs::ScriptLists>(document)
+            else {
+                return;
+            };
+            lists.as_soon_as_possible.insert(entity);
+            drop(lists);
+            host.queue_parser_result(document, entity);
+        }
+        Err(_) => {
+            if crate::execute_ready(host, document, entity) {
+                host.checkpoint();
+            }
+        }
     }
 }
 
