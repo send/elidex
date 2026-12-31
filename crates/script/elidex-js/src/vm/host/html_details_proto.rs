@@ -23,7 +23,7 @@
 #![cfg(feature = "engine")]
 
 use elidex_dom_api::element::details_exclusion::collect_open_details_by_name;
-use elidex_ecs::{Attributes, Entity, NodeKind};
+use elidex_ecs::{Attributes, ElementNameQuery, Entity, NodeKind};
 
 use super::super::shape;
 use super::super::value::{JsValue, NativeContext, VmError};
@@ -71,7 +71,11 @@ fn require_details_receiver(
     else {
         return Ok(None);
     };
-    if !ctx.host().tag_matches_ascii_case(entity, "details") {
+    if !ctx
+        .host()
+        .dom_shared()
+        .matches_element_name(entity, ElementNameQuery::Html("details"))
+    {
         return Err(VmError::type_error(format!(
             "Failed to execute '{method}' on 'HTMLDetailsElement': Illegal invocation"
         )));
