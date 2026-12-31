@@ -61,6 +61,7 @@ mod tests_root_coverage;
 use super::coroutine_types::{FrameCompletion, ReactionOwner, ReactionTarget};
 use super::frame::{CallFrame, FrameKind, HandlerEntry, ThisEnvEdge, Upvalue, UpvalueState};
 use super::value::{CallMode, FuncId, JsValue, ObjectId, UpvalueId};
+use modules::ModuleMarker;
 
 // ---------------------------------------------------------------------------
 // Bit-vector helpers
@@ -178,11 +179,12 @@ pub(super) fn mark_upvalue(
 /// are matched without a wildcard, and every untraced field has its type
 /// pinned (`let _: &T = field;`), so adding, removing or retyping a field
 /// fails to compile here until it is classified.
-pub(super) fn mark_frame(
+fn mark_frame(
     frame: &CallFrame,
     upvalues: &[Upvalue],
     uv_marks: &mut [u64],
     obj_marks: &mut [u64],
+    modules: &mut ModuleMarker<'_>,
     work: &mut Vec<u32>,
 ) {
     let CallFrame {
@@ -198,6 +200,7 @@ pub(super) fn mark_frame(
         exception_handlers,
         kind,
         func_id,
+        module,
         ip,
         base,
         tdz_bits,
@@ -216,6 +219,9 @@ pub(super) fn mark_frame(
     let _: &FrameKind = kind;
     match kind {
         FrameKind::Eval | FrameKind::Function => {}
+    }
+    if let Some(module) = module {
+        modules.mark(*module);
     }
     for entry in exception_handlers {
         match entry {

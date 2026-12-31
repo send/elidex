@@ -300,12 +300,14 @@ checked too.
 | `Op::GetModuleVar` | u16 position | `[ -- value]` | 142, as today | §9.1.1.5.1 |
 | `Op::SetModuleVar` (NEW) | u16 position | `[value -- value]` | 163 | §9.1.1.1.5, strict |
 | `Op::InitModuleVar` (NEW) | u16 position | `[value -- value]` | 164 | §9.1.1.1.4 |
+| `Op::IncModuleVar`, `Op::DecModuleVar`, added by M1b | u16 position, u8 prefix flag | `[ -- value]` | 165, 166 | §13.4.2.1–§13.4.5.1 |
 
 Both new ops go after `SetPrivateAccessor`. `LAST_CORE` becomes `InitModuleVar`, `LegacySetGlobalRef` becomes 165; the
 const assertion beside it, `CORE` and `LEGACY` in `bytecode/opcode_numbers.rs` move with it. `operand_size` gives 2 and
 `reads_this_environment` gives `No` for both. The disassembler prints a 2-byte operand as a number and needs no arm. The
 three pin files hold no `LegacySetGlobalRef` byte outside `non_strict_legacy.txt`; that file is renewed for the byte
-`a3` → `a5` and nothing else. If another core op lands first, all numbers move by one.
+`a3` → `a5` and nothing else. If another core op lands first, all numbers move by one. With the two of M1b, `LAST_CORE` is
+`DecModuleVar` and `LegacySetGlobalRef` is 167 (`a7`).
 
 The three arms in `vm/dispatch.rs` are one arm: `return Err(VmError::internal("no module environment"))`. The value that
 `GetModuleVar` pushes today goes.
@@ -318,7 +320,7 @@ The three arms in `vm/dispatch.rs` are one arm: `return Err(VmError::internal("n
 | `let`, `const`, class, `*default*`: the first value | `InitModuleVar` |
 | `var x = v`, `x = v`, a pattern, a `for` head | `SetModuleVar` |
 | `x += v`, `x &&= v` | `GetModuleVar`, the operation or jump of today, `SetModuleVar` |
-| `++x`, `x++` | the code of the `Upvalue` arm of `compile_identifier_update` with the two module ops; one helper serves both arms and takes the pair of ops and the index |
+| `++x`, `x++` | `IncModuleVar`, since M1b (`docs/plans/2026-12-vm-es-modules-m1b-records.md` §4.7) |
 
 **Writes to an import or a `const`.** `rejects_write` stays false for `Module`: the compiler emits `SetModuleVar` for
 them too, and the op throws (M1b: a ReferenceError if an own slot is not initialised, else a TypeError if it is
@@ -427,7 +429,7 @@ slot:
 |---|---|---|
 | `let s = 0; for (let i = 0; i < N; i++) s = s + i` | read and write of a slot | 1.7 / 1.8 of the same loop in a function |
 | `let s = 0; for (let i = 0; i < N; i++) s = f(s)`, `f` a top-level function | a slot as callee | 1.5 / 1.5 of the same loop in a function |
-| `var i; for (i = 0; i < N; i++) ;` | the update, three ops in place of one | 1.0 of the same loop at the top of a script |
+| `var i; for (i = 0; i < N; i++) ;` | the update, one op in both since M1b | 1.0 of the same loop at the top of a script |
 | a function that reads a top-level `const` in a loop | slot against upvalue | 1.1 / 1.1 of the same function with an upvalue |
 
 The first two limits are those that GDI-3 had for a script's names (`docs/plans/2026-12-vm-script-gdi-children.md`).
@@ -463,7 +465,7 @@ C1, G1 and D1.
 | C3 | `let a; { let a; f(a) } f(a)` | `GetLocal` inside, `GetModuleVar` outside | §9.1.2.1 |
 | C4 | `for (let i = 0; i < 2; i++) f(() => i)`; `for (var i of a) ;` | `i` is a captured local; then `SetModuleVar` | §14.7.4.4 |
 | C5 | `class C { static m(){ return C } } C` | an upvalue inside, a slot outside | §15.7.14 |
-| C6 | `x = f(); x += f(); ++x; x++; x &&= f(); [x] = a` for `let x`, `const x`, an import `x` | the same code for all three; every write is `SetModuleVar`, after the `Call` of its right side; the jump of `&&=` goes past `SetModuleVar`; no `ThrowTypeError` | §13.15.2; §13.4.2.1 |
+| C6 | `x = f(); x += f(); ++x; x++; x &&= f(); [x] = a` for `let x`, `const x`, an import `x` | the same code for all three; every write is `SetModuleVar`, after the `Call` of its right side, and the two updates are `IncModuleVar`; the jump of `&&=` goes past `SetModuleVar`; no `ThrowTypeError` | §13.15.2; §13.4.2.1 |
 | C7 | `var x; var y = 1; let z` | nothing for `x`; `SetModuleVar` for `y`; `undefined` and `InitModuleVar` for `z` | §14.3.2.1; §14.3.1.2 |
 | C8 | `typeof a; typeof b; let a` | `GetModuleVar`; `TypeOfGlobal` | §13.5.3 |
 | I1 | `f(); function f(){} export function g(){} export default function(){}` | the instantiation has three `Closure` and three `InitModuleVar`, no local, no upvalue; the body has no `Closure`; the third name is `default` | InitializeEnvironment 24.a.iii; §15.2.4 |

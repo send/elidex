@@ -114,6 +114,7 @@ define_well_known_strings! {
         done => "done",
         return_str => "return",
         throw_str => "throw",
+        default_str => "default",
         last_index => "lastIndex",
         index => "index",
         input => "input",

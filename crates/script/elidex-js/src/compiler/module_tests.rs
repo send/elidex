@@ -1,7 +1,7 @@
 //! Tests of the code of a module.
 //!
-//! Module code cannot run yet, so these check the declarations and the
-//! instructions.
+//! These check the declarations and the instructions.  What the code does when it
+//! runs is tested in `vm/module/`.
 
 use std::fmt::Write as _;
 
@@ -442,12 +442,12 @@ fn a_write_to_an_import_or_a_const_is_the_code_of_a_write_to_a_let() {
     assert_eq!(count(body, Op::InitModuleVar), 0);
     let order: Vec<Op> = ops(body)
         .into_iter()
-        .filter(|&op| matches!(op, Op::Call | Op::SetModuleVar))
+        .filter(|&op| matches!(op, Op::Call | Op::SetModuleVar | Op::IncModuleVar))
         .collect();
     // Each write comes after the call on its right side (§13.15.2); `++x`,
     // `x++` and `[x] = a` have no call.
-    let (call, set) = (Op::Call, Op::SetModuleVar);
-    assert_eq!(order, [call, set, call, set, set, set, call, set, set]);
+    let (call, set, inc) = (Op::Call, Op::SetModuleVar, Op::IncModuleVar);
+    assert_eq!(order, [call, set, call, set, inc, inc, call, set, set]);
 
     let instructions = decode(body);
     let (at, _, offset) = *instructions
@@ -655,9 +655,15 @@ fn a_module_that_cannot_be_compiled_is_an_error() {
 
 #[test]
 fn an_instruction_on_a_module_slot_is_an_internal_error_without_a_module() {
-    for op in [Op::GetModuleVar, Op::SetModuleVar, Op::InitModuleVar] {
+    for op in [
+        Op::GetModuleVar,
+        Op::SetModuleVar,
+        Op::InitModuleVar,
+        Op::IncModuleVar,
+        Op::DecModuleVar,
+    ] {
         let mut top_level = CompiledFunction::new();
-        top_level.bytecode = vec![op.to_byte(), 0, 0];
+        top_level.bytecode = vec![op.to_byte(), 0, 0, 0];
         let script = CompiledScript {
             top_level,
             source: "".into(),
