@@ -37,7 +37,7 @@ use elidex_render::{DisplayList, FrameChange};
 use elidex_script_session::{HostDriver, WindowRoutes};
 
 pub(super) use lifecycle::{
-    ask_documents_to_unload, check_lazy_iframes, find_iframe_by_name, fire_finished_frame_loads,
+    ask_documents_to_unload, check_lazy_iframes, deliver_frame_tasks, find_iframe_by_name,
     navigate_iframe, rescan_iframes_by_diff, scan_initial_iframes, unload_frames, FramesAsked,
 };
 // Exposed within `content` for the OOP-path ordering tests
@@ -87,7 +87,7 @@ pub struct IframeRegistry {
     /// Entities awaiting lazy load (`loading="lazy"` iframes not yet in viewport).
     lazy_pending: Vec<(Entity, NavigableId)>,
     /// Frame documents that finished loading, oldest first.
-    /// `fire_finished_frame_loads` takes them, and skips one that its element no
+    /// `deliver_frame_tasks` takes them, and skips one that its element no
     /// longer shows.
     finished_documents: Vec<(Entity, crate::DocumentGeneration)>,
     /// What changed in what the frames show since [`Self::take_changes`], oldest first.

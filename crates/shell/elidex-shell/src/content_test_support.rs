@@ -250,7 +250,7 @@ pub(super) fn serve_page(state: &mut ContentState, url: &url::Url, html: &'stati
 /// image requests, timers or rendering in the fixture.
 pub(super) fn fire_frame_loads(state: &mut ContentState) {
     super::iframe::run_frame_tasks(state);
-    super::iframe::fire_finished_frame_loads(state, &mut crate::task_turn::TurnRender::default());
+    super::iframe::deliver_frame_tasks(state, &mut crate::task_turn::TurnRender::default());
 }
 
 /// Serve one HTML response whose **final** URL (`landed`) differs from the requested

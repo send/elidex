@@ -569,6 +569,7 @@ pub(super) fn mark_roots(
             super::super::host::pending_tasks::PendingTask::SelectionChange(_)
             | super::super::host::pending_tasks::PendingTask::ScriptError(_)
             | super::super::host::pending_tasks::PendingTask::ContentLoaded(_)
+            | super::super::host::pending_tasks::PendingTask::FrameLoad(_)
             | super::super::host::pending_tasks::PendingTask::LoadDocument(_) => {}
             // The enqueued hashchange (§7.4.6.2) carries only interned
             // `StringId`s (permanent StringPool entries), never a GC object —

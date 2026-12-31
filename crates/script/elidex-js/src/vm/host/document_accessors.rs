@@ -17,9 +17,8 @@
 //!   `EcsDom::node_kind`.
 //! - `URL` / `documentURI` — `VmInner::navigation.current_url`
 //!   (navigation state, not DOM).
-//! - `readyState` — brand-checked, answers `"complete"` for every Document
-//!   (slot proposal `#11-document-readiness-one-source`: the bound
-//!   document's readiness has a second, unused source).
+//! - `readyState` — the receiver's ECS document state. A parsed inert
+//!   document is interactive. A new document without a parser is complete.
 //! - Browsing-context facts (`defaultView`, `location`, `cookie`, `referrer`, `hidden`,
 //!   `visibilityState`, `hasFocus`, `getSelection`) consult
 //!   [`document_has_browsing_context`].

@@ -13,7 +13,7 @@ use elidex_html_parser::parse_progressive_str;
 use elidex_js::ElidexJsEngine;
 
 use elidex_navigation::prepare_inline_scripts;
-use elidex_script_session::{HostDriver, ScriptContext, ScriptEngine, SessionCore};
+use elidex_script_session::{HostDriver, ScriptContext, SessionCore};
 use elidex_text::FontDatabase;
 
 use elidex_plugin::ViewportOverflow;
@@ -124,7 +124,7 @@ fn document_font_limits() {
 /// the bound `*mut dom` aliasing contract forbids overlapping). Only when it
 /// yields records — under the VM the common VM-native case is EMPTY (see
 /// [`re_render`](crate::re_render)) — is a single bracket opened for the
-/// assume-bound `deliver_mutation_records` + `drain_reactions`.
+/// assume-bound `deliver_mutation_records` and a script checkpoint.
 #[allow(unsafe_code)]
 fn flush_with_ce_reactions(
     runtime: &mut ElidexJsEngine,
@@ -353,7 +353,6 @@ impl PipelineResult {
     }
 
     /// Release parser scripts and lifecycle callbacks once the owner publishes this Document.
-    #[allow(unsafe_code)]
     pub(crate) fn run_initial_scripts(&mut self) {
         let Some(scripts) = self
             .dom
@@ -373,33 +372,14 @@ impl PipelineResult {
         }
         self.bind_layout_reader();
         let (session, runtime, dom) = (&mut self.session, &mut self.runtime, &mut self.dom);
-        // Reuse one context while bound. A fresh mutable DOM borrow would
-        // invalidate the bound pointer. End the borrow before flushing.
-        {
-            let mut ctx = ScriptContext::new(session, dom, document);
-            // SAFETY: `ctx` outlives the bracket; the loop body only drives the
-            // assume-bound trait methods (run_microtasks / run_parser_scripts), never touching
-            // `ctx.session` / `ctx.dom` directly — the `with_bound` contract.
-            unsafe {
-                runtime.with_bound(&mut ctx, |engine, ctx| {
-                    // HTML §13.2.6.4.8, script end tag: checkpoint before script
-                    // preparation. Parsing currently finishes before this batch.
-                    engine.run_microtasks(ctx);
-                    engine.run_parser_scripts(document, scripts);
-                });
-            }
-        }
-        flush_with_ce_reactions(runtime, session, dom, document);
-
-        // Dispatch lifecycle events.
         dispatch_lifecycle_events(
             runtime,
             session,
             dom,
             document,
+            scripts,
             std::mem::take(&mut self.stylesheet_completions),
         );
-        flush_with_ce_reactions(runtime, session, dom, document);
 
         // Initial scripts can edit the live sheets before the first frame.
         let run = self.initial_pass();

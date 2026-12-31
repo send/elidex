@@ -71,22 +71,27 @@ fn unload_callbacks_do_not_drain_pending_tasks() {
             document.addEventListener('DOMContentLoaded', () => note('D'));
             window.addEventListener('load', () => note('L'));
             window.addEventListener('pageshow', () => note('P'));
-            window.addEventListener('beforeunload', () => note('B'));
-            window.addEventListener('unload', () => note('U'));
+            function leaving(letter) {
+                note(letter);
+                window.postMessage(letter, '*');
+                Promise.resolve().then(() => note('p'));
+            }
+            window.addEventListener('beforeunload', () => leaving('B'));
+            window.addEventListener('unload', () => leaving('U'));
             window.postMessage('self', '*');
         </script>"#,
             "",
         );
         let order = find_by_id(&page, "div", "order").unwrap();
         let _ = page.fire_beforeunload();
-        assert_eq!(get_text_content(&page.dom, order), "B");
+        assert_eq!(get_text_content(&page.dom, order), "Bp");
         if leave {
             let _ = page.unload();
-            assert_eq!(get_text_content(&page.dom, order), "BU");
+            assert_eq!(get_text_content(&page.dom, order), "BpUp");
             assert!(!page.runtime.has_queued_tasks());
         } else {
             finish_static_tasks(&mut page);
-            assert_eq!(get_text_content(&page.dom, order), "BMDLP");
+            assert_eq!(get_text_content(&page.dom, order), "BpMDLPM");
         }
     }
 }
@@ -121,4 +126,121 @@ fn static_turns_finish_an_empty_document_and_deliver_a_late_script_error_once() 
     finish_static_tasks(&mut page);
     assert_eq!(get_text_content(&page.dom, order), "DLEM");
     assert!(!page.runtime.has_queued_tasks());
+}
+
+#[test]
+fn a_checkpoint_runs_promise_jobs_but_only_an_outer_dispatch_runs_messages() {
+    // The same click can be an input task or the default action of another event.
+    for (outer, events) in [
+        (
+            true,
+            &["click", "keydown", "visibilitychange", "storage"][..],
+        ),
+        (
+            false,
+            &[
+                "animationstart",
+                "click",
+                "focus",
+                "blur",
+                "change",
+                "input",
+                "submit",
+                "close",
+                "reset",
+                "load",
+                "compositionstart",
+                "compositionupdate",
+                "compositionend",
+                "resize",
+                "beforeunload",
+                "unload",
+            ][..],
+        ),
+    ] {
+        for &name in events {
+            let mut page = build_pipeline_interactive("<body><div id=order></div>", "");
+            finish_static_tasks(&mut page);
+            let target = find_by_id(&page, "div", "order").unwrap();
+            let result = page.eval_script(&format!(
+                "const target = document.getElementById('order');
+                 window.addEventListener('message', () => target.textContent += 'M');
+                 target.addEventListener('{name}', () => {{
+                     target.textContent += 'E';
+                     window.postMessage(0, '*');
+                     Promise.resolve().then(() => target.textContent += 'P');
+                 }});"
+            ));
+            assert!(result.outcome.is_ok(), "{name}");
+            let mut event = DispatchEvent::new(name, target);
+            if outer {
+                page.dispatch_event(&mut event);
+            } else {
+                page.dispatch_during_turn(&mut event);
+            }
+            assert_eq!(
+                get_text_content(&page.dom, target),
+                if outer { "EPM" } else { "EP" },
+                "{name}"
+            );
+            assert_eq!(page.run_queued_tasks(), !outer, "{name}");
+            assert_eq!(get_text_content(&page.dom, target), "EPM", "{name}");
+        }
+    }
+}
+
+#[test]
+fn readiness_callbacks_finish_their_jobs_before_the_next_event() {
+    let mut page = build_pipeline_interactive(
+        r"<div id=order></div><script>
+        const target = document.getElementById('order');
+        const note = value => target.textContent += value;
+        window.addEventListener('message', e => note(e.data));
+        function listen(type, label, dest) {
+            dest.addEventListener(type, () => {
+                note(label);
+                window.postMessage(label.toLowerCase(), '*');
+                Promise.resolve().then(() => note('P'));
+            });
+        }
+        listen('readystatechange','R',document);
+        listen('DOMContentLoaded','D',document);
+        listen('load','L',window);
+        listen('pageshow','S',window);
+        </script>",
+        "",
+    );
+    let order = find_by_id(&page, "div", "order").unwrap();
+    assert_eq!(get_text_content(&page.dom, order), "RP");
+    assert!(page.run_queued_tasks());
+    assert_eq!(get_text_content(&page.dom, order), "RPrDPRPLPSP");
+    assert!(page.run_queued_tasks());
+    assert_eq!(get_text_content(&page.dom, order), "RPrDPRPLPSPdrls");
+}
+
+#[test]
+fn an_unbound_engine_ignores_even_an_empty_parser_batch() {
+    let mut page = build_pipeline_interactive("<body>", "");
+    page.runtime
+        .run_parser_scripts(page.document, elidex_ecs::ParserScripts::default());
+    finish_static_tasks(&mut page);
+    assert!(page.dom.is_completely_loaded(page.document));
+}
+
+#[test]
+fn losing_the_window_before_completion_stops_load_and_pageshow() {
+    let mut page = build_pipeline_interactive(
+        r"<div id=order></div><script>
+        const note = () => document.getElementById('order').textContent += 'event';
+        window.addEventListener('load', note);
+        window.addEventListener('pageshow', note);
+        </script>",
+        "",
+    );
+    let window = page.runtime.window_entity().unwrap();
+    assert!(page.dom.destroy_entity(window));
+    assert!(page.run_queued_tasks());
+    let order = find_by_id(&page, "div", "order").unwrap();
+    assert_eq!(get_text_content(&page.dom, order), "");
+    assert!(!page.dom.is_completely_loaded(page.document));
 }

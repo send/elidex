@@ -419,3 +419,163 @@ fn lazy_blank_never_reports_and_its_replacement_reports_once_after_input() {
     turn(&mut state);
     assert_eq!(log(&state), "a;");
 }
+
+#[test]
+fn a_child_message_precedes_its_load_even_when_the_parent_posts_during_parsing_completion() {
+    for remove in [false, true] {
+        let (mut state, _browser) = page();
+        let html = format!(
+            r#"<body><iframe id="a" src="https://child.example/page"></iframe>
+            <script>{SETUP}
+            const child = document.getElementById('a');
+            child.addEventListener('load', () => record('load'));
+            window.addEventListener('message', e => {{
+                record(e.data);
+                if ({remove} && e.data === 'child') child.remove();
+            }});
+            document.addEventListener('DOMContentLoaded', () => window.postMessage('self', '*'));
+            </script>"#
+        );
+        let (parent, _network) = super::test_support::build_main_document(&html);
+        state.pipeline = parent;
+        serve_page(
+            &mut state,
+            &url("https://child.example/page"),
+            "<script>parent.postMessage('child', '*')</script>",
+        );
+        iframe::scan_initial_iframes(&mut state);
+        // Model a second frame blocking the parent until the first child
+        // has sent both messages. Do not give the parent a task turn yet.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !state.iframes.has_finished_documents() {
+            assert!(Instant::now() < deadline);
+            drain_frames(&mut state);
+            std::thread::yield_now();
+        }
+        assert!(state.iframes.inbox.has_mail());
+        turn(&mut state);
+        turn(&mut state);
+        let expected = if remove {
+            "child;self;"
+        } else {
+            "child;self;load;"
+        };
+        assert_eq!(log(&state), expected);
+        state.iframes.destroy_all();
+    }
+}
+
+#[test]
+fn the_parent_waits_for_a_childs_delayed_script_response() {
+    use super::document_network_tests::text_response;
+    let (mut state, _browser) = page();
+    let at = base().join("child").unwrap();
+    let js = base().join("slow.js").unwrap();
+    let html = r"<body><script>
+        const s = document.createElement('script');
+        s.setAttribute('src', 'slow.js');
+        document.body.appendChild(s);
+    </script>";
+    let mut response = text_response(&js, "document.body.setAttribute('data-result','done')");
+    response.headers[0].1 = "text/javascript".into();
+    state.pipeline.network_handle = Rc::new(
+        elidex_net::broker::NetworkHandle::mock_with_responses(vec![
+            (at.clone(), Ok(text_response(&at, html))),
+            (js, Ok(response)),
+        ]),
+    );
+    append(&mut state, "src = '/child'");
+    let frame = entity(&state, "a");
+    let IframeHandle::InProcess(child) = &state.iframes.get(frame).unwrap().handle else {
+        panic!("expected a local child");
+    };
+    let network = Rc::clone(&child.pipeline.network_handle);
+    let events = network.drain_events();
+    assert_eq!(events.len(), 1);
+    turn(&mut state);
+    turn(&mut state);
+    assert_eq!(log(&state), "");
+    network.rebuffer_events(events);
+    for _ in 0..4 {
+        turn(&mut state);
+    }
+    assert_eq!(log(&state), "a;");
+}
+
+#[test]
+fn child_input_during_a_service_worker_wait_survives_a_refused_navigation() {
+    use super::test_support::send;
+    use super::unload_prompt_tests::answering;
+    use crate::ipc::{ModifierState, MouseClickEvent, UnloadAnswer};
+    use elidex_script_session::HostDriver;
+
+    let html = r#"<style>body{margin:0}iframe{border:0;display:block}</style>
+        <iframe id=a srcdoc="<body style='margin:0'><div style='height:100px'>x</div>
+        <script>
+            document.addEventListener('click', () => document.body.setAttribute('data-click','yes'));
+        </script>"></iframe>
+        <script>
+            window.addEventListener('beforeunload', e => e.preventDefault());
+            document.getElementById('a').addEventListener('load', () => {
+                document.body.setAttribute('data-log',(document.body.getAttribute('data-log') || '') + 'a');
+            });
+        </script>"#;
+    let (mut state, browser) = build_test_content_state_with_url(html, base());
+    state.nav_controller.push(base());
+    state.pipeline.runtime.seed_sw_client(Some(base()), &[]);
+    let point = elidex_plugin::Point::new(15., 15.);
+    let click = BrowserToContent::MouseClick(MouseClickEvent {
+        point,
+        client_point: point.to_f64(),
+        button: 0,
+        mods: ModifierState::default(),
+        placement_seq: 0,
+    });
+    let next = BrowserToContent::Navigate(base().join("next").unwrap());
+    // The first navigation sees no activation. The click activates the
+    // parent, and declining the second navigation also cancels the first.
+    let answers = answering(browser, [click, next], [UnloadAnswer::Stay]);
+    send(&mut state, BrowserToContent::Reload);
+    let (_browser, got) = answers.finish();
+    assert_eq!(super::unload_prompt_tests::prompts(&got).len(), 1);
+    let frame = entity(&state, "a");
+    let IframeHandle::InProcess(child) = &state.iframes.get(frame).unwrap().handle else {
+        panic!("expected a local child");
+    };
+    assert_eq!(
+        probe_body_attr(&child.pipeline, "data-click").as_deref(),
+        Some("yes")
+    );
+    assert!(child
+        .pipeline
+        .dom
+        .is_completely_loaded(child.pipeline.document));
+    assert_eq!(log(&state), "");
+    for _ in 0..3 {
+        turn(&mut state);
+    }
+    assert_eq!(log(&state), "a");
+}
+
+#[test]
+fn frame_loads_run_jobs_between_listeners_and_leave_posts_for_the_next_drain() {
+    let (mut state, _browser) = page();
+    eval(
+        &mut state.pipeline,
+        "window.addEventListener('message', e => record(e.data));
+         for (const id of ['a', 'b']) {
+             const f = frame(id);
+             f.srcdoc = '<p>x</p>';
+             f.addEventListener('load', () => {
+                 window.postMessage(id + 'M', '*');
+                 Promise.resolve().then(() => record(id + 'P'));
+             });
+             document.body.appendChild(f);
+         }",
+    );
+    assert!(iframe::rescan_iframes_by_diff(&mut state));
+    fire_frame_loads(&mut state);
+    assert_eq!(log(&state), "a;aP;b;bP;");
+    assert!(state.pipeline.run_queued_tasks());
+    assert_eq!(log(&state), "a;aP;b;bP;aM;bM;");
+}

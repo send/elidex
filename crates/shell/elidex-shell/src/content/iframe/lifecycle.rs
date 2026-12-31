@@ -707,25 +707,29 @@ fn register_iframe_entry(
     }
 }
 
-/// Fire `load` at the elements of the frames whose documents have finished
-/// loading (HTML §7.5.8 step 4).
-///
-/// A document that is no longer the one its connected element shows gets no
-/// event. A document that a listener here adds to the queue waits for the next
-/// call.
-pub(in crate::content) fn fire_finished_frame_loads(
+/// HTML §7.5.8. Enqueue the element tasks after accepting the child
+/// messages, then drain one generation of the parent's tasks.
+pub(in crate::content) fn deliver_frame_tasks(
     state: &mut crate::content::ContentState,
     render: &mut crate::task_turn::TurnRender,
 ) {
+    let page = &mut state.pipeline;
+    let mut queued = state.iframes.inbox.enqueue(page);
+    if queued {
+        render.before_tasks(page);
+    }
     for (entity, generation) in std::mem::take(&mut state.iframes.finished_documents) {
         let shown = state.iframes.get(entity).is_some_and(|entry| {
-            entry.is_current(&state.pipeline.dom, entity)
-                && entry.document_generation() == generation
+            entry.is_current(&page.dom, entity) && entry.document_generation() == generation
         });
         if shown {
-            render.before_script(&state.pipeline);
-            dispatch_iframe_load_event(&mut state.pipeline, entity);
+            render.before_script(page);
+            page.runtime.queue_frame_load(&page.dom, entity);
+            queued = true;
         }
+    }
+    if queued {
+        page.run_queued_tasks();
     }
 }
 

@@ -286,3 +286,55 @@ fn deferred_script_runs_after_interactive_before_content_loaded() {
         Some("CE;inline;interactive;micro;defer-interactive;M;D;complete;micro;")
     );
 }
+
+#[test]
+fn an_initial_sheet_listener_can_delay_load_without_interrupting_parsing() {
+    use super::document_network_tests::text_response;
+    use super::test_support::{probe_body_attr, send};
+    use crate::ipc::BrowserToContent;
+    use elidex_net::broker::NetworkHandle;
+    use std::rc::Rc;
+
+    let (mut state, _browser) = build_test_content_state_with_url("<body>", base());
+    let page = base().join("sheet").unwrap();
+    let html = r"<link id=style rel=stylesheet href=style.css><body><script>
+        const note = x => document.body.setAttribute('data-log',
+            (document.body.getAttribute('data-log') || '') + x);
+        document.addEventListener('readystatechange', () => {
+            if (document.readyState !== 'interactive') return;
+            note('I');
+            document.getElementById('style').addEventListener('load', () => {
+                note('S');
+                window.postMessage(1, '*');
+                Promise.resolve().then(() => note('P'));
+                const script = document.createElement('script');
+                script.setAttribute('src','added.js');
+                document.body.appendChild(script);
+            });
+        });
+        window.addEventListener('message', () => note('M'));
+        document.addEventListener('DOMContentLoaded', () => note('D'));
+        window.addEventListener('load', () => note('L'));
+    </script>";
+    let css = page.join("style.css").unwrap();
+    let mut sheet = text_response(&css, "body {color:red}");
+    sheet.headers[0].1 = "text/css".into();
+    let js = page.join("added.js").unwrap();
+    let mut script = text_response(&js, "note('A')");
+    script.headers[0].1 = "text/javascript".into();
+    state.pipeline.network_handle = Rc::new(NetworkHandle::mock_with_responses(vec![
+        (page.clone(), Ok(text_response(&page, html))),
+        (css, Ok(sheet)),
+        (js, Ok(script)),
+    ]));
+    send(&mut state, BrowserToContent::Navigate(page));
+    let doc = &mut state.pipeline;
+    let log = |p: &crate::PipelineResult| probe_body_attr(p, "data-log").unwrap();
+    assert_eq!(log(doc), "ISP");
+    assert!(doc.run_queued_tasks());
+    assert_eq!(log(doc), "ISPMD");
+    assert!(!doc.dom.is_completely_loaded(doc.document));
+    let _ = doc.pump_host_turn();
+    let _ = doc.pump_host_turn();
+    assert_eq!(log(doc), "ISPMDAL");
+}
