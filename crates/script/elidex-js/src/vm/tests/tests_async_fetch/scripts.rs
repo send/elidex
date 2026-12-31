@@ -131,6 +131,13 @@ fn script_delivery_honors_retirement_while_unbound() {
             vm.tick_network();
             check_waiting(&mut vm, 0);
             assert_eq!(eval_str_on(&mut vm, "log"), if retired { "" } else { "AB" });
+            if retired {
+                vm.eval("add('c');").unwrap();
+                check_waiting(&mut vm, 1);
+                vm.tick_network();
+                check_waiting(&mut vm, 0);
+                assert_eq!(eval_str_on(&mut vm, "log"), "");
+            }
             vm.unbind();
         }
     }
