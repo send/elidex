@@ -448,11 +448,13 @@ which has nothing to root. An arrow at the top reads `this` through the `FrameTh
 | `GetModuleVar` | `get_value`; no value: ReferenceError | the target's environment is not there: ReferenceError (3.c); otherwise `get_value` of the target slot |
 | `SetModuleVar` | `set_mutable`: ReferenceError without a value, TypeError if immutable | TypeError. The binding is initialised (§9.1.1.5.5 step 3), so step 5.b of §9.1.1.1.5 applies and step 3 does not |
 | `InitModuleVar` | `initialize` | cannot be; `debug_assert` and an internal error |
-| `IncModuleVar`, `DecModuleVar` (NEW) | the read of `GetModuleVar`, `update_numeric`, the write of `SetModuleVar` | the same: the target is read and converted, then a TypeError |
+| `IncModuleVar`, `DecModuleVar` (NEW) | a writable Number: `step_number` (NEW) of the binding, with one lookup; otherwise the read of `GetModuleVar`, `update_numeric`, the write of `SetModuleVar` | the second way: the target is read and converted, then a TypeError |
 
 `IncModuleVar` and `DecModuleVar` (u16 position, u8 prefix flag; numbers 165 and 166) are the update as one instruction,
 as a local, a global name, a property, an element and a private member have it. §5 needs them: the update as six
 instructions takes 1.34 of the time in a script. An upvalue gets none, since no measured limit asks for it.
+`DeclarativeBinding::step_number` is the short way of `ic_update_global` for a top-level `let`, moved to the type that
+both have; ToNumeric of a Number runs no script (§7.1.3), so one lookup serves the read and the write.
 
 `GetModuleVar` pushes the value, and the two updates push the old or the new one; the other two leave it on the stack,
 as the comments of the ops say. The errors are made by `binding_refused` of `vm/global_env.rs`, which becomes
@@ -631,7 +633,7 @@ was parsed before, one of "now", "later" and "refuse" for each specifier, and a 
 | E7 [T15] | `this` at the top; in an arrow; in an arrow made at the top and called later | `undefined` three times | §9.1.1.5.4 |
 | E8 | a function of `a` that is passed to `b` and called there, both with a `let x` at position 0; a generator and an async function of `a`, resumed from `b` | each reads the `x` of `a` | R9 |
 | E9 | `f.toString()` of a declaration and of a class; an error thrown by a function of a module; one by its body | the source text; the script of the error is the module's row | §9.4.1; U §4.2 |
-| E10 | `++` and `--` of a slot, prefix and postfix: a Number; a BigInt; an object whose `valueOf` writes the same variable; a `const`; before the declaration; an import | the old or the new value; the write is the step from the value that was read; TypeError after `valueOf`; ReferenceError; TypeError after `valueOf` | §13.4.2.1–§13.4.5.1 |
+| E10 | `++` and `--` of a slot, prefix and postfix: a Number; a BigInt; an object whose `valueOf` writes the same variable; a `const` with an object and with a Number; a `const` whose `valueOf` throws; before the declaration; an import | the old or the new value; the write is the step from the value that was read; TypeError after `valueOf`; the thrown value; ReferenceError; TypeError after `valueOf` | §13.4.2.1–§13.4.5.1 |
 | K1 | `import { q } from "a"` with no such export; `export { q } from "a"` | SyntaxError from Link; nothing ran; all of the component is `Unlinked` | 7.c.iii; 1.c; Link 4.a |
 | K2 | Link again after K1 | another SyntaxError object | U §4.10 |
 | K3 | the failing module has a dependency outside its component | that one is `Linked` | InnerModuleLinking 13 |
