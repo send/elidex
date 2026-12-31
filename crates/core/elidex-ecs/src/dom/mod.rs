@@ -41,8 +41,7 @@ pub use tree::StructuralStop;
 mod template_owner;
 mod text_data;
 mod tree;
-pub(crate) use tree::ShadowHost;
-pub use tree::TreeRelation;
+pub(crate) use tree::{ShadowHost, TreeRelation};
 mod tree_clone;
 mod world_binding;
 

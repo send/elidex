@@ -186,8 +186,7 @@ pub struct TopLevelCreationUrl(pub url::Url);
 #[derive(Debug, Clone)]
 pub struct SrcdocReferrerSource(pub url::Url);
 
-pub(crate) use crate::dom::ShadowHost;
-pub use crate::dom::TreeRelation;
+pub(crate) use crate::dom::{ShadowHost, TreeRelation};
 
 /// Text content for text nodes.
 #[derive(Debug, Clone, PartialEq, Eq)]

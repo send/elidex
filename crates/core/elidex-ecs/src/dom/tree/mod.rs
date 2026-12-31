@@ -18,8 +18,7 @@
 
 mod admission;
 mod links;
-pub(crate) use links::ShadowHost;
-pub use links::TreeRelation;
+pub(crate) use links::{ShadowHost, TreeRelation};
 mod adoption;
 mod membership;
 pub(super) use membership::CheckedPrefix;

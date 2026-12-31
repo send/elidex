@@ -14,7 +14,7 @@ use hecs::Entity;
 ///
 /// [`EcsDom`]: crate::EcsDom
 #[derive(Debug, Default)]
-pub struct TreeRelation {
+pub(crate) struct TreeRelation {
     parent: Option<Entity>,
     first_child: Option<Entity>,
     last_child: Option<Entity>,
