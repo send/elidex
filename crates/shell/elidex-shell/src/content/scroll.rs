@@ -24,7 +24,8 @@ pub(super) fn handle_wheel(state: &mut ContentState, delta: Vector<f64>, point: 
     } else {
         None
     };
-    let moved = scroll_by(state, delta, hit);
+    let moved = (hit.is_some() || state.pipeline.viewport_overflow.allows_scroll())
+        && scroll_by(state, delta, hit);
     if moved || refreshed {
         state.send_picture();
     }

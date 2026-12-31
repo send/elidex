@@ -383,9 +383,6 @@ pub(crate) fn walk(
                 has_children = frame.is_none();
                 emit_borders(paint_box, style, omit, radii, ctx.dl);
                 if single_box {
-                    if let Ok(info) = ctx.dom.world().get::<&MulticolInfo>(entity) {
-                        super::paint::emit_column_rules(lb, style, &info, ctx.dl);
-                    }
                     if let Some(image_data) = ctx.dom.image_for_paint(entity) {
                         if image_data.width > 0 && image_data.height > 0 {
                             ctx.dl.push(DisplayItem::Image {
@@ -432,6 +429,12 @@ pub(crate) fn walk(
         }
         if has_children {
             let content = |ctx: &mut PaintContext<'_>| {
+                // CSS Multi-column Layout 1 §4: rules move with the columns.
+                if single_box && is_visible && !skip_cell_paint && !is_track {
+                    if let Ok(info) = ctx.dom.world().get::<&MulticolInfo>(entity) {
+                        super::paint::emit_column_rules(lb, style, &info, ctx.dl);
+                    }
+                }
                 dispatch_children(
                     ctx,
                     entity,

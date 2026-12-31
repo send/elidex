@@ -292,8 +292,8 @@ fn wheel_moves_content_then_chains_at_the_edge() {
 fn nested_scrollers_take_independent_axes_over_text() {
     let (mut state, _browser) = build_test_content_state_with_url(
         "<body style='margin:0;overflow:hidden'><div id=outer style='height:100px;overflow:auto'>\
-         <div id=inner style='width:100px;height:220px;overflow:auto'>text\
-         <div style='width:200px;height:20px'></div></div></div>",
+         <div id=inner style='width:100px;height:220px;overflow:scroll clip'>text\
+         <div style='width:200px;height:350px'></div></div></div>",
         base(),
     );
     let inner = entity(&state, "inner");
