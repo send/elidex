@@ -20,16 +20,17 @@ fn classic_script_decode_uses_response_element_then_document_encoding() {
         ),
     };
     let origin = SecurityOrigin::from_url(&response.url);
-    let page = publish_document(
+    let mut page = publish_document(
         response.accept(Embedding::TopLevel).unwrap().unwrap(),
         &NetworkHandle::disconnected(),
         SandboxingFlagSet::unsandboxed(),
         &origin,
     );
-    assert_eq!(page.scripts.len(), 4);
-    for (script, expected) in page.scripts.iter().zip(["é", "あ", "é", "é"]) {
-        assert!(!script.muted_errors);
-        assert_eq!(script.result, ScriptResult::External(expected.into()));
+    let scripts = tests::take_scripts(&mut page.dom, page.document);
+    assert_eq!(scripts.len(), 4);
+    for ((_, script), expected) in scripts.iter().zip(["é", "あ", "é", "é"]) {
+        assert!(!script.muted_errors());
+        assert_eq!(script.result(), &ScriptResult::External(expected.into()));
     }
 }
 
@@ -134,16 +135,16 @@ fn classic_script_muted_errors() {
                 })
                 .collect(),
         );
-        let doc = publish_document(
+        let mut doc = publish_document(
             page.accept(Embedding::TopLevel).unwrap().unwrap(),
             &handle,
             flags,
             &origin,
         );
         assert_eq!(
-            doc.scripts
+            tests::take_scripts(&mut doc.dom, doc.document)
                 .iter()
-                .map(|s| s.muted_errors)
+                .map(|(_, s)| s.muted_errors())
                 .collect::<Vec<_>>(),
             expected
         );

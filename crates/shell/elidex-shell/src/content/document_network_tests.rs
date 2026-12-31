@@ -320,6 +320,17 @@ fn a_retry_source_has_no_unread_document_replies() {
     assert!(retained.drain_events().is_empty());
 }
 
+#[test]
+fn an_empty_parser_batch_does_not_repeat_lifecycle_events() {
+    let (mut state, _browser) = build_test_content_state_with_network("<body>", base(), &mock(&[]));
+    super::test_support::eval(
+        &mut state.pipeline,
+        "document.addEventListener('DOMContentLoaded', () => document.body.setAttribute('data-log', 'twice'))",
+    );
+    state.pipeline.run_initial_scripts();
+    assert_eq!(log(&mut state, Of::Parent), None);
+}
+
 // HTML §4.12.1.1, execute the script element, steps 4, 6 and 8.
 #[test]
 fn parser_script_events_distinguish_a_throw_from_a_failed_fetch() {
@@ -357,6 +368,65 @@ fn parser_script_events_distinguish_a_throw_from_a_failed_fetch() {
     assert_eq!(
         log(&mut state, Of::Parent).as_deref(),
         Some("ran;okload:true;baderror:true;end;emptyerror:true;invaliderror:true;")
+    );
+}
+
+// HTML §4.12.1.1, execute the script element, steps 2 and 8.
+#[test]
+fn parser_results_are_consumed_once_even_when_the_node_document_changes() {
+    use elidex_script_element::ReadyScript;
+    let (mut state, _browser) = build_test_content_state_with_network("<body>", base(), &mock(&[]));
+    let page = url("https://example.com/scripts");
+    let html = r#"<!doctype html><body><div id=original></div>
+        <script>
+            const output = document.getElementById('original');
+            globalThis.note = x => output.setAttribute('data-log',
+                (output.getAttribute('data-log') || '') + x);
+            function watch(id) {
+                const s = document.getElementById(id);
+                s.addEventListener('load', () => note(id + 'L;'));
+                s.addEventListener('error', () => note(id + 'E;'));
+                return s;
+            }
+            watch('async');
+            watch('detached').remove();
+            const other = new DOMParser().parseFromString('', 'text/html');
+            other.adoptNode(watch('away'));
+            document.adoptNode(other.adoptNode(watch('back')));
+        </script>
+        <script defer id=detached src="/detached.js"></script>
+        <script defer id=away src="/away.js"></script>
+        <script defer id=back src="/back.js"></script>
+        <script async id=async src="/async.js"></script>
+        <script>note('end;')</script>"#;
+    let resource = |path: &str, source| {
+        let at = page.join(path).unwrap();
+        let mut response = text_response(&at, source);
+        response.headers[0].1 = "text/javascript".into();
+        (at, Ok(response))
+    };
+    state.pipeline.network_handle = Rc::new(NetworkHandle::mock_with_responses(vec![
+        (page.clone(), Ok(text_response(&page, html))),
+        resource("/detached.js", "note('D;')"),
+        resource("/away.js", "note('A;')"),
+        resource("/back.js", "note('B;')"),
+        resource("/async.js", "note('X;')"),
+    ]));
+    send(&mut state, BrowserToContent::Navigate(page));
+    assert_eq!(
+        state
+            .pipeline
+            .dom
+            .world()
+            .query::<&ReadyScript>()
+            .iter()
+            .count(),
+        0
+    );
+    state.pipeline.run_initial_scripts();
+    assert_eq!(
+        super::test_support::probe_attr(&state.pipeline, "original", "data-log").as_deref(),
+        Some("X;asyncL;end;D;detachedL;B;backL;")
     );
 }
 

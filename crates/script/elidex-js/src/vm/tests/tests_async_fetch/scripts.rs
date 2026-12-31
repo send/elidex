@@ -39,19 +39,20 @@ fn check_waiting(vm: &mut Vm, count: usize) {
     assert!(lists.in_order.is_empty());
     assert_eq!(
         dom.world()
-            .query::<&elidex_script_element::ResolvedScript>()
+            .query::<&elidex_script_element::ReadyScript>()
             .iter()
             .count(),
         0
     );
-    assert_eq!(
-        dom.world()
-            .query::<&ScriptState>()
-            .iter()
-            .filter(|state| state.preparation_document == Some(doc))
-            .count(),
-        count
-    );
+    for &script in &lists.as_soon_as_possible {
+        assert_eq!(
+            dom.world()
+                .get::<&ScriptState>(script)
+                .unwrap()
+                .preparation_document,
+            Some(doc)
+        );
+    }
 }
 
 #[test]
@@ -78,6 +79,17 @@ fn detached_scripts_survive_gc_and_run_once_in_reply_order() {
         vm.tick_network();
         check_waiting(vm, 0);
         assert_eq!(eval_str_on(vm, "log"), "2B1A");
+        let host = vm.inner.host_data.as_deref_mut().unwrap();
+        let doc = host.document();
+        assert_eq!(
+            host.dom()
+                .world()
+                .query::<&ScriptState>()
+                .iter()
+                .filter(|state| state.preparation_document == Some(doc))
+                .count(),
+            2
+        );
     });
 }
 
@@ -119,6 +131,13 @@ fn script_delivery_honors_retirement_while_unbound() {
             vm.tick_network();
             check_waiting(&mut vm, 0);
             assert_eq!(eval_str_on(&mut vm, "log"), if retired { "" } else { "AB" });
+            if retired {
+                vm.eval("add('c');").unwrap();
+                check_waiting(&mut vm, 1);
+                vm.tick_network();
+                check_waiting(&mut vm, 0);
+                assert_eq!(eval_str_on(&mut vm, "log"), "");
+            }
             vm.unbind();
         }
     }
@@ -367,30 +386,35 @@ fn scripts_and_opaque_fetches_consume_separate_replies() {
     });
 }
 
+fn answer_second_first(vm: &mut Vm) -> (Rc<NetworkHandle>, elidex_net::broker::FetchId) {
+    let handle = mock();
+    vm.install_network_handle(handle.clone());
+    let source = TWO.replace("el.appendChild(s);", "s.async = false; el.appendChild(s);");
+    vm.eval(&source).unwrap();
+    let mut ids = Vec::new();
+    let _ = handle.visit_fetches(|id, _| {
+        ids.push(id);
+        true
+    });
+    assert_eq!(ids.len(), 2);
+    handle.rebuffer_events(vec![NetworkToRenderer::FetchResponse(
+        ids[1],
+        Ok(ok_response("https://example.test/b", "log+='2'")),
+    )]);
+    vm.tick_network();
+    vm.inner.collect_garbage();
+    assert_eq!(vm.inner.pending_fetches.len(), 1);
+    assert_eq!(eval_str_on(vm, "log"), "");
+    (handle, ids[0])
+}
+
 #[test]
 fn ordered_scripts_wait_for_the_first_answer_even_if_it_fails() {
     use elidex_net::broker::FetchFailure;
 
     for mode in ["success", "failure", "retirement"] {
         with_page(|vm| {
-            let handle = mock();
-            vm.install_network_handle(handle.clone());
-            let source = TWO.replace("el.appendChild(s);", "s.async = false; el.appendChild(s);");
-            vm.eval(&source).unwrap();
-            let mut ids = Vec::new();
-            let _ = handle.visit_fetches(|id, _| {
-                ids.push(id);
-                true
-            });
-            assert_eq!(ids.len(), 2);
-            handle.rebuffer_events(vec![NetworkToRenderer::FetchResponse(
-                ids[1],
-                Ok(ok_response("https://example.test/b", "log+='2'")),
-            )]);
-            vm.tick_network();
-            vm.inner.collect_garbage();
-            assert_eq!(vm.inner.pending_fetches.len(), 1);
-            assert_eq!(eval_str_on(vm, "log"), "");
+            let (handle, first) = answer_second_first(vm);
             let (answer, expected) = match mode {
                 "success" => (
                     Ok(ok_response("https://example.test/a", "log+='1'")),
@@ -399,11 +423,105 @@ fn ordered_scripts_wait_for_the_first_answer_even_if_it_fails() {
                 "failure" => (Err(FetchFailure::Network("failed".into())), "a!2B"),
                 _ => (Err(FetchFailure::Retired), ""),
             };
-            handle.rebuffer_events(vec![NetworkToRenderer::FetchResponse(ids[0], answer)]);
+            handle.rebuffer_events(vec![NetworkToRenderer::FetchResponse(first, answer)]);
             vm.tick_network();
             vm.tick_network();
             assert_eq!(eval_str_on(vm, "log"), expected, "{mode}");
             check_waiting(vm, 0);
         });
     }
+}
+
+#[test]
+fn an_ordered_answer_uses_the_node_document_at_execution() {
+    for moved_back in [false, true] {
+        with_page(|vm| {
+            let (handle, first) = answer_second_first(vm);
+            let host = vm.inner.host_data.as_deref_mut().unwrap();
+            let doc = host.document();
+            let dom = host.dom();
+            let second = dom.world().get::<&ScriptLists>(doc).unwrap().in_order[1];
+            let other = dom.create_document_node();
+            assert!(dom.adopt(second, other));
+            if moved_back {
+                assert!(dom.adopt(second, doc));
+            }
+            assert_eq!(
+                dom.world()
+                    .get::<&ScriptState>(second)
+                    .unwrap()
+                    .preparation_document,
+                Some(doc)
+            );
+            handle.rebuffer_events(vec![NetworkToRenderer::FetchResponse(
+                first,
+                Ok(ok_response("https://example.test/a", "log+='1'")),
+            )]);
+            vm.tick_network();
+            assert_eq!(
+                eval_str_on(vm, "log"),
+                if moved_back { "1A2B" } else { "1A" }
+            );
+            check_waiting(vm, 0);
+        });
+    }
+}
+
+#[test]
+fn the_first_retirement_reply_discards_all_script_routes_before_late_delivery() {
+    use elidex_net::broker::FetchFailure;
+
+    with_page(|vm| {
+        let handle = mock();
+        vm.install_network_handle(handle.clone());
+        vm.eval(TWO).unwrap();
+        let mut ids = Vec::new();
+        let _ = handle.visit_fetches(|id, _| {
+            ids.push(id);
+            true
+        });
+        assert_eq!(ids.len(), 2);
+        check_waiting(vm, 2);
+
+        handle.rebuffer_events(vec![NetworkToRenderer::FetchResponse(
+            ids[0],
+            Err(FetchFailure::Retired),
+        )]);
+        vm.tick_network();
+        check_waiting(vm, 0);
+        assert_eq!(eval_str_on(vm, "log"), "");
+
+        handle.rebuffer_events(vec![NetworkToRenderer::FetchResponse(
+            ids[1],
+            Ok(ok_response("https://example.test/b", "log+='late'")),
+        )]);
+        vm.tick_network();
+        check_waiting(vm, 0);
+        assert_eq!(eval_str_on(vm, "log"), "");
+    });
+}
+
+#[test]
+fn retirement_after_the_ordered_head_is_destroyed_discards_the_buffered_answer() {
+    use elidex_net::broker::FetchFailure;
+    with_page(|vm| {
+        let (handle, first) = answer_second_first(vm);
+        let FetchDestination::Script(entity) = vm.inner.pending_fetches[&first] else {
+            panic!("expected script");
+        };
+        assert!(vm
+            .inner
+            .host_data
+            .as_deref_mut()
+            .unwrap()
+            .dom()
+            .destroy_entity(entity));
+        handle.rebuffer_events(vec![NetworkToRenderer::FetchResponse(
+            first,
+            Err(FetchFailure::Retired),
+        )]);
+        vm.tick_network();
+        assert_eq!(eval_str_on(vm, "log"), "");
+        check_waiting(vm, 0);
+    });
 }

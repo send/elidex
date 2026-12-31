@@ -9,7 +9,9 @@
 use std::fmt;
 
 use elidex_dom_api::{api_base_url, finish_parsed_document, ParserBases};
-use elidex_ecs::{DocumentCspList, EcsDom, ElementNameQuery, Entity, LinkStylesheet};
+use elidex_ecs::{
+    DocumentCspList, EcsDom, ElementNameQuery, Entity, LinkStylesheet, ParserScripts, ScriptLists,
+};
 use elidex_net::broker::NetworkHandle;
 pub(super) use elidex_net::make_get_request;
 use elidex_net::{CredentialsMode, NetError, RequestMode};
@@ -17,7 +19,7 @@ use elidex_net::{CredentialsMode, NetError, RequestMode};
 use elidex_plugin::DomString;
 use elidex_plugin::{CspList, SandboxingFlagSet, SecurityOrigin};
 use elidex_script_element::{response_mime, CrossOrigin, ScriptOptions};
-use elidex_script_element::{ScriptEncoding, ScriptSchedule, ScriptSource};
+use elidex_script_element::{ReadyScript, ScriptEncoding, ScriptResult, ScriptSource};
 
 use crate::document_scheme::{document_scheme, DocumentScheme};
 use crate::image_requests::load_images;
@@ -55,8 +57,6 @@ pub struct LoadedDocument {
     pub dom: EcsDom,
     /// The document root entity.
     pub document: Entity,
-    /// Resolved scripts (inline source + fetched external source), in the order they run.
-    pub scripts: Vec<ResolvedScript>,
     /// Initial link outcomes in fetch order.
     pub stylesheet_completions: Vec<StylesheetCompletion>,
     /// The final URL after redirects. The document and its history entry take it
@@ -69,9 +69,6 @@ pub struct LoadedDocument {
     /// URL of the Web App Manifest (`<link rel="manifest">`), if discovered.
     pub manifest_url: Option<url::Url>,
 }
-
-pub use elidex_script_element::ResolvedScript;
-use elidex_script_element::ScriptResult;
 
 /// Prepare in parser order and run deferred scripts last (HTML §13.2.7
 /// The end, step 7). The loader appends preparation errors after the batch
@@ -86,10 +83,8 @@ fn resolve_scripts(
     sandbox_flags: SandboxingFlagSet,
     bases: &ParserBases,
     mut fetch: impl FnMut(&url::Url, &str, &ScriptOptions) -> Option<(ScriptResult, bool)>,
-) -> Vec<ResolvedScript> {
-    let mut resolved = Vec::new();
-    let mut deferred = Vec::new();
-    let mut preparation_errors = Vec::new();
+) {
+    let mut parser = ParserScripts::default();
     for &entity in scripts {
         let Some(script) =
             elidex_script_element::prepare(dom, entity, Some(document), sandbox_flags)
@@ -109,48 +104,46 @@ fn resolve_scripts(
                 result
             }
         };
-        let list = if result == ScriptResult::PreparationError {
-            &mut preparation_errors
-        } else if script.schedule == ScriptSchedule::AfterParsing {
-            &mut deferred
-        } else {
-            &mut resolved
-        };
-        list.push(ResolvedScript {
-            document,
-            result,
-            muted_errors,
+        ReadyScript::new(result, muted_errors).store_parser_result(
+            dom,
+            &mut parser,
             entity,
-        });
+            script.schedule,
+        );
     }
-    resolved.append(&mut deferred);
-    // Submit the preparation errors as tasks after the parser batch.
-    // Ordinary tasks still settle between successive parser evaluations.
-    resolved.append(&mut preparation_errors);
-    resolved
+    if let Ok(mut lists) = dom.world().get::<&mut ScriptLists>(document) {
+        lists.parser = Some(parser);
+        return;
+    }
+    let _ = dom.world_mut().insert_one(
+        document,
+        ScriptLists {
+            parser: Some(parser),
+            ..ScriptLists::default()
+        },
+    );
 }
 
 /// Prepare the scripts of a document that is built without a network, and
-/// return inline scripts and preparation errors. The URL is resolved even
+/// store inline scripts and preparation errors. The URL is resolved even
 /// when the embedding does not fetch subresources. `scripts` is
 /// [`ParseResult::scripts`](elidex_html_parser::ParseResult::scripts).
 ///
 /// Call after [`finish_parsed_document`], with the same `document_url`.
-#[must_use]
 pub fn prepare_inline_scripts(
     dom: &mut EcsDom,
     document: Entity,
     scripts: &[Entity],
     sandbox_flags: SandboxingFlagSet,
     document_url: &url::Url,
-) -> Vec<ResolvedScript> {
+) {
     let bases = ParserBases::new(dom, document, document_url);
     let fetch = |base: &url::Url, src: &str, _: &_| {
         base.join(src)
             .is_err()
             .then_some((ScriptResult::PreparationError, false))
     };
-    resolve_scripts(dom, document, scripts, sandbox_flags, &bases, fetch)
+    resolve_scripts(dom, document, scripts, sandbox_flags, &bases, fetch);
 }
 
 /// Why a load has no document: an error of [`receive_document`] or of
@@ -432,7 +425,7 @@ pub fn publish_document(
     }
 
     // 4. Prepare the scripts and fetch the external ones.
-    let scripts = resolve_scripts(
+    resolve_scripts(
         &mut dom,
         document,
         &parse_result.scripts,
@@ -467,7 +460,6 @@ pub fn publish_document(
     LoadedDocument {
         dom,
         document,
-        scripts,
         stylesheet_completions,
         url: response.url,
         redirected: response.redirected,
