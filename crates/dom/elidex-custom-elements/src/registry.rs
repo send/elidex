@@ -13,7 +13,7 @@ use elidex_plugin::DomString;
 
 use crate::construction_stack::ConstructionStackEntry;
 use crate::state::{CEState, CustomElementState};
-use crate::validation::is_valid_custom_element_name;
+use crate::validation::is_accepted_custom_element_name;
 
 /// A *lifecycle callback* of a definition (HTML §4.13.3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -197,7 +197,7 @@ impl CustomElementRegistry {
     /// `CustomElementState` component is the single source of truth
     /// for "awaiting upgrade").
     pub fn define(&mut self, definition: CustomElementDefinition) -> Result<(), DefineError> {
-        if !is_valid_custom_element_name(&definition.name) {
+        if !is_accepted_custom_element_name(&definition.name) {
             return Err(DefineError::InvalidName(definition.name.clone()));
         }
         if self.definitions.contains_key(&definition.name) {

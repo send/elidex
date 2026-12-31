@@ -99,16 +99,14 @@ const RESERVED_CUSTOM_ELEMENT_NAMES: &[&str] = &[
     "missing-glyph",
 ];
 
-/// Check if a tag name is a valid custom element name per HTML 4.13.2.
+/// The custom element names that `attach_shadow` accepts today on a shadow
+/// host: fewer than HTML §4.13.3 allows
+/// ([`crate::is_valid_custom_element_name`]), until
+/// `#11-custom-element-name-acceptance-narrow`.
 ///
-/// A valid custom element name must:
-/// - Start with a lowercase ASCII letter
-/// - Contain a hyphen
-/// - Not be a reserved name
-/// - Contain no uppercase ASCII letters
-/// - Contain only `PCENChar` characters (simplified: ASCII lowercase, digits,
-///   `-`, `_`, `.`, and non-ASCII)
-fn is_valid_custom_element_name(name: &str) -> bool {
+/// Accepted: a lowercase ASCII letter first, a hyphen, none of the excluded
+/// names, and only ASCII lowercase, digits, `-`, `_`, `.` and non-ASCII.
+fn is_accepted_custom_element_name(name: &str) -> bool {
     name.starts_with(|c: char| c.is_ascii_lowercase())
         && name.contains('-')
         && !RESERVED_CUSTOM_ELEMENT_NAMES.contains(&name)
@@ -124,7 +122,7 @@ fn is_valid_custom_element_name(name: &str) -> bool {
 
 /// Check if a tag name is valid as a shadow host (custom element or WHATWG whitelist).
 fn is_valid_shadow_host(tag: &str) -> bool {
-    is_valid_custom_element_name(tag) || VALID_SHADOW_HOST_TAGS.contains(&tag)
+    is_accepted_custom_element_name(tag) || VALID_SHADOW_HOST_TAGS.contains(&tag)
 }
 
 impl EcsDom {
