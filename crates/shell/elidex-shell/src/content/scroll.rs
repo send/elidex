@@ -31,7 +31,7 @@ pub(super) fn handle_wheel(state: &mut ContentState, delta: Vector<f64>, point: 
     let moved = state.pipeline.viewport_overflow.allows_scroll() && {
         let hit = state.pipeline.hit_test(point);
         let target = hit.map_or(ScrollTarget::Viewport, |h| {
-            find_scroll_target(&state.pipeline.dom, h.entity)
+            find_scroll_target(&state.pipeline.dom, h.target.entity())
         });
         match target {
             ScrollTarget::Viewport => scroll_viewport_by(state, delta),

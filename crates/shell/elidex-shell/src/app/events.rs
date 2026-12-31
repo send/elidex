@@ -37,7 +37,7 @@ impl App {
             let Some(hit) = pipeline.hit_test(content_pos) else {
                 return;
             };
-            let hit_entity = hit.entity;
+            let hit_entity = hit.target.entity();
 
             pipeline.notify_user_activation();
 

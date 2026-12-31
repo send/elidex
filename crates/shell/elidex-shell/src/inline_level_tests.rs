@@ -147,7 +147,7 @@ fn closed_select_paints_only_its_selected_label() {
 
     let select = p.dom.find_by_id(p.document, "control").unwrap();
     let hit = elidex_layout::hit_test(&p.dom, rect(&p, "control").center()).unwrap();
-    assert_eq!(hit.entity, select);
+    assert_eq!(hit.target.entity(), select);
     let items = elidex_layout::rendered_text_items(&mut p.dom, select).unwrap();
     for label in ["Choice", "Other"] {
         assert!(items.contains(&elidex_layout::RenderedTextItem::Text(label.into())));
@@ -200,7 +200,10 @@ fn closed_select_stops_exposing_previous_list_box_items() {
         let mut point = rect(&p, "o").center();
         point.y = rect(&p, "o").origin.y + 5.0;
         assert_eq!(
-            elidex_layout::hit_test(&p.dom, point).unwrap().entity,
+            elidex_layout::hit_test(&p.dom, point)
+                .unwrap()
+                .target
+                .entity(),
             option
         );
         p.dom.remove_attribute(select, attr);
@@ -217,7 +220,9 @@ fn closed_select_stops_exposing_previous_list_box_items() {
         assert!(!list.ungrouped_items().any(|item| matches!(
             item, DisplayItem::Text { color, .. } if *color == elidex_plugin::CssColor::BLUE
         )));
-        assert!(elidex_layout::hit_test(&p.dom, point).is_none_or(|hit| hit.entity != option));
+        assert!(
+            elidex_layout::hit_test(&p.dom, point).is_none_or(|hit| hit.target.entity() != option)
+        );
     }
 }
 
@@ -436,7 +441,10 @@ fn direct_text_link_size_and_hit_area() {
             assert_near(link.size.height, 24. + 2. * padding);
             assert_near(text_start(&p, 4).x, link.origin.x + padding);
             let hit = elidex_layout::hit_test(&p.dom, link.center()).unwrap();
-            assert_eq!(hit.entity, p.dom.find_by_id(p.document, "link").unwrap());
+            assert_eq!(
+                hit.target.entity(),
+                p.dom.find_by_id(p.document, "link").unwrap()
+            );
             if display.starts_with("inline") {
                 assert!(text_start(&p, 1).x < link.origin.x);
                 assert!(text_start(&p, 2).x >= link.origin.x + link.size.width - 0.01);
@@ -575,7 +583,8 @@ fn float_beside_lines_hits_individual_inline_fragments() {
     let hit = |x, y| {
         elidex_layout::hit_test(&p.dom, Point::new(x, y))
             .unwrap()
-            .entity
+            .target
+            .entity()
     };
     let lines = p
         .dom
@@ -791,7 +800,8 @@ fn text_indent_button_clips_its_label_and_keeps_background_and_hit() {
         assert_eq!(
             elidex_layout::hit_test(&p.dom, button.center())
                 .unwrap()
-                .entity,
+                .target
+                .entity(),
             p.dom.find_by_id(p.document, "b").unwrap()
         );
         let mut clips = Vec::new();

@@ -440,7 +440,11 @@ fn next_row_does_not_cover_a_spanning_cell() {
     );
     for y in [12., 45., 78.] {
         let hit = p.hit_test(Point::new(48., y));
-        assert_eq!(hit.map(|h| h.entity), Some(id(&p, "a")), "at y {y}");
+        assert_eq!(
+            hit.map(|h| h.target.entity()),
+            Some(id(&p, "a")),
+            "at y {y}"
+        );
     }
 }
 
@@ -467,7 +471,11 @@ fn a_point_in_a_cell_hits_the_cell() {
     let mut p = page(GROUPED, "#a, #d { width: 20px; height: 10px }");
     for (name, (_, cell)) in ["a", "b", "c", "d"].into_iter().zip(four_cells()) {
         let hit = p.hit_test(Point::new(cell.right() - 1., cell.bottom() - 1.));
-        assert_eq!(hit.map(|h| h.entity), Some(id(&p, name)), "#{name}");
+        assert_eq!(
+            hit.map(|h| h.target.entity()),
+            Some(id(&p, name)),
+            "#{name}"
+        );
     }
 }
 

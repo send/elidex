@@ -39,7 +39,7 @@ fn positioned_root_fixed_button_paints_and_hits() {
         .collect();
     assert_eq!(red, [Rect::new(0., 0., 160., 80.)]);
     assert_eq!(
-        elidex_layout::hit_test(&dom, Point::new(40., 30.)).map(|r| r.entity),
+        elidex_layout::hit_test(&dom, Point::new(40., 30.)).map(|r| r.target.entity()),
         Some(parent)
     );
 
@@ -417,7 +417,10 @@ fn hit_test_sibling_block_slots_uses_linear_projection_work() {
             elidex_plugin::Point::new(f32::from(n) * 10.0 - 5.0, 5.0),
         );
         let after = dom.slot_work_fixture();
-        assert_eq!(hit.map(|result| result.entity), members.last().copied());
+        assert_eq!(
+            hit.map(|result| result.target.entity()),
+            members.last().copied()
+        );
         assert_eq!(after[1], before[1]);
         assert_eq!(dom.slot_reader_work_fixture(), readers);
         assert_eq!(dom.slot_projection_work_fixture()[0], builds);
@@ -490,7 +493,8 @@ fn formatter_hit_and_paint_share_a_phase_after_geometry_changes() {
                 let hit =
                     elidex_layout::hit_test(tree, Point::new(f32::from(n) * 10. - 5., offset + 1.))
                         .unwrap()
-                        .entity;
+                        .target
+                        .entity();
                 let rects = build_display_list(tree, &fonts)
                     .0
                     .into_iter()

@@ -352,9 +352,7 @@ mod item_tests {
             .unwrap();
         let before = dom.create_text_ownerless_fixture("");
         assert!(dom.append_child(slot, before));
-        dom.world_mut()
-            .insert_one(before, PseudoElementMarker::Before)
-            .unwrap();
+        dom.mark_pseudo_element(before, slot, PseudoElementMarker::Before);
         dom.prepare_slot_projections();
         for position in [Position::Absolute, Position::Relative, Position::Sticky] {
             dom.world_mut()
