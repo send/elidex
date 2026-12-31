@@ -543,4 +543,6 @@ mod tests;
 #[cfg(test)]
 mod tests_cursor;
 #[cfg(test)]
+mod tests_selected_options;
+#[cfg(test)]
 mod tests_wide;
