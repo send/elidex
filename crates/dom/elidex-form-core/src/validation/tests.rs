@@ -782,3 +782,28 @@ fn validity_message_distinguishes_the_failure_flags() {
         );
     }
 }
+
+/// No button is a candidate, a submit button neither
+/// (`#11-constraint-validation-candidate-coverage`).
+#[test]
+fn candidate_buttons_barred() {
+    let mut dom = elidex_ecs::EcsDom::new();
+    for (tag, kind) in [
+        ("button", ""),
+        ("button", "submit"),
+        ("button", "reset"),
+        ("button", "button"),
+        ("input", "submit"),
+        ("input", "reset"),
+        ("input", "button"),
+    ] {
+        let mut attrs = Attributes::default();
+        attrs.set("type", kind);
+        let entity = dom.create_element_ownerless_fixture(tag, attrs.clone());
+        let state = FormControlState::from_element(tag, &attrs).unwrap();
+        assert!(
+            !is_constraint_validation_candidate(&state, entity, &dom),
+            "{tag} {kind}"
+        );
+    }
+}
