@@ -1,6 +1,6 @@
 name: Workspace union checks
 
-# Once a day on main: the two feature configurations that no other job compiles.
+# Once a day on main: two checks of the whole workspace that no other job runs.
 #
 #   1. `cargo clippy --workspace` with default features: the union of the features that
 #      the members' normal dependencies ask of each other, with no dev-only feature on
@@ -9,11 +9,13 @@ name: Workspace union checks
 #      `doc-full` task).
 #
 # What a pull request runs is in ci.yml: `check` lints and tests with `--all-features`,
-# and `feature-profiles` lints and documents each member by itself in the profiles it
-# declares. A warning that needs features of two members together, without the dev-only
-# ones, or a doc link that only the documentation with all features resolves differently,
-# passes there. Such a defect is in a lint or a link and not in what a page does, so it
-# does not hold a pull request: it is found here and repaired afterwards.
+# and `feature-profiles` lints and documents each member by itself (its `default` row, the
+# profiles it declares, and a row of rustdoc alone). A warning or a compile error that needs
+# features of two members together, without the dev-only ones, passes there, and so does a
+# doc link that breaks only when the workspace is documented with all features. No consumer
+# builds either configuration (§4.2 of the umbrella plan,
+# `docs/plans/2026-11-per-profile-build-matrix-umbrella.md`), so such a defect does not hold
+# a pull request: it is found here and repaired afterwards.
 #
 # One OS: the features differ here, not the targets, and `feature-profiles` has all three.
 #

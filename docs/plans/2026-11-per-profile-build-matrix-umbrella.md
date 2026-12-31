@@ -451,7 +451,8 @@ are what that review is asked to confirm.
   Cargo Book §4.2.6 #target-selection); `--document-private-items` ("Include non-public items in the
   documentation", §4.2.6 #option-cargo-doc---document-private-items) makes a private item's broken doc link red
   too, which is what §0 asserts. A doc row (I2) runs this column alone, with the same flags. This column is
-  the only place rustdoc is checked (PM 559): it is in this matrix,
+  the only place a pull request's CI checks rustdoc (PM 559; the workspace with `--all-features` is documented once
+  a day on main, PM 4461): it is in this matrix,
   not a second job, because a second job would be a second reader of the declaration and a second place deciding
   rustdoc's flags (One issue, one way). Per-profile doc-tests run code, so they are PR-T's test columns.
 - **The `doc` job** (`ci.yml:120-136`, `--all-features`, Ubuntu) is absorbed into the rustdoc column and retired in
