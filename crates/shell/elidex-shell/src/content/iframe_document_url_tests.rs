@@ -406,12 +406,13 @@ fn a_srcdoc_document_has_the_url_about_srcdoc_and_the_parent_base() {
         "f.setAttribute('sandbox', 'allow-scripts');",
     );
     let child = Rc::new(NetworkHandle::mock_with_responses(Vec::new()));
-    iframe::NEXT_CREDENTIALLESS_NETWORK.set(Some(child.clone()));
+    iframe::CREDENTIALLESS_NETWORK.replace(Some(child.clone()));
     parent.srcdoc(
         "credentialless",
         RECORD,
         "f.setAttribute('credentialless', '');",
     );
+    iframe::CREDENTIALLESS_NETWORK.take();
     let network = parent.network.clone();
     for id in ["plain", "sandboxed"] {
         assert_reads_as_srcdoc(&mut parent, id, &network);

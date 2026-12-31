@@ -67,9 +67,9 @@ use lifecycle::destroy_iframe_handle;
 
 #[cfg(test)]
 thread_local! {
-    /// Independent recorder for the next credentialless frame in a test.
-    pub(super) static NEXT_CREDENTIALLESS_NETWORK: std::cell::Cell<Option<std::rc::Rc<elidex_net::broker::NetworkHandle>>> =
-        const { std::cell::Cell::new(None) };
+    /// One recorder for the initial blank document and the following navigation.
+    pub(super) static CREDENTIALLESS_NETWORK: std::cell::RefCell<Option<std::rc::Rc<elidex_net::broker::NetworkHandle>>> =
+        const { std::cell::RefCell::new(None) };
 
     /// Runs after each message that [`IframeRegistry::drain_frames`] read.
     pub(super) static AFTER_READ: std::cell::RefCell<Option<Box<dyn FnMut()>>> =

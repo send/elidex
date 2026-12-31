@@ -42,7 +42,7 @@ impl FrameNetwork {
     ) -> std::io::Result<Option<Self>> {
         if iframe_data.credentialless {
             #[cfg(test)]
-            if let Some(handle) = super::NEXT_CREDENTIALLESS_NETWORK.take() {
+            if let Some(handle) = super::CREDENTIALLESS_NETWORK.with_borrow(Clone::clone) {
                 return Ok(Some(Self {
                     handle,
                     cookie_jar: None,
