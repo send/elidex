@@ -10,7 +10,8 @@
 //! larger of the two and the only one whose body grows linearly
 //! with `ObjectKind` variants, so it lives here.
 //!
-//! Engine side-table helpers in `host` receive only the maps used by each arm.
+//! The kinds that hold code or a frame are traced by `code`.  Engine side-table
+//! helpers in `host` receive only the maps used by each arm.
 //!
 //! Sweep + IC invalidation + the `collect_garbage` orchestrator
 //! stay in [`super::sweep`] / [`super::collect`] alongside the
@@ -18,10 +19,10 @@
 //! [`super::mark_object`] / [`super::mark_upvalue`] /
 //! [`super::mark_frame`] primitives that this tracer calls back into.
 
+mod code;
 #[cfg(feature = "engine")]
 mod host;
 
-use super::super::coroutine_types::SuspendedFrame;
 use super::super::frame::Upvalue;
 use super::super::private_elements::PrivateElements;
 #[cfg(feature = "engine")]
@@ -290,28 +291,8 @@ pub(super) fn trace_work_list(
                     for p in table.values() {trace_property_value(&p.slot, obj_marks, work);}
                 }
             }
-            ObjectKind::Function(fo) => {
-                for &uv_id in fo.upvalue_ids.iter() {
-                    mark_upvalue(uv_id, upvalues, uv_marks, obj_marks, work);
-                }
-                if let Some(env) = fo.this_env {
-                    mark_object(env.object_id(), obj_marks, work);
-                }
-                if let Some(elements) = &fo.instance_elements {
-                    for id in [elements.brand, elements.initializer].into_iter().flatten() {
-                        mark_object(id, obj_marks, work);
-                    }
-                }
-            }
-            ObjectKind::ThisEnvironment(record, constructor) => {
-                if let Some((home, target)) = constructor {
-                    mark_object(*home, obj_marks, work);
-                    mark_object(*target, obj_marks, work);
-                }
-                if let Some(v) = record.traced_value() {
-                    mark_value(v, obj_marks, work);
-                }
-            }
+            ObjectKind::Function(fo) => code::function(fo, upvalues, uv_marks, obj_marks, work),
+            ObjectKind::ThisEnvironment(record, constructor) => code::this_environment(record, *constructor, obj_marks, work),
             ObjectKind::BoundFunction {
                 target,
                 bound_this,
@@ -457,29 +438,7 @@ pub(super) fn trace_work_list(
                     mark_object(id, obj_marks, work);
                 }
             }
-            ObjectKind::Generator(state) => {
-                if let Some(wrapper) = state.wrapper {
-                    mark_object(wrapper, obj_marks, work);
-                }
-                if let Some(susp) = &state.suspended {
-                    // The frame's handles go through the one enumeration;
-                    // the stack slice and the open-upvalue slots are
-                    // `SuspendedFrame`'s own (a subset of the cells the
-                    // frame tracks; marked by D-2's rule).
-                    let SuspendedFrame {
-                        frame,
-                        stack_slice,
-                        upvalue_slots,
-                    } = susp;
-                    mark_frame(frame, upvalues, uv_marks, obj_marks, work);
-                    for &v in stack_slice {
-                        mark_value(v, obj_marks, work);
-                    }
-                    for &(uv_id, _slot) in upvalue_slots {
-                        mark_upvalue(uv_id, upvalues, uv_marks, obj_marks, work);
-                    }
-                }
-            }
+            ObjectKind::Generator(state) => code::generator(state, upvalues, uv_marks, obj_marks, work),
             #[cfg(feature = "engine")]
             ObjectKind::AbortSignal => {
                 host::abort_signal(obj_idx, abort_signal_states, dependent_candidates, obj_marks, work);
