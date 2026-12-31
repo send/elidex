@@ -1,8 +1,8 @@
 //! The scroll offset of a page's viewport. The committed one is the `ScrollState` of the
 //! Document, and it changes only here, after a layout and before the list.
 
-use elidex_ecs::{commit_scroll, WantedScroll};
-use elidex_plugin::{Size, Vector};
+use elidex_ecs::{commit_scroll, ScrollRange, WantedScroll};
+use elidex_plugin::Vector;
 use elidex_script_session::HostDriver;
 
 use crate::content::scroll::scroll_offset_from_position;
@@ -53,11 +53,8 @@ impl PipelineResult {
     /// hold a request of script that is not settled yet.
     pub(crate) fn commit_page_scroll(&mut self, wanted: Option<Vector>) -> bool {
         let extent = elidex_layout::screen_content_extent(&self.dom);
-        let content = Size::new(
-            extent.width.max(self.viewport.width),
-            extent.height.max(self.viewport.height),
-        );
-        let moved = commit_scroll(&mut self.dom, self.document, content, self.viewport, wanted);
+        let range = ScrollRange::from_sizes(extent, self.viewport);
+        let moved = commit_scroll(&mut self.dom, self.document, range, self.viewport, wanted);
         if moved {
             self.tell_script_the_offset();
         }

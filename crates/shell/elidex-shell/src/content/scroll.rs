@@ -242,48 +242,14 @@ fn find_indicated_element(dom: &EcsDom, root: Entity, fragment: &str) -> Option<
     result
 }
 
-/// Inline-axis "nearest" scroll target — CSSOM View "determine the scroll-into-view
-/// position", the `inline: nearest` case (§7.4.6.4 delegates fragment scrolling to
-/// it). Given the target's inline extent `[left, left + width)`, the current
-/// scroll `current_x`, and the scrollport width, returns the new inline scroll:
-///
-/// - **both edges outside** the scrollport (target spans it) → do nothing (already
-///   in view) — the straddling-wide-target case;
-/// - **start edge outside** and target no wider than the scrollport, OR **end edge
-///   outside** and target wider → align the start edge (`left`);
-/// - **start edge outside** and target wider, OR **end edge outside** and no wider
-///   → align the end edge (`right - width`);
-/// - fully visible → do nothing.
-///
-/// A target EXACTLY the scrollport width with one edge outside is revealed by
-/// aligning that outside edge (the `<=` boundary): a bare `<` would leave it
-/// clipped.
-///
-/// So an already-visible target does not force a spurious sideways jump.
-/// `viewport_width == 0` (dimensions not yet measured) degrades to aligning the
-/// left edge (the pre-`inline: nearest` behaviour, no regression). The caller
-/// clamps the result against `max_scroll_x`.
+/// Fragment navigation reveals an exactly viewport-wide target as well,
+/// and aligns to the start if the viewport has not been measured yet.
 fn inline_nearest(target_left: f32, target_width: f32, current_x: f32, viewport_width: f32) -> f32 {
-    if viewport_width <= 0.0 {
-        return target_left; // dimensions unmeasured → align the start edge
+    if viewport_width <= 0.0 || target_width == viewport_width {
+        return target_left;
     }
-    let target_right = target_left + target_width;
-    let view_right = current_x + viewport_width;
-    let off_near = target_left < current_x; // inline start edge before the scrollport
-    let off_far = target_right > view_right; // inline end edge past the scrollport
-    if off_near && off_far {
-        current_x // both edges outside → target spans the scrollport, already in view
-    } else if (off_near && target_width <= viewport_width)
-        || (off_far && target_width > viewport_width)
-    {
-        target_left // align the start edge
-    } else if (off_near && target_width > viewport_width)
-        || (off_far && target_width <= viewport_width)
-    {
-        (target_right - viewport_width).max(0.0) // align the end edge
-    } else {
-        current_x // fully visible → do nothing
-    }
+    elidex_dom_api::ScrollIntoView::nearest(target_left, target_width, viewport_width, current_x)
+        .max(0.)
 }
 
 #[cfg(test)]

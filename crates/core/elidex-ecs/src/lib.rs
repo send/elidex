@@ -59,9 +59,9 @@ pub use components::{
     DocumentCspList, ElementState, IframeData, ImageData, InColumn, InlineBoxStart,
     InlineBoxStarts, InlineFlow, InlineFlowLine, InlineFlowRun, InlineFragment, InlineStyle,
     IsModalDialog, LinkStylesheet, ListItemMarker, LoadingAttribute, Namespace, NodeKind,
-    NonAtomicInlineBox, OutputDefaultValue, OutputValueOverride, PseudoElementMarker, ScrollState,
-    ShadowRoot, ShadowRootMode, SlotAssignmentMode, SrcdocReferrerSource, TagType, TextContent,
-    TopLevelCreationUrl,
+    NonAtomicInlineBox, OutputDefaultValue, OutputValueOverride, PseudoElementMarker, ScrollRange,
+    ScrollState, ShadowRoot, ShadowRootMode, SlotAssignmentMode, SrcdocReferrerSource, TagType,
+    TextContent, TopLevelCreationUrl,
 };
 pub use dom::document_loading::{DocumentLoading, ReadyState};
 pub use dom::equality::{

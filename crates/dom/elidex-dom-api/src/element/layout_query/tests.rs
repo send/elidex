@@ -461,12 +461,7 @@ fn scroll_into_view_adjusts_scroll_state() {
     // scroll_size > client_size so max_scroll allows the target offsets.
     let _ = dom.world_mut().insert_one(
         scroller,
-        elidex_ecs::ScrollState {
-            scroll_offset: elidex_plugin::Vector::new(0.0, 0.0),
-            scroll_size: elidex_plugin::Size::new(800.0, 600.0),
-            client_size: elidex_plugin::Size::new(400.0, 300.0),
-            ..Default::default()
-        },
+        elidex_ecs::ScrollState::new(800.0, 600.0, 400.0, 300.0),
     );
 
     let mut session = SessionCore::new();
@@ -478,8 +473,8 @@ fn scroll_into_view_adjusts_scroll_state() {
         .world()
         .get::<&elidex_ecs::ScrollState>(scroller)
         .unwrap();
-    // Child at (50, 200), scroller at (0, 0), so scroll should be (50, 200).
-    assert!((scroll.scroll_offset.x - 50.0).abs() < f32::EPSILON);
+    // Inline nearest leaves the already visible child in place.
+    assert_eq!(scroll.scroll_offset.x, 0.0);
     assert!((scroll.scroll_offset.y - 200.0).abs() < f32::EPSILON);
 }
 
@@ -508,12 +503,7 @@ fn scroll_into_view_block_end() {
     );
     let _ = dom.world_mut().insert_one(
         scroller,
-        elidex_ecs::ScrollState {
-            scroll_offset: elidex_plugin::Vector::new(0.0, 0.0),
-            scroll_size: elidex_plugin::Size::new(400.0, 800.0),
-            client_size: elidex_plugin::Size::new(400.0, 300.0),
-            ..Default::default()
-        },
+        elidex_ecs::ScrollState::new(400.0, 800.0, 400.0, 300.0),
     );
 
     let mut session = SessionCore::new();
@@ -562,12 +552,7 @@ fn scroll_into_view_clamped_to_max() {
     // max_scroll_y = 700 - 300 = 400
     let _ = dom.world_mut().insert_one(
         scroller,
-        elidex_ecs::ScrollState {
-            scroll_offset: elidex_plugin::Vector::new(0.0, 0.0),
-            scroll_size: elidex_plugin::Size::new(400.0, 700.0),
-            client_size: elidex_plugin::Size::new(400.0, 300.0),
-            ..Default::default()
-        },
+        elidex_ecs::ScrollState::new(400.0, 700.0, 400.0, 300.0),
     );
 
     let mut session = SessionCore::new();
@@ -713,4 +698,94 @@ fn large_vertical_translation_preserves_line_separation() {
 fn infinite_origin_does_not_erase_finite_spans() {
     let rect = [f64::INFINITY, f64::NEG_INFINITY, 1e304, 1.];
     assert_eq!(rects::union(&[(rect, [0., 0.])]), rect);
+}
+
+#[test]
+fn scroll_into_view_nearest_keeps_the_current_offset_when_straddling() {
+    use elidex_plugin::{Size, Vector, WritingMode};
+    let mut dom = EcsDom::new();
+    let root = dom.create_document_root();
+    let port = dom.create_element_ownerless_fixture("div", Attributes::default());
+    let child = dom.create_element_ownerless_fixture("div", Attributes::default());
+    assert!(dom.append_child(root, port));
+    assert!(dom.append_child(port, child));
+    let range = elidex_ecs::ScrollRange {
+        min: Vector::new(-100., -100.),
+        max: Vector::new(100., 100.),
+    };
+    dom.world_mut()
+        .insert_one(
+            port,
+            LayoutBox {
+                content: Rect::new(30., 40., 100., 100.),
+                border: elidex_plugin::EdgeSizes::new(2., 2., 2., 2.),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let mut session = SessionCore::new();
+    for (mode, target, offset, expected) in [
+        (
+            WritingMode::HorizontalTb,
+            Rect::new(-70., 40., 300., 20.),
+            0.,
+            Vector::new(0., 0.),
+        ),
+        (
+            WritingMode::HorizontalTb,
+            Rect::new(-70., 40., 300., 20.),
+            -40.,
+            Vector::new(-40., 0.),
+        ),
+        (
+            WritingMode::VerticalRl,
+            Rect::new(110., -60., 20., 300.),
+            -40.,
+            Vector::new(0., -40.),
+        ),
+    ] {
+        dom.world_mut()
+            .insert_one(
+                port,
+                ComputedStyle {
+                    writing_mode: mode,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        dom.world_mut()
+            .insert_one(
+                child,
+                LayoutBox {
+                    content: target,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        elidex_ecs::commit_scroll(
+            &mut dom,
+            port,
+            range,
+            Size::new(100., 100.),
+            Some(Vector::new(offset, offset)),
+        );
+        ScrollIntoView
+            .invoke(child, &[], &mut session, &mut dom)
+            .unwrap();
+        assert_eq!(elidex_ecs::scroll_offset(&dom, port), expected);
+    }
+}
+
+#[test]
+fn nearest_chooses_the_edge_by_target_size() {
+    for (low, size, expected) in [
+        (-60., 40., -60.),
+        (50., 40., -10.),
+        (-80., 120., -60.),
+        (-20., 120., -20.),
+        (-40., 100., -40.),
+        (-10., 20., -40.),
+    ] {
+        assert_eq!(ScrollIntoView::nearest(low, size, 100., -40.), expected);
+    }
 }

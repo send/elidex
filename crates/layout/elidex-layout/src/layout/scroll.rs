@@ -3,7 +3,7 @@
 use super::{
     ComputedStyle, Display, EcsDom, Entity, LayoutBox, Position, ScreenContentExtent, Size,
 };
-use elidex_ecs::{reconcile_scroll, InlineFlow};
+use elidex_ecs::{reconcile_scroll, InlineFlow, ScrollRange};
 use elidex_layout_block::helpers::BoxTree;
 use elidex_plugin::{Overflow, Rect, Visibility};
 
@@ -181,9 +181,10 @@ pub(super) fn measure(dom: &mut EcsDom, doc: Entity) -> ScreenContentExtent {
             let client = area.port.size;
             let width = (area.end.width - area.port.origin.x).max(client.width);
             let height = (area.end.height - area.port.origin.y).max(client.height);
-            result.1[0] |= area.user[0] && width > client.width;
-            result.1[1] |= area.user[1] && height > client.height;
-            (area.node, Size::new(width, height), client)
+            let range = ScrollRange::from_sizes(Size::new(width, height), client);
+            result.1[0] |= area.user[0] && range.min.x < range.max.x;
+            result.1[1] |= area.user[1] && range.min.y < range.max.y;
+            (area.node, range, client)
         }),
     );
     result

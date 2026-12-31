@@ -237,18 +237,29 @@ impl_layout_handler!(GetScrollLeft, "scrollLeft.get", |dom, entity| {
 // scrollIntoView
 // ---------------------------------------------------------------------------
 
-/// `element.scrollIntoView(arg?)` — scroll the nearest scrollable ancestor so the
-/// element is visible.
-///
-/// Accepts an optional `args[0]` string specifying the block alignment:
-/// - `"start"` (default): element top aligns with container top
-/// - `"end"`: element bottom aligns with container bottom
-/// - `"center"`: element centered vertically in container
-/// - `"nearest"`: minimal scroll (treated as `"start"` for simplicity)
-///
-/// Scroll offsets are clamped to `[0, max_scroll]` where
-/// `max_scroll = scroll_size - client_size`.
+/// Scroll the nearest scrollable ancestor. The optional string selects
+/// block start (default), end, center or nearest. Inline defaults to nearest.
+/// The ancestor's committed range bounds both displacements.
 pub struct ScrollIntoView;
+
+impl ScrollIntoView {
+    /// CSSOM View §6, determine the scroll-into-view position, steps 10.4 and 10.8.
+    /// Compare the offsets that would align the two physical edges with the
+    /// current offset. The nearest choice is symmetric under axis reversal.
+    #[must_use]
+    pub fn nearest(low: f32, extent: f32, port: f32, current: f32) -> f32 {
+        let high = low + (extent - port);
+        if low < current && high > current {
+            current
+        } else if (low < current && extent < port) || (high > current && extent > port) {
+            low
+        } else if (low < current && extent > port) || (high > current && extent < port) {
+            high
+        } else {
+            current
+        }
+    }
+}
 
 impl DomApiHandler for ScrollIntoView {
     fn method_name(&self) -> &str {
@@ -268,10 +279,7 @@ impl DomApiHandler for ScrollIntoView {
             _ => "start".into(),
         };
 
-        let bb = get_border_box(dom, this);
-        let elem_x = bb.0;
-        let elem_y = bb.1;
-        let elem_h = bb.3;
+        let (x, y, width, height) = get_border_box(dom, this);
 
         // Walk up ancestors to find the nearest scroll container.
         let mut current = dom.get_parent(this);
@@ -280,20 +288,35 @@ impl DomApiHandler for ScrollIntoView {
             if depth > elidex_ecs::MAX_ANCESTOR_DEPTH {
                 break;
             }
-            if dom
+            let offset = dom
                 .world()
                 .get::<&elidex_ecs::ScrollState>(ancestor)
-                .is_ok()
-            {
-                let container_bb = get_border_box(dom, ancestor);
-                let container_h = container_bb.3;
-
-                let target_x = elem_x - container_bb.0;
-                let target_y = match block.as_ref() {
-                    "end" => elem_y + elem_h - container_bb.1 - container_h,
-                    "center" => elem_y - container_bb.1 - (container_h - elem_h) / 2.0,
-                    // "start" | "nearest" | _
-                    _ => elem_y - container_bb.1,
+                .ok()
+                .map(|state| state.scroll_offset);
+            if let Some(current) = offset {
+                let (left, top, port_width, port_height) = get_padding_box(dom, ancestor);
+                let axes = dom.world().get::<&ComputedStyle>(ancestor).map_or_else(
+                    |_| elidex_plugin::WritingModeContext::default(),
+                    |s| elidex_plugin::WritingModeContext::new(s.writing_mode, s.direction),
+                );
+                let align_block = |low: f32, extent: f32, port: f32, offset: f32| match block
+                    .as_ref()
+                {
+                    "nearest" => Self::nearest(low, extent, port, offset),
+                    "center" => low + (extent - port) / 2.,
+                    edge if (edge == "end") != axes.is_block_reversed() => low + (extent - port),
+                    _ => low,
+                };
+                let (target_x, target_y) = if axes.is_horizontal() {
+                    (
+                        Self::nearest(x - left, width, port_width, current.x),
+                        align_block(y - top, height, port_height, current.y),
+                    )
+                } else {
+                    (
+                        align_block(x - left, width, port_width, current.x),
+                        Self::nearest(y - top, height, port_height, current.y),
+                    )
                 };
 
                 elidex_ecs::scroll_to(
