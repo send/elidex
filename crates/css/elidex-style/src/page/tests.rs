@@ -88,6 +88,7 @@ fn paper_dependent_size_checks_the_whole_condition() {
         ("print, (1px < height > 2px)", 300.),
         ("print, (color)", 300.),
         ("print, (prefers-color-scheme:dark)", 300.),
+        ("print, (prefers-reduced-motion:reduce), (prefers-reduced-motion), (prefers-color-scheme), (resolution), (color:8)", 300.),
         ("(width)", 500.),
         ("(height)", 500.),
         ("(aspect-ratio)", 500.),

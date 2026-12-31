@@ -119,7 +119,8 @@ impl RuleTree {
         })
     }
 
-    /// CSS Page 3 §7.1: a nested group inherits every enclosing media condition.
+    /// CSS Conditional 3 §2 and CSS Paged Media 3 §7.1: every enclosing
+    /// media condition qualifies a nested page size declaration.
     #[must_use]
     pub fn depends_on_paper_size(&self, parent: Option<GroupId>) -> bool {
         self.ancestors(parent).any(|group| match &group.condition {
