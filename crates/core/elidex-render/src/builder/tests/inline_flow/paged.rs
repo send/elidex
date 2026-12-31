@@ -34,6 +34,7 @@ fn paged_consume_paints_only_matching_generation() {
                     column: None,
                     lines: vec![InlineFlowLine {
                         inline_end: 0.,
+                        boxes: elidex_ecs::InlineBoxStarts::new(),
                         block_start: 0.0,
                         block_size: 20.0,
                         justify_word_spacing: 0.0,
@@ -49,6 +50,7 @@ fn paged_consume_paints_only_matching_generation() {
                     column: None,
                     lines: vec![InlineFlowLine {
                         inline_end: 0.,
+                        boxes: elidex_ecs::InlineBoxStarts::new(),
                         block_start: 0.0,
                         block_size: 20.0,
                         justify_word_spacing: 0.0,
@@ -124,6 +126,7 @@ fn a_flow_of_another_page_is_not_a_missing_flow() {
         if has_flow {
             let line = InlineFlowLine {
                 inline_end: 0.0,
+                boxes: elidex_ecs::InlineBoxStarts::new(),
                 block_start: 0.0,
                 block_size: 20.0,
                 justify_word_spacing: 0.0,

@@ -93,7 +93,7 @@ pub(super) fn paint(
                 i,
                 area,
                 [0.; 4],
-                Some(clip),
+                Some(super::paint::LayerPart::Destination(clip)),
                 root_style.color,
                 Some(resources),
                 Vector::<f32>::ZERO,
