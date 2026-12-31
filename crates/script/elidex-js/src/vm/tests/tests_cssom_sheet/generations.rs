@@ -223,7 +223,7 @@ fn untouched_link_rules_do_not_accumulate_between_collections() {
     let mut vm = Vm::new();
     let mut session = SessionCore::new();
     let mut dom = EcsDom::new();
-    let (doc, _) = super::build_doc_with_link(&mut dom, "p{}", "https://example.com/a.css");
+    let (doc, _) = super::links::build_doc_with_link(&mut dom, "p{}", "https://example.com/a.css");
     // SAFETY: exclusive access until unbind.
     #[allow(unsafe_code)]
     unsafe {
