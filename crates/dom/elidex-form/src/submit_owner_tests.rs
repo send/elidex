@@ -3,7 +3,7 @@
 
 use elidex_ecs::{Attributes, EcsDom, Entity};
 
-use super::resettable_controls;
+use super::{check_submitter, resettable_controls, SubmitterError};
 use crate::test_support::sent;
 use crate::{create_form_control_state, form_owned_controls, reset_form, FormControlState};
 
@@ -46,6 +46,38 @@ fn a_control_far_below_the_form_has_an_entry() {
     }
     element(&mut dom, parent, "input", &[("name", "a"), ("value", "1")]);
     assert_eq!(sent(&dom, form, None), ["a=1"]);
+}
+
+/// HTML §4.10.3 `requestSubmit` step 1: the kind of the element is asked before its
+/// form owner, and disabledness is not asked.
+#[test]
+fn a_submitter_that_a_script_names_is_a_submit_button_of_the_form() {
+    let mut dom = EcsDom::new();
+    let doc = dom.create_document_root();
+    let form = element(&mut dom, doc, "form", &[("id", "f")]);
+    let submit = ("type", "submit");
+    for (parent, tag, attrs, expected) in [
+        (form, "button", vec![], Ok(())),
+        (form, "input", vec![submit], Ok(())),
+        (form, "button", vec![("disabled", "")], Ok(())),
+        (doc, "button", vec![("form", "f")], Ok(())),
+        (doc, "button", vec![], Err(SubmitterError::NotOwnedByForm)),
+        (
+            form,
+            "button",
+            vec![("type", "reset")],
+            Err(SubmitterError::NotSubmitButton),
+        ),
+        (form, "input", vec![], Err(SubmitterError::NotSubmitButton)),
+        (doc, "input", vec![], Err(SubmitterError::NotSubmitButton)),
+    ] {
+        let submitter = element(&mut dom, parent, tag, &attrs);
+        assert_eq!(
+            check_submitter(&dom, form, submitter),
+            expected,
+            "{tag} {attrs:?}"
+        );
+    }
 }
 
 /// An `input` is resettable in each of its states, a `button` in none.
