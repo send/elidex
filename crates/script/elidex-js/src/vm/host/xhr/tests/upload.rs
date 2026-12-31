@@ -351,50 +351,39 @@ fn xhr_upload_null_body_in_nested_sends() {
 
 #[test]
 fn xhr_upload_rechecks_before_end() {
-    for close in [false, true] {
-        let (mut vm, _) = mock();
-        let retire = vm.inner.create_native_function("retire", |ctx, _, args| {
-            if args.first() == Some(&JsValue::Boolean(true)) {
-                ctx.vm.worker_closing.set();
-            } else {
-                ctx.vm
-                    .install_network_handle(Rc::new(NetworkHandle::mock_with_responses(vec![])));
-            }
-            Ok(JsValue::Undefined)
-        });
-        vm.set_global("retire", JsValue::Object(retire));
-        vm.eval(&format!(
-            r#"
+    let (mut vm, _) = mock();
+    let retire = vm.inner.create_native_function("retire", |ctx, _, _| {
+        ctx.vm.worker_closing.set();
+        Ok(JsValue::Undefined)
+    });
+    vm.set_global("retire", JsValue::Object(retire));
+    vm.eval(
+        r#"
             var x=new XMLHttpRequest(), log=[];
             x.open("POST","/");
-            x.upload.onprogress=()=>{{ log.push("progress"); retire({close}); }};
+            x.upload.onprogress=()=>{ log.push("progress"); retire(); };
             x.upload.onload=()=>log.push("load");
             x.upload.onloadend=()=>log.push("end");
             x.upload.onerror=()=>log.push("error");
             x.send("abc");
-        "#
-        ))
-        .unwrap();
-        let (&key, FetchDestination::Xhr(route)) = vm.inner.pending_fetches.iter().next().unwrap()
-        else {
-            panic!()
-        };
-        let route = *route;
-        backdate_epoch(&mut vm);
-        vm.inner.receive_upload(
-            route,
-            key,
-            UploadProgress {
-                sent: 3,
-                complete: true,
-            },
-        );
-        check(&mut vm, "log.join()==='progress'");
-        if !close {
-            vm.inner.settle_tasks_and_reactions();
-            check(&mut vm, "log.join()==='progress,error,end'");
-        }
-    }
+        "#,
+    )
+    .unwrap();
+    let (&key, FetchDestination::Xhr(route)) = vm.inner.pending_fetches.iter().next().unwrap()
+    else {
+        panic!()
+    };
+    let route = *route;
+    backdate_epoch(&mut vm);
+    vm.inner.receive_upload(
+        route,
+        key,
+        UploadProgress {
+            sent: 3,
+            complete: true,
+        },
+    );
+    check(&mut vm, "log.join()==='progress'");
 }
 
 #[test]

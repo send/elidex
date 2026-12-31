@@ -282,7 +282,8 @@ fn a_dropped_engine_cancels_its_fetches() {
 
 #[test]
 fn failed_submission_rejects_once_and_releases_the_pending_fetch() {
-    let mut vm = mock_vm(vec![]);
+    let mut vm = Vm::new();
+    vm.inner.navigation.current_url = url::Url::parse("http://example.com/page").unwrap();
     vm.install_network_handle(Rc::new(NetworkHandle::disconnected()));
     vm.eval(
         "globalThis.rejections = 0;
