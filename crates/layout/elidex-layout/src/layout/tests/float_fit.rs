@@ -246,9 +246,9 @@ fn a_float_of_no_height_has_the_floats_before_it_beside_it() {
             .unwrap();
         }
         if children == [FLOAT_40, BLOCK_10, FLAT_60] {
-            let flat = get_layout(&page.dom, last.unwrap()).content.origin - got.origin;
+            let place = get_layout(&page.dom, last.unwrap()).content.origin - got.origin;
             assert_eq!(
-                [flat.x, flat.y],
+                [place.x, place.y],
                 [40., 10.],
                 "beside the float, not below it"
             );
