@@ -627,9 +627,10 @@ impl Parser<'_> {
             _ => None,
         };
         if matches!(property, Some(MemberProp::PrivateIdentifier(_))) {
-            self.error(
+            self.error_at(
                 JsParseErrorKind::StrictModeViolation,
                 "Cannot delete a private member".into(),
+                self.exprs.get(id).span,
             );
         }
     }
