@@ -20,6 +20,10 @@ mod tests_link;
 #[cfg(test)]
 mod tests_load;
 #[cfg(test)]
+mod tests_namespace;
+#[cfg(all(test, feature = "engine"))]
+mod tests_namespace_engine;
+#[cfg(test)]
 mod tests_support;
 
 pub use namespace::ModuleNamespace;
