@@ -240,15 +240,15 @@ fn a_file_has_its_name_and_type_in_a_multipart_body() {
 #[test]
 fn a_multipart_body_has_crlf_newlines() {
     let body = eval_global_string(
-        r"globalThis.s = ''; let f = new FormData();
+        r#"globalThis.s = ''; let f = new FormData();
           f.append('a\nb', 'c\rd\r\ne\nf');
-          f.append('g\r', new File(['h\ni'], 'j\nk\r'));
-          new Response(f).text().then(t => { globalThis.s = t; });",
+          f.append('g\r"', new File(['h\ni'], 'j\nk\r"l'));
+          new Response(f).text().then(t => { globalThis.s = t; });"#,
         "s",
     );
     for part in [
         "name=\"a%0D%0Ab\"\r\n\r\nc\r\nd\r\ne\r\nf\r\n--",
-        "name=\"g%0D%0A\"; filename=\"j%0Ak%0D\"\r\n",
+        "name=\"g%0D%0A%22\"; filename=\"j%0Ak%0D%22l\"\r\n",
         "\r\n\r\nh\ni\r\n--",
     ] {
         assert!(body.contains(part), "{part:?} in {body:?}");
