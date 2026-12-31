@@ -121,6 +121,16 @@ thread_local! {
     static SHAPER: RefCell<Shaper> = RefCell::default();
 }
 
+/// Runs `work` and leaves the counts of the thread as they were before it.
+pub fn apart<T>(work: impl FnOnce() -> T) -> T {
+    let pass = PASS.take();
+    let shaper = SHAPER.take();
+    let result = work();
+    PASS.set(pass);
+    SHAPER.set(shaper);
+    result
+}
+
 /// While it lives, the work belongs to a measurement and not to the final layout.
 pub struct Measuring(bool);
 

@@ -212,3 +212,62 @@ fn generated_text_is_said_by_its_box() {
         let _ = build_pipeline_interactive("<p>text</p>", &css);
     }
 }
+
+#[test]
+fn little_room_beside_a_float_is_said() {
+    let _off = check_off();
+    let page = |float: &str, style: &str, tag: &str| {
+        format!(
+            "<div style='width:200px'><div style='float:left;height:10px;{float}'></div>\
+             <{tag} style='{style}'><i style='display:inline-block;width:100px'></i></{tag}></div>"
+        )
+    };
+    for (said, html) in [
+        ("1 1 0 0", page("width:150px", "overflow:hidden", "div")),
+        (
+            "1 1 0 0",
+            page("width:150px;float:right", "overflow:hidden", "div"),
+        ),
+        ("1 1 0 0", page("width:150px", "display:flex", "div")),
+        (
+            "1 1 0 0",
+            page("width:95px", "overflow:hidden;padding:0 5px", "div"),
+        ),
+        ("1 0 0 0", page("width:95px", "overflow:hidden", "div")),
+        ("1 0 1 0", page("width:200px", "overflow:hidden", "div")),
+        (
+            "0 0 0 1",
+            page("width:150px", "overflow:hidden;width:120px", "div"),
+        ),
+        ("0 0 0 0", page("width:150px", "", "div")),
+        (
+            "0 0 0 0",
+            page("width:150px", "overflow:hidden;clear:both", "div"),
+        ),
+        (
+            "0 0 0 0",
+            page("width:150px", "overflow:hidden;position:absolute", "div"),
+        ),
+        (
+            "0 0 0 0",
+            page("width:150px", "overflow:hidden;display:none", "div"),
+        ),
+        (
+            "0 0 0 0",
+            format!(
+                "<div style='display:flex'>{}</div>",
+                "<p style='float:left;width:150px'>a</p><p style='overflow:hidden'>b</p>"
+            ),
+        ),
+        (
+            "1 1 0 0",
+            format!(
+                "<section>{}</section>",
+                page("width:150px", "overflow:hidden", "div")
+            ),
+        ),
+    ] {
+        eprintln!("ROOM {said}");
+        let _ = build_pipeline_interactive(&html, "");
+    }
+}

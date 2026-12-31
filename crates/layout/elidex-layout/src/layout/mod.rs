@@ -944,6 +944,189 @@ fn turned_tables(dom: &EcsDom) -> String {
     )
 }
 
+/// A box of automatic width that makes a block formatting context, and overlaps floats
+/// before it.
+struct BesideFloats {
+    entity: Entity,
+    /// Between the floats, along the whole height of the box, without its own edges.
+    room: f32,
+}
+
+/// The room from `start` to `end` that `floats`, each with whether it is at the left, leave
+/// along the height of `place`. `None` if none of them overlaps it.
+fn room_between(
+    floats: &[(bool, elidex_plugin::Rect)],
+    place: elidex_plugin::Rect,
+    [mut start, mut end]: [f32; 2],
+) -> Option<f32> {
+    let mut beside = false;
+    for (left, float) in floats {
+        let meets = float.size.width > 0.0
+            && float.origin.y < place.bottom().max(place.origin.y + 1.0)
+            && float.bottom() > place.origin.y
+            && float.origin.x < place.right()
+            && float.right() > place.origin.x;
+        if !meets {
+            continue;
+        }
+        beside = true;
+        if *left {
+            start = start.max(float.right());
+        } else {
+            end = end.min(float.origin.x);
+        }
+    }
+    beside.then_some(end - start)
+}
+
+/// The boxes in normal flow that make a block formatting context and overlap a float before
+/// them: those of automatic width, and the number of the others. Tables, buttons, replaced
+/// boxes and boxes with a width do not get narrower beside a float. Horizontal boxes only.
+fn boxes_over_floats(dom: &EcsDom) -> (Vec<BesideFloats>, usize) {
+    use elidex_plugin::{Dimension, Float, Overflow, Rect};
+    let (mut narrower, mut others) = (Vec::new(), 0);
+    let Some(document) = dom.document_root() else {
+        return (narrower, others);
+    };
+    let mut floats: std::collections::HashMap<Entity, Vec<(bool, Rect)>> =
+        std::collections::HashMap::new();
+    // In tree order: the node, the box whose context it is in, its containing block, and
+    // whether it is an item of a flex or grid container.
+    let mut open = vec![(document, document, None::<Rect>, false)];
+    while let Some((node, context, containing, item)) = open.pop() {
+        let mut inside = (context, containing, false);
+        if let Ok(style) = dom.world().get::<&ComputedStyle>(node) {
+            if style.display == Display::None {
+                continue;
+            }
+            let own = dom.world().get::<&LayoutBox>(node).ok();
+            let out_of_flow = matches!(style.position, Position::Absolute | Position::Fixed);
+            let float = style.float != Float::None && !out_of_flow && !item;
+            let replaced = is_replaced_element(dom, node);
+            let contents = matches!(style.display, Display::Contents);
+            let block = matches!(
+                style.display,
+                Display::Block
+                    | Display::ListItem
+                    | Display::FlowRoot
+                    | Display::Flex
+                    | Display::Grid
+                    | Display::Table
+            );
+            let new_context = !contents
+                && (float
+                    || out_of_flow
+                    || item
+                    || !matches!(
+                        style.display,
+                        Display::Block | Display::ListItem | Display::Inline
+                    )
+                    || (block
+                        && (style.overflow_x != Overflow::Visible
+                            || style.overflow_y != Overflow::Visible
+                            || replaced
+                            || elidex_plugin::is_multicol(&style)
+                            || !style.writing_mode.is_horizontal())));
+            if let (Some(own), Some(containing)) = (&own, containing) {
+                if float {
+                    let place = own.margin_box();
+                    let left = place.origin.x + place.size.width / 2.0
+                        < containing.origin.x + containing.size.width / 2.0;
+                    floats.entry(context).or_default().push((left, place));
+                } else if new_context && block && !out_of_flow && !item {
+                    let place = own.border_box();
+                    let start = containing.origin.x + own.margin.left;
+                    let end = containing.right() - own.margin.right;
+                    let before = floats.get(&context).map_or(&[][..], Vec::as_slice);
+                    let room = room_between(before, place, [start, end]);
+                    let button = dom
+                        .get_tag_name(node)
+                        .is_some_and(|tag| tag.eq_ignore_ascii_case("button"));
+                    let fills = style.width == Dimension::Auto
+                        && style.display != Display::Table
+                        && !replaced
+                        && !button;
+                    let edges =
+                        own.padding.left + own.padding.right + own.border.left + own.border.right;
+                    match room {
+                        Some(room) if fills => narrower.push(BesideFloats {
+                            entity: node,
+                            room: room - edges,
+                        }),
+                        Some(_) => others += 1,
+                        None => {}
+                    }
+                }
+            }
+            if !contents {
+                if new_context {
+                    inside.0 = node;
+                }
+                if let (Some(own), false) = (&own, style.display == Display::Inline) {
+                    inside.1 = Some(own.content);
+                }
+            }
+            inside.2 = matches!(
+                style.display,
+                Display::Flex | Display::InlineFlex | Display::Grid | Display::InlineGrid
+            ) || (contents && item);
+        }
+        let children = elidex_layout_block::helpers::composed_children_flat(dom, node);
+        open.extend(
+            children
+                .into_iter()
+                .rev()
+                .map(|child| (child, inside.0, inside.1, inside.2)),
+        );
+    }
+    (narrower, others)
+}
+
+/// How many boxes would have less room beside the floats before them than their contents need
+/// at the least. Vertical boxes in the contents count as nothing: the question lays out no
+/// box. For measurement.
+fn little_room_beside_floats(dom: &mut EcsDom, input: &LayoutInput<'_>) -> Vec<String> {
+    let begun = std::time::Instant::now();
+    let (boxes, others) = boxes_over_floats(dom);
+    let env = elidex_layout_block::LayoutEnv::from_input(input, DISPATCH).deeper_without_probes();
+    let (mut none, mut little, mut lines) = (0, 0, Vec::new());
+    for found in &boxes {
+        if found.room <= 0.0 {
+            none += 1;
+            continue;
+        }
+        let unknown = Size {
+            width: None,
+            height: None,
+        };
+        let need = elidex_plugin::tally::apart(|| {
+            elidex_layout_block::intrinsic::content_sizes(dom, found.entity, unknown, &env)
+                .min_content
+        });
+        if need <= found.room + 0.5 {
+            continue;
+        }
+        little += 1;
+        if lines.len() < 8 {
+            let style = elidex_layout_block::get_style(dom, found.entity);
+            let tag = dom.get_tag_name(found.entity).unwrap_or_default();
+            let tag = if tag.contains('-') { "custom" } else { &tag };
+            lines.push(format!(
+                "little room: {tag} {:?}, overflow {:?}, {:.0} of {need:.0} px",
+                style.display, style.overflow_x, found.room
+            ));
+        }
+    }
+    let mut said = vec![format!(
+        "beside floats: {} boxes get narrower, {little} of them to less than their contents need, \
+         {none} have no room at all; {others} others; {:.3} seconds",
+        boxes.len(),
+        begun.elapsed().as_secs_f32()
+    )];
+    said.append(&mut lines);
+    said
+}
+
 /// Layout the entire DOM tree.
 ///
 /// Each element that participates in layout receives a [`LayoutBox`] ECS
@@ -1030,6 +1213,12 @@ impl LayoutEntry {
         elidex_plugin::tally::stage(&inline_after_positioned(dom));
         elidex_plugin::tally::stage(&generated_text_in_empty(dom));
         elidex_plugin::tally::stage(&generated_text_by_box(dom));
+        let flow = principal_flow(dom);
+        for line in
+            little_room_beside_floats(dom, &root_input(dom, document, viewport, font_db, flow))
+        {
+            elidex_plugin::tally::stage(&line);
+        }
         // After the pass, when only the boxes it placed are left.
         let extent = content_extent(dom);
         let _ = dom
@@ -1056,14 +1245,14 @@ pub fn partial_layout(dom: &EcsDom) -> bool {
 }
 
 /// Lay out the children of the Document as block-level boxes in the initial BFC.
-fn layout_document(
-    dom: &mut EcsDom,
+fn root_input<'a>(
+    dom: &EcsDom,
     document: Entity,
     viewport: Size,
-    font_db: &FontDatabase,
+    font_db: &'a FontDatabase,
     flow: WritingModeContext,
-) {
-    let root_input = LayoutInput {
+) -> LayoutInput<'a> {
+    LayoutInput {
         available_height_if_indefinite: None,
         basis: elidex_layout_block::PercentageBasis::from_size(
             CssSize::definite(viewport.width, viewport.height),
@@ -1087,8 +1276,17 @@ fn layout_document(
         subgrid: None,
         layout_generation: 0,
         probe: elidex_layout_block::Probe::No,
-    };
+    }
+}
 
+fn layout_document(
+    dom: &mut EcsDom,
+    document: Entity,
+    viewport: Size,
+    font_db: &FontDatabase,
+    flow: WritingModeContext,
+) {
+    let root_input = root_input(dom, document, viewport, font_db, flow);
     let children = elidex_layout_block::composed_children_flat(dom, document);
     let stack = stack_block_children(dom, &children, &root_input, None, DISPATCH, true, document);
     finish_initial_positions(dom, document, &root_input, &stack.static_positions);
