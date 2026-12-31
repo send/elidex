@@ -686,9 +686,26 @@ pub fn resolve_input_list(dom: &EcsDom, input_entity: Entity) -> Option<Entity> 
 }
 
 fn matches_datalist_with_id(dom: &EcsDom, entity: Entity, id: &elidex_plugin::DomString) -> bool {
-    // An `HTMLDataListElement` (HTML §4.10.8).
+    is_datalist(dom, entity) && dom.with_attribute(entity, "id", |value| value == Some(id))
+}
+
+/// An `HTMLDataListElement` (HTML §4.10.8).
+fn is_datalist(dom: &EcsDom, entity: Entity) -> bool {
     dom.matches_element_name(entity, ElementNameQuery::Html("datalist"))
-        && dom.with_attribute(entity, "id", |value| value == Some(id))
+}
+
+/// Whether `entity` has a datalist ancestor. Such a control is barred from
+/// constraint validation (HTML §4.10.8) and has no entry in the entry list of
+/// its form (HTML §4.10.22.4 step 5.1).
+///
+/// A valid chain of parents has each entity at most once, so the size of the
+/// world ends a corrupt one.
+#[must_use]
+pub fn has_datalist_ancestor(dom: &EcsDom, entity: Entity) -> bool {
+    std::iter::successors(dom.get_parent(entity), |&node| dom.get_parent(node))
+        .take(dom.world().len() as usize)
+        .take_while(|&node| !dom.is_shadow_root(node))
+        .any(|node| is_datalist(dom, node))
 }
 
 /// Input states supporting `list`, per the applicability table in HTML §4.10.5.

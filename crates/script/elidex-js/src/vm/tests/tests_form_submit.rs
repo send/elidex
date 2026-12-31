@@ -180,8 +180,7 @@ fn formdata_event_carries_populated_entries() {
 }
 
 // E-7 — Like the requestSubmit fixture above, this input is a direct
-// child of the form. Both exercise ordinary collection without a datalist
-// ancestor (HTML §4.10.22.4 step 5.1, #11-form-entry-datalist-ancestor).
+// child of the form.
 #[test]
 fn new_form_data_with_form_populates_entries() {
     let out = run("var f = document.createElement('form'); \

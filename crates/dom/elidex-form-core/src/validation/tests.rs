@@ -675,9 +675,10 @@ fn candidate_text_input_default() {
 #[test]
 fn candidate_text_input_disabled_barred() {
     let mut dom = elidex_ecs::EcsDom::new();
-    let entity = dom.create_element_ownerless_fixture("input", Attributes::default());
-    let mut state = text_input("hello", false);
-    state.disabled = true;
+    let mut attrs = Attributes::default();
+    attrs.set("disabled", "");
+    let entity = dom.create_element_ownerless_fixture("input", attrs);
+    let state = text_input("hello", false);
     assert!(!is_constraint_validation_candidate(&state, entity, &dom));
 }
 
