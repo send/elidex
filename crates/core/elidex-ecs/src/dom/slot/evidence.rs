@@ -29,6 +29,7 @@ impl EcsDom {
     pub(in crate::dom) fn invalidate_world_projections(&mut self) {
         #[cfg(any(test, feature = "fixtures"))]
         RECOVERY_SWEEPS.with(|count| count.set(count.get() + 1));
+        self.sibling_check_pending = true;
         self.projection_recovery_pending = true;
         self.versions.authored = self.versions.authored.saturating_add(1);
         self.versions.descendants = self.versions.descendants.wrapping_add(1);
@@ -266,9 +267,15 @@ impl EcsDom {
         edit: impl FnOnce(&mut hecs::World),
     ) {
         self.invalidate_fixture_input(node);
-        self.advance_link_revision();
-        edit(&mut self.world);
+        edit(self.topology_fixture());
         self.invalidate_fixture_input(node);
+    }
+
+    #[cfg(any(test, feature = "fixtures"))]
+    pub(in crate::dom) fn topology_fixture(&mut self) -> &mut hecs::World {
+        self.sibling_check_pending = true;
+        self.advance_link_revision();
+        &mut self.world
     }
 
     #[cfg(any(test, feature = "fixtures"))]
@@ -334,6 +341,12 @@ impl EcsDom {
                                 .is_ok_and(|view| view.discovery_stop.is_none())
                     })
                 });
+        }
+        if self.sibling_check_pending
+            && !self.version_propagation_suppressed
+            && self.sibling_lists_valid()
+        {
+            self.sibling_check_pending = false;
         }
     }
 

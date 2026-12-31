@@ -91,6 +91,15 @@ impl EcsDom {
         &self,
         owner: Entity,
         parent: Entity,
+        admit: impl FnMut(Entity),
+    ) -> Result<(), PrefixFailure> {
+        self.check_list::<false>(owner, parent, admit)
+    }
+
+    fn check_list<const RECOVERY: bool>(
+        &self,
+        owner: Entity,
+        parent: Entity,
         mut admit: impl FnMut(Entity),
     ) -> Result<(), PrefixFailure> {
         use StructuralStop::{InconsistentLink, MissingRelation};
@@ -99,7 +108,6 @@ impl EcsDom {
             .ok_or(MissingRelation(parent))?;
         let mut previous = None;
         let mut admitted = 0;
-        #[cfg(debug_assertions)]
         let (mut exposed, mut elements) = (0, 0);
         while let Some(child) = next {
             #[cfg(any(test, feature = "fixtures"))]
@@ -113,8 +121,7 @@ impl EcsDom {
             if actual_parent != Some(parent) || predecessor != previous {
                 return Err(PrefixFailure::Backlink { child, admitted });
             }
-            #[cfg(debug_assertions)]
-            {
+            if RECOVERY || cfg!(debug_assertions) {
                 exposed += usize::from(!self.is_shadow_root(child));
                 elements += usize::from(self.is_element(child));
             }
@@ -126,12 +133,59 @@ impl EcsDom {
         if previous != last {
             return Err(InconsistentLink(last.unwrap_or(parent)).into());
         }
-        #[cfg(debug_assertions)]
-        {
+        if RECOVERY {
+            if self.exposed_child_count(parent) != exposed
+                || self.child_element_count(parent) != elements
+            {
+                return Err(InconsistentLink(parent).into());
+            }
+        } else if !self.sibling_check_pending {
             debug_assert_eq!(self.exposed_child_count(parent), exposed);
             debug_assert_eq!(self.child_element_count(parent), elements);
         }
         Ok(())
+    }
+
+    // Projection recovery may succeed without inspecting a single light
+    // child. Only a complete check in both directions restores trust.
+    pub(in crate::dom) fn sibling_lists_valid(&self) -> bool {
+        let mut reached = HashSet::new();
+        for (parent, _) in self.world.query::<(Entity, &TreeRelation)>().iter() {
+            let mut unique = true;
+            if self
+                .check_list::<true>(parent, parent, |child| {
+                    unique &= reached.insert(child);
+                })
+                .is_err()
+                || !unique
+            {
+                return false;
+            }
+        }
+        for (node, rel) in self.world.query::<(Entity, &TreeRelation)>().iter() {
+            if rel.parent.is_some() != reached.contains(&node)
+                || (rel.parent.is_none()
+                    && (rel.prev_sibling.is_some() || rel.next_sibling.is_some()))
+            {
+                return false;
+            }
+        }
+        for (host, link) in self
+            .world
+            .query::<(Entity, &crate::components::ShadowHost)>()
+            .iter()
+        {
+            if !self.reciprocal_shadow_links(host, link.shadow_root)
+                || self.get_parent(link.shadow_root) != Some(host)
+                || !reached.contains(&link.shadow_root)
+            {
+                return false;
+            }
+        }
+        self.world
+            .query::<(Entity, &ShadowRoot)>()
+            .iter()
+            .all(|(root, link)| self.reciprocal_shadow_links(link.host, root))
     }
 
     // ---- Tree navigation ----
@@ -210,8 +264,21 @@ impl EcsDom {
     /// so it cannot precede another child before that link is installed.
     #[must_use]
     pub fn index_in_parent(&self, entity: Entity) -> Option<usize> {
-        let parent = self.get_parent(entity)?;
+        let (parent, prev, next) =
+            self.read_rel(entity, |r| (r.parent, r.prev_sibling, r.next_sibling));
+        let parent = parent?;
         let shadow_root = self.get_shadow_root(parent);
+        // DOM §1.1: only an endpoint can use the exposed count. An
+        // adjacent hidden root can also leave us at an exposed endpoint.
+        if !self.sibling_check_pending
+            && !self.version_propagation_suppressed
+            && (prev.is_none() || next.is_none() || prev == shadow_root || next == shadow_root)
+            && !self.is_shadow_root(entity)
+        {
+            if let Some(index) = self.endpoint_index(parent, entity, prev, next) {
+                return Some(index);
+            }
+        }
         let mut index = 0usize;
         let mut current = self.get_prev_sibling(entity);
         let mut remaining = self.world.len();
@@ -223,6 +290,35 @@ impl EcsDom {
             current = self.get_prev_sibling(prev);
         }
         Some(index)
+    }
+
+    fn endpoint_index(
+        &self,
+        parent: Entity,
+        entity: Entity,
+        prev: Option<Entity>,
+        next: Option<Entity>,
+    ) -> Option<usize> {
+        // Charge both endpoints, both neighbors and the four gap reads
+        // to the same test budget as the predecessor walk.
+        #[cfg(test)]
+        SIBLING_VISITS.set(SIBLING_VISITS.get() + 8);
+        let first = self.first_exposed_child(parent) == Some(entity);
+        let last = self.last_exposed_child(parent) == Some(entity);
+        let count = self.exposed_child_count(parent);
+        if (!first && !last)
+            || count == 0
+            || (first && last) != (count == 1)
+            || !self.verified_gap(parent, prev, Some(entity))
+            || !self.verified_gap(parent, Some(entity), next)
+        {
+            return None;
+        }
+        if first {
+            Some(0)
+        } else {
+            count.checked_sub(1)
+        }
     }
 
     /// Returns `true` if `entity` carries a [`ShadowRoot`] component.
