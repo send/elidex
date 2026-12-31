@@ -367,7 +367,7 @@ const BASES: &str = "(() => {
 /// The URL of the frame `id` is `about:srcdoc` from its first script on, and its
 /// relative URLs are parsed on the URL of [`PARENT`].
 #[track_caller]
-fn assert_reads_as_srcdoc(parent: &mut Parent, id: &str, recorder: &NetworkHandle) {
+fn assert_reads_as_srcdoc(parent: &mut Parent, id: &str, network: &NetworkHandle) {
     let x = "https://parent.example/dir/x";
     let recorded = [
         "about:srcdoc",
@@ -391,9 +391,9 @@ fn assert_reads_as_srcdoc(parent: &mut Parent, id: &str, recorder: &NetworkHandl
         [PARENT, x, x, x, x].join(" "),
         "{id}"
     );
-    let _ = sent_requests(recorder);
+    let _ = sent_requests(network);
     eval(parent.frame(id), FETCH_X);
-    assert_eq!(sent_requests(recorder), [format!("GET {x}")], "{id}");
+    assert_eq!(sent_requests(network), [format!("GET {x}")], "{id}");
 }
 
 #[test]
