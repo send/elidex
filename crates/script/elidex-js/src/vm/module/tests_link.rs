@@ -312,41 +312,6 @@ fn a_name_is_looked_up_once_in_each_module() {
     assert!((COUNT..=COUNT * COUNT).contains(&visits), "{visits}");
 }
 
-/// B2, as far as Link.  Neither a walk nor the marker is as deep as the graph.
-#[test]
-fn a_chain_of_ten_thousand_modules_links() {
-    const LENGTH: usize = 10_000;
-    for (link, first) in [
-        ("import", LENGTH - 1),
-        ("export * from", 0),
-        ("export { end } from", 0),
-    ] {
-        let mut sources: Vec<_> = (1..LENGTH)
-            .map(|i| (format!("m{}", i - 1), format!("{link} 'm{i}'")))
-            .collect();
-        sources.push((
-            format!("m{}", LENGTH - 1),
-            "export function end() { return 42 }".to_owned(),
-        ));
-        let root = format!(
-            "import 'm0'; import {{ end }} from 'm{first}'; \
-             export function get() {{ return end() }}"
-        );
-        sources.push(("root".to_owned(), root));
-        let mut graph = Graph::linked(&sources, "root");
-        assert_eq!(graph.call("root", "get", &[]), number(42), "{link}");
-        assert_eq!(graph.vm.eval("1 + 1").unwrap(), number(2));
-        for (name, _) in &sources[..LENGTH] {
-            graph.release(name);
-        }
-        graph.collect();
-        assert_eq!(graph.call("root", "get", &[]), number(42), "{link}");
-        graph.release("root");
-        graph.collect();
-        assert!(sources.iter().all(|(name, _)| !graph.is_there(name)));
-    }
-}
-
 // ── Names ──────────────────────────────────────────────────────────
 
 /// N1.

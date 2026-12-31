@@ -7,7 +7,8 @@
 //! `pub(crate) use helpers::*;` in [`super`] keeps that path
 //! intact after extraction.
 
-use super::super::value::{JsValue, VmError};
+use super::super::coroutine_types::PromiseStatus;
+use super::super::value::{JsValue, ObjectKind, VmError};
 use super::super::Vm;
 #[cfg(feature = "engine")]
 use elidex_ecs::Entity;
@@ -118,6 +119,23 @@ pub(crate) fn eval_global_string(source: &str, name: &str) -> String {
     match vm.get_global(name) {
         Some(JsValue::String(id)) => vm.get_string(id),
         other => panic!("expected global {name} to be a string, got {other:?}"),
+    }
+}
+
+/// Evaluate `source` as a module that requests no other, and give what its promise
+/// is settled with: the value on success, the reason on failure.
+pub(crate) fn evaluate_module(vm: &mut Vm, source: &str) -> Result<JsValue, JsValue> {
+    let module = vm.parse_module(source).unwrap().id();
+    vm.load_requested_modules(module, None);
+    vm.link_module(module).unwrap();
+    let promise = vm.evaluate_module(module);
+    let ObjectKind::Promise(state) = &vm.inner.get_object(promise).kind else {
+        panic!("not a promise")
+    };
+    match state.status {
+        PromiseStatus::Fulfilled => Ok(state.result),
+        PromiseStatus::Rejected => Err(state.result),
+        PromiseStatus::Pending => panic!("the evaluation has not ended"),
     }
 }
 

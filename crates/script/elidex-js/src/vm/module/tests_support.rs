@@ -7,7 +7,7 @@ use std::rc::Rc;
 use super::super::coroutine_types::PromiseStatus;
 use super::super::value::{JsValue, ObjectId, ObjectKind, VmError};
 use super::super::Vm;
-use super::graph::ModuleStatus;
+use super::graph::{Evaluated, EvaluationError, ModuleStatus};
 use super::{
     LoadAnswer, LoadErrorKind, LoadFailure, LoadState, LoadToken, ModuleId, ModuleLoader,
     ModuleRecord, ParsedModule, Referrer,
@@ -111,6 +111,25 @@ impl Graph {
         graph
     }
 
+    /// The graph of `root`, linked, in a VM with a global function `log`, which
+    /// [`Self::logged`] reads.
+    #[track_caller]
+    pub(super) fn ready<N: AsRef<str>, S: AsRef<str>>(sources: &[(N, S)], root: &str) -> Self {
+        let mut graph = Self::linked(sources, root);
+        let log = "var out = []; function log(value) { out.push(String(value)) }";
+        graph.vm.eval(log).unwrap();
+        graph
+    }
+
+    /// [`Self::ready`], and evaluated without an error.
+    #[track_caller]
+    pub(super) fn evaluated<N: AsRef<str>, S: AsRef<str>>(sources: &[(N, S)], root: &str) -> Self {
+        let mut graph = Self::ready(sources, root);
+        let promise = graph.evaluate(root);
+        graph.assert_fulfilled(promise);
+        graph
+    }
+
     pub(super) fn parse(&mut self, name: &str, source: &str) {
         let module = self.vm.parse_module(source).expect("a module that parses");
         self.set(name, Mode::Now(module.id()));
@@ -143,6 +162,30 @@ impl Graph {
 
     pub(super) fn link(&mut self, name: &str) -> Result<(), VmError> {
         self.vm.link_module(self.id(name))
+    }
+
+    /// The promise is kept by the record that Evaluate gives it to.
+    pub(super) fn evaluate(&mut self, name: &str) -> ObjectId {
+        self.vm.evaluate_module(self.id(name))
+    }
+
+    /// What the function `log` was given, with commas between.  Runs the queued jobs
+    /// after it has read.
+    pub(super) fn logged(&mut self) -> String {
+        let JsValue::String(text) = self.vm.eval("out.join()").unwrap() else {
+            panic!("not a string")
+        };
+        self.vm.get_string(text)
+    }
+
+    /// The error that the record of a module keeps.
+    #[track_caller]
+    pub(super) fn kept_error(&self, name: &str) -> EvaluationError {
+        let status = self.status(name);
+        let ModuleStatus::Evaluated(Evaluated::Failed(error)) = status else {
+            panic!("{name} has not failed: {status:?}")
+        };
+        error
     }
 
     /// The value of the top-level name `binding` of a module.

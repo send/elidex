@@ -83,17 +83,17 @@ impl VmInner {
     }
 
     /// Add the row of a module and register its code, returning the row and the
-    /// `FuncId` of the instantiation function.
+    /// `FuncId`s of the instantiation function and of the body.
     pub(super) fn register_module_code(
         &mut self,
         module: ModuleId,
         instantiation: CompiledFunction,
         body: CompiledFunction,
         source: Arc<str>,
-    ) -> (ScriptId, FuncId) {
+    ) -> (ScriptId, FuncId, FuncId) {
         let script = self.open_script(ScriptKind::Module(module));
         let instantiation = self.register_function(instantiation);
-        self.register_function(body);
+        let body = self.register_function(body);
         let code = &mut self.compiled_functions[instantiation.0 as usize..];
         for function in &mut *code {
             function.module = Some(module);
@@ -101,7 +101,7 @@ impl VmInner {
         if code.len() > 2 {
             self.scripts[script.0 as usize].source = Some(source);
         }
-        (script, instantiation)
+        (script, instantiation, body)
     }
 
     /// Add a script of `kind` that is already compiled.
@@ -162,7 +162,7 @@ impl VmInner {
 
     /// The script or module that the code of `id` belongs to; `None` for the code
     /// of an event handler content attribute.
-    fn script_of_function(&self, id: FuncId) -> Option<ScriptId> {
+    pub(super) fn script_of_function(&self, id: FuncId) -> Option<ScriptId> {
         let row = self.script_row(id);
         let (module, has_script) = match self.scripts[row].kind {
             ScriptKind::Classic { .. } => (None, true),

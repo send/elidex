@@ -23,7 +23,7 @@ impl Vm {
     }
 
     /// Give up a module record.  It stays for as long as something else leads to
-    /// it: a load, or a module that has loaded it.
+    /// it: a load, a module that has loaded it, or a function of the module.
     ///
     /// # Panics
     ///
@@ -92,6 +92,27 @@ impl Vm {
     /// Panics if the record of `module` has been collected.
     pub fn link_module(&mut self, module: ModuleId) -> Result<(), VmError> {
         self.inner.link_module(module)
+    }
+
+    /// Evaluate `module` and every module it leads to (ECMA-262 §16.2.1.6.1.3
+    /// Evaluate), once it is linked, and return the promise of the evaluation.  Each
+    /// body runs at most once.  What one throws is kept, and rejects the promise of
+    /// every module that needs it.
+    ///
+    /// Another call for the module gives the same promise, as does one for any module
+    /// of the same cycle if the evaluation did not fail.  The promise is valid for as
+    /// long as the record is kept.
+    ///
+    /// A module with an `await` at its top level does not run, and its promise is
+    /// rejected with a TypeError: this is not supported.
+    ///
+    /// No microtask checkpoint is performed; that is for the caller.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the record of `module` has been collected.
+    pub fn evaluate_module(&mut self, module: ModuleId) -> ObjectId {
+        self.inner.evaluate_module(module)
     }
 
     /// Forget every load that is under way and every request that waits, as at the

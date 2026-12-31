@@ -11,6 +11,8 @@ mod exports;
 mod graph;
 mod loader;
 #[cfg(test)]
+mod tests_evaluate;
+#[cfg(test)]
 mod tests_gc;
 #[cfg(test)]
 mod tests_link;
@@ -33,7 +35,7 @@ use graph::Status;
 use loader::{GraphLoad, LoadId, PendingRequest};
 
 use super::script_table::ScriptId;
-use super::value::{FuncId, StringId, VmError, VmErrorKind};
+use super::value::{FuncId, ObjectId, StringId, VmError, VmErrorKind};
 use super::VmInner;
 use crate::bytecode::module::{
     CompiledModule, ImportEntry, IndirectExport, ModuleDeclarations, ModuleRequest, SlotDeclaration,
@@ -84,8 +86,8 @@ pub(crate) struct Modules {
     pub(in crate::vm) requests: HashMap<LoadToken, PendingRequest>,
     next_load: u64,
     next_token: u64,
-    /// The module that the Link under way was given.  It leads to every module that
-    /// the walk visits.
+    /// The module that the Link or the Evaluate under way started from.  It leads to
+    /// every module that the walk visits.
     pub(in crate::vm) walk: Option<ModuleId>,
     /// How many pairs of a module and a name ResolveExport has looked at.
     #[cfg(test)]
@@ -95,7 +97,7 @@ pub(crate) struct Modules {
 }
 
 pub(crate) struct ModuleRecord {
-    status: Status,
+    pub(in crate::vm) status: Status,
     /// `[[RequestedModules]]`.  Shared, so that the loader can be given a request
     /// without a borrow of the VM.
     requests: Rc<[ModuleRequest]>,
@@ -120,16 +122,21 @@ pub(crate) struct ModuleRecord {
     pub(in crate::vm) environment: Option<ModuleEnvironment>,
     /// Makes the function objects of the top-level function declarations.
     instantiation: FuncId,
+    /// What the module evaluates.
+    body: FuncId,
     /// The row of the module in the script table.
     script: ScriptId,
+    /// `[[HasTLA]]`.
+    has_top_level_await: bool,
+    /// The promise of `[[TopLevelCapability]]`, once Evaluate has made it.
+    pub(in crate::vm) evaluation_promise: Option<ObjectId>,
 }
 
 impl ModuleRecord {
     fn new(
         declarations: ModuleDeclarations,
         names: Box<[StringId]>,
-        instantiation: FuncId,
-        script: ScriptId,
+        (script, instantiation, body): (ScriptId, FuncId, FuncId),
     ) -> Self {
         let requests = declarations.requests;
         let local = declarations.local_exports.iter();
@@ -155,7 +162,10 @@ impl ModuleRecord {
             resolved: HashMap::new(),
             environment: None,
             instantiation,
+            body,
             script,
+            has_top_level_await: declarations.has_top_level_await,
+            evaluation_promise: None,
         }
     }
 }
@@ -206,8 +216,8 @@ impl VmInner {
         } = code;
         let names = self.intern_names(&declarations.names)?;
         let id = ModuleId::after(self.modules.records.len())?;
-        let (script, instantiation) = self.register_module_code(id, instantiation, body, source);
-        let record = ModuleRecord::new(declarations, names, instantiation, script);
+        let code = self.register_module_code(id, instantiation, body, source);
+        let record = ModuleRecord::new(declarations, names, code);
         self.modules.records.push(Some(Box::new(record)));
         Ok(ParsedModule(id))
     }

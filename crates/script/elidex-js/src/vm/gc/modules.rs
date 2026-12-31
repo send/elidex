@@ -84,11 +84,18 @@ impl<'a> ModuleMarker<'a> {
     }
 
     /// Mark what a record leads to: the modules it has loaded, those it imports a
-    /// binding from, and the values of its own bindings.
+    /// binding from, the values of its own bindings, the error that it failed with,
+    /// and the promise of its evaluation.
     fn trace_record(&mut self, id: ModuleId, obj_marks: &mut [u64], work: &mut Vec<u32>) {
         let record = self.modules.record(id);
         for &loaded in record.loaded.iter().flatten() {
             self.mark(loaded);
+        }
+        if let Some(error) = record.status.kept_error() {
+            mark_value(error, obj_marks, work);
+        }
+        if let Some(promise) = record.evaluation_promise {
+            mark_object(promise, obj_marks, work);
         }
         for slot in record.environment.iter().flat_map(|env| &env.slots) {
             match slot {

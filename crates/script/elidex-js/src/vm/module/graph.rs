@@ -4,6 +4,7 @@
 use std::rc::Rc;
 
 use super::super::natives_promise::{create_promise, reject_with_error, settle_promise_gated};
+use super::super::script_table::ThrowScript;
 use super::super::value::{JsValue, ObjectId, VmError};
 use super::super::VmInner;
 use super::loader::{
@@ -13,7 +14,7 @@ use super::loader::{
 use super::{broken, ModuleId, Modules};
 
 /// `[[Status]]` of a Cyclic Module Record.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum ModuleStatus {
     New,
     /// Every module of its graph is loaded.
@@ -23,6 +24,37 @@ pub(crate) enum ModuleStatus {
         ancestor_index: u32,
     },
     Linked,
+    /// On the stack of the Evaluate under way.
+    Evaluating {
+        ancestor_index: u32,
+    },
+    Evaluated(Evaluated),
+}
+
+/// How the evaluation of a module ended.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Evaluated {
+    /// Its component is complete.  `cycle_root` is the `[[CycleRoot]]`.
+    Done { cycle_root: ModuleId },
+    /// Its body, or a module it needs, threw.
+    Failed(EvaluationError),
+}
+
+/// `[[EvaluationError]]`: the thrown value, and the script of its first throw.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct EvaluationError {
+    pub(super) value: JsValue,
+    pub(super) script: ThrowScript,
+}
+
+impl From<EvaluationError> for VmError {
+    fn from(error: EvaluationError) -> Self {
+        let EvaluationError { value, script } = error;
+        Self {
+            script,
+            ..Self::throw(value)
+        }
+    }
 }
 
 /// The status of one record.  Only this file can change it.
@@ -36,6 +68,14 @@ impl Status {
 
     pub(crate) fn get(&self) -> ModuleStatus {
         self.0
+    }
+
+    /// The value that the module failed with, for the collector.
+    pub(in crate::vm) fn kept_error(&self) -> Option<JsValue> {
+        match self.0 {
+            ModuleStatus::Evaluated(Evaluated::Failed(error)) => Some(error.value),
+            _ => None,
+        }
     }
 
     fn set(&mut self, status: ModuleStatus) {
@@ -239,7 +279,7 @@ impl Modules {
     }
 }
 
-// ── Linking ────────────────────────────────────────────────────────
+// ── The walks of Link and Evaluate ───────────────────────────────
 
 /// A module of a depth-first walk whose requests are being looked at.
 struct DfsCursor {
@@ -260,7 +300,8 @@ struct Dfs {
 }
 
 impl Dfs {
-    /// Steps 5 to 8 of InnerModuleLinking.  Returns the index of the module.
+    /// Steps 5 to 8 of InnerModuleLinking, 6 to 10 of InnerModuleEvaluation.
+    /// Returns the index of the module.
     fn enter(&mut self, module: ModuleId) -> u32 {
         let index = self.next_index;
         self.next_index += 1;
@@ -292,7 +333,11 @@ impl VmInner {
         self.modules.walk = Some(module);
         Walk(self)
     }
+}
 
+// ── Linking ────────────────────────────────────────────────────────
+
+impl VmInner {
     /// ECMA-262 §16.2.1.6.1.2 Link.
     pub(crate) fn link_module(&mut self, module: ModuleId) -> Result<(), VmError> {
         let walk = self.open_walk(module);
@@ -311,8 +356,8 @@ impl VmInner {
     fn link_graph(&mut self, module: ModuleId, dfs: &mut Dfs) -> Result<(), VmError> {
         match self.modules.status(module) {
             ModuleStatus::Unlinked => self.modules.start_linking(module, dfs),
-            ModuleStatus::Linked => return Ok(()),
-            ModuleStatus::New | ModuleStatus::Linking { .. } => {
+            ModuleStatus::Linked | ModuleStatus::Evaluated(_) => return Ok(()),
+            ModuleStatus::New | ModuleStatus::Linking { .. } | ModuleStatus::Evaluating { .. } => {
                 return Err(broken("Link needs a module whose graph is loaded"));
             }
         }
@@ -323,7 +368,8 @@ impl VmInner {
                 self.initialize_module_environment(module)
                     .map_err(|error| error.or_script(Some(self.modules.record(module).script)))?;
                 if self.modules.ancestor_index(module)? == index {
-                    self.modules.finish_linking(module, dfs)?;
+                    self.modules
+                        .complete_component(module, ModuleStatus::Linked, dfs)?;
                 }
                 dfs.cursors.pop();
                 continue;
@@ -344,14 +390,134 @@ impl VmInner {
                     self.modules
                         .set_status(module, ModuleStatus::Linking { ancestor_index });
                 }
-                ModuleStatus::Linked => {}
-                ModuleStatus::New => {
-                    return Err(broken("a module of a loaded graph is not new"));
+                ModuleStatus::Linked | ModuleStatus::Evaluated(_) => {}
+                ModuleStatus::New | ModuleStatus::Evaluating { .. } => {
+                    return Err(broken("a module of a loaded graph can be linked"));
                 }
             }
             cursor.next += 1;
         }
         Ok(())
+    }
+}
+
+// ── Evaluation ─────────────────────────────────────────────────────
+
+impl VmInner {
+    /// ECMA-262 §16.2.1.6.1.3 Evaluate.
+    pub(crate) fn evaluate_module(&mut self, module: ModuleId) -> ObjectId {
+        // Step 3.
+        let module = match self.modules.status(module) {
+            ModuleStatus::Evaluated(Evaluated::Done { cycle_root }) => cycle_root,
+            _ => module,
+        };
+        // Step 4.
+        if let Some(promise) = self.modules.record(module).evaluation_promise {
+            return promise;
+        }
+        let walk = self.open_walk(module);
+        let vm = &mut *walk.0;
+        // Steps 6 and 7.  From here on the record keeps the promise.
+        let promise = create_promise(vm);
+        vm.modules.record_mut(module).evaluation_promise = Some(promise);
+        let mut dfs = Dfs::default();
+        let result = vm.evaluate_graph(module, &mut dfs);
+        debug_assert!(result.is_err() || dfs.component.is_empty());
+        // The promise is the VM's own and is settled here only, so its gate is open.
+        let _ = match result {
+            Ok(()) => settle_promise_gated(vm, promise, false, JsValue::Undefined),
+            Err(error) => {
+                // Step 9.  Nothing allocates between the making of an error object
+                // and its place in the records and the promise.
+                let error = EvaluationError {
+                    value: vm.vm_error_to_thrown(&error),
+                    script: error.script,
+                };
+                let failed = ModuleStatus::Evaluated(Evaluated::Failed(error));
+                for member in dfs.component {
+                    vm.modules.set_status(member, failed);
+                }
+                reject_with_error(vm, promise, &error.into())
+            }
+        };
+        promise
+    }
+
+    /// ECMA-262 §16.2.1.6.1.3.1 InnerModuleEvaluation, as a loop.
+    fn evaluate_graph(&mut self, module: ModuleId, dfs: &mut Dfs) -> Result<(), VmError> {
+        match self.modules.status(module) {
+            ModuleStatus::Linked => self.modules.start_evaluating(module, dfs),
+            ModuleStatus::Evaluated(Evaluated::Done { .. }) => return Ok(()),
+            // Step 2.b.
+            ModuleStatus::Evaluated(Evaluated::Failed(error)) => return Err(error.into()),
+            ModuleStatus::New
+            | ModuleStatus::Unlinked
+            | ModuleStatus::Linking { .. }
+            | ModuleStatus::Evaluating { .. } => {
+                return Err(broken("Evaluate needs a linked module"));
+            }
+        }
+        while let Some(cursor) = dfs.cursors.last_mut() {
+            let (module, index, request) = (cursor.module, cursor.index, cursor.next);
+            let record = self.modules.record(module);
+            if request == record.loaded.len() {
+                let script = record.script;
+                self.execute_module(module)
+                    .map_err(|error| error.or_script(Some(script)))?;
+                // Step 16.
+                if self.modules.ancestor_index(module)? == index {
+                    let done = Evaluated::Done { cycle_root: module };
+                    self.modules
+                        .complete_component(module, ModuleStatus::Evaluated(done), dfs)?;
+                }
+                dfs.cursors.pop();
+                continue;
+            }
+            // Step 11.  A module that is entered here is looked at again when it is
+            // done.
+            #[allow(clippy::cast_possible_truncation)] // the index of a request is a `u32`
+            let required = self.modules.imported_module(module, request as u32)?;
+            match self.modules.status(required) {
+                ModuleStatus::Linked => {
+                    self.modules.start_evaluating(required, dfs);
+                    continue;
+                }
+                // Step 11.c.iii.
+                ModuleStatus::Evaluating { ancestor_index } => {
+                    let own = self.modules.ancestor_index(module)?;
+                    let ancestor_index = own.min(ancestor_index);
+                    self.modules
+                        .set_status(module, ModuleStatus::Evaluating { ancestor_index });
+                }
+                // Step 11.c.iv.
+                ModuleStatus::Evaluated(Evaluated::Done { cycle_root }) => {
+                    debug_assert!(matches!(
+                        self.modules.status(cycle_root),
+                        ModuleStatus::Evaluated(Evaluated::Done { .. })
+                    ));
+                }
+                ModuleStatus::Evaluated(Evaluated::Failed(error)) => return Err(error.into()),
+                ModuleStatus::New | ModuleStatus::Unlinked | ModuleStatus::Linking { .. } => {
+                    return Err(broken("a module of a linked graph is linked"));
+                }
+            }
+            cursor.next += 1;
+        }
+        Ok(())
+    }
+
+    /// Steps 12 and 13 of InnerModuleEvaluation, with ECMA-262 §16.2.1.7.3.2
+    /// ExecuteModule.
+    fn execute_module(&mut self, module: ModuleId) -> Result<(), VmError> {
+        let record = self.modules.record(module);
+        if record.has_top_level_await {
+            // The refusal and its text are VM-defined.
+            return Err(VmError::type_error("top-level await is not supported"));
+        }
+        let body = record.body;
+        debug_assert_eq!(self.get_compiled(body).module, Some(module));
+        debug_assert_eq!(self.script_of_function(body), Some(record.script));
+        self.run_module_function(body)
     }
 }
 
@@ -370,21 +536,34 @@ impl Modules {
         self.set_status(module, ModuleStatus::Linking { ancestor_index });
     }
 
+    /// Steps 5 to 10 of InnerModuleEvaluation.
+    fn start_evaluating(&mut self, module: ModuleId, dfs: &mut Dfs) {
+        let ancestor_index = dfs.enter(module);
+        self.set_status(module, ModuleStatus::Evaluating { ancestor_index });
+    }
+
     /// `[[DFSAncestorIndex]]` of a module on the stack of the walk.
     fn ancestor_index(&self, module: ModuleId) -> Result<u32, VmError> {
         match self.status(module) {
-            ModuleStatus::Linking { ancestor_index } => Ok(ancestor_index),
-            _ => Err(broken("a module on the stack is being linked")),
+            ModuleStatus::Linking { ancestor_index }
+            | ModuleStatus::Evaluating { ancestor_index } => Ok(ancestor_index),
+            _ => Err(broken("a module on the stack is being linked or evaluated")),
         }
     }
 
-    /// Step 13.b of InnerModuleLinking: the component that `module` was the first
-    /// of is complete.
-    fn finish_linking(&mut self, module: ModuleId, dfs: &mut Dfs) -> Result<(), VmError> {
+    /// Step 13.b of InnerModuleLinking and 16.b of InnerModuleEvaluation: the
+    /// component that `module` was the first of is complete, and each member gets
+    /// `status`.
+    fn complete_component(
+        &mut self,
+        module: ModuleId,
+        status: ModuleStatus,
+        dfs: &mut Dfs,
+    ) -> Result<(), VmError> {
         loop {
             let member = dfs.component.pop();
             let member = member.ok_or_else(|| broken("the module is on the stack"))?;
-            self.set_status(member, ModuleStatus::Linked);
+            self.set_status(member, status);
             if member == module {
                 return Ok(());
             }
