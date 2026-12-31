@@ -298,6 +298,7 @@ impl ScopeAnalysis {
 
     /// For each scope with a part that the walk did not visit, mark every
     /// binding that part can see in other functions, as if it named them all.
+    /// The bindings of an environment root are not marked: nothing captures them.
     /// Returns how many scopes this looked at.
     ///
     /// This is temporary: the walk stops at `MAX_NESTING_DEPTH`, which a long
@@ -313,7 +314,7 @@ impl ScopeAnalysis {
             let mut current = self.scopes[root].parent;
             while let Some(idx) = current {
                 looked_at += 1;
-                if !done.insert(idx) {
+                if !done.insert(idx) || self.is_environment_root(idx) {
                     break;
                 }
                 let outer = &mut self.scopes[idx];
