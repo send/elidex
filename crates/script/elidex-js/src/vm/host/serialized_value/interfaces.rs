@@ -122,7 +122,8 @@ pub(super) static FILE: Steps = Steps {
             return None;
         };
         let last_modified = last_modified.get();
-        if !last_modified.is_finite() || last_modified.fract() != 0.0 {
+        // The fraction of an infinity or of NaN is NaN.
+        if last_modified.fract() != 0.0 {
             return None;
         }
         Some(create_file_from_bytes(
