@@ -102,9 +102,8 @@ pub(crate) fn parse_script(source: &str) -> ParseOutput {
     parse_script_with(source, vm::CompileOptions::not_installed())
 }
 
-/// Parse source as a Module, for tests: nothing loads one yet. Always returns a
-/// `Program` (possibly with Error nodes).
-#[cfg(test)]
+/// Parse source as a Module. Always returns a `Program` (possibly with Error
+/// nodes).
 pub(crate) fn parse_module(source: &str) -> ParseOutput {
     parser::Parser::new(
         source,

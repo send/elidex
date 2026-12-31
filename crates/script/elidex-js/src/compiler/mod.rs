@@ -20,6 +20,7 @@ mod expr_object;
 mod expr_ops;
 pub mod function;
 mod legacy;
+mod module;
 #[cfg(test)]
 mod module_tests;
 mod pattern_node;
@@ -37,6 +38,9 @@ use crate::vm::value::STACK_EXHAUSTED_MSG;
 use crate::vm::CompileOptions;
 use elidex_stack::{ensure_stack, StackExhausted};
 
+pub use module::compile_module;
+
+use crate::error::JsParseError;
 use expr_function::{compile_body, initialize_var_slots};
 use function::FunctionCompiler;
 use legacy::Lowering;
@@ -211,21 +215,23 @@ fn compile_script_if(
     #[cfg(test)]
     crate::vm::resource_limit::compile_hook()?;
     let mut output = crate::parse_script_with(source, options);
-    if !output.errors.is_empty() {
-        return Err(CompileError {
-            kind: CompileErrorKind::Syntax,
-            message: format!("parse errors: {:?}", output.errors),
-        });
-    }
+    refuse_errors("parse", &output.errors)?;
     accept(&mut output.program)?;
     let analysis = crate::analyze_scopes(&output.program);
-    if !analysis.errors.is_empty() {
-        return Err(CompileError {
-            kind: CompileErrorKind::Syntax,
-            message: format!("scope errors: {:?}", analysis.errors),
-        });
-    }
+    refuse_errors("scope", &analysis.errors)?;
     compile(&output.program, &analysis, source, options)
+}
+
+/// Refuse a source for which `stage`, the parser or the scope analysis,
+/// found errors.
+fn refuse_errors(stage: &str, errors: &[JsParseError]) -> Result<(), CompileError> {
+    if errors.is_empty() {
+        return Ok(());
+    }
+    Err(CompileError {
+        kind: CompileErrorKind::Syntax,
+        message: format!("{stage} errors: {errors:?}"),
+    })
 }
 
 #[cfg(test)]

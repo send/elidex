@@ -72,7 +72,7 @@ pub struct UpvalueInfo {
 
 impl FunctionScope {
     /// Create a new function scope.
-    fn new(owner: usize) -> Self {
+    pub(super) fn new(owner: usize) -> Self {
         Self {
             locals: HashMap::new(),
             upvalues: Vec::new(),
@@ -236,7 +236,7 @@ pub fn build_function_scopes(analysis: &ScopeAnalysis) -> Result<Vec<FunctionSco
     Ok(func_scopes)
 }
 
-fn module_index(index: usize) -> Result<u16, CompileError> {
+pub(super) fn module_index(index: usize) -> Result<u16, CompileError> {
     u16::try_from(index).map_err(|_| CompileError::limit("module binding index"))
 }
 
