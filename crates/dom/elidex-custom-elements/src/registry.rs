@@ -8,7 +8,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use elidex_ecs::{EcsDom, Entity, TagType};
+use elidex_ecs::{EcsDom, Entity};
 use elidex_plugin::DomString;
 
 use crate::construction_stack::ConstructionStackEntry;
@@ -157,10 +157,18 @@ impl CustomElementDefinition {
     /// definition's `extends` is unknown until `define()` runs.)
     #[must_use]
     pub fn upgrade_matches_local_name(&self, local_name: &str) -> bool {
-        match &self.extends {
-            Some(base) => base.eq_ignore_ascii_case(local_name),
-            None => self.name.eq_ignore_ascii_case(local_name),
-        }
+        self.upgrade_local_name() == local_name
+    }
+
+    fn upgrade_local_name(&self) -> &str {
+        self.extends.as_deref().unwrap_or(&self.name)
+    }
+
+    pub(crate) fn matches_element(&self, dom: &EcsDom, entity: Entity) -> bool {
+        dom.matches_element_name(
+            entity,
+            elidex_ecs::ElementNameQuery::Html(self.upgrade_local_name()),
+        )
     }
 
     /// O(1) `observedAttributes` membership test — the mutation-consumer
@@ -415,9 +423,7 @@ pub fn collect_upgrade_candidates(
         if matches!(state.state, CEState::Undefined)
             && matches!(state.registry, crate::RegistryAssociation::Document)
             && state.definition_name == name
-            && world
-                .get::<&TagType>(entity)
-                .is_ok_and(|tag| def.upgrade_matches_local_name(&tag.0))
+            && def.matches_element(dom, entity)
         {
             out.push(entity);
         }
@@ -441,6 +447,7 @@ mod upgrade_match_tests {
         // wrongly upgraded any such entity).
         let d = def("my-el", None);
         assert!(d.upgrade_matches_local_name("my-el"));
+        assert!(!d.upgrade_matches_local_name("MY-EL"));
         assert!(!d.upgrade_matches_local_name("div"));
     }
 
@@ -448,7 +455,7 @@ mod upgrade_match_tests {
     fn customized_builtin_matches_only_extends_base() {
         let d = def("plastic-button", Some("button"));
         assert!(d.upgrade_matches_local_name("button"));
-        assert!(d.upgrade_matches_local_name("BUTTON")); // ASCII case-insensitive
+        assert!(!d.upgrade_matches_local_name("BUTTON"));
         assert!(!d.upgrade_matches_local_name("div"));
         assert!(!d.upgrade_matches_local_name("plastic-button"));
     }

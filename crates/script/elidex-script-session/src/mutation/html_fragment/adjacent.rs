@@ -72,7 +72,7 @@ pub fn resolve_adjacent_site(
 /// insertion parent and its public siblings remain the original ones.
 fn adjacent_context(dom: &mut EcsDom, parent: Entity) -> Entity {
     if !dom.is_element(parent)
-        || (dom.namespace_of(parent) == elidex_ecs::Namespace::Html && dom.has_tag(parent, "html"))
+        || dom.matches_element_name(parent, elidex_ecs::ElementNameQuery::Html("html"))
     {
         // Documents use the HTML parser until #11-domparser-xml-real-parsing.
         let owner = dom.node_document_for_new_nodes(parent);
@@ -157,7 +157,9 @@ mod tests {
                 .unwrap();
         let child = record.added_nodes[0];
         assert_eq!(dom.namespace_of(child), elidex_ecs::Namespace::Svg);
-        assert!(dom.has_tag(child, "linearGradient"));
+        assert!(
+            dom.matches_element_name(child, elidex_ecs::ElementNameQuery::Svg("linearGradient"))
+        );
         assert_eq!(dom.owner_document(child), Some(document));
     }
 
@@ -170,7 +172,7 @@ mod tests {
         let html = dom.create_element_with_owner("html", Attributes::default(), owner);
         for parent in [fragment, html] {
             let context = adjacent_context(&mut dom, parent);
-            assert!(dom.has_tag(context, "body"));
+            assert!(dom.matches_element_name(context, elidex_ecs::ElementNameQuery::Html("body")));
             assert_eq!(dom.owner_document(context), Some(document));
             assert_eq!(dom.get_parent(context), None);
         }

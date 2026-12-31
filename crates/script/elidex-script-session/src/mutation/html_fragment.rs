@@ -335,13 +335,7 @@ mod tests {
         );
         let inner = dom.children(kids[0]);
         assert_eq!(inner.len(), 1);
-        let tag = dom
-            .world()
-            .get::<&elidex_ecs::TagType>(inner[0])
-            .expect("template entity should exist")
-            .0
-            .clone();
-        assert_eq!(tag, "template");
+        assert!(dom.is_template_element(inner[0]));
     }
 
     #[test]
@@ -398,7 +392,7 @@ mod tests {
         // The added node is the plain template (a light child of the host).
         assert_eq!(record.added_nodes.len(), 1);
         let template = record.added_nodes[0];
-        assert!(dom.has_tag(template, "template"));
+        assert!(dom.matches_element_name(template, elidex_ecs::ElementNameQuery::Html("template")));
         assert_eq!(dom.children(host), vec![template]);
     }
 
@@ -429,12 +423,14 @@ mod tests {
         );
         let kids = dom.children(host);
         assert_eq!(kids.len(), 1);
-        assert!(dom.has_tag(kids[0], "template"));
+        assert!(dom.matches_element_name(kids[0], elidex_ecs::ElementNameQuery::Html("template")));
         let content = dom
             .template_contents_fragment(kids[0])
             .expect("a plain template has a content fragment");
         assert!(
-            dom.children(content).iter().any(|c| dom.has_tag(*c, "p")),
+            dom.children(content)
+                .iter()
+                .any(|c| dom.matches_element_name(*c, elidex_ecs::ElementNameQuery::Html("p"))),
             "template content should hold the parsed <p>"
         );
     }
@@ -468,17 +464,14 @@ mod tests {
         // The <template> element itself is consumed; the <div>'s light tree has
         // no surviving template child.
         for kid in dom.children(inner_div) {
-            if let Ok(tag) = dom.world().get::<&elidex_ecs::TagType>(kid) {
-                assert_ne!(tag.0, "template", "template should be consumed");
-            }
+            assert!(!dom.is_template_element(kid), "template should be consumed");
         }
         // The shadow tree contains the parsed contents (a <p>).
         let shadow_kids = dom.children(sr);
         assert!(
-            shadow_kids.iter().any(|c| dom
-                .world()
-                .get::<&elidex_ecs::TagType>(*c)
-                .is_ok_and(|t| t.0 == "p")),
+            shadow_kids
+                .iter()
+                .any(|c| dom.matches_element_name(*c, elidex_ecs::ElementNameQuery::Html("p"))),
             "shadow root should hold the parsed <p>"
         );
     }
@@ -532,8 +525,7 @@ mod tests {
         assert!(dom.get_shadow_root(kids[0]).is_none());
         let inner = dom.children(kids[0]);
         assert_eq!(inner.len(), 1);
-        let tag = dom.world().get::<&elidex_ecs::TagType>(inner[0]).unwrap();
-        assert_eq!(tag.0, "template");
+        assert!(dom.matches_element_name(inner[0], elidex_ecs::ElementNameQuery::Html("template")));
     }
 
     #[test]
@@ -567,13 +559,13 @@ mod tests {
         );
         let kids = dom.children(host);
         assert_eq!(kids.len(), 1, "the template is the host's only light child");
-        assert!(dom.has_tag(kids[0], "template"));
+        assert!(dom.matches_element_name(kids[0], elidex_ecs::ElementNameQuery::Html("template")));
         let content = dom
             .template_contents_fragment(kids[0])
             .expect("template content fragment");
         let content_kids = dom.children(content);
         assert_eq!(content_kids.len(), 1);
-        assert!(dom.has_tag(content_kids[0], "p"));
+        assert!(dom.matches_element_name(content_kids[0], elidex_ecs::ElementNameQuery::Html("p")));
     }
 
     #[test]
@@ -609,7 +601,7 @@ mod tests {
             .is_ok_and(|t| t.0 == "a"));
         let light = dom.children(inner_div);
         assert_eq!(light.len(), 1, "the second template is a light child");
-        assert!(dom.has_tag(light[0], "template"));
+        assert!(dom.matches_element_name(light[0], elidex_ecs::ElementNameQuery::Html("template")));
     }
 
     #[test]
@@ -659,10 +651,9 @@ mod tests {
             SetInnerHtmlOptions::default(),
         );
         assert!(
-            dom.children(sr).iter().any(|c| dom
-                .world()
-                .get::<&elidex_ecs::TagType>(*c)
-                .is_ok_and(|t| t.0 == "p")),
+            dom.children(sr)
+                .iter()
+                .any(|c| dom.matches_element_name(*c, elidex_ecs::ElementNameQuery::Html("p"))),
             "the parsed <p> lands in the shadow root"
         );
         assert!(
@@ -678,7 +669,7 @@ mod tests {
         // `MutationEvent::Insert` fires when `apply_set_inner_html` places them
         // (caller-driven), not during the parse. Confirms the suppress-then-
         // re-fire contract end-to-end at the caller layer.
-        use elidex_ecs::{MutationDispatcher, MutationEvent, TagType};
+        use elidex_ecs::{MutationDispatcher, MutationEvent};
         use std::sync::{Arc, Mutex};
 
         struct InsertProbe(Arc<Mutex<Vec<String>>>);
@@ -686,9 +677,7 @@ mod tests {
             fn dispatch(&mut self, event: &MutationEvent<'_>, dom: &mut EcsDom) {
                 if let MutationEvent::Insert { node, .. } = *event {
                     let tag = dom
-                        .world()
-                        .get::<&TagType>(node)
-                        .map(|t| t.0.clone())
+                        .with_element_name(node, |_, name| name.to_owned())
                         .unwrap_or_default();
                     self.0.lock().unwrap().push(tag);
                 }
@@ -735,8 +724,7 @@ mod tests {
         // The new <p> is now a child of parent.
         let kids = dom.children(parent);
         assert_eq!(kids.len(), 1);
-        let tag = dom.world().get::<&elidex_ecs::TagType>(kids[0]).unwrap();
-        assert_eq!(tag.0, "p");
+        assert!(dom.matches_element_name(kids[0], elidex_ecs::ElementNameQuery::Html("p")));
     }
 
     #[test]
@@ -770,8 +758,7 @@ mod tests {
         // fragment-parse context didn't drop or restructure the input.
         let kids = dom.children(frag);
         assert_eq!(kids.len(), 1);
-        let tag = dom.world().get::<&elidex_ecs::TagType>(kids[0]).unwrap();
-        assert_eq!(tag.0, "p");
+        assert!(dom.matches_element_name(kids[0], elidex_ecs::ElementNameQuery::Html("p")));
     }
 
     #[test]
