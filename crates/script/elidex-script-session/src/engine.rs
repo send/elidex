@@ -701,9 +701,9 @@ pub trait HostDriver {
 
     // ── host-resource install (construction-adjacent) ──────────────────────
 
-    /// Install the `NetworkHandle` the `fetch()` host global uses. Without one,
-    /// every `fetch()` rejects with a `TypeError`. Reinstalling the same
-    /// handle is a no-op.
+    /// Install the network handle before the first request. Without a handle,
+    /// the next eligible tick delivers a network failure for pending fetches.
+    /// Reinstalling the same handle is a no-op.
     ///
     /// # Panics
     ///
