@@ -4,7 +4,7 @@
 //! ToInt32, ToUint32, and the equality/relational/arithmetic operators.
 
 use super::coerce_format::write_number_es;
-use super::value::{JsValue, NativeContext, ObjectId, ObjectKind, PropertyKey, StringId, VmError};
+use super::value::{JsValue, NativeContext, ObjectId, ObjectKind, StringId, VmError};
 use super::VmInner;
 use num_bigint::BigInt as BigIntValue;
 use num_bigint::Sign;

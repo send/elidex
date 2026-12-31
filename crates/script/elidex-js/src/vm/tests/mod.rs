@@ -332,6 +332,8 @@ mod tests_url_search_params;
 mod tests_user_activation;
 mod tests_validity_state;
 mod tests_value_types;
+#[cfg(feature = "engine")]
+mod tests_virtual_own;
 mod tests_visual_viewport;
 mod tests_wasm;
 mod tests_wasm_compile;
