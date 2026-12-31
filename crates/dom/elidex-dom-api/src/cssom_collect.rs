@@ -95,6 +95,9 @@ pub fn collect_document_stylesheets(
     parse_fn: impl Fn(&str) -> Arc<Stylesheet>,
 ) -> Vec<Arc<Stylesheet>> {
     collect_with_registry(document, dom, None, parse_fn)
+        .into_iter()
+        .map(|s| s.parsed)
+        .collect()
 }
 
 /// Include the author parser's registry in the cache key. Loader replacement
@@ -104,7 +107,7 @@ pub fn collect_with_registry(
     dom: &mut EcsDom,
     registry: Option<&Arc<elidex_plugin::CssPropertyRegistry>>,
     parse_fn: impl Fn(&str) -> Arc<Stylesheet>,
-) -> Vec<Arc<Stylesheet>> {
+) -> Vec<elidex_style::sheets::OwnerSheet> {
     let elements = sheet_elements(document, dom);
     let mut sheets = Vec::with_capacity(elements.len());
     for &owner in &*elements {
@@ -171,6 +174,160 @@ mod tests {
     }
 
     #[test]
+    fn owner_media_changes_without_reparsing_the_rules() {
+        use elidex_css::media::{MediaEnvironment, Medium};
+        use elidex_plugin::Size;
+
+        for append in [append_style, append_loaded_link] {
+            let (mut dom, document) = dom_with_root();
+            let html = dom.create_element_ownerless_fixture("html", Attributes::default());
+            assert!(dom.append_child(document, html));
+            let owner = append(&mut dom, html, "p { background-color: red }");
+            let initial = super::collect_with_registry(document, &mut dom, None, parse_author);
+            assert_eq!(initial.len(), 1);
+            for (attr, expected) in [
+                (Some("   "), [true; 3]),
+                (Some("ALL"), [true; 3]),
+                (Some("not unknown"), [true; 3]),
+                (Some("ScReEn"), [true, false, true]),
+                (Some("screen and, screen"), [true, false, true]),
+                (Some("screen and, print"), [false, true, false]),
+                (Some("unknown"), [false; 3]),
+                (Some("not (unknown)"), [false; 3]),
+                (Some("screen and"), [false; 3]),
+                (Some("print"), [false, true, false]),
+                (Some("screen"), [true, false, true]),
+                (Some("screen and (min-width:600px)"), [true, false, false]),
+                (Some("???"), [false; 3]),
+                (Some("???, print, (max-width: 400px)"), [false, true, true]),
+                (Some(""), [true; 3]),
+                (Some("not all"), [false; 3]),
+                (None, [true; 3]),
+            ] {
+                if let Some(value) = attr {
+                    dom.set_attribute(owner, "media", value);
+                } else {
+                    dom.remove_attribute(owner, "media");
+                }
+                let sheets = super::collect_with_registry(document, &mut dom, None, |_| {
+                    panic!("reparsed for {attr:?}")
+                });
+                assert_eq!(sheets.len(), 1);
+                assert!(Arc::ptr_eq(&sheets[0].parsed, &initial[0].parsed));
+                let matches = [
+                    (800., Medium::Screen),
+                    (800., Medium::Print),
+                    (400., Medium::Screen),
+                ]
+                .map(|(width, medium)| {
+                    let env = MediaEnvironment::for_viewport(Size::new(width, 600.), medium);
+                    sheets[0].applies(&env)
+                });
+                assert_eq!(matches, expected, "{attr:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn owner_and_nested_media_must_both_match() {
+        use elidex_css::media::{MediaEnvironment, Medium};
+        use elidex_plugin::{ComputedStyle, CssColor, EdgeSizes, PageGeometry, Size};
+
+        let size = Size::new(800., 600.);
+        let screen = MediaEnvironment::for_viewport(size, Medium::Screen);
+        let device = PageGeometry {
+            sheet: size,
+            margins: EdgeSizes::uniform(10.),
+        };
+        for append in [append_style, append_loaded_link] {
+            for inner in ["screen", "print"] {
+                let (mut dom, document) = dom_with_root();
+                let html = dom.create_element_ownerless_fixture("html", Attributes::default());
+                assert!(dom.append_child(document, html));
+                let css = format!("@media {inner} {{ html {{ background-color: red }} }}");
+                let owner = append(&mut dom, html, &css);
+                let red = |dom: &EcsDom| {
+                    dom.world()
+                        .get::<&ComputedStyle>(html)
+                        .unwrap()
+                        .background_color
+                        == CssColor::RED
+                };
+                for outer in [Some("screen"), Some("print"), None] {
+                    if let Some(attr) = outer {
+                        dom.set_attribute(owner, "media", attr);
+                    } else {
+                        dom.remove_attribute(owner, "media");
+                    }
+                    let sheets =
+                        super::collect_with_registry(document, &mut dom, None, parse_author);
+                    let refs = elidex_style::sheets::applicable(&sheets, &screen);
+                    elidex_style::resolve_styles(&mut dom, &refs, size);
+                    assert_eq!(red(&dom), inner == "screen" && outer != Some("print"));
+                    let _ = elidex_style::page::prepare_owner_print_style(
+                        &mut dom,
+                        &sheets,
+                        &[],
+                        &|_, _| Vec::new(),
+                        device,
+                        1.,
+                    );
+                    assert_eq!(red(&dom), inner == "print" && outer != Some("screen"));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn adopted_style_uses_its_new_documents_viewport() {
+        use elidex_css::media::{MediaEnvironment, Medium};
+        use elidex_plugin::{ComputedStyle, CssColor, Size};
+
+        // Only the active document gets a full walk. Run with each side active.
+        for active_first in [true, false] {
+            let (mut dom, active) = dom_with_root();
+            let other = dom.create_document_node();
+            let [a, b] = if active_first {
+                [active, other]
+            } else {
+                [other, active]
+            };
+            let [first, second] = [a, b].map(|doc| {
+                let html = dom.create_element_ownerless_fixture("html", Attributes::default());
+                assert!(dom.append_child(doc, html));
+                html
+            });
+            let owner = append_style(&mut dom, first, "html { background-color: red }");
+            dom.set_attribute(owner, "media", "(min-width: 600px)");
+            let check = |dom: &mut EcsDom, parent: Option<Entity>, width| {
+                for (doc, html) in [(a, first), (b, second)] {
+                    let sheets = super::collect_with_registry(doc, dom, None, parse_author);
+                    let present = parent == Some(html);
+                    assert_eq!(sheets.len(), usize::from(present));
+                    let size = Size::new(width, 600.);
+                    let media = MediaEnvironment::for_viewport(size, Medium::Screen);
+                    let refs = elidex_style::sheets::applicable(&sheets, &media);
+                    let applied = present && width >= 600.;
+                    assert_eq!(refs.len(), usize::from(applied));
+                    if doc == active {
+                        elidex_style::resolve_styles(dom, &refs, size);
+                        let style = dom.world().get::<&ComputedStyle>(html).unwrap();
+                        assert_eq!(style.background_color == CssColor::RED, applied);
+                    }
+                }
+            };
+            check(&mut dom, Some(first), 800.);
+            for (doc, html) in [(b, second), (a, first)] {
+                assert!(dom.adopt(owner, doc));
+                check(&mut dom, None, 800.);
+                assert!(dom.append_child(html, owner));
+                check(&mut dom, Some(html), 400.);
+                check(&mut dom, Some(html), 800.);
+            }
+        }
+    }
+
+    #[test]
     fn style_owner_moves_between_shadow_roots_and_into_document() {
         use elidex_ecs::ShadowRootMode;
         use elidex_plugin::{ComputedStyle, CssColor, Size};
@@ -191,21 +348,27 @@ mod tests {
             node
         });
         let owner = append_style(&mut dom, a, "p { background-color: red }");
+        dom.set_attribute(owner, "media", "(min-width: 600px)");
         for (parent, target) in [(a, first), (b, second), (html, light), (a, first)] {
             if dom.get_parent(owner) != Some(parent) {
                 assert!(dom.append_child(parent, owner));
             }
-            let sheets = collect_document_stylesheets(document, &mut dom, parse_author);
+            let sheets = super::collect_with_registry(document, &mut dom, None, parse_author);
             assert_eq!(sheets.len(), usize::from(parent == html));
-            let refs: Vec<_> = sheets.iter().map(Arc::as_ref).collect();
-            elidex_style::resolve_styles(&mut dom, &refs, Size::new(800., 600.));
-            for node in [first, second, light] {
-                let style = dom.world().get::<&ComputedStyle>(node).unwrap();
-                assert_eq!(
-                    style.background_color == CssColor::RED,
-                    node == target,
-                    "owner under {parent:?}, subject {node:?}"
-                );
+            for width in [600., 599., 800.] {
+                use elidex_css::media::{MediaEnvironment, Medium};
+                let size = Size::new(width, 600.);
+                let media = MediaEnvironment::for_viewport(size, Medium::Screen);
+                let refs = elidex_style::sheets::applicable(&sheets, &media);
+                elidex_style::resolve_styles(&mut dom, &refs, size);
+                for node in [first, second, light] {
+                    let style = dom.world().get::<&ComputedStyle>(node).unwrap();
+                    assert_eq!(
+                        style.background_color == CssColor::RED,
+                        node == target && width >= 600.,
+                        "owner under {parent:?}, subject {node:?}, width {width}"
+                    );
+                }
             }
         }
     }
@@ -238,6 +401,8 @@ mod tests {
         };
         // `html`, the paragraphs, `style` with its text, and the link.
         assert_eq!(read(&mut dom, 504), ["a"]);
+        dom.set_attribute(link, "media", "print");
+        assert_eq!(read(&mut dom, 504), ["a"]);
         let sheet = LinkStylesheet {
             origin_clean: true,
             source: "b{}".into(),
@@ -246,6 +411,9 @@ mod tests {
         };
         dom.world_mut().insert_one(link, sheet).unwrap();
         assert_eq!(read(&mut dom, 0), ["a", "b"]);
+        let sheets = super::collect_with_registry(root, &mut dom, None, parse_author);
+        let screen = elidex_css::media::MediaEnvironment::default();
+        assert_eq!(elidex_style::sheets::applicable(&sheets, &screen).len(), 1);
         assert!(dom.append_child(html, first));
         assert_eq!(read(&mut dom, 504), ["b", "a"]);
         append_style(&mut dom, html, "c{}");

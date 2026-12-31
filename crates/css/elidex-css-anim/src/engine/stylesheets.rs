@@ -50,8 +50,12 @@ impl SheetCapture {
 
 impl AnimationEngine {
     /// Update only changed captures, including membership and source-order changes.
-    pub fn sync_stylesheets(&mut self, sheets: &[Arc<Stylesheet>], env: &MediaEnvironment) {
-        let relevant = sheets.iter().filter(|s| !s.keyframes_raw.is_empty());
+    pub fn sync_stylesheets<'a>(
+        &mut self,
+        sheets: impl IntoIterator<Item = &'a Arc<Stylesheet>, IntoIter: Clone>,
+        env: &MediaEnvironment,
+    ) {
+        let relevant = sheets.into_iter().filter(|s| !s.keyframes_raw.is_empty());
         if self.sheets.len() == relevant.clone().count()
             && self
                 .sheets

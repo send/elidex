@@ -503,3 +503,38 @@ fn many_reads_run_no_pass() {
         for (let i = 0; i < 200; i++) getComputedStyle(document.body.lastChild).display;";
     runs(&mut p, [0, 0], source);
 }
+
+#[test]
+fn dormant_sheet_edits_reach_both_style_reads_and_frames() {
+    let _off = check_off();
+    let mut p = page_of("<style id=s media=print>span{color:red}</style><div id=x></div>");
+    let id = x_of(&p);
+    p.dom
+        .world_mut()
+        .insert_one(id, ElementState(ElementState::HOVER))
+        .unwrap();
+    eval(
+        &mut p,
+        "var s=document.getElementById('s'), sheet=s.sheet;
+        sheet.insertRule('#x:hover[media] span{color:blue}',0);
+        if (sheet.cssRules.length !== 2) throw 'lost edit';
+        document.getElementById('x').setAttribute('media','all');",
+    );
+    for (attr, expected) in [
+        ("print", "'rgb(0, 0, 0)'"),
+        ("screen", "'rgb(0, 0, 255)'"),
+        ("print", "'rgb(0, 0, 0)'"),
+    ] {
+        let read = style("e).color", expected);
+        runs(
+            &mut p,
+            [0, 0],
+            &format!(
+                "s.setAttribute('media','{attr}'); var e=document.createElement('span');
+            document.getElementById('x').append(e); {read}"
+            ),
+        );
+        re_render(&mut p);
+        eval(&mut p, &read);
+    }
+}

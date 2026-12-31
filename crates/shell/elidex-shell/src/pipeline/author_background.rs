@@ -54,7 +54,8 @@ fn loaded_author_backgrounds() {
     let mut page = load(&url, &handle);
     let registry = std::sync::Arc::new(crate::create_css_property_registry());
     let parsed = crate::screen_sheets(&mut page.dom, page.document, &registry);
-    let sheets: Vec<_> = parsed.iter().map(AsRef::as_ref).collect();
+    let sheets =
+        elidex_style::sheets::applicable(&parsed, &elidex_css::media::MediaEnvironment::default());
     elidex_style::resolve_styles(&mut page.dom, &sheets, Size::new(800., 600.));
     assert_eq!(parsed.len(), 2);
     let again = crate::screen_sheets(&mut page.dom, page.document, &registry);
@@ -62,9 +63,12 @@ fn loaded_author_backgrounds() {
     assert!(parsed
         .iter()
         .zip(&again)
-        .all(|(a, b)| std::sync::Arc::ptr_eq(a, b)));
+        .all(|(a, b)| std::sync::Arc::ptr_eq(&a.parsed, &b.parsed)));
     let mut engine = elidex_css_anim::engine::AnimationEngine::new();
-    engine.sync_stylesheets(&parsed, &elidex_css::media::MediaEnvironment::default());
+    engine.sync_stylesheets(
+        parsed.iter().map(|s| &s.parsed),
+        &elidex_css::media::MediaEnvironment::default(),
+    );
     let frames = &engine.get_keyframes("pulse").unwrap().keyframes;
     assert_eq!(frames.len(), 2);
     assert!(frames.iter().all(|frame| frame
@@ -236,4 +240,90 @@ fn stylesheet_events_precede_window_load_and_skip_obsolete_links() {
     );
     let style = page.dom.world().get::<&ComputedStyle>(out).unwrap();
     assert_eq!(style.column_count, Some(7));
+}
+
+// HTML §4.2.4.1: media selects where the linked resource applies.
+#[test]
+fn print_link_applies_on_screen_only_after_load_changes_media() {
+    use elidex_plugin::CssColor;
+
+    let url = Url::parse("https://example.test/index.html").unwrap();
+    let changed = url.join("changed.css").unwrap();
+    let control = url.join("control.css").unwrap();
+    let html = r#"<!doctype html>
+        <link id="switch" rel="stylesheet" href="changed.css" media="print"
+              onload="sample('before'); this.media='all'; sample('after')">
+        <link id="keep" rel="stylesheet" href="control.css" media="print"
+              onload="sample('keep')">
+        <div id="target"></div><div id="control"></div>
+        <div id="clear"></div><div id="white" style="background-color:white"></div>
+        <script>
+          var link = document.getElementById('switch');
+          var keep = document.getElementById('keep');
+          var sheet = link.sheet, rule = sheet.cssRules[0], other = keep.sheet;
+          var trace = '';
+          function background(id) {
+            return getComputedStyle(document.getElementById(id)).backgroundColor;
+          }
+          function sample(stage) {
+            if (sheet !== link.sheet || rule !== sheet.cssRules[0] ||
+                sheet.cssRules.length !== 1 || keep.sheet !== other ||
+                other.cssRules.length !== 1) trace += 'sheet changed';
+            if (background('clear') === background('white')) trace += 'bad reference';
+            if (keep.media !== 'print' || background('control') !== background('clear'))
+              trace += 'control applied';
+            trace += stage + ':' + link.media;
+            // Already styled elements may return their old color until the next update.
+            if (stage === 'script' || stage === 'before')
+              trace += background('target') === background('clear') ? ':clear' : ':applied';
+            trace += ';';
+          }
+          sample('script');
+          window.addEventListener('load', function() {
+            sample('window');
+            link.setAttribute('data-trace', trace);
+          });
+        </script>"#;
+    let handle = std::rc::Rc::new(NetworkHandle::mock_with_responses(vec![
+        response(&url, "text/html", html),
+        response(&changed, "text/css", "#target { background-color: white }"),
+        response(&control, "text/css", "#control { background-color: white }"),
+    ]));
+    let mut page = crate::build_pipeline_from_loaded(
+        load(&url, &handle),
+        std::rc::Rc::clone(&handle),
+        std::sync::Arc::clone(elidex_text::FontDatabase::system()),
+        None,
+        None,
+        Size::new(800., 600.),
+        crate::ipc::DeviceFacts::default(),
+        None,
+        None,
+    );
+    page.run_initial_scripts();
+    let requests = handle.drain_recorded_requests();
+    for css in [changed, control] {
+        assert_eq!(requests.iter().filter(|req| req.url == css).count(), 1);
+    }
+    let link = page.dom.find_by_id(page.document, "switch").unwrap();
+    let attrs = page
+        .dom
+        .world()
+        .get::<&elidex_ecs::Attributes>(link)
+        .unwrap();
+    assert_eq!(
+        attrs.get("data-trace").and_then(|v| v.as_scalar()),
+        Some(concat!(
+            "script:print:clear;before:print:clear;after:all;",
+            "keep:all;window:all;"
+        ))
+    );
+    for (id, expected) in [
+        ("target", CssColor::WHITE),
+        ("control", CssColor::TRANSPARENT),
+    ] {
+        let node = page.dom.find_by_id(page.document, id).unwrap();
+        let style = page.dom.world().get::<&ComputedStyle>(node).unwrap();
+        assert_eq!(style.background_color, expected, "{id}");
+    }
 }

@@ -394,3 +394,74 @@ fn normal_gap_survives_cssom_and_the_cascade() {
     ",
     );
 }
+
+#[test]
+fn owner_and_nested_queries_see_the_same_print_device() {
+    use elidex_plugin::{ComputedStyle, CssColor};
+
+    let mut p = build_pipeline_interactive(
+        r#"<style media="screen">#x { background-color: red } @page { size: 111px }</style>
+           <style media="print">#x { background-color: green } @page { size: 300px }</style>
+           <style media="print and (resolution: 2dppx)">@page { size: 350px }</style>
+           <style media="print and (width: 400px)">
+             @media (resolution: 2dppx) { #x { background-color: blue } }
+           </style>
+           <div id=x>printed</div>"#,
+        "",
+    );
+    let id = x(&p);
+    let color = |p: &PipelineResult| {
+        p.dom
+            .world()
+            .get::<&ComputedStyle>(id)
+            .unwrap()
+            .background_color
+    };
+    re_render(&mut p);
+    assert_eq!(color(&p), CssColor::RED);
+    let sheets = p.print_sheets();
+    let device = PageGeometry {
+        sheet: Size::new(400., 600.),
+        margins: EdgeSizes::uniform(10.),
+    };
+    for (scale, expected, width) in [
+        (2., CssColor::BLUE, 350.),
+        (1., CssColor::GREEN, 300.),
+        (2., CssColor::BLUE, 350.),
+    ] {
+        let (_, pages) = crate::pipeline::build_paged_pipeline_at_scale(
+            &mut p.dom,
+            &sheets,
+            &p.font_db,
+            device,
+            p.engine_mode,
+            scale,
+        );
+        assert_eq!(color(&p), expected);
+        assert_eq!(pages.select(1, false).geometry.sheet.width, width);
+    }
+    re_render(&mut p);
+    assert_eq!(color(&p), CssColor::RED);
+}
+
+// Owner filtering currently affects the cascade only. Animation captures
+// still use every sheet, including a later definition in a print owner.
+#[test]
+fn animation_capture_keeps_dormant_owners_in_tree_order() {
+    let mut p = build_pipeline_interactive(
+        "<style>@keyframes pulse { to { opacity: 0 } }</style>
+         <style media=print>@keyframes pulse { to { opacity: 1 } }</style>
+         <div id=x></div>",
+        "",
+    );
+    let check = |p: &PipelineResult| {
+        let frames = p.animation_engine.get_keyframes("pulse").unwrap();
+        assert_eq!(
+            frames.keyframes.last().unwrap().declarations[0].value,
+            elidex_plugin::CssValue::Number(1.)
+        );
+    };
+    check(&p);
+    re_render(&mut p);
+    check(&p);
+}

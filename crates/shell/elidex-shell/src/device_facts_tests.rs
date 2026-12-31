@@ -803,3 +803,38 @@ fn a_new_frame_reads_the_parents_geometry() {
         "10,20,900,700,2560"
     );
 }
+
+#[test]
+fn child_owner_and_inner_query_use_the_childs_resolution() {
+    use elidex_plugin::{ComputedStyle, CssColor};
+
+    let (mut state, _browser) = build_test_content_state("<body></body>", "");
+    let result = state.pipeline.eval_script(
+        r#"var f = document.createElement('iframe');
+        f.srcdoc = '<style>p{background-color:red}@media (resolution:1dppx){#inner{background-color:blue}}</style><style media="(resolution:1dppx)">#owner{background-color:blue}</style><p id=inner>A</p><p id=owner>B</p>';
+        document.body.appendChild(f);"#,
+    );
+    assert!(result.outcome.is_ok(), "{:?}", result.error);
+    let f = iframe_entity(&state);
+    assert!(iframe::rescan_iframes_by_diff(&mut state));
+    for (seq, dppx) in [(1, 1.), (2, 2.)] {
+        super::message_dispatch::handle_message_public(
+            geometry_message(WindowGeometry::default(), dppx, seq),
+            &mut state,
+        );
+        assert_eq!(state.pipeline.device_facts.dppx, dppx);
+        let entry = state.iframes.get_mut(f).unwrap();
+        let iframe::IframeHandle::InProcess(ip) = &mut entry.handle else {
+            panic!("srcdoc must load in process");
+        };
+        let child = &mut ip.pipeline;
+        // Device changes currently stop at the parent.
+        assert_eq!(child.device_facts.dppx, 1.);
+        crate::re_render(child);
+        for id in ["owner", "inner"] {
+            let node = child.dom.find_by_id(child.document, id).unwrap();
+            let style = child.dom.world().get::<&ComputedStyle>(node).unwrap();
+            assert_eq!(style.background_color, CssColor::BLUE, "{seq}: {id}");
+        }
+    }
+}

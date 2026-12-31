@@ -288,7 +288,7 @@ impl Screen {
         target: Entity,
     ) -> Option<Vec<(Entity, ComputedStyle)>> {
         let sheets = screen_sheets(dom, self.document, &self.registry);
-        let refs: Vec<_> = sheets.iter().map(AsRef::as_ref).collect();
+        let refs = elidex_style::sheets::applicable(&sheets, &self.media);
         let legacy_ua = [legacy_ua_stylesheet()];
         let inputs = style_inputs(
             &refs,
@@ -317,7 +317,7 @@ impl Screen {
         }
         let before = Inputs::read(dom, self.document);
         let sheets = screen_sheets(dom, self.document, &self.registry);
-        animations.sync_stylesheets(&sheets, &self.media);
+        animations.sync_stylesheets(sheets.iter().map(|s| &s.parsed), &self.media);
         let overflow = screen_cascade(
             dom,
             &sheets,
