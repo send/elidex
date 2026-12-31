@@ -7,10 +7,12 @@
 //! a response that refuses framing never reaches *loading a document*.
 
 use std::fmt;
+use std::sync::Arc;
 
-use elidex_dom_api::{api_base_url, finish_parsed_document, ParserBases};
+use elidex_dom_api::{finish_parsed_document, url_environment, ParserBases};
 use elidex_ecs::{
-    DocumentCspList, EcsDom, ElementNameQuery, Entity, LinkStylesheet, ParserScripts, ScriptLists,
+    DocumentCspList, DocumentEncoding, EcsDom, ElementNameQuery, EncodingParsedUrl, Entity,
+    LinkStylesheet, ParserScripts, ScriptLists, UrlEnvironment,
 };
 use elidex_net::broker::NetworkHandle;
 pub(super) use elidex_net::make_get_request;
@@ -19,7 +21,7 @@ use elidex_net::{CredentialsMode, NetError, RequestMode};
 use elidex_plugin::DomString;
 use elidex_plugin::{CspList, SandboxingFlagSet, SecurityOrigin};
 use elidex_script_element::{response_mime, CrossOrigin, ScriptOptions};
-use elidex_script_element::{ReadyScript, ScriptEncoding, ScriptResult, ScriptSource};
+use elidex_script_element::{ActiveDocument, ReadyScript, ScriptResult, ScriptSource};
 
 use crate::document_scheme::{document_scheme, DocumentScheme};
 use crate::image_requests::load_images;
@@ -87,12 +89,15 @@ fn resolve_scripts(
     sandbox_flags: SandboxingFlagSet,
     bases: &ParserBases,
     timing: AsyncScriptFetch,
-    mut fetch: impl FnMut(&url::Url, &str, &ScriptOptions) -> Option<(ScriptResult, bool)>,
+    mut fetch: impl FnMut(&str, &ScriptOptions) -> Option<(ScriptResult, bool)>,
 ) {
     let mut parser = ParserScripts::default();
     for &entity in scripts {
-        let Some(script) =
-            elidex_script_element::prepare(dom, entity, Some(document), sandbox_flags)
+        let active = ActiveDocument {
+            document,
+            environment: Arc::clone(bases.for_element(dom, entity)),
+        };
+        let Some(script) = elidex_script_element::prepare(dom, entity, Some(active), sandbox_flags)
         else {
             continue;
         };
@@ -102,12 +107,11 @@ fn resolve_scripts(
                 (ScriptResult::PreparationError, false)
             }
             ScriptSource::External(src, options) => {
-                let base = bases.for_element(dom, entity);
                 let src = src.to_scalar();
                 if timing == AsyncScriptFetch::AfterPublication
                     && script.schedule == elidex_script_element::ScriptSchedule::AsSoonAsPossible
                 {
-                    match options.resolve(base, &src) {
+                    match options.resolve(&src) {
                         Ok(url) => {
                             elidex_script_element::ParserAsync::Unsent(url, options).store(
                                 dom,
@@ -119,7 +123,7 @@ fn resolve_scripts(
                         Err(_) => (ScriptResult::PreparationError, false),
                     }
                 } else {
-                    let Some(result) = fetch(base, &src, &options) else {
+                    let Some(result) = fetch(&src, &options) else {
                         continue;
                     };
                     result
@@ -160,8 +164,9 @@ pub fn prepare_inline_scripts(
     document_url: &url::Url,
 ) {
     let bases = ParserBases::new(dom, document, document_url);
-    let fetch = |base: &url::Url, src: &str, _: &_| {
-        base.join(src)
+    let fetch = |src: &str, options: &ScriptOptions| {
+        options
+            .resolve(src)
             .is_err()
             .then_some((ScriptResult::PreparationError, false))
     };
@@ -385,8 +390,8 @@ pub fn publish_document(
     let parse_result = parse_body(&response.body, charset_hint, &response.url);
     let mut dom = parse_result.dom;
     let document = parse_result.document;
-    if let Some(label) = parse_result.encoding {
-        ScriptEncoding::set_document(&mut dom, document, label);
+    if let Some(encoding) = parse_result.encoding.and_then(DocumentEncoding::from_label) {
+        let _ = dom.world_mut().insert_one(document, encoding);
     }
     let policies = CspList::of_response(&response.headers, &response.url);
     let _ = dom
@@ -400,9 +405,10 @@ pub fn publish_document(
     let mut stylesheet_completions = Vec::new();
     for source in extract_style_sources(&dom, document) {
         let StyleSource { href, entity } = &source;
-        let base = bases.for_element(&dom, *entity);
-        let destination = TextDestination::Style(source.crossorigin(&dom), origin);
-        let loaded = match resolve_and_fetch_text(base, href, network_handle, destination) {
+        let environment = bases.for_element(&dom, *entity);
+        let crossorigin = source.crossorigin(&dom);
+        let destination = TextDestination::Style(environment, crossorigin, origin);
+        let loaded = match resolve_and_fetch_text(href, network_handle, destination) {
             Ok(FetchedText {
                 text: css_text,
                 url: sheet_url,
@@ -428,7 +434,7 @@ pub fn publish_document(
                 ) {
                     tracing::warn!(
                         "Failed to attach loaded stylesheet for {}: {e}",
-                        display_reference(base, href)
+                        display_parsed(environment.parse(href))
                     );
                     false
                 } else {
@@ -441,7 +447,7 @@ pub fn publish_document(
             Err(e) => {
                 tracing::warn!(
                     "Failed to fetch stylesheet {}: {e}",
-                    display_reference(base, href)
+                    display_parsed(environment.parse(href))
                 );
                 false
             }
@@ -463,9 +469,9 @@ pub fn publish_document(
         sandbox_flags,
         &bases,
         timing,
-        |base, src, options| {
+        |src, options| {
             let destination = TextDestination::Script(options, origin);
-            match resolve_and_fetch_text(base, src, network_handle, destination) {
+            match resolve_and_fetch_text(src, network_handle, destination) {
                 Ok(script) => Some((
                     ScriptResult::External(script.text.into()),
                     script.cors_cross_origin,
@@ -474,7 +480,7 @@ pub fn publish_document(
                 Err(e) => {
                     tracing::warn!(
                         "Failed to fetch script {}: {e}",
-                        display_reference(base, src)
+                        display_parsed(options.resolve(src))
                     );
                     Some((ScriptResult::FetchError, false))
                 }
@@ -486,8 +492,8 @@ pub fn publish_document(
     load_images(&mut dom, document, &bases, network_handle);
 
     // 6. Extract manifest URL (<link rel="manifest">).
-    let base = api_base_url(&dom, document, &response.url);
-    let manifest_url = extract_manifest_url(&dom, document, &base);
+    let environment = url_environment(&dom, document, &response.url);
+    let manifest_url = extract_manifest_url(&dom, document, &environment);
 
     LoadedDocument {
         dom,
@@ -502,7 +508,11 @@ pub fn publish_document(
 /// Extract `<link rel="manifest" href="...">` URL from the DOM.
 ///
 /// Per W3C Web App Manifest: only the first `<link rel="manifest">` is used.
-fn extract_manifest_url(dom: &EcsDom, document: Entity, base_url: &url::Url) -> Option<url::Url> {
+fn extract_manifest_url(
+    dom: &EcsDom,
+    document: Entity,
+    environment: &UrlEnvironment,
+) -> Option<url::Url> {
     use elidex_ecs::Attributes;
 
     // BFS to preserve document order (first <link rel="manifest"> wins per spec).
@@ -524,8 +534,8 @@ fn extract_manifest_url(dom: &EcsDom, document: Entity, base_url: &url::Url) -> 
             })
         }) {
             if let Some(href) = attrs.get("href") {
-                if let Ok(url) = base_url.join(&href.to_scalar()) {
-                    return Some(url);
+                if let Ok(url) = environment.parse(&href.to_scalar()) {
+                    return Some(url.into_url());
                 }
             }
         }
@@ -559,19 +569,19 @@ fn fetch_url(
         .map_err(|e| NetError::new(elidex_net::NetErrorKind::Other, e).into())
 }
 
-/// The URL that `reference` names, in the form for a log (`elidex_net::display_url`).
+/// The URL that a reference was parsed to, in the form for a log (`elidex_net::display_url`).
 /// A reference that does not parse is not repeated: a username and password in it
 /// could not be removed.
-pub(super) fn display_reference(base: &url::Url, reference: &str) -> String {
-    base.join(reference).map_or_else(
+pub(super) fn display_parsed(parsed: Result<EncodingParsedUrl, url::ParseError>) -> String {
+    parsed.map_or_else(
         |_| "an invalid URL".to_owned(),
-        |url| elidex_net::display_url(&url).to_string(),
+        |url| elidex_net::display_url(url.as_url()).to_string(),
     )
 }
 
 #[derive(Clone, Copy)]
 enum TextDestination<'a> {
-    Style(CrossOrigin, &'a SecurityOrigin),
+    Style(&'a UrlEnvironment, CrossOrigin, &'a SecurityOrigin),
     Script(&'a ScriptOptions, &'a SecurityOrigin),
 }
 
@@ -581,25 +591,25 @@ struct FetchedText {
     cors_cross_origin: bool,
 }
 
-/// Resolve a potentially relative URL against a base and fetch its text
+/// Encoding-parse a reference in the environment of `destination` and fetch its text
 /// content. Returns the decoded text **and** the resolved/final response
 /// URL (post-redirect) — the latter is used as `StyleSheet.href` for an
 /// external `<link>` stylesheet.
 ///
 /// Stylesheets still use UTF-8. Classic scripts use their prepared encoding as fallback.
 fn resolve_and_fetch_text(
-    base: &url::Url,
     href: &str,
     network_handle: &NetworkHandle,
     destination: TextDestination<'_>,
 ) -> Result<FetchedText, LoadError> {
     let (response, request_url, mode) = match destination {
-        TextDestination::Style(state, origin) => {
-            fetch_url(link::request(base, href, state, origin)?, network_handle)?
+        TextDestination::Style(environment, state, origin) => {
+            let request = link::request(environment, href, state, origin)?;
+            fetch_url(request, network_handle)?
         }
         TextDestination::Script(options, origin) => {
             let url = options
-                .resolve(base, href)
+                .resolve(href)
                 .map_err(|e| LoadError::InvalidUrl(e.to_string()))?;
             fetch_url(options.request(url, origin), network_handle)?
         }
@@ -613,7 +623,7 @@ fn resolve_and_fetch_text(
         )
         .into());
     }
-    let (TextDestination::Script(_, origin) | TextDestination::Style(_, origin)) = destination;
+    let (TextDestination::Script(_, origin) | TextDestination::Style(_, _, origin)) = destination;
     let cors_cross_origin = response.is_cors_cross_origin(origin, &request_url, mode);
     if let TextDestination::Script(options, _) = destination {
         let text = options.decode(&response).ok_or_else(|| {

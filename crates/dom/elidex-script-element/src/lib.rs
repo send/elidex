@@ -21,7 +21,7 @@ pub use execute::{
     current_script, execute_ready, queue_load_if_ready, ClassicScript, ReadyScript, ScriptHost,
     ScriptResult,
 };
-pub use prepare::{prepare, PreparedScript, ScriptSchedule, ScriptSource};
+pub use prepare::{prepare, ActiveDocument, PreparedScript, ScriptSchedule, ScriptSource};
 
 /// The encoding captured during preparation for use by the script loader.
 pub use encoding::ScriptEncoding;

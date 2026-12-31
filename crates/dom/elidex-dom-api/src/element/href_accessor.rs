@@ -3,9 +3,8 @@
 //!
 //! `<a>` and `<area>` share an 11-property URL accessor surface
 //! plus a `toString()` method.  Each getter reads the `href` content
-//! attribute, parses it with `Url::parse` falling back to
-//! `Url::parse(base).join(href)` for relative resolution (WHATWG URL
-//! §4.4 basic URL parser), and emits one component string.  Setters
+//! attribute, encoding-parses it relative to the node document (HTML
+//! §2.4.2), and emits one component string.  Setters
 //! mutate one URL component, serialise the parsed URL, and write back
 //! to the `href` content attribute via `EcsDom::set_attribute`
 //! (lesson #181 — canonical write path that bumps `rev_version`).
@@ -19,7 +18,9 @@
 //! `document.URL` populate; in this PR the base URL is the
 //! `"about:blank"` placeholder.
 
-use elidex_ecs::{Attributes, EcsDom, Entity};
+use std::sync::Arc;
+
+use elidex_ecs::{Attributes, EcsDom, EncodingParsedUrl, Entity, UrlEnvironment};
 use elidex_plugin::JsValue;
 use url::Url;
 
@@ -27,33 +28,34 @@ use super::url_components;
 use crate::util::{not_found_error, require_string_arg};
 use elidex_script_session::{apply_set_attribute, DomApiError, DomApiHandler, SessionCore};
 
-/// Resolve `entity`'s effective base URL for `href` resolution.
+/// The environment in which `entity`'s `href` is encoding-parsed: a base URL, and the
+/// encoding of the node document.
 ///
 /// - `<base>` receivers: the node document's FALLBACK base URL (its about
-///   base URL, or [`about_blank_url`](elidex_ecs::about_blank_url) in elidex's stub, which becomes
-///   the document URL once `#11-document-base-url` lands).  Per WHATWG
+///   base URL, or [`about_blank_url`](elidex_ecs::about_blank_url) without one).  Per WHATWG
 ///   HTML §4.2.3 IDL `href` getter, `<base>.href` parses the raw href
 ///   against the document's fallback (NOT the document base URL —
 ///   that would be recursive — and NOT the element's own
 ///   [`BaseFrozenUrl`](elidex_ecs::BaseFrozenUrl) — that would double-resolve relative hrefs
 ///   because the frozen URL is itself already a parse-or-fallback
 ///   result).  Returning the fallback here lets a single
-///   [`parse_with_base`] in [`href_value_or_raw`] handle both the
+///   [`parse_href`] in [`href_value_or_raw`] handle both the
 ///   parse-success and parse-failure branches of the spec uniformly
 ///   (`Some(url)` → serialized URL, `None` → raw href).
 /// - All other receivers: the document base URL via
 ///   [`crate::element::document_base::document_base_url`] (which
 ///   reflects any installed `<base>` per HTML §2.4.3).
-fn effective_base_url(dom: &EcsDom, entity: Entity) -> Url {
-    if dom.is_base_element(entity) {
-        return dom
-            .node_document(entity)
-            .map_or_else(elidex_ecs::about_blank_url, |doc| {
-                crate::element::document_base::fallback_base_url(dom, doc)
-            });
-    }
-    // HTML §2.4.3: the document base URL of the element's node document.
-    crate::element::document_base::node_document_base_url(dom, entity)
+fn href_environment(dom: &EcsDom, entity: Entity) -> UrlEnvironment {
+    let document = dom.node_document(entity);
+    let base = match document {
+        Some(document) if dom.is_base_element(entity) => {
+            crate::element::document_base::fallback_base_url(dom, document)
+        }
+        Some(document) => crate::element::document_base::document_base_url(dom, document),
+        None => elidex_ecs::about_blank_url(),
+    };
+    let encoding = document.map_or_else(Default::default, |doc| dom.document_encoding(doc));
+    UrlEnvironment::new(Arc::new(base), encoding)
 }
 
 /// Read the `href` content attribute, resolve against the effective
@@ -67,9 +69,8 @@ where
     F: FnOnce(&Url) -> String,
 {
     let href = read_href_attr(entity, dom)?;
-    let base = effective_base_url(dom, entity);
-    match parse_with_base(&href, &base) {
-        Some(url) => Ok(f(&url)),
+    match parse_href(&href, &href_environment(dom, entity)) {
+        Some(url) => Ok(f(url.as_url())),
         None => Ok(String::new()),
     }
 }
@@ -90,8 +91,8 @@ where
     F: FnOnce(&mut Url) -> bool,
 {
     let href = read_href_attr(entity, dom)?;
-    let base = effective_base_url(dom, entity);
-    if let Some(mut url) = parse_with_base(&href, &base) {
+    if let Some(url) = parse_href(&href, &href_environment(dom, entity)) {
+        let mut url = url.into_url();
         if mutate(&mut url) {
             write_href_attr(entity, dom, session, url.as_str())?;
         }
@@ -126,14 +127,13 @@ pub fn set_href(
 /// For `<base>` receivers this also implements WHATWG HTML §4.2.3
 /// IDL `href` getter (parse raw href against the document's fallback
 /// base URL, return the serialized URL on success or the raw value
-/// on parse failure).  The private `effective_base_url` helper
+/// on parse failure).  The private `href_environment` helper
 /// returns the fallback URL for `<base>` receivers specifically so a
-/// single `parse_with_base` call handles both branches uniformly.
+/// single `parse_href` call handles both branches uniformly.
 pub fn href_value_or_raw(entity: Entity, dom: &EcsDom) -> Result<String, DomApiError> {
     let href = read_href_attr(entity, dom)?;
-    let base = effective_base_url(dom, entity);
-    match parse_with_base(&href, &base) {
-        Some(url) => Ok(url.as_str().to_string()),
+    match parse_href(&href, &href_environment(dom, entity)) {
+        Some(url) => Ok(url.into_url().into()),
         None => Ok(href),
     }
 }
@@ -182,12 +182,11 @@ fn write_href_attr(
     Ok(())
 }
 
-fn parse_with_base(href: &str, base: &Url) -> Option<Url> {
+fn parse_href(href: &str, environment: &UrlEnvironment) -> Option<EncodingParsedUrl> {
     if href.is_empty() {
         return None;
     }
-    // Try absolute parse first; if relative, resolve against base.
-    Url::parse(href).ok().or_else(|| base.join(href).ok())
+    environment.parse(href).ok()
 }
 
 // ===========================================================================

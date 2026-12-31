@@ -31,7 +31,9 @@
 #![cfg(feature = "engine")]
 
 use std::collections::VecDeque;
+use std::sync::Arc;
 
+use elidex_ecs::{DocumentEncoding, UrlEnvironment};
 use elidex_script_session::{HistoryAction, NavigationRequest, NavigationType, WindowOpenIntent};
 use url::Url;
 
@@ -368,15 +370,34 @@ impl super::super::VmInner {
             return script_url.clone();
         }
         let document_url = &self.navigation.current_url;
-        let bound = self.host_data.as_deref().and_then(|hd| {
-            hd.document_entity_opt()
-                .map(|document| (hd.dom_shared(), document))
-        });
-        match (&self.global_scope_kind, bound) {
-            (super::super::GlobalScopeKind::Window, Some((dom, document))) => {
-                elidex_dom_api::api_base_url(dom, document, document_url)
+        match self.window_document() {
+            Some((dom, document)) => elidex_dom_api::api_base_url(dom, document, document_url),
+            None => document_url.clone(),
+        }
+    }
+
+    /// The bound Document of this realm, where its global object is a Window.
+    fn window_document(&self) -> Option<(&elidex_ecs::EcsDom, elidex_ecs::Entity)> {
+        if !matches!(
+            self.global_scope_kind,
+            super::super::GlobalScopeKind::Window
+        ) {
+            return None;
+        }
+        let host_data = self.host_data.as_deref()?;
+        let document = host_data.document_entity_opt()?;
+        Some((host_data.dom_shared(), document))
+    }
+
+    /// What *encoding-parse a URL* (HTML §2.4.2) takes from this realm's settings object:
+    /// the API base URL, and the encoding of the bound Document in a Window. Any other
+    /// realm has UTF-8 (steps 1 and 3).
+    pub(crate) fn url_environment(&self) -> UrlEnvironment {
+        match self.window_document() {
+            Some((dom, document)) => {
+                elidex_dom_api::url_environment(dom, document, &self.navigation.current_url)
             }
-            _ => document_url.clone(),
+            None => UrlEnvironment::new(Arc::new(self.api_base_url()), DocumentEncoding::default()),
         }
     }
 

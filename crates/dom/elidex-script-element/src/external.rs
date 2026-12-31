@@ -1,7 +1,9 @@
 //! HTML §8.1.4.2, fetch a classic script.
 
+use std::sync::Arc;
+
 use crate::ScriptEncoding;
-use elidex_ecs::{EcsDom, Entity};
+use elidex_ecs::{EcsDom, EncodingParsedUrl, Entity, UrlEnvironment};
 use elidex_plugin::DomString;
 use url::Url;
 
@@ -46,10 +48,12 @@ pub enum CrossOrigin {
 
 /// HTML §4.12.1.1, prepare steps 25–34. Later attribute edits cannot
 /// alter the inputs to this fetch.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ScriptOptions {
+    /// What the body falls back to: the encoding that `charset` names, or the document's.
     pub encoding: ScriptEncoding,
-    pub document_encoding: ScriptEncoding,
+    /// What the reference is parsed in.
+    pub environment: Arc<UrlEnvironment>,
     pub crossorigin: CrossOrigin,
     pub nonce: DomString,
     pub integrity: DomString,
@@ -61,7 +65,7 @@ pub struct ScriptOptions {
 impl ScriptOptions {
     pub(crate) fn capture(
         dom: &EcsDom,
-        document: Entity,
+        environment: Arc<UrlEnvironment>,
         element: Entity,
         parser_inserted: bool,
     ) -> Self {
@@ -78,11 +82,10 @@ impl ScriptOptions {
         };
         Self {
             encoding: ScriptEncoding::prepare(
-                dom,
-                document,
+                environment.encoding(),
                 attr("charset").as_ref().and_then(DomString::as_scalar),
             ),
-            document_encoding: ScriptEncoding::prepare(dom, document, None),
+            environment,
             crossorigin,
             nonce: dom.element_nonce(element),
             integrity: attr("integrity").unwrap_or_default(),
@@ -92,22 +95,23 @@ impl ScriptOptions {
         }
     }
 
-    /// HTML §2.4.2, encoding-parsing a URL, steps 2–5.
+    /// *Encoding-parse* the reference of the script (HTML §4.12.1.1, prepare step 35.5).
     ///
     /// # Errors
     /// Returns the URL parser's error for an invalid reference.
-    pub fn resolve(&self, base: &Url, src: &str) -> Result<Url, url::ParseError> {
-        Url::options()
-            .base_url(Some(base))
-            .encoding_override(Some(&|query| encode_query(self.document_encoding, query)))
-            .parse(src)
+    pub fn resolve(&self, src: &str) -> Result<EncodingParsedUrl, url::ParseError> {
+        self.environment.parse(src)
     }
 
     /// HTML §8.1.4.2 and §2.5.4. Both paths use the preparation document's origin.
     /// Without `crossorigin`, classic scripts use `SameOrigin` pending X47.
     /// HTML #create-a-potential-cors-request step 3 specifies `Include`.
     #[must_use]
-    pub fn request(&self, url: Url, origin: &elidex_plugin::SecurityOrigin) -> elidex_net::Request {
+    pub fn request(
+        &self,
+        url: EncodingParsedUrl,
+        origin: &elidex_plugin::SecurityOrigin,
+    ) -> elidex_net::Request {
         use elidex_net::{CredentialsMode, RequestMode};
         let (mode, credentials) = match self.crossorigin {
             CrossOrigin::Missing => (RequestMode::NoCors, CredentialsMode::SameOrigin),
@@ -118,7 +122,7 @@ impl ScriptOptions {
             origin: Some(origin.clone()),
             mode,
             credentials,
-            ..elidex_net::make_get_request(url)
+            ..elidex_net::make_get_request(url.into_url())
         }
     }
 
@@ -154,7 +158,7 @@ pub(crate) fn start(
         host.queue_error(entity);
         return;
     }
-    let Ok(url) = options.resolve(&host.base_url(), &src.to_scalar()) else {
+    let Ok(url) = options.resolve(&src.to_scalar()) else {
         host.queue_error(entity);
         return;
     };
@@ -165,15 +169,15 @@ fn submit(
     host: &mut impl crate::ScriptHost,
     document: Entity,
     entity: Entity,
-    url: Url,
+    url: EncodingParsedUrl,
     options: Box<ScriptOptions>,
     schedule: crate::ScriptSchedule,
 ) {
     let origin = host.script_origin();
-    let request = options.request(url.clone(), &origin);
+    let request = options.request(url, &origin);
     let pending = Pending {
         origin,
-        url,
+        url: request.url.clone(),
         mode: request.mode,
         options,
     };
@@ -260,7 +264,7 @@ pub(crate) fn run_async(host: &mut impl crate::ScriptHost, document: Entity, ent
 /// State between preparation and the parser reaching this script.
 /// A document without a client after publication already has its result.
 pub enum ParserAsync {
-    Unsent(Url, Box<ScriptOptions>),
+    Unsent(EncodingParsedUrl, Box<ScriptOptions>),
     Fetched,
 }
 
@@ -363,32 +367,4 @@ fn run_ready(host: &mut impl crate::ScriptHost, document: Entity) {
         lists.in_order.pop_front();
         lists.running_ordered = false;
     }
-}
-
-// URL §1.3 percent-encode after encoding, step 7.4. The URL parser
-// percent-encodes ordinary bytes, including a literal '#'. Escape only
-// the generated reference here so literal '&' and ';' keep their meaning.
-fn encode_query(encoding: ScriptEncoding, mut query: &str) -> std::borrow::Cow<'_, [u8]> {
-    use encoding_rs::EncoderResult;
-    use std::io::Write;
-
-    if encoding.0.output_encoding() == encoding_rs::UTF_8 {
-        return std::borrow::Cow::Borrowed(query.as_bytes());
-    }
-    let mut encoder = encoding.0.new_encoder();
-    let mut bytes = Vec::new();
-    loop {
-        bytes.reserve(query.len().max(32));
-        let (result, read) =
-            encoder.encode_from_utf8_to_vec_without_replacement(query, &mut bytes, true);
-        query = &query[read..];
-        match result {
-            EncoderResult::InputEmpty => break,
-            EncoderResult::OutputFull => {}
-            EncoderResult::Unmappable(ch) => {
-                write!(bytes, "%26%23{}%3B", u32::from(ch)).expect("writing to a Vec");
-            }
-        }
-    }
-    std::borrow::Cow::Owned(bytes)
 }

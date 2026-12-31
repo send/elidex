@@ -215,12 +215,14 @@ fn stale_delivery_and_document_retirement_refund_only_unheld_pixels() {
     assert!(dom.append_child(doc, node));
     let batch = ParsedImageBatch::new(doc);
     let base = std::sync::Arc::new(url::Url::parse("https://example.test/").unwrap());
+    let encoding = elidex_ecs::DocumentEncoding::default();
+    let environment = std::sync::Arc::new(elidex_ecs::UrlEnvironment::new(base, encoding));
     let (old, _) = dom
-        .bind_parsed_image(&batch, node, &base, "old")
+        .bind_parsed_image(&batch, node, &environment, "old")
         .unwrap()
         .unwrap();
     let (current, _) = dom
-        .bind_parsed_image(&batch, node, &base, "next")
+        .bind_parsed_image(&batch, node, &environment, "next")
         .unwrap()
         .unwrap();
     let read = || decode(&mut fixture(ImageFormat::Png), &budget).unwrap();
