@@ -195,6 +195,7 @@ pub fn parse_into_inert_document(
     for entity in crate::init::collect_template_inclusive_descendants(dom, doc) {
         let _ = create_form_control_state(dom, entity);
     }
+    elidex_form_core::settle_created_selects(dom, doc);
 
     // --- BaseUrlMaintainer (base URL) ---
     // Derive the throwaway document's `DocumentBaseUrl` from any parsed

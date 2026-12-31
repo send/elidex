@@ -347,7 +347,7 @@ fn cache_preserved_different_subtree() {
     // The version on `div` should not have changed.
     assert_eq!(
         Some((div, dom.inclusive_descendants_version(div))),
-        version_after_first
+        version_after_first.map(|(scope, version, _)| (scope, version))
     );
     assert_eq!(coll.length(&dom), 0);
 }

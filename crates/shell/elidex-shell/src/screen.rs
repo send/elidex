@@ -55,16 +55,16 @@ impl From<&PipelineResult> for Screen {
 // and lookup catches removals, including a replacement at the same count.
 pub(super) struct Snapshot<C, V> {
     rows: Vec<(Entity, V)>,
-    project: fn(&C) -> V,
+    project: fn(&EcsDom, Entity, &C) -> V,
 }
 
 impl<C: Send + Sync + 'static, V> Snapshot<C, V> {
-    pub(super) fn read(dom: &EcsDom, project: fn(&C) -> V) -> Self {
+    pub(super) fn read(dom: &EcsDom, project: fn(&EcsDom, Entity, &C) -> V) -> Self {
         let rows = dom
             .world()
             .query::<(Entity, &C)>()
             .iter()
-            .map(|(entity, component)| (entity, project(component)))
+            .map(|(entity, component)| (entity, project(dom, entity, component)))
             .collect();
         Self { rows, project }
     }
@@ -73,10 +73,12 @@ impl<C: Send + Sync + 'static, V> Snapshot<C, V> {
     where
         V: PartialEq,
     {
-        self.matches_by(dom, |component, value| (self.project)(component) == *value)
+        self.matches_by(dom, |entity, component, value| {
+            (self.project)(dom, entity, component) == *value
+        })
     }
 
-    fn matches_by(&self, dom: &EcsDom, same: impl Fn(&C, &V) -> bool) -> bool {
+    fn matches_by(&self, dom: &EcsDom, same: impl Fn(Entity, &C, &V) -> bool) -> bool {
         let mut query = dom.world().query::<&C>();
         if query.iter().len() != self.rows.len() {
             return false;
@@ -87,7 +89,7 @@ impl<C: Send + Sync + 'static, V> Snapshot<C, V> {
         let view = query.view();
         self.rows.iter().all(|(entity, value)| {
             view.get(*entity)
-                .is_some_and(|component| same(component, value))
+                .is_some_and(|component| same(*entity, component, value))
         })
     }
 }
@@ -133,14 +135,16 @@ impl Inputs {
         Self::eligible(dom, document).then(|| Self {
             revision: dom.authored_revision(),
             scripting_disabled: Self::scripting_disabled(dom, document),
-            states: Snapshot::read(dom, |s| *s),
+            states: Snapshot::read(dom, |_, _, s| *s),
             selector_state: dom.selector_state_version(document),
-            defined: Snapshot::read(dom, |s| s.state.is_defined()),
-            controls: Snapshot::read(dom, |c| (c.kind, elidex_form::form_intrinsic_size(c))),
-            frames: Snapshot::read(dom, |f| (f.width, f.height)),
-            images: Snapshot::read(dom, ImageRef::dimensions),
-            canvases: Snapshot::read(dom, |i| (i.width, i.height)),
-            links: Snapshot::read(dom, LinkStylesheet::clone),
+            defined: Snapshot::read(dom, |_, _, s| s.state.is_defined()),
+            controls: Snapshot::read(dom, |dom, entity, c| {
+                (c.kind, elidex_form::form_intrinsic_size(dom, entity, c))
+            }),
+            frames: Snapshot::read(dom, |_, _, f| (f.width, f.height)),
+            images: Snapshot::read(dom, |_, _, i: &ImageRef| i.dimensions()),
+            canvases: Snapshot::read(dom, |_, _, i| (i.width, i.height)),
+            links: Snapshot::read(dom, |_, _, l: &LinkStylesheet| l.clone()),
         })
     }
 
@@ -164,7 +168,7 @@ impl Inputs {
             && self.frames.matches(dom)
             && self.images.matches(dom)
             && self.canvases.matches(dom)
-            && self.links.matches_by(dom, |live, saved| {
+            && self.links.matches_by(dom, |_, live, saved| {
                 // Retain the allocation to prevent address reuse. Only the final
                 // location compares by value, borrowing both strings on a hit.
                 live.version == saved.version

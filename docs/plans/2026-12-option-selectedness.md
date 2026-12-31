@@ -19,7 +19,7 @@ Not taken: to make a copy on the `select` again at each insert. It would stay a 
 | E1 | `OptionState { selected, dirty, select: Option<Entity> }`, all fields private to the module. An option without it has the selectedness of its creation, true exactly if it has the attribute, and no dirtiness. `is_selected` (NEW) knows this rule alone, and no other code can see that the component is missing | HTML §4.10.10, creation |
 | E2 | An option that becomes selected, or is added selected, wins in a `select` without `multiple`: the same write clears the others. Of several that come selected in one insert the last one in tree order stays, by the algorithm | HTML §4.10.7, *whenever an option element … has its selectedness set to true, and whenever …* |
 | E3 | The writer is in the module of the component and not in `elidex-form`: only there can the fields be private. It needs the list, the display size and the disabledness of an option of the list. The last is `disabled` on the option or on the `group` of its `OptionStep`, since that group is the only ancestor in the list that can disable it | HTML §4.10.10, *disabled*; one writer kept by the compiler |
-| E4 | The label of an option is a component, `OptionLabel` (NEW), for layout and paint. `option.label` and `option.text` do not read it: they read the tree, so they are right in the same task as a change of the text. Its writer is the function that computes the label in `crates/dom/elidex-form/src/select/mod.rs` | HTML §4.10.10; §15.5.16 |
+| E4 | The label of an option is a component, `OptionLabel` (NEW), for layout and paint. `option.label` and `option.text` do not read it: they read the tree, so they are right in the same task as a change of the text. Its writer is `refresh_option_label` (NEW) in `crates/dom/elidex-form-core/src/option_text.rs`, beside the function that computes the label | HTML §4.10.10; §15.5.16 |
 | E5 | `SelectedOption(Entity)` (NEW) on a `select` without `multiple` is a hint, private to the module and written in the same call as the option. It is used only after a check: the entity is an option, it is selected, and its cached select is this one. Else the list is walked | cost, §6 |
 | E6 | The getters make up no default. A `select` can have no selected option after `selectedIndex = -1`, and stays so until the next trigger | HTML §4.10.7, *This can result in no element having a selectedness set to true* |
 | E7 | What submission and validation ask of one `select` are two functions on the control. `select_entries` (NEW): an entry for each option that is selected and not disabled, with and without `multiple`. `select_is_missing` (NEW): no option is selected, or the placeholder label option is the only one. `fe1` calls the first and keeps no branch of its own for a `select` | HTML §4.10.22.4 step 5.6; §4.10.7, *placeholder label option* and *Constraint validation* |
@@ -44,7 +44,7 @@ Not taken: to make a copy on the `select` again at each insert. It would stay a 
 | Pair | Meeting point |
 |---|---|
 | J1 × J4 | A clone copies the attributes and not the component, so it starts from its default: §4.10.10 has no cloning steps. The options of a cloned `select` were inserted into the clone, so the algorithm runs once for each cloned `select` (E9) |
-| J1 × J7 | `selectedOptions` keeps its result until the version of its subtree moves, and a write of the component moves no such version. That collection keeps the selector state version of the document beside it, also while it is read in part: its cursor starts again. The version is one for the document, so a write in one `select` makes the collections of the others stale too (§6) |
+| J1 × J7 | `selectedOptions` keeps its result until the version of its subtree moves, and a write of the component moves no such version. That collection keeps the version of the selection beside it, also while it is read in part: its cursor starts again. That version is a component of the `select` (`selection_version` (NEW)), so it goes with the `select` into another document, and a write in one `select` leaves the collections of the others as they are. The one function that writes the selectedness of an option moves it |
 | J2 × J3 | The *selectedness setting algorithm*, at the triggers of §4 and nowhere else |
 | J2 × J5 | An insertion is one event for the root of a subtree. The walk first sets the cached select of each option in it, then runs the algorithm once for each `select` that got or lost one. The specification runs it for each option. No script runs between, and the result differs only through E2: if a new option is selected, the walk first clears the one that was selected before |
 | J3 × J5 | The removal of the selected option leaves its `select` with none; the run for the old `select` chooses the first enabled one. An option that is inserted again in its own `select` is removed first (DOM §4.2.3), so it goes through both |
@@ -118,7 +118,9 @@ Rows for E9, one for each way to make a subtree: the first option is selected be
 
 Row for E12: a form with a `select` in the contents of a `template` that `innerHTML` made: `selectedIndex = -1`, `form.reset()`, then the form is put into the page; the default option is selected.
 
-Rows for E7: `select_entry_tests.rs` of the PR before this one stays as it is, and a script that adds a disabled selected option to an empty `select` sends nothing for it. Required: a second option with an empty value satisfies it, the placeholder does not; there is no placeholder with a size of 2, with `multiple` and no `size` (a display size of 4), or if the first option is in an `optgroup`. With `multiple` and `size=1` there is one, and it alone does not satisfy the attribute.
+Rows for E7, in `select_entry_tests.rs`: the option that is selected has an entry, also with an empty value; a disabled one has none, also if it or its `optgroup` is disabled later; no selected option, no entry; of two options with the `selected` attribute, the first of them disabled, the last has the entry. A script that adds a disabled selected option to an empty `select` sends nothing for it. Required: a second option with an empty value satisfies it, the placeholder does not; there is no placeholder with a size of 2, with `multiple` and no `size` (a display size of 4), or if the first option is in an `optgroup`. With `multiple` and `size=1` there is one, and it alone does not satisfy the attribute.
+
+Rows for `size="0"`, a display size of 0: a `select` made with it selects no option by default and has no entry; written later, it leaves the selected option as it is.
 
 Rows for the list: an option in a wrapper belongs to the `select`; one below a `datalist`, an `hr`, an option, a `selectedcontent`, a second `optgroup` or a shadow root does not.
 
@@ -131,7 +133,7 @@ The tests of the default selection in `crates/dom/elidex-dom-api/src/live_collec
 ### §5.1 Where
 
 - `crates/dom/elidex-form-core`: `OptionState`, `OptionLabel`, `SelectedOption`, `is_selected`, the writer, `settle_created_selects`, `select_entries`, `select_is_missing`, and the reads of E8.
-- `crates/dom/elidex-form`: the reconciler calls the writer for the rows of §4, and the four ways of E9 call `settle_created_selects`, apart from the walk that attaches `FormControlState`; `select/mod.rs` keeps the getters and the labels; `submit.rs` calls `select_entries`, and `reset_form` the reset.
+- `crates/dom/elidex-form`: the reconciler calls the writer for the rows of §4, and the four ways of E9 call `settle_created_selects`, apart from the walk that attaches `FormControlState`; `select/mod.rs` keeps the getters and finds the options whose label a change can concern; `submit.rs` calls `select_entries`, and `reset_form` the reset.
 - `crates/css/elidex-css`, `crates/dom/elidex-dom-api`: `:checked` and `selectedOptions` read `is_selected`. The handlers of E11 are in `elidex-dom-api`, in a file of their own.
 - `crates/core/elidex-render`, `sizing.rs`: they read the options through a function that takes the world.
 - The `AttributeChange` arm of the reconciler gets the old value, and asks for an option, an `optgroup` and a `select` before it asks for the state of a control, which an option does not have.
@@ -140,7 +142,7 @@ The tests of the default selection in `crates/dom/elidex-dom-api/src/live_collec
 
 ### §5.2 What goes
 
-The fields `options` and `selected_index` of `FormControlState`, `SelectOption`, `init_select_options`, `select_option`, `navigate_select` on the state of the control, the use of `FormControlState::value` for a `select`, `parse_option`, `clear_all_selected`, `selected_snapshots`, `select_uses_implicit_default`, and the search for a default option in the cursor of the collection. A `value` attribute on a `select` is written to no state any more, and the reset of a `select` does not go through `FormControlState::reset_value`.
+The fields `options` and `selected_index` of `FormControlState`, `SelectOption`, `init_select_options`, `select_option`, `navigate_select` on the state of the control, the use of `FormControlState::value` for a `select`, `parse_option`, `clear_all_selected`, `selected_snapshots`, `select_uses_implicit_default`, `is_option_disabled`, which `OptionStep::is_disabled` replaces, and the search for a default option in the cursor of the collection. A `value` attribute on a `select` is written to no state any more, and the reset of a `select` does not go through `FormControlState::reset_value`.
 
 ### §5.3 Who reads and writes
 
@@ -162,7 +164,7 @@ Where J6 does not hold, the algorithm of the specification has to look for an en
 | Case | Visits |
 |---|---|
 | display size 1, enabled options, added | at most one for each |
-| display size 2 or more, or `multiple`, none selected, added | none |
+| display size other than 1, or `multiple`, none selected, added | none |
 | display size 1, all options disabled, added | N(N+1)/2 = 50,005,000 |
 | display size 1, the first and selected option removed, the next one enabled | one for each |
 | display size 1, no option selected and all disabled, removed one by one from the end or the start | N(N−1)/2 = 49,995,000 |

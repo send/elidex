@@ -478,36 +478,6 @@ fn number_infinity_is_bad_input() {
 }
 
 #[test]
-fn select_required_placeholder() {
-    let mut state = FormControlState {
-        kind: FormControlKind::Select,
-        required: true,
-        selected_index: 0,
-        value: String::new().into(),
-        options: vec![crate::SelectOption {
-            entity: elidex_ecs::EcsDom::new()
-                .create_element_ownerless_fixture("option", Attributes::default()),
-            text: "-- Select --".into(),
-            value: String::new().into(),
-            disabled: false,
-            group: None,
-            selected: true,
-        }],
-        ..FormControlState::default()
-    };
-    let v = validate_detached(&state);
-    assert!(
-        v.value_missing,
-        "placeholder option with empty value should be value_missing"
-    );
-
-    state.options[0].value = "real_value".into();
-    state.value = "real_value".into();
-    let v = validate_detached(&state);
-    assert!(!v.value_missing);
-}
-
-#[test]
 fn textarea_ignores_pattern() {
     // HTML §4.10.11: `pattern` is absent from the textarea content attributes.
     let mut state = FormControlState {

@@ -31,6 +31,7 @@ fn selected_options_explicit_attribute_only() {
     let o2 = make_option(&mut dom, /*selected=*/ true, /*disabled=*/ false);
     dom.append_child(s, o1);
     dom.append_child(s, o2);
+    elidex_form_core::settle_created_selects(&mut dom, s);
     let mut coll = LiveCollection::new(
         s,
         CollectionFilter::SelectedOptions,
@@ -46,6 +47,7 @@ fn selected_options_implicit_default_for_size_one_select() {
     let s = make_select(&mut dom, /*multiple=*/ false);
     let o1 = make_option(&mut dom, /*selected=*/ false, /*disabled=*/ false);
     dom.append_child(s, o1);
+    elidex_form_core::settle_created_selects(&mut dom, s);
     let mut coll = LiveCollection::new(
         s,
         CollectionFilter::SelectedOptions,
@@ -66,6 +68,7 @@ fn selected_options_implicit_default_skips_disabled() {
     let o2 = make_option(&mut dom, /*selected=*/ false, /*disabled=*/ false);
     dom.append_child(s, o1);
     dom.append_child(s, o2);
+    elidex_form_core::settle_created_selects(&mut dom, s);
     let mut coll = LiveCollection::new(
         s,
         CollectionFilter::SelectedOptions,
@@ -87,6 +90,7 @@ fn selected_options_implicit_default_skips_optgroup_disabled() {
     dom.append_child(s, og);
     dom.append_child(og, o1);
     dom.append_child(s, o2);
+    elidex_form_core::settle_created_selects(&mut dom, s);
     let mut coll = LiveCollection::new(
         s,
         CollectionFilter::SelectedOptions,
@@ -104,6 +108,7 @@ fn selected_options_multiple_no_implicit_default() {
     let s = make_select(&mut dom, /*multiple=*/ true);
     let o1 = make_option(&mut dom, /*selected=*/ false, /*disabled=*/ false);
     dom.append_child(s, o1);
+    elidex_form_core::settle_created_selects(&mut dom, s);
     let mut coll = LiveCollection::new(
         s,
         CollectionFilter::SelectedOptions,
@@ -122,6 +127,7 @@ fn selected_options_explicit_overrides_implicit() {
     let o2 = make_option(&mut dom, /*selected=*/ true, /*disabled=*/ false);
     dom.append_child(s, o1);
     dom.append_child(s, o2);
+    elidex_form_core::settle_created_selects(&mut dom, s);
     let mut coll = LiveCollection::new(
         s,
         CollectionFilter::SelectedOptions,
@@ -145,6 +151,7 @@ fn selected_options_listbox_size_gt_one_no_implicit_default() {
     let s = dom.create_element_ownerless_fixture("select", s_attrs);
     let o1 = make_option(&mut dom, /*selected=*/ false, /*disabled=*/ false);
     dom.append_child(s, o1);
+    elidex_form_core::settle_created_selects(&mut dom, s);
     let mut coll = LiveCollection::new(
         s,
         CollectionFilter::SelectedOptions,
@@ -163,6 +170,7 @@ fn selected_options_size_zero_no_implicit_default() {
     let s = dom.create_element_ownerless_fixture("select", s_attrs);
     let o1 = make_option(&mut dom, /*selected=*/ false, /*disabled=*/ false);
     dom.append_child(s, o1);
+    elidex_form_core::settle_created_selects(&mut dom, s);
     let mut coll = LiveCollection::new(
         s,
         CollectionFilter::SelectedOptions,
@@ -181,6 +189,7 @@ fn selected_options_size_one_implicit_default() {
     let s = dom.create_element_ownerless_fixture("select", s_attrs);
     let o1 = make_option(&mut dom, /*selected=*/ false, /*disabled=*/ false);
     dom.append_child(s, o1);
+    elidex_form_core::settle_created_selects(&mut dom, s);
     let mut coll = LiveCollection::new(
         s,
         CollectionFilter::SelectedOptions,
@@ -210,6 +219,7 @@ fn selected_options_implicit_default_skips_nested_optgroup_disabled() {
     dom.append_child(og, wrapper);
     dom.append_child(wrapper, o1);
     dom.append_child(s, o2);
+    elidex_form_core::settle_created_selects(&mut dom, s);
     let mut coll = LiveCollection::new(
         s,
         CollectionFilter::SelectedOptions,
@@ -219,4 +229,36 @@ fn selected_options_implicit_default_skips_nested_optgroup_disabled() {
     // implicit default falls through to o2.
     assert_eq!(coll.length(&dom), 1);
     assert_eq!(coll.item(0, &dom), Some(o2));
+}
+
+/// A choice in one select does not make the kept result of another one stale.
+#[test]
+fn a_kept_result_is_of_its_own_select() {
+    let mut dom = EcsDom::new();
+    let root = dom.create_document_root();
+    let selects = [(); 2].map(|()| {
+        let select = make_select(&mut dom, /*multiple=*/ false);
+        dom.append_child(root, select);
+        for _ in 0..2 {
+            let option = make_option(&mut dom, /*selected=*/ false, /*disabled=*/ false);
+            dom.append_child(select, option);
+        }
+        select
+    });
+    elidex_form_core::settle_created_selects(&mut dom, root);
+    let mut kept = selects.map(|select| {
+        LiveCollection::new(
+            select,
+            CollectionFilter::SelectedOptions,
+            CollectionKind::HtmlCollection,
+        )
+    });
+    let first = kept.each_mut().map(|list| list.item(0, &dom));
+    let versions = kept.each_ref().map(|list| list.cached_version);
+    elidex_form_core::set_selected_index(&mut dom, selects[0], 1);
+    let second = kept.each_mut().map(|list| list.item(0, &dom));
+    assert_ne!(second[0], first[0]);
+    assert_eq!(second[1], first[1]);
+    assert_ne!(kept[0].cached_version, versions[0]);
+    assert_eq!(kept[1].cached_version, versions[1]);
 }

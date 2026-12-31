@@ -45,8 +45,8 @@ pub use elidex_form_core::{
     is_indeterminate, is_submit_button, parse_nonnegative_integer, parse_positive_with_fallback,
     reflected_nonnegative, resolve_form_owner, resolve_input_list, sanitize_for_type_change,
     select_all, validate_control, BoxTree, FormControlKind, FormControlState, KeyAction,
-    SelectOption, SelectionDirection, SetRangeTextError, StepError, ValidityState, ValueMode,
-    ValueSetAction, MAX_PATTERN_LENGTH,
+    SelectionDirection, SetRangeTextError, StepError, ValidityState, ValueMode, ValueSetAction,
+    MAX_PATTERN_LENGTH,
 };
 
 pub use checkedness::{
@@ -57,6 +57,10 @@ pub use elidex_form_core::{
     ensure_label_index, find_label_target, is_label, is_labelable_element, label_form_owner,
     legend_form_owner, resolve_label_for,
 };
+pub use elidex_form_core::{
+    find_option_select, is_selected, option_text, option_value_string, selected_option,
+    with_option_label, OptionLabel,
+};
 pub use fieldset::propagate_fieldset_disabled;
 pub use focus_snapshot::{record_focus_snapshot, take_change_on_blur, FocusValueSnapshot};
 pub use inert_document::parse_into_inert_document;
@@ -66,10 +70,8 @@ pub use key_scroll::control_uses_scroll_key;
 pub use radio::{radio_arrow_navigate, toggle_radio};
 pub use reconciler::FormControlReconciler;
 pub use select::{
-    find_option_index_in_tree, find_option_select, init_select_options, is_drop_down_select,
-    is_option_disabled, navigate_select, option_text, option_value_string, select_get_value,
-    select_option, select_selected_index, select_set_selected_index, select_set_value,
-    select_uses_implicit_default,
+    find_option_index_in_tree, is_drop_down_select, navigate_select, select_get_value,
+    select_selected_index,
 };
 pub use sizing::form_intrinsic_size;
 pub use submit::{

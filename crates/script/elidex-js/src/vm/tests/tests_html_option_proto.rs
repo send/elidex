@@ -153,15 +153,26 @@ fn option_default_selected_round_trip() {
 }
 
 #[test]
-fn option_selected_aliased_to_default() {
-    // Known defect (#11-select-value-split-sot): this pins the current
-    // alias. HTML §4.10.10 selected setter steps 1–4 set selectedness
-    // and dirtiness on this parentless option, leaving the attribute
-    // absent and defaultSelected false. The required output is false/false.
-    let out = run("var o = document.createElement('option'); \
+fn option_selected_is_the_selectedness_and_not_the_attribute() {
+    let out = run(
+        "var o = document.createElement('option'); var seen = [o.selected]; \
          o.selected = true; \
-         '' + o.hasAttribute('selected') + '/' + o.defaultSelected;");
-    assert_eq!(out, "true/true");
+         seen.push(o.selected, o.hasAttribute('selected'), o.defaultSelected); \
+         o.defaultSelected = true; o.selected = 0; \
+         seen.push(o.selected, o.defaultSelected); \
+         seen.join();",
+    );
+    assert_eq!(out, "false,true,false,false,false,true");
+}
+
+#[test]
+fn option_selected_follows_the_attribute_until_a_script_sets_it() {
+    let out = run("var o = document.createElement('option'); var seen = []; \
+         o.setAttribute('selected', ''); seen.push(o.selected); \
+         o.removeAttribute('selected'); seen.push(o.selected); \
+         o.selected = false; o.setAttribute('selected', ''); seen.push(o.selected); \
+         seen.join();");
+    assert_eq!(out, "true,false,false");
 }
 
 // ---------------------------------------------------------------------------

@@ -41,6 +41,8 @@ fn with_fcs<R>(dom: &EcsDom, entity: Entity, f: impl FnOnce(&FormControlState) -
 
 #[path = "reconciler_option_tests.rs"]
 mod option;
+#[path = "reconciler_select_tests.rs"]
+mod select;
 
 #[test]
 fn e1_set_name_attribute_reflects_to_fcs() {
@@ -846,7 +848,7 @@ fn rows_cols_reconcile_to_intrinsic_size() {
     let (mut dom, e) = setup("textarea", &[]);
     assert!(dom.set_attribute(e, "rows", "5").did_set);
     assert!(dom.set_attribute(e, "cols", "40").did_set);
-    let size = with_fcs(&dom, e, crate::form_intrinsic_size);
+    let size = with_fcs(&dom, e, |s| crate::form_intrinsic_size(&dom, e, s));
     // sizing.rs: w = cols * 8.0, h = rows * 18.0.
     assert_eq!(size.width, 40.0 * 8.0);
     assert_eq!(size.height, 5.0 * 18.0);

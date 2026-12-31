@@ -1,5 +1,7 @@
 //! Intrinsic sizing for form controls.
 
+use elidex_ecs::{EcsDom, Entity};
+use elidex_form_core::{options_of, with_option_label};
 use elidex_plugin::Size;
 
 use crate::{FormControlKind, FormControlState};
@@ -38,7 +40,7 @@ const SELECT_ARROW_WIDTH: f32 = 20.0;
 /// Used by the layout engine as a replaced-element fallback when no
 /// explicit CSS width/height is set.
 #[must_use]
-pub fn form_intrinsic_size(state: &FormControlState) -> Size {
+pub fn form_intrinsic_size(dom: &EcsDom, control: Entity, state: &FormControlState) -> Size {
     match state.kind {
         FormControlKind::Checkbox | FormControlKind::Radio => {
             Size::new(CHECKBOX_SIZE, CHECKBOX_SIZE)
@@ -56,14 +58,9 @@ pub fn form_intrinsic_size(state: &FormControlState) -> Size {
             Size::new(w, h)
         }
         FormControlKind::Select => {
-            // Size based on longest option text.
-            if state.options.is_empty() {
-                return Size::new(SELECT_WIDTH, SELECT_HEIGHT);
-            }
-            let max_len = state
-                .options
-                .iter()
-                .map(|o| o.text.chars().count())
+            // Size based on the longest shown label.
+            let max_len = options_of(dom, control)
+                .map(|step| with_option_label(dom, step.node, |label| label.chars().count()))
                 .max()
                 .unwrap_or(0);
             #[allow(clippy::cast_precision_loss)]
@@ -97,6 +94,7 @@ pub fn form_intrinsic_size(state: &FormControlState) -> Size {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use elidex_ecs::Attributes;
 
     fn make_state(kind: FormControlKind, rows: u32, cols: u32) -> FormControlState {
         let mut state = FormControlState::default();
@@ -106,10 +104,16 @@ mod tests {
         state
     }
 
+    fn size_of(state: &FormControlState) -> Size {
+        let mut dom = EcsDom::new();
+        let control = dom.create_element_ownerless_fixture("input", Attributes::default());
+        form_intrinsic_size(&dom, control, state)
+    }
+
     #[test]
     fn text_input_size() {
         let state = make_state(FormControlKind::TextInput, 0, 0);
-        let size = form_intrinsic_size(&state);
+        let size = size_of(&state);
         assert!(size.width > 0.0);
         assert!(size.height > 0.0);
     }
@@ -117,7 +121,7 @@ mod tests {
     #[test]
     fn textarea_size_from_rows_cols() {
         let state = make_state(FormControlKind::TextArea, 5, 40);
-        let size = form_intrinsic_size(&state);
+        let size = size_of(&state);
         assert_eq!(size.width, 40.0 * 8.0);
         assert_eq!(size.height, 5.0 * 18.0);
     }
@@ -125,7 +129,7 @@ mod tests {
     #[test]
     fn textarea_default_rows_cols() {
         let state = make_state(FormControlKind::TextArea, 2, 20);
-        let size = form_intrinsic_size(&state);
+        let size = size_of(&state);
         assert_eq!(size.width, 20.0 * 8.0);
         assert_eq!(size.height, 2.0 * 18.0);
     }
@@ -133,7 +137,7 @@ mod tests {
     #[test]
     fn checkbox_is_square() {
         let state = make_state(FormControlKind::Checkbox, 0, 0);
-        let size = form_intrinsic_size(&state);
+        let size = size_of(&state);
         assert_eq!(size.width, size.height);
     }
 }

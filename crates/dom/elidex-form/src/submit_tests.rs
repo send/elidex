@@ -527,50 +527,51 @@ fn hidden_input_is_submittable() {
 }
 
 #[test]
-fn select_multiple_submits_all_selected() {
-    // All options in this fixture are enabled. It checks selectedness
-    // alone, without exercising the disabled filter in HTML §4.10.22.4.
-    let mut dom = EcsDom::new();
-    let mut state = FormControlState::default();
-    state.kind = FormControlKind::Select;
-    state.name = "colors".into();
-    state.multiple = true;
-    state.options = vec![
-        crate::SelectOption {
-            entity: dom.create_element_ownerless_fixture("option", Attributes::default()),
-            text: "R".into(),
-            value: "r".into(),
-            disabled: false,
-            group: None,
-            selected: true,
-        },
-        crate::SelectOption {
-            entity: dom.create_element_ownerless_fixture("option", Attributes::default()),
-            text: "G".into(),
-            value: "g".into(),
-            disabled: false,
-            group: None,
-            selected: false,
-        },
-        crate::SelectOption {
-            entity: dom.create_element_ownerless_fixture("option", Attributes::default()),
-            text: "B".into(),
-            value: "b".into(),
-            disabled: false,
-            group: None,
-            selected: true,
-        },
-    ];
-    state.value = "r".into();
-    let mut dom = EcsDom::new();
-    let form = dom.create_element_ownerless_fixture("form", Attributes::default());
-    let sel = dom.create_element_ownerless_fixture("select", Attributes::default());
-    let _ = dom.world_mut().insert_one(sel, state);
-    let _ = dom.append_child(form, sel);
-    let data = collect_form_data(&dom, form);
-    assert_eq!(data.len(), 2);
-    assert_eq!(data[0].value, "r");
-    assert_eq!(data[1].value, "b");
+fn a_select_has_an_entry_for_each_selected_enabled_option() {
+    let on: &[&str] = &["selected"];
+    let off: &[&str] = &["selected", "disabled"];
+    for (attributes, options, expected) in [
+        (&["multiple"][..], &[on, &[], on, off][..], &["0", "2"][..]),
+        (&[], &[&[], on], &["1"]),
+        (&[], &[&[], off], &[]),
+        (&[], &[&["disabled"]], &[]),
+        (&[], &[], &[]),
+    ] {
+        let mut dom = EcsDom::new();
+        let mut element = |tag: &str, names: &[&str]| {
+            let mut attrs = Attributes::default();
+            for name in names {
+                attrs.set(*name, "");
+            }
+            dom.create_element_ownerless_fixture(tag, attrs)
+        };
+        let form = element("form", &[]);
+        let select = element("select", attributes);
+        let nodes: Vec<_> = options
+            .iter()
+            .map(|names| element("option", names))
+            .collect();
+        assert!(dom.append_child(form, select));
+        for (value, option) in nodes.into_iter().enumerate() {
+            dom.set_attribute(option, "value", value.to_string());
+            assert!(dom.append_child(select, option));
+        }
+        dom.set_attribute(select, "name", "s");
+        assert!(crate::create_form_control_state(&mut dom, select));
+        elidex_form_core::settle_created_selects(&mut dom, form);
+        let values: Vec<_> = collect_form_data(&dom, form)
+            .iter()
+            .map(|entry| {
+                let owned = |text: &elidex_plugin::DomString| text.to_scalar().into_owned();
+                (owned(&entry.name), owned(&entry.value))
+            })
+            .collect();
+        let expected: Vec<_> = expected
+            .iter()
+            .map(|value| ("s".to_owned(), (*value).to_owned()))
+            .collect();
+        assert_eq!(values, expected, "{attributes:?} {options:?}");
+    }
 }
 
 #[test]

@@ -140,7 +140,7 @@ impl PipelineResult {
                 _ => (sites, None),
             };
             self.background_frame = Some(Box::new(BackgroundFrame {
-                states: screen::Snapshot::read(&self.dom, |state| *state),
+                states: screen::Snapshot::read(&self.dom, |_, _, state| *state),
                 selector_state: self.dom.selector_state_version(self.document),
                 selected_generation,
                 sites,

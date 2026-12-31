@@ -369,18 +369,14 @@ fn collect_control_entry(dom: &EcsDom, entity: Entity, entries: &mut Vec<FormDat
                 });
             }
         }
-        FormControlKind::Select if fcs.multiple => {
-            // HTML §4.10.22.4 step 5.6 applies to every select. Only
-            // multiple selects reach this loop. Its cached selectedness
-            // and disabledness can lag changes to options or optgroups
-            // (#11-select-value-split-sot).
-            for opt in &fcs.options {
-                if opt.selected && !opt.disabled {
-                    entries.push(FormDataEntry {
-                        name: fcs.name.clone(),
-                        value: opt.value.clone(),
-                    });
-                }
+        // An `input` has this kind through `type=select-one`, and has no options.
+        FormControlKind::Select if is_select(dom, entity) => {
+            // HTML §4.10.22.4 step 5.6.
+            for option in elidex_form_core::select_entries(dom, entity) {
+                entries.push(FormDataEntry {
+                    name: fcs.name.clone(),
+                    value: crate::option_value_string(dom, option),
+                });
             }
         }
         FormControlKind::File => {
@@ -404,13 +400,6 @@ fn collect_control_entry(dom: &EcsDom, entity: Entity, entries: &mut Vec<FormDat
             });
         }
         _ => {
-            // Single selects incorrectly reach this branch and always add
-            // one entry (#11-select-single-entry-list). HTML §4.10.22.4
-            // step 5.6 requires one entry per selected, enabled option.
-            // No selection or a sole disabled selection yields no entry.
-            // An enabled selection with value="" yields one empty value.
-            // Even an up-to-date field value cannot make this distinction.
-            //
             // HTML §4.10.22.4 step 5.10 uses the field's value for remaining
             // controls, including text inputs. Spec defect: for a hidden input
             // whose name matches "_charset_" ASCII case-insensitively, step 5.9
@@ -461,8 +450,6 @@ fn walk_form_descendants(
 /// (`#11-form-owner-ecs-component`). It also visits non-resettable kinds
 /// such as buttons (HTML §4.10.2).
 ///
-/// Resetting the shared state leaves out the option selectedness and
-/// dirtiness updates for select (HTML §4.10.7, `#11-select-value-split-sot`).
 /// HTML §§4.10.5, 4.10.7 and 4.10.11 also require input, select and
 /// textarea to clear user validity, which is missing here
 /// (`#11-focus-change-user-validity`).
@@ -473,6 +460,10 @@ pub fn reset_form(dom: &mut EcsDom, form_entity: Entity) -> Vec<MutationRecord> 
     let mut records = Vec::new();
     let controls: Vec<Entity> = owned_form_descendants(dom, form_entity);
     for entity in controls {
+        if is_select(dom, entity) {
+            elidex_form_core::reset_select(dom, entity);
+            continue;
+        }
         // Distinguish `<output>` controls before borrowing the
         // FormControlState mutably so the same source-of-truth
         // (`fcs.kind`) drives both the per-kind reset and the
@@ -526,15 +517,20 @@ fn reset_output_value_mode(dom: &mut EcsDom, entity: Entity) -> Vec<MutationReco
     records
 }
 
-/// The descendants of `form` that have a [`FormControlState`] and whose form
-/// owner is `form` (HTML §4.10.18.3), in tree order.
+fn is_select(dom: &EcsDom, node: Entity) -> bool {
+    dom.matches_element_name(node, ElementNameQuery::Html("select"))
+}
+
+/// The descendants of `form` that are a select or have a [`FormControlState`], and
+/// whose form owner is `form` (HTML §4.10.18.3), in tree order. A select in template
+/// contents has no such state.
 ///
 /// A control outside of `form` that names it in its `form` attribute is missing
 /// (`#11-form-owner-ecs-component`).
 fn owned_form_descendants(dom: &EcsDom, form: Entity) -> Vec<Entity> {
     let mut result = Vec::new();
     dom.traverse_descendants(form, |node| {
-        let is_control = dom.world().get::<&FormControlState>(node).is_ok();
+        let is_control = is_select(dom, node) || dom.world().get::<&FormControlState>(node).is_ok();
         if is_control && is_form_owner(dom, node, form) {
             result.push(node);
         }
@@ -550,3 +546,7 @@ mod tests;
 #[cfg(test)]
 #[path = "submitter_entry_tests.rs"]
 mod submitter_entry_tests;
+
+#[cfg(test)]
+#[path = "select_entry_tests.rs"]
+mod select_entry_tests;

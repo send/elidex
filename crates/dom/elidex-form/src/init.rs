@@ -2,7 +2,7 @@
 
 use elidex_ecs::{Attributes, EcsDom, ElementState, Entity, TagType};
 
-use crate::{fieldset, select, FormControlKind, FormControlState};
+use crate::{fieldset, FormControlKind, FormControlState};
 
 /// Find the first element with `autofocus` attribute in the DOM tree.
 #[must_use]
@@ -35,6 +35,10 @@ pub fn init_form_controls(dom: &mut EcsDom) {
             finalize_control(dom, *entity, &mut state);
             let _ = dom.world_mut().insert_one(*entity, state);
         }
+    }
+
+    if let Some(document) = dom.document_root() {
+        elidex_form_core::settle_created_selects(dom, document);
     }
 
     // Propagate fieldset disabled to descendant controls.
@@ -107,14 +111,10 @@ pub(crate) fn collect_template_inclusive_descendants(dom: &EcsDom, root: Entity)
     out
 }
 
-/// Apply post-creation initialization: textarea text content, select options, element state.
+/// Apply post-creation initialization: textarea text content, element state.
 fn finalize_control(dom: &mut EcsDom, entity: Entity, state: &mut FormControlState) {
     if state.kind == FormControlKind::TextArea {
         state.set_dom_value_initial(elidex_dom_api::char_data::child_text_content(entity, dom));
-    }
-    // For <select>, walk child <option>/<optgroup> elements.
-    if state.kind == FormControlKind::Select {
-        select::init_select_options(dom, entity, state);
     }
     // Set ElementState flags for CSS pseudo-class matching.
     apply_element_state_flags(dom, entity, state);

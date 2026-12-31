@@ -141,7 +141,13 @@ pub fn validate_control(state: &FormControlState, entity: Entity, dom: &EcsDom) 
             check_text_constraints(&mut validity, state, entity, dom);
         }
         FormControlKind::Select => {
-            check_required_select(&mut validity, state);
+            // An `input` has this kind through `type=select-one`, and has no options.
+            validity.value_missing = state.required
+                && if dom.matches_element_name(entity, ElementNameQuery::Html("select")) {
+                    crate::select_is_missing(dom, entity)
+                } else {
+                    state.value.is_empty()
+                };
         }
         FormControlKind::Email => {
             check_text_constraints(&mut validity, state, entity, dom);
@@ -370,32 +376,6 @@ fn check_range(validity: &mut ValidityState, state: &FormControlState) {
     if let Some(hi) = max {
         if val > hi {
             validity.range_overflow = true;
-        }
-    }
-}
-
-/// Check whether a required select is missing a selection.
-///
-/// HTML §4.10.7: a required select is missing if no option is selected or
-/// its only selected option is the placeholder label option. That placeholder
-/// is the first option, with an empty value, at display size 1 and with no
-/// intervening optgroup. This check also flags a selected non-placeholder
-/// option when the control's value is empty.
-fn check_required_select(validity: &mut ValidityState, state: &FormControlState) {
-    if !state.required {
-        return;
-    }
-    if state.value.is_empty() {
-        validity.value_missing = true;
-        return;
-    }
-    // This first-option check omits display size, optgroup ancestry, and
-    // whether another option is also selected.
-    if state.selected_index == 0 {
-        if let Some(first) = state.options.first() {
-            if first.value.is_empty() {
-                validity.value_missing = true;
-            }
         }
     }
 }
