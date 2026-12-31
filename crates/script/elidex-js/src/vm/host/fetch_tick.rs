@@ -19,10 +19,8 @@
 //! - [`VmInner::take_and_cancel_pending_fetches`] — ends every pending
 //!   fetch without settling its Promise: the end of the document, and the
 //!   first half of the next one.
-//! - [`VmInner::reject_pending_fetches_with_error`] — handle-swap
-//!   teardown invoked by [`super::super::Vm::install_network_handle`]
-//!   so in-flight fetches against the old handle don't strand
-//!   un-settleable Promises (R3.3).
+//! - [`VmInner::finish_standalone_requests`] — detach requests made
+//!   before the first installation of a network handle.
 //!
 //! Split out of [`super::fetch`] to keep that file under the
 //! project's 1000-line convention (R4.2).  Companion to
@@ -88,17 +86,20 @@ impl VmInner {
         if self.window_is_unbound() {
             return;
         }
+        // Standalone script failures already have a reply on their original
+        // receiver. Consume it once, after binding, without resubmission.
+        if self.network_handle.is_some() {
+            if let Some(local) = self.standalone_client.take() {
+                let _ = local.visit_fetches(|id, result| {
+                    self.settle_fetch(id, result);
+                    self.drain_microtasks();
+                    true
+                });
+            }
+        }
         if let Some(handle) = self.realtime_handle().cloned() {
-            // A callback can replace the client. Its successor owns a different
-            // routing table even when both clients start their IDs at zero.
-            let active = |vm: &Self| {
-                !vm.worker_closing.is_set()
-                    && vm
-                        .realtime_handle()
-                        .is_some_and(|current| std::rc::Rc::ptr_eq(current, &handle))
-            };
             let batch = handle.visit_fetch_updates(|fetch_id, update| {
-                if !active(self) {
+                if self.worker_closing.is_set() {
                     return false;
                 }
                 match update {
@@ -117,9 +118,9 @@ impl VmInner {
                         self.drain_microtasks();
                     }
                 }
-                active(self)
+                !self.worker_closing.is_set()
             });
-            while active(self) {
+            while !self.worker_closing.is_set() {
                 let Some(event) = batch.pop_front() else {
                     break;
                 };
@@ -379,40 +380,24 @@ impl VmInner {
         promises
     }
 
-    /// A live handle swap queues one task per script. The document may be
-    /// unbound, so even retirement is delivered through the next bound tick.
-    pub(in crate::vm) fn replace_fetch_client(&mut self, next: &elidex_net::broker::NetworkHandle) {
-        let old = self.realtime_handle().cloned();
-        let mut scripts = Vec::new();
-        if let Some(client) = &old {
-            scripts.extend(
-                self.pending_fetches
-                    .extract_if(|_, dest| matches!(dest, FetchDestination::Script(_))),
-            );
-            scripts.sort_unstable_by_key(|(id, _)| *id);
-            for (id, _) in &mut scripts {
-                *id = client.replace_delivery(*id, next);
-            }
+    /// Standalone fetches reject at installation. Scripts already have
+    /// local failure replies that require a bound document for delivery.
+    pub(in crate::vm) fn finish_standalone_requests(&mut self) {
+        if self.standalone_client.is_none() {
+            return;
         }
-        // XHR readers can outlive their fetch destinations.
-        if old.is_some_and(|client| client.retirement().retired()) {
-            self.take_and_cancel_pending_fetches();
-        } else {
-            self.reject_pending_fetches_with_error(
-                "NetworkHandle replaced while request in flight",
-            );
+        let scripts: Vec<_> = self
+            .pending_fetches
+            .extract_if(|_, dest| matches!(dest, FetchDestination::Script(_)))
+            .collect();
+        self.reject_pending_fetches_with_error("NetworkHandle replaced while request in flight");
+        if scripts.is_empty() {
+            self.standalone_client = None;
         }
         self.pending_fetches.extend(scripts);
     }
 
-    /// Cancel old fetches, queue errors for active XHRs (including
-    /// readers), and reject fetch Promises with a `TypeError` carrying `msg`.
-    /// Used by [`super::super::Vm::install_network_handle`] before
-    /// a handle swap (R3.3): the old handle's broker-reply channel
-    /// becomes unreachable, so otherwise-pending Promises would be
-    /// permanently un-settleable from the user's perspective, and this
-    /// is the last chance to cancel through the old handle (R6.3).
-    pub(in crate::vm) fn reject_pending_fetches_with_error(&mut self, msg: &str) {
+    fn reject_pending_fetches_with_error(&mut self, msg: &str) {
         #[cfg(feature = "compat-webapi")]
         self.retire_xhr_transfers(true);
         let promises = self.cancel_fetch_destinations();
@@ -517,7 +502,6 @@ mod tests {
     fn fetch_teardown_roots_all_waiters_during_error_allocation() {
         let mut vm = Vm::new();
         vm.inner.navigation.current_url = url::Url::parse("http://example.com/page").unwrap();
-        vm.install_network_handle(Rc::new(NetworkHandle::mock_with_responses(vec![])));
         vm.eval(
             "globalThis.count=0;
              fetch('http://example.com/a').catch(()=>count++);
@@ -527,7 +511,7 @@ mod tests {
         assert_eq!(vm.inner.pending_fetches.len(), 2);
         vm.inner.gc_enabled = true;
         vm.inner.force_gc_before_next_alloc = true;
-        vm.inner.reject_pending_fetches_with_error("handle swap");
+        vm.install_network_handle(Rc::new(NetworkHandle::mock_with_responses(vec![])));
         assert!(!vm.inner.force_gc_before_next_alloc);
         vm.inner.drain_microtasks();
         assert_eq!(vm.eval("count").unwrap(), JsValue::Number(2.0));
@@ -709,84 +693,5 @@ mod tests {
             ),
             other => panic!("expected r == 200 (settled), got {other:?}"),
         }
-    }
-    #[test]
-    fn swapping_a_retired_handle_discards_unread_routes_without_reactions() {
-        use elidex_net::broker::{FetchId, NetworkRoot};
-        use std::cell::Cell;
-
-        thread_local! {
-            static ROOT: Cell<Option<NetworkRoot>> = const { Cell::new(None) };
-            static UNREAD: Cell<Option<FetchId>> = const { Cell::new(None) };
-        }
-        let broker = elidex_net::broker::spawn_network_process(elidex_net::NetClient::default());
-        let (owner, client) = broker.create_root();
-        ROOT.set(Some(owner));
-        let old = Rc::new(client);
-        let mut vm = Vm::new();
-        vm.inner.navigation.current_url = url::Url::parse("http://127.0.0.1:1/").unwrap();
-        vm.install_network_handle(old.clone());
-        let swap = vm.inner.create_native_function("swap", |ctx, _, _| {
-            ROOT.take().unwrap().end();
-            ctx.vm
-                .install_network_handle(Rc::new(NetworkHandle::mock_with_responses(vec![])));
-            assert!(ctx.vm.pending_fetches.is_empty());
-            assert!(ctx.vm.pending_fetch_cors.is_empty());
-            assert!(ctx.vm.fetch_signal_back_refs.is_empty());
-            assert!(ctx.vm.fetch_abort_observers.is_empty());
-            Ok(JsValue::Undefined)
-        });
-        vm.set_global("swap", JsValue::Object(swap));
-        let collide = vm.inner.create_native_function("collide", |ctx, _, _| {
-            // Fetch IDs are process-wide. Re-key the new route so the second
-            // reply in the active batch would consume it without the Rc guard.
-            let id = *ctx.vm.pending_fetches.keys().next().unwrap();
-            let unread = UNREAD.take().unwrap();
-            let dest = ctx.vm.pending_fetches.remove(&id).unwrap();
-            let meta = ctx.vm.pending_fetch_cors.remove(&id).unwrap();
-            ctx.vm.pending_fetches.insert(unread, dest);
-            ctx.vm.pending_fetch_cors.insert(unread, meta);
-            ctx.vm
-                .network_handle
-                .as_ref()
-                .unwrap()
-                .rebuffer_events(vec![NetworkToRenderer::FetchResponse(
-                    unread,
-                    Ok(ok_response("http://127.0.0.1:1/new")),
-                )]);
-            Ok(JsValue::Undefined)
-        });
-        vm.set_global("collide", JsValue::Object(collide));
-        vm.eval(
-            "globalThis.log = '';
-             const c = new AbortController();
-             fetch('/a').then(() => {
-                 log += 'a;';
-                 swap();
-                 fetch('/new').then(r => log += r.url);
-                 collide();
-             });
-             fetch('/b', {signal: c.signal}).then(() => log += 'b;', () => log += 'error;');",
-        )
-        .unwrap();
-        let first = *vm
-            .inner
-            .pending_fetches
-            .keys()
-            .find(|id| !vm.inner.fetch_signal_back_refs.contains_key(id))
-            .unwrap();
-        let second = *vm.inner.fetch_signal_back_refs.keys().next().unwrap();
-        UNREAD.set(Some(second));
-        old.rebuffer_events(vec![
-            NetworkToRenderer::FetchResponse(first, Ok(ok_response("http://127.0.0.1:1/a"))),
-            NetworkToRenderer::FetchResponse(second, Ok(ok_response("http://127.0.0.1:1/b"))),
-        ]);
-        vm.tick_network();
-        assert!(vm.inner.pending_fetches.contains_key(&second));
-        vm.tick_network();
-        assert_eq!(
-            vm.eval("log === 'a;http://127.0.0.1:1/new'").unwrap(),
-            JsValue::Boolean(true)
-        );
     }
 }

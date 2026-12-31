@@ -25,7 +25,7 @@ pub(crate) enum Task {
     Chunk(Route, bytes::Bytes),
     Close(Route),
     BodyError(Route),
-    HandleReplaced(Route),
+    StandaloneFailure(Route),
 }
 
 impl VmInner {
@@ -212,7 +212,7 @@ impl VmInner {
             });
         }
         for route in failures {
-            self.queue_task(PendingTask::Xhr(Task::HandleReplaced(route)));
+            self.queue_task(PendingTask::Xhr(Task::StandaloneFailure(route)));
         }
         if scheduled {
             self.timer_queue
@@ -349,14 +349,14 @@ impl VmInner {
         | Task::Chunk(route, _)
         | Task::Close(route)
         | Task::BodyError(route)
-        | Task::HandleReplaced(route)) = task;
+        | Task::StandaloneFailure(route)) = task;
         if !self.owns_xhr(route) {
             return;
         }
         let now = self.xhr.now();
         let row = self.xhr.get(route.target);
         let transfer = row.routes.get_mut(&route.send).expect("live transfer");
-        if transfer.key.is_none() != matches!(task, Task::HandleReplaced(_)) {
+        if transfer.key.is_none() != matches!(task, Task::StandaloneFailure(_)) {
             return;
         }
         let m = &mut row.machine;
@@ -378,7 +378,7 @@ impl VmInner {
             Task::Chunk(_, bytes) => m.chunk(route.send, bytes.to_vec(), now),
             Task::Close(_) => m.end_body(route.send),
             Task::BodyError(_) => m.body_error(route.send),
-            Task::HandleReplaced(_) => m.fail(route.send, false),
+            Task::StandaloneFailure(_) => m.fail(route.send, false),
         };
         let _ = self.drive_xhr(route.target, step, None);
         if release {

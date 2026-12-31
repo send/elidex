@@ -653,8 +653,14 @@ impl Vm {
     #[must_use]
     pub fn has_deliveries(&self) -> bool {
         self.inner
-            .realtime_handle()
+            .network_handle
+            .as_ref()
             .is_some_and(|handle| handle.has_events())
+            || self
+                .inner
+                .standalone_client
+                .as_ref()
+                .is_some_and(|handle| handle.has_events())
             || self.inner.worker_registry.has_deliveries()
     }
 
@@ -729,27 +735,12 @@ impl Vm {
     /// `NetworkHandle::mock_with_responses()` behind the
     /// `elidex-net/test-hooks` feature.
     ///
-    /// Replace a different handle only when every WebSocket and EventSource
-    /// is closed. Their command and event routes belong to the original handle.
-    /// Dropping the
-    /// `Vm` (or calling this with a fresh handle) releases the
-    /// previous `Rc`. A retired client loses its pending routes without
-    /// running reactions. In-flight fetches against a live
-    /// previous handle are rejected with `TypeError("Failed to
-    /// fetch: NetworkHandle replaced while request in flight")`
-    /// before the swap, since their broker-reply channel becomes
-    /// unreachable; without this the Promises would be
-    /// permanently un-settleable (R3.3).  Reactions attached via
-    /// `.then` / `.catch` fire on the next microtask drain (next
-    /// `eval` / `tick_network` call), not synchronously here.
+    /// Reinstalling the same handle is a no-op. The first installation
+    /// detaches pending standalone fetches.
     ///
-    /// Re-installing the *same* `Rc<NetworkHandle>` (pointer-equal
-    /// to the one already stored) is a no-op — pending fetches
-    /// are preserved because the broker-reply channel is the same
-    /// physical handle (R6.1).  This keeps benign re-install
-    /// patterns (e.g. an embedder cloning + re-installing through
-    /// a shared accessor) from spuriously cancelling in-flight
-    /// requests.
+    /// # Panics
+    ///
+    /// Panics if a different handle is already installed on this VM.
     #[cfg(feature = "engine")]
     pub fn install_network_handle(
         &mut self,
@@ -859,30 +850,19 @@ impl super::VmInner {
         handle: std::rc::Rc<elidex_net::broker::NetworkHandle>,
     ) {
         if let Some(ref current) = self.network_handle {
-            if std::rc::Rc::ptr_eq(current, &handle) {
-                return;
-            }
-            debug_assert!(
-                self.host_data.as_deref().is_none_or(|host| {
-                    host.websocket_states
-                        .values()
-                        .all(|s| s.ready_state == elidex_api_ws::WsReadyState::Closed)
-                        && host
-                            .event_source_states
-                            .values()
-                            .all(|s| s.ready_state == elidex_api_ws::SseReadyState::Closed)
-                }),
-                "close WebSockets and EventSources before replacing the network handle"
+            assert!(
+                std::rc::Rc::ptr_eq(current, &handle),
+                "a VM can install only one network handle"
             );
+            return;
         }
-        self.replace_fetch_client(&handle);
+        self.finish_standalone_requests();
         // Retain closed wrapper state for getters. Only the installed client
         // owns routes, including when it takes over from standalone mode.
         if let Some(host) = self.host_data.as_deref_mut() {
             host.ws_conn_to_object.clear();
             host.sse_conn_to_object.clear();
         }
-        self.standalone_client = None;
         self.network_handle = Some(handle);
     }
 }

@@ -83,58 +83,43 @@ fn detached_scripts_survive_gc_and_run_once_in_reply_order() {
 
 #[test]
 #[allow(unsafe_code)]
-fn script_delivery_survives_repeated_handle_replacement_and_retirement() {
+fn script_delivery_honors_retirement_while_unbound() {
     let broker = elidex_net::broker::spawn_network_process(elidex_net::NetClient::default());
     for unbound in [false, true] {
         for retired in [true, false] {
-            for replacements in 0..=2 {
-                let mut session = elidex_script_session::SessionCore::new();
-                let mut dom = EcsDom::new();
-                let doc = dom.create_document_root();
-                let mut vm = Vm::new();
-                // SAFETY: both allocations outlive vm and neither is accessed until unbind.
-                unsafe {
-                    setup_page(&mut vm, &mut session, &mut dom, doc);
-                }
-                let (owner, client) = broker.create_root();
-                vm.install_network_handle(Rc::new(client));
-                vm.eval(&TWO.replace("https://example.test/", "data:text/javascript,//"))
-                    .unwrap();
-                check_waiting(&mut vm, 2);
-                if unbound {
-                    vm.unbind();
-                }
-                if retired {
-                    owner.end();
-                }
-                for _ in 0..replacements {
-                    vm.install_network_handle(mock());
-                    assert_eq!(vm.inner.pending_fetches.len(), 2);
-                }
-                assert!(vm.has_deliveries());
-                if unbound {
-                    vm.tick_network();
-                    assert!(vm.has_deliveries());
-                    // SAFETY: rebind the same still-live allocations.
-                    unsafe {
-                        bind_vm(&mut vm, &mut session, &mut dom, doc);
-                    }
-                }
-                vm.tick_network();
-                vm.tick_network();
-                check_waiting(&mut vm, 0);
-                assert_eq!(
-                    eval_str_on(&mut vm, "log"),
-                    if retired {
-                        ""
-                    } else if replacements == 0 {
-                        "AB"
-                    } else {
-                        "a!b!"
-                    }
-                );
+            let mut session = elidex_script_session::SessionCore::new();
+            let mut dom = EcsDom::new();
+            let doc = dom.create_document_root();
+            let mut vm = Vm::new();
+            // SAFETY: both allocations outlive vm and neither is accessed until unbind.
+            unsafe {
+                setup_page(&mut vm, &mut session, &mut dom, doc);
+            }
+            let (owner, client) = broker.create_root();
+            vm.install_network_handle(Rc::new(client));
+            vm.eval(&TWO.replace("https://example.test/", "data:text/javascript,//"))
+                .unwrap();
+            check_waiting(&mut vm, 2);
+            if unbound {
                 vm.unbind();
             }
+            if retired {
+                owner.end();
+            }
+            assert!(vm.has_deliveries());
+            if unbound {
+                vm.tick_network();
+                assert!(vm.has_deliveries());
+                // SAFETY: rebind the same still-live allocations.
+                unsafe {
+                    bind_vm(&mut vm, &mut session, &mut dom, doc);
+                }
+            }
+            vm.tick_network();
+            vm.tick_network();
+            check_waiting(&mut vm, 0);
+            assert_eq!(eval_str_on(&mut vm, "log"), if retired { "" } else { "AB" });
+            vm.unbind();
         }
     }
 }
@@ -328,6 +313,19 @@ fn removing_async_without_adding_it_first_keeps_arrival_order() {
 }
 
 #[test]
+fn first_installation_preserves_standalone_script_failures() {
+    with_page(|vm| {
+        vm.eval(TWO).unwrap();
+        check_waiting(vm, 2);
+        vm.install_network_handle(mock());
+        assert!(vm.has_deliveries());
+        vm.tick_network();
+        assert_eq!(eval_str_on(vm, "log"), "a!b!");
+        check_waiting(vm, 0);
+    });
+}
+
+#[test]
 fn offline_data_scripts_deliver_errors_without_running() {
     with_page(|vm| {
         vm.install_network_handle(Rc::new(NetworkHandle::disconnected()));
@@ -374,7 +372,7 @@ fn scripts_and_opaque_fetches_consume_separate_replies() {
 fn ordered_scripts_wait_for_the_first_answer_even_if_it_fails() {
     use elidex_net::broker::FetchFailure;
 
-    for mode in ["success", "failure", "replacement", "retirement"] {
+    for mode in ["success", "failure", "retirement"] {
         with_page(|vm| {
             let handle = mock();
             vm.install_network_handle(handle.clone());
@@ -394,21 +392,15 @@ fn ordered_scripts_wait_for_the_first_answer_even_if_it_fails() {
             vm.inner.collect_garbage();
             assert_eq!(vm.inner.pending_fetches.len(), 1);
             assert_eq!(eval_str_on(vm, "log"), "");
-            let expected = if mode == "replacement" {
-                vm.install_network_handle(mock());
-                "a!2B"
-            } else {
-                let (answer, expected) = match mode {
-                    "success" => (
-                        Ok(ok_response("https://example.test/a", "log+='1'")),
-                        "1A2B",
-                    ),
-                    "failure" => (Err(FetchFailure::Network("failed".into())), "a!2B"),
-                    _ => (Err(FetchFailure::Retired), ""),
-                };
-                handle.rebuffer_events(vec![NetworkToRenderer::FetchResponse(ids[0], answer)]);
-                expected
+            let (answer, expected) = match mode {
+                "success" => (
+                    Ok(ok_response("https://example.test/a", "log+='1'")),
+                    "1A2B",
+                ),
+                "failure" => (Err(FetchFailure::Network("failed".into())), "a!2B"),
+                _ => (Err(FetchFailure::Retired), ""),
             };
+            handle.rebuffer_events(vec![NetworkToRenderer::FetchResponse(ids[0], answer)]);
             vm.tick_network();
             vm.tick_network();
             assert_eq!(eval_str_on(vm, "log"), expected, "{mode}");

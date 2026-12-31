@@ -48,7 +48,7 @@ struct Instance {
 struct Transfer {
     // The machine tracks whether a reply is pending, including network errors.
     reply: Option<Box<super::fetch::FilteredResponse>>,
-    // None while a handle replacement error awaits its task.
+    // None while a standalone request error awaits its task.
     key: Option<elidex_net::broker::FetchId>,
     order: Option<u64>,
     reading: bool,

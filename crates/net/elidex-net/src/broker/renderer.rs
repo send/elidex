@@ -228,31 +228,6 @@ impl NetworkHandle {
         id
     }
 
-    /// Replace an outstanding delivery without retrying its request.
-    /// Preserve retirement across successive client replacements.
-    #[must_use]
-    pub fn replace_delivery(&self, old: FetchId, next: &Self) -> FetchId {
-        let retired = self.retirement().retired()
-            || matches!(
-                self.pending
-                    .lock()
-                    .rows
-                    .fetch
-                    .get(&old.0)
-                    .and_then(|r| r.result.as_ref()),
-                Some(Err(super::FetchFailure::Retired))
-            );
-        let _ = self.cancel_fetch(old);
-        let failure = if retired {
-            super::FetchFailure::Retired
-        } else {
-            super::FetchFailure::Network("network client replaced".into())
-        };
-        let id = FetchId::next();
-        next.local_reply(id, Err(failure));
-        id
-    }
-
     pub(super) fn stage_local(&self, id: FetchId, value: Value) -> Option<Batch> {
         let output = self.local_output.as_ref()?;
         self.pending.reserve(id);
