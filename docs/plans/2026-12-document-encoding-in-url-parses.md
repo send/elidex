@@ -58,7 +58,7 @@ A URL that the loader writes into a log (`display_reference`) is parsed the same
 | URLs in a style sheet | css-values-4 §4.5: the encoding argument is omitted |
 | the `search` setters of `Location`, `a` and `area` | HTML §7.2.4 and §4.6.3: *basic URL parse* with a state override and no encoding. The URL that they change was made by an *encoding-parse* |
 | `URL`, `URL.parse`, `URL.canParse` | URL §6.1 |
-| requests taken from the VM (`resolve_nav_url`) | no reader: the URL is parsed already |
+| requests taken from the VM (`resolve_nav_url`) | no reader: it parses the serialization of a URL that is resolved already, which is ASCII, so no encoding can change it |
 
 ### §1.3 Outside this PR
 
@@ -87,7 +87,9 @@ A URL that the loader writes into a log (`display_reference`) is parsed the same
 | I3 × worker | the VM's environment is the Document's in a Window with a bound Document, else the present base with UTF-8. The answer is made in one place (`crates/script/elidex-js/src/vm/host/navigation.rs`), so a worker reader and a Window reader that share code need no branch |
 | I3 × `ParserBases` | an element that was created before the first `base` takes the fallback base, but the same encoding: `ParserBases` holds the encoding once and gives an environment per element |
 | I4 × frame | *process the iframe attributes* parses `src` in the creator. The creator's base also travels on as the about base URL of the new document; the encoding does not, since the new document has its own |
-| I3 × worker script | `resolve_worker_script_url` checks a URL and does not parse one, and its crate has no dependency on `elidex-ecs`. It takes the parsed URL. The VM takes the `Url` out of the `EncodingParsedUrl` at that one place; T6 holds what the type cannot hold across the crates |
+| I3 × worker script | `resolve_worker_script_url` checks a URL and does not parse one, and its crate has no dependency on `elidex-ecs`. It takes the parsed URL. One function in the VM does what comes before the check, in this order: it refuses an empty string with a `TypeError`, as now (a rule of the constructor here, not of HTML §10.2.6.3), parses in the environment, turns a failure into a `SyntaxError`, and takes the `Url` out of the `EncodingParsedUrl`. After the parse the empty string could not be told from the URL of the base. T6 holds what the type cannot hold across the crates |
+| I3, I4 × XHR | `Machine::open` calls the parse at step 5 of XHR §3.5.1, after it has checked the method, and its crate has no dependency on `elidex-ecs`. It keeps its closure, which gives a `Url`. The VM reads the environment before the call, since no script runs between the two, and the closure parses in it and takes the `Url` out. So the errors keep their order, and the type ends at the VM here too |
+| I6 × loader | the scripts of the parse are resolved by `ScriptOptions::resolve` alone, with the environment of their preparation: by the loader, by `prepare_inline_scripts`, which has no network, and for the line in the log. The closure that fetches gets the reference and the options, and no base |
 | I3 × script | the *encoding a classic script falls back to* is not the encoding of the parse: `<script charset=utf-8 src="/s?あ">` in a Shift_JIS document asks with Shift_JIS and decodes the answer as UTF-8. `ScriptOptions` holds both: `encoding`, and the environment of its preparation |
 | I6 × images | an entry of the image table holds the written reference and shares a long base with others. It holds the shared environment in place of the base, so the first request, the search for the same request, the search among the failed ones and the retry resolve in the same way. All entries of a document have one encoding, so the hash of the resolved URL stays the key, and no comparison is added |
 | I5 × tab and newline | URL §4.4, *basic URL parser*, step 3, removes every ASCII tab and newline before the state machine runs. The `url` crate skips them inside the query instead and gives the encoder one part at a time; ISO-2022-JP has a state, so each part would end with its own escape sequence. The method removes them first when the output encoding is not UTF-8. The result is that of step 3 |
@@ -122,7 +124,8 @@ The query of every URL that a page writes flows through the method. The bytes co
 - `crates/core/elidex-ecs`: `DocumentEncoding` with `from_label` and `name`; `EcsDom::document_encoding(document)` (NEW), which gives UTF-8 without a component; `UrlEnvironment { base: Arc<Url>, encoding }` with `parse`; `EncodingParsedUrl` with a private field and an accessor that gives the `Url`. The crate gets the workspace's `encoding_rs`, which is in the lock file already; it has `url`. They are here because the clone of a node and the image table, both in this crate, use them. The entries of `images.rs` hold an `Arc<UrlEnvironment>`; `bind_parsed_image` takes it.
 - `crates/dom/elidex-dom-api`: `url_environment(dom, document, document_url)` (NEW), built on `api_base_url`; `ParserBases::for_element` gives a shared environment. `GetCharacterSet` gives the name of the document's encoding. `characterSet` has a handler there, but the VM binds none of the three names of DOM §4.5: `characterSet`, `charset` and `inputEncoding` are bound to it, beside `compatMode` in `crates/script/elidex-js/src/vm/host/document.rs`.
 - `crates/dom/elidex-script-element`: `ScriptOptions` takes the environment when the element is prepared; `resolve` takes the reference alone. `ScriptEncoding` is a plain value.
-- `crates/api/elidex-api-workers`: `resolve_worker_script_url` takes the parsed URL. Its checks do not change.
+- `crates/api/elidex-api-workers`: `resolve_worker_script_url` takes the parsed URL. Its checks of the scheme and the origin do not change; the errors for an empty string and for a failed parse move to the VM with the parse.
+- `crates/api/elidex-api-xhr`: no change.
 - `crates/script/elidex-js`: `VmInner::url_environment` beside `api_base_url`. Every reader of §1.1 in the VM goes through one function on it, which parses and gives the `EncodingParsedUrl`. The VM only marshals.
 - `crates/shell/elidex-navigation`, `crates/shell/elidex-shell`: the lines of §1.1. `PipelineResult` gets the environment beside `api_base_url`; `parse_nav_url` takes it.
 
@@ -131,6 +134,7 @@ The query of every URL that a page writes flows through the method. The bytes co
 - The field `document_encoding` of `ScriptOptions`, the argument `base` of its `resolve`, and `base_url` of the trait `ScriptHost`.
 - `encode_query` in `crates/dom/elidex-script-element/src/external.rs`, and `ScriptEncoding` as a component with `set_document`.
 - The absolute parse before the join in `parse_with_base` of `crates/dom/elidex-dom-api/src/element/href_accessor.rs`: an absolute URL has a query too.
+- The argument `base` of the closure of `resolve_scripts`, of `resolve_and_fetch_text` for a script, and the `base.join` of `prepare_inline_scripts`, all in `crates/shell/elidex-navigation/src/loader.rs`.
 - `base.join` in `crates/core/elidex-ecs/src/images.rs` and in the retry of `crates/shell/elidex-navigation/src/image_requests.rs`.
 - The base alone as the argument of `parse_nav_url`, and each call of `api_base_url` in a reader of §1.1.
 
@@ -146,7 +150,7 @@ The query of every URL that a page writes flows through the method. The bytes co
 | the shell: links, forms, frames | 200 |
 | the tests with bytes of T3 to T7 | 450 |
 
-About 1,700 lines in six crates. It stays one PR: the types make the old inputs impossible only when all readers have moved.
+About 1,700 lines in seven crates. It stays one PR: the types make the old inputs impossible only when all readers have moved.
 
 No hot path is touched: `layout_reader.rs`, `screen.rs` and the frame loop read the base URL alone, as now.
 
@@ -158,15 +162,15 @@ Each is red on the parent commit unless it says *control*.
 |---|---|---|
 | T1 | `UrlEnvironment::parse`: Shift_JIS, windows-1252 with a character it lacks, ISO-2022-JP over several characters, UTF-16 as UTF-8; path and fragment stay UTF-8; `ws:` stays UTF-8. In ISO-2022-JP `/?あ`, a tab and `い` give the same as `/?あい`; so do a newline and a tab in the path; in UTF-8 too (*control*) | `elidex-ecs` |
 | T2 | a clone of a Document keeps the encoding; a Document from `DOMParser` has UTF-8 (*control*) | `elidex-ecs`, VM |
-| T3 | the value of `characterSet` and its two aliases after a load by BOM, by header, by `meta`, by default, and by a `meta` after the first 1024 bytes (the encoding of the decoder). The parent has no such attribute, so the control is a change of the handler back to its constant: each case but the default must fail | shell |
-| T4 | one page, served as bytes in Shift_JIS (`あ` in a query is `%82%A0`) and in EUC-JP (`%A4%A2`; UTF-8 has `%E3%81%82`): the recorded requests of a style sheet, an image, a frame, the manifest link, a script (*control*), before and after a `<base>` | shell |
+| T3 | the value of `characterSet` and its two aliases after a load by BOM, by header, by `meta`, by default, and by two `meta` elements, Shift_JIS within the first 1024 bytes and EUC-JP after them (Shift_JIS, the encoding of the decoder). The parent has no such attribute, so the control is a change of the handler back to its constant: each case but the default must fail | shell |
+| T4 | one page, served as bytes in Shift_JIS (`あ` in a query is `%82%A0`) and in EUC-JP (`%A4%A2`; UTF-8 has `%E3%81%82`): the recorded requests of a style sheet, an image, a frame, a script (*control*), before and after a `<base>`. The manifest link makes no request, and only the first one counts: two pages, with the link before and after the `<base>`, and the value of `manifest_url` | shell |
 | T5 | the same page: a followed link in a tab and in the app mode; a form with `method=post` | shell |
-| T6 | the same page, by script: `location.href`, `pushState`, `window.open`, `EventSource`, `Worker`, XHR, and a script element that a script inserts | shell |
+| T6 | the same page, by script: `location.href`, `pushState`, `window.open`, `EventSource`, `Worker`, XHR, and a script element that a script inserts. *Controls*: `new Worker('')` throws a `TypeError`, a URL that does not parse a `SyntaxError`; `open` with a bad method and a bad URL reports the method | shell |
 | T7 | *control*: `fetch`, `Request` and `register` on the same page ask with UTF-8 | shell |
 | T8 | `a.href`, `a.search` with an absolute URL; a `base` with a query | dom-api |
 | T9 | a link of a Shift_JIS document that is adopted by a document in UTF-8 gives `%E3%81%82`; the same link in a clone of its first document gives `%82%A0` | dom-api |
-| T10 | in Shift_JIS, the image `/p?あ` twice: one request, with `%82%A0`; the retry after a failure asks for the same URL | `elidex-ecs`, `elidex-navigation` |
-| T11 | `<script charset=utf-8 src="/s?あ">` in a Shift_JIS document: the query has `%82%A0`, the body is decoded as UTF-8 | shell |
+| T10 | in Shift_JIS, the image `/p?あ` twice: one request, with `%82%A0`; the same reference again after a failure finds the failed one and makes no request; an image that waited while another request was refused is asked for again with the same URL. Three tests, so that each of the three places can fail alone | `elidex-ecs`, `elidex-navigation` |
+| T11 | `<script charset=utf-8 src="/s?あ">` in a Shift_JIS document: the query has `%82%A0`, the body is decoded as UTF-8 (*control*: the classic scripts have the rule on the parent) | shell |
 
 Mutants: each row of §1.1 set back to the base alone must turn a test red.
 
