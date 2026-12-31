@@ -846,3 +846,23 @@ fn select_set_selected_index_out_of_range_clears_all() {
             .contains("selected"));
     }
 }
+
+#[test]
+fn a_drop_down_box_has_no_multiple_and_a_small_display_size() {
+    for (attrs, expected) in [
+        (&[][..], true),
+        (&[("size", "0")][..], true),
+        (&[("size", "1")][..], true),
+        (&[("size", "2")][..], false),
+        (&[("multiple", "")][..], false),
+        (&[("multiple", ""), ("size", "1")][..], false),
+    ] {
+        let mut dom = EcsDom::new();
+        let select = dom.create_element_ownerless_fixture("select", Attributes::default());
+        for &(name, value) in attrs {
+            dom.set_attribute(select, name, value);
+        }
+        assert!(crate::create_form_control_state(&mut dom, select));
+        assert_eq!(is_drop_down_select(&dom, select), expected, "{attrs:?}");
+    }
+}

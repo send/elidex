@@ -138,6 +138,7 @@ impl OptionWalk {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use elidex_ecs::ShadowRootMode;
 
     fn add(dom: &mut EcsDom, parent: Entity, tag: &str) -> Entity {
         let node = dom.create_element_ownerless_fixture(tag, Attributes::default());
@@ -211,6 +212,16 @@ mod tests {
         let nested = add(&mut dom, group, "optgroup");
         add(&mut dom, nested, "option");
         assert_eq!(list_of_options(&dom, root), expected);
+    }
+
+    #[test]
+    fn the_list_leaves_out_what_is_in_a_shadow_tree() {
+        let (mut dom, root) = select(&[]);
+        let host = add(&mut dom, root, "div");
+        let shadow = dom.attach_shadow(host, ShadowRootMode::Open).unwrap();
+        add(&mut dom, shadow, "option");
+        let slotted = add(&mut dom, host, "option");
+        assert_eq!(list_of_options(&dom, root), [slotted]);
     }
 
     #[test]
