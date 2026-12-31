@@ -21,6 +21,7 @@
 //! so `elidex_form::X` keeps resolving for downstream crates.
 
 mod button;
+mod checkedness;
 mod clipboard;
 mod datetime;
 mod fieldset;
@@ -41,6 +42,11 @@ mod validation;
 mod value_mode;
 
 pub use button::{button_type_keyword, is_submit_button};
+pub use checkedness::{
+    checked_attribute_changed, click_dirties_checkedness, reset_checkedness, set_dirty_checkedness,
+    set_indeterminateness, toggle_checkbox, uncheck_other_members, undo_checkbox_toggle,
+    write_checkedness, ReplacedCheckState,
+};
 pub use clipboard::{clipboard_copy, clipboard_cut, clipboard_paste};
 pub use fieldset::{first_legend_child, is_effectively_disabled, is_fieldset_disabled};
 pub use form_owner::{legend_form_owner, resolve_form_owner};

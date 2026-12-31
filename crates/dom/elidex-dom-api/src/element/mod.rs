@@ -7,6 +7,7 @@ pub mod document_base;
 pub mod enumerated_reflect;
 pub mod href_accessor;
 mod inheritance;
+mod input_checkedness;
 pub(crate) mod layout_query;
 mod markup;
 pub mod numeric_reflect;
@@ -26,6 +27,7 @@ pub use attrs::{
     HasAttribute, HasAttributes, SetClassName, SetId, ToggleAttribute,
 };
 pub use inheritance::is_content_editable;
+pub use input_checkedness::{InputSetChecked, InputSetIndeterminate};
 pub use layout_query::{
     bounding_client_rect, GetBoundingClientRect, GetClientHeight, GetClientLeft, GetClientRects,
     GetClientTop, GetClientWidth, GetOffsetHeight, GetOffsetLeft, GetOffsetParent, GetOffsetTop,

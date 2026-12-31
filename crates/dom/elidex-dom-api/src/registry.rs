@@ -193,6 +193,13 @@ pub fn create_dom_registry_with_policy(policy: SpecLevelPolicy) -> DomHandlerReg
     );
     reg("option.selected.set", Box::new(super::OptionSetSelected));
 
+    // --- HTMLInputElement ---
+    reg("input.checked.set", Box::new(super::InputSetChecked));
+    reg(
+        "input.indeterminate.set",
+        Box::new(super::InputSetIndeterminate),
+    );
+
     // --- Dataset ---
     reg("dataset.get", Box::new(super::DatasetGet));
     reg("dataset.set", Box::new(super::DatasetSet));

@@ -2,8 +2,8 @@
 
 use elidex_ecs::{EcsDom, Entity};
 
-use crate::checkedness::uncheck_other_members;
-use crate::{find_radio_group_scoped, set_dirty_checkedness, FormControlKind, FormControlState};
+use crate::{find_radio_group_scoped, FormControlKind, FormControlState};
+use elidex_form_core::{set_dirty_checkedness, uncheck_other_members};
 
 /// Check an enabled radio button, which unchecks all others of its group.
 ///

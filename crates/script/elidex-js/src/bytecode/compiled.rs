@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use crate::span::{SourceLocation, Span};
+use crate::vm::module::ModuleId;
 use crate::vm::value::StringId;
 
 use super::source_map::SourceMap;
@@ -83,6 +84,9 @@ pub struct CompiledFunction {
     pub source_map: SourceMap,
     /// The initial `name` of the function object.
     pub name: FunctionName,
+    /// The module that the function is code of, from the registration of that
+    /// module on. `None` for the code of a script.
+    pub(crate) module: Option<ModuleId>,
     /// Where the function's source text is in its script's source (ECMA-262
     /// `[[SourceText]]`): empty for code that no script can get as a function.
     pub span: Span,
@@ -149,6 +153,7 @@ impl CompiledFunction {
             upvalues: Vec::new(),
             source_map: SourceMap::new(),
             name: FunctionName::default(),
+            module: None,
             span: Span::empty(0),
             exception_handlers: Vec::new(),
             is_async: false,

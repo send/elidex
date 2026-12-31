@@ -6,8 +6,16 @@
 //! still leads to it (`vm/gc/modules.rs`).
 
 mod api;
+mod environment;
+mod exports;
 mod graph;
 mod loader;
+#[cfg(test)]
+mod tests_evaluate;
+#[cfg(test)]
+mod tests_gc;
+#[cfg(test)]
+mod tests_link;
 #[cfg(test)]
 mod tests_load;
 #[cfg(test)]
@@ -20,12 +28,18 @@ pub use loader::{
 use std::collections::HashMap;
 use std::rc::Rc;
 
+use environment::ModuleEnvironment;
+pub(in crate::vm) use environment::ModuleSlot;
+use exports::{ExportTarget, Resolution};
 use graph::Status;
 use loader::{GraphLoad, LoadId, PendingRequest};
 
-use super::value::{VmError, VmErrorKind};
+use super::script_table::ScriptId;
+use super::value::{FuncId, ObjectId, StringId, VmError, VmErrorKind};
 use super::VmInner;
-use crate::bytecode::module::ModuleRequest;
+use crate::bytecode::module::{
+    CompiledModule, ImportEntry, IndirectExport, ModuleDeclarations, ModuleRequest, SlotDeclaration,
+};
 use crate::compiler::compile_module;
 
 /// The name of a module record.  It keeps nothing alive.  An id is not given
@@ -72,12 +86,18 @@ pub(crate) struct Modules {
     pub(in crate::vm) requests: HashMap<LoadToken, PendingRequest>,
     next_load: u64,
     next_token: u64,
+    /// The module that the Link or the Evaluate under way started from.  It leads to
+    /// every module that the walk visits.
+    pub(in crate::vm) walk: Option<ModuleId>,
+    /// How many pairs of a module and a name ResolveExport has looked at.
+    #[cfg(test)]
+    export_visits: usize,
     /// Mark bits for `records`, kept between collections.
     pub(in crate::vm) marks: Vec<u64>,
 }
 
 pub(crate) struct ModuleRecord {
-    status: Status,
+    pub(in crate::vm) status: Status,
     /// `[[RequestedModules]]`.  Shared, so that the loader can be given a request
     /// without a borrow of the VM.
     requests: Rc<[ModuleRequest]>,
@@ -85,15 +105,67 @@ pub(crate) struct ModuleRecord {
     pub(in crate::vm) loaded: Box<[Option<ModuleId>]>,
     /// Whether the owner has not released the record yet.
     pub(in crate::vm) held: bool,
+    /// Each name of the declarations below, which hold its index.
+    names: Box<[StringId]>,
+    slots: Box<[SlotDeclaration]>,
+    /// `[[ImportEntries]]`.
+    imports: Box<[ImportEntry]>,
+    /// `[[IndirectExportEntries]]`.
+    indirect_exports: Box<[IndirectExport]>,
+    /// `[[StarExportEntries]]`: the request of each.
+    stars: Box<[u32]>,
+    /// `[[LocalExportEntries]]` and `[[IndirectExportEntries]]`, by the export name.
+    exports: HashMap<StringId, ExportTarget>,
+    /// The answers that ResolveExport gave for this module.
+    resolved: HashMap<StringId, Resolution>,
+    /// `[[Environment]]`, empty until Link has made it.
+    pub(in crate::vm) environment: Option<ModuleEnvironment>,
+    /// Makes the function objects of the top-level function declarations.
+    instantiation: FuncId,
+    /// What the module evaluates.
+    body: FuncId,
+    /// The row of the module in the script table.
+    script: ScriptId,
+    /// `[[HasTLA]]`.
+    has_top_level_await: bool,
+    /// The promise of `[[TopLevelCapability]]`, once Evaluate has made it.
+    pub(in crate::vm) evaluation_promise: Option<ObjectId>,
 }
 
 impl ModuleRecord {
-    fn new(requests: Vec<ModuleRequest>) -> Self {
+    fn new(
+        declarations: ModuleDeclarations,
+        names: Box<[StringId]>,
+        (script, instantiation, body): (ScriptId, FuncId, FuncId),
+    ) -> Self {
+        let requests = declarations.requests;
+        let local = declarations.local_exports.iter();
+        let local = local.map(|export| (export.export_name, ExportTarget::Local(export.slot)));
+        let indirect = (0..).zip(&declarations.indirect_exports);
+        let indirect =
+            indirect.map(|(index, export)| (export.export_name, ExportTarget::Indirect(index)));
+        let exports = local
+            .chain(indirect)
+            .map(|(name, target)| (names[name as usize], target))
+            .collect();
         Self {
             status: Status::new(),
             loaded: vec![None; requests.len()].into(),
             requests: requests.into(),
             held: true,
+            names,
+            slots: declarations.slots.into(),
+            imports: declarations.imports.into(),
+            indirect_exports: declarations.indirect_exports.into(),
+            stars: declarations.star_exports.into(),
+            exports,
+            resolved: HashMap::new(),
+            environment: None,
+            instantiation,
+            body,
+            script,
+            has_top_level_await: declarations.has_top_level_await,
+            evaluation_promise: None,
         }
     }
 }
@@ -111,6 +183,19 @@ impl Modules {
     fn record_mut(&mut self, id: ModuleId) -> &mut ModuleRecord {
         self.records[id.0 as usize].as_deref_mut().expect(COLLECTED)
     }
+
+    /// ECMA-262 §16.2.1.9 GetImportedModule.
+    fn imported_module(&self, referrer: ModuleId, request: u32) -> Result<ModuleId, VmError> {
+        self.record(referrer).loaded[request as usize]
+            .ok_or_else(|| broken("a module is linked before its graph is loaded"))
+    }
+}
+
+/// The error for a state that an assertion of the specification excludes.
+#[cold]
+fn broken(assertion: &str) -> VmError {
+    debug_assert!(false, "{assertion}");
+    VmError::internal(assertion)
 }
 
 impl VmInner {
@@ -123,11 +208,34 @@ impl VmInner {
             Err(error) if error.is_resource_limit() => return Err(error),
             Err(error) => return Err(VmError::throw(self.vm_error_to_thrown(&error))),
         };
-        let records = &mut self.modules.records;
-        let id = ModuleId::after(records.len())?;
-        let record = ModuleRecord::new(code.declarations.requests);
-        records.push(Some(Box::new(record)));
+        let CompiledModule {
+            body,
+            instantiation,
+            source,
+            declarations,
+        } = code;
+        let names = self.intern_names(&declarations.names)?;
+        let id = ModuleId::after(self.modules.records.len())?;
+        let code = self.register_module_code(id, instantiation, body, source);
+        let record = ModuleRecord::new(declarations, names, code);
+        self.modules.records.push(Some(Box::new(record)));
         Ok(ParsedModule(id))
+    }
+
+    /// The names of a module as strings of the VM.  A full pool gives the empty
+    /// string for a name that it does not have, and two names would then be one.
+    fn intern_names(&mut self, names: &[Vec<u16>]) -> Result<Box<[StringId]>, VmError> {
+        let empty = self.well_known.empty;
+        names
+            .iter()
+            .map(|name| match self.strings.intern_utf16(name) {
+                id if id == empty && !name.is_empty() => Err(VmError::new(
+                    VmErrorKind::ResourceLimit,
+                    "there is no room for the names of the module",
+                )),
+                id => Ok(id),
+            })
+            .collect()
     }
 
     /// End the ownership of a record.

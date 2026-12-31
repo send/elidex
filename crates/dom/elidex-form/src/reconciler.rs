@@ -23,10 +23,10 @@
 use elidex_ecs::{CreationCause, EcsDom, ElementNameQuery, Entity, MutationEvent};
 
 use elidex_form_core::{
-    selectedness_attribute_changed, settle_created_selects, update_nearest_selects,
+    checked_attribute_changed, selectedness_attribute_changed, settle_created_selects,
+    uncheck_other_members, update_nearest_selects,
 };
 
-use crate::checkedness::{checked_attribute_changed, uncheck_other_members};
 use crate::value_mode::apply_type_change_value_migration;
 use crate::{create_form_control_state, parse_positive_with_fallback, sanitize_for_type_change};
 use crate::{FormControlKind, FormControlState};

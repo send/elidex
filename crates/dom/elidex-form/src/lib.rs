@@ -14,7 +14,6 @@
 //! radio / submit / select / fieldset push-propagation / value-mode
 //! migration) that need `&mut EcsDom` / `elidex-dom-api` / `elidex-script-session`.
 
-mod checkedness;
 mod clone;
 mod fieldset;
 pub mod focus_snapshot;
@@ -49,9 +48,8 @@ pub use elidex_form_core::{
     MAX_PATTERN_LENGTH,
 };
 
-pub use checkedness::{
-    click_dirties_checkedness, set_dirty_checkedness, set_indeterminateness, toggle_checkbox,
-    undo_checkbox_toggle, ReplacedCheckState,
+pub use elidex_form_core::{
+    click_dirties_checkedness, toggle_checkbox, undo_checkbox_toggle, ReplacedCheckState,
 };
 pub use elidex_form_core::{
     ensure_label_index, find_label_target, is_label, is_labelable_element, label_form_owner,

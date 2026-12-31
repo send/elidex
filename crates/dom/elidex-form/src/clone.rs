@@ -21,8 +21,8 @@
 use elidex_dom_api::ClonedFrom;
 use elidex_ecs::{CloneScope, EcsDom, Entity, TemplateContentsWalk};
 
-use crate::checkedness::write_checkedness;
 use crate::{create_form_control_state, FormControlKind, FormControlState};
+use elidex_form_core::write_checkedness;
 
 /// Run the form-control cloning steps over the fresh clone rooted at
 /// `clone_root` (WHATWG HTML §4.10.5 / §4.10.11). Called from the
