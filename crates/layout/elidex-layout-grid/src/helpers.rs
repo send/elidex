@@ -429,6 +429,28 @@ fn minimum_contribution_without_automatic_minimum(
 // Track definitions
 // ---------------------------------------------------------------------------
 
+/// CSS Grid 2 §7.2.1. Resolve each side independently, retaining the
+/// definite side of a mixed minmax(). The maximum behaves as max-content
+/// during intrinsic sizing (§12.5) and there is no stretch step.
+pub(crate) fn intrinsic_columns(mut defs: Vec<TrackSize>) -> Vec<TrackSize> {
+    for def in &mut defs {
+        match def {
+            TrackSize::Percentage(_) | TrackSize::Calc(_) => *def = TrackSize::Auto,
+            TrackSize::FitContent(cap) if cap.used_value(None).is_none() => *def = TrackSize::Auto,
+            TrackSize::MinMax(min, max) => {
+                if matches!(**min, TrackBreadth::Percentage(_) | TrackBreadth::Calc(_)) {
+                    **min = TrackBreadth::Auto;
+                }
+                if matches!(**max, TrackBreadth::Percentage(_) | TrackBreadth::Calc(_)) {
+                    **max = TrackBreadth::MaxContent;
+                }
+            }
+            _ => {}
+        }
+    }
+    defs
+}
+
 /// Convert percentage tracks to auto (CSS Grid §7.2.1).
 ///
 /// When the available size on an axis is indefinite, percentage-sized tracks
@@ -858,35 +880,29 @@ pub fn compute_grid_intrinsic(
         .unwrap_or(explicit_cols)
         .max(explicit_cols);
 
-    // Resolve column tracks using the track sizing algorithm.
-    // CSS Grid §7.2.1: in intrinsic sizing (available = 0), percentage tracks
-    // are treated as auto so they participate via content contributions.
+    // CSS Grid 2 §7.2.1. Neither intrinsic constraint supplies a percentage basis.
     let col_defs =
         build_track_definitions(&col_section.tracks, &style.grid_auto_columns, actual_cols);
-    let col_defs = percentage_tracks_to_auto(col_defs);
+    let col_defs = intrinsic_columns(col_defs);
     let collapsed =
         crate::collapsed_auto_fit_tracks(cols, col_repeat, gap, &items, true, actual_cols);
-    let columns = |available| {
+    let columns = |constraint| {
         track::resolve_tracks(&track::TrackInput {
             definitions: &col_defs,
             contributions: &col_contribs,
             collapsed: &collapsed,
-            available,
+            available: None,
             gap,
-            equal_shares: false,
+            constraint,
             stretch: false,
         })
     };
-    // Without space each column keeps its base size.
-    let mut smallest = columns(Some(0.0));
-    for track in &mut smallest {
-        track.size = track.base;
-    }
-    let min_content = track::total_track_size(&smallest, gap);
+    let min_content = track::total_track_size(&columns(track::Constraint::MinContent), gap);
     elidex_layout_block::IntrinsicSizes {
         min_content,
         // An indefinite space sizes the flexible tracks by their items (§12.7).
-        max_content: track::total_track_size(&columns(None), gap).max(min_content),
+        max_content: track::total_track_size(&columns(track::Constraint::MaxContent), gap)
+            .max(min_content),
     }
 }
 

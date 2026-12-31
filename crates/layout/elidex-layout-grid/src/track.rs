@@ -133,6 +133,16 @@ impl TrackContribution {
 // Track resolution
 // ---------------------------------------------------------------------------
 
+/// CSS Grid 2 §12.2. A min-content constraint has zero free space, but
+/// unlike a grid laid out at zero width it supplies no percentage basis.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Constraint {
+    Rows,
+    Columns,
+    MinContent,
+    MaxContent,
+}
+
 /// What the track sizing algorithm reads, for the columns or the rows of a grid.
 pub(crate) struct TrackInput<'a> {
     pub(crate) definitions: &'a [TrackSize],
@@ -144,10 +154,7 @@ pub(crate) struct TrackInput<'a> {
     /// The available grid space (CSS Grid 2 §12.2); `None` where it is indefinite.
     pub(crate) available: Option<f32>,
     pub(crate) gap: f32,
-    /// Whether tracks that are not flexible grow in a definite `available` as CSS Grid 2 §12.6
-    /// says. `false`, for the columns: each has its growth limit as its size
-    /// (#11-grid-maximize-tracks-takes-the-growth-limit).
-    pub(crate) equal_shares: bool,
+    pub(crate) constraint: Constraint,
     /// Whether the content distribution of the axis is `normal` or `stretch`: `auto` tracks then
     /// take the space that is left of a definite `available` (CSS Grid 2 §12.8).
     pub(crate) stretch: bool,
@@ -162,7 +169,7 @@ pub(crate) fn resolve_tracks(input: &TrackInput<'_>) -> Vec<ResolvedTrack> {
         collapsed,
         available,
         gap,
-        equal_shares,
+        constraint,
         stretch,
     } = input;
     debug_assert_eq!(definitions.len(), collapsed.len());
@@ -205,16 +212,24 @@ pub(crate) fn resolve_tracks(input: &TrackInput<'_>) -> Vec<ResolvedTrack> {
         }
     }
 
-    if equal_shares {
+    if constraint == Constraint::Rows {
         complete_spanned_bases(&mut tracks, &others);
     }
 
     // §12.5 step 4. Step 5 is not done for the flexible tracks: nothing reads their growth limits
     // after this.
-    fit_flexible_tracks(&mut tracks, &crossing, gap, available.is_some());
+    fit_flexible_tracks(&mut tracks, &crossing, gap, constraint, available);
+
+    // CSS Grid 2 §12.6–7. No free space and a zero flex fraction.
+    if constraint == Constraint::MinContent {
+        for track in &mut tracks {
+            track.size = track.base;
+        }
+        return tracks;
+    }
 
     // §12.6. In an indefinite space the free space is infinite.
-    let shared_space = available.filter(|_| equal_shares);
+    let shared_space = available.filter(|_| constraint == Constraint::Rows);
     if let Some(space) = shared_space {
         maximize_tracks(&mut tracks, space, gap);
     }
@@ -656,7 +671,7 @@ mod tests {
             collapsed: &vec![false; definitions.len()],
             available: Some(available),
             gap: 0.0,
-            equal_shares: false,
+            constraint: Constraint::Columns,
             stretch,
         })
     }

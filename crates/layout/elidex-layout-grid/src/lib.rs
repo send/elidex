@@ -357,7 +357,7 @@ pub fn layout_grid(
                     collapsed: &collapsed,
                     available: Some(container_inline_size),
                     gap: gap_col,
-                    equal_shares: false,
+                    constraint: crate::track::Constraint::Columns,
                     stretch: matches!(
                         style.justify_content,
                         JustifyContent::Normal | JustifyContent::Stretch
@@ -421,7 +421,7 @@ pub fn layout_grid(
                     collapsed: &collapsed,
                     available,
                     gap,
-                    equal_shares: true,
+                    constraint: crate::track::Constraint::Rows,
                     stretch: matches!(
                         style.align_content,
                         AlignContent::Normal | AlignContent::Stretch

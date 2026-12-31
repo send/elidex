@@ -34,7 +34,7 @@ fn sizes(
         collapsed,
         available: Some(available),
         gap: 0.0,
-        equal_shares: false,
+        constraint: crate::track::Constraint::Columns,
         stretch,
     })
     .iter()
@@ -126,7 +126,7 @@ fn flexible_tracks_take_the_space_of_collapsed_tracks() {
             collapsed: &collapsed,
             available: Some(300.0),
             gap: 10.0,
-            equal_shares: false,
+            constraint: crate::track::Constraint::Columns,
             stretch: false,
         });
         let sizes: Vec<_> = tracks.iter().map(|track| track.size).collect();
@@ -166,7 +166,7 @@ fn rows_with_gap(
         collapsed: &vec![false; definitions.len()],
         available,
         gap,
-        equal_shares: true,
+        constraint: crate::track::Constraint::Rows,
         stretch: true,
     })
     .iter()
@@ -429,5 +429,75 @@ fn huge_flex_factors_give_finite_rows() {
         assert_eq!(natural[..2], [20.0, 100.0], "{factor}");
         let sized = rows(&definitions, &items, Some(sum));
         assert!(sized.iter().sum::<f32>().is_finite(), "{factor}: {sized:?}");
+    }
+}
+
+/// CSS Grid 2 §7.2.1 and §12.5. A definite zero resolves percentages.
+#[test]
+fn intrinsic_columns_keep_the_definite_side_of_minmax() {
+    use crate::helpers::intrinsic_columns;
+    use crate::track::Constraint;
+    use TrackBreadth::{Auto, Length, MaxContent, Percentage};
+    let defs = vec![
+        minmax(Percentage(50.), Length(100.)),
+        minmax(Length(20.), Percentage(50.)),
+        minmax(Percentage(20.), Percentage(50.)),
+    ];
+    let normalized = intrinsic_columns(defs.clone());
+    assert_eq!(
+        normalized,
+        [
+            minmax(Auto, Length(100.)),
+            minmax(Length(20.), MaxContent),
+            minmax(Auto, MaxContent),
+        ]
+    );
+    let base = |definitions: &[TrackSize], constraint, available| {
+        resolve_tracks(&TrackInput {
+            definitions,
+            contributions: &[TrackContribution {
+                start: 0,
+                span: 1,
+                min_content: 80.,
+                max_content: 90.,
+                minimum: Some(0.),
+            }],
+            collapsed: &[false; 3],
+            available,
+            gap: 0.,
+            constraint,
+            stretch: false,
+        })[0]
+            .base
+    };
+    assert_eq!(base(&normalized, Constraint::MinContent, None), 80.);
+    assert_eq!(base(&defs, Constraint::Columns, Some(0.)), 0.);
+}
+
+/// CSS Grid 2 §12.5 step 4, before flexible expansion (§12.7).
+#[test]
+fn flexible_auto_minimum_distinguishes_both_intrinsic_constraints() {
+    use crate::track::Constraint;
+    for (constraint, available, expected) in [
+        (Constraint::Columns, Some(0.), 0.),
+        (Constraint::MinContent, None, 40.),
+        (Constraint::MaxContent, None, 100.),
+    ] {
+        let tracks = resolve_tracks(&TrackInput {
+            definitions: &[TrackSize::Fr(1.)],
+            contributions: &[TrackContribution {
+                start: 0,
+                span: 1,
+                min_content: 40.,
+                max_content: 100.,
+                minimum: Some(0.),
+            }],
+            collapsed: &[false],
+            available,
+            gap: 0.,
+            constraint,
+            stretch: false,
+        });
+        assert_eq!(tracks[0].base, expected);
     }
 }

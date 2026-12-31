@@ -3,7 +3,8 @@
 //! stretch `auto` tracks (§12.6 to §12.8).
 
 use crate::track::{
-    is_intrinsic_breadth, total_gutters, total_track_size, ResolvedTrack, TrackContribution,
+    is_intrinsic_breadth, total_gutters, total_track_size, Constraint, ResolvedTrack,
+    TrackContribution,
 };
 use elidex_plugin::TrackBreadth;
 
@@ -68,17 +69,19 @@ pub(crate) fn stretch_auto_tracks(tracks: &mut [ResolvedTrack], available: f32, 
 /// Grow the base sizes of the flexible tracks to hold the `items` that cross them (§12.5 step 4),
 /// in the order of the sub-steps of step 3.
 ///
-/// Under the constraint of an indefinite space the min-content contribution takes the place of
-/// the minimum contribution, and an `auto` minimum also takes the max-content contribution.
+/// Both intrinsic constraints use min-content in place of the minimum. Only
+/// max-content also grows an auto minimum by the max-content contribution.
 pub(crate) fn fit_flexible_tracks(
     tracks: &mut [ResolvedTrack],
     items: &[&TrackContribution],
     gap: f32,
-    definite: bool,
+    constraint: Constraint,
+    available: Option<f32>,
 ) {
     if items.is_empty() {
         return;
     }
+    let definite = available.is_some();
     grow_by_factors(tracks, items, gap, is_intrinsic_breadth, |item| {
         item.minimum
             .filter(|_| definite)
@@ -97,7 +100,10 @@ pub(crate) fn fit_flexible_tracks(
         gap,
         |min| match min {
             TrackBreadth::MaxContent => true,
-            TrackBreadth::Auto => !definite,
+            TrackBreadth::Auto => {
+                constraint == Constraint::MaxContent
+                    || (constraint == Constraint::Rows && !definite)
+            }
             _ => false,
         },
         |item| item.max_content,
