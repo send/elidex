@@ -133,7 +133,7 @@ pub(crate) struct ShadowHost {
 }
 
 impl ShadowHost {
-    pub(crate) fn shadow_root(&self) -> Entity {
+    pub(crate) fn shadow_root(self) -> Entity {
         self.shadow_root
     }
     #[cfg(any(test, feature = "fixtures"))]
