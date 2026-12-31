@@ -3,10 +3,10 @@
 //! Extracted from `dispatch.rs` to keep the main dispatch loop concise.
 //! Each method encapsulates the IC hit/miss logic for a single opcode.
 
-use super::coerce::FoundProperty;
 use super::frame::{FrameThisEnv, ThisEnvId};
 use super::global_env::{DeclarativeBinding, GlobalReference};
 use super::ic::{ICHolder, LayoutId, PropertyIC};
+use super::property_lookup::FoundProperty;
 use super::value::{
     FuncId, JsCalleeInfo, JsValue, ObjectId, ObjectKind, PropertyKey, PropertyStorage,
     PropertyValue, VmError,

@@ -3,12 +3,13 @@
 
 use std::sync::Arc;
 
-use super::coerce::{to_boolean, to_string, PropertyResult};
+use super::coerce::{to_boolean, to_string};
 use super::coerce_ops::{
     abstract_relational, op_bitwise, op_numeric_binary, to_numeric_operands, BitwiseOp,
     NumericBinaryOp, NumericOperands,
 };
 use super::frame::{HandlerEntry, Upvalue, UpvalueState};
+use super::property_lookup::PropertyResult;
 use super::script_table::ScriptId;
 use super::value::{
     ErrorClass, FrameCompletion, FuncId, JsValue, ObjectKind, PropertyKey, PropertyValue,

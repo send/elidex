@@ -354,11 +354,6 @@ impl VmInner {
         self.require_readable_base(obj, key)?;
         let key = self.element_key(key)?;
         if let JsValue::Object(id) = obj {
-            #[cfg(feature = "engine")]
-            if self.remote_window(id).is_some() {
-                let pk = self.to_property_key(key)?;
-                return self.get_property_value(id, pk);
-            }
             // A Number key on a TypedArray uses indexed access before ordinary
             // lookup. A valid index reads its element. An invalid index returns
             // undefined (§10.4.5.17 step 1), including NaN and fractions.
@@ -420,7 +415,7 @@ impl VmInner {
             }
 
             #[cfg(feature = "engine")]
-            if let Some(result) = self.try_host_property(id, key) {
+            if let Some(result) = super::virtual_own::get_element(self, id, key) {
                 return result;
             }
             // Symbol key -> direct property lookup.
@@ -675,6 +670,12 @@ impl VmInner {
             match super::array_index::lookup(self, proto, idx, key)? {
                 #[cfg(feature = "engine")]
                 super::array_index::Lookup::InvalidTypedIndex => return Ok(()),
+                #[cfg(feature = "engine")]
+                super::array_index::Lookup::Virtual { writable: false } => {
+                    return Err(self.read_only_index_error(idx));
+                }
+                #[cfg(feature = "engine")]
+                super::array_index::Lookup::Virtual { writable: true } => None,
                 other => other.property(),
             }
         };
@@ -687,11 +688,15 @@ impl VmInner {
                 return Ok(());
             }
             if !p.writable || matches!(p.slot, PropertyValue::Accessor { .. }) {
-                let key = PropertyKey::String(self.strings.intern(&idx.to_string()));
-                return Err(self.read_only_error(key));
+                return Err(self.read_only_index_error(idx));
             }
         }
         self.set_receiver_index(id, idx, val)
+    }
+
+    fn read_only_index_error(&mut self, idx: usize) -> VmError {
+        let key = PropertyKey::String(self.strings.intern(&idx.to_string()));
+        self.read_only_error(key)
     }
 
     /// ECMA-262 §10.4.5.18 TypedArraySetElement. Only non-numeric keys
