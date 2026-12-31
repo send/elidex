@@ -152,7 +152,7 @@ fn suffix_after_nested_new() {
     for (source, grouped) in [
         ("new new F().x", "new ((new F()).x)"),
         ("new new F().x()", "new ((new F()).x)()"),
-        ("new new F()[x](1)", "new ((new F())[x])(1)"),
+        ("new new F()[x](y)", "new ((new F())[x])(y)"),
         ("new new F()`t`()", "new ((new F())`t`)()"),
         ("new new new F().x().y()", "new ((new ((new F()).x)()).y)()"),
         ("new new.target.a()", "new (new.target.a)()"),
