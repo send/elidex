@@ -749,6 +749,8 @@ Element.prototype .removeAttribute W-C function "removeAttribute" absent
 Element.prototype .removeAttributeNode W-C function "removeAttributeNode" absent
 Element.prototype .replaceChildren W-C function "replaceChildren" absent
 Element.prototype .replaceWith W-C function "replaceWith" absent
+Element.prototype .scrollLeft aEC get "get scrollLeft" absent, set "set scrollLeft" absent
+Element.prototype .scrollTop aEC get "get scrollTop" absent, set "set scrollTop" absent
 Element.prototype .setAttribute W-C function "setAttribute" absent
 Element.prototype .setAttributeNode W-C function "setAttributeNode" absent
 Element.prototype .setAttributeNodeNS W-C function "setAttributeNodeNS" absent
