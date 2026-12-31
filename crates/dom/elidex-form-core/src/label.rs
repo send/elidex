@@ -378,14 +378,14 @@ mod tests {
     }
 
     #[test]
-    fn is_labelable_element_accepts_button_select_textarea() {
+    fn is_labelable_element_accepts_the_other_labelable_tags() {
         let mut dom = EcsDom::new();
-        let button = dom.create_element_ownerless_fixture("button", Attributes::default());
-        let select = dom.create_element_ownerless_fixture("select", Attributes::default());
-        let textarea = dom.create_element_ownerless_fixture("textarea", Attributes::default());
-        assert!(is_labelable_element(&dom, button));
-        assert!(is_labelable_element(&dom, select));
-        assert!(is_labelable_element(&dom, textarea));
+        for tag in [
+            "button", "meter", "output", "progress", "select", "textarea",
+        ] {
+            let element = dom.create_element_ownerless_fixture(tag, Attributes::default());
+            assert!(is_labelable_element(&dom, element), "{tag}");
+        }
     }
 
     #[test]

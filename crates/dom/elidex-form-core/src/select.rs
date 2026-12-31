@@ -268,9 +268,11 @@ mod tests {
         let (mut dom, root) = select(&[]);
         let host = add(&mut dom, root, "div");
         let shadow = dom.attach_shadow(host, ShadowRootMode::Open).unwrap();
-        add(&mut dom, shadow, "option");
+        let inside = add(&mut dom, shadow, "option");
         let slotted = add(&mut dom, host, "option");
         assert_eq!(list_of_options(&dom, root), [slotted]);
+        assert_eq!(find_option_select(&dom, slotted), Some(root));
+        assert_eq!(find_option_select(&dom, inside), None);
     }
 
     #[test]
