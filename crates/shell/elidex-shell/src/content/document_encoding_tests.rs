@@ -103,17 +103,22 @@ fn a_clone_keeps_the_encoding_and_a_document_from_a_string_has_utf_8() {
 fn the_resources_of_a_page_take_its_encoding() {
     const HTML: &str = "<!doctype html>\
         <link rel=stylesheet href='c1?あ'><script src='s1?あ'></script>\
+        <script async src='a1?あ'></script>\
         <base href='/b/'>\
         <link rel=stylesheet href='c2?あ'><script src='s2?あ'></script>\
+        <script async src='a2?あ'></script>\
         <body><img src='i?あ'><iframe src='f?あ'></iframe>";
     in_each_encoding(HTML, |mut state, network, query| {
         settle(&mut state);
         let requests = sent_requests(network);
-        for path in ["dir/c1", "dir/s1", "b/c2", "b/s2", "b/i", "b/f"] {
+        let paths = [
+            "dir/c1", "dir/s1", "dir/a1", "b/c2", "b/s2", "b/a2", "b/i", "b/f",
+        ];
+        for path in paths {
             let expected = format!("GET https://example.com/{path}?{query}");
             assert!(requests.contains(&expected), "{expected}: {requests:?}");
         }
-        assert_eq!(requests.len(), 7, "{requests:?}");
+        assert_eq!(requests.len(), 1 + paths.len(), "{requests:?}");
     });
 }
 
