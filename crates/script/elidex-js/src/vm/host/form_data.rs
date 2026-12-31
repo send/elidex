@@ -46,6 +46,8 @@
 
 #![cfg(feature = "engine")]
 
+use elidex_ecs::DocumentEncoding;
+
 use super::super::shape::{self, PropertyAttrs};
 use super::super::value::{
     JsValue, NativeContext, Object, ObjectId, ObjectKind, PropertyKey, PropertyStorage,
@@ -239,7 +241,7 @@ pub(super) fn populate_form_data_from_form(
     // intern its `name` / `value` strings under a mutable vm borrow.
     let raw_entries = {
         let dom = ctx.host().dom();
-        elidex_form::collect_form_data(dom, form_entity)
+        elidex_form::collect_entry_list(dom, form_entity, None, DocumentEncoding::default())
     };
     let fd_entries: Vec<FormDataEntry> = raw_entries
         .into_iter()

@@ -61,7 +61,7 @@ pub use elidex_form_core::{
     find_option_select, is_selected, option_text, option_value_string, selected_option,
     with_option_label, OptionLabel,
 };
-pub use entry_list::{collect_form_data, FormDataEntry};
+pub use entry_list::{collect_entry_list, EntryValue, FormDataEntry};
 pub use fieldset::propagate_fieldset_disabled;
 pub use focus_snapshot::{record_focus_snapshot, take_change_on_blur, FocusValueSnapshot};
 pub use inert_document::parse_into_inert_document;
@@ -76,8 +76,8 @@ pub use select::{
 };
 pub use sizing::{form_intrinsic_size, intrinsic_size_of_state};
 pub use submit::{
-    build_form_submission, encode_form_urlencoded, find_dialog_ancestor, is_form_owner,
-    read_form_attrs, reset_form, FormAttrs, FormSubmission,
+    build_form_submission, check_submitter, encode_form_urlencoded, find_dialog_ancestor,
+    read_form_attrs, reset_form, FormAttrs, FormSubmission, SubmitterError,
 };
 pub use user_edit::{apply_user_edit, UserEdit};
 pub use validation::static_validation_failures;

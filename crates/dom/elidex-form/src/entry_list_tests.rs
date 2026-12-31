@@ -1,6 +1,8 @@
 //! The entries of the controls that a form owns (HTML §4.10.22.4).
 
 use super::*;
+use crate::test_support::{entry_list, sent, submission};
+use crate::{create_form_control_state, encode_form_urlencoded, FormSubmission};
 use elidex_ecs::{Attributes, EcsDom};
 
 fn make_form_with_input(dom: &mut EcsDom, name: &str, value: &str) -> (Entity, Entity) {
@@ -16,19 +18,19 @@ fn make_form_with_input(dom: &mut EcsDom, name: &str, value: &str) -> (Entity, E
 }
 
 #[test]
-fn collect_form_data_basic() {
+fn entry_list_basic() {
     let mut dom = EcsDom::new();
     let (form, _) = make_form_with_input(&mut dom, "q", "hello");
-    let data = collect_form_data(&dom, form);
+    let data = entry_list(&dom, form, None);
     // This text input has no dirname. HTML §4.10.22.4 step 5.11 would
     // require a second entry immediately after q for a nonempty dirname.
     assert_eq!(data.len(), 1);
     assert_eq!(data[0].name, "q");
-    assert_eq!(data[0].value, "hello");
+    assert_eq!(data[0].value.to_scalar(), "hello");
 }
 
 #[test]
-fn collect_form_data_file_does_not_submit_value_attribute() {
+fn entry_list_file_does_not_submit_value_attribute() {
     let mut dom = EcsDom::new();
     let form = dom.create_element_ownerless_fixture("form", Attributes::default());
     let mut attrs = Attributes::default();
@@ -41,21 +43,24 @@ fn collect_form_data_file_does_not_submit_value_attribute() {
     let _ = dom.world_mut().insert_one(input, fcs);
     let _ = dom.append_child(form, input);
 
-    let data = collect_form_data(&dom, form);
-    assert_eq!(
-        data.len(),
-        1,
-        "file control still produces an (empty-file) entry"
-    );
+    // One entry, with the file of step 5.8.1 and not the `value` attribute.
+    let data = entry_list(&dom, form, None);
+    assert_eq!(data.len(), 1);
     assert_eq!(data[0].name, "f");
     assert_eq!(
-        data[0].value, "",
-        "file submission is the empty selected-files list, not the stale `value` attribute"
+        data[0].value,
+        EntryValue::File {
+            name: String::new(),
+            mime_type: "application/octet-stream".to_string(),
+            bytes: [].into(),
+        }
     );
+    // The urlencoded serializer writes the name of the file.
+    assert_eq!(encode_form_urlencoded(&data), "f=");
 }
 
 #[test]
-fn collect_form_data_skips_disabled() {
+fn entry_list_skips_disabled() {
     // This direct child exercises only the disabled condition in HTML
     // §4.10.22.4 step 5.1.
     let mut dom = EcsDom::new();
@@ -67,12 +72,12 @@ fn collect_form_data_skips_disabled() {
     let fcs = FormControlState::from_element("input", &attrs).unwrap();
     let _ = dom.world_mut().insert_one(input, fcs);
     let _ = dom.append_child(form, input);
-    let data = collect_form_data(&dom, form);
+    let data = entry_list(&dom, form, None);
     assert!(data.is_empty());
 }
 
 #[test]
-fn collect_form_data_skips_unnamed() {
+fn entry_list_skips_unnamed() {
     let mut dom = EcsDom::new();
     let form = dom.create_element_ownerless_fixture("form", Attributes::default());
     let attrs = Attributes::default();
@@ -80,7 +85,7 @@ fn collect_form_data_skips_unnamed() {
     let fcs = FormControlState::from_element("input", &attrs).unwrap();
     let _ = dom.world_mut().insert_one(input, fcs);
     let _ = dom.append_child(form, input);
-    let data = collect_form_data(&dom, form);
+    let data = entry_list(&dom, form, None);
     assert!(data.is_empty());
 }
 
@@ -97,15 +102,15 @@ fn checkbox_only_submitted_when_checked() {
     let _ = dom.append_child(form, cb);
 
     // Unchecked — not submitted.
-    assert!(collect_form_data(&dom, form).is_empty());
+    assert!(entry_list(&dom, form, None).is_empty());
 
     // Check it.
     if let Ok(mut fcs) = dom.world_mut().get::<&mut FormControlState>(cb) {
         fcs.checked = true;
     }
-    let data = collect_form_data(&dom, form);
+    let data = entry_list(&dom, form, None);
     assert_eq!(data.len(), 1);
-    assert_eq!(data[0].value, "on");
+    assert_eq!(data[0].value.to_scalar(), "on");
 }
 
 #[test]
@@ -132,10 +137,11 @@ fn checkbox_submits_value_content_attribute_not_stale_live_value() {
     let _ = dom.world_mut().insert_one(cb, fcs);
     let _ = dom.append_child(form, cb);
 
-    let data = collect_form_data(&dom, form);
+    let data = entry_list(&dom, form, None);
     assert_eq!(data.len(), 1);
     assert_eq!(
-        data[0].value, "secret",
+        data[0].value.to_scalar(),
+        "secret",
         "checkbox submits the `value` content attribute, not the stale live value"
     );
 }
@@ -157,10 +163,11 @@ fn checkbox_present_empty_value_attribute_submits_empty_not_on() {
     let _ = dom.world_mut().insert_one(cb, fcs);
     let _ = dom.append_child(form, cb);
 
-    let data = collect_form_data(&dom, form);
+    let data = entry_list(&dom, form, None);
     assert_eq!(data.len(), 1);
     assert_eq!(
-        data[0].value, "",
+        data[0].value.to_scalar(),
+        "",
         "a present-but-empty value attribute submits empty, not 'on'"
     );
 }
@@ -178,9 +185,9 @@ fn radio_submitted_when_checked() {
     fcs.checked = true;
     let _ = dom.world_mut().insert_one(r, fcs);
     let _ = dom.append_child(form, r);
-    let data = collect_form_data(&dom, form);
+    let data = entry_list(&dom, form, None);
     assert_eq!(data.len(), 1);
-    assert_eq!(data[0].value, "red");
+    assert_eq!(data[0].value.to_scalar(), "red");
 }
 
 #[test]
@@ -194,7 +201,7 @@ fn buttons_not_submitted() {
     let fcs = FormControlState::from_element("input", &attrs).unwrap();
     let _ = dom.world_mut().insert_one(btn, fcs);
     let _ = dom.append_child(form, btn);
-    let data = collect_form_data(&dom, form);
+    let data = entry_list(&dom, form, None);
     assert!(data.is_empty());
 }
 
@@ -210,9 +217,9 @@ fn password_submitted() {
     let fcs = FormControlState::from_element("input", &attrs).unwrap();
     let _ = dom.world_mut().insert_one(input, fcs);
     let _ = dom.append_child(form, input);
-    let data = collect_form_data(&dom, form);
+    let data = entry_list(&dom, form, None);
     assert_eq!(data.len(), 1);
-    assert_eq!(data[0].value, "secret");
+    assert_eq!(data[0].value.to_scalar(), "secret");
 }
 
 #[test]
@@ -227,10 +234,10 @@ fn hidden_input_is_submittable() {
     let fcs = FormControlState::from_element("input", &attrs).unwrap();
     let _ = dom.world_mut().insert_one(input, fcs);
     let _ = dom.append_child(form, input);
-    let data = collect_form_data(&dom, form);
+    let data = entry_list(&dom, form, None);
     assert_eq!(data.len(), 1);
     assert_eq!(data[0].name, "csrf");
-    assert_eq!(data[0].value, "token123");
+    assert_eq!(data[0].value.to_scalar(), "token123");
 }
 
 #[test]
@@ -266,11 +273,11 @@ fn a_select_has_an_entry_for_each_selected_enabled_option() {
         dom.set_attribute(select, "name", "s");
         assert!(crate::create_form_control_state(&mut dom, select));
         elidex_form_core::settle_created_selects(&mut dom, form);
-        let values: Vec<_> = collect_form_data(&dom, form)
+        let values: Vec<_> = entry_list(&dom, form, None)
             .iter()
             .map(|entry| {
                 let owned = |text: &elidex_plugin::DomString| text.to_scalar().into_owned();
-                (owned(&entry.name), owned(&entry.value))
+                (owned(&entry.name), entry.value.to_scalar().into_owned())
             })
             .collect();
         let expected: Vec<_> = expected
@@ -279,4 +286,144 @@ fn a_select_has_an_entry_for_each_selected_enabled_option() {
             .collect();
         assert_eq!(values, expected, "{attributes:?} {options:?}");
     }
+}
+
+/// A `tag` element in `parent`, with the state that an element of a document has.
+fn element(dom: &mut EcsDom, parent: Entity, tag: &str, attrs: &[(&str, &str)]) -> Entity {
+    let mut attributes = Attributes::default();
+    for (name, value) in attrs {
+        attributes.set(*name, *value);
+    }
+    let entity = dom.create_element_ownerless_fixture(tag, attributes);
+    assert!(dom.append_child(parent, entity));
+    let _ = create_form_control_state(dom, entity);
+    entity
+}
+
+/// A document with an empty form.
+fn page() -> (EcsDom, Entity, Entity) {
+    let mut dom = EcsDom::new();
+    let doc = dom.create_document_root();
+    let form = element(&mut dom, doc, "form", &[("id", "f")]);
+    (dom, doc, form)
+}
+
+/// HTML §4.10.22.4 step 5.9 is for a hidden field with that name only; the name of
+/// the entry is that of the field.
+#[test]
+fn a_hidden_charset_field_names_the_encoding() {
+    for (kind, name, expected) in [
+        ("hidden", "_charset_", "UTF-8"),
+        ("hidden", "_ChArSeT_", "UTF-8"),
+        ("hidden", "a", "x"),
+        ("text", "_charset_", "x"),
+    ] {
+        let (mut dom, _, form) = page();
+        element(
+            &mut dom,
+            form,
+            "input",
+            &[("type", kind), ("name", name), ("value", "x")],
+        );
+        assert_eq!(
+            sent(&dom, form, None),
+            [format!("{name}={expected}")],
+            "{kind} {name}"
+        );
+    }
+}
+
+#[test]
+fn a_hidden_charset_field_gets_the_name_of_the_given_encoding() {
+    let (mut dom, _, form) = page();
+    element(
+        &mut dom,
+        form,
+        "input",
+        &[("type", "hidden"), ("name", "_ChArSeT_"), ("value", "x")],
+    );
+    let encoding = DocumentEncoding::from_label("windows-1252").unwrap();
+    let entries = collect_entry_list(&dom, form, None, encoding);
+    assert_eq!(entries[0].value.to_scalar(), "windows-1252");
+}
+
+/// Step 5.1 leaves out each button but the submitter, which has its entry at its
+/// place in the tree.
+#[test]
+fn the_submitter_is_the_only_button_with_an_entry() {
+    let (mut dom, _, form) = page();
+    element(&mut dom, form, "input", &[("name", "a"), ("value", "1")]);
+    let first = element(&mut dom, form, "button", &[("name", "s"), ("value", "go")]);
+    element(&mut dom, form, "button", &[("name", "t"), ("value", "no")]);
+    element(&mut dom, form, "input", &[("type", "reset"), ("name", "r")]);
+    element(
+        &mut dom,
+        form,
+        "input",
+        &[("type", "button"), ("name", "u")],
+    );
+    element(&mut dom, form, "input", &[("name", "b"), ("value", "2")]);
+    assert_eq!(sent(&dom, form, Some(first)), ["a=1", "s=go", "b=2"]);
+    assert_eq!(sent(&dom, form, None), ["a=1", "b=2"]);
+}
+
+/// Step 5.10 sends the value of the element, which is not the label of a button.
+#[test]
+fn the_value_of_a_submitter_is_not_its_label() {
+    for tag in ["button", "input"] {
+        let (mut dom, _, form) = page();
+        let button = element(&mut dom, form, tag, &[("type", "submit"), ("name", "s")]);
+        assert_eq!(sent(&dom, form, Some(button)), ["s="], "{tag}");
+        assert!(dom.set_attribute(button, "value", "v").did_set);
+        if tag == "button" {
+            assert_eq!(sent(&dom, form, Some(button)), ["s=v"]);
+        }
+    }
+}
+
+#[test]
+fn a_disabled_submitter_has_no_entry_in_a_navigation() {
+    for (disabled, expected) in [(true, &["a"][..]), (false, &["a", "s"])] {
+        let (mut dom, _, form) = page();
+        element(&mut dom, form, "input", &[("name", "a"), ("value", "1")]);
+        let attrs = [("name", "s"), ("value", "go"), ("disabled", "")];
+        let button = element(
+            &mut dom,
+            form,
+            "button",
+            &attrs[..if disabled { 3 } else { 2 }],
+        );
+        let Some(FormSubmission::Navigate { data, .. }) = submission(&dom, form, Some(button))
+        else {
+            panic!("a navigation");
+        };
+        let names: Vec<_> = data.iter().map(|e| e.name.to_scalar()).collect();
+        assert_eq!(names, expected, "{disabled}");
+    }
+}
+
+/// A `datalist` anywhere above a field leaves it out, also the submitter and also a
+/// field outside of the form. A `list` attribute is no ancestor.
+#[test]
+fn a_field_in_a_datalist_has_no_entry() {
+    let (mut dom, doc, form) = page();
+    let list = element(&mut dom, form, "datalist", &[("id", "dl")]);
+    element(&mut dom, list, "input", &[("name", "a"), ("value", "1")]);
+    let div = element(&mut dom, list, "div", &[]);
+    element(&mut dom, div, "input", &[("name", "b"), ("value", "1")]);
+    let outside = element(&mut dom, doc, "datalist", &[]);
+    element(
+        &mut dom,
+        outside,
+        "input",
+        &[("form", "f"), ("name", "c"), ("value", "1")],
+    );
+    let button = element(&mut dom, list, "button", &[("name", "d")]);
+    element(
+        &mut dom,
+        form,
+        "input",
+        &[("name", "e"), ("value", "1"), ("list", "dl")],
+    );
+    assert_eq!(sent(&dom, form, Some(button)), ["e=1"]);
 }

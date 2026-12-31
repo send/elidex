@@ -6,9 +6,9 @@ use elidex_ecs::{
 
 use elidex_script_session::{apply_replace_all_checked, MutationRecord};
 
-use crate::entry_list::{collect_form_data, is_barred_from_entry_list, FormDataEntry};
+use crate::entry_list::FormDataEntry;
 use crate::{
-    form_owned_controls, is_resettable, is_submit_button, FormControlKind, FormControlState,
+    form_owned_controls, is_resettable, is_submit_button, resolve_form_owner, FormControlState,
 };
 use elidex_form_core::reset_checkedness;
 
@@ -29,7 +29,7 @@ pub enum FormSubmission {
         method: String,
         /// The encoding type (e.g. "application/x-www-form-urlencoded").
         enctype: String,
-        /// The collected form data entries.
+        /// The entry list.
         data: Vec<FormDataEntry>,
     },
     /// Step 11 — `method=dialog`: close the form's nearest ancestor
@@ -130,32 +130,29 @@ pub fn read_form_attrs(dom: &EcsDom, form_entity: Entity) -> FormAttrs {
         )
 }
 
-/// Run the method-dispatch portion of the form submission algorithm
-/// (WHATWG HTML §4.10.22.3 steps 10-11) for `form_entity` submitted by
-/// the optional `submitter`.
+/// Run steps 10 onwards of the form submission algorithm (WHATWG HTML §4.10.22.3)
+/// for `form_entity` submitted by the optional `submitter`, with the entry list of
+/// step 7 ([`crate::collect_entry_list`]).
 ///
 /// Resolves the submitter's **effective method** (§attr-fs-method: the
 /// submit button's `formmethod` if present — invalid → GET — otherwise
 /// the form's `method`) and branches:
 /// - `method=dialog` (step 11): returns [`FormSubmission::Dialog`] with
 ///   the nearest ancestor `<dialog>` and the submit button's optional
-///   value as the result. **Returns `None`** when the form has no
-///   ancestor `<dialog>` (step 11.1 silent return — the sole `None`).
+///   value as the result; the entries are not used. **Returns `None`** when
+///   the form has no ancestor `<dialog>` (step 11.1 silent return — the sole
+///   `None`).
 /// - otherwise (steps 12+): returns [`FormSubmission::Navigate`] with the
-///   collected entry list, the action (§attr-fs-action: a submit button's
+///   entry list, the action (§attr-fs-action: a submit button's
 ///   `formaction` if it has one, even an empty one, else the form's `action`)
 ///   and the normalized method. An empty action names the document's URL
 ///   (step 13), which the caller supplies.
-///
-/// HTML §4.10.22.3 step 7 passes the submitter to entry-list construction.
-/// Section 4.10.22.4 step 5.1 skips buttons other than the submitter.
-/// This navigation path appends the named submit button separately, if it
-/// passes the disabledness and datalist ancestor checks of that step.
 #[must_use]
 pub fn build_form_submission(
     dom: &EcsDom,
     form_entity: Entity,
     submitter: Option<Entity>,
+    entries: Vec<FormDataEntry>,
 ) -> Option<FormSubmission> {
     let attrs = read_form_attrs(dom, form_entity);
     let method = resolve_effective_method(dom, &attrs.method, submitter);
@@ -172,30 +169,6 @@ pub fn build_form_submission(
         return Some(FormSubmission::Dialog { subject, result });
     }
 
-    let mut data = collect_form_data(dom, form_entity);
-    if let Some(submitter_entity) = submitter.filter(|&s| !is_barred_from_entry_list(dom, s)) {
-        if let Ok(fcs) = dom.world().get::<&FormControlState>(submitter_entity) {
-            if fcs.kind == FormControlKind::SubmitButton && !fcs.name.is_empty() {
-                // A submit button submits its OPTIONAL VALUE — the `value`
-                // content attribute's value, or empty when absent (HTML
-                // §4.10.5.1.18: "The element's optional value is the value of
-                // the element's value attribute, if there is one; otherwise
-                // null"). The implementation-defined display label is independent
-                // of the submitted value.
-                let value = dom
-                    .get_attribute(submitter_entity, "value")
-                    .unwrap_or_default();
-                data.push(FormDataEntry {
-                    name: fcs.name.clone(),
-                    value,
-                });
-                // For an input submitter with a nonempty dirname, this
-                // separate append also misses the direction entry (HTML
-                // §4.10.22.4 step 5.11, #11-form-entry-dirname).
-            }
-        }
-    }
-
     // §4.10.22.3 step 12.
     let action = submit_button_attr(dom, submitter, "formaction")
         .map_or(attrs.action, |v| v.to_scalar().into_owned());
@@ -204,7 +177,7 @@ pub fn build_form_submission(
         action,
         method: method.to_string(),
         enctype: attrs.enctype,
-        data,
+        data: entries,
     })
 }
 
@@ -263,13 +236,34 @@ pub fn find_dialog_ancestor(dom: &EcsDom, entity: Entity) -> Option<Entity> {
     None
 }
 
-/// WHATWG HTML §4.10.3 The form element, `requestSubmit(submitter?)` step 1.2:
-/// the submitter's form owner ([`crate::resolve_form_owner`]) must be `form`.
+/// Why an element cannot be the submitter of a form.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SubmitterError {
+    /// The element is not a submit button.
+    NotSubmitButton,
+    /// The form owner of the element is not the form.
+    NotOwnedByForm,
+}
+
+/// The checks of a submitter that a script names (XHR §4 `FormData` constructor step
+/// 1.1.1 and HTML §4.10.3 `requestSubmit` step 1), in their order. A disabled submit
+/// button passes them.
 ///
-/// Caller maps `false` to `NotFoundError` `DOMException` per spec.
-#[must_use]
-pub fn is_form_owner(dom: &EcsDom, submitter: Entity, form: Entity) -> bool {
-    crate::resolve_form_owner(dom, submitter) == Some(form)
+/// # Errors
+///
+/// The first check that `submitter` fails.
+pub fn check_submitter(
+    dom: &EcsDom,
+    form: Entity,
+    submitter: Entity,
+) -> Result<(), SubmitterError> {
+    if !is_submit_button(dom, submitter) {
+        Err(SubmitterError::NotSubmitButton)
+    } else if resolve_form_owner(dom, submitter) != Some(form) {
+        Err(SubmitterError::NotOwnedByForm)
+    } else {
+        Ok(())
+    }
 }
 
 /// HTML §4.10.23 step 2: invoke the reset algorithm of each resettable element

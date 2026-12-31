@@ -4,9 +4,8 @@
 use elidex_ecs::{Attributes, EcsDom, Entity};
 
 use super::resettable_controls;
-use crate::{
-    collect_form_data, create_form_control_state, form_owned_controls, reset_form, FormControlState,
-};
+use crate::test_support::sent;
+use crate::{create_form_control_state, form_owned_controls, reset_form, FormControlState};
 
 fn element(dom: &mut EcsDom, parent: Entity, tag: &str, attrs: &[(&str, &str)]) -> Entity {
     let entity = bare_element(dom, parent, tag, attrs);
@@ -25,13 +24,6 @@ fn bare_element(dom: &mut EcsDom, parent: Entity, tag: &str, attrs: &[(&str, &st
     entity
 }
 
-fn sent(dom: &EcsDom, form: Entity) -> Vec<String> {
-    collect_form_data(dom, form)
-        .iter()
-        .map(|entry| format!("{}={}", entry.name.to_scalar(), entry.value.to_scalar()))
-        .collect()
-}
-
 #[test]
 fn the_entries_are_in_tree_order_also_of_controls_outside_of_the_form() {
     let mut dom = EcsDom::new();
@@ -41,7 +33,7 @@ fn the_entries_are_in_tree_order_also_of_controls_outside_of_the_form() {
     let form = element(&mut dom, doc, "form", &[("id", "f")]);
     element(&mut dom, form, "input", &control("b", "2"));
     element(&mut dom, doc, "input", &control("c", "3"));
-    assert_eq!(sent(&dom, form), ["a=1", "b=2", "c=3"]);
+    assert_eq!(sent(&dom, form, None), ["a=1", "b=2", "c=3"]);
 }
 
 #[test]
@@ -53,7 +45,7 @@ fn a_control_far_below_the_form_has_an_entry() {
         parent = bare_element(&mut dom, parent, "div", &[]);
     }
     element(&mut dom, parent, "input", &[("name", "a"), ("value", "1")]);
-    assert_eq!(sent(&dom, form), ["a=1"]);
+    assert_eq!(sent(&dom, form, None), ["a=1"]);
 }
 
 /// An `input` is resettable in each of its states, a `button` in none.

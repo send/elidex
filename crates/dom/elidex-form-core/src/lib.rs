@@ -238,10 +238,8 @@ impl FormControlKind {
         )
     }
 
-    /// Filter shared by entry construction and constraint validation.
-    /// HTML §4.10.2 includes button and input elements in the submittable
-    /// category. Excluding all button kinds here also drops submit buttons
-    /// from validation (#11-constraint-validation-candidate-coverage).
+    /// Whether a control of this kind is a submittable element (HTML §4.10.2),
+    /// buttons included. Entry construction and constraint validation start from it.
     #[must_use]
     pub fn is_submittable(self) -> bool {
         matches!(
@@ -266,6 +264,9 @@ impl FormControlKind {
                 | Self::Month
                 | Self::File
                 | Self::Hidden
+                | Self::SubmitButton
+                | Self::ResetButton
+                | Self::Button
         )
     }
 

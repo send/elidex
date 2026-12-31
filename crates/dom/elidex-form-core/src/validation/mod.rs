@@ -25,6 +25,15 @@ pub fn is_constraint_validation_candidate(
     if !state.kind.is_submittable() {
         return false;
     }
+    // No button is a candidate. HTML §§4.10.5.1.20, 4.10.5.1.21 and 4.10.6 bar the
+    // ones that do not submit; the submit buttons are left out with them
+    // (`#11-constraint-validation-candidate-coverage`).
+    if matches!(
+        state.kind,
+        FormControlKind::SubmitButton | FormControlKind::ResetButton | FormControlKind::Button
+    ) {
+        return false;
+    }
     if matches!(state.kind, FormControlKind::Hidden) {
         return false;
     }

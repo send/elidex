@@ -1,6 +1,6 @@
 //! Form control interaction: checkbox toggle, label click, and event dispatch.
 
-use elidex_ecs::{ElementNameQuery, Entity};
+use elidex_ecs::{DocumentEncoding, ElementNameQuery, Entity};
 use elidex_navigation::DrainCoordinator;
 use elidex_plugin::{EventPayload, MouseEventInit};
 use elidex_script_session::{DispatchEvent, HostDriver, NavigationType};
@@ -128,13 +128,21 @@ pub(super) fn handle_form_submit(state: &mut ContentState, target: Entity) {
         return;
     }
 
+    // §4.10.22.3 step 7. The entries are sent as UTF-8, so `_charset_` names it.
+    let entries = elidex_form::collect_entry_list(
+        &state.pipeline.dom,
+        form_entity,
+        Some(target),
+        DocumentEncoding::default(),
+    );
+
     // §4.10.22.3 steps 10-11: resolve the submitter's effective method and
     // branch. The submitter `formmethod`/`formaction` override + nearest-
     // ancestor-dialog resolution live in the engine-independent
     // `build_form_submission`. `None` = method=dialog with no ancestor
     // `<dialog>` (step 11.1 silent return).
     let Some(submission) =
-        elidex_form::build_form_submission(&state.pipeline.dom, form_entity, Some(target))
+        elidex_form::build_form_submission(&state.pipeline.dom, form_entity, Some(target), entries)
     else {
         return;
     };

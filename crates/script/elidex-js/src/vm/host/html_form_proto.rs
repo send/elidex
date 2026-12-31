@@ -531,7 +531,7 @@ fn native_form_request_submit(
                      The specified element is not a submit button.",
                 ));
             }
-            if !elidex_form::is_form_owner(ctx.host().dom(), entity, form_entity) {
+            if elidex_form::resolve_form_owner(ctx.host().dom(), entity) != Some(form_entity) {
                 return Err(VmError::dom_exception(
                     ctx.vm.well_known.dom_exc_not_found_error,
                     "Failed to execute 'requestSubmit' on 'HTMLFormElement': \
