@@ -631,9 +631,9 @@ impl FormControlState {
     /// the IDL boundary), so code-unit-correct clamping is the deferred
     /// `#11-selection-offset-utf16-units` migration, not a per-call-site fix.
     pub fn settle_value(&mut self) {
-        let before = self.value.clone();
+        let edited = self.user_edited.then(|| self.value.clone());
         sanitize::sanitize_value(self);
-        self.user_edited &= self.value == before;
+        self.user_edited = edited.is_some_and(|value| value == self.value);
         self.update_char_count();
         self.cursor_pos = util::snap_to_char_boundary(&self.value(), self.cursor_pos);
         self.selection_start = util::snap_to_char_boundary(&self.value(), self.selection_start);
@@ -751,6 +751,7 @@ impl FormControlState {
     /// filename mode): set the live value to the empty string.  **No
     /// sanitize here** — step 6 settles under the new kind.
     pub fn clear_value_for_type_change(&mut self) {
+        self.user_edited = false;
         self.value = elidex_plugin::DomString::default();
         self.update_char_count();
     }

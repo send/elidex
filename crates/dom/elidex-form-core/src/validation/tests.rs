@@ -176,36 +176,24 @@ fn validity_state_too_short() {
     assert!(!v.is_valid());
 }
 
-#[test]
-fn minlength_violation() {
+/// The value that a user edit left in an input with one length limit.
+fn edited(attr: &str, limit: &str, value: &str) -> ValidityState {
     let mut attrs = Attributes::default();
-    attrs.set("minlength", "5");
-    attrs.set("value", "abc");
+    attrs.set(attr, limit);
     let mut state = FormControlState::from_element("input", &attrs).unwrap();
+    state.set_value(value.to_string());
     state.user_edited = true;
-    let v = validate_detached(&state);
-    assert!(v.too_short);
+    validate_detached(&state)
 }
 
 #[test]
-fn minlength_empty_skipped() {
-    // minlength is not checked on empty values (that's required's job).
-    let mut attrs = Attributes::default();
-    attrs.set("minlength", "5");
-    let state = FormControlState::from_element("input", &attrs).unwrap();
-    let v = validate_detached(&state);
-    assert!(!v.too_short);
-}
-
-#[test]
-fn maxlength_violation() {
-    let mut attrs = Attributes::default();
-    attrs.set("maxlength", "3");
-    attrs.set("value", "hello");
-    let mut state = FormControlState::from_element("input", &attrs).unwrap();
-    state.user_edited = true;
-    let v = validate_detached(&state);
-    assert!(v.too_long);
+fn a_length_limit_checks_the_value_of_a_user_edit() {
+    assert!(edited("minlength", "5", "abc").too_short);
+    assert!(!edited("minlength", "3", "abc").too_short);
+    assert!(edited("maxlength", "3", "hello").too_long);
+    assert!(!edited("maxlength", "5", "hello").too_long);
+    // An empty value is not too short: `required` asks for one.
+    assert!(!edited("minlength", "5", "").too_short);
 }
 
 #[test]
@@ -338,9 +326,14 @@ fn length_of_a_value_that_no_user_edit_changed_is_not_checked() {
             state.set_range_text(&"X".into(), Some(0), Some(1)).unwrap();
             assert!(!length_error(&state), "{tag} {attr}: setRangeText");
 
-            state.user_edited = true;
-            state.reset_value();
-            assert!(!state.user_edited, "{tag} {attr}: reset");
+            for end in [
+                FormControlState::reset_value,
+                FormControlState::clear_value_for_type_change,
+            ] {
+                state.user_edited = true;
+                end(&mut state);
+                assert!(!state.user_edited, "{tag} {attr}: reset or no value");
+            }
         }
     }
 }
