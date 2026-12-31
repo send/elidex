@@ -30,7 +30,6 @@ pub fn is_drop_down_select(dom: &EcsDom, entity: Entity) -> bool {
 /// HTML reads live selectedness. The attribute scan and fallback here can return
 /// an index after `selectedIndex = -1`, when the result should be −1
 /// (`#11-select-value-split-sot`).
-///
 #[must_use]
 pub fn select_selected_index(dom: &EcsDom, select: Entity) -> i32 {
     let snap = list_of_options(dom, select);
