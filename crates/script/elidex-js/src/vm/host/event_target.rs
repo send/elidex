@@ -400,16 +400,28 @@ pub(super) fn require_html_receiver(
     method: &str,
     tag: &str,
 ) -> Result<Option<elidex_ecs::Entity>, super::super::value::VmError> {
+    require_html_receiver_one_of(ctx, this, interface, method, &[tag])
+}
+
+/// A shared HTML interface can have several local names.
+#[cfg(feature = "engine")]
+pub(super) fn require_html_receiver_one_of(
+    ctx: &mut NativeContext<'_>,
+    this: JsValue,
+    interface: &str,
+    method: &str,
+    tags: &[&str],
+) -> Result<Option<elidex_ecs::Entity>, super::super::value::VmError> {
     let Some(entity) = require_receiver(ctx, this, interface, method, |kind| {
         kind == elidex_ecs::NodeKind::Element
     })?
     else {
         return Ok(None);
     };
-    if !ctx
-        .host()
-        .dom_shared()
-        .matches_element_name(entity, elidex_ecs::ElementNameQuery::Html(tag))
+    let dom = ctx.host().dom_shared();
+    if !tags
+        .iter()
+        .any(|&tag| dom.matches_element_name(entity, elidex_ecs::ElementNameQuery::Html(tag)))
     {
         return Err(super::super::value::VmError::type_error(format!(
             "Failed to execute '{method}' on '{interface}': Illegal invocation"

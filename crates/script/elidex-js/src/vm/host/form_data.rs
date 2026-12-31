@@ -198,8 +198,11 @@ fn native_form_data_constructor(
     let arg = args.first().copied().unwrap_or(JsValue::Undefined);
     let source_form_entity = match arg {
         JsValue::Undefined | JsValue::Null => None,
-        JsValue::Object(_) => super::event_target::entity_from_this(ctx, arg)
-            .filter(|&e| ctx.host().tag_matches_ascii_case(e, "form")),
+        JsValue::Object(_) => super::event_target::entity_from_this(ctx, arg).filter(|&e| {
+            ctx.host()
+                .dom_shared()
+                .matches_element_name(e, elidex_ecs::ElementNameQuery::Html("form"))
+        }),
         _ => {
             return Err(VmError::type_error(
                 "Failed to construct 'FormData': parameter 1 is not of type 'HTMLFormElement'",

@@ -274,3 +274,105 @@ fn html_getters_reject_svg_homonyms() {
         assert_eq!(out, "");
     });
 }
+
+#[test]
+fn html_receivers_reject_svg_including_parser_breakout_names() {
+    use super::super::test_helpers::{setup_page, with_bound_vm};
+    use super::super::value::JsValue;
+    use elidex_ecs::{Attributes, Namespace};
+
+    // Construct these nodes directly: HTML parsing exits SVG at e.g. <table>.
+    const CASES: &[(&str, &str)] = &[
+        ("meta", "name"),
+        ("link", "rel"),
+        ("time", "dateTime"),
+        ("map", "name"),
+        ("iframe", "src"),
+        ("title", "text"),
+        ("li", "value"),
+        ("ol", "start"),
+        ("tr", "rowIndex"),
+        ("table", "rows"),
+        ("img", "alt"),
+        ("canvas", "width"),
+        ("q", "cite"),
+        ("blockquote", "cite"),
+        ("td", "cellIndex"),
+        ("th", "cellIndex"),
+        ("col", "span"),
+        ("colgroup", "span"),
+        ("thead", "rows"),
+        ("tbody", "rows"),
+        ("tfoot", "rows"),
+    ];
+    with_bound_vm(
+        |vm, session, dom, doc| {
+            let owner = dom.node_document_for_new_nodes(doc);
+            let nodes: Vec<_> = CASES
+                .iter()
+                .map(|&(tag, _)| {
+                    let node =
+                        dom.create_element_ns(tag, Namespace::Svg, Attributes::default(), owner);
+                    assert_eq!(dom.namespace_of(node).uri(), Namespace::Svg.uri());
+                    node
+                })
+                .collect();
+            #[allow(unsafe_code)]
+            // SAFETY: with_bound_vm retains both inputs until unbind. Only VM
+            // access is used after this point.
+            unsafe {
+                setup_page(vm, session, dom, doc);
+            }
+            for (i, node) in nodes.into_iter().enumerate() {
+                let wrapper = vm.inner.create_element_wrapper(node);
+                vm.set_global(&format!("foreign{i}"), JsValue::Object(wrapper));
+            }
+        },
+        |vm| {
+            for (i, (tag, member)) in CASES.iter().enumerate() {
+                let result = eval_str(
+                    vm,
+                    &format!(
+                        r"
+                    (function() {{
+                        var html = document.createElement('{tag}');
+                        var get = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(html), '{member}').get;
+                        get.call(html);
+                        try {{ get.call(foreign{i}); }} catch (e) {{ return e.name; }}
+                        return 'accepted';
+                    }})()
+                "
+                    ),
+                );
+                assert_eq!(result, "TypeError", "{tag}.{member}");
+            }
+        },
+    );
+}
+
+#[test]
+fn select_add_rejects_svg_before_converting_position() {
+    with_page(|vm| {
+        let result = eval_str(
+            vm,
+            r"
+            var select = document.createElement('select');
+            var box = document.createElement('div');
+            var converted = false, rejected = 0;
+            for (var tag of ['option', 'optgroup']) {
+                box.innerHTML = '<svg><' + tag + '></' + tag + '></svg>';
+                var foreign = box.firstChild.firstChild;
+                if (!(foreign instanceof SVGElement)) throw Error(tag);
+                try {
+                    select.add(foreign, {valueOf: function() { converted = true; return 0; }});
+                } catch (e) {
+                    if (!(e instanceof TypeError)) throw e;
+                    rejected++;
+                }
+            }
+            [rejected, converted, select.childNodes.length].join('/');
+        ",
+        );
+        assert_eq!(result, "2/false/0");
+    });
+}

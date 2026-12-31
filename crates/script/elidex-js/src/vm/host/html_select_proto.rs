@@ -720,8 +720,14 @@ fn require_option_or_optgroup_arg(
     if !ctx.host().dom().contains(entity) {
         return Err(option_arg_detached_error());
     }
-    let is_member = ctx.host().tag_matches_ascii_case(entity, "option")
-        || ctx.host().tag_matches_ascii_case(entity, "optgroup");
+    let is_member = ctx
+        .host()
+        .dom_shared()
+        .matches_element_name(entity, elidex_ecs::ElementNameQuery::Html("option"))
+        || ctx
+            .host()
+            .dom_shared()
+            .matches_element_name(entity, elidex_ecs::ElementNameQuery::Html("optgroup"));
     if is_member {
         Ok(())
     } else {
