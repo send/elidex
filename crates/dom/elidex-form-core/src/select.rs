@@ -50,26 +50,18 @@ pub fn find_option_select(dom: &EcsDom, option: Entity) -> Option<Entity> {
 /// A valid chain of parents has each entity at most once, so the size of the
 /// world ends a corrupt one.
 pub(crate) fn select_around(dom: &EcsDom, parent: Entity) -> Option<Entity> {
-    enum Role {
-        Select,
-        Optgroup,
-        End,
-        Other,
-    }
     let mut optgroup = false;
     for node in std::iter::successors(Some(parent), |&node| dom.get_parent(node))
         .take(dom.world().len() as usize)
     {
-        if dom.is_shadow_root(node) {
-            return None;
+        let role = Role::of(dom, node);
+        if role == Role::Other {
+            if dom.is_shadow_root(node) {
+                return None;
+            }
+            continue;
         }
-        let role = dom.with_tag_name(node, |tag| match tag {
-            Some("select") => Role::Select,
-            Some("optgroup") => Role::Optgroup,
-            Some("datalist" | "hr" | "option" | "selectedcontent") => Role::End,
-            _ => Role::Other,
-        });
-        if matches!(role, Role::Other) || !dom.is_html_namespace(node) {
+        if !dom.is_html_namespace(node) {
             continue;
         }
         match role {
@@ -79,6 +71,30 @@ pub(crate) fn select_around(dom: &EcsDom, parent: Entity) -> Option<Entity> {
         }
     }
     None
+}
+
+/// What a name means between a select and its options (HTML §4.10.7, §4.10.10), if it is
+/// that of an HTML element. A walk reads the name first: most nodes need no more.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Role {
+    Select,
+    Option,
+    Optgroup,
+    /// Its descendants are no options of a select around it.
+    Hidden,
+    Other,
+}
+
+impl Role {
+    fn of(dom: &EcsDom, node: Entity) -> Self {
+        dom.with_tag_name(node, |tag| match tag {
+            Some("select") => Self::Select,
+            Some("option") => Self::Option,
+            Some("optgroup") => Self::Optgroup,
+            Some("datalist" | "hr" | "selectedcontent") => Self::Hidden,
+            _ => Self::Other,
+        })
+    }
 }
 
 /// One node that an [`OptionWalk`] came to.
@@ -152,26 +168,24 @@ impl OptionWalk {
     /// HTML §4.10.7, *list of options* step 3: whether `node` is one, and whether
     /// its descendants are looked at.
     fn visit(&mut self, dom: &EcsDom, node: Entity) -> (bool, bool) {
-        if dom.is_shadow_root(node) {
-            return (false, false);
+        let role = Role::of(dom, node);
+        if role == Role::Other || !dom.is_html_namespace(node) {
+            return (false, !dom.is_shadow_root(node));
         }
-        if !dom.is_html_namespace(node) {
-            return (false, true);
-        }
-        dom.with_tag_name(node, |tag| match tag {
-            Some("option") => (true, !self.in_select),
-            Some("select" | "hr" | "datalist" | "selectedcontent") => (false, !self.in_select),
+        match role {
+            Role::Option => (true, !self.in_select),
+            Role::Select | Role::Hidden => (false, !self.in_select),
             // An optgroup inside another one is not entered. The outer one is kept
             // until the walk leaves it.
-            Some("optgroup") if self.in_select => {
+            Role::Optgroup if self.in_select => {
                 let enter = self.group.is_none();
                 if enter {
                     self.group = Some(node);
                 }
                 (false, enter)
             }
-            _ => (false, true),
-        })
+            Role::Optgroup | Role::Other => (false, true),
+        }
     }
 
     fn successor(&mut self, dom: &EcsDom, mut node: Entity, descend: bool) -> Option<Entity> {
