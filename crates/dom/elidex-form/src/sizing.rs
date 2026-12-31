@@ -41,7 +41,23 @@ const SELECT_ARROW_WIDTH: f32 = 20.0;
 /// explicit CSS width/height is set.
 #[must_use]
 pub fn form_intrinsic_size(dom: &EcsDom, control: Entity, state: &FormControlState) -> Size {
-    match state.kind {
+    intrinsic_size_of_state(state).unwrap_or_else(|| {
+        // Based on the longest shown label.
+        let max_len = options_of(dom, control)
+            .map(|step| with_option_label(dom, step.node, |label| label.chars().count()))
+            .max()
+            .unwrap_or(0);
+        #[allow(clippy::cast_precision_loss)]
+        let w = ((max_len as f32) * SELECT_CHAR_WIDTH + SELECT_ARROW_WIDTH).max(SELECT_WIDTH);
+        Size::new(w, SELECT_HEIGHT)
+    })
+}
+
+/// The intrinsic size of a control that `state` alone decides. That of a select comes
+/// from its options in the tree, so it has none here.
+#[must_use]
+pub fn intrinsic_size_of_state(state: &FormControlState) -> Option<Size> {
+    Some(match state.kind {
         FormControlKind::Checkbox | FormControlKind::Radio => {
             Size::new(CHECKBOX_SIZE, CHECKBOX_SIZE)
         }
@@ -57,16 +73,7 @@ pub fn form_intrinsic_size(dom: &EcsDom, control: Entity, state: &FormControlSta
             let h = (rows as f32) * TEXTAREA_LINE_HEIGHT;
             Size::new(w, h)
         }
-        FormControlKind::Select => {
-            // Size based on the longest shown label.
-            let max_len = options_of(dom, control)
-                .map(|step| with_option_label(dom, step.node, |label| label.chars().count()))
-                .max()
-                .unwrap_or(0);
-            #[allow(clippy::cast_precision_loss)]
-            let w = ((max_len as f32) * SELECT_CHAR_WIDTH + SELECT_ARROW_WIDTH).max(SELECT_WIDTH);
-            Size::new(w, SELECT_HEIGHT)
-        }
+        FormControlKind::Select => return None,
         // Hidden inputs have no visual footprint.
         FormControlKind::Hidden => Size::ZERO,
         // Text-like inputs, specialised types, and output elements use text input size.
@@ -88,7 +95,7 @@ pub fn form_intrinsic_size(dom: &EcsDom, control: Entity, state: &FormControlSta
         | FormControlKind::Output
         | FormControlKind::Meter
         | FormControlKind::Progress => Size::new(TEXT_INPUT_WIDTH, TEXT_INPUT_HEIGHT),
-    }
+    })
 }
 
 #[cfg(test)]

@@ -55,16 +55,16 @@ impl From<&PipelineResult> for Screen {
 // and lookup catches removals, including a replacement at the same count.
 pub(super) struct Snapshot<C, V> {
     rows: Vec<(Entity, V)>,
-    project: fn(&EcsDom, Entity, &C) -> V,
+    project: fn(&C) -> V,
 }
 
 impl<C: Send + Sync + 'static, V> Snapshot<C, V> {
-    pub(super) fn read(dom: &EcsDom, project: fn(&EcsDom, Entity, &C) -> V) -> Self {
+    pub(super) fn read(dom: &EcsDom, project: fn(&C) -> V) -> Self {
         let rows = dom
             .world()
             .query::<(Entity, &C)>()
             .iter()
-            .map(|(entity, component)| (entity, project(dom, entity, component)))
+            .map(|(entity, component)| (entity, project(component)))
             .collect();
         Self { rows, project }
     }
@@ -73,12 +73,10 @@ impl<C: Send + Sync + 'static, V> Snapshot<C, V> {
     where
         V: PartialEq,
     {
-        self.matches_by(dom, |entity, component, value| {
-            (self.project)(dom, entity, component) == *value
-        })
+        self.matches_by(dom, |component, value| (self.project)(component) == *value)
     }
 
-    fn matches_by(&self, dom: &EcsDom, same: impl Fn(Entity, &C, &V) -> bool) -> bool {
+    fn matches_by(&self, dom: &EcsDom, same: impl Fn(&C, &V) -> bool) -> bool {
         let mut query = dom.world().query::<&C>();
         if query.iter().len() != self.rows.len() {
             return false;
@@ -89,7 +87,7 @@ impl<C: Send + Sync + 'static, V> Snapshot<C, V> {
         let view = query.view();
         self.rows.iter().all(|(entity, value)| {
             view.get(*entity)
-                .is_some_and(|component| same(*entity, component, value))
+                .is_some_and(|component| same(component, value))
         })
     }
 }
@@ -104,7 +102,8 @@ struct Inputs {
     states: Snapshot<ElementState, ElementState>,
     selector_state: u64,
     defined: Snapshot<CustomElementState, bool>,
-    controls: Snapshot<FormControlState, (FormControlKind, Size)>,
+    // The size of a select comes from its options: `revision` covers it.
+    controls: Snapshot<FormControlState, (FormControlKind, Option<Size>)>,
     frames: Snapshot<IframeData, (u32, u32)>,
     images: Snapshot<ImageRef, Option<(u32, u32)>>,
     canvases: Snapshot<ImageData, (u32, u32)>,
@@ -135,16 +134,14 @@ impl Inputs {
         Self::eligible(dom, document).then(|| Self {
             revision: dom.authored_revision(),
             scripting_disabled: Self::scripting_disabled(dom, document),
-            states: Snapshot::read(dom, |_, _, s| *s),
+            states: Snapshot::read(dom, |s| *s),
             selector_state: dom.selector_state_version(document),
-            defined: Snapshot::read(dom, |_, _, s| s.state.is_defined()),
-            controls: Snapshot::read(dom, |dom, entity, c| {
-                (c.kind, elidex_form::form_intrinsic_size(dom, entity, c))
-            }),
-            frames: Snapshot::read(dom, |_, _, f| (f.width, f.height)),
-            images: Snapshot::read(dom, |_, _, i: &ImageRef| i.dimensions()),
-            canvases: Snapshot::read(dom, |_, _, i| (i.width, i.height)),
-            links: Snapshot::read(dom, |_, _, l: &LinkStylesheet| l.clone()),
+            defined: Snapshot::read(dom, |s| s.state.is_defined()),
+            controls: Snapshot::read(dom, |c| (c.kind, elidex_form::intrinsic_size_of_state(c))),
+            frames: Snapshot::read(dom, |f| (f.width, f.height)),
+            images: Snapshot::read(dom, ImageRef::dimensions),
+            canvases: Snapshot::read(dom, |i| (i.width, i.height)),
+            links: Snapshot::read(dom, LinkStylesheet::clone),
         })
     }
 
@@ -168,7 +165,7 @@ impl Inputs {
             && self.frames.matches(dom)
             && self.images.matches(dom)
             && self.canvases.matches(dom)
-            && self.links.matches_by(dom, |_, live, saved| {
+            && self.links.matches_by(dom, |live, saved| {
                 // Retain the allocation to prevent address reuse. Only the final
                 // location compares by value, borrowing both strings on a hit.
                 live.version == saved.version

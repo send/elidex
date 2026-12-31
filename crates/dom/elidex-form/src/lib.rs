@@ -73,7 +73,7 @@ pub use select::{
     find_option_index_in_tree, is_drop_down_select, navigate_select, select_get_value,
     select_selected_index,
 };
-pub use sizing::form_intrinsic_size;
+pub use sizing::{form_intrinsic_size, intrinsic_size_of_state};
 pub use submit::{
     build_form_submission, collect_form_data, encode_form_urlencoded, find_dialog_ancestor,
     is_form_owner, read_form_attrs, reset_form, FormAttrs, FormDataEntry, FormSubmission,
