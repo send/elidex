@@ -1,5 +1,7 @@
 //! A resumable walk over the light tree. No DOM borrow survives a read.
 
+use elidex_form_core::{select_uses_implicit_default, OptionStep, OptionWalk};
+
 use super::{matches_filter, Attributes, CollectionFilter, EcsDom, Entity};
 
 #[derive(Debug, Clone, Copy)]
@@ -14,8 +16,8 @@ pub(super) struct Cursor {
     next: Option<Entity>,
     remaining: u64,
     rows: Rows,
-    select: bool,
-    group: Option<Entity>,
+    /// The walk of the filters for options, which takes the place of `next`.
+    options: Option<OptionWalk>,
     fallback: Option<Entity>,
     seek_fallback: bool,
     #[cfg(test)]
@@ -24,13 +26,13 @@ pub(super) struct Cursor {
 
 impl Cursor {
     pub(super) fn new(root: Entity, filter: &CollectionFilter, dom: &EcsDom) -> Self {
-        let select = matches!(
+        let options = matches!(
             filter,
             CollectionFilter::Options
                 | CollectionFilter::SelectedOptions
                 | CollectionFilter::DatalistOptions
-        ) && dom.has_tag(root, "select")
-            && dom.is_html_namespace(root);
+        )
+        .then(|| OptionWalk::new(dom, root));
         // Each edge is traversed at most twice per pass, with three passes
         // for table rows. Bound both forward walks and ascents on corrupt links.
         let passes = if matches!(filter, CollectionFilter::TableRows) {
@@ -42,18 +44,21 @@ impl Cursor {
             next: dom.get_first_child(root),
             remaining: u64::from(dom.world().len()) * 2 * passes,
             rows: Rows::Head,
-            select,
-            group: None,
+            options,
             fallback: None,
             seek_fallback: matches!(filter, CollectionFilter::SelectedOptions)
-                && allows_fallback(root, dom),
+                && select_uses_implicit_default(dom, root),
             #[cfg(test)]
             visits: 0,
         }
     }
 
     pub(super) fn next_is_detached(&self, dom: &EcsDom) -> bool {
-        self.next.is_some_and(|next| dom.get_parent(next).is_none())
+        let next = match &self.options {
+            Some(options) => options.next_node(),
+            None => self.next,
+        };
+        next.is_some_and(|next| dom.get_parent(next).is_none())
     }
 
     pub(super) fn next_match(
@@ -63,6 +68,9 @@ impl Cursor {
         dom: &EcsDom,
     ) -> Option<Entity> {
         use CollectionFilter as F;
+        if self.options.is_some() {
+            return self.next_option(matches!(filter, F::SelectedOptions), dom);
+        }
         while let Some(node) = self.next {
             self.remaining = self.remaining.checked_sub(1)?;
             #[cfg(test)]
@@ -84,9 +92,6 @@ impl Cursor {
                         false,
                     ),
                     F::TableRows => self.row(root, node, dom),
-                    F::Options | F::DatalistOptions | F::SelectedOptions => {
-                        self.option(node, dom, matches!(filter, F::SelectedOptions))
-                    }
                     _ => (matches_filter(node, filter, dom), true),
                 }
             };
@@ -108,6 +113,19 @@ impl Cursor {
                 return Some(node);
             }
         }
+        None
+    }
+
+    fn next_option(&mut self, selected_only: bool, dom: &EcsDom) -> Option<Entity> {
+        while let Some(step) = self.options.as_mut()?.step(dom) {
+            #[cfg(test)]
+            {
+                self.visits += 1;
+            }
+            if step.is_option && (!selected_only || self.selected(step, dom)) {
+                return Some(step.node);
+            }
+        }
         self.fallback.take()
     }
 
@@ -124,9 +142,6 @@ impl Cursor {
             }
         }
         while node != root {
-            if self.group == Some(node) {
-                self.group = None;
-            }
             if let Some(sibling) = dom.get_next_sibling(node) {
                 return Some(sibling);
             }
@@ -153,32 +168,10 @@ impl Cursor {
         )
     }
 
-    // HTML §4.10.7 list of options, step 3. Remember the outer optgroup
-    // across intervening descendants until the walk leaves that group.
-    fn option(&mut self, node: Entity, dom: &EcsDom, selected_only: bool) -> (bool, bool) {
-        if !dom.is_html_namespace(node) {
-            return (false, true);
-        }
-        dom.with_tag_name(node, |tag| match tag {
-            Some("option") => {
-                let matched = !selected_only || self.selected(node, dom);
-                (matched, !self.select)
-            }
-            Some("select" | "hr" | "datalist" | "selectedcontent") => (false, !self.select),
-            Some("optgroup") if self.select => {
-                let enter = self.group.is_none();
-                if enter {
-                    self.group = Some(node);
-                }
-                (false, enter)
-            }
-            _ => (false, true),
-        })
-    }
-
     // Preserve the current attribute-based approximation (#11-select-value-split-sot).
     // Only the end of the walk proves there is no explicit selection.
-    fn selected(&mut self, node: Entity, dom: &EcsDom) -> bool {
+    fn selected(&mut self, step: OptionStep, dom: &EcsDom) -> bool {
+        let node = step.node;
         if dom
             .world()
             .get::<&Attributes>(node)
@@ -192,7 +185,7 @@ impl Cursor {
         // group is the only ancestor that can disable this option.
         if self.seek_fallback
             && !dom.has_attribute(node, "disabled")
-            && !self
+            && !step
                 .group
                 .is_some_and(|group| dom.has_attribute(group, "disabled"))
         {
@@ -201,29 +194,4 @@ impl Cursor {
         }
         false
     }
-}
-
-fn allows_fallback(root: Entity, dom: &EcsDom) -> bool {
-    // HTML §4.10.7, selectedness setting algorithm: step 1 excludes multiple
-    // selects. Step 6 selects the first enabled option when none is selected
-    // and display size is 1. HTML parses "0" as 0. It becomes 1
-    // here, incorrectly enabling the fallback (#11-form-numeric-attr-html-integer-parsing).
-    let multiple = dom
-        .world()
-        .get::<&Attributes>(root)
-        .is_ok_and(|a| a.contains("multiple"));
-    if multiple {
-        return false;
-    }
-    let display_size = dom
-        .world()
-        .get::<&Attributes>(root)
-        .ok()
-        .and_then(|a| {
-            a.get("size")
-                .and_then(|s| elidex_plugin::html_integer::parse_html_u32(&s.to_scalar()))
-        })
-        .filter(|&n| n > 0)
-        .unwrap_or(1);
-    display_size == 1
 }

@@ -31,6 +31,7 @@ mod pseudo_class;
 mod radio_group;
 mod reflect;
 mod sanitize;
+mod select;
 mod selection;
 mod text_value;
 pub mod util;
@@ -54,6 +55,9 @@ pub use radio_group::{checked_radio_group_members, find_radio_group_scoped};
 pub use reflect::{
     input_visible_size, parse_nonnegative_integer, parse_positive_with_fallback,
     reflected_nonnegative, MAX_PATTERN_LENGTH,
+};
+pub use select::{
+    display_size, list_of_options, select_uses_implicit_default, OptionStep, OptionWalk,
 };
 pub use selection::{delete_selection, extend_selection, select_all, SetRangeTextError};
 pub use validation::{is_constraint_validation_candidate, validate_control, ValidityState};
@@ -433,7 +437,7 @@ pub struct FormControlState {
     pub scroll_offset_x: f32,
     /// Whether multiple selection is allowed (`<select multiple>`).
     pub multiple: bool,
-    /// Visible size (`<select size>` or `<input size>`).
+    /// Visible size of an `<input>`. That of a select is [`display_size`].
     pub size: u32,
     /// Autocomplete hint (`autocomplete` attribute).
     pub autocomplete: String,
@@ -968,20 +972,12 @@ impl FormControlState {
 
     /// Parse `<select>` element attributes.
     fn from_select_element(attrs: &Attributes) -> Self {
-        let multiple = attrs.contains("multiple");
-        // HTML §4.10.7: when size is absent or fails non-negative integer parsing,
-        // display size defaults to 4 with multiple and 1 otherwise.
-        let default_size = if multiple { 4 } else { 1 };
         Self {
             kind: FormControlKind::Select,
             disabled: attrs.contains("disabled"),
             name: attrs.get("name").cloned().unwrap_or_default(),
             required: attrs.contains("required"),
-            multiple,
-            size: integer_input(attrs, "size")
-                .as_deref()
-                .and_then(elidex_plugin::html_integer::parse_html_u32)
-                .unwrap_or(default_size),
+            multiple: attrs.contains("multiple"),
             ..Self::default()
         }
     }
