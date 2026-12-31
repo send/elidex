@@ -860,8 +860,7 @@ fn request_init_input_exception_skips_dictionary() {
 #[test]
 fn request_init_snapshot_after_headers() {
     let mut vm = mock_vm(vec![]);
-    let handle = Rc::new(NetworkHandle::mock_with_responses(vec![]));
-    vm.install_network_handle(handle.clone());
+    let handle = vm.inner.network_handle.clone().unwrap();
     vm.eval(
         r"
         const bytes = new Uint8Array([65,66,67]);
@@ -885,8 +884,7 @@ fn request_init_snapshot_after_headers() {
 #[test]
 fn request_init_source_after_getters() {
     let mut vm = mock_vm(vec![]);
-    let handle = Rc::new(NetworkHandle::mock_with_responses(vec![]));
-    vm.install_network_handle(handle.clone());
+    let handle = vm.inner.network_handle.clone().unwrap();
     vm.eval(
         r"
         const url = 'http://example.com/';
