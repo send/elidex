@@ -173,8 +173,8 @@ fn check_partial(extract: bool, mirror: bool) {
         let frag = range.extract_contents(&mut dom, &mut Vec::new()).unwrap();
         let children = dom.children(frag);
         assert_eq!(children.len(), 2);
-        assert!(dom.has_tag(children[0], "p"));
-        assert!(dom.has_tag(children[1], "span"));
+        assert!(dom.matches_element_name(children[0], elidex_ecs::ElementNameQuery::Html("p")));
+        assert!(dom.matches_element_name(children[1], elidex_ecs::ElementNameQuery::Html("span")));
         assert_ne!(children[0], first);
         assert_ne!(children[1], second);
         assert_eq!(dom.children(children[usize::from(!mirror)]), [removed]);

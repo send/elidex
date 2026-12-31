@@ -497,75 +497,42 @@ fn snapshot_kind_is_node_list_per_spec() {
     assert!(matches!(coll.filter(), CollectionFilter::Snapshot));
 }
 
-// -- Case-insensitive Forms / Images / Links ------------------------------
-
 #[test]
-fn forms_case_insensitive() {
-    let (mut dom, doc) = setup_dom();
-    let body = dom.children(dom.children(doc)[0])[0];
-    let upper = dom.create_element_ownerless_fixture("FORM", Attributes::default());
-    let lower = dom.create_element_ownerless_fixture("form", Attributes::default());
-    dom.append_child(body, upper);
-    dom.append_child(body, lower);
-
-    let mut coll =
-        LiveCollection::new(doc, CollectionFilter::Forms, CollectionKind::HtmlCollection);
-    assert_eq!(coll.length(&dom), 2);
-}
-
-#[test]
-fn images_case_insensitive() {
-    let (mut dom, doc) = setup_dom();
-    let body = dom.children(dom.children(doc)[0])[0];
-    let upper = dom.create_element_ownerless_fixture("IMG", Attributes::default());
-    let mixed = dom.create_element_ownerless_fixture("Img", Attributes::default());
-    dom.append_child(body, upper);
-    dom.append_child(body, mixed);
-
-    let mut coll = LiveCollection::new(
-        doc,
-        CollectionFilter::Images,
-        CollectionKind::HtmlCollection,
-    );
-    assert_eq!(coll.length(&dom), 2);
-}
-
-#[test]
-fn links_case_insensitive_a_and_area() {
-    let (mut dom, doc) = setup_dom();
-    let body = dom.children(dom.children(doc)[0])[0];
-    let mut href_attrs = Attributes::default();
-    href_attrs.set("href", "https://example.com");
-    let a_upper = dom.create_element_ownerless_fixture("A", href_attrs.clone());
-    let area_upper = dom.create_element_ownerless_fixture("AREA", href_attrs);
-    // Without href — must NOT match even with case match.
-    let a_no_href = dom.create_element_ownerless_fixture("A", Attributes::default());
-    dom.append_child(body, a_upper);
-    dom.append_child(body, area_upper);
-    dom.append_child(body, a_no_href);
-
-    let mut coll =
-        LiveCollection::new(doc, CollectionFilter::Links, CollectionKind::HtmlCollection);
-    assert_eq!(coll.length(&dom), 2);
-}
-
-#[test]
-fn forms_mixed_case_siblings() {
-    let (mut dom, doc) = setup_dom();
-    let body = dom.children(dom.children(doc)[0])[0];
-    let f1 = dom.create_element_ownerless_fixture("form", Attributes::default());
-    let f2 = dom.create_element_ownerless_fixture("FORM", Attributes::default());
-    let f3 = dom.create_element_ownerless_fixture("Form", Attributes::default());
-    let div = dom.create_element_ownerless_fixture("div", Attributes::default());
-    dom.append_child(body, f1);
-    dom.append_child(body, f2);
-    dom.append_child(body, f3);
-    dom.append_child(body, div);
-
-    let mut coll =
-        LiveCollection::new(doc, CollectionFilter::Forms, CollectionKind::HtmlCollection);
-    assert_eq!(coll.length(&dom), 3);
-    assert_eq!(coll.item(3, &dom), None);
+fn html_collections_require_exact_html_names() {
+    use elidex_ecs::{Namespace, NewNodeOwner};
+    for (tag, filter) in [
+        ("form", CollectionFilter::Forms),
+        ("img", CollectionFilter::Images),
+        ("a", CollectionFilter::Links),
+        ("area", CollectionFilter::Links),
+        ("input", CollectionFilter::FormControls),
+    ] {
+        let mut dom = EcsDom::new();
+        let root = dom.create_element_ownerless_fixture("div", Attributes::default());
+        let mut coll = LiveCollection::new(root, filter, CollectionKind::HtmlCollection);
+        for (ns, local) in [
+            (Namespace::Svg, tag.to_owned()),
+            (Namespace::Html, tag.to_ascii_uppercase()),
+            (Namespace::Html, tag.to_owned()),
+        ] {
+            let child = dom.create_element_ns(
+                local,
+                ns,
+                Attributes::default(),
+                NewNodeOwner::ownerless_fixture(),
+            );
+            assert_eq!(dom.namespace_of(child).uri(), ns.uri());
+            dom.set_attribute(child, "href", "https://example.com");
+            assert!(dom.append_child(root, child));
+        }
+        assert_eq!(coll.length(&dom), 1, "{tag}");
+        assert_eq!(coll.item(0, &dom), Some(dom.children(root)[2]));
+        if matches!(tag, "a" | "area") {
+            let link = dom.children(root)[2];
+            dom.remove_attribute(link, "href");
+            assert_eq!(coll.length(&dom), 0);
+        }
+    }
 }
 
 // -- cloneNode rev_version invalidation regression ------------------------
@@ -950,9 +917,9 @@ fn direct_children_by_tag_name_multi() {
 }
 
 #[test]
-fn direct_children_by_tag_name_ascii_ci() {
+fn direct_children_require_exact_html_names() {
     let mut dom = EcsDom::new();
-    let tr = dom.create_element_ownerless_fixture("TR", Attributes::default());
+    let tr = dom.create_element_ownerless_fixture("tr", Attributes::default());
     let td = dom.create_element_ownerless_fixture("TD", Attributes::default());
     dom.append_child(tr, td);
     let mut coll = LiveCollection::new(
@@ -960,6 +927,17 @@ fn direct_children_by_tag_name_ascii_ci() {
         CollectionFilter::DirectChildrenByTagName(vec!["td".into()]),
         CollectionKind::HtmlCollection,
     );
+    assert_eq!(coll.length(&dom), 0);
+    let foreign = dom.create_element_ns(
+        "td",
+        elidex_ecs::Namespace::Svg,
+        Attributes::default(),
+        elidex_ecs::NewNodeOwner::ownerless_fixture(),
+    );
+    assert!(dom.append_child(tr, foreign));
+    assert_eq!(coll.length(&dom), 0);
+    let cell = dom.create_element_ownerless_fixture("td", Attributes::default());
+    assert!(dom.append_child(tr, cell));
     assert_eq!(coll.length(&dom), 1);
 }
 

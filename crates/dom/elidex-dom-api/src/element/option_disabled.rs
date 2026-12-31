@@ -9,7 +9,7 @@ use elidex_ecs::{EcsDom, Entity, MAX_ANCESTOR_DEPTH};
 /// (`#11-capped-walker-deep-element-processing`).
 #[must_use]
 pub fn is_option_disabled(dom: &EcsDom, entity: Entity) -> bool {
-    if !dom.has_tag(entity, "option") || !dom.is_html_namespace(entity) {
+    if !dom.matches_element_name(entity, elidex_ecs::ElementNameQuery::Html("option")) {
         return false;
     }
     if dom.has_attribute(entity, "disabled") {

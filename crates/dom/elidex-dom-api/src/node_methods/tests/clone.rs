@@ -166,7 +166,7 @@ fn clone_node_template_deep_clones_content_into_fresh_fragment() {
     );
     let kids = dom.children(cloned_fragment);
     assert_eq!(kids.len(), 1);
-    assert!(dom.has_tag(kids[0], "span"));
+    assert!(dom.matches_element_name(kids[0], elidex_ecs::ElementNameQuery::Html("span")));
     assert_ne!(kids[0], span, "content deep-cloned to fresh entities");
     let cloned_text = dom.children(kids[0]);
     assert_eq!(cloned_text.len(), 1);

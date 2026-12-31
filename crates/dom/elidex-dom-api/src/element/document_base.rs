@@ -220,8 +220,7 @@ fn add_meta_policies(dom: &EcsDom, doc: Entity, head_children: &[Entity]) {
         return;
     };
     for &meta in head_children {
-        let is_policy = dom.is_html_namespace(meta)
-            && dom.has_tag(meta, "meta")
+        let is_policy = dom.matches_element_name(meta, elidex_ecs::ElementNameQuery::Html("meta"))
             && dom.with_attribute(meta, "http-equiv", |state| {
                 state.is_some_and(|state| {
                     state

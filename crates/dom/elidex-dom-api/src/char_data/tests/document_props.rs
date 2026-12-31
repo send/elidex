@@ -379,11 +379,11 @@ fn title_child_text_only() {
     let (mut dom, doc, mut session) = setup_document();
     let html_entity = dom
         .children_iter(doc)
-        .find(|e| dom.has_tag(*e, "html"))
+        .find(|e| dom.matches_element_name(*e, elidex_ecs::ElementNameQuery::Html("html")))
         .unwrap();
     let head = dom
         .children_iter(html_entity)
-        .find(|e| dom.has_tag(*e, "head"))
+        .find(|e| dom.matches_element_name(*e, elidex_ecs::ElementNameQuery::Html("head")))
         .unwrap();
     let title = dom.create_element_ownerless_fixture("title", Attributes::default());
     dom.append_child(head, title);
