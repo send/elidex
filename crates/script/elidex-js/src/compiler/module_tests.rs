@@ -302,8 +302,15 @@ fn requests_are_one_for_each_specifier() {
 
 #[test]
 fn a_name_is_in_the_table_once() {
-    let d = declarations(r#"import {"long name" as x} from "y"; export {x as a, x as b, x as c}"#);
-    assert_eq!(d.names.len(), 5);
+    // `z` is the name of a slot and of an export, "long name" of an import and
+    // of an export.
+    let d = declarations(
+        r#"import {"long name" as x} from "y"; export {x as a, x as b, x as c}; export let z;
+           export {z as "long name"}"#,
+    );
+    let mut names: Vec<_> = d.names.iter().map(|n| text(n)).collect();
+    names.sort();
+    assert_eq!(names, ["a", "b", "c", "long name", "x", "z"]);
     let long = d
         .names
         .iter()
