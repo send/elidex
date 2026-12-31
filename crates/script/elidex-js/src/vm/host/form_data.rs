@@ -21,10 +21,10 @@
 //! ## GC contract
 //!
 //! Each entry's value is either a `StringId` (pool-permanent) or the
-//! `ObjectId` of a `Blob` or a `File` (GC-managed).  The trace step in
+//! `ObjectId` of a `File` (GC-managed).  The trace step in
 //! `gc::trace::trace_work_list` (private to the [`super::super::gc`] module) walks the
 //! `form_data_states` entry whose key is a marked FormData wrapper
-//! and re-marks every `FormDataValue::File(id)` so the Blobs
+//! and re-marks every `FormDataValue::File(id)` so the files
 //! survive as long as the FormData itself is reachable.  The sweep
 //! tail prunes dead-key entries from `form_data_states`.
 //!
