@@ -20,8 +20,8 @@
 //!
 //! ## GC contract
 //!
-//! Each entry's value is either a `StringId` (pool-permanent) or a
-//! `Blob` `ObjectId` (GC-managed).  The trace step in
+//! Each entry's value is either a `StringId` (pool-permanent) or the
+//! `ObjectId` of a `Blob` or a `File` (GC-managed).  The trace step in
 //! `gc::trace::trace_work_list` (private to the [`super::super::gc`] module) walks the
 //! `form_data_states` entry whose key is a marked FormData wrapper
 //! and re-marks every `FormDataValue::Blob(id)` so the Blobs
@@ -32,12 +32,9 @@
 //!
 //! - The XHR §4 constructor accepts an optional HTMLFormElement and an
 //!   optional nullable submitter. With no form it creates an empty list.
-//!   For a form wrapper, this VM collects entries via
-//!   [`elidex_form::collect_form_data`]. Spec defect: the constructor omits
-//!   the `formdata` event required by HTML §4.10.22.4 step 7.
-//!   `#11-formdata-constructor-formdata-event`
-//!   VM-defined deviations: explicit null and non-form objects produce an
-//!   empty list, and the VM ignores the second argument.
+//!   For a form it takes the entries of [`elidex_form::collect_entry_list`].
+//!   Spec defect: the constructor omits the `formdata` event required by
+//!   HTML §4.10.22.4 step 7. `#11-formdata-constructor-formdata-event`
 //! - `.append(name, value, filename?)` /
 //!   `.delete(name)` / `.get(name)` / `.getAll(name)` /
 //!   `.has(name)` / `.set(name, value, filename?)`.
@@ -46,7 +43,8 @@
 
 #![cfg(feature = "engine")]
 
-use elidex_ecs::DocumentEncoding;
+use elidex_ecs::{DocumentEncoding, ElementNameQuery};
+use elidex_form::{EntryValue, SubmitterError};
 
 use super::super::shape::{self, PropertyAttrs};
 use super::super::value::{
@@ -62,7 +60,7 @@ use super::pair_iterator::{Kind, Source};
 // ---------------------------------------------------------------------------
 
 /// Entry value kind.  `String` carries a `StringId`; `Blob` carries
-/// the backing Blob's `ObjectId` so the multipart encoder can read
+/// the backing `Blob` or `File`'s `ObjectId` so the multipart encoder can read
 /// its bytes + MIME type via [`super::blob::blob_bytes`] /
 /// [`super::blob::blob_type`].
 #[derive(Debug, Clone, Copy)]
@@ -178,14 +176,10 @@ impl VmInner {
 // Constructor
 // ---------------------------------------------------------------------------
 
-/// The XHR §4 FormData constructor calls HTML §4.10.22.4 entry-list
-/// construction when given a form. This binding populates the entries but
-/// omits the required bubbling `formdata` event at the form (step 7).
-///
-/// The optional first parameter has non-nullable HTMLFormElement type.
-/// Web IDL §3.2.15 rejects values that do not implement that interface.
-/// Accepting explicit null or other objects as empty, and ignoring the
-/// optional submitter, are VM-defined deviations.
+const CONSTRUCTOR: &str = "Failed to construct 'FormData'";
+
+/// `new FormData(form, submitter)` (XHR §4). The entry list is that of HTML
+/// §4.10.22.4, without its `formdata` event (step 7).
 fn native_form_data_constructor(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
@@ -195,23 +189,42 @@ fn native_form_data_constructor(
         unreachable!("constructor `this` is always an Object after `do_new`");
     };
 
-    // A missing or undefined first argument leaves the entry list empty.
-    // The VM also accepts null and non-form objects here.
-    let arg = args.first().copied().unwrap_or(JsValue::Undefined);
-    let source_form_entity = match arg {
+    // Web IDL converts both arguments before the steps run. Without a bound DOM no
+    // object stands for an element, and the list stays empty.
+    let form = match args.first().copied().unwrap_or(JsValue::Undefined) {
+        JsValue::Undefined => None,
+        JsValue::Object(_) if !ctx.vm.is_bound() => None,
+        value => Some(
+            html_element_argument(ctx, value)
+                .filter(|&e| {
+                    ctx.host()
+                        .dom()
+                        .matches_element_name(e, ElementNameQuery::Html("form"))
+                })
+                .ok_or_else(|| {
+                    VmError::type_error(format!(
+                        "{CONSTRUCTOR}: parameter 1 is not of type 'HTMLFormElement'."
+                    ))
+                })?,
+        ),
+    };
+    let submitter = match args.get(1).copied().unwrap_or(JsValue::Undefined) {
         JsValue::Undefined | JsValue::Null => None,
-        JsValue::Object(_) => super::event_target::entity_from_this(ctx, arg)
-            .filter(|&e| ctx.host().tag_matches_ascii_case(e, "form")),
-        _ => {
-            return Err(VmError::type_error(
-                "Failed to construct 'FormData': parameter 1 is not of type 'HTMLFormElement'",
-            ));
-        }
+        JsValue::Object(_) if !ctx.vm.is_bound() => None,
+        value => Some(html_element_argument(ctx, value).ok_or_else(|| {
+            VmError::type_error(format!(
+                "{CONSTRUCTOR}: parameter 2 is not of type 'HTMLElement'."
+            ))
+        })?),
     };
 
+    // Step 1.1.
+    if let (Some(form), Some(submitter)) = (form, submitter) {
+        check_submitter(ctx, form, submitter, CONSTRUCTOR)?;
+    }
     ctx.vm.get_object_mut(id).kind = ObjectKind::FormData;
-    match source_form_entity {
-        Some(form_entity) => populate_form_data_from_form(ctx, id, form_entity),
+    match form {
+        Some(form) => populate_form_data_from_form(ctx, id, form, submitter),
         None => {
             ctx.vm.form_data_states.insert(id, Vec::new());
         }
@@ -219,57 +232,86 @@ fn native_form_data_constructor(
     Ok(JsValue::Object(id))
 }
 
-/// Populate the `FormData` instance at `id` by walking `form_entity`'s
-/// submittable controls per WHATWG HTML §4.10.22.4.
+/// The element of an `HTMLElement` argument, or `None` for every other value.
+pub(super) fn html_element_argument(
+    ctx: &mut NativeContext<'_>,
+    value: JsValue,
+) -> Option<elidex_ecs::Entity> {
+    let entity = super::event_target::entity_from_this(ctx, value)?;
+    ctx.host().dom().is_html_namespace(entity).then_some(entity)
+}
+
+/// [`elidex_form::check_submitter`] with the exceptions of the method `failed` names.
+pub(super) fn check_submitter(
+    ctx: &mut NativeContext<'_>,
+    form: elidex_ecs::Entity,
+    submitter: elidex_ecs::Entity,
+    failed: &str,
+) -> Result<(), VmError> {
+    elidex_form::check_submitter(ctx.host().dom(), form, submitter).map_err(|error| match error {
+        SubmitterError::NotSubmitButton => VmError::type_error(format!(
+            "{failed}: The specified element is not a submit button."
+        )),
+        SubmitterError::NotOwnedByForm => VmError::dom_exception(
+            ctx.vm.well_known.dom_exc_not_found_error,
+            format!("{failed}: The specified element is not owned by this form element."),
+        ),
+    })
+}
+
+/// Give the `FormData` instance at `id` the entry list of `form_entity` and
+/// `submitter` (HTML §4.10.22.4 steps 3–5). A file of the list becomes a `File`.
 ///
-/// Both callers use [`elidex_form::collect_form_data`]. The VM interns each returned
-/// name and value in its string pool. All entries
-/// are installed as [`FormDataValue::String`] — file inputs would
-/// produce `Blob` entries, but elidex's File-input → Blob bridge is
-/// part of slot `#11-form-navigation` (D-33 paired sweep).
-///
-/// Shared by [`native_form_data_constructor`] (when called with a
-/// form-element argument) and by `form.requestSubmit()` so the
-/// "form → FormData" construction has a single source of truth.
-pub(super) fn populate_form_data_from_form(
+/// Shared by [`native_form_data_constructor`] and by `form.requestSubmit()`.
+fn populate_form_data_from_form(
     ctx: &mut NativeContext<'_>,
     id: ObjectId,
     form_entity: elidex_ecs::Entity,
+    submitter: Option<elidex_ecs::Entity>,
 ) {
-    // Two-step borrow split: collect from DOM (immutable host borrow)
-    // into the owned `elidex_form::FormDataEntry` Vec first, then
-    // intern its `name` / `value` strings under a mutable vm borrow.
-    let raw_entries = {
-        let dom = ctx.host().dom();
-        elidex_form::collect_entry_list(dom, form_entity, None, DocumentEncoding::default())
-    };
-    let fd_entries: Vec<FormDataEntry> = raw_entries
+    let raw_entries = elidex_form::collect_entry_list(
+        ctx.host().dom(),
+        form_entity,
+        submitter,
+        DocumentEncoding::default(),
+    );
+    // No collection runs inside a native call, so each new `File` lives until the
+    // list below holds it.
+    let entries: Vec<FormDataEntry> = raw_entries
         .into_iter()
-        .map(|e| FormDataEntry {
-            name: ctx.vm.strings.intern(&e.name.to_scalar()),
-            value: FormDataValue::String(ctx.vm.strings.intern(&e.value.to_scalar())),
-            filename: None,
+        .map(|entry| {
+            let value = match entry.value {
+                EntryValue::String(value) => {
+                    FormDataValue::String(ctx.vm.strings.intern(&value.to_scalar()))
+                }
+                EntryValue::File {
+                    name,
+                    mime_type,
+                    bytes,
+                } => {
+                    let name = ctx.vm.strings.intern(&name);
+                    let mime_type = ctx.vm.strings.intern(&mime_type);
+                    FormDataValue::Blob(super::file::create_file_from_bytes(
+                        ctx.vm, name, mime_type, bytes,
+                    ))
+                }
+            };
+            FormDataEntry {
+                name: ctx.vm.strings.intern(&entry.name.to_scalar()),
+                value,
+                filename: None,
+            }
         })
         .collect();
-    ctx.vm.form_data_states.insert(id, fd_entries);
+    ctx.vm.form_data_states.insert(id, entries);
 }
 
-/// Allocate a fresh `FormData` instance backed by the entry list
-/// constructed from `form_entity` per WHATWG HTML §4.10.22.4.
-///
-/// Used by `form.requestSubmit()` (vm/host/html_form_proto.rs) to
-/// build the `FormDataEvent.formData` payload BEFORE the formdata
-/// event dispatches — listeners observe the populated entry list and
-/// can mutate it via the FormData prototype methods.
-///
-/// Differs from [`native_form_data_constructor`] only in the allocation
-/// path: the constructor reuses the pre-allocated `this` from `do_new`,
-/// while this helper allocates a fresh `Object` with `FormData.prototype`
-/// from scratch.  Both then funnel through
-/// [`populate_form_data_from_form`].
+/// A new `FormData` with the entry list of `form_entity` and `submitter`: the one
+/// that `form.requestSubmit()` gives its `formdata` event.
 pub(super) fn build_form_data_from_form(
     ctx: &mut NativeContext<'_>,
     form_entity: elidex_ecs::Entity,
+    submitter: Option<elidex_ecs::Entity>,
 ) -> ObjectId {
     let proto = ctx.vm.form_data_prototype;
     let id = ctx.vm.alloc_object(Object {
@@ -278,7 +320,7 @@ pub(super) fn build_form_data_from_form(
         prototype: proto,
         extensible: true,
     });
-    populate_form_data_from_form(ctx, id, form_entity);
+    populate_form_data_from_form(ctx, id, form_entity, submitter);
     id
 }
 

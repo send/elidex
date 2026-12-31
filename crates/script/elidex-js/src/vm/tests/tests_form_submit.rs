@@ -35,7 +35,7 @@
 //! Cross-tree submitter validation (`form="id"` attribute path) and
 //! `FormControlKind::Button` rejection (non-submit `type=button`) are
 //! covered at the Rust level in
-//! `crates/dom/elidex-form/src/submit.rs::tests` (`is_form_owner_*`
+//! `crates/dom/elidex-form/src/submit.rs::tests` (`form_owner_*`
 //! and `is_submit_button_*`).  JS-level coverage of the parser-path
 //! `form="id"` attribute scenario is now structurally feasible
 //! post-#208 (`FormControlReconciler::handle_insert` attaches

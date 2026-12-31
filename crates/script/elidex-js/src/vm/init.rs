@@ -749,6 +749,8 @@ impl Vm {
                 #[cfg(feature = "engine")]
                 blob_prototype: None,
                 #[cfg(feature = "engine")]
+                file_prototype: None,
+                #[cfg(feature = "engine")]
                 blob_data: HashMap::new(),
                 #[cfg(feature = "engine")]
                 file_list_prototype: None,

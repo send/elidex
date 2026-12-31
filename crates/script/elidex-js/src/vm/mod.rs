@@ -1947,6 +1947,10 @@ pub(crate) struct VmInner {
     /// `register_globals()`.
     #[cfg(feature = "engine")]
     pub(crate) blob_prototype: Option<ObjectId>,
+    /// `File.prototype`, which chains to `Blob.prototype`. `None` until
+    /// `register_file_global()` runs.
+    #[cfg(feature = "engine")]
+    pub(crate) file_prototype: Option<ObjectId>,
     /// Abstract `%TypedArray%.prototype` (ECMA-262 §23.2.3).  Shared
     /// parent of all 11 concrete subclass prototypes
     /// (`Uint8Array.prototype` et al., each of which chains here via
