@@ -232,7 +232,7 @@ fn request_submit_invalid_form_skips_submit_and_fires_invalid() {
 // E-10 — After skipping the navigation check, the VM sees novalidate
 // on the form and bypasses validation (HTML §§4.10.19.6 and 4.10.22.3
 // step 5.4). No button is passed, so the submitter.formNoValidate
-// branch is untested here (#11-form-requestsubmit-submitter-entry).
+// branch is untested here.
 #[test]
 fn request_submit_novalidate_skips_validation() {
     let out = run("var f = document.createElement('form'); \

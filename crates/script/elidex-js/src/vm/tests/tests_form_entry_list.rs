@@ -199,3 +199,17 @@ fn a_textarea_has_the_entry_of_its_value() {
     );
     assert_eq!(out, "t=b|t=x");
 }
+
+/// Step 5.1 leaves a field in a `datalist` out of the entry list only; a reset still
+/// reaches it.
+#[test]
+fn a_reset_reaches_a_field_in_a_datalist() {
+    let out = run(
+        "<form id=f><datalist><input id=a name=a value=1></datalist></form>",
+        &[
+            "var a = $('a'); a.value = 'z'; var all = [sent()]; f.reset(); \
+           all.push(a.value); all.join('|')",
+        ],
+    );
+    assert_eq!(out, "|1");
+}
