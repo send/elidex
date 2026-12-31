@@ -17,6 +17,7 @@ fn flow_at(block_start: f32, inline_start: f32, text_entity: elidex_ecs::Entity)
         0,
         vec![InlineFlowLine {
             inline_end: 0.,
+            inline_origin: 0.,
             boxes: elidex_ecs::InlineBoxStarts::new(),
             block_start,
             block_size: 16.0,

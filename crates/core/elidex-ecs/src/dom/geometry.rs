@@ -253,13 +253,35 @@ impl<C: InlineControl> BoxTree<C> {
         border_box: Rect,
         fragmentainer: Option<u32>,
     ) -> [f64; 6] {
+        Self::part_transform(
+            screen,
+            entity,
+            border_box,
+            fragmentainer,
+            ColumnPart::Node(entity),
+        )
+    }
+
+    /// Project a retained line through its own containing column.
+    #[must_use]
+    pub fn part_transform(
+        screen: &ScreenGeometry<'_>,
+        entity: Entity,
+        border_box: Rect,
+        fragmentainer: Option<u32>,
+        part: ColumnPart,
+    ) -> [f64; 6] {
         let dom = screen.dom;
         let tree = dom.fragment_tree();
-        let part = ColumnPart::Node(entity);
         // Broken children supply their own column. For an unbroken child
         // use its recorded placement, including the positioned-box fallback.
         let reference = |node| {
             if node == entity {
+                // The retained line supplies the corners to project. Painting
+                // and hit testing resolve the transform on the enclosing box.
+                if matches!(part, ColumnPart::Line(..)) {
+                    return screen.unfragmented_box(node).map(|b| b.border_box());
+                }
                 return Some(border_box);
             }
             if let Some(first) = tree.fragments_for(node).next() {
