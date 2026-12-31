@@ -171,6 +171,53 @@ fn a_file_lives_as_long_as_its_form_data() {
     );
 }
 
+/// The `File` of an entry is one object on every read, and it is collected when the
+/// entries are.
+#[test]
+fn the_file_of_an_entry_is_one_object_until_the_form_data_goes() {
+    let mut vm = Vm::new();
+    assert_eq!(
+        eval_string(
+            &mut vm,
+            "globalThis.f = new FormData(); f.append('x', new Blob(['a'])); \
+             globalThis.x = f.get('x'); \
+             [f.get('x'), f.getAll('x')[0], [...f.values()][0]].map(v => v === x).join();"
+        ),
+        "true,true,true"
+    );
+    let JsValue::Object(id) = vm.get_global("x").unwrap() else {
+        panic!("not an object");
+    };
+    vm.eval("globalThis.x = null;").unwrap();
+    vm.inner.collect_garbage();
+    let held = |vm: &Vm| {
+        [
+            vm.inner.file_data.contains_key(&id),
+            vm.inner.blob_data.contains_key(&id),
+        ]
+    };
+    assert_eq!(held(&vm), [true, true]);
+    vm.eval("globalThis.f = null;").unwrap();
+    vm.inner.collect_garbage();
+    assert_eq!(held(&vm), [false, false]);
+}
+
+/// The `File` made from a `Blob` can be cloned (File API §4).
+#[test]
+fn the_file_of_an_entry_can_be_cloned() {
+    let mut vm = Vm::new();
+    assert_eq!(
+        eval_string(
+            &mut vm,
+            "let f = new FormData(); f.append('x', new Blob(['a'], {type: 'text/plain'})); \
+             let file = f.get('x'), copy = structuredClone(file); \
+             [copy !== file, copy instanceof File, copy.size, copy.type, copy.name, \
+              copy.lastModified === file.lastModified].join();"
+        ),
+        "true,true,1,text/plain,blob,true"
+    );
+}
+
 #[test]
 fn a_file_has_its_name_and_type_in_a_multipart_body() {
     let body = eval_global_string(
