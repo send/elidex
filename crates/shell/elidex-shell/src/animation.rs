@@ -206,22 +206,18 @@ pub(crate) fn detect_and_start_transitions(
     for &(entity, ref old) in old_styles {
         let entity_bits = entity.to_bits().get();
         let world = result.dom.world();
-        let history = world.get::<&ActiveAnimations>(entity).is_ok_and(|target| {
-            target.has_transition_history() || !target.active_transitions().is_empty()
-        });
+        let effects = world.get::<&ActiveAnimations>(entity).ok();
         let current = world
             .get::<&AnimStyle>(entity)
             .ok()
             .map(|style| (*style).clone());
-        if (old.animation.is_none() && current.is_none() && !history)
-            || !eligible_for_effects(&result.dom, entity, result.document)
-        {
+        if current.is_none() && effects.is_none() {
             continue;
         }
-        let before =
-            TransitionList::new(old.animation.as_ref().unwrap_or(&initial), Some(registry));
         let after = TransitionList::new(current.as_ref().unwrap_or(&initial), Some(registry));
-        if !history && !after.can_start() && !before.can_start() {
+        let candidates: Vec<_> = after.candidates(effects.as_deref()).collect();
+        drop(effects);
+        if candidates.is_empty() || !eligible_for_effects(&result.dom, entity, result.document) {
             continue;
         }
         let new_computed = {
@@ -235,7 +231,7 @@ pub(crate) fn detect_and_start_transitions(
             entity_bits,
             &old.computed,
             &new_computed,
-            &before,
+            &candidates,
             &after,
             registry,
             &mut result.dom,
@@ -376,14 +372,14 @@ fn has_repeated_names(names: &[&str]) -> bool {
     names.iter().any(|name| !seen.insert(*name))
 }
 
-/// Compare old vs new computed values for the given transition-property lists,
+/// Compare old vs new computed values for possible starts and existing endpoints,
 /// detect transitions, and add them to the target.
 #[allow(clippy::too_many_arguments)]
 fn detect_changed_and_add(
     entity_bits: u64,
     old_computed: &ComputedStyle,
     new_computed: &ComputedStyle,
-    old_list: &TransitionList<'_>,
+    candidates: &[&str],
     new_list: &TransitionList<'_>,
     registry: &elidex_plugin::CssPropertyRegistry,
     dom: &mut elidex_ecs::EcsDom,
@@ -398,12 +394,14 @@ fn detect_changed_and_add(
     let entity = Entity::from_bits(entity_bits).expect("style snapshot has a valid entity");
     let mut previous = dom.world().get::<&mut ActiveAnimations>(entity).ok();
     let mut changed = Vec::new();
-    for prop_name in elidex_css_anim::interpolate::ANIMATABLE_PROPERTIES {
-        if new_list.index(prop_name).is_none() && old_list.index(prop_name).is_none() {
-            continue;
-        }
-        let old_val = elidex_style::get_computed_with_registry(prop_name, old_computed, registry);
-        let new_val = elidex_style::get_computed_with_registry(prop_name, new_computed, registry);
+    for &prop_name in candidates {
+        let read = |style: &ComputedStyle| {
+            #[cfg(test)]
+            frame_tests::visit(entity, "transition-value");
+            elidex_style::get_computed_with_registry(prop_name, style, registry)
+        };
+        let old_val = read(old_computed);
+        let new_val = read(new_computed);
         let old_val = if let Some(target) = previous.as_mut() {
             let Some(before) = target.transition_before_change(
                 entity_bits,

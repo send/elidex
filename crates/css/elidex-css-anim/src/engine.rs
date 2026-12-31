@@ -284,6 +284,11 @@ impl ActiveAnimations {
         None
     }
 
+    pub(crate) fn has_endpoint(&self, property: &str) -> bool {
+        self.completed_transitions.contains_key(property)
+            || self.transitions.iter().any(|t| t.property == property)
+    }
+
     /// Completed endpoints participate in the next style change even after
     /// all effects on this target have stopped needing animation frames.
     pub fn has_transition_history(&self) -> bool {

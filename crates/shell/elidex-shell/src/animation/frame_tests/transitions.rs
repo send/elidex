@@ -127,7 +127,7 @@ fn registered_background_reports_the_longhand() {
     let mut p = build_pipeline_interactive("<div id='t'></div>", "div {background-color:black;width:10px;transition:background .25s linear} .to {background-color:white;width:20px}");
     let origin = clock(&mut p);
     let target = p.dom.query_by_tag("div")[0];
-    eval(&mut p, "var t=document.getElementById('t');t.addEventListener('transitionend',e=>t.setAttribute('ended',e.propertyName));");
+    eval(&mut p, "var t=document.getElementById('t');t.setAttribute('ended','');t.addEventListener('transitionend',e=>t.setAttribute('ended',t.getAttribute('ended')+e.propertyName+';'));");
     p.dom.set_attribute(target, "class", "to");
     re_render(&mut p);
     p.advance_animation_frame(origin + Duration::from_millis(125));
@@ -141,7 +141,7 @@ fn registered_background_reports_the_longhand() {
     p.advance_animation_frame(origin + Duration::from_millis(250));
     eval(
         &mut p,
-        "if(t.getAttribute('ended')!=='background-color')throw Error('missing longhand');",
+        "if(t.getAttribute('ended')!=='background-color;')throw Error('missing longhand');",
     );
 }
 
@@ -399,4 +399,100 @@ fn renaming_a_side_preserves_running_and_completed_endpoints() {
             );
         }
     }
+}
+
+#[test]
+fn computed_reads_follow_after_change_candidates() {
+    let all = elidex_css_anim::interpolate::ANIMATABLE_PROPERTIES.len();
+    for (rule, reads) in [
+        ("", 0),
+        ("transition:opacity 1s", 2),
+        ("transition:all 1s", 2 * all),
+    ] {
+        let mut p = build_pipeline_interactive(
+            "<div></div><div></div><div></div>",
+            &format!(".show {{opacity:.5;{rule}}}"),
+        );
+        clock(&mut p);
+        let targets = p.dom.query_by_tag("div");
+        for &target in &targets {
+            p.dom.set_attribute(target, "class", "show");
+        }
+        TARGET_VISITS.replace(Some(Vec::new()));
+        re_render(&mut p);
+        let visits = TARGET_VISITS.take().unwrap();
+        for target in targets {
+            assert_eq!(
+                visits
+                    .iter()
+                    .filter(|&&entry| entry == (target, "transition-value"))
+                    .count(),
+                reads,
+                "{rule}"
+            );
+        }
+    }
+}
+
+#[test]
+fn four_sides_dispatch_once_each_in_property_order() {
+    let mut p = build_pipeline_interactive(
+        "<div id='t'></div>",
+        "div {border-color:black;transition:border-color 1s linear} .to {border-color:white}",
+    );
+    let origin = clock(&mut p);
+    eval(&mut p, "var t=document.getElementById('t'); for (const k of ['transitionrun','transitionstart','transitionend','transitioncancel']) {t.setAttribute(k,''); t.addEventListener(k,e=>t.setAttribute(k,t.getAttribute(k)+e.propertyName+';'));} t.setAttribute('class','to');");
+    re_render(&mut p);
+    p.advance_animation_frame(origin + Duration::from_secs(1));
+    eval(&mut p, "for (const k of ['transitionrun','transitionstart','transitionend']) {var v=t.getAttribute(k); if(v!=='border-bottom-color;border-left-color;border-right-color;border-top-color;') throw Error(k+v);} if(t.getAttribute('transitioncancel')!=='') throw Error('cancel');");
+}
+
+#[test]
+fn removing_the_declaration_and_changing_the_endpoint_clears_history() {
+    for elapsed in [500, 1000] {
+        let mut p = build_pipeline_interactive(
+            "<div></div>",
+            ".to {opacity:0;transition:opacity 1s linear}",
+        );
+        let origin = clock(&mut p);
+        let target = p.dom.query_by_tag("div")[0];
+        p.dom.set_attribute(target, "class", "to");
+        re_render(&mut p);
+        assert!(p.has_running_animations());
+        p.advance_animation_frame(origin + Duration::from_millis(elapsed));
+        p.dom.remove_attribute(target, "class");
+        re_render(&mut p);
+        assert!(!p
+            .dom
+            .world()
+            .get::<&ActiveAnimations>(target)
+            .is_ok_and(|e| e.has_transition_history() || !e.active_transitions().is_empty()));
+        p.advance_animation_frame(origin + Duration::from_millis(elapsed + 1));
+        let events = frames(&p);
+        assert_eq!(events.len(), usize::from(elapsed == 500));
+        if elapsed == 500 {
+            assert!(
+                matches!(&events[0].1, AnimationEvent::Transition(e) if e.kind == elidex_css_anim::engine::TransitionEventKind::Cancel && e.property == "opacity")
+            );
+        }
+    }
+}
+
+#[test]
+fn retargeting_a_margin_uses_the_current_sample_and_new_duration() {
+    let mut p = build_pipeline_interactive("<div></div>", "div {margin-left:0;transition:margin 1s linear} .to {margin-left:20px} .next {margin-left:50px;transition:margin-left 1s linear, margin 2s linear}");
+    let origin = clock(&mut p);
+    let target = p.dom.query_by_tag("div")[0];
+    p.dom.set_attribute(target, "class", "to");
+    re_render(&mut p);
+    p.advance_animation_frame(origin + Duration::from_millis(500));
+    p.dom.set_attribute(target, "class", "next");
+    re_render(&mut p);
+    p.advance_animation_frame(origin + Duration::from_millis(1500));
+    apply_active_animations(&mut p);
+    let style = p.dom.world().get::<&ComputedStyle>(target).unwrap();
+    assert_eq!(
+        elidex_style::get_computed_with_registry("margin-left", &style, &p.registry),
+        elidex_plugin::CssValue::Length(30., elidex_plugin::LengthUnit::Px)
+    );
 }

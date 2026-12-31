@@ -68,15 +68,28 @@ impl<'a> TransitionList<'a> {
         positive_timing(self.style, index)
     }
 
+    /// CSS Transitions 1 §3. Only a possible start or an existing endpoint
+    /// needs the before-change and after-change computed values.
+    pub fn candidates<'b>(
+        &'b self,
+        effects: Option<&'b crate::engine::ActiveAnimations>,
+    ) -> impl Iterator<Item = &'static str> + 'b {
+        crate::interpolate::ANIMATABLE_PROPERTIES
+            .iter()
+            .copied()
+            .filter(move |name| {
+                self.index(name).and_then(|i| self.timing(i)).is_some()
+                    || effects.is_some_and(|target| target.has_endpoint(name))
+            })
+    }
+
     /// Whether any supported longhand could start on a value change.
     #[must_use]
     pub fn can_start(&self) -> bool {
         if self.named.is_empty() {
             return self.all.and_then(|i| self.timing(i)).is_some();
         }
-        crate::interpolate::ANIMATABLE_PROPERTIES
-            .iter()
-            .any(|name| self.index(name).and_then(|i| self.timing(i)).is_some())
+        self.candidates(None).next().is_some()
     }
 }
 
