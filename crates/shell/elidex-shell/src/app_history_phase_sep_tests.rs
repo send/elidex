@@ -492,3 +492,39 @@ fn app_multi_traversal_snapshot_lands_popstate_staged_update_on_the_wrong_entry(
          §7.4.6.1 step 14.1.1's note says should have been replaced — is left untouched"
     );
 }
+
+#[test]
+fn second_column_link_click_matches_client_rects_and_script_bounds() {
+    let mut app = app_at(
+        "<style>*{margin:0;font-size:16px;line-height:20px;\
+        font-family:Arial,Liberation Sans,DejaVu Sans,Noto Sans} \
+        div{columns:2;column-gap:20px;width:220px;height:20px;column-fill:auto} \
+        p{orphans:1;widows:1;white-space:pre}</style>\
+        <div><p><a id='link' href='#frag'>AAA\nAAAA</a></p></div><section id='frag'></section>",
+        base(),
+    );
+    let pipeline = &mut app.interactive.as_mut().unwrap().pipeline;
+    let pieces = crate::inline_level_tests::link_rects(pipeline);
+    assert_eq!(pieces.len(), 2);
+    assert_eq!([pieces[0][0], pieces[1][0]], [0., 120.]);
+    let result = pipeline.eval_script(&format!(
+        r"
+        var targetLink = document.getElementById('link');
+        var bounds = targetLink.getBoundingClientRect();
+        if (bounds.left === 0 && Math.abs(bounds.right - {}) < .01 &&
+            targetLink.offsetWidth === Math.round(bounds.width) && targetLink.offsetLeft === 0)
+            targetLink.setAttribute('data-pieces','1');
+        targetLink.addEventListener('click',function(){{targetLink.setAttribute('data-ran','1')}});
+    ",
+        pieces[1][0] + pieces[1][2]
+    ));
+    assert!(result.error.is_none(), "{:?}", result.error);
+    cursor_over_content(&mut app, 125., 10.);
+    app.handle_click(winit::event::MouseButton::Left);
+    assert!(stamped(&app, "a", "data-pieces"));
+    assert!(click_handler_ran(&app));
+    assert_eq!(
+        pipeline_url(&app).as_deref(),
+        Some("https://example.com/#frag")
+    );
+}

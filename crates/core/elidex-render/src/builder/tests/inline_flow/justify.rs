@@ -28,6 +28,7 @@ fn paint_justified_line(text: &str, jws: f32) -> Vec<f32> {
         0,
         vec![InlineFlowLine {
             inline_end: 0.,
+            inline_origin: 0.,
             boxes: elidex_ecs::InlineBoxStarts::new(),
             block_start: 0.0,
             block_size: 20.0,
@@ -119,6 +120,7 @@ fn bidi_reorder_branch_applies_within_run_justify() {
             0,
             vec![InlineFlowLine {
                 inline_end: 0.,
+                inline_origin: 0.,
                 boxes: elidex_ecs::InlineBoxStarts::new(),
                 block_start: 0.0,
                 block_size: 20.0,

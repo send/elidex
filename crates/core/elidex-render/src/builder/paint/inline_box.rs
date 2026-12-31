@@ -75,22 +75,12 @@ fn inline_axes(mode: WritingMode, direction: Direction) -> (bool, bool) {
 }
 
 /// Compute physical rectangles once, only for a fragment that paints a background.
-/// Use the current positions of the text, including shifts after layout.
+/// Use the current IFC and line origins, including shifts after layout.
 fn fragment_boxes(fragment: &InlineFragment, vertical: bool) -> HashMap<Entity, Vec<Rect>> {
     let mut boxes = HashMap::<Entity, Vec<Rect>>::new();
-    let Some(first) = fragment.lines.iter().find_map(|line| line.runs.first()) else {
-        return boxes;
-    };
     for line in &fragment.lines {
-        for start in &line.boxes {
-            let rect = start.rect;
-            let inline = first.inline_start() + rect.origin.x;
-            let block = line.block_start + rect.origin.y;
-            let physical = if vertical {
-                Rect::new(block, inline, rect.size.height, rect.size.width)
-            } else {
-                Rect::new(inline, block, rect.size.width, rect.size.height)
-            };
+        for start in line.boxes.iter().filter(|b| !b.geometry_only) {
+            let physical = start.physical_rect(line, vertical);
             boxes.entry(start.element).or_default().push(physical);
         }
     }

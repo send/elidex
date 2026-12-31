@@ -18,7 +18,8 @@ use hecs::Entity;
 
 use super::tree::CheckedPrefix;
 use super::EcsDom;
-use crate::components::{ColumnFlowSlice, InColumn, InlineFlow, NonAtomicInlineBox};
+use crate::components::ColumnFlowSlice;
+use crate::components::{InColumn, InlineFlow, NonAtomicInlineBox};
 
 /// What a write, a move or a removal of layout output is part of.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -66,6 +67,10 @@ impl LayoutOutput for MulticolInfo {
     const BIT: u8 = 1 << 5;
 }
 
+use super::InlineBoxPieces;
+impl LayoutOutput for InlineBoxPieces {
+    const BIT: u8 = 1 << 7;
+}
 impl LayoutOutput for NonAtomicInlineBox {
     const BIT: u8 = 1 << 6;
 }
@@ -88,7 +93,7 @@ impl OutputType {
 /// Every type with an `impl LayoutOutput`. One that is missing here is not in
 /// [`layout_output_types`], where the test `layout_output_census` of `elidex-layout` looks for
 /// what layout leaves on nodes.
-const OUTPUT_TYPES: [OutputType; 7] = [
+const OUTPUT_TYPES: [OutputType; 8] = [
     OutputType::of::<LayoutBox>(),
     OutputType::of::<InlineClientRects>(),
     OutputType::of::<InlineFlow>(),
@@ -96,6 +101,7 @@ const OUTPUT_TYPES: [OutputType; 7] = [
     OutputType::of::<InColumn>(),
     OutputType::of::<MulticolInfo>(),
     OutputType::of::<NonAtomicInlineBox>(),
+    OutputType::of::<InlineBoxPieces>(),
 ];
 
 /// The component types that a layout pass may leave on a node: its output, the stamp, and the
@@ -189,6 +195,15 @@ impl EcsDom {
         placement: Placement,
     ) -> bool {
         let mut stamp = self.layout_stamp(entity);
+        // A column address describes this placement, even when the old run
+        // still exists. Moves use output_mut and probes keep the address.
+        if T::BIT == LayoutBox::BIT
+            && placement == Placement::Definitive
+            && stamp.written & InlineBoxPieces::BIT != 0
+        {
+            let _ = self.world.remove_one::<InlineBoxPieces>(entity);
+            stamp.record(InlineBoxPieces::BIT, false, placement);
+        }
         stamp.record(T::BIT, true, placement);
         let written = self.world.insert(entity, (value, stamp)).is_ok();
         if written {
@@ -463,8 +478,9 @@ mod tests {
             InColumn::BIT,
             MulticolInfo::BIT,
             NonAtomicInlineBox::BIT,
+            InlineBoxPieces::BIT,
         ];
-        assert_eq!(bits.iter().fold(0, |all, bit| all | bit).count_ones(), 7);
+        assert_eq!(bits.iter().fold(0, |all, bit| all | bit).count_ones(), 8);
         assert!(bits.iter().all(|bit| bit.is_power_of_two()));
     }
 

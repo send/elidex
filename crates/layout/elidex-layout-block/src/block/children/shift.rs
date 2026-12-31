@@ -101,15 +101,7 @@ fn shift_descendants_inner(
             }
             // The lines of a run that breaks between columns wait on their block container until
             // the column ends (`ColumnFlowSlice`), and go with it.
-            if dom.output::<ColumnFlowSlice>(child).is_some() {
-                let is_vertical = crate::try_get_style(dom, child)
-                    .is_some_and(|style| !style.writing_mode.is_horizontal());
-                if let Some(mut slice) = dom.output_mut::<ColumnFlowSlice>(child, placement) {
-                    for (_, lines) in &mut slice.flow_groups {
-                        shift_lines(lines, delta, is_vertical);
-                    }
-                }
-            }
+            shift_column_slice(dom, child, delta);
             // The box fragments that a multicol container in this subtree wrote hold absolute
             // coords too. Un-gated by `block_only`; O(1) via the entity index, and a no-op for
             // an entity without fragments.
@@ -121,6 +113,21 @@ fn shift_descendants_inner(
     }
 }
 
+/// Move the owner's pending lines before the column formatter takes them.
+pub fn shift_column_slice(dom: &mut EcsDom, owner: Entity, delta: Vector) {
+    if dom.output::<ColumnFlowSlice>(owner).is_some() {
+        let is_vertical = crate::try_get_style(dom, owner)
+            .is_some_and(|style| !style.writing_mode.is_horizontal());
+        if let Some(mut slice) =
+            dom.output_mut::<ColumnFlowSlice>(owner, elidex_ecs::Placement::Definitive)
+        {
+            for (_, lines) in &mut slice.flow_groups {
+                shift_lines(lines, delta, is_vertical);
+            }
+        }
+    }
+}
+
 /// Move lines by a physical `delta`. `is_vertical` is of the block container that they are in.
 fn shift_lines(lines: &mut [InlineFlowLine], delta: Vector, is_vertical: bool) {
     let (d_block, d_inline) = if is_vertical {
@@ -129,6 +136,7 @@ fn shift_lines(lines: &mut [InlineFlowLine], delta: Vector, is_vertical: bool) {
         (delta.y, delta.x)
     };
     for line in lines {
+        line.inline_origin += d_inline;
         line.block_start += d_block;
         line.inline_end += d_inline;
         for run in &mut line.runs {

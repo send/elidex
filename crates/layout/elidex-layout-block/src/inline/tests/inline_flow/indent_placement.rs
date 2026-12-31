@@ -331,12 +331,9 @@ fn indent_word_wrap_and_client_rects_follow_the_same_runs() {
         assert_eq!(result.line_count, count);
     }
     let flow = dom.world().get::<&InlineFlow>(span).unwrap();
-    let rects = dom
-        .world()
-        .get::<&elidex_plugin::InlineClientRects>(span)
-        .unwrap();
-    assert_eq!(rects.0.len(), 2);
-    for ((rect, line), expected) in rects.0.iter().zip(&flow.fragments[0].lines).zip([99., 0.]) {
+    let rects = dom.inline_rects(span, Some(0)).unwrap();
+    assert_eq!(rects.len(), 2);
+    for ((rect, line), expected) in rects.iter().zip(&flow.fragments[0].lines).zip([99., 0.]) {
         assert_eq!(rect.origin.x, expected);
         assert_eq!(line.runs[0].inline_start(), expected);
     }

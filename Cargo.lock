@@ -2174,6 +2174,7 @@ dependencies = [
  "elidex-indexeddb",
  "elidex-js",
  "elidex-layout",
+ "elidex-layout-block",
  "elidex-navigation",
  "elidex-net",
  "elidex-plugin",
