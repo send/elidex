@@ -6,8 +6,9 @@
 
 use super::compiled::CompiledFunction;
 
-/// A compiled module. Nothing that can run leaves the crate: only the module
-/// record runs a body.
+/// A compiled module, from which `Vm::parse_module` makes a module record. The
+/// record takes the requests; nothing runs the two functions, which do not leave
+/// the crate.
 #[derive(Debug)]
 pub struct CompiledModule {
     /// What the module evaluates.

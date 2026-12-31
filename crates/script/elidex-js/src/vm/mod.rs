@@ -56,6 +56,7 @@ mod interpreter_call;
 #[cfg(all(feature = "engine", feature = "compat-webapi"))]
 mod legacy;
 mod lifecycle;
+pub mod module;
 mod native_context;
 mod natives;
 mod natives_array;
@@ -240,6 +241,8 @@ pub(crate) struct VmInner {
     pub(crate) scripts: Vec<script_table::ScriptRecord>,
     /// The active script that was kept for the callback of the running job.
     pub(crate) job_script: Option<script_table::ScriptId>,
+    /// The module records and what loads them.
+    pub(crate) modules: module::Modules,
     pub(crate) upvalues: Vec<frame::Upvalue>,
     pub(crate) free_upvalues: Vec<u32>,
     /// Symbol table: indexed by `SymbolId`.
