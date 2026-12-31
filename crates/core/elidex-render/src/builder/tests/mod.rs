@@ -1,4 +1,5 @@
 use super::*;
+use crate::display_list::viewport_items;
 use elidex_ecs::Attributes;
 use elidex_plugin::{EdgeSizes, Rect};
 
@@ -71,17 +72,4 @@ fn make_segment(text: &str) -> StyledTextSegment {
         letter_spacing: 0.0,
         word_spacing: 0.0,
     }
-}
-
-/// Contents of a simple page with no propagated canvas paint.
-fn viewport_items(list: &DisplayList) -> &[DisplayItem] {
-    let [DisplayItem::PushScrollOffset {
-        owner: None,
-        scroll_offset,
-    }, items @ .., DisplayItem::PopScrollOffset] = list.0.as_slice()
-    else {
-        panic!("missing viewport translation: {list:?}");
-    };
-    assert_eq!(*scroll_offset, Vector::<f32>::ZERO);
-    items
 }

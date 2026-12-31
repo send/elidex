@@ -192,7 +192,7 @@ fn background_of_a_block_is_filled_to_its_end() {
         painting_area,
         pattern,
         ..
-    }] = list.0.as_slice()
+    }] = crate::display_list::viewport_items(&list)
     else {
         panic!()
     };
@@ -474,7 +474,9 @@ fn infinite_calc_offsets_produce_bounded_tiles() {
             )
             .unwrap();
         let list = crate::build_display_list(&dom, &FontDatabase::new());
-        let [DisplayItem::LinearGradient { pattern, .. }] = list.0.as_slice() else {
+        let [DisplayItem::LinearGradient { pattern, .. }] =
+            crate::display_list::viewport_items(&list)
+        else {
             panic!()
         };
         assert_eq!(pattern.tile.origin.x.abs(), 0.);

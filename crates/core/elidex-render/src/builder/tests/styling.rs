@@ -538,10 +538,12 @@ fn image_in_zero_opacity_group() {
     let font_db = elidex_text::FontDatabase::new();
     let dl = build_display_list(&dom, &font_db);
     assert!(matches!(
-        viewport_items(&dl),
+        dl.0.as_slice(),
         [
             DisplayItem::PushOpacity { alpha: 0.0 },
+            DisplayItem::PushScrollOffset { owner: None, .. },
             DisplayItem::Image { .. },
+            DisplayItem::PopScrollOffset,
             DisplayItem::PopOpacity
         ]
     ));

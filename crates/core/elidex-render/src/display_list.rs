@@ -358,6 +358,20 @@ impl PagedDisplayList {
 }
 
 #[cfg(test)]
+/// Contents of a simple page with no propagated canvas paint.
+pub(crate) fn viewport_items(list: &DisplayList) -> &[DisplayItem] {
+    let [DisplayItem::PushScrollOffset {
+        owner: None,
+        scroll_offset,
+    }, items @ .., DisplayItem::PopScrollOffset] = list.0.as_slice()
+    else {
+        panic!("missing viewport translation: {list:?}");
+    };
+    assert_eq!(*scroll_offset, Vector::<f32>::ZERO);
+    items
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

@@ -452,7 +452,7 @@ fn scroll_patch_keeps_root_and_fixed_descendant_in_one_group() {
     list.update_scroll_offset(None, offset);
     let mut stack = Vec::new();
     let mut count = 0;
-    let mut scrolled = false;
+    let mut scrolling = Vec::new();
     for item in &list.0 {
         match item {
             DisplayItem::PushOpacity { alpha } => stack.push(*alpha),
@@ -461,21 +461,32 @@ fn scroll_patch_keeps_root_and_fixed_descendant_in_one_group() {
             }
             DisplayItem::PushClip { .. } => stack.push(-1.),
             DisplayItem::PopClip => assert_eq!(stack.pop(), Some(-1.)),
-            DisplayItem::PushScrollOffset { scroll_offset, .. } => {
-                assert_eq!(*scroll_offset, offset);
-                scrolled = true;
+            DisplayItem::PushScrollOffset {
+                owner,
+                scroll_offset,
+            } => {
+                let expected = if owner.is_some() {
+                    assert_eq!(*owner, Some(container));
+                    Vector::<f32>::ZERO
+                } else {
+                    offset
+                };
+                assert_eq!(*scroll_offset, expected);
+                scrolling.push(*owner);
             }
-            DisplayItem::PopScrollOffset => scrolled = false,
+            DisplayItem::PopScrollOffset => {
+                scrolling.pop().unwrap();
+            }
             DisplayItem::SolidRect { color, .. } => {
                 match count {
                     0 => assert_eq!(stack, [0.5]),
                     1 => {
-                        assert!(scrolled);
+                        assert_eq!(scrolling, [None]);
                         assert_eq!(stack, [0.5, 0.25]);
                         assert_eq!(*color, CssColor::new(0, 0, 255, 128));
                     }
                     2 => {
-                        assert!(!scrolled);
+                        assert!(scrolling.is_empty());
                         assert_eq!(stack, [0.5, 0.25]);
                         assert_eq!(*color, CssColor::RED);
                     }
@@ -487,6 +498,7 @@ fn scroll_patch_keeps_root_and_fixed_descendant_in_one_group() {
         }
     }
     assert_eq!(count, 3);
+    assert!(scrolling.is_empty());
     assert!(stack.is_empty());
 }
 

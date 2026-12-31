@@ -246,11 +246,7 @@ impl Page {
                 DisplayItem::PushTransform { affine } => {
                     matrices.push(mul_affine(matrix, *affine));
                 }
-                DisplayItem::PopTransform => {
-                    matrices.pop();
-                    assert!(!matrices.is_empty());
-                }
-                DisplayItem::PopScrollOffset => {
+                DisplayItem::PopTransform | DisplayItem::PopScrollOffset => {
                     matrices.pop();
                     assert!(!matrices.is_empty());
                 }
