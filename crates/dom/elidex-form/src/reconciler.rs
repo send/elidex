@@ -353,10 +353,10 @@ fn reconcile_type_change(
 ) {
     // Missing and invalid input use the same default for the type keyword grammar.
     let keyword = new_value.and_then(elidex_plugin::DomString::as_scalar);
-    let Some(new_kind) = dom.with_tag_name(node, |tag| {
-        FormControlKind::from_tag_and_type_attr(tag?, keyword)
-    }) else {
-        return;
+    let new_kind = match dom.html_name_among(node, &["input", "button"]) {
+        Some("input") => FormControlKind::of_input(keyword),
+        Some(_) => FormControlKind::of_button(keyword),
+        None => return,
     };
     // Read the old kind before any mutation (short borrow, dropped
     // before the migration's `&mut EcsDom` calls).

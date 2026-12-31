@@ -8,7 +8,7 @@
 //! - kind: [`EcsDom::node_kind`], [`EcsDom::is_element`],
 //!   [`EcsDom::is_document_fragment`], [`EcsDom::is_document_type`]
 //! - namespace: [`EcsDom::namespace_of`], [`EcsDom::is_html_namespace`]
-//! - exact names: [`EcsDom::matches_element_name`]
+//! - exact names: [`EcsDom::matches_element_name`], [`EcsDom::html_name_among`]
 //! - HTML tag-name predicates: [`EcsDom::is_base_element`],
 //!   [`EcsDom::is_template_element`]
 //! - the `<base>` that counts: [`EcsDom::first_base_with_href`]
@@ -72,6 +72,18 @@ impl EcsDom {
                 }
                 ElementNameQuery::Local(_) => true,
             }
+    }
+
+    /// The one of `names` that is the exact local name of `entity`, if that is an
+    /// HTML element. For a question with more than one answer. It reads the name once,
+    /// and the namespace only of an element that has one of the names.
+    #[must_use]
+    pub fn html_name_among<'a>(&self, entity: Entity, names: &[&'a str]) -> Option<&'a str> {
+        let name = {
+            let tag = self.world.get::<&TagType>(entity).ok()?;
+            names.iter().copied().find(|&name| name == tag.0)?
+        };
+        self.is_html_namespace(entity).then_some(name)
     }
 
     /// HTML tag-name predicate: returns `true` iff `entity` is an

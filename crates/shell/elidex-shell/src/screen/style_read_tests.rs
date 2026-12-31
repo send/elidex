@@ -6,6 +6,7 @@ use super::frame_reuse_tests::{assert_full_pass, assert_opacity, effects, see, t
 use super::reuse_tests::{eval, x as x_of};
 use super::*;
 use crate::{build_pipeline_interactive, re_render};
+use elidex_ecs::ElementNameQuery;
 use elidex_plugin::LayoutBox;
 use std::time::Duration;
 
@@ -355,7 +356,9 @@ fn a_read_costs_no_pass_later() {
     let lime = {
         let world = p.dom.world();
         let mut styles = world.query::<(Entity, &ComputedStyle)>();
-        let mut found = styles.iter().filter(|(e, _)| p.dom.has_tag(*e, "p"));
+        let mut found = styles
+            .iter()
+            .filter(|(e, _)| p.dom.matches_element_name(*e, ElementNameQuery::Html("p")));
         found.next().expect("the paragraph").1.color
     };
     assert_eq!(lime.to_resolved_value_string(), "rgb(0, 255, 0)");

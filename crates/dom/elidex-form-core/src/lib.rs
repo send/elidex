@@ -271,25 +271,23 @@ impl FormControlKind {
         }
     }
 
-    /// Map a `type` content-attribute value to a [`FormControlKind`]
-    /// for the given tag.  Returns `None` for tags whose `type`
-    /// attribute does not select a kind (e.g. `textarea` / `select`).
-    /// HTML §4.10.5 defaults missing and invalid input types to Text. The input
-    /// branch delegates to [`Self::from_type_str`], including its keyword mapping
-    /// defect (`#11-input-type-keyword-state-mapping`). In HTML §4.10.6,
-    /// a button defaults to Auto: it submits only without command or commandfor
-    /// and with a parent other than select (including no parent). This classifier
-    /// maps Auto to SubmitButton for display. Use [`is_submit_button`] for submission.
+    /// The kind of an `input` with this `type` attribute.
+    /// HTML §4.10.5 defaults missing and invalid types to Text. [`Self::from_type_str`]
+    /// maps the keywords, with the defect of `#11-input-type-keyword-state-mapping`.
     #[must_use]
-    pub fn from_tag_and_type_attr(tag: &str, raw_value: Option<&str>) -> Option<Self> {
-        match tag {
-            "input" => {
-                let v = raw_value.unwrap_or("text").to_ascii_lowercase();
-                Some(Self::from_type_str(&v))
-            }
-            "button" => Some(button::control_kind(raw_value)),
-            _ => None,
-        }
+    pub fn of_input(type_attribute: Option<&str>) -> Self {
+        type_attribute.map_or(Self::TextInput, |keyword| {
+            Self::from_type_str(&keyword.to_ascii_lowercase())
+        })
+    }
+
+    /// The kind of a `button` with this `type` attribute.
+    /// HTML §4.10.6 defaults to Auto: it submits only without command or commandfor
+    /// and with a parent other than select (including no parent). This maps Auto to
+    /// `SubmitButton` for display. Use [`is_submit_button`] for submission.
+    #[must_use]
+    pub fn of_button(type_attribute: Option<&str>) -> Self {
+        button::control_kind(type_attribute)
     }
 
     /// Parse an input type string to a `FormControlKind`.
@@ -851,11 +849,7 @@ impl FormControlState {
     /// Parse `<input>` element attributes into form control state.
     fn from_input_element(attrs: &Attributes) -> Self {
         // HTML §2.3.3 matches enumerated attribute keywords ASCII case-insensitively.
-        let kind = FormControlKind::from_tag_and_type_attr(
-            "input",
-            attrs.get("type").and_then(DomString::as_scalar),
-        )
-        .unwrap_or(FormControlKind::TextInput);
+        let kind = FormControlKind::of_input(attrs.get("type").and_then(DomString::as_scalar));
         let value = attrs.get("value").cloned().unwrap_or_default();
         let checked = attrs.contains("checked");
         // The regex backend accepts scalar text. Keep this projection local
@@ -919,11 +913,7 @@ impl FormControlState {
     /// and buttons with an absent or empty name when constructing the entry list.
     fn from_button_element(attrs: &Attributes) -> Self {
         let disabled = attrs.contains("disabled");
-        let kind = FormControlKind::from_tag_and_type_attr(
-            "button",
-            attrs.get("type").and_then(DomString::as_scalar),
-        )
-        .unwrap_or(FormControlKind::SubmitButton);
+        let kind = FormControlKind::of_button(attrs.get("type").and_then(DomString::as_scalar));
         Self {
             kind,
             value: attrs.get("value").cloned().unwrap_or_default(),

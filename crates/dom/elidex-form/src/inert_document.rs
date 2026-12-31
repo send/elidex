@@ -228,6 +228,7 @@ pub fn parse_into_inert_document(
 mod tests {
     use super::*;
     use elidex_dom_api::element::document_base::document_base_url;
+    use elidex_ecs::ElementNameQuery;
 
     /// A `<base href>`-less inert document adopts the CALLER URL as its base
     /// (HTML §8.5.1 step 3), NOT `about:blank` — the R3-F1 fix.
@@ -311,11 +312,7 @@ mod tests {
         // Locate the parsed <input> and confirm it carries FormControlState.
         let mut found = None;
         dom.for_each_shadow_inclusive_descendant(doc, &mut |e| {
-            if dom
-                .world()
-                .get::<&elidex_ecs::TagType>(e)
-                .is_ok_and(|t| t.0 == "input")
-            {
+            if dom.matches_element_name(e, ElementNameQuery::Html("input")) {
                 found = Some(e);
             }
         });
@@ -403,7 +400,8 @@ mod tests {
         let [head, body] = dom.children(html)[..] else {
             panic!("the build has a head and a body");
         };
-        assert!(dom.has_tag(head, "head") && dom.has_tag(body, "body"));
+        assert!(dom.matches_element_name(head, ElementNameQuery::Html("head")));
+        assert!(dom.matches_element_name(body, ElementNameQuery::Html("body")));
         let created = |root| Some((root, CreationCause::FragmentParse, Some(html)));
         assert_eq!(*log.lock().unwrap(), [created(head), created(body)]);
     }
@@ -426,7 +424,7 @@ mod tests {
         let scripts: std::collections::HashMap<String, Entity> =
             crate::init::collect_template_inclusive_descendants(&dom, doc)
                 .into_iter()
-                .filter(|&e| dom.has_tag(e, "script"))
+                .filter(|&e| dom.matches_element_name(e, ElementNameQuery::Html("script")))
                 .map(|e| (dom.get_attribute(e, "id").unwrap().to_scalar().into(), e))
                 .collect();
         assert_eq!(scripts.len(), 4);

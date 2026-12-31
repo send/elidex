@@ -255,3 +255,26 @@ fn element_name_queries_separate_html_expanded_and_local_matches() {
         assert!(!dom.matches_element_name(text, query));
     }
 }
+
+#[test]
+fn an_html_name_is_found_among_the_names_given() {
+    let mut dom = EcsDom::new();
+    let names = ["input", "button"];
+    let mut found = |local: &str, namespace| {
+        let node =
+            dom.create_element_ns(local, namespace, Attributes::default(), NewNodeOwner::NONE);
+        dom.html_name_among(node, &names)
+    };
+    assert_eq!(found("button", Namespace::Html), Some("button"));
+    assert_eq!(found("input", Namespace::Html), Some("input"));
+    for (local, namespace) in [
+        ("select", Namespace::Html),
+        ("BUTTON", Namespace::Html),
+        ("button", Namespace::Svg),
+        ("input", Namespace::MathMl),
+    ] {
+        assert_eq!(found(local, namespace), None, "{local}");
+    }
+    let text = dom.create_text_ownerless_fixture("input");
+    assert_eq!(dom.html_name_among(text, &names), None);
+}

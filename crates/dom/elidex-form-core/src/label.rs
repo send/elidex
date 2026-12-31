@@ -13,16 +13,13 @@ pub use index::{ensure_label_index, labels_for_control};
 /// (`#11-element-internals`).
 #[must_use]
 pub fn is_labelable_element(dom: &EcsDom, entity: Entity) -> bool {
-    if !dom.is_html_namespace(entity) {
-        return false;
-    }
-    let by_name = dom.with_tag_name(entity, |tag| match tag {
-        Some("button" | "meter" | "output" | "progress" | "select" | "textarea") => Some(true),
-        Some("input") => None,
-        _ => Some(false),
-    });
-    if let Some(labelable) = by_name {
-        return labelable;
+    let names = [
+        "input", "button", "meter", "output", "progress", "select", "textarea",
+    ];
+    match dom.html_name_among(entity, &names) {
+        None => return false,
+        Some("input") => {}
+        Some(_) => return true,
     }
     // `<input type=hidden>` is explicitly NOT labelable.  Prefer
     // `FormControlState.kind` (already ASCII-lowered at attach
