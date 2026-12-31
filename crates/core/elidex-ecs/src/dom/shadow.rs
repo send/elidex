@@ -86,36 +86,17 @@ pub(super) const VALID_SHADOW_HOST_TAGS: &[&str] = &[
     "span",
 ];
 
-/// Reserved custom element names per HTML 4.13.2.
-/// These contain a hyphen but are NOT valid custom element names.
-const RESERVED_CUSTOM_ELEMENT_NAMES: &[&str] = &[
-    "annotation-xml",
-    "color-profile",
-    "font-face",
-    "font-face-format",
-    "font-face-name",
-    "font-face-src",
-    "font-face-uri",
-    "missing-glyph",
-];
-
 /// The custom element names that `attach_shadow` accepts today on a shadow
-/// host: fewer than HTML §4.13.3 allows
-/// ([`crate::is_valid_custom_element_name`]), until
+/// host: the names that HTML §4.13.3 allows
+/// ([`crate::is_valid_custom_element_name`]), of which only those whose ASCII
+/// characters are lowercase letters, digits, `-`, `_` and `.`, until
 /// `#11-custom-element-name-acceptance-narrow`.
-///
-/// Accepted: a lowercase ASCII letter first, a hyphen, none of the excluded
-/// names, and only ASCII lowercase, digits, `-`, `_`, `.` and non-ASCII.
 fn is_accepted_custom_element_name(name: &str) -> bool {
-    name.starts_with(|c: char| c.is_ascii_lowercase())
-        && name.contains('-')
-        && !RESERVED_CUSTOM_ELEMENT_NAMES.contains(&name)
+    crate::is_valid_custom_element_name(name)
         && name.chars().all(|c| {
             c.is_ascii_lowercase()
                 || c.is_ascii_digit()
-                || c == '-'
-                || c == '_'
-                || c == '.'
+                || matches!(c, '-' | '_' | '.')
                 || !c.is_ascii()
         })
 }
