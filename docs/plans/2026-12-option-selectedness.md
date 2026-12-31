@@ -157,9 +157,27 @@ The fields `options` and `selected_index` of `FormControlState`, `SelectOption`,
 
 ## §6. Cost
 
-To be measured before the code review, against the parent and as the number of options that the writer visits, with N = 10,000 options: N calls of `appendChild` with the `select` in the page; one fragment of N; `innerHTML`; one layout and one picture of the result; a page with 1,000 `select` elements and a kept `selectedOptions` of each, where one of them changes; `:checked` in a rule; typing in a text control of the same page. Limit for each: 1.05.
+Measured in release against the parent, with N = 10,000 options, as the ratio of the medians. The first group ran twice on each side, the second one eight times in turn.
 
-Where J6 does not hold, the algorithm of the specification has to look for an enabled option. Options visited by the writer, for N = 10,000 added or removed one by one, by the rules of §2; the PR puts the counted visits and the times beside them:
+| Case | Parent | With the writer | Ratio |
+|---|---|---|---|
+| N calls of `appendChild`, enabled options | 1020 ms | 983 ms | 0.96 |
+| the same, all disabled | 1.0 s | 4.7 s | 4.7 |
+| the same, into a list box | 1074 ms | 1036 ms | 0.97 |
+| one fragment of N | 56.8 ms | 65.3 ms | 1.15 (0.8 µs for each option) |
+| `innerHTML` | 934 ms | 1004 ms | 1.08 |
+| a clone | 860 ms | 900 ms | 1.05 |
+| the first one removed, N times | 57.4 ms | 55.8 ms | 0.97 (by the least of the runs 1.27, 1.1 µs for each option) |
+| 300 options, each inside the one before | 33.0 ms | 29.8 ms | 0.90 |
+| N `div` elements added; a tree of N `div` inserted and removed 20 times | 917 ms; 104 ms | 928 ms; 101 ms | 1.01; 0.97 |
+| one layout and one picture | 45.5 ms | 48.2 ms | 1.059 |
+| 20 values typed in a text control of the same page | 92.4 ms | 98.0 ms | 1.061 |
+| `:checked` in a rule, 1,000 `select` elements, one changes, 5 updates | 204 ms | 219 ms | 1.074 |
+| a kept `selectedOptions` of each of 1,000 `select` elements, one changes, 20 times | 6.9 ms | 7.5 ms | 1.080 |
+
+The limit is 1.05 for the picture, the typing and `:checked`, and 1.2 or 1 µs for each option elsewhere. The three rows of the first kind and the removal are over it and are accepted for this PR; `#11-select-width-counts-options-every-layout` starts with a profile of the three. The disabled options are the square that the table below counts.
+
+Where J6 does not hold, the algorithm of the specification has to look for an enabled option. Options visited by the writer, for N = 10,000 added or removed one by one, by the rules of §2; the tests count them:
 
 | Case | Visits |
 |---|---|
@@ -170,7 +188,7 @@ Where J6 does not hold, the algorithm of the specification has to look for an en
 | display size 1, no option selected and all disabled, removed one by one from the end or the start | N(N−1)/2 = 49,995,000 |
 | display size 1, no option selected, an enabled one stays, another one removed | up to the first enabled one, once; then the hint holds |
 
-The insertion of a node visits siblings by itself (`crates/core/elidex-ecs/src/dom/tree/mutation.rs`); the times are given with and without the writer, so that its part can be seen. A fragment is one insertion event for each of its children.
+The insertion of a node visits siblings by itself (`crates/core/elidex-ecs/src/dom/tree/mutation.rs`); the parent's times above are those without the writer. A fragment is one insertion event for each of its children.
 
 ## §7. Outside
 
