@@ -179,12 +179,17 @@ impl VmInner {
         key: PropertyKey,
     ) -> Result<bool, VmError> {
         #[cfg(feature = "engine")]
-        let outside_storage =
-            |vm: &mut &mut Self, holder| vm.outside_storage(holder, key, |_, _| Ok(()), |_| ());
+        let found = walk_property(
+            self,
+            id,
+            key,
+            |_| (),
+            |vm, holder| vm.outside_storage(holder, key, |_, _| Ok(()), |_| ()),
+        )?;
+        // No kind answers for such names in this build.
         #[cfg(not(feature = "engine"))]
-        let outside_storage = |_: &mut &mut Self, _| Ok(HolderAnswer::Absent);
-        let found: Result<_, VmError> = walk_property(self, id, key, |_| (), outside_storage);
-        Ok(found?.is_some())
+        let found = super::property_lookup::locate_property(self, id, key);
+        Ok(found.is_some())
     }
 
     /// The answer of a holder for which

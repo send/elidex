@@ -7,9 +7,9 @@
 use elidex_ecs::{Attributes, EcsDom};
 use elidex_script_session::{NavigableId, SessionCore, WindowRoutes};
 
-use super::super::object_kind::{DomTokenListSource, ElementKind};
+use super::super::object_kind::DomTokenListSource;
 use super::super::test_helpers::bind_vm;
-use super::super::value::{JsValue, ObjectKind};
+use super::super::value::{ElementKind, JsValue, ObjectKind};
 use super::super::Vm;
 
 /// Answers of a probe, separated by spaces. An abrupt completion gives the
