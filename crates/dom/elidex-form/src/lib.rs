@@ -11,10 +11,11 @@
 //! engine-independent leaf crate `elidex-form-core` and are re-exported here
 //! (see below) so `elidex_form::X` keeps resolving unchanged.
 //! This crate keeps the higher *systems* (reconciler / init /
-//! radio / submit / select / fieldset push-propagation / value-mode
+//! radio / submit / entry list / select / fieldset push-propagation / value-mode
 //! migration) that need `&mut EcsDom` / `elidex-dom-api` / `elidex-script-session`.
 
 mod clone;
+mod entry_list;
 mod fieldset;
 pub mod focus_snapshot;
 mod inert_document;
@@ -60,6 +61,7 @@ pub use elidex_form_core::{
     find_option_select, is_selected, option_text, option_value_string, selected_option,
     with_option_label, OptionLabel,
 };
+pub use entry_list::{collect_form_data, FormDataEntry};
 pub use fieldset::propagate_fieldset_disabled;
 pub use focus_snapshot::{record_focus_snapshot, take_change_on_blur, FocusValueSnapshot};
 pub use inert_document::parse_into_inert_document;
@@ -74,8 +76,8 @@ pub use select::{
 };
 pub use sizing::{form_intrinsic_size, intrinsic_size_of_state};
 pub use submit::{
-    build_form_submission, collect_form_data, encode_form_urlencoded, find_dialog_ancestor,
-    is_form_owner, read_form_attrs, reset_form, FormAttrs, FormDataEntry, FormSubmission,
+    build_form_submission, encode_form_urlencoded, find_dialog_ancestor, is_form_owner,
+    read_form_attrs, reset_form, FormAttrs, FormSubmission,
 };
 pub use user_edit::{apply_user_edit, UserEdit};
 pub use validation::static_validation_failures;
