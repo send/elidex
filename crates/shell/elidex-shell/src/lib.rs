@@ -358,8 +358,8 @@ fn screen_sheets(
     dom: &mut EcsDom,
     document: Entity,
     registry: &Arc<elidex_plugin::CssPropertyRegistry>,
-) -> Vec<Arc<Stylesheet>> {
-    elidex_dom_api::collect_with_registry(document, dom, Some(registry), |css| {
+) -> Vec<elidex_style::sheets::OwnerSheet> {
+    elidex_dom_api::collect_document_stylesheets(document, dom, Some(registry), |css| {
         Arc::new(parse_compat_stylesheet_with_registry(
             css,
             elidex_css::Origin::Author,
@@ -370,13 +370,13 @@ fn screen_sheets(
 
 fn screen_cascade(
     dom: &mut EcsDom,
-    sheets: &[Arc<Stylesheet>],
+    sheets: &[elidex_style::sheets::OwnerSheet],
     base: Option<&url::Url>,
     viewport: Size,
     media: elidex_css::media::MediaEnvironment,
     mode: EngineMode,
 ) -> ViewportOverflow {
-    let refs: Vec<&Stylesheet> = sheets.iter().map(AsRef::as_ref).collect();
+    let refs = elidex_style::sheets::applicable(sheets, &media);
     resolve_with_mode(dom, &refs, base, viewport, media, mode)
 }
 

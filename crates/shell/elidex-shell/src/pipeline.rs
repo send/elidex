@@ -6,11 +6,11 @@
 use std::rc::Rc;
 use std::sync::Arc;
 
-use elidex_css::Stylesheet;
 use elidex_ecs::EcsDom;
 use elidex_ecs::Entity;
 use elidex_html_parser::parse_progressive_str;
 use elidex_js::ElidexJsEngine;
+use elidex_style::sheets::OwnerSheet;
 
 use elidex_navigation::prepare_inline_scripts;
 use elidex_script_session::{HostDriver, ScriptContext, ScriptEngine, SessionCore};
@@ -321,7 +321,7 @@ fn prepare_script_runtime(
     runtime.set_history_state(history_state);
 
     let mut animation_engine = elidex_css_anim::engine::AnimationEngine::new();
-    animation_engine.sync_stylesheets(&stylesheets, &media);
+    crate::animation::sync_animation_sheets(&mut animation_engine, &stylesheets, &media);
     (
         SessionCore::new(),
         runtime,
@@ -344,11 +344,8 @@ impl PipelineResult {
     }
 
     #[cfg(test)]
-    pub(crate) fn print_sheets(&mut self) -> Vec<Stylesheet> {
+    pub(crate) fn print_sheets(&mut self) -> Vec<OwnerSheet> {
         screen_sheets(&mut self.dom, self.document, &self.registry)
-            .iter()
-            .map(|sheet| (**sheet).clone())
-            .collect()
     }
 
     /// Release parser scripts and lifecycle callbacks once the owner publishes this Document.
@@ -434,7 +431,7 @@ impl PipelineResult {
 #[allow(dead_code)] // Exposed for future print/PDF integration.
 pub(super) fn build_paged_pipeline(
     dom: &mut EcsDom,
-    stylesheets: &[Stylesheet],
+    stylesheets: &[OwnerSheet],
     font_db: &elidex_text::FontDatabase,
     device: elidex_plugin::PageGeometry,
     engine_mode: EngineMode,
@@ -448,7 +445,7 @@ pub(super) fn build_paged_pipeline(
 /// The output density affects style computation even at a fixed sheet size.
 pub(super) fn build_paged_pipeline_at_scale(
     dom: &mut EcsDom,
-    stylesheets: &[Stylesheet],
+    stylesheets: &[OwnerSheet],
     font_db: &elidex_text::FontDatabase,
     device: elidex_plugin::PageGeometry,
     engine_mode: EngineMode,
@@ -457,23 +454,22 @@ pub(super) fn build_paged_pipeline_at_scale(
     elidex_render::PagedDisplayList,
     elidex_plugin::PreparedPages,
 ) {
-    let sheets: Vec<_> = stylesheets.iter().collect();
     // The styles that the walk below replaces stay beside the new ones until the next pass of
     // the screen, which lays out because nothing is published, and settles.
     crate::screen::unpublish(dom);
     let pages = if engine_mode.style_compat_policy().presentational_compat() {
-        elidex_style::page::prepare_print_style_at_scale(
+        elidex_style::page::prepare_owner_print_style(
             dom,
-            &sheets,
+            stylesheets,
             &[crate::legacy_ua_stylesheet()],
             &crate::get_presentational_hints,
             device,
             resolution_dppx,
         )
     } else {
-        elidex_style::page::prepare_print_style_at_scale(
+        elidex_style::page::prepare_owner_print_style(
             dom,
-            &sheets,
+            stylesheets,
             &[],
             &crate::no_hints,
             device,
