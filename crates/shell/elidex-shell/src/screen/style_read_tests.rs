@@ -141,7 +141,7 @@ fn the_read_publishes_nothing() {
             );
         }
         let (before, shown) = (published(&p), see(&mut p));
-        let inputs = Inputs::read(&p.dom, p.document).unwrap();
+        let inputs = Inputs::read(&p.dom, p.document, &p.registry).unwrap();
         runs(
             &mut p,
             [0, 0],
@@ -156,7 +156,7 @@ fn the_read_publishes_nothing() {
             "{sheets}: a read changed something"
         );
         assert_eq!(compare(&shown, &see(&mut p)), None, "{sheets}");
-        assert!(inputs.matches(&p.dom, p.document), "{sheets}");
+        assert!(inputs.matches(&p.dom, p.document, &p.registry), "{sheets}");
     }
 }
 
