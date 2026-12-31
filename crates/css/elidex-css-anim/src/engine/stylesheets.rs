@@ -1,5 +1,7 @@
 //! The parsed stylesheet Arc is issued by the owner's version-stamped ECS cache.
-//! Keep one capture per live version and select the last rule in document order.
+//! Keep one capture per live version and select the last rule in the supplied order.
+//! The shell supplies dormant owners first and matching owners last, each in
+//! tree order. Names unique to dormant sheets therefore remain available.
 use super::{AnimationEngine, IndexedRule};
 use elidex_css::{media::MediaEnvironment, Stylesheet};
 use std::{
@@ -50,8 +52,12 @@ impl SheetCapture {
 
 impl AnimationEngine {
     /// Update only changed captures, including membership and source-order changes.
-    pub fn sync_stylesheets(&mut self, sheets: &[Arc<Stylesheet>], env: &MediaEnvironment) {
-        let relevant = sheets.iter().filter(|s| !s.keyframes_raw.is_empty());
+    pub fn sync_stylesheets<'a>(
+        &mut self,
+        sheets: impl IntoIterator<Item = &'a Arc<Stylesheet>, IntoIter: Clone>,
+        env: &MediaEnvironment,
+    ) {
+        let relevant = sheets.into_iter().filter(|s| !s.keyframes_raw.is_empty());
         if self.sheets.len() == relevant.clone().count()
             && self
                 .sheets

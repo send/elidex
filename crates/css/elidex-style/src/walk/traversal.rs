@@ -199,7 +199,12 @@ fn enter<V: Visit>(
     if slot_scope.is_some() && !state.active_slots.insert(entity) {
         return None;
     }
-    let own = host_stylesheet(visit.dom_mut(), entity, state.total_shadow_css);
+    let own = host_stylesheet(
+        visit.dom_mut(),
+        entity,
+        state.total_shadow_css,
+        &state.media_env,
+    );
     let list;
     let sheets = if let Some(index) = scope {
         let shadow = stack[index].shadow();

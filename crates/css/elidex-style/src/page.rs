@@ -103,8 +103,15 @@ fn margin_property(name: &str, value: &CssValue, page: &ComputedStyle) -> CssVal
     value.clone()
 }
 
+// The same parsed rules may have two different owner conditions.
+// Keep the flag on the occurrence, never on the shared stylesheet.
+struct PageSheet<'a> {
+    sheet: &'a Stylesheet,
+    paper_dependent: bool,
+}
+
 fn prepare_geometry(
-    sheets: &[&Stylesheet],
+    sheets: &[PageSheet<'_>],
     device: PageGeometry,
     media: MediaEnvironment,
     root: &ComputedStyle,
@@ -121,7 +128,8 @@ fn prepare_geometry(
     let mut matched_selectors = Vec::new();
     let mut candidates = Vec::new();
     let mut boxes: BTreeMap<&str, Vec<CascadeEntry>> = BTreeMap::new();
-    for (sheet_index, sheet) in sheets.iter().enumerate() {
+    for (sheet_index, entry) in sheets.iter().enumerate() {
+        let sheet = entry.sheet;
         let sheet_index = u32::try_from(sheet_index).unwrap_or(u32::MAX);
         for (order, leaf) in print_rules(sheet, media) {
             let rule = &leaf.value;
@@ -145,7 +153,7 @@ fn prepare_geometry(
             push(&mut candidates, &rule.declarations, None);
             // CSS Page 3 §7.1: ignore only this rule's size declarations
             // before choosing winners, leaving earlier sizes eligible.
-            if sheet.tree.depends_on_paper_size(leaf.parent) {
+            if entry.paper_dependent || sheet.tree.depends_on_paper_size(leaf.parent) {
                 candidates
                     .extract_if(start.., |entry| entry.declaration.property == "size")
                     .for_each(drop);
@@ -374,24 +382,91 @@ pub fn prepare_print_style_at_scale(
     device: PageGeometry,
     resolution_dppx: f64,
 ) -> PreparedPages {
+    prepare_print(
+        dom,
+        PrintAuthors::Bare(authors),
+        extra,
+        hints,
+        device,
+        resolution_dppx,
+    )
+}
+
+/// Evaluate each document owner's media list against the physical print device.
+#[must_use]
+pub fn prepare_owner_print_style(
+    dom: &mut elidex_ecs::EcsDom,
+    authors: &[crate::sheets::OwnerSheet],
+    extra: &[&Stylesheet],
+    hints: &dyn Fn(elidex_ecs::Entity, &elidex_ecs::EcsDom) -> Vec<elidex_css::Declaration>,
+    device: PageGeometry,
+    resolution_dppx: f64,
+) -> PreparedPages {
+    prepare_print(
+        dom,
+        PrintAuthors::Owners(authors),
+        extra,
+        hints,
+        device,
+        resolution_dppx,
+    )
+}
+
+#[derive(Clone, Copy)]
+enum PrintAuthors<'a> {
+    Bare(&'a [&'a Stylesheet]),
+    Owners(&'a [crate::sheets::OwnerSheet]),
+}
+
+fn prepare_print(
+    dom: &mut elidex_ecs::EcsDom,
+    authors: PrintAuthors<'_>,
+    extra: &[&Stylesheet],
+    hints: &dyn Fn(elidex_ecs::Entity, &elidex_ecs::EcsDom) -> Vec<elidex_css::Declaration>,
+    device: PageGeometry,
+    resolution_dppx: f64,
+) -> PreparedPages {
     let mut media = MediaEnvironment::for_viewport(device.sheet, elidex_css::media::Medium::Print);
     media.resolution_dppx = resolution_dppx;
+    let mut page_sheets: Vec<_> = crate::ua_sheets(dom, extra)
+        .map(|sheet| PageSheet {
+            sheet,
+            paper_dependent: false,
+        })
+        .collect();
+    let first_author = page_sheets.len();
+    match authors {
+        PrintAuthors::Bare(sheets) => page_sheets.extend(sheets.iter().map(|sheet| PageSheet {
+            sheet,
+            paper_dependent: false,
+        })),
+        PrintAuthors::Owners(sheets) => page_sheets.extend(
+            sheets
+                .iter()
+                .filter(|s| s.applies(&media))
+                .map(|s| PageSheet {
+                    sheet: &s.parsed,
+                    paper_dependent: s.depends_on_paper_size(),
+                }),
+        ),
+    }
+    let sheets: Vec<_> = page_sheets.iter().map(|entry| entry.sheet).collect();
     let ctx = ResolveContext {
         viewport: device.area().size,
         resolution_dppx,
         ..ResolveContext::default()
     };
     let inputs = crate::StyleInputs {
-        author_stylesheets: authors,
+        author_stylesheets: &sheets[first_author..],
         extra_ua_sheets: extra,
         hint_generator: hints,
         viewport: ctx.viewport,
         media,
         base: None,
     };
-    let sheets = inputs.sheets(dom);
     let root = crate::walk::preliminary_root(dom, &sheets, &ctx, &media, hints);
-    let (mut first, font) = prepare_geometry(&sheets, device, media, &root, 1, false, ctx.viewport);
+    let (mut first, font) =
+        prepare_geometry(&page_sheets, device, media, &root, 1, false, ctx.viewport);
     let viewport = first.geometry.area().size;
     let inputs = crate::StyleInputs { viewport, ..inputs };
     crate::resolve_styles_with_compat(dom, &inputs);
@@ -409,7 +484,7 @@ pub fn prepare_print_style_at_scale(
     PreparedPages::from_first(first, |number, blank| {
         let geometry_viewport = if number == 1 { ctx.viewport } else { viewport };
         let (mut page, font) = prepare_geometry(
-            &sheets,
+            &page_sheets,
             device,
             media,
             &root,
