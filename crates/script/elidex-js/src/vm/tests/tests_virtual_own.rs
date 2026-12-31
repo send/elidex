@@ -256,6 +256,15 @@ fn a_cross_origin_window() {
         assert_eq!(eval(vm, "ask('document')"), denied);
         assert_eq!(eval(vm, "ask('zzz')"), denied);
         assert_eq!(eval(vm, "ask(0)"), denied);
+        assert_eq!(eval(vm, "ask(1.5)"), denied);
+        assert_eq!(
+            eval(
+                vm,
+                "[t(() => typeof parent.postMessage), t(() => parent.document), \
+                 t(() => parent.zzz)].join(' ')"
+            ),
+            "function SecurityError SecurityError"
+        );
         // HTML §7.2.1.3.7: an enumeration has the allowed names only.
         assert_eq!(
             eval(
