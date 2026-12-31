@@ -317,7 +317,7 @@ impl Screen {
         }
         let before = Inputs::read(dom, self.document);
         let sheets = screen_sheets(dom, self.document, &self.registry);
-        animations.sync_stylesheets(sheets.iter().map(|s| &s.parsed), &self.media);
+        crate::animation::sync_animation_sheets(animations, &sheets, &self.media);
         let overflow = screen_cascade(
             dom,
             &sheets,

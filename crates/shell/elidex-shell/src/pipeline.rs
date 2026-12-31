@@ -321,7 +321,7 @@ fn prepare_script_runtime(
     runtime.set_history_state(history_state);
 
     let mut animation_engine = elidex_css_anim::engine::AnimationEngine::new();
-    animation_engine.sync_stylesheets(stylesheets.iter().map(|s| &s.parsed), &media);
+    crate::animation::sync_animation_sheets(&mut animation_engine, &stylesheets, &media);
     (
         SessionCore::new(),
         runtime,

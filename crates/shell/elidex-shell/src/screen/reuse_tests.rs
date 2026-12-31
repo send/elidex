@@ -447,21 +447,37 @@ fn owner_and_nested_queries_see_the_same_print_device() {
 // Owner filtering currently affects the cascade only. Animation captures
 // still use every sheet, including a later definition in a print owner.
 #[test]
-fn animation_capture_keeps_dormant_owners_in_tree_order() {
+fn animation_capture_prefers_matching_owners_and_keeps_unique_names() {
     let mut p = build_pipeline_interactive(
-        "<style>@keyframes pulse { to { opacity: 0 } }</style>
-         <style media=print>@keyframes pulse { to { opacity: 1 } }</style>
-         <div id=x></div>",
+        "<style>@keyframes pulse { to { opacity: 0 } } #x { animation: pulse 1s }</style>
+         <style id=later media=print>@keyframes pulse { to { opacity: 1 } }
+         @keyframes unique { to { opacity: 0.5 } }</style><div id=x></div>",
         "",
     );
-    let check = |p: &PipelineResult| {
-        let frames = p.animation_engine.get_keyframes("pulse").unwrap();
-        assert_eq!(
-            frames.keyframes.last().unwrap().declarations[0].value,
-            elidex_plugin::CssValue::Number(1.)
-        );
+    let check = |engine: &AnimationEngine, expected| {
+        for (name, value) in [("pulse", expected), ("unique", 0.5)] {
+            let frames = engine.get_keyframes(name).unwrap();
+            assert_eq!(
+                frames.keyframes.last().unwrap().declarations[0].value,
+                elidex_plugin::CssValue::Number(value)
+            );
+        }
     };
-    check(&p);
+    check(&p.animation_engine, 0.);
     re_render(&mut p);
-    check(&p);
+    check(&p.animation_engine, 0.);
+    let print = elidex_css::media::MediaEnvironment::for_viewport(
+        p.viewport,
+        elidex_css::media::Medium::Print,
+    );
+    let mut engine = AnimationEngine::new();
+    crate::animation::sync_animation_sheets(&mut engine, &p.print_sheets(), &print);
+    check(&engine, 1.);
+    let later = p.dom.find_by_id(p.document, "later").unwrap();
+    p.dom.set_attribute(later, "media", "screen");
+    re_render(&mut p);
+    check(&p.animation_engine, 1.);
+    p.dom.set_attribute(later, "media", "print");
+    re_render(&mut p);
+    check(&p.animation_engine, 0.);
 }

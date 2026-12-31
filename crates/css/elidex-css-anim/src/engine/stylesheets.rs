@@ -1,5 +1,7 @@
 //! The parsed stylesheet Arc is issued by the owner's version-stamped ECS cache.
-//! Keep one capture per live version and select the last rule in document order.
+//! Keep one capture per live version and select the last rule in the supplied order.
+//! The shell supplies dormant owners first and matching owners last, each in
+//! tree order. Names unique to dormant sheets therefore remain available.
 use super::{AnimationEngine, IndexedRule};
 use elidex_css::{media::MediaEnvironment, Stylesheet};
 use std::{

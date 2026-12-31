@@ -98,7 +98,7 @@ fn loaded_author_backgrounds() {
         .zip(&again)
         .all(|(a, b)| std::sync::Arc::ptr_eq(&a.parsed, &b.parsed)));
     let mut engine = elidex_css_anim::engine::AnimationEngine::new();
-    engine.sync_stylesheets(parsed.iter().map(|s| &s.parsed), &media);
+    crate::animation::sync_animation_sheets(&mut engine, &parsed, &media);
     let frames = &engine.get_keyframes("pulse").unwrap().keyframes;
     assert_eq!(frames.len(), 2);
     assert!(frames.iter().all(|frame| frame
