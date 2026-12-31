@@ -43,7 +43,7 @@
 //! the snapshot insulates the in-flight close loop from
 //! re-entry on already-collected entities.
 
-use elidex_ecs::{Attributes, EcsDom, Entity, TagType};
+use elidex_ecs::{Attributes, EcsDom, ElementNameQuery, Entity};
 
 use crate::subtree_walk::walk_inclusive;
 
@@ -70,14 +70,8 @@ pub fn collect_open_details_by_name(
     }
     let mut result = Vec::new();
     walk_inclusive(dom, root, |entity| {
-        if entity == exclude {
-            return;
-        }
-        // Tag check first — cheap discriminator before attribute lookup.
-        let Ok(tag) = dom.world().get::<&TagType>(entity) else {
-            return;
-        };
-        if !tag.0.eq_ignore_ascii_case("details") {
+        if entity == exclude || !dom.matches_element_name(entity, ElementNameQuery::Html("details"))
+        {
             return;
         }
         let Ok(attrs) = dom.world().get::<&Attributes>(entity) else {
@@ -239,18 +233,34 @@ mod tests {
     }
 
     #[test]
-    fn details_tag_match_is_case_insensitive() {
-        // ECS stores the tag verbatim from the parser; HTML element
-        // names are ASCII-case-insensitive per WHATWG DOM, so the
-        // walker uses `eq_ignore_ascii_case`.  Verify uppercase tag
-        // is recognised.
+    fn only_exact_html_details_join_the_group() {
+        use elidex_ecs::{Namespace, NewNodeOwner};
+
         let mut dom = EcsDom::new();
         let opener = make_details(&mut dom, Some("g"), false);
-        let upper_tag = dom.create_element_ownerless_fixture("DETAILS", Attributes::default());
-        dom.set_attribute(upper_tag, "name", "g");
-        dom.set_attribute(upper_tag, "open", "");
-        let parent = make_div_parent(&mut dom, &[opener, upper_tag]);
-        let result = collect_open_details_by_name(&dom, parent, "g", opener);
-        assert_eq!(result, vec![upper_tag]);
+        let sibling = make_details(&mut dom, Some("g"), true);
+        let mut children = vec![opener];
+        for (ns, tag) in [
+            (Namespace::Svg, "details"),
+            (Namespace::MathMl, "details"),
+            (Namespace::Html, "DETAILS"),
+        ] {
+            let other = dom.create_element_ns(
+                tag,
+                ns,
+                Attributes::default(),
+                NewNodeOwner::ownerless_fixture(),
+            );
+            assert_eq!(dom.namespace_of(other).uri(), ns.uri());
+            dom.set_attribute(other, "name", "g");
+            dom.set_attribute(other, "open", "");
+            children.push(other);
+        }
+        children.push(sibling);
+        let parent = make_div_parent(&mut dom, &children);
+        assert_eq!(
+            collect_open_details_by_name(&dom, parent, "g", opener),
+            [sibling]
+        );
     }
 }
