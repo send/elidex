@@ -155,7 +155,7 @@ struct MaterialisedEntry {
     /// `None` for string entries (no header line emitted).
     content_type: Option<Vec<u8>>,
     bytes: Arc<[u8]>,
-    /// `true` for `FormDataValue::Blob` entries — large-payload
+    /// `true` for `FormDataValue::File` entries — large-payload
     /// hint that the boundary-collision scan skips.  String
     /// values stay short enough to scan cheaply.
     is_blob: bool,
@@ -171,16 +171,14 @@ fn materialise(vm: &VmInner, entry: &FormDataEntry) -> MaterialisedEntry {
             bytes: Arc::from(vm.strings.get_utf8(*sid).into_bytes()),
             is_blob: false,
         },
-        FormDataValue::Blob(blob_id) => {
-            // Without a given filename, a `File` keeps its name and a `Blob` is
-            // named "blob" (HTML §4.10.22.4 *create an entry* step 3).
-            let filename = entry
-                .filename
-                .or_else(|| vm.file_data.get(blob_id).map(|file| file.name))
-                .unwrap_or(vm.well_known.blob_default_filename);
+        FormDataValue::File(file_id) => {
+            let filename = vm
+                .file_data
+                .get(file_id)
+                .map_or(vm.well_known.empty, |file| file.name);
             let raw_filename = vm.strings.get_utf8(filename);
             let quoted_filename = header_quote(raw_filename.as_bytes());
-            let blob_type_sid = super::blob::blob_type(vm, *blob_id);
+            let blob_type_sid = super::blob::blob_type(vm, *file_id);
             let content_type = if blob_type_sid == vm.well_known.empty {
                 Some(b"application/octet-stream".to_vec())
             } else {
@@ -192,7 +190,7 @@ fn materialise(vm: &VmInner, entry: &FormDataEntry) -> MaterialisedEntry {
                 content_type,
                 // Reference-counted handoff from BlobData — no
                 // payload clone, even for multi-MB Blobs.
-                bytes: blob_bytes_arc(vm, *blob_id),
+                bytes: blob_bytes_arc(vm, *file_id),
                 is_blob: true,
             }
         }
