@@ -351,6 +351,8 @@ pub(crate) fn layout_styled_context(
 
     // Greedy line packing.
     let mut packer = pack::LinePacker::new(parent_entity, flow_align);
+    packer.column =
+        frag_constraint.is_some_and(|c| c.fragmentation_type == crate::FragmentationType::Column);
     packer.indent_line = *line;
     let mut placements = Vec::new();
     // Record elements that already contributed text in a previous fragment.

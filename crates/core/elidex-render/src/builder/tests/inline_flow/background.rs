@@ -39,7 +39,10 @@ fn overlapping_lines_interleave_backgrounds_with_text_inside_opacity() {
             .enumerate()
             .map(|(fragment, rect)| InlineFlowLine {
                 inline_end: rect.size.width,
+                inline_origin: 0.,
                 boxes: vec![InlineBoxStart {
+                    next: None,
+                    geometry_only: false,
                     element: span,
                     rect: Rect::new(0., 0., rect.size.width, rect.size.height),
                     fragment,
@@ -171,10 +174,10 @@ fn check_after_empty_line(text: &str, painted: &[usize]) {
     let _ = elidex_layout_block::block::layout_block(&mut dom, parent, 200., Point::ZERO, &fonts);
     let dl = build_display_list(&dom, &fonts);
     let (boxes, order) = red_boxes_and_order(&dl);
-    let lines = dom.output::<InlineClientRects>(mark).unwrap();
-    assert_eq!(lines.0.len(), painted.len() + 1);
-    assert!(lines.0[1].size.width.abs() < 0.01);
-    let expected: Vec<_> = painted.iter().map(|&i| lines.0[i]).collect();
+    let lines = dom.inline_rects(mark, Some(0)).unwrap();
+    assert_eq!(lines.len(), painted.len() + 1);
+    assert!(lines[1].size.width.abs() < 0.01);
+    let expected: Vec<_> = painted.iter().map(|&i| lines[i]).collect();
     assert_eq!(
         boxes, expected,
         "backgrounds after an empty line, order {order}"

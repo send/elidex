@@ -27,6 +27,8 @@ mod error_document;
 mod geometry;
 mod global_root;
 mod iframe_connection;
+mod inline_pieces;
+pub use inline_pieces::{ColumnBoxOwners, InlineBoxPieces, InlinePieces};
 mod layout_output;
 mod mutation_event;
 mod node_document;

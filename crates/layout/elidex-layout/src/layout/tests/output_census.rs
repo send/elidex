@@ -118,6 +118,10 @@ fn layout_output_census() {
     for (name, id) in [
         ("LayoutBox", TypeId::of::<LayoutBox>()),
         ("InlineClientRects", TypeId::of::<InlineClientRects>()),
+        (
+            "InlineBoxPieces",
+            TypeId::of::<elidex_ecs::InlineBoxPieces>(),
+        ),
         ("InlineFlow", TypeId::of::<InlineFlow>()),
         ("InColumn", TypeId::of::<InColumn>()),
         ("MulticolInfo", TypeId::of::<MulticolInfo>()),
