@@ -60,6 +60,10 @@ fn e2_set_type_attribute_full_rederives_kind() {
     });
     assert!(dom.set_attribute(e, "type", "button").did_set);
     with_fcs(&dom, e, |s| assert_eq!(s.kind, FormControlKind::Button));
+    dom.remove_attribute(e, "type");
+    with_fcs(&dom, e, |s| {
+        assert_eq!(s.kind, FormControlKind::SubmitButton);
+    });
 }
 
 #[test]

@@ -1,6 +1,6 @@
 //! Form control initialization: bulk DOM walk and dynamic single-entity attach.
 
-use elidex_ecs::{Attributes, EcsDom, ElementState, Entity, TagType};
+use elidex_ecs::{Attributes, EcsDom, ElementState, Entity};
 
 use crate::{fieldset, FormControlKind, FormControlState};
 
@@ -14,27 +14,30 @@ pub fn find_autofocus_target(dom: &EcsDom) -> Option<Entity> {
         .map(|(e, _)| e)
 }
 
+/// The state that an HTML form control with these attributes starts with.
+fn initial_state(dom: &EcsDom, entity: Entity, attrs: &Attributes) -> Option<FormControlState> {
+    let names = [
+        "input", "button", "textarea", "select", "output", "meter", "progress",
+    ];
+    FormControlState::from_element(dom.html_name_among(entity, &names)?, attrs)
+}
+
 /// Walk the DOM tree and attach `FormControlState` to form control elements.
 ///
 /// Must be called after HTML parsing, before first render. As in
 /// [`create_form_control_state`], a matching local name in SVG or MathML
 /// does not make an element an HTML form control.
 pub fn init_form_controls(dom: &mut EcsDom) {
-    let entities: Vec<(Entity, String, Attributes)> = dom
+    let created: Vec<(Entity, FormControlState)> = dom
         .world()
-        .query::<(Entity, &TagType, &Attributes)>()
+        .query::<(Entity, &Attributes)>()
         .iter()
-        .map(|(entity, tag, attrs)| (entity, tag.0.clone(), attrs.clone()))
+        .filter_map(|(entity, attrs)| Some((entity, initial_state(dom, entity, attrs)?)))
         .collect();
 
-    for (entity, tag, attrs) in &entities {
-        if !dom.is_html_namespace(*entity) {
-            continue;
-        }
-        if let Some(mut state) = FormControlState::from_element(tag, attrs) {
-            finalize_control(dom, *entity, &mut state);
-            let _ = dom.world_mut().insert_one(*entity, state);
-        }
+    for (entity, mut state) in created {
+        finalize_control(dom, entity, &mut state);
+        let _ = dom.world_mut().insert_one(entity, state);
     }
 
     if let Some(document) = dom.document_root() {
@@ -50,24 +53,11 @@ pub fn init_form_controls(dom: &mut EcsDom) {
 /// Returns `true` if a form control state was created and attached.
 /// This is the single-entity equivalent of `init_form_controls()`.
 pub fn create_form_control_state(dom: &mut EcsDom, entity: Entity) -> bool {
-    if !dom.is_html_namespace(entity) {
-        return false;
-    }
-    let Some(tag) = dom
-        .world()
-        .get::<&TagType>(entity)
-        .ok()
-        .map(|t| t.0.clone())
-    else {
-        return false;
+    let created = match dom.world().get::<&Attributes>(entity) {
+        Ok(attrs) => initial_state(dom, entity, &attrs),
+        Err(_) => initial_state(dom, entity, &Attributes::default()),
     };
-    let attrs = dom
-        .world()
-        .get::<&Attributes>(entity)
-        .ok()
-        .map_or_else(Attributes::default, |a| (*a).clone());
-
-    let Some(mut state) = FormControlState::from_element(&tag, &attrs) else {
+    let Some(mut state) = created else {
         return false;
     };
 

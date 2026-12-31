@@ -54,27 +54,17 @@ pub(crate) fn select_around(dom: &EcsDom, parent: Entity) -> Option<Entity> {
     for node in std::iter::successors(Some(parent), |&node| dom.get_parent(node))
         .take(dom.world().len() as usize)
     {
-        let role = Role::of(dom, node);
-        if role == Role::Other {
-            if dom.is_shadow_root(node) {
-                return None;
-            }
-            continue;
-        }
-        if !dom.is_html_namespace(node) {
-            continue;
-        }
-        match role {
+        match Role::of(dom, node) {
             Role::Select => return Some(node),
             Role::Optgroup if !optgroup => optgroup = true,
+            Role::Other if !dom.is_shadow_root(node) => {}
             _ => return None,
         }
     }
     None
 }
 
-/// What a name means between a select and its options (HTML §4.10.7, §4.10.10), if it is
-/// that of an HTML element. A walk reads the name first: most nodes need no more.
+/// What an element is between a select and its options (HTML §4.10.7, §4.10.10).
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Role {
     Select,
@@ -87,13 +77,21 @@ enum Role {
 
 impl Role {
     fn of(dom: &EcsDom, node: Entity) -> Self {
-        dom.with_tag_name(node, |tag| match tag {
+        let names = [
+            "option",
+            "optgroup",
+            "select",
+            "datalist",
+            "hr",
+            "selectedcontent",
+        ];
+        match dom.html_name_among(node, &names) {
             Some("select") => Self::Select,
             Some("option") => Self::Option,
             Some("optgroup") => Self::Optgroup,
-            Some("datalist" | "hr" | "selectedcontent") => Self::Hidden,
-            _ => Self::Other,
-        })
+            Some(_) => Self::Hidden,
+            None => Self::Other,
+        }
     }
 }
 
@@ -168,11 +166,8 @@ impl OptionWalk {
     /// HTML §4.10.7, *list of options* step 3: whether `node` is one, and whether
     /// its descendants are looked at.
     fn visit(&mut self, dom: &EcsDom, node: Entity) -> (bool, bool) {
-        let role = Role::of(dom, node);
-        if role == Role::Other || !dom.is_html_namespace(node) {
-            return (false, !dom.is_shadow_root(node));
-        }
-        match role {
+        match Role::of(dom, node) {
+            Role::Other => (false, !dom.is_shadow_root(node)),
             Role::Option => (true, !self.in_select),
             Role::Select | Role::Hidden => (false, !self.in_select),
             // An optgroup inside another one is not entered. The outer one is kept
@@ -184,7 +179,7 @@ impl OptionWalk {
                 }
                 (false, enter)
             }
-            Role::Optgroup | Role::Other => (false, true),
+            Role::Optgroup => (false, true),
         }
     }
 
@@ -273,9 +268,11 @@ mod tests {
         let (mut dom, root) = select(&[]);
         let host = add(&mut dom, root, "div");
         let shadow = dom.attach_shadow(host, ShadowRootMode::Open).unwrap();
-        add(&mut dom, shadow, "option");
+        let inside = add(&mut dom, shadow, "option");
         let slotted = add(&mut dom, host, "option");
         assert_eq!(list_of_options(&dom, root), [slotted]);
+        assert_eq!(find_option_select(&dom, slotted), Some(root));
+        assert_eq!(find_option_select(&dom, inside), None);
     }
 
     #[test]
