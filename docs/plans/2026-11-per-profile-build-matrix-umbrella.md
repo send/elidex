@@ -184,7 +184,10 @@ Eight invariants; the pair table holds all 28 pairs.
   retired in the same PR that adds the rows (PR-M1; PM 501 (ii), "#585 の step を matrix に
   吸収して同じ PR で廃止"); the `doc` job is retired in the same PR on the same line (PM 559); the local mirrors
   (mise `check-default`, `doc`, `doc-full`, `scripts/doc-changed.sh`) stay and local `mise run ci` stays as it is,
-  so this invariant is about CI (PM 1671 / 1672);
+  so this invariant is about CI (PM 1671 / 1672), and about the CI of a pull request: since PM 4460 nobody has to run
+  the local mirrors before a push, so the two configurations that only they had, the workspace union with default
+  features and the rustdoc with `--all-features`, run once a day on main (`.github/workflows/workspace-union.yml`,
+  PM 4461);
   `scripts/check-fixture-boundary.sh` is absorbed into I5 (PR-M2a). The `check` job's `--all-features` steps stay:
   they are the test configuration (dev-only features on, `--all-targets`), a different property. Of what the `doc`
   job read under `--all-features`, the code gated on test-only features, and a member's code gated on a feature that
@@ -381,7 +384,8 @@ code fixes PR-A* make (whose own plans run this audit).
 
 **Decision**: PR-M1 deletes ci.yml's `Clippy (default features, no dev-only feature)` step, in the same PR that
 adds the rows (I6×I8). There is no interval with both in CI, and none with neither. mise's `check-default` stays as
-a local task and local `mise run ci` stays as it is (PM 1671 / 1672).
+a local task and local `mise run ci` stays as it is (PM 1671 / 1672). The union of the workspace itself, which this
+step compiled and no row does, runs once a day on main (`.github/workflows/workspace-union.yml`, PM 4461).
 
 **The decisions this folds** (PM 501 (ii), "#585 の step を matrix に吸収して同じ PR で廃止"): both mechanisms were
 created by user decisions — PM 255 (user: γ), "O-3 = default-features check. Split: a CI/tools prereq PR …
@@ -401,8 +405,8 @@ members meet in one build — the workspace union. No consumer ships that config
 member), and the Cargo Book says features "should be additive" (§3.4 #feature-unification) while acknowledging "rare
 cases where features may be mutually incompatible" (§3.4 #mutually-exclusive-features). So such a failure is a
 non-additive feature pair, which the book asks projects to avoid; the `check` job's `--all-features` build remains
-the maximal union and still compiles together every feature any member exposes. The intermediate unions are not
-covered by anything; the book leaves that choice to each project ("We encourage you to consider your strategy …
+the maximal union and still compiles together every feature any member exposes. Of the intermediate unions only
+the default one is covered, once a day on main (`.github/workflows/workspace-union.yml`, PM 4461); the book leaves that choice to each project ("We encourage you to consider your strategy …
 Every project will have different requirements", §3.4 #feature-combinations).
 
 **The fixture-boundary step** (`ci.yml:114-118`, `scripts/check-fixture-boundary.sh`): its own scope is "the
@@ -453,7 +457,8 @@ are what that review is asked to confirm.
 - **The `doc` job** (`ci.yml:120-136`, `--all-features`, Ubuntu) is absorbed into the rustdoc column and retired in
   PR-M1, on the line PM 501 (ii) drew for #585's step ("#585 の step を matrix に吸収して同じ PR で廃止"; PM 559);
   its local mirrors (mise `doc`, `doc-full`, `scripts/doc-changed.sh`; `mise.toml:52-81`) stay, and local
-  `mise run ci` stays as it is (PM 1671 / 1672). Code gated
+  `mise run ci` stays as it is (PM 1671 / 1672); its own command runs once a day on main
+  (`.github/workflows/workspace-union.yml`, PM 4461). Code gated
   on a test-only feature, or on a feature of a member that only another member's row turns on, is not a reason to
   keep the `doc` job (PM 569, PM 573): the doc rows read it in the rustdoc column (I2). `elidex-style/parallel`'s code stays
   unread until PR-A2, a §10 gap with PR-A2's deadline.

@@ -139,7 +139,8 @@ jobs:
   #
   # It succeeds the `check` job's default-features clippy step (#585) and the
   # `doc` job (`cargo doc --workspace --all-features`), retired in the same PR
-  # (PR-M1). `mise run check-profiles` runs the same entry point on the host OS
+  # (PR-M1). The two configurations that those had and no row has, the union of the
+  # workspace, run once a day on main in workspace-union.yml. `mise run check-profiles` runs the same entry point on the host OS
   # only, by hand; it is not part of `mise run ci`.
   #
   # Cache: `Swatinem/rust-cache`'s default key already separates this job from

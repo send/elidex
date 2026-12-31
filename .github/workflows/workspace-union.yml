@@ -1,0 +1,58 @@
+name: Workspace union checks
+
+# Once a day on main: the two feature configurations that no other job compiles.
+#
+#   1. `cargo clippy --workspace` with default features: the union of the features that
+#      the members' normal dependencies ask of each other, with no dev-only feature on
+#      (the `check-default` task of mise.toml; its comment says what this finds).
+#   2. rustdoc of the workspace with `--all-features`, private items included (the
+#      `doc-full` task).
+#
+# What a pull request runs is in ci.yml: `check` lints and tests with `--all-features`,
+# and `feature-profiles` lints and documents each member by itself in the profiles it
+# declares. A warning that needs features of two members together, without the dev-only
+# ones, or a doc link that only the documentation with all features resolves differently,
+# passes there. Such a defect is in a lint or a link and not in what a page does, so it
+# does not hold a pull request: it is found here and repaired afterwards.
+#
+# One OS: the features differ here, not the targets, and `feature-profiles` has all three.
+#
+# A red run notifies no one by itself: the PM pass finds it (`/pm` §2 row 12, the
+# failures on main) and routes it to the CI/tools lane.
+
+on:
+  schedule:
+    - cron: '30 18 * * *'  # Daily, 03:30 in Tokyo
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  union:
+    name: Workspace union
+    runs-on: ubuntu-latest
+    # About 4 times a run without a cache: the slowest known one of the same kind is the
+    # Ubuntu leg of `feature-profiles`, 6m22s. Derive it again from this job's own runs.
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: ./.github/actions/pinned-rust-toolchain
+
+      # No cache: the repository's 10 GB hold the sets of ci.yml (its comment on
+      # `feature-profiles`), and nobody waits for this run.
+
+      - name: Clippy (default features, the union of the workspace)
+        run: cargo clippy --locked --workspace -- -D warnings
+
+      # Runs after a red clippy as well, so that one run shows both.
+      - name: Rustdoc (all features, private items)
+        if: ${{ !cancelled() }}
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: cargo doc --locked --workspace --no-deps --document-private-items --all-features
