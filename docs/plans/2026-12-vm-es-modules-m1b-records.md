@@ -631,7 +631,7 @@ was parsed before, one of "now", "later" and "refuse" for each specifier, and a 
 | E7 [T15] | `this` at the top; in an arrow; in an arrow made at the top and called later | `undefined` three times | §9.1.1.5.4 |
 | E8 | a function of `a` that is passed to `b` and called there, both with a `let x` at position 0; a generator and an async function of `a`, resumed from `b` | each reads the `x` of `a` | R9 |
 | E9 | `f.toString()` of a declaration and of a class; an error thrown by a function of a module; one by its body | the source text; the script of the error is the module's row | §9.4.1; U §4.2 |
-| E10 | `++` and `--` of a slot, prefix and postfix: a Number; a BigInt; an object whose `valueOf` writes the same variable; a `const`; before the declaration; an import | the old or the new value; the write is the step from the value that was read; TypeError after `valueOf`; ReferenceError; TypeError after `valueOf` | §13.4.2.1–§13.4.5.1 |
+| E10 | `++` and `--` of a slot, prefix and postfix: a Number; a BigInt; an object whose `valueOf` writes the same variable; a `const`; a `const` whose `valueOf` throws; before the declaration; an import | the old or the new value; the write is the step from the value that was read; TypeError after `valueOf`; the thrown value; ReferenceError; TypeError after `valueOf` | §13.4.2.1–§13.4.5.1 |
 | K1 | `import { q } from "a"` with no such export; `export { q } from "a"` | SyntaxError from Link; nothing ran; all of the component is `Unlinked` | 7.c.iii; 1.c; Link 4.a |
 | K2 | Link again after K1 | another SyntaxError object | U §4.10 |
 | K3 | the failing module has a dependency outside its component | that one is `Linked` | InnerModuleLinking 13 |

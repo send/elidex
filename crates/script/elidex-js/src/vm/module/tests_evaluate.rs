@@ -98,6 +98,11 @@ fn an_update_writes_the_step_from_the_value_that_it_read() {
             "v,TypeError,object",
         ),
         (
+            "const e = {}; const x = { valueOf() { throw e } }; \
+             try { x-- } catch (thrown) { log(thrown === e) }",
+            "true",
+        ),
+        (
             "try { t++ } catch (e) { log(e.name) } let t = 1; log(++t)",
             "ReferenceError,2",
         ),

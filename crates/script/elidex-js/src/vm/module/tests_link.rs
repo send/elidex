@@ -138,9 +138,12 @@ fn a_failed_link_leaves_its_component_unlinked() {
             // The script of the error is the module that asked.
             assert_eq!(error.script.get(), Some(graph.record("a").unwrap().script));
         }
-        let inner = &mut graph.vm.inner;
-        let objects = [&first, &second].map(|error| inner.vm_error_to_thrown(error));
-        assert_ne!(objects[0], objects[1]);
+        let mut roots = graph.vm.inner.push_stack_scope();
+        let object = roots.vm_error_to_thrown(&first);
+        // Making the second object can start a collection.
+        roots.stack.push(object);
+        assert_ne!(roots.vm_error_to_thrown(&second), object);
+        drop(roots);
         assert_eq!(
             ["a", "b", "c", "d"].map(|name| graph.status(name)),
             [Unlinked, Unlinked, Linked, Linked],
