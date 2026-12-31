@@ -390,6 +390,29 @@ pub(super) fn require_receiver(
     }
 }
 
+/// Web IDL §3.7.6. The installing interface determines the required
+/// expanded name even when another prototype exposes the same member.
+#[cfg(feature = "engine")]
+pub(super) fn require_installed_element(
+    ctx: &mut NativeContext<'_>,
+    this: JsValue,
+    interface: &str,
+    method: &str,
+    query: elidex_ecs::ElementNameQuery<'_>,
+) -> Result<Option<elidex_ecs::Entity>, super::super::value::VmError> {
+    let receiver = require_receiver(ctx, this, interface, method, |kind| {
+        kind == elidex_ecs::NodeKind::Element
+    })?;
+    if !ctx.vm.is_bound()
+        || receiver.is_some_and(|e| ctx.host().dom_shared().matches_element_name(e, query))
+    {
+        return Ok(receiver);
+    }
+    Err(super::super::value::VmError::type_error(format!(
+        "Failed to execute '{method}' on '{interface}': Illegal invocation"
+    )))
+}
+
 /// For interfaces installed on a single HTML element type. Preserve
 /// the unbound and non-wrapper behavior of [`require_receiver`].
 #[cfg(feature = "engine")]

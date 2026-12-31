@@ -26,7 +26,10 @@ fn find_by_tag(dom: &EcsDom, tag: &str) -> Option<Entity> {
     dom.world()
         .query::<(Entity, &TagType)>()
         .iter()
-        .find_map(|(e, t)| (t.0 == tag).then_some(e))
+        .find_map(|(e, _)| {
+            dom.matches_element_name(e, elidex_ecs::ElementNameQuery::Html(tag))
+                .then_some(e)
+        })
 }
 
 #[test]

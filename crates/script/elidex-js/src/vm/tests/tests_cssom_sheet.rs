@@ -662,13 +662,7 @@ fn document_style_sheets_indexed_returns_css_style_sheet() {
 }
 
 #[test]
-fn style_element_sheet_matches_uppercase_tag_via_ascii_ci() {
-    // R5 IMP regression: WHATWG DOM §4.2.6.2 mandates ASCII-CI tag
-    // matching for HTML documents.  `<STYLE>` (raw
-    // `create_element_ownerless_fixture` with uppercase) must surface a
-    // `CSSStyleSheet` via `el.sheet` just like
-    // lowercase `<style>` does.  Mirrors `tests_dom_collection.rs::
-    // get_elements_by_tag_name_matches_uppercase_element_via_ascii_ci`.
+fn uppercase_style_has_no_sheet_accessor() {
     let mut vm = Vm::new();
     let mut session = SessionCore::new();
     let mut dom = EcsDom::new();
@@ -686,13 +680,10 @@ fn style_element_sheet_matches_uppercase_tag_via_ascii_ci() {
     unsafe {
         bind_vm(&mut vm, &mut session, &mut dom, doc);
     }
-    // getElementsByTagName('style') matches both lower + upper via ASCII-CI;
-    // the second element is the uppercase one.  Verify its `.sheet` returns
-    // a CSSStyleSheet (not null).
     let result = vm
         .eval(
-            "var els = document.getElementsByTagName('style'); \
-             (els[1].sheet !== null && typeof els[1].sheet === 'object') ? 'ok' : 'null';",
+            "var head = document.head; \
+        (head.firstChild.sheet && head.lastChild.sheet === undefined) ? 'ok' : 'fail';",
         )
         .unwrap();
     let JsValue::String(sid) = result else {
@@ -704,9 +695,7 @@ fn style_element_sheet_matches_uppercase_tag_via_ascii_ci() {
 }
 
 #[test]
-fn document_style_sheets_includes_uppercase_style_via_ascii_ci() {
-    // R5 IMP regression: `document.styleSheets` walker must also match
-    // `<STYLE>` (mixed-case) per WHATWG DOM §4.2.6.2.
+fn document_style_sheets_excludes_uppercase_style() {
     let mut vm = Vm::new();
     let mut session = SessionCore::new();
     let mut dom = EcsDom::new();
@@ -729,7 +718,7 @@ fn document_style_sheets_includes_uppercase_style_via_ascii_ci() {
     };
     let out = vm.inner.strings.get_utf8(sid);
     vm.unbind();
-    assert_eq!(out, "2");
+    assert_eq!(out, "1");
 }
 
 #[test]

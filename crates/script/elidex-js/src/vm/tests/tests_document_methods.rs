@@ -181,16 +181,11 @@ fn document_create_element_lowercases_tag() {
         unreachable!()
     };
     let entity = elidex_ecs::Entity::from_bits(entity_bits).unwrap();
-    let tag = {
-        let dom_ref = vm.host_data().unwrap().dom();
-        dom_ref
-            .world()
-            .get::<&elidex_ecs::TagType>(entity)
-            .unwrap()
-            .0
-            .clone()
-    };
-    assert_eq!(tag, "div");
+    assert!(vm
+        .host_data()
+        .unwrap()
+        .dom()
+        .matches_element_name(entity, elidex_ecs::ElementNameQuery::Html("div")));
     vm.unbind();
 }
 

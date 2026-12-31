@@ -36,10 +36,14 @@ impl VmInner {
             extensible: true,
         });
         self.html_area_prototype = Some(proto_id);
-        self.install_rel(proto_id);
+        self.install_rel::<super::html_hyperlink_mixin::Area>(proto_id);
 
-        super::html_hyperlink_mixin::install_hyperlink_url_accessors(self, proto_id);
-        super::html_hyperlink_mixin::install_html_url_string(self, proto_id);
+        super::html_hyperlink_mixin::install_hyperlink_url_accessors::<
+            super::html_hyperlink_mixin::Area,
+        >(self, proto_id);
+        super::html_hyperlink_mixin::install_html_url_string::<super::html_hyperlink_mixin::Area>(
+            self, proto_id,
+        );
         self.install_html_area_string_reflect(proto_id);
         self.install_html_area_enumerated_reflect(proto_id);
         self.install_html_area_rel_list(proto_id);

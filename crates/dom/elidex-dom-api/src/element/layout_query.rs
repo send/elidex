@@ -392,7 +392,9 @@ fn find_offset_parent(dom: &mut EcsDom, entity: Entity) -> Option<Entity> {
             });
         let table = position == Position::Static
             && dom.is_html_namespace(current)
-            && dom.with_tag_name(current, |tag| matches!(tag, Some("td" | "th" | "table")));
+            && dom
+                .with_element_name(current, |_, tag| matches!(tag, "td" | "th" | "table"))
+                .unwrap_or(false);
         let normal = position != Position::Fixed;
         let containing =
             (transformed || (normal && positioned)) && first_border_box(dom, current).is_some();

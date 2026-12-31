@@ -376,3 +376,42 @@ fn select_add_rejects_svg_before_converting_position() {
         assert_eq!(result, "2/false/0");
     });
 }
+
+#[test]
+fn shared_members_check_the_installing_interface_before_conversion() {
+    with_page(|vm| {
+        vm.eval(PAGE).unwrap();
+        vm.eval(
+            r"
+          function reject(f, node, key) {
+            var converted = false;
+            try {
+              f.call(node, {toString(){ converted = true; return 'changed' }});
+            } catch(e) {
+              if (e instanceof TypeError && !converted) return;
+              throw e;
+            }
+            throw Error('accepted '+key);
+          }
+          function check(left,right,keys) {
+            for (var pair of [[left,right],[right,left]]) {
+              for (var key of keys) {
+                var d = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(pair[0]), key);
+                d.get.call(pair[0]);
+                reject(d.get,pair[1],key);
+                if(d.set) reject(d.set,pair[1],key);
+              }
+            }
+          }
+          var htmlA = document.createElement('a');
+          check(htmlA, a, ['origin','rel','relList','download','ping','referrerPolicy','href']);
+          check(htmlA, document.createElement('area'), ['origin','rel','href']);
+          check(a, sc, ['href']);
+          check(document.createElement('style'), st, ['media','type','sheet']);
+          check(document.createElement('script'), sc, ['type','crossOrigin']);
+          eq(a.tagName,'a'); eq(a.nodeName,'a'); eq(htmlA.tagName,'A');
+        ",
+        )
+        .unwrap();
+    });
+}

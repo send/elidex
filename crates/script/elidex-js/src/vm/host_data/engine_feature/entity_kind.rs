@@ -2,7 +2,7 @@
 //!
 //! [`PrototypeKind`] and the read-only ECS brand probes
 //! (`is_element_entity` / `is_shadow_root_entity` /
-//! `tag_matches_ascii_case` / `prototype_kind_for`) that
+//! `is_html_tag` / `prototype_kind_for`) that
 //! `VmInner::create_element_wrapper` uses to pick a wrapper prototype.
 //! Carved out of `host_data/mod.rs` as a cohesion seam (pure move).
 
@@ -114,22 +114,12 @@ impl HostData {
         dom.world().get::<&elidex_ecs::ShadowRoot>(entity).is_ok()
     }
 
-    /// ASCII-case-insensitive tag-name match — used by
-    /// `create_element_wrapper`'s per-tag prototype dispatch
-    /// (e.g. `<iframe>` → `HTMLIFrameElement.prototype`).
-    ///
-    /// Aliasing contract mirrors [`Self::is_element_entity`]: no
-    /// `&mut EcsDom` must be live at the call site.
-    #[allow(unsafe_code)]
-    pub fn tag_matches_ascii_case(&self, entity: Entity, tag: &str) -> bool {
-        if !self.is_bound() {
-            return false;
-        }
-        // SAFETY: see `is_element_entity`.
-        let dom = unsafe { &*self.dom_ptr };
-        dom.world()
-            .get::<&elidex_ecs::TagType>(entity)
-            .is_ok_and(|t| t.0.eq_ignore_ascii_case(tag))
+    /// Exact HTML type for the bound wrapper dispatcher.
+    pub fn is_html_tag(&self, entity: Entity, tag: &str) -> bool {
+        self.is_bound()
+            && self
+                .dom_shared()
+                .matches_element_name(entity, elidex_ecs::ElementNameQuery::Html(tag))
     }
 
     /// Classify `entity` into a [`PrototypeKind`] used by

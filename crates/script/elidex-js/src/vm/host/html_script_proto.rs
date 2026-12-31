@@ -12,7 +12,7 @@ use elidex_dom_api::element::enumerated_reflect::{
     CROSS_ORIGIN_INVALID_DEFAULT, CROSS_ORIGIN_VALUES, FETCH_PRIORITY_INVALID_DEFAULT,
     FETCH_PRIORITY_MISSING_DEFAULT, FETCH_PRIORITY_VALUES,
 };
-use elidex_ecs::{Entity, NodeKind};
+use elidex_ecs::{ElementNameQuery, Entity};
 
 use super::super::shape;
 use super::super::value::{JsValue, NativeContext, Object, ObjectId, ObjectKind, PropertyStorage};
@@ -137,26 +137,12 @@ fn script_receiver<const SVG: bool>(
     this: JsValue,
     method: &str,
 ) -> Result<Option<Entity>, super::super::value::VmError> {
-    let (interface, namespace) = if SVG {
-        ("SVGScriptElement", elidex_ecs::Namespace::Svg)
+    let (interface, query) = if SVG {
+        ("SVGScriptElement", ElementNameQuery::Svg("script"))
     } else {
-        ("HTMLScriptElement", elidex_ecs::Namespace::Html)
+        ("HTMLScriptElement", ElementNameQuery::Html("script"))
     };
-    let receiver = super::event_target::require_receiver(ctx, this, interface, method, |k| {
-        k == NodeKind::Element
-    })?;
-    if !ctx.vm.is_bound() {
-        return Ok(None);
-    }
-    if receiver.is_some_and(|entity| {
-        ctx.host().tag_matches_ascii_case(entity, "script")
-            && ctx.host().dom_shared().namespace_of(entity) == namespace
-    }) {
-        return Ok(receiver);
-    }
-    Err(super::super::value::VmError::type_error(format!(
-        "Failed to execute '{method}' on '{interface}': Illegal invocation"
-    )))
+    super::event_target::require_installed_element(ctx, this, interface, method, query)
 }
 
 // ---------------------------------------------------------------------------

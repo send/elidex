@@ -58,6 +58,18 @@ impl EcsDom {
             .then(|| read(self.namespace_of(entity), &tag.0))
     }
 
+    /// DOM §§4.4 and 4.9. HTML documents uppercase only HTML element names.
+    #[must_use]
+    pub fn element_node_name(&self, node: Entity) -> Option<String> {
+        self.with_element_name(node, |ns, name| {
+            if ns == Namespace::Html {
+                name.to_ascii_uppercase()
+            } else {
+                name.to_owned()
+            }
+        })
+    }
+
     /// Compare element types by expanded name, ignoring prefixes (Selectors §14.4).
     #[must_use]
     pub fn same_expanded_name(&self, a: Entity, b: Entity) -> bool {

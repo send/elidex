@@ -134,7 +134,7 @@ pub(crate) fn flush_sheet_mutation(
     // Probe link-ness immutably first: the `<style>` arm re-borrows `dom`
     // mutably through `apply_replace_all`, so an `if let Ok(mut link)`
     // scrutinee borrow would extend into the else arm and conflict.
-    let is_link = dom.world().get::<&LinkStylesheet>(sheet_entity).is_ok();
+    let is_link = link_has_loaded_sheet(sheet_entity, dom);
     if is_link {
         let (new_version, source) = {
             let mut link = dom
@@ -848,7 +848,8 @@ pub fn count_stylesheet_owners(document: Entity, dom: &EcsDom) -> usize {
 /// getter (CSSOM §6.3.2 `LinkStyle.sheet`).
 #[must_use]
 pub fn link_has_loaded_sheet(entity: Entity, dom: &EcsDom) -> bool {
-    dom.world().get::<&LinkStylesheet>(entity).is_ok()
+    dom.matches_element_name(entity, elidex_ecs::ElementNameQuery::Html("link"))
+        && dom.world().get::<&LinkStylesheet>(entity).is_ok()
 }
 
 /// Resolved absolute URL of a `<link>`-loaded sheet (CSSOM §6.1.1
@@ -875,22 +876,20 @@ fn walk_styles(document: Entity, dom: &EcsDom, mut visit: impl FnMut(Entity)) {
 /// and that of a `<link rel="stylesheet">` once its resource has loaded (CSSOM §6.3), which the
 /// `LinkStylesheet` component attached by the resource loader says.
 pub(crate) fn owns_sheet(entity: Entity, dom: &EcsDom) -> bool {
-    has_name(entity, dom, "style") || dom.world().get::<&LinkStylesheet>(entity).is_ok()
+    is_style(entity, dom) || link_has_loaded_sheet(entity, dom)
 }
 
 /// An element that has a sheet, or gets one when its resource has loaded. Its name says it, so
 /// the answer changes for no element.
 pub(crate) fn can_own_sheet(entity: Entity, dom: &EcsDom) -> bool {
-    has_name(entity, dom, "style") || has_name(entity, dom, "link")
+    is_style(entity, dom)
+        || dom.matches_element_name(entity, elidex_ecs::ElementNameQuery::Html("link"))
 }
 
-/// `createElement()` lowercases the name in an HTML document (WHATWG DOM
-/// #dom-document-createelement step 2). The raw constructors of the DOM do not, and an element
-/// that they made as `STYLE` counts too.
-fn has_name(entity: Entity, dom: &EcsDom, name: &str) -> bool {
-    dom.with_tag_name(entity, |tag| {
-        tag.is_some_and(|tag| tag.eq_ignore_ascii_case(name))
-    })
+fn is_style(entity: Entity, dom: &EcsDom) -> bool {
+    use elidex_ecs::ElementNameQuery::{Html, Svg};
+    dom.matches_element_name(entity, Html("style"))
+        || dom.matches_element_name(entity, Svg("style"))
 }
 
 #[cfg(test)]

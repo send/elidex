@@ -66,7 +66,7 @@ use super::node_methods_extras::{
     native_node_normalize,
 };
 
-use elidex_ecs::{Entity, NodeKind, TagType};
+use elidex_ecs::{Entity, NodeKind};
 
 impl VmInner {
     /// Allocate `Node.prototype` and populate it with the Node-level
@@ -397,7 +397,7 @@ fn native_node_get_parent_element(
             return None;
         }
         match dom.get_parent(e) {
-            Some(p) if dom.world().get::<&TagType>(p).is_ok() => Some(p),
+            Some(p) if dom.is_element(p) => Some(p),
             _ => None,
         }
     })
@@ -563,7 +563,7 @@ fn native_node_get_node_name(
     };
     let kind = {
         let dom = ctx.host().dom();
-        let upper = dom.with_tag_name(entity, |t| t.map(str::to_ascii_uppercase));
+        let upper = dom.element_node_name(entity);
         if let Some(s) = upper {
             NodeNameKind::Upper(s)
         } else {

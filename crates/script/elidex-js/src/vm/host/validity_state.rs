@@ -292,15 +292,14 @@ fn native_validity_valid(
 /// on `HTMLFormElement.prototype` (R2) that use `require_form_receiver`,
 /// so it does not flow through this brand check either.
 fn is_constraint_validation_host_tag(dom: &elidex_ecs::EcsDom, entity: Entity) -> bool {
-    let Ok(tag) = dom.world().get::<&elidex_ecs::TagType>(entity) else {
-        return false;
-    };
-    let s = tag.0.as_str();
-    [
-        "input", "select", "textarea", "button", "fieldset", "output",
-    ]
-    .iter()
-    .any(|t| s.eq_ignore_ascii_case(t))
+    dom.with_element_name(entity, |ns, tag| {
+        ns == elidex_ecs::Namespace::Html
+            && matches!(
+                tag,
+                "input" | "select" | "textarea" | "button" | "fieldset" | "output"
+            )
+    })
+    .unwrap_or(false)
 }
 
 /// Resolve the form-control entity the ConstraintValidation mixin

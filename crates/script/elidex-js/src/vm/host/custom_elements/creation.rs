@@ -205,10 +205,10 @@ pub(in crate::vm) fn route_custom_element_upgrade(
             let host = ctx.host();
             let local = host
                 .dom()
-                .world()
-                .get::<&elidex_ecs::TagType>(entity)
-                .ok()
-                .map(|tag| tag.0.clone());
+                .with_element_name(entity, |ns, tag| {
+                    (ns == elidex_ecs::Namespace::Html).then(|| tag.to_owned())
+                })
+                .flatten();
             if let Some(local_name) = local {
                 let matches = {
                     let registry = host.ce_registry.lock().expect("CE registry mutex poisoned");

@@ -39,14 +39,7 @@ pub(super) fn native_element_get_tag_name(
     let Some(entity) = entity_from_this(ctx, this) else {
         return Ok(JsValue::String(ctx.vm.well_known.empty));
     };
-    // WHATWG DOM §4.9 tagName: HTML elements are uppercase.  Every
-    // document we bind is treated as HTML in Phase 2.  Uppercase the
-    // tag inside the borrow so the eventual `intern` only sees the
-    // already-uppercased copy.
-    let upper = ctx
-        .host()
-        .dom()
-        .with_tag_name(entity, |t| t.map(str::to_ascii_uppercase));
+    let upper = ctx.host().dom().element_node_name(entity);
     match upper {
         Some(s) => {
             let sid = ctx.vm.strings.intern(&s);
@@ -60,8 +53,8 @@ pub(super) fn native_element_get_tag_name(
 /// isolated surrogates, on the IDL side of both reads and writes. Ordinary
 /// getAttribute/setAttribute and DOMString reflectors retain every unit.
 macro_rules! usv_string_attr {
-    ($receiver:ident, $get:ident, $set:ident, $attr:literal, $label:literal) => {
-        fn $get(
+    ($([$ty:ident : $interface:ident],)? $receiver:path, $get:ident, $set:ident, $attr:literal, $label:literal) => {
+        fn $get$(<$ty: $interface>)?(
             ctx: &mut NativeContext<'_>,
             this: JsValue,
             _args: &[JsValue],
@@ -79,7 +72,7 @@ macro_rules! usv_string_attr {
             Ok(JsValue::String(sid))
         }
 
-        fn $set(
+        fn $set$(<$ty: $interface>)?(
             ctx: &mut NativeContext<'_>,
             this: JsValue,
             args: &[JsValue],
