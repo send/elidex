@@ -1,7 +1,7 @@
 //! Tracing mark-and-sweep garbage collector for the elidex-js VM.
 //!
-//! Collects unreachable [`Object`](super::value::Object)s and [`Upvalue`]s.  Strings, symbols,
-//! shapes, and compiled functions are permanent and not collected.
+//! Collects unreachable [`Object`](super::value::Object)s, [`Upvalue`]s and module records.
+//! Strings, symbols, shapes, and compiled functions are permanent and not collected.
 //!
 //! ## Design
 //!
@@ -22,6 +22,7 @@
 //! - [`mod@roots`] — root-set walker (`GcRoots` snapshot + `mark_roots`).
 //! - `keepalive` — the keepalive-predicate seam: marks each non-Node
 //!   `EventTarget` whose spec keepalive rule holds (engine-only).
+//! - `modules` — which module records are kept (`ModuleMarker`).
 //! - [`mod@trace`] — work-list closure walker (`trace_work_list`).
 //! - [`mod@sweep`] — post-mark slot reclamation + IC invalidation.
 //! - `prune` — post-sweep side-store prune (phase 4, `VmInner::prune_side_stores`;
@@ -44,6 +45,7 @@ mod collect;
 mod cssom;
 #[cfg(feature = "engine")]
 mod keepalive;
+mod modules;
 #[cfg(feature = "engine")]
 mod prune;
 mod roots;

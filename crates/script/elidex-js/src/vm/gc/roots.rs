@@ -13,10 +13,12 @@ use std::collections::HashMap;
 
 use super::super::frame::{CallFrame, Upvalue};
 use super::super::global_env::GlobalDeclarativeRecord;
+use super::super::module::Modules;
 use super::super::natives_promise::Microtask;
 use super::super::value::{JsValue, Object, ObjectId};
 #[cfg(feature = "engine")]
 use super::super::wrapper_intern::{MarkAgent, WrapperOwner, WrapperSubkey};
+use super::modules::ModuleMarker;
 use super::{mark_frame, mark_object, mark_reaction_target, mark_value};
 
 /// Snapshot of all GC root sets, borrowed immutably from `VmInner`.
@@ -34,6 +36,8 @@ pub(super) struct GcRoots<'a> {
     /// moved the storage to this dedicated stack.
     pub(super) saved_completion_stack: &'a [JsValue],
     pub(super) current_exception: JsValue,
+    /// The module records, which have marks of their own.
+    pub(super) modules: &'a Modules,
     pub(super) proto_roots: [Option<ObjectId>; 247],
     pub(super) regexp_protocols: &'a [Option<ObjectId>],
     pub(super) regexp_flag_getters: &'a [Option<ObjectId>],
@@ -286,6 +290,7 @@ pub(super) fn mark_roots(
     roots: &GcRoots<'_>,
     obj_marks: &mut [u64],
     uv_marks: &mut [u64],
+    module_marks: &mut [u64],
     work: &mut Vec<u32>,
 ) {
     // (a) Stack values
@@ -641,4 +646,9 @@ pub(super) fn mark_roots(
 
     // (k) DOM §3.2: both sets are weak. Only a live source can retain
     // a §3.2.1 candidate (gc/keepalive.rs and gc/trace/host.rs).
+
+    // (l) Module records, and what they lead to.
+    let mut modules = ModuleMarker::new(roots.modules, module_marks);
+    modules.mark_roots(obj_marks, work);
+    modules.trace();
 }
