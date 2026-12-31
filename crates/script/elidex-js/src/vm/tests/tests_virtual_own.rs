@@ -162,6 +162,15 @@ fn indexed_properties() {
             &string,
         ),
         ("sheet(); index(document.styleSheets, 'v')", &object),
+        // An array below a collection with and without an indexed setter.
+        (
+            "const below = (o, v) => t(() => { \
+               const a = Object.setPrototypeOf([], o); a[0] = v; return a[0] === v }); \
+             const s = document.createElement('select'); \
+             s.appendChild(document.createElement('option')); \
+             [below(parentOf('a').childNodes, 'v'), below(s.options, 'v')].join(' ')",
+            "TypeError true",
+        ),
         // Web IDL §3.9.2: the indexed setter of HTMLOptionsCollection.
         (
             "const s = document.createElement('select'); \
@@ -216,7 +225,7 @@ fn named_properties() {
             "const lower = parentOf('a').getElementsByTagName('i'); \
              const upper = parentOf('a').getElementsByTagName('i'); \
              Object.setPrototypeOf(lower, upper); \
-             [lower.a === upper.a, Object.getOwnPropertyNames(lower).join(), d(lower, 'a')].join(' ')",
+             [lower.a === upper[0], Object.getOwnPropertyNames(lower).join(), d(lower, 'a')].join(' ')",
             "true 0 -",
         ),
     ]);
@@ -246,6 +255,7 @@ fn a_cross_origin_window() {
         );
         assert_eq!(eval(vm, "ask('document')"), denied);
         assert_eq!(eval(vm, "ask('zzz')"), denied);
+        assert_eq!(eval(vm, "ask(0)"), denied);
         // HTML §7.2.1.3.7: an enumeration has the allowed names only.
         assert_eq!(
             eval(
@@ -311,6 +321,14 @@ fn definitions_on_a_collection() {
                  [coll[0] === item, coll.b === item, Object.getOwnPropertyNames(coll).join()].join(' ')"
             ),
             "true true 0,b,zz"
+        );
+        // Without its item, the collection shows what a definition stored.
+        assert_eq!(
+            eval(
+                vm,
+                "item.remove(); [Object.hasOwn(coll, '0'), Object.hasOwn(coll, 'b')].join(' ')"
+            ),
+            "false false"
         );
     });
 }

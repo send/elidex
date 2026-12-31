@@ -670,12 +670,12 @@ impl VmInner {
             match super::array_index::lookup(self, proto, idx, key)? {
                 #[cfg(feature = "engine")]
                 super::array_index::Lookup::InvalidTypedIndex => return Ok(()),
-                // A data property without a setter; the value is not used.
                 #[cfg(feature = "engine")]
-                super::array_index::Lookup::Virtual { writable } => Some(super::value::Property {
-                    writable,
-                    ..super::value::Property::data(JsValue::Undefined)
-                }),
+                super::array_index::Lookup::Virtual { writable: false } => {
+                    return Err(self.read_only_index_error(idx));
+                }
+                #[cfg(feature = "engine")]
+                super::array_index::Lookup::Virtual { writable: true } => None,
                 other => other.property(),
             }
         };
@@ -688,11 +688,15 @@ impl VmInner {
                 return Ok(());
             }
             if !p.writable || matches!(p.slot, PropertyValue::Accessor { .. }) {
-                let key = PropertyKey::String(self.strings.intern(&idx.to_string()));
-                return Err(self.read_only_error(key));
+                return Err(self.read_only_index_error(idx));
             }
         }
         self.set_receiver_index(id, idx, val)
+    }
+
+    fn read_only_index_error(&mut self, idx: usize) -> VmError {
+        let key = PropertyKey::String(self.strings.intern(&idx.to_string()));
+        self.read_only_error(key)
     }
 
     /// ECMA-262 §10.4.5.18 TypedArraySetElement. Only non-numeric keys
