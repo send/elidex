@@ -431,7 +431,12 @@ fn parser_results_are_consumed_once_even_when_the_node_document_changes() {
     state.pipeline.run_initial_scripts();
     assert_eq!(
         super::test_support::probe_attr(&state.pipeline, "original", "data-log").as_deref(),
-        Some("X;asyncL;end;D;detachedL;B;backL;")
+        Some("end;D;detachedL;B;backL;")
+    );
+    run_turn(&mut state, Of::Parent);
+    assert_eq!(
+        super::test_support::probe_attr(&state.pipeline, "original", "data-log").as_deref(),
+        Some("end;D;detachedL;B;backL;X;asyncL;")
     );
 }
 

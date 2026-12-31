@@ -10,7 +10,9 @@ mod encoding;
 mod execute;
 mod external;
 pub mod loading;
-pub use external::{response_mime, retire_scripts, settle, CrossOrigin, ScriptOptions};
+pub use external::{
+    response_mime, retire_scripts, settle, CrossOrigin, ParserAsync, ScriptOptions,
+};
 mod prepare;
 mod script_type;
 

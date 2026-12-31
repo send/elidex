@@ -567,6 +567,7 @@ pub(super) fn mark_roots(
             // The target document entity carries no JS references.
             #[cfg(feature = "engine")]
             super::super::host::pending_tasks::PendingTask::SelectionChange(_)
+            | super::super::host::pending_tasks::PendingTask::ParserResult(..)
             | super::super::host::pending_tasks::PendingTask::ScriptError(_)
             | super::super::host::pending_tasks::PendingTask::ContentLoaded(_)
             | super::super::host::pending_tasks::PendingTask::FrameLoad(_)
