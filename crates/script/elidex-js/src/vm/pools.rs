@@ -22,6 +22,11 @@ impl StringPool {
         self.0.full_for_test = true;
     }
 
+    #[cfg(all(test, feature = "engine"))]
+    pub(crate) fn end_full_pool_simulation(&mut self) {
+        self.0.full_for_test = false;
+    }
+
     pub(crate) fn new() -> Self {
         Self(Wtf16Interner::new())
     }
