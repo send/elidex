@@ -133,3 +133,42 @@ fn grid_column_image_basis() {
         assert_eq!(width, expected, "{case}");
     }
 }
+
+/// CSS Sizing 3 §5.2.1 rules 2–3 and CSS Grid 2 §§6.6, 12.5–12.6.
+/// The cyclic percentage resolves against zero for the minimum. A 10px
+/// minimum on the other axis still transfers through the 2:1 ratio.
+#[test]
+fn grid_column_orthogonal_image() {
+    for (case, style, expected) in [
+        (
+            "orthogonal",
+            "writing-mode:vertical-rl;width:100%;height:10px",
+            10.,
+        ),
+        ("parallel", "width:100%;height:10px", 10.),
+        (
+            "minimum",
+            "writing-mode:vertical-rl;width:100%;min-height:10px",
+            20.,
+        ),
+        (
+            "maximum",
+            "writing-mode:vertical-rl;max-width:100%;height:10px",
+            10.,
+        ),
+    ] {
+        let source = format!("~display:grid;position:relative;width:10px;grid-template-columns:auto{{{style}}}{{ABS;grid-column:1/2}}");
+        let (mut page, shown) = build(&source);
+        page.dom.set_image_fixture(
+            shown[0],
+            Some(elidex_ecs::ImageData {
+                width: 40,
+                height: 20,
+                pixels: vec![0; 3200].into(),
+            }),
+        );
+        layout_tree(&mut page.dom, VIEWPORT, &FontDatabase::new());
+        let width = get_layout(&page.dom, shown[1]).border_box().size.width;
+        assert_eq!(width, expected, "{case}");
+    }
+}

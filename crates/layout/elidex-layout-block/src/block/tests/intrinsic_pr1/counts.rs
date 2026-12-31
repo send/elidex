@@ -336,3 +336,33 @@ fn a_definite_block_is_asked_for_its_start_floats_only() {
     }
     case.done();
 }
+
+/// CSS Tables 3 §2.1. An image with table display is still replaced.
+/// Its definite width answers the horizontal parent's question directly.
+#[test]
+fn orthogonal_image_with_table_display_uses_its_width_without_a_probe() {
+    let mut fx = Fx::new();
+    let parent = fx.d();
+    let image = fx.img(parent, |style| {
+        style.display = Display::Table;
+        style.writing_mode = WritingMode::VerticalRl;
+        style.width = px(37.);
+    });
+    reset_counts(&[image]);
+    let (sizes, measures) = measures_of(image, || {
+        crate::intrinsic::intrinsic_contribution(
+            &mut fx.dom,
+            image,
+            elidex_plugin::WritingModeContext::default(),
+            Size {
+                width: None,
+                height: None,
+            },
+            &env(&fx.fonts),
+        )
+    });
+    assert_eq!((sizes.min_content, sizes.max_content), (37., 37.));
+    assert_eq!(measures, 1);
+    assert_eq!(TRACKED_PROBES.get(), 0);
+    assert_eq!(DISPATCHES.get(), 0);
+}

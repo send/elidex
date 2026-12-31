@@ -340,11 +340,29 @@ fn outer_contribution(
         {
             own.contribution(|| ContentSizes::ZERO)
         } else {
-            let extent =
-                orthogonal_extents(dom, child, container_flow, env, probe)[0] + own.margins;
-            ContentSizes {
-                min: Some(extent),
-                max: extent,
+            let [border, content] = orthogonal_extents(dom, child, container_flow, env, probe);
+            // The grid probe gives a single used size. For a compressible
+            // image the cyclic percentage can give a different minimum
+            // (CSS Sizing 3 §5.2.1 rules 2–3). Use the same box rule as
+            // for a parallel child, with the probe's content before edges.
+            if probe.is_some()
+                && !env.no_probe.is_set()
+                && own.compressible
+                && matches!(
+                    (own.preferred, own.max),
+                    (Stated::Cyclic(_), _) | (_, Stated::Cyclic(_))
+                )
+            {
+                own.contribution(|| ContentSizes {
+                    min: Some(content),
+                    max: content,
+                })
+            } else {
+                let extent = border + own.margins;
+                ContentSizes {
+                    min: Some(extent),
+                    max: extent,
+                }
             }
         }
     } else if let Some(floats) = floats {
