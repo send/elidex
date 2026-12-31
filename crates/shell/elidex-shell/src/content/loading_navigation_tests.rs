@@ -18,6 +18,7 @@ const NEXT: &str = "https://example.com/next";
 /// `html`. What its scripts requested while it loaded is still pending.
 fn in_the_middle(html: &str) -> ContentState {
     let (mut state, _browser) = build_test_content_state_with_url(html, base());
+    let _ = state.pipeline.pump_host_turn();
     state.nav_controller.push(url(FIRST));
     state.nav_controller.push(base());
     state.nav_controller.push(url(LAST));
@@ -39,6 +40,7 @@ fn a_navigation_while_loading_replaces_the_entry() {
         "GO",
         "document.addEventListener('DOMContentLoaded', () => { GO });",
         "window.addEventListener('load', () => { GO });",
+        "window.addEventListener('pageshow', () => { GO });",
         "window.addEventListener('load', () => { Promise.resolve().then(() => { GO }); });",
     ] {
         for go in [
@@ -99,6 +101,7 @@ fn each_document_loads_on_its_own() {
     let replaced = format!("{NEXT}#x");
     assert_eq!(entries(&state), [FIRST, base().as_str(), &replaced]);
 
+    let _ = state.pipeline.pump_host_turn();
     eval(&mut state.pipeline, "location.assign('#y')");
     let _ = DrainCoordinator::drain_synchronous_phase(&mut state);
     let pushed = format!("{NEXT}#y");
@@ -132,6 +135,7 @@ fn a_form_submission_while_loading_replaces_the_entry() {
             );
             if loaded {
                 state.pipeline.run_initial_scripts();
+                let _ = state.pipeline.pump_host_turn();
             }
             serve_page(&mut state, &url(target), "<p>next</p>");
 
@@ -146,4 +150,191 @@ fn a_form_submission_while_loading_replaces_the_entry() {
             assert_eq!(entries(&state), expected, "{method} {loaded}");
         }
     }
+}
+
+fn script_page(early: bool) -> crate::PipelineResult {
+    let network = elidex_net::broker::NetworkHandle::mock_with_responses(
+        [
+            ("a", 404, "note('wrong')"),
+            ("b", 200, "note('B'); throw 1"),
+            ("c", 200, "note('C')"),
+            ("d", 200, "note('X')"),
+        ]
+        .into_iter()
+        .map(|(path, status, body)| {
+            let at = base().join(path).unwrap();
+            let mut response = super::document_network_tests::text_response(&at, body);
+            response.status = status;
+            response.headers[0].1 = "text/javascript".into();
+            (at, Ok(response))
+        })
+        .collect(),
+    );
+    let html = r"<body><script>
+        window.note = x => document.body.setAttribute('data-log',
+            (document.body.getAttribute('data-log') || '') + x);
+        function add(path) {
+            const s = document.createElement('script');
+            s.async = false;
+            s.addEventListener('error', () => note('!'));
+            s.addEventListener('load', () => note(path));
+            s.setAttribute('src', path);
+            document.body.appendChild(s);
+        }
+        if (EARLY) add('a');
+        document.addEventListener('DOMContentLoaded', () => {
+            note('D');
+            add('b');
+            Promise.resolve().then(() => add('c'));
+        });
+        window.addEventListener('load', () => { note('L'); add('d'); });
+        window.addEventListener('pageshow', () => note('P'));
+    </script>";
+    crate::build_pipeline_interactive_shared(
+        &html.replace("EARLY", if early { "true" } else { "false" }),
+        Some(base()),
+        elidex_text::FontDatabase::system(),
+        crate::DocumentInput::for_test(&network),
+        std::sync::Arc::new(crate::create_css_property_registry()),
+        None,
+        None,
+        elidex_plugin::Size::new(800., 600.),
+        crate::ipc::DeviceFacts::default(),
+        crate::DocumentActivation::new(true),
+        None,
+    )
+}
+
+#[test]
+fn inserted_script_delays_load_but_not_dom_content_loaded() {
+    let mut page = script_page(true);
+    let log = |p: &crate::PipelineResult| {
+        super::test_support::probe_body_attr(p, "data-log").unwrap_or_default()
+    };
+    let first = page.network_handle.drain_events();
+    assert_eq!(first.len(), 1);
+    assert_eq!(log(&page), "");
+    assert!(page.run_queued_tasks());
+    assert_eq!(log(&page), "D");
+    let _ = page.pump_host_turn();
+    assert_eq!(log(&page), "D");
+    assert!(!page.dom.is_completely_loaded(page.document));
+    page.network_handle.rebuffer_events(first);
+    for _ in 0..3 {
+        let _ = page.pump_host_turn();
+    }
+    assert_eq!(log(&page), "D!BbCcLPXd");
+    assert!(page.dom.is_completely_loaded(page.document));
+}
+
+#[test]
+fn an_insertion_cannot_retract_an_already_queued_load() {
+    let mut page = script_page(false);
+    assert!(page.run_queued_tasks());
+    assert_eq!(
+        super::test_support::probe_body_attr(&page, "data-log").as_deref(),
+        Some("DLP")
+    );
+    assert!(page.dom.is_completely_loaded(page.document));
+    let _ = page.pump_host_turn();
+    let _ = page.pump_host_turn();
+    assert_eq!(
+        super::test_support::probe_body_attr(&page, "data-log").as_deref(),
+        Some("DLPBbCcXd")
+    );
+}
+
+#[test]
+fn deferred_script_runs_after_interactive_before_content_loaded() {
+    use super::document_network_tests::text_response;
+    use super::test_support::{probe_body_attr, send};
+    use crate::ipc::BrowserToContent;
+    use elidex_net::broker::NetworkHandle;
+    use std::rc::Rc;
+
+    let (mut state, _browser) = build_test_content_state_with_url("<body>", base());
+    let page = base().join("deferred").unwrap();
+    let at = page.join("later.js").unwrap();
+    let html = r#"<body><script>
+        const note = x => document.body.setAttribute('data-log',
+            (document.body.getAttribute('data-log') || '') + x + ';');
+        document.addEventListener('readystatechange', () => {
+            note(document.readyState);
+            Promise.resolve().then(() => note('micro'));
+        });
+        document.addEventListener('DOMContentLoaded', () => note('D'));
+        window.addEventListener('message', () => note('M'));
+        customElements.define('x-test', class extends HTMLElement {
+            connectedCallback() { note('CE'); window.postMessage('later','*'); }
+        });
+        document.body.appendChild(document.createElement('x-test'));
+        </script><script defer src="later.js"></script><script>note('inline')</script>"#;
+    let mut response = text_response(&at, "note('defer-' + document.readyState)");
+    response.headers[0].1 = "text/javascript".into();
+    state.pipeline.network_handle = Rc::new(NetworkHandle::mock_with_responses(vec![
+        (page.clone(), Ok(text_response(&page, html))),
+        (at, Ok(response)),
+    ]));
+    send(&mut state, BrowserToContent::Navigate(page));
+    assert_eq!(
+        probe_body_attr(&state.pipeline, "data-log").as_deref(),
+        Some("CE;inline;interactive;micro;defer-interactive;")
+    );
+    let _ = state.pipeline.pump_host_turn();
+    assert_eq!(
+        probe_body_attr(&state.pipeline, "data-log").as_deref(),
+        Some("CE;inline;interactive;micro;defer-interactive;M;D;complete;micro;")
+    );
+}
+
+#[test]
+fn an_initial_sheet_listener_can_delay_load_without_interrupting_parsing() {
+    use super::document_network_tests::text_response;
+    use super::test_support::{probe_body_attr, send};
+    use crate::ipc::BrowserToContent;
+    use elidex_net::broker::NetworkHandle;
+    use std::rc::Rc;
+
+    let (mut state, _browser) = build_test_content_state_with_url("<body>", base());
+    let page = base().join("sheet").unwrap();
+    let html = r"<link id=style rel=stylesheet href=style.css><body><script>
+        const note = x => document.body.setAttribute('data-log',
+            (document.body.getAttribute('data-log') || '') + x);
+        document.addEventListener('readystatechange', () => {
+            if (document.readyState !== 'interactive') return;
+            note('I');
+            document.getElementById('style').addEventListener('load', () => {
+                note('S');
+                window.postMessage(1, '*');
+                Promise.resolve().then(() => note('P'));
+                const script = document.createElement('script');
+                script.setAttribute('src','added.js');
+                document.body.appendChild(script);
+            });
+        });
+        window.addEventListener('message', () => note('M'));
+        document.addEventListener('DOMContentLoaded', () => note('D'));
+        window.addEventListener('load', () => note('L'));
+    </script>";
+    let css = page.join("style.css").unwrap();
+    let mut sheet = text_response(&css, "body {color:red}");
+    sheet.headers[0].1 = "text/css".into();
+    let js = page.join("added.js").unwrap();
+    let mut script = text_response(&js, "note('A')");
+    script.headers[0].1 = "text/javascript".into();
+    state.pipeline.network_handle = Rc::new(NetworkHandle::mock_with_responses(vec![
+        (page.clone(), Ok(text_response(&page, html))),
+        (css, Ok(sheet)),
+        (js, Ok(script)),
+    ]));
+    send(&mut state, BrowserToContent::Navigate(page));
+    let doc = &mut state.pipeline;
+    let log = |p: &crate::PipelineResult| probe_body_attr(p, "data-log").unwrap();
+    assert_eq!(log(doc), "ISP");
+    assert!(doc.run_queued_tasks());
+    assert_eq!(log(doc), "ISPMD");
+    assert!(!doc.dom.is_completely_loaded(doc.document));
+    let _ = doc.pump_host_turn();
+    let _ = doc.pump_host_turn();
+    assert_eq!(log(doc), "ISPMDAL");
 }

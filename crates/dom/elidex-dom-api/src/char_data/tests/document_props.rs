@@ -12,12 +12,12 @@ fn document_url() {
 }
 
 #[test]
-fn ready_state() {
+fn a_new_document_starts_complete() {
     let (mut dom, doc, mut session) = setup_document();
     let result = GetReadyState
         .invoke(doc, &[], &mut session, &mut dom)
         .unwrap();
-    assert_eq!(result, JsValue::String("loading".into()));
+    assert_eq!(result, JsValue::String("complete".into()));
 }
 
 #[test]

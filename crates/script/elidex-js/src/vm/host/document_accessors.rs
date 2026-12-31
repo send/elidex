@@ -17,9 +17,8 @@
 //!   `EcsDom::node_kind`.
 //! - `URL` / `documentURI` — `VmInner::navigation.current_url`
 //!   (navigation state, not DOM).
-//! - `readyState` — brand-checked, answers `"complete"` for every Document
-//!   (slot proposal `#11-document-readiness-one-source`: the bound
-//!   document's readiness has a second, unused source).
+//! - `readyState` — the receiver's ECS document state. A parsed inert
+//!   document is interactive. A new document without a parser is complete.
 //! - Browsing-context facts (`defaultView`, `location`, `cookie`, `referrer`, `hidden`,
 //!   `visibilityState`, `hasFocus`, `getSelection`) consult
 //!   [`document_has_browsing_context`].
@@ -193,16 +192,11 @@ pub(super) fn native_document_get_ready_state(
     this: JsValue,
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    // Web IDL *attribute getter* brand check (no `[LegacyLenientThis]` on
-    // `readyState`): `document_receiver` throws `TypeError` for a receiver
-    // that is not a Document platform object.  A Document answers its current
-    // document readiness (HTML §3.1.5): HEAD's constant for the bound one (its
-    // readiness has a second source, slot `#11-document-readiness-one-source`),
-    // the initial value `"complete"` for any other (no per-Document store; a
-    // DOMParser document's spec value is "interactive", the same slot).  The
-    // native never returns `""`.
-    document_receiver(ctx, this, "readyState")?;
-    Ok(JsValue::String(ctx.vm.well_known.complete))
+    let Some(document) = document_receiver(ctx, this, "readyState")? else {
+        return Ok(JsValue::String(ctx.vm.well_known.complete));
+    };
+    let readiness = ctx.host().dom().document_ready_state(document);
+    Ok(JsValue::String(ctx.vm.strings.intern(readiness.as_str())))
 }
 
 // ---------------------------------------------------------------------------

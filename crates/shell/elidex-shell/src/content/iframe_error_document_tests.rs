@@ -220,6 +220,9 @@ pub(super) fn assert_failed_navigation(
     assert_eq!(frame.credentialless, credentialless);
     assert_eq!(frame.referrer, referrer);
     assert!(matches!(parent.try_recv(), Ok(IframeToBrowser::Picture(_))));
+    assert!(parent.try_recv().is_err());
+    iframe::run_frame_turn(frame);
+    iframe::thread::report_document_load(frame, &child);
     assert!(matches!(
         parent.try_recv(),
         Ok(IframeToBrowser::DocumentLoaded(generation)) if generation == frame.generation

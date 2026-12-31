@@ -30,7 +30,8 @@ fn a_target_that_a_load_listener_observes_gets_one_update() {
              { threshold: 0.5 }).observe(document.getElementById('t')));
          document.body.appendChild(f);",
     );
-    // The insertion, then the load.
+    // The insertion, child completion, then notification of the parent.
+    turn(&mut state);
     turn(&mut state);
     assert_eq!(number(&mut state.pipeline, "n"), 0.0);
     take_updates(&mut state);

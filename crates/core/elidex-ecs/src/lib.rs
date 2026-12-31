@@ -57,6 +57,7 @@ pub use components::{
     ShadowRoot, ShadowRootMode, SlotAssignmentMode, SrcdocReferrerSource, TagType, TextContent,
     TopLevelCreationUrl,
 };
+pub use dom::document_loading::{DocumentLoading, ReadyState};
 pub use dom::equality::{
     DOCUMENT_POSITION_CONTAINED_BY, DOCUMENT_POSITION_CONTAINS, DOCUMENT_POSITION_DISCONNECTED,
     DOCUMENT_POSITION_FOLLOWING, DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC,

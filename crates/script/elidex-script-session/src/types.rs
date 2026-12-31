@@ -6,7 +6,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use elidex_ecs::NodeKind;
 
 /// Identity of one live document, including a document rebuilt from history.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Generations compare in allocation order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct DocumentGeneration(u64);
 
 impl DocumentGeneration {
@@ -130,30 +131,6 @@ impl ComponentKind {
             | Self::Window
             | Self::Worker
             | Self::OffscreenCanvas => None,
-        }
-    }
-}
-
-/// Document ready state (WHATWG HTML §3.1.5).
-#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-pub enum ReadyState {
-    /// The document is still loading.
-    #[default]
-    Loading,
-    /// The document has been parsed; sub-resources still loading.
-    Interactive,
-    /// The document and all sub-resources have finished loading.
-    Complete,
-}
-
-impl ReadyState {
-    /// Returns the string representation per WHATWG HTML spec.
-    #[must_use]
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Loading => "loading",
-            Self::Interactive => "interactive",
-            Self::Complete => "complete",
         }
     }
 }
@@ -340,17 +317,5 @@ mod tests {
         assert_eq!(ComponentKind::Element.node_type(), Some(1));
         assert_eq!(ComponentKind::TextNode.node_type(), Some(3));
         assert_eq!(ComponentKind::Document.node_type(), Some(9));
-    }
-
-    #[test]
-    fn ready_state_as_str() {
-        assert_eq!(ReadyState::Loading.as_str(), "loading");
-        assert_eq!(ReadyState::Interactive.as_str(), "interactive");
-        assert_eq!(ReadyState::Complete.as_str(), "complete");
-    }
-
-    #[test]
-    fn ready_state_default() {
-        assert_eq!(ReadyState::default(), ReadyState::Loading);
     }
 }

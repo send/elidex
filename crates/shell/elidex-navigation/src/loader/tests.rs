@@ -13,7 +13,9 @@ pub(super) fn take_scripts(
         .take()
         .unwrap();
     parser
-        .into_order()
+        .ordinary
+        .into_iter()
+        .chain(parser.deferred)
         .map(|entity| {
             let ready = dom
                 .world_mut()

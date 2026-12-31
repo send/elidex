@@ -13,7 +13,7 @@ use elidex_js::ElidexJsEngine;
 use elidex_style::sheets::OwnerSheet;
 
 use elidex_navigation::prepare_inline_scripts;
-use elidex_script_session::{HostDriver, ScriptContext, ScriptEngine, SessionCore};
+use elidex_script_session::{HostDriver, ScriptContext, SessionCore};
 use elidex_text::FontDatabase;
 
 use elidex_plugin::ViewportOverflow;
@@ -124,7 +124,7 @@ fn document_font_limits() {
 /// the bound `*mut dom` aliasing contract forbids overlapping). Only when it
 /// yields records — under the VM the common VM-native case is EMPTY (see
 /// [`re_render`](crate::re_render)) — is a single bracket opened for the
-/// assume-bound `deliver_mutation_records` + `drain_reactions`.
+/// assume-bound `deliver_mutation_records` and a script checkpoint.
 #[allow(unsafe_code)]
 fn flush_with_ce_reactions(
     runtime: &mut ElidexJsEngine,
@@ -142,9 +142,9 @@ fn flush_with_ce_reactions(
     // use the bound pointers). `records` is owned outside and does not alias
     // `ctx`. Same `with_bound` contract as the `PipelineResult` chokepoints.
     unsafe {
-        runtime.with_bound(&mut ctx, |engine, ctx| {
+        runtime.with_bound(&mut ctx, |engine, _| {
             engine.deliver_mutation_records(&records);
-            engine.drain_reactions(ctx);
+            engine.script_checkpoint();
         });
     }
 }
@@ -171,6 +171,7 @@ fn prepare_script_runtime(
     ViewportOverflow,
     elidex_css_anim::engine::AnimationEngine,
 ) {
+    assert!(dom.advance_document_loading(document, elidex_ecs::DocumentLoading::Building));
     dom.activate_iframe_containers(document);
     if pre_eval_state
         .as_ref()
@@ -349,7 +350,6 @@ impl PipelineResult {
     }
 
     /// Release parser scripts and lifecycle callbacks once the owner publishes this Document.
-    #[allow(unsafe_code)]
     pub(crate) fn run_initial_scripts(&mut self) {
         let Some(scripts) = self
             .dom
@@ -360,37 +360,23 @@ impl PipelineResult {
         else {
             return;
         };
-        self.bind_layout_reader();
         let document = self.document;
-        let (session, runtime, dom) = (&mut self.session, &mut self.runtime, &mut self.dom);
-        // Reuse one context while bound. A fresh mutable DOM borrow would
-        // invalidate the bound pointer. End the borrow before flushing.
+        if !self
+            .dom
+            .advance_document_loading(document, elidex_ecs::DocumentLoading::Parsing)
         {
-            let mut ctx = ScriptContext::new(session, dom, document);
-            // SAFETY: `ctx` outlives the bracket; the loop body only drives the
-            // assume-bound trait methods (run_microtasks / run_parser_scripts / drain_timers), never touching
-            // `ctx.session` / `ctx.dom` directly — the `with_bound` contract.
-            unsafe {
-                runtime.with_bound(&mut ctx, |engine, ctx| {
-                    // HTML §13.2.6.4.8, script end tag: checkpoint before script
-                    // preparation. Parsing currently finishes before this batch.
-                    engine.run_microtasks(ctx);
-                    engine.run_parser_scripts(document, scripts);
-                    engine.drain_timers(ctx);
-                });
-            }
+            return;
         }
-        flush_with_ce_reactions(runtime, session, dom, document);
-
-        // Dispatch lifecycle events.
+        self.bind_layout_reader();
+        let (session, runtime, dom) = (&mut self.session, &mut self.runtime, &mut self.dom);
         dispatch_lifecycle_events(
             runtime,
             session,
             dom,
             document,
+            scripts,
             std::mem::take(&mut self.stylesheet_completions),
         );
-        flush_with_ce_reactions(runtime, session, dom, document);
 
         // Initial scripts can edit the live sheets before the first frame.
         let run = self.initial_pass();
@@ -515,7 +501,7 @@ fn write_csp_list(
 /// of just the display list. This allows the shell to handle user events,
 /// dispatch DOM events, and re-render.
 #[must_use]
-pub fn build_pipeline_interactive(html: &str, css: &str) -> PipelineResult {
+pub(crate) fn build_pipeline_interactive(html: &str, css: &str) -> PipelineResult {
     let activation = crate::DocumentActivation::new(true);
     let (generation, network_handle) = crate::DocumentInput::offline().into_parts();
     let html = html_with_author_style(html, css);
@@ -569,6 +555,7 @@ pub fn build_pipeline_interactive(html: &str, css: &str) -> PipelineResult {
         retry_source: None,
         stylesheet_completions: Vec::new(),
         generation,
+        parent_load: None,
         display_list: Arc::default(),
         backgrounds: None,
         background_frame: None,
@@ -677,6 +664,7 @@ pub(crate) fn build_pipeline_interactive_with_network(
         retry_source: None,
         stylesheet_completions: Vec::new(),
         generation,
+        parent_load: None,
         display_list: Arc::default(),
         backgrounds: None,
         background_frame: None,
@@ -789,6 +777,7 @@ pub(crate) fn build_pipeline_interactive_shared(
         retry_source: None,
         stylesheet_completions: Vec::new(),
         generation,
+        parent_load: None,
         display_list: Arc::default(),
         backgrounds: None,
         background_frame: None,
@@ -895,6 +884,7 @@ pub(crate) fn build_pipeline_from_loaded_for_activation(
         retry_source: None,
         stylesheet_completions,
         generation,
+        parent_load: None,
         display_list: Arc::default(),
         backgrounds: None,
         background_frame: None,

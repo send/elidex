@@ -54,6 +54,8 @@ impl ContentState {
     /// Observer callbacks run in this order: `MutationObserver` before the paint, then
     /// `ResizeObserver` and `IntersectionObserver` after the list.
     fn re_render(&mut self) {
+        #[cfg(test)]
+        super::event_order_tests::before_paint(&self.pipeline);
         self.pipeline.sync_dirty_canvases();
 
         crate::settle_before_paint(&mut self.pipeline);

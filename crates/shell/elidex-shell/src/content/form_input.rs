@@ -38,7 +38,7 @@ pub(super) fn handle_label_click(
     // Dispatch a synthetic click event on the target control.
     let mut synthetic_click = DispatchEvent::new_composed("click", target);
     synthetic_click.payload = EventPayload::Mouse(MouseEventInit::default());
-    let prevented = state.pipeline.dispatch_event(&mut synthetic_click);
+    let prevented = state.pipeline.dispatch_during_turn(&mut synthetic_click);
 
     // If the target is a checkbox, toggle it (unless already toggled by direct click
     // or the synthetic click was prevented).
@@ -60,7 +60,7 @@ pub(super) fn dispatch_state_change_events(state: &mut ContentState, target: Ent
     // DOM spec: "change" event is NOT composed (does not cross shadow boundaries).
     let mut change_event = DispatchEvent::new("change", target);
     change_event.cancelable = false;
-    state.pipeline.dispatch_event(&mut change_event);
+    state.pipeline.dispatch_during_turn(&mut change_event);
 }
 
 /// Dispatch an "input" event on the given entity (HTML spec §4.10.5.5).
@@ -92,7 +92,7 @@ pub(super) fn dispatch_input_event_typed(
         data: data.map(String::from),
         is_composing: false,
     });
-    state.pipeline.dispatch_event(&mut event);
+    state.pipeline.dispatch_during_turn(&mut event);
 }
 
 /// Handle implicit form submission (Enter on text input/password).
@@ -121,7 +121,7 @@ pub(super) fn handle_form_submit(state: &mut ContentState, target: Entity) {
     // Dispatch the "submit" event on the form element.
     let mut submit_event = DispatchEvent::new("submit", form_entity);
     submit_event.cancelable = true;
-    let prevented = state.pipeline.dispatch_event(&mut submit_event);
+    let prevented = state.pipeline.dispatch_during_turn(&mut submit_event);
 
     // §4.10.22.3 steps 5.8 and 5.9: a listener can have removed the form.
     if prevented || cannot_navigate(state, form_entity) {
@@ -157,7 +157,7 @@ pub(super) fn handle_form_submit(state: &mut ContentState, target: Entity) {
                 let mut close_event = DispatchEvent::new("close", subject);
                 close_event.bubbles = false;
                 close_event.cancelable = false;
-                state.pipeline.dispatch_event(&mut close_event);
+                state.pipeline.dispatch_during_turn(&mut close_event);
             }
         }
     }
@@ -265,7 +265,7 @@ pub(super) fn handle_form_reset(state: &mut ContentState, target: Entity) {
 
     let mut reset_event = DispatchEvent::new("reset", form_entity);
     reset_event.cancelable = true;
-    let prevented = state.pipeline.dispatch_event(&mut reset_event);
+    let prevented = state.pipeline.dispatch_during_turn(&mut reset_event);
 
     if !prevented {
         let records = elidex_form::reset_form(&mut state.pipeline.dom, form_entity);

@@ -258,6 +258,7 @@ fn stylesheet_events_precede_window_load_and_skip_obsolete_links() {
         None,
     );
     page.run_initial_scripts();
+    crate::finish_static_tasks(&mut page);
     let out = page.dom.find_by_id(page.document, "out").unwrap();
     let attrs = page
         .dom
@@ -331,18 +332,24 @@ fn print_link_applies_on_screen_only_after_load_changes_media() {
         None,
     );
     page.run_initial_scripts();
+    let link = page.dom.find_by_id(page.document, "switch").unwrap();
+    let trace = |page: &crate::PipelineResult| {
+        page.dom
+            .world()
+            .get::<&elidex_ecs::Attributes>(link)
+            .unwrap()
+            .get("data-trace")
+            .cloned()
+    };
+    // The Window load listener records the trace in the queued completion task.
+    assert!(trace(&page).is_none());
+    assert!(page.run_queued_tasks());
     let requests = handle.drain_recorded_requests();
     for css in [changed, control] {
         assert_eq!(requests.iter().filter(|req| req.url == css).count(), 1);
     }
-    let link = page.dom.find_by_id(page.document, "switch").unwrap();
-    let attrs = page
-        .dom
-        .world()
-        .get::<&elidex_ecs::Attributes>(link)
-        .unwrap();
     assert_eq!(
-        attrs.get("data-trace").and_then(|v| v.as_scalar()),
+        trace(&page).as_ref().and_then(|v| v.as_scalar()),
         Some(concat!(
             "script:print:clear;before:print:clear;after:all;",
             "keep:all;window:all;"

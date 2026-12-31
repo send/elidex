@@ -45,15 +45,17 @@ impl ElidexJsEngine {
         document: elidex_ecs::Entity,
         scripts: elidex_ecs::ParserScripts,
     ) {
-        for entity in scripts.into_order() {
-            let host = self.vm.inner.host_data.as_deref();
-            if self.scripts_allowed()
-                && host.and_then(HostData::document_entity_opt) == Some(document)
-                && elidex_script_element::execute_ready(&mut self.vm.inner, document, entity)
-            {
-                self.settle_tasks_and_reactions();
-            }
-        }
+        elidex_script_element::loading::run_parser_scripts(&mut self.vm.inner, document, scripts);
+    }
+
+    /// HTML §13.2.7 step 8, after the initial stylesheet notifications.
+    pub fn finish_parsing(&mut self, document: elidex_ecs::Entity) {
+        elidex_script_element::loading::finish_parsing(&mut self.vm.inner, document);
+    }
+
+    /// Run reactions without starting another task during parsing or unload.
+    pub fn script_checkpoint(&mut self) {
+        self.vm.inner.script_checkpoint();
     }
 
     /// Create a new engine with a fresh VM under [`EngineMode::BrowserCompat`]
@@ -124,6 +126,12 @@ impl ElidexJsEngine {
         if let Some(host) = self.vm.host_data() {
             host.window_inbox = Some(Box::new(take));
         }
+    }
+
+    /// Queue the element task on the same VM that receives child messages.
+    pub fn queue_frame_load(&mut self, dom: &elidex_ecs::EcsDom, element: Entity) {
+        let task = elidex_script_element::loading::FrameLoad::new(dom, element);
+        self.vm.inner.queue_frame_load(task);
     }
 
     /// Enqueue a child message for the next bound turn (HTML §9.3.3).

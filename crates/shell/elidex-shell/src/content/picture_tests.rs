@@ -341,7 +341,10 @@ fn an_end_alone_is_sent_without_the_page() {
     let (mut state, browser, _) = shown(RED_FRAME);
     let element = iframe_entity(&state);
     let id = id_of(&state, element);
-    assert!(state.iframes.remove(element).is_some());
+    assert!(state
+        .iframes
+        .remove(element, &mut state.pipeline.dom)
+        .is_some());
     state.send_picture();
 
     let update = sent_once(&browser);
@@ -355,7 +358,7 @@ fn an_entry_that_is_written_over_ends() {
     let (mut state, browser, _) = shown("<iframe id=f></iframe><iframe id=g></iframe>");
     let [f, g] = ["f", "g"].map(|name| entity(&state, name));
     let [first, second] = [f, g].map(|element| id_of(&state, element));
-    let moved = state.iframes.remove(f).unwrap();
+    let moved = state.iframes.remove(f, &mut state.pipeline.dom).unwrap();
     state.iframes.insert(g, moved, true, &mut state.pipeline);
     state.send_picture();
     let update = sent_once(&browser);
@@ -440,7 +443,10 @@ fn the_end_of_a_frame_comes_before_the_list_with_what_an_observer_changed() {
 fn a_frame_thread_that_is_gone_asks_for_no_animation_frame() {
     let (mut state, _browser) = build_test_content_state_with_url("<iframe></iframe>", base());
     let element = iframe_entity(&state);
-    let mut entry = state.iframes.remove(element).unwrap();
+    let mut entry = state
+        .iframes
+        .remove(element, &mut state.pipeline.dom)
+        .unwrap();
     let (parent, child) = crate::ipc::channel_pair();
     entry.handle = IframeHandle::OutOfProcess(OutOfProcessIframe {
         generation: crate::DocumentGeneration::fresh(),
