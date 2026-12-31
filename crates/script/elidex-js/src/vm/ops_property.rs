@@ -11,7 +11,7 @@
 
 use super::ic::{ICHolder, LayoutId, PropertyIC};
 use super::property_lookup::{
-    find_inherited_property, FoundProperty, InheritedProperty, PropertyResult,
+    find_inherited_property, FoundProperty, InheritedProperty, PropertyPlace, PropertyResult,
 };
 use super::value::{
     FuncId, JsValue, ObjectId, ObjectKind, PropertyKey, PropertyValue, StringId, VmError,
@@ -26,15 +26,15 @@ impl ObjectKind {
     /// Virtual names can change without a shape transition.
     #[inline]
     pub(super) fn has_virtual_names(&self) -> bool {
+        if matches!(self, Self::ModuleNamespace(_)) {
+            return true;
+        }
         #[cfg(feature = "engine")]
         {
             super::host::legacy_own::supports(self) || matches!(self, Self::RestrictedWindow { .. })
         }
         #[cfg(not(feature = "engine"))]
-        {
-            let _ = self;
-            false
-        }
+        false
     }
 
     /// Whether an object of this kind has exactly the own properties in its
@@ -55,13 +55,16 @@ impl ObjectKind {
 }
 
 /// OrdinaryGet and HasProperty examine each holder before moving to its
-/// prototype. A host descriptor may shadow an inherited ordinary property.
-pub(super) fn walk_property<V: std::ops::Deref<Target = VmInner>, E>(
+/// prototype. A virtual own property may shadow an inherited ordinary one.
+/// `take` says what the caller wants of a stored property and `virtual_own`
+/// gives the same of one that is not in a storage.
+pub(super) fn walk_property<V: std::ops::Deref<Target = VmInner>, T, E>(
     mut vm: V,
     id: ObjectId,
     key: PropertyKey,
-    mut host: impl FnMut(&mut V, ObjectId) -> Result<Option<JsValue>, E>,
-) -> Result<Option<FoundProperty>, E> {
+    take: impl Fn(&PropertyValue) -> T,
+    mut virtual_own: impl FnMut(&mut V, ObjectId) -> Result<Option<T>, E>,
+) -> Result<Option<(T, PropertyPlace)>, E> {
     let mut current = Some(id);
     for hops in 0..super::property_lookup::PROTO_CHAIN_LIMIT {
         let Some(holder) = current else { break };
@@ -81,31 +84,22 @@ pub(super) fn walk_property<V: std::ops::Deref<Target = VmInner>, E>(
                 .map(|(position, slot)| (Some(position), slot)),
         };
         if let Some((position, slot)) = stored {
-            let result = match slot {
-                PropertyValue::Data(v) => PropertyResult::Data(*v),
-                PropertyValue::Accessor {
-                    getter: Some(g), ..
-                } => PropertyResult::Getter(*g),
-                PropertyValue::Accessor { getter: None, .. } => {
-                    PropertyResult::Data(JsValue::Undefined)
-                }
-            };
-            return Ok(Some(FoundProperty {
-                result,
+            let place = PropertyPlace {
                 holder,
                 hops,
                 position,
-            }));
+            };
+            return Ok(Some((take(slot), place)));
         }
         current = obj.prototype;
         if obj.kind.has_virtual_names() {
-            if let Some(value) = host(&mut vm, holder)? {
-                return Ok(Some(FoundProperty {
-                    result: PropertyResult::Data(value),
+            if let Some(taken) = virtual_own(&mut vm, holder)? {
+                let place = PropertyPlace {
                     holder,
                     hops,
                     position: None,
-                }));
+                };
+                return Ok(Some((taken, place)));
             }
         }
     }
@@ -138,17 +132,40 @@ impl VmInner {
                 let value = self.get_element(JsValue::Object(id), JsValue::Number(f64::from(i)))?;
                 return Ok(Some(FoundProperty {
                     result: PropertyResult::Data(value),
-                    holder: id,
-                    hops: 0,
-                    position: None,
+                    place: PropertyPlace::unstored_own(id),
                 }));
             }
-            walk_property(self, id, key, |vm, holder| {
-                super::virtual_own::get(vm, holder, key)
-            })
         }
-        #[cfg(not(feature = "engine"))]
-        Ok(super::property_lookup::locate_property(self, id, key))
+        let found = walk_property(self, id, key, PropertyResult::of, |vm, holder| {
+            let value = super::virtual_own::get(vm, holder, key)?;
+            Ok::<_, VmError>(value.map(PropertyResult::Data))
+        })?;
+        Ok(found.map(|(result, place)| FoundProperty { result, place }))
+    }
+
+    /// [[HasProperty]]: [`Self::locate_property`] without the value, which a
+    /// binding of a module namespace may not have (§10.4.6.7).
+    pub(super) fn locate_present(
+        &mut self,
+        id: ObjectId,
+        key: PropertyKey,
+    ) -> Result<Option<PropertyPlace>, VmError> {
+        #[cfg(feature = "engine")]
+        {
+            // §10.4.5.2 step 1.b.
+            if let Some(index) = self.typed_index(id, key) {
+                let present = matches!(index, super::ops_element::TypedIndex::Valid(_));
+                return Ok(present.then(|| PropertyPlace::unstored_own(id)));
+            }
+        }
+        let found = walk_property(
+            self,
+            id,
+            key,
+            |_| (),
+            |vm, holder| Ok::<_, VmError>(super::virtual_own::has(vm, holder, key)?.then_some(())),
+        )?;
+        Ok(found.map(|((), place)| place))
     }
 
     // §10.4.3 String exotic objects expose non-writable, non-configurable indices.
@@ -260,7 +277,7 @@ impl VmInner {
     pub(super) fn fill_get_prop_ic(
         &mut self,
         obj_id: ObjectId,
-        found: &FoundProperty,
+        found: &PropertyPlace,
         func_id: FuncId,
         ic_idx: usize,
     ) {
@@ -387,7 +404,6 @@ impl VmInner {
         if let Some(result) = self.invalid_typed_index(id, pk) {
             return Ok(result);
         }
-        #[cfg(feature = "engine")]
         if let Some(result) = super::virtual_own::delete(self, id, pk)? {
             return Ok(result);
         }
@@ -512,12 +528,14 @@ impl VmInner {
         }
         // Unsupported indices can reach an inherited setter before
         // [[DefineOwnProperty]] is attempted on the receiver.
-        #[cfg(feature = "engine")]
         {
             use super::virtual_own::{set, SetOutcome};
             let same_receiver = matches!(receiver, JsValue::Object(r) if r == id);
-            if let SetOutcome::Done = set(self, id, pk, val, same_receiver)? {
-                return Ok(());
+            match set(self, id, pk, val, same_receiver)? {
+                SetOutcome::Ordinary => {}
+                SetOutcome::Done => return Ok(()),
+                SetOutcome::Refused if !THROW => return Ok(()),
+                SetOutcome::Refused => return Err(self.read_only_error(pk)),
             }
         }
         // Step 1: read own descriptor on target (no mutation yet).
@@ -625,12 +643,9 @@ impl VmInner {
                 "Cannot add property to a non-extensible object",
             ));
         }
-        #[cfg(feature = "engine")]
-        {
-            let desc = super::value::Property::data(val).into();
-            if super::virtual_own::define(self, recv_id, pk, &desc)?.or_throw()? {
-                return Ok(());
-            }
+        let desc = super::value::Property::data(val).into();
+        if super::virtual_own::define(self, recv_id, pk, &desc)?.or_throw()? {
+            return Ok(());
         }
         self.try_define_shaped_property(
             recv_id,

@@ -470,7 +470,7 @@ impl VmInner {
                 return Ok(true);
             }
         }
-        Ok(self.lookup_property(obj_id, pk)?.is_some())
+        Ok(self.locate_present(obj_id, pk)?.is_some())
     }
 
     /// `DeleteProp` — `delete obj.name`.

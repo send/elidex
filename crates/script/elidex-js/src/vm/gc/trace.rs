@@ -285,6 +285,8 @@ pub(super) fn trace_work_list(
 
         // ObjectKind — exhaustive, no wildcard
         match &obj.kind {
+            // The record leads to what the targets name.
+            ObjectKind::ModuleNamespace(namespace) => modules.mark(namespace.module),
             ObjectKind::Array { store } => {
                 for &v in &store.elements {
                     if !v.is_empty() {mark_value(v, obj_marks, work);}

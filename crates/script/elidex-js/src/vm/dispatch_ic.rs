@@ -31,6 +31,10 @@ impl VmInner {
                 let name = self.constant_to_string_id(func_id, name_idx)?;
                 return self.get_property_val(obj_val, name);
             }
+            #[cfg(test)]
+            {
+                self.ic_get_prop_cache_paths += 1;
+            }
             // The layout does not cover an array's own length and elements, and
             // a plain object with the same layout can have filled the cache.
             if matches!(self.get_object(obj_id).kind, ObjectKind::Array { .. }) {
@@ -48,7 +52,7 @@ impl VmInner {
                 // a TypedArray. Never cache a prototype hit that would mask
                 // the latter's integer-indexed [[Get]] (§10.4.5.5).
                 #[cfg(feature = "engine")]
-                Some(found) if found.hops == 1 && self.is_canonical_numeric_name(name_id) => {
+                Some(found) if found.place.hops == 1 && self.is_canonical_numeric_name(name_id) => {
                     self.resolve_property(found.result, obj_val)
                 }
                 Some(found) => self.ic_get_found(func_id, ic_idx, obj_id, &found),
@@ -129,7 +133,7 @@ impl VmInner {
         if let GlobalReference::Declarative(position) = reference {
             self.fill_declarative_ic(position, func_id, ic_idx);
         } else if let Some(found) = found {
-            self.fill_get_prop_ic(global, &found, func_id, ic_idx);
+            self.fill_get_prop_ic(global, &found.place, func_id, ic_idx);
         }
         Ok(reference)
     }
@@ -275,7 +279,7 @@ impl VmInner {
         obj_id: ObjectId,
         found: &FoundProperty,
     ) -> Result<JsValue, VmError> {
-        self.fill_get_prop_ic(obj_id, found, func_id, ic_idx);
+        self.fill_get_prop_ic(obj_id, &found.place, func_id, ic_idx);
         self.resolve_property(found.result, JsValue::Object(obj_id))
     }
 

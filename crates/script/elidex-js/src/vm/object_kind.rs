@@ -173,6 +173,8 @@ impl PlatformSlots {
 
 /// The internal kind of an object.
 pub enum ObjectKind {
+    /// A module namespace exotic object (ECMA-262 §10.4.6).
+    ModuleNamespace(Box<super::module::ModuleNamespace>),
     /// Plain `{}` object.
     Ordinary,
     /// A platform object (Web IDL §2.12) whose interface has no kind of its own.

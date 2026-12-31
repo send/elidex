@@ -56,7 +56,7 @@ impl VmInner {
                 let position = self.global_declarative.position(name);
                 if position.is_none() {
                     if let Some(found) = self.locate_in_object_record(name) {
-                        self.cache_own_global_data(&found, cache);
+                        self.cache_own_global_data(&found.place, cache);
                     }
                 }
                 position

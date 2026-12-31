@@ -112,7 +112,6 @@ pub(super) enum Lookup {
     Found(Property),
     /// A data property that is not in a storage, and whose value was not
     /// asked for.
-    #[cfg(feature = "engine")]
     Virtual {
         writable: bool,
     },
@@ -140,14 +139,11 @@ pub(super) fn lookup(
     key: Option<PropertyKey>,
 ) -> Result<Lookup, VmError> {
     // Set must never invoke an indexed getter.
-    #[cfg(feature = "engine")]
-    let host = |vm: &mut VmInner, id| {
+    let virtual_own = |vm: &mut VmInner, id| {
         let writable = super::virtual_own::index_for_set(vm, id, index)?;
         Ok(writable.map(|writable| Lookup::Virtual { writable }))
     };
-    #[cfg(not(feature = "engine"))]
-    let host = |_: &mut VmInner, _| Ok(None);
-    walk(vm, current, index, key, host)
+    walk(vm, current, index, key, virtual_own)
 }
 
 pub(super) fn lookup_for_get(
@@ -156,8 +152,7 @@ pub(super) fn lookup_for_get(
     index: usize,
     key: Option<PropertyKey>,
 ) -> Result<Option<Property>, VmError> {
-    #[cfg(feature = "engine")]
-    let host = |vm: &mut VmInner, id| {
+    let virtual_own = |vm: &mut VmInner, id| {
         // lookup_element already checked the receiver itself.
         if id == receiver {
             return Ok(None);
@@ -169,9 +164,7 @@ pub(super) fn lookup_for_get(
         let value = super::virtual_own::get_element(vm, id, raw).transpose()?;
         Ok(value.map(|value| Lookup::Found(Property::data(value))))
     };
-    #[cfg(not(feature = "engine"))]
-    let host = |_: &mut VmInner, _| Ok::<_, VmError>(None);
-    Ok(walk(vm, Some(receiver), index, key, host)?.property())
+    Ok(walk(vm, Some(receiver), index, key, virtual_own)?.property())
 }
 
 fn walk(
@@ -179,7 +172,7 @@ fn walk(
     mut current: Option<ObjectId>,
     index: usize,
     key: Option<PropertyKey>,
-    mut host: impl FnMut(&mut VmInner, ObjectId) -> Result<Option<Lookup>, VmError>,
+    mut virtual_own: impl FnMut(&mut VmInner, ObjectId) -> Result<Option<Lookup>, VmError>,
 ) -> Result<Lookup, VmError> {
     for _ in 0..super::property_lookup::PROTO_CHAIN_LIMIT {
         let Some(id) = current else { break };
@@ -188,7 +181,7 @@ fn walk(
         if vm.remote_window(id).is_some() {
             return Err(vm.deny_window_access());
         }
-        if let Some(found) = host(vm, id)? {
+        if let Some(found) = virtual_own(vm, id)? {
             return Ok(found);
         }
         let own = match key {
@@ -243,7 +236,6 @@ impl OwnKey {
         vm: &mut VmInner,
         id: ObjectId,
     ) -> Result<Option<Property>, VmError> {
-        #[cfg(feature = "engine")]
         if let Some(prop) = super::virtual_own::own_property(vm, id, self)? {
             return Ok(Some(prop));
         }
@@ -307,7 +299,6 @@ impl OwnKey {
 #[derive(Clone, Copy)]
 enum KeySource {
     Ordinary,
-    #[cfg(feature = "engine")]
     Virtual,
     Exotic,
 }
@@ -321,7 +312,6 @@ impl KeySource {
         pos: usize,
     ) -> Result<Option<Property>, VmError> {
         match self {
-            #[cfg(feature = "engine")]
             Self::Virtual => key.current(vm, id),
             _ => Ok(key.shaped_at(vm, id, pos).or_else(|| key.ordinary(vm, id))),
         }
@@ -376,7 +366,6 @@ impl OwnSnapshot {
     /// Web IDL §3.9.6 and ECMA-262 §10.1.11.1. Retain keys across
     /// callbacks, never a borrowed collection or a stale descriptor.
     pub(super) fn capture(vm: &mut VmInner, source: ObjectId) -> Result<Self, VmError> {
-        #[cfg(feature = "engine")]
         if let Some(keys) = super::virtual_own::keys(vm, source)? {
             return Ok(Self {
                 source,

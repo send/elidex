@@ -414,7 +414,6 @@ impl VmInner {
                 }
             }
 
-            #[cfg(feature = "engine")]
             if let Some(result) = super::virtual_own::get_element(self, id, key) {
                 return result;
             }
@@ -670,11 +669,9 @@ impl VmInner {
             match super::array_index::lookup(self, proto, idx, key)? {
                 #[cfg(feature = "engine")]
                 super::array_index::Lookup::InvalidTypedIndex => return Ok(()),
-                #[cfg(feature = "engine")]
                 super::array_index::Lookup::Virtual { writable: false } => {
                     return Err(self.read_only_index_error(idx));
                 }
-                #[cfg(feature = "engine")]
                 super::array_index::Lookup::Virtual { writable: true } => None,
                 other => other.property(),
             }

@@ -102,7 +102,6 @@ mod string_replace;
 pub mod sw_thread;
 mod temp_root;
 pub mod value;
-#[cfg(feature = "engine")]
 mod virtual_own;
 mod vm_api;
 #[cfg(feature = "engine")]
@@ -365,6 +364,10 @@ pub(crate) struct VmInner {
     /// so it adds no production field.
     #[cfg(test)]
     pub(crate) force_gc_before_next_alloc: bool,
+    /// How many reads by `ic_get_prop` have gone on to its cache paths, past
+    /// the question about virtual names.
+    #[cfg(test)]
+    pub(in crate::vm) ic_get_prop_cache_paths: usize,
     /// `globalThis.HTMLElement` constructable function `ObjectId`. Populated
     /// by `register_html_element_constructor` (D-17b §4.1) at globals init,
     /// `None` until registered. Read by `native_html_element_ctor`

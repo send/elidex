@@ -15,7 +15,7 @@
 
 use hashbrown::HashMap;
 
-use super::property_lookup::{self, FoundProperty};
+use super::property_lookup::{self, FoundProperty, PropertyPlace};
 use super::shape::PropertyAttrs;
 use super::value::{
     FuncId, JsValue, ObjectId, Property, PropertyKey, PropertyValue, StringId, VmError,
@@ -324,7 +324,7 @@ impl VmInner {
                 let found = self
                     .locate_in_object_record(name)
                     .ok_or_else(|| self.global_not_assignable(name))?;
-                self.cache_own_global_data(&found, cache);
+                self.cache_own_global_data(&found.place, cache);
                 self.set_property_val(JsValue::Object(global), name, value)
             }
         }
@@ -334,7 +334,7 @@ impl VmInner {
     /// that was found, if it is an own data property. The descriptor that is
     /// stored there is asked, not the result of the walk:
     /// `PropertyResult::Data` stands for an accessor without a getter too.
-    pub(super) fn cache_own_global_data(&mut self, found: &FoundProperty, cache: (FuncId, usize)) {
+    pub(super) fn cache_own_global_data(&mut self, found: &PropertyPlace, cache: (FuncId, usize)) {
         let (0, Some(Ok(slot))) = (found.hops, found.position.map(u16::try_from)) else {
             return;
         };

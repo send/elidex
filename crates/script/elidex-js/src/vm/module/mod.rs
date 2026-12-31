@@ -10,6 +10,7 @@ mod environment;
 mod exports;
 mod graph;
 mod loader;
+mod namespace;
 #[cfg(test)]
 mod tests_evaluate;
 #[cfg(test)]
@@ -20,6 +21,8 @@ mod tests_link;
 mod tests_load;
 #[cfg(test)]
 mod tests_support;
+
+pub use namespace::ModuleNamespace;
 
 pub use loader::{
     LoadAnswer, LoadErrorKind, LoadFailure, LoadState, LoadToken, ModuleLoader, Referrer,
@@ -120,6 +123,8 @@ pub(crate) struct ModuleRecord {
     resolved: HashMap<StringId, Resolution>,
     /// `[[Environment]]`, empty until Link has made it.
     pub(in crate::vm) environment: Option<ModuleEnvironment>,
+    /// `[[Namespace]]`, once GetModuleNamespace has made it.
+    pub(in crate::vm) namespace: Option<ObjectId>,
     /// Makes the function objects of the top-level function declarations.
     instantiation: FuncId,
     /// What the module evaluates.
@@ -161,6 +166,7 @@ impl ModuleRecord {
             exports,
             resolved: HashMap::new(),
             environment: None,
+            namespace: None,
             instantiation,
             body,
             script,

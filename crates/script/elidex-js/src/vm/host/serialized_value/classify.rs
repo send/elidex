@@ -39,6 +39,7 @@ pub(in crate::vm::host) fn classify(kind: &ObjectKind) -> CloneKind {
     match kind {
         ObjectKind::RestrictedWindow { .. } => CloneKind::Unclonable("WindowProxy"),
         ObjectKind::Ordinary => CloneKind::Ordinary,
+        ObjectKind::ModuleNamespace(_) => CloneKind::Unclonable("Module namespace"),
         ObjectKind::PlatformObject(slots) => {
             let interface = interface_of(slots.brand());
             match platform_body(interface) {

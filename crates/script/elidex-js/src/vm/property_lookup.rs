@@ -16,17 +16,49 @@ pub(crate) enum PropertyResult {
     Getter(ObjectId),
 }
 
-/// A property found on a prototype chain and where it is stored, for the
-/// inline caches.
+impl PropertyResult {
+    /// What a read of the stored property `slot` gives.
+    pub(super) fn of(slot: &super::value::PropertyValue) -> Self {
+        match slot {
+            super::value::PropertyValue::Data(v) => Self::Data(*v),
+            super::value::PropertyValue::Accessor {
+                getter: Some(g), ..
+            } => Self::Getter(*g),
+            super::value::PropertyValue::Accessor { getter: None, .. } => {
+                Self::Data(JsValue::Undefined)
+            }
+        }
+    }
+}
+
+/// A property found on a prototype chain.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct FoundProperty {
     pub(super) result: PropertyResult,
+    pub(super) place: PropertyPlace,
+}
+
+/// Where a property was found, for the inline caches.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct PropertyPlace {
     pub(super) holder: ObjectId,
     /// Prototype links from the start of the walk to `holder`.
     pub(super) hops: usize,
     /// The position in the named storage of `holder`. `None` for an element or
-    /// the length of an array and for a host value.
+    /// the length of an array and for a virtual own property.
     pub(super) position: Option<usize>,
+}
+
+impl PropertyPlace {
+    /// An own property of `holder` that is not in its named storage.
+    #[cfg(feature = "engine")]
+    pub(super) fn unstored_own(holder: ObjectId) -> Self {
+        Self {
+            holder,
+            hops: 0,
+            position: None,
+        }
+    }
 }
 
 /// Maximum prototype-chain depth walked by any VM prototype traversal
@@ -67,10 +99,11 @@ pub(super) fn locate_property(
     obj_id: ObjectId,
     key: PropertyKey,
 ) -> Option<FoundProperty> {
-    let Ok(found) = super::ops_property::walk_property(vm, obj_id, key, |_, _| {
-        Ok::<_, std::convert::Infallible>(None)
-    });
-    found
+    let Ok(found) =
+        super::ops_property::walk_property(vm, obj_id, key, PropertyResult::of, |_, _| {
+            Ok::<_, std::convert::Infallible>(None)
+        });
+    found.map(|(result, place)| FoundProperty { result, place })
 }
 
 /// Result of looking up an inherited property on the prototype chain.
@@ -118,11 +151,9 @@ pub(crate) fn find_inherited_property(
         if let Some(i) = super::ops::parse_array_index_u16(vm.strings.get(sid)) {
             return Ok(match super::array_index::lookup(vm, start, i, Some(key))? {
                 super::array_index::Lookup::Found(p) => inherited_descriptor(&p.slot, p.writable),
-                #[cfg(feature = "engine")]
                 super::array_index::Lookup::Virtual { writable: false } => {
                     InheritedProperty::WritableFalse
                 }
-                #[cfg(feature = "engine")]
                 super::array_index::Lookup::Virtual { writable: true } => InheritedProperty::None,
                 super::array_index::Lookup::Missing => InheritedProperty::None,
                 #[cfg(feature = "engine")]
@@ -140,6 +171,9 @@ pub(crate) fn find_inherited_property(
         #[cfg(feature = "engine")]
         if vm.invalid_typed_index(id, key) == Some(true) {
             return Ok(InheritedProperty::InvalidTypedIndex);
+        }
+        if super::virtual_own::refuses_inherited_set(vm, id) {
+            return Ok(InheritedProperty::WritableFalse);
         }
         if let Some(obj) = vm.objects[id.0 as usize].as_ref() {
             if key == PropertyKey::String(vm.well_known.length) {

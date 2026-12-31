@@ -200,14 +200,29 @@ impl VmInner {
         let value = match self.modules.slot(module, position) {
             Some(ModuleSlot::Own(binding)) => binding.get_value(),
             // Step 3.
-            Some(&ModuleSlot::Indirect { module, slot }) => match self.modules.slot(module, slot) {
-                Some(ModuleSlot::Own(binding)) => binding.get_value(),
-                Some(ModuleSlot::Indirect { .. }) => {
-                    return Err(broken("an import names an own slot of its target"));
-                }
-                None => Err(BindingRefusal::Uninitialized),
-            },
+            Some(&ModuleSlot::Indirect { module, slot }) => {
+                return self.module_binding(module, slot);
+            }
             None => return Err(broken(NO_ENVIRONMENT)),
+        };
+        value.map_err(|refusal| self.module_binding_refused(module, position, refusal))
+    }
+
+    /// GetBindingValue of the binding that `module` exports from its own slot
+    /// `position`.  A module without an environment is a ReferenceError
+    /// (§10.4.6.8 step 11), as is a binding without a value.
+    #[inline]
+    pub(in crate::vm) fn module_binding(
+        &self,
+        module: ModuleId,
+        position: u16,
+    ) -> Result<JsValue, VmError> {
+        let value = match self.modules.slot(module, position) {
+            Some(ModuleSlot::Own(binding)) => binding.get_value(),
+            Some(ModuleSlot::Indirect { .. }) => {
+                return Err(broken("an import names an own slot of its target"));
+            }
+            None => Err(BindingRefusal::Uninitialized),
         };
         value.map_err(|refusal| self.module_binding_refused(module, position, refusal))
     }

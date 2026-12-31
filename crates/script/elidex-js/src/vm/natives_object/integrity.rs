@@ -1,8 +1,11 @@
 //! Object integrity methods — freeze, seal, preventExtensions and the
 //! corresponding query predicates (isFrozen, isSealed, isExtensible).
 
+use super::super::array_index::OwnSnapshot;
+use super::super::exotic_define::Descriptor;
 use super::super::value::{JsValue, NativeContext, ObjectId, PropertyKey, VmError};
 use super::super::value::{ObjectKind, Property, PropertyDictionary, PropertyStorage};
+use super::descriptor::{define_property_or_throw, own_property};
 
 fn prevent_extensions(ctx: &mut NativeContext<'_>, id: ObjectId) -> Result<(), VmError> {
     // HTML §7.2.3.4. A WindowProxy refuses [[PreventExtensions]].
@@ -15,13 +18,68 @@ fn prevent_extensions(ctx: &mut NativeContext<'_>, id: ObjectId) -> Result<(), V
     let obj = ctx.get_object_mut(id);
     // Web IDL §3.9.5: a legacy platform object's `[[PreventExtensions]]`
     // must return false, including declarations with no supported indices.
-    if obj.kind.has_virtual_names() {
+    // A host kind is extensible always; a module namespace never is, and its
+    // [[PreventExtensions]] returns true (ECMA-262 §10.4.6.4).
+    if obj.extensible && obj.kind.has_virtual_names() {
         return Err(VmError::type_error(
             "Cannot prevent extensions on this object",
         ));
     }
     obj.extensible = false;
     Ok(())
+}
+
+/// ECMA-262 §7.3.15 SetIntegrityLevel for an object with virtual names, by
+/// its own internal methods.
+fn set_integrity_level(
+    ctx: &mut NativeContext<'_>,
+    id: ObjectId,
+    frozen: bool,
+) -> Result<(), VmError> {
+    prevent_extensions(ctx, id)?;
+    for key in OwnSnapshot::capture(ctx.vm, id)?.into_keys() {
+        let key = key.materialize(ctx.vm);
+        let mut desc = Descriptor {
+            enumerable: None,
+            configurable: Some(false),
+            value: None,
+            writable: None,
+            get: None,
+            set: None,
+        };
+        // Step 5.b.ii.
+        if frozen {
+            let Some(current) = own_property(ctx.vm, id, key)? else {
+                continue;
+            };
+            if !current.attrs().is_accessor {
+                desc.writable = Some(false);
+            }
+        }
+        define_property_or_throw(ctx, id, key, &desc)?;
+    }
+    Ok(())
+}
+
+/// ECMA-262 §7.3.16 TestIntegrityLevel for an object with virtual names.
+fn test_integrity_level(
+    ctx: &mut NativeContext<'_>,
+    id: ObjectId,
+    frozen: bool,
+) -> Result<bool, VmError> {
+    if ctx.get_object(id).extensible {
+        return Ok(false);
+    }
+    for key in OwnSnapshot::capture(ctx.vm, id)?.into_keys() {
+        let key = key.materialize(ctx.vm);
+        let Some(current) = own_property(ctx.vm, id, key)? else {
+            continue;
+        };
+        if current.configurable || (frozen && !current.attrs().is_accessor && current.writable) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 // ECMA-262 §7.3.15. Stage the named descriptors before the last
@@ -76,6 +134,10 @@ pub(in super::super) fn native_object_freeze(
     let JsValue::Object(obj_id) = obj_val else {
         return Ok(obj_val);
     };
+    if ctx.get_object(obj_id).kind.has_virtual_names() {
+        set_integrity_level(ctx, obj_id, true)?;
+        return Ok(obj_val);
+    }
     for (key, attrs) in collect_keys(ctx, obj_id, true)? {
         let new_attrs = super::super::shape::PropertyAttrs {
             writable: false,
@@ -100,6 +162,10 @@ pub(in super::super) fn native_object_seal(
     let JsValue::Object(obj_id) = obj_val else {
         return Ok(obj_val);
     };
+    if ctx.get_object(obj_id).kind.has_virtual_names() {
+        set_integrity_level(ctx, obj_id, false)?;
+        return Ok(obj_val);
+    }
     for (key, attrs) in collect_keys(ctx, obj_id, false)? {
         if attrs.configurable {
             let new_attrs = super::super::shape::PropertyAttrs {
@@ -139,6 +205,9 @@ pub(in super::super) fn native_object_is_frozen(
     if ctx.vm.remote_window(obj_id).is_some() {
         return Ok(JsValue::Boolean(false));
     }
+    if ctx.get_object(obj_id).kind.has_virtual_names() {
+        return Ok(JsValue::Boolean(test_integrity_level(ctx, obj_id, true)?));
+    }
     let obj = ctx.get_object(obj_id);
     if obj.extensible
         || ctx
@@ -173,6 +242,9 @@ pub(in super::super) fn native_object_is_sealed(
     #[cfg(feature = "engine")]
     if ctx.vm.remote_window(obj_id).is_some() {
         return Ok(JsValue::Boolean(false));
+    }
+    if ctx.get_object(obj_id).kind.has_virtual_names() {
+        return Ok(JsValue::Boolean(test_integrity_level(ctx, obj_id, false)?));
     }
     let obj = ctx.get_object(obj_id);
     if obj.extensible {
