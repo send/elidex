@@ -302,6 +302,7 @@ fn visit_line(
                 entity,
                 text,
                 inline_start,
+                ..
             } = member
             {
                 let mut cursor = *inline_start;
@@ -328,6 +329,7 @@ fn split_runs<'a>(
                 entity,
                 text,
                 inline_start,
+                ..
             } => text_runs.push((*entity, text.as_str(), *inline_start)),
             InlineFlowRun::AtomicBox { entity, .. } => atomics.push(*entity),
         }

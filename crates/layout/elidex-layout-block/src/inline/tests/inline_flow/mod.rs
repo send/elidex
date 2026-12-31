@@ -17,6 +17,7 @@ mod indent;
 mod indent_placement;
 mod justify;
 mod persist;
+mod run_baseline;
 mod transform;
 mod vertical;
 

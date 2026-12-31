@@ -204,6 +204,8 @@ pub enum InlineFlowRun {
         /// Absolute inline-axis start, `text-align` already applied — physical x
         /// for horizontal, physical y (pen top) for vertical.
         inline_start: f32,
+        /// From the line's `block_start` to the baseline; in a vertical line, to the column center.
+        baseline: f32,
     },
     /// A static (non-positioned) atomic inline-level box (CSS Display 3 §A
     /// `#atomic-inline`: `inline-block`/`-flex`/`-grid`/`-table` — an inline-level

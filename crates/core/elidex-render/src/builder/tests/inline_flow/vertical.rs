@@ -47,6 +47,7 @@ fn consumes_inline_flow_vertical_columns() {
                     entity: div,
                     text: "AB".to_string(),
                     inline_start: 0.0,
+                    baseline: 20.0 / 2.0,
                 }],
             },
             InlineFlowLine {
@@ -60,6 +61,7 @@ fn consumes_inline_flow_vertical_columns() {
                     entity: div,
                     text: "AB".to_string(),
                     inline_start: 0.0,
+                    baseline: 20.0 / 2.0,
                 }],
             },
         ],

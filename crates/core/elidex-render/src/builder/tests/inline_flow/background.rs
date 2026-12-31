@@ -56,6 +56,7 @@ fn overlapping_lines_interleave_backgrounds_with_text_inside_opacity() {
                     entity: span,
                     text: ["A", "B"][fragment].into(),
                     inline_start: 0.,
+                    baseline: run_ascent(),
                 }],
             })
             .collect(),

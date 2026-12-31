@@ -3,7 +3,7 @@ use elidex_ecs::InlineFlow;
 use elidex_plugin::{InlineClientRects, LineHeight};
 use elidex_text::{shape_runs, FontStyle, ShapeAxis};
 
-fn fonts() -> FontDatabase {
+pub(super) fn fonts() -> FontDatabase {
     FontDatabase::from_fixtures(
         &[
             include_bytes!("../../../../../../text/elidex-shaping/tests/fixtures/latin.ttf"),
@@ -13,7 +13,7 @@ fn fonts() -> FontDatabase {
     )
 }
 
-fn style() -> ComputedStyle {
+pub(super) fn style() -> ComputedStyle {
     ComputedStyle {
         display: Display::Inline,
         font_family: vec!["serif".into(), "Kana".into()],
@@ -23,7 +23,12 @@ fn style() -> ComputedStyle {
     }
 }
 
-fn element(dom: &mut EcsDom, parent: Entity, style: ComputedStyle, text: &str) -> Entity {
+pub(super) fn element(
+    dom: &mut EcsDom,
+    parent: Entity,
+    style: ComputedStyle,
+    text: &str,
+) -> Entity {
     let child = dom.create_element_ownerless_fixture("span", Attributes::default());
     dom.world_mut().insert_one(child, style).unwrap();
     dom.append_child(parent, child);
@@ -34,7 +39,7 @@ fn element(dom: &mut EcsDom, parent: Entity, style: ComputedStyle, text: &str) -
     child
 }
 
-fn page(style: ComputedStyle) -> (EcsDom, Entity) {
+pub(super) fn page(style: ComputedStyle) -> (EcsDom, Entity) {
     let mut dom = EcsDom::new();
     let p = dom.create_element_ownerless_fixture("p", Attributes::default());
     dom.world_mut()
@@ -49,7 +54,7 @@ fn page(style: ComputedStyle) -> (EcsDom, Entity) {
     (dom, p)
 }
 
-fn layout(dom: &mut EcsDom, parent: Entity, width: f32) {
+pub(super) fn layout(dom: &mut EcsDom, parent: Entity, width: f32) {
     let children = dom.composed_children(parent);
     layout_inline_context(dom, &children, width, parent, Point::ZERO, &env(&fonts()));
 }
@@ -58,7 +63,7 @@ fn rect(dom: &EcsDom, entity: Entity) -> elidex_plugin::Rect {
     dom.world().get::<&LayoutBox>(entity).unwrap().content
 }
 
-fn near(value: f32, expected: f32) {
+pub(super) fn near(value: f32, expected: f32) {
     assert!((value - expected).abs() < 0.01, "{value} vs {expected}");
 }
 

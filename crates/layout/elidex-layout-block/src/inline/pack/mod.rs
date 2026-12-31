@@ -15,7 +15,7 @@ use std::collections::HashMap;
 use elidex_ecs::{EcsDom, Entity, InlineBoxStarts, InlineFlowLine, InlineFlowRun};
 use elidex_plugin::{Direction, LayoutBox, Point, TextAlign};
 use elidex_text::{
-    measure_text, trim_mandatory_break, BreakOpportunity, FontDatabase, TextMeasureParams,
+    measure_text, trim_mandatory_break, BreakOpportunity, FontDatabase, TextMetrics,
 };
 
 use super::measure::measure_segment_widths;
@@ -122,6 +122,8 @@ pub(super) struct LinePacker {
     lookahead_bytes: usize,
     /// From [`joined_widths`]; empty if no item has to stay on the line before it.
     pub joined: Vec<Option<items::Joined>>,
+    /// By item, the first measurement of its text, for the metrics of its font.
+    pub metrics: Vec<Option<TextMetrics>>,
     room: Option<Room>,
     pending_positions: Vec<Entity>,
     #[cfg(test)]
@@ -201,12 +203,8 @@ pub(super) struct LinePacker {
 
 /// The baseline of a font from the top of a line of this height (CSS 2 §10.8.1): half the
 /// leading, then the ascent.
-fn baseline_in_line(
-    font_db: &FontDatabase,
-    params: &TextMeasureParams<'_>,
-    line_height: f32,
-) -> Option<f32> {
-    let metrics = measure_text(font_db, params, "")?;
+fn baseline_in_line(metrics: Option<TextMetrics>, line_height: f32) -> Option<f32> {
+    let metrics = metrics?;
     let em_height = metrics.ascent - metrics.descent;
     // Guard: em_height can be 0/negative (malformed font metrics) or line_height can be
     // NaN/inf from bad CSS — sanitize to avoid propagating NaN into layout geometry.
@@ -237,6 +235,7 @@ impl LinePacker {
             static_positions: HashMap::new(),
             lookahead_bytes: 0,
             joined: Vec::new(),
+            metrics: Vec::new(),
             room: None,
             pending_positions: Vec::new(),
             #[cfg(test)]
@@ -326,7 +325,9 @@ impl LinePacker {
                     measure_segment_widths(font_db, &params, trim_mandatory_break(s), axis)
                 };
                 let single = pieces.get(1).is_none_or(|p| p.source().0 != index);
-                let first_widths = measure(first);
+                let (first_widths, font) = measure(first);
+                let font = self.metrics[index].or(font);
+                self.metrics[index] = font;
                 let space_only = single && super::collapses_away(first, run.white_space);
                 let after_space = !space_only && !break_only(first, run.white_space);
                 let first_height = if space_only { 0. } else { seg_line_advance };
@@ -366,7 +367,7 @@ impl LinePacker {
                             }
                             end_room.available - self.current_inline
                         },
-                        measure,
+                        |s| measure(s).0,
                     );
                     self.lookahead_bytes = budget;
                     // UAX #14 LB6 and LB7, CSS Text 3 §4.1.2.
@@ -425,7 +426,7 @@ impl LinePacker {
                 // suppressed collapsible-whitespace segments, so the baseline reflects
                 // the first rendered line rather than whitespace that generates no box.
                 if contributes_content && self.first_baseline.is_none() && !is_vertical {
-                    self.first_baseline = baseline_in_line(font_db, &params, run.line_height)
+                    self.first_baseline = baseline_in_line(font, run.line_height)
                         .map(|baseline| self.current_block_offset + baseline);
                 }
 
@@ -449,7 +450,7 @@ impl LinePacker {
                     run.entity,
                     run.box_element,
                     contributes_content,
-                    FlowMember::Text(shown),
+                    FlowMember::Text(shown, font.map_or(0., |font| font.ascent)),
                     run.group_key,
                 );
 
@@ -551,7 +552,7 @@ impl LinePacker {
                     let families = run.family_refs();
                     let params = run.measure_params(&families);
                     let baseline = (!is_vertical)
-                        .then(|| baseline_in_line(font_db, &params, block_size))
+                        .then(|| baseline_in_line(measure_text(font_db, &params, ""), block_size))
                         .flatten();
                     self.empty_box = Some((block_size, baseline));
                 }
@@ -618,7 +619,7 @@ impl LinePacker {
                     .push((entity, seg_inline_start));
                 None
             }
-            FlowMember::Text(text) => group_key
+            FlowMember::Text(text, baseline) => group_key
                 .filter(|_| self.column || !text.is_empty() || full_width > 0.)
                 .map(|group| {
                     let runs = &mut self.current_line_runs.entry(group).or_default().runs;
@@ -628,6 +629,7 @@ impl LinePacker {
                             entity,
                             text: text.to_owned(),
                             inline_start: seg_inline_start,
+                            baseline,
                         });
                     }
                     MemberPosition {

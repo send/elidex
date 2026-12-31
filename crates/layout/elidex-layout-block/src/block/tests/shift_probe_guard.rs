@@ -25,6 +25,7 @@ fn flow_at(block_start: f32, inline_start: f32, text_entity: elidex_ecs::Entity)
                 entity: text_entity,
                 text: "x".to_string(),
                 inline_start,
+                baseline: 0.0,
             }],
             justify_word_spacing: 0.0,
         }],

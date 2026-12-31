@@ -354,6 +354,7 @@ pub(crate) fn layout_styled_context(
     packer.column =
         frag_constraint.is_some_and(|c| c.fragmentation_type == crate::FragmentationType::Column);
     packer.indent_line = *line;
+    packer.metrics = vec![None; items.len()];
     let mut placements = Vec::new();
     // Record elements that already contributed text in a previous fragment.
     let mut begun = std::collections::HashSet::new();
@@ -376,8 +377,9 @@ pub(crate) fn layout_styled_context(
     LAST_RUN.set(children.first().map(|&key| (key, packer.indent_line)));
     let frame = floats.filter(|frame| frame.active(containing_inline_size));
     if frame.is_some() || items.iter().any(InlineItem::joins_line) {
+        let (axis, metrics) = (flow_align.axis, &mut packer.metrics);
         packer.joined =
-            pack::joined_widths(&pack_items, &items, font_db, flow_align.axis, is_vertical);
+            pack::joined_widths(&pack_items, &items, font_db, axis, is_vertical, metrics);
     }
     let mut remaining = pack_items.as_slice();
     packer.reserve_lookahead(remaining);
