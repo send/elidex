@@ -14,12 +14,18 @@ use crate::net_test_support::sent_requests;
 
 /// The default family `serif` has no font on the Linux CI.
 const FONTS: &str = "Arial, Liberation Sans, DejaVu Sans, Noto Sans";
-/// The glyphs of the button below the select.
-const BUTTON: usize = "Go".len();
+/// The glyphs of the page without the label: the arrow of the select and the button.
+const OTHERS: usize = 1 + "Go".len();
 const OPTIONS: &str = "<option value=tokyo>Tokyo</option><option value=osaka>Osaka</option>\
     <option value=kanazawa>Kanazawa</option>";
 const GETTERS: &str = "[s.value, s.selectedIndex, s.selectedOptions.length, \
     s.options[s.selectedIndex].selected, s.querySelectorAll(':checked').length].join()";
+
+/// The glyphs of the page after its next update.
+fn shown_glyphs(state: &mut ContentState) -> usize {
+    state.paint_documents();
+    glyphs(&state.pipeline.display_list)
+}
 
 struct Page {
     state: ContentState,
@@ -66,10 +72,7 @@ impl Page {
         assert_eq!(self.read(script, GETTERS), getters, "in the task");
         settle(&mut self.state);
         assert_eq!(self.read("", GETTERS), getters, "after the task");
-        assert_eq!(
-            glyphs(&self.state.pipeline.display_list),
-            name.len() + BUTTON
-        );
+        assert_eq!(shown_glyphs(&mut self.state), name.len() + OTHERS);
         assert_eq!(self.read("", "document.forms[0].checkValidity()"), "true");
         click(&mut self.state, "go");
         settle(&mut self.state);
@@ -139,7 +142,7 @@ fn a_select_without_a_selection_is_missing() {
         document.forms[0].checkValidity()].join()";
     assert_eq!(page.read("s.selectedIndex = -1", read), ",-1,0,false");
     settle(&mut page.state);
-    assert_eq!(glyphs(&page.state.pipeline.display_list), BUTTON);
+    assert_eq!(shown_glyphs(&mut page.state), OTHERS);
     click(&mut page.state, "go");
     settle(&mut page.state);
     assert!(sent_requests(&page.network).is_empty());

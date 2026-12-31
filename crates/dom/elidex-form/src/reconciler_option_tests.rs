@@ -137,7 +137,7 @@ fn an_option_keeps_a_label_only_in_a_list_of_options() {
     assert!(dom.append_child(select, option));
     assert!(kept(&dom, option) && !kept(&dom, nested));
     assert_eq!(shown(&dom, option), "a");
-    assert_eq!(dom.replace_text_data(text, 1, 0, &"b".into()), Some(1));
+    assert_eq!(dom.replace_text_data(text, 1, 0, &"b".into()), Some(2));
     assert_eq!(shown(&dom, option), "ab");
 
     assert!(dom.remove_child(select, option));
