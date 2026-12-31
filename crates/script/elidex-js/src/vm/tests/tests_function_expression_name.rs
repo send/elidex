@@ -7,9 +7,7 @@
 //! (§15.5.4, §15.8.3, §15.6.4).
 
 use super::{eval_bool, eval_global_string};
-use crate::vm::value::JsValue;
 use crate::vm::CompileOptions;
-use crate::vm::Vm;
 
 /// Each source ends in an expression that is `true`.
 fn check(sources: &[&str]) {

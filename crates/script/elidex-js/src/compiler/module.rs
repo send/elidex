@@ -312,7 +312,7 @@ fn declared_names(prog: &Program, stmt: NodeId<Stmt>) -> Vec<Atom> {
 
 /// A compiler of the root of the module.
 fn root_compiler(analysis: &ScopeAnalysis) -> FunctionCompiler {
-    let lowering = Lowering::new(CompileOptions::not_installed());
+    let lowering = Lowering::new(CompileOptions::for_module());
     FunctionCompiler::new(0, 0, analysis.scopes[0].is_strict, lowering)
 }
 

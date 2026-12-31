@@ -108,7 +108,7 @@ pub(crate) fn parse_module(source: &str) -> ParseOutput {
     parser::Parser::new(
         source,
         ProgramKind::Module,
-        vm::CompileOptions::not_installed(),
+        vm::CompileOptions::for_module(),
     )
     .parse()
 }
