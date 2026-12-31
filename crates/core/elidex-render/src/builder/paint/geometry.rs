@@ -9,7 +9,7 @@ use elidex_plugin::background::BgRepeatAxis;
 pub(super) fn resolve(
     lb: &dyn BoxModel,
     radii: [f32; 4],
-    part: Option<Rect>,
+    part: Option<super::LayerPart>,
     layer: &BackgroundLayer<'_>,
     intrinsic: Option<(u32, u32)>,
     offset: Vector,
@@ -19,20 +19,27 @@ pub(super) fn resolve(
         BoxArea::PaddingBox => lb.padding_box(),
         BoxArea::ContentBox => lb.content(),
     };
-    let (clip, radii) =
-        part.map_or_else(|| clip_box(lb, layer.clip, radii), |rect| (rect, [0.; 4]));
+    let (origin, sizing, (clip, radii)) = match part {
+        Some(super::LayerPart::Destination(rect)) => (origin, origin, (rect, [0.; 4])),
+        Some(super::LayerPart::Inline { position, size }) => (
+            position,
+            Rect::from_origin_size(position.origin, size),
+            clip_box(lb, layer.clip, radii),
+        ),
+        None => (origin, origin, clip_box(lb, layer.clip, radii)),
+    };
     if !valid(clip.size) {
         return None;
     }
     let (iw, ih) = intrinsic.unwrap_or_default();
-    let base = resolve_bg_size(layer.size, &origin, iw, ih);
+    let base = resolve_bg_size(layer.size, &sizing, iw, ih);
     if !valid(base) {
         return None;
     }
     let repeat = layer.repeat;
     let mut size = Size::new(
-        rounded(repeat.x, base.width, origin.size.width),
-        rounded(repeat.y, base.height, origin.size.height),
+        rounded(repeat.x, base.width, sizing.size.width),
+        rounded(repeat.y, base.height, sizing.size.height),
     );
     // §2.9 step 3 restores the natural ratio for exactly one rounded axis.
     if let (Some(_), BgSize::Explicit(w, h)) = (intrinsic, layer.size) {

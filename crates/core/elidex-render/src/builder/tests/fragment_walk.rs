@@ -82,6 +82,7 @@ fn make_consumable_midbreak(
         column: Some(column),
         lines: vec![InlineFlowLine {
             inline_end: 0.,
+            boxes: elidex_ecs::InlineBoxStarts::new(),
             block_start: 0.0,
             block_size: 20.0,
             justify_word_spacing: 0.0,
@@ -257,6 +258,7 @@ fn bordered_midbreak_border_rects(
         0,
         vec![InlineFlowLine {
             inline_end: 0.,
+            boxes: elidex_ecs::InlineBoxStarts::new(),
             block_start: 0.0,
             block_size: 20.0,
             justify_word_spacing: 0.0,

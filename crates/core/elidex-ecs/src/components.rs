@@ -245,7 +245,8 @@ pub struct TextContent(pub DomString);
 // (and friends) still resolve.
 mod inline_flow;
 pub use inline_flow::{
-    ColumnFlowSlice, InlineFlow, InlineFlowLine, InlineFlowRun, InlineFragment, NonAtomicInlineBox,
+    ColumnFlowSlice, InlineBoxStart, InlineBoxStarts, InlineFlow, InlineFlowLine, InlineFlowRun,
+    InlineFragment, NonAtomicInlineBox,
 };
 
 // `InlineStyle` (the CSSOM inline-declaration block) lives in its own

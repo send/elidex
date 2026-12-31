@@ -35,6 +35,7 @@ fn converged_bidi_reorders_runs() {
         0,
         vec![InlineFlowLine {
             inline_end: 0.,
+            boxes: elidex_ecs::InlineBoxStarts::new(),
             block_start: 0.0,
             block_size: 20.0,
             justify_word_spacing: 0.0,
@@ -95,6 +96,7 @@ fn converged_ltr_identity_no_reorder() {
         0,
         vec![InlineFlowLine {
             inline_end: 0.,
+            boxes: elidex_ecs::InlineBoxStarts::new(),
             block_start: 0.0,
             block_size: 20.0,
             justify_word_spacing: 0.0,
@@ -156,6 +158,7 @@ fn converged_bidi_multi_line() {
         vec![
             InlineFlowLine {
                 inline_end: 0.,
+                boxes: elidex_ecs::InlineBoxStarts::new(),
                 block_start: 0.0,
                 block_size: 20.0,
                 justify_word_spacing: 0.0,
@@ -174,6 +177,7 @@ fn converged_bidi_multi_line() {
             },
             InlineFlowLine {
                 inline_end: 0.,
+                boxes: elidex_ecs::InlineBoxStarts::new(),
                 block_start: 20.0,
                 block_size: 20.0,
                 justify_word_spacing: 0.0,
@@ -237,6 +241,7 @@ fn converged_bidi_vertical() {
         0,
         vec![InlineFlowLine {
             inline_end: 0.,
+            boxes: elidex_ecs::InlineBoxStarts::new(),
             block_start: 0.0,
             block_size: 20.0,
             justify_word_spacing: 0.0,
@@ -319,6 +324,7 @@ fn converged_bidi_line_with_atomic() {
         0,
         vec![InlineFlowLine {
             inline_end: 0.,
+            boxes: elidex_ecs::InlineBoxStarts::new(),
             block_start: 0.0,
             block_size: 20.0,
             justify_word_spacing: 0.0,
@@ -415,6 +421,7 @@ fn trailing_run_x_with_middle(middle_hidden: bool) -> Option<f32> {
         0,
         vec![InlineFlowLine {
             inline_end: 0.,
+            boxes: elidex_ecs::InlineBoxStarts::new(),
             block_start: 0.0,
             block_size: 20.0,
             justify_word_spacing: 0.0,
@@ -499,6 +506,7 @@ fn converged_bidi_rtl_base_neutral_runs_reorder() {
         0,
         vec![InlineFlowLine {
             inline_end: 0.,
+            boxes: elidex_ecs::InlineBoxStarts::new(),
             block_start: 0.0,
             block_size: 20.0,
             justify_word_spacing: 0.0,
@@ -525,4 +533,82 @@ fn converged_bidi_rtl_base_neutral_runs_reorder() {
         vec![2, 1],
         "RTL-base neutral-only runs reorder: logical [\"!\"(1),\"..\"(2)] → visual [\"..\"(2),\"!\"(1)]"
     );
+}
+
+#[test]
+fn a_reordered_line_skips_the_logical_background_only_on_that_line() {
+    use elidex_ecs::{InlineBoxStart, Placement};
+    use elidex_plugin::{ComputedStyle, CssColor, Display, InlineClientRects, LayoutBox};
+    let (mut dom, parent) = setup_block_element(
+        ComputedStyle {
+            display: Display::Block,
+            ..Default::default()
+        },
+        LayoutBox {
+            content: Rect::new(0., 0., 100., 60.),
+            ..Default::default()
+        },
+    );
+    let mark = dom.create_element_ownerless_fixture("mark", Attributes::default());
+    assert!(dom.append_child(parent, mark));
+    dom.world_mut()
+        .insert_one(
+            mark,
+            ComputedStyle {
+                display: Display::Inline,
+                background_color: CssColor::RED,
+                font_family: test_font_family_strings(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let text = dom.create_text_ownerless_fixture("אאבAB");
+    assert!(dom.append_child(mark, text));
+    let placed = Placement::Definitive;
+    let rects = [Rect::new(0., 0., 40., 20.), Rect::new(0., 30., 40., 20.)];
+    dom.put_output(
+        mark,
+        LayoutBox {
+            content: Rect::new(0., 0., 40., 50.),
+            ..Default::default()
+        },
+        placed,
+    );
+    dom.put_output(mark, InlineClientRects(rects.to_vec()), placed);
+    let lines = [["אא", "ב"], ["A", "B"]]
+        .into_iter()
+        .enumerate()
+        .map(|(fragment, words)| InlineFlowLine {
+            inline_end: 40.,
+            boxes: vec![InlineBoxStart {
+                element: mark,
+                rect: Rect::new(0., 0., 40., 20.),
+                before_run: 0,
+                fragment,
+            }]
+            .into(),
+            block_start: rects[fragment].origin.y,
+            block_size: 20.,
+            justify_word_spacing: 0.,
+            runs: words
+                .into_iter()
+                .zip([0., 20.])
+                .map(|(text, inline_start)| InlineFlowRun::Text {
+                    entity: mark,
+                    text: text.into(),
+                    inline_start,
+                })
+                .collect(),
+        })
+        .collect();
+    dom.put_output(mark, InlineFlow::single(0, lines), placed);
+    let dl = build_display_list(&dom, &elidex_text::FontDatabase::new());
+    let boxes: Vec<_> =
+        dl.0.iter()
+            .filter_map(|item| match item {
+                DisplayItem::SolidRect { rect, color } if *color == CssColor::RED => Some(*rect),
+                _ => None,
+            })
+            .collect();
+    assert_eq!(boxes, [rects[1]]);
 }
