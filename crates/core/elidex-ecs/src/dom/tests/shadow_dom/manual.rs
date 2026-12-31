@@ -97,7 +97,10 @@ fn incomplete_manual_bucket_preserves_stored_history_and_independent_publication
         dom.prepare_slot_projections();
         let ((), signals) = dom.with_slot_changes(|dom| {
             dom.edit_slot_topology_fixture(bad, |world| {
-                world.get::<&mut TreeRelation>(bad).unwrap().prev_sibling = None;
+                world
+                    .get::<&mut TreeRelation>(bad)
+                    .unwrap()
+                    .set_fixture_prev_sibling(None);
             });
         });
         assert!(signals.is_empty());
@@ -119,7 +122,10 @@ fn incomplete_manual_bucket_preserves_stored_history_and_independent_publication
         );
         let ((), signals) = dom.with_slot_changes(|dom| {
             dom.edit_slot_topology_fixture(bad, |world| {
-                world.get::<&mut TreeRelation>(bad).unwrap().prev_sibling = previous;
+                world
+                    .get::<&mut TreeRelation>(bad)
+                    .unwrap()
+                    .set_fixture_prev_sibling(previous);
             });
         });
         assert!(signals.is_empty());

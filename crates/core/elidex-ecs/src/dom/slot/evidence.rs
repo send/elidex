@@ -152,7 +152,9 @@ impl EcsDom {
     ) -> bool {
         self.world.get::<&crate::PseudoElementMarker>(node).is_ok()
             && self.node_kind(node) == Some(crate::NodeKind::Text)
-            && self.read_rel(node, |r| r.first_child.is_none() && r.last_child.is_none())
+            && self.read_rel(node, |r| {
+                r.first_child().is_none() && r.last_child().is_none()
+            })
             && self.world.get::<&ProjectionDependents>(node).is_err()
             && self.world.get::<&ProjectionDependents>(parent).is_err()
     }
@@ -256,7 +258,7 @@ impl EcsDom {
             world
                 .get::<&mut crate::components::TreeRelation>(node)
                 .unwrap()
-                .prev_sibling = predecessor;
+                .set_fixture_prev_sibling(predecessor);
         });
     }
 

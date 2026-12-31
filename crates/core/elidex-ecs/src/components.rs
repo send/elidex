@@ -186,89 +186,8 @@ pub struct TopLevelCreationUrl(pub url::Url);
 #[derive(Debug, Clone)]
 pub struct SrcdocReferrerSource(pub url::Url);
 
-/// Tree structure relationships linking entities into a DOM tree.
-///
-/// Fields are `pub(crate)` to ensure tree mutations go through [`EcsDom`]
-/// methods, which enforce invariants (no cycles, consistent sibling links).
-///
-/// **Warning:** `Clone` is derived for internal snapshotting only. Inserting a
-/// cloned `TreeRelation` as a component on a different entity will break tree
-/// invariants. Always use [`EcsDom`] mutation methods instead.
-///
-/// [`EcsDom`]: crate::EcsDom
-#[derive(Debug, Default)]
-pub struct TreeRelation {
-    pub(crate) parent: Option<Entity>,
-    pub(crate) first_child: Option<Entity>,
-    pub(crate) last_child: Option<Entity>,
-    // hecs uses u32 entity IDs. A parent takes one ID itself, so even
-    // a world with every other ID as a direct child fits both counters.
-    /// Direct children exposed by childNodes, excluding internal shadow roots.
-    exposed_child_count: u32,
-    /// Direct element children for ParentNode.children and childElementCount.
-    pub(crate) child_element_count: u32,
-    pub(crate) next_sibling: Option<Entity>,
-    pub(crate) prev_sibling: Option<Entity>,
-    /// Monotonically increasing version counter for live collection cache invalidation.
-    /// Bumped on any mutation (child add/remove, attribute change) that affects
-    /// the subtree rooted at this entity. Propagated to ancestors via `rev_version()`.
-    pub(crate) inclusive_descendants_version: u64,
-    // These are only hints derived from sibling order. Concurrent readers
-    // of the same tree find and publish the same endpoint in each direction.
-    element_ends: once_cell::race::OnceBox<element_ends::ElementEnds>,
-}
-
-mod element_ends;
-
-#[derive(Clone, Copy)]
-pub(crate) enum ChildCountChange {
-    Link { exposed: bool },
-    Detach { exposed: bool },
-    Clear,
-}
-
-impl crate::EcsDom {
-    // Commit the count in the same edit as the physical links, before
-    // publishing a version or notifying a reader.
-    pub(crate) fn change_child_count(&mut self, parent: Entity, change: ChildCountChange) {
-        if let Ok(mut rel) = self.world().get::<&mut TreeRelation>(parent) {
-            match change {
-                ChildCountChange::Link { exposed } => rel.exposed_child_count += u32::from(exposed),
-                ChildCountChange::Detach { exposed } => {
-                    rel.exposed_child_count -= u32::from(exposed);
-                }
-                ChildCountChange::Clear => rel.exposed_child_count = 0,
-            }
-        }
-    }
-}
-
-impl TreeRelation {
-    pub(crate) fn exposed_count(&self) -> usize {
-        self.exposed_child_count as usize
-    }
-
-    #[cfg(test)]
-    pub(crate) fn set_fixture_count(&mut self, count: u32) {
-        self.exposed_child_count = count;
-    }
-}
-
-impl Clone for TreeRelation {
-    fn clone(&self) -> Self {
-        Self {
-            parent: self.parent,
-            first_child: self.first_child,
-            last_child: self.last_child,
-            exposed_child_count: self.exposed_child_count,
-            child_element_count: self.child_element_count,
-            next_sibling: self.next_sibling,
-            prev_sibling: self.prev_sibling,
-            inclusive_descendants_version: self.inclusive_descendants_version,
-            element_ends: once_cell::race::OnceBox::default(),
-        }
-    }
-}
+pub(crate) use crate::dom::ShadowHost;
+pub use crate::dom::TreeRelation;
 
 /// Text content for text nodes.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -427,15 +346,6 @@ pub struct ShadowRoot {
     /// the association so the spec slot is modeled and clones / init
     /// round-trips preserve it.
     pub null_registry: bool,
-}
-
-/// Marker: this element hosts a shadow root.
-///
-/// Attached to elements that have had `attachShadow()` called on them.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct ShadowHost {
-    /// The shadow root entity.
-    pub shadow_root: Entity,
 }
 
 /// Forward-link from a `<template>` element to its associated **template

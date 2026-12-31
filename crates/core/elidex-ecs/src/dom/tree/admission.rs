@@ -119,8 +119,9 @@ impl EcsDom {
     }
 
     pub(super) fn verified_unlink(&self, node: Entity) -> bool {
-        let (parent, prev, next) =
-            self.read_rel(node, |rel| (rel.parent, rel.prev_sibling, rel.next_sibling));
+        let (parent, prev, next) = self.read_rel(node, |rel| {
+            (rel.parent(), rel.prev_sibling(), rel.next_sibling())
+        });
         let Some(parent) = parent else {
             return prev.is_none() && next.is_none();
         };
@@ -157,9 +158,11 @@ impl EcsDom {
 
     pub(super) fn verified_ownership(&self, node: Entity) -> bool {
         if let Ok(host) = self.world.get::<&ShadowHost>(node) {
-            if !self.reciprocal_shadow_links(node, host.shadow_root)
-                || self.get_parent(host.shadow_root).is_some_and(|p| p != node)
-                || !self.verified_unlink(host.shadow_root)
+            if !self.reciprocal_shadow_links(node, host.shadow_root())
+                || self
+                    .get_parent(host.shadow_root())
+                    .is_some_and(|p| p != node)
+                || !self.verified_unlink(host.shadow_root())
             {
                 return false;
             }

@@ -731,7 +731,10 @@ fn repeated_light_edge_keeps_verified_members_and_preserves_incomplete_publicati
         dom.slot_assign(slot, vec![x, y, z]).unwrap();
         assert_eq!(dom.assigned_nodes(slot, false), vec![x, y, z]);
         dom.edit_slot_topology_fixture(y, |world| {
-            world.get::<&mut TreeRelation>(y).unwrap().next_sibling = Some(x);
+            world
+                .get::<&mut TreeRelation>(y)
+                .unwrap()
+                .set_fixture_next_sibling(Some(x));
         });
         assert_eq!(
             dom.checked_composed_children(slot),

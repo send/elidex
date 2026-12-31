@@ -93,9 +93,11 @@ fn relation_appearance_removal_and_clone_change_a_foreign_stop() {
         let (mut twin, _, _) = setup();
         let x = elem(&mut twin, "span");
         dom.edit_slot_topology_fixture(a, |w| {
-            w.get::<&mut TreeRelation>(a).unwrap().next_sibling = Some(x);
+            w.get::<&mut TreeRelation>(a)
+                .unwrap()
+                .set_fixture_next_sibling(Some(x));
             let mut links = w.get::<&mut TreeRelation>(p).unwrap();
-            links.last_child = Some(x);
+            links.set_fixture_last_child(Some(x));
             links.set_fixture_count(2);
             links.child_element_count = 2;
         });
@@ -122,8 +124,8 @@ fn relation_appearance_removal_and_clone_change_a_foreign_stop() {
         check(&mut dom, StructuralStop::InconsistentLink(x));
         dom.edit_slot_topology_fixture(x, |w| {
             let mut rel = w.get::<&mut TreeRelation>(x).unwrap();
-            rel.parent = Some(p);
-            rel.prev_sibling = Some(a);
+            rel.set_fixture_parent(Some(p));
+            rel.set_fixture_prev_sibling(Some(a));
         });
         assert_eq!(dom.prepare_flat_tree_parent(x), Some(p));
         assert_eq!(dom.checked_physical_children(p), (vec![a, x], Ok(())));
@@ -227,7 +229,9 @@ fn failed_shadow_attachment_retires_rollback_generation() {
     let host = elem(&mut dom, "div");
     let child = append(&mut dom, host);
     dom.edit_slot_topology_fixture(child, |w| {
-        w.get::<&mut TreeRelation>(child).unwrap().next_sibling = Some(host);
+        w.get::<&mut TreeRelation>(child)
+            .unwrap()
+            .set_fixture_next_sibling(Some(host));
     });
     prefix_oracle(&mut dom, host, &[child]);
     let revision = dom.link_revision;
@@ -250,10 +254,22 @@ fn locally_reciprocal_suffix_cannot_bypass_an_earlier_stop() {
         let candidates = [a, b, c, d];
         prefix_oracle(&mut dom, parent, &candidates);
         dom.edit_slot_topology_fixture(b, |w| match fault {
-            0 => w.get::<&mut TreeRelation>(b).unwrap().parent = Some(d),
-            1 => w.get::<&mut TreeRelation>(b).unwrap().prev_sibling = Some(d),
-            2 => w.get::<&mut TreeRelation>(b).unwrap().next_sibling = Some(a),
-            3 => w.get::<&mut TreeRelation>(parent).unwrap().last_child = Some(a),
+            0 => w
+                .get::<&mut TreeRelation>(b)
+                .unwrap()
+                .set_fixture_parent(Some(d)),
+            1 => w
+                .get::<&mut TreeRelation>(b)
+                .unwrap()
+                .set_fixture_prev_sibling(Some(d)),
+            2 => w
+                .get::<&mut TreeRelation>(b)
+                .unwrap()
+                .set_fixture_next_sibling(Some(a)),
+            3 => w
+                .get::<&mut TreeRelation>(parent)
+                .unwrap()
+                .set_fixture_last_child(Some(a)),
             _ => {
                 w.remove_one::<TreeRelation>(b).unwrap();
             }
@@ -303,11 +319,14 @@ fn foreign_link_edits_invalidate_positive_and_negative_answers_lazily() {
     let foreign = append(&mut dom, foreign_parent);
     dom.edit_slot_topology_fixture(owner, |world| {
         let mut links = world.get::<&mut TreeRelation>(owner).unwrap();
-        links.last_child = Some(foreign);
+        links.set_fixture_last_child(Some(foreign));
         links.set_fixture_count(2);
         links.child_element_count = 2;
         drop(links);
-        world.get::<&mut TreeRelation>(first).unwrap().next_sibling = Some(foreign);
+        world
+            .get::<&mut TreeRelation>(first)
+            .unwrap()
+            .set_fixture_next_sibling(Some(foreign));
     });
     prefix_oracle(&mut dom, owner, &[first, foreign]);
     prefix_oracle(&mut dom, foreign_parent, &[foreign]);
@@ -315,8 +334,8 @@ fn foreign_link_edits_invalidate_positive_and_negative_answers_lazily() {
     for repaired in [true, false] {
         dom.edit_slot_topology_fixture(foreign, |world| {
             let mut rel = world.get::<&mut TreeRelation>(foreign).unwrap();
-            rel.parent = Some(if repaired { owner } else { foreign_parent });
-            rel.prev_sibling = repaired.then_some(first);
+            rel.set_fixture_parent(Some(if repaired { owner } else { foreign_parent }));
+            rel.set_fixture_prev_sibling(repaired.then_some(first));
         });
         assert!(dom.checked_prefix(owner).is_none());
         prefix_oracle(&mut dom, owner, &[first, foreign]);
