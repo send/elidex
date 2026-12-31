@@ -118,6 +118,12 @@ pub(crate) fn find_inherited_property(
         if let Some(i) = super::ops::parse_array_index_u16(vm.strings.get(sid)) {
             return Ok(match super::array_index::lookup(vm, start, i, Some(key))? {
                 super::array_index::Lookup::Found(p) => inherited_descriptor(&p.slot, p.writable),
+                #[cfg(feature = "engine")]
+                super::array_index::Lookup::Virtual { writable: false } => {
+                    InheritedProperty::WritableFalse
+                }
+                #[cfg(feature = "engine")]
+                super::array_index::Lookup::Virtual { writable: true } => InheritedProperty::None,
                 super::array_index::Lookup::Missing => InheritedProperty::None,
                 #[cfg(feature = "engine")]
                 super::array_index::Lookup::InvalidTypedIndex => {

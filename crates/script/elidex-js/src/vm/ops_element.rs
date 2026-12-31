@@ -354,11 +354,6 @@ impl VmInner {
         self.require_readable_base(obj, key)?;
         let key = self.element_key(key)?;
         if let JsValue::Object(id) = obj {
-            #[cfg(feature = "engine")]
-            if self.remote_window(id).is_some() {
-                let pk = self.to_property_key(key)?;
-                return self.get_property_value(id, pk);
-            }
             // A Number key on a TypedArray uses indexed access before ordinary
             // lookup. A valid index reads its element. An invalid index returns
             // undefined (§10.4.5.17 step 1), including NaN and fractions.
@@ -420,7 +415,7 @@ impl VmInner {
             }
 
             #[cfg(feature = "engine")]
-            if let Some(result) = self.try_host_property(id, key) {
+            if let Some(result) = super::virtual_own::get_element(self, id, key) {
                 return result;
             }
             // Symbol key -> direct property lookup.
@@ -675,6 +670,12 @@ impl VmInner {
             match super::array_index::lookup(self, proto, idx, key)? {
                 #[cfg(feature = "engine")]
                 super::array_index::Lookup::InvalidTypedIndex => return Ok(()),
+                // A data property without a setter; the value is not used.
+                #[cfg(feature = "engine")]
+                super::array_index::Lookup::Virtual { writable } => Some(super::value::Property {
+                    writable,
+                    ..super::value::Property::data(JsValue::Undefined)
+                }),
                 other => other.property(),
             }
         };

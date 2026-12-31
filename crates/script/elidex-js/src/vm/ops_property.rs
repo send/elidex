@@ -54,24 +54,6 @@ impl ObjectKind {
     }
 }
 
-#[cfg(feature = "engine")]
-#[cold]
-#[inline(never)]
-fn virtual_name(
-    vm: &mut VmInner,
-    holder: ObjectId,
-    key: PropertyKey,
-) -> Result<Option<JsValue>, VmError> {
-    if let Some(value) = vm.window_property(holder, key)? {
-        return Ok(Some(value));
-    }
-    let PropertyKey::String(sid) = key else {
-        return Ok(None);
-    };
-    vm.try_host_property(holder, JsValue::String(sid))
-        .transpose()
-}
-
 /// OrdinaryGet and HasProperty examine each holder before moving to its
 /// prototype. A host descriptor may shadow an inherited ordinary property.
 pub(super) fn walk_property<V: std::ops::Deref<Target = VmInner>, E>(
@@ -161,7 +143,9 @@ impl VmInner {
                     position: None,
                 }));
             }
-            walk_property(self, id, key, |vm, holder| virtual_name(vm, holder, key))
+            walk_property(self, id, key, |vm, holder| {
+                super::virtual_own::get(vm, holder, key)
+            })
         }
         #[cfg(not(feature = "engine"))]
         Ok(super::property_lookup::locate_property(self, id, key))
@@ -404,7 +388,7 @@ impl VmInner {
             return Ok(result);
         }
         #[cfg(feature = "engine")]
-        if let Some(result) = super::host::legacy_own::try_delete(self, id, pk)? {
+        if let Some(result) = super::virtual_own::delete(self, id, pk)? {
             return Ok(result);
         }
         if self.is_array_length(id, pk) || self.string_own_key(id, pk) {
@@ -529,16 +513,12 @@ impl VmInner {
         // Unsupported indices can reach an inherited setter before
         // [[DefineOwnProperty]] is attempted on the receiver.
         #[cfg(feature = "engine")]
-        if super::host::legacy_own::supports(&self.get_object(id).kind)
-            && super::host::legacy_own::try_set_index(
-                self,
-                id,
-                pk,
-                val,
-                matches!(receiver,JsValue::Object(r) if r==id),
-            )?
         {
-            return Ok(());
+            use super::virtual_own::{set, SetOutcome};
+            let same_receiver = matches!(receiver, JsValue::Object(r) if r == id);
+            if let SetOutcome::Done = set(self, id, pk, val, same_receiver)? {
+                return Ok(());
+            }
         }
         // Step 1: read own descriptor on target (no mutation yet).
         let own = {
@@ -646,10 +626,11 @@ impl VmInner {
             ));
         }
         #[cfg(feature = "engine")]
-        if super::host::legacy_own::supports(&self.get_object(recv_id).kind)
-            && super::host::legacy_own::try_define(self, recv_id, pk, Some(val))?.or_throw()?
         {
-            return Ok(());
+            let desc = super::value::Property::data(val).into();
+            if super::virtual_own::define(self, recv_id, pk, &desc)?.or_throw()? {
+                return Ok(());
+            }
         }
         self.try_define_shaped_property(
             recv_id,

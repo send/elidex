@@ -102,6 +102,8 @@ mod string_replace;
 pub mod sw_thread;
 mod temp_root;
 pub mod value;
+#[cfg(feature = "engine")]
+mod virtual_own;
 mod vm_api;
 #[cfg(feature = "engine")]
 mod vm_api_viewport;

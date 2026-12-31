@@ -219,7 +219,11 @@ fn supports_own_name(vm: &mut VmInner, id: ObjectId, name: &str) -> Result<bool,
     }
 }
 
-pub(super) fn supports_key(vm: &mut VmInner, id: ObjectId, sid: StringId) -> Result<bool, VmError> {
+pub(in crate::vm) fn supports_key(
+    vm: &mut VmInner,
+    id: ObjectId,
+    sid: StringId,
+) -> Result<bool, VmError> {
     let index = parse_array_index_u32(vm.strings.get(sid));
     let kind = &vm.get_object(id).kind;
     let names_only = named_only(kind);
@@ -334,7 +338,7 @@ pub(in crate::vm) fn index_for_set(
     vm: &mut VmInner,
     id: ObjectId,
     index: usize,
-) -> Result<Option<Property>, VmError> {
+) -> Result<Option<bool>, VmError> {
     let kind = &vm.get_object(id).kind;
     // A single index needs neither supported names nor the rest of a live list.
     let present = match kind {
@@ -359,9 +363,7 @@ pub(in crate::vm) fn index_for_set(
     if !present {
         return Ok(None);
     }
-    let mut prop = Property::data(JsValue::Undefined);
-    prop.writable = indexed_setter(vm, id)?.is_some();
-    Ok(Some(prop))
+    Ok(Some(indexed_setter(vm, id)?.is_some()))
 }
 
 /// The `<select>` behind the object's indexed setter, if it has one. A released
