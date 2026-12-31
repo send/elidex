@@ -362,7 +362,8 @@ fn a_fixed_box_in_a_broken_box_with_an_identity_transform() {
     assert_eq!(painted(&page), [want]);
     let hit = |y| {
         let point = Point::new(210.0, y);
-        hit_test_with_scroll(&page.dom, &HitTestQuery { point, scroll }).map(|hit| hit.entity)
+        hit_test_with_scroll(&page.dom, &HitTestQuery { point, scroll })
+            .map(|hit| hit.target.entity())
     };
     let [x, p] = ["X", "P"].map(|name| page.named(name));
     assert_eq!([3.0, 21.0, 23.0].map(hit), [Some(x), Some(x), Some(p)]);

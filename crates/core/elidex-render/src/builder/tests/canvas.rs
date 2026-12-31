@@ -66,7 +66,10 @@ fn check_paragraph_group(opacity: &str) {
         let list = screen(&mut dom, Size::new(300., 200.), Vector::<f32>::ZERO);
         let rect = dom.world().get::<&LayoutBox>(p).unwrap().content;
         assert_eq!(
-            elidex_layout::hit_test(&dom, rect.center()).unwrap().entity,
+            elidex_layout::hit_test(&dom, rect.center())
+                .unwrap()
+                .target
+                .entity(),
             p
         );
         list

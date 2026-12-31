@@ -24,7 +24,7 @@ fn set_style(dom: &mut EcsDom, entity: Entity, display: Display) {
 
 /// The front-most entity at `point`, without scroll.
 fn entity_at(dom: &EcsDom, point: Point) -> Option<Entity> {
-    hit_test(dom, point).map(|hit| hit.entity)
+    hit_test(dom, point).map(|hit| hit.target.entity())
 }
 
 #[test]
@@ -350,7 +350,7 @@ fn scroll_offset_shifts_hit() {
                 scroll: Vector::new(0.0, 80.0)
             }
         )
-        .map(|hit| hit.entity),
+        .map(|hit| hit.target.entity()),
         Some(e)
     );
 }
@@ -415,7 +415,7 @@ fn fixed_ignores_scroll() {
                 scroll: Vector::new(0.0, 500.0)
             }
         )
-        .map(|hit| hit.entity),
+        .map(|hit| hit.target.entity()),
         Some(fixed)
     );
 }
@@ -458,7 +458,7 @@ fn fixed_inside_transform_scrolls() {
             scroll: Vector::new(0.0, 200.0),
         },
     );
-    assert_eq!(result.map(|hit| hit.entity), Some(parent));
+    assert_eq!(result.map(|hit| hit.target.entity()), Some(parent));
 
     // Without scroll, (50, 25) hits the fixed child (front-most).
     let result = hit_test_with_scroll(
@@ -468,7 +468,7 @@ fn fixed_inside_transform_scrolls() {
             scroll: Vector::<f32>::ZERO,
         },
     );
-    assert_eq!(result.map(|hit| hit.entity), Some(fixed));
+    assert_eq!(result.map(|hit| hit.target.entity()), Some(fixed));
 }
 
 #[test]
@@ -511,7 +511,7 @@ fn negative_scroll_offset_clamps_hit() {
                 scroll: Vector::new(-10.0, -10.0),
             }
         )
-        .map(|hit| hit.entity),
+        .map(|hit| hit.target.entity()),
         Some(e)
     );
 }
@@ -585,7 +585,7 @@ fn multiple_fixed_elements_z_order_with_scroll() {
             scroll: Vector::new(0.0, 800.0),
         },
     );
-    assert_eq!(result.map(|hit| hit.entity), Some(high_z));
+    assert_eq!(result.map(|hit| hit.target.entity()), Some(high_z));
 }
 
 #[test]
@@ -636,4 +636,23 @@ fn z_hit_test_respects_order() {
     // high-z should win
     let result = entity_at(&dom, Point::new(50.0, 50.0));
     assert_eq!(result, Some(high));
+}
+
+#[test]
+fn detached_pseudo_origin_does_not_fall_back_to_the_box_parent() {
+    let mut dom = EcsDom::new();
+    let doc = dom.create_document_root();
+    let table = elem(&mut dom, "table");
+    let span = elem(&mut dom, "span");
+    let pseudo = dom.create_text_ownerless_fixture("x");
+    assert!(dom.append_child(doc, table));
+    assert!(dom.append_child(table, span));
+    dom.mark_pseudo_element(pseudo, span, PseudoElementMarker::Before);
+    assert!(dom.append_child(table, pseudo));
+    assert_eq!(
+        PublicTarget::from_box(&dom, pseudo).map(PublicTarget::entity),
+        Some(span)
+    );
+    assert!(dom.remove_child(table, span));
+    assert!(PublicTarget::from_box(&dom, pseudo).is_none());
 }

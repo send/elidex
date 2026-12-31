@@ -6,7 +6,7 @@ use elidex_plugin::{Point, Vector};
 
 fn check_hit(state: &mut ContentState, point: Point, id: &str) {
     let hit = state.pipeline.hit_test(point).unwrap();
-    assert_eq!(hit.entity, entity(state, id), "{id} at {point:?}");
+    assert_eq!(hit.target.entity(), entity(state, id), "{id} at {point:?}");
 }
 
 fn click(state: &mut ContentState, point: Point) {

@@ -37,7 +37,9 @@ fn tree_root(pipeline: &PipelineResult, mut entity: Entity) -> Entity {
 }
 
 fn hit(pipeline: &mut PipelineResult, x: f32, y: f32) -> Option<Entity> {
-    pipeline.hit_test(Point::new(x, y)).map(|hit| hit.entity)
+    pipeline
+        .hit_test(Point::new(x, y))
+        .map(|hit| hit.target.entity())
 }
 
 fn layout_box(pipeline: &PipelineResult, entity: Entity) -> Option<String> {

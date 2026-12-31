@@ -105,8 +105,9 @@ fn generated(dom: &mut EcsDom, owner: Entity, before: bool) -> Entity {
     } else {
         PseudoElementMarker::After
     };
+    dom.mark_pseudo_element(node, owner, marker);
     dom.world_mut()
-        .insert(node, (marker, style(Position::Absolute)))
+        .insert_one(node, style(Position::Absolute))
         .unwrap();
     if let Some(first) = dom.get_first_child(owner).filter(|_| before) {
         assert!(dom.insert_before(owner, node, first));

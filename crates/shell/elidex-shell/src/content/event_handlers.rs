@@ -40,7 +40,7 @@ pub(super) fn handle_click(state: &mut ContentState, click: &crate::ipc::MouseCl
     let Some(hit) = state.pipeline.hit_test(click.point) else {
         return;
     };
-    let hit_entity = hit.entity;
+    let hit_entity = hit.target.entity();
 
     // Route clicks on iframe elements to the iframe's own DOM.
     // Events do not bubble out of iframe boundaries (WHATWG HTML).
@@ -115,7 +115,7 @@ pub(super) fn handle_click(state: &mut ContentState, click: &crate::ipc::MouseCl
             if let Some(prev) = state.focused_iframe.take() {
                 blur_iframe_focus(state, prev);
             }
-            // Update focus from the raw click hit. `set_focus` runs the WHATWG HTML §6.6.4
+            // Update focus from the click target. `set_focus` runs the WHATWG HTML §6.6.4
             // focusing-steps step-1 resolution (a `delegatesFocus` shadow host → its
             // delegate; a §6.6.2 criterion-2-aware focusable-area gate, overlay-gated) and
             // blurs when the hit resolves to no focusable area — the "click a non-focusable
@@ -244,7 +244,7 @@ pub(super) fn handle_mouse_move(state: &mut ContentState, point: Point) {
         state
             .pipeline
             .hit_test(point)
-            .map(|hit| collect_hover_chain(&state.pipeline.dom, hit.entity))
+            .map(|hit| collect_hover_chain(&state.pipeline.dom, hit.target.entity()))
             .unwrap_or_default()
     } else {
         Vec::new()
@@ -791,7 +791,7 @@ pub(super) fn try_route_click_to_iframe(
     use super::iframe::{click_event_types, mouse_event_init_from_click};
     use super::iframe::{BrowserToIframe, IframeHandle};
 
-    let hit_entity = hit.entity;
+    let hit_entity = hit.target.entity();
     let origin = state
         .pipeline
         .dom
@@ -866,27 +866,28 @@ pub(super) fn try_route_click_to_iframe(
     match &mut entry.handle {
         IframeHandle::InProcess(iframe) => {
             if let Some(hit) = frame_hit {
+                let target = hit.target.entity();
                 // Shared helpers for MouseEventInit + event type selection (B3/B4 fix).
                 let mouse_init = mouse_event_init_from_click(&local_click);
                 for &event_type in click_event_types(local_click.button) {
-                    let mut event = DispatchEvent::new_composed(event_type, hit.entity);
+                    let mut event = DispatchEvent::new_composed(event_type, target);
                     if event_type == "auxclick" {
                         event.cancelable = false;
                     }
                     if event_type == "click" {
                         let dom = &mut iframe.pipeline.dom;
-                        elidex_form::click_dirties_checkedness(dom, hit.entity);
+                        elidex_form::click_dirties_checkedness(dom, target);
                     }
                     event.payload = elidex_plugin::EventPayload::Mouse(mouse_init.clone());
                     let prevented = iframe.pipeline.dispatch_event(&mut event);
                     if event_type == "mousedown"
-                        && caret::follows_mousedown(&iframe.pipeline, hit.entity, prevented)
+                        && caret::follows_mousedown(&iframe.pipeline, target, prevented)
                     {
                         caret::place_on_mousedown(&mut iframe.pipeline, &hit, &local_click);
                         // Move focus within the iframe through the same reconciler the
                         // top-level document uses (operating on the iframe's own
                         // `PipelineResult`) — one focusing-steps path for every document.
-                        super::focus::set_focus(&mut iframe.pipeline, hit.entity);
+                        super::focus::set_focus(&mut iframe.pipeline, target);
                     }
                 }
                 iframe.pipeline.update_due = true;

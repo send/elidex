@@ -37,8 +37,10 @@ fn keyup(state: &mut ContentState, k: &str) {
 
 /// A parent with a clicked in-process frame whose document is `body`.
 fn setup_frame(body: &str) -> (ContentState, Browser, Entity) {
-    let (mut state, browser) =
-        build_test_content_state_with_url("<body><iframe></iframe></body>", base());
+    let (mut state, browser) = build_test_content_state_with_url(
+        "<body style='margin:0'><iframe></iframe></body>",
+        base(),
+    );
     let frame = iframe_entity(&state);
     state
         .pipeline
@@ -54,10 +56,8 @@ fn setup_frame(body: &str) -> (ContentState, Browser, Entity) {
         mods: ModifierState::default(),
         placement_seq: 0,
     };
-    let hit = elidex_layout::HitTestResult {
-        entity: frame,
-        point: click.point,
-    };
+    let hit = state.pipeline.hit_test(click.point).unwrap();
+    assert_eq!(hit.target.entity(), frame);
     assert!(try_route_click_to_iframe(&mut state, &hit, &click));
     state.page_changed();
     drain_browser(&browser);
