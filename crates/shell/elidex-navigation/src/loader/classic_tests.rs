@@ -100,7 +100,7 @@ fn classic_script_response_filters_preserve_permissive_and_data_cases() {
                 .push(("X-Content-Type-Options".into(), "NoSnIfF, other".into()));
         }
         assert_eq!(
-            options.decode(&response).is_some(),
+            script_text(options.encoding, &response).is_some(),
             allowed,
             "{status} {mime} {nosniff}"
         );

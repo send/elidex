@@ -11,7 +11,7 @@ use crate::{
 const UNSANDBOXED: SandboxingFlagSet = SandboxingFlagSet::unsandboxed();
 
 fn environment(encoding: &str) -> Arc<UrlEnvironment> {
-    let base = Arc::new(url::Url::parse("https://example.test/").unwrap());
+    let base = url::Url::parse("https://example.test/").unwrap();
     let encoding = DocumentEncoding::from_label(encoding).unwrap();
     Arc::new(UrlEnvironment::new(base, encoding))
 }
@@ -624,7 +624,11 @@ fn start_ordered_script(host: &mut impl crate::ScriptHost, document: Entity, ent
         panic!("expected external script")
     };
     assert_eq!(prepared.schedule, ScriptSchedule::InOrderAsSoonAsPossible);
-    crate::external::start(host, document, entity, &src, options, prepared.schedule);
+    let environment = Arc::downgrade(&options.environment);
+    crate::external::start(host, document, entity, &src, &options, prepared.schedule);
+    drop(options);
+    // The pending script does not keep a base URL, which can be long, for each element.
+    assert!(environment.upgrade().is_none());
 }
 
 struct OrderedHost {

@@ -16,7 +16,7 @@ fn add(dom: &mut EcsDom, parent: Entity, tag: &str) -> Entity {
 }
 
 fn environment(base: &str) -> Arc<UrlEnvironment> {
-    let base = Arc::new(Url::parse(base).unwrap());
+    let base = Url::parse(base).unwrap();
     Arc::new(UrlEnvironment::new(
         base,
         crate::DocumentEncoding::default(),
@@ -45,11 +45,7 @@ fn collision_does_not_alias_distinct_urls() {
             None,
         );
         let url = base.parse(src).unwrap().into_url();
-        let source = Source::Parsed {
-            cohort: Arc::clone(&cohort),
-            environment: Arc::clone(&base),
-            reference: src.to_owned(),
-        };
+        let source = NewSource::Parsed(&cohort, &base, src);
         assert_eq!(table.bind(document, user, source, &url, 0).1, new);
     }
     assert_eq!(table.buckets[&0][0].users.len(), 2);
@@ -610,7 +606,8 @@ fn live_background_failed_generations_have_linear_paint_cost() {
     let mut nodes = Vec::new();
     for _ in 0..1000 {
         let node = add(&mut dom, doc, "div");
-        let source = Source::Computed(Arc::new(url.clone()));
+        let computed = Arc::new(url.clone());
+        let source = NewSource::Computed(&computed);
         let (binding, new) = dom.bind_image(doc, (node, None), source, &url);
         assert!(new);
         dom.complete_image(&binding.attempt, None);
@@ -658,7 +655,7 @@ fn shift_jis_images() -> (EcsDom, [Entity; 2], ParsedImageBatch, Arc<UrlEnvironm
     let mut dom = EcsDom::new();
     let doc = dom.create_document_root();
     let images = std::array::from_fn(|_| add(&mut dom, doc, "img"));
-    let base = Arc::new(Url::parse("https://example.test/").unwrap());
+    let base = Url::parse("https://example.test/").unwrap();
     let encoding = crate::DocumentEncoding::from_label("shift_jis").unwrap();
     let environment = Arc::new(UrlEnvironment::new(base, encoding));
     (dom, images, ParsedImageBatch::new(doc), environment)

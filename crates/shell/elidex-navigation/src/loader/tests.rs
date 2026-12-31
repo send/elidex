@@ -65,7 +65,7 @@ fn fetch_redirect_steps_document_status() {
 
 /// The environment of a UTF-8 document at `base`.
 pub(super) fn utf_8(base: &str) -> Arc<UrlEnvironment> {
-    let base = Arc::new(url::Url::parse(base).unwrap());
+    let base = url::Url::parse(base).unwrap();
     Arc::new(UrlEnvironment::new(base, DocumentEncoding::default()))
 }
 

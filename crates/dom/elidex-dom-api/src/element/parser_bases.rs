@@ -31,7 +31,7 @@ impl ParserBases {
         let fallback = about_base_url.map_or_else(|| document_url.clone(), |url| url.0.clone());
         let api = api_base_url(dom, document, document_url);
         let encoding = dom.document_encoding(document);
-        let environment = |base| Arc::new(UrlEnvironment::new(Arc::new(base), encoding));
+        let environment = |base| Arc::new(UrlEnvironment::new(base, encoding));
         Self {
             api: (api != fallback).then(|| environment(api)),
             fallback: environment(fallback),

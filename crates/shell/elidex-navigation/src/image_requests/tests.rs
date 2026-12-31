@@ -9,10 +9,7 @@ fn page() -> Url {
 
 /// The environment of a page at [`page`] in UTF-8.
 fn page_environment() -> Arc<UrlEnvironment> {
-    Arc::new(UrlEnvironment::new(
-        Arc::new(page()),
-        DocumentEncoding::default(),
-    ))
+    Arc::new(UrlEnvironment::new(page(), DocumentEncoding::default()))
 }
 
 /// The bases of a page at [`page`] without a `<base>`.
@@ -888,11 +885,12 @@ fn a_retry_keeps_the_base_of_its_row() {
     }
 }
 
-/// A second try parses the source in the encoding of the document too.
+/// A request that was refused is sent again with the URL in the encoding of the document.
 #[test]
 fn a_retry_keeps_the_encoding_of_its_document() {
     let _serial = cpu::serial();
-    let mut parsed_page = elidex_html_parser::parse_html("<!doctype html><img src='/p?あ'>");
+    let html = "<!doctype html><img src='/a?あ'><img src='/b?あ'>";
+    let mut parsed_page = elidex_html_parser::parse_html(html);
     let (dom, document) = (&mut parsed_page.dom, parsed_page.document);
     let encoding = DocumentEncoding::from_label("shift_jis").unwrap();
     dom.world_mut().insert_one(document, encoding).unwrap();
@@ -901,7 +899,27 @@ fn a_retry_keeps_the_encoding_of_its_document() {
     let mut parsed = Parsed::new(document, &bases, &inputs);
     let main = NetworkHandle::mock_with_responses(vec![]);
     let mut driver = Driver::new(main.retirement());
+    let (tx, rx) = crossbeam_channel::unbounded();
+    driver.events = Some(rx);
+    driver.step(dom, &main, &mut parsed, 1);
+    let first = driver.transport.id_for(0);
+    tx.send(FetchEvent::Response(
+        first,
+        Err(elidex_net::broker::FetchFailure::Network(String::new())),
+    ))
+    .unwrap();
     driver.inspect(dom, &main, &mut parsed);
-    let url = parsed.retry(&driver, dom, 0);
-    assert_eq!(url.as_str(), "https://example.test/p?%82%A0");
+    driver.step(dom, &main, &mut parsed, BUDGET);
+    let second = driver.transport.id_for(1);
+    tx.send(FetchEvent::Response(second, image_reply(200)))
+        .unwrap();
+    driver.step(dom, &main, &mut parsed, BUDGET);
+    assert_ne!(driver.transport.id_for(0), first);
+    let sent: Vec<_> = main
+        .drain_recorded_requests()
+        .into_iter()
+        .map(|request| request.url.to_string())
+        .collect();
+    let [a, b] = ["a", "b"].map(|path| format!("https://example.test/{path}?%82%A0"));
+    assert_eq!(sent, [a.clone(), b, a]);
 }

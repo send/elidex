@@ -23,14 +23,14 @@ The population is every production call of the function that gives the API base 
 
 `git grep -nP '^(?!\s*//).*(api_base_url|for_element|parse_with_base|compute_frozen_url)\(' -- crates/shell crates/script/elidex-js/src crates/dom/elidex-dom-api/src ':!*tests*'`
 
-(control: `resolve_url` in `crates/script/elidex-js/src/vm/host/location.rs`).
+(control: `resolve_url_or_syntax_error` in `crates/script/elidex-js/src/vm/host/location.rs`).
 
 ### §1.1 Encoding-parse: they take the environment
 
 | Reader | File | Spec |
 |---|---|---|
 | `Location`: `href`, `assign`, `replace` | `crates/script/elidex-js/src/vm/host/location.rs` | HTML §7.2.4 |
-| `window.open` | the same `resolve_url` | HTML §7.2.2.1 |
+| `window.open` | the same `resolve_url_or_syntax_error` | HTML §7.2.2.1 |
 | push and replace | `crates/script/elidex-js/src/vm/host/history.rs` | HTML §7.2.5, step 5.1 |
 | `EventSource` constructor | `crates/script/elidex-js/src/vm/host/event_source.rs` | HTML §9.2.2 |
 | `Worker` constructor | `crates/script/elidex-js/src/vm/host/worker.rs`, `crates/api/elidex-api-workers/src/validate.rs` | HTML §10.2.6.3 |
@@ -45,7 +45,7 @@ The population is every production call of the function that gives the API base 
 | `href` and the getters of its URL components on `a` and `area` (*reinitialize url*) | `crates/dom/elidex-dom-api/src/element/href_accessor.rs` | HTML §4.6.3, with *set the url* of §4.6.4 |
 | the freeze of a `base`, and its `href` getter | `crates/dom/elidex-dom-api/src/element/document_base.rs`, `crates/dom/elidex-dom-api/src/element/href_accessor.rs` | HTML §4.2.3: with the fallback base URL and *document's character encoding* |
 
-A URL that the loader writes into a log (`display_reference`) is parsed the same way as the fetch that it reports.
+A URL that the loader writes into a log (`display_parsed`) is parsed the same way as the fetch that it reports.
 
 ### §1.2 Parse: they take the base URL, and UTF-8
 
@@ -104,7 +104,7 @@ A URL that the loader writes into a log (`display_reference`) is parsed the same
 | WHATWG HTML §2.4.2 Parsing URLs | 2 | a Document | dom-api readers, loader, shell | ✓ | yes |
 | WHATWG HTML §2.4.2 Parsing URLs | 3 | a settings object of a Window; of a worker | `VmInner::url_environment` (NEW) | ✓ | yes |
 | WHATWG HTML §2.4.2 Parsing URLs | 4, 5 | the base; the parser | base as it is; `UrlEnvironment::parse` (NEW) | ✓ | yes |
-| WHATWG HTML §4.2.3 The base element | set the frozen base URL 2; `href` getter 3 | — | `compute_frozen_url`, `effective_base_url` | ✓ | yes |
+| WHATWG HTML §4.2.3 The base element | set the frozen base URL 2; `href` getter 3 | — | `compute_frozen_url`, `href_environment` | ✓ | yes |
 | WHATWG HTML §13.2.3.2 Determining the character encoding | result | BOM, transport, prescan, default | read only: `ParseResult::encoding` | ✓ | yes |
 | WHATWG DOM §4.5 Interface Document | encoding; `characterSet`, `charset`, `inputEncoding` | name of the encoding | `GetCharacterSet` | ✓ | no |
 | WHATWG DOM §4.4 Interface Node | clone a single node, Document 1 | encoding | `tree_clone.rs` | the encoding only | no |
@@ -117,13 +117,13 @@ A URL that the loader writes into a log (`display_reference`) is parsed the same
 
 ### §3.1 User-input touch audit
 
-The query of every URL that a page writes flows through the method. The bytes come from `encoding_rs`; the parser percent-encodes them. No byte reaches a host, a path or a fragment through the override, and the origin of the result is the same as with UTF-8. The checks on the result (scheme, origin, CSP) run on the parsed URL, as now.
+The query of every URL of a reader in §1.1 flows through the method; those of §1.2 stay with the URL parser and UTF-8. The bytes come from `encoding_rs`; the parser percent-encodes them. No byte reaches a host, a path or a fragment through the override, and the origin of the result is the same as with UTF-8. The checks on the result (scheme, origin, CSP) run on the parsed URL, as now.
 
 ## §4. The code
 
-- `crates/core/elidex-ecs`: `DocumentEncoding` with `from_label` and `name`; `EcsDom::document_encoding(document)` (NEW), which gives UTF-8 without a component; `UrlEnvironment { base: Arc<Url>, encoding }` with `parse`; `EncodingParsedUrl` with a private field and an accessor that gives the `Url`. The crate gets the workspace's `encoding_rs`, which is in the lock file already; it has `url`. They are here because the clone of a node and the image table, both in this crate, use them. The entries of `images.rs` hold an `Arc<UrlEnvironment>`; `bind_parsed_image` takes it.
+- `crates/core/elidex-ecs`: `DocumentEncoding` with `from_label` and `name`; `EcsDom::document_encoding(document)` (NEW), which gives UTF-8 without a component; `UrlEnvironment { base: Url, encoding }` with `parse`; `EncodingParsedUrl` with a private field and an accessor that gives the `Url`. The crate gets the workspace's `encoding_rs`, which is in the lock file already; it has `url`. They are here because the clone of a node and the image table, both in this crate, use them. The entries of `images.rs` hold an `Arc<UrlEnvironment>`; `bind_parsed_image` takes it, and only a new entry copies the reference.
 - `crates/dom/elidex-dom-api`: `url_environment(dom, document, document_url)` (NEW), built on `api_base_url`; `ParserBases::for_element` gives a shared environment. `GetCharacterSet` gives the name of the document's encoding. `characterSet` has a handler there, but the VM binds none of the three names of DOM §4.5: `characterSet`, `charset` and `inputEncoding` are bound to it, beside `compatMode` in `crates/script/elidex-js/src/vm/host/document.rs`.
-- `crates/dom/elidex-script-element`: `ScriptOptions` takes the environment when the element is prepared; `resolve` takes the reference alone. `ScriptEncoding` is a plain value.
+- `crates/dom/elidex-script-element`: `ScriptOptions` takes the environment when the element is prepared; `resolve` takes the reference alone. A script that waits for its response keeps the `ScriptEncoding` and not the environment, so that a long base URL is not kept once for each element. `ScriptEncoding` is a plain value.
 - `crates/api/elidex-api-workers`: `resolve_worker_script_url` takes the parsed URL. Its checks of the scheme and the origin do not change; the errors for an empty string and for a failed parse move to the VM with the parse.
 - `crates/api/elidex-api-xhr`: no change.
 - `crates/script/elidex-js`: `VmInner::url_environment` beside `api_base_url`. Every reader of §1.1 in the VM goes through one function on it, which parses and gives the `EncodingParsedUrl`. The VM only marshals.
@@ -163,7 +163,7 @@ Each is red on the parent commit unless it says *control*.
 | T1 | `UrlEnvironment::parse`: Shift_JIS, windows-1252 with a character it lacks, ISO-2022-JP over several characters, UTF-16 as UTF-8; path and fragment stay UTF-8; `ws:` stays UTF-8. In ISO-2022-JP `/?あ`, a tab and `い` give the same as `/?あい`; so do a newline and a tab in the path; in UTF-8 too (*control*) | `elidex-ecs` |
 | T2 | a clone of a Document keeps the encoding; a Document from `DOMParser` has UTF-8 (*control*) | `elidex-ecs`, VM |
 | T3 | the value of `characterSet` and its two aliases after a load by BOM, by header, by `meta`, by default, and by two `meta` elements, Shift_JIS within the first 1024 bytes and EUC-JP after them (Shift_JIS, the encoding of the decoder). The parent has no such attribute, so the control is a change of the handler back to its constant: each case but the default must fail | shell |
-| T4 | one page, served as bytes in Shift_JIS (`あ` in a query is `%82%A0`) and in EUC-JP (`%A4%A2`; UTF-8 has `%E3%81%82`): the recorded requests of a style sheet, an image, a frame, a script (*control*), before and after a `<base>`. The manifest link makes no request, and only the first one counts: two pages, with the link before and after the `<base>`, and the value of `manifest_url` | shell |
+| T4 | one page, served as bytes in Shift_JIS (`あ` in a query is `%82%A0`) and in EUC-JP (`%A4%A2`; UTF-8 has `%E3%81%82`): the recorded requests of a style sheet, an image and a script (*control*), before and after a `<base>`, and of a frame after it. The manifest link makes no request, and only the first one counts: two pages, with the link before and after the `<base>`, and the value of `manifest_url` | shell |
 | T5 | the same page: a followed link in a tab and in the app mode; a form with `method=post` | shell |
 | T6 | the same page, by script: `location.href`, `pushState`, `window.open`, `EventSource`, `Worker`, XHR, and a script element that a script inserts. *Controls*: `new Worker('')` throws a `TypeError`, a URL that does not parse a `SyntaxError`; `open` with a bad method and a bad URL reports the method | shell |
 | T7 | *control*: `fetch`, `Request` and `register` on the same page ask with UTF-8 | shell |

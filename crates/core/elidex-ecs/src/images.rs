@@ -98,6 +98,27 @@ enum Source {
     Computed(Arc<Url>),
 }
 
+/// A [`Source`] that is looked for in the table. Only a new entry copies it.
+#[derive(Clone, Copy)]
+enum NewSource<'a> {
+    /// The batch, the environment and the written reference.
+    Parsed(&'a Arc<()>, &'a Arc<UrlEnvironment>, &'a str),
+    Computed(&'a Arc<Url>),
+}
+
+impl NewSource<'_> {
+    fn to_source(self) -> Source {
+        match self {
+            Self::Parsed(cohort, environment, reference) => Source::Parsed {
+                cohort: Arc::clone(cohort),
+                environment: Arc::clone(environment),
+                reference: reference.to_owned(),
+            },
+            Self::Computed(url) => Source::Computed(Arc::clone(url)),
+        }
+    }
+}
+
 impl Source {
     /// The batch of a parsed image.
     fn cohort(&self) -> Option<&Arc<()>> {
@@ -159,13 +180,14 @@ impl DocumentImages {
         &mut self,
         document: Entity,
         user: Consumer,
-        source: Source,
+        source: NewSource<'_>,
         url: &Url,
         hash: u64,
     ) -> (ImageRef, bool) {
-        let failed = source
-            .cohort()
-            .and_then(|cohort| self.cohorts.get(&cohort_key(cohort, hash)));
+        let failed = match source {
+            NewSource::Parsed(cohort, ..) => self.cohorts.get(&cohort_key(cohort, hash)),
+            NewSource::Computed(_) => None,
+        };
         if let Some(ids) = failed {
             if let Some(id) = ids
                 .iter()
@@ -192,7 +214,7 @@ impl DocumentImages {
                     hash,
                     generation: Arc::new(()),
                 },
-                source,
+                source: source.to_source(),
                 users: HashSet::new(),
                 state: State::Pending,
             });
@@ -286,7 +308,7 @@ impl EcsDom {
         &mut self,
         document: Entity,
         user: Consumer,
-        source: Source,
+        source: NewSource<'_>,
         url: &Url,
     ) -> (ImageRef, bool) {
         if self.world().get::<&DocumentImages>(document).is_err() {
@@ -323,11 +345,7 @@ impl EcsDom {
             .parse(source)
             .inspect_err(|_| self.release_parsed(entity))?
             .into_url();
-        let parsed = Source::Parsed {
-            cohort: Arc::clone(&batch.cohort),
-            environment: Arc::clone(environment),
-            reference: source.to_owned(),
-        };
+        let parsed = NewSource::Parsed(&batch.cohort, environment, source);
         let (binding, new) = self.bind_image(document, (entity, None), parsed, &url);
         let work = new.then(|| (binding.attempt.clone(), url));
         self.publish_binding(entity, binding);
@@ -497,7 +515,7 @@ impl EcsDom {
     fn fixture_binding(&mut self, user: Consumer, image: &ImageData) -> (ImageRef, bool) {
         let doc = self.fixture_document(user.0);
         let url = Self::fixture_url(image);
-        self.bind_image(doc, user, Source::Computed(Arc::clone(&url)), &url)
+        self.bind_image(doc, user, NewSource::Computed(&url), &url)
     }
 
     fn fixture_url(image: &ImageData) -> Arc<Url> {

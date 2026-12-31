@@ -20,7 +20,7 @@ use elidex_net::{CredentialsMode, NetError, RequestMode};
 #[cfg(test)]
 use elidex_plugin::DomString;
 use elidex_plugin::{CspList, SandboxingFlagSet, SecurityOrigin};
-use elidex_script_element::{response_mime, CrossOrigin, ScriptOptions};
+use elidex_script_element::{response_mime, script_text, CrossOrigin, ScriptOptions};
 use elidex_script_element::{ActiveDocument, ReadyScript, ScriptResult, ScriptSource};
 
 use crate::document_scheme::{document_scheme, DocumentScheme};
@@ -626,7 +626,7 @@ fn resolve_and_fetch_text(
     let (TextDestination::Script(_, origin) | TextDestination::Style(_, _, origin)) = destination;
     let cors_cross_origin = response.is_cors_cross_origin(origin, &request_url, mode);
     if let TextDestination::Script(options, _) = destination {
-        let text = options.decode(&response).ok_or_else(|| {
+        let text = script_text(options.encoding, &response).ok_or_else(|| {
             NetError::new(
                 elidex_net::NetErrorKind::Other,
                 "unusable classic script response",

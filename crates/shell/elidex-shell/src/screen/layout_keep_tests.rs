@@ -494,7 +494,7 @@ const IMAGE_PAGE: &str = "<body><div id=x>ok</div><img id=i>";
 #[test]
 fn an_image_that_arrives_lays_out() {
     let request = |p: &mut PipelineResult| {
-        let base = Arc::new(url::Url::parse("https://a.test/").unwrap());
+        let base = url::Url::parse("https://a.test/").unwrap();
         let encoding = elidex_ecs::DocumentEncoding::default();
         let environment = Arc::new(elidex_ecs::UrlEnvironment::new(base, encoding));
         let batch = elidex_ecs::ParsedImageBatch::new(p.document);

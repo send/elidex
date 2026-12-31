@@ -18,7 +18,6 @@ use elidex_ecs::{
     EncodingParsedUrl, Entity, MutationEvent, NodeKind, UrlEnvironment,
 };
 use elidex_plugin::CspList;
-use std::sync::Arc;
 use url::Url;
 
 use crate::subtree_walk::walk_inclusive;
@@ -60,7 +59,7 @@ fn frozen_url(
 ) -> Url {
     let policies = doc.and_then(|doc| dom.world().get::<&DocumentCspList>(doc).ok());
     let encoding = doc.map_or_else(Default::default, |doc| dom.document_encoding(doc));
-    let environment = UrlEnvironment::new(Arc::new(fallback.clone()), encoding);
+    let environment = UrlEnvironment::new(fallback.clone(), encoding);
     let policies = policies.as_ref().map(|p| &p.0);
     compute_frozen_url(&href.to_scalar(), &environment, policies)
 }
@@ -125,7 +124,7 @@ pub fn api_base_url(dom: &EcsDom, doc: Entity, document_url: &Url) -> Url {
 /// the Document.
 #[must_use]
 pub fn url_environment(dom: &EcsDom, doc: Entity, document_url: &Url) -> UrlEnvironment {
-    let base = Arc::new(api_base_url(dom, doc, document_url));
+    let base = api_base_url(dom, doc, document_url);
     UrlEnvironment::new(base, dom.document_encoding(doc))
 }
 
@@ -531,7 +530,7 @@ mod tests {
     use super::*;
 
     fn environment(base: Url) -> UrlEnvironment {
-        UrlEnvironment::new(Arc::new(base), elidex_ecs::DocumentEncoding::default())
+        UrlEnvironment::new(base, elidex_ecs::DocumentEncoding::default())
     }
 
     #[test]

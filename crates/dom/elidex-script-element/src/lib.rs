@@ -11,7 +11,7 @@ mod execute;
 mod external;
 pub mod loading;
 pub use external::{
-    response_mime, retire_scripts, settle, CrossOrigin, ParserAsync, ScriptOptions,
+    response_mime, retire_scripts, script_text, settle, CrossOrigin, ParserAsync, ScriptOptions,
 };
 mod prepare;
 mod script_type;

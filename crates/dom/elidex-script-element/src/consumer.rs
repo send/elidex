@@ -199,7 +199,7 @@ fn prepare_inserted(
     };
     match script.source {
         crate::ScriptSource::External(src, options) => {
-            crate::external::start(host, document, entity, &src, options, script.schedule);
+            crate::external::start(host, document, entity, &src, &options, script.schedule);
         }
         crate::ScriptSource::Inline(text) => {
             crate::ReadyScript::new(crate::ScriptResult::Inline(text), false)

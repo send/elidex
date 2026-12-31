@@ -5,7 +5,6 @@
 //! takes the base URL alone and gets a [`Url`].
 
 use std::borrow::Cow;
-use std::sync::Arc;
 
 use encoding_rs::{EncoderResult, Encoding, UTF_8};
 use url::Url;
@@ -58,17 +57,17 @@ impl EcsDom {
 }
 
 /// What *encoding-parse a URL* (HTML §2.4.2) takes from the environment: the base URL and
-/// the encoding, read at the same step.
+/// the encoding, read at the same step. The resources of a parsed document share one.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UrlEnvironment {
-    base: Arc<Url>,
+    base: Url,
     encoding: DocumentEncoding,
 }
 
 impl UrlEnvironment {
     /// The environment with this base URL and this encoding.
     #[must_use]
-    pub fn new(base: Arc<Url>, encoding: DocumentEncoding) -> Self {
+    pub fn new(base: Url, encoding: DocumentEncoding) -> Self {
         Self { base, encoding }
     }
 
@@ -160,7 +159,7 @@ mod tests {
     use super::*;
 
     fn parse(label: &str, reference: &str) -> String {
-        let base = Arc::new(Url::parse("https://example.test/dir/page").unwrap());
+        let base = Url::parse("https://example.test/dir/page").unwrap();
         let encoding = DocumentEncoding::from_label(label).unwrap();
         let environment = UrlEnvironment::new(base, encoding);
         environment.parse(reference).unwrap().into_url().into()
@@ -220,10 +219,10 @@ mod tests {
 
     #[test]
     fn an_invalid_reference_is_an_error_in_every_encoding() {
-        let base = Arc::new(Url::parse("https://example.test/").unwrap());
+        let base = Url::parse("https://example.test/").unwrap();
         for label in ["utf-8", "shift_jis"] {
             let encoding = DocumentEncoding::from_label(label).unwrap();
-            let environment = UrlEnvironment::new(Arc::clone(&base), encoding);
+            let environment = UrlEnvironment::new(base.clone(), encoding);
             assert!(environment.parse("https://[/").is_err(), "{label}");
         }
     }

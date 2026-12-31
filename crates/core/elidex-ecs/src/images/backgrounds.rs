@@ -363,7 +363,7 @@ impl EcsDom {
                 attempt
             } else {
                 let (binding, new) =
-                    self.bind_image(document, user, Source::Computed(Arc::clone(&url)), &url);
+                    self.bind_image(document, user, NewSource::Computed(&url), &url);
                 changes.repaint |= binding.dimensions.is_some();
                 if new {
                     changes.pending.push((binding.attempt.clone(), url.clone()));

@@ -31,7 +31,6 @@
 #![cfg(feature = "engine")]
 
 use std::collections::VecDeque;
-use std::sync::Arc;
 
 use elidex_ecs::{DocumentEncoding, EncodingParsedUrl, UrlEnvironment};
 use elidex_script_session::{HistoryAction, NavigationRequest, NavigationType, WindowOpenIntent};
@@ -397,7 +396,7 @@ impl super::super::VmInner {
             Some((dom, document)) => {
                 elidex_dom_api::url_environment(dom, document, &self.navigation.current_url)
             }
-            None => UrlEnvironment::new(Arc::new(self.api_base_url()), DocumentEncoding::default()),
+            None => UrlEnvironment::new(self.api_base_url(), DocumentEncoding::default()),
         }
     }
 

@@ -18,8 +18,6 @@
 //! `document.URL` populate; in this PR the base URL is the
 //! `"about:blank"` placeholder.
 
-use std::sync::Arc;
-
 use elidex_ecs::{Attributes, EcsDom, EncodingParsedUrl, Entity, UrlEnvironment};
 use elidex_plugin::JsValue;
 use url::Url;
@@ -55,7 +53,7 @@ fn href_environment(dom: &EcsDom, entity: Entity) -> UrlEnvironment {
         None => elidex_ecs::about_blank_url(),
     };
     let encoding = document.map_or_else(Default::default, |doc| dom.document_encoding(doc));
-    UrlEnvironment::new(Arc::new(base), encoding)
+    UrlEnvironment::new(base, encoding)
 }
 
 /// Read the `href` content attribute, resolve against the effective

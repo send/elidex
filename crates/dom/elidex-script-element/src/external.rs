@@ -125,25 +125,27 @@ impl ScriptOptions {
             ..elidex_net::make_get_request(url.into_url())
         }
     }
-
-    /// HTML §8.1.4.2 fetch a classic script, steps 5.2–5.5.
-    #[must_use]
-    pub fn decode(&self, response: &elidex_net::Response) -> Option<String> {
-        let mime = response_mime(&response.headers);
-        if !(200..=299).contains(&response.status) || blocked_script(response, mime.as_ref()) {
-            return None;
-        }
-        let charset = mime.as_ref().and_then(|m| m.parameter("charset"));
-        Some(self.encoding.decode(&response.body, charset))
-    }
 }
 
-/// The pending result belongs to the element, even after removal from the tree.
+/// HTML §8.1.4.2 fetch a classic script, steps 5.2–5.5: the text of the response, whose
+/// body falls back to `encoding`.
+#[must_use]
+pub fn script_text(encoding: ScriptEncoding, response: &elidex_net::Response) -> Option<String> {
+    let mime = response_mime(&response.headers);
+    if !(200..=299).contains(&response.status) || blocked_script(response, mime.as_ref()) {
+        return None;
+    }
+    let charset = mime.as_ref().and_then(|m| m.parameter("charset"));
+    Some(encoding.decode(&response.body, charset))
+}
+
+/// The pending result belongs to the element, even after removal from the tree. It keeps
+/// what the response is read with, not the base URL that the reference was parsed on.
 struct Pending {
     origin: elidex_plugin::SecurityOrigin,
     url: Url,
     mode: elidex_net::RequestMode,
-    options: Box<ScriptOptions>,
+    encoding: ScriptEncoding,
 }
 
 pub(crate) fn start(
@@ -151,7 +153,7 @@ pub(crate) fn start(
     document: Entity,
     entity: Entity,
     src: &DomString,
-    options: Box<ScriptOptions>,
+    options: &ScriptOptions,
     schedule: crate::ScriptSchedule,
 ) {
     if src.is_empty() {
@@ -170,7 +172,7 @@ fn submit(
     document: Entity,
     entity: Entity,
     url: EncodingParsedUrl,
-    options: Box<ScriptOptions>,
+    options: &ScriptOptions,
     schedule: crate::ScriptSchedule,
 ) {
     let origin = host.script_origin();
@@ -179,7 +181,7 @@ fn submit(
         origin,
         url: request.url.clone(),
         mode: request.mode,
-        options,
+        encoding: options.encoding,
     };
     let dom = host.dom();
     if dom.world_mut().insert_one(entity, pending).is_err() {
@@ -222,7 +224,7 @@ pub fn settle(
         .is_ok_and(|lists| lists.as_soon_as_possible.contains(&entity));
     let (result, muted_errors) = result
         .and_then(|response| {
-            let text = pending.options.decode(&response)?;
+            let text = script_text(pending.encoding, &response)?;
             Some((
                 crate::ScriptResult::External(text.into()),
                 response.is_cors_cross_origin(&pending.origin, &pending.url, pending.mode),
@@ -291,7 +293,7 @@ pub(crate) fn parser_step(
                 document,
                 entity,
                 url,
-                options,
+                &options,
                 crate::ScriptSchedule::AsSoonAsPossible,
             );
         }
