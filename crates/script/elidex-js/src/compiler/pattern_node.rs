@@ -205,9 +205,6 @@ fn open_object_literal<'a>(
         let (key, Some(value)) = (&property.key, property.value) else {
             return Err(invalid_target());
         };
-        if matches!(key, PropertyKey::PrivateIdentifier(_)) {
-            return Err(invalid_target());
-        }
         properties.push((key, PatternNode::Assign(value)));
     }
     Ok(Opened::Object { properties, rest })

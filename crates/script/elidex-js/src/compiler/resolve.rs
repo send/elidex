@@ -550,7 +550,7 @@ mod tests {
             "(class { #x; });",
             "let y; (class { #x = y; static #z = 1; static #w; m() { return this.#x; } });",
             "(class C { #x = 1; static has(o) { return #x in o; } });",
-            "(class { #x; m() { this.#x++; this.#x += 1; delete this.#x; return () => this.#x; } });",
+            "(class { #x; m() { this.#x++; this.#x += 1; return () => this.#x; } });",
             "(class { #m() {} f(o) { return () => o.#m(); } });",
             "(class { get #g() { return 1 } f() { return this.#g; } });",
             "(class { get #a() { return 1 } set #a(v) {} f() { return this.#a; } });",

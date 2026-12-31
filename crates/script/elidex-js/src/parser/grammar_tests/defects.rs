@@ -27,14 +27,9 @@ pub(super) const KNOWN_DEFECTS: &[Defect] = &[
     (Script, "class C { async a }", Accepted),
     (Script, "class C { *a }", Accepted),
     (Script, "class C { async *a = 1 }", Accepted),
-    // `delete` of a name or private member, and `#a` as a property key are not rejected
-    (Script, "x = {#a: 1}", Accepted),
-    (Script, "x = {#a(){}}", Accepted),
+    // `delete` of a name in parentheses is not rejected (`#11-vm-legacy-delete-identifier`)
     (Script, "delete (a)", Accepted),
     (Script, "delete ((a))", Accepted),
-    (Script, "class C { #x; m(){ delete this.#x } }", Accepted),
-    (Script, "class C { #x; m(){ delete (this.#x) } }", Accepted),
-    (Script, "class C { #x; m(a){ delete a?.#x } }", Accepted),
     // an escaped contextual keyword is accepted
     (Script, "x = { g\\u0065t a(){} }", Accepted),
     (Script, "x = { s\\u0065t a(v){} }", Accepted),

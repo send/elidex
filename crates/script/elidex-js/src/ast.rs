@@ -469,7 +469,6 @@ pub enum PropertyKey {
     Identifier(Atom),
     Literal(Literal),
     Computed(NodeId<Expr>),
-    PrivateIdentifier(Atom),
 }
 
 #[derive(Debug, Clone)]

@@ -267,6 +267,7 @@ impl Parser<'_> {
                         "Cannot delete an unqualified identifier in strict mode".into(),
                     );
                 }
+                self.check_private_delete(arg);
                 let end = self.exprs.get(arg).span;
                 self.exprs.alloc(Expr {
                     kind: ExprKind::Unary {
@@ -608,6 +609,29 @@ impl Parser<'_> {
                 ExprKind::Paren(inner) => current = *inner,
                 _ => return,
             }
+        }
+    }
+
+    /// ECMA-262 §13.5.1.1: `delete` of a private member, also in parentheses.
+    fn check_private_delete(&mut self, id: NodeId<Expr>) {
+        let mut current = id;
+        while let ExprKind::Paren(inner) = self.exprs.get(current).kind {
+            current = inner;
+        }
+        let property = match &self.exprs.get(current).kind {
+            ExprKind::Member { property, .. } => Some(property),
+            ExprKind::OptionalChain { chain, .. } => match chain.last() {
+                Some(OptionalChainPart::Member { property, .. }) => Some(property),
+                _ => None,
+            },
+            _ => None,
+        };
+        if matches!(property, Some(MemberProp::PrivateIdentifier(_))) {
+            self.error_at(
+                JsParseErrorKind::StrictModeViolation,
+                "Cannot delete a private member".into(),
+                self.exprs.get(id).span,
+            );
         }
     }
 
