@@ -9,8 +9,10 @@
 //! fast paths) was further split out into [`super::ops_element`]
 //! during the 1000-line cleanup tranche 2.
 
-use super::coerce::{find_inherited_property, FoundProperty, InheritedProperty, PropertyResult};
 use super::ic::{ICHolder, LayoutId, PropertyIC};
+use super::property_lookup::{
+    find_inherited_property, FoundProperty, InheritedProperty, PropertyResult,
+};
 use super::value::{
     FuncId, JsValue, ObjectId, ObjectKind, PropertyKey, PropertyValue, StringId, VmError,
 };
@@ -79,7 +81,7 @@ pub(super) fn walk_property<V: std::ops::Deref<Target = VmInner>, E>(
     mut host: impl FnMut(&mut V, ObjectId) -> Result<Option<JsValue>, E>,
 ) -> Result<Option<FoundProperty>, E> {
     let mut current = Some(id);
-    for hops in 0..super::coerce::PROTO_CHAIN_LIMIT {
+    for hops in 0..super::property_lookup::PROTO_CHAIN_LIMIT {
         let Some(holder) = current else { break };
         let Some(obj) = vm.objects[holder.0 as usize].as_ref() else {
             break;
@@ -162,7 +164,7 @@ impl VmInner {
             walk_property(self, id, key, |vm, holder| virtual_name(vm, holder, key))
         }
         #[cfg(not(feature = "engine"))]
-        Ok(super::coerce::locate_property(self, id, key))
+        Ok(super::property_lookup::locate_property(self, id, key))
     }
 
     // §10.4.3 String exotic objects expose non-writable, non-configurable indices.

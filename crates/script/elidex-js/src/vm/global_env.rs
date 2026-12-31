@@ -15,7 +15,7 @@
 
 use hashbrown::HashMap;
 
-use super::coerce::{self, FoundProperty};
+use super::property_lookup::{self, FoundProperty};
 use super::shape::PropertyAttrs;
 use super::value::{
     FuncId, JsValue, ObjectId, Property, PropertyKey, PropertyValue, StringId, VmError,
@@ -220,7 +220,7 @@ impl VmInner {
     /// The property of the object record that `name` refers to, own or
     /// inherited.
     pub(super) fn locate_in_object_record(&self, name: StringId) -> Option<FoundProperty> {
-        coerce::locate_property(self, self.global_object, PropertyKey::String(name))
+        property_lookup::locate_property(self, self.global_object, PropertyKey::String(name))
     }
 
     /// GetBindingValue of the declarative record.
@@ -535,7 +535,7 @@ impl VmInner {
     #[inline(never)]
     fn find_global_binding(&mut self, name: StringId) -> Result<Option<JsValue>, VmError> {
         let global = self.global_object;
-        match coerce::locate_property(self, global, PropertyKey::String(name))
+        match property_lookup::locate_property(self, global, PropertyKey::String(name))
             .map(|found| found.result)
         {
             Some(found) => self

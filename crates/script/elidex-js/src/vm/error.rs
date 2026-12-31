@@ -312,7 +312,11 @@ impl VmInner {
     /// object-valued property, or an absent one.  Calls no getter and no
     /// `toString`. Only primitives reach the formatter.
     fn data_property_text(&mut self, id: ObjectId, key: StringId) -> Option<String> {
-        match coerce::data_without_getters_or_host(self, id, PropertyKey::String(key))? {
+        match super::property_lookup::data_without_getters_or_host(
+            self,
+            id,
+            PropertyKey::String(key),
+        )? {
             JsValue::Empty | JsValue::Undefined | JsValue::Object(_) => None,
             primitive => {
                 let id = coerce::to_display_string(self, primitive);

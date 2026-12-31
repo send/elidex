@@ -182,7 +182,7 @@ fn walk(
     key: Option<PropertyKey>,
     mut host: impl FnMut(&mut VmInner, ObjectId) -> Result<Option<Property>, VmError>,
 ) -> Result<Lookup, VmError> {
-    for _ in 0..super::coerce::PROTO_CHAIN_LIMIT {
+    for _ in 0..super::property_lookup::PROTO_CHAIN_LIMIT {
         let Some(id) = current else { break };
         // HTML §7.2.3. Restricted windows expose no indexed keys.
         #[cfg(feature = "engine")]
@@ -206,7 +206,7 @@ fn walk(
         current = vm.get_object(id).prototype;
     }
     if current.is_some() {
-        return Err(super::coerce::prototype_chain_too_deep());
+        return Err(super::property_lookup::prototype_chain_too_deep());
     }
     Ok(Lookup::Missing)
 }

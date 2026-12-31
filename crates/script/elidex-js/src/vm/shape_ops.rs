@@ -9,7 +9,7 @@ mod compiled;
 use std::collections::HashMap;
 
 use super::value::{self, JsValue, NativeContext, Object, ObjectId, ObjectKind, StringId, VmError};
-use super::{coerce, shape, VmInner};
+use super::{shape, VmInner};
 use value::NativeFunction;
 
 impl VmInner {
@@ -899,8 +899,10 @@ impl VmInner {
     ) -> Result<JsValue, VmError> {
         let result = self.lookup_property(obj_id, key)?;
         match result {
-            Some(coerce::PropertyResult::Data(v)) => Ok(v),
-            Some(coerce::PropertyResult::Getter(g)) => self.call_getter(g, JsValue::Object(obj_id)),
+            Some(super::property_lookup::PropertyResult::Data(v)) => Ok(v),
+            Some(super::property_lookup::PropertyResult::Getter(g)) => {
+                self.call_getter(g, JsValue::Object(obj_id))
+            }
             None => Ok(JsValue::Undefined),
         }
     }

@@ -91,6 +91,7 @@ mod ops_element;
 mod ops_property;
 pub mod pools;
 mod private_elements;
+mod property_lookup;
 mod regexp_compile;
 pub(crate) mod resource_limit;
 mod script_table;

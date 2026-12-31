@@ -178,7 +178,7 @@ pub(in crate::vm) fn supports_uninterned_name(
     name: &str,
 ) -> Result<bool, VmError> {
     let mut current = Some(id);
-    for _ in 0..super::super::coerce::PROTO_CHAIN_LIMIT {
+    for _ in 0..super::super::property_lookup::PROTO_CHAIN_LIMIT {
         let Some(holder) = current else { break };
         // A canonical numeric key stops at a typed array (§10.4.5.5).
         if matches!(vm.get_object(holder).kind, ObjectKind::TypedArray { .. }) {
