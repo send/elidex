@@ -127,7 +127,8 @@ impl std::fmt::Display for CompileError {
 
 impl std::error::Error for CompileError {}
 
-/// Compile a parsed program into bytecode.
+/// Compile a parsed script into bytecode. A module is compiled by
+/// [`compile_module`], not by this function.
 ///
 /// # Arguments
 /// * `program` — The parsed AST (from [`parse_script_with`](crate::parse_script_with))

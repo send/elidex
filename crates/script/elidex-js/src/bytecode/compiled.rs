@@ -7,10 +7,11 @@ use crate::vm::value::StringId;
 
 use super::source_map::SourceMap;
 
-/// A compiled script or module — the top-level compilation unit.
+/// A compiled script — the top-level compilation unit of one. A module
+/// compiles to a [`CompiledModule`](super::module::CompiledModule).
 #[derive(Debug)]
 pub struct CompiledScript {
-    /// The top-level function (script body or module body).
+    /// The top-level function (the script body).
     pub top_level: CompiledFunction,
     /// Original source text. A VM that registers the code keeps it for
     /// `Function.prototype.toString`, shared by all the script's functions.
