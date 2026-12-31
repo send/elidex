@@ -936,8 +936,8 @@ fn direct_children_require_exact_html_names() {
     );
     assert!(dom.append_child(tr, foreign));
     assert_eq!(coll.length(&dom), 0);
-    let cell = dom.create_element_ownerless_fixture("td", Attributes::default());
-    assert!(dom.append_child(tr, cell));
+    let html_cell = dom.create_element_ownerless_fixture("td", Attributes::default());
+    assert!(dom.append_child(tr, html_cell));
     assert_eq!(coll.length(&dom), 1);
 }
 
