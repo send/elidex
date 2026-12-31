@@ -1,9 +1,15 @@
 use super::*;
+use elidex_ecs::DocumentEncoding;
 use std::fmt::Write;
 use std::time::Duration;
 
 fn page() -> Url {
     Url::parse("https://example.test/page/").unwrap()
+}
+
+/// The environment of a page at [`page`] in UTF-8.
+fn page_environment() -> Arc<UrlEnvironment> {
+    Arc::new(UrlEnvironment::new(page(), DocumentEncoding::default()))
 }
 
 /// The bases of a page at [`page`] without a `<base>`.
@@ -66,7 +72,7 @@ fn test_driver(dom: &mut EcsDom, names: &[&str]) -> Driver {
     let batch = ParsedImageBatch::new(document);
     for (representative, input) in inputs.iter().enumerate() {
         let (attempt, _) = dom
-            .bind_parsed_image(&batch, input.entity, &Arc::new(page()), &input.src)
+            .bind_parsed_image(&batch, input.entity, &page_environment(), &input.src)
             .unwrap()
             .unwrap();
         driver.rows.push(Row {
@@ -737,7 +743,12 @@ fn retired_document_does_not_return_a_pending_attempt() {
     ));
     let batch = ParsedImageBatch::new(document);
     assert!(dom
-        .bind_parsed_image(&batch, inputs[0].entity, &Arc::new(page()), &inputs[0].src)
+        .bind_parsed_image(
+            &batch,
+            inputs[0].entity,
+            &page_environment(),
+            &inputs[0].src
+        )
         .unwrap()
         .is_some());
     process.shutdown();
@@ -872,4 +883,43 @@ fn a_retry_keeps_the_base_of_its_row() {
         let url = parsed.retry(&driver, dom, row);
         assert_eq!(url, page().join(expected).unwrap());
     }
+}
+
+/// A request that was refused is sent again with the URL in the encoding of the document.
+#[test]
+fn a_retry_keeps_the_encoding_of_its_document() {
+    let _serial = cpu::serial();
+    let html = "<!doctype html><img src='/a?あ'><img src='/b?あ'>";
+    let mut parsed_page = elidex_html_parser::parse_html(html);
+    let (dom, document) = (&mut parsed_page.dom, parsed_page.document);
+    let encoding = DocumentEncoding::from_label("shift_jis").unwrap();
+    dom.world_mut().insert_one(document, encoding).unwrap();
+    let bases = ParserBases::new(dom, document, &page());
+    let inputs = extract_image_sources(dom, document);
+    let mut parsed = Parsed::new(document, &bases, &inputs);
+    let main = NetworkHandle::mock_with_responses(vec![]);
+    let mut driver = Driver::new(main.retirement());
+    let (tx, rx) = crossbeam_channel::unbounded();
+    driver.events = Some(rx);
+    driver.step(dom, &main, &mut parsed, 1);
+    let first = driver.transport.id_for(0);
+    tx.send(FetchEvent::Response(
+        first,
+        Err(elidex_net::broker::FetchFailure::Network(String::new())),
+    ))
+    .unwrap();
+    driver.inspect(dom, &main, &mut parsed);
+    driver.step(dom, &main, &mut parsed, BUDGET);
+    let second = driver.transport.id_for(1);
+    tx.send(FetchEvent::Response(second, image_reply(200)))
+        .unwrap();
+    driver.step(dom, &main, &mut parsed, BUDGET);
+    assert_ne!(driver.transport.id_for(0), first);
+    let sent: Vec<_> = main
+        .drain_recorded_requests()
+        .into_iter()
+        .map(|request| request.url.to_string())
+        .collect();
+    let [a, b] = ["a", "b"].map(|path| format!("https://example.test/{path}?%82%A0"));
+    assert_eq!(sent, [a.clone(), b, a]);
 }

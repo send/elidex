@@ -136,7 +136,7 @@ const PINNED_TEMPLATE: &str = "\
     getElementsByName,createElement,createTextNode,createComment,createDocumentFragment,\
     hasFocus,getSelection,importNode,adoptNode,createRange,createTreeWalker,createNodeIterator,\
     documentElement,head,body,firstElementChild,lastElementChild,children,childElementCount,\
-    URL,documentURI,baseURI,readyState,compatMode,defaultView,doctype,currentScript,referrer,forms,images,\
+    URL,documentURI,baseURI,readyState,compatMode,characterSet,charset,inputEncoding,defaultView,doctype,currentScript,referrer,forms,images,\
     links,activeElement,hidden,visibilityState,styleSheets,title,@COOKIE@prepend,append,\
     replaceChildren,onabort,onauxclick,onbeforeinput,onbeforematch,onbeforetoggle,onblur,\
     oncancel,oncanplay,oncanplaythrough,onchange,onclick,onclose,oncontextlost,oncontextmenu,\

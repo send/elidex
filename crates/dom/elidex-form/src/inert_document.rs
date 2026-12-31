@@ -210,7 +210,7 @@ pub fn parse_into_inert_document(
     // for `DocumentBaseUrl` only — it is NOT stored as this document's URL fact.
     // This document has no `AboutBaseUrl`, so `fallback_base_url` is
     // `about:blank` for it, and that is what the other readers of the fallback
-    // take: the `<base>.href` IDL getter (`href_accessor::effective_base_url`)
+    // take: the `<base>.href` IDL getter (`href_accessor::href_environment`)
     // and any POST-return `<base>` insert/remove/attribute reconcile (the live
     // `BaseUrlMaintainer` arms). So §8.5.1 step 3 ("the new Document's URL is
     // the caller's") is applied to `baseURI` but only PARTIALLY to those derived
@@ -444,10 +444,16 @@ mod tests {
         dom.set_attribute(scripts["unknown"], "type", "");
         for (id, script) in scripts {
             assert!(dom.append_child(page, script));
+            let about_blank = elidex_ecs::about_blank_url();
+            let environment = elidex_dom_api::url_environment(&dom, page, &about_blank);
+            let active = elidex_script_element::ActiveDocument {
+                document: page,
+                environment: std::sync::Arc::new(environment),
+            };
             let prepared = elidex_script_element::prepare(
                 &mut dom,
                 script,
-                Some(page),
+                Some(active),
                 elidex_plugin::SandboxingFlagSet::unsandboxed(),
             );
             assert_eq!(prepared.is_some(), id != "full", "{id}");

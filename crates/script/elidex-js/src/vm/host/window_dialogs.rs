@@ -206,11 +206,9 @@ pub(super) fn native_window_open(
     let url_record = if url_input.is_empty() {
         None
     } else {
-        Some(super::location::resolve_url_or_syntax_error(
-            ctx,
-            &url_input,
-            "execute 'open' on 'Window'",
-        )?)
+        let context = "execute 'open' on 'Window'";
+        let url = super::location::resolve_url_or_syntax_error(ctx, &url_input, context)?;
+        Some(url.into_url())
     };
 
     // The target dispatch + sandbox gates (HTML §7.3.1.7 / §7.4.2.4) and the
