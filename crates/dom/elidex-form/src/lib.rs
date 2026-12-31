@@ -29,6 +29,7 @@ mod submit;
 #[cfg(test)]
 pub(crate) mod test_support;
 mod user_edit;
+mod validation;
 mod value_mode;
 
 // --- Re-export the elidex-form-core leaf crate (Slice 0a carve) ---
@@ -39,13 +40,13 @@ pub use elidex_form_core::util;
 pub use elidex_form_core::{
     apply_step, button_type_keyword, checked_radio_group_members, clipboard_copy, clipboard_cut,
     clipboard_paste, delete_selection, extend_selection, find_radio_group_scoped,
-    first_legend_child, form_control_key_input_action, has_datalist_ancestor, is_checked,
-    is_constraint_validation_candidate, is_effectively_disabled, is_fieldset_disabled,
-    is_indeterminate, is_submit_button, parse_nonnegative_integer, parse_positive_with_fallback,
-    reflected_nonnegative, resolve_form_owner, resolve_input_list, sanitize_for_type_change,
-    select_all, validate_control, BoxTree, FormControlKind, FormControlState, KeyAction,
-    SelectionDirection, SetRangeTextError, StepError, ValidityState, ValueMode, ValueSetAction,
-    MAX_PATTERN_LENGTH,
+    first_legend_child, form_control_key_input_action, form_owned_controls, has_datalist_ancestor,
+    is_checked, is_constraint_validation_candidate, is_effectively_disabled, is_fieldset_disabled,
+    is_indeterminate, is_resettable, is_submit_button, parse_nonnegative_integer,
+    parse_positive_with_fallback, reflected_nonnegative, resolve_form_owner, resolve_input_list,
+    sanitize_for_type_change, select_all, validate_control, BoxTree, FormControlKind,
+    FormControlState, KeyAction, SelectionDirection, SetRangeTextError, StepError, ValidityState,
+    ValueMode, ValueSetAction, MAX_PATTERN_LENGTH,
 };
 
 pub use elidex_form_core::{
@@ -77,3 +78,4 @@ pub use submit::{
     is_form_owner, read_form_attrs, reset_form, FormAttrs, FormDataEntry, FormSubmission,
 };
 pub use user_edit::{apply_user_edit, UserEdit};
+pub use validation::static_validation_failures;

@@ -5,7 +5,8 @@
 //! crate), plus the pure derivation closure that reads that state:
 //! constraint validation ([`validate_control`] / [`ValidityState`]), the
 //! label association ([`find_label_target`]), the fieldset disabled-ancestry predicate ([`is_fieldset_disabled`]), the
-//! form owner ([`resolve_form_owner`]) and the radio button group
+//! form owner ([`resolve_form_owner`]), the controls that a form owns
+//! ([`form_owned_controls`]) and the radio button group
 //! ([`find_radio_group_scoped`]), value
 //! sanitization, the step-grid + datetime primitives, the `value` IDL
 //! value-mode cluster ([`ValueMode`] / [`ValueSetAction`]), and the
@@ -49,7 +50,7 @@ pub use checkedness::{
 };
 pub use clipboard::{clipboard_copy, clipboard_cut, clipboard_paste};
 pub use fieldset::{first_legend_child, is_effectively_disabled, is_fieldset_disabled};
-pub use form_owner::{legend_form_owner, resolve_form_owner};
+pub use form_owner::{form_owned_controls, is_resettable, legend_form_owner, resolve_form_owner};
 pub use input::{
     apply_step, form_control_key_input_action, has_datalist_ancestor, resolve_input_list,
     sanitize_for_type_change, KeyAction, StepError,
@@ -76,7 +77,9 @@ pub use selectedness::{
     set_selected_index, settle_created_selects, update_nearest_selects,
 };
 pub use selection::{delete_selection, extend_selection, select_all, SetRangeTextError};
-pub use validation::{is_constraint_validation_candidate, validate_control, ValidityState};
+pub use validation::{
+    is_constraint_validation_candidate, validate_control, validate_group_member, ValidityState,
+};
 pub use value_mode::{ValueMode, ValueSetAction};
 
 // `compile_pattern_regex` is crate-internal (callers: `update_pattern` /
@@ -424,8 +427,6 @@ pub struct FormControlState {
     pub maxlength: Option<usize>,
     /// Pattern constraint (`pattern` attribute, regex string).
     pub pattern: Option<String>,
-    /// The `form` attribute value (associates control with a form by ID).
-    pub form_owner: Option<DomString>,
     /// Whether the control has the `autofocus` attribute.
     pub autofocus: bool,
     /// Horizontal scroll offset for text controls (pixels).
@@ -504,7 +505,6 @@ impl Default for FormControlState {
             minlength: None,
             maxlength: None,
             pattern: None,
-            form_owner: None,
             autofocus: false,
             scroll_offset_x: 0.0,
             multiple: false,
@@ -884,7 +884,6 @@ impl FormControlState {
             maxlength: parse_nonnegative_integer(integer_input(attrs, "maxlength").as_deref()),
             cached_pattern_regex: pattern.as_deref().map(compile_pattern_regex),
             pattern,
-            form_owner: attrs.get("form").cloned(),
             autofocus: attrs.contains("autofocus"),
             autocomplete: attrs
                 .get("autocomplete")
@@ -925,7 +924,6 @@ impl FormControlState {
             value: attrs.get("value").cloned().unwrap_or_default(),
             disabled,
             name: attrs.get("name").cloned().unwrap_or_default(),
-            form_owner: attrs.get("form").cloned(),
             autofocus: attrs.contains("autofocus"),
             ..Self::default()
         }

@@ -273,11 +273,6 @@ fn handle_attribute_change(
         // HTML §4.10.19.1 "Naming form controls: the `name` attribute".
         "name" => fcs.name = new_value.cloned().unwrap_or_default(),
 
-        // HTML §4.10.18.3 "Association of controls and forms". An empty
-        // attribute is stored too: it names no form, while without the
-        // attribute the nearest ancestor form is the owner.
-        "form" => fcs.form_owner = new_value.cloned(),
-
         // Boolean attributes (HTML §2.3.2 — presence ⇒ true).
         // HTML §4.10.19.5 disabled / §4.10.5.3.4 required /
         // §4.10.5.3.3 readonly / §6.6.7 autofocus /

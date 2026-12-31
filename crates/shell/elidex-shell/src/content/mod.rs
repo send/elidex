@@ -766,6 +766,8 @@ mod frame_render_timing_tests;
 #[cfg(test)]
 mod event_order_tests;
 #[cfg(test)]
+mod form_entries_tests;
+#[cfg(test)]
 mod key_scroll_tests;
 #[cfg(test)]
 mod loading_navigation_tests;

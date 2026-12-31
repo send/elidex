@@ -139,6 +139,7 @@ mod tests_foreign_prototypes;
 mod tests_form_barred_controls;
 mod tests_form_control_reconciliation;
 mod tests_form_data;
+mod tests_form_owned_controls;
 mod tests_form_submit;
 mod tests_frame_completion_disentanglement;
 mod tests_frame_receiver_gc;

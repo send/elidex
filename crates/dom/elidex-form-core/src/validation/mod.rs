@@ -7,7 +7,7 @@ use elidex_ecs::{EcsDom, ElementNameQuery, Entity};
 use crate::input::{
     allowed_value_step, convert_value_to_number, is_step_aligned, maximum, minimum, step_base,
 };
-use crate::radio_group::is_radio_missing;
+use crate::radio_group::{group_is_checked, is_radio_missing};
 use crate::{FormControlKind, FormControlState};
 
 /// HTML §4.10.21.1 makes submittable elements candidates unless barred.
@@ -129,6 +129,18 @@ impl ValidityState {
 /// Validate a form control and return its validity state.
 #[must_use]
 pub fn validate_control(state: &FormControlState, entity: Entity, dom: &EcsDom) -> ValidityState {
+    validate_group_member(state, entity, dom, || group_is_checked(dom, entity, state))
+}
+
+/// [`validate_control`] for a caller that knows the radio button groups. For a radio
+/// button `group_is_checked` tells whether another member of its group is checked.
+#[must_use]
+pub fn validate_group_member(
+    state: &FormControlState,
+    entity: Entity,
+    dom: &EcsDom,
+    group_is_checked: impl FnOnce() -> bool,
+) -> ValidityState {
     let mut validity = ValidityState::default();
 
     // Check kind-specific constraints before the shared custom error check.
@@ -176,7 +188,7 @@ pub fn validate_control(state: &FormControlState, entity: Entity, dom: &EcsDom) 
         // HTML §4.10.5.1.15.
         FormControlKind::Checkbox => validity.value_missing = state.required && !state.checked,
         FormControlKind::Radio => {
-            validity.value_missing = is_radio_missing(dom, entity, state);
+            validity.value_missing = is_radio_missing(state, group_is_checked);
         }
         FormControlKind::Range => {
             // Range writes attempt to correct underflow, overflow and step
