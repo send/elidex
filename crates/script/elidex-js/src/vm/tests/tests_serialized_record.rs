@@ -287,9 +287,11 @@ fn a_platform_object_whose_fields_are_not_its_interfaces_is_refused() {
     }
     let mut reordered = file(time(1.0));
     reordered.swap(2, 3);
+    let mut without_time = file(time(1.0));
+    without_time.pop();
     for (interface, fields) in [
         ("File", vec![("bytes", bytes()), ("type", word())]),
-        ("File", file(time(1.0))[..3].to_vec()),
+        ("File", without_time),
         ("File", reordered),
         ("File", file(word())),
         ("File", file(time(0.5))),
