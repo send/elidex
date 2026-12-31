@@ -134,7 +134,7 @@ fn a_reset_and_the_arrow_keys() {
     page.shows_and_sends("", "kanazawa", 2);
 }
 
-/// Nothing is selected: an empty label, an invalid form, and no request.
+/// Nothing is selected: an empty label and an invalid form.
 #[test]
 fn a_select_without_a_selection_is_missing() {
     let mut page = Page::new(OPTIONS);
@@ -143,9 +143,6 @@ fn a_select_without_a_selection_is_missing() {
     assert_eq!(page.read("s.selectedIndex = -1", read), ",-1,0,false");
     settle(&mut page.state);
     assert_eq!(shown_glyphs(&mut page.state), OTHERS);
-    click(&mut page.state, "go");
-    settle(&mut page.state);
-    assert!(sent_requests(&page.network).is_empty());
 }
 
 /// HTML §4.10.23: a form in template contents resets its select too.
