@@ -7,8 +7,9 @@ What a page gets: on a page in Shift_JIS, EUC-JP, windows-1252 or another legacy
 ## §0. The change
 
 1. The encoding of a Document (DOM §4.5) is one component on the Document, `DocumentEncoding` (NEW), in `elidex-ecs`. It holds the encoding itself. A Document without it has UTF-8, the default of DOM §4.5.
-2. The query rule of the URL parser (URL §4.4, query state, with URL §1.3 *percent-encode after encoding*) is one method, `DocumentEncoding::parse_url` (NEW). The external classic scripts have this rule for themselves today (`encode_query` in `crates/dom/elidex-script-element/src/external.rs`); it moves, and they call the method.
-3. A reader that *encoding-parses* takes one value, `UrlEnvironment` (NEW): the base URL and the encoding, read at the same step. A reader that only *parses* takes the base URL, as before.
+2. The query rule of the URL parser (URL §4.4, query state, with URL §1.3 *percent-encode after encoding*) is one method, `UrlEnvironment::parse` (NEW), and every reader of §1.1 goes through it. The external classic scripts have this rule for themselves today (`encode_query` in `crates/dom/elidex-script-element/src/external.rs`); it moves, and they call the method.
+3. A reader that *encoding-parses* takes one value, `UrlEnvironment` (NEW): the base URL and the encoding, read at the same step. Its method gives the result as a type of its own, `EncodingParsedUrl` (NEW), which nothing else can make. A reader that only *parses* takes the base URL and gives a `Url`, as before.
+4. The old inputs go in the same PR (§4.1), so that no reader keeps a second way to a base or an encoding.
 
 Not taken:
 
@@ -63,7 +64,8 @@ A URL that the loader writes into a log (`display_reference`) is parsed the same
 
 - The encoding of a **form's entries** (HTML §4.10.22.5, *selecting a form submission encoding*, `accept-charset`, the `_charset_` entry): `#11-form-entry-hidden-charset`. It reads the component that this PR adds.
 - The `[ReflectURL]` getters (`img.src` and others): `#11-url-reflecting-attribute-getters-unresolved`, after c2. They take the same environment.
-- HTML §13.2.3.2, step 6, the encoding of a same-origin container document as a guess for a framed document: the decoder has no such input. It changes what is decoded, not how a URL is parsed.
+- HTML §13.2.3.2, step 6, the encoding of a same-origin container document as a guess for a framed document: the decoder has no such input. It changes what is decoded, not how a URL is parsed. `#11-frame-document-ignores-parent-encoding`.
+- HTML §13.2.3.4, *change the encoding*, for a `meta` element after the first 1024 bytes: the decoder decides once, before the parse. The component names the encoding that the decoder used, in this case too.
 - `a.href` of an empty `href` attribute gives the empty string: the value of the base there is c2's.
 
 ## §2. Coupled invariants
@@ -72,18 +74,23 @@ A URL that the loader writes into a log (`display_reference`) is parsed the same
 |---|---|
 | I1 | One home: the encoding of a Document is `DocumentEncoding` on it, or UTF-8 without it |
 | I2 | One writer per Document: the loader, with the encoding the decoder used, before anything of the document is parsed as a URL; and the clone of a Document |
-| I3 | The kind of the parse is seen in the type: an *encoding-parse* takes `UrlEnvironment`, a *parse* takes `Url` |
+| I3 | The kind of the parse is seen in the type: the code behind a reader of §1.1 takes an `EncodingParsedUrl`, or a `UrlEnvironment` with the string; the code behind a reader of §1.2 takes a `Url` |
 | I4 | Base and encoding are read at the same step, the one the spec gives to the reader |
-| I5 | The rule of the query is in one method |
+| I5 | The rule of the query is in one method, and the encoder runs once over the whole query |
+| I6 | A stored reference is resolved with the environment that it was first resolved with |
 
 | Pair | Meeting point |
 |---|---|
 | I1 × I2 | the component is written in `publish_document` before `finish_parsed_document`, because the freeze of the first `base` reads it. A document made from a string (`srcdoc`, `about:blank`, `DOMParser`, a template's document) gets no component |
 | I1 × clone | DOM §4.4, *clone a single node*, Document step 1, copies the encoding. `crates/core/elidex-ecs/src/dom/tree_clone.rs` copies the component beside `AboutBaseUrl` and lists it in the table at its head |
-| I2 × I4 | the encoding never changes after the load, so a snapshot of it is right at every later step. The snapshot is for the base; the pair is one value so that no reader has to know this |
+| I2 × I4 | the loader decides the encoding once, before the parse (§1.3 names the step of HTML that would change it later), and nothing writes it after that, so a snapshot of it is right at every later step. The snapshot is for the base; the pair is one value so that no reader has to know this |
 | I3 × worker | the VM's environment is the Document's in a Window with a bound Document, else the present base with UTF-8. The answer is made in one place (`crates/script/elidex-js/src/vm/host/navigation.rs`), so a worker reader and a Window reader that share code need no branch |
 | I3 × `ParserBases` | an element that was created before the first `base` takes the fallback base, but the same encoding: `ParserBases` holds the encoding once and gives an environment per element |
 | I4 × frame | *process the iframe attributes* parses `src` in the creator. The creator's base also travels on as the about base URL of the new document; the encoding does not, since the new document has its own |
+| I3 × worker script | `resolve_worker_script_url` checks a URL and does not parse one, and its crate has no dependency on `elidex-ecs`. It takes the parsed URL. The VM takes the `Url` out of the `EncodingParsedUrl` at that one place; T6 holds what the type cannot hold across the crates |
+| I3 × script | the *encoding a classic script falls back to* is not the encoding of the parse: `<script charset=utf-8 src="/s?あ">` in a Shift_JIS document asks with Shift_JIS and decodes the answer as UTF-8. `ScriptOptions` holds both: `encoding`, and the environment of its preparation |
+| I6 × images | an entry of the image table holds the written reference and shares a long base with others. It holds the shared environment in place of the base, so the first request, the search for the same request, the search among the failed ones and the retry resolve in the same way. All entries of a document have one encoding, so the hash of the resolved URL stays the key, and no comparison is added |
+| I5 × tab and newline | URL §4.4, *basic URL parser*, step 3, removes every ASCII tab and newline before the state machine runs. The `url` crate skips them inside the query instead and gives the encoder one part at a time; ISO-2022-JP has a state, so each part would end with its own escape sequence. The method removes them first when the output encoding is not UTF-8. The result is that of step 3 |
 | I5 × UTF-8 | for UTF-8, and for UTF-16 and *replacement*, whose output encoding is UTF-8 (Encoding §4.3), the method gives no override to the parser, so the usual case does what it does now |
 | I5 × scheme | the URL parser itself applies the encoding only to a special URL that is not `ws` or `wss`. The method does not test the scheme |
 
@@ -94,15 +101,17 @@ A URL that the loader writes into a log (`display_reference`) is parsed the same
 | WHATWG HTML §2.4.2 Parsing URLs | encoding-parse a URL 1 | default UTF-8 | `UrlEnvironment` (NEW) | ✓ | yes |
 | WHATWG HTML §2.4.2 Parsing URLs | 2 | a Document | dom-api readers, loader, shell | ✓ | yes |
 | WHATWG HTML §2.4.2 Parsing URLs | 3 | a settings object of a Window; of a worker | `VmInner::url_environment` (NEW) | ✓ | yes |
-| WHATWG HTML §2.4.2 Parsing URLs | 4, 5 | the base; the parser | base as it is; `DocumentEncoding::parse_url` (NEW) | ✓ | yes |
+| WHATWG HTML §2.4.2 Parsing URLs | 4, 5 | the base; the parser | base as it is; `UrlEnvironment::parse` (NEW) | ✓ | yes |
 | WHATWG HTML §4.2.3 The base element | set the frozen base URL 2; `href` getter 3 | — | `compute_frozen_url`, `effective_base_url` | ✓ | yes |
 | WHATWG HTML §13.2.3.2 Determining the character encoding | result | BOM, transport, prescan, default | read only: `ParseResult::encoding` | ✓ | yes |
 | WHATWG DOM §4.5 Interface Document | encoding; `characterSet`, `charset`, `inputEncoding` | name of the encoding | `GetCharacterSet` | ✓ | no |
 | WHATWG DOM §4.4 Interface Node | clone a single node, Document 1 | encoding | `tree_clone.rs` | the encoding only | no |
+| WHATWG URL §4.4 URL parsing | basic URL parser 3 | tab and newline | the method | ✓ | yes |
+| WHATWG HTML §4.8.4.3.5 Updating the image data | 14 | the first request; the same one again | `images.rs`, `image_requests.rs` | ✓ | yes |
 | WHATWG URL §4.4 URL parsing | query state 1, 2 | UTF-8; non-special, `ws`, `wss`; other | the parser; the method | ✓ | yes |
 | WHATWG URL §1.3 Percent-encoded bytes | percent-encode after encoding 7 | encodable; not encodable (`%26%23…%3B`) | the method | ✓ | yes |
 
-**Breadth**: K=3, M=10. One PR.
+**Breadth**: K=3, M=12. One PR.
 
 ### §3.1 User-input touch audit
 
@@ -110,12 +119,34 @@ The query of every URL that a page writes flows through the method. The bytes co
 
 ## §4. The code
 
-- `crates/core/elidex-ecs`: `DocumentEncoding` with `from_label`, `name`, `parse_url`, and `EcsDom::document_encoding(document)` (NEW), which gives UTF-8 without a component. The crate gets the workspace's `encoding_rs`, which is in the lock file already. The type is here because the clone of a node, in this crate, copies it.
-- `crates/dom/elidex-dom-api`: `UrlEnvironment { base, encoding }` with `parse` and `base`; `url_environment(dom, document, document_url)` (NEW), built on `api_base_url`; `ParserBases::for_element` gives an environment. `GetCharacterSet` gives the name of the document's encoding. `characterSet` has a handler there, but the VM binds none of the three names of DOM §4.5: `characterSet`, `charset` and `inputEncoding` are bound to it, beside `compatMode` in `crates/script/elidex-js/src/vm/host/document.rs`.
-- `crates/dom/elidex-script-element`: `ScriptEncoding` is a plain value; the field `document_encoding` of `ScriptOptions` holds the `DocumentEncoding`; `encode_query` goes.
-- `crates/api/elidex-api-workers`: `resolve_worker_script_url` takes a parse result or a closure in place of the base, so that the crate needs no DOM type. Its same-origin check does not change.
-- `crates/script/elidex-js`: `VmInner::url_environment` beside `api_base_url`. The VM only marshals.
+- `crates/core/elidex-ecs`: `DocumentEncoding` with `from_label` and `name`; `EcsDom::document_encoding(document)` (NEW), which gives UTF-8 without a component; `UrlEnvironment { base: Arc<Url>, encoding }` with `parse`; `EncodingParsedUrl` with a private field and an accessor that gives the `Url`. The crate gets the workspace's `encoding_rs`, which is in the lock file already; it has `url`. They are here because the clone of a node and the image table, both in this crate, use them. The entries of `images.rs` hold an `Arc<UrlEnvironment>`; `bind_parsed_image` takes it.
+- `crates/dom/elidex-dom-api`: `url_environment(dom, document, document_url)` (NEW), built on `api_base_url`; `ParserBases::for_element` gives a shared environment. `GetCharacterSet` gives the name of the document's encoding. `characterSet` has a handler there, but the VM binds none of the three names of DOM §4.5: `characterSet`, `charset` and `inputEncoding` are bound to it, beside `compatMode` in `crates/script/elidex-js/src/vm/host/document.rs`.
+- `crates/dom/elidex-script-element`: `ScriptOptions` takes the environment when the element is prepared; `resolve` takes the reference alone. `ScriptEncoding` is a plain value.
+- `crates/api/elidex-api-workers`: `resolve_worker_script_url` takes the parsed URL. Its checks do not change.
+- `crates/script/elidex-js`: `VmInner::url_environment` beside `api_base_url`. Every reader of §1.1 in the VM goes through one function on it, which parses and gives the `EncodingParsedUrl`. The VM only marshals.
 - `crates/shell/elidex-navigation`, `crates/shell/elidex-shell`: the lines of §1.1. `PipelineResult` gets the environment beside `api_base_url`; `parse_nav_url` takes it.
+
+### §4.1 What goes
+
+- The field `document_encoding` of `ScriptOptions`, the argument `base` of its `resolve`, and `base_url` of the trait `ScriptHost`.
+- `encode_query` in `crates/dom/elidex-script-element/src/external.rs`, and `ScriptEncoding` as a component with `set_document`.
+- The absolute parse before the join in `parse_with_base` of `crates/dom/elidex-dom-api/src/element/href_accessor.rs`: an absolute URL has a query too.
+- `base.join` in `crates/core/elidex-ecs/src/images.rs` and in the retry of `crates/shell/elidex-navigation/src/image_requests.rs`.
+- The base alone as the argument of `parse_nav_url`, and each call of `api_base_url` in a reader of §1.1.
+
+### §4.2 Size
+
+| Part | Lines, with tests |
+|---|---|
+| the types, the component, the clone | 250 |
+| the image table and its retry | 150 (most of it in the calls of its tests) |
+| the classic scripts and the loader | 200 |
+| dom-api: environment, `base`, `a` and `area`, `characterSet` | 200 |
+| the VM: six constructors and methods, three getters | 250 |
+| the shell: links, forms, frames | 200 |
+| the tests with bytes of T3 to T7 | 450 |
+
+About 1,700 lines in six crates. It stays one PR: the types make the old inputs impossible only when all readers have moved.
 
 No hot path is touched: `layout_reader.rs`, `screen.rs` and the frame loop read the base URL alone, as now.
 
@@ -125,14 +156,17 @@ Each is red on the parent commit unless it says *control*.
 
 | | Case | Where |
 |---|---|---|
-| T1 | `parse_url`: Shift_JIS, windows-1252 with a character it lacks, ISO-2022-JP over several characters, UTF-16 as UTF-8; path and fragment stay UTF-8; `ws:` stays UTF-8 | `elidex-ecs` |
+| T1 | `UrlEnvironment::parse`: Shift_JIS, windows-1252 with a character it lacks, ISO-2022-JP over several characters, UTF-16 as UTF-8; path and fragment stay UTF-8; `ws:` stays UTF-8. In ISO-2022-JP `/?あ`, a tab and `い` give the same as `/?あい`; so do a newline and a tab in the path; in UTF-8 too (*control*) | `elidex-ecs` |
 | T2 | a clone of a Document keeps the encoding; a Document from `DOMParser` has UTF-8 (*control*) | `elidex-ecs`, VM |
-| T3 | `characterSet` and its two aliases after a load by BOM, by header, by `meta`, by default; on an object that is no Document they throw | shell |
-| T4 | one page in Shift_JIS, served as bytes: the recorded requests of a style sheet, an image, a frame, a script (*control*), before and after a `<base>` | shell |
+| T3 | the value of `characterSet` and its two aliases after a load by BOM, by header, by `meta`, by default, and by a `meta` after the first 1024 bytes (the encoding of the decoder). The parent has no such attribute, so the control is a change of the handler back to its constant: each case but the default must fail | shell |
+| T4 | one page, served as bytes in Shift_JIS (`あ` in a query is `%82%A0`) and in EUC-JP (`%A4%A2`; UTF-8 has `%E3%81%82`): the recorded requests of a style sheet, an image, a frame, the manifest link, a script (*control*), before and after a `<base>` | shell |
 | T5 | the same page: a followed link in a tab and in the app mode; a form with `method=post` | shell |
-| T6 | the same page, by script: `location.href`, `pushState`, `EventSource`, `Worker`, XHR | shell |
+| T6 | the same page, by script: `location.href`, `pushState`, `window.open`, `EventSource`, `Worker`, XHR, and a script element that a script inserts | shell |
 | T7 | *control*: `fetch`, `Request` and `register` on the same page ask with UTF-8 | shell |
 | T8 | `a.href`, `a.search` with an absolute URL; a `base` with a query | dom-api |
+| T9 | a link of a Shift_JIS document that is adopted by a document in UTF-8 gives `%E3%81%82`; the same link in a clone of its first document gives `%82%A0` | dom-api |
+| T10 | in Shift_JIS, the image `/p?あ` twice: one request, with `%82%A0`; the retry after a failure asks for the same URL | `elidex-ecs`, `elidex-navigation` |
+| T11 | `<script charset=utf-8 src="/s?あ">` in a Shift_JIS document: the query has `%82%A0`, the body is decoded as UTF-8 | shell |
 
 Mutants: each row of §1.1 set back to the base alone must turn a test red.
 
