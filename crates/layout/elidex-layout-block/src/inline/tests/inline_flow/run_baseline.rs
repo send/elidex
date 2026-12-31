@@ -35,8 +35,7 @@ fn runs(line: &InlineFlowLine) -> Vec<(&str, f32)> {
     line.runs.iter().map(run).collect()
 }
 
-/// The first word of an item is measured before the line is packed if no line can start there,
-/// else when it is packed; a later line measures again. All give the same baseline.
+/// Also the runs on later lines, and one with a character of another font.
 #[test]
 fn every_run_of_one_font_is_at_its_ascent() {
     let (mut dom, p) = page(style());
@@ -54,6 +53,35 @@ fn every_run_of_one_font_is_at_its_ascent() {
         assert!(!text.is_empty());
         near(baseline, ascent(10.));
     }
+}
+
+/// The width of the first line is out of the range of `f32`; the second has one letter, so no
+/// spacing.
+#[test]
+fn a_run_whose_width_is_out_of_range_has_the_baseline_of_its_font() {
+    let lay_out = |letter_spacing| {
+        let style = ComputedStyle {
+            white_space: elidex_plugin::WhiteSpace::Pre,
+            letter_spacing,
+            ..style()
+        };
+        let (mut dom, p) = page(style.clone());
+        let span = element(&mut dom, p, style, "AAA\nA");
+        let children = dom.composed_children(p);
+        let fonts = fonts();
+        let env = env(&fonts);
+        let result = layout_inline_context(&mut dom, &children, 400., p, Point::ZERO, &env);
+        let flow = dom.world().get::<&InlineFlow>(span).unwrap();
+        let lines = &flow.fragments[0].lines;
+        let runs = lines.iter().flat_map(runs);
+        let runs: Vec<_> = runs.map(|(text, y)| (text.to_owned(), y)).collect();
+        (result.first_baseline, runs)
+    };
+    let wide = lay_out(Some(2e38));
+    let [a, b] = ["AAA", "A"].map(|text| (text.to_owned(), ascent(10.)));
+    assert_eq!(wide.1, [a, b]);
+    assert!(wide.0.is_some_and(|y| y < 30.), "{wide:?}");
+    assert_eq!(wide, lay_out(None));
 }
 
 #[test]

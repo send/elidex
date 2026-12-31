@@ -305,7 +305,7 @@ fn horizontal_glyphs_are_at_the_baseline_of_their_run() {
     let items = paint(&[("A", low), ("B", lower)]);
     assert_eq!(heights(&items), [y(low), y(lower)]);
 
-    // One run in three faces: three items.
+    // One run in two faces, in three spans: three items.
     let items = paint(&[("Aあ漢B", low)]);
     assert_eq!(items.len(), 3);
     assert_eq!(heights(&items), [y(low); 4]);

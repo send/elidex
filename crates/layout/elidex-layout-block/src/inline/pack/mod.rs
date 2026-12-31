@@ -122,8 +122,6 @@ pub(super) struct LinePacker {
     lookahead_bytes: usize,
     /// From [`joined_widths`]; empty if no item has to stay on the line before it.
     pub joined: Vec<Option<items::Joined>>,
-    /// By item, the first measurement of its text, for the metrics of its font.
-    pub metrics: Vec<Option<TextMetrics>>,
     room: Option<Room>,
     pending_positions: Vec<Entity>,
     #[cfg(test)]
@@ -235,7 +233,6 @@ impl LinePacker {
             static_positions: HashMap::new(),
             lookahead_bytes: 0,
             joined: Vec::new(),
-            metrics: Vec::new(),
             room: None,
             pending_positions: Vec::new(),
             #[cfg(test)]
@@ -326,8 +323,8 @@ impl LinePacker {
                 };
                 let single = pieces.get(1).is_none_or(|p| p.source().0 != index);
                 let (first_widths, font) = measure(first);
-                let font = self.metrics[index].or(font);
-                self.metrics[index] = font;
+                // A width out of range fails the measurement; the font has its metrics all the same.
+                let font = font.or_else(|| measure_text(font_db, &params, ""));
                 let space_only = single && super::collapses_away(first, run.white_space);
                 let after_space = !space_only && !break_only(first, run.white_space);
                 let first_height = if space_only { 0. } else { seg_line_advance };

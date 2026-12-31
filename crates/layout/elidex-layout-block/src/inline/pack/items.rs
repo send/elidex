@@ -6,7 +6,7 @@
 //! pack-internal.
 
 use elidex_ecs::Entity;
-use elidex_text::{trim_mandatory_break, BreakOpportunity, FontDatabase, ShapeAxis, TextMetrics};
+use elidex_text::{trim_mandatory_break, BreakOpportunity, FontDatabase, ShapeAxis};
 
 use super::{measure_segment_widths, InlineItem};
 
@@ -78,14 +78,13 @@ pub(in crate::inline) struct Joined {
 
 /// For each item, the width that must fit after it because no line can start there: up to the
 /// next place where one can, without the white space that the end of the line removes (CSS
-/// Text 3 §4.1.2). `None` if a line can end after the item. `metrics` keeps those it measures.
+/// Text 3 §4.1.2). `None` if a line can end after the item.
 pub(in crate::inline) fn joined_widths(
     pieces: &[PackItem],
     items: &[InlineItem],
     font_db: &FontDatabase,
     axis: ShapeAxis,
     vertical: bool,
-    metrics: &mut [Option<TextMetrics>],
 ) -> Vec<Option<Joined>> {
     let mut joined = vec![None; items.len()];
     let mut next: Option<Joined> = None;
@@ -110,7 +109,7 @@ pub(in crate::inline) fn joined_widths(
         if items[index].can_start_line() && !break_only {
             continue;
         }
-        let (((full, trimmed), font), height) = match (&items[index], &chunk[0]) {
+        let ((full, trimmed), height) = match (&items[index], &chunk[0]) {
             (InlineItem::Text(run), PackItem::Text { text, .. }) => {
                 let families = run.family_refs();
                 let params = run.measure_params(&families);
@@ -134,10 +133,9 @@ pub(in crate::inline) fn joined_widths(
                     ..
                 },
                 _,
-            ) => (((*inline_size, *inline_size), None), *block_size),
+            ) => ((*inline_size, *inline_size), *block_size),
             _ => continue,
         };
-        metrics[index] = font;
         // Only the first piece joins. White space alone at the end adds nothing.
         let rest = joined[index].filter(|_| chunk.len() == 1);
         let last = (trimmed != 0.0).then_some(trimmed);
