@@ -38,3 +38,41 @@ fn a_submission_sends_the_controls_after_the_submit_event() {
         ["GET https://example.com/go?x=0&n="]
     );
 }
+
+/// Click `#go` in the form of `html` and give the requests that are sent.
+fn sent_by_a_click(html: &str, on_submit: &str) -> Vec<String> {
+    let (mut state, _browser) =
+        build_test_content_state_with_url(html, url("https://example.com/p"));
+    let network = Rc::new(NetworkHandle::mock_with_responses(Vec::new()));
+    state.pipeline.network_handle = Rc::clone(&network);
+    settle(&mut state);
+    eval(&mut state.pipeline, on_submit);
+    click(&mut state, "go");
+    settle(&mut state);
+    sent_requests(&network)
+}
+
+const TWO_BUTTONS: &str = "<body><form id=f action=/go><input name=a value=1>\
+     <button name=d value=no disabled style='display:block;height:20px'>No</button>\
+     <button id=go name=s value=go style='display:block;height:20px'>Go</button>\
+     <input name=b value=2></form><form id=g></form></body>";
+
+/// HTML §4.10.22.4 step 5.1: the pressed button is the only one with an entry, at its
+/// place among the controls.
+#[test]
+fn a_click_sends_the_entry_of_the_button_at_its_place() {
+    assert_eq!(
+        sent_by_a_click(TWO_BUTTONS, ""),
+        ["GET https://example.com/go?a=1&s=go&b=2"]
+    );
+}
+
+#[test]
+fn a_button_that_a_submit_listener_moves_has_no_entry() {
+    let on_submit = "document.getElementById('f').addEventListener('submit', function() { \
+        document.getElementById('go').setAttribute('form', 'g'); })";
+    assert_eq!(
+        sent_by_a_click(TWO_BUTTONS, on_submit),
+        ["GET https://example.com/go?a=1&b=2"]
+    );
+}
