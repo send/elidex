@@ -465,3 +465,85 @@ fn parser_async_errors_and_adoption_release_the_load_delay_once() {
         .as_soon_as_possible
         .is_empty());
 }
+
+#[test]
+fn first_paint_and_dom_content_loaded_do_not_wait_for_async_responses() {
+    use super::picture_tests::paints;
+    use super::test_support::{build_test_content_state_with_network, probe_body_attr, send};
+    use crate::ipc::BrowserToContent;
+    use crate::net_test_support::client;
+    use elidex_net::broker::spawn_network_process;
+    use elidex_plugin::CssColor;
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::{TcpListener, TcpStream};
+    use std::sync::mpsc;
+    use std::time::{Duration, Instant};
+
+    const LIMIT: Duration = Duration::from_secs(5);
+    const HTML: &str = r"<body><div style='width:99px;height:20px;background:red'></div>
+        <script async id=a src='a.js'></script><script async defer id=b src='b.js'></script>
+        <script>
+        const note = x => document.body.setAttribute('data-log',
+            (document.body.getAttribute('data-log') || '') + x);
+        for (const id of ['a','b']) {
+            document.getElementById(id).addEventListener('load', () => note(id));
+        }
+        document.addEventListener('DOMContentLoaded', () => note('D'));
+        window.addEventListener('load', () => note('L'));
+        note('I');
+        </script>";
+
+    fn respond(mut stream: TcpStream, mime: &str, body: &str) {
+        write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: {mime}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+    }
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let page = url(&format!("http://{}/", listener.local_addr().unwrap()));
+    let (tx, rx) = mpsc::channel();
+    let server = std::thread::spawn(move || {
+        for incoming in listener.incoming().take(3) {
+            let stream = incoming.unwrap();
+            stream.set_read_timeout(Some(LIMIT)).unwrap();
+            let mut lines = BufReader::new(&stream).lines();
+            let request = lines.next().unwrap().unwrap();
+            for line in lines {
+                if line.unwrap().is_empty() {
+                    break;
+                }
+            }
+            match request.split_whitespace().nth(1).unwrap() {
+                "/" => respond(stream, "text/html", HTML),
+                path => tx.send((path.to_owned(), stream)).unwrap(),
+            }
+        }
+    });
+    let process = spawn_network_process(client(true));
+    let (mut state, _browser) =
+        build_test_content_state_with_network("<body>", base(), &process.create_renderer_handle());
+    send(&mut state, BrowserToContent::Navigate(page));
+    let mut pending: std::collections::HashMap<_, _> =
+        (0..2).map(|_| rx.recv_timeout(LIMIT).unwrap()).collect();
+    server.join().unwrap();
+    let doc = &mut state.pipeline;
+    assert!(paints(&doc.display_list, CssColor::RED));
+    let log = |p: &crate::PipelineResult| probe_body_attr(p, "data-log").unwrap();
+    assert_eq!(log(doc), "I");
+    let _ = doc.pump_host_turn();
+    assert_eq!(log(doc), "ID");
+    for (path, script, expected) in [
+        ("/b.js", "note('B')", "IDBb"),
+        ("/a.js", "note('A')", "IDBbAaL"),
+    ] {
+        assert!(!doc.dom.is_completely_loaded(doc.document));
+        respond(pending.remove(path).unwrap(), "text/javascript", script);
+        let start = Instant::now();
+        while log(doc) != expected {
+            assert!(start.elapsed() < LIMIT, "{}", log(doc));
+            let _ = doc.pump_host_turn();
+            std::thread::yield_now();
+        }
+    }
+    let _ = doc.pump_host_turn();
+    assert_eq!(log(doc), "IDBbAaL");
+    assert!(doc.dom.is_completely_loaded(doc.document));
+}
