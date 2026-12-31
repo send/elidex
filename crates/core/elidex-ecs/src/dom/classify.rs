@@ -45,6 +45,36 @@ pub enum ElementNameQuery<'a> {
     Local(&'a str),
 }
 
+/// Per-expanded-name occurrence counts. Repeated names use borrowed
+/// lookups. Only a first occurrence needs an owned local name.
+#[derive(Default)]
+pub struct ElementNameCounts(
+    std::collections::HashMap<Namespace, std::collections::HashMap<String, usize>>,
+);
+
+impl ElementNameCounts {
+    /// Record one occurrence and return its one-based position.
+    pub fn advance(&mut self, dom: &EcsDom, node: Entity) -> Option<usize> {
+        dom.with_element_name(node, |ns, local| {
+            let names = self.0.entry(ns).or_default();
+            if let Some(n) = names.get_mut(local) {
+                *n += 1;
+                *n
+            } else {
+                names.insert(local.to_owned(), 1);
+                1
+            }
+        })
+    }
+
+    /// Look up the number seen without inserting a key.
+    #[must_use]
+    pub fn count(&self, dom: &EcsDom, node: Entity) -> Option<usize> {
+        dom.with_element_name(node, |ns, local| self.0.get(&ns)?.get(local).copied())
+            .flatten()
+    }
+}
+
 impl EcsDom {
     /// Borrow the namespace and exact local spelling together for the duration
     /// of a classification or serialization. The component borrow cannot escape.

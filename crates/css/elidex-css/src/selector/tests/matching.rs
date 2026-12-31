@@ -92,9 +92,42 @@ fn root_requires_document_parent() {
     let html = dom.create_element_ownerless_fixture("html", Attributes::default());
     let body = dom.create_element_ownerless_fixture("body", Attributes::default());
     dom.append_child(html, body);
-    // html has no parent at all -- :root requires parent to be non-element.
+    // Neither detachment nor a fragment makes this the document element.
     let sel = parse_sel(":root").unwrap();
     assert!(!sel.matches(html, &dom));
+    let fragment = dom.create_document_fragment_ownerless_fixture();
+    assert!(dom.append_child(fragment, html));
+    assert!(!sel.matches(html, &dom));
+    let doc = dom.create_document_root();
+    let svg = dom.create_element_ns(
+        "svg",
+        elidex_ecs::Namespace::Svg,
+        Attributes::default(),
+        elidex_ecs::NewNodeOwner::ownerless_fixture(),
+    );
+    assert!(dom.append_child(doc, svg));
+    assert!(sel.matches(svg, &dom));
+}
+
+#[test]
+fn foreign_links_require_an_svg_anchor() {
+    use elidex_ecs::{Namespace, NewNodeOwner};
+    let mut dom = EcsDom::new();
+    let sel = parse_sel(":link").unwrap();
+    for (ns, tag, expected) in [
+        (Namespace::Svg, "a", true),
+        (Namespace::MathMl, "a", false),
+        (Namespace::Svg, "area", false),
+    ] {
+        let node = dom.create_element_ns(
+            tag,
+            ns,
+            Attributes::default(),
+            NewNodeOwner::ownerless_fixture(),
+        );
+        assert!(dom.set_attribute(node, "href", "x").did_set);
+        assert_eq!(sel.matches(node, &dom), expected);
+    }
 }
 
 // --- M3-3: Sibling combinator matching tests ---
