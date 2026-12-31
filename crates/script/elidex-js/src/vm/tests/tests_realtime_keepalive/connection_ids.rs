@@ -62,13 +62,5 @@ fn constructors_without_a_broker_keep_running_script() {
         assert_eq!(host.ws_conn_to_object.len(), 2);
         assert_eq!(host.sse_conn_to_object.len(), 2);
         assert!(vm.inner.network_handle.is_none());
-
-        let client = Rc::new(NetworkHandle::mock_with_responses(vec![]));
-        vm.install_network_handle(client.clone());
-        vm.eval(OPEN).unwrap();
-        let _ = client.drain_recorded_outgoing();
-        vm.eval("standalone.close()").unwrap();
-        assert!(client.drain_recorded_outgoing().is_empty());
-        assert_open(vm, 0);
     });
 }

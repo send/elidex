@@ -161,19 +161,14 @@ fn standalone_fetch_abort_wins_over_local_reply() {
 }
 
 #[test]
-fn installing_backend_detaches_standalone_fetch_reply() {
+#[should_panic(expected = "install the network handle before the first request")]
+fn installation_after_standalone_delivery_is_rejected() {
     let mut vm = no_handle_vm();
-    vm.eval("globalThis.r = null; fetch('http://x/').catch(e => { r = e.message; });")
-        .unwrap();
+    vm.eval("fetch('http://x/').catch(() => {});").unwrap();
     assert!(vm.has_deliveries());
-    vm.install_network_handle(Rc::new(NetworkHandle::mock_with_responses(vec![])));
-    assert!(!vm.has_deliveries());
-    assert!(vm.inner.standalone_client.is_none());
     vm.tick_network();
-    assert!(matches!(
-        vm.eval("r === 'Failed to fetch: NetworkHandle replaced while request in flight';"),
-        Ok(JsValue::Boolean(true))
-    ));
+    assert!(!vm.has_deliveries());
+    vm.install_network_handle(Rc::new(NetworkHandle::mock_with_responses(vec![])));
 }
 
 #[test]

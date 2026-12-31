@@ -406,7 +406,6 @@ mod engine_feature {
         // -------------------------------------------------------------
         // D-12 #11-net-ws-sse: WebSocket / EventSource side-tables
         // -------------------------------------------------------------
-        /// Wrapper state remains available to getters after client replacement.
         pub(crate) websocket_states: HashMap<ObjectId, WebSocketState>,
         /// WebSocket routes for the current client.
         pub(crate) ws_conn_to_object: HashMap<u64, ObjectId>,

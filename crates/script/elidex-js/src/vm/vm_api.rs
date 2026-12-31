@@ -653,14 +653,8 @@ impl Vm {
     #[must_use]
     pub fn has_deliveries(&self) -> bool {
         self.inner
-            .network_handle
-            .as_ref()
+            .realtime_handle()
             .is_some_and(|handle| handle.has_events())
-            || self
-                .inner
-                .standalone_client
-                .as_ref()
-                .is_some_and(|handle| handle.has_events())
             || self.inner.worker_registry.has_deliveries()
     }
 
@@ -735,18 +729,29 @@ impl Vm {
     /// `NetworkHandle::mock_with_responses()` behind the
     /// `elidex-net/test-hooks` feature.
     ///
-    /// Reinstalling the same handle is a no-op. The first installation
-    /// detaches pending standalone fetches.
+    /// Install before the first request. Reinstalling the same handle is a no-op.
     ///
     /// # Panics
     ///
-    /// Panics if a different handle is already installed on this VM.
+    /// Panics if a different handle is already installed or if this VM
+    /// has already submitted a request without a handle.
     #[cfg(feature = "engine")]
     pub fn install_network_handle(
         &mut self,
         handle: std::rc::Rc<elidex_net::broker::NetworkHandle>,
     ) {
-        self.inner.install_network_handle(handle);
+        if let Some(current) = &self.inner.network_handle {
+            assert!(
+                std::rc::Rc::ptr_eq(current, &handle),
+                "a VM can install only one network handle"
+            );
+            return;
+        }
+        assert!(
+            self.inner.standalone_client.is_none(),
+            "install the network handle before the first request"
+        );
+        self.inner.network_handle = Some(handle);
     }
 
     /// Install the per-origin IndexedDB backend (slot `#11-indexed-db-vm`).
@@ -840,29 +845,5 @@ impl Vm {
 impl Default for Vm {
     fn default() -> Self {
         Self::new()
-    }
-}
-
-#[cfg(feature = "engine")]
-impl super::VmInner {
-    pub(super) fn install_network_handle(
-        &mut self,
-        handle: std::rc::Rc<elidex_net::broker::NetworkHandle>,
-    ) {
-        if let Some(ref current) = self.network_handle {
-            assert!(
-                std::rc::Rc::ptr_eq(current, &handle),
-                "a VM can install only one network handle"
-            );
-            return;
-        }
-        self.finish_standalone_requests();
-        // Retain closed wrapper state for getters. Only the installed client
-        // owns routes, including when it takes over from standalone mode.
-        if let Some(host) = self.host_data.as_deref_mut() {
-            host.ws_conn_to_object.clear();
-            host.sse_conn_to_object.clear();
-        }
-        self.network_handle = Some(handle);
     }
 }

@@ -367,7 +367,7 @@ const BASES: &str = "(() => {
 /// The URL of the frame `id` is `about:srcdoc` from its first script on, and its
 /// relative URLs are parsed on the URL of [`PARENT`].
 #[track_caller]
-fn assert_reads_as_srcdoc(parent: &mut Parent, id: &str) {
+fn assert_reads_as_srcdoc(parent: &mut Parent, id: &str, recorder: &NetworkHandle) {
     let x = "https://parent.example/dir/x";
     let recorded = [
         "about:srcdoc",
@@ -391,14 +391,9 @@ fn assert_reads_as_srcdoc(parent: &mut Parent, id: &str) {
         [PARENT, x, x, x, x].join(" "),
         "{id}"
     );
-    // The credentialless frame has its own broker. Its Request URL is
-    // checked above, and its fetch must not reach the parent's recorder.
-    let requests = parent.requests_of(id, FETCH_X);
-    if id == "credentialless" {
-        assert!(requests.is_empty());
-    } else {
-        assert_eq!(requests, [format!("GET {x}")], "{id}");
-    }
+    let _ = sent_requests(recorder);
+    eval(parent.frame(id), FETCH_X);
+    assert_eq!(sent_requests(recorder), [format!("GET {x}")], "{id}");
 }
 
 #[test]
@@ -410,14 +405,19 @@ fn a_srcdoc_document_has_the_url_about_srcdoc_and_the_parent_base() {
         RECORD,
         "f.setAttribute('sandbox', 'allow-scripts');",
     );
+    let child = Rc::new(NetworkHandle::mock_with_responses(Vec::new()));
+    iframe::NEXT_CREDENTIALLESS_NETWORK.set(Some(child.clone()));
     parent.srcdoc(
         "credentialless",
         RECORD,
         "f.setAttribute('credentialless', '');",
     );
-    for id in ["plain", "sandboxed", "credentialless"] {
-        assert_reads_as_srcdoc(&mut parent, id);
+    let network = parent.network.clone();
+    for id in ["plain", "sandboxed"] {
+        assert_reads_as_srcdoc(&mut parent, id, &network);
     }
+    assert_reads_as_srcdoc(&mut parent, "credentialless", &child);
+    assert!(sent_requests(&network).is_empty());
     for id in ["sandboxed", "credentialless"] {
         assert!(
             matches!(parent.frame(id).runtime.origin(), SecurityOrigin::Opaque(_)),

@@ -19,8 +19,6 @@
 //! - [`VmInner::take_and_cancel_pending_fetches`] — ends every pending
 //!   fetch without settling its Promise: the end of the document, and the
 //!   first half of the next one.
-//! - [`VmInner::finish_standalone_requests`] — detach requests made
-//!   before the first installation of a network handle.
 //!
 //! Split out of [`super::fetch`] to keep that file under the
 //! project's 1000-line convention (R4.2).  Companion to
@@ -32,7 +30,7 @@
 use elidex_net::broker::FetchId;
 
 use super::super::natives_promise::reject_with_error;
-use super::super::value::{JsValue, NativeContext, ObjectId, VmError};
+use super::super::value::{JsValue, NativeContext, VmError};
 use super::super::VmInner;
 use super::blob::resolve_promise_sync;
 use super::fetch::{create_response_from_net, filter_reply, FetchDestination};
@@ -85,17 +83,6 @@ impl VmInner {
         use elidex_net::broker::FetchUpdate;
         if self.window_is_unbound() {
             return;
-        }
-        // Standalone script failures already have a reply on their original
-        // receiver. Consume it once, after binding, without resubmission.
-        if self.network_handle.is_some() {
-            if let Some(local) = self.standalone_client.take() {
-                let _ = local.visit_fetches(|id, result| {
-                    self.settle_fetch(id, result);
-                    self.drain_microtasks();
-                    true
-                });
-            }
         }
         if let Some(handle) = self.realtime_handle().cloned() {
             let batch = handle.visit_fetch_updates(|fetch_id, update| {
@@ -299,9 +286,6 @@ impl VmInner {
             NetworkToRenderer::EventSourceRetry(id, task, permit) => {
                 // HTML §9.2.3 steps 1, 4 and 5. Error completion and the
                 // subsequent permission to reconnect are distinct tasks.
-                let Some(client) = self.realtime_handle().cloned() else {
-                    return;
-                };
                 let Some(target) = self
                     .host_data
                     .as_deref()
@@ -319,9 +303,6 @@ impl VmInner {
                     self.drain_microtasks();
                 }
                 if !self.worker_closing.is_set()
-                    && self
-                        .realtime_handle()
-                        .is_some_and(|current| std::rc::Rc::ptr_eq(current, &client))
                     && self.host_data.as_deref().is_some_and(|hd| {
                         hd.sse_conn_to_object.get(&id) == Some(&target)
                             && hd.event_source_states.get(&target).is_some_and(|s| {
@@ -344,67 +325,19 @@ impl VmInner {
         }
     }
 
-    /// Take every entry out of [`Self::pending_fetches`], with what is keyed
-    /// on the entries (`pending_fetch_cors`, `fetch_signal_back_refs`,
-    /// `fetch_abort_observers`), and send one `CancelFetch` for each through
-    /// the installed handle, so that the broker stops the work.  Returns the
-    /// Promises.
-    ///
-    /// Nothing is settled and no script runs; a late answer finds no entry.
-    /// It needs no bound VM.  The returned Promises are not rooted any more:
-    /// a caller that allocates roots them first.
-    pub(in crate::vm) fn take_and_cancel_pending_fetches(&mut self) -> Vec<ObjectId> {
+    /// Cancel pending requests at document teardown without running script.
+    /// Late replies find no destination.
+    pub(in crate::vm) fn take_and_cancel_pending_fetches(&mut self) {
         #[cfg(feature = "compat-webapi")]
-        self.retire_xhr_transfers(false);
-        self.cancel_fetch_destinations()
-    }
-
-    fn cancel_fetch_destinations(&mut self) -> Vec<ObjectId> {
+        self.retire_xhr_transfers();
         self.pending_fetch_cors.clear();
         self.fetch_signal_back_refs.clear();
         self.fetch_abort_observers.clear();
-        let mut promises = Vec::with_capacity(self.pending_fetches.len());
         let client = self.realtime_handle().cloned();
-        for (fetch_id, destination) in self.pending_fetches.drain() {
-            // Best effort: `false` from a handle without a broker.
+        for (fetch_id, _) in self.pending_fetches.drain() {
             if let Some(handle) = &client {
                 let _ = handle.cancel_fetch(fetch_id);
             }
-            match destination {
-                FetchDestination::Promise(promise) => promises.push(promise),
-                FetchDestination::Script(_) => {}
-                #[cfg(feature = "compat-webapi")]
-                FetchDestination::Xhr(_) => {}
-            }
-        }
-        promises
-    }
-
-    /// Standalone fetches reject at installation. Scripts already have
-    /// local failure replies that require a bound document for delivery.
-    pub(in crate::vm) fn finish_standalone_requests(&mut self) {
-        if self.standalone_client.is_none() {
-            return;
-        }
-        let scripts: Vec<_> = self
-            .pending_fetches
-            .extract_if(|_, dest| matches!(dest, FetchDestination::Script(_)))
-            .collect();
-        self.reject_pending_fetches_with_error("NetworkHandle replaced while request in flight");
-        if scripts.is_empty() {
-            self.standalone_client = None;
-        }
-        self.pending_fetches.extend(scripts);
-    }
-
-    fn reject_pending_fetches_with_error(&mut self, msg: &str) {
-        #[cfg(feature = "compat-webapi")]
-        self.retire_xhr_transfers(true);
-        let promises = self.cancel_fetch_destinations();
-        let mut roots = self.root_promise_batch(promises.iter().copied());
-        for promise in promises {
-            let err = VmError::type_error(format!("Failed to fetch: {msg}"));
-            let _ = reject_with_error(&mut roots, promise, &err);
         }
     }
 
@@ -506,25 +439,6 @@ mod tests {
 
     use super::super::super::value::JsValue;
     use super::super::super::Vm;
-
-    #[test]
-    fn fetch_teardown_roots_all_waiters_during_error_allocation() {
-        let mut vm = Vm::new();
-        vm.inner.navigation.current_url = url::Url::parse("http://example.com/page").unwrap();
-        vm.eval(
-            "globalThis.count=0;
-             fetch('http://example.com/a').catch(()=>count++);
-             fetch('http://example.com/b').catch(()=>count++);",
-        )
-        .unwrap();
-        assert_eq!(vm.inner.pending_fetches.len(), 2);
-        vm.inner.gc_enabled = true;
-        vm.inner.force_gc_before_next_alloc = true;
-        vm.install_network_handle(Rc::new(NetworkHandle::mock_with_responses(vec![])));
-        assert!(!vm.inner.force_gc_before_next_alloc);
-        vm.inner.drain_microtasks();
-        assert_eq!(vm.eval("count").unwrap(), JsValue::Number(2.0));
-    }
 
     fn ok_response(url: &str) -> NetResponse {
         let parsed = url::Url::parse(url).expect("valid URL");

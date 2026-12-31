@@ -332,11 +332,10 @@ fn removing_async_without_adding_it_first_keeps_arrival_order() {
 }
 
 #[test]
-fn first_installation_preserves_standalone_script_failures() {
+fn standalone_script_failures_are_delivered() {
     with_page(|vm| {
         vm.eval(TWO).unwrap();
         check_waiting(vm, 2);
-        vm.install_network_handle(mock());
         assert!(vm.has_deliveries());
         vm.tick_network();
         assert_eq!(eval_str_on(vm, "log"), "a!b!");

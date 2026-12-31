@@ -25,7 +25,6 @@ pub(crate) enum Task {
     Chunk(Route, bytes::Bytes),
     Close(Route),
     BodyError(Route),
-    StandaloneFailure(Route),
 }
 
 impl VmInner {
@@ -38,14 +37,11 @@ impl VmInner {
         progress: elidex_net::broker::UploadProgress,
     ) {
         use elidex_api_xhr::{UploadInput, UploadNext};
-        let Some(handle) = self.realtime_handle().cloned() else {
+        let Some(handle) = self.realtime_handle() else {
             return;
         };
         let same_route = |vm: &Self| {
-            vm.realtime_handle()
-                .is_some_and(|h| std::rc::Rc::ptr_eq(h, &handle))
-                && vm.owns_xhr(route)
-                && vm.xhr.rows[&route.target].routes[&route.send].key == Some(key)
+            vm.owns_xhr(route) && vm.xhr.rows[&route.target].routes[&route.send].key == key
         };
         let retirement = handle.retirement();
         let can_progress = |vm: &Self| {
@@ -169,7 +165,7 @@ impl VmInner {
     }
     fn stop_xhr(&mut self, id: ObjectId, send: u64) {
         self.cancel_xhr_timer(id, Some(send));
-        if let Some(Transfer { key: Some(key), .. }) = self.xhr.get(id).routes.remove(&send) {
+        if let Some(Transfer { key, .. }) = self.xhr.get(id).routes.remove(&send) {
             if self.pending_fetches.remove(&key).is_some() {
                 self.pending_fetch_cors.remove(&key);
                 if let Some(client) = self.realtime_handle() {
@@ -185,34 +181,13 @@ impl VmInner {
         }
         self.xhr.rows.remove(&id);
     }
-    // Handle installation may be unbound. Invalidate queued reader work now
-    // and deliver XHR §3.5.6 request error steps in a normal VM task. Keep
-    // the route until then so open(), abort() or teardown can supersede it.
-    pub(in crate::vm::host) fn retire_xhr_transfers(&mut self, notify: bool) {
+    pub(in crate::vm::host) fn retire_xhr_transfers(&mut self) {
         let mut scheduled = !self.xhr.cancelled.is_empty();
-        let mut failures = Vec::new();
-        for (&target, row) in &mut self.xhr.rows {
-            let active = row.machine.active_controller();
-            row.routes.retain(|&send, transfer| {
-                scheduled |= transfer.order.take().is_some();
-                if notify && active == Some(send) {
-                    if transfer.key.take().is_some() {
-                        row.machine.fetch_done(send);
-                        failures.push(Route {
-                            target,
-                            serial: row.serial,
-                            send,
-                            head: false,
-                        });
-                    }
-                    return true;
-                }
+        for row in self.xhr.rows.values_mut() {
+            for (send, transfer) in row.routes.drain() {
+                scheduled |= transfer.order.is_some();
                 row.machine.release(send);
-                false
-            });
-        }
-        for route in failures {
-            self.queue_task(PendingTask::Xhr(Task::StandaloneFailure(route)));
+            }
         }
         if scheduled {
             self.timer_queue
@@ -278,7 +253,7 @@ impl VmInner {
             send,
             Transfer {
                 reply: None,
-                key: Some(key),
+                key,
                 order: None,
                 reading: false,
                 done: false,
@@ -348,22 +323,18 @@ impl VmInner {
         let (Task::Done(route)
         | Task::Chunk(route, _)
         | Task::Close(route)
-        | Task::BodyError(route)
-        | Task::StandaloneFailure(route)) = task;
+        | Task::BodyError(route)) = task;
         if !self.owns_xhr(route) {
             return;
         }
         let now = self.xhr.now();
         let row = self.xhr.get(route.target);
         let transfer = row.routes.get_mut(&route.send).expect("live transfer");
-        if transfer.key.is_none() != matches!(task, Task::StandaloneFailure(_)) {
-            return;
-        }
         let m = &mut row.machine;
         if matches!(task, Task::Close(_) | Task::BodyError(_)) {
             transfer.reading = false;
         }
-        let release = transfer.key.is_none() || (transfer.done && !transfer.reading);
+        let release = transfer.done && !transfer.reading;
         let step = match task {
             Task::Done(_) => {
                 m.fetch_done(route.send);
@@ -378,7 +349,6 @@ impl VmInner {
             Task::Chunk(_, bytes) => m.chunk(route.send, bytes.to_vec(), now),
             Task::Close(_) => m.end_body(route.send),
             Task::BodyError(_) => m.body_error(route.send),
-            Task::StandaloneFailure(_) => m.fail(route.send, false),
         };
         let _ = self.drive_xhr(route.target, step, None);
         if release {
@@ -409,9 +379,7 @@ impl VmInner {
                 Action::Start { id: send, request } => vm.start_xhr(id, send, request)?,
                 Action::Stop(send) => vm.stop_xhr(id, send),
                 Action::Terminate(send) => {
-                    if let Some(&Transfer { key: Some(key), .. }) =
-                        vm.xhr.rows[&id].routes.get(&send)
-                    {
+                    if let Some(&Transfer { key, .. }) = vm.xhr.rows[&id].routes.get(&send) {
                         if let Some(client) = vm.realtime_handle() {
                             let _ = client.cancel_fetch(key);
                         }
