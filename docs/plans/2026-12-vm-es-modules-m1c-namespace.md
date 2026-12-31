@@ -534,6 +534,7 @@ table says otherwise, in a build with all features and in one without `engine`:
 | global names: a cached read and write of a `var`; `x = v` for an accessor of the global object, which no cache holds, so each write resolves the name; `typeof` of a name that nothing binds | 1.02 |
 | `a[i]` read and write of an array; `Object.keys` and spread of a plain object with ten names; `for-in` | 1.02 |
 | `coll.length`, `coll[0]`, a named read of an HTMLCollection | 1.02 |
+| a read of an ordinary name on an object whose prototype is a TypedArray | 1.05: the walk asks the TypedArray whether the name is numeric (ECMA-262 §10.4.5.5) |
 | an empty loop in module code (M1c-3: `vm/dispatch.rs` has one more call in an arm) | 1.02 |
 | `ns.x` in a loop, against an imported `x`; module code | no limit; the number is in the report |
 
