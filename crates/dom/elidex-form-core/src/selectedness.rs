@@ -12,8 +12,7 @@ use elidex_ecs::{EcsDom, ElementNameQuery, Entity, TemplateContentsWalk};
 use elidex_plugin::DomString;
 
 use crate::{
-    display_size, find_option_select, list_of_options, option_value_string, options_of,
-    refresh_option_label,
+    display_size, find_option_select, list_of_options, option_value_string, options_of, OptionLabel,
 };
 
 /// The state of an option element (HTML §4.10.10). An option without it has the
@@ -90,6 +89,18 @@ fn hinted_option(dom: &EcsDom, select: Entity) -> Option<Entity> {
         .get::<&OptionState>(option)
         .is_ok_and(|state| state.selected && state.select == Some(select))
         .then_some(option)
+}
+
+/// `option` with this state is in the list of `state.select` or in none now: it gets or
+/// loses its [`OptionLabel`].
+fn place(dom: &mut EcsDom, option: Entity, state: OptionState) {
+    if state.select.is_some() {
+        let label = OptionLabel::of(dom, option);
+        let _ = dom.world_mut().insert(option, (state, label));
+    } else {
+        let _ = dom.world_mut().insert_one(option, state);
+        let _ = dom.world_mut().remove_one::<OptionLabel>(option);
+    }
 }
 
 fn remember(dom: &mut EcsDom, select: Entity, option: Entity) {
@@ -204,14 +215,11 @@ pub fn settle_created_selects(dom: &mut EcsDom, root: Entity) {
     for option in options {
         let select = find_option_select(dom, option);
         let old = option_state(dom, option);
-        let _ = dom
-            .world_mut()
-            .insert_one(option, OptionState { select, ..old });
+        place(dom, option, OptionState { select, ..old });
         if select.is_none() {
             let default = dom.has_attribute(option, "selected");
             changed |= assign(dom, option, default, Some(false));
         }
-        refresh_option_label(dom, option);
     }
     for select in selects {
         changed |= select_defaults(dom, select);
@@ -246,10 +254,7 @@ pub fn update_nearest_selects(dom: &mut EcsDom, root: Entity) {
         if select == old.select {
             continue;
         }
-        let _ = dom
-            .world_mut()
-            .insert_one(option, OptionState { select, ..old });
-        refresh_option_label(dom, option);
+        place(dom, option, OptionState { select, ..old });
         for (list, got) in [(old.select, false), (select, old.selected)] {
             let Some(list) = list else { continue };
             let at = *place.entry(list).or_insert_with(|| {

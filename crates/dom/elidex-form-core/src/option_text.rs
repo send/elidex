@@ -65,6 +65,13 @@ fn html_aware_text(dom: &EcsDom, entity: Entity, include_alt: bool) -> DomString
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OptionLabel(String);
 
+impl OptionLabel {
+    /// The label of `option` as it is now.
+    pub(crate) fn of(dom: &EcsDom, option: Entity) -> Self {
+        Self(label(dom, option))
+    }
+}
+
 /// The label algorithm with includeAltText = true (HTML §4.10.10): a missing or empty
 /// label attribute falls back to HTML-aware text including image alternatives. The
 /// IDL label getter preserves an empty attribute and excludes image alternatives.
@@ -82,7 +89,7 @@ pub fn refresh_option_label(dom: &mut EcsDom, option: Entity) {
         let _ = dom.world_mut().remove_one::<OptionLabel>(option);
         return;
     }
-    let label = OptionLabel(label(dom, option));
+    let label = OptionLabel::of(dom, option);
     let _ = dom.world_mut().insert_one(option, label);
 }
 

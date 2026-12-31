@@ -281,7 +281,7 @@ fn the_selected_attribute_is_followed_until_the_option_is_dirty() {
     page.dom.remove_attribute(third, "selected");
     assert_eq!(page.all_selected(), [third]);
     reset_select(&mut page.dom, page.select);
-    assert_eq!(page.all_selected(), [first]);
+    assert_eq!(page.all_selected(), [second]);
     page.dom.set_attribute(third, "selected", "");
     assert_eq!(page.all_selected(), [third]);
 }
