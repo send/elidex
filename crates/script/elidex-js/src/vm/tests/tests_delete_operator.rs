@@ -1,6 +1,6 @@
 //! `delete` on a computed member of a primitive value (ECMA-262 §13.5.1.2).
 
-use super::eval_string;
+use super::{eval_bool, eval_string};
 
 /// The results of `delete base[key]` for keys whose conversion to a property
 /// key runs script. `make` is the body of each `toString`.
@@ -40,4 +40,17 @@ fn a_member_of_a_primitive_value() {
 fn a_member_of_a_primitive_value_with_a_key_whose_conversion_runs_a_loop() {
     let make = "let last; for (let i = 0; i < 5000; i++) { last = { i }; }";
     assert_eq!(results(make), EXPECTED);
+}
+
+#[test]
+fn a_member_of_a_primitive_value_in_a_loop() {
+    assert!(eval_bool(
+        r#"
+        let deleted = 0;
+        for (let i = 0; i < 5000; i++) {
+            if (delete ("x")[{ toString() { return "1"; } }]) deleted++;
+        }
+        deleted === 5000;
+        "#
+    ));
 }
