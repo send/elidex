@@ -182,8 +182,7 @@ fn minlength_violation() {
     attrs.set("minlength", "5");
     attrs.set("value", "abc");
     let mut state = FormControlState::from_element("input", &attrs).unwrap();
-    // Exercise the dirty-value check with a nonempty value shorter than the minimum.
-    state.dirty_value = true;
+    state.user_edited = true;
     let v = validate_detached(&state);
     assert!(v.too_short);
 }
@@ -203,7 +202,8 @@ fn maxlength_violation() {
     let mut attrs = Attributes::default();
     attrs.set("maxlength", "3");
     attrs.set("value", "hello");
-    let state = FormControlState::from_element("input", &attrs).unwrap();
+    let mut state = FormControlState::from_element("input", &attrs).unwrap();
+    state.user_edited = true;
     let v = validate_detached(&state);
     assert!(v.too_long);
 }
@@ -309,21 +309,59 @@ fn type_mismatch_makes_invalid() {
     assert!(!v.is_valid());
 }
 
+/// HTML §4.10.19.3, §4.10.19.4: the length counts for a value that a user edit
+/// was the last to change.
 #[test]
-fn minlength_requires_dirty_value() {
-    // HTML §4.10.19.4 requires both a dirty value and a last change by a user edit.
-    // This test varies only the dirty flag (#11-form-length-user-edit).
-    let mut attrs = Attributes::default();
-    attrs.set("minlength", "5");
-    attrs.set("value", "abc");
-    let state = FormControlState::from_element("input", &attrs).unwrap();
-    let v = validate_detached(&state);
-    assert!(!v.too_short);
+fn length_of_a_value_that_no_user_edit_changed_is_not_checked() {
+    for tag in ["input", "textarea"] {
+        for (attr, limit, text) in [("maxlength", "3", "hello"), ("minlength", "5", "abc")] {
+            let mut attrs = Attributes::default();
+            attrs.set(attr, limit);
+            let mut state = FormControlState::from_element(tag, &attrs).unwrap();
+            let length_error = |state: &FormControlState| {
+                let v = validate_detached(state);
+                v.too_long || v.too_short
+            };
+            state.set_value_initial(text.to_string());
+            assert!(!length_error(&state), "{tag} {attr}: default value");
+            state.set_value(text.to_string());
+            assert!(!length_error(&state), "{tag} {attr}: script");
 
-    let mut dirty_state = state;
-    dirty_state.dirty_value = true;
-    let v = validate_detached(&dirty_state);
-    assert!(v.too_short);
+            state.user_edited = true;
+            assert!(length_error(&state), "{tag} {attr}: user edit");
+            state.set_value(text.to_string());
+            assert!(length_error(&state), "{tag} {attr}: script, same value");
+            state.set_value(text.to_uppercase());
+            assert!(!length_error(&state), "{tag} {attr}: script, other value");
+
+            state.user_edited = true;
+            state.set_range_text(&"X".into(), Some(0), Some(1)).unwrap();
+            assert!(!length_error(&state), "{tag} {attr}: setRangeText");
+
+            state.user_edited = true;
+            state.reset_value();
+            assert!(!state.user_edited, "{tag} {attr}: reset");
+        }
+    }
+}
+
+/// The sanitization of a new type changes the value; no user edit did.
+#[test]
+fn a_type_change_that_changes_the_value_ends_the_user_edit() {
+    let mut attrs = Attributes::default();
+    attrs.set("maxlength", "3");
+    let mut state = FormControlState::from_element("input", &attrs).unwrap();
+    state.set_value("hello".to_string());
+    for (kind, user_edited) in [
+        (FormControlKind::Search, true),
+        (FormControlKind::Color, false),
+    ] {
+        state.user_edited = true;
+        let old = state.kind;
+        state.kind = kind;
+        crate::sanitize_for_type_change(&mut state, old);
+        assert_eq!(state.user_edited, user_edited, "{kind:?}");
+    }
 }
 
 #[test]

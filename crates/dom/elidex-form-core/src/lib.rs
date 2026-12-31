@@ -409,6 +409,9 @@ pub struct FormControlState {
     pub default_value: elidex_plugin::DomString,
     /// Whether the user has modified the value (dirty flag).
     pub dirty_value: bool,
+    /// Whether a user edit, not a script, was the last to change the value
+    /// (HTML §4.10.19.3, §4.10.19.4). It is only set together with `dirty_value`.
+    pub user_edited: bool,
     /// Default checked state (for form reset).
     pub default_checked: bool,
     /// The dirty checkedness flag (HTML §4.10.5): a script or the user has set
@@ -499,6 +502,7 @@ impl Default for FormControlState {
             name: DomString::default(),
             default_value: elidex_plugin::DomString::default(),
             dirty_value: false,
+            user_edited: false,
             default_checked: false,
             dirty_checkedness: false,
             required: false,
@@ -627,7 +631,9 @@ impl FormControlState {
     /// the IDL boundary), so code-unit-correct clamping is the deferred
     /// `#11-selection-offset-utf16-units` migration, not a per-call-site fix.
     pub fn settle_value(&mut self) {
+        let before = self.value.clone();
         sanitize::sanitize_value(self);
+        self.user_edited &= self.value == before;
         self.update_char_count();
         self.cursor_pos = util::snap_to_char_boundary(&self.value(), self.cursor_pos);
         self.selection_start = util::snap_to_char_boundary(&self.value(), self.selection_start);
@@ -651,18 +657,20 @@ impl FormControlState {
     pub fn set_dom_value(&mut self, text: elidex_plugin::DomString) {
         // HTML §4.10.11 compares textarea API values after newline normalization.
         let old_api_value = self.api_value();
+        let user_edited = self.user_edited;
         self.value = text; // step 2
         self.dirty_value = true; // step 3
         self.settle_value(); // step 4 (sanitize) + bounds clamp
-                             // step 5: the move fires only when the post-sanitization value
-                             // changed AND the control "has a text entry cursor position".  That
-                             // is the editable-text set (`has_selectable_text` = the kinds whose
-                             // key input maintains `cursor_pos` via the text handler: text /
-                             // search / tel / url / password / textarea / email / number) — it is
-                             // BROADER than `supports_selection` (the "setRangeText() applies"
-                             // set, which excludes email/number): those controls have an editing
-                             // cursor even though their `selectionStart` getter does not apply, so
-                             // a stale `cursor_pos` would mis-place the next typed character.
+        self.user_edited = user_edited && self.api_value() == old_api_value;
+        // step 5: the move fires only when the post-sanitization value
+        // changed AND the control "has a text entry cursor position".  That
+        // is the editable-text set (`has_selectable_text` = the kinds whose
+        // key input maintains `cursor_pos` via the text handler: text /
+        // search / tel / url / password / textarea / email / number) — it is
+        // BROADER than `supports_selection` (the "setRangeText() applies"
+        // set, which excludes email/number): those controls have an editing
+        // cursor even though their `selectionStart` getter does not apply, so
+        // a stale `cursor_pos` would mis-place the next typed character.
         if self.kind.has_selectable_text() && self.api_value() != old_api_value {
             self.set_cursor(self.value().len());
         }
@@ -710,6 +718,7 @@ impl FormControlState {
             self.value.clone_from(&self.default_value);
         }
         self.dirty_value = false;
+        self.user_edited = false;
         self.settle_value();
     }
 
@@ -734,6 +743,7 @@ impl FormControlState {
         self.default_value.clone_from(&content);
         self.value = content;
         self.dirty_value = false;
+        self.user_edited = false;
         self.update_char_count();
     }
 

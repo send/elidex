@@ -242,17 +242,17 @@ fn check_length(validity: &mut ValidityState, state: &FormControlState) {
     // HTML §§4.10.19.3–4 measure UTF-16 code units. This cache counts Unicode
     // scalars, undercounting astral characters (#11-form-length-utf16-units).
     let char_count = state.char_count;
+    // Both apply to a dirty value that a user edit was the last to change.
+    if !state.user_edited {
+        return;
+    }
     if let Some(min) = state.minlength {
-        // HTML §4.10.19.4 requires a dirty, nonempty value last edited by the user.
-        // A script assignment can also set dirty_value (#11-form-length-user-edit).
-        if state.dirty_value && !state.value.is_empty() && char_count < min {
+        if !state.value.is_empty() && char_count < min {
             tracing::debug!(kind = ?state.kind, name = ?state.name, minlength = min, char_count, "validation: too_short");
             validity.too_short = true;
         }
     }
     if let Some(max) = state.maxlength {
-        // HTML §4.10.19.3 also requires a dirty value last changed by a user
-        // edit. This check uses length alone (#11-form-length-user-edit).
         if char_count > max {
             validity.too_long = true;
         }
