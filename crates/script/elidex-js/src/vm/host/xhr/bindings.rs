@@ -58,7 +58,9 @@ pub(super) fn open(
         .machine
         .open(global, &method, || base.join(&url).ok(), options)
         .map_err(|err| exception(ctx.vm, err))?;
-    ctx.vm.get_object_mut(id).kind = ObjectKind::Xhr(None);
+    if let ObjectKind::Xhr { response, .. } = &mut ctx.vm.get_object_mut(id).kind {
+        *response = None;
+    }
     ctx.vm.drive_xhr(id, step, None)?;
     Ok(JsValue::Undefined)
 }
@@ -132,18 +134,31 @@ pub(super) fn send(
     };
     // Conversion above may reenter. Extraction below cannot invoke script.
     let mut machine = std::mem::take(&mut ctx.vm.xhr.get(id).machine);
-    let result = machine.send_body(|| {
+    let result = machine.send_with_upload(|| {
         if document {
             return Err(SendError::Document);
         }
         Ok(converted.map(|body| {
             let text = matches!(body, BodyInit::Text(_) | BodyInit::Params(_));
             let (bytes, mime) = body.extract(ctx);
-            elidex_api_xhr::Body {
+            let body = elidex_api_xhr::Body {
                 bytes,
                 content_type: mime.map(|sid| ctx.get_utf8(sid)),
                 text,
-            }
+            };
+            // XHR §3.5.6 step 5 includes registrations of any event type.
+            let upload = super::upload_id(ctx.vm, id);
+            let listening = ctx
+                .vm
+                .vm_event_listeners
+                .get(&upload)
+                .is_some_and(|entries| {
+                    let host = ctx.vm.host_data.as_deref();
+                    entries
+                        .ids()
+                        .any(|key| host.is_some_and(|h| h.get_listener(key).is_some()))
+                });
+            (body, listening)
         }))
     });
     ctx.vm.xhr.get(id).machine = machine;
@@ -207,12 +222,24 @@ pub(super) fn set(
     Ok(JsValue::Undefined)
 }
 
+fn check_handler(ctx: &NativeContext<'_>, this: JsValue) -> Result<(), VmError> {
+    if let JsValue::Object(id) = this {
+        if ctx.get_object(id).kind.implements_platform_interface(
+            elidex_plugin::PlatformInterface::XMLHttpRequestEventTarget,
+        ) && ctx.get_utf8(ctx.bound_key().expect("event type")) != "readystatechange"
+        {
+            return Ok(());
+        }
+    }
+    target(ctx, this).map(|_| ())
+}
+
 pub(super) fn handler_get(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    target(ctx, this)?;
+    check_handler(ctx, this)?;
     event_handler_attrs::native_vm_event_handler_get(ctx, this, args)
 }
 pub(super) fn handler_set(
@@ -220,6 +247,6 @@ pub(super) fn handler_set(
     this: JsValue,
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    target(ctx, this)?;
+    check_handler(ctx, this)?;
     event_handler_attrs::native_vm_event_handler_set(ctx, this, args)
 }

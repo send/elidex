@@ -17,7 +17,7 @@ use super::*;
 use crate::content::picture_tests::paints;
 use crate::content::test_support::{
     base, build_test_content_state_with_network, build_test_content_state_with_url, capture_routes,
-    entity, eval, in_process_entry, send, serve_page, synth_loaded, url,
+    entity, eval, in_process_entry, send, synth_loaded, url,
 };
 use crate::content::unload_prompt_tests::answering;
 use crate::content::ContentState;
@@ -199,26 +199,19 @@ fn a_frame_navigation_unloads_after_the_load() {
             window.addEventListener('beforeunload', () => { fetch('/b'); });
             window.addEventListener('unload', () => { fetch('/u'); });
         </script>";
-        let (mut state, _browser) = build_test_content_state_with_url(
+        let network = if answered {
+            crate::net_test_support::redirected_page_handle(
+                &[url(NEXT)],
+                "<script>fetch('/n')</script>",
+            )
+        } else {
+            silent()
+        };
+        let (mut state, _browser) = build_test_content_state_with_network(
             &format!("<iframe id=\"f\" srcdoc=\"{child}\"></iframe>"),
             base(),
+            &network,
         );
-        if answered {
-            serve_page(&mut state, &url(NEXT), "<script>fetch('/n')</script>");
-        } else {
-            state.pipeline.network_handle = silent();
-        }
-        let network = Rc::clone(&state.pipeline.network_handle);
-        // The frame's document sends through the network of the page.
-        let element = entity(&state, "f");
-        let entry = state.iframes.get_mut(element).unwrap();
-        let IframeHandle::InProcess(frame) = &mut entry.handle else {
-            panic!("expected an in-process frame");
-        };
-        frame
-            .pipeline
-            .runtime
-            .install_network_handle(Rc::clone(&network));
 
         eval(
             &mut state.pipeline,

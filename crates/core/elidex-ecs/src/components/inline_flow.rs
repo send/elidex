@@ -105,9 +105,26 @@ pub struct InlineFragment {
     pub lines: Vec<InlineFlowLine>,
 }
 
+/// An inline box starts painting just before its first member on this line
+/// (CSS 2 Appendix E.2, step 7.2.1). The rectangle travels with its fragment.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct InlineBoxStart {
+    /// Element that owns the box, independent of the text style owner.
+    pub element: Entity,
+    /// Logical rectangle. The inline offset is relative to the first member
+    /// of the fragment, and the block offset to this line's block start.
+    pub rect: elidex_plugin::Rect,
+    /// Index among the element's lines in this fragment.
+    pub fragment: usize,
+    /// Index in logical run order, or the run count for a trailing box.
+    pub before_run: usize,
+}
+
 /// One positioned line box within an [`InlineFragment`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct InlineFlowLine {
+    /// Aligned end of the line on the physical inline axis, for scrollable overflow.
+    pub inline_end: f32,
     /// Absolute block-axis offset of this line box's block-start edge — physical y
     /// (line top) for horizontal, physical x (column block-start edge) for vertical.
     pub block_start: f32,
@@ -120,6 +137,8 @@ pub struct InlineFlowLine {
     /// Logical-order paintable members on this line ([`InlineFlowRun::Text`] runs
     /// and [`InlineFlowRun::AtomicBox`] inline-level boxes, interleaved in order).
     pub runs: Vec<InlineFlowRun>,
+    /// Box starts in logical order, including boxes without a glyph run.
+    pub boxes: InlineBoxStarts,
     /// `text-align: justify` within-run extra advance: render's `place_glyphs` adds
     /// this once per within-run `is_word_separator` cluster (CSS Text 3 §6.4). `0.0`
     /// for every non-justified line (the common case). Layout bakes the *between-run*
@@ -233,3 +252,6 @@ pub struct ColumnFlowSlice {
     /// the next one names some of them again; the last to name one wrote its box.
     pub laid_out: Vec<Entity>,
 }
+
+/// Logical starts on one line. One wrapped span needs no allocation here.
+pub type InlineBoxStarts = smallvec::SmallVec<[InlineBoxStart; 1]>;

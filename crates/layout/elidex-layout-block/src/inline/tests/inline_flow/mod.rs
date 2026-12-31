@@ -12,6 +12,7 @@ mod align;
 mod atomic;
 mod content_area;
 mod fragment;
+mod fragment_cursor;
 mod indent;
 mod indent_placement;
 mod justify;

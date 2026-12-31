@@ -245,7 +245,8 @@ pub struct TextContent(pub DomString);
 // (and friends) still resolve.
 mod inline_flow;
 pub use inline_flow::{
-    ColumnFlowSlice, InlineFlow, InlineFlowLine, InlineFlowRun, InlineFragment, NonAtomicInlineBox,
+    ColumnFlowSlice, InlineBoxStart, InlineBoxStarts, InlineFlow, InlineFlowLine, InlineFlowRun,
+    InlineFragment, NonAtomicInlineBox,
 };
 
 // `InlineStyle` (the CSSOM inline-declaration block) lives in its own
@@ -517,6 +518,8 @@ pub struct ImageData {
 /// failed — so component presence == "associated CSS style sheet exists".
 #[derive(Clone, Debug)]
 pub struct LinkStylesheet {
+    /// CSSOM §6.1 origin-clean flag of this fetched sheet.
+    pub origin_clean: bool,
     /// Raw CSS source text as fetched (parsed lazily by the CSSOM cache,
     /// mirroring how `<style>` text content is parsed lazily).
     pub source: Arc<str>,
@@ -690,6 +693,8 @@ pub(crate) struct FragmentParseRoot {
 /// for scroll containers (CSS Overflow L3 §3).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ScrollState {
+    /// Lower bounds of the scroll range, currently the physical origin.
+    pub min: Vector,
     /// Current scroll offset in CSS pixels (displacement from origin).
     pub scroll_offset: Vector,
     /// Total scrollable content size.
@@ -708,6 +713,7 @@ impl ScrollState {
         client_height: f32,
     ) -> Self {
         Self {
+            min: Vector::<f32>::ZERO,
             scroll_offset: Vector::<f32>::ZERO,
             scroll_size: Size {
                 width: scroll_width,
@@ -723,19 +729,19 @@ impl ScrollState {
     /// Maximum horizontal scroll offset (clamped to 0).
     #[must_use]
     pub fn max_scroll_x(&self) -> f32 {
-        (self.scroll_size.width - self.client_size.width).max(0.0)
+        self.min.x + (self.scroll_size.width - self.client_size.width).max(0.0)
     }
 
     /// Maximum vertical scroll offset (clamped to 0).
     #[must_use]
     pub fn max_scroll_y(&self) -> f32 {
-        (self.scroll_size.height - self.client_size.height).max(0.0)
+        self.min.y + (self.scroll_size.height - self.client_size.height).max(0.0)
     }
 
     /// Clamp scroll offsets to valid range.
     pub fn clamp_scroll(&mut self) {
-        self.scroll_offset.x = self.scroll_offset.x.clamp(0.0, self.max_scroll_x());
-        self.scroll_offset.y = self.scroll_offset.y.clamp(0.0, self.max_scroll_y());
+        self.scroll_offset.x = self.scroll_offset.x.clamp(self.min.x, self.max_scroll_x());
+        self.scroll_offset.y = self.scroll_offset.y.clamp(self.min.y, self.max_scroll_y());
     }
 }
 

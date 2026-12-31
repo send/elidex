@@ -225,6 +225,7 @@ impl EcsDom {
     fn stamp_node(&mut self, node: Entity, document: Entity) {
         if self.get_associated_document(node) != Some(document) {
             self.release_images(node);
+            let _ = self.world_mut().remove_one::<crate::ScrollState>(node);
         }
         let _ = self.set_associated_document(node, document);
     }

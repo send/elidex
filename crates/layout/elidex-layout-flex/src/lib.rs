@@ -524,9 +524,7 @@ pub fn layout_flex(
 
     let mut first_baseline =
         baseline::container_baseline(&items, &placements, &outcomes, lines, &ctx);
-    if style.overflow_x.allows_programmatic_scroll()
-        || style.overflow_y.allows_programmatic_scroll()
-    {
+    if style.overflow_x.is_scroll_container() || style.overflow_y.is_scroll_container() {
         // CSS Align 3 §9.1: that of a scroll container is not outside its border edges.
         first_baseline = first_baseline.map(|baseline| {
             baseline

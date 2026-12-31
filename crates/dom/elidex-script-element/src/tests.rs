@@ -63,6 +63,7 @@ fn inline_script_runs_at_once_and_only_once() {
             schedule: ScriptSchedule::Immediately,
         })
     );
+    assert_eq!(state(&dom, script).preparation_document, Some(document));
     assert!(state(&dom, script).already_started);
     assert_eq!(prepare(&mut dom, script, Some(document), UNSANDBOXED), None);
 }
@@ -257,11 +258,12 @@ fn script_made_by_a_script_is_async_unless_force_async_is_off() {
 
 #[test]
 fn current_script_restores_the_outer_element_after_a_nested_script() {
-    use crate::{current_script, ResolvedScript, ScriptHost, ScriptResult};
+    use crate::{current_script, ReadyScript, ScriptHost, ScriptResult};
 
     struct Host {
         dom: EcsDom,
-        inner: ResolvedScript,
+        document: Entity,
+        inner: Entity,
         log: Vec<Option<Entity>>,
     }
     impl ScriptHost for Host {
@@ -271,17 +273,14 @@ fn current_script_restores_the_outer_element_after_a_nested_script() {
         fn run_classic(&mut self, script: crate::ClassicScript<'_>) {
             assert!(!script.muted_errors);
             let source = script.source;
-            let document = self.inner.document;
+            let document = self.document;
             self.log.push(current_script(&self.dom, document));
             if source == "destroy" {
                 self.dom.mark_destroyed(document);
             }
             if source == "outer" {
-                ResolvedScript {
-                    result: ScriptResult::Inline("inner".into()),
-                    ..self.inner
-                }
-                .execute(self);
+                ReadyScript::new(ScriptResult::Inline("inner".into()), false)
+                    .execute(self, document, self.inner);
                 self.log.push(current_script(&self.dom, document));
             }
         }
@@ -304,23 +303,18 @@ fn current_script_restores_the_outer_element_after_a_nested_script() {
     let (mut dom, document, outer) = script(&[], "outer");
     let inner = detached(&mut dom, document, &[], "inner");
     let other = dom.create_document_node();
-    let run = ResolvedScript {
-        muted_errors: false,
-        document,
-        entity: outer,
-        result: ScriptResult::Inline("outer".into()),
-    };
+    assert!(dom.append_child(outer, inner));
+    for node in [outer, inner] {
+        assert!(prepare(&mut dom, node, Some(document), UNSANDBOXED).is_some());
+    }
+    let run = || ReadyScript::new(ScriptResult::Inline("outer".into()), false);
     let mut host = Host {
         dom,
-        inner: ResolvedScript {
-            muted_errors: false,
-            document,
-            entity: inner,
-            result: ScriptResult::Inline("inner".into()),
-        },
+        document,
+        inner,
         log: vec![],
     };
-    run.execute(&mut host);
+    run().execute(&mut host, document, outer);
     assert_eq!(host.log, [Some(outer), Some(inner), Some(outer)]);
     assert_eq!(current_script(&host.dom, document), None);
     let owner = host.dom.node_document_for_new_nodes(document);
@@ -333,26 +327,15 @@ fn current_script_restores_the_outer_element_after_a_nested_script() {
         .unwrap();
     assert!(host.dom.append_child(root, inner));
     host.log.clear();
-    run.execute(&mut host);
+    run().execute(&mut host, document, outer);
     assert_eq!(host.log, [Some(outer), None, Some(outer)]);
     host.log.clear();
-    ResolvedScript {
-        muted_errors: false,
-        document: other,
-        entity: outer,
-        result: ScriptResult::Inline("moved".into()),
-    }
-    .execute(&mut host);
+    run().execute(&mut host, other, outer);
     assert!(host.log.is_empty());
-    ResolvedScript {
-        muted_errors: false,
-        document,
-        entity: outer,
-        result: ScriptResult::External("destroy".into()),
-    }
-    .execute(&mut host);
+    ReadyScript::new(ScriptResult::External("destroy".into()), false)
+        .execute(&mut host, document, outer);
     assert_eq!(current_script(&host.dom, document), None);
-    run.execute(&mut host);
+    run().execute(&mut host, document, outer);
     assert_eq!(host.log, [Some(outer)]);
 }
 
@@ -559,106 +542,178 @@ fn classic_script_request_options() {
 
 #[test]
 fn a_nested_delivery_does_not_pass_the_executing_script() {
-    check_ordered_delivery(false);
+    check_ordered_delivery(FirstReply::Nested);
 }
 
 #[test]
 fn destroying_the_first_script_releases_the_ready_second_script() {
-    check_ordered_delivery(true);
+    check_ordered_delivery(FirstReply::Destroyed);
 }
 
-fn check_ordered_delivery(destroy_before_reply: bool) {
-    use crate::ScriptHost;
-    use elidex_ecs::ScriptLists;
-    use elidex_plugin::SecurityOrigin;
+#[test]
+fn retiring_a_destroyed_head_discards_ready_scripts() {
+    check_ordered_delivery(FirstReply::Retired);
+}
 
-    struct Host {
-        dom: EcsDom,
-        document: Entity,
-        second: Entity,
-        log: String,
+#[test]
+fn retirement_during_execution_leaves_the_head_to_the_outer_runner() {
+    check_ordered_delivery(FirstReply::DuringExecution);
+}
+
+#[derive(Clone, Copy)]
+enum FirstReply {
+    Nested,
+    Destroyed,
+    Retired,
+    DuringExecution,
+}
+
+fn start_ordered_script(host: &mut impl crate::ScriptHost, document: Entity, entity: Entity) {
+    set(
+        host.dom(),
+        entity,
+        ScriptState {
+            force_async: false,
+            ..ScriptState::default()
+        },
+    );
+    let prepared = prepare(host.dom(), entity, Some(document), UNSANDBOXED).unwrap();
+    let ScriptSource::External(src, options) = prepared.source else {
+        panic!("expected external script")
+    };
+    assert_eq!(prepared.schedule, ScriptSchedule::InOrderAsSoonAsPossible);
+    crate::external::start(host, document, entity, &src, options, prepared.schedule);
+}
+
+struct OrderedHost {
+    retire_during_execution: bool,
+    dom: EcsDom,
+    document: Entity,
+    second: Entity,
+    log: String,
+}
+
+impl OrderedHost {
+    fn deliver(&mut self, entity: Entity, name: &str) {
+        let url = url::Url::parse(&format!("data:text/javascript,{name}")).unwrap();
+        let response = elidex_net::data_url::response(&url).unwrap();
+        let document = self.document;
+        crate::settle(self, document, entity, Some(response));
     }
+}
 
-    impl Host {
-        fn deliver(&mut self, entity: Entity, name: &str) {
-            let url = url::Url::parse(&format!("data:text/javascript,{name}")).unwrap();
-            let response = elidex_net::data_url::response(&url).unwrap();
-            let document = self.document;
-            crate::settle(self, document, entity, Ok(response));
-        }
+impl crate::ScriptHost for OrderedHost {
+    fn dom(&mut self) -> &mut EcsDom {
+        &mut self.dom
     }
-
-    impl ScriptHost for Host {
-        fn dom(&mut self) -> &mut EcsDom {
-            &mut self.dom
-        }
-        fn run_classic(&mut self, script: crate::ClassicScript<'_>) {
-            self.log.push_str(script.source);
-            if script.source == "a" {
-                let active = crate::current_script(&self.dom, self.document).unwrap();
-                assert!(self.dom.destroy_entity(active));
-                self.deliver(self.second, "b");
-                self.log.push('!');
+    fn run_classic(&mut self, script: crate::ClassicScript<'_>) {
+        self.log.push_str(script.source);
+        if script.source == "a" {
+            let active = crate::current_script(&self.dom, self.document).unwrap();
+            assert_eq!(
+                self.dom
+                    .world()
+                    .get::<&elidex_ecs::ScriptLists>(self.document)
+                    .unwrap()
+                    .in_order
+                    .front(),
+                Some(&active)
+            );
+            assert!(self.dom.destroy_entity(active));
+            self.deliver(self.second, "b");
+            if self.retire_during_execution {
+                crate::retire_scripts(&mut self.dom, self.document);
+                let lists = self
+                    .dom
+                    .world()
+                    .get::<&elidex_ecs::ScriptLists>(self.document)
+                    .unwrap();
+                assert!(lists.running_ordered);
+                assert_eq!(lists.in_order.len(), 1);
+                assert_eq!(lists.in_order.front(), Some(&active));
             }
-        }
-        fn base_url(&self) -> url::Url {
-            url::Url::parse("https://example.test/").unwrap()
-        }
-        fn script_origin(&self) -> SecurityOrigin {
-            SecurityOrigin::from_url(&self.base_url())
-        }
-        fn fetch_script(&mut self, _: Entity, request: elidex_net::Request) {
-            assert_eq!(request.origin, Some(self.script_origin()));
-            assert_eq!(request.mode, elidex_net::RequestMode::NoCors);
-            assert_eq!(request.credentials, elidex_net::CredentialsMode::SameOrigin);
-        }
-        fn queue_error(&mut self, _: Entity) {
-            unreachable!()
-        }
-        fn fire(&mut self, _: Entity, event: &'static str) {
-            assert_eq!(event, "load");
-            self.log.push('L');
+            self.log.push('!');
         }
     }
+    fn base_url(&self) -> url::Url {
+        url::Url::parse("https://example.test/").unwrap()
+    }
+    fn script_origin(&self) -> elidex_plugin::SecurityOrigin {
+        elidex_plugin::SecurityOrigin::from_url(&self.base_url())
+    }
+    fn fetch_script(&mut self, _: Entity, request: elidex_net::Request) {
+        assert_eq!(request.origin, Some(self.script_origin()));
+        assert_eq!(request.mode, elidex_net::RequestMode::NoCors);
+        assert_eq!(request.credentials, elidex_net::CredentialsMode::SameOrigin);
+    }
+    fn queue_error(&mut self, _: Entity) {
+        unreachable!()
+    }
+    fn fire(&mut self, _: Entity, event: &'static str) {
+        self.log.push(match event {
+            "load" => 'L',
+            "error" => 'E',
+            _ => unreachable!(),
+        });
+    }
+}
 
-    let (mut dom, document, first) = script(&[], "");
-    let second = detached(&mut dom, document, &[], "");
+fn check_ordered_delivery(reply: FirstReply) {
+    use elidex_ecs::ScriptLists;
+    let attrs = &[("src", "script.js")];
+    let (mut dom, document, first) = script(attrs, "");
+    let second = detached(&mut dom, document, attrs, "");
+    assert!(dom.append_child(document, second));
     dom.world_mut()
         .insert_one(document, ScriptLists::default())
         .unwrap();
-    let mut host = Host {
+    let mut host = OrderedHost {
+        retire_during_execution: matches!(reply, FirstReply::DuringExecution),
         dom,
         document,
         second,
         log: String::new(),
     };
-    for entity in [first, second] {
-        set(&mut host.dom, entity, ScriptState::default());
-        let options = crate::ScriptOptions::capture(&host.dom, document, entity, false);
-        crate::external::start(
-            &mut host,
-            document,
-            entity,
-            &"script.js".into(),
-            Box::new(options),
-            ScriptSchedule::InOrderAsSoonAsPossible,
-        );
+    start_ordered_script(&mut host, document, first);
+    start_ordered_script(&mut host, document, second);
+    match reply {
+        FirstReply::Nested | FirstReply::DuringExecution => {
+            host.deliver(first, "a");
+            if host.retire_during_execution {
+                assert_eq!(host.log, "a!L");
+                assert!(!host.dom.world().satisfies::<&crate::ReadyScript>(second));
+                assert_ordered_idle(&host);
+                let third = detached(&mut host.dom, document, attrs, "");
+                assert!(host.dom.append_child(document, third));
+                start_ordered_script(&mut host, document, third);
+                crate::settle(&mut host, document, third, None);
+                assert_eq!(host.log, "a!LE");
+            } else {
+                assert_eq!(host.log, "a!LbL");
+            }
+        }
+        FirstReply::Destroyed | FirstReply::Retired => {
+            host.deliver(second, "b");
+            assert!(host.log.is_empty());
+            assert!(host.dom.destroy_entity(first));
+            if matches!(reply, FirstReply::Destroyed) {
+                host.deliver(first, "a");
+                assert_eq!(host.log, "bL");
+            } else {
+                crate::retire_scripts(&mut host.dom, document);
+                assert!(host.log.is_empty());
+            }
+        }
     }
-    if destroy_before_reply {
-        host.deliver(second, "b");
-        assert!(host.log.is_empty());
-        assert!(host.dom.destroy_entity(first));
-        host.deliver(first, "a");
-        assert_eq!(host.log, "bL");
-    } else {
-        host.deliver(first, "a");
-        assert_eq!(host.log, "a!LbL");
-    }
-    assert!(host
+    assert_ordered_idle(&host);
+}
+
+fn assert_ordered_idle(host: &OrderedHost) {
+    let lists = host
         .dom
         .world()
-        .get::<&ScriptLists>(document)
-        .unwrap()
-        .in_order
-        .is_empty());
+        .get::<&elidex_ecs::ScriptLists>(host.document)
+        .unwrap();
+    assert!(lists.in_order.is_empty());
+    assert!(!lists.running_ordered);
 }

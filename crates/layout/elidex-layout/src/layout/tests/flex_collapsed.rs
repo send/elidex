@@ -654,7 +654,8 @@ fn a_collapsed_item_and_its_child_are_not_hit() {
         let child = page.dom.composed_children(items[1])[0];
         assert_eq!(rect(&page, items[1], row), [0., 0., 0., 60.]);
         assert_eq!(rect(&page, child, row), [0., 0., width, 60.]);
-        let hit = |x, y| crate::hit_test(&page.dom, Point::new(x, y)).map(|hit| hit.entity);
+        let hit =
+            |x, y| crate::hit_test(&page.dom, Point::new(x, y)).map(|hit| hit.target.entity());
         assert_eq!(hit(0., 0.), Some(items[0]), "{width}");
         assert_eq!(hit(10., 10.), Some(items[0]), "{width}");
         assert_eq!(hit(60., 10.), Some(row), "{width}");

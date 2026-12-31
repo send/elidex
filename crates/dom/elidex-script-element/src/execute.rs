@@ -35,13 +35,11 @@ pub enum ScriptResult {
     PreparationError,
 }
 
-/// A classic script and the document for which it was prepared.
+/// An element's result, ready for execution.
 #[derive(Debug)]
-pub struct ResolvedScript {
-    pub document: Entity,
-    pub entity: Entity,
-    pub result: ScriptResult,
-    pub muted_errors: bool,
+pub struct ReadyScript {
+    result: ScriptResult,
+    muted_errors: bool,
 }
 
 /// HTML §8.1.4.1, classic script input at the host boundary.
@@ -62,13 +60,72 @@ pub trait ScriptHost {
     fn fire(&mut self, element: Entity, event: &'static str);
 }
 
-impl ResolvedScript {
-    /// Execute the script element (HTML §4.12.1.1). Return true only when
-    /// the host evaluated a classic script, so the parser can settle its tasks.
-    pub fn execute(&self, host: &mut impl ScriptHost) -> bool {
-        let (document, entity) = (self.document, self.entity);
+/// Consume the element's result at most once, without borrowing the world
+/// across execution. Return true if the host evaluated a classic script.
+pub fn execute_ready(host: &mut impl ScriptHost, document: Entity, entity: Entity) -> bool {
+    let Ok(ready) = host.dom().world_mut().remove_one::<ReadyScript>(entity) else {
+        return false;
+    };
+    ready.execute(host, document, entity)
+}
+
+impl ReadyScript {
+    #[must_use]
+    pub fn result(&self) -> &ScriptResult {
+        &self.result
+    }
+
+    #[must_use]
+    pub fn muted_errors(&self) -> bool {
+        self.muted_errors
+    }
+
+    /// A result available without an outstanding host request.
+    #[must_use]
+    pub fn new(result: ScriptResult, muted_errors: bool) -> Self {
+        Self {
+            result,
+            muted_errors,
+        }
+    }
+
+    /// Associate the result with its element and record only the element
+    /// in the document's execution order (HTML §4.12.1.1, prepare 35–38).
+    pub fn store_parser_result(
+        self,
+        dom: &mut EcsDom,
+        parser: &mut elidex_ecs::ParserScripts,
+        entity: Entity,
+        schedule: crate::ScriptSchedule,
+    ) {
+        let list = if self.result == ScriptResult::PreparationError {
+            &mut parser.errors
+        } else if schedule == crate::ScriptSchedule::AfterParsing {
+            &mut parser.deferred
+        } else {
+            &mut parser.ordinary
+        };
+        if dom.world_mut().insert_one(entity, self).is_ok() {
+            list.push(entity);
+        }
+    }
+
+    /// HTML §4.12.1.1, execute the script element, steps 1–8.
+    pub(crate) fn execute(
+        self,
+        host: &mut impl ScriptHost,
+        document: Entity,
+        entity: Entity,
+    ) -> bool {
         let dom = host.dom();
-        if dom.is_destroyed(document) {
+        if dom.is_destroyed(document)
+            || dom
+                .world()
+                .get::<&elidex_ecs::ScriptState>(entity)
+                .ok()
+                .and_then(|state| state.preparation_document)
+                != Some(document)
+        {
             return false;
         }
         match &self.result {

@@ -45,12 +45,24 @@ fn build_min_doc(dom: &mut EcsDom) -> elidex_ecs::Entity {
 /// `https`, for `EventSource`). Mirrors `tests_websocket::with_ws_vm` +
 /// `tests_realtime`'s handle-keeping setup.
 fn with_realtime_vm(https: bool, body: impl FnOnce(&mut Vm, &Rc<NetworkHandle>)) {
+    with_client(
+        https,
+        Some(NetworkHandle::mock_with_responses(vec![])),
+        |vm| {
+            let handle = vm.inner.network_handle.clone().unwrap();
+            body(vm, &handle);
+        },
+    );
+}
+
+fn with_client(https: bool, client: Option<NetworkHandle>, body: impl FnOnce(&mut Vm)) {
     let mut vm = Vm::new();
     let scheme = if https { "https" } else { "http" };
     vm.inner.navigation.current_url =
         url::Url::parse(&format!("{scheme}://example.com/page/")).expect("valid base URL");
-    let handle = Rc::new(NetworkHandle::mock_with_responses(vec![]));
-    vm.install_network_handle(Rc::clone(&handle));
+    if let Some(client) = client {
+        vm.install_network_handle(Rc::new(client));
+    }
 
     let mut session = SessionCore::new();
     let mut dom = EcsDom::new();
@@ -59,7 +71,7 @@ fn with_realtime_vm(https: bool, body: impl FnOnce(&mut Vm, &Rc<NetworkHandle>))
     unsafe {
         bind_vm(&mut vm, &mut session, &mut dom, doc);
     }
-    body(&mut vm, &handle);
+    body(&mut vm);
     vm.unbind();
     drop(session);
     drop(dom);
@@ -869,8 +881,7 @@ fn nested_tick_consumes_the_shared_prefix_once() {
 
 #[test]
 fn realtime_delivery_rejected_opens_finish_on_the_next_tick() {
-    with_realtime_vm(false, |vm, _| {
-        vm.install_network_handle(Rc::new(NetworkHandle::disconnected()));
+    with_client(false, Some(NetworkHandle::disconnected()), |vm| {
         vm.eval(
             "globalThis.trace = 0;
             globalThis.ws = new WebSocket('ws://example.com/socket');

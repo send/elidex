@@ -18,7 +18,7 @@ pub struct ScriptState {
     pub intended_document: Option<Entity>,
     /// *Force async*.
     pub force_async: bool,
-    /// Document whose arrival set owns the pending external script.
+    /// Preparation-time document (HTML §4.12.1.1, prepare step 18).
     pub preparation_document: Option<Entity>,
 }
 
@@ -71,10 +71,32 @@ impl ScriptState {
     }
 }
 
+/// Parser notifications awaiting publication. Results live on the elements.
+#[derive(Debug, Default)]
+pub struct ParserScripts {
+    pub ordinary: Vec<Entity>,
+    pub deferred: Vec<Entity>,
+    pub errors: Vec<Entity>,
+}
+
+impl ParserScripts {
+    /// HTML §13.2.7 step 7 runs deferred scripts. Placing preparation
+    /// errors last is a batching choice. HTML §4.12.1.1 prepare steps
+    /// 35.3 and 35.6 queue tasks to fire those errors.
+    pub fn into_order(self) -> impl Iterator<Item = Entity> {
+        self.ordinary
+            .into_iter()
+            .chain(self.deferred)
+            .chain(self.errors)
+    }
+}
+
 /// Per-Document state for script execution (HTML §4.12.1.1).
 /// A document without this component has no current script.
 #[derive(Debug, Default)]
 pub struct ScriptLists {
+    /// Some even for an empty batch, until the owner publishes the document.
+    pub parser: Option<ParserScripts>,
     /// The element exposed by Document.currentScript, if any.
     pub current: Option<Entity>,
     /// HTML §4.12.1.1 scripts that execute as soon as possible.

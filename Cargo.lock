@@ -1802,6 +1802,7 @@ dependencies = [
  "indexmap",
  "linebender_resource_handle",
  "once_cell",
+ "smallvec",
  "url",
 ]
 
@@ -2178,6 +2179,7 @@ dependencies = [
  "elidex-plugin",
  "elidex-render",
  "elidex-sandbox",
+ "elidex-script-element",
  "elidex-script-session",
  "elidex-shaping",
  "elidex-stack",

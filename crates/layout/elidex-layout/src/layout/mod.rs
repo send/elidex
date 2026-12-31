@@ -101,8 +101,7 @@ pub fn dispatch_layout_child(
         }
     }
     if !input.scroll_limits.measuring
-        && (style.overflow_x.allows_programmatic_scroll()
-            || style.overflow_y.allows_programmatic_scroll())
+        && (style.overflow_x.is_scroll_container() || style.overflow_y.is_scroll_container())
     {
         // Establish the scroll origin from this pass, before descendants are placed.
         let mut probe = input;
@@ -554,30 +553,9 @@ fn fragment_chain(
     (fragments, tokens)
 }
 
-/// The far edges of the page's content: the greatest right and bottom edge of the border boxes
-/// in the flat tree of the document root (CSSOM View §2 "scrolling area" counts the boxes of
-/// the viewport's descendants). A `display: none` element has no box and no descendant with
-/// one, so the walk stops there, as paint does.
-fn content_extent(dom: &EcsDom) -> Size {
-    let mut extent = Size::new(0.0, 0.0);
-    let mut pending: Vec<Entity> = dom.document_root().into_iter().collect();
-    while let Some(entity) = pending.pop() {
-        if let Ok(style) = dom.world().get::<&ComputedStyle>(entity) {
-            if style.display == Display::None {
-                continue;
-            }
-            if let Some(layout_box) = dom.output::<LayoutBox>(entity) {
-                let border_box = layout_box.border_box();
-                extent.width = extent.width.max(border_box.right());
-                extent.height = extent.height.max(border_box.bottom());
-            }
-        }
-        pending.extend(dom.composed_children(entity));
-    }
-    extent
-}
+mod scroll;
 
-struct ScreenContentExtent(Size);
+struct ScreenContentExtent(Size, [bool; 2]);
 
 /// Far edges measured by the last screen layout, before viewport clamping.
 /// The shell and scrolling canvas layers use the same document bounds.
@@ -646,6 +624,7 @@ impl LayoutEntry {
         // (Codex PR#488 R6).
         let Some(document) = dom.document_root() else {
             dom.screen_layout_pass(|_| ());
+            elidex_ecs::reconcile_scroll(dom, std::iter::empty());
             return;
         };
         let stops = elidex_layout_block::limit::Stops::now();
@@ -664,10 +643,8 @@ impl LayoutEntry {
             ((), stops.short_of_space().then_some(self.0))
         });
         // After the pass, when only the boxes it placed are left.
-        let extent = content_extent(dom);
-        let _ = dom
-            .world_mut()
-            .insert_one(document, ScreenContentExtent(extent));
+        let extent = scroll::measure(dom, document);
+        let _ = dom.world_mut().insert_one(document, extent);
     }
 
     /// Whether an otherwise current screen needs another layout for this entry.

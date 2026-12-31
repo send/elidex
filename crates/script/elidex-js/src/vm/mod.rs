@@ -2574,7 +2574,7 @@ pub(crate) struct VmInner {
     /// Holds the request URL / origin / mode + redirect mode so
     /// the classifier doesn't depend on threading those values
     /// through the broker (which is intentionally CORS-blind).
-    /// Drained on settlement / abort / handle-swap reject —
+    /// Drained on settlement / abort / document teardown —
     /// same lifecycle as `pending_fetches`.
     #[cfg(feature = "engine")]
     pub(crate) pending_fetch_cors:

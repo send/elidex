@@ -353,12 +353,13 @@ fn continuation_fragment_rebases_to_fragmentainer_top() {
     );
 }
 
-#[test]
-fn paged_fragment_clientrects_single_source_with_flow() {
-    // F2 single-source rebase: the persisted fragment lines and the inline
-    // element's `InlineClientRects` derive from the SAME packer block offset, so a
-    // continuation fragment's flow-line `block_start`s equal its clientRects tops
-    // (and the first is rebased to the fragmentainer top, 0.0).
+fn wrapping_span() -> Option<(
+    EcsDom,
+    elidex_ecs::Entity,
+    elidex_ecs::Entity,
+    elidex_ecs::Entity,
+    FontDatabase,
+)> {
     let mut dom = EcsDom::new();
     let parent = dom.create_element_ownerless_fixture("p", Attributes::default());
     let span = dom.create_element_ownerless_fixture("span", Attributes::default());
@@ -391,11 +392,21 @@ fn paged_fragment_clientrects_single_source_with_flow() {
         letter_spacing: 0.0,
         word_spacing: 0.0,
     };
-    if measure_text(&font_db, &params, "x").is_none() {
-        return;
-    }
+    measure_text(&font_db, &params, "x")?;
     let _ = dom.world_mut().insert_one(parent, style.clone());
     let _ = dom.world_mut().insert_one(span, style);
+    Some((dom, parent, span, span_text, font_db))
+}
+
+#[test]
+fn paged_fragment_clientrects_single_source_with_flow() {
+    // F2 single-source rebase: the persisted fragment lines and the inline
+    // element's `InlineClientRects` derive from the SAME packer block offset, so a
+    // continuation fragment's flow-line `block_start`s equal its clientRects tops
+    // (and the first is rebased to the fragmentainer top, 0.0).
+    let Some((mut dom, parent, span, span_text, font_db)) = wrapping_span() else {
+        return;
+    };
     let children = dom.composed_children(parent);
     let key = run_start(&dom, parent);
 
@@ -459,6 +470,100 @@ fn paged_fragment_clientrects_single_source_with_flow() {
             line.block_start,
             rects.0[i].origin.y
         );
+    }
+}
+
+#[test]
+fn page_continuation_keeps_the_box_and_publishes_its_own_background_lines() {
+    let Some((mut dom, parent, span, _, font_db)) = wrapping_span() else {
+        return;
+    };
+    let children = dom.composed_children(parent);
+    let key = run_start(&dom, parent);
+
+    // Keep the preceding page in this pass. The continuation must publish
+    // its own boxes even when it resumes in the middle of the same text node.
+    let mut page = env(&font_db);
+    page.layout_generation = 1;
+    let mut frag = InlineFragConstraint {
+        available_block: 0.,
+        orphans: 1,
+        widows: 1,
+        progress: None,
+        fragmentation_type: crate::FragmentationType::Page,
+    };
+    let first = layout_inline_context_fragmented(
+        &mut dom,
+        &children,
+        1.,
+        Some(1.),
+        parent,
+        None,
+        None,
+        Point::ZERO,
+        &page,
+        Some(&frag),
+    );
+    let original = dom
+        .output::<elidex_plugin::LayoutBox>(span)
+        .unwrap()
+        .content;
+    assert!(dom
+        .output::<elidex_plugin::InlineClientRects>(span)
+        .is_none());
+    frag.progress = Some(first.continuation.unwrap());
+    frag.available_block = 1000.;
+    page.layout_generation = 2;
+    layout_inline_context_fragmented(
+        &mut dom,
+        &children,
+        1.,
+        Some(1.),
+        parent,
+        None,
+        None,
+        Point::ZERO,
+        &page,
+        Some(&frag),
+    );
+    assert_eq!(
+        dom.output::<elidex_plugin::LayoutBox>(span)
+            .unwrap()
+            .content,
+        original
+    );
+    assert!(dom
+        .output::<elidex_plugin::InlineClientRects>(span)
+        .is_none());
+    assert_eq!(
+        dom.output::<elidex_plugin::LayoutBox>(span)
+            .unwrap()
+            .layout_generation,
+        1
+    );
+
+    let flow = dom
+        .world()
+        .get::<&InlineFlow>(key)
+        .expect("paged continuation persists");
+    for (index, line) in flow.fragments[0].lines.iter().enumerate() {
+        assert_eq!(line.boxes[0].element, span);
+        assert_eq!(line.boxes[0].fragment, index);
+    }
+    assert_eq!(
+        flow.fragments[0].lines.len(),
+        3,
+        "three kept lines (bbb/ccc/ddd) after skipping line 0"
+    );
+    assert_eq!(
+        flow.fragments[0].lines[0].block_start, 0.0,
+        "first kept line rebased to fragmentainer top"
+    );
+    assert_eq!(flow.fragments[0].generation, 2);
+    for line in &flow.fragments[0].lines {
+        let rect = line.boxes[0].rect;
+        assert!(rect.origin.y.abs() < 0.01);
+        assert!(rect.size.width > 0. && rect.size.height > 0.);
     }
 }
 
@@ -635,217 +740,6 @@ fn varying_width_pages_resume_at_source_on_count_and_replay() {
             }
         }
     }
-}
-
-#[test]
-fn fragment_cursor_keeps_original_nodes_across_collapse_transform_and_atomics() {
-    use crate::source_progress::SourcePosition;
-    let (mut dom, parent, first, style, font_db) = cursor_fixture("A   ");
-    let empty = dom.create_element_ownerless_fixture("span", Attributes::default());
-    let nested = dom.create_element_ownerless_fixture("span", Attributes::default());
-    let word = dom.create_text_ownerless_fixture("   ß  C ");
-    let atomic = dom.create_element_ownerless_fixture("img", Attributes::default());
-    let last = dom.create_text_ownerless_fixture("D");
-    dom.append_child(parent, empty);
-    dom.append_child(parent, nested);
-    dom.append_child(nested, word);
-    dom.append_child(parent, atomic);
-    dom.append_child(parent, last);
-    dom.world_mut()
-        .insert_one(
-            empty,
-            ComputedStyle {
-                padding: elidex_plugin::EdgeSizes {
-                    left: elidex_plugin::Dimension::Length(1.0),
-                    ..Default::default()
-                },
-                ..style.clone()
-            },
-        )
-        .unwrap();
-    dom.world_mut()
-        .insert_one(
-            nested,
-            ComputedStyle {
-                text_transform: elidex_plugin::TextTransform::Uppercase,
-                ..style.clone()
-            },
-        )
-        .unwrap();
-    dom.world_mut()
-        .insert_one(
-            atomic,
-            ComputedStyle {
-                display: elidex_plugin::Display::InlineBlock,
-                width: elidex_plugin::Dimension::Length(10.0),
-                height: elidex_plugin::Dimension::Length(10.0),
-                ..style
-            },
-        )
-        .unwrap();
-    let children = dom.composed_children(parent);
-    let mut progress = None;
-    for (i, expected) in ["A", "SS", "C", "", "D"].into_iter().enumerate() {
-        let frag = InlineFragConstraint {
-            available_block: 0.0,
-            orphans: 1,
-            widows: 1,
-            progress,
-            fragmentation_type: crate::FragmentationType::Page,
-        };
-        progress = layout_inline_context_fragmented(
-            &mut dom,
-            &children,
-            1.0,
-            Some(1.0),
-            parent,
-            None,
-            None,
-            Point::ZERO,
-            &env(&font_db),
-            Some(&frag),
-        )
-        .continuation;
-        let flow = dom.world().get::<&InlineFlow>(first).unwrap();
-        let runs = &flow.fragments[0].lines[0].runs;
-        let text: String = runs.iter().filter_map(|r| r.text()).collect();
-        assert_eq!(text.trim_end(), expected);
-        if i == 3 {
-            assert!(
-                matches!(runs[0],elidex_ecs::InlineFlowRun::AtomicBox {entity,..} if entity==atomic)
-            );
-        }
-        if let Some(cursor) = &progress {
-            assert!(cursor.is_finished(parent, first));
-            assert!(cursor.is_finished(parent, empty));
-            assert!(cursor.covers(
-                parent,
-                word,
-                crate::source_progress::SourcePosition::byte(0)..SourcePosition::byte(if i == 0 {
-                    3
-                } else {
-                    7
-                })
-            ));
-            assert_eq!(cursor.is_finished(parent, atomic), i >= 3);
-        }
-    }
-    assert!(progress.is_none());
-}
-
-#[test]
-fn fragment_cursor_keeps_zero_height_committed_line_and_geometry() {
-    let (mut dom, parent, _, style, font_db) = cursor_fixture("");
-    let mut nodes = Vec::new();
-    for (word, height) in [("A", 16.0), ("B", 0.0), ("C", 16.0)] {
-        let span = dom.create_element_ownerless_fixture("span", Attributes::default());
-        let text = dom.create_text_ownerless_fixture(word);
-        dom.append_child(parent, span);
-        dom.append_child(span, text);
-        dom.world_mut()
-            .insert_one(
-                span,
-                ComputedStyle {
-                    line_height: elidex_plugin::LineHeight::Px(height),
-                    ..style.clone()
-                },
-            )
-            .unwrap();
-        nodes.push((span, text));
-    }
-    let children = dom.composed_children(parent);
-    let key = children[0];
-    let mut progress = None;
-    for expected in ["AB", "C"] {
-        let frag = InlineFragConstraint {
-            available_block: 16.0,
-            orphans: 1,
-            widows: 1,
-            progress,
-            fragmentation_type: crate::FragmentationType::Page,
-        };
-        progress = layout_inline_context_fragmented(
-            &mut dom,
-            &children,
-            1.0,
-            Some(1.0),
-            parent,
-            None,
-            None,
-            Point::ZERO,
-            &env(&font_db),
-            Some(&frag),
-        )
-        .continuation;
-        let flow = dom.world().get::<&InlineFlow>(key).unwrap();
-        let lines = &flow.fragments[0].lines;
-        let words: String = lines
-            .iter()
-            .flat_map(|l| &l.runs)
-            .filter_map(|r| r.text())
-            .collect();
-        assert_eq!(words, expected);
-        if expected == "AB" {
-            let cursor = progress.as_ref().unwrap();
-            assert!(cursor.is_finished(parent, nodes[1].1));
-            assert!(!cursor.is_finished(parent, nodes[2].1));
-            assert_eq!((lines[1].block_start, lines[1].block_size), (16.0, 0.0));
-            assert_eq!(
-                dom.world()
-                    .get::<&elidex_plugin::LayoutBox>(nodes[1].0)
-                    .unwrap()
-                    .content
-                    .origin
-                    .y,
-                16.0
-            );
-            assert!(dom
-                .world()
-                .get::<&elidex_plugin::LayoutBox>(nodes[2].0)
-                .is_err());
-        }
-    }
-    assert!(progress.is_none());
-}
-
-#[test]
-fn fragment_cursor_tracks_forced_then_soft_break() {
-    let (mut dom, parent, key, mut style, font_db) = cursor_fixture("a\nß c");
-    style.white_space = elidex_plugin::WhiteSpace::PreWrap;
-    style.text_transform = elidex_plugin::TextTransform::Uppercase;
-    dom.world_mut().insert_one(parent, style).unwrap();
-    let mut progress = None;
-    for expected in ["A", "SS", "C"] {
-        let frag = InlineFragConstraint {
-            available_block: 1.0,
-            orphans: 1,
-            widows: 1,
-            progress,
-            fragmentation_type: crate::FragmentationType::Page,
-        };
-        progress = layout_inline_context_fragmented(
-            &mut dom,
-            &[key],
-            1.0,
-            Some(1.0),
-            parent,
-            None,
-            None,
-            Point::ZERO,
-            &env(&font_db),
-            Some(&frag),
-        )
-        .continuation;
-        let flow = dom.world().get::<&InlineFlow>(key).unwrap();
-        let text: String = flow.fragments[0]
-            .lines
-            .iter()
-            .flat_map(|l| &l.runs)
-            .filter_map(|r| r.text())
-            .collect();
-        assert_eq!(text.trim_end(), expected);
-    }
-    assert!(progress.is_none());
 }
 
 #[test]

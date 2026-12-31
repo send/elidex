@@ -208,6 +208,7 @@ fn is_ordinary(vm: &Vm, id: ObjectId) -> bool {
 }
 
 /// The constructors of ECMA-262 and the error classes of `WebAssembly`.
+#[cfg(feature = "compat-webapi")]
 pub(super) fn ecmascript_names() -> impl Iterator<Item = &'static str> {
     ECMASCRIPT.iter().map(|(name, _)| *name)
 }
@@ -350,7 +351,7 @@ fn every_platform_interface_is_what_platform_body_says() {
         let (realm, recipe) = recipes::of_interface(interface);
         in_realm(realm, |vm| {
             let wrong = match (instance(vm, realm, recipe), platform_body(interface)) {
-                (Ok(None), PlatformBody::OwnKind(_)) => {
+                (Ok(None), PlatformBody::Abstract | PlatformBody::OwnKind(_)) => {
                     no_instance += 1;
                     return;
                 }
@@ -383,6 +384,7 @@ fn wrong_instance(
 ) -> Option<String> {
     let named = vm.inner.platform_interface(id);
     let (is_named, serializable) = match body {
+        PlatformBody::Abstract => return Some("unexpected direct instance".to_owned()),
         PlatformBody::Generic(steps) => (named == Some(interface), steps.is_some()),
         PlatformBody::OwnKind(steps) => (named.is_none(), steps.is_some()),
     };

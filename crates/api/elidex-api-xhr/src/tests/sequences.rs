@@ -39,6 +39,7 @@ impl Trace {
         while let Some((action, c)) = next.take() {
             let entry = match action {
                 Action::Dispatch(event, p) => Notify(event, self.x.state(), p.loaded, p.total),
+                Action::DispatchUpload(..) => panic!("no upload listeners in this sequence"),
                 Action::Start { id, request } => Start(
                     id,
                     request.method,

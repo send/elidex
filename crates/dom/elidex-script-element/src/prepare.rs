@@ -114,7 +114,8 @@ fn prepare_state(
     state.already_started = true;
 
     // Steps 18 to 20.
-    if intended_document.is_some() && intended_document != dom.node_document(element) {
+    state.preparation_document = dom.node_document(element);
+    if intended_document.is_some() && intended_document != state.preparation_document {
         return None;
     }
     let document = active_document?;

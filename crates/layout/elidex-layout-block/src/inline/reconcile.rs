@@ -182,13 +182,15 @@ pub(super) fn reconcile_flows(
     // Each group's bucket (keyed on its run-start `run[0]`): the top-level group and one per
     // converged positioned-inline sub-flow.
     for (group_key, group_lines) in flow_lines {
-        if group_lines.is_empty() {
+        // A box start alone must not switch a legacy text run to persisted paint.
+        if group_lines.iter().all(|(_, line)| line.runs.is_empty()) {
             continue;
         }
         let lines: Vec<elidex_ecs::InlineFlowLine> = group_lines
             .into_iter()
             .map(|(_, mut line)| {
                 line.block_start += block_origin;
+                line.inline_end += inline_origin;
                 for run in &mut line.runs {
                     *run.inline_start_mut() += inline_origin;
                 }

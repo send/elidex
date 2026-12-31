@@ -1,6 +1,6 @@
 //! Which keys click the focused element.
 
-use elidex_ecs::{EcsDom, Entity};
+use elidex_ecs::{EcsDom, ElementNameQuery, Entity};
 
 use crate::{FormControlKind, FormControlState};
 
@@ -24,9 +24,8 @@ pub fn key_fires_click(dom: &EcsDom, element: Entity, key: &str) -> bool {
         })
     };
     let is_link = || {
-        dom.is_html_namespace(element)
-            && (dom.has_tag(element, "a") || dom.has_tag(element, "area"))
-            && dom.has_attribute(element, "href")
+        let is = |name| dom.matches_element_name(element, ElementNameQuery::Html(name));
+        (is("a") || is("area")) && dom.has_attribute(element, "href")
     };
     match key {
         "Enter" => is_link() || is_button(),

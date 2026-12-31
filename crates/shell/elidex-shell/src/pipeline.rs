@@ -354,45 +354,35 @@ impl PipelineResult {
     /// Release parser scripts and lifecycle callbacks once the owner publishes this Document.
     #[allow(unsafe_code)]
     pub(crate) fn run_initial_scripts(&mut self) {
-        let Some(scripts) = self.pending_initial_scripts.take() else {
+        let Some(scripts) = self
+            .dom
+            .world()
+            .get::<&mut elidex_ecs::ScriptLists>(self.document)
+            .ok()
+            .and_then(|mut lists| lists.parser.take())
+        else {
             return;
         };
         self.bind_layout_reader();
         let document = self.document;
         let (session, runtime, dom) = (&mut self.session, &mut self.runtime, &mut self.dom);
-        // S5-6b batch-bind bracket (§4.1 "`<script>` eval loop"): ONE bracket around
-        // the per-script eval loop + timer drain — NOT per-script (cross-script
-        // wrapper identity; `unbind` is a heavy browsing-context-cycle op). The
-        // per-script `ScriptContext::new` is HOISTED OUT of the loop and reused
-        // through the bound `ctx` (driving-order invariant: a fresh `&mut dom`
-        // mid-bracket would invalidate the bound `*mut dom`). Scoped so `ctx` drops
-        // (releasing the `&mut dom` reborrow) BEFORE the unbound `flush` below (§4.1
-        // F11: flush takes `&mut dom`, forbidden while a bracket is open).
+        // Reuse one context while bound. A fresh mutable DOM borrow would
+        // invalidate the bound pointer. End the borrow before flushing.
         {
             let mut ctx = ScriptContext::new(session, dom, document);
             // SAFETY: `ctx` outlives the bracket; the loop body only drives the
-            // assume-bound trait methods (run_microtasks / execute_script_element / drain_timers), never touching
+            // assume-bound trait methods (run_microtasks / run_parser_scripts / drain_timers), never touching
             // `ctx.session` / `ctx.dom` directly — the `with_bound` contract.
             unsafe {
                 runtime.with_bound(&mut ctx, |engine, ctx| {
                     // HTML §13.2.6.4.8, script end tag: checkpoint before script
                     // preparation. Parsing currently finishes before this batch.
                     engine.run_microtasks(ctx);
-                    for script in scripts {
-                        engine.execute_script_element(&script);
-                    }
+                    engine.run_parser_scripts(document, scripts);
                     engine.drain_timers(ctx);
                 });
             }
         }
-        // TODO(S5-6b stage2 — B2/§4.3.1 CE-reaction dissolve + §4.1 bracket): under the
-        // VM, VM-native mutations settle CE inside the VM's own checkpoints, so this
-        // boa 2-call `flush_with_ce_reactions` LOOP dissolves to the external-record
-        // case; `enqueue_ce_reactions_from_mutations` / `drain_custom_element_reactions_public`
-        // die with the crate. The lifecycle dispatch must ALSO be bracketed (it
-        // reconstructs `ScriptContext::new` per event today — violates the
-        // driving-order invariant). Left calling the boa helpers (will not compile
-        // under `ElidexJsEngine`) as the stage-2 worklist marker.
         flush_with_ce_reactions(runtime, session, dom, document);
 
         // Dispatch lifecycle events.
@@ -549,7 +539,7 @@ pub fn build_pipeline_interactive(html: &str, css: &str) -> PipelineResult {
 
     let font_db = FontDatabase::system();
 
-    let scripts = prepare_inline_scripts(
+    prepare_inline_scripts(
         &mut dom,
         document,
         &parse_result.scripts,
@@ -582,7 +572,6 @@ pub fn build_pipeline_interactive(html: &str, css: &str) -> PipelineResult {
     let mut result = PipelineResult {
         retry_source: None,
         stylesheet_completions: Vec::new(),
-        pending_initial_scripts: Some(scripts),
         generation,
         display_list: Arc::default(),
         backgrounds: None,
@@ -662,7 +651,7 @@ pub(crate) fn build_pipeline_interactive_with_network(
 
     let registry = Arc::new(create_css_property_registry());
     let font_db = FontDatabase::system();
-    let scripts = prepare_inline_scripts(
+    prepare_inline_scripts(
         &mut dom,
         document,
         &parse_result.scripts,
@@ -691,7 +680,6 @@ pub(crate) fn build_pipeline_interactive_with_network(
     let mut result = PipelineResult {
         retry_source: None,
         stylesheet_completions: Vec::new(),
-        pending_initial_scripts: Some(scripts),
         generation,
         display_list: Arc::default(),
         backgrounds: None,
@@ -766,7 +754,7 @@ pub(crate) fn build_pipeline_interactive_shared(
 
     elidex_form::init_form_controls(&mut dom);
 
-    let scripts = prepare_inline_scripts(
+    prepare_inline_scripts(
         &mut dom,
         document,
         &parse_result.scripts,
@@ -804,7 +792,6 @@ pub(crate) fn build_pipeline_interactive_shared(
     let mut result = PipelineResult {
         retry_source: None,
         stylesheet_completions: Vec::new(),
-        pending_initial_scripts: Some(scripts),
         generation,
         display_list: Arc::default(),
         backgrounds: None,
@@ -875,7 +862,6 @@ pub(crate) fn build_pipeline_from_loaded_for_activation(
     let elidex_navigation::LoadedDocument {
         mut dom,
         document,
-        scripts,
         stylesheet_completions,
         url,
         redirected,
@@ -912,7 +898,6 @@ pub(crate) fn build_pipeline_from_loaded_for_activation(
     let mut result = PipelineResult {
         retry_source: None,
         stylesheet_completions,
-        pending_initial_scripts: Some(scripts),
         generation,
         display_list: Arc::default(),
         backgrounds: None,

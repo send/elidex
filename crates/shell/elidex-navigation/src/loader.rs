@@ -9,7 +9,9 @@
 use std::fmt;
 
 use elidex_dom_api::{api_base_url, finish_parsed_document, ParserBases};
-use elidex_ecs::{DocumentCspList, EcsDom, Entity, LinkStylesheet};
+use elidex_ecs::{
+    DocumentCspList, EcsDom, ElementNameQuery, Entity, LinkStylesheet, ParserScripts, ScriptLists,
+};
 use elidex_net::broker::NetworkHandle;
 pub(super) use elidex_net::make_get_request;
 use elidex_net::{CredentialsMode, NetError, RequestMode};
@@ -17,7 +19,7 @@ use elidex_net::{CredentialsMode, NetError, RequestMode};
 use elidex_plugin::DomString;
 use elidex_plugin::{CspList, SandboxingFlagSet, SecurityOrigin};
 use elidex_script_element::{response_mime, CrossOrigin, ScriptOptions};
-use elidex_script_element::{ScriptEncoding, ScriptSchedule, ScriptSource};
+use elidex_script_element::{ReadyScript, ScriptEncoding, ScriptResult, ScriptSource};
 
 use crate::document_scheme::{document_scheme, DocumentScheme};
 use crate::image_requests::load_images;
@@ -55,8 +57,6 @@ pub struct LoadedDocument {
     pub dom: EcsDom,
     /// The document root entity.
     pub document: Entity,
-    /// Resolved scripts (inline source + fetched external source), in the order they run.
-    pub scripts: Vec<ResolvedScript>,
     /// Initial link outcomes in fetch order.
     pub stylesheet_completions: Vec<StylesheetCompletion>,
     /// The final URL after redirects. The document and its history entry take it
@@ -69,9 +69,6 @@ pub struct LoadedDocument {
     /// URL of the Web App Manifest (`<link rel="manifest">`), if discovered.
     pub manifest_url: Option<url::Url>,
 }
-
-pub use elidex_script_element::ResolvedScript;
-use elidex_script_element::ScriptResult;
 
 /// Prepare in parser order and run deferred scripts last (HTML §13.2.7
 /// The end, step 7). The loader appends preparation errors after the batch
@@ -86,10 +83,8 @@ fn resolve_scripts(
     sandbox_flags: SandboxingFlagSet,
     bases: &ParserBases,
     mut fetch: impl FnMut(&url::Url, &str, &ScriptOptions) -> Option<(ScriptResult, bool)>,
-) -> Vec<ResolvedScript> {
-    let mut resolved = Vec::new();
-    let mut deferred = Vec::new();
-    let mut preparation_errors = Vec::new();
+) {
+    let mut parser = ParserScripts::default();
     for &entity in scripts {
         let Some(script) =
             elidex_script_element::prepare(dom, entity, Some(document), sandbox_flags)
@@ -109,48 +104,46 @@ fn resolve_scripts(
                 result
             }
         };
-        let list = if result == ScriptResult::PreparationError {
-            &mut preparation_errors
-        } else if script.schedule == ScriptSchedule::AfterParsing {
-            &mut deferred
-        } else {
-            &mut resolved
-        };
-        list.push(ResolvedScript {
-            document,
-            result,
-            muted_errors,
+        ReadyScript::new(result, muted_errors).store_parser_result(
+            dom,
+            &mut parser,
             entity,
-        });
+            script.schedule,
+        );
     }
-    resolved.append(&mut deferred);
-    // Submit the preparation errors as tasks after the parser batch.
-    // Ordinary tasks still settle between successive parser evaluations.
-    resolved.append(&mut preparation_errors);
-    resolved
+    if let Ok(mut lists) = dom.world().get::<&mut ScriptLists>(document) {
+        lists.parser = Some(parser);
+        return;
+    }
+    let _ = dom.world_mut().insert_one(
+        document,
+        ScriptLists {
+            parser: Some(parser),
+            ..ScriptLists::default()
+        },
+    );
 }
 
 /// Prepare the scripts of a document that is built without a network, and
-/// return inline scripts and preparation errors. The URL is resolved even
+/// store inline scripts and preparation errors. The URL is resolved even
 /// when the embedding does not fetch subresources. `scripts` is
 /// [`ParseResult::scripts`](elidex_html_parser::ParseResult::scripts).
 ///
 /// Call after [`finish_parsed_document`], with the same `document_url`.
-#[must_use]
 pub fn prepare_inline_scripts(
     dom: &mut EcsDom,
     document: Entity,
     scripts: &[Entity],
     sandbox_flags: SandboxingFlagSet,
     document_url: &url::Url,
-) -> Vec<ResolvedScript> {
+) {
     let bases = ParserBases::new(dom, document, document_url);
     let fetch = |base: &url::Url, src: &str, _: &_| {
         base.join(src)
             .is_err()
             .then_some((ScriptResult::PreparationError, false))
     };
-    resolve_scripts(dom, document, scripts, sandbox_flags, &bases, fetch)
+    resolve_scripts(dom, document, scripts, sandbox_flags, &bases, fetch);
 }
 
 /// Why a load has no document: an error of [`receive_document`] or of
@@ -382,7 +375,7 @@ pub fn publish_document(
             Ok(FetchedText {
                 text: css_text,
                 url: sheet_url,
-                ..
+                cors_cross_origin,
             }) => {
                 // HTML §4.6.8.23: a successfully fetched stylesheet
                 // resource becomes the link's associated CSS style
@@ -396,6 +389,7 @@ pub fn publish_document(
                 if let Err(e) = dom.world_mut().insert_one(
                     *entity,
                     LinkStylesheet {
+                        origin_clean: !cors_cross_origin,
                         source: css_text.into(),
                         href: sheet_url.to_string(),
                         version: 1,
@@ -431,7 +425,7 @@ pub fn publish_document(
     }
 
     // 4. Prepare the scripts and fetch the external ones.
-    let scripts = resolve_scripts(
+    resolve_scripts(
         &mut dom,
         document,
         &parse_result.scripts,
@@ -442,7 +436,7 @@ pub fn publish_document(
             match resolve_and_fetch_text(base, src, network_handle, destination) {
                 Ok(script) => Some((
                     ScriptResult::External(script.text.into()),
-                    script.muted_errors,
+                    script.cors_cross_origin,
                 )),
                 Err(LoadError::InvalidUrl(_)) => Some((ScriptResult::PreparationError, false)),
                 Err(e) => {
@@ -466,7 +460,6 @@ pub fn publish_document(
     LoadedDocument {
         dom,
         document,
-        scripts,
         stylesheet_completions,
         url: response.url,
         redirected: response.redirected,
@@ -485,9 +478,7 @@ fn extract_manifest_url(dom: &EcsDom, document: Entity, base_url: &url::Url) -> 
     while let Some(entity) = queue.pop_front() {
         queue.extend(dom.children(entity));
 
-        if !dom.with_tag_name(entity, |t| {
-            t.is_some_and(|s| s.eq_ignore_ascii_case("link"))
-        }) {
+        if !dom.matches_element_name(entity, ElementNameQuery::Html("link")) {
             continue;
         }
         let world = dom.world();
@@ -555,7 +546,7 @@ enum TextDestination<'a> {
 struct FetchedText {
     text: String,
     url: url::Url,
-    muted_errors: bool,
+    cors_cross_origin: bool,
 }
 
 /// Resolve a potentially relative URL against a base and fetch its text
@@ -590,7 +581,9 @@ fn resolve_and_fetch_text(
         )
         .into());
     }
-    if let TextDestination::Script(options, origin) = destination {
+    let (TextDestination::Script(_, origin) | TextDestination::Style(_, origin)) = destination;
+    let cors_cross_origin = response.is_cors_cross_origin(origin, &request_url, mode);
+    if let TextDestination::Script(options, _) = destination {
         let text = options.decode(&response).ok_or_else(|| {
             NetError::new(
                 elidex_net::NetErrorKind::Other,
@@ -598,7 +591,7 @@ fn resolve_and_fetch_text(
             )
         })?;
         return Ok(FetchedText {
-            muted_errors: response.is_cors_cross_origin(origin, &request_url, mode),
+            cors_cross_origin,
             text,
             url: response.url,
         });
@@ -614,7 +607,7 @@ fn resolve_and_fetch_text(
     Ok(FetchedText {
         text: body,
         url: response.url,
-        muted_errors: false,
+        cors_cross_origin,
     })
 }
 

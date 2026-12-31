@@ -252,6 +252,7 @@ fn check_grouping_repaint(link: bool) {
             .insert_one(
                 owner,
                 elidex_ecs::LinkStylesheet {
+                    origin_clean: true,
                     source: css.into(),
                     href: "https://example.com/a.css".into(),
                     version: 1,

@@ -417,7 +417,7 @@ impl Vm {
     #[cfg(feature = "engine")]
     fn retire_document_requests(&mut self) {
         // No reactions run for a retired document. Release its wrapper rows too.
-        let _ = self.inner.take_and_cancel_pending_fetches();
+        self.inner.take_and_cancel_pending_fetches();
         #[cfg(feature = "compat-webapi")]
         self.inner.xhr.clear_document();
     }
@@ -445,9 +445,7 @@ impl Vm {
         // D-12 `#11-net-ws-sse` (CRIT-A): snapshot the active
         // realtime conn_ids BEFORE clearing HostData side-tables
         // so we can emit a `WebSocketClose` / `EventSourceClose`
-        // per conn through the outgoing handle (mirror of
-        // `reject_pending_fetches_with_error` shape at
-        // `vm/host/fetch_tick.rs:82-131`).  Without the explicit
+        // per conn through the outgoing handle.  Without the explicit
         // teardown, the broker's per-conn I/O thread would only
         // observe its `command_tx`'s `request_rx` drop when the
         // renderer Drops the `NetworkHandle` itself — which can be

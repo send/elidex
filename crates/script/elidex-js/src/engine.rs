@@ -39,14 +39,20 @@ pub struct ElidexJsEngine {
 }
 
 impl ElidexJsEngine {
-    /// Run one prepared parser script inside the existing document binding.
-    pub fn execute_script_element(&mut self, script: &elidex_script_element::ResolvedScript) {
-        let host = self.vm.inner.host_data.as_deref();
-        if self.scripts_allowed()
-            && host.and_then(HostData::document_entity_opt) == Some(script.document)
-            && script.execute(&mut self.vm.inner)
-        {
-            self.settle_tasks_and_reactions();
+    /// Consume this document's parser notifications in its existing binding.
+    pub fn run_parser_scripts(
+        &mut self,
+        document: elidex_ecs::Entity,
+        scripts: elidex_ecs::ParserScripts,
+    ) {
+        for entity in scripts.into_order() {
+            let host = self.vm.inner.host_data.as_deref();
+            if self.scripts_allowed()
+                && host.and_then(HostData::document_entity_opt) == Some(document)
+                && elidex_script_element::execute_ready(&mut self.vm.inner, document, entity)
+            {
+                self.settle_tasks_and_reactions();
+            }
         }
     }
 

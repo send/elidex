@@ -50,11 +50,12 @@ pub(crate) use components::ShadowHost;
 pub use components::{
     AboutBaseUrl, AnonymousTableMarker, AttributeKey, Attributes, BaseFrozenUrl, ColumnFlowSlice,
     CommentData, CreatedBeforeBase, DialogReturnValue, DocTypeData, DocumentBaseUrl,
-    DocumentCspList, ElementState, IframeData, ImageData, InColumn, InlineFlow, InlineFlowLine,
-    InlineFlowRun, InlineFragment, InlineStyle, IsModalDialog, LinkStylesheet, ListItemMarker,
-    LoadingAttribute, Namespace, NodeKind, NonAtomicInlineBox, OutputDefaultValue,
-    OutputValueOverride, PseudoElementMarker, ScrollState, ShadowRoot, ShadowRootMode,
-    SlotAssignmentMode, SrcdocReferrerSource, TagType, TextContent, TopLevelCreationUrl,
+    DocumentCspList, ElementState, IframeData, ImageData, InColumn, InlineBoxStart,
+    InlineBoxStarts, InlineFlow, InlineFlowLine, InlineFlowRun, InlineFragment, InlineStyle,
+    IsModalDialog, LinkStylesheet, ListItemMarker, LoadingAttribute, Namespace, NodeKind,
+    NonAtomicInlineBox, OutputDefaultValue, OutputValueOverride, PseudoElementMarker, ScrollState,
+    ShadowRoot, ShadowRootMode, SlotAssignmentMode, SrcdocReferrerSource, TagType, TextContent,
+    TopLevelCreationUrl,
 };
 pub use dom::equality::{
     DOCUMENT_POSITION_CONTAINED_BY, DOCUMENT_POSITION_CONTAINS, DOCUMENT_POSITION_DISCONNECTED,
@@ -72,8 +73,10 @@ pub use dom::{
 pub use fragment_tree::{BoxFragment, FragmentContent, FragmentId, FragmentNode, FragmentTree};
 /// The shared bytes of [`ImageData`], not the `Blob` of the File API.
 pub use linebender_resource_handle::Blob;
-pub use script_state::{ScriptLists, ScriptState};
-pub use scroll::{commit_scroll, scroll_offset, WantedScroll};
+pub use script_state::{ParserScripts, ScriptLists, ScriptState};
+pub use scroll::{
+    commit_scroll, reconcile_scroll, scroll_offset, scroll_to, ScrollRevision, WantedScroll,
+};
 
 // Re-export hecs Entity for downstream consumers.
 pub use hecs::Entity;
