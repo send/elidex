@@ -15,12 +15,13 @@ pub fn display_size(dom: &EcsDom, select: Entity) -> u32 {
     size.unwrap_or(if multiple { 4 } else { 1 })
 }
 
-/// Whether the *selectedness setting algorithm* selects the first enabled option
-/// of `select` when no option is selected (HTML §4.10.7, steps 1 and 6): without
-/// the `multiple` attribute and at display size 1.
+/// Whether the first enabled option of `select` counts as selected when no option
+/// has the `selected` attribute (HTML §4.10.7, *selectedness setting algorithm*,
+/// steps 1 and 6): without the `multiple` attribute and at display size 1. A
+/// display size of 0 is taken as 1 (`#11-select-value-split-sot`).
 #[must_use]
 pub fn select_uses_implicit_default(dom: &EcsDom, select: Entity) -> bool {
-    !dom.has_attribute(select, "multiple") && display_size(dom, select) == 1
+    !dom.has_attribute(select, "multiple") && display_size(dom, select) <= 1
 }
 
 /// The list of options of `select`, in tree order.
@@ -168,14 +169,18 @@ mod tests {
             let (dom, select) = select(attributes);
             assert_eq!(display_size(&dom, select), expected, "{attributes:?}");
         }
+        let (mut dom, select) = select(&[]);
+        let digits = elidex_plugin::DomString::from_units(vec![55, 0xd800, 56]);
+        dom.set_attribute(select, "size", digits);
+        assert_eq!(display_size(&dom, select), 7);
     }
 
     #[test]
-    fn the_default_option_needs_display_size_one_and_no_multiple() {
+    fn the_default_option_needs_a_small_display_size_and_no_multiple() {
         for (attributes, expected) in [
             (&[][..], true),
             (&[("size", "x")][..], true),
-            (&[("size", "0")][..], false),
+            (&[("size", "0")][..], true),
             (&[("size", "2")][..], false),
             (&[("multiple", "")][..], false),
             (&[("size", "1"), ("multiple", "")][..], false),

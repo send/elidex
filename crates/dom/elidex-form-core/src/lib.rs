@@ -437,7 +437,7 @@ pub struct FormControlState {
     pub scroll_offset_x: f32,
     /// Whether multiple selection is allowed (`<select multiple>`).
     pub multiple: bool,
-    /// Visible size (`<select size>` or `<input size>`).
+    /// Visible size of an `<input>`. That of a select is [`display_size`].
     pub size: u32,
     /// Autocomplete hint (`autocomplete` attribute).
     pub autocomplete: String,
@@ -972,20 +972,12 @@ impl FormControlState {
 
     /// Parse `<select>` element attributes.
     fn from_select_element(attrs: &Attributes) -> Self {
-        let multiple = attrs.contains("multiple");
-        // HTML §4.10.7: when size is absent or fails non-negative integer parsing,
-        // display size defaults to 4 with multiple and 1 otherwise.
-        let default_size = if multiple { 4 } else { 1 };
         Self {
             kind: FormControlKind::Select,
             disabled: attrs.contains("disabled"),
             name: attrs.get("name").cloned().unwrap_or_default(),
             required: attrs.contains("required"),
-            multiple,
-            size: integer_input(attrs, "size")
-                .as_deref()
-                .and_then(elidex_plugin::html_integer::parse_html_u32)
-                .unwrap_or(default_size),
+            multiple: attrs.contains("multiple"),
             ..Self::default()
         }
     }

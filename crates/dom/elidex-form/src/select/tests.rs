@@ -590,23 +590,6 @@ fn selected_index_returns_neg1_for_listbox_with_no_selection() {
     assert_eq!(select_selected_index(&dom, sel), -1);
 }
 
-/// A size of 0 is a display size of 0, which has no default option, and the select
-/// is not a list box either (HTML §4.10.7, §15.5.16).
-#[test]
-fn a_size_of_zero_selects_no_option_by_default() {
-    let mut attrs = Attributes::default();
-    attrs.set("size", "0");
-    let (mut dom, sel) = build_select(attrs, &[TestOpt::valued("a"), TestOpt::valued("b")]);
-    assert_eq!(select_selected_index(&dom, sel), -1);
-    assert_eq!(select_get_value(&dom, sel), "");
-    assert!(crate::create_form_control_state(&mut dom, sel));
-    {
-        let state = dom.world().get::<&FormControlState>(sel).unwrap();
-        assert_eq!((state.selected_index, state.options.len()), (-1, 2));
-    }
-    assert!(is_drop_down_select(&dom, sel));
-}
-
 #[test]
 fn a_position_above_the_range_of_long_gives_its_greatest_value() {
     assert_eq!(idl_index(7), 7);

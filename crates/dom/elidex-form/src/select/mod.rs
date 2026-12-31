@@ -15,7 +15,8 @@ use elidex_form_core::{display_size, list_of_options};
 
 /// Whether a select is rendered as a closed drop-down box, which paints a label
 /// in place of its options (HTML §15.5.16): without `multiple`, unless its display
-/// size is greater than 1. One with `multiple` is a list box, also at size 1.
+/// size is greater than 1. HTML gives no rendering for a display size of 0, which
+/// is a drop-down box here, and allows one for `multiple` at 1, which is not.
 #[must_use]
 pub fn is_drop_down_select(dom: &EcsDom, entity: Entity) -> bool {
     dom.world()
@@ -227,7 +228,7 @@ pub fn init_select_options(dom: &EcsDom, entity: Entity, state: &mut FormControl
         return;
     }
 
-    // HTML §4.10.7, selectedness setting algorithm step 6.
+    // HTML §4.10.7, *selectedness setting algorithm* step 6.
     if selected_index < 0 && select_uses_implicit_default(dom, entity) {
         for (i, opt) in options.iter().enumerate() {
             if !opt.disabled {
