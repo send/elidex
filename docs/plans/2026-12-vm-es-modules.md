@@ -456,9 +456,8 @@ order that the test chooses.
   graph (*fetch an external module script graph* step 1). So a request holds a referrer of one of the two kinds, not a URL.
 - **The fetch's life is S4's** (S4a, #1654): a module request goes out on the document's own network handle and
   is a row of the same table as `fetch()` and inserted scripts, with a destination of its own. An answer belongs to a
-  document because it arrives at that document's receiver, and a document that ends cancels its rows. When the handle is
-  replaced, module rows move to the new one as script rows do (`replace_fetch_client`). Neither the request nor the record
-  carries a generation.
+  document because it arrives at that document's receiver, and a document that ends cancels its rows. The VM installs
+  its network handle once, before its first request. Neither the request nor the record carries a generation.
 - **The owner in the key** is the owner of the environment's settings, today the Document entity (§4.1). The map is
   emptied by `Vm::release_document_state` (§4.9). When B1 adds the realm to the wrapper key, it adds it here at the same
   place and time.

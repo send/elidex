@@ -343,45 +343,6 @@ fn xhr_json_getter_rejects_exhausted_keys_and_values() {
     }
 }
 
-#[test]
-fn first_installation_during_standalone_loading_supersedes_close_and_done_once() {
-    let (mut vm, route) = started("GET");
-    vm.inner.receive_xhr(route, Some(reply(Some(b"payload"))));
-    vm.inner.xhr.epoch = std::time::Instant::now().checked_sub(std::time::Duration::from_secs(1));
-    assert!(vm.inner.run_next_task());
-    assert_eq!(
-        vm.inner.xhr.rows[&route.target].machine.state(),
-        super::State::Loading
-    );
-    vm.install_network_handle(std::rc::Rc::new(
-        elidex_net::broker::NetworkHandle::mock_with_responses(vec![]),
-    ));
-    vm.inner.settle_tasks_and_reactions();
-    check(
-        &mut vm,
-        "events.join() === 'error' && x.readyState === 4 && x.responseText === ''",
-    );
-    assert!(vm.inner.xhr.routes_empty());
-}
-
-#[test]
-fn standalone_error_cannot_follow_a_reopen_or_document_retirement() {
-    for reopen in [true, false] {
-        let (mut vm, _) = started("GET");
-        vm.install_network_handle(std::rc::Rc::new(
-            elidex_net::broker::NetworkHandle::mock_with_responses(vec![]),
-        ));
-        if reopen {
-            vm.eval("x.open('GET','/next'); x.send()").unwrap();
-        } else {
-            vm.inner.take_and_cancel_pending_fetches();
-        }
-        vm.inner.settle_tasks_and_reactions();
-        check(&mut vm, "events.length === 0 && x.readyState === 1");
-        assert_eq!(vm.inner.pending_fetches.len(), usize::from(reopen));
-    }
-}
-
 #[cfg(feature = "engine")]
 #[test]
 fn upload_reaches_the_live_send_before_the_response() {
