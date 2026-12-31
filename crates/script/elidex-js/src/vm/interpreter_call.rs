@@ -130,7 +130,7 @@ impl VmInner {
                     self.active_bound_key = nf.bound_key;
                     self.gc_enabled = false;
                     #[cfg(feature = "engine")]
-                    let mark = self.native_mark();
+                    let mark = self.enter_element_queue();
                     let call_args = owned_args.as_deref().unwrap_or(args);
                     // Primary native dispatch site: bake `mode` from
                     // the outer [`Self::with_call_mode`] boundary into
@@ -308,7 +308,7 @@ impl VmInner {
                 ObjectKind::WasmExportedFunction => {
                     let saved_gc = self.gc_enabled;
                     self.gc_enabled = false;
-                    let mark = self.native_mark();
+                    let mark = self.enter_element_queue();
                     let call_args = owned_args.as_deref().unwrap_or(args);
                     let mut ctx = match mode {
                         super::value::CallMode::Construct { new_target } => {

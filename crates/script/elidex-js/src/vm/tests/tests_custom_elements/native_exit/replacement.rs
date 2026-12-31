@@ -81,3 +81,66 @@ fn transient_cleanup_can_reserve_the_observer_microtask_before_a_promise() {
         );
     }
 }
+
+fn guest_replacement(body: &str, start: bool) -> String {
+    let script = "say(mo.takeRecords().length)";
+    let entry = if start { "(start $run)" } else { "" };
+    let bytes = wat::parse_str(format!(
+        r#"(module
+        (import "elidex" "get_document" (func $doc (result i64)))
+        (import "elidex" "query_selector" (func $find (param i64 i32 i32) (result i64)))
+        (import "elidex" "set_text_content" (func $set (param i64 i32 i32)))
+        (import "elidex" "remove_child" (func $remove (param i64 i64)))
+        (memory (export "memory") 1)
+        (data (i32.const 0) "script{script}")
+        (func $run (export "run") (local $s i64)
+            (local.set $s (call $find (call $doc) (i32.const 0) (i32.const 6)))
+            (call $set (local.get $s) (i32.const 6) (i32.const {}))
+            {body})
+        {entry})"#,
+        script.len()
+    ))
+    .unwrap();
+    format!(
+        "const s = document.createElement('script');
+        document.body.append(s);
+        globalThis.mo = new MutationObserver(() => say('unexpected'));
+        mo.observe(s, {{childList:true}});
+        globalThis.mod = new WebAssembly.Module(new Uint8Array({bytes:?}));"
+    )
+}
+
+#[test]
+fn guest_replacement_survives_an_unsuccessful_or_empty_write() {
+    for action in [
+        "(call $remove (local.get $s) (local.get $s))",
+        "(call $set (call $doc) (i32.const 0) (i32.const 0))",
+    ] {
+        for end in ["", "unreachable"] {
+            assert_eq!(
+                during(
+                    &guest_replacement(&format!("{action} {end}"), false),
+                    "try { new WebAssembly.Instance(mod).exports.run(); } catch (_) {}
+                 say(mo.takeRecords().length);"
+                ),
+                "0,1",
+                "{action} {end}"
+            );
+        }
+    }
+}
+
+#[test]
+fn guest_replacement_survives_reentry_during_promise_resolution() {
+    assert_eq!(
+        during(
+            &guest_replacement("", true),
+            "Object.defineProperty(WebAssembly.Instance.prototype, 'then', {
+            get() { y.replaceChildren('x'); say('getter'); }
+        });
+        WebAssembly.instantiate(mod);
+        say(mo.takeRecords().length);"
+        ),
+        "getter,0,1"
+    );
+}

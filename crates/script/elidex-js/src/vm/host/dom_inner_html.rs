@@ -155,7 +155,7 @@ fn set_inner_html_for(
     if let Some(rec) = record {
         // Queue for §4.3 microtask delivery (not synchronous-in-setter) —
         // unified with every other producer through `queue_mutation_record`.
-        ctx.vm.queue_mutation_record(&rec);
+        ctx.vm.queue_mutation_record(rec);
     }
     Ok(JsValue::Undefined)
 }
@@ -369,7 +369,7 @@ pub(super) fn native_element_set_outer_html(
         host_data.with_session_and_dom(|_session, dom| apply_set_outer_html(dom, entity, &html));
     match result {
         Ok(rec) => {
-            ctx.vm.queue_mutation_record(&rec);
+            ctx.vm.queue_mutation_record(rec);
             Ok(JsValue::Undefined)
         }
         // Only variant today; the enum is `#[non_exhaustive]` so this

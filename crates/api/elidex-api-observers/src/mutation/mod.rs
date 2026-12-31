@@ -124,10 +124,11 @@ impl elidex_script_session::DomOperationEffects for MutationObserverRegistry {
 
     fn match_record(
         &mut self,
-        dom: &mut EcsDom,
+        dom: &EcsDom,
         record: &elidex_script_session::MutationRecord,
+        path: &mut dyn Iterator<Item = Entity>,
     ) -> bool {
-        self.notify(dom, record)
+        self.notify_path(dom, record, path)
     }
 }
 
@@ -398,6 +399,15 @@ impl MutationObserverRegistry {
     /// Returns true for enqueued records (DOM §4.3.2 steps 5–6).
     /// Transient installation may independently require a checkpoint.
     pub fn notify(&mut self, dom: &EcsDom, record: &elidex_script_session::MutationRecord) -> bool {
+        self.notify_path(dom, record, record.observer_path(dom))
+    }
+
+    fn notify_path(
+        &mut self,
+        dom: &EcsDom,
+        record: &elidex_script_session::MutationRecord,
+        path: impl Iterator<Item = Entity>,
+    ) -> bool {
         use elidex_script_session::MutationKind;
 
         if !dom.contains(record.target) {
@@ -409,17 +419,8 @@ impl MutationObserverRegistry {
         // by observer creation index.
         let mut interested: Vec<(MutationObserverId, Option<elidex_plugin::DomString>)> =
             Vec::new();
-        let mut node = Some(record.target);
-        let mut is_target = true;
-        // Cap the ancestor walk against a corrupted tree (cycle / self-parent),
-        // matching the `MAX_ANCESTOR_DEPTH` guard `EcsDom::is_ancestor_or_self`
-        // applies to its own upward walk.
-        let mut depth = 0usize;
-        while let Some(n) = node {
-            if depth >= MAX_ANCESTOR_DEPTH {
-                break;
-            }
-            depth += 1;
+        for (depth, n) in path.enumerate() {
+            let is_target = depth == 0;
             if let Ok(comp) = dom.world().get::<&MutationObservedBy>(n) {
                 for obs in &comp.0 {
                     // Proper ancestors only match subtree observers (step 3.2
@@ -487,8 +488,6 @@ impl MutationObserverRegistry {
                     }
                 }
             }
-            node = dom.get_parent(n);
-            is_target = false;
         }
 
         if interested.is_empty() {

@@ -183,6 +183,15 @@ pub struct MutationRecord {
     pub after_insertion: bool,
 }
 
+impl MutationRecord {
+    /// DOM §4.3.2, inclusive ancestors in target-first order. Bound the
+    /// walk in case of a corrupted parent chain.
+    pub fn observer_path<'a>(&self, dom: &'a EcsDom) -> impl Iterator<Item = Entity> + 'a {
+        std::iter::successors(Some(self.target), move |&node| dom.get_parent(node))
+            .take(elidex_ecs::MAX_ANCESTOR_DEPTH)
+    }
+}
+
 /// Apply a single [`Mutation`] to the ECS DOM.
 ///
 /// This is a low-level function. Prefer recording mutations via

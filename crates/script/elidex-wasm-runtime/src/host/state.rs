@@ -152,39 +152,21 @@ impl HostState {
         }
     }
 
-    /// Run an effect with the bound observer registry.
+    /// A handler can partially mutate and then fail. Match the previous
+    /// replacement only when a real record follows, using its pre-import
+    /// path. Built-in imports cannot run JS or change observer registrations.
     #[allow(unsafe_code)]
-    fn with_effects(
-        &mut self,
-        f: impl FnOnce(
-            &mut SessionCore,
-            &mut EcsDom,
-            &mut dyn elidex_script_session::DomOperationEffects,
-        ),
-    ) {
+    pub(crate) fn match_effects(&mut self, mut previous_path: Option<Vec<Entity>>) {
         if let Some(mut effects) = self.effects {
             self.with(|session, dom| {
                 // SAFETY: UnbindGuard borrows the sink exclusively alongside
                 // session and dom, and clears its pointer on every exit.
                 let sink = unsafe { effects.as_mut() };
-                f(session, dom, sink);
+                for record in session.take_notify_records() {
+                    session.commit_record(dom, sink, record, previous_path.take());
+                }
             });
         }
-    }
-
-    /// A later import can move the target to a different observed subtree.
-    pub(crate) fn before_mutation(&mut self) {
-        self.with_effects(|session, dom, sink| {
-            session.finish_replacement(dom, sink);
-        });
-    }
-
-    pub(crate) fn match_effects(&mut self) {
-        self.with_effects(|session, dom, sink| {
-            for record in &session.take_notify_records() {
-                session.commit_record(dom, sink, record);
-            }
-        });
     }
 
     /// Returns the document root entity.

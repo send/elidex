@@ -22,7 +22,12 @@ pub trait DomOperationEffects {
     fn follow_removals(&mut self, dom: &mut EcsDom, record: &MutationRecord) -> bool;
 
     /// DOM §4.3.2. Return whether delivery is needed.
-    fn match_record(&mut self, dom: &mut EcsDom, record: &MutationRecord) -> bool;
+    fn match_record(
+        &mut self,
+        dom: &EcsDom,
+        record: &MutationRecord,
+        path: &mut dyn Iterator<Item = Entity>,
+    ) -> bool;
 }
 
 /// CSSOM §6.1.2. Parsed owner generation.
@@ -120,7 +125,8 @@ pub struct SessionCore {
     /// this once per bridge op (`invoke_dom_api`) into `queue_mutation_record`.
     notify_records: Vec<MutationRecord>,
     operation_sequence: Option<Arc<AtomicU64>>,
-    replacement: Option<(u64, MutationRecord)>,
+    operation_mark: u64,
+    replacements: Vec<(u64, MutationRecord)>,
     event_queue: EventQueue,
     /// Per-`<style>` parsed-stylesheet cache for CSSOM rule-list APIs.
     pub cssom_sheets: HashMap<Entity, CssomSheetState>,
@@ -276,24 +282,30 @@ impl SessionCore {
     /// A record cannot cross a binding change.
     pub fn set_operation_sequence(&mut self, sequence: Option<Arc<AtomicU64>>) {
         self.operation_sequence = sequence;
-        self.replacement = None;
+        self.operation_mark = 0;
+        self.replacements.clear();
+    }
+
+    /// Select the current native exit, returning the enclosing exit's mark.
+    pub fn replace_operation_mark(&mut self, mark: u64) -> u64 {
+        std::mem::replace(&mut self.operation_mark, mark)
     }
 
     /// Detach this operation's record before running any reentrant script.
     pub fn take_replacement(&mut self, mark: u64) -> Option<MutationRecord> {
-        self.replacement
-            .take_if(|(stamp, _)| *stamp >= mark)
+        self.replacements
+            .pop_if(|(owner, _)| *owner == mark)
             .map(|(_, record)| record)
     }
 
-    /// Match the last replacement before the next operation can change its ancestry.
-    pub fn finish_replacement(
-        &mut self,
-        dom: &mut EcsDom,
-        sink: &mut dyn DomOperationEffects,
-    ) -> bool {
-        self.take_replacement(0)
-            .is_some_and(|record| sink.match_record(dom, &record))
+    /// Preserve the previous target's path across a non-reentrant import.
+    /// A failed or empty operation leaves the pending record untouched.
+    #[must_use]
+    pub fn replacement_path(&self, dom: &EcsDom) -> Option<Vec<Entity>> {
+        self.replacements
+            .last()
+            .filter(|(owner, _)| *owner == self.operation_mark)
+            .map(|(_, record)| record.observer_path(dom).collect())
     }
 
     /// Commit in operation order. Only the final replacement can still be
@@ -302,17 +314,27 @@ impl SessionCore {
         &mut self,
         dom: &mut EcsDom,
         sink: &mut dyn DomOperationEffects,
-        record: &MutationRecord,
+        record: MutationRecord,
+        previous_path: Option<Vec<Entity>>,
     ) -> bool {
-        let mut pending = self.finish_replacement(dom, sink);
-        pending |= sink.follow_removals(dom, record);
+        let mut pending = self
+            .take_replacement(self.operation_mark)
+            .is_some_and(|previous| {
+                if let Some(path) = previous_path {
+                    sink.match_record(dom, &previous, &mut path.into_iter())
+                } else {
+                    sink.match_record(dom, &previous, &mut previous.observer_path(dom))
+                }
+            });
+        pending |= sink.follow_removals(dom, &record);
         if record.after_insertion {
             if let Some(sequence) = &self.operation_sequence {
-                self.replacement = Some((sequence.fetch_add(1, Ordering::Relaxed), record.clone()));
+                sequence.fetch_add(1, Ordering::Relaxed);
+                self.replacements.push((self.operation_mark, record));
                 return pending;
             }
         }
-        sink.match_record(dom, record) || pending
+        sink.match_record(dom, &record, &mut record.observer_path(dom)) || pending
     }
 
     /// Create a new session with empty identity map and mutation buffer.
@@ -323,7 +345,8 @@ impl SessionCore {
             pending: Vec::new(),
             notify_records: Vec::new(),
             operation_sequence: None,
-            replacement: None,
+            operation_mark: 0,
+            replacements: Vec::new(),
             event_queue: EventQueue::new(),
             cssom_sheets: HashMap::new(),
             cssom_next_rule_id: 0,
