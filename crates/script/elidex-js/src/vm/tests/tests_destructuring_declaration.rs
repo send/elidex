@@ -358,3 +358,26 @@ fn b1_common_patterns_compile_as_before() {
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
+
+/// ECMA-262 §8.2.1 BoundNames goes through the whole pattern: a name in a nested
+/// one is local to the function, not a global.
+#[test]
+fn a_name_in_a_nested_pattern_is_declared() {
+    let levels = crate::error::MAX_NESTING_DEPTH as usize / 2;
+    let pattern = format!("{}x{}", "{a:".repeat(levels), "= 0}".repeat(levels));
+    let body = move || {
+        for declaration in [
+            format!("function f(o) {{ let {pattern} = o; return x }}"),
+            format!("function f({pattern}) {{ return x }}"),
+        ] {
+            let source = format!("{declaration} f({{}}) === 0 && typeof x === 'undefined'");
+            assert!(super::eval_bool(&source));
+        }
+    };
+    std::thread::Builder::new()
+        .stack_size(64 * 1024 * 1024)
+        .spawn(body)
+        .unwrap()
+        .join()
+        .unwrap();
+}

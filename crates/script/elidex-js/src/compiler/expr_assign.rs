@@ -134,14 +134,13 @@ pub(super) fn compile_identifier_store(
                 fc.emit_u32_u32(Op::SetGlobal, idx, ic);
             }
         }
-        // Slot: `#11-vm-assignment-target-completeness`.
-        VarLocation::Module(_) => emit_unsupported(
-            fc,
-            match store {
-                Store::Initialize(_) => "binding to an imported name is not supported",
-                Store::Assign => "assignment to an imported binding is not supported",
-            },
-        )?,
+        VarLocation::Module(idx) => {
+            let op = match store {
+                Store::Initialize(VarKind::Let | VarKind::Const) => Op::InitModuleVar,
+                Store::Initialize(VarKind::Var) | Store::Assign => Op::SetModuleVar,
+            };
+            fc.emit_u16(op, idx);
+        }
     }
     Ok(())
 }
