@@ -371,7 +371,8 @@ enum Resolution { Binding { module: ModuleId, slot: u16 }, Namespace(ModuleId), 
 One name has one slot (S2 of the M1a plan), so equal slots of one module mean equal binding names, and step 9.e.iii is
 `==`.
 
-`resolve_export(module, name) -> Resolution` is a loop. Its stack has one frame for each module whose stars are being
+`resolve_export(module, name) -> Result<Resolution, VmError>` is a loop. Its error is the internal one for a request
+whose module is not loaded, which a linked graph does not have. Its stack has one frame for each module whose stars are being
 tried: `{ module, next_star, found }`. The name is the same in one frame and the frames below it only until an indirect
 export renames it, so a frame has its name too.
 
@@ -427,7 +428,8 @@ line starts: nothing in the VM reads those of a script either. `script_of_functi
 With that, `active_script`, `script_of`, `job_script_for` and `intern_source_text` serve modules unchanged, and
 `has_muted_errors` is false for a module. The doc of `ScriptId` says "a classic script or a module". The id in
 the row has two readers, both in a `debug_assert`: `script_of_function` compares it with the `module` of the function it was
-asked about, and `execute_module` finds the row by the record's `script` and compares it with the record (R9).
+asked about, and `execute_module` asks it for the row of the body and compares that with the record's `script`, and the
+`module` of the body with the record (R9).
 M3 reads it for the referrer.
 
 A source that does not parse gets no row. Its error is an object and carries no script, and no code can ever name the
@@ -471,7 +473,7 @@ the record from the function object (§4.9). So the environment is there for as 
 - No request left: with a top-level `await`, the refusal; otherwise `execute_module`, which is
   `run_module_function(body)`. Then step 16: pop the component, each `Done` with this module as cycle root.
 - An error of the walk is a value with its script. A `VmError` from a body is turned into them once: `or_script` with
-  the record's row, `record_script`, `vm_error_to_thrown`. Each member of the component stack becomes `Failed` with a
+  the record's row, then `vm_error_to_thrown`. Each member of the component stack becomes `Failed` with a
   copy (9.a), before anything can allocate. Then the promise is rejected through `reject_with_error`, so that the
   rejection has the script of the first throw.
 - Without an error the promise is fulfilled with `undefined`.
@@ -540,7 +542,8 @@ holds, and looks again.
   `mark_frame` gets the marker as an argument and marks `frame.module`; it destructures `CallFrame` without `..`, so the
   new field cannot be forgotten. The arm for `ObjectKind::Function` calls `mark_function`.
 - After the trace, a record without its bit becomes `None` in the table.
-- `gc/collect.rs` gets the field of `GcRoots`, the argument and the call of the sweep. `gc/tests_root_coverage.rs`
+- `gc/collect.rs` makes the marker from the records, the compiled functions and the mark bits, hands it to the root scan
+  and to the trace, and calls the sweep. The marker is an argument there and no field of `GcRoots`. `gc/tests_root_coverage.rs`
   checks that the mark phase names the field `modules` of `VmInner`; the entry is not in `UNTRACED`.
 
 **Where a collection can start**, and what holds the graph then:

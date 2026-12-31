@@ -1057,8 +1057,9 @@ implementation lands with the child umbrella **M** mints for `import()`.
 analysis otherwise supported modules, so enabling `parse_module` would have made `export const x = 1`
 compile to nothing **silently**. That arm is gone: M1a
 (`docs/plans/2026-12-vm-es-modules-m1a-source.md`) compiles each export declaration and gives an import
-declaration no code, as its Evaluation gives nothing (ECMA-262 §16.2.1.14), before `parse_module` has a
-caller that runs code.
+declaration no code, as its Evaluation gives nothing (ECMA-262 §16.2.1.14). Module code runs since M1b
+(`docs/plans/2026-12-vm-es-modules-m1b-records.md`), so far in tests only: `Vm::evaluate_module` has no
+other caller.
 This instance came from a sweep over `compiler/` arms, which is why it says nothing about the module
 **grammar**; the grammar walk M's row mandates is what produces the rest, and the import-attributes
 measurement there is the first thing it returns.

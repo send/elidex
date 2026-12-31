@@ -1,7 +1,7 @@
 //! Tests of the code of a module.
 //!
-//! Module code cannot run yet, so these check the declarations and the
-//! instructions.
+//! These check the declarations and the instructions.  What the code does when it
+//! runs is tested in `vm/module/`.
 
 use std::fmt::Write as _;
 
