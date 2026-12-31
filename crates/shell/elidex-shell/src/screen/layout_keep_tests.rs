@@ -847,3 +847,24 @@ fn changing_only_a_float_width_rewraps_text_like_a_fresh_document() {
         assert_eq!(first, geometry(&p));
     });
 }
+
+#[test]
+fn scrolling_an_element_keeps_layout() {
+    let _off = check_off();
+    let mut p = build_pipeline_interactive(
+        "<body><div id=x style='height:40px;overflow:auto'><div style='height:200px'></div></div>",
+        "div{display:block}",
+    );
+    re_render(&mut p);
+    let node = x(&p);
+    assert!(elidex_ecs::scroll_to(
+        &mut p.dom,
+        node,
+        elidex_plugin::Vector::new(0., 50.)
+    ));
+    runs(&mut p, [0, 0], "element scroll alone", re_render);
+    // Even when style runs, the new offset is not a layout input.
+    hover(&mut p);
+    keeps(&mut p, "style after element scroll");
+    assert_eq!(elidex_ecs::scroll_offset(&p.dom, node).y, 50.);
+}
