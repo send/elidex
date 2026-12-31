@@ -116,7 +116,7 @@ fn assert_delivered(work: &str, says: &str, at: Option<&str>, own_thread: bool) 
     let mut expected = ["timer".to_owned(), says.to_owned()];
     expected.sort();
     assert_eq!(seen(&state), expected);
-    state.iframes.destroy_all();
+    state.iframes.destroy_all(&mut state.pipeline.dom);
 }
 
 const FETCH: &str =
@@ -383,7 +383,7 @@ fn is_painted_on(html: &str, by: &str, effect: &str, in_frame: bool) -> bool {
             break now;
         }
     };
-    state.iframes.destroy_all();
+    state.iframes.destroy_all(&mut state.pipeline.dom);
     before != after
 }
 

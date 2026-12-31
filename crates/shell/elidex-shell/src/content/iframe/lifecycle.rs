@@ -111,7 +111,7 @@ pub(in crate::content) fn rescan_iframes_by_diff(state: &mut crate::content::Con
 /// navigable*). Its document gets no event: HTML §4.8.5 "destroyed, not unloaded".
 fn retire_iframe_connection(state: &mut crate::content::ContentState, entity: Entity) {
     state.iframes.remove_lazy_pending(entity);
-    if let Some(entry) = state.iframes.remove(entity) {
+    if let Some(entry) = state.iframes.remove(entity, &mut state.pipeline.dom) {
         destroy_iframe_handle(entry.handle);
         release_frame_focus(state, entity);
     }
@@ -199,20 +199,17 @@ fn ask_frames_to_unload(
 /// without an event.
 pub(in crate::content) fn unload_frames(
     iframes: &mut IframeRegistry,
-    parent: &crate::PipelineResult,
+    parent: &mut crate::PipelineResult,
 ) {
-    let mut entries = iframes.take_all();
+    let mut entries = iframes.take_all(&mut parent.dom);
     let connected: Vec<_> = connected_iframes(parent)
         .into_iter()
         .filter_map(|entity| {
-            let current = entries.get(&entity)?.0.is_current(&parent.dom, entity);
-            current
-                .then(|| entries.remove(&entity))
-                .flatten()
-                .map(|(entry, _)| entry)
+            let current = entries.get(&entity)?.is_current(&parent.dom, entity);
+            current.then(|| entries.remove(&entity)).flatten()
         })
         .collect();
-    for (entry, _) in entries.into_values() {
+    for entry in entries.into_values() {
         destroy_iframe_handle(entry.handle);
     }
     unload_entries(connected);
@@ -397,7 +394,7 @@ pub(super) fn finish_load(
         return;
     };
     // Keep the navigable while this connection changes documents.
-    if let Some(previous) = state.iframes.remove(entity) {
+    if let Some(previous) = state.iframes.remove(entity, &mut state.pipeline.dom) {
         unload_entries(vec![previous]);
         release_frame_focus(state, entity);
     }
@@ -722,16 +719,12 @@ pub(in crate::content) fn deliver_frame_tasks(
         render.before_tasks(page);
     }
     for (entity, generation) in std::mem::take(&mut state.iframes.finished_documents) {
-        let Some((entry, registration)) = state.iframes.entries.get(&entity) else {
+        let Some(entry) = state.iframes.get(entity) else {
             continue;
         };
         if entry.is_current(&page.dom, entity) && entry.document_generation() == generation {
             render.before_script(page);
-            page.runtime.queue_frame_load(
-                &page.dom,
-                entity,
-                std::sync::Arc::downgrade(registration),
-            );
+            page.runtime.queue_frame_load(&page.dom, entity);
             queued = true;
         }
     }

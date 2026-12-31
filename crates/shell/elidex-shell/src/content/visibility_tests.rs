@@ -132,7 +132,7 @@ fn production_oop_child_advances_two_frames_after_synthetic_parent_grants() {
         }
     }
     assert_eq!(collect(&state), ["start:visible"]);
-    state.iframes.destroy_all();
+    state.iframes.destroy_all(&mut state.pipeline.dom);
 }
 
 fn eval(p: &mut crate::PipelineResult, js: &str) {
@@ -145,7 +145,10 @@ fn frame_admission_requires_current_connection_and_generation() {
     use iframe::{BrowserToIframe, IframeHandle, IframeToBrowser};
     let (mut state, _browser) = build_test_content_state_with_url("<iframe></iframe>", base());
     let entity = iframe_entity(&state);
-    let mut entry = state.iframes.remove(entity).unwrap();
+    let mut entry = state
+        .iframes
+        .remove(entity, &mut state.pipeline.dom)
+        .unwrap();
     let generation = crate::DocumentGeneration::fresh();
     let (parent, child) = crate::ipc::channel_pair();
     entry.handle = IframeHandle::OutOfProcess(iframe::OutOfProcessIframe {
@@ -195,7 +198,10 @@ fn pump_advances_deadline_for_successive_oop_only_frames() {
     use iframe::{BrowserToIframe, IframeHandle, IframeToBrowser};
     let (mut state, _browser) = build_test_content_state_with_url("<iframe></iframe>", base());
     let entity = iframe_entity(&state);
-    let mut entry = state.iframes.remove(entity).unwrap();
+    let mut entry = state
+        .iframes
+        .remove(entity, &mut state.pipeline.dom)
+        .unwrap();
     let generation = crate::DocumentGeneration::fresh();
     let (parent, child) = crate::ipc::channel_pair();
     entry.handle = IframeHandle::OutOfProcess(iframe::OutOfProcessIframe {
@@ -352,7 +358,7 @@ fn oop_activation_orders_first_eval_before_later_addressed_visibility() {
         );
     }
     assert_eq!(log, ["first:hidden/true", "now:visible/false"]);
-    state.iframes.destroy_all();
+    state.iframes.destroy_all(&mut state.pipeline.dom);
 }
 
 const FIRST: &str = r#"<div id="x"></div><script>
