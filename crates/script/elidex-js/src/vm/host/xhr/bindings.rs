@@ -52,11 +52,14 @@ pub(super) fn open(
     } else {
         Global::Worker
     };
-    let base = ctx.vm.api_base_url();
+    // Read here, since `open` checks the method before it parses the URL (XHR §3.5.1,
+    // step 5). No script runs between the two.
+    let environment = ctx.vm.url_environment();
+    let parse = || Some(environment.parse(&url).ok()?.into_url());
     let row = ctx.vm.xhr.get(id);
     let step = row
         .machine
-        .open(global, &method, || base.join(&url).ok(), options)
+        .open(global, &method, parse, options)
         .map_err(|err| exception(ctx.vm, err))?;
     if let ObjectKind::Xhr { response, .. } = &mut ctx.vm.get_object_mut(id).kind {
         *response = None;

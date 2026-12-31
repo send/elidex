@@ -33,7 +33,7 @@
 use std::collections::VecDeque;
 use std::sync::Arc;
 
-use elidex_ecs::{DocumentEncoding, UrlEnvironment};
+use elidex_ecs::{DocumentEncoding, EncodingParsedUrl, UrlEnvironment};
 use elidex_script_session::{HistoryAction, NavigationRequest, NavigationType, WindowOpenIntent};
 use url::Url;
 
@@ -399,6 +399,17 @@ impl super::super::VmInner {
             }
             None => UrlEnvironment::new(Arc::new(self.api_base_url()), DocumentEncoding::default()),
         }
+    }
+
+    /// *Encoding-parse* `input` relative to this realm's settings object (HTML §2.4.2).
+    ///
+    /// An API that only *parses* its URL, such as `fetch()`, takes
+    /// [`api_base_url`](Self::api_base_url) instead.
+    pub(crate) fn encoding_parse_url(
+        &self,
+        input: &str,
+    ) -> Result<EncodingParsedUrl, url::ParseError> {
+        self.url_environment().parse(input)
     }
 
     /// Whether the environment of this realm's Window is a secure context, as
