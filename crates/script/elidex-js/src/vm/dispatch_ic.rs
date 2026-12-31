@@ -66,7 +66,8 @@ impl VmInner {
     }
 
     /// GetGlobal with IC: a read of the declarative record, or of the global
-    /// object, which has no virtual names and is not an array.
+    /// object, which has no virtual own names and is not an array. A name that
+    /// an object on its prototype chain has outside its storage is not cached.
     pub(super) fn ic_get_global(
         &mut self,
         func_id: FuncId,

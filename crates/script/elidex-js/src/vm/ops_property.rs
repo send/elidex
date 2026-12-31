@@ -23,7 +23,9 @@ use super::VmInner;
 // ---------------------------------------------------------------------------
 
 impl ObjectKind {
-    /// Virtual names can change without a shape transition.
+    /// Whether an object of this kind answers for own names that are not in its
+    /// `storage`, so that a property path asks `vm/virtual_own.rs`. What such a
+    /// name gives can change without a shape transition.
     #[inline]
     pub(super) fn has_virtual_names(&self) -> bool {
         if matches!(self, Self::ModuleNamespace(_)) {
