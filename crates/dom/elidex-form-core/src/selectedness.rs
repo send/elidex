@@ -254,7 +254,11 @@ pub fn update_nearest_selects(dom: &mut EcsDom, root: Entity, parent: Entity) {
     let mut selected = Vec::new();
     for option in options {
         let old = option_state(dom, option);
-        let new = find_option_select(dom, option);
+        let new = if dom.get_parent(option) == Some(parent) {
+            Some(select)
+        } else {
+            find_option_select(dom, option)
+        };
         if new == old.select {
             continue;
         }
