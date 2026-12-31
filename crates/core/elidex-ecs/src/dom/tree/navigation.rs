@@ -140,7 +140,7 @@ impl EcsDom {
     /// roots, as for [`Self::children`]. A missing node has none.
     #[must_use]
     pub fn exposed_child_count(&self, parent: Entity) -> usize {
-        self.read_rel(parent, |rel| rel.exposed_child_count as usize)
+        self.read_rel(parent, crate::components::TreeRelation::exposed_count)
     }
 
     /// DOM §4.2.6, #dom-parentnode-childelementcount. A missing parent has no children.

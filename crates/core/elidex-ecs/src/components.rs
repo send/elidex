@@ -204,7 +204,7 @@ pub struct TreeRelation {
     // hecs uses u32 entity IDs. A parent takes one ID itself, so even
     // a world with every other ID as a direct child fits both counters.
     /// Direct children exposed by childNodes, excluding internal shadow roots.
-    pub(crate) exposed_child_count: u32,
+    exposed_child_count: u32,
     /// Direct element children for ParentNode.children and childElementCount.
     pub(crate) child_element_count: u32,
     pub(crate) next_sibling: Option<Entity>,
@@ -219,6 +219,39 @@ pub struct TreeRelation {
 }
 
 mod element_ends;
+
+pub(crate) enum ChildCountChange {
+    Link { exposed: bool },
+    Detach { exposed: bool },
+    Clear,
+}
+
+impl crate::EcsDom {
+    // Commit the count in the same edit as the physical links, before
+    // publishing a version or notifying a reader.
+    pub(crate) fn change_child_count(&mut self, parent: Entity, change: ChildCountChange) {
+        if let Ok(mut rel) = self.world().get::<&mut TreeRelation>(parent) {
+            match change {
+                ChildCountChange::Link { exposed } => rel.exposed_child_count += u32::from(exposed),
+                ChildCountChange::Detach { exposed } => {
+                    rel.exposed_child_count -= u32::from(exposed)
+                }
+                ChildCountChange::Clear => rel.exposed_child_count = 0,
+            }
+        }
+    }
+}
+
+impl TreeRelation {
+    pub(crate) fn exposed_count(&self) -> usize {
+        self.exposed_child_count as usize
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_fixture_count(&mut self, count: u32) {
+        self.exposed_child_count = count;
+    }
+}
 
 impl Clone for TreeRelation {
     fn clone(&self) -> Self {

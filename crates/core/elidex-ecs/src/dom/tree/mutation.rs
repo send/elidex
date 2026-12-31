@@ -7,6 +7,7 @@ use std::collections::HashMap;
 
 use super::super::mutation_event::MutationEvent;
 use super::super::{DispatcherSlot, EcsDom};
+use crate::components::ChildCountChange;
 use crate::ElementState;
 use hecs::Entity;
 
@@ -573,12 +574,12 @@ impl EcsDom {
             if next.is_none() {
                 rel.last_child = Some(node);
             }
-            rel.exposed_child_count += u32::from(exposed);
             if element {
                 rel.child_element_count += 1;
                 rel.update_element_ends(None);
             }
         });
+        self.change_child_count(parent, ChildCountChange::Link { exposed });
         self.publish_link_version(
             parent,
             node,
@@ -610,7 +611,6 @@ impl EcsDom {
         let shadow_root = !element && self.is_shadow_root(entity);
         self.update_rel(parent, |rel| {
             if !shadow_root {
-                rel.exposed_child_count -= 1;
                 rel.child_element_count -= u32::from(element);
             }
             rel.update_element_ends(Some((entity, prev, next)));
@@ -621,6 +621,12 @@ impl EcsDom {
                 rel.last_child = prev;
             }
         });
+        self.change_child_count(
+            parent,
+            ChildCountChange::Detach {
+                exposed: !shadow_root,
+            },
+        );
         self.clear_rel(entity);
         if shadow_root {
             // Its children's flat parent changed at this physical boundary.
