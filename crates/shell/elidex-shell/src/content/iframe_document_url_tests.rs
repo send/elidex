@@ -367,7 +367,7 @@ const BASES: &str = "(() => {
 /// The URL of the frame `id` is `about:srcdoc` from its first script on, and its
 /// relative URLs are parsed on the URL of [`PARENT`].
 #[track_caller]
-fn assert_reads_as_srcdoc(parent: &mut Parent, id: &str) {
+fn assert_reads_as_srcdoc(parent: &mut Parent, id: &str, network: &NetworkHandle) {
     let x = "https://parent.example/dir/x";
     let recorded = [
         "about:srcdoc",
@@ -391,11 +391,9 @@ fn assert_reads_as_srcdoc(parent: &mut Parent, id: &str) {
         [PARENT, x, x, x, x].join(" "),
         "{id}"
     );
-    assert_eq!(
-        parent.requests_of(id, FETCH_X),
-        [format!("GET {x}")],
-        "{id}"
-    );
+    let _ = sent_requests(network);
+    eval(parent.frame(id), FETCH_X);
+    assert_eq!(sent_requests(network), [format!("GET {x}")], "{id}");
 }
 
 #[test]
@@ -407,18 +405,20 @@ fn a_srcdoc_document_has_the_url_about_srcdoc_and_the_parent_base() {
         RECORD,
         "f.setAttribute('sandbox', 'allow-scripts');",
     );
+    let child = Rc::new(NetworkHandle::mock_with_responses(Vec::new()));
+    iframe::CREDENTIALLESS_NETWORK.replace(Some(child.clone()));
     parent.srcdoc(
         "credentialless",
         RECORD,
         "f.setAttribute('credentialless', '');",
     );
-    // This frame has a network of its own: its requests are recorded here instead.
-    let network = Rc::clone(&parent.network);
-    let credentialless = parent.frame("credentialless");
-    credentialless.runtime.install_network_handle(network);
-    for id in ["plain", "sandboxed", "credentialless"] {
-        assert_reads_as_srcdoc(&mut parent, id);
+    iframe::CREDENTIALLESS_NETWORK.take();
+    let network = parent.network.clone();
+    for id in ["plain", "sandboxed"] {
+        assert_reads_as_srcdoc(&mut parent, id, &network);
     }
+    assert_reads_as_srcdoc(&mut parent, "credentialless", &child);
+    assert!(sent_requests(&network).is_empty());
     for id in ["sandboxed", "credentialless"] {
         assert!(
             matches!(parent.frame(id).runtime.origin(), SecurityOrigin::Opaque(_)),

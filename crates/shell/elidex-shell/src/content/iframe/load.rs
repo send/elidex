@@ -41,6 +41,15 @@ impl FrameNetwork {
         ctx: &IframeLoadContext<'_>,
     ) -> std::io::Result<Option<Self>> {
         if iframe_data.credentialless {
+            #[cfg(test)]
+            if let Some(handle) = super::CREDENTIALLESS_NETWORK.with_borrow(Clone::clone) {
+                return Ok(Some(Self {
+                    handle,
+                    cookie_jar: None,
+                    web_storage: None,
+                    broker: None,
+                }));
+            }
             return Self::own(&ctx.network_handle, || {
                 try_spawn_network_process(elidex_net::NetClient::new_credentialless())
             });

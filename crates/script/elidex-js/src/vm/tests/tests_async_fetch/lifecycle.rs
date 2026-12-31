@@ -160,49 +160,11 @@ fn tick_network_settles_fetch_and_consumes_surrounding_ws_in_order() {
 }
 
 #[test]
-fn install_network_handle_rejects_pending_fetches_against_old_handle() {
-    // R3.3 regression: replacing the NetworkHandle while
-    // `pending_fetches` is non-empty would otherwise leave those
-    // Promises permanently un-settleable (the old handle's
-    // response channel is no longer drained).  Install must
-    // proactively reject every pending Promise with TypeError
-    // before swapping.
-    let url = url::Url::parse("http://example.com/replaced").expect("valid");
-    let mut vm = mock_vm(vec![(
-        url,
-        Ok(ok_response("http://example.com/replaced", "ok")),
-    )]);
-    vm.eval(
-        "globalThis.r = ''; \
-         fetch('http://example.com/replaced') \
-             .catch(e => { globalThis.r = e instanceof TypeError && e.message; });",
-    )
-    .unwrap();
-    // Promise is pending — fetch dispatched, no tick_network yet.
-    assert_eq!(vm.inner.pending_fetches.len(), 1);
-    // Replace the handle with a fresh disconnected one.
+#[should_panic(expected = "a VM can install only one network handle")]
+fn a_different_second_network_handle_is_rejected() {
+    let mut vm = Vm::new();
     vm.install_network_handle(Rc::new(NetworkHandle::disconnected()));
-    assert_eq!(
-        vm.inner.pending_fetches.len(),
-        0,
-        "install_network_handle must drain pending_fetches"
-    );
-    assert_eq!(
-        vm.inner.fetch_signal_back_refs.len(),
-        0,
-        "back-refs must also be cleared"
-    );
-    // The reject reaction's microtask still needs to drain.  Any
-    // subsequent eval / tick_network triggers it.
-    vm.tick_network();
-    match vm.get_global("r") {
-        Some(JsValue::String(id)) => {
-            let s = vm.get_string(id);
-            assert!(s.contains("Failed to fetch"), "got: {s}");
-            assert!(s.contains("NetworkHandle replaced"), "got: {s}");
-        }
-        other => panic!("expected TypeError message, got {other:?}"),
-    }
+    vm.install_network_handle(Rc::new(NetworkHandle::disconnected()));
 }
 
 #[test]
@@ -239,46 +201,6 @@ fn install_network_handle_same_rc_is_noop_for_pending_fetches() {
     match vm.get_global("r") {
         Some(JsValue::Number(n)) => assert!((n - 200.0).abs() < f64::EPSILON),
         other => panic!("expected r to be 200, got {other:?}"),
-    }
-}
-
-#[test]
-fn install_network_handle_rejects_signal_bound_pending_fetch() {
-    // Variant of the above where the pending fetch carried a
-    // signal — verify the back-refs + abort observers maps are
-    // also cleared so a subsequent `controller.abort()` becomes a
-    // pure no-op (no panic, no orphan CancelFetch send).
-    let url = url::Url::parse("http://example.com/sig-replaced").expect("valid");
-    let mut vm = mock_vm(vec![(
-        url,
-        Ok(ok_response("http://example.com/sig-replaced", "ok")),
-    )]);
-    vm.eval(
-        "globalThis.r = ''; \
-         globalThis.c = new AbortController(); \
-         fetch('http://example.com/sig-replaced', {signal: c.signal}) \
-             .catch(e => { globalThis.r = e && e.message; });",
-    )
-    .unwrap();
-    assert_eq!(vm.inner.pending_fetches.len(), 1);
-    assert_eq!(vm.inner.fetch_signal_back_refs.len(), 1);
-    assert_eq!(vm.inner.fetch_abort_observers.len(), 1);
-    vm.install_network_handle(Rc::new(NetworkHandle::disconnected()));
-    assert_eq!(vm.inner.pending_fetches.len(), 0);
-    assert_eq!(vm.inner.fetch_signal_back_refs.len(), 0);
-    assert_eq!(
-        vm.inner.fetch_abort_observers.len(),
-        0,
-        "observer entry must be removed when its only fetch_id was rejected"
-    );
-    // Aborting now is a no-op.
-    vm.eval("c.abort();").unwrap();
-    vm.tick_network();
-    match vm.get_global("r") {
-        Some(JsValue::String(id)) => {
-            assert!(vm.get_string(id).contains("NetworkHandle replaced"));
-        }
-        other => panic!("expected reject message, got {other:?}"),
     }
 }
 
@@ -360,7 +282,8 @@ fn a_dropped_engine_cancels_its_fetches() {
 
 #[test]
 fn failed_submission_rejects_once_and_releases_the_pending_fetch() {
-    let mut vm = mock_vm(vec![]);
+    let mut vm = Vm::new();
+    vm.inner.navigation.current_url = url::Url::parse("http://example.com/page").unwrap();
     vm.install_network_handle(Rc::new(NetworkHandle::disconnected()));
     vm.eval(
         "globalThis.rejections = 0;

@@ -701,8 +701,14 @@ pub trait HostDriver {
 
     // ── host-resource install (construction-adjacent) ──────────────────────
 
-    /// Install the `NetworkHandle` the `fetch()` host global uses. Without one,
-    /// every `fetch()` rejects with a `TypeError`.
+    /// Install the network handle before the first request. Without a handle,
+    /// the next eligible tick delivers a network failure for pending fetches.
+    /// Reinstalling the same handle is a no-op.
+    ///
+    /// # Panics
+    ///
+    /// Panics if a different handle is already installed or if this VM
+    /// has already submitted a request without a handle.
     fn install_network_handle(&mut self, handle: std::rc::Rc<elidex_net::broker::NetworkHandle>);
 
     /// Install the per-origin IndexedDB backend. When none is installed, the

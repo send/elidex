@@ -67,6 +67,10 @@ use lifecycle::destroy_iframe_handle;
 
 #[cfg(test)]
 thread_local! {
+    /// One recorder for the initial blank document and the following navigation.
+    pub(super) static CREDENTIALLESS_NETWORK: std::cell::RefCell<Option<std::rc::Rc<elidex_net::broker::NetworkHandle>>> =
+        const { std::cell::RefCell::new(None) };
+
     /// Runs after each message that [`IframeRegistry::drain_frames`] read.
     pub(super) static AFTER_READ: std::cell::RefCell<Option<Box<dyn FnMut()>>> =
         const { std::cell::RefCell::new(None) };
