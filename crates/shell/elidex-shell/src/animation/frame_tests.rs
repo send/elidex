@@ -1159,3 +1159,28 @@ fn new_endpoint_at_current_sample_cancels_transition() {
         if event.kind == elidex_css_anim::engine::TransitionEventKind::Cancel && event.elapsed_time == 0.5)
     );
 }
+
+#[test]
+fn animation_start_runs_the_job_and_leaves_the_message_for_a_task() {
+    let mut p = build_pipeline_interactive(
+        "<div></div>",
+        "@keyframes a {to {color:red}} div {animation-name:a;animation-duration:1s}",
+    );
+    let origin = clock(&mut p);
+    eval(
+        &mut p,
+        "const note = s => document.body.setAttribute('order',
+        (document.body.getAttribute('order') || '') + s);
+        window.addEventListener('message', () => note('M'));
+        document.body.addEventListener('animationstart', () => {
+            window.postMessage(1, '*');
+            Promise.resolve().then(() => note('P'));
+        });",
+    );
+    p.advance_animation_frame(origin + Duration::from_millis(500));
+    let order =
+        |p: &PipelineResult| crate::content::test_support::probe_body_attr(p, "order").unwrap();
+    assert_eq!(order(&p), "P");
+    assert!(p.run_queued_tasks());
+    assert_eq!(order(&p), "PM");
+}

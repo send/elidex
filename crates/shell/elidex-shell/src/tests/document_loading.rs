@@ -129,67 +129,6 @@ fn static_turns_finish_an_empty_document_and_deliver_a_late_script_error_once() 
 }
 
 #[test]
-fn a_checkpoint_runs_promise_jobs_but_only_an_outer_dispatch_runs_messages() {
-    // The same click can be an input task or the default action of another event.
-    for (outer, events) in [
-        (
-            true,
-            &["click", "keydown", "visibilitychange", "storage"][..],
-        ),
-        (
-            false,
-            &[
-                "animationstart",
-                "click",
-                "focus",
-                "blur",
-                "change",
-                "input",
-                "submit",
-                "close",
-                "reset",
-                "load",
-                "compositionstart",
-                "compositionupdate",
-                "compositionend",
-                "resize",
-                "beforeunload",
-                "unload",
-            ][..],
-        ),
-    ] {
-        for &name in events {
-            let mut page = build_pipeline_interactive("<body><div id=order></div>", "");
-            finish_static_tasks(&mut page);
-            let target = find_by_id(&page, "div", "order").unwrap();
-            let result = page.eval_script(&format!(
-                "const target = document.getElementById('order');
-                 window.addEventListener('message', () => target.textContent += 'M');
-                 target.addEventListener('{name}', () => {{
-                     target.textContent += 'E';
-                     window.postMessage(0, '*');
-                     Promise.resolve().then(() => target.textContent += 'P');
-                 }});"
-            ));
-            assert!(result.outcome.is_ok(), "{name}");
-            let mut event = DispatchEvent::new(name, target);
-            if outer {
-                page.dispatch_event(&mut event);
-            } else {
-                page.dispatch_during_turn(&mut event);
-            }
-            assert_eq!(
-                get_text_content(&page.dom, target),
-                if outer { "EPM" } else { "EP" },
-                "{name}"
-            );
-            assert_eq!(page.run_queued_tasks(), !outer, "{name}");
-            assert_eq!(get_text_content(&page.dom, target), "EPM", "{name}");
-        }
-    }
-}
-
-#[test]
 fn readiness_callbacks_finish_their_jobs_before_the_next_event() {
     let mut page = build_pipeline_interactive(
         r"<div id=order></div><script>

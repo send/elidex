@@ -121,25 +121,31 @@ pub fn finish_load(host: &mut impl DocumentHost, doc: Entity) {
 
 /// HTML §7.5.8, the element task queued for a completely loaded child.
 /// The shell checks the document generation when it accepts the report.
-/// Only the shell can replace it, and it cannot do so during this task
-/// drain. Script can still disconnect or reconnect the element.
+/// Check both lifetimes again when the task runs. Reloading can keep
+/// the connection while replacing its registered document.
 #[derive(Clone, Debug)]
 pub struct FrameLoad {
     element: Entity,
     connection: std::sync::Weak<dyn Send + Sync>,
+    registration: std::sync::Weak<()>,
 }
 
 impl FrameLoad {
     #[must_use]
-    pub fn new(dom: &elidex_ecs::EcsDom, element: Entity) -> Self {
+    pub fn new(
+        dom: &elidex_ecs::EcsDom,
+        element: Entity,
+        registration: std::sync::Weak<()>,
+    ) -> Self {
         Self {
             element,
+            registration,
             connection: dom.iframe_connection_lifetime(element),
         }
     }
 
     pub fn run(self, host: &mut impl ScriptHost) {
-        if self.connection.strong_count() != 0 {
+        if self.registration.strong_count() != 0 && self.connection.strong_count() != 0 {
             host.fire(self.element, "load");
         }
     }

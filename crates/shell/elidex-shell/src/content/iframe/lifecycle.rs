@@ -205,11 +205,14 @@ pub(in crate::content) fn unload_frames(
     let connected: Vec<_> = connected_iframes(parent)
         .into_iter()
         .filter_map(|entity| {
-            let current = entries.get(&entity)?.is_current(&parent.dom, entity);
-            current.then(|| entries.remove(&entity)).flatten()
+            let current = entries.get(&entity)?.0.is_current(&parent.dom, entity);
+            current
+                .then(|| entries.remove(&entity))
+                .flatten()
+                .map(|(entry, _)| entry)
         })
         .collect();
-    for entry in entries.into_values() {
+    for (entry, _) in entries.into_values() {
         destroy_iframe_handle(entry.handle);
     }
     unload_entries(connected);
@@ -719,12 +722,16 @@ pub(in crate::content) fn deliver_frame_tasks(
         render.before_tasks(page);
     }
     for (entity, generation) in std::mem::take(&mut state.iframes.finished_documents) {
-        let shown = state.iframes.get(entity).is_some_and(|entry| {
-            entry.is_current(&page.dom, entity) && entry.document_generation() == generation
-        });
-        if shown {
+        let Some((entry, registration)) = state.iframes.entries.get(&entity) else {
+            continue;
+        };
+        if entry.is_current(&page.dom, entity) && entry.document_generation() == generation {
             render.before_script(page);
-            page.runtime.queue_frame_load(&page.dom, entity);
+            page.runtime.queue_frame_load(
+                &page.dom,
+                entity,
+                std::sync::Arc::downgrade(registration),
+            );
             queued = true;
         }
     }

@@ -45,3 +45,27 @@ fn a_click_and_a_key_activate_but_not_a_history_shortcut() {
         |app| app.handle_keyboard("keydown", new_tab)
     ));
 }
+
+#[test]
+fn mouse_down_runs_the_promise_and_message_before_mouse_up() {
+    let mut app = app_at(
+        r"<body><div style='height:200px'></div><script>
+            const note = s => document.body.setAttribute('order',
+                (document.body.getAttribute('order') || '') + s);
+            window.addEventListener('message', () => note('M'));
+            document.addEventListener('mousedown', () => {
+                window.postMessage(1, '*');
+                Promise.resolve().then(() => note('P'));
+            });
+            document.addEventListener('mouseup', () => note('U'));
+        </script>",
+        base(),
+    );
+    cursor_over_content(&mut app, 50., 50.);
+    app.handle_click(winit::event::MouseButton::Left);
+    let p = &app.interactive.as_ref().unwrap().pipeline;
+    assert_eq!(
+        crate::content::test_support::probe_body_attr(p, "order").as_deref(),
+        Some("PMU")
+    );
+}

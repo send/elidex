@@ -49,7 +49,7 @@ pub(in crate::content) fn run_frame_tasks(state: &mut ContentState) {
 fn run_local_turns(state: &mut ContentState, run: impl Fn(&mut PipelineResult) -> bool) {
     let dom = &state.pipeline.dom;
     let start = state.iframes.finished_documents.len();
-    for (&entity, entry) in &mut state.iframes.entries {
+    for (&entity, (entry, _)) in &mut state.iframes.entries {
         // The parent's turn can have removed the element. No script of the frame runs
         // then; the rescan of the same loop turn destroys the document.
         if !entry.is_current(dom, entity) {

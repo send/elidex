@@ -512,7 +512,13 @@ fn child_input_during_a_service_worker_wait_survives_a_refused_navigation() {
     let html = r#"<style>body{margin:0}iframe{border:0;display:block}</style>
         <iframe id=a srcdoc="<body style='margin:0'><div style='height:100px'>x</div>
         <script>
-            document.addEventListener('click', () => document.body.setAttribute('data-click','yes'));
+            const note = s => document.body.setAttribute('data-click',
+                (document.body.getAttribute('data-click') || '') + s);
+            window.addEventListener('message', () => note('M'));
+            document.addEventListener('click', () => {
+                window.postMessage(1, '*');
+                Promise.resolve().then(() => note('P'));
+            });
         </script>"></iframe>
         <script>
             window.addEventListener('beforeunload', e => e.preventDefault());
@@ -544,7 +550,7 @@ fn child_input_during_a_service_worker_wait_survives_a_refused_navigation() {
     };
     assert_eq!(
         probe_body_attr(&child.pipeline, "data-click").as_deref(),
-        Some("yes")
+        Some("PM")
     );
     assert!(child
         .pipeline

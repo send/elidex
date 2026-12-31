@@ -6,8 +6,8 @@
 
 ## §0. What this decides
 
-A `<script>` that a page creates and inserts never runs, and no error says so. `async` and `defer` are not read: every script runs after the parse, in document order.
-The shell collects the scripts once from the parsed document (`collect_scripts`) and evaluates them in one loop (`run_initial_scripts`).
+At the original baseline (`34937f76f`), inserted scripts did not run. The shell collected scripts once from the parsed document and evaluated them in document order, ignoring `async` and `defer`.
+
 
 After this program, parser scripts and inserted scripts take the same path: *prepare the script element*, one of the document's lists, *execute the script element* (HTML §4.12.1.1).
 `collect_scripts`, `ResolvedScript` and the loop are gone.
@@ -19,7 +19,7 @@ After this program, parser scripts and inserted scripts take the same path: *pre
 | Stopping the parser for a script without `async` or `defer`. Such scripts still run after the parse, in document order | `#11-parser-blocking-script-execution` |
 | `document.write` and the ignore-destructive-writes counter | compat layer |
 | `type="module"`, `nomodule`, import maps | umbrella M (VM P4). `nomodule` scripts keep running until module scripts do, or pages lose both bundles |
-| Content Security Policy, `integrity`, `crossorigin`, `nonce`, `referrerpolicy` | X47. Prepare reads the attributes into the request (§4), and the loader ignores them as it does today. Security attributes that are ignored silently belong in the security gate's list of what is not offered; CI/tools adds them (PM 2136) |
+| Content Security Policy, `integrity`, `crossorigin`, `nonce`, `referrerpolicy` | X47 covers policy enforcement. Script preparation captures request attributes (§4). |
 | Render blocking (prepare 35.7 and 35.9, execute 3) | none of it exists, and a page is first painted after its parser scripts ran, so nothing is visible until a page is painted while it is being parsed. `#11-parser-blocking-script-execution` |
 | `speculationrules` | not planned; the type is recognised and nothing runs |
 
@@ -92,9 +92,7 @@ For an inserted external script, the VM sends the request on the document's clie
 
 ## §5. The exit of a native, and a premise that does not hold
 
-The ruling runs an inserted inline script "at the exit of the native, where custom element reactions run". **Custom element reactions do not run there today.** `flush_ce_reactions` is
-called at the end of `eval`, after a timer, in `define()` and when a listener or timer turn settles. No native drains anything when it returns
-(`#11-ce-reactions-method-scope-drain`, L3, found earlier). So the place must be built, and it should be built once, for both:
+At the original baseline (`34937f76f`), native calls returned without draining custom element reactions. The plan calls for one shared exit point for both kinds of work:
 
 - The native arm of `call_dispatch_rooted` is the one place that calls natives (`git grep -nP 'nf\.func\b'` finds no other outside tests). After the native returns and the collector is on again, it asks whether anything was queued since it was entered, and returns at once if
   not. Every native call pays for that question, so it reads one number and looks up no component. A test counts the lookups of a native that changes nothing. S2's plan picks the form. The native's result or error stays rooted, and is handed on afterwards.
@@ -202,5 +200,5 @@ One exit for scripts and reactions, scripts first, each native with its own shar
 - All "today" columns are by reading. Each PR runs its red cells first.
 - Whether the collector or a detach can despawn a script element that is waiting for its answer and that the page no longer references. HTML keeps it alive. S4 settles it.
 - What the strict parser needs to stop at a script's end tag. S1 only keeps the order of the end tags.
-- Whether a frame's parent can reach the frame's document and insert a script there. Step 20's reading would refuse it, which is safe and not HTML.
+- Cross-document insertion by a frame’s parent belongs to the work on access between browsing contexts.
 - How many existing tests assume that custom element callbacks run at the end of the script.

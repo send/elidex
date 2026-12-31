@@ -82,7 +82,9 @@ thread_local! {
 /// Also tracks lazy-loading pending entities.
 #[derive(Default)]
 pub struct IframeRegistry {
-    entries: HashMap<Entity, IframeEntry>,
+    // The registry alone owns each registration. A queued load observes
+    // its lifetime even when the same connection gets another document.
+    entries: HashMap<Entity, (IframeEntry, Arc<()>)>,
     pub(in crate::content) inbox: messages::WindowInbox,
     /// Entities awaiting lazy load (`loading="lazy"` iframes not yet in viewport).
     lazy_pending: Vec<(Entity, NavigableId)>,
@@ -121,7 +123,11 @@ impl IframeRegistry {
         routes: WindowRoutes,
     ) -> bool {
         drop(self.remove(entity));
-        let entry = self.entries.entry(entity).insert_entry(entry).into_mut();
+        let (entry, _) = self
+            .entries
+            .entry(entity)
+            .insert_entry((entry, Arc::new(())))
+            .into_mut();
         match &mut entry.handle {
             IframeHandle::OutOfProcess(oop) => {
                 if oop
@@ -143,7 +149,7 @@ impl IframeRegistry {
     /// dropped.
     pub(in crate::content) fn stop_reading(&self) -> Sender<Infallible> {
         let (end, open) = crossbeam_channel::bounded(0);
-        for entry in self.entries.values() {
+        for (entry, _) in self.entries.values() {
             if let IframeHandle::OutOfProcess(oop) = &entry.handle {
                 let _ = oop.channel.send(BrowserToIframe::ParentWaits(open.clone()));
             }
@@ -153,7 +159,7 @@ impl IframeRegistry {
 
     /// Remove an iframe entry, returning it if present.
     pub fn remove(&mut self, entity: Entity) -> Option<IframeEntry> {
-        let entry = self.entries.remove(&entity)?;
+        let (entry, _) = self.entries.remove(&entity)?;
         self.record_end(&entry);
         Some(entry)
     }
@@ -169,8 +175,7 @@ impl IframeRegistry {
     /// Record that the frame at `entity` shows `list`.
     fn show(&mut self, dom: &elidex_ecs::EcsDom, entity: Entity, list: Arc<DisplayList>) {
         let entry = self
-            .entries
-            .get(&entity)
+            .get(entity)
             .filter(|entry| entry.is_current(dom, entity));
         if let Some(navigable) = entry.and_then(|entry| entry.navigable.clone()) {
             self.changes.push((navigable, FrameChange::Shows(list)));
@@ -185,22 +190,22 @@ impl IframeRegistry {
     /// Get a reference to an iframe entry.
     #[must_use]
     pub fn get(&self, entity: Entity) -> Option<&IframeEntry> {
-        self.entries.get(&entity)
+        self.entries.get(&entity).map(|(entry, _)| entry)
     }
 
     /// Get a mutable reference to an iframe entry.
     pub fn get_mut(&mut self, entity: Entity) -> Option<&mut IframeEntry> {
-        self.entries.get_mut(&entity)
+        self.entries.get_mut(&entity).map(|(entry, _)| entry)
     }
 
     /// Iterate over all iframe entries.
     pub fn iter(&self) -> impl Iterator<Item = (&Entity, &IframeEntry)> {
-        self.entries.iter()
+        self.entries.iter().map(|(id, (entry, _))| (id, entry))
     }
 
     /// Iterate over all iframe entries mutably.
     pub fn iter_mut(&mut self) -> impl Iterator<Item = (&Entity, &mut IframeEntry)> {
-        self.entries.iter_mut()
+        self.entries.iter_mut().map(|(id, (entry, _))| (id, entry))
     }
 
     /// Number of registered iframes.
@@ -221,7 +226,7 @@ impl IframeRegistry {
     /// this reads what it holds now: a thread that is refused asks again at once, and an
     /// answer to each would keep this from ending.
     pub fn drain_frames(&mut self, dom: &elidex_ecs::EcsDom, system_visible: bool) {
-        for (&entity, entry) in &mut self.entries {
+        for (&entity, (entry, _)) in &mut self.entries {
             let current = entry.is_current(dom, entity);
             let IframeHandle::OutOfProcess(oop) = &mut entry.handle else {
                 continue;
@@ -259,7 +264,7 @@ impl IframeRegistry {
     /// Start a rendering opportunity for the frames elsewhere: each can have one admission
     /// for it, and a request that waits gets it now.
     pub(in crate::content) fn start_opportunity(&mut self, dom: &elidex_ecs::EcsDom) {
-        for (&entity, entry) in &mut self.entries {
+        for (&entity, (entry, _)) in &mut self.entries {
             let current = entry.is_current(dom, entity);
             if let IframeHandle::OutOfProcess(oop) = &mut entry.handle {
                 oop.admitted = false;
@@ -270,12 +275,12 @@ impl IframeRegistry {
 
     /// Take every entry out. The parent document accepts no more messages from the frames,
     /// and nothing of theirs waits.
-    fn take_all(&mut self) -> HashMap<Entity, IframeEntry> {
+    fn take_all(&mut self) -> HashMap<Entity, (IframeEntry, Arc<()>)> {
         self.inbox.disconnect_all();
         self.lazy_pending.clear();
         self.finished_documents.clear();
         let entries = std::mem::take(&mut self.entries);
-        for entry in entries.values() {
+        for (entry, _) in entries.values() {
             self.record_end(entry);
         }
         entries
@@ -283,7 +288,7 @@ impl IframeRegistry {
 
     /// Destroy all iframes without any event.
     pub(in crate::content) fn destroy_all(&mut self) {
-        for entry in self.take_all().into_values() {
+        for (entry, _) in self.take_all().into_values() {
             destroy_iframe_handle(entry.handle);
         }
     }
@@ -294,8 +299,7 @@ impl IframeRegistry {
         dom: &elidex_ecs::EcsDom,
         entity: Entity,
     ) -> Option<&mut IframeEntry> {
-        self.entries
-            .get_mut(&entity)
+        self.get_mut(entity)
             .filter(|entry| entry.is_current(dom, entity))
     }
 
@@ -343,6 +347,28 @@ mod frame_network_tests;
 mod unload_prompt_tests;
 #[cfg(test)]
 mod unload_tests;
+
+#[cfg(test)]
+#[test]
+fn replacing_a_registration_invalidates_a_queued_load_on_the_same_connection() {
+    use super::test_support::{
+        base, build_test_content_state_with_url, entity, eval, probe_body_attr,
+    };
+    let (mut state, _browser) =
+        build_test_content_state_with_url("<body><iframe id=f srcdoc='a'></iframe>", base());
+    let frame = entity(&state, "f");
+    let page = &mut state.pipeline;
+    eval(page,"document.getElementById('f').addEventListener('load', () => document.body.setAttribute('late','yes'))");
+    let connection = page.dom.iframe_navigable(frame).unwrap();
+    let (_, registration) = &state.iframes.entries[&frame];
+    page.runtime
+        .queue_frame_load(&page.dom, frame, Arc::downgrade(registration));
+    let entry = state.iframes.remove(frame).unwrap();
+    assert!(state.iframes.insert(frame, entry, true, page));
+    assert_eq!(page.dom.iframe_navigable(frame), Some(connection));
+    assert!(page.run_queued_tasks());
+    assert_eq!(probe_body_attr(page, "late"), None);
+}
 
 #[cfg(test)]
 mod tests {
