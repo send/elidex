@@ -119,6 +119,30 @@ fn an_option_that_a_script_deselects_leaves_the_first_enabled_one() {
 }
 
 #[test]
+fn another_display_size_moves_the_version_with_the_default_option() {
+    let (mut dom, select, options) = select(&[("size", "2")], &[&[], &[]]);
+    assert_eq!(selected(&dom, &options), [0; 0]);
+    let document = dom.document_root().unwrap();
+    let version = dom.selector_state_version(document);
+    dom.remove_attribute(select, "size");
+    selectedness_attribute_changed(&mut dom, select, "size", true, false);
+    assert_eq!(selected(&dom, &options), [0]);
+    assert_ne!(dom.selector_state_version(document), version);
+}
+
+/// A parser can put an option into a select first and move it out of it later.
+#[test]
+fn a_made_option_outside_of_a_select_starts_from_its_attribute() {
+    let (mut dom, select, options) = select(&[], &[&[]]);
+    let body = element(&mut dom, "body", &[]);
+    assert!(is_selected(&dom, options[0]));
+    assert!(dom.append_child(body, options[0]));
+    settle_created_selects(&mut dom, body);
+    assert!(!is_selected(&dom, options[0]));
+    assert_eq!(selected_option(&dom, select), None);
+}
+
+#[test]
 fn entries_are_the_selected_options_that_are_not_disabled() {
     let (mut dom, select, options) = select(
         &[("multiple", "")],

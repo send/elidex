@@ -2,7 +2,7 @@
 //! §4.10.9, §4.10.10).
 
 use super::*;
-use elidex_form_core::{selected_option, set_option_selected, set_selected_index};
+use elidex_form_core::{reset_select, selected_option, set_option_selected, set_selected_index};
 
 /// A document whose `<body>` holds the select, with the reconciler installed.
 struct Page {
@@ -279,6 +279,10 @@ fn the_selected_attribute_is_followed_until_the_option_is_dirty() {
     set_option_selected(&mut page.dom, third, true);
     page.dom.set_attribute(third, "selected", "");
     page.dom.remove_attribute(third, "selected");
+    assert_eq!(page.all_selected(), [third]);
+    reset_select(&mut page.dom, page.select);
+    assert_eq!(page.all_selected(), [first]);
+    page.dom.set_attribute(third, "selected", "");
     assert_eq!(page.all_selected(), [third]);
 }
 
