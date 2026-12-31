@@ -237,3 +237,37 @@ fn animated_href_selects_attribute_after_conversion_and_notifies_observers() {
         );
     });
 }
+
+#[test]
+fn html_getters_reject_svg_homonyms() {
+    with_page(|vm| {
+        let out = eval_str(
+            vm,
+            r"
+        var box = document.createElement('div');
+        var results = [];
+        for (var pair of [['dialog', 'open'], ['template', 'content'],
+                          ['datalist', 'options'], ['output', 'name'],
+                          ['progress', 'value'], ['meter', 'value'],
+                          ['area', 'alt'], ['base', 'target'], ['data', 'value'],
+                          ['button', 'type'], ['fieldset', 'disabled'], ['option', 'label']]) {
+            var tag = pair[0];
+            var html = document.createElement(tag);
+            var getter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(html), pair[1]).get;
+            getter.call(html);
+            box.innerHTML = '<svg><' + tag + '></' + tag + '></svg>';
+            var foreign = box.firstChild.firstChild;
+            if (!(foreign instanceof SVGElement)) throw Error(tag);
+            try {
+                getter.call(foreign);
+                results.push(tag);
+            } catch (e) {
+                if (!(e instanceof TypeError)) throw e;
+            }
+        }
+        results.join(',');
+    ",
+        );
+        assert_eq!(out, "");
+    });
+}

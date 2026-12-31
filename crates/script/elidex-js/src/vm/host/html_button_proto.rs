@@ -15,7 +15,7 @@ use elidex_dom_api::element::enumerated_reflect::{
     reflect_form_enctype_override, reflect_form_method_override,
 };
 
-use elidex_ecs::{Entity, NodeKind};
+use elidex_ecs::Entity;
 
 impl VmInner {
     pub(in crate::vm) fn register_html_button_prototype(&mut self) {
@@ -128,19 +128,7 @@ fn require_button_receiver(
     this: JsValue,
     method: &str,
 ) -> Result<Option<Entity>, VmError> {
-    let Some(entity) =
-        super::event_target::require_receiver(ctx, this, "HTMLButtonElement", method, |k| {
-            k == NodeKind::Element
-        })?
-    else {
-        return Ok(None);
-    };
-    if !ctx.host().tag_matches_ascii_case(entity, "button") {
-        return Err(VmError::type_error(format!(
-            "Failed to execute '{method}' on 'HTMLButtonElement': Illegal invocation"
-        )));
-    }
-    Ok(Some(entity))
+    super::event_target::require_html_receiver(ctx, this, "HTMLButtonElement", method, "button")
 }
 
 // ---------------------------------------------------------------------------
