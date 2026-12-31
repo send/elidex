@@ -20,6 +20,7 @@ use std::{rc::Rc, sync::Arc};
 pub(crate) struct DocumentInput {
     generation: DocumentGeneration,
     handle: NetworkHandle,
+    pub(crate) async_fetch: elidex_navigation::AsyncScriptFetch,
 }
 
 #[cfg(test)]
@@ -36,6 +37,7 @@ impl DocumentInput {
         Self {
             generation: DocumentGeneration::fresh(),
             handle: NetworkHandle::disconnected(),
+            async_fetch: elidex_navigation::AsyncScriptFetch::BeforePublication,
         }
     }
 
@@ -53,6 +55,7 @@ impl DocumentInput {
                 Self {
                     generation: DocumentGeneration::fresh(),
                     handle,
+                    async_fetch: elidex_navigation::AsyncScriptFetch::AfterPublication,
                 },
                 Ok(candidate),
             ),
@@ -114,6 +117,7 @@ pub(crate) fn publish_top_level(
             source,
             SandboxingFlagSet::unsandboxed(),
             &origin,
+            input.async_fetch,
         )
     });
     (!retirement.retired()).then_some(PublishedDocument {
@@ -302,8 +306,13 @@ pub(crate) fn prepare_url_with_handle(
             || elidex_plugin::SecurityOrigin::from_url(accepted.url()),
             |state| state.origin.clone(),
         );
-        let loaded =
-            elidex_navigation::publish_document(accepted, &network_handle, sandbox_flags, &origin);
+        let loaded = elidex_navigation::publish_document(
+            accepted,
+            &network_handle,
+            sandbox_flags,
+            &origin,
+            input.async_fetch,
+        );
         let font_db = elidex_text::FontDatabase::system();
         crate::pipeline::build_pipeline_from_loaded_for_activation(
             loaded,

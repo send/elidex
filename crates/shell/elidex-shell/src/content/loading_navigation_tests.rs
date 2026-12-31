@@ -338,3 +338,130 @@ fn an_initial_sheet_listener_can_delay_load_without_interrupting_parsing() {
     let _ = doc.pump_host_turn();
     assert_eq!(log(doc), "ISPMDAL");
 }
+
+#[test]
+fn parser_async_runs_in_arrival_order_and_delays_only_load() {
+    use super::document_network_tests::text_response;
+    use super::test_support::{probe_body_attr, send};
+    use crate::ipc::BrowserToContent;
+    use elidex_net::broker::NetworkHandle;
+    use std::rc::Rc;
+
+    let (mut state, _browser) = build_test_content_state_with_url("<body>", base());
+    let page = base().join("async").unwrap();
+    let html = r#"<body><script>
+        const note = x => document.body.setAttribute('data-log',
+            (document.body.getAttribute('data-log') || '') + x);
+        for (const id of ['a','b']) {
+            document.getElementById(id).addEventListener('load', () => note(id));
+        }
+        document.addEventListener('DOMContentLoaded', () => note('D'));
+        window.addEventListener('load', () => note('L'));
+        </script><script async id=a src="a.js"></script>
+        <script async defer id=b src="b.js"></script>
+        <script defer src="c.js"></script><script>note('I')</script>"#;
+    let script = |path: &str, body| {
+        let at = page.join(path).unwrap();
+        let mut response = text_response(&at, body);
+        response.headers[0].1 = "text/javascript".into();
+        (at, Ok(response))
+    };
+    state.pipeline.network_handle = Rc::new(NetworkHandle::mock_with_responses(vec![
+        (page.clone(), Ok(text_response(&page, html))),
+        script("a.js", "note('A')"),
+        script("b.js", "note('B')"),
+        script("c.js", "note('C')"),
+    ]));
+    send(&mut state, BrowserToContent::Navigate(page));
+    let doc = &mut state.pipeline;
+    let log = |p: &crate::PipelineResult| probe_body_attr(p, "data-log").unwrap();
+    assert_eq!(log(doc), "IC");
+    let mut answers = doc.network_handle.drain_events();
+    assert_eq!(answers.len(), 2);
+    let _ = doc.pump_host_turn();
+    assert_eq!(log(doc), "ICD");
+    doc.network_handle
+        .rebuffer_events(vec![answers.pop().unwrap()]);
+    let _ = doc.pump_host_turn();
+    assert_eq!(log(doc), "ICDBb");
+    doc.network_handle.rebuffer_events(answers);
+    let _ = doc.pump_host_turn();
+    let _ = doc.pump_host_turn();
+    assert_eq!(log(doc), "ICDBbAaL");
+    assert!(doc.dom.is_completely_loaded(doc.document));
+}
+
+#[test]
+fn parser_async_errors_and_adoption_release_the_load_delay_once() {
+    use super::document_network_tests::text_response;
+    use super::test_support::{probe_attr, send};
+    use crate::ipc::BrowserToContent;
+    use elidex_net::broker::NetworkHandle;
+    use std::rc::Rc;
+
+    let (mut state, _browser) = build_test_content_state_with_url("<body>", base());
+    let page = base().join("async-errors").unwrap();
+    let html = r#"<!doctype html><body><div id=original></div><script>
+        const output = document.getElementById('original');
+        const note = x => output.setAttribute('data-log',
+            (output.getAttribute('data-log') || '') + x + ';');
+        for (const id of ['ok','fail','away','empty','bad']) {
+            const script = document.getElementById(id);
+            for (const type of ['load','error']) {
+                script.addEventListener(type, () => note(id + type));
+            }
+        }
+        window.addEventListener('load', () => note('window'));
+        </script>
+        <script async id=ok src="ok.js"></script>
+        <script async id=fail src="fail.js"></script>
+        <script async id=away src="away.js"></script>
+        <script async id=empty src=""></script>
+        <script async id=bad src="http://["></script>
+        <script>
+            document.getElementById('ok').remove();
+            const other = new DOMParser().parseFromString('<body>', 'text/html');
+            other.adoptNode(document.getElementById('away'));
+            note('inline');
+        </script>"#;
+    let resource = |path: &str, status, source| {
+        let at = page.join(path).unwrap();
+        let mut response = text_response(&at, source);
+        response.status = status;
+        response.headers[0].1 = "text/javascript".into();
+        (at, Ok(response))
+    };
+    state.pipeline.network_handle = Rc::new(NetworkHandle::mock_with_responses(vec![
+        (page.clone(), Ok(text_response(&page, html))),
+        resource("ok.js", 200, "note(document.currentScript.id); throw 1"),
+        resource("fail.js", 404, "note('wrong')"),
+        resource("away.js", 200, "note('wrong')"),
+    ]));
+    send(&mut state, BrowserToContent::Navigate(page));
+    let doc = &mut state.pipeline;
+    let log = |p: &crate::PipelineResult| probe_attr(p, "original", "data-log").unwrap_or_default();
+    assert_eq!(log(doc), "inline;");
+    let mut answers = doc.network_handle.drain_events();
+    assert_eq!(answers.len(), 3);
+    let last = answers.pop().unwrap();
+    doc.network_handle.rebuffer_events(answers);
+    let _ = doc.pump_host_turn();
+    assert_eq!(log(doc), "inline;emptyerror;baderror;ok;okload;failerror;");
+    assert!(!doc.dom.is_completely_loaded(doc.document));
+    doc.network_handle.rebuffer_events(vec![last]);
+    for _ in 0..3 {
+        let _ = doc.pump_host_turn();
+    }
+    assert_eq!(
+        log(doc),
+        "inline;emptyerror;baderror;ok;okload;failerror;window;"
+    );
+    assert!(doc.dom.is_completely_loaded(doc.document));
+    assert!(doc
+        .dom
+        .world()
+        .get::<&elidex_ecs::ScriptLists>(doc.document)
+        .unwrap()
+        .as_soon_as_possible
+        .is_empty());
+}

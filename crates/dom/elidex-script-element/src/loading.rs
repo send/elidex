@@ -10,6 +10,7 @@ pub trait DocumentHost: ScriptHost {
     fn allows_scripts(&self) -> bool;
     fn checkpoint(&mut self);
     fn queue_content_loaded(&mut self, doc: Entity);
+    fn queue_parser_result(&mut self, doc: Entity, element: Entity);
     fn queue_load(&mut self, doc: Entity);
     fn fire_content_loaded(&mut self, doc: Entity);
     fn fire_window_load(&mut self, window: Entity, pageshow: bool);
@@ -49,10 +50,18 @@ pub fn run_parser_scripts(host: &mut impl DocumentHost, doc: Entity, scripts: Pa
             if !live(host, doc) {
                 return;
             }
-            if host.allows_scripts() && crate::execute_ready(host, doc, entity) {
-                host.checkpoint();
+            if host.allows_scripts() {
+                crate::external::parser_step(host, doc, entity);
             }
         }
+    }
+}
+
+/// HTML §4.12.1.1 prepare 37.2. Deliver an already available result.
+pub fn parser_result(host: &mut impl DocumentHost, doc: Entity, element: Entity) {
+    if live(host, doc) {
+        crate::external::run_async(host, doc, element);
+        check_load(host, doc);
     }
 }
 

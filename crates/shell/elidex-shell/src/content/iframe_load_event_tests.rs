@@ -112,6 +112,64 @@ fn report(child: &FrameEnd, generation: crate::DocumentGeneration) {
         .unwrap();
 }
 
+fn frame_network(
+    child: &url::Url,
+    markup: &'static str,
+    script: &'static str,
+) -> Rc<elidex_net::broker::NetworkHandle> {
+    use super::document_network_tests::text_response;
+    let at = child.join("async.js").unwrap();
+    let mut response = text_response(&at, script);
+    response.headers[0].1 = "text/javascript".into();
+    Rc::new(elidex_net::broker::NetworkHandle::mock_with_responses(
+        vec![
+            (child.clone(), Ok(text_response(child, markup))),
+            (at, Ok(response)),
+        ],
+    ))
+}
+
+#[test]
+fn a_frame_thread_queues_the_result_fetched_before_publication() {
+    let parent = url("https://outer.example/");
+    let child = base().join("child").unwrap();
+    let (mut state, _browser) = build_test_content_state_with_url("<body></body>", parent);
+    let network = frame_network(
+        &child,
+        r#"<script async src="async.js" id=a></script>
+        <script>
+        const note = x => parent.postMessage(x, '*');
+        document.getElementById('a').addEventListener('load', () => note('element'));
+        window.addEventListener('load', () => note('window'));
+        note('inline');
+        </script>"#,
+        "note('async')",
+    );
+    state.pipeline.network_handle = Rc::clone(&network);
+    eval(&mut state.pipeline, SETUP);
+    eval(
+        &mut state.pipeline,
+        "window.addEventListener('message', e => record(e.data));",
+    );
+    append(&mut state, "src = 'https://example.com/child'");
+    assert_eq!(
+        crate::net_test_support::sent_requests(&network),
+        [
+            format!("GET {child}"),
+            format!("GET {}", child.join("async.js").unwrap())
+        ]
+    );
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !log(&state).contains("a;") {
+        assert!(Instant::now() < deadline, "log: {}", log(&state));
+        turn(&mut state);
+    }
+    turn(&mut state);
+    assert_eq!(log(&state), "inline;async;element;window;a;");
+    assert!(crate::net_test_support::sent_requests(&network).is_empty());
+    state.iframes.destroy_all();
+}
+
 #[test]
 fn a_frame_thread_document_loads_after_its_initial_scripts() {
     let parent = url("https://outer.example/");
@@ -317,7 +375,18 @@ fn shutting_down_the_frames_empties_the_queue() {
 #[test]
 fn a_navigation_in_a_frame_thread_reports_the_new_document_once() {
     let target = url("https://child.example/next");
-    let network = page_with_headers(&target, &[], "<link rel=stylesheet href=/next.css>");
+    let network = frame_network(
+        &target,
+        r#"<link rel=stylesheet href=/next.css>
+        <body><script async src="async.js" id=a></script><script>
+        const note = x => document.body.setAttribute('data-log',
+            (document.body.getAttribute('data-log') || '') + x);
+        document.getElementById('a').addEventListener('load', () => note('E'));
+        window.addEventListener('load', () => note('L'));
+        note('I');
+        </script>"#,
+        "note('A')",
+    );
     let (mut state, _browser) =
         build_test_content_state_with_url("<body></body>", url("https://child.example/"));
     let frame = &mut state.pipeline;
@@ -351,9 +420,13 @@ fn a_navigation_in_a_frame_thread_reports_the_new_document_once() {
 
     assert_eq!(
         crate::net_test_support::sent_requests(&network),
-        ["GET https://child.example/next.css"]
+        [
+            "GET https://child.example/next.css",
+            "GET https://child.example/async.js"
+        ]
     );
     assert_eq!(frame.url.as_ref(), Some(&target));
+    assert_eq!(probe_body_attr(frame, "data-log").as_deref(), Some("I"));
     iframe::run_frame_turn(frame);
     iframe::thread::report_document_load(frame, &child);
     iframe::run_frame_turn(frame);
@@ -365,6 +438,8 @@ fn a_navigation_in_a_frame_thread_reports_the_new_document_once() {
         })
         .collect();
     assert_eq!(loaded, [frame.generation]);
+    assert_eq!(probe_body_attr(frame, "data-log").as_deref(), Some("IAEL"));
+    assert!(crate::net_test_support::sent_requests(&network).is_empty());
 }
 
 #[test]
