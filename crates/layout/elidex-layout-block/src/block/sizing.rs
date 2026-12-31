@@ -19,7 +19,14 @@ pub struct AxisSizing<'a> {
 
 impl<'a> AxisSizing<'a> {
     pub fn new(style: &'a ComputedStyle, width: bool) -> Self {
-        Self::for_grid(style, Size::new(false, false), width)
+        Self::for_grid(
+            style,
+            Size {
+                width: false,
+                height: false,
+            },
+            width,
+        )
     }
 
     /// CSS Grid 2 §9. An inherited axis ignores all three sizing properties,

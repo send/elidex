@@ -151,7 +151,10 @@ impl<'a> ContentQuestion<'a> {
             children: ChildList::Participating(children),
             beside_blocks,
             subgrid: None,
-            subgridded: Size::new(false, false),
+            subgridded: Size {
+                width: false,
+                height: false,
+            },
             wanted: Wanted::Both,
             ..*self
         }
@@ -307,14 +310,14 @@ fn outer_contribution(
     container_flow: WritingModeContext,
     input: SizingInput<'_>,
     env: &LayoutEnv<'_>,
-    context: Context<'_>,
+    caller: Context<'_>,
 ) -> (ContentSizes, OwnSizing, Option<f32>) {
     let room = input.room;
     let horizontal = container_flow.is_horizontal();
     let (mut own, ratio) =
         own::sizing_and_ratio(dom, child, style, horizontal, room.size, input.subgridded);
     let deeper;
-    let (content_env, probe, floats) = match context {
+    let (content_env, probe, floats) = match caller {
         Context::Flow(floats) => (env, None, floats),
         Context::Grid => {
             deeper = env.deeper();

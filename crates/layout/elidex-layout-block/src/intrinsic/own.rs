@@ -164,7 +164,10 @@ pub(super) fn own_sizing_of(
         style,
         horizontal,
         reference,
-        Size::new(false, false),
+        Size {
+            width: false,
+            height: false,
+        },
     )
     .0
 }

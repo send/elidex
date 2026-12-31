@@ -912,7 +912,7 @@ fn inherited_column_ignores_the_items_width_and_limits_on_each_measurement() {
         let mut dom = EcsDom::new();
         let container = || {
             with(Display::Grid, |s| {
-                s.justify_content = JustifyContent::FlexStart
+                s.justify_content = JustifyContent::FlexStart;
             })
         };
         let outer = el(&mut dom, None, "div", container());
