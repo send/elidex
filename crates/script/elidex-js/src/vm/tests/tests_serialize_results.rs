@@ -151,6 +151,10 @@ fn values_that_are_equal_after_a_clone() {
             row("Blob", "var v = new Blob(['hi'], {type: 'a/b'});",
                 "c.text().then((t) => eq(c !== v && c instanceof Blob && t === 'hi' \
                     && c.size === 2 && c.type === 'a/b'))", "equal"),
+            row("File", "var v = new File(['hi'], 'f.txt', {type: 'a/b', lastModified: 7});",
+                "c.text().then((t) => eq(c !== v && Object.getPrototypeOf(c) === File.prototype \
+                    && t === 'hi' && c.size === 2 && c.type === 'a/b' && c.name === 'f.txt' \
+                    && c.lastModified === 7))", "equal"),
             row("RegExp", "var v = /a(b)/gi;",
                 "eq(c !== v && c instanceof RegExp && c.source === 'a(b)' && c.flags === 'gi' \
                     && c.exec('xAB')[1] === 'B')", "equal"),
@@ -270,7 +274,6 @@ fn platform_objects_and_refused_values() {
             "TextMetrics",
             "var v = document.createElement('canvas').getContext('2d').measureText('x');",
         ),
-        ("File", "var v = new File(['a'], 'f');"),
         ("function", "var v = function () {};"),
     ] {
         rows.push(row(name, make, "'cloned'", "throws DataCloneError"));

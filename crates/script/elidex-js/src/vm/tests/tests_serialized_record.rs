@@ -272,7 +272,30 @@ fn a_platform_object_whose_fields_are_not_its_interfaces_is_refused() {
     let word = || Field::Value(Value::String(text));
     let blob = deserialize_platform(vm, "Blob", vec![("bytes", bytes()), ("type", word())]);
     assert!(blob.is_ok(), "the control: {blob:?}");
+    let time = |n| Field::Value(Value::Number(Num::new(n)));
+    let file = |last_modified| {
+        vec![
+            ("bytes", bytes()),
+            ("type", word()),
+            ("name", word()),
+            ("lastModified", last_modified),
+        ]
+    };
+    for last_modified in [0.0, -7.0, 1e15] {
+        let made = deserialize_platform(vm, "File", file(time(last_modified)));
+        assert!(made.is_ok(), "{last_modified}: {made:?}");
+    }
+    let mut reordered = file(time(1.0));
+    reordered.swap(2, 3);
     for (interface, fields) in [
+        ("File", vec![("bytes", bytes()), ("type", word())]),
+        ("File", file(time(1.0))[..3].to_vec()),
+        ("File", reordered),
+        ("File", file(word())),
+        ("File", file(time(0.5))),
+        ("File", file(time(f64::NAN))),
+        ("File", file(time(f64::INFINITY))),
+        ("Blob", file(time(1.0))),
         ("Blob", vec![("bytes", bytes())]),
         ("Blob", vec![("type", word())]),
         ("Blob", vec![("bytes", word()), ("type", word())]),

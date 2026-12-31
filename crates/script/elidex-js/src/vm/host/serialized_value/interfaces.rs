@@ -3,7 +3,10 @@
 
 use std::sync::Arc;
 
-use elidex_indexeddb::key_path::{BLOB_BYTES_FIELD, BLOB_INTERFACE, BLOB_TYPE_FIELD};
+use elidex_indexeddb::key_path::{
+    BLOB_BYTES_FIELD, BLOB_INTERFACE, BLOB_TYPE_FIELD, FILE_INTERFACE, FILE_LAST_MODIFIED_FIELD,
+    FILE_NAME_FIELD,
+};
 use elidex_serialized_value::{Field, Num, Value};
 
 use super::super::super::value::{ObjectId, StringId, VmError};
@@ -12,6 +15,7 @@ use super::super::blob::{blob_bytes, blob_type, create_blob_from_bytes};
 use super::super::canvas::image_data::{image_data_from_state, image_data_state};
 use super::super::dom_exception::released_row_error;
 use super::super::dom_rect::DomRectState;
+use super::super::file::{create_file_from_bytes, file_name_and_time};
 use super::super::platform_object::{generic_interface, GenericInterface};
 use super::classify::data_clone_error;
 use super::deserialize::Targets;
@@ -59,17 +63,20 @@ fn number(n: f64) -> Field<StringId> {
     Field::Value(Value::Number(Num::new(n)))
 }
 
+/// The bytes and the type of a Blob or a File.
+fn blob_fields(vm: &VmInner, id: ObjectId) -> [(&'static str, Field<StringId>); 2] {
+    let bytes = Field::Bytes(blob_bytes(vm, id));
+    let blob_type = Field::Value(Value::String(blob_type(vm, id)));
+    [(BLOB_BYTES_FIELD, bytes), (BLOB_TYPE_FIELD, blob_type)]
+}
+
 /// File API §3, the serialization and deserialization steps of Blob. A Blob's bytes
 /// are in memory and never change, so there is no snapshot state, and the clone
 /// shares them.
 pub(super) static BLOB: Steps = Steps {
     serialize: |s, id| {
-        let bytes = Field::Bytes(blob_bytes(&s.vm, id));
-        let blob_type = Field::Value(Value::String(blob_type(&s.vm, id)));
-        Ok(named(
-            &mut s.vm,
-            [(BLOB_BYTES_FIELD, bytes), (BLOB_TYPE_FIELD, blob_type)],
-        ))
+        let fields = blob_fields(&s.vm, id);
+        Ok(named(&mut s.vm, fields))
     },
     deserialize: |t, fields| {
         let [Field::Bytes(bytes), Field::Value(Value::String(blob_type))] =
@@ -81,6 +88,49 @@ pub(super) static BLOB: Steps = Steps {
             &mut t.vm,
             Arc::clone(bytes),
             *blob_type,
+        ))
+    },
+};
+
+/// File API §4, the serialization and deserialization steps of File: the fields of a
+/// Blob, then the name and the modification time, an integer.
+pub(super) static FILE: Steps = Steps {
+    serialize: |s, id| {
+        let [bytes, file_type] = blob_fields(&s.vm, id);
+        let (name, last_modified) = file_name_and_time(&s.vm, id);
+        let name = Field::Value(Value::String(name));
+        Ok(named(
+            &mut s.vm,
+            [
+                bytes,
+                file_type,
+                (FILE_NAME_FIELD, name),
+                (FILE_LAST_MODIFIED_FIELD, number(last_modified)),
+            ],
+        ))
+    },
+    deserialize: |t, fields| {
+        let names = [
+            BLOB_BYTES_FIELD,
+            BLOB_TYPE_FIELD,
+            FILE_NAME_FIELD,
+            FILE_LAST_MODIFIED_FIELD,
+        ];
+        let [Field::Bytes(bytes), Field::Value(Value::String(file_type)), Field::Value(Value::String(name)), Field::Value(Value::Number(last_modified))] =
+            contents(&t.vm, fields, names)?
+        else {
+            return None;
+        };
+        let last_modified = last_modified.get();
+        if !last_modified.is_finite() || last_modified.fract() != 0.0 {
+            return None;
+        }
+        Some(create_file_from_bytes(
+            &mut t.vm,
+            *name,
+            *file_type,
+            Arc::clone(bytes),
+            last_modified,
         ))
     },
 };
@@ -216,8 +266,11 @@ pub(in crate::vm::host) static IMAGE_DATA: Steps = Steps {
 
 /// The identifier and the steps of the serializable interfaces that
 /// `PlatformInterface` does not have.
-pub(super) static INTERFACES: [(&str, &Steps); 2] =
-    [(BLOB_INTERFACE, &BLOB), (CRYPTO_KEY_INTERFACE, &CRYPTO_KEY)];
+pub(super) static INTERFACES: [(&str, &Steps); 3] = [
+    (BLOB_INTERFACE, &BLOB),
+    (FILE_INTERFACE, &FILE),
+    (CRYPTO_KEY_INTERFACE, &CRYPTO_KEY),
+];
 
 #[cfg(test)]
 mod tests {

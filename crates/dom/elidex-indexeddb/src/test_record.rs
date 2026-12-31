@@ -113,7 +113,33 @@ impl Pool {
     }
 
     pub(crate) fn blob(&mut self, bytes: &[u8], blob_type: &str) -> Value<Text> {
-        let fields = vec![
+        let fields = self.blob_fields(bytes, blob_type);
+        let interface = self.text(crate::key_path::BLOB_INTERFACE);
+        self.node(Node::Platform { interface, fields })
+    }
+
+    pub(crate) fn file(
+        &mut self,
+        bytes: &[u8],
+        file_type: &str,
+        name: &str,
+        last_modified: f64,
+    ) -> Value<Text> {
+        let mut fields = self.blob_fields(bytes, file_type);
+        fields.push((
+            self.text(crate::key_path::FILE_NAME_FIELD),
+            Field::Value(self.string(name)),
+        ));
+        fields.push((
+            self.text(crate::key_path::FILE_LAST_MODIFIED_FIELD),
+            Field::Value(number(last_modified)),
+        ));
+        let interface = self.text(crate::key_path::FILE_INTERFACE);
+        self.node(Node::Platform { interface, fields })
+    }
+
+    fn blob_fields(&mut self, bytes: &[u8], blob_type: &str) -> Vec<(Text, Field<Text>)> {
+        vec![
             (
                 self.text(crate::key_path::BLOB_BYTES_FIELD),
                 Field::Bytes(bytes.into()),
@@ -122,9 +148,7 @@ impl Pool {
                 self.text(crate::key_path::BLOB_TYPE_FIELD),
                 Field::Value(self.string(blob_type)),
             ),
-        ];
-        let interface = self.text(crate::key_path::BLOB_INTERFACE);
-        self.node(Node::Platform { interface, fields })
+        ]
     }
 
     /// The record with the root `root`, in the string-table form.

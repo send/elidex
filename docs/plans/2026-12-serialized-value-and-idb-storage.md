@@ -512,6 +512,15 @@ is not extractable. `publicExponent` is `Bytes`, being part of [[algorithm]], wh
 | | `width`, `height` | Number | not a positive integer of `u32` (the rule of `image_data_dim_value`) |
 | DOMException | `name`, `message` | String | nothing: any string is a name |
 
+*The fields of File* (File API §4; written since `#11-file-filelist-serializable`'s File part), in this order; the form is
+permanent, as above:
+
+| Interface | Field | Type | Refused at deserialization, besides a missing, extra or reordered field |
+|---|---|---|---|
+| File | `bytes`, `type` | as a Blob's | as for a Blob |
+| | `name` | String | nothing |
+| | `lastModified` | Number | not an integer |
+
 A field added later (ImageData's `colorSpace` and `pixelFormat`, DOMException's `stack`) comes after these, and a record
 without it stays readable.
 
@@ -788,7 +797,7 @@ and the record defines those:
 | `String` wrapper | `length` |
 | `RegExp` | `lastIndex`, value 0 (a deserialized RegExp starts there) |
 | `Error` | `message` when present, and `extra` |
-| `Platform` "Blob" | `size`, `type` through §7.1's Blob branches: `size` is the length of the bytes field, `type` its field. "File" adds `name`, `lastModified` when `#11-file-filelist-serializable` makes File reach a record |
+| `Platform` "Blob" | `size`, `type` through §7.1's Blob branches: `size` is the length of the bytes field, `type` its field. "File" has the same two and adds `name`, `lastModified` |
 | every other node | none |
 
 The interface identifier `"Blob"` and its field names have one home, constants of `elidex-indexeddb`'s key path
@@ -1573,7 +1582,7 @@ window arrives as a string. Each child sends or keeps the string-table form; the
 | `#11-structured-clone-ordinary-platform-objects`, `#11-domrect-serializable`, `#11-imagedata-serializable`, `#11-domexception-serializable` | closed by S2a-2, with the kind | S2a-2 | 2027-01-31 |
 | `#11-vm-ordinary-object-construction-states-its-kind` (Owner CI/tools) | P0: wide, meets every lane that edits `vm/`, and its form is shared with the native-construct work; until it lands a new class-d interface that omits the kind is caught by nothing (§4.2) | S2a-2 landed | 2027-02-28 |
 | `#11-vm-native-ctor-receiver-promotion-admission` | S2a-2 adds one promote site and answers the trigger; R-NAT deletes it with the others (§4.2) | R-NAT | per live ledger |
-| `#11-file-filelist-serializable`, `#11-wasm-module-serializable` | unchanged; S2a-1 gives them the carrier | S2a-1 landed | per live ledger |
+| `#11-file-filelist-serializable` (FileList; the File part is done), `#11-wasm-module-serializable` | unchanged; S2a-1 gives them the carrier | S2a-1 landed | per live ledger |
 | `#11-untrusted-parsers-without-fuzz-check` | no harness in the repository | S1's landing appends `decode` to its list | per live ledger |
 | `#11-idb-origin-backend-not-installed` | must land after S2b and KEY; receives: the on-disk format starts at version 1 bytes in a BLOB column and freezes then, `Secret` sealing, Blob bytes out of line or not | its own plan | per live ledger |
 | `#11-navigator-interface-object-branding` (one program for the whole VM) | S2a-2 gives the thirteen the kind and keeps their properties; an interface object with accessors on its prototype is a WebIDL-shape fix per interface, and it is what lets the census see class d | S2a-2 landed | per live ledger |
@@ -1616,7 +1625,7 @@ Measured on main before #1315 and #1317. "Equal" means the result is the value p
 | 2,000 levels | `RangeError` | `RangeError` (by depth: §5.3) | S2a-1: `structuredClone` equal; S2b: `put` equal |
 | DOMException, DOMRect (2) | a plain object | a plain object | S2a-2: the interface, in both |
 | ImageData | a plain object | `DataCloneError` (its `data`) | S2b: the plain object; S2a-2: an ImageData |
-| File | `DataCloneError` | `DataCloneError` | no: `#11-file-filelist-serializable` |
+| File | `DataCloneError` | `DataCloneError` | the File part of `#11-file-filelist-serializable`: equal, in both |
 | a function | `DataCloneError` | `DataCloneError` | no |
 | a `__proto__` key, a class instance, a getter, `0.1`, the control `{a: [1, "x", null, true]}` (5) | equal as plain data | equal | no |
 

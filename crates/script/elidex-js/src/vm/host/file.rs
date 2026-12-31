@@ -206,12 +206,22 @@ fn native_file_constructor(
     Ok(JsValue::Object(inst_id))
 }
 
-/// A `File` that the VM makes itself, last modified now.
+/// The name and the modification time of the File `id`.
+pub(super) fn file_name_and_time(vm: &VmInner, id: ObjectId) -> (StringId, f64) {
+    vm.file_data
+        .get(&id)
+        .map_or((vm.well_known.empty, 0.0), |file| {
+            (file.name, file.last_modified_ms)
+        })
+}
+
+/// A `File` that the VM makes itself.
 pub(super) fn create_file_from_bytes(
     vm: &mut VmInner,
     name: StringId,
     type_sid: StringId,
     bytes: Arc<[u8]>,
+    last_modified_ms: f64,
 ) -> ObjectId {
     let prototype = vm.file_prototype;
     let id = vm.alloc_object(Object {
@@ -225,7 +235,7 @@ pub(super) fn create_file_from_bytes(
         id,
         FileSideData {
             name,
-            last_modified_ms: super::super::natives_date::now_epoch_ms(),
+            last_modified_ms,
         },
     );
     id
@@ -292,12 +302,7 @@ fn native_file_get_name(
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let id = require_file_this(ctx, this, "name")?;
-    let sid = ctx
-        .vm
-        .file_data
-        .get(&id)
-        .map_or(ctx.vm.well_known.empty, |d| d.name);
-    Ok(JsValue::String(sid))
+    Ok(JsValue::String(file_name_and_time(ctx.vm, id).0))
 }
 
 fn native_file_get_last_modified(
@@ -306,10 +311,5 @@ fn native_file_get_last_modified(
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let id = require_file_this(ctx, this, "lastModified")?;
-    let ms = ctx
-        .vm
-        .file_data
-        .get(&id)
-        .map_or(0.0, |d| d.last_modified_ms);
-    Ok(JsValue::Number(ms))
+    Ok(JsValue::Number(file_name_and_time(ctx.vm, id).1))
 }
