@@ -109,7 +109,9 @@ pub enum CollectionKind {
 /// `root` is `None` for `Snapshot` collections — their entity list is
 /// frozen at construction so there is no subtree version to track.
 ///
-/// `cached_version` is a scope and version rather than a `u64` sentinel: a sentinel
+/// `cached_version` is a scope, its version and, for `selectedOptions`, the selection
+/// version of the select, which a changed selectedness moves. It is an
+/// `Option` rather than a `u64` sentinel: a sentinel
 /// value (e.g. `u64::MAX`) could legally collide with a real subtree version
 /// since `EcsDom::rev_version` increments via `wrapping_add(1)`, so a
 /// collection created at exact wraparound would false-hit the cache check
@@ -119,7 +121,7 @@ pub struct LiveCollection {
     root: Option<Entity>,
     filter: CollectionFilter,
     kind: CollectionKind,
-    cached_version: Option<(Entity, u64)>,
+    cached_version: Option<(Entity, u64, u64)>,
     cached_snapshot: Vec<Entity>,
     // Some while cached_snapshot is only a prefix of the current version.
     cursor: Option<Cursor>,
@@ -363,7 +365,12 @@ impl LiveCollection {
         } else {
             root
         };
-        let current_version = (scope, dom.inclusive_descendants_version(scope));
+        let selection = if matches!(self.filter, CollectionFilter::SelectedOptions) {
+            elidex_form_core::selection_version(dom, root)
+        } else {
+            0
+        };
+        let current_version = (scope, dom.inclusive_descendants_version(scope), selection);
         // Despawn capture can observe a detached next node before the
         // parent's version advances. Check once on resumption, never per step.
         if self.cached_version != Some(current_version)
@@ -542,5 +549,7 @@ fn matches_tag_ascii_ci(entity: Entity, tag: &str, dom: &EcsDom) -> bool {
 mod tests;
 #[cfg(test)]
 mod tests_cursor;
+#[cfg(test)]
+mod tests_selected_options;
 #[cfg(test)]
 mod tests_wide;

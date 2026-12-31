@@ -10,11 +10,11 @@ mod inheritance;
 pub(crate) mod layout_query;
 mod markup;
 pub mod numeric_reflect;
-mod option_disabled;
 pub mod parser_bases;
 mod props;
 pub(crate) mod rendered_text;
 pub(crate) mod select;
+mod select_selection;
 pub mod svg_string;
 pub mod table_mutation;
 pub(crate) mod tree;
@@ -35,9 +35,9 @@ pub use markup::{
     serialize_inner_html, serialize_inner_html_with_options, serialize_node_to_string,
     serialize_outer_html, GetInnerHtml, InsertAdjacentHtml, SerializeOptions, SetInnerHtml,
 };
-pub use option_disabled::is_option_disabled;
 pub use props::{GetAttribute, RemoveAttribute, SetAttribute};
 pub use select::{OptionsAdd, OptionsRemove, OptionsSetIndex, OptionsSetLength};
+pub use select_selection::{OptionSetSelected, SelectSetSelectedIndex, SelectSetValue};
 pub use tree::{
     collect_text_content, validate_attribute_name, AppendChild, InsertAdjacentElement,
     InsertAdjacentText, InsertBefore, RemoveChild, ReplaceChild,

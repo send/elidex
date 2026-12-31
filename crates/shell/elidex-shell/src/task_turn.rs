@@ -18,6 +18,7 @@ thread_local! {
 pub(super) struct RenderInputs {
     base: Option<url::Url>,
     version: u64,
+    selector_state: u64,
     images: u64,
     viewport: Size,
     focus: Option<Entity>,
@@ -32,8 +33,6 @@ struct Control {
     checked: bool,
     indeterminate: bool,
     selection: (usize, usize, usize),
-    selected: i32,
-    options: Vec<bool>,
 }
 
 /// Whether one turn of one document needs a paint.
@@ -146,8 +145,6 @@ impl PipelineResult {
                     state.selection_start(),
                     state.selection_end(),
                 ),
-                selected: state.selected_index,
-                options: state.options.iter().map(|o| o.selected).collect(),
             })
             .collect();
         RenderInputs {
@@ -155,6 +152,7 @@ impl PipelineResult {
                 .then(|| self.api_base_url()),
             images: self.dom.image_paint_revision(self.document),
             version: self.tree_version(),
+            selector_state: self.dom.selector_state_version(self.document),
             viewport: self.viewport,
             focus: elidex_dom_api::focus::current_focus(&self.dom, self.document),
             controls,
@@ -165,6 +163,7 @@ impl PipelineResult {
         self.runtime.has_pending_scroll()
             || self.has_dirty_canvas()
             || self.tree_version() != before.version
+            || self.dom.selector_state_version(self.document) != before.selector_state
             || before
                 .base
                 .as_ref()
@@ -190,12 +189,6 @@ impl PipelineResult {
                     state.selection_start(),
                     state.selection_end(),
                 ) != old.selection
-                || state.selected_index != old.selected
-                || !state
-                    .options
-                    .iter()
-                    .map(|o| o.selected)
-                    .eq(old.options.iter().copied())
             {
                 return false;
             }

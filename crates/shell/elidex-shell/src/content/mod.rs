@@ -771,6 +771,8 @@ mod key_scroll_tests;
 mod loading_navigation_tests;
 #[cfg(test)]
 mod location_replace_tests;
+#[cfg(test)]
+mod select_options_tests;
 
 #[cfg(test)]
 #[path = "../content_unload_tests.rs"]

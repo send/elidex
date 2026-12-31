@@ -202,12 +202,12 @@ fn implicit_selection_agrees_with_option_disabled_through_wrappers() {
         assert!(dom.insert_children_before(select, &[group, last], None));
         let mut options = list(select, Filter::Options);
         assert_eq!(options.snapshot(&dom), [first, last]);
-        let expected = options
-            .snapshot(&dom)
-            .iter()
-            .copied()
-            .find(|&o| !crate::element::is_option_disabled(&dom, o))
-            .unwrap();
+        elidex_form_core::settle_created_selects(&mut dom, select);
+        let expected = if disabled_group || disabled_option {
+            last
+        } else {
+            first
+        };
         let mut selected = list(select, Filter::SelectedOptions);
         assert_eq!(selected.snapshot(&dom), [expected]);
     }

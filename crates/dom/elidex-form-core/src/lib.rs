@@ -27,11 +27,13 @@ mod fieldset;
 mod form_owner;
 mod input;
 mod label;
+mod option_text;
 mod pseudo_class;
 mod radio_group;
 mod reflect;
 mod sanitize;
 mod select;
+mod selectedness;
 mod selection;
 mod text_value;
 pub mod util;
@@ -50,6 +52,9 @@ pub use label::{
     ensure_label_index, find_label_target, is_label, is_labelable_element, label_form_owner,
     labels_for_control, resolve_label_for,
 };
+pub use option_text::{
+    option_text, option_value_string, refresh_option_label, with_option_label, OptionLabel,
+};
 pub use pseudo_class::{is_checked, is_indeterminate};
 pub use radio_group::{checked_radio_group_members, find_radio_group_scoped};
 pub use reflect::{
@@ -57,7 +62,12 @@ pub use reflect::{
     reflected_nonnegative, MAX_PATTERN_LENGTH,
 };
 pub use select::{
-    display_size, list_of_options, select_uses_implicit_default, OptionStep, OptionWalk,
+    display_size, find_option_select, list_of_options, options_of, OptionStep, OptionWalk,
+};
+pub use selectedness::{
+    choose_option, is_selected, reset_select, select_entries, select_is_missing, selected_option,
+    selectedness_attribute_changed, selection_version, set_option_selected, set_select_value,
+    set_selected_index, settle_created_selects, update_nearest_selects,
 };
 pub use selection::{delete_selection, extend_selection, select_all, SetRangeTextError};
 pub use validation::{is_constraint_validation_candidate, validate_control, ValidityState};
@@ -350,25 +360,6 @@ impl FormControlKind {
     }
 }
 
-/// An option within a `<select>` element.
-#[derive(Clone, Debug)]
-pub struct SelectOption {
-    /// The option element represented by this entry in the select state.
-    pub entity: elidex_ecs::Entity,
-    /// Display label, including image alternatives on fallback (HTML §15.5.16).
-    pub text: String,
-    /// The value attribute or HTML-aware text without image alternatives (§4.10.10).
-    pub value: elidex_plugin::DomString,
-    /// Disabledness at initialization, including the parent optgroup's
-    /// disabled attribute (HTML §4.10.10).
-    pub disabled: bool,
-    /// Snapshot of the optgroup's label attribute, if present. This can
-    /// differ from the group name when a legend comes first (HTML §4.10.9).
-    pub group: Option<String>,
-    /// Whether this option is currently selected (for `<select multiple>`).
-    pub selected: bool,
-}
-
 /// Selection direction for text selection (HTML spec §4.10.20).
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum SelectionDirection {
@@ -449,10 +440,6 @@ pub struct FormControlState {
     pub(crate) selection_direction: SelectionDirection,
     /// Composition text from IME (if active).
     pub composition_text: Option<String>,
-    /// Selected index for `<select>` controls (-1 = no selection).
-    pub selected_index: i32,
-    /// Options list for `<select>` controls.
-    pub options: Vec<SelectOption>,
     /// Whether the dropdown is open (for `<select>` controls).
     pub dropdown_open: bool,
     /// Cached character count (O(1)).  Kept in sync with `value` by editing methods.
@@ -523,8 +510,6 @@ impl Default for FormControlState {
             selection_end: 0,
             selection_direction: SelectionDirection::None,
             composition_text: None,
-            selected_index: -1,
-            options: Vec::new(),
             dropdown_open: false,
             char_count: 0,
             min: None,

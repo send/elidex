@@ -15,23 +15,86 @@ pub fn display_size(dom: &EcsDom, select: Entity) -> u32 {
     size.unwrap_or(if multiple { 4 } else { 1 })
 }
 
-/// Whether the first enabled option of `select` counts as selected when no option
-/// has the `selected` attribute (HTML §4.10.7, *selectedness setting algorithm*,
-/// steps 1 and 6): without the `multiple` attribute and at display size 1. A
-/// display size of 0 is taken as 1 (`#11-select-value-split-sot`).
-#[must_use]
-pub fn select_uses_implicit_default(dom: &EcsDom, select: Entity) -> bool {
-    !dom.has_attribute(select, "multiple") && display_size(dom, select) <= 1
-}
-
 /// The list of options of `select`, in tree order.
 #[must_use]
 pub fn list_of_options(dom: &EcsDom, select: Entity) -> Vec<Entity> {
-    let mut walk = OptionWalk::new(dom, select);
-    std::iter::from_fn(|| walk.step(dom))
-        .filter(|step| step.is_option)
-        .map(|step| step.node)
-        .collect()
+    options_of(dom, select).map(|step| step.node).collect()
+}
+
+/// The steps of an [`OptionWalk`] that came to an option.
+pub fn options_of(dom: &EcsDom, root: Entity) -> impl Iterator<Item = OptionStep> + '_ {
+    let mut walk = OptionWalk::new(dom, root);
+    let options = std::iter::from_fn(move || walk.step(dom)).filter(|step| step.is_option);
+    #[cfg(test)]
+    let options = options.inspect(|_| VISITS.with(|count| count.set(count.get() + 1)));
+    options
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The options that [`options_of`] has given in this thread.
+    pub(crate) static VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The nearest ancestor select of an option (HTML §4.10.10). A `datalist`, `hr`,
+/// `option` or `selectedcontent`, or a second `optgroup`, between the two means
+/// that the option belongs to no select.
+#[must_use]
+pub fn find_option_select(dom: &EcsDom, option: Entity) -> Option<Entity> {
+    select_around(dom, dom.get_parent(option)?)
+}
+
+/// The nearest ancestor select of an option that is a child of `parent`. An option
+/// deeper below `parent` has this one or none.
+///
+/// A valid chain of parents has each entity at most once, so the size of the
+/// world ends a corrupt one.
+pub(crate) fn select_around(dom: &EcsDom, parent: Entity) -> Option<Entity> {
+    let mut optgroup = false;
+    for node in std::iter::successors(Some(parent), |&node| dom.get_parent(node))
+        .take(dom.world().len() as usize)
+    {
+        let role = Role::of(dom, node);
+        if role == Role::Other {
+            if dom.is_shadow_root(node) {
+                return None;
+            }
+            continue;
+        }
+        if !dom.is_html_namespace(node) {
+            continue;
+        }
+        match role {
+            Role::Select => return Some(node),
+            Role::Optgroup if !optgroup => optgroup = true,
+            _ => return None,
+        }
+    }
+    None
+}
+
+/// What a name means between a select and its options (HTML §4.10.7, §4.10.10), if it is
+/// that of an HTML element. A walk reads the name first: most nodes need no more.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Role {
+    Select,
+    Option,
+    Optgroup,
+    /// Its descendants are no options of a select around it.
+    Hidden,
+    Other,
+}
+
+impl Role {
+    fn of(dom: &EcsDom, node: Entity) -> Self {
+        dom.with_tag_name(node, |tag| match tag {
+            Some("select") => Self::Select,
+            Some("option") => Self::Option,
+            Some("optgroup") => Self::Optgroup,
+            Some("datalist" | "hr" | "selectedcontent") => Self::Hidden,
+            _ => Self::Other,
+        })
+    }
 }
 
 /// One node that an [`OptionWalk`] came to.
@@ -41,6 +104,18 @@ pub struct OptionStep {
     pub is_option: bool,
     /// The `optgroup` of the select's list that holds the node.
     pub group: Option<Entity>,
+}
+
+impl OptionStep {
+    /// Whether the option is disabled (HTML §4.10.10): by its own attribute or by the
+    /// one of its group, the only ancestor in the list that can disable it.
+    #[must_use]
+    pub fn is_disabled(&self, dom: &EcsDom) -> bool {
+        dom.has_attribute(self.node, "disabled")
+            || self
+                .group
+                .is_some_and(|group| dom.has_attribute(group, "disabled"))
+    }
 }
 
 /// The walk that gives a select's list of options, one node at a time. It can be
@@ -93,26 +168,24 @@ impl OptionWalk {
     /// HTML §4.10.7, *list of options* step 3: whether `node` is one, and whether
     /// its descendants are looked at.
     fn visit(&mut self, dom: &EcsDom, node: Entity) -> (bool, bool) {
-        if dom.is_shadow_root(node) {
-            return (false, false);
+        let role = Role::of(dom, node);
+        if role == Role::Other || !dom.is_html_namespace(node) {
+            return (false, !dom.is_shadow_root(node));
         }
-        if !dom.is_html_namespace(node) {
-            return (false, true);
-        }
-        dom.with_tag_name(node, |tag| match tag {
-            Some("option") => (true, !self.in_select),
-            Some("select" | "hr" | "datalist" | "selectedcontent") => (false, !self.in_select),
+        match role {
+            Role::Option => (true, !self.in_select),
+            Role::Select | Role::Hidden => (false, !self.in_select),
             // An optgroup inside another one is not entered. The outer one is kept
             // until the walk leaves it.
-            Some("optgroup") if self.in_select => {
+            Role::Optgroup if self.in_select => {
                 let enter = self.group.is_none();
                 if enter {
                     self.group = Some(node);
                 }
                 (false, enter)
             }
-            _ => (false, true),
-        })
+            Role::Optgroup | Role::Other => (false, true),
+        }
     }
 
     fn successor(&mut self, dom: &EcsDom, mut node: Entity, descend: bool) -> Option<Entity> {
@@ -174,25 +247,6 @@ mod tests {
         let digits = elidex_plugin::DomString::from_units(vec![55, 0xd800, 56]);
         dom.set_attribute(select, "size", digits);
         assert_eq!(display_size(&dom, select), 7);
-    }
-
-    #[test]
-    fn the_default_option_needs_a_small_display_size_and_no_multiple() {
-        for (attributes, expected) in [
-            (&[][..], true),
-            (&[("size", "x")][..], true),
-            (&[("size", "0")][..], true),
-            (&[("size", "2")][..], false),
-            (&[("multiple", "")][..], false),
-            (&[("size", "1"), ("multiple", "")][..], false),
-        ] {
-            let (dom, select) = select(attributes);
-            assert_eq!(
-                select_uses_implicit_default(&dom, select),
-                expected,
-                "{attributes:?}"
-            );
-        }
     }
 
     #[test]

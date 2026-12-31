@@ -186,6 +186,12 @@ pub fn create_dom_registry_with_policy(policy: SpecLevelPolicy) -> DomHandlerReg
     reg("options.remove", Box::new(super::OptionsRemove));
     reg("options.index.set", Box::new(super::OptionsSetIndex));
     reg("options.length.set", Box::new(super::OptionsSetLength));
+    reg("select.value.set", Box::new(super::SelectSetValue));
+    reg(
+        "select.selectedIndex.set",
+        Box::new(super::SelectSetSelectedIndex),
+    );
+    reg("option.selected.set", Box::new(super::OptionSetSelected));
 
     // --- Dataset ---
     reg("dataset.get", Box::new(super::DatasetGet));
