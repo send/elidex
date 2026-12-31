@@ -906,6 +906,61 @@ fn positioned_target_skipping_the_port_keeps_border_alignment() {
 }
 
 #[test]
+fn skipped_port_keeps_the_last_column_of_a_static_descendant() {
+    let mut dom = EcsDom::new();
+    let doc = dom.create_document_root();
+    let [port, positioned, columns, target] =
+        [(); 4].map(|()| dom.create_element_ownerless_fixture("div", Attributes::default()));
+    for (parent, child) in [
+        (doc, port),
+        (port, positioned),
+        (positioned, columns),
+        (columns, target),
+    ] {
+        assert!(dom.append_child(parent, child));
+    }
+    dom.world_mut()
+        .insert_one(
+            positioned,
+            ComputedStyle {
+                display: Display::Block,
+                position: Position::Absolute,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    dom.screen_layout_pass(|d| {
+        for (node, width) in [(port, 100.), (positioned, 200.), (columns, 200.)] {
+            let lb = LayoutBox {
+                content: Rect::new(0., 0., width, 50.),
+                ..Default::default()
+            };
+            assert!(d.put_output(node, lb, elidex_ecs::Placement::Definitive));
+        }
+        for (column, x) in [(0, 0.), (1, 100.)] {
+            let lb = LayoutBox {
+                content: Rect::new(x, 0., 100., 50.),
+                ..Default::default()
+            };
+            d.fragment_tree_mut()
+                .push_box(target, columns, column, (&lb).into(), true);
+        }
+    });
+    dom.world_mut()
+        .insert_one(port, elidex_ecs::ScrollState::new(300., 50., 100., 50.))
+        .unwrap();
+    assert!(elidex_ecs::scroll_to(
+        &mut dom,
+        port,
+        elidex_plugin::Vector::new(100., 0.)
+    ));
+    ScrollIntoView
+        .invoke(target, &[], &mut SessionCore::new(), &mut dom)
+        .unwrap();
+    assert_eq!(elidex_ecs::scroll_offset(&dom, port).x, 100.);
+}
+
+#[test]
 fn document_uses_root_flow_and_does_not_scroll_to_a_missing_box() {
     let mut dom = EcsDom::new();
     let doc = dom.create_document_root();

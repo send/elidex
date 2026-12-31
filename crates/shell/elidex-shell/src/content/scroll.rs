@@ -245,8 +245,19 @@ fn find_indicated_element(dom: &EcsDom, root: Entity, fragment: &str) -> Option<
 /// Fragment navigation reveals an exactly viewport-wide target as well,
 /// and aligns to the start if the viewport has not been measured yet.
 fn inline_nearest(target_left: f32, target_width: f32, current_x: f32, viewport_width: f32) -> f32 {
-    if viewport_width <= 0.0 || target_width == viewport_width {
+    if viewport_width <= 0.0 {
         return target_left;
+    }
+    if target_width == viewport_width {
+        // Preserve end-edge rounding for an exactly viewport-wide fragment.
+        let right = target_left + target_width;
+        return if target_left < current_x {
+            target_left
+        } else if right > current_x + viewport_width {
+            (right - viewport_width).max(0.)
+        } else {
+            current_x
+        };
     }
     elidex_dom_api::ScrollIntoView::nearest(target_left, target_width, viewport_width, current_x)
         .max(0.)
@@ -270,6 +281,10 @@ mod tests {
         assert_eq!(
             inline_nearest(20.1, 990., 0., 1000.),
             (20.1_f32 + 990.) - 1000.
+        );
+        assert_eq!(
+            inline_nearest(20.1, 1000., 0., 1000.),
+            (20.1_f32 + 1000.) - 1000.
         );
         let vw = 800.0;
         // Already fully visible (target [100,300) ⊂ view [0,800)) → stay put.
