@@ -6,7 +6,7 @@ Umbrella of two PRs. Slots: `#11-select-value-split-sot`, `#11-select-single-ent
 
 The *selectedness*, the *dirtiness* and the *cached nearest ancestor select element* of HTML §4.10.10 are one component on the option. The `selected` content attribute is only the default. The `select` keeps no copy of its options.
 
-What a page gets: a `select` whose options a script fills or replaces shows, submits and validates the option that is selected.
+What a page gets when both PRs are in: a `select` whose options a script fills or replaces shows the option that is selected, submits it if it is not disabled, and is validated with it.
 
 ## §2. Decisions for all PRs
 

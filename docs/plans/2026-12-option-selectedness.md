@@ -2,7 +2,7 @@
 
 PR se2 of `docs/plans/2026-12-select-state-umbrella.md`. It comes after se1, which gives `list_of_options`, `display_size` and `OptionWalk` in `crates/dom/elidex-form-core/src/select.rs`.
 
-What a page gets: a `select` whose options a script adds or replaces after the `select` is in the page shows the selected option, submits it and is validated with it. `selectedIndex = -1` shows none. The reset of a form gives the default selection back.
+What a page gets when this PR is in: a `select` whose options a script adds or replaces after the `select` is in the page shows the selected option, submits it if it is not disabled, and is validated with it. `selectedIndex = -1` shows none. The reset of a form gives the default selection back to each `select` inside of the form that it owns.
 
 ## §0. The change
 
@@ -37,7 +37,7 @@ Not taken: to make a copy on the `select` again at each insert. It would stay a 
 | J3 | At display size 1 it has one if an option is enabled, unless a setter took it away since the last trigger |
 | J4 | Only the page writes the `selected` attribute |
 | J5 | The cached select of an option is what the tree says after each insertion and removal |
-| J6 | To add an option that is not selected takes constant work for the selection if the `select` has a selected option or a display size other than 1; to remove one that is not selected always does |
+| J6 | To add or remove an option that is not selected takes constant work for the selection if the `select` has a selected option or a display size other than 1 |
 | J7 | A changed selection asks for a new style pass, a new picture and a new `selectedOptions` |
 
 | Pair | Meeting point |
@@ -52,7 +52,7 @@ Not taken: to make a copy on the `select` again at each insert. It would stay a 
 | J5 × `optgroup` | A change of `disabled` on an `optgroup` uses its nearest ancestor select in the tree, not a cached one (§4.10.9 step 2) |
 | J7 × paint | `RenderInputs` and `PipelineResult::needs_update` in `crates/shell/elidex-shell/src/task_turn.rs` compare the selector state version of the document. A call of the writer compares the selection before and after it and moves the version once if they differ, so a setter that clears all options and sets the same one again moves nothing. Its dirtiness stays. The label moves with the tree, whose version they compare already |
 | J7 × size | The width of the control is that of the longest label. The retained layout inputs in `crates/shell/elidex-shell/src/screen.rs` take the size through the function that reads the options from the world |
-| J6 × J2 | At most one is selected, so the algorithm cannot clear anything that E2 has not cleared, and it can only select the first enabled option at display size 1. So an added option that is not selected asks for a run only at display size 1 without a hint that holds, and a run stops at the first enabled option. That no option is selected is not kept anywhere: it could not be checked without a walk (§6) |
+| J6 × J2 | At most one is selected, so the algorithm cannot clear anything that E2 has not cleared, and it can only select the first enabled option at display size 1. So an option that is not selected asks for a run, when it is added and when it is removed, only at display size 1 without a hint that holds. After `selectedIndex = -1` the removal of another option selects the first enabled one. A run stops at the first enabled option. That no option is selected is not kept anywhere: it could not be checked without a walk (§6) |
 | J3 × E9 | The walk of a made subtree is the only place that runs for a `select` as a whole. If markup without an option is exchanged inside of a `select`, no cached select changes and nothing runs, so `selectedIndex = -1` stays |
 | J4 × observers | `selectedIndex` and `value` write no attribute, so an observer of attributes gets no record from them, and `selected_snapshots` in `html_select_proto.rs` goes |
 
@@ -113,9 +113,9 @@ Rows for E2: a selected option inserted before the selected one wins; of two sel
 
 Rows for the pairs: `selectedOptions` read before and after a setter; a timer that sets `selectedIndex` gives one new picture, and one that sets the same index gives none; an observer of attributes gets no record from a setter; `option.text` in the same task as a change of the text; an option whose old `select` is gone.
 
-Rows for E9, one for each way to make a subtree: the first option is selected before the subtree is put anywhere; with two `selected` ones the last. After `selectedIndex = -1`: the `select` is put into the page and still has none.
+Rows for E9, one for each way to make a subtree: the first option is selected before the subtree is put anywhere; with two `selected` ones the last. After `selectedIndex = -1`: the `select` is put into the page and still has none; another option is removed, and the first enabled one is selected.
 
-Rows for E7: `select_entry_tests.rs` of the PR before this one stays as it is, and a script that adds a disabled selected option to an empty `select` sends nothing for it. Required: a second option with an empty value satisfies it, the placeholder does not; a size of 2, `multiple`, and a first option in an `optgroup` have no placeholder.
+Rows for E7: `select_entry_tests.rs` of the PR before this one stays as it is, and a script that adds a disabled selected option to an empty `select` sends nothing for it. Required: a second option with an empty value satisfies it, the placeholder does not; there is no placeholder with a size of 2, with `multiple` and no `size` (a display size of 4), or if the first option is in an `optgroup`. With `multiple` and `size=1` there is one, and it alone does not satisfy the attribute.
 
 Rows for the list: an option in a wrapper belongs to the `select`; one below a `datalist`, an `hr`, an option, a `selectedcontent`, a second `optgroup` or a shadow root does not.
 
@@ -162,10 +162,11 @@ Where J6 does not hold, the algorithm of the specification has to look for an en
 | display size 2 or more, or `multiple`, none selected, added | none |
 | display size 1, all options disabled, added | N(N+1)/2 = 50,005,000 |
 | display size 1, the first and selected option removed, the next one enabled | one for each |
-| display size 1, the selected option removed, all others disabled | N(N−1)/2 = 49,995,000 |
+| display size 1, no option selected and all disabled, removed one by one from the end or the start | N(N−1)/2 = 49,995,000 |
+| display size 1, no option selected, an enabled one stays, another one removed | up to the first enabled one, once; then the hint holds |
 
 The insertion of a node visits siblings by itself (`crates/core/elidex-ecs/src/dom/tree/mutation.rs`); the times are given with and without the writer, so that its part can be seen. A fragment is one insertion event for each of its children.
 
 ## §7. Outside
 
-`:valid` and `:invalid`, which read `ElementState` and follow no validation function (`docs/plans/2026-07-form-derived-state-reconciliation.md`); the controls outside of a form in its reset (`docs/plans/2026-12-form-controls-and-entry-list.md`); `Node.moveBefore()`, which the engine does not have; `selectedcontent`; the `Option()` constructor; the picker; the `change` event of the arrow keys (`#11-select-keyboard-change-event`); the name of an `optgroup` in the list (`#11-optgroup-display-label`).
+`:valid` and `:invalid`, which read `ElementState` and follow no validation function (`docs/plans/2026-07-form-derived-state-reconciliation.md`); the controls outside of a form in its reset (`docs/plans/2026-12-form-entry-list-umbrella.md`, Q1-e); `Node.moveBefore()`, which the engine does not have; `selectedcontent`; the `Option()` constructor; the picker; the `change` event of the arrow keys (`#11-select-keyboard-change-event`); the name of an `optgroup` in the list (`#11-optgroup-display-label`).
