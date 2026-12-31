@@ -197,3 +197,67 @@ fn background_after_empty_line_at_end() {
 fn background_after_empty_line_with_another_line() {
     check_after_empty_line("A\n\nB\nC", &[0, 2, 3]);
 }
+
+/// Boxless ancestors leave the mark in the enclosing flow (CSS Display 3 §2.5).
+#[test]
+fn positioned_contents_keeps_the_background_in_the_enclosing_run() {
+    use crate::builder::paint::InlineBackgrounds;
+    use elidex_plugin::{Point, Position};
+
+    let fonts = elidex_text::FontDatabase::new();
+    for depth in [1, 2] {
+        let style = ComputedStyle {
+            display: Display::Block,
+            font_family: test_font_family_strings(),
+            ..Default::default()
+        };
+        let (mut dom, parent) = setup_block_element(style.clone(), LayoutBox::default());
+        let mut child = |owner, display, position, background_color| {
+            let node = dom.create_element_ownerless_fixture("span", Attributes::default());
+            assert!(dom.append_child(owner, node));
+            dom.world_mut()
+                .insert_one(
+                    node,
+                    ComputedStyle {
+                        display,
+                        position,
+                        background_color,
+                        ..style.clone()
+                    },
+                )
+                .unwrap();
+            node
+        };
+        let outer = child(
+            parent,
+            Display::Inline,
+            Position::Static,
+            CssColor::TRANSPARENT,
+        );
+        let mut wrapper = outer;
+        for _ in 0..depth {
+            wrapper = child(
+                wrapper,
+                Display::Contents,
+                Position::Relative,
+                CssColor::TRANSPARENT,
+            );
+        }
+        let mark = child(wrapper, Display::Inline, Position::Static, CssColor::RED);
+        let text = dom.create_text_ownerless_fixture("A");
+        assert!(dom.append_child(mark, text));
+        let _ =
+            elidex_layout_block::block::layout_block(&mut dom, parent, 200., Point::ZERO, &fonts);
+        assert!(dom.output::<InlineFlow>(outer).is_some());
+        let dl = build_display_list(&dom, &fonts);
+        assert_eq!(red_boxes_and_order(&dl).1, "BT", "depth {depth}");
+
+        // The walk must still stop at a positioned box beyond the wrappers.
+        dom.world_mut()
+            .get::<&mut ComputedStyle>(outer)
+            .unwrap()
+            .position = Position::Relative;
+        assert!(!InlineBackgrounds::in_run(&dom, parent, mark));
+        assert!(InlineBackgrounds::in_run(&dom, outer, mark));
+    }
+}

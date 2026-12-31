@@ -119,7 +119,10 @@ impl InlineBackgrounds {
             if dom
                 .world()
                 .get::<&elidex_plugin::ComputedStyle>(ancestor)
-                .is_ok_and(|style| style.position != Position::Static)
+                .is_ok_and(|style| {
+                    // CSS Display 3 §2.5: contents has no box to start a positioned sub-flow.
+                    style.display != Display::Contents && style.position != Position::Static
+                })
             {
                 return false;
             }
