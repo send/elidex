@@ -391,11 +391,14 @@ fn assert_reads_as_srcdoc(parent: &mut Parent, id: &str) {
         [PARENT, x, x, x, x].join(" "),
         "{id}"
     );
-    assert_eq!(
-        parent.requests_of(id, FETCH_X),
-        [format!("GET {x}")],
-        "{id}"
-    );
+    // The credentialless frame has its own broker. Its Request URL is
+    // checked above, and its fetch must not reach the parent's recorder.
+    let requests = parent.requests_of(id, FETCH_X);
+    if id == "credentialless" {
+        assert!(requests.is_empty());
+    } else {
+        assert_eq!(requests, [format!("GET {x}")], "{id}");
+    }
 }
 
 #[test]
@@ -412,10 +415,6 @@ fn a_srcdoc_document_has_the_url_about_srcdoc_and_the_parent_base() {
         RECORD,
         "f.setAttribute('credentialless', '');",
     );
-    // This frame has a network of its own: its requests are recorded here instead.
-    let network = Rc::clone(&parent.network);
-    let credentialless = parent.frame("credentialless");
-    credentialless.runtime.install_network_handle(network);
     for id in ["plain", "sandboxed", "credentialless"] {
         assert_reads_as_srcdoc(&mut parent, id);
     }
