@@ -281,7 +281,7 @@ pub(crate) fn resolve_validated_prototype(
 /// this walk (`#11-ce-define-no-htmlelement-chain-check`). HTML §3.2.3
 /// governs construction, including the direct `new HTMLElement()` check.
 ///
-/// Bounded by the VM-wide [`PROTO_CHAIN_LIMIT`](crate::vm::coerce::PROTO_CHAIN_LIMIT) — the same
+/// Bounded by the VM-wide [`PROTO_CHAIN_LIMIT`](crate::vm::property_lookup::PROTO_CHAIN_LIMIT) — the same
 /// cap used by property lookup, `instanceof`, and the canvas
 /// `ImageData` brand walk (`host/canvas/image_data.rs::prototype_chain_has_image_data`).
 /// Reusing the shared constant keeps brand-check surfaces consistent:
@@ -316,7 +316,7 @@ pub(crate) fn validate_html_element_constructor_chain(
         ));
     }
     let mut current = Some(ctor_id);
-    for _ in 0..super::super::super::coerce::PROTO_CHAIN_LIMIT {
+    for _ in 0..super::super::super::property_lookup::PROTO_CHAIN_LIMIT {
         match current {
             Some(id) if id == html_ctor => return Ok(()),
             Some(id) => {

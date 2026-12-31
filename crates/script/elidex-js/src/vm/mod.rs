@@ -91,6 +91,7 @@ mod ops_element;
 mod ops_property;
 pub mod pools;
 mod private_elements;
+mod property_lookup;
 mod regexp_compile;
 pub(crate) mod resource_limit;
 mod script_table;
@@ -101,6 +102,8 @@ mod string_replace;
 pub mod sw_thread;
 mod temp_root;
 pub mod value;
+#[cfg(feature = "engine")]
+mod virtual_own;
 mod vm_api;
 #[cfg(feature = "engine")]
 mod vm_api_viewport;

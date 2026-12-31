@@ -416,7 +416,7 @@ impl VmInner {
                 ));
             };
             let mut current = self.get_object(obj).prototype;
-            for _ in 0..coerce::PROTO_CHAIN_LIMIT {
+            for _ in 0..super::property_lookup::PROTO_CHAIN_LIMIT {
                 let Some(id) = current else { break };
                 if id == prototype {
                     return Ok(true);
@@ -437,7 +437,7 @@ impl VmInner {
     ) -> Result<JsValue, VmError> {
         match self.lookup_property(target, key)? {
             None => Ok(JsValue::Undefined),
-            Some(coerce::PropertyResult::Data(value)) => Ok(value),
+            Some(super::property_lookup::PropertyResult::Data(value)) => Ok(value),
             Some(getter) => {
                 let mut roots = self.push_stack_scope();
                 roots.stack.extend([lhs, JsValue::Object(target)]);
