@@ -12,8 +12,19 @@ use crate::bytecode::module::{
     NameId, SlotKind,
 };
 use crate::bytecode::opcode::Op;
+use crate::error::MAX_NESTING_DEPTH;
 use crate::vm::value::VmErrorKind;
 use crate::vm::Vm;
+
+/// The compiler recurses once for each level of a pattern.
+fn on_a_large_stack(body: impl FnOnce() + Send + 'static) {
+    std::thread::Builder::new()
+        .stack_size(64 * 1024 * 1024)
+        .spawn(body)
+        .unwrap()
+        .join()
+        .unwrap();
+}
 
 fn module(source: &str) -> CompiledModule {
     compile_module(source).unwrap_or_else(|error| panic!("{source}: {error}"))
@@ -260,6 +271,22 @@ fn the_names_of_a_pattern_are_exported_in_source_order() {
     let d = declarations("export let [a, {b, ...c}] = o");
     let names: Vec<_> = locals(&d).into_iter().map(|(name, _)| name).collect();
     assert_eq!(names, ["a", "b", "c"]);
+}
+
+#[test]
+fn a_name_in_a_nested_pattern_is_a_slot_and_an_export() {
+    let depth = MAX_NESTING_DEPTH as usize;
+    let nested = |levels: usize, end: &str| {
+        let pattern = format!("{}x{}", "{a:".repeat(levels), end.repeat(levels));
+        format!("export let {pattern} = o")
+    };
+    on_a_large_stack(move || {
+        for source in [nested(depth / 2, "= 0}"), nested(depth - 2, "}")] {
+            let d = declarations(&source);
+            assert_eq!(slots(&d), slot_list(&[("x", SlotKind::Let)]));
+            assert_eq!(locals(&d), [("x".to_string(), 0)]);
+        }
+    });
 }
 
 #[test]
