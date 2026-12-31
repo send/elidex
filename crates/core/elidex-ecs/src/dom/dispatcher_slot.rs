@@ -7,7 +7,8 @@ use super::{EcsDom, MutationDispatcher, MutationEvent};
 
 /// The mutation-dispatcher slot. `Taken` is a dispatcher held by an open
 /// [`DispatcherTake`](super::DispatcherTake) window (despawn / throwaway parse), which
-/// puts it back. `Absent` is "never installed", "cleared at unbind", or the slot during a dispatch (`dispatch_depth > 0` says which).
+/// puts it back. `Absent` is "never installed", "cleared at unbind", or the slot
+/// during a dispatch (`dispatch_depth > 0` says which).
 pub(in crate::dom) enum DispatcherSlot {
     Absent,
     Installed(Box<dyn MutationDispatcher + Send + Sync>),
