@@ -131,6 +131,13 @@ fn classify_typed_array_string_key(vm: &mut VmInner, sid: StringId) -> TypedArra
         if units == [u16::from(b'-'), u16::from(b'0')] {
             return TypedArrayStringKey::CanonicalNonInteger;
         }
+        // Number::toString (§6.1.6.1.20) begins with a digit, "-", "Infinity"
+        // or "NaN", so no other string is the string of a Number.
+        if !units.first().is_some_and(|&unit| {
+            u8::try_from(unit).is_ok_and(|c| matches!(c, b'0'..=b'9' | b'-' | b'I' | b'N'))
+        }) {
+            return TypedArrayStringKey::NotNumeric;
+        }
     }
     // Slow path: round-trip via ES Number::toString.  If
     // ToString(ToNumber(key)) == key, the key is canonical numeric
