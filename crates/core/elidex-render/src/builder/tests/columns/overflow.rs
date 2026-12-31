@@ -272,7 +272,8 @@ fn a_fixed_clip_does_not_scroll() {
     let page = Page::laid_out("", content.concat());
     let hit = |y| {
         let (point, scroll) = (Point::new(20.0, y), elidex_plugin::Vector::new(0.0, 10.0));
-        hit_test_with_scroll(&page.dom, &HitTestQuery { point, scroll }).map(|hit| hit.entity)
+        hit_test_with_scroll(&page.dom, &HitTestQuery { point, scroll })
+            .map(|hit| hit.target.entity())
     };
     let in_fixed = page.nodes.iter().position(|node| node.0 == "X").unwrap();
     let fixed = Some(page.nodes[in_fixed].1);

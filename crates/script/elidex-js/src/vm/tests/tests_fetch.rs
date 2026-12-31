@@ -161,6 +161,22 @@ fn standalone_fetch_abort_wins_over_local_reply() {
 }
 
 #[test]
+fn failed_construction_without_host_data_allows_network_installation() {
+    for constructor in [
+        "new WebSocket('wss://example.org/')",
+        "new EventSource('https://example.org/')",
+    ] {
+        let mut vm = Vm::new();
+        let script = format!("try {{ {constructor}; false }} catch (e) {{ e instanceof TypeError && e.message.includes('HostData') }}");
+        assert!(
+            matches!(vm.eval(&script), Ok(JsValue::Boolean(true))),
+            "{constructor}"
+        );
+        vm.install_network_handle(Rc::new(NetworkHandle::mock_with_responses(vec![])));
+    }
+}
+
+#[test]
 #[should_panic(expected = "install the network handle before the first request")]
 fn installation_after_standalone_delivery_is_rejected() {
     let mut vm = no_handle_vm();

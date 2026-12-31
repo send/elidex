@@ -321,7 +321,8 @@ impl Page {
 
     /// The name of the box that is hit, `-` for the container and what is around it.
     fn hit(&self, x: f32, y: f32) -> &str {
-        let hit = elidex_layout::hit_test(&self.dom, Point::new(x, y)).map(|hit| hit.entity);
+        let hit =
+            elidex_layout::hit_test(&self.dom, Point::new(x, y)).map(|hit| hit.target.entity());
         let node = self.nodes.iter().find(|node| Some(node.1) == hit);
         node.map_or("-", |node| if node.0 == "M" { "-" } else { &node.0 })
     }
@@ -354,7 +355,7 @@ impl Page {
         }
         for (x, y) in points {
             let point = Point::new(x, y);
-            let hit = elidex_layout::hit_test(&self.dom, point).map(|hit| hit.entity);
+            let hit = elidex_layout::hit_test(&self.dom, point).map(|hit| hit.target.entity());
             let mut hit = hit;
             while let Some(entity) = hit {
                 if painted.iter().any(|(_, at)| *at == entity) {
