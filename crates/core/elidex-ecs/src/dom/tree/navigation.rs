@@ -267,12 +267,19 @@ impl EcsDom {
         let (parent, prev, next) =
             self.read_rel(entity, |r| (r.parent, r.prev_sibling, r.next_sibling));
         let parent = parent?;
+        // No predecessor is the walk's base case, even during recovery.
+        // It needs neither a count nor any lookups on the parent.
+        if prev.is_none() {
+            #[cfg(test)]
+            SIBLING_VISITS.set(SIBLING_VISITS.get() + 1);
+            return Some(0);
+        }
         let shadow_root = self.get_shadow_root(parent);
         // DOM §1.1: only an endpoint can use the exposed count. An
         // adjacent hidden root can also leave us at an exposed endpoint.
         if self.sibling_index == SiblingIndex::Endpoints
             && !self.version_propagation_suppressed
-            && (prev.is_none() || next.is_none() || prev == shadow_root || next == shadow_root)
+            && (next.is_none() || prev == shadow_root || next == shadow_root)
             && !self.is_shadow_root(entity)
         {
             if let Some(index) = self.endpoint_index(parent, entity, prev, next) {

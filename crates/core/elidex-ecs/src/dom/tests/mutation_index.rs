@@ -48,6 +48,10 @@ fn endpoint_work_and_events() {
                     }
                 );
             }
+            eprintln!("width={n} reverse={reverse} append={append} remove={remove}");
+            if !reverse {
+                assert!(remove <= n, "a physical head has no predecessors");
+            }
             assert!(
                 append <= 32 * n && remove <= 32 * n,
                 "width={n} reverse={reverse} append={append} remove={remove}"
@@ -114,7 +118,7 @@ fn recovery_rejects_wrong_counts_and_unreachable_children() {
         dom.edit_slot_topology_fixture(p, |w| {
             w.get::<&mut TreeRelation>(p)
                 .unwrap()
-                .set_fixture_count(count)
+                .set_fixture_count(count);
         });
         dom.prepare_slot_projections();
         assert!(dom.sibling_index == SiblingIndex::WalkOnly);
