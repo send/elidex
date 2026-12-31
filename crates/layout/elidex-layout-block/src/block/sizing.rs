@@ -13,18 +13,39 @@ pub struct AxisSizing<'a> {
     min: &'a Dimension,
     max: &'a Dimension,
     border_box: bool,
-    /// The box is sized without its limits ([`UsedAssignment::limits_by_parent`],
-    /// [`UsedAssignment::subgridded`]).
+    /// The parent applies the limits ([`UsedAssignment::limits_by_parent`]).
     without_limits: bool,
 }
 
 impl<'a> AxisSizing<'a> {
     pub fn new(style: &'a ComputedStyle, width: bool) -> Self {
-        let (preferred, min, max) = if width {
-            (&style.width, &style.min_width, &style.max_width)
+        Self::for_grid(style, Size::new(false, false), width)
+    }
+
+    /// CSS Grid 2 §9. An inherited axis ignores all three sizing properties,
+    /// even before its parent resolves the tracks.
+    pub fn dimensions(
+        style: &'a ComputedStyle,
+        subgridded: Size<bool>,
+        width: bool,
+    ) -> [&'a Dimension; 3] {
+        let inherited = if width {
+            subgridded.width
         } else {
-            (&style.height, &style.min_height, &style.max_height)
+            subgridded.height
         };
+        if inherited {
+            [&Dimension::Auto; 3]
+        } else if width {
+            [&style.width, &style.min_width, &style.max_width]
+        } else {
+            [&style.height, &style.min_height, &style.max_height]
+        }
+    }
+
+    /// The box's own sizing, before any parent-applied limits.
+    pub fn for_grid(style: &'a ComputedStyle, subgridded: Size<bool>, width: bool) -> Self {
+        let [preferred, min, max] = Self::dimensions(style, subgridded, width);
         // CSS Values 4 §10.11: a mixed width or height on a table
         // internal box behaves as auto without changing its computed field.
         let preferred = if preferred.is_mixed()
@@ -48,17 +69,10 @@ impl<'a> AxisSizing<'a> {
     /// applies them, and `auto` without limits where the axis is subgridded.
     #[must_use]
     pub fn for_box(style: &'a ComputedStyle, assigned: UsedAssignment, width: bool) -> Self {
-        let on_axis = |axes: Size<bool>| if width { axes.width } else { axes.height };
-        let subgridded = on_axis(assigned.subgridded);
-        let own = Self::new(style, width);
+        let limits = assigned.limits_by_parent;
         Self {
-            preferred: if subgridded {
-                &Dimension::Auto
-            } else {
-                own.preferred
-            },
-            without_limits: subgridded || on_axis(assigned.limits_by_parent),
-            ..own
+            without_limits: if width { limits.width } else { limits.height },
+            ..Self::for_grid(style, assigned.subgridded, width)
         }
     }
 

@@ -209,11 +209,8 @@ pub(crate) fn set_row_minimums(
         // §6.6: the automatic minimum size is 0 for a scroll container, and for an item that
         // spans several tracks of which one is flexible.
         let no_automatic_minimum = if item.row_span == 1 {
-            let minimum = if horizontal {
-                &style.min_height
-            } else {
-                &style.min_width
-            };
+            let [_, minimum, _] =
+                AxisSizing::dimensions(&style, item.subgridded(horizontal), !horizontal);
             scrolls || (across_flexible && from_rows && !minimum.is_auto())
         } else {
             across_flexible
@@ -587,13 +584,11 @@ fn grid_alignment(
 /// `pb` its padding and border. The limits count also where the parent applies them
 /// (`limits_by_parent`): they do not size the box there, but the number of tracks is its own.
 pub(crate) fn auto_repeat_space(
-    style: &ComputedStyle,
-    width: bool,
+    sizing: &AxisSizing<'_>,
     assigned: Option<f32>,
     reference: Option<f32>,
     pb: f32,
 ) -> TrackRepeat {
-    let sizing = AxisSizing::new(style, width);
     let (min, max) = sizing.limits(reference, pb);
     if let Some(size) = assigned.or_else(|| sizing.definite_content_size(reference, pb)) {
         TrackRepeat::Fits(size)
@@ -649,7 +644,8 @@ pub fn compute_grid_intrinsic(
     let (padding, border) = (sanitize_padding(style), sanitize_border(style));
     let (horizontal, Size { width, height }) = (wm.is_horizontal(), question.reference());
     let block_reference = if horizontal { height } else { width };
-    let repeat = |width, reference, pb| auto_repeat_space(style, width, None, reference, pb);
+    let repeat =
+        |width, reference, pb| auto_repeat_space(&question.axis(width), None, reference, pb);
     let col_repeat = repeat(horizontal, None, inline_pb(&wm, &padding, &border));
     let block_edges = block_pb(&wm, &padding, &border);
     let row_repeat = repeat(!horizontal, block_reference, block_edges);
@@ -668,8 +664,9 @@ pub fn compute_grid_intrinsic(
     }
     let col_section = crate::columns::section(cols, col_repeat, gap, parent, true);
     // A percentage row gap resolves where the style makes the block size definite, as in the layout.
-    let block_size =
-        AxisSizing::new(style, !horizontal).definite_content_size(block_reference, block_edges);
+    let block_size = question
+        .axis(!horizontal)
+        .definite_content_size(block_reference, block_edges);
     let row_gap = parent
         .and_then(|p| p.row_gap)
         .filter(|_| rows.is_subgrid())

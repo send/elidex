@@ -372,19 +372,16 @@ fn measure_in_area<'a>(
     style: &elidex_plugin::ComputedStyle,
 ) -> (LayoutInput<'a>, LayoutBox) {
     let horizontal = owner_flow.is_horizontal();
-    let (inline, block, dims) = if horizontal {
-        (
-            rect.size.width,
-            rect.size.height,
-            [&style.height, &style.min_height, &style.max_height],
-        )
+    let (inline, block) = if horizontal {
+        (rect.size.width, rect.size.height)
     } else {
-        (
-            rect.size.height,
-            rect.size.width,
-            [&style.width, &style.min_width, &style.max_width],
-        )
+        (rect.size.height, rect.size.width)
     };
+    let dims = elidex_layout_block::block::AxisSizing::dimensions(
+        style,
+        item.subgridded(horizontal),
+        !horizontal,
+    );
     let (prelim_input, sizing) =
         area_input(dom, item, env, owner_flow, rect.origin, inline, Some(block));
     // The column span already governed inline sizing during row measurement.

@@ -223,11 +223,12 @@ pub fn layout_grid(
     // A shrink-to-fit width, or a height that is no reference for percentages, comes from the
     // content: the style decides there. A percentage limit was cyclic in that measure and has
     // been applied to the width since, so with one the width decides.
+    let axis = |width| AxisSizing::for_grid(&style, input.assigned.subgridded, width);
     let shrunk = matches!(input.assigned.fit, FitTarget::ShrinkToFit(_))
-        && !AxisSizing::new(&style, is_horizontal_wm).has_percentage_limit();
+        && !axis(is_horizontal_wm).has_percentage_limit();
     let inline = (!shrunk).then_some(container_inline_size);
     let block = assigned_block.reference_or_else(|| None);
-    let repeat = |width, size, reference, pb| auto_repeat_space(&style, width, size, reference, pb);
+    let repeat = |width, size, reference, pb| auto_repeat_space(&axis(width), size, reference, pb);
     let inline_edges = inline_pb(&wm, &padding, &border);
     let col_repeat = repeat(is_horizontal_wm, inline, None, inline_edges);
     let row_repeat = repeat(!is_horizontal_wm, block, block_reference, block_edges);

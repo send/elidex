@@ -55,6 +55,7 @@ pub struct ContentQuestion<'a> {
     children: ChildList<'a>,
     beside_blocks: bool,
     subgrid: Option<&'a crate::SubgridContext>,
+    subgridded: Size<bool>,
     reference: Size<Option<f32>>,
     wanted: Wanted,
 }
@@ -150,9 +151,15 @@ impl<'a> ContentQuestion<'a> {
             children: ChildList::Participating(children),
             beside_blocks,
             subgrid: None,
+            subgridded: Size::new(false, false),
             wanted: Wanted::Both,
             ..*self
         }
+    }
+
+    /// Physical sizing of the box being measured, including inherited axes.
+    pub fn axis(&self, width: bool) -> crate::block::AxisSizing<'a> {
+        crate::block::AxisSizing::for_grid(self.style, self.subgridded, width)
     }
 
     /// The parent tracks sliced to this box, in its own axes (CSS Grid 2 §9).
@@ -257,30 +264,18 @@ pub fn intrinsic_contribution(
 
 /// Both outer sizes and the box rule for the grid minimum (CSS Grid 2 §6.6).
 /// The caller supplies the parent's environment. Either the content question
-/// or the orthogonal layout enters the child, never both. The style is a local
-/// copy so that the caller also sees the inherited-axis adjustments.
+/// or the orthogonal layout enters the child, never both.
 pub fn grid_contribution(
     dom: &mut EcsDom,
     child: Entity,
-    style: &mut ComputedStyle,
+    style: &ComputedStyle,
     flow: WritingModeContext,
     input: SizingInput<'_>,
     env: &LayoutEnv<'_>,
 ) -> (IntrinsicSizes, OwnSizing, Option<f32>) {
-    // CSS Grid 2 §9. Ignore sizing on an inherited axis even before the
-    // parent has assigned a size to it.
-    if input.subgridded.width {
-        style.width = elidex_plugin::Dimension::Auto;
-        style.min_width = elidex_plugin::Dimension::Auto;
-        style.max_width = elidex_plugin::Dimension::Auto;
-    }
-    if input.subgridded.height {
-        style.height = elidex_plugin::Dimension::Auto;
-        style.min_height = elidex_plugin::Dimension::Auto;
-        style.max_height = elidex_plugin::Dimension::Auto;
-    }
     let horizontal = flow.is_horizontal();
-    let (mut own, ratio) = own::sizing_and_ratio(dom, child, style, horizontal, None);
+    let (mut own, ratio) =
+        own::sizing_and_ratio(dom, child, style, horizontal, None, input.subgridded);
     let deeper = env.deeper();
     if crate::limit::reached(deeper.depth) {
         return (IntrinsicSizes::default(), own, None);
@@ -395,7 +390,10 @@ fn content_sizes_of(
         let size = crate::block::used_replaced_size(
             style,
             natural,
-            crate::UsedAssignment::default(),
+            crate::UsedAssignment {
+                subgridded: input.subgridded,
+                ..Default::default()
+            },
             reference,
             &crate::sanitize_padding(style),
             &crate::sanitize_border(style),
@@ -424,6 +422,7 @@ fn content_sizes_of(
         },
         beside_blocks: false,
         subgrid: input.subgrid,
+        subgridded: input.subgridded,
         reference,
         wanted: input.wanted,
     };

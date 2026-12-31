@@ -495,7 +495,7 @@ fn orthogonal_wrapping_room_is_not_a_percentage_basis() {
         in_cell_question: false,
         measures_cell: false,
     };
-    let mut style = get_style(&dom, item);
+    let style = get_style(&dom, item);
     for (depth, available, expected) in [
         (0, Some(120.), Some(120.)),
         (0, None, Some(80.)),
@@ -512,7 +512,7 @@ fn orthogonal_wrapping_room_is_not_a_percentage_basis() {
         grid_contribution(
             &mut dom,
             item,
-            &mut style,
+            &style,
             WritingModeContext::default(),
             input,
             &env,

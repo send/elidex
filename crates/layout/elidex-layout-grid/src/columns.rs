@@ -106,7 +106,7 @@ impl Columns<'_> {
                     .copied()
                     .sum::<Option<f32>>()
                     .map(|n| n + total_gap(span.len(), gap));
-                let mut style = item.style(dom);
+                let style = item.style(dom);
                 let horizontal = self.flow.is_horizontal();
                 let mut child =
                     crate::position::child_subgrid(parent.as_ref(), horizontal, item, &style);
@@ -135,7 +135,7 @@ impl Columns<'_> {
                 input.available_height_if_indefinite = self.set;
                 input.subgrid = child.as_ref();
                 input.subgridded = item.subgridded(horizontal);
-                self.intrinsic_track_contribution(dom, item, &mut style, input, basis, env)
+                self.intrinsic_track_contribution(dom, item, &style, input, basis, env)
             })
             .collect()
     }
@@ -169,7 +169,7 @@ impl Columns<'_> {
         &self,
         dom: &mut EcsDom,
         item: &GridItem,
-        style: &mut ComputedStyle,
+        style: &ComputedStyle,
         input: SizingInput<'_>,
         basis: Option<f32>,
         env: &LayoutEnv<'_>,
@@ -216,11 +216,8 @@ impl Columns<'_> {
         } else {
             let (sizes, own, ratio) =
                 grid_contribution(dom, item.entity, style, self.flow, input, env);
-            let auto = if horizontal {
-                style.min_width.is_auto()
-            } else {
-                style.min_height.is_auto()
-            };
+            let [_, min, _] = AxisSizing::dimensions(style, input.subgridded, horizontal);
+            let auto = min.is_auto();
             let scroll =
                 style.overflow_x.is_scroll_container() || style.overflow_y.is_scroll_container();
             let minimum = if matches!(own.preferred, Stated::Length(_)) || own.table {
@@ -233,7 +230,12 @@ impl Columns<'_> {
                     horizontal,
                     own,
                     sizes.min_content,
-                    ratio.filter(|_| !item.is_subgrid_rows),
+                    ratio.filter(|_| !item.is_subgrid_rows).map(|r| {
+                        (
+                            r,
+                            AxisSizing::for_grid(style, input.subgridded, !horizontal),
+                        )
+                    }),
                     fixed_cap(),
                     basis,
                 )
@@ -257,14 +259,14 @@ fn automatic_minimum(
     horizontal: bool,
     own: OwnSizing,
     outer: f32,
-    ratio: Option<f32>,
+    transfer: Option<(f32, AxisSizing<'_>)>,
     cap: f32,
     basis: Option<f32>,
 ) -> f32 {
     let edges = own.edges + own.margins;
     let limit = (cap - edges).max(0.);
     let mut content = (outer - edges).max(0.);
-    if let Some(ratio) = ratio.filter(|r| *r > 0.) {
+    if let Some((ratio, opposite)) = transfer.filter(|(r, _)| *r > 0.) {
         let padding = sanitize_padding(style);
         let border = sanitize_border(style);
         let pb = if horizontal {
@@ -272,7 +274,6 @@ fn automatic_minimum(
         } else {
             padding.horizontal() + border.horizontal()
         };
-        let opposite = AxisSizing::new(style, !horizontal);
         let convert = |value: f32| {
             if horizontal {
                 value * ratio
