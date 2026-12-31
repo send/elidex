@@ -782,3 +782,25 @@ fn validity_message_distinguishes_the_failure_flags() {
         );
     }
 }
+
+/// A button that does not submit is no candidate (HTML §§4.10.5.1.20, 4.10.5.1.21 and
+/// 4.10.6).
+#[test]
+fn candidate_buttons_barred() {
+    let mut dom = elidex_ecs::EcsDom::new();
+    for (tag, kind) in [
+        ("button", "reset"),
+        ("button", "button"),
+        ("input", "reset"),
+        ("input", "button"),
+    ] {
+        let mut attrs = Attributes::default();
+        attrs.set("type", kind);
+        let entity = dom.create_element_ownerless_fixture(tag, attrs.clone());
+        let state = FormControlState::from_element(tag, &attrs).unwrap();
+        assert!(
+            !is_constraint_validation_candidate(&state, entity, &dom),
+            "{tag} {kind}"
+        );
+    }
+}
