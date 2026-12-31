@@ -154,7 +154,7 @@ impl VmInner {
     ) -> Result<Option<PropertyPlace>, VmError> {
         #[cfg(feature = "engine")]
         {
-            // §10.4.5.2 step 1.b.
+            // §10.4.5.3 step 1.b.
             if let Some(index) = self.typed_index(id, key) {
                 let present = matches!(index, super::ops_element::TypedIndex::Valid(_));
                 return Ok(present.then(|| PropertyPlace::unstored_own(id)));

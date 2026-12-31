@@ -508,6 +508,14 @@ fn a_write_and_a_delete_of_an_export_are_refused() {
         "export let a = 1",
         &[("ns.a = 1", "TypeError"), ("delete ns.a", "TypeError")],
     );
+    check_of(
+        "var v = 1; export { v as '0' }",
+        &[
+            ("delete ns[0]", "TypeError"),
+            ("delete ns['0']", "TypeError"),
+            ("ns[0]", "1"),
+        ],
+    );
 }
 
 /// N21, N22. A namespace below an object refuses its writes, not its defines.
@@ -614,10 +622,10 @@ fn the_prototype_and_the_extensibility_do_not_change() {
         &[
             ("Object.getPrototypeOf(ns)", "null"),
             ("Object.setPrototypeOf(ns, null) === ns", "true"),
-            ("Object.setPrototypeOf(ns, {})", "TypeError"),
+            ("(Object.setPrototypeOf(ns, {}), 1)", "TypeError"),
             ("Object.isExtensible(ns)", "false"),
             ("Object.preventExtensions(ns) === ns", "true"),
-            ("new Public()", "TypeError"),
+            ("(new Public(), 1)", "TypeError"),
             ("(new Private(), Private.has(ns))", "true"),
         ],
     );
@@ -671,15 +679,17 @@ fn integrity_is_tested_and_set_by_the_internal_methods() {
 #[test]
 fn import_options_are_read_from_a_namespace() {
     let main = "import * as typed from 'typed'; import * as texts from 'texts'; \
-                import * as main from 'main'; \
+                import * as numbers from 'numbers'; import * as main from 'main'; \
                 const reason = p => p.catch(e => log(e.name + ':' + e.message)); \
                 reason(import('x', typed)); reason(import('x', { with: texts })); \
                 reason(import('x', { with: main })); \
+                reason(import('x', { with: numbers })); \
                 export let later = 'v'";
     let mut graph = Graph::evaluated(
         &[
             ("typed", "const w = { type: 1 }; export { w as with }"),
             ("texts", "export var type = 'json'"),
+            ("numbers", "export var type = 1"),
             ("main", main),
         ],
         "main",
@@ -687,11 +697,10 @@ fn import_options_are_read_from_a_namespace() {
     graph.logged();
     let out = graph.logged();
     let got: Vec<_> = out.split(',').collect();
-    assert_eq!(got.len(), 3, "{out}");
-    assert_eq!(
-        got[0],
-        "TypeError:An import attribute must have a string value"
-    );
+    const NOT_A_STRING: &str = "TypeError:An import attribute must have a string value";
+    assert_eq!(got.len(), 4, "{out}");
+    assert_eq!(got[0], NOT_A_STRING);
+    assert_eq!(got[3], NOT_A_STRING);
     assert_eq!(got[1], "TypeError:dynamic import is not supported");
     assert!(got[2].starts_with("ReferenceError:"), "{out}");
 }
@@ -852,6 +861,8 @@ fn a_collection_while_link_makes_namespaces_loses_none() {
     arm_gc_at_alloc(&mut graph.vm, 2);
     graph.link("main").unwrap();
     assert!(armed_gc_fired(&graph.vm, 2));
+    // Only the record of `b` leads to its namespace: no slot has it.
+    graph.collect();
     let outer = graph.read("main", "o").unwrap();
     assert_eq!(outer, JsValue::Object(namespace(&graph, "a")));
     let n = graph.vm.inner.strings.lookup("n").unwrap();
