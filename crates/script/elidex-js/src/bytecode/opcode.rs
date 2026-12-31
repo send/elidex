@@ -425,9 +425,9 @@ pub enum Op {
     /// No-op in production.
     Debugger,
     /// Operand: u16 (position in the module's slots). `[ -- value]`
-    /// GetBindingValue of a module environment (ECMA-262 §9.1.1.5.1).  There
-    /// is no module environment yet, so it and the two other instructions on
-    /// a slot are an internal error.
+    /// GetBindingValue of a module environment (ECMA-262 §9.1.1.5.1).  The
+    /// module is that of the frame, for the two other instructions on a slot
+    /// too; in a frame without one, each of the three is an internal error.
     GetModuleVar,
     /// Operand: u32 (jump table constant index). `[discriminant -- ]`
     SwitchJump,

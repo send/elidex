@@ -144,9 +144,12 @@ fn gc_traces_function_upvalues() {
     let uv_id = vm.inner.alloc_upvalue(Upvalue {
         state: UpvalueState::Closed(JsValue::Object(captured)),
     });
+    let func_id = vm
+        .inner
+        .register_function(crate::bytecode::compiled::CompiledFunction::new());
     let func = vm.inner.alloc_object(Object {
         kind: ObjectKind::Function(FunctionObject {
-            func_id: super::super::value::FuncId(0),
+            func_id,
             upvalue_ids: vec![uv_id].into(),
             this_mode: super::super::value::ThisMode::Strict,
             this_env: None,

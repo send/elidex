@@ -10,7 +10,7 @@ use super::loader::{
     LoadAnswer, LoadErrorKind, LoadFailure, LoadId, LoadState, LoadToken, Payload, PendingRequest,
     Referrer,
 };
-use super::{ModuleId, Modules};
+use super::{broken, ModuleId, Modules};
 
 /// `[[Status]]` of a Cyclic Module Record.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -18,6 +18,11 @@ pub(crate) enum ModuleStatus {
     New,
     /// Every module of its graph is loaded.
     Unlinked,
+    /// On the stack of the Link under way.
+    Linking {
+        ancestor_index: u32,
+    },
+    Linked,
 }
 
 /// The status of one record.  Only this file can change it.
@@ -229,6 +234,159 @@ impl Modules {
             let status = &mut self.record_mut(module).status;
             if status.get() == ModuleStatus::New {
                 status.set(ModuleStatus::Unlinked);
+            }
+        }
+    }
+}
+
+// ── Linking ────────────────────────────────────────────────────────
+
+/// A module of a depth-first walk whose requests are being looked at.
+struct DfsCursor {
+    module: ModuleId,
+    /// `moduleIndex` of the algorithm.
+    index: u32,
+    next: usize,
+}
+
+/// The state of a depth-first walk over a graph.  The depth of the graph is in
+/// `cursors`.
+#[derive(Default)]
+struct Dfs {
+    cursors: Vec<DfsCursor>,
+    /// `stack` of the algorithm: the modules whose component is not complete.
+    component: Vec<ModuleId>,
+    next_index: u32,
+}
+
+impl Dfs {
+    /// Steps 5 to 8 of InnerModuleLinking.  Returns the index of the module.
+    fn enter(&mut self, module: ModuleId) -> u32 {
+        let index = self.next_index;
+        self.next_index += 1;
+        self.component.push(module);
+        self.cursors.push(DfsCursor {
+            module,
+            index,
+            next: 0,
+        });
+        index
+    }
+}
+
+/// Keeps the module that a walk started from, and with it the graph, for as long
+/// as the walk runs.
+struct Walk<'a>(&'a mut VmInner);
+
+impl Drop for Walk<'_> {
+    fn drop(&mut self) {
+        self.0.modules.walk = None;
+    }
+}
+
+impl VmInner {
+    /// Neither a job nor code of the host runs inside a walk, so there is one at a
+    /// time.
+    fn open_walk(&mut self, module: ModuleId) -> Walk<'_> {
+        debug_assert!(self.modules.walk.is_none(), "a walk is under way");
+        self.modules.walk = Some(module);
+        Walk(self)
+    }
+
+    /// ECMA-262 §16.2.1.6.1.2 Link.
+    pub(crate) fn link_module(&mut self, module: ModuleId) -> Result<(), VmError> {
+        let walk = self.open_walk(module);
+        let vm = &mut *walk.0;
+        let mut dfs = Dfs::default();
+        let result = vm.link_graph(module, &mut dfs);
+        debug_assert!(result.is_err() || dfs.component.is_empty());
+        // Step 4.a.
+        for member in dfs.component {
+            vm.modules.set_status(member, ModuleStatus::Unlinked);
+        }
+        result
+    }
+
+    /// ECMA-262 §16.2.1.6.1.2.1 InnerModuleLinking, as a loop.
+    fn link_graph(&mut self, module: ModuleId, dfs: &mut Dfs) -> Result<(), VmError> {
+        match self.modules.status(module) {
+            ModuleStatus::Unlinked => self.modules.start_linking(module, dfs),
+            ModuleStatus::Linked => return Ok(()),
+            ModuleStatus::New | ModuleStatus::Linking { .. } => {
+                return Err(broken("Link needs a module whose graph is loaded"));
+            }
+        }
+        while let Some(cursor) = dfs.cursors.last_mut() {
+            let (module, index, request) = (cursor.module, cursor.index, cursor.next);
+            let loaded = &self.modules.record(module).loaded;
+            if request == loaded.len() {
+                self.initialize_module_environment(module)
+                    .map_err(|error| error.or_script(Some(self.modules.record(module).script)))?;
+                if self.modules.ancestor_index(module)? == index {
+                    self.modules.finish_linking(module, dfs)?;
+                }
+                dfs.cursors.pop();
+                continue;
+            }
+            // Step 9.  A module that is entered here is looked at again when it is
+            // done.
+            #[allow(clippy::cast_possible_truncation)] // the index of a request is a `u32`
+            let required = self.modules.imported_module(module, request as u32)?;
+            match self.modules.status(required) {
+                ModuleStatus::Unlinked => {
+                    self.modules.start_linking(required, dfs);
+                    continue;
+                }
+                // Step 9.c.iii.
+                ModuleStatus::Linking { ancestor_index } => {
+                    let own = self.modules.ancestor_index(module)?;
+                    let ancestor_index = own.min(ancestor_index);
+                    self.modules
+                        .set_status(module, ModuleStatus::Linking { ancestor_index });
+                }
+                ModuleStatus::Linked => {}
+                ModuleStatus::New => {
+                    return Err(broken("a module of a loaded graph is not new"));
+                }
+            }
+            cursor.next += 1;
+        }
+        Ok(())
+    }
+}
+
+impl Modules {
+    fn status(&self, module: ModuleId) -> ModuleStatus {
+        self.record(module).status.get()
+    }
+
+    fn set_status(&mut self, module: ModuleId, status: ModuleStatus) {
+        self.record_mut(module).status.set(status);
+    }
+
+    /// Steps 4 to 8 of InnerModuleLinking.
+    fn start_linking(&mut self, module: ModuleId, dfs: &mut Dfs) {
+        let ancestor_index = dfs.enter(module);
+        self.set_status(module, ModuleStatus::Linking { ancestor_index });
+    }
+
+    /// `[[DFSAncestorIndex]]` of a module on the stack of the walk.
+    fn ancestor_index(&self, module: ModuleId) -> Result<u32, VmError> {
+        match self.status(module) {
+            ModuleStatus::Linking { ancestor_index } => Ok(ancestor_index),
+            _ => Err(broken("a module on the stack is being linked")),
+        }
+    }
+
+    /// Step 13.b of InnerModuleLinking: the component that `module` was the first
+    /// of is complete.
+    fn finish_linking(&mut self, module: ModuleId, dfs: &mut Dfs) -> Result<(), VmError> {
+        loop {
+            let member = dfs.component.pop();
+            let member = member.ok_or_else(|| broken("the module is on the stack"))?;
+            self.set_status(member, ModuleStatus::Linked);
+            if member == module {
+                return Ok(());
             }
         }
     }

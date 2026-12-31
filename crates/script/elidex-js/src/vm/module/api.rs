@@ -78,6 +78,22 @@ impl Vm {
         self.inner.finish_loading_imported_module(token, result);
     }
 
+    /// Link `module` and every module it leads to (ECMA-262 §16.2.1.6.1.2 Link),
+    /// once its graph is loaded.  A graph that is linked already stays as it is.
+    ///
+    /// # Errors
+    ///
+    /// A SyntaxError if an imported or re-exported name is missing or ambiguous, and
+    /// a TypeError for a module namespace, which is not supported.  The module is
+    /// not linked then and can be given again; each call makes a new error.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the record of `module` has been collected.
+    pub fn link_module(&mut self, module: ModuleId) -> Result<(), VmError> {
+        self.inner.link_module(module)
+    }
+
     /// Forget every load that is under way and every request that waits, as at the
     /// end of a document.  The promises of the loads stay pending.
     pub fn drop_pending_module_loads(&mut self) {

@@ -1,18 +1,19 @@
-//! The scripts that the VM has registered, the script that is active, and the
-//! script that an exception was thrown by.
+//! The scripts and modules that the VM has registered, the script that is
+//! active, and the script that an exception was thrown by.
 
 use std::sync::Arc;
 
+use super::module::ModuleId;
 use super::value::{FuncId, JsValue, ObjectId, ObjectKind, StringId, VmError};
 use super::VmInner;
-use crate::bytecode::compiled::CompiledScript;
+use crate::bytecode::compiled::{CompiledFunction, CompiledScript};
 
-/// One registered source.  The functions of a script have consecutive ids, so
-/// the rows are in id order; a script without code (it does not parse) has the
-/// `first` of the row after it.
+/// One registered source, of a script or a module.  Its functions have
+/// consecutive ids, so the rows are in id order; a script without code (it does
+/// not parse) has the `first` of the row after it.
 pub(crate) struct ScriptRecord {
     first: FuncId,
-    /// Kept for `Function.prototype.toString`, so only if the script has a
+    /// Kept for `Function.prototype.toString`, so only if the code has a
     /// function of its own.
     source: Option<Arc<str>>,
     kind: ScriptKind,
@@ -21,14 +22,18 @@ pub(crate) struct ScriptRecord {
 #[derive(Clone, Copy)]
 pub(super) enum ScriptKind {
     /// A classic script and its muted errors boolean (HTML §8.1.4.1).
-    Classic { muted_errors: bool },
+    Classic {
+        muted_errors: bool,
+    },
+    Module(ModuleId),
     /// Code whose `[[ScriptOrModule]]` is null: an event handler content
     /// attribute (HTML *get the current value of the event handler* 3.11).
     #[cfg_attr(not(feature = "engine"), allow(dead_code))]
     NoScript,
 }
 
-/// A row of the script table whose kind is `Classic`.
+/// A classic script or a module: a row of the script table whose kind is not
+/// `NoScript`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ScriptId(u32);
 
@@ -77,6 +82,28 @@ impl VmInner {
         top_level
     }
 
+    /// Add the row of a module and register its code, returning the row and the
+    /// `FuncId` of the instantiation function.
+    pub(super) fn register_module_code(
+        &mut self,
+        module: ModuleId,
+        instantiation: CompiledFunction,
+        body: CompiledFunction,
+        source: Arc<str>,
+    ) -> (ScriptId, FuncId) {
+        let script = self.open_script(ScriptKind::Module(module));
+        let instantiation = self.register_function(instantiation);
+        self.register_function(body);
+        let code = &mut self.compiled_functions[instantiation.0 as usize..];
+        for function in &mut *code {
+            function.module = Some(module);
+        }
+        if code.len() > 2 {
+            self.scripts[script.0 as usize].source = Some(source);
+        }
+        (script, instantiation)
+    }
+
     /// Add a script of `kind` that is already compiled.
     pub(super) fn register_script(&mut self, script: CompiledScript, kind: ScriptKind) -> FuncId {
         self.open_script(kind);
@@ -123,8 +150,8 @@ impl VmInner {
         self.scripts.partition_point(|row| row.first.0 <= id.0) - 1
     }
 
-    /// The source text of the function `id`, which is not a script's top level,
-    /// as a string value.
+    /// The source text of the function `id`, which is not what a script or a
+    /// module itself compiles to, as a string value.
     pub(crate) fn intern_source_text(&mut self, id: FuncId) -> StringId {
         let span = self.get_compiled(id).span;
         let source = self.scripts[self.script_row(id)].source.as_ref();
@@ -133,11 +160,17 @@ impl VmInner {
             .intern(&source[span.start as usize..span.end as usize])
     }
 
-    /// The script that the code of `id` belongs to; `None` for the code of an
-    /// event handler content attribute.
+    /// The script or module that the code of `id` belongs to; `None` for the code
+    /// of an event handler content attribute.
     fn script_of_function(&self, id: FuncId) -> Option<ScriptId> {
         let row = self.script_row(id);
-        matches!(self.scripts[row].kind, ScriptKind::Classic { .. }).then_some(ScriptId(row as u32))
+        let (module, has_script) = match self.scripts[row].kind {
+            ScriptKind::Classic { .. } => (None, true),
+            ScriptKind::Module(module) => (Some(module), true),
+            ScriptKind::NoScript => (None, false),
+        };
+        debug_assert_eq!(self.get_compiled(id).module, module);
+        has_script.then_some(ScriptId(row as u32))
     }
 
     /// ECMA-262 §9.4.1 *GetActiveScriptOrModule*: the script of the topmost

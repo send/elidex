@@ -25,9 +25,9 @@ use crate::bytecode::compiled::Constant;
 
 /// One binding of a Declarative Environment Record (ECMA-262 §9.1.1.1) and its
 /// three concrete methods. Nothing here is about the global environment: the
-/// closures' environments (`#11-vm-declarative-environment-and-capture-representation`)
-/// and those of modules are to keep their bindings in this type, extended where
-/// they need more, and not in another one.
+/// environments of modules keep their bindings in this type too, and those of the
+/// closures are to (`#11-vm-declarative-environment-and-capture-representation`),
+/// extended where they need more, and not in another one.
 pub(super) struct DeclarativeBinding {
     /// `None` until the declaration has run.
     value: Option<JsValue>,
@@ -44,6 +44,15 @@ pub(super) enum BindingRefusal {
 }
 
 impl DeclarativeBinding {
+    /// CreateMutableBinding and CreateImmutableBinding (ECMA-262 §9.1.1.1.2 and
+    /// §9.1.1.1.3).
+    pub(super) fn uninitialized(mutable: bool) -> Self {
+        Self {
+            value: None,
+            mutable,
+        }
+    }
+
     /// GetBindingValue (ECMA-262 §9.1.1.1.6) steps 2 and 3.
     #[inline]
     pub(super) fn get_value(&self) -> Result<JsValue, BindingRefusal> {
@@ -65,7 +74,7 @@ impl DeclarativeBinding {
     }
 
     /// InitializeBinding (ECMA-262 §9.1.1.1.4).
-    fn initialize(&mut self, value: JsValue) {
+    pub(super) fn initialize(&mut self, value: JsValue) {
         debug_assert!(self.value.is_none(), "a declaration runs once");
         self.value = Some(value);
     }
@@ -147,10 +156,8 @@ impl GlobalDeclarativeRecord {
     fn create(&mut self, name: StringId, mutable: bool) {
         let previous = self.positions.insert(name, self.bindings.len());
         debug_assert!(previous.is_none(), "step 3.a refuses a second one");
-        self.bindings.push(DeclarativeBinding {
-            value: None,
-            mutable,
-        });
+        self.bindings
+            .push(DeclarativeBinding::uninitialized(mutable));
     }
 
     /// The value of an initialized binding.
@@ -557,7 +564,7 @@ impl VmInner {
     /// The messages are VM-defined.
     #[cold]
     #[inline(never)]
-    fn binding_refused(&self, refusal: BindingRefusal, name: StringId) -> VmError {
+    pub(super) fn binding_refused(&self, refusal: BindingRefusal, name: StringId) -> VmError {
         let name = self.strings.get_utf8(name);
         match refusal {
             BindingRefusal::Uninitialized => {

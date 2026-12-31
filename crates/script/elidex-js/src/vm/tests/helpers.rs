@@ -254,6 +254,7 @@ pub(crate) fn forged_frame(
 ) -> super::super::frame::CallFrame {
     super::super::frame::CallFrame {
         func_id: super::super::value::FuncId(0),
+        module: None,
         ip: 0,
         base,
         upvalue_ids: std::sync::Arc::from([] as [super::super::value::UpvalueId; 0]),

@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use super::super::coroutine_types::PromiseStatus;
-use super::super::value::{JsValue, ObjectId, ObjectKind};
+use super::super::value::{JsValue, ObjectId, ObjectKind, VmError};
 use super::super::Vm;
 use super::graph::ModuleStatus;
 use super::{
@@ -102,6 +102,15 @@ impl Graph {
         graph
     }
 
+    /// The graph of `root`, linked.
+    #[track_caller]
+    pub(super) fn linked<N: AsRef<str>, S: AsRef<str>>(sources: &[(N, S)], root: &str) -> Self {
+        let mut graph = Self::new(sources);
+        graph.load(root);
+        graph.link(root).unwrap();
+        graph
+    }
+
     pub(super) fn parse(&mut self, name: &str, source: &str) {
         let module = self.vm.parse_module(source).expect("a module that parses");
         self.set(name, Mode::Now(module.id()));
@@ -130,6 +139,35 @@ impl Graph {
             .load_requested_modules(self.id(name), Some(LoadState(7)));
         self.vm.inner.stack.push(JsValue::Object(promise));
         promise
+    }
+
+    pub(super) fn link(&mut self, name: &str) -> Result<(), VmError> {
+        self.vm.link_module(self.id(name))
+    }
+
+    /// The value of the top-level name `binding` of a module.
+    pub(super) fn read(&self, name: &str, binding: &str) -> Result<JsValue, VmError> {
+        let record = self.record(name).unwrap();
+        let strings = &self.vm.inner.strings;
+        let position = record
+            .slots
+            .iter()
+            .position(|slot| strings.get_utf8(record.names[slot.name as usize]) == binding)
+            .expect("a top-level name");
+        let module = self.id(name);
+        self.vm.inner.get_module_var(module, position as u16)
+    }
+
+    /// Call the top-level function `function` of a module.
+    #[track_caller]
+    pub(super) fn call(&mut self, name: &str, function: &str, args: &[JsValue]) -> JsValue {
+        let JsValue::Object(function) = self.read(name, function).unwrap() else {
+            panic!("{function} is not a function")
+        };
+        self.vm
+            .inner
+            .call(function, JsValue::Undefined, args)
+            .unwrap()
     }
 
     pub(super) fn calls(&self) -> Vec<Call> {
@@ -179,7 +217,7 @@ impl Graph {
     }
 
     /// `None` if the record of the module has been collected.
-    fn record(&self, name: &str) -> Option<&ModuleRecord> {
+    pub(super) fn record(&self, name: &str) -> Option<&ModuleRecord> {
         self.vm.inner.modules.records[self.id(name).0 as usize].as_deref()
     }
 
