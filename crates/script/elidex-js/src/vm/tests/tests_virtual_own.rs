@@ -9,7 +9,7 @@ use elidex_script_session::{NavigableId, SessionCore, WindowRoutes};
 
 use super::super::object_kind::DomTokenListSource;
 use super::super::test_helpers::bind_vm;
-use super::super::value::{ElementKind, JsValue, ObjectKind};
+use super::super::value::{ElementKind, JsValue, ObjectId, ObjectKind};
 use super::super::Vm;
 
 /// Answers of a probe, separated by spaces. An abrupt completion gives the
@@ -360,19 +360,17 @@ fn body<'a>(source: &'a str, start: &str, end: &str) -> &'a str {
     rest.split_once(end).unwrap().0
 }
 
-/// Every kind of the declaration, not only those of which a test makes an
-/// object: the kinds after `TypedArray` are the ones that the predicates name.
-#[test]
-fn the_kinds_with_names_outside_storage() {
-    let method = Vm::new().inner.global_object;
+/// One value of each kind for which `has_virtual_names` holds, with its name.
+/// `object` stands for the objects that some of them refer to.
+fn virtual_kinds(object: ObjectId) -> Vec<(&'static str, ObjectKind)> {
     let entity_bits = 1;
     let sheet_entity_bits = 1;
-    let virtual_kinds = [
+    Vec::from([
         (
             "RestrictedWindow",
             ObjectKind::RestrictedWindow {
                 target: NavigableId::fresh(),
-                method,
+                method: object,
             },
         ),
         ("HtmlCollection", ObjectKind::HtmlCollection),
@@ -382,7 +380,7 @@ fn the_kinds_with_names_outside_storage() {
         (
             "DataTransferItemList",
             ObjectKind::DataTransferItemList {
-                parent_dt_id: method,
+                parent_dt_id: object,
             },
         ),
         ("NodeList", ObjectKind::NodeList),
@@ -431,13 +429,21 @@ fn the_kinds_with_names_outside_storage() {
         ),
         #[cfg(feature = "compat-webapi")]
         ("Storage", ObjectKind::Storage { is_local: true }),
-    ];
+    ])
+}
+
+/// Every kind of the declaration, not only those of which a test makes an
+/// object: the kinds after `TypedArray` are the ones that the predicates name.
+#[test]
+fn the_kinds_with_names_outside_storage() {
+    let object = Vm::new().inner.global_object;
+    let virtual_kinds = virtual_kinds(object);
     for (name, kind) in &virtual_kinds {
         assert!(kind.has_virtual_names(), "{name}");
         assert!(kind.answers_names_outside_storage(), "{name}");
     }
     let typed_array = ObjectKind::TypedArray {
-        buffer_id: method,
+        buffer_id: object,
         byte_offset: 0,
         byte_length: 0,
         element_kind: ElementKind::Uint8,
