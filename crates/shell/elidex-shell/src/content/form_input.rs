@@ -187,7 +187,7 @@ fn navigate_submission(
     let action = if action.is_empty() {
         Some(document_url)
     } else {
-        parse_nav_url(&state.pipeline.api_base_url(), action)
+        parse_nav_url(&state.pipeline.url_environment(), action)
     };
     let Some(mut target_url) = action.filter(nav_scheme_allowed) else {
         return;

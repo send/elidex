@@ -710,6 +710,8 @@ mod iframe_security_tests;
 mod error_document_tests;
 
 #[cfg(test)]
+mod document_encoding_tests;
+#[cfg(test)]
 mod document_network_tests;
 #[cfg(test)]
 mod document_turn_tests;
