@@ -2,7 +2,8 @@
 
 use elidex_ecs::{Attributes, EcsDom, Entity};
 
-use crate::{build_form_submission, create_form_control_state, FormSubmission};
+use crate::test_support::submission;
+use crate::{create_form_control_state, FormSubmission};
 
 fn element(dom: &mut EcsDom, parent: Entity, tag: &str, attrs: &[(&str, &str)]) -> Entity {
     let mut attributes = Attributes::default();
@@ -24,9 +25,7 @@ fn sent(container: (&str, &[(&str, &str)]), button: &[(&str, &str)]) -> Vec<Stri
     let mut attrs = vec![("name", "s"), ("value", "1")];
     attrs.extend(button);
     let button = element(&mut dom, container, "button", &attrs);
-    let Some(FormSubmission::Navigate { data, .. }) =
-        build_form_submission(&dom, form, Some(button))
-    else {
+    let Some(FormSubmission::Navigate { data, .. }) = submission(&dom, form, Some(button)) else {
         panic!("a submission");
     };
     data.iter()

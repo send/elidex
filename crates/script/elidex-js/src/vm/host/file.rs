@@ -36,6 +36,8 @@
 
 #![cfg(feature = "engine")]
 
+use std::sync::Arc;
+
 use super::super::shape::{self, PropertyAttrs};
 use super::super::value::{
     JsValue, NativeContext, Object, ObjectId, ObjectKind, PropertyKey, PropertyStorage, StringId,
@@ -92,6 +94,7 @@ impl VmInner {
             extensible: true,
         });
         self.install_file_members(proto_id);
+        self.file_prototype = Some(proto_id);
 
         install_ctor(
             self,
@@ -201,6 +204,31 @@ fn native_file_constructor(
     );
 
     Ok(JsValue::Object(inst_id))
+}
+
+/// A `File` that the VM makes itself, last modified now.
+pub(super) fn create_file_from_bytes(
+    vm: &mut VmInner,
+    name: StringId,
+    type_sid: StringId,
+    bytes: Arc<[u8]>,
+) -> ObjectId {
+    let prototype = vm.file_prototype;
+    let id = vm.alloc_object(Object {
+        kind: ObjectKind::File,
+        storage: PropertyStorage::shaped(shape::ROOT_SHAPE),
+        prototype,
+        extensible: true,
+    });
+    vm.blob_data.insert(id, BlobData { type_sid, bytes });
+    vm.file_data.insert(
+        id,
+        FileSideData {
+            name,
+            last_modified_ms: super::super::natives_date::now_epoch_ms(),
+        },
+    );
+    id
 }
 
 /// Parse the options dict into `(type, endings, lastModified)`.
