@@ -62,7 +62,7 @@ pub use mutation_event::{
 pub use mutation_recorder::RecordedMutation;
 pub use node_document::NewNodeOwner;
 pub use style_output::{SinceLayout, StyleOutput};
-pub use tree::{FragmentInsertion, TemplateContentsWalk};
+pub use tree::{FragmentInsertion, LightTreeStep, TemplateContentsWalk};
 pub use world_binding::WorldBinding;
 
 use dispatcher_slot::DispatcherSlot;
