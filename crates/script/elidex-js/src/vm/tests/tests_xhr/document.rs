@@ -126,34 +126,40 @@ fn document_method_and_upload() {
         ("HEAD", "xml", None),
         ("HEAD", "doc", None),
         ("POST", "doc.cloneNode(false)", Some("")),
-        ("POST", "cloneOwner(false)", Some("")),
-        ("POST", "cloneOwner(true)", Some("")),
+        ("POST", "owner.cloneNode(false)", Some("")),
+        ("POST", "owner.cloneNode(true)", Some("")),
         (
             "POST",
             "doc.cloneNode(true)",
             Some("<html><head></head><body>é</body></html>"),
         ),
-        (
-            "POST",
-            "doc.createElement('template').content.ownerDocument",
-            Some(""),
-        ),
+        ("POST", "owner", Some("")),
     ] {
         with_page(|vm, handle| {
             vm.eval(&format!(r#"
                 var parser=new DOMParser(),doc=parser.parseFromString("é","text/html"),xml=parser.parseFromString("<x/>","application/xml");
                 var owner=doc.createElement("template").content.ownerDocument;
-                if(owner.contentType!=="application/xml") throw Error("unexpected template owner MIME");
                 var x=new XMLHttpRequest(), totals=[];
                 x.upload.onloadstart=e=>totals.push(e.total);
                 x.open("{method}","/resource");
-                function cloneOwner(deep) {{
-                    var clone=owner.cloneNode(deep);
-                    if (clone.contentType!=="application/xml") throw Error("unexpected clone MIME");
-                    return clone;
-                }}
-                x.send({value});
+                globalThis.sentDocument={value};
+                x.send(sentDocument);
             "#)).unwrap();
+            if value.starts_with("owner") {
+                let sent = vm.get_global("sentDocument").unwrap();
+                let node = crate::vm::test_helpers::entity_of(vm, sent);
+                let dom = vm.host_data().unwrap().dom_shared();
+                let mime = dom
+                    .world()
+                    .get::<&elidex_ecs::DocumentContentType>(node)
+                    .unwrap();
+                assert_eq!(mime.0.as_ref(), "application/xml", "{value}");
+                assert_eq!(
+                    dom.document_kind(node),
+                    Some(elidex_ecs::DocumentKind::Html),
+                    "{value}"
+                );
+            }
             finish(vm);
             let requests = handle.drain_recorded_requests();
             assert_eq!(requests.len(), 1, "{value}");
