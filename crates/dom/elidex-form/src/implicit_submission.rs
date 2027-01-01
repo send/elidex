@@ -4,8 +4,8 @@ use elidex_ecs::{EcsDom, ElementNameQuery, Entity};
 use elidex_plugin::DomString;
 
 use crate::{
-    form_owned_controls, is_effectively_disabled, is_submit_button, resolve_form_owner,
-    FormControlKind,
+    form_owned_controls, is_effectively_disabled, is_image_button, is_submit_button,
+    resolve_form_owner, FormControlKind,
 };
 
 /// What an implicit submission does.
@@ -22,18 +22,18 @@ pub enum ImplicitSubmission {
 #[must_use]
 pub fn implicit_submission(dom: &EcsDom, control: Entity) -> Option<ImplicitSubmission> {
     let form = resolve_form_owner(dom, control)?;
-    // An image button is a submit button too. Until a click on it submits
+    // An image button is a submit button too. Until it is one here
     // (`#11-input-image-state`), the form is submitted from itself in its place, also for
     // a key on the image button, which takes keys as a text control.
-    if is_image(dom, control) {
+    if is_image_button(dom, control) {
         return Some(ImplicitSubmission::SubmitFromForm);
     }
     let controls = form_owned_controls(dom, form);
-    let is_default = |&&c: &&Entity| is_submit_button(dom, c) || is_image(dom, c);
+    let is_default = |&&c: &&Entity| is_submit_button(dom, c) || is_image_button(dom, c);
     if let Some(&button) = controls.iter().find(is_default) {
         return if is_effectively_disabled(dom, button) {
             None
-        } else if is_image(dom, button) {
+        } else if is_image_button(dom, button) {
             Some(ImplicitSubmission::SubmitFromForm)
         } else {
             Some(ImplicitSubmission::ClickDefaultButton(button))
@@ -67,15 +67,6 @@ fn counts_as_field(dom: &EcsDom, control: Entity) -> bool {
             | FormControlKind::Select
             | FormControlKind::TextArea
     )
-}
-
-fn is_image(dom: &EcsDom, control: Entity) -> bool {
-    dom.matches_element_name(control, ElementNameQuery::Html("input"))
-        && dom.with_attribute(control, "type", |value| {
-            value
-                .and_then(DomString::as_scalar)
-                .is_some_and(|value| value.eq_ignore_ascii_case("image"))
-        })
 }
 
 #[cfg(test)]

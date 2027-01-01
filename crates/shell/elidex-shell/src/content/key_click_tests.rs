@@ -4,9 +4,10 @@ use super::super::test_support::{
     base, build_test_content_state_with_url, drain_browser, entity, eval, event_log, forget_sends,
     log_listener_js, serve_page, take_sends, take_updates, user_key, Browser,
 };
-use super::super::{iframe, ContentState};
+use super::super::{error_document_tests::click, iframe, ContentState};
 use super::{handle_key, set_focus};
 use crate::ipc::ModifierState;
+use elidex_form::FormControlState;
 
 /// Logs each event that reaches `document`, and cancels submissions and resets.
 const LOGGER: &str = concat!(
@@ -248,6 +249,33 @@ fn the_default_button_is_the_submitter_and_its_click_can_be_canceled() {
     }
 }
 
+/// An image button submits (HTML §4.10.5.1.19 step 4), also if a listener of the click
+/// made the button one.
+#[test]
+fn a_button_that_is_an_image_button_after_the_click_submits() {
+    let script = "document.getElementById('b').addEventListener('click', \
+        (e) => e.target.setAttribute('type', 'image'));";
+    for kind in ["submit", "reset", "button"] {
+        let body = format!("<form><input id=t><input type={kind} id=b></form>");
+        if kind == "submit" {
+            assert_eq!(events(&body, script, "Enter"), "click,submit");
+        }
+        let (mut state, _browser) = setup(&body, script);
+        click(&mut state, "b");
+        assert_eq!(event_log(&state.pipeline), "click,submit", "{kind}");
+    }
+    for (attrs, submits) in [("", true), ("disabled", false)] {
+        let body = format!("<form><input id=t><input type=image {attrs} id=b></form>");
+        let (mut state, _browser) = setup(&body, "");
+        click(&mut state, "b");
+        assert_eq!(
+            event_log(&state.pipeline).contains("submit"),
+            submits,
+            "{attrs}"
+        );
+    }
+}
+
 #[test]
 fn an_implicit_submission_ships_one_picture() {
     let script = "document.addEventListener('click', () => { t.value = 'pressed'; });";
@@ -300,7 +328,9 @@ fn nothing_of_the_old_document_acts_after_an_implicit_submission() {
             &next,
             "<!DOCTYPE html><html><body><form id=f><input id=t><label><button id=b>x</button>\
              </label></form><script>document.addEventListener('click', () => \
-             document.body.setAttribute('data-log', 'click'));</script></body></html>",
+             document.body.setAttribute('data-log', 'click')); \
+             const t = document.getElementById('t'); t.value = 'i'.repeat(200); \
+             t.setSelectionRange(200, 200);</script></body></html>",
         );
         let target = entity(&state, "t");
         set_focus(&mut state.pipeline, target);
@@ -312,6 +342,14 @@ fn nothing_of_the_old_document_acts_after_an_implicit_submission() {
         user_key(&mut state, "Enter");
         assert_eq!(state.pipeline.url, Some(next), "{form}");
         assert_eq!(event_log(&state.pipeline), "", "{form}");
+        // The key scrolls only the control of the old document to its cursor.
+        let field = entity(&state, "t");
+        assert_eq!(field, target, "{form}");
+        let world = state.pipeline.dom.world();
+        let control = world.get::<&FormControlState>(field).unwrap();
+        assert_eq!(control.cursor_pos(), 200, "{form}");
+        assert_eq!(control.scroll_offset_x, 0., "{form}");
+        drop(control);
         let dom = &state.pipeline.dom;
         assert_eq!(
             elidex_dom_api::focus::current_focus(dom, state.pipeline.document),

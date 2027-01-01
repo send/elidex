@@ -44,7 +44,7 @@ pub use elidex_form_core::{
     clipboard_paste, delete_selection, extend_selection, find_radio_group_scoped,
     first_legend_child, form_control_key_input_action, form_owned_controls, has_datalist_ancestor,
     is_checked, is_constraint_validation_candidate, is_effectively_disabled, is_fieldset_disabled,
-    is_indeterminate, is_resettable, is_submit_button, parse_nonnegative_integer,
+    is_image_button, is_indeterminate, is_resettable, is_submit_button, parse_nonnegative_integer,
     parse_positive_with_fallback, reflected_nonnegative, resolve_form_owner, resolve_input_list,
     sanitize_for_type_change, select_all, validate_control, BoxTree, FormControlKind,
     FormControlState, KeyAction, SelectionDirection, SetRangeTextError, StepError, ValidityState,

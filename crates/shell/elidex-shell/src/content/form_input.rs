@@ -122,8 +122,9 @@ pub(super) fn submit_implicitly(state: &mut ContentState, control: Entity, mods:
     }
 }
 
-/// The activation behavior of a submit or reset button (HTML §4.10.6, §4.10.5.1.18,
-/// §4.10.5.1.20). Nothing for another element.
+/// The activation behavior of a submit, image or reset button (HTML §4.10.6, §4.10.5.1.18,
+/// §4.10.5.1.19, §4.10.5.1.20). Nothing for another element. An image button submits the
+/// form without a submitter and a coordinate (`#11-input-image-state`).
 ///
 /// It reads what the button is now: a listener of the click can have changed it.
 pub(super) fn activate_button(state: &mut ContentState, button: Entity) {
@@ -135,7 +136,7 @@ pub(super) fn activate_button(state: &mut ContentState, button: Entity) {
         .world()
         .get::<&FormControlState>(button)
         .is_ok_and(|control| control.kind == FormControlKind::ResetButton);
-    if elidex_form::is_submit_button(dom, button) {
+    if elidex_form::is_submit_button(dom, button) || elidex_form::is_image_button(dom, button) {
         handle_form_submit(state, button);
     } else if is_reset {
         handle_form_reset(state, button);
@@ -147,7 +148,7 @@ pub(super) fn activate_button(state: &mut ContentState, button: Entity) {
 ///
 /// `target` is the pressed submit button, or the text control of an implicit
 /// submission. That one is no submitter: the form is submitted from itself (HTML
-/// §4.10.22.2 step 3).
+/// §4.10.22.2 step 3). So it is for an image button.
 ///
 /// Sandbox `allow-forms` enforcement: if this document is inside a sandboxed
 /// iframe without `allow-forms`, form submission is silently blocked
