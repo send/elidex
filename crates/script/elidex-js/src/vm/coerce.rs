@@ -364,6 +364,26 @@ pub(crate) fn f64_to_uint64_loose(n: f64) -> f64 {
     truncated.rem_euclid(modulus)
 }
 
+/// The value of a `long long` made from the Number `n` (Web IDL §3.2.4.7 and
+/// §3.2.4.9 `ConvertToInt`, without an extended attribute), as a Number.
+#[cfg(feature = "engine")]
+pub(crate) fn f64_to_int64(n: f64) -> f64 {
+    const HALF: f64 = 9_223_372_036_854_775_808.0; // 2^63
+    if !n.is_finite() {
+        return 0.0;
+    }
+    let mut integer = n.trunc();
+    if integer.abs() >= HALF {
+        // Numbers of this size are multiples of 2^11, so nothing is rounded.
+        integer = integer.rem_euclid(2.0 * HALF);
+        if integer >= HALF {
+            integer -= 2.0 * HALF;
+        }
+    }
+    // Positive zero for a zero.
+    integer + 0.0
+}
+
 /// Wraps a number to the unsigned 16-bit range for `ToUint16` (ECMA-262
 /// §7.1.11). `String.fromCharCode` applies it to each argument (§22.1.2.1
 /// step 2.a). WebIDL `unsigned short` conversion (§3.2.4.4) uses the same

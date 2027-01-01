@@ -21,6 +21,13 @@ pub const BLOB_INTERFACE: &str = "Blob";
 pub const BLOB_BYTES_FIELD: &str = "bytes";
 /// The field of a Blob that holds its type.
 pub const BLOB_TYPE_FIELD: &str = "type";
+/// The interface identifier of a File in a record. It has the fields of a Blob and
+/// two of its own.
+pub const FILE_INTERFACE: &str = "File";
+/// The field of a File that holds its name.
+pub const FILE_NAME_FIELD: &str = "name";
+/// The field of a File that holds its modification time.
+pub const FILE_LAST_MODIFIED_FIELD: &str = "lastModified";
 
 /// A key path (§2.5): one string, or a list of strings.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -43,9 +50,9 @@ pub enum KeyPathEval {
 #[derive(Debug, Clone)]
 enum Evaluated<'r> {
     Value(&'r Value<StrId>),
-    /// A derived `length`, `size` or `lastIndex`, or a generated key.
+    /// A derived `length`, `size`, `lastModified` or `lastIndex`, or a generated key.
     Number(f64),
-    /// A derived `type`, or an Error's `message`.
+    /// A derived `type` or `name`, or an Error's `message`.
     String(&'r [u16]),
     /// An object on the way to a generated key that the record does not hold,
     /// after this many names of its tail. It is no key.
@@ -105,8 +112,8 @@ fn own_property<'r>(
     }
 }
 
-/// §7.1 step 4 for the derived properties of a Blob, which are no own
-/// properties.
+/// §7.1 step 4 for the derived properties of a Blob and of a File, which are no
+/// own properties. A File is a Blob; a Blob has no name and no time.
 #[allow(clippy::cast_precision_loss)] // lengths are far below 2^53
 fn special_property<'r>(
     record: &'r SerializedValue,
@@ -114,20 +121,30 @@ fn special_property<'r>(
     identifier: &str,
 ) -> Option<Evaluated<'r>> {
     match record.node(node)? {
-        Node::Platform { interface, fields } if text_is(record, *interface, BLOB_INTERFACE) => {
+        Node::Platform { interface, fields } => {
+            let is_file = text_is(record, *interface, FILE_INTERFACE);
+            if !is_file && !text_is(record, *interface, BLOB_INTERFACE) {
+                return None;
+            }
             let field = |name| {
                 fields
                     .iter()
                     .find(|(id, _)| text_is(record, *id, name))
                     .map(|(_, field)| field)
             };
+            let text = |name| match field(name)? {
+                Field::Value(Value::String(s)) => record.text(*s).map(Evaluated::String),
+                _ => None,
+            };
             match identifier {
                 "size" => match field(BLOB_BYTES_FIELD)? {
                     Field::Bytes(bytes) => Some(Evaluated::Number(bytes.len() as f64)),
                     _ => None,
                 },
-                "type" => match field(BLOB_TYPE_FIELD)? {
-                    Field::Value(Value::String(s)) => record.text(*s).map(Evaluated::String),
+                "type" => text(BLOB_TYPE_FIELD),
+                "name" if is_file => text(FILE_NAME_FIELD),
+                "lastModified" if is_file => match field(FILE_LAST_MODIFIED_FIELD)? {
+                    Field::Value(Value::Number(time)) => Some(Evaluated::Number(time.get())),
                     _ => None,
                 },
                 _ => None,

@@ -15,7 +15,6 @@
 #[cfg(test)]
 use std::cell::Cell;
 
-use elidex_indexeddb::key_path::BLOB_INTERFACE;
 use elidex_serialized_value::{
     BuildError, Builder, Elem, ErrorName, Node, NodeId, Num, OpenRun, Prop, Reserved, Value,
     ViewKind,
@@ -36,7 +35,7 @@ use super::super::super::value::{
 use super::super::super::VmInner;
 use super::super::array_buffer::{array_buffer_bytes, is_detached_buffer};
 use super::classify::{classify, data_clone_error, CloneKind};
-use super::interfaces::{Steps, BLOB, CRYPTO_KEY, CRYPTO_KEY_INTERFACE};
+use super::interfaces::Steps;
 use super::{build_error, serializer_defect, Record};
 
 type Val = Value<StringId>;
@@ -182,8 +181,6 @@ impl<'a> Serializer<'a> {
             CloneKind::RegExp => self.regexp(id),
             CloneKind::ArrayBuffer => return Ok((Value::Node(self.buffer(id)?), None)),
             CloneKind::TypedArray | CloneKind::DataView => self.view(id)?,
-            CloneKind::Blob => self.platform(id, BLOB_INTERFACE, &BLOB)?,
-            CloneKind::CryptoKey => self.platform(id, CRYPTO_KEY_INTERFACE, &CRYPTO_KEY)?,
             CloneKind::Platform(interface, steps) => self.platform(id, interface, steps)?,
             CloneKind::Unclonable(label) => return Err(data_clone_error(&self.vm, label)),
         };

@@ -999,9 +999,8 @@ impl VmInner {
                 Op::NewTarget => {
                     self.op_new_target();
                 }
-                Op::ImportMeta => {
-                    self.stack.push(JsValue::Undefined);
-                }
+                // Body in `module/import_meta.rs`.
+                Op::ImportMeta => self.op_import_meta(entry_frame_depth)?,
                 Op::DynamicImport => {
                     super::dynamic_import::evaluate_import_call(self);
                 }
