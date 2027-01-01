@@ -277,43 +277,71 @@ fn declarative_reuse_during_a_backup_reaction_drains_the_new_batch() {
 }
 
 #[test]
-// Main baseline: a detached link must stay silent through the next checkpoint.
-fn named_insert_does_not_publish_through_a_detached_shadow_link() {
-    let mut dom = EcsDom::new();
-    let doc = build_doc(&mut dom);
-    let ((), changes) = dom.with_slot_changes(|tree| {
-        let mut vm = Vm::new();
-        let mut session = SessionCore::new();
-        #[allow(unsafe_code)]
-        unsafe {
-            bind_vm(&mut vm, &mut session, tree, doc);
-        }
-        vm.eval(PRELUDE).unwrap();
-        vm.eval(
-            "globalThis.s = document.createElement('slot');
-             sr.appendChild(s);
-             globalThis.fired = 0;
-             s.addEventListener('slotchange', () => fired++);",
-        )
-        .unwrap();
-        // When ta lands (#11-shadow-root-accepted-as-ref-or-old-child),
-        // expect NotFoundError here and keep the low-level detached-link test.
-        vm.eval(
-            "host.removeChild(host.shadowRoot);
-             globalThis.x = document.createElement('span');
-             x.id = 'inserted';
-             host.appendChild(x);",
-        )
-        .unwrap();
-        let observed = vm
-            .eval("fired === 0 && x.assignedSlot === null && s.assignedNodes().length === 0")
+fn shadow_root_is_not_a_child_argument() {
+    for mode in ["open", "closed"] {
+        for populated in [false, true] {
+            let mut dom = EcsDom::new();
+            let doc = build_doc(&mut dom);
+            let mut vm = Vm::new();
+            let mut session = SessionCore::new();
+            #[allow(unsafe_code)]
+            unsafe {
+                bind_vm(&mut vm, &mut session, &mut dom, doc);
+            }
+            vm.eval(&PRELUDE.replace("open", mode)).unwrap();
+            vm.eval(
+                "globalThis.s=document.createElement('slot');
+                sr.appendChild(s);
+                globalThis.x=document.createElement('span');
+                host.setAttribute('x','');
+                globalThis.other=document.createElement('div').attachShadow({mode:'open'});",
+            )
             .unwrap();
-        vm.unbind();
-        assert!(matches!(observed, JsValue::Boolean(true)));
-    });
-    assert!(changes.is_empty());
-    let child = dom.find_by_id(doc, "inserted").unwrap();
-    assert_eq!(dom.historical_assigned_slot(child), None);
+            if populated {
+                vm.eval("host.appendChild(x);").unwrap();
+            }
+            vm.eval(
+                "globalThis.fired=0;
+                s.addEventListener('slotchange',()=>fired++);
+                new MutationObserver(()=>fired++).observe(host,{childList:true});",
+            )
+            .unwrap();
+            let result = vm.eval(
+                "(() => {
+                const n=document.createElement('i');
+                for(const op of [()=>host.removeChild(sr),()=>host.insertBefore(n,sr),()=>host.replaceChild(n,sr)]){
+                    try {op(); return 'accepted';} catch(e){if(e.name!=='NotFoundError')return e.name;}
+                }
+                if (x.parentNode===host) {
+                    const attr=host.getAttributeNode('x');
+                    for(const child of [sr,other,attr]){
+                        for(const op of [()=>host.replaceChild(child,sr),()=>host.insertBefore(child,sr)]){
+                            try {op(); return 'moved';} catch(e){}
+                            if(sr.host!==host || !sr.isConnected)return 'detached';
+                        }
+                    }
+                }
+                return 'ok';
+            })()",
+            ).unwrap();
+            let JsValue::String(id) = result else {
+                panic!("{result:?}")
+            };
+            assert_eq!(vm.inner.strings.get_utf8(id), "ok");
+            let expected = if populated {
+                "x.parentNode===host && s.assignedNodes().length===1 && s.assignedNodes()[0]===x"
+            } else {
+                "x.parentNode===null && s.assignedNodes().length===0"
+            };
+            let observed = vm
+                .eval(&format!(
+                    "fired===0 && sr.host===host && sr.isConnected && {expected}"
+                ))
+                .unwrap();
+            vm.unbind();
+            assert!(matches!(observed, JsValue::Boolean(true)));
+        }
+    }
 }
 
 #[test]
