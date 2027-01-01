@@ -84,15 +84,14 @@ fn light_tree_steps_are_uncapped_in_depth() {
 #[test]
 fn first_match_does_not_read_later_siblings() {
     for width in [1000, 2000, 10_002] {
-        for wrapped in [false, true] {
+        for depth in 1..=3 {
             for duplicate in [false, true] {
                 let mut dom = EcsDom::new();
                 let root = elem(&mut dom, "div");
-                let parent = if wrapped {
-                    child(&mut dom, root, "div")
-                } else {
-                    root
-                };
+                let mut parent = root;
+                for _ in 1..depth {
+                    parent = child(&mut dom, parent, "div");
+                }
                 let first = child(&mut dom, parent, "input");
                 let _ = dom.set_attribute(first, "id", "x");
                 for _ in 0..width {
@@ -108,13 +107,21 @@ fn first_match_does_not_read_later_siblings() {
                 for _ in 0..width {
                     let before = RELATION_READS.get();
                     assert_eq!(dom.find_by_id(root, "x"), Some(first));
-                    assert!(RELATION_READS.get() - before <= 8);
+                    assert_eq!(RELATION_READS.get() - before, depth);
+                    let start = RELATION_READS.get();
+                    let mut stopped = None;
                     dom.traverse_descendants(root, |node| {
                         visits += 1;
-                        node != first
+                        if node == first {
+                            stopped = Some(RELATION_READS.get());
+                            return false;
+                        }
+                        true
                     });
+                    assert_eq!(stopped, Some(start + depth));
+                    assert_eq!(stopped, Some(RELATION_READS.get()));
                 }
-                assert_eq!(visits, width * (1 + usize::from(wrapped)));
+                assert_eq!(visits, width * depth);
             }
         }
         let mut dom = EcsDom::new();
@@ -165,5 +172,37 @@ fn cycles_stop_even_inside_a_hidden_sibling_run() {
                 assert_eq!(id_lookup::checked_first(&dom, host, "absent"), None);
             }
         }
+    }
+}
+
+#[test]
+fn a_mismatched_parent_cannot_redirect_the_walk_to_another_tree() {
+    let mut dom = EcsDom::new();
+    let root = elem(&mut dom, "div");
+    let branch = child(&mut dom, root, "div");
+    let other = elem(&mut dom, "div");
+    let redirect = child(&mut dom, other, "div");
+    let outside = child(&mut dom, other, "base");
+    let _ = dom.set_attribute(outside, "id", "x");
+    let _ = dom.set_attribute(outside, "href", "/outside");
+    let inside = child(&mut dom, root, "base");
+    let _ = dom.set_attribute(inside, "id", "x");
+    let _ = dom.set_attribute(inside, "href", "/inside");
+
+    for (parent, expected) in [(redirect, None), (root, Some(inside))] {
+        dom.edit_slot_topology_fixture(branch, |world| {
+            world
+                .get::<&mut TreeRelation>(branch)
+                .unwrap()
+                .set_fixture_parent(Some(parent));
+        });
+        let mut seen = Vec::new();
+        dom.traverse_descendants(root, |node| {
+            seen.push(node);
+            true
+        });
+        assert!(!seen.contains(&outside));
+        assert_eq!(dom.find_by_id(root, "x"), expected);
+        assert_eq!(dom.first_base_with_href(root), expected);
     }
 }

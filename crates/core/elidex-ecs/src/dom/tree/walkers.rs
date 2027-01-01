@@ -488,6 +488,13 @@ impl EcsDom {
                 Some(Leave(node)) => self.read_rel(node, |r| (r.next_sibling(), r.parent())),
             };
             while let Some(child) = next {
+                // A fixture can redirect the ascent outside this subtree.
+                #[cfg(any(test, feature = "fixtures"))]
+                if matches!(self.sibling_index, super::SiblingIndex::WalkOnly)
+                    && self.get_parent(child) != parent
+                {
+                    return None;
+                }
                 if !self.is_shadow_root(child) {
                     previous = Some(Enter(child));
                     return previous;
