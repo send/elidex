@@ -67,4 +67,12 @@ driver 側の手順は `/drive` §6。
    (positive control)。hit が「着地を open と書いているか」の判定は PM がする。0 が判定を決める grep は
    `/usr/bin/grep` か `git grep -w` (ugrep と `git grep -E '\b'` は無言の 0)。
 5. 影響する lane に通知 (lint の表、rebase の要否、deny が緑に戻った等)。
-6. worktree / branch の削除は user item (hook が消すもの以外)。提案の前に §8 の grep。
+6. **worktree の削除** (着地のたびと §2 の行 14。user に聞かない):
+   - 基準: 1 週間の内に使う予定が在る物だけ残す。着地した branch の worktree (hook が消さなかった時) と、その PR の
+     比較用の worktree (base / probe 等) は、結果を記録したら消す。次に要る時は作り直す。
+   - 消すのは持ち主: Claude の lane の物はその lane (`/drive` §7)、Codex の lane の物と PM の物は PM。持ち主の分からない物は、
+     PM が持ち主を確かめるまで消さない。session・agent・待ち列の仕事が使っている物は、終わるまで消さない。
+   - 消す前に `git status --short --ignored` (ignore された file も一緒に消える) と `git log --oneline origin/main..HEAD` を見る。未 commit の変更は、後の仕事に要る物だけ
+     branch に commit し、ほかは写しを作らずに捨てる。detached の worktree にしか無い commit も、要る物には branch を付ける。
+   - `git worktree remove <dir>` で消し、branch は残す。`--force` は、未 commit の中身を見て捨てると決めた時だけ付ける。
+7. **branch の削除は user item** (hook が消すもの以外)。提案の前に §8 の grep。
