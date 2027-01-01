@@ -140,10 +140,9 @@ fn copy_form_state(dom: &mut EcsDom, source: Entity, dst: Entity) {
     if world.get::<&FormControlState>(dst).is_err() {
         let awaits = world.get::<&AwaitsPlacement>(source).is_ok() && dom.get_parent(dst).is_none();
         if awaits {
-            if create_unplaced_state(dom, dst).is_none() {
+            if !create_unplaced_state(dom, dst) {
                 return;
             }
-            let _ = dom.world_mut().insert_one(dst, AwaitsPlacement);
         } else if !create_form_control_state(dom, dst) {
             return;
         }

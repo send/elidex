@@ -77,7 +77,7 @@ impl FormControlReconciler {
                     settle_created_selects(dom, root);
                 }
                 CreationCause::FragmentParse => {
-                    settle_created_selects(dom, root);
+                    let templates = settle_created_selects(dom, root);
                     // A parser-created resettable element (HTML §4.10.2) that is not a
                     // form-associated custom element is reset (HTML §4.10.23) at its
                     // creation (HTML §13.2.6.1 *create an element for a token* step
@@ -89,7 +89,7 @@ impl FormControlReconciler {
                     // attaches it in a walk of its own, template contents included. The
                     // form *cloning steps* (HTML §4.10.5, §4.10.11; DOM §4.4 *clone a
                     // node* step 3) are the `Clone` arm's.
-                    create_states_in_template_contents(dom, root);
+                    create_states_in_template_contents(dom, &templates);
                     //
                     // The window in which no consumer acts on this cause, and what
                     // ends it: T3-pre memo DoD item 7.

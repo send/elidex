@@ -63,27 +63,25 @@ fn other_members(
     }
     // Collect candidates by their own state first, then filter by tree and
     // form owner.
-    let may_be_member = |&(e, fcs): &(Entity, &FormControlState)| {
-        e != radio && fcs.kind == FormControlKind::Radio && fcs.name == *name && wanted(fcs)
-    };
     let world = dom.world();
-    let mut candidates: Vec<Entity> = world
+    let mut candidates = Vec::new();
+    for batch in world
         .query::<(Entity, &FormControlState)>()
-        .without::<&AwaitsPlacement>()
-        .iter()
-        .filter(may_be_member)
-        .map(|(e, _)| e)
-        .collect();
-    // The tree of a document has no marked control.
-    if !dom.is_connected(radio) {
-        candidates.extend(
-            world
-                .query::<(Entity, &FormControlState)>()
-                .with::<&AwaitsPlacement>()
-                .iter()
-                .filter(may_be_member)
-                .map(|(e, _)| e),
-        );
+        .iter_batched(u32::MAX)
+    {
+        // The entities of a batch have the same components.
+        let mut batch = batch.peekable();
+        let waits = batch
+            .peek()
+            .is_some_and(|&(e, _)| world.satisfies::<&AwaitsPlacement>(e));
+        // The tree of a document has no marked control.
+        if waits && dom.is_connected(radio) {
+            continue;
+        }
+        let members = batch.filter(|&(e, fcs)| {
+            e != radio && fcs.kind == FormControlKind::Radio && fcs.name == *name && wanted(fcs)
+        });
+        candidates.extend(members.map(|(e, _)| e));
     }
     if candidates.is_empty() {
         return candidates;
