@@ -6,8 +6,8 @@
 //! `natives_generator`).  `value.rs` re-exports everything here so
 //! external `vm::value::X` paths continue to work.
 
-use super::frame::CallFrame;
-use super::value::{JsValue, ObjectId, ThrowScript, UpvalueId};
+pub use super::stack::{GeneratorState, SuspendedFrame};
+use super::value::{JsValue, ObjectId, ThrowScript};
 
 /// `[[GeneratorState]]` internal slot.  Tracks where in its lifecycle the
 /// generator is, so `.next()` can reject invalid re-entry (running into
@@ -29,19 +29,6 @@ pub enum GeneratorStatus {
     Completed,
 }
 
-/// Runtime state of a Generator object.  The inactive-phase frame state
-/// (when `status != Running`) lives in `suspended`.
-///
-/// Async functions share this type: they're generators whose yielded
-/// values are awaited Promises and whose completion settles an outer
-/// wrapper Promise.  `wrapper` is `Some(promise_id)` for async
-/// coroutines and `None` for user-visible generators.
-pub struct GeneratorState {
-    pub status: GeneratorStatus,
-    pub suspended: Option<SuspendedFrame>,
-    pub wrapper: Option<ObjectId>,
-}
-
 /// ECMA-262 §6.2.4. A resumption passed to a generator, or the completion
 /// saved by an active finally (§14.15.3). Normal entry to finally uses
 /// undefined here; script completion values are tracked independently.
@@ -56,23 +43,6 @@ pub enum FrameCompletion {
 
 #[cfg(target_pointer_width = "64")]
 const _: () = assert!(size_of::<FrameCompletion>() == 24);
-
-/// Saved state of a generator's call frame while the generator is paused.
-///
-/// `frame` is the original [`CallFrame`] moved out of `VmInner::frames`;
-/// on resume it goes back, after rebasing `base`, `cleanup_base`, handler
-/// stack depths, and any open upvalues pointing at this frame (stored in
-/// `upvalue_slots`).  `stack_slice` is the portion of `VmInner::stack`
-/// from `frame.base` up to `yield`'s pop point.
-pub struct SuspendedFrame {
-    pub frame: CallFrame,
-    pub stack_slice: Vec<JsValue>,
-    /// `(upvalue id, local slot)` pairs for every open upvalue that was
-    /// referring to this frame's locals when the yield ran.  On save the
-    /// upvalue is temporarily `Closed(value)`; on resume we write the
-    /// closed value back into the stack slot and reopen.
-    pub upvalue_slots: Vec<(UpvalueId, u16)>,
-}
 
 /// Shared VM state for the Promise combinators
 /// (ECMA-262 §27.5.4). `values` doubles

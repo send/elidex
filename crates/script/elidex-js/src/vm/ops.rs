@@ -8,12 +8,12 @@ use super::coerce_ops::{
     abstract_relational, op_bitwise, op_numeric_binary, to_numeric_operands, BitwiseOp,
     NumericBinaryOp, NumericOperands,
 };
-use super::frame::{HandlerEntry, Upvalue, UpvalueState};
+use super::frame::{Upvalue, UpvalueState};
 use super::property_lookup::PropertyResult;
 use super::script_table::ScriptId;
 use super::value::{
-    ErrorClass, FrameCompletion, FuncId, JsValue, ObjectKind, PropertyKey, PropertyValue,
-    ThrowScript, UpvalueId, VmError, VmErrorKind,
+    ErrorClass, FuncId, JsValue, ObjectKind, PropertyKey, PropertyValue, ThrowScript, UpvalueId,
+    VmError, VmErrorKind,
 };
 use super::VmInner;
 use crate::bytecode::compiled::Constant;
@@ -409,68 +409,6 @@ impl VmInner {
         }
     }
 
-    /// Try to handle an exception by finding a handler in the current or parent frames.
-    /// Returns `true` if a handler was found and ip was redirected, `false` if unhandled.
-    /// `script` is the script of the exception: it is read before this removes
-    /// the frame that the exception was thrown in.
-    pub(crate) fn handle_exception(
-        &mut self,
-        thrown_value: JsValue,
-        script: Option<ScriptId>,
-        entry_frame_depth: usize,
-    ) -> bool {
-        // Search from the current frame outward.
-        loop {
-            if self.frames.is_empty() {
-                return false;
-            }
-            let frame_idx = self.frames.len() - 1;
-
-            if self.route_abrupt(FrameCompletion::Throw(thrown_value, script.into())) {
-                return true;
-            }
-
-            // No handler in this frame — pop it and try the parent.
-            if frame_idx <= entry_frame_depth {
-                return false;
-            }
-            let frame = self.frames.pop().unwrap();
-            self.close_upvalues(frame.open_upvalue_ids());
-            self.stack.truncate(frame.cleanup_base);
-        }
-    }
-
-    /// ECMA-262 §14.15.3. Leaving an active finally abruptly supersedes
-    /// its completion. A catch nested *inside* it stops unwinding earlier.
-    pub(super) fn route_abrupt(&mut self, completion: FrameCompletion) -> bool {
-        let frame = self.frames.last_mut().expect("active frame");
-        while let Some(entry) = frame.exception_handlers.pop() {
-            let HandlerEntry::Protected {
-                catch_ip,
-                finally_ip,
-                stack_depth,
-            } = entry
-            else {
-                continue;
-            };
-            if let (FrameCompletion::Throw(value, script), Some(ip)) = (completion, catch_ip) {
-                self.current_exception = (value, script);
-                self.stack.truncate(stack_depth);
-                frame.ip = ip as usize;
-                return true;
-            }
-            if let Some(ip) = finally_ip {
-                self.stack.truncate(stack_depth);
-                frame
-                    .exception_handlers
-                    .push(HandlerEntry::Finally(completion));
-                frame.ip = ip as usize;
-                return true;
-            }
-        }
-        false
-    }
-
     /// Take the exception that branched to the `catch` target being entered.
     /// The register is left empty, so it roots no value after that.
     pub(super) fn take_exception(&mut self) -> (JsValue, ThrowScript) {
@@ -478,109 +416,6 @@ impl VmInner {
             &mut self.current_exception,
             (JsValue::Undefined, ThrowScript::UNSET),
         )
-    }
-
-    pub(crate) fn pop_frame(&mut self) {
-        if let Some(frame) = self.frames.pop() {
-            self.close_upvalues(frame.open_upvalue_ids());
-            self.stack.truncate(frame.cleanup_base);
-        }
-    }
-
-    /// Unwind the VM to a saved depth, `frames_len` frames and
-    /// `stack_len` stack slots: pop every frame above `frames_len`, top
-    /// down, closing its upvalues while the stack slots they read still
-    /// exist, then truncate the stack.  Top down, so a closure escaped
-    /// from frame N that captures frame N-1's local still observes the
-    /// snapshot taken at frame N-1's close.  Closing after the truncate would
-    /// read past the end (an `Open { frame_base, slot }` indexes the
-    /// stack absolutely).  Every unwind to a saved depth uses it:
-    /// `with_call_mode`'s exit and the panic branch of the GC-root guards
-    /// `VmStackScope` / `VmTempRoot`
-    /// (`#11-vm-stack-guard-panic-unwind-order`).  The per-frame pops
-    /// (`pop_frame` and the dispatcher's throw cleanup, which repeats its
-    /// three steps inline) keep the same close-before-truncate order frame
-    /// by frame.
-    pub(crate) fn unwind_to(&mut self, frames_len: usize, stack_len: usize) {
-        while self.frames.len() > frames_len {
-            let frame = self
-                .frames
-                .pop()
-                .expect("frames.len() > frames_len per loop guard");
-            self.close_upvalues(frame.open_upvalue_ids());
-        }
-        self.stack.truncate(stack_len);
-    }
-
-    /// Close each `Open` upvalue in `upvalue_ids` with its stack slot's
-    /// current value.
-    ///
-    /// Never panics while a panic is unwinding: the `VmStackScope` /
-    /// `VmTempRoot` panic branch calls it (through [`Self::unwind_to`])
-    /// from `Drop`, where a second panic aborts the process.  An unknown
-    /// upvalue or a slot past the end of the stack is a corrupted frame:
-    /// outside unwinding it panics (in every build), and while unwinding
-    /// the upvalue is skipped or closed with `undefined` rather than left
-    /// `Open` past the end.
-    pub(crate) fn close_upvalues(
-        &mut self,
-        upvalue_ids: impl IntoIterator<Item = super::value::UpvalueId>,
-    ) {
-        for uv_id in upvalue_ids {
-            let Some(upvalue) = self.upvalues.get(uv_id.0 as usize) else {
-                assert!(
-                    std::thread::panicking(),
-                    "close_upvalues: unknown {uv_id:?}"
-                );
-                continue;
-            };
-            if let UpvalueState::Open { frame_base, slot } = upvalue.state {
-                let idx = frame_base + slot as usize;
-                assert!(
-                    idx < self.stack.len() || std::thread::panicking(),
-                    "close_upvalues: slot {idx} past the stack end {}",
-                    self.stack.len(),
-                );
-                let val = self.stack.get(idx).copied().unwrap_or(JsValue::Undefined);
-                self.upvalues[uv_id.0 as usize].state = UpvalueState::Closed(val);
-            }
-        }
-    }
-
-    /// Detach the cell that the closures over local `slot` of frame
-    /// `frame_idx` share, if there is one.  It leaves the slot and is closed
-    /// with the current value, so only those closures hold it, and the next
-    /// capture of the slot makes a new one.
-    pub(crate) fn close_local(&mut self, frame_idx: usize, slot: usize) {
-        let frame = &mut self.frames[frame_idx];
-        let Some(id) = frame.shared_upvalues.get_mut(slot).and_then(Option::take) else {
-            return;
-        };
-        self.close_upvalues([id]);
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Upvalue read/write
-// ---------------------------------------------------------------------------
-
-impl VmInner {
-    pub(crate) fn read_upvalue(&self, uv_id: super::value::UpvalueId) -> JsValue {
-        match self.upvalues[uv_id.0 as usize].state {
-            UpvalueState::Open { frame_base, slot } => self.stack[frame_base + slot as usize],
-            UpvalueState::Closed(val) => val,
-        }
-    }
-
-    pub(crate) fn write_upvalue(&mut self, uv_id: super::value::UpvalueId, val: JsValue) {
-        match self.upvalues[uv_id.0 as usize].state {
-            UpvalueState::Open { frame_base, slot } => {
-                self.stack[frame_base + slot as usize] = val;
-            }
-            UpvalueState::Closed(ref mut v) => {
-                *v = val;
-            }
-        }
     }
 }
 

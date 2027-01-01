@@ -97,6 +97,7 @@ pub(crate) mod resource_limit;
 mod script_table;
 pub(crate) mod shape;
 mod shape_ops;
+mod stack;
 mod string_replace;
 #[cfg(feature = "engine")]
 pub mod sw_thread;
