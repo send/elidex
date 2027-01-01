@@ -259,12 +259,14 @@ impl EcsDom {
 
     /// Returns the next sibling of `entity`, or `None` if it is the last sibling or does not exist.
     #[must_use]
+    #[inline]
     pub fn get_next_sibling(&self, entity: Entity) -> Option<Entity> {
         self.read_rel(entity, TreeRelation::next_sibling)
     }
 
     /// Returns the previous sibling of `entity`, or `None` if it is the first sibling or does not exist.
     #[must_use]
+    #[inline]
     pub fn get_prev_sibling(&self, entity: Entity) -> Option<Entity> {
         #[cfg(test)]
         SIBLING_VISITS.with(|n| n.set(n.get() + 1));
@@ -417,6 +419,7 @@ impl EcsDom {
 
     /// Return the next sibling of `entity` that is an element.
     #[must_use]
+    #[inline]
     pub fn next_element_sibling(&self, entity: Entity) -> Option<Entity> {
         let mut current = self.get_next_sibling(entity);
         while let Some(sib) = current {
@@ -430,6 +433,7 @@ impl EcsDom {
 
     /// Return the previous sibling of `entity` that is an element.
     #[must_use]
+    #[inline]
     pub fn prev_element_sibling(&self, entity: Entity) -> Option<Entity> {
         let mut current = self.get_prev_sibling(entity);
         while let Some(sib) = current {

@@ -29,6 +29,7 @@ fn matches_tag(dom: &EcsDom, entity: Entity, tag: &super::types::SelectorName) -
 }
 
 /// Recursive right-to-left selector matching.
+#[inline]
 pub(super) fn match_components(
     components: &[SelectorComponent],
     entity: Entity,

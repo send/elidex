@@ -329,7 +329,9 @@ impl Mode<'_, '_> {
         if matches!(self, Self::Direct | Self::Ancestor) {
             return Some(direct());
         }
-        if !dom.is_element(node) {
+        // Stream positions come from the element-only sibling iterator.
+        // Probe mode can start at an arbitrary subject.
+        if matches!(self, Self::Probe) && !dom.is_element(node) {
             return Some(false);
         }
         if matches!(

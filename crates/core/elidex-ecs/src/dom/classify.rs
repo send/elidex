@@ -140,22 +140,22 @@ impl<'a> ExpandedNameRef<'a> {
     }
 
     /// Selectors 4 §13.4. The element sibling iterator already checked
-    /// the node kind. Compare spelling before looking up the namespace.
+    /// the node kind. Different namespaces need no spelling comparison.
     #[must_use]
     #[inline]
     pub fn matches_element_sibling(self, dom: &EcsDom, sibling: Entity) -> bool {
         let Ok(node) = dom.world.entity(sibling) else {
             return false;
         };
-        node.get::<&crate::TagType>().is_some_and(|tag| {
-            self.local.as_scalar() == Some(tag.0.as_str())
-                && match self.namespace {
-                    NamespaceRef::Known(ns) => ns == stored_namespace(node),
-                    NamespaceRef::Other(uri) => {
-                        uri.is_some_and(|s| s == stored_namespace(node).uri())
-                    }
-                }
-        })
+        let ns = stored_namespace(node);
+        let same_namespace = match self.namespace {
+            NamespaceRef::Known(expected) => ns == expected,
+            NamespaceRef::Other(uri) => uri.is_some_and(|s| s == ns.uri()),
+        };
+        same_namespace
+            && node
+                .get::<&crate::TagType>()
+                .is_some_and(|tag| self.local.as_scalar() == Some(tag.0.as_str()))
     }
 }
 
@@ -185,13 +185,15 @@ impl EcsDom {
         entity: Entity,
         read: impl FnOnce(ExpandedNameRef<'_>) -> R,
     ) -> Option<R> {
-        let tag = self.world.get::<&crate::TagType>(entity).ok()?;
-        self.is_element(entity).then(|| {
-            read(ExpandedNameRef {
-                namespace: NamespaceRef::Known(self.namespace_of(entity)),
-                local: NameUnits::Scalar(&tag.0),
-            })
-        })
+        let node = self.world.entity(entity).ok()?;
+        let tag = node.get::<&crate::TagType>()?;
+        if *node.get::<&NodeKind>()? != NodeKind::Element {
+            return None;
+        }
+        Some(read(ExpandedNameRef {
+            namespace: NamespaceRef::Known(stored_namespace(node)),
+            local: NameUnits::Scalar(&tag.0),
+        }))
     }
 
     /// Classify a scalar parser name in a known namespace. Other names
@@ -238,7 +240,10 @@ impl EcsDom {
         let Ok(node) = self.world.entity(entity) else {
             return false;
         };
-        let matches_local = node.get::<&crate::TagType>().is_some_and(|component| {
+        let Some(component) = node.get::<&crate::TagType>() else {
+            return false;
+        };
+        let matches_local = {
             let tag = component.0.as_str();
             match query {
                 ElementNameQuery::Html(local)
@@ -247,7 +252,7 @@ impl EcsDom {
                 | ElementNameQuery::Local(local) => tag == local,
                 ElementNameQuery::Expanded(_, local) => local == tag,
             }
-        });
+        };
         matches_local
             && node
                 .get::<&NodeKind>()
