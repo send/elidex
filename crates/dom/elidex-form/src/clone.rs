@@ -274,6 +274,27 @@ mod tests {
         assert!(dom.world().get::<&ClonedFrom>(dst_input).is_err());
     }
 
+    /// The insertion into the clone placed the control; the copy changes its value only.
+    #[test]
+    fn a_clone_that_has_a_state_keeps_its_place() {
+        let mut dom = EcsDom::new();
+        let source = control(&mut dom, "input", &[("value", "v")]);
+        let clone = cloned_from(&mut dom, source, "input", &[("value", "v")]);
+        assert!(create_form_control_state(&mut dom, clone));
+        for (entity, value, disabled) in [(source, "typed", false), (clone, "v", true)] {
+            let mut state = dom
+                .world_mut()
+                .get::<&mut FormControlState>(entity)
+                .unwrap();
+            state.value = value.into();
+            state.disabled = disabled;
+        }
+        apply_clone_form_state(&mut dom, clone, CloneScope::Subtree);
+        let state = dom.world().get::<&FormControlState>(clone).unwrap();
+        assert_eq!(state.value, "typed");
+        assert!(state.disabled);
+    }
+
     #[test]
     fn input_value_and_dirty_flag_copied() {
         let mut dom = EcsDom::new();

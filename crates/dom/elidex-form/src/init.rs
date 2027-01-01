@@ -344,6 +344,23 @@ mod tests {
         assert!(!awaits(&dom, controls[1]));
     }
 
+    /// A disabled `fieldset` around the place disables the control for a click, too.
+    #[test]
+    fn the_place_decides_the_disabled_state() {
+        let mut dom = EcsDom::new();
+        let (template, controls) = contents_with(&mut dom, &[&[], &[]]);
+        create_states_in_template_contents(&mut dom, template);
+        let mut attrs = Attributes::default();
+        attrs.set("disabled", "");
+        let fieldset = dom.create_element_ownerless_fixture("fieldset", attrs);
+        assert!(dom.append_child(fieldset, controls[0]));
+        for (control, disabled) in controls.into_iter().zip([true, false]) {
+            place_control(&mut dom, control);
+            let state = dom.world().get::<&FormControlState>(control).unwrap();
+            assert_eq!(state.disabled, disabled);
+        }
+    }
+
     #[test]
     fn a_control_of_template_contents_that_has_a_state_keeps_it() {
         let mut dom = EcsDom::new();

@@ -33,3 +33,27 @@ impl CreationFlags {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_flag_needs_an_element_that_has_the_attribute() {
+        let mut attrs = Attributes::default();
+        for name in ["disabled", "readonly", "required"] {
+            attrs.set(name, "");
+        }
+        for (tag, expected) in [
+            ("input", [true, true, true]),
+            ("textarea", [true, true, true]),
+            ("select", [true, false, true]),
+            ("button", [true, false, false]),
+            ("output", [false, false, false]),
+        ] {
+            let flags = CreationFlags::of_element(tag, &attrs);
+            let flags = [flags.disabled, flags.readonly, flags.required];
+            assert_eq!(flags, expected, "{tag}");
+        }
+    }
+}
