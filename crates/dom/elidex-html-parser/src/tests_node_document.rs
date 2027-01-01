@@ -51,7 +51,7 @@ fn all_nodes(dom: &EcsDom, document: Entity) -> Vec<Entity> {
 }
 
 fn tag_of(dom: &EcsDom, n: Entity) -> Option<String> {
-    dom.with_element_name(n, |_, local| local.to_owned())
+    dom.classify_known_element(n, |_, local| local.to_owned())
 }
 
 /// The nodes of `parsed` not stamped with their expected document (`D`, or

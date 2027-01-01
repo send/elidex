@@ -308,10 +308,8 @@ fn form_element_state(entity: Entity, dom: &EcsDom) -> Option<ElementState> {
 /// Filter by the element names listed for `:required` and `:optional` in HTML §4.16.3.
 /// For inputs, the spec also considers whether the required attribute applies.
 fn is_requirable_element(entity: Entity, dom: &EcsDom) -> bool {
-    dom.with_element_name(entity, |ns, tag| {
-        ns == elidex_ecs::Namespace::Html && matches!(tag, "input" | "select" | "textarea")
-    })
-    .unwrap_or(false)
+    dom.html_name_among(entity, &["input", "select", "textarea"])
+        .is_some()
 }
 
 /// Selectors 4 §13.2 uses document white space for `:empty`. CSS Text 3 §§4–4.1
@@ -586,30 +584,19 @@ fn match_attr(
 
 /// Check if an entity is a form element that can be disabled/enabled.
 fn is_form_element(entity: Entity, dom: &EcsDom) -> bool {
-    dom.with_element_name(entity, |ns, tag| {
-        ns == elidex_ecs::Namespace::Html
-            && matches!(
-                tag,
-                "input"
-                    | "button"
-                    | "textarea"
-                    | "select"
-                    | "fieldset"
-                    | "progress"
-                    | "meter"
-                    | "output"
-            )
-    })
-    .unwrap_or(false)
+    dom.html_name_among(
+        entity,
+        &[
+            "input", "button", "textarea", "select", "fieldset", "progress", "meter", "output",
+        ],
+    )
+    .is_some()
 }
 
 /// Element types currently checked for enabled and disabled state by this matcher.
 fn is_disableable_element(entity: Entity, dom: &EcsDom) -> bool {
-    dom.with_element_name(entity, |ns, tag| {
-        ns == elidex_ecs::Namespace::Html
-            && matches!(tag, "input" | "button" | "textarea" | "select")
-    })
-    .unwrap_or(false)
+    dom.html_name_among(entity, &["input", "button", "textarea", "select"])
+        .is_some()
 }
 
 /// A condition on the subject itself that [`match_simple`] tests by equality.
@@ -666,7 +653,7 @@ pub(crate) fn visit_keys(
     mut visit: impl FnMut(Key<'_>),
 ) {
     if kinds.types {
-        dom.with_element_name(entity, |_, tag| {
+        dom.with_selector_index_name(entity, |tag| {
             let folded = super::types::folded(tag);
             visit(Key::Type(folded.as_deref().unwrap_or(tag)));
         });

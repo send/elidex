@@ -349,7 +349,7 @@ mod tests {
     fn serialize_subtree(dom: &EcsDom, entity: Entity, out: &mut String) {
         use std::fmt::Write as _;
         if dom
-            .with_element_name(entity, |_, local| {
+            .classify_known_element(entity, |_, local| {
                 out.push('<');
                 out.push_str(local);
             })

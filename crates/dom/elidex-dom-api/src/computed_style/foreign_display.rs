@@ -35,7 +35,7 @@ fn check(dom: &mut EcsDom, node: Entity, expected: &str) {
         display(dom, node),
         JsValue::String(expected.into()),
         "{:?}",
-        dom.with_element_name(node, |_, name| name.to_owned())
+        dom.classify_known_element(node, |_, name| name.to_owned())
     );
 }
 

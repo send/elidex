@@ -105,7 +105,7 @@ fn walk_dom(
     // HTML-AAM implicit roles and levels apply to HTML names. SVG links
     // retain their href handling. Explicit ARIA roles apply in all namespaces.
     let (role, level) = dom
-        .with_element_name(entity, |ns, tag| {
+        .classify_known_element(entity, |ns, tag| {
             let native = match (ns, tag) {
                 (elidex_ecs::Namespace::Html, _) | (elidex_ecs::Namespace::Svg, "a") => tag,
                 _ => "",
@@ -245,7 +245,7 @@ fn is_sectioning_content_descendant(dom: &EcsDom, entity: Entity) -> bool {
             continue;
         }
         if dom
-            .with_element_name(p, |ns, tag| {
+            .classify_known_element(p, |ns, tag| {
                 ns == elidex_ecs::Namespace::Html
                     && matches!(tag, "article" | "aside" | "main" | "nav" | "section")
             })

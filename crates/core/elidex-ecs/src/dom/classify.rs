@@ -53,7 +53,7 @@ pub struct ElementNameCounts(
 impl ElementNameCounts {
     /// Record one occurrence and return its one-based position.
     pub fn advance(&mut self, dom: &EcsDom, node: Entity) -> Option<usize> {
-        dom.with_element_name(node, |ns, local| {
+        dom.classify_known_element(node, |ns, local| {
             let names = self.0.entry(ns).or_default();
             if let Some(n) = names.get_mut(local) {
                 *n += 1;
@@ -68,42 +68,156 @@ impl ElementNameCounts {
     /// Look up the number seen without inserting a key.
     #[must_use]
     pub fn count(&self, dom: &EcsDom, node: Entity) -> Option<usize> {
-        dom.with_element_name(node, |ns, local| self.0.get(&ns)?.get(local).copied())
+        dom.classify_known_element(node, |ns, local| self.0.get(&ns)?.get(local).copied())
             .flatten()
     }
 }
 
+/// Borrowed spelling for DOM output. A parser string needs no transcoding
+/// until the consumer actually emits UTF-16.
+#[derive(Clone, Copy, Debug)]
+pub enum NameUnits<'a> {
+    /// Scalar spelling.
+    Scalar(&'a str),
+    /// DOM spelling, including possible unpaired surrogates.
+    Dom(&'a DomString),
+}
+
+impl<'a> NameUnits<'a> {
+    /// Only scalar names can match a parser keyword.
+    #[must_use]
+    pub fn as_scalar(self) -> Option<&'a str> {
+        match self {
+            Self::Scalar(s) => Some(s),
+            Self::Dom(s) => s.as_scalar(),
+        }
+    }
+
+    /// Append the exact code units without a temporary string.
+    pub fn append_to(self, out: &mut Vec<u16>) {
+        match self {
+            Self::Scalar(s) => out.extend(s.encode_utf16()),
+            Self::Dom(s) => out.extend(s.units()),
+        }
+    }
+}
+
+/// Namespace category and exact URI for a borrowed name.
+#[derive(Clone, Copy, Debug)]
+pub enum NamespaceRef<'a> {
+    /// One of the HTML parser's namespaces.
+    Known(Namespace),
+    /// An arbitrary URI or the null namespace.
+    Other(Option<&'a DomString>),
+}
+
+/// DOM §4.9. Prefixes play no part in element type comparisons.
+#[derive(Clone, Copy, Debug)]
+pub struct ExpandedNameRef<'a> {
+    /// Namespace of the element.
+    pub namespace: NamespaceRef<'a>,
+    /// Local name, with original case.
+    pub local: NameUnits<'a>,
+}
+
+impl<'a> ExpandedNameRef<'a> {
+    /// The null namespace has no URI.
+    #[must_use]
+    pub fn uri(self) -> Option<NameUnits<'a>> {
+        match self.namespace {
+            NamespaceRef::Known(ns) => Some(NameUnits::Scalar(ns.uri())),
+            NamespaceRef::Other(uri) => uri.map(NameUnits::Dom),
+        }
+    }
+
+    /// HTML-only serialization and classification keywords.
+    #[must_use]
+    pub fn html_local(self) -> Option<&'a str> {
+        match self.namespace {
+            NamespaceRef::Known(Namespace::Html) => self.local.as_scalar(),
+            _ => None,
+        }
+    }
+
+    /// Selectors 4 §13.4. The element sibling iterator already checked
+    /// the node kind. Compare spelling before looking up the namespace.
+    #[must_use]
+    #[inline]
+    pub fn matches_element_sibling(self, dom: &EcsDom, sibling: Entity) -> bool {
+        dom.world.get::<&crate::TagType>(sibling).is_ok_and(|tag| {
+            self.local.as_scalar() == Some(tag.0.as_str())
+                && match self.namespace {
+                    NamespaceRef::Known(ns) => ns == dom.namespace_of(sibling),
+                    NamespaceRef::Other(uri) => {
+                        uri.is_some_and(|s| s == dom.namespace_of(sibling).uri())
+                    }
+                }
+        })
+    }
+
+    fn node_name(self) -> DomString {
+        let html = matches!(self.namespace, NamespaceRef::Known(Namespace::Html));
+        match self.local {
+            NameUnits::Scalar(s) if html => s.to_ascii_uppercase().into(),
+            NameUnits::Scalar(s) => s.into(),
+            NameUnits::Dom(s) if html => DomString::from_units(
+                s.units()
+                    .map(|u| if (97..=122).contains(&u) { u - 32 } else { u })
+                    .collect(),
+            ),
+            NameUnits::Dom(s) => s.clone(),
+        }
+    }
+}
+
 impl EcsDom {
-    /// Borrow the namespace and exact local spelling together for the duration
-    /// of a classification or serialization. The component borrow cannot escape.
-    pub fn with_element_name<R>(
+    /// Borrow the exact name for serialization or type comparison.
+    pub fn with_expanded_name<R>(
+        &self,
+        entity: Entity,
+        read: impl FnOnce(ExpandedNameRef<'_>) -> R,
+    ) -> Option<R> {
+        let tag = self.world.get::<&crate::TagType>(entity).ok()?;
+        self.is_element(entity).then(|| {
+            read(ExpandedNameRef {
+                namespace: NamespaceRef::Known(self.namespace_of(entity)),
+                local: NameUnits::Scalar(&tag.0),
+            })
+        })
+    }
+
+    /// Classify a scalar parser name in a known namespace. Other names
+    /// have no such classification. Use with_expanded_name for output.
+    pub fn classify_known_element<R>(
         &self,
         entity: Entity,
         read: impl FnOnce(Namespace, &str) -> R,
     ) -> Option<R> {
-        let tag = self.world.get::<&crate::TagType>(entity).ok()?;
-        self.is_element(entity)
-            .then(|| read(self.namespace_of(entity), &tag.0))
+        self.with_expanded_name(entity, |name| match name.namespace {
+            NamespaceRef::Known(ns) => name.local.as_scalar().map(|local| read(ns, local)),
+            NamespaceRef::Other(_) => None,
+        })
+        .flatten()
+    }
+
+    /// Candidate lookup only. The selector matcher checks actual membership.
+    pub fn with_selector_index_name(&self, entity: Entity, visit: impl FnOnce(&str)) {
+        if let Ok(tag) = self.world.get::<&crate::TagType>(entity) {
+            visit(&tag.0);
+        }
     }
 
     /// DOM §§4.4 and 4.9. HTML documents uppercase only HTML element names.
     #[must_use]
-    pub fn element_node_name(&self, node: Entity) -> Option<String> {
-        self.with_element_name(node, |ns, name| {
-            if ns == Namespace::Html {
-                name.to_ascii_uppercase()
-            } else {
-                name.to_owned()
-            }
-        })
+    pub fn element_node_name(&self, node: Entity) -> Option<DomString> {
+        self.with_expanded_name(node, |name| name.node_name())
     }
 
-    /// Compare element types by expanded name, ignoring prefixes (Selectors §14.4).
+    /// Compare element types by expanded name (Selectors 4 §13.4).
     #[must_use]
     pub fn same_expanded_name(&self, a: Entity, b: Entity) -> bool {
-        self.with_element_name(a, |ns, local| {
-            self.matches_element_name(b, ElementNameQuery::Local(local))
-                && self.namespace_of(b) == ns
+        self.with_expanded_name(a, |name| {
+            self.is_element(b) && name.matches_element_sibling(self, b)
         }) == Some(true)
     }
 
@@ -264,5 +378,36 @@ impl EcsDom {
     #[must_use]
     pub fn is_html_namespace(&self, entity: Entity) -> bool {
         self.is_element(entity) && self.namespace_of(entity) == Namespace::Html
+    }
+}
+
+#[cfg(test)]
+mod projection_tests {
+    use super::{DomString, ExpandedNameRef, NameUnits, Namespace, NamespaceRef};
+
+    #[test]
+    fn exact_output_keeps_unpaired_units_and_null_namespace_distinct() {
+        let uri = DomString::from_units(vec![0xd800]);
+        let local = DomString::from_units(vec![97, 0xdc00]);
+        let name = ExpandedNameRef {
+            namespace: NamespaceRef::Other(Some(&uri)),
+            local: NameUnits::Dom(&local),
+        };
+        let mut out = Vec::new();
+        name.uri().unwrap().append_to(&mut out);
+        name.local.append_to(&mut out);
+        assert_eq!(out, [0xd800, 97, 0xdc00]);
+        assert_eq!(name.node_name(), local);
+        assert!(ExpandedNameRef {
+            namespace: NamespaceRef::Other(None),
+            ..name
+        }
+        .uri()
+        .is_none());
+        let html = ExpandedNameRef {
+            namespace: NamespaceRef::Known(Namespace::Html),
+            ..name
+        };
+        assert_eq!(html.node_name(), DomString::from_units(vec![65, 0xdc00]));
     }
 }

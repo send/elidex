@@ -133,7 +133,7 @@ fn parse_html_fragment_checked<'a>(
     // `TagType` falls back to "div" (HTML §13.4 "Any other element" generic
     // context, the safe default).
     let local = dom
-        .with_element_name(context, |_, local| local.to_owned())
+        .classify_known_element(context, |_, local| local.to_owned())
         .unwrap_or_else(|| "div".to_owned());
     let context_ns = match dom.namespace_of(context) {
         elidex_ecs::Namespace::Svg => ns!(svg),

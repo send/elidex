@@ -89,8 +89,7 @@ pub fn find_table_section_insert_position(
 /// `delete_*` (avoids the inlined-walk drift the review flagged).
 #[must_use]
 pub fn first_section_child(table: Entity, dom: &EcsDom, tag: &str) -> Option<Entity> {
-    dom.children_iter(table)
-        .find(|c| dom.matches_element_name(*c, ElementNameQuery::Html(tag)))
+    dom.first_child_with_tag(table, tag)
 }
 
 /// HTML §4.9.1 *create a table element* (`#create-a-table-element`): "the

@@ -695,7 +695,7 @@ mod tests {
             fn dispatch(&mut self, event: &MutationEvent<'_>, dom: &mut EcsDom) {
                 if let MutationEvent::Insert { node, .. } = *event {
                     let tag = dom
-                        .with_element_name(node, |_, name| name.to_owned())
+                        .classify_known_element(node, |_, name| name.to_owned())
                         .unwrap_or_default();
                     self.0.lock().unwrap().push(tag);
                 }

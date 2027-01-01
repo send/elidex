@@ -328,7 +328,7 @@ impl<'d> TreeBuilder<'d> {
         let scripting = self.state.scripting;
         let state = self
             .dom
-            .with_element_name(context, |_, tag| match tag {
+            .classify_known_element(context, |_, tag| match tag {
                 "title" | "textarea" => State::Rcdata,
                 "style" | "xmp" | "iframe" | "noembed" | "noframes" => State::Rawtext,
                 "noscript" if scripting => State::Rawtext,

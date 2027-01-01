@@ -440,40 +440,6 @@ impl EcsDom {
             .find(|&child| self.matches_element_name(child, crate::ElementNameQuery::Html(tag)))
     }
 
-    /// Check if the entity's tag matches `tag`.
-    ///
-    /// Returns `false` for text nodes and entities without a `TagType` component.
-    #[must_use]
-    pub fn has_tag(&self, entity: Entity, tag: &str) -> bool {
-        self.world.get::<&TagType>(entity).is_ok_and(|t| t.0 == tag)
-    }
-
-    /// Borrow the tag name of `entity` and project through `f`.
-    ///
-    /// `f` is called with `Some(tag)` for elements carrying a
-    /// `TagType` component, and `None` for every other case —
-    /// non-element nodes (text / comment / document / window) AND
-    /// any `World::get::<&TagType>` failure (entity destroyed,
-    /// borrow conflict).  Callers cannot distinguish these cases
-    /// from `None`.  Zero-allocation sibling of
-    /// [`Self::get_tag_name`].
-    ///
-    /// The closure parameter is `for<'b> FnOnce(Option<&'b str>) -> R`
-    /// so the borrowed `&str` cannot escape `f`'s scope: `hecs::World`
-    /// supports interior-mutable borrows via `&World`, so leaking the
-    /// `&str` past the internal `Ref<'_, TagType>` guard could allow a
-    /// later `&mut TagType` borrow to alias it.
-    pub fn with_tag_name<R>(
-        &self,
-        entity: Entity,
-        f: impl for<'b> FnOnce(Option<&'b str>) -> R,
-    ) -> R {
-        match self.world.get::<&TagType>(entity) {
-            Ok(tag) => f(Some(&tag.0)),
-            Err(_) => f(None),
-        }
-    }
-
     /// Collect every direct tree child in order (WHATWG DOM §1.1 Trees).
     /// Skip internal shadow roots. On a corrupt sibling cycle, return each
     /// child once, stopping the list before the first repeat. The allocation-free

@@ -27,7 +27,7 @@ impl TreeBuilder<'_> {
         while let Some(node) = self.state.current_node() {
             let should_pop = self
                 .dom
-                .with_element_name(node, |ns, name| {
+                .classify_known_element(node, |ns, name| {
                     ns == elidex_ecs::Namespace::Html
                         && name != exclude
                         && IMPLIED_END_TAGS.contains(&name)

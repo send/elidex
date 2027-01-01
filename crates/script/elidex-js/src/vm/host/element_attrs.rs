@@ -42,7 +42,7 @@ pub(super) fn native_element_get_tag_name(
     let upper = ctx.host().dom().element_node_name(entity);
     match upper {
         Some(s) => {
-            let sid = ctx.vm.strings.intern(&s);
+            let sid = ctx.vm.strings.intern_dom(&s);
             Ok(JsValue::String(sid))
         }
         None => Ok(JsValue::String(ctx.vm.well_known.empty)),

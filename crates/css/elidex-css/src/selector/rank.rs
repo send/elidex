@@ -329,7 +329,7 @@ impl Mode<'_, '_> {
         if matches!(self, Self::Direct | Self::Ancestor) {
             return Some(direct());
         }
-        if dom.with_element_name(node, |_, _| ()).is_none() {
+        if !dom.is_element(node) {
             return Some(false);
         }
         if matches!(

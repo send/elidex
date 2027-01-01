@@ -329,7 +329,7 @@ impl TreeBuilder<'_> {
     /// Whether `entity` is in the "special" category (§13.2.4.2).
     pub(super) fn is_special(&self, entity: Entity) -> bool {
         self.dom
-            .with_element_name(entity, parse_state::is_special_tag)
+            .classify_known_element(entity, parse_state::is_special_tag)
             .unwrap_or(false)
     }
 
@@ -371,11 +371,7 @@ impl TreeBuilder<'_> {
 
     /// Whether `entity` is an HTML element whose tag name is one of `tags`.
     pub(super) fn entity_is_any_html(&self, entity: Entity, tags: &[&str]) -> bool {
-        self.dom
-            .with_element_name(entity, |ns, name| {
-                ns == elidex_ecs::Namespace::Html && tags.contains(&name)
-            })
-            .unwrap_or(false)
+        self.dom.html_name_among(entity, tags).is_some()
     }
 
     /// Whether the current node is an HTML element with tag name `tag`.

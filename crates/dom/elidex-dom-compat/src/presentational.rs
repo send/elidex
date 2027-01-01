@@ -43,7 +43,7 @@ const FONT_SIZE_KEYWORDS: [&str; 7] = [
 /// for non-element or attribute-less entities are allocation-free.
 #[must_use]
 pub fn get_presentational_hints(entity: Entity, dom: &EcsDom) -> Vec<Declaration> {
-    dom.with_element_name(entity, |ns, tag| {
+    dom.classify_known_element(entity, |ns, tag| {
         if ns == elidex_ecs::Namespace::Html {
             html_hints(entity, dom, tag)
         } else {

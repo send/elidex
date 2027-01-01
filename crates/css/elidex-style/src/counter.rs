@@ -387,15 +387,7 @@ pub fn apply_implicit_list_counters_from_dom(
     entity: elidex_ecs::Entity,
     style: &mut ComputedStyle,
 ) {
-    let Some(tag) = dom
-        .with_element_name(entity, |ns, local| match (ns, local) {
-            (elidex_ecs::Namespace::Html, "ol") => Some("ol"),
-            (elidex_ecs::Namespace::Html, "ul") => Some("ul"),
-            (elidex_ecs::Namespace::Html, "li") => Some("li"),
-            _ => None,
-        })
-        .flatten()
-    else {
+    let Some(tag) = dom.html_name_among(entity, &["ol", "ul", "li"]) else {
         return;
     };
     // Only <ol> (start/reversed) and <li> (value) read attributes; <ul> reads none.

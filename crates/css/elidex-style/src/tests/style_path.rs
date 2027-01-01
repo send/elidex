@@ -51,7 +51,7 @@ fn compare(dom: &mut EcsDom, inputs: &StyleInputs<'_>) -> usize {
         let (last, style) = path.last().expect("the element itself");
         assert_eq!(*last, entity);
         let published = get_style(dom, entity);
-        let tag = dom.with_element_name(entity, |ns, tag| (ns, tag.to_owned()));
+        let tag = dom.classify_known_element(entity, |ns, tag| (ns, tag.to_owned()));
         assert_eq!(*style, published, "{tag:?} {entity:?}");
         for property in ["min-width", "min-height"] {
             assert_eq!(
@@ -310,8 +310,8 @@ fn the_path_reads_no_published_style() {
     let mut compared = 0;
     for (now, then) in now.into_iter().zip(then) {
         assert_eq!(
-            read.with_element_name(now, |ns, tag| (ns, tag.to_owned())),
-            passed.with_element_name(then, |ns, tag| (ns, tag.to_owned()))
+            read.classify_known_element(now, |ns, tag| (ns, tag.to_owned())),
+            passed.classify_known_element(then, |ns, tag| (ns, tag.to_owned()))
         );
         let Some(path) = resolve_style_path(&mut read, &inputs, now) else {
             continue;

@@ -508,11 +508,7 @@ fn propagate_ce_identity(
 /// The HTML expanded name determines eligibility. The form consumer copies
 /// the state and sweeps the marker even for an uninitialized control.
 fn mark_cloned_form_control(src: Entity, dst: Entity, dom: &mut EcsDom) {
-    let is_cloning_step_element = dom
-        .with_element_name(src, |ns, name| {
-            ns == elidex_ecs::Namespace::Html && matches!(name, "input" | "textarea")
-        })
-        .unwrap_or(false);
+    let is_cloning_step_element = dom.html_name_among(src, &["input", "textarea"]).is_some();
     if is_cloning_step_element {
         let _ = dom.world_mut().insert_one(dst, ClonedFrom { source: src });
     }

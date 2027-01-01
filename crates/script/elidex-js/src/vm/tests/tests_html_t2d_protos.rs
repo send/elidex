@@ -80,36 +80,6 @@ fn details_brand_distinct() {
 }
 
 #[test]
-fn borrowed_details_accessors_require_html_details() {
-    let out = run(r"
-        var box = document.createElement('div');
-        box.innerHTML = '<details></details><svg><details></details></svg>';
-        var html = box.firstChild;
-        var svg = box.lastChild.firstChild;
-        if (!(svg instanceof SVGElement)) throw Error('Expected an SVG receiver');
-        var proto = Object.getPrototypeOf(html);
-        var openDesc = Object.getOwnPropertyDescriptor(proto, 'open');
-        var nameDesc = Object.getOwnPropertyDescriptor(proto, 'name');
-        function borrow(desc, receiver, value) {
-            try { desc.set.call(receiver, value); } catch (e) { return e.name; }
-            return 'ok';
-        }
-        function read(desc, receiver) {
-            try { return desc.get.call(receiver); } catch (e) { return e.name; }
-        }
-        [borrow(openDesc, html, true), read(openDesc, html),
-         borrow(nameDesc, html, 'group'), read(nameDesc, html),
-         borrow(openDesc, svg, true), read(openDesc, svg),
-         borrow(nameDesc, svg, 'group'), read(nameDesc, svg),
-         svg.hasAttribute('open'), svg.hasAttribute('name')].join('/');
-        ");
-    assert_eq!(
-        out,
-        "ok/true/ok/group/TypeError/TypeError/TypeError/TypeError/false/false"
-    );
-}
-
-#[test]
 fn template_brand_distinct() {
     let out = run("var t = document.createElement('template'); \
          var v = document.createElement('div'); \

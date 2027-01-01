@@ -314,7 +314,7 @@ impl DomApiHandler for GetTagName {
     ) -> Result<JsValue, DomApiError> {
         Ok(dom
             .element_node_name(this)
-            .map_or(JsValue::Null, |name| JsValue::String(name.into())))
+            .map_or(JsValue::Null, JsValue::String))
     }
 }
 
@@ -339,7 +339,11 @@ impl DomApiHandler for GetNodeName {
     ) -> Result<JsValue, DomApiError> {
         let kind = dom.node_kind(this);
         let name = match kind {
-            Some(NodeKind::Element) => dom.element_node_name(this).unwrap_or_default(),
+            Some(NodeKind::Element) => {
+                return Ok(JsValue::String(
+                    dom.element_node_name(this).unwrap_or_default(),
+                ))
+            }
             Some(NodeKind::Text) => "#text".to_string(),
             Some(NodeKind::Document) => "#document".to_string(),
             Some(NodeKind::Comment) => "#comment".to_string(),

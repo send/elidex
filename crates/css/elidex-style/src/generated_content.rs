@@ -139,11 +139,7 @@ fn enter(dom: &mut EcsDom, entity: Entity, state: &mut CounterState) -> Option<S
     // CSS Lists 3 §4.3 (Nested Counters and Scope): each box opens a scope.
     state.push_scope();
 
-    let is_list_tag = dom
-        .with_element_name(entity, |ns, name| {
-            ns == elidex_ecs::Namespace::Html && matches!(name, "ol" | "ul" | "li")
-        })
-        .unwrap_or(false);
+    let is_list_tag = dom.html_name_among(entity, &["ol", "ul", "li"]).is_some();
 
     // The order below is the code's (`CounterState::process_element`): counter-reset
     // (incl. reversed) → set → increment. CSS Lists 3 §4 orders it reset → increment

@@ -34,7 +34,7 @@ type NodeSig = (
 fn node_sig(dom: &EcsDom, e: Entity) -> NodeSig {
     let w = dom.world();
     (
-        dom.with_element_name(e, |_, local| local.to_owned()),
+        dom.classify_known_element(e, |_, local| local.to_owned()),
         w.get::<&TextContent>(e).ok().map(|t| t.0.units().collect()),
         w.get::<&CommentData>(e).ok().map(|c| c.0.units().collect()),
         w.get::<&DocTypeData>(e).ok().map(|d| (*d).clone()),

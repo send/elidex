@@ -197,7 +197,7 @@ pub(crate) fn has_in_scope(
 ) -> bool {
     for &entity in stack.iter().rev() {
         let verdict = dom
-            .with_element_name(entity, |ns, name| {
+            .classify_known_element(entity, |ns, name| {
                 if is_target(ns, name) {
                     Some(true)
                 } else if is_scope_boundary(ns, name, scope) {
@@ -230,7 +230,7 @@ pub(crate) fn has_entity_in_scope(
             return true;
         }
         let boundary = dom
-            .with_element_name(entity, |ns, name| is_scope_boundary(ns, name, scope))
+            .classify_known_element(entity, |ns, name| is_scope_boundary(ns, name, scope))
             .unwrap_or(false);
         if boundary {
             return false;

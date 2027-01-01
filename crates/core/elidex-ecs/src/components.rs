@@ -13,7 +13,7 @@ pub use attribute_key::AttributeKey;
 
 /// Stored local name. Use the DOM element name queries for classification.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct TagType(pub String);
+pub struct TagType(pub(crate) String);
 
 /// Construct a detached payload for tests of malformed node bundles.
 #[cfg(any(test, feature = "fixtures"))]

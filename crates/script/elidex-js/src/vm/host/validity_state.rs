@@ -292,7 +292,7 @@ fn native_validity_valid(
 /// on `HTMLFormElement.prototype` (R2) that use `require_form_receiver`,
 /// so it does not flow through this brand check either.
 fn is_constraint_validation_host_tag(dom: &elidex_ecs::EcsDom, entity: Entity) -> bool {
-    dom.with_element_name(entity, |ns, tag| {
+    dom.classify_known_element(entity, |ns, tag| {
         ns == elidex_ecs::Namespace::Html
             && matches!(
                 tag,

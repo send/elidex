@@ -1,5 +1,5 @@
 //! `HTMLMapElement.prototype` intrinsic — per-tag prototype layer
-//! for `<map>` wrappers (HTML §4.8.13, slot `#11-tags-T2b-passive`).
+//! for `<map>` wrappers (HTML §4.8.12, slot `#11-tags-T2b-passive`).
 //!
 //! Surfaces:
 //! - `name` — DOMString reflect of the `name` content attribute.
@@ -7,7 +7,7 @@
 //!   elements.  Live: subsequent mutations of `<area>` descendants
 //!   are visible through the same wrapper.  Backed by
 //!   [`elidex_dom_api::live_collection::LiveCollection`] with
-//!   `CollectionFilter::ByTagName("area")` rooted at the `<map>`
+//!   `CollectionFilter::Areas` rooted at the `<map>`
 //!   entity, interned under `WrapperKind::MapAreas`.
 //!
 //! Deprecated alias `<map>.images` is intentionally not surfaced —
@@ -58,13 +58,13 @@ impl VmInner {
     }
 
     /// Allocate (or return cached) `<map>.areas` HTMLCollection wrapper
-    /// for `owner`.  HTML §4.8.13 mandates `[SameObject]` so two
+    /// for `owner`.  HTML §4.8.12 mandates `[SameObject]` so two
     /// reads of `m.areas` return the identical `ObjectId`.
     pub(crate) fn alloc_or_cached_map_areas(&mut self, owner: Entity) -> ObjectId {
         self.intern_wrapper(WrapperKey::entity(owner, WrapperKind::MapAreas), |vm| {
             let coll = LiveCollection::new(
                 owner,
-                CollectionFilter::ByTagName("area".to_string()),
+                CollectionFilter::Areas,
                 CollectionKind::HtmlCollection,
             );
             vm.alloc_collection(coll)

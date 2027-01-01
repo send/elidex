@@ -193,8 +193,8 @@ fn clone_subtree_pairs_cover_every_node_root_first() {
     // Mapping fidelity: every pair's two sides agree on TagType (or
     // both lack one, for the Text node).
     for (s, d) in &pairs {
-        let src_tag = dom.with_element_name(*s, |ns, name| (ns, name.to_owned()));
-        let dst_tag = dom.with_element_name(*d, |ns, name| (ns, name.to_owned()));
+        let src_tag = dom.classify_known_element(*s, |ns, name| (ns, name.to_owned()));
+        let dst_tag = dom.classify_known_element(*d, |ns, name| (ns, name.to_owned()));
         assert_eq!(src_tag, dst_tag);
         assert_ne!(s, d, "pair must map source to a fresh entity");
     }

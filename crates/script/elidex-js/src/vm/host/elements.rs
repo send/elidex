@@ -171,7 +171,7 @@ impl VmInner {
             super::super::host_data::PrototypeKind::Element => {
                 let host = self.host_data.as_deref().expect("bound element");
                 host.dom_shared()
-                    .with_element_name(entity, |ns, tag| match ns {
+                    .classify_known_element(entity, |ns, tag| match ns {
                         elidex_ecs::Namespace::Html => self.html_interface_prototype(tag),
                         elidex_ecs::Namespace::MathMl => self.mathml_element_prototype,
                         elidex_ecs::Namespace::Svg => match tag {

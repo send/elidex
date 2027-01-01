@@ -6,7 +6,7 @@
 //! allocator helper. The `StyleSheetList` natives (`length` / `item` /
 //! indexed exotic) and `<style>.sheet` getter additionally call the
 //! engine-independent walker [`elidex_dom_api::collect_stylesheet_owners`]
-//! (and `EcsDom::has_tag` for the per-element brand) directly — same shape
+//! (and `EcsDom::matches_element_name` for the per-element brand) directly — same shape
 //! as PR-A's `getComputedStyle` host binding, which reads `ComputedStyle` /
 //! tag info via dom-api helpers without an `invoke_dom_api` round-trip.
 //!

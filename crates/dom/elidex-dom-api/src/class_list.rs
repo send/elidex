@@ -297,7 +297,7 @@ fn rel_supported_tokens(
     if attr_name != "rel" || !dom.is_html_namespace(entity) {
         return None;
     }
-    dom.with_element_name(entity, |_, tag| match tag {
+    dom.classify_known_element(entity, |_, tag| match tag {
         "link" => Some(LINK_REL_IMPLEMENTED),
         "a" | "area" => Some(HYPERLINK_REL_IMPLEMENTED),
         _ => None,

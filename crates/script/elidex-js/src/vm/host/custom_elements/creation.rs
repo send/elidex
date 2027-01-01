@@ -205,7 +205,7 @@ pub(in crate::vm) fn route_custom_element_upgrade(
             let host = ctx.host();
             let local = host
                 .dom()
-                .with_element_name(entity, |ns, tag| {
+                .classify_known_element(entity, |ns, tag| {
                     (ns == elidex_ecs::Namespace::Html).then(|| tag.to_owned())
                 })
                 .flatten();

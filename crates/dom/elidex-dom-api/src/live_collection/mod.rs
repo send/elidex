@@ -34,6 +34,8 @@ pub enum CollectionFilter {
     ByName(DomString),
     /// Match `<img>` elements.
     Images,
+    /// HTML §4.8.12, HTML area descendants of a map.
+    Areas,
     /// Match `<form>` elements.
     Forms,
     /// Match `<a>` and `<area>` elements that have an `href` attribute.
@@ -314,7 +316,8 @@ impl LiveCollection {
                 tags.capacity() * size_of::<String>()
                     + tags.iter().map(String::capacity).sum::<usize>()
             }
-            CollectionFilter::Images
+            CollectionFilter::Areas
+            | CollectionFilter::Images
             | CollectionFilter::Forms
             | CollectionFilter::Links
             | CollectionFilter::ChildNodes
@@ -452,7 +455,7 @@ fn matches_filter(entity: Entity, filter: &CollectionFilter, dom: &EcsDom) -> bo
             // insensitively for HTML documents") and the pre-hoist VM
             // walker's behaviour. The constructor still lowercases
             // `tag`, so only the element side needs the CI compare.
-            dom.with_element_name(entity, |_, name| name.eq_ignore_ascii_case(tag))
+            dom.classify_known_element(entity, |_, name| name.eq_ignore_ascii_case(tag))
                 .unwrap_or(false)
         }
         CollectionFilter::ByClassNames(names) => {
@@ -486,6 +489,7 @@ fn matches_filter(entity: Entity, filter: &CollectionFilter, dom: &EcsDom) -> bo
                 Err(_) => false,
             }
         }
+        CollectionFilter::Areas => dom.matches_element_name(entity, ElementNameQuery::Html("area")),
         CollectionFilter::Images => dom.matches_element_name(entity, ElementNameQuery::Html("img")),
         CollectionFilter::Forms => dom.matches_element_name(entity, ElementNameQuery::Html("form")),
         CollectionFilter::FormControls => is_listed(entity, dom),

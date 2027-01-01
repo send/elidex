@@ -68,32 +68,30 @@ fn element_subject(dom: &EcsDom, entity: Entity, document_element: Option<Entity
     if Some(entity) == document_element {
         return StyleSubject::DocumentElement;
     }
-    let suppress = match dom.namespace_of(entity) {
-        Namespace::Html => dom
-            .with_element_name(entity, |_, tag| {
-                matches!(
-                    tag,
-                    "br" | "wbr"
-                        | "meter"
-                        | "progress"
-                        | "canvas"
-                        | "embed"
-                        | "object"
-                        | "audio"
-                        | "iframe"
-                        | "img"
-                        | "video"
-                        | "frame"
-                        | "frameset"
-                        | "input"
-                        | "textarea"
-                        | "select"
-                )
-            })
-            .unwrap_or(false),
-        Namespace::MathMl => true,
-        Namespace::Svg => !svg_keeps_contents(dom, entity),
-    };
+    let suppress = dom
+        .classify_known_element(entity, |ns, tag| match ns {
+            Namespace::Html => matches!(
+                tag,
+                "br" | "wbr"
+                    | "meter"
+                    | "progress"
+                    | "canvas"
+                    | "embed"
+                    | "object"
+                    | "audio"
+                    | "iframe"
+                    | "img"
+                    | "video"
+                    | "frame"
+                    | "frameset"
+                    | "input"
+                    | "textarea"
+                    | "select"
+            ),
+            Namespace::MathMl => true,
+            Namespace::Svg => !svg_keeps_contents(dom, entity, tag),
+        })
+        .unwrap_or(false);
     if suppress {
         StyleSubject::SuppressedContents
     } else {
@@ -105,18 +103,17 @@ fn element_subject(dom: &EcsDom, entity: Entity, document_element: Option<Entity
 /// intersect container and renderable elements. A symbol would require
 /// a use-instance root, which this engine does not construct. SVG 2
 /// §11.1.1 defines the two text content child elements.
-fn svg_keeps_contents(dom: &EcsDom, entity: Entity) -> bool {
-    dom.with_element_name(entity, |_, tag| match tag {
+fn svg_keeps_contents(dom: &EcsDom, entity: Entity, tag: &str) -> bool {
+    match tag {
         "a" | "g" | "switch" | "textPath" | "tspan" | "use" => true,
         "svg" => dom.get_parent(entity).is_some_and(|parent| {
-            dom.with_element_name(parent, |ns, tag| {
+            dom.classify_known_element(parent, |ns, tag| {
                 ns == Namespace::Svg && tag != "foreignObject"
             })
             .unwrap_or(false)
         }),
         _ => false,
-    })
-    .unwrap_or(false)
+    }
 }
 
 /// Resolve the style of one node without writing it: the style, the animation declarations

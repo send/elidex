@@ -33,8 +33,9 @@ const RAW_TEXT_ELEMENTS: &[&str] = &[
 /// HTML §13.3 step 5.2 (Text), restricted to HTML elements by §2.1.3
 /// XML compatibility. Always escape noscript until the node's scripting
 /// predicate is available (#11-scripting-disabled-predicate-no-document).
-fn text_children_literal(dom: &EcsDom, parent: Entity, name: &str) -> bool {
-    RAW_TEXT_ELEMENTS.contains(&name) && dom.is_html_namespace(parent)
+fn text_children_literal(name: elidex_ecs::ExpandedNameRef<'_>) -> bool {
+    name.html_local()
+        .is_some_and(|tag| RAW_TEXT_ELEMENTS.contains(&tag))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -197,11 +198,14 @@ impl<'a> Walk<'a> {
     }
 
     /// HTML §13.3 "serializes as void", steps 1 and 5 (Element).
-    fn serializes_as_void(&self, dom: &EcsDom, entity: Entity, name: &str) -> bool {
+    fn serializes_as_void(&self, element: elidex_ecs::ExpandedNameRef<'_>) -> bool {
+        let Some(name) = element.local.as_scalar() else {
+            return false;
+        };
         let void = VOID_ELEMENTS.contains(&name);
         if matches!(self.escaping, CharacterEscaping::HtmlFragment) {
             (void || matches!(name, "basefont" | "bgsound" | "frame" | "keygen" | "param"))
-                && dom.is_html_namespace(entity)
+                && element.html_local().is_some()
         } else {
             // Retain XMLSerializer's existing element syntax until #11-domparser-xml-real-parsing.
             void || name == "param"
@@ -317,10 +321,10 @@ fn serialize(entry: Entry, dom: &EcsDom, walk: &Walk<'_>) -> Output {
         Entry::Node(node) => emit_node(node, dom, &mut out.html, false, walk, &mut pending),
         Entry::Contents(node) => {
             let (void, literal) = dom
-                .with_element_name(node, |_, tag| {
+                .with_expanded_name(node, |element| {
                     (
-                        walk.serializes_as_void(dom, node, tag),
-                        text_children_literal(dom, node, tag),
+                        walk.serializes_as_void(element),
+                        text_children_literal(element),
                     )
                 })
                 .unwrap_or_default();
@@ -346,9 +350,9 @@ fn serialize(entry: Entry, dom: &EcsDom, walk: &Walk<'_>) -> Output {
                 emit_node(next, dom, &mut out.html, literal, walk, &mut pending);
             }
             Action::EndElement(node) => {
-                dom.with_element_name(node, |_, tag| {
+                dom.with_expanded_name(node, |element| {
                     out.html.extend("</".encode_utf16());
-                    out.html.extend(tag.encode_utf16());
+                    element.local.append_to(&mut out.html);
                     out.html.push(u16::from(b'>'));
                 });
             }
@@ -514,9 +518,9 @@ fn emit_node(
         return;
     }
     if dom
-        .with_element_name(entity, |_, tag| {
+        .with_expanded_name(entity, |element| {
             html.push(u16::from(b'<'));
-            html.extend(tag.encode_utf16());
+            element.local.append_to(html);
             // HTML §13.3 "Serializing HTML fragments": if the node's *is
             // value* is non-null and the element has no `is` attribute in
             // its attribute list, append ` is="..."` (the spec places this
@@ -556,10 +560,10 @@ fn emit_node(
                 }
             }
             html.push(u16::from(b'>'));
-            if walk.serializes_as_void(dom, entity, tag) {
+            if walk.serializes_as_void(element) {
                 return;
             }
-            let literal = text_children_literal(dom, entity, tag);
+            let literal = text_children_literal(element);
             pending.push(Action::EndElement(entity));
             schedule_contents(entity, dom, html, literal, walk.opts, pending);
         })

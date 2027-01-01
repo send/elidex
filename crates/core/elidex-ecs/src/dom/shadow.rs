@@ -165,7 +165,7 @@ impl EcsDom {
         init: ShadowInit,
     ) -> Result<Entity, ShadowAttachError> {
         let valid = self
-            .with_element_name(host, |ns, local| {
+            .classify_known_element(host, |ns, local| {
                 ns == crate::Namespace::Html && is_valid_shadow_host(local)
             })
             .ok_or(ShadowAttachError::InvalidEntity)?;

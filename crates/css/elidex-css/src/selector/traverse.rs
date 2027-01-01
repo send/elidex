@@ -41,14 +41,16 @@ pub(super) fn matches_type_position(
     step: impl FnMut(&EcsDom, Entity) -> Option<Entity>,
     formula: AnPlusB,
 ) -> bool {
-    dom.with_element_name(entity, |_, _| ()).is_some()
-        && matches_position(
+    dom.with_expanded_name(entity, |subject| {
+        matches_position(
             dom,
             entity,
             step,
-            |sibling| dom.same_expanded_name(entity, sibling),
+            |sibling| subject.matches_element_sibling(dom, sibling),
             formula,
         )
+    })
+    .unwrap_or(false)
 }
 
 // The subject is already a member. Stop at the first peer for endpoints.

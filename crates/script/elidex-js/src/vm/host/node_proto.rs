@@ -551,7 +551,7 @@ fn native_node_get_node_name(
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     enum NodeNameKind {
-        Upper(String),
+        Upper(elidex_plugin::DomString),
         Hash(StringId),
         Empty,
     }
@@ -582,7 +582,7 @@ fn native_node_get_node_name(
         NodeNameKind::Hash(sid) => Ok(JsValue::String(sid)),
         NodeNameKind::Empty => Ok(JsValue::String(ctx.vm.well_known.empty)),
         NodeNameKind::Upper(upper) => {
-            let sid = ctx.vm.strings.intern(&upper);
+            let sid = ctx.vm.strings.intern_dom(&upper);
             Ok(JsValue::String(sid))
         }
     }

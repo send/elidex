@@ -97,7 +97,7 @@ fn is_mathml_text_integration_point(tb: &TreeBuilder, entity: Entity) -> bool {
     tb.dom.namespace_of(entity) == Namespace::MathMl
         && tb
             .dom
-            .with_element_name(entity, |_, name| {
+            .classify_known_element(entity, |_, name| {
                 matches!(name, "mi" | "mo" | "mn" | "ms" | "mtext")
             })
             .unwrap_or(false)
@@ -123,7 +123,7 @@ fn is_html_integration_point(tb: &TreeBuilder, entity: Entity) -> bool {
         }
         Namespace::Svg => tb
             .dom
-            .with_element_name(entity, |_, name| {
+            .classify_known_element(entity, |_, name| {
                 matches!(name, "foreignObject" | "desc" | "title")
             })
             .unwrap_or(false),
@@ -295,7 +295,7 @@ fn any_other_end_tag(tb: &mut TreeBuilder, token_name: &str) -> Result<Flow, Str
     // case-insensitively.
     let matches_current = tb.state.current_node().is_some_and(|node| {
         tb.dom
-            .with_element_name(node, |_, name| name.eq_ignore_ascii_case(token_name))
+            .classify_known_element(node, |_, name| name.eq_ignore_ascii_case(token_name))
             .unwrap_or(false)
     });
     if matches_current {

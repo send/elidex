@@ -55,7 +55,7 @@ pub fn tab_index_default_for(dom: &EcsDom, entity: Entity) -> i32 {
     if !dom.is_html_namespace(entity) {
         return -1;
     }
-    let kind = dom.with_element_name(entity, |_, name| match name {
+    let kind = dom.classify_known_element(entity, |_, name| match name {
         "button" | "select" | "textarea" | "iframe" | "object" | "embed" => TagDefault::Zero,
         "a" | "area" => TagDefault::Link,
         "input" => TagDefault::Input,
@@ -238,7 +238,7 @@ pub fn parse_tab_index_value(raw: &str) -> Option<i32> {
 fn is_actually_disabled(dom: &EcsDom, entity: Entity) -> bool {
     dom.is_html_namespace(entity)
         && dom.has_attribute(entity, "disabled")
-        && dom.with_element_name(entity, |_, s| {
+        && dom.classify_known_element(entity, |_, s| {
             matches!(
                 s,
                 "button" | "input" | "select" | "textarea" | "optgroup" | "option" | "fieldset"

@@ -93,7 +93,7 @@ pub(crate) fn attach_derived(dom: &mut EcsDom, entity: Entity) {
     // the `elidex_dom_api` `createElement` handler); hold no borrow across the
     // mutating inserts below. The parse-time `is` content attribute IS the is
     // value at creation (DOM §4.9 step 6.3).
-    let Some(components) = dom.with_element_name(entity, |namespace, local| {
+    let Some(components) = dom.classify_known_element(entity, |namespace, local| {
         let world = dom.world();
         let attrs = world.get::<&Attributes>(entity);
         let is_value = attrs.as_ref().ok().and_then(|a| a.get("is"));

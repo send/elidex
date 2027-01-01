@@ -23,7 +23,7 @@ fn marked(dom: &EcsDom) -> usize {
 }
 
 fn tag_of(dom: &EcsDom, n: Entity) -> Option<String> {
-    dom.with_element_name(n, |_, local| local.to_owned())
+    dom.classify_known_element(n, |_, local| local.to_owned())
 }
 
 /// Every node under `root` (light tree, template contents, shadow trees),

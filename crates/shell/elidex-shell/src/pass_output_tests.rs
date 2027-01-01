@@ -53,7 +53,7 @@ fn seen(p: &PipelineResult) -> Seen {
     for entity in subtree(&p.dom, p.document) {
         let tag = p
             .dom
-            .with_element_name(entity, |_, name| name.to_owned())
+            .classify_known_element(entity, |_, name| name.to_owned())
             .unwrap_or_else(|| "#node".to_owned());
         for f in geometry.box_fragments(entity) {
             let r = f.box_model.border_box();

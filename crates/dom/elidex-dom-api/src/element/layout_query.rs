@@ -411,7 +411,7 @@ fn offset_parent_of_box(dom: &mut EcsDom, entity: Entity) -> Option<Entity> {
         let table = position == Position::Static
             && dom.is_html_namespace(current)
             && dom
-                .with_element_name(current, |_, tag| matches!(tag, "td" | "th" | "table"))
+                .classify_known_element(current, |_, tag| matches!(tag, "td" | "th" | "table"))
                 .unwrap_or(false);
         let normal = position != Position::Fixed;
         let containing =

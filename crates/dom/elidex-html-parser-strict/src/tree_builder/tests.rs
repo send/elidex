@@ -68,7 +68,7 @@ pub(super) fn serialize_node(dom: &EcsDom, entity: Entity, depth: usize, out: &m
     match dom.node_kind(entity) {
         Some(NodeKind::Element) => {
             let tag = dom
-                .with_element_name(entity, |_, name| name.to_owned())
+                .classify_known_element(entity, |_, name| name.to_owned())
                 .unwrap_or_default();
             // html5lib prefixes foreign elements with their namespace
             // (`<svg svg>`, `<math math>`); HTML elements have no prefix.

@@ -151,12 +151,19 @@ fn element_name_projects_exact_spelling_and_document_case() {
     );
     let text = dom.create_text_ownerless_fixture("hi");
     assert_eq!(
-        dom.with_element_name(html, |ns, tag| (ns, tag.to_owned())),
+        dom.classify_known_element(html, |ns, tag| (ns, tag.to_owned())),
         Some((crate::Namespace::Html, "div".into()))
     );
-    assert_eq!(dom.element_node_name(html).as_deref(), Some("DIV"));
     assert_eq!(
-        dom.element_node_name(svg).as_deref(),
+        dom.element_node_name(html)
+            .as_ref()
+            .and_then(|name| name.as_scalar()),
+        Some("DIV")
+    );
+    assert_eq!(
+        dom.element_node_name(svg)
+            .as_ref()
+            .and_then(|name| name.as_scalar()),
         Some("linearGradient")
     );
     assert_eq!(dom.element_node_name(text), None);
