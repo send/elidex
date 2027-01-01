@@ -235,6 +235,35 @@ fn a_file_has_its_name_and_type_in_a_multipart_body() {
     );
 }
 
+/// HTML §4.10.22.8: the name of an entry and a string value have CRLF newlines. The name
+/// and the bytes of a file keep their own, and a header has its newlines escaped.
+#[test]
+fn a_multipart_body_has_crlf_newlines() {
+    let body = eval_global_string(
+        r#"globalThis.s = ''; let f = new FormData();
+          f.append('a\nb', 'c\rd\r\ne\nf');
+          f.append('g\r"', new File(['h\ni'], 'j\nk\r"l'));
+          new Response(f).text().then(t => { globalThis.s = t; });"#,
+        "s",
+    );
+    for part in [
+        "name=\"a%0D%0Ab\"\r\n\r\nc\r\nd\r\ne\r\nf\r\n--",
+        "name=\"g%0D%0A%22\"; filename=\"j%0Ak%0D%22l\"\r\n",
+        "\r\n\r\nh\ni\r\n--",
+    ] {
+        assert!(body.contains(part), "{part:?} in {body:?}");
+    }
+    assert_eq!(
+        eval_global_string(
+            "globalThis.s = ''; let f = new FormData(); f.append('a\\nb', 'c\\nd'); \
+            s = JSON.stringify([...f][0]);",
+            "s"
+        ),
+        r#"["a\nb","c\nd"]"#,
+        "the entry itself is not changed"
+    );
+}
+
 #[test]
 fn append_multiple_same_name() {
     let mut vm = Vm::new();

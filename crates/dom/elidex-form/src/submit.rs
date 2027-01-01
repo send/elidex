@@ -6,7 +6,7 @@ use elidex_ecs::{
 
 use elidex_script_session::{apply_replace_all_checked, MutationRecord};
 
-use crate::entry_list::FormDataEntry;
+use crate::entry_list::{with_crlf_newlines, FormDataEntry};
 use crate::{
     form_owned_controls, is_resettable, is_submit_button, resolve_form_owner, FormControlState,
 };
@@ -45,48 +45,19 @@ pub enum FormSubmission {
     },
 }
 
-/// Encode form data entries as `application/x-www-form-urlencoded`.
-///
-/// Before URL serialization, HTML §4.10.22.6 steps 2.1 and 2.3 replace
-/// lone CR and lone LF in both names and values with CRLF, preserving
-/// existing CRLF pairs. This conversion is missing (#11-form-urlencoded-crlf).
-/// For example, a lone LF in a name becomes `%0A` here instead of `%0D%0A`.
+/// The entries as `application/x-www-form-urlencoded`: *convert to a list of name-value
+/// pairs* (HTML §4.10.22.6), then the serializer of URL §5.2.
 #[must_use]
 pub fn encode_form_urlencoded(data: &[FormDataEntry]) -> String {
-    data.iter()
-        .map(|entry| {
-            format!(
-                "{}={}",
-                percent_encode(&entry.name.to_scalar()),
-                percent_encode(&entry.value.to_scalar())
-            )
-        })
-        .collect::<Vec<_>>()
-        .join("&")
-}
-
-/// URL §5.2 steps 3.2 and 3.3 encode each name and value separately.
-/// The form percent-encode set (URL §1.3) leaves ASCII alphanumerics
-/// and `*`, `-`, `.`, `_` intact. Spaces become `+`.
-fn percent_encode(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for ch in s.bytes() {
-        match ch {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'*' => {
-                out.push(ch as char);
-            }
-            b' ' => out.push('+'),
-            _ => {
-                out.push('%');
-                out.push(char::from(HEX[(ch >> 4) as usize]));
-                out.push(char::from(HEX[(ch & 0x0f) as usize]));
-            }
-        }
+    let mut serializer = url::form_urlencoded::Serializer::new(String::new());
+    for entry in data {
+        serializer.append_pair(
+            &with_crlf_newlines(&entry.name.to_scalar()),
+            &with_crlf_newlines(&entry.value.to_scalar()),
+        );
     }
-    out
+    serializer.finish()
 }
-
-const HEX: [u8; 16] = *b"0123456789ABCDEF";
 
 /// Form submission attributes extracted from a `<form>` element.
 #[derive(Clone, Debug, Eq, PartialEq)]
