@@ -2,7 +2,6 @@ crates/core/elidex-ecs/src/components.rs	-	TagType	1
 crates/core/elidex-ecs/src/components.rs	contains	.0	1
 crates/core/elidex-ecs/src/components.rs	insert	.0	1
 crates/core/elidex-ecs/src/components.rs	is_empty	.0	1
-crates/core/elidex-ecs/src/components.rs	malformed_tag_fixture	TagType	2
 crates/core/elidex-ecs/src/components.rs	remove	.0	1
 crates/core/elidex-ecs/src/dom/classify.rs	advance	.0	1
 crates/core/elidex-ecs/src/dom/classify.rs	advance	classify_known_element	1
@@ -23,13 +22,19 @@ crates/core/elidex-ecs/src/dom/classify.rs	with_selector_index_name	.0	1
 crates/core/elidex-ecs/src/dom/classify.rs	with_selector_index_name	TagType	1
 crates/core/elidex-ecs/src/dom/mod.rs	-	TagType	1
 crates/core/elidex-ecs/src/dom/mod.rs	create_element_ns	TagType	1
+crates/core/elidex-ecs/src/dom/mod.rs	create_kindless_tag_fixture	TagType	1
+crates/core/elidex-ecs/src/dom/mod.rs	create_unlinked_element_fixture	TagType	1
 crates/core/elidex-ecs/src/dom/mod.rs	document_is_visible	.0	1
 crates/core/elidex-ecs/src/dom/mod.rs	get_associated_document	.0	1
 crates/core/elidex-ecs/src/dom/mod.rs	set_associated_document	.0	1
 crates/core/elidex-ecs/src/dom/mod.rs	set_document_visibility	.0	1
 crates/core/elidex-ecs/src/dom/shadow.rs	attach_shadow_with_init	classify_known_element	1
+crates/core/elidex-ecs/src/dom/tests/clone.rs	clone_node_shallow_and_subtree_return_none_for_kindless_source	TagType	1
 crates/core/elidex-ecs/src/dom/tests/clone.rs	clone_subtree_pairs_cover_every_node_root_first	classify_known_element	2
+crates/core/elidex-ecs/src/dom/tests/clone.rs	shallow_clone_copies_comment_payload	.0	1
+crates/core/elidex-ecs/src/dom/tests/clone.rs	shallow_clone_copies_text_payload	.0	1
 crates/core/elidex-ecs/src/dom/tests/creation.rs	element_name_projects_exact_spelling_and_document_case	classify_known_element	1
+crates/core/elidex-ecs/src/dom/tests/namespace.rs	only_elements_receive_tags_at_creation_and_clone	TagType	3
 crates/core/elidex-ecs/src/dom/tree/navigation.rs	-	TagType	1
 crates/core/elidex-ecs/src/dom/tree/navigation.rs	position	.0	1
 crates/core/elidex-ecs/src/dom/tree/navigation.rs	query_by_tag	TagType	1

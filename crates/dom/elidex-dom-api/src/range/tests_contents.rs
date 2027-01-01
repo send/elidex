@@ -612,11 +612,7 @@ fn document_checks_precede_insert_even_after_ten_thousand_comments() {
 fn missing_destination_relation_rejects_before_source_removal() {
     let mut dom = EcsDom::new();
     // The ownerless element fixture's components except the private TreeRelation.
-    let destination = dom.world_mut().spawn((
-        NodeKind::Element,
-        elidex_ecs::malformed_tag_fixture("p"),
-        Attributes::default(),
-    ));
+    let destination = dom.create_unlinked_element_fixture();
     let source = dom.create_element_ownerless_fixture("div", Attributes::default());
     let child = element(&mut dom, source, "x");
     let (mut registry, bridge) = LiveRangeRegistry::new_pair();

@@ -210,7 +210,11 @@ impl EcsDom {
         // so `clone()` clones the *data* rather than the reference
         // handle (which would keep `self.world` borrowed and block
         // the subsequent `spawn`).
-        let tag = self.world.get::<&TagType>(src).ok().map(|t| (*t).clone());
+        let tag = if kind == NodeKind::Element {
+            self.world.get::<&TagType>(src).ok().map(|t| (*t).clone())
+        } else {
+            None
+        };
         let text = self
             .world
             .get::<&TextContent>(src)

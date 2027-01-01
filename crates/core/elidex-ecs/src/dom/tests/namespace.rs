@@ -247,10 +247,6 @@ fn element_name_queries_separate_html_expanded_and_local_matches() {
     assert!(!dom.matches_element_name(upper, Html("base")));
 
     let text = dom.create_text_ownerless_fixture("a");
-    // Give the non-element a matching tag so only the node kind rules it out.
-    dom.world_mut()
-        .insert_one(text, crate::malformed_tag_fixture("a"))
-        .unwrap();
     for query in [Html("a"), Expanded(Some(&html), &local), Local("a")] {
         assert!(!dom.matches_element_name(text, query));
     }
@@ -323,4 +319,37 @@ fn an_html_name_is_found_among_the_names_given() {
     }
     let text = dom.create_text_ownerless_fixture("input");
     assert_eq!(dom.html_name_among(text, &names), None);
+}
+
+#[test]
+fn only_elements_receive_tags_at_creation_and_clone() {
+    let mut dom = EcsDom::new();
+    let element = elem(&mut dom, "a");
+    let text = dom.create_text_ownerless_fixture("a");
+    let nodes = [
+        element,
+        text,
+        dom.create_comment_ownerless_fixture("a"),
+        dom.create_document_fragment_ownerless_fixture(),
+        dom.create_document_node(),
+        dom.create_document_type("html", "", "", NewNodeOwner::NONE),
+    ];
+    for node in nodes {
+        let owner = dom.node_document_for_new_nodes(node);
+        let copy = dom.clone_node_shallow(node, owner).unwrap();
+        for id in [node, copy] {
+            assert_eq!(
+                dom.world().get::<&crate::TagType>(id).is_ok(),
+                node == element
+            );
+        }
+    }
+    // A malformed source must not spread an element payload to a text clone.
+    dom.world_mut()
+        .insert_one(text, crate::TagType("a".into()))
+        .unwrap();
+    let owner = dom.node_document_for_new_nodes(text);
+    let copy = dom.clone_node_shallow(text, owner).unwrap();
+    assert_eq!(dom.node_kind(copy), Some(NodeKind::Text));
+    assert!(dom.world().get::<&crate::TagType>(copy).is_err());
 }

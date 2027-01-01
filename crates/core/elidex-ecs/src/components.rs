@@ -13,14 +13,7 @@ pub use attribute_key::AttributeKey;
 
 /// Stored local name. Use the DOM element name queries for classification.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct TagType(pub(crate) String);
-
-/// Construct a detached payload for tests of malformed node bundles.
-#[cfg(any(test, feature = "fixtures"))]
-#[must_use]
-pub fn malformed_tag_fixture(local: &str) -> TagType {
-    TagType(local.to_owned())
-}
+pub(crate) struct TagType(pub(crate) String);
 
 /// The namespace of an element, stored as a sparse ECS component.
 ///

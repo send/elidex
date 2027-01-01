@@ -51,9 +51,6 @@ pub fn about_srcdoc_url() -> url::Url {
         .clone()
 }
 
-#[cfg(any(test, feature = "fixtures"))]
-pub use components::malformed_tag_fixture;
-pub(crate) use components::ShadowHost;
 pub use components::{
     AboutBaseUrl, AnonymousTableMarker, AttributeKey, Attributes, BaseFrozenUrl, ColumnFlowSlice,
     CommentData, CreatedBeforeBase, DialogReturnValue, DocTypeData, DocumentBaseUrl,
@@ -61,9 +58,10 @@ pub use components::{
     InlineBoxStarts, InlineFlow, InlineFlowLine, InlineFlowRun, InlineFragment, InlineStyle,
     IsModalDialog, LinkStylesheet, ListItemMarker, LoadingAttribute, Namespace, NodeKind,
     NonAtomicInlineBox, OutputDefaultValue, OutputValueOverride, PseudoElementMarker, ScrollState,
-    ShadowRoot, ShadowRootMode, SlotAssignmentMode, SrcdocReferrerSource, TagType, TextContent,
+    ShadowRoot, ShadowRootMode, SlotAssignmentMode, SrcdocReferrerSource, TextContent,
     TopLevelCreationUrl,
 };
+pub(crate) use components::{ShadowHost, TagType};
 pub use dom::document_loading::{DocumentLoading, ReadyState};
 pub use dom::equality::{
     DOCUMENT_POSITION_CONTAINED_BY, DOCUMENT_POSITION_CONTAINS, DOCUMENT_POSITION_DISCONNECTED,

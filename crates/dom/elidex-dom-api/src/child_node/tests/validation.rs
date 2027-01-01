@@ -314,9 +314,7 @@ fn ensure_validity_parent_with_tag_but_no_node_kind_rejected() {
     // `validate_parent_kind` reads `NodeKind` only: an entity with a
     // `TagType` but no `NodeKind` is not an Element.
     let mut dom = EcsDom::new();
-    let parent = dom
-        .world_mut()
-        .spawn((elidex_ecs::malformed_tag_fixture("div"),));
+    let parent = dom.create_kindless_tag_fixture();
     let child = dom.create_element_ownerless_fixture("span", Attributes::default());
     let err = ensure_pre_insertion_validity(parent, child, None, &dom).unwrap_err();
     assert_eq!(err.kind, DomApiErrorKind::HierarchyRequestError);

@@ -207,7 +207,7 @@ fn clone_node_shallow_and_subtree_return_none_for_kindless_source() {
     let mut dom = EcsDom::new();
     let src = dom
         .world_mut()
-        .spawn((crate::malformed_tag_fixture("div"), TreeRelation::default()));
+        .spawn((crate::TagType("div".into()), TreeRelation::default()));
     assert_eq!(dom.node_kind(src), None);
     let sentinel = elem(&mut dom, "p");
     let mut pairs = vec![(sentinel, sentinel)];

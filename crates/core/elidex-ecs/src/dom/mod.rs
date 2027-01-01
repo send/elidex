@@ -349,6 +349,22 @@ impl EcsDom {
         &mut self.world
     }
 
+    /// Construct a malformed entity without a node kind for validation tests.
+    #[cfg(any(test, feature = "fixtures"))]
+    pub fn create_kindless_tag_fixture(&mut self) -> Entity {
+        self.world.spawn((TagType("div".into()),))
+    }
+
+    /// Construct a malformed element without a tree relation for Range tests.
+    #[cfg(any(test, feature = "fixtures"))]
+    pub fn create_unlinked_element_fixture(&mut self) -> Entity {
+        self.world.spawn((
+            NodeKind::Element,
+            TagType("p".into()),
+            Attributes::default(),
+        ))
+    }
+
     /// Create an ownerless element node with the given tag and attributes.
     ///
     /// Test fixture: an ownerless node, which production code cannot create
