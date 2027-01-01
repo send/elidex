@@ -7,7 +7,7 @@ use super::super::array_index::OwnKey;
 use super::super::exotic_define::Descriptor;
 use super::super::tests::{arm_gc_at_alloc, armed_gc_fired};
 use super::super::value::{JsValue, ObjectId, PropertyKey};
-use super::super::virtual_own;
+use super::super::virtual_own::{self, SetOutcome};
 use super::graph::ModuleStatus::Unlinked;
 use super::tests_support::Graph;
 
@@ -578,6 +578,8 @@ fn a_define_accepts_what_changes_nothing() {
         ("'x'", "{ configurable: true }", "TypeError"),
         ("'x'", "{ configurable: false }", "ok"),
         ("'x'", "{ get() {} }", "TypeError"),
+        ("'x'", "{ get: undefined }", "TypeError"),
+        ("'x'", "{ set: undefined }", "TypeError"),
         (
             "'x'",
             "{ value: 5, writable: true, enumerable: true, configurable: false }",
@@ -908,7 +910,10 @@ fn a_question_to_a_namespace_allocates_nothing() {
         let _ = virtual_own::own_property(vm, ns, OwnKey::Named(key));
         let _ = virtual_own::delete(vm, ns, key);
         let _ = virtual_own::define(vm, ns, key, &define);
-        let _ = virtual_own::set(vm, ns, key, JsValue::Null, true);
+        // N20. An ordinary answer would refuse the write too, as `ns` is not
+        // extensible, so the answer itself is looked at.
+        let set = virtual_own::set(vm, ns, key, JsValue::Null, true);
+        assert!(matches!(set, Ok(SetOutcome::Refused)));
         if let PropertyKey::String(name) = key {
             let _ = virtual_own::owns_name(vm, ns, name);
         }
