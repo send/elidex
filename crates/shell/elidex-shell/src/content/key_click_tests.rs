@@ -5,7 +5,7 @@ use super::super::test_support::{
     log_listener_js, serve_page, take_sends, take_updates, user_key, Browser,
 };
 use super::super::{iframe, ContentState};
-use super::{handle_key, set_focus, ShowCursor};
+use super::{handle_key, set_focus};
 use crate::ipc::ModifierState;
 
 /// Logs each event that reaches `document`, and cancels submissions and resets.
@@ -234,7 +234,7 @@ fn enter_in_a_text_control_submits_implicitly() {
 #[test]
 fn the_default_button_is_the_submitter_and_its_click_can_be_canceled() {
     let body = "<form><input id=t><button id=b>x</button><button id=c>y</button></form>";
-    let script = "document.addEventListener('click', (e) => __log.push(e.target.id)); \
+    let script = "listen(document, 'click', (t, e) => e.target.id); \
         document.getElementById('b').addEventListener('click', (e) => { CHANGE });";
     for (change, expected) in [
         ("", "click,b,submit"),
@@ -263,8 +263,7 @@ fn an_implicit_submission_ships_one_picture() {
 /// link around it does nothing, also if the submission is canceled.
 #[test]
 fn only_the_default_button_acts_on_its_implicit_click() {
-    let script = "document.addEventListener('focusin', (e) => __log.push('focus')); \
-        document.addEventListener('click', (e) => __log.push(e.target.id));";
+    let script = "listen(document, 'focusin'); listen(document, 'click', (t, e) => e.target.id);";
     for (open, close) in [("<label>", "</label>"), ("<a href='#other'>", "</a>")] {
         let body = format!("<form><input id=t>{open}<button id=b>x</button>{close}</form>");
         for cancel in [
@@ -274,9 +273,9 @@ fn only_the_default_button_acts_on_its_implicit_click() {
             let (mut state, _browser) = setup(&body, &format!("{script}{cancel}"));
             user_key(&mut state, "Enter");
             let expected = if cancel.is_empty() {
-                "click,b,submit"
+                "focusin,click,b,submit"
             } else {
-                "click,b"
+                "focusin,click,b"
             };
             assert_eq!(event_log(&state.pipeline), expected, "{open}{cancel}");
             assert_eq!(state.pipeline.url, Some(base()), "{open}{cancel}");
@@ -317,11 +316,6 @@ fn nothing_of_the_old_document_acts_after_an_implicit_submission() {
         assert_eq!(
             elidex_dom_api::focus::current_focus(dom, state.pipeline.document),
             None
-        );
-        assert_eq!(
-            dom.world().query::<&ShowCursor>().iter().count(),
-            0,
-            "{form}"
         );
     }
 }

@@ -100,7 +100,7 @@ mod tests {
             let parent = if outside { document } else { form };
             assert!(dom.append_child(parent, control));
         }
-        let control = dom.find_by_id(document, from.into()).expect("the control");
+        let control = dom.find_by_id(document, from).expect("the control");
         Some(match implicit_submission(&dom, control)? {
             ImplicitSubmission::SubmitFromForm => "form".to_owned(),
             ImplicitSubmission::ClickDefaultButton(button) => {
