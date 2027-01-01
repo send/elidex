@@ -162,6 +162,8 @@ mod tests {
     use elidex_ecs::Attributes;
 
     use super::*;
+    use crate::test_support::attached_element;
+    use crate::FormControlState;
 
     /// A DOM with a form, and what its `formdata` and `reset` events do.
     struct Engine {
@@ -268,26 +270,53 @@ mod tests {
         fn locked(engine: &Engine, form: Entity) -> bool {
             engine.dom.world().satisfies::<&LockedForReset>(form)
         }
-        /// A locked form fires no second `reset`: the error of this event would be seen.
+        fn type_text(engine: &mut Engine, form: Entity) {
+            let input = engine.dom.get_first_child(form).unwrap();
+            let world = engine.dom.world_mut();
+            let mut state = world.get::<&mut FormControlState>(input).unwrap();
+            state.set_value("typed".to_string());
+        }
+        fn value(engine: &Engine, form: Entity) -> String {
+            let input = engine.dom.get_first_child(form).unwrap();
+            let state = engine.dom.world().get::<&FormControlState>(input);
+            state.unwrap().value().into_owned()
+        }
         fn nested(engine: &mut Engine, form: Entity) {
             assert!(locked(engine, form));
+            type_text(engine, form);
+            // A locked form fires no second `reset`: the error of this event would be seen.
             engine.on_event = |_, _| Err("fired");
             assert!(form_reset_method(engine, form).unwrap().is_empty());
             assert!(locked(engine, form));
+            assert_eq!(value(engine, form), "typed");
+
             assert!(run_form_reset(engine, form).is_err());
             assert!(locked(engine, form));
+            assert_eq!(value(engine, form), "typed");
+
+            engine.on_event = |_, _| Ok(());
+            assert!(run_form_reset(engine, form).is_ok());
+            assert!(locked(engine, form));
+            assert_eq!(value(engine, form), "default");
         }
-        let in_event: fn(&mut Engine, Entity) -> Result<(), &'static str> = |engine, form| {
+        let (mut engine, form) = engine(|engine, form| {
             nested(engine, form);
             Ok(())
-        };
-        let (mut engine, form) = engine(in_event);
+        });
+        let input = attached_element(&mut engine.dom, "input", &[("value", "default")]);
+        assert!(engine.dom.append_child(form, input));
         assert!(form_reset_method(&mut engine, form).is_ok());
         assert!(!locked(&engine, form));
+
+        type_text(&mut engine, form);
+        engine.on_event = |_, _| Err("event");
         assert!(form_reset_method(&mut engine, form).is_err());
         assert!(!locked(&engine, form));
-        engine.on_event = in_event;
+        assert_eq!(value(&engine, form), "typed");
+
+        engine.on_event = |_, _| Ok(());
         assert!(form_reset_method(&mut engine, form).is_ok());
+        assert_eq!(value(&engine, form), "default");
     }
 
     #[test]
