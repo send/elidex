@@ -37,7 +37,8 @@ pub use charset::{detect_and_decode, DecodeResult, EncodingConfidence};
 // `parse_fragment_progressive_checked`, which runs the fragment
 // derived-component pass and fires the creation event.
 pub use elidex_html_parser_strict::{
-    Markup, ParseFragmentOptions, ParseResult, ParseTier, ParsedScripts, StrictParseError,
+    Markup, ParseDocumentOptions, ParseFragmentOptions, ParseResult, ParseTier, ParsedScripts,
+    StrictParseError,
 };
 
 use convert::convert_document;
@@ -49,14 +50,14 @@ use recover::{Converted, Recovery};
 /// Uses html5ever for spec-compliant parsing with full error recovery.
 /// Parse warnings are collected in [`ParseResult::errors`].
 #[must_use]
-pub fn parse_html(html: &str) -> ParseResult {
-    recover_document(html.into())
+pub fn parse_html(options: ParseDocumentOptions, html: &str) -> ParseResult {
+    recover_document(options, html.into())
 }
 
-fn recover_document(input: Markup<'_>) -> ParseResult {
+fn recover_document(options: ParseDocumentOptions, input: Markup<'_>) -> ParseResult {
     let (mode, html) = Transport::prepare(input);
-    let tree = Recovery::document(decoded_options(true)).one(html.as_ref());
-    convert_document(tree, mode)
+    let tree = Recovery::document(decoded_options(options.scripting_enabled)).one(html.as_ref());
+    convert_document(options, tree, mode)
 }
 
 fn decoded_options(scripting_enabled: bool) -> ParseOpts {
@@ -80,8 +81,11 @@ fn decoded_options(scripting_enabled: bool) -> ParseOpts {
 /// # Errors
 /// Propagates the [`StrictParseError`] from the strict backend when the
 /// input is not conforming HTML5 (callers fall back to [`parse_html`]).
-pub fn parse_strict<'a>(html: impl Into<Markup<'a>>) -> Result<ParseResult, StrictParseError> {
-    let mut result = elidex_html_parser_strict::parse_strict(html)?;
+pub fn parse_strict<'a>(
+    options: ParseDocumentOptions,
+    html: impl Into<Markup<'a>>,
+) -> Result<ParseResult, StrictParseError> {
+    let mut result = elidex_html_parser_strict::parse_strict(options, html)?;
     element_init::derive_element_components(&mut result.dom, result.document);
     Ok(result)
 }
@@ -247,18 +251,21 @@ fn parse_html_fragment_checked<'a>(
 /// via `convert_node`), so the returned tree carries the CustomElementState /
 /// IframeData components either way.
 #[must_use]
-pub fn parse_progressive_str(html: &str) -> ParseResult {
-    progressive(html.into())
+pub fn parse_progressive_str(options: ParseDocumentOptions, html: &str) -> ParseResult {
+    progressive(options, html.into())
 }
 
 /// Parse already-decoded document markup, preserving every UTF-16 code unit.
 #[must_use]
-pub fn parse_progressive_dom(html: &elidex_plugin::DomString) -> ParseResult {
-    progressive(html.into())
+pub fn parse_progressive_dom(
+    options: ParseDocumentOptions,
+    html: &elidex_plugin::DomString,
+) -> ParseResult {
+    progressive(options, html.into())
 }
 
-fn progressive(html: Markup<'_>) -> ParseResult {
-    parse_strict(html).unwrap_or_else(|_| recover_document(html))
+fn progressive(options: ParseDocumentOptions, html: Markup<'_>) -> ParseResult {
+    parse_strict(options, html).unwrap_or_else(|_| recover_document(options, html))
 }
 
 /// Parse an HTML5 document from raw bytes with `§11.3` progressive
@@ -271,9 +278,13 @@ fn progressive(html: Markup<'_>) -> ParseResult {
 /// [`ParseResult::tier`] records which tier ran, making the strict-vs-fallback
 /// gradient observable (`§11.3`).
 #[must_use]
-pub fn parse_progressive(bytes: &[u8], charset_hint: Option<&str>) -> ParseResult {
+pub fn parse_progressive(
+    options: ParseDocumentOptions,
+    bytes: &[u8],
+    charset_hint: Option<&str>,
+) -> ParseResult {
     let decoded = detect_and_decode(bytes, charset_hint);
-    let mut result = parse_progressive_str(&decoded.text);
+    let mut result = parse_progressive_str(options, &decoded.text);
     result.encoding = Some(decoded.encoding);
     result
 }

@@ -512,7 +512,10 @@ pub(crate) fn build_pipeline_interactive(html: &str, css: &str) -> PipelineResul
     let activation = crate::DocumentActivation::new(true);
     let (generation, network_handle) = crate::DocumentInput::offline().into_parts();
     let html = html_with_author_style(html, css);
-    let parse_result = parse_progressive_str(html.as_ref());
+    let parse_result = parse_progressive_str(
+        elidex_html_parser::ParseDocumentOptions::PAGE,
+        html.as_ref(),
+    );
     for err in &parse_result.errors {
         eprintln!("HTML parse warning: {err}");
     }
@@ -628,7 +631,10 @@ pub(crate) fn build_pipeline_interactive_with_network(
     };
     let (generation, network_handle) = input.into_parts();
     let html = html_with_author_style(html, css);
-    let parse_result = parse_progressive_str(html.as_ref());
+    let parse_result = parse_progressive_str(
+        elidex_html_parser::ParseDocumentOptions::PAGE,
+        html.as_ref(),
+    );
     for err in &parse_result.errors {
         eprintln!("HTML parse warning: {err}");
     }
@@ -732,7 +738,7 @@ pub(crate) fn build_pipeline_interactive_shared(
     mut pre_eval_state: Option<PreEvalFrameState>,
 ) -> PipelineResult {
     let (generation, network_handle) = input.into_parts();
-    let parse_result = parse_progressive_str(html);
+    let parse_result = parse_progressive_str(elidex_html_parser::ParseDocumentOptions::PAGE, html);
     for err in &parse_result.errors {
         eprintln!("HTML parse warning: {err}");
     }

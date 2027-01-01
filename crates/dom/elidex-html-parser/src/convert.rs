@@ -13,7 +13,11 @@ use crate::element_init::attach_derived;
 use crate::recover::{Converted, Tree};
 use crate::Transport;
 
-pub(crate) fn convert_document(tree: Tree, mode: Transport) -> ParseResult {
+pub(crate) fn convert_document(
+    options: crate::ParseDocumentOptions,
+    tree: Tree,
+    mode: Transport,
+) -> ParseResult {
     let mut dom = EcsDom::new();
     let document = dom.create_document_root();
     let mut converted = Converted::of_document(&tree);
@@ -21,9 +25,8 @@ pub(crate) fn convert_document(tree: Tree, mode: Transport) -> ParseResult {
         &tree.rc_dom.document,
         document,
         &mut dom,
-        // A Document that a parser builds allows declarative shadow roots.
         ParseFragmentOptions {
-            allow_declarative_shadow: true,
+            allow_declarative_shadow: options.allow_declarative_shadow,
             ..ParseFragmentOptions::default()
         },
         mode,
@@ -381,7 +384,7 @@ mod tests {
 
     #[test]
     fn basic_div_with_text() {
-        let result = parse_html("<div>Hello</div>");
+        let result = parse_html(crate::ParseDocumentOptions::PAGE, "<div>Hello</div>");
         let dom = &result.dom;
         let doc = result.document;
 
@@ -396,9 +399,10 @@ mod tests {
     fn conversion_preserves_nested_contents_and_following_siblings() {
         const DEPTH: usize = 1024;
         let nested = format!("{}end{}", "<div>".repeat(DEPTH), "</div>".repeat(DEPTH));
-        let result = parse_html(&format!(
-            "<body>before<template><span>first</span>{nested}<i>last</i></template>after"
-        ));
+        let result = parse_html(
+            crate::ParseDocumentOptions::PAGE,
+            &format!("<body>before<template><span>first</span>{nested}<i>last</i></template>after"),
+        );
         let dom = &result.dom;
         let body = find_tag(dom, result.document, "body").unwrap();
         let children = dom.children(body);
@@ -421,7 +425,7 @@ mod tests {
 
     #[test]
     fn conversion_resumes_after_shadow_and_template_contents() {
-        let result = parse_html(
+        let result = parse_html(crate::ParseDocumentOptions::PAGE,
             "<div>before<template shadowrootmode=open><template>inner</template>tail</template>after</div>",
         );
         let dom = &result.dom;
@@ -438,7 +442,10 @@ mod tests {
 
     #[test]
     fn nested_elements() {
-        let result = parse_html("<div><p><span>text</span></p></div>");
+        let result = parse_html(
+            crate::ParseDocumentOptions::PAGE,
+            "<div><p><span>text</span></p></div>",
+        );
         let dom = &result.dom;
         let doc = result.document;
 
@@ -452,7 +459,10 @@ mod tests {
 
     #[test]
     fn attributes_preserved() {
-        let result = parse_html(r#"<a href="https://example.com" class="link">text</a>"#);
+        let result = parse_html(
+            crate::ParseDocumentOptions::PAGE,
+            r#"<a href="https://example.com" class="link">text</a>"#,
+        );
         let dom = &result.dom;
         let doc = result.document;
 
@@ -464,7 +474,10 @@ mod tests {
 
     #[test]
     fn inline_style_parsed() {
-        let result = parse_html(r#"<div style="color: red; margin: 10px"></div>"#);
+        let result = parse_html(
+            crate::ParseDocumentOptions::PAGE,
+            r#"<div style="color: red; margin: 10px"></div>"#,
+        );
         let dom = &result.dom;
         let doc = result.document;
 
@@ -484,7 +497,7 @@ mod tests {
     #[test]
     fn implicit_elements_created() {
         // html5ever auto-generates html/head/body
-        let result = parse_html("<p>Hello</p>");
+        let result = parse_html(crate::ParseDocumentOptions::PAGE, "<p>Hello</p>");
         let dom = &result.dom;
         let doc = result.document;
 
@@ -499,7 +512,7 @@ mod tests {
 
     #[test]
     fn text_only_document() {
-        let result = parse_html("Hello World");
+        let result = parse_html(crate::ParseDocumentOptions::PAGE, "Hello World");
         let dom = &result.dom;
         let doc = result.document;
 
@@ -511,7 +524,10 @@ mod tests {
     #[test]
     fn img_no_parser_presentational_hints() {
         // Presentational hints are now handled by elidex-dom-compat, not the parser.
-        let result = parse_html(r#"<img width="100" height="50">"#);
+        let result = parse_html(
+            crate::ParseDocumentOptions::PAGE,
+            r#"<img width="100" height="50">"#,
+        );
         let dom = &result.dom;
         let doc = result.document;
 
@@ -526,7 +542,7 @@ mod tests {
 
     #[test]
     fn empty_document() {
-        let result = parse_html("");
+        let result = parse_html(crate::ParseDocumentOptions::PAGE, "");
         let dom = &result.dom;
         let doc = result.document;
 
@@ -538,13 +554,16 @@ mod tests {
 
     #[test]
     fn parse_errors_collected() {
-        let result = parse_html("<div><span></div>");
+        let result = parse_html(crate::ParseDocumentOptions::PAGE, "<div><span></div>");
         assert!(!result.errors.is_empty());
     }
 
     #[test]
     fn multiple_children() {
-        let result = parse_html("<div><p>A</p><p>B</p><p>C</p></div>");
+        let result = parse_html(
+            crate::ParseDocumentOptions::PAGE,
+            "<div><p>A</p><p>B</p><p>C</p></div>",
+        );
         let dom = &result.dom;
         let doc = result.document;
 
@@ -563,7 +582,10 @@ mod tests {
 
     #[test]
     fn comments_preserved() {
-        let result = parse_html("<div><!-- comment -->text</div>");
+        let result = parse_html(
+            crate::ParseDocumentOptions::PAGE,
+            "<div><!-- comment -->text</div>",
+        );
         let dom = &result.dom;
         let doc = result.document;
 
@@ -588,7 +610,10 @@ mod tests {
 
     #[test]
     fn doctype_preserved() {
-        let result = parse_html("<!DOCTYPE html><html><body>test</body></html>");
+        let result = parse_html(
+            crate::ParseDocumentOptions::PAGE,
+            "<!DOCTYPE html><html><body>test</body></html>",
+        );
         let dom = &result.dom;
         let doc = result.document;
 
@@ -607,7 +632,10 @@ mod tests {
 
     #[test]
     fn doctype_before_html() {
-        let result = parse_html("<!DOCTYPE html><html><body></body></html>");
+        let result = parse_html(
+            crate::ParseDocumentOptions::PAGE,
+            "<!DOCTYPE html><html><body></body></html>",
+        );
         let dom = &result.dom;
         let doc = result.document;
 
@@ -620,7 +648,10 @@ mod tests {
 
     #[test]
     fn style_attribute_also_in_attributes() {
-        let result = parse_html(r#"<div style="color: red"></div>"#);
+        let result = parse_html(
+            crate::ParseDocumentOptions::PAGE,
+            r#"<div style="color: red"></div>"#,
+        );
         let dom = &result.dom;
         let doc = result.document;
 
@@ -637,7 +668,10 @@ mod tests {
         // The inline style attribute is preserved verbatim; the cascade
         // reads it (presentational-hint override is handled by cascade
         // priority in elidex-dom-compat). No eager `InlineStyle`.
-        let result = parse_html(r#"<img width="100" style="width: 200px">"#);
+        let result = parse_html(
+            crate::ParseDocumentOptions::PAGE,
+            r#"<img width="100" style="width: 200px">"#,
+        );
         let dom = &result.dom;
         let doc = result.document;
 
@@ -654,7 +688,10 @@ mod tests {
     // templates).
     #[test]
     fn template_content_routed_to_fragment() {
-        let result = parse_html("<template><div>x</div></template>");
+        let result = parse_html(
+            crate::ParseDocumentOptions::PAGE,
+            "<template><div>x</div></template>",
+        );
         let dom = &result.dom;
         let doc = result.document;
 
@@ -680,7 +717,10 @@ mod tests {
     fn nested_template_content_routed_to_inner_fragment() {
         // A `<template>` inside another template's content gets its own
         // fragment; the deepest `<span>` lives two fragments down.
-        let result = parse_html("<template><template><span>y</span></template></template>");
+        let result = parse_html(
+            crate::ParseDocumentOptions::PAGE,
+            "<template><template><span>y</span></template></template>",
+        );
         let dom = &result.dom;
         let doc = result.document;
 
@@ -712,8 +752,8 @@ mod tests {
         // same input drives both backends.
         let html = "<!DOCTYPE html><template><div class=\"a\" id=\"d\">x</div><p>y</p></template>";
 
-        let tolerant = parse_html(html);
-        let strict = parse_strict(html).expect("strict parse");
+        let tolerant = parse_html(crate::ParseDocumentOptions::PAGE, html);
+        let strict = parse_strict(crate::ParseDocumentOptions::PAGE, html).expect("strict parse");
 
         let frag_serialized = |result: &ParseResult| {
             let dom = &result.dom;

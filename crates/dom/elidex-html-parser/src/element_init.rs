@@ -131,7 +131,9 @@ mod tests {
     /// `crate::parse_strict` wrapper derives on its own — covered separately
     /// in the crate-root `tests.rs`.) Returns the dom + document root.
     fn parse_and_derive(html: &str) -> (EcsDom, Entity) {
-        let mut result = elidex_html_parser_strict::parse_strict(html).expect("conforming HTML5");
+        let mut result =
+            elidex_html_parser_strict::parse_strict(crate::ParseDocumentOptions::PAGE, html)
+                .expect("conforming HTML5");
         derive_element_components(&mut result.dom, result.document);
         (result.dom, result.document)
     }

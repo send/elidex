@@ -49,6 +49,23 @@ pub use result::{
 };
 pub use shadow_attrs::shadow_init_from_attrs;
 
+/// HTML §13.2.4.5. The two parser flags are independent.
+#[derive(Clone, Copy, Debug)]
+pub struct ParseDocumentOptions {
+    /// Parse noscript contents as raw text when enabled.
+    pub scripting_enabled: bool,
+    /// HTML §13.2.6.4.4, allow a declarative shadow template to attach a root.
+    pub allow_declarative_shadow: bool,
+}
+
+impl ParseDocumentOptions {
+    /// A scripting-enabled navigation.
+    pub const PAGE: Self = Self {
+        scripting_enabled: true,
+        allow_declarative_shadow: true,
+    };
+}
+
 /// Borrow decoded markup without replacing isolated UTF-16 units.
 #[derive(Clone, Copy)]
 pub enum Markup<'a> {
@@ -92,8 +109,11 @@ impl<'a> From<&'a elidex_plugin::DomString> for Markup<'a> {
 /// WHATWG HTML §13.2 "Parsing HTML documents": §13.2.5 tokenization →
 /// §13.2.6 tree construction → §13.2.7 "The end" (stop parsing). See the
 /// crate-level docstring for the full per-section coverage map.
-pub fn parse_strict<'a>(html: impl Into<Markup<'a>>) -> Result<ParseResult, StrictParseError> {
-    tree_builder::TreeBuilder::build(html)
+pub fn parse_strict<'a>(
+    options: ParseDocumentOptions,
+    html: impl Into<Markup<'a>>,
+) -> Result<ParseResult, StrictParseError> {
+    tree_builder::TreeBuilder::build(options, html)
 }
 
 /// Parse `html` as an HTML fragment in strict mode (WHATWG HTML §13.4
@@ -214,7 +234,7 @@ mod tests {
         // is golden-tested in `tree_builder/tests.rs`; here we only need
         // one walk to prove the public seam delivers a real DOM.
         let html = "<!DOCTYPE html><html><head></head><body><p>Hello</p></body></html>";
-        let result = parse_strict(html).expect("valid HTML5");
+        let result = parse_strict(crate::ParseDocumentOptions::PAGE, html).expect("valid HTML5");
         let p = find_tag(&result.dom, result.document, "p").expect("p in tree");
         assert_eq!(child_text(&result.dom, p), "Hello");
     }
@@ -226,7 +246,7 @@ mod tests {
         // rejects (no recovery). `unwrap_err` proves rejection; the loop
         // checks every reported message is non-empty.
         let html = "<!DOCTYPE html><html><head></head><body><div><span></div></body></html>";
-        let err = parse_strict(html).unwrap_err();
+        let err = parse_strict(crate::ParseDocumentOptions::PAGE, html).unwrap_err();
         assert!(!err.errors.is_empty());
         for msg in &err.errors {
             assert!(!msg.is_empty());
@@ -239,8 +259,8 @@ mod tests {
         // (§13.2.6.4.1): EOF or any tag before a DOCTYPE is the
         // "missing-doctype" parse error — empty input and a bare
         // `<html>` are both rejected, not coerced into quirks mode.
-        assert!(parse_strict("").is_err());
-        assert!(parse_strict("<html></html>").is_err());
+        assert!(parse_strict(crate::ParseDocumentOptions::PAGE, "").is_err());
+        assert!(parse_strict(crate::ParseDocumentOptions::PAGE, "<html></html>").is_err());
     }
 
     #[test]
@@ -248,7 +268,7 @@ mod tests {
         // The `ParseResult` Ok-path contract: an empty `errors` list and
         // no detected encoding (`&str` input — no charset detection).
         let html = "<!DOCTYPE html><html><head></head><body></body></html>";
-        let result = parse_strict(html).expect("valid HTML5");
+        let result = parse_strict(crate::ParseDocumentOptions::PAGE, html).expect("valid HTML5");
         assert!(
             result.errors.is_empty(),
             "Ok path reports an empty error list"

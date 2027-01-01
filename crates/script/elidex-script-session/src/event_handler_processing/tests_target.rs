@@ -133,7 +133,7 @@ fn ut9w_walker_enters_contents_and_shadow_trees_in_order() {
 // ---- U-T12 (red, SQ-18): a foreign <frameset> of the initial document is an ordinary element ----
 #[test]
 fn ut12_bind_treats_svg_frameset_as_an_ordinary_element() {
-    let parsed = elidex_html_parser::parse_html(
+    let parsed = elidex_html_parser::parse_html(elidex_html_parser::ParseDocumentOptions::PAGE,
         "<!DOCTYPE html><html><head></head><body><svg><frameset onfocus=A></frameset></svg></body></html>",
     );
     let (mut dom, doc) = (parsed.dom, parsed.document);
@@ -500,7 +500,11 @@ fn ut9_fragment_walk_set() {
             "<!DOCTYPE html><html><head><title>t</title></head><body>{markup}</body></html>"
         );
         assert_eq!(
-            elidex_html_parser::parse_strict(document.as_str()).is_ok(),
+            elidex_html_parser::parse_strict(
+                elidex_html_parser::ParseDocumentOptions::PAGE,
+                document.as_str()
+            )
+            .is_ok(),
             strict,
             "control: {tier}: the strict parser accepts the markup or not"
         );

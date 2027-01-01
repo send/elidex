@@ -37,7 +37,10 @@ fn classic_script_decode_uses_response_element_then_document_encoding() {
 
 /// The options of a script without further attributes, prepared in `environment`.
 fn options_in(environment: &Arc<UrlEnvironment>) -> ScriptOptions {
-    let parsed = elidex_html_parser::parse_html("<script src=s></script>");
+    let parsed = elidex_html_parser::parse_html(
+        elidex_html_parser::ParseDocumentOptions::PAGE,
+        "<script src=s></script>",
+    );
     let mut dom = parsed.dom;
     let active = ActiveDocument {
         document: parsed.document,

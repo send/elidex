@@ -258,7 +258,11 @@ mod tests {
                 format!("<!DOCTYPE html><html><head></head><body>{body}</body></html>"),
                 body.clone(),
             ] {
-                let dom = elidex_html_parser::parse_progressive_str(&html).dom;
+                let dom = elidex_html_parser::parse_progressive_str(
+                    elidex_html_parser::ParseDocumentOptions::PAGE,
+                    &html,
+                )
+                .dom;
                 let inner = dom.query_by_tag("g")[0];
                 let found = find_link_ancestor(&dom, inner);
                 assert_eq!(found.as_deref(), expected, "{html}");
@@ -269,7 +273,11 @@ mod tests {
     #[test]
     fn an_element_named_a_of_mathml_is_no_link() {
         let html = "<a href=outer><math><a href=inner><mi></mi></a></math></a>";
-        let dom = elidex_html_parser::parse_progressive_str(html).dom;
+        let dom = elidex_html_parser::parse_progressive_str(
+            elidex_html_parser::ParseDocumentOptions::PAGE,
+            html,
+        )
+        .dom;
         let inner = dom.query_by_tag("mi")[0];
         assert_eq!(find_link_ancestor(&dom, inner).as_deref(), Some("outer"));
     }
@@ -281,7 +289,11 @@ mod tests {
             ("<a href><i></i></a>", Some("")),
             ("<a><i></i></a>", None),
         ] {
-            let dom = elidex_html_parser::parse_progressive_str(html).dom;
+            let dom = elidex_html_parser::parse_progressive_str(
+                elidex_html_parser::ParseDocumentOptions::PAGE,
+                html,
+            )
+            .dom;
             let found = find_link_ancestor(&dom, dom.query_by_tag("i")[0]);
             assert_eq!(found.as_deref(), expected, "{html}");
         }
@@ -289,7 +301,11 @@ mod tests {
 
     #[test]
     fn html_link_is_not_followed_by_xlink_href() {
-        let dom = elidex_html_parser::parse_progressive_str("<a xlink:href=b><i></i></a>").dom;
+        let dom = elidex_html_parser::parse_progressive_str(
+            elidex_html_parser::ParseDocumentOptions::PAGE,
+            "<a xlink:href=b><i></i></a>",
+        )
+        .dom;
         assert_eq!(find_link_ancestor(&dom, dom.query_by_tag("i")[0]), None);
     }
 }
