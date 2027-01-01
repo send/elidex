@@ -88,6 +88,7 @@ pub fn apply_insert_adjacent_html(
     entity: Entity,
     position: &str,
     html: &elidex_plugin::DomString,
+    scripting: crate::ScriptingContext,
 ) -> Result<Option<MutationRecord>, DomApiError> {
     let (parent, before) = match resolve_adjacent_site(entity, position, dom)? {
         AdjacentSite::Into { parent, before }
@@ -104,11 +105,15 @@ pub fn apply_insert_adjacent_html(
         }
     };
     let context = adjacent_context(dom, parent);
+    let scripting_disabled = scripting.disabled_for(dom, context);
     let parsed = elidex_html_parser::parse_fragment_progressive_checked(
         html,
         context,
         dom,
-        elidex_html_parser::ParseFragmentOptions::default(),
+        elidex_html_parser::ParseFragmentOptions {
+            scripting_disabled,
+            ..Default::default()
+        },
     );
     if context != parent {
         let _ = dom.destroy_entity(context);
@@ -151,10 +156,15 @@ mod tests {
             Attributes::default(),
             owner,
         );
-        let record =
-            apply_insert_adjacent_html(&mut dom, svg, "beforeend", &"<linearGradient/>".into())
-                .unwrap()
-                .unwrap();
+        let record = apply_insert_adjacent_html(
+            &mut dom,
+            svg,
+            "beforeend",
+            &"<linearGradient/>".into(),
+            crate::ScriptingContext::Page,
+        )
+        .unwrap()
+        .unwrap();
         let child = record.added_nodes[0];
         assert_eq!(dom.namespace_of(child), elidex_ecs::Namespace::Svg);
         assert!(dom.has_tag(child, "linearGradient"));

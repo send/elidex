@@ -30,13 +30,6 @@ const RAW_TEXT_ELEMENTS: &[&str] = &[
     "plaintext",
 ];
 
-/// HTML §13.3 step 5.2 (Text), restricted to HTML elements by §2.1.3
-/// XML compatibility. Always escape noscript until the node's scripting
-/// predicate is available (#11-scripting-disabled-predicate-no-document).
-fn text_children_literal(dom: &EcsDom, parent: Entity, name: &str) -> bool {
-    RAW_TEXT_ELEMENTS.contains(&name) && dom.is_html_namespace(parent)
-}
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum EscapingMode {
     Text,
@@ -112,7 +105,13 @@ impl DomApiHandler for InsertAdjacentHtml {
     ) -> Result<JsValue, DomApiError> {
         let position = crate::util::require_string_arg(args, 0)?;
         let html = crate::util::require_dom_string_arg(args, 1)?;
-        if let Some(record) = apply_insert_adjacent_html(dom, this, &position, &html)? {
+        if let Some(record) = apply_insert_adjacent_html(
+            dom,
+            this,
+            &position,
+            &html,
+            elidex_script_session::ScriptingContext::Page,
+        )? {
             session.push_notify_record(record);
         }
         Ok(JsValue::Undefined)
@@ -153,7 +152,17 @@ pub fn serialize_inner_html(entity: Entity, dom: &EcsDom) -> DomString {
 /// here and the inner content is routed through
 /// [`serialize_inner_html_with_options`] separately.
 pub fn serialize_outer_html(entity: Entity, dom: &EcsDom) -> DomString {
-    serialize_outer(entity, dom, &Walk::html(&SerializeOptions::default()))
+    serialize_outer_html_with_options(entity, dom, &SerializeOptions::default())
+}
+
+/// Serialize an element and its descendants with the caller's settings.
+#[must_use]
+pub fn serialize_outer_html_with_options(
+    entity: Entity,
+    dom: &EcsDom,
+    opts: &SerializeOptions,
+) -> DomString {
+    serialize_outer(entity, dom, &Walk::html(opts))
 }
 
 /// HTML §8.5.9 XMLSerializer uses the HTML tree walk with DOM Parsing
@@ -189,6 +198,14 @@ struct Walk<'a> {
 }
 
 impl<'a> Walk<'a> {
+    /// HTML §13.3 step 5.2 (Text), HTML elements only (§2.1.3).
+    fn text_children_literal(&self, dom: &EcsDom, parent: Entity, name: &str) -> bool {
+        matches!(self.escaping, CharacterEscaping::HtmlFragment)
+            && dom.is_html_namespace(parent)
+            && (RAW_TEXT_ELEMENTS.contains(&name)
+                || (name == "noscript" && !self.opts.scripting.disabled_for(dom, parent)))
+    }
+
     fn html(opts: &'a SerializeOptions) -> Self {
         Self {
             opts,
@@ -248,6 +265,8 @@ fn serialize_outer(entity: Entity, dom: &EcsDom, walk: &Walk<'_>) -> DomString {
 ///   not they are marked as serializable" clause.
 #[derive(Default, Clone, Debug)]
 pub struct SerializeOptions {
+    /// Settings for HTML §13.3 noscript Text parents.
+    pub scripting: elidex_script_session::ScriptingContext,
     /// When true, serialize each visited shadow root whose `serializable`
     /// flag is set as a declarative `<template shadowrootmode>` child of
     /// its host (HTML §13.3 Serializing HTML fragments, with shadow roots).
@@ -323,7 +342,7 @@ fn serialize(entry: Entry, dom: &EcsDom, walk: &Walk<'_>) -> Output {
             {
                 return out;
             }
-            let literal = tag.is_some_and(|tag| text_children_literal(dom, node, &tag.0));
+            let literal = tag.is_some_and(|tag| walk.text_children_literal(dom, node, &tag.0));
             schedule_contents(node, dom, &mut out.html, literal, walk.opts, &mut pending);
         }
     }
@@ -555,7 +574,7 @@ fn emit_node(
         if walk.serializes_as_void(dom, entity, &tag.0) {
             return;
         }
-        let literal = text_children_literal(dom, entity, &tag.0);
+        let literal = walk.text_children_literal(dom, entity, &tag.0);
         pending.push(Action::EndElement(entity));
         schedule_contents(entity, dom, html, literal, walk.opts, pending);
         return;

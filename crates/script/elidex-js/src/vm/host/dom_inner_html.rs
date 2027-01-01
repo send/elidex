@@ -16,7 +16,7 @@
 use std::collections::HashSet;
 
 use elidex_dom_api::{
-    serialize_inner_html, serialize_inner_html_with_options, serialize_outer_html, SerializeOptions,
+    serialize_inner_html_with_options, serialize_outer_html_with_options, SerializeOptions,
 };
 use elidex_ecs::Entity;
 use elidex_script_session::{apply_set_inner_html, apply_set_outer_html, SetInnerHtmlOptions};
@@ -117,11 +117,18 @@ fn get_inner_html_for(
         let empty = ctx.vm.strings.intern("");
         return Ok(JsValue::String(empty));
     };
+    let serialize_opts = SerializeOptions {
+        scripting: ctx
+            .host_if_bound()
+            .expect("bound by require_brand")
+            .scripting_context(),
+        ..SerializeOptions::default()
+    };
     let Some((dom, strings)) = ctx.dom_and_strings_if_bound() else {
         let empty = ctx.vm.strings.intern("");
         return Ok(JsValue::String(empty));
     };
-    let html = serialize_inner_html(entity, dom);
+    let html = serialize_inner_html_with_options(entity, dom, &serialize_opts);
     let sid = strings.intern_utf16(&html.units().collect::<Vec<_>>());
     Ok(JsValue::String(sid))
 }
@@ -136,7 +143,7 @@ fn set_inner_html_for(
     args: &[JsValue],
     interface: &'static str,
     accessor: &'static str,
-    opts: SetInnerHtmlOptions,
+    allow_declarative_shadow: bool,
     check: BrandCheck,
 ) -> Result<JsValue, VmError> {
     let Some(entity) = require_brand(ctx, this, accessor, interface, check)? else {
@@ -150,6 +157,11 @@ fn set_inner_html_for(
         .host_data
         .as_deref_mut()
         .expect("bound by require_brand");
+    let opts = SetInnerHtmlOptions {
+        allow_declarative_shadow,
+        scripting: host_data.scripting_context(),
+        whole_document: false,
+    };
     let record = host_data
         .with_session_and_dom(|_session, dom| apply_set_inner_html(dom, entity, &html, opts));
     if let Some(rec) = record {
@@ -317,6 +329,10 @@ fn get_html_for(
     let serialize_opts = SerializeOptions {
         serializable_shadow_roots: opts.serializable,
         explicit_shadow_roots: opts.explicit,
+        scripting: ctx
+            .host_if_bound()
+            .expect("bound by require_brand")
+            .scripting_context(),
     };
     let Some((dom, strings)) = ctx.dom_and_strings_if_bound() else {
         let empty = ctx.vm.strings.intern("");
@@ -340,11 +356,18 @@ pub(super) fn native_element_get_outer_html(
         let empty = ctx.vm.strings.intern("");
         return Ok(JsValue::String(empty));
     };
+    let serialize_opts = SerializeOptions {
+        scripting: ctx
+            .host_if_bound()
+            .expect("bound by require_brand")
+            .scripting_context(),
+        ..SerializeOptions::default()
+    };
     let Some((dom, strings)) = ctx.dom_and_strings_if_bound() else {
         let empty = ctx.vm.strings.intern("");
         return Ok(JsValue::String(empty));
     };
-    let html = serialize_outer_html(entity, dom);
+    let html = serialize_outer_html_with_options(entity, dom, &serialize_opts);
     let sid = strings.intern_utf16(&html.units().collect::<Vec<_>>());
     Ok(JsValue::String(sid))
 }
@@ -365,8 +388,9 @@ pub(super) fn native_element_set_outer_html(
         .host_data
         .as_deref_mut()
         .expect("bound by require_brand");
-    let result =
-        host_data.with_session_and_dom(|_session, dom| apply_set_outer_html(dom, entity, &html));
+    let scripting = host_data.scripting_context();
+    let result = host_data
+        .with_session_and_dom(|_session, dom| apply_set_outer_html(dom, entity, &html, scripting));
     match result {
         Ok(rec) => {
             ctx.vm.queue_mutation_record(rec);
@@ -408,7 +432,7 @@ pub(super) fn native_element_set_inner_html(
         args,
         "Element",
         "innerHTML",
-        SetInnerHtmlOptions::default(),
+        false,
         brand_element,
     )
 }
@@ -424,11 +448,7 @@ pub(super) fn native_element_set_html_unsafe(
         args,
         "Element",
         "setHTMLUnsafe",
-        SetInnerHtmlOptions {
-            allow_declarative_shadow: true,
-            scripting_disabled: false,
-            whole_document: false,
-        },
+        true,
         brand_element,
     )
 }
@@ -464,7 +484,7 @@ pub(super) fn native_shadow_root_set_inner_html(
         args,
         "ShadowRoot",
         "innerHTML",
-        SetInnerHtmlOptions::default(),
+        false,
         brand_shadow_root,
     )
 }
@@ -480,11 +500,7 @@ pub(super) fn native_shadow_root_set_html_unsafe(
         args,
         "ShadowRoot",
         "setHTMLUnsafe",
-        SetInnerHtmlOptions {
-            allow_declarative_shadow: true,
-            scripting_disabled: false,
-            whole_document: false,
-        },
+        true,
         brand_shadow_root,
     )
 }

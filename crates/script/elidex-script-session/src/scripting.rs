@@ -9,6 +9,42 @@
 use elidex_ecs::{EcsDom, Entity, ScriptState};
 use elidex_plugin::SandboxingFlagSet;
 
+/// Inputs to HTML §13.3 and §13.4. Resolve the node document at the
+/// point of use, including when a walk enters template contents.
+#[derive(Clone, Copy, Debug, Default)]
+pub enum ScriptingContext {
+    /// Engine-independent callers use the DOM's unsandboxed page, if any.
+    #[default]
+    Page,
+    /// The settings of the calling realm.
+    Bound {
+        /// Document bound to this realm.
+        document: Entity,
+        /// Active sandboxing flag set.
+        flags: SandboxingFlagSet,
+    },
+    /// Parsing without a browsing context.
+    Inert,
+}
+
+impl ScriptingContext {
+    /// HTML §8.1.3.4 for the context element or Text parent.
+    #[must_use]
+    pub fn disabled_for(self, dom: &EcsDom, node: Entity) -> bool {
+        let (document, flags) = match self {
+            Self::Bound { document, flags } => (document, flags),
+            Self::Page => {
+                let Some(root) = dom.document_root() else {
+                    return dom.node_document(node).is_some();
+                };
+                (root, SandboxingFlagSet::unsandboxed())
+            }
+            Self::Inert => return true,
+        };
+        scripting_disabled_for_platform_object(dom, node, document, flags)
+    }
+}
+
 /// WHATWG HTML §8.1.3.4 "scripting is disabled for a platform object"
 /// (`html#enabling-and-disabling-scripting`) — the compile gate of an event
 /// handler's value: *get the current value of the event handler*

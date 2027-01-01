@@ -196,6 +196,7 @@ fn adjacent_html_prepares_only_the_document_script() {
             body,
             "beforeend",
             &markup.into(),
+            elidex_script_session::ScriptingContext::Page,
         )
         .unwrap()
         .unwrap();

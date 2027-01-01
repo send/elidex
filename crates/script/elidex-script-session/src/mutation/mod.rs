@@ -246,11 +246,13 @@ pub fn apply_mutation(mutation: &Mutation, dom: &mut EcsDom) -> Vec<MutationReco
             entity,
             position,
             html,
-        } => apply_insert_adjacent_html(dom, *entity, position, html)
-            .ok()
-            .flatten()
-            .into_iter()
-            .collect(),
+        } => {
+            apply_insert_adjacent_html(dom, *entity, position, html, crate::ScriptingContext::Page)
+                .ok()
+                .flatten()
+                .into_iter()
+                .collect()
+        }
         // CSS rule mutations are handled directly by the HostBridge CSSOM layer
         // (not through the EcsDom mutation system). These variants are kept for
         // backward compat but are no longer reached in normal operation.

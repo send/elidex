@@ -605,32 +605,28 @@ fn noscript_document(
 }
 
 #[test]
-fn u6_noscript_escaped_bound_like_entry() {
-    // #11-scripting-disabled-predicate-no-document (1): neither fixture has a null browsing context marker.
+fn u6_noscript_literal_bound_like_entry() {
     let (dom, _, ns) = noscript_document(EcsDom::create_document_root);
-    assert_eq!(serialize_inner_html(ns, &dom), "&lt;p&gt;&amp;");
+    assert_eq!(serialize_inner_html(ns, &dom), "<p>&");
 }
 
 #[test]
-fn u6_noscript_escaped_bound_like_recursion() {
-    // #11-scripting-disabled-predicate-no-document (1): both fixtures will use literal text.
+fn u6_noscript_literal_bound_like_recursion() {
     let (dom, parent, _) = noscript_document(EcsDom::create_document_root);
     assert_eq!(
         serialize_outer_html(parent, &dom),
-        "<div><noscript>&lt;p&gt;&amp;</noscript></div>"
+        "<div><noscript><p>&</noscript></div>"
     );
 }
 
 #[test]
 fn u6_noscript_escaped_plain_document_entry() {
-    // #11-scripting-disabled-predicate-no-document (1): neither fixture has a null browsing context marker.
     let (dom, _, ns) = noscript_document(EcsDom::create_document_node);
     assert_eq!(serialize_inner_html(ns, &dom), "&lt;p&gt;&amp;");
 }
 
 #[test]
 fn u6_noscript_escaped_plain_document_recursion() {
-    // #11-scripting-disabled-predicate-no-document (1): both fixtures will use literal text.
     let (dom, parent, _) = noscript_document(EcsDom::create_document_node);
     assert_eq!(
         serialize_outer_html(parent, &dom),

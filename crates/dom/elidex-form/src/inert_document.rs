@@ -151,7 +151,7 @@ pub fn parse_into_inert_document(
                 html,
                 &markup,
                 SetInnerHtmlOptions {
-                    scripting_disabled: true,
+                    scripting: elidex_script_session::ScriptingContext::Inert,
                     whole_document: true,
                     ..SetInnerHtmlOptions::default()
                 },

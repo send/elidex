@@ -611,3 +611,30 @@ fn a_srcdoc_frame_in_a_srcdoc_document_takes_the_outer_page_facts() {
     assert_eq!(source.0, url(PARENT));
     assert_eq!(top_level_creation_url_of(inner), Some(url(PARENT)));
 }
+
+#[test]
+fn sandboxed_srcdoc_noscript_uses_data_for_document_and_fragments() {
+    let mut parent = Parent::new("<body></body>");
+    parent.srcdoc(
+        "child",
+        "<body><noscript><b>x</b></noscript>",
+        "f.setAttribute('sandbox', 'allow-same-origin');",
+    );
+    // The test driver inspects the child directly without enabling page scripts.
+    assert_eq!(parent.read("child", r"(function() {
+        var ns = document.querySelector('noscript');
+        function parsed() {
+            return ns.firstChild.localName === 'b' && ns.innerHTML === '<b>x</b>';
+        }
+        if (!parsed()) return 'document';
+        ns.innerHTML = ns.innerHTML;
+        if (!parsed()) return 'inner';
+        ns.firstChild.outerHTML = '<b>x</b>';
+        if (!parsed()) return 'outer';
+        ns.textContent = '';
+        ns.insertAdjacentHTML('beforeend', '<b>x</b>');
+        if (!parsed()) return 'adjacent';
+        ns.textContent = '<b>&';
+        return ns.innerHTML === '&lt;b&gt;&amp;' && ns.outerHTML === '<noscript>&lt;b&gt;&amp;</noscript>' && ns.getHTML() === ns.innerHTML;
+    })()"), "true");
+}
