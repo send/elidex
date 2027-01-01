@@ -1,9 +1,11 @@
-//! Tests for `submit.rs` — form-submission entry construction (§4.10.22.4)
-//! and submitter value resolution (§4.10.5.1.18). Split out to keep `submit.rs`
+//! Tests for `submit.rs` — form submission (§4.10.22.3) and reset (§4.10.23).
+//! Split out to keep `submit.rs`
 //! under the 1000-line review threshold (sibling-module pattern, cf. `lib_tests.rs`).
 
 use super::*;
 use crate::resolve_form_owner;
+use crate::test_support::submission;
+use crate::EntryValue;
 use elidex_ecs::{Attributes, EcsDom};
 
 /// Unwrap a [`FormSubmission::Navigate`] (the common case in these tests),
@@ -18,6 +20,10 @@ fn navigate(sub: Option<FormSubmission>) -> (String, String, String, Vec<FormDat
         } => (action, method, enctype, data),
         FormSubmission::Dialog { .. } => panic!("expected Navigate, got Dialog"),
     }
+}
+
+fn is_owner(dom: &EcsDom, element: Entity, form: Entity) -> bool {
+    resolve_form_owner(dom, element) == Some(form)
 }
 
 fn make_form_with_input(dom: &mut EcsDom, name: &str, value: &str) -> (Entity, Entity) {
@@ -68,167 +74,17 @@ fn no_form_ancestor() {
     assert_eq!(resolve_form_owner(&dom, input), None);
 }
 
-#[test]
-fn collect_form_data_basic() {
-    let mut dom = EcsDom::new();
-    let (form, _) = make_form_with_input(&mut dom, "q", "hello");
-    let data = collect_form_data(&dom, form);
-    // This text input has no dirname. HTML §4.10.22.4 step 5.11 would
-    // require a second entry immediately after q for a nonempty dirname.
-    assert_eq!(data.len(), 1);
-    assert_eq!(data[0].name, "q");
-    assert_eq!(data[0].value, "hello");
-}
-
 /// §4.10.22.4 step 5.8: a file control submits its selected files, NOT the live
 /// value / `value` content attribute (inert in filename mode).  Guards the
 /// stale-backing leak Codex flagged — `<input type=file value=secret>` seeds
 /// `fcs.value` at creation, but submission must emit the empty-file entry
 /// (step 5.8.1, no selected files modeled), not `secret`.
 #[test]
-fn collect_form_data_file_does_not_submit_value_attribute() {
-    let mut dom = EcsDom::new();
-    let form = dom.create_element_ownerless_fixture("form", Attributes::default());
-    let mut attrs = Attributes::default();
-    attrs.set("type", "file");
-    attrs.set("name", "f");
-    attrs.set("value", "secret");
-    let input = dom.create_element_ownerless_fixture("input", attrs.clone());
-    let fcs = FormControlState::from_element("input", &attrs).unwrap();
-    assert_eq!(fcs.kind, FormControlKind::File);
-    let _ = dom.world_mut().insert_one(input, fcs);
-    let _ = dom.append_child(form, input);
-
-    let data = collect_form_data(&dom, form);
-    assert_eq!(
-        data.len(),
-        1,
-        "file control still produces an (empty-file) entry"
-    );
-    assert_eq!(data[0].name, "f");
-    assert_eq!(
-        data[0].value, "",
-        "file submission is the empty selected-files list, not the stale `value` attribute"
-    );
-}
-
-#[test]
-fn collect_form_data_skips_disabled() {
-    // This direct child exercises only the disabled condition in HTML
-    // §4.10.22.4 step 5.1.
-    let mut dom = EcsDom::new();
-    let form = dom.create_element_ownerless_fixture("form", Attributes::default());
-    let mut attrs = Attributes::default();
-    attrs.set("name", "q");
-    attrs.set("disabled", "");
-    let input = dom.create_element_ownerless_fixture("input", attrs.clone());
-    let fcs = FormControlState::from_element("input", &attrs).unwrap();
-    let _ = dom.world_mut().insert_one(input, fcs);
-    let _ = dom.append_child(form, input);
-    let data = collect_form_data(&dom, form);
-    assert!(data.is_empty());
-}
-
-#[test]
-fn collect_form_data_skips_unnamed() {
-    let mut dom = EcsDom::new();
-    let form = dom.create_element_ownerless_fixture("form", Attributes::default());
-    let attrs = Attributes::default();
-    let input = dom.create_element_ownerless_fixture("input", attrs.clone());
-    let fcs = FormControlState::from_element("input", &attrs).unwrap();
-    let _ = dom.world_mut().insert_one(input, fcs);
-    let _ = dom.append_child(form, input);
-    let data = collect_form_data(&dom, form);
-    assert!(data.is_empty());
-}
-
-#[test]
-fn checkbox_only_submitted_when_checked() {
-    let mut dom = EcsDom::new();
-    let form = dom.create_element_ownerless_fixture("form", Attributes::default());
-    let mut attrs = Attributes::default();
-    attrs.set("type", "checkbox");
-    attrs.set("name", "agree");
-    let cb = dom.create_element_ownerless_fixture("input", attrs.clone());
-    let fcs = FormControlState::from_element("input", &attrs).unwrap();
-    let _ = dom.world_mut().insert_one(cb, fcs);
-    let _ = dom.append_child(form, cb);
-
-    // Unchecked — not submitted.
-    assert!(collect_form_data(&dom, form).is_empty());
-
-    // Check it.
-    if let Ok(mut fcs) = dom.world_mut().get::<&mut FormControlState>(cb) {
-        fcs.checked = true;
-    }
-    let data = collect_form_data(&dom, form);
-    assert_eq!(data.len(), 1);
-    assert_eq!(data[0].value, "on");
-}
-
-#[test]
-fn checkbox_submits_value_content_attribute_not_stale_live_value() {
-    // HTML §4.10.22.4 step 5.7: a checkbox submits the value of its
-    // `value` content attribute, NOT the live value (step 5.10's "value of
-    // the field element", used for text inputs). A dirty value-mode →
-    // checkbox/default-on type change decouples the two — the live value
-    // is frozen by the dirty flag while the default/on IDL setter updates
-    // the content attribute — so submission must follow the content
-    // attribute to stay consistent with the IDL `value` getter.
-    let mut dom = EcsDom::new();
-    let form = dom.create_element_ownerless_fixture("form", Attributes::default());
-    let mut attrs = Attributes::default();
-    attrs.set("type", "checkbox");
-    attrs.set("name", "c");
-    attrs.set("value", "secret"); // the `value` content attribute
-    let cb = dom.create_element_ownerless_fixture("input", attrs.clone());
-    let mut fcs = FormControlState::from_element("input", &attrs).unwrap();
-    fcs.checked = true;
-    // Diverge the live value from the content attribute (the dirty-frozen
-    // live value a default/on type change would leave behind).
-    fcs.value = "abc".into();
-    let _ = dom.world_mut().insert_one(cb, fcs);
-    let _ = dom.append_child(form, cb);
-
-    let data = collect_form_data(&dom, form);
-    assert_eq!(data.len(), 1);
-    assert_eq!(
-        data[0].value, "secret",
-        "checkbox submits the `value` content attribute, not the stale live value"
-    );
-}
-
-#[test]
-fn checkbox_present_empty_value_attribute_submits_empty_not_on() {
-    // HTML §4.10.22.4 step 5.7: a present-but-empty `value=""` is a
-    // *specified* attribute, so it submits "" — NOT the "on" fallback
-    // (which applies only when the attribute is absent).
-    let mut dom = EcsDom::new();
-    let form = dom.create_element_ownerless_fixture("form", Attributes::default());
-    let mut attrs = Attributes::default();
-    attrs.set("type", "checkbox");
-    attrs.set("name", "c");
-    attrs.set("value", ""); // explicitly present, empty
-    let cb = dom.create_element_ownerless_fixture("input", attrs.clone());
-    let mut fcs = FormControlState::from_element("input", &attrs).unwrap();
-    fcs.checked = true;
-    let _ = dom.world_mut().insert_one(cb, fcs);
-    let _ = dom.append_child(form, cb);
-
-    let data = collect_form_data(&dom, form);
-    assert_eq!(data.len(), 1);
-    assert_eq!(
-        data[0].value, "",
-        "a present-but-empty value attribute submits empty, not 'on'"
-    );
-}
-
-#[test]
 fn clear_file_value_empties_live_backing() {
     // `file.value = ""` (the filename-mode empty setter → `clear_file_value`)
     // empties the live value backing.  Form submission is now independently
     // decoupled from this backing (§4.10.22.4 step 5.8 — see
-    // `collect_form_data_file_does_not_submit_value_attribute`), so this
+    // `entry_list_file_does_not_submit_value_attribute`), so this
     // asserts `clear_file_value`'s remaining job directly on the state.
     let mut attrs = Attributes::default();
     attrs.set("type", "file");
@@ -257,7 +113,7 @@ fn submit_button_submitter_submits_value_attribute_not_label() {
         let fcs = FormControlState::from_element("input", &attrs).unwrap();
         let _ = dom.world_mut().insert_one(btn, fcs);
         let _ = dom.append_child(form, btn);
-        let (_, _, _, data) = navigate(build_form_submission(&dom, form, Some(btn)));
+        let (_, _, _, data) = navigate(submission(&dom, form, Some(btn)));
         data.into_iter()
             .find(|e| e.name == "btn")
             .map(|e| e.value.to_scalar().into_owned())
@@ -351,56 +207,6 @@ fn reset_form_restores_defaults() {
 }
 
 #[test]
-fn radio_submitted_when_checked() {
-    let mut dom = EcsDom::new();
-    let form = dom.create_element_ownerless_fixture("form", Attributes::default());
-    let mut attrs = Attributes::default();
-    attrs.set("type", "radio");
-    attrs.set("name", "color");
-    attrs.set("value", "red");
-    let r = dom.create_element_ownerless_fixture("input", attrs.clone());
-    let mut fcs = FormControlState::from_element("input", &attrs).unwrap();
-    fcs.checked = true;
-    let _ = dom.world_mut().insert_one(r, fcs);
-    let _ = dom.append_child(form, r);
-    let data = collect_form_data(&dom, form);
-    assert_eq!(data.len(), 1);
-    assert_eq!(data[0].value, "red");
-}
-
-#[test]
-fn buttons_not_submitted() {
-    let mut dom = EcsDom::new();
-    let form = dom.create_element_ownerless_fixture("form", Attributes::default());
-    let mut attrs = Attributes::default();
-    attrs.set("type", "submit");
-    attrs.set("name", "btn");
-    let btn = dom.create_element_ownerless_fixture("input", attrs.clone());
-    let fcs = FormControlState::from_element("input", &attrs).unwrap();
-    let _ = dom.world_mut().insert_one(btn, fcs);
-    let _ = dom.append_child(form, btn);
-    let data = collect_form_data(&dom, form);
-    assert!(data.is_empty());
-}
-
-#[test]
-fn password_submitted() {
-    let mut dom = EcsDom::new();
-    let form = dom.create_element_ownerless_fixture("form", Attributes::default());
-    let mut attrs = Attributes::default();
-    attrs.set("type", "password");
-    attrs.set("name", "pw");
-    attrs.set("value", "secret");
-    let input = dom.create_element_ownerless_fixture("input", attrs.clone());
-    let fcs = FormControlState::from_element("input", &attrs).unwrap();
-    let _ = dom.world_mut().insert_one(input, fcs);
-    let _ = dom.append_child(form, input);
-    let data = collect_form_data(&dom, form);
-    assert_eq!(data.len(), 1);
-    assert_eq!(data[0].value, "secret");
-}
-
-#[test]
 fn reset_restores_default_checked() {
     let mut dom = EcsDom::new();
     let form = dom.create_element_ownerless_fixture("form", Attributes::default());
@@ -441,11 +247,11 @@ fn encode_form_urlencoded_basic() {
     let data = vec![
         FormDataEntry {
             name: "q".into(),
-            value: "hello world".into(),
+            value: EntryValue::String("hello world".into()),
         },
         FormDataEntry {
             name: "lang".into(),
-            value: "en".into(),
+            value: EntryValue::String("en".into()),
         },
     ];
     assert_eq!(encode_form_urlencoded(&data), "q=hello+world&lang=en");
@@ -455,7 +261,7 @@ fn encode_form_urlencoded_basic() {
 fn encode_form_urlencoded_special_chars() {
     let data = vec![FormDataEntry {
         name: "key".into(),
-        value: "a=b&c".into(),
+        value: EntryValue::String("a=b&c".into()),
     }];
     assert_eq!(encode_form_urlencoded(&data), "key=a%3Db%26c");
 }
@@ -502,76 +308,10 @@ fn build_form_submission_collects_data() {
     let fcs = FormControlState::from_element("input", &input_attrs).unwrap();
     let _ = dom.world_mut().insert_one(input, fcs);
     let _ = dom.append_child(form, input);
-    let (action, method, _, data) = navigate(build_form_submission(&dom, form, None));
+    let (action, method, _, data) = navigate(submission(&dom, form, None));
     assert_eq!(action, "/search");
     assert_eq!(method, "get");
     assert_eq!(data.len(), 1);
-}
-
-#[test]
-fn hidden_input_is_submittable() {
-    let mut dom = EcsDom::new();
-    let form = dom.create_element_ownerless_fixture("form", Attributes::default());
-    let mut attrs = Attributes::default();
-    attrs.set("type", "hidden");
-    attrs.set("name", "csrf");
-    attrs.set("value", "token123");
-    let input = dom.create_element_ownerless_fixture("input", attrs.clone());
-    let fcs = FormControlState::from_element("input", &attrs).unwrap();
-    let _ = dom.world_mut().insert_one(input, fcs);
-    let _ = dom.append_child(form, input);
-    let data = collect_form_data(&dom, form);
-    assert_eq!(data.len(), 1);
-    assert_eq!(data[0].name, "csrf");
-    assert_eq!(data[0].value, "token123");
-}
-
-#[test]
-fn a_select_has_an_entry_for_each_selected_enabled_option() {
-    let on: &[&str] = &["selected"];
-    let off: &[&str] = &["selected", "disabled"];
-    for (attributes, options, expected) in [
-        (&["multiple"][..], &[on, &[], on, off][..], &["0", "2"][..]),
-        (&[], &[&[], on], &["1"]),
-        (&[], &[&[], off], &[]),
-        (&[], &[&["disabled"]], &[]),
-        (&[], &[], &[]),
-    ] {
-        let mut dom = EcsDom::new();
-        let mut element = |tag: &str, names: &[&str]| {
-            let mut attrs = Attributes::default();
-            for name in names {
-                attrs.set(*name, "");
-            }
-            dom.create_element_ownerless_fixture(tag, attrs)
-        };
-        let form = element("form", &[]);
-        let select = element("select", attributes);
-        let nodes: Vec<_> = options
-            .iter()
-            .map(|names| element("option", names))
-            .collect();
-        assert!(dom.append_child(form, select));
-        for (value, option) in nodes.into_iter().enumerate() {
-            dom.set_attribute(option, "value", value.to_string());
-            assert!(dom.append_child(select, option));
-        }
-        dom.set_attribute(select, "name", "s");
-        assert!(crate::create_form_control_state(&mut dom, select));
-        elidex_form_core::settle_created_selects(&mut dom, form);
-        let values: Vec<_> = collect_form_data(&dom, form)
-            .iter()
-            .map(|entry| {
-                let owned = |text: &elidex_plugin::DomString| text.to_scalar().into_owned();
-                (owned(&entry.name), owned(&entry.value))
-            })
-            .collect();
-        let expected: Vec<_> = expected
-            .iter()
-            .map(|value| ("s".to_owned(), (*value).to_owned()))
-            .collect();
-        assert_eq!(values, expected, "{attributes:?} {options:?}");
-    }
 }
 
 #[test]
@@ -586,10 +326,12 @@ fn submitter_entry_included() {
     let fcs = FormControlState::from_element("input", &btn_attrs).unwrap();
     let _ = dom.world_mut().insert_one(btn, fcs);
     let _ = dom.append_child(form, btn);
-    let (_, _, _, data) = navigate(build_form_submission(&dom, form, Some(btn)));
+    let (_, _, _, data) = navigate(submission(&dom, form, Some(btn)));
     // This named submitter is enabled and has no datalist ancestor.
     // It passes the exclusions in HTML §4.10.22.4 step 5.1.
-    assert!(data.iter().any(|e| e.name == "action" && e.value == "save"));
+    assert!(data
+        .iter()
+        .any(|e| e.name == "action" && e.value.to_scalar() == "save"));
 }
 
 // ---------------------------------------------------------------
@@ -637,7 +379,7 @@ fn dialog_form(
 fn dialog_method_returns_dialog_with_submitter_value() {
     let mut dom = EcsDom::new();
     let (dlg, form, btn) = dialog_form(&mut dom, "dialog", None, Some("ok"));
-    let (subject, result) = dialog(build_form_submission(&dom, form, Some(btn)));
+    let (subject, result) = dialog(submission(&dom, form, Some(btn)));
     assert_eq!(subject, dlg);
     assert_eq!(result.as_ref().and_then(|v| v.as_scalar()), Some("ok"));
 }
@@ -647,7 +389,7 @@ fn formmethod_dialog_overrides_form_post() {
     let mut dom = EcsDom::new();
     // form method=post, but the submit button's formmethod=dialog wins.
     let (dlg, form, btn) = dialog_form(&mut dom, "post", Some("dialog"), Some("v"));
-    let (subject, result) = dialog(build_form_submission(&dom, form, Some(btn)));
+    let (subject, result) = dialog(submission(&dom, form, Some(btn)));
     assert_eq!(subject, dlg);
     assert_eq!(result.as_ref().and_then(|v| v.as_scalar()), Some("v"));
 }
@@ -661,7 +403,7 @@ fn dialog_method_with_no_ancestor_dialog_returns_none() {
     let form = dom.create_element_ownerless_fixture("form", form_attrs);
     let btn = make_submit_button(&mut dom, form);
     assert!(
-        build_form_submission(&dom, form, Some(btn)).is_none(),
+        submission(&dom, form, Some(btn)).is_none(),
         "§4.10.22.3 step 11.1: no ancestor dialog → silent return"
     );
 }
@@ -670,7 +412,7 @@ fn dialog_method_with_no_ancestor_dialog_returns_none() {
 fn dialog_result_none_when_submitter_has_no_value_attr() {
     let mut dom = EcsDom::new();
     let (_, form, btn) = dialog_form(&mut dom, "dialog", None, None);
-    let (_, result) = dialog(build_form_submission(&dom, form, Some(btn)));
+    let (_, result) = dialog(submission(&dom, form, Some(btn)));
     assert_eq!(result, None, "no value attr → returnValue unchanged");
 }
 
@@ -678,7 +420,7 @@ fn dialog_result_none_when_submitter_has_no_value_attr() {
 fn dialog_result_empty_string_when_value_empty() {
     let mut dom = EcsDom::new();
     let (_, form, btn) = dialog_form(&mut dom, "dialog", None, Some(""));
-    let (_, result) = dialog(build_form_submission(&dom, form, Some(btn)));
+    let (_, result) = dialog(submission(&dom, form, Some(btn)));
     assert_eq!(
         result.as_ref().and_then(|v| v.as_scalar()),
         Some(""),
@@ -690,7 +432,7 @@ fn dialog_result_empty_string_when_value_empty() {
 fn dialog_result_none_when_no_submitter() {
     let mut dom = EcsDom::new();
     let (dlg, form, _) = dialog_form(&mut dom, "dialog", None, Some("ok"));
-    let (subject, result) = dialog(build_form_submission(&dom, form, None));
+    let (subject, result) = dialog(submission(&dom, form, None));
     assert_eq!(subject, dlg);
     assert_eq!(result, None, "no submitter → result is null");
 }
@@ -701,7 +443,7 @@ fn invalid_form_method_defaults_to_get() {
     let mut form_attrs = Attributes::default();
     form_attrs.set("method", "frobnicate");
     let form = dom.create_element_ownerless_fixture("form", form_attrs);
-    let (_, method, _, _) = navigate(build_form_submission(&dom, form, None));
+    let (_, method, _, _) = navigate(submission(&dom, form, None));
     assert_eq!(method, "get", "§attr-fs-method: invalid method → GET");
 }
 
@@ -719,12 +461,12 @@ fn formaction_override_on_submit_button() {
     let fcs = FormControlState::from_element("input", &btn_attrs).unwrap();
     let _ = dom.world_mut().insert_one(btn, fcs);
     let _ = dom.append_child(form, btn);
-    let (action, ..) = navigate(build_form_submission(&dom, form, Some(btn)));
+    let (action, ..) = navigate(submission(&dom, form, Some(btn)));
     assert_eq!(action, "/override");
 
     // §attr-fs-action asks whether the attribute is there, not what it holds.
     let _ = dom.set_attribute(btn, "formaction", "");
-    let (action, ..) = navigate(build_form_submission(&dom, form, Some(btn)));
+    let (action, ..) = navigate(submission(&dom, form, Some(btn)));
     assert_eq!(action, "");
 }
 
@@ -732,14 +474,14 @@ fn formaction_override_on_submit_button() {
 fn percent_encode_asterisk() {
     let data = vec![FormDataEntry {
         name: "q".into(),
-        value: "a*b".into(),
+        value: EntryValue::String("a*b".into()),
     }];
     // URL §5.2 step 3.3 uses the form percent-encode set, which excludes '*' (§1.3).
     assert_eq!(encode_form_urlencoded(&data), "q=a*b");
 }
 
 // ---------------------------------------------------------------
-// is_submit_button / is_form_owner — WHATWG HTML §4.10.3, requestSubmit step 1
+// is_submit_button / the form owner — WHATWG HTML §4.10.3, requestSubmit step 1
 // ---------------------------------------------------------------
 
 fn make_submit_button(dom: &mut EcsDom, parent: Entity) -> Entity {
@@ -775,24 +517,24 @@ fn is_submit_button_no_form_control_state_false() {
 }
 
 #[test]
-fn is_form_owner_tree_descendant() {
+fn form_owner_tree_descendant() {
     let mut dom = EcsDom::new();
     let form = dom.create_element_ownerless_fixture("form", Attributes::default());
     let btn = make_submit_button(&mut dom, form);
-    assert!(is_form_owner(&dom, btn, form));
+    assert!(is_owner(&dom, btn, form));
 }
 
 #[test]
-fn is_form_owner_wrong_form_false() {
+fn form_owner_wrong_form_false() {
     let mut dom = EcsDom::new();
     let form_a = dom.create_element_ownerless_fixture("form", Attributes::default());
     let form_b = dom.create_element_ownerless_fixture("form", Attributes::default());
     let btn = make_submit_button(&mut dom, form_a);
-    assert!(!is_form_owner(&dom, btn, form_b));
+    assert!(!is_owner(&dom, btn, form_b));
 }
 
 #[test]
-fn is_form_owner_cross_tree_via_form_attr() {
+fn form_owner_cross_tree_via_form_attr() {
     // <form id=login> ... </form>  <button type=submit form="login">
     let mut dom = EcsDom::new();
     let doc = dom.create_document_root();
@@ -808,11 +550,11 @@ fn is_form_owner_cross_tree_via_form_attr() {
     let fcs = FormControlState::from_element("input", &btn_attrs).unwrap();
     let _ = dom.world_mut().insert_one(btn, fcs);
     assert!(dom.append_child(doc, btn));
-    assert!(is_form_owner(&dom, btn, form));
+    assert!(is_owner(&dom, btn, form));
 }
 
 #[test]
-fn is_form_owner_cross_tree_form_has_no_id_false() {
+fn form_owner_cross_tree_form_has_no_id_false() {
     // Edge case: form attribute path (b) unreachable when form has no id.
     let mut dom = EcsDom::new();
     let form = dom.create_element_ownerless_fixture("form", Attributes::default());
@@ -823,11 +565,11 @@ fn is_form_owner_cross_tree_form_has_no_id_false() {
     let fcs = FormControlState::from_element("input", &btn_attrs).unwrap();
     let _ = dom.world_mut().insert_one(btn, fcs);
     // btn detached AND form has no id → no ownership.
-    assert!(!is_form_owner(&dom, btn, form));
+    assert!(!is_owner(&dom, btn, form));
 }
 
 #[test]
-fn is_form_owner_cross_tree_empty_id_false() {
+fn form_owner_cross_tree_empty_id_false() {
     // Edge case: empty id is treated as no id per spec.
     let mut dom = EcsDom::new();
     let mut form_attrs = Attributes::default();
@@ -839,7 +581,7 @@ fn is_form_owner_cross_tree_empty_id_false() {
     let btn = dom.create_element_ownerless_fixture("input", btn_attrs.clone());
     let fcs = FormControlState::from_element("input", &btn_attrs).unwrap();
     let _ = dom.world_mut().insert_one(btn, fcs);
-    assert!(!is_form_owner(&dom, btn, form));
+    assert!(!is_owner(&dom, btn, form));
 }
 
 /// HTML §4.10.18.3 *reset the form owner* step 3: the `form` attribute names the
@@ -905,8 +647,7 @@ fn auto_button_overrides_follow_status_but_entry_follows_identity() {
         overrides.set("formmethod", "post");
         let button = append_auto_button(&mut dom, form, overrides);
         let check = |dom: &EcsDom, path: &str, verb: &str| {
-            let (action, method, _, data) =
-                navigate(build_form_submission(dom, form, Some(button)));
+            let (action, method, _, data) = navigate(submission(dom, form, Some(button)));
             assert_eq!(encode_form_urlencoded(&data), "b=v");
             assert_eq!(action, path);
             assert_eq!(method, verb);
@@ -928,7 +669,7 @@ fn auto_button_dialog_result_rechecks_submit_status() {
     let form = dom.create_element_ownerless_fixture("form", attrs);
     assert!(dom.append_child(dlg, form));
     let button = append_auto_button(&mut dom, form, Attributes::default());
-    let result = |dom: &EcsDom| dialog(build_form_submission(dom, form, Some(button))).1;
+    let result = |dom: &EcsDom| dialog(submission(dom, form, Some(button))).1;
     assert_eq!(result(&dom).as_ref().and_then(|v| v.as_scalar()), Some("v"));
     let _ = dom.set_attribute(button, "commandfor", "x");
     assert_eq!(result(&dom), None);

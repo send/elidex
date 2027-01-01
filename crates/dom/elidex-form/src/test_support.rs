@@ -1,7 +1,10 @@
-//! Shared test fixtures for the focus-snapshot / user-edit tests.
+//! Shared test fixtures.
 
-use crate::{FocusValueSnapshot, FormControlKind, FormControlState};
-use elidex_ecs::{Attributes, EcsDom, Entity};
+use crate::{
+    build_form_submission, collect_entry_list, FocusValueSnapshot, FormControlKind,
+    FormControlState, FormDataEntry, FormSubmission,
+};
+use elidex_ecs::{Attributes, DocumentEncoding, EcsDom, Entity};
 
 /// A control state of the given kind + live value, built through `set_value`
 /// so `char_count` is in sync.  (`FormControlState`'s value-model fields are
@@ -75,4 +78,31 @@ pub(crate) fn snap(dom: &EcsDom, e: Entity) -> Snap {
             }
         }
     }
+}
+
+/// The entry list of `form`, in UTF-8.
+pub(crate) fn entry_list(
+    dom: &EcsDom,
+    form: Entity,
+    submitter: Option<Entity>,
+) -> Vec<FormDataEntry> {
+    collect_entry_list(dom, form, submitter, DocumentEncoding::default())
+}
+
+/// The entries of `form` as `name=value`.
+pub(crate) fn sent(dom: &EcsDom, form: Entity, submitter: Option<Entity>) -> Vec<String> {
+    entry_list(dom, form, submitter)
+        .iter()
+        .map(|entry| format!("{}={}", entry.name.to_scalar(), entry.value.to_scalar()))
+        .collect()
+}
+
+/// The submission of `form` by `submitter`, with its entry list.
+pub(crate) fn submission(
+    dom: &EcsDom,
+    form: Entity,
+    submitter: Option<Entity>,
+) -> Option<FormSubmission> {
+    let entries = entry_list(dom, form, submitter);
+    build_form_submission(dom, form, submitter, entries)
 }
