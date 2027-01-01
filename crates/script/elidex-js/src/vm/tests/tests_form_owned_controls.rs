@@ -14,7 +14,8 @@ use super::super::Vm;
 ///
 /// `$(id)` is an element, and `f` and `g` are the forms with these IDs. `log` holds
 /// each `invalid` and `submit` event with the ID of its target, and the entries that a
-/// `formdata` event of `f` carries. `sent(form)` gives the entries of a new `FormData`.
+/// `formdata` event of `f` carries. `sent(form)` gives the entries of a new `FormData`,
+/// whose construction fires that event.
 fn run(markup: &str, script: &str, out: &str) -> String {
     run_in(&mut EcsDom::new(), markup, script, out)
 }
@@ -143,7 +144,7 @@ fn the_entries_are_those_after_the_submit_event() {
             n.addEventListener('invalid', function() { log.push('invalid n'); }); \
             n.setAttribute('form', 'f'); document.body.appendChild(n); }); \
         f.requestSubmit(); log.push(sent(f), sent(g))";
-    assert_eq!(run(&markup, script, "log"), "submit f,n=,n=,a=1");
+    assert_eq!(run(&markup, script, "log"), "submit f,n=,n=,n=,a=1");
 }
 
 #[test]
@@ -162,7 +163,7 @@ fn an_outside_control_in_a_datalist_is_only_reset() {
     let markup = "<datalist><input id=a name=a form=f required></datalist><form id=f></form>";
     let script = "f.requestSubmit(); $('a').value = 'x'; log.push(sent(f)); \
         f.reset(); log.push('[' + $('a').value + ']')";
-    assert_eq!(run(markup, script, "log"), "submit f,,,[]");
+    assert_eq!(run(markup, script, "log"), "submit f,,,,[]");
 }
 
 #[test]
@@ -171,7 +172,7 @@ fn a_control_in_a_shadow_tree_is_neither_validated_nor_sent() {
     let script = "$('h').attachShadow({mode: 'open'}).innerHTML = \
             `<input name=a value=1><input name=b required>`; \
         log.push(f.checkValidity(), '[' + sent(f) + ']')";
-    assert_eq!(run(markup, script, "log"), "true,[]");
+    assert_eq!(run(markup, script, "log"), ",true,[]");
 }
 
 /// Answers that do not depend on where the controls of a form are looked for.

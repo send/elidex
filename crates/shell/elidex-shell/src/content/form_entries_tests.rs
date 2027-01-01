@@ -232,7 +232,7 @@ fn a_press_reads_the_two_flags_of_the_form() {
 
     // The same press without a flag.
     handle_form_submit(&mut state, button);
-    settle(&mut state);
     assert!(probe_body_attr(&state.pipeline, "data-submit").is_some());
+    settle(&mut state);
     assert_eq!(sent_requests(&network).len(), 1);
 }
