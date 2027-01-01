@@ -433,28 +433,6 @@ fn a_partial_inline_collection_is_not_cached() {
 }
 
 #[test]
-fn omitted_contents_do_not_publish_an_inline_index() {
-    let (mut dom, root) = fixture();
-    let span = element(&mut dom, root, "span", Display::Inline);
-    text(&mut dom, span, "A");
-    let mut parent = root;
-    for _ in 0..elidex_layout_block::MAX_LAYOUT_DEPTH {
-        parent = element(&mut dom, parent, "span", Display::Contents);
-    }
-    text(&mut dom, parent, "B");
-    dom.screen_layout_pass(|_| ());
-    let generation = dom.published_screen_generation().unwrap();
-    for _ in 0..2 {
-        assert_eq!(
-            rendered_text_items(&mut dom, span).unwrap(),
-            [Text("A".into())]
-        );
-        assert!(dom.world().get::<&super::InlineText>(root).is_err());
-        assert_eq!(dom.published_screen_generation(), Some(generation));
-    }
-}
-
-#[test]
 fn a_depth_stop_in_contents_before_inline_runs_prevents_caching() {
     // The count limit is intentionally reached before stack space runs out.
     std::thread::Builder::new()
@@ -469,14 +447,18 @@ fn a_depth_stop_in_contents_before_inline_runs_prevents_caching() {
             }
             text(&mut dom, parent, "omitted");
             dom.screen_layout_pass(|_| ());
-            let stops = elidex_layout_block::limit::Stops::now();
-            assert_eq!(
-                rendered_text_items(&mut dom, child).unwrap(),
-                [Text("visible".into())]
-            );
-            assert!(stops.interrupted());
-            assert!(!stops.short_of_space());
-            assert!(dom.world().get::<&super::InlineText>(root).is_err());
+            let generation = dom.published_screen_generation().unwrap();
+            for _ in 0..2 {
+                let stops = elidex_layout_block::limit::Stops::now();
+                assert_eq!(
+                    rendered_text_items(&mut dom, child).unwrap(),
+                    [Text("visible".into())]
+                );
+                assert!(stops.interrupted());
+                assert!(!stops.short_of_space());
+                assert!(dom.world().get::<&super::InlineText>(root).is_err());
+                assert_eq!(dom.published_screen_generation(), Some(generation));
+            }
         })
         .unwrap()
         .join()
