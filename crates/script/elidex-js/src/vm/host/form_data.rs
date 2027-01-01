@@ -68,7 +68,7 @@ pub(crate) enum FormDataValue {
 
 /// One row in [`super::super::VmInner::form_data_states`].
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct FormDataEntry {
+pub struct FormDataEntry {
     pub(crate) name: StringId,
     pub(crate) value: FormDataValue,
 }
