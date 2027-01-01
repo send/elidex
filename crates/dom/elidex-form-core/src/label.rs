@@ -1,6 +1,6 @@
 //! Label association for form controls.
 
-use elidex_ecs::{Attributes, EcsDom, ElementNameQuery, Entity};
+use elidex_ecs::{Attributes, EcsDom, ElementNameQuery, Entity, LightTreeStep};
 
 use crate::FormControlState;
 
@@ -51,40 +51,15 @@ pub fn resolve_label_for(dom: &EcsDom, label_entity: Entity) -> Option<Entity> {
 
 fn first_with_id(dom: &EcsDom, label: Entity, id: &elidex_plugin::DomString) -> Option<Entity> {
     let root = dom.find_tree_root(label);
-    first_matching(dom, root, |node| {
-        dom.world()
-            .get::<&Attributes>(node)
-            .is_ok_and(|attrs| attrs.get("id") == Some(id))
-    })
-}
-
-// Follow light-tree links in both directions so even a wide parent
-// needs no child buffer. Each node is entered and left exactly once.
-// Bound the walk by the world size in case of corrupt links.
-fn tree_steps(dom: &EcsDom, root: Entity) -> impl Iterator<Item = (Entity, bool)> + '_ {
-    let mut step = Some((root, false));
-    let mut remaining = u64::from(dom.world().len()) * 2;
-    std::iter::from_fn(move || {
-        let (node, leaving) = step?;
-        remaining = remaining.checked_sub(1)?;
-        step = if !leaving {
-            Some(
-                dom.first_exposed_child(node)
-                    .map_or((node, true), |child| (child, false)),
-            )
-        } else if node == root {
-            None
-        } else if let Some(next) = dom.next_exposed_sibling(node) {
-            Some((next, false))
-        } else {
-            dom.get_parent(node).map(|parent| (parent, true))
-        };
-        Some((node, leaving))
-    })
-}
-
-fn first_matching(dom: &EcsDom, root: Entity, matches: impl Fn(Entity) -> bool) -> Option<Entity> {
-    tree_steps(dom, root).find_map(|(node, leaving)| (!leaving && matches(node)).then_some(node))
+    // HTML §4.10.4 includes the root itself, unlike DOM §4.2.4.
+    if dom
+        .world()
+        .get::<&Attributes>(root)
+        .is_ok_and(|attrs| attrs.get("id") == Some(id))
+    {
+        return Some(root);
+    }
+    dom.find_by_id(root, id)
 }
 
 fn explicit_target(
@@ -107,9 +82,12 @@ pub fn find_label_target(dom: &EcsDom, label: Entity) -> Option<Entity> {
         label,
         |id| first_with_id(dom, label, id),
         || {
-            first_matching(dom, label, |node| {
-                node != label && is_labelable_element(dom, node)
-            })
+            dom.light_tree_steps(label)
+                .skip(1)
+                .find_map(|step| match step {
+                    LightTreeStep::Enter(node) if is_labelable_element(dom, node) => Some(node),
+                    _ => None,
+                })
         },
     )
 }
