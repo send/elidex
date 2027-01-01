@@ -9,8 +9,12 @@ use elidex_plugin::SecurityOrigin;
 const CLIENT_REQUEST_METADATA_BYTES: u64 = 128 * 1024 * 1024;
 const DOCUMENT_BYTES: u64 = 1024 * 1024;
 
+/// Process request body budget in bytes. Producers may bound a single
+/// snapshot with this value. Admission still checks aggregate usage.
+pub const REQUEST_BODY_BUDGET_BYTES: usize = 128 * 1024 * 1024;
+
 pub(crate) static PROCESS: LazyLock<Budget> =
-    LazyLock::new(|| Budget::new(1088, 128 * 1024 * 1024));
+    LazyLock::new(|| Budget::new(1088, REQUEST_BODY_BUDGET_BYTES as u64));
 
 pub(crate) struct Budget {
     limit: Usage,

@@ -280,3 +280,67 @@ fn document_leaves_and_void_resume_in_order() {
     assert_eq!(serialize_node_to_string(doc, &dom, scripting), expected);
     assert_eq!(serialize_inner_html(doc, &dom, scripting), expected);
 }
+
+#[test]
+fn utf8_limit_stops_during_escape_before_next_sibling() {
+    let mut dom = EcsDom::new();
+    let root = element(&mut dom, "div");
+    text(&mut dom, root, "😀&&");
+    let opts = SerializeOptions::new(ScriptingContext::Inert);
+    let expected = "😀&amp;&amp;".as_bytes();
+    assert_eq!(
+        serialize_html_utf8(root, &dom, &opts, expected.len()).as_deref(),
+        Some(expected)
+    );
+    let limit = expected.len() - 1;
+    assert_eq!(serialize_html_utf8(root, &dom, &opts, limit), None);
+    append(&mut dom, root, "br");
+    let mut out = Output {
+        html: crate::serialization_sink::Utf8::new(limit),
+        peak: 0,
+        visited: 0,
+    };
+    assert!(walk_into(Entry::Contents(root), &dom, &Walk::html(&opts), &mut out).is_err());
+    assert_eq!(out.visited, 1);
+    assert_eq!(out.html.bytes, &expected[..limit]);
+}
+
+#[test]
+fn utf8_lead_surrogate_stops_before_empty_siblings() {
+    let mut dom = EcsDom::new();
+    let root = element(&mut dom, "div");
+    let lead = dom.create_text_ownerless_fixture(DomString::from_units(vec![0xd800]));
+    assert!(dom.append_child(root, lead));
+    let opts = SerializeOptions::new(ScriptingContext::Inert);
+    assert_eq!(
+        serialize_html_utf8(root, &dom, &opts, 3).as_deref(),
+        Some("�".as_bytes())
+    );
+    text(&mut dom, root, "");
+    text(&mut dom, root, "");
+    append(&mut dom, root, "br");
+    let mut out = Output {
+        html: crate::serialization_sink::Utf8::new(2),
+        peak: 0,
+        visited: 0,
+    };
+    assert!(walk_into(Entry::Contents(root), &dom, &Walk::html(&opts), &mut out).is_err());
+    assert!(out.html.bytes.is_empty());
+    assert_eq!(out.visited, 1);
+}
+
+#[test]
+fn utf8_pair_across_text_nodes_needs_four_bytes() {
+    let mut dom = EcsDom::new();
+    let root = element(&mut dom, "div");
+    for unit in [0xd83d, 0xde00] {
+        let node = dom.create_text_ownerless_fixture(DomString::from_units(vec![unit]));
+        assert!(dom.append_child(root, node));
+    }
+    let opts = SerializeOptions::new(ScriptingContext::Inert);
+    assert_eq!(serialize_html_utf8(root, &dom, &opts, 3), None);
+    assert_eq!(
+        serialize_html_utf8(root, &dom, &opts, 4).as_deref(),
+        Some("😀".as_bytes())
+    );
+}

@@ -827,3 +827,5 @@ fn xhr_delivers_once_after_window_rebind() {
         vm.unbind();
     }
 }
+
+mod document;
