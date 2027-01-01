@@ -109,7 +109,7 @@ fn a_press_does_nothing_in_the_document_that_replaces_its_own() {
         expect_no_effect(html, answers, request, |state| press_key(state, " "));
     }
     expect_no_effect(FIELD_IN_BOTH, get.0, get.1, |state| {
-        press_key(state, "Enter")
+        press_key(state, "Enter");
     });
 }
 
