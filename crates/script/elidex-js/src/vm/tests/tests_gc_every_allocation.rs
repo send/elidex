@@ -265,10 +265,15 @@ const READS: &[(&str, Read, Option<&str>)] = &[
         read_inherited_start,
         Some("true"),
     ),
+    // With `engine`, the window check before this read takes the object first.
     (
         "find_inherited_property holder",
         read_inherited_holder,
-        Some("true"),
+        if cfg!(feature = "engine") {
+            None
+        } else {
+            Some("true")
+        },
     ),
     ("report_rejected_promises", read_rejections, Some("skipped")),
     ("fire_current_timer", read_timer_callback, Some("true")),
@@ -307,7 +312,9 @@ const SCRIPT: &str = "
     out.push(g.next().value);
     out.push(g.next().value);
     var kept = { v: 3 };
-    var ref = new WeakRef({ v: 4 });
+    var seen = new WeakSet();
+    seen.add(kept);
+    seen.add({});
     var map = new WeakMap();
     map.set(kept, { w: 5 });
     map.set({}, { w: 6 });
@@ -319,16 +326,11 @@ const SCRIPT: &str = "
     out.push(literal.list[1][1].z);
     var settled = 0;
     Promise.resolve({ p: 9 }).then(function (o) { settled = o.p; });
-    var target = ref.deref();
-    out.push(target === undefined || target.v === 4);
 ";
 
-const LATER: &str = "
-    var again = ref.deref();
-    [out.join(), settled, again === undefined || again.v === 4, map.get(kept).w].join(';');
-";
+const LATER: &str = "[out.join(), settled, seen.has(kept), map.get(kept).w].join(';');";
 
-const EXPECTED: &str = "2,1,2,7,5,8,true;9;true;5";
+const EXPECTED: &str = "2,1,2,7,5,8;9;true;5";
 
 fn run_script(vm: &mut Vm) {
     vm.eval(SCRIPT).unwrap();
