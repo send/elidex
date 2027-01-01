@@ -11,7 +11,6 @@ use std::sync::Arc;
 use bytes::Bytes;
 
 use crate::cookie_jar::CookieJar;
-use crate::data_url;
 use crate::error::{NetError, NetErrorKind};
 use crate::redirect;
 use crate::transport::HttpTransport;
@@ -46,6 +45,7 @@ pub struct SchemeDispatcher {
     transport: Arc<HttpTransport>,
     cookie_jar: Arc<CookieJar>,
     file_access: bool,
+    local: crate::broker::LocalOwner,
 }
 
 impl std::fmt::Debug for SchemeDispatcher {
@@ -63,6 +63,7 @@ impl SchemeDispatcher {
             transport,
             cookie_jar,
             file_access: false,
+            local: crate::broker::LocalOwner::new(),
         }
     }
 
@@ -160,9 +161,11 @@ impl SchemeDispatcher {
     }
 
     /// Load a `data:` URL.
-    #[allow(clippy::unused_self)] // Method on ResourceLoader for API consistency with load_http/load_file.
     fn load_data(&self, url: &url::Url) -> Result<ResourceResponse, NetError> {
-        let parsed = data_url::parse_data_url(url)?;
+        let parsed = self
+            .local
+            .admit(crate::make_get_request(url.clone()))?
+            .decode(std::convert::identity)?;
         Ok(ResourceResponse {
             status: 200,
             headers: vec![("content-type".to_string(), parsed.media_type.clone())],
@@ -286,14 +289,17 @@ mod tests {
         assert!(guess_content_type(path).is_none());
     }
 
-    #[test]
-    fn load_data_url() {
+    #[tokio::test]
+    async fn load_data_url() {
         let transport = Arc::new(HttpTransport::new());
         let cookie_jar = Arc::new(CookieJar::new());
         let dispatcher = SchemeDispatcher::new(transport, cookie_jar);
 
         let url = url::Url::parse("data:text/plain,Hello").unwrap();
-        let result = dispatcher.load_data(&url).unwrap();
+        let held = dispatcher.local.hold_metadata();
+        assert!(dispatcher.load(&url).await.is_err());
+        drop(held);
+        let result = dispatcher.load(&url).await.unwrap();
         assert_eq!(result.status, 200);
         assert_eq!(result.body.as_ref(), b"Hello");
         assert_eq!(result.content_type.as_deref(), Some("text/plain"));

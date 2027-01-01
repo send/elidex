@@ -65,11 +65,12 @@ impl WorkerSettings {
 /// `spawn_worker` closure body: obtains the script source, then hands off to
 /// [`run_worker_with_source`].
 ///
-/// `data:` URLs decode inline (no network); every other scheme fetches through
+/// `data:` URLs use the sibling account and decode inline, even offline.
+/// Every other scheme fetches through
 /// the `Send` sibling `NetworkHandle` minted on the main thread by the `Worker`
 /// constructor (`NetworkHandle::create_sibling_handle()`, WHATWG HTML §10.2.6.3)
 /// and validates the response per §10.2.4 ("fetch a classic worker script").
-/// A missing handle for a non-`data:` URL, a fetch failure, or a validation
+/// A missing handle, a fetch failure, or a validation
 /// failure reports an `error` to the parent and ends the worker.
 ///
 /// This is the production consumer of [`run_worker_with_source`] +
@@ -128,8 +129,22 @@ fn obtain_worker_source(
     credentials: elidex_net::CredentialsMode,
     network_handle: Option<&NetworkHandle>,
 ) -> Result<(String, bool), String> {
+    let handle = network_handle.ok_or_else(|| {
+        "NetworkError: no network handle available to fetch the worker script".to_string()
+    })?;
+    let request = elidex_net::Request {
+        method: "GET".to_string(),
+        url: script_url.clone(),
+        origin: Some(outside.clone()),
+        credentials,
+        mode: elidex_net::RequestMode::SameOrigin,
+        ..Default::default()
+    };
     if script_url.scheme() == "data" {
-        let data = elidex_net::data_url::parse_data_url(script_url)
+        let data = handle
+            .admit_data(request)
+            .map_err(|e| format!("NetworkError: failed to fetch worker script: {e}"))?
+            .decode(std::convert::identity)
             .map_err(|e| format!("NetworkError: invalid worker data: URL: {e}"))?;
         // HTML, fetch a classic worker script, response step 3 exempts data URLs.
         return elidex_api_workers::validate_worker_script_response(
@@ -142,17 +157,6 @@ fn obtain_worker_source(
         .map_err(|e| format!("NetworkError: {e}"));
     }
 
-    let handle = network_handle.ok_or_else(|| {
-        "NetworkError: no network handle available to fetch the worker script".to_string()
-    })?;
-    let request = elidex_net::Request {
-        method: "GET".to_string(),
-        url: script_url.clone(),
-        origin: Some(outside.clone()),
-        credentials,
-        mode: elidex_net::RequestMode::SameOrigin,
-        ..Default::default()
-    };
     let mode = request.mode;
     let response = handle
         .fetch_blocking(request)

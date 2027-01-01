@@ -334,9 +334,19 @@ impl VmInner {
         self.fetch_signal_back_refs.clear();
         self.fetch_abort_observers.clear();
         let client = self.realtime_handle().cloned();
-        for (fetch_id, _) in self.pending_fetches.drain() {
+        for (fetch_id, destination) in self.pending_fetches.drain() {
             if let Some(handle) = &client {
-                let _ = handle.cancel_fetch(fetch_id);
+                if matches!(destination, FetchDestination::Script(_)) {
+                    handle.discard_script(fetch_id);
+                } else {
+                    let _ = handle.cancel_fetch(fetch_id);
+                }
+            }
+        }
+        // An ordered answer can outlive its VM route while waiting for the head.
+        if let Some(host) = self.host_data.as_deref_mut() {
+            if let Some(document) = host.document_entity_opt() {
+                elidex_script_element::retire_scripts(host.dom(), document);
             }
         }
     }

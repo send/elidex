@@ -125,7 +125,7 @@ fn root_end_releases_queued_bodies_and_unread_pixels() {
     };
     assert!(driver.jobs.image(0).is_none());
     assert!(matches!(driver.rx.try_recv(), Ok(Event::Retired)));
-    driver.enqueue(2, Input::Local(page()));
+    driver.enqueue(2, Input::Body(png()));
     assert!(!driver.tasks.iter().any(|task| task.row == 2));
     cpu::available()
         .recv_timeout(Duration::from_secs(60))
@@ -189,6 +189,39 @@ fn local_tree_pressure_prevents_cpu_submission() {
         main.test_request_usage(),
         (1, 0, url.as_str().len() as u64 + 3)
     );
+    drop(driver);
+    assert_eq!(main.test_request_usage(), (0, 0, 0));
+    process.shutdown();
+}
+
+#[test]
+fn local_image_reservations_end_on_decode_failure_success_or_retirement() {
+    let _serial = cpu::serial();
+    let process = elidex_net::broker::spawn_network_process(elidex_net::NetClient::new());
+    let (root, main) = process.create_root();
+    let mut driver = Driver::new(main.retirement());
+    driver.manual = true;
+    let mut valid = String::from("data:image/png,");
+    for byte in png() {
+        write!(valid, "%{byte:02X}").unwrap();
+    }
+    for (row, src) in ["data:bad", "data:image/png,broken", &valid]
+        .into_iter()
+        .enumerate()
+    {
+        driver.submit(&main, row, Url::parse(src).unwrap());
+        assert_eq!(main.test_request_usage().0, 1);
+        cpu::available()
+            .recv_timeout(Duration::from_secs(60))
+            .unwrap();
+        driver.tasks.pop().unwrap().run(cpu::Permit);
+        assert_eq!(main.test_request_usage(), (0, 0, 0));
+        assert_eq!(driver.jobs.image(row).is_some(), row == 2);
+    }
+    driver.submit(&main, 3, Url::parse(&valid).unwrap());
+    assert_eq!(main.test_request_usage().0, 1);
+    root.end();
+    assert_eq!(main.test_request_usage(), (0, 0, 0));
     drop(driver);
     assert_eq!(main.test_request_usage(), (0, 0, 0));
     process.shutdown();

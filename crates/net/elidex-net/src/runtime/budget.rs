@@ -275,7 +275,7 @@ impl Drop for Body<'_> {
     }
 }
 
-#[cfg(feature = "test-hooks")]
+#[cfg(any(test, feature = "test-hooks"))]
 impl Budget {
     pub(crate) fn fill_metadata(&self, client: u64, tree: u64) -> (Count<'_>, Body<'_>) {
         self.reserve(

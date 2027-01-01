@@ -22,6 +22,10 @@ fn allocate(counter: &AtomicU64) -> Option<u64> {
         .ok()
 }
 
+pub(super) fn local_id() -> Option<u64> {
+    allocate(&NEXT)
+}
+
 #[cfg(test)]
 pub(super) fn test_client_id() -> u64 {
     allocate(&NEXT).unwrap()

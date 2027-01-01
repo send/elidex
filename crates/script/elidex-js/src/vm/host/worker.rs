@@ -341,11 +341,14 @@ fn native_worker_constructor(
     // documented Web-Worker mint path, `NetworkHandle::create_sibling_handle`)
     // and move it into the worker thread; `NetworkHandle` is `Send` so the
     // by-value move across the spawn boundary is sound.
-    let sibling = ctx
-        .vm
-        .network_handle
-        .as_ref()
-        .map(|h| h.create_sibling_handle());
+    let sibling = if resolved.scheme() == "data" {
+        Some(ctx.vm.submission_client().create_sibling_handle())
+    } else {
+        ctx.vm
+            .network_handle
+            .as_ref()
+            .map(|h| h.create_sibling_handle())
+    };
 
     // HTML §8.1.3.5 *Secure contexts*: a worker is a secure context if its
     // owner is one (step 1.2.1), and the owner, this Window, is one by the

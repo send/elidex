@@ -283,7 +283,10 @@ impl Driver {
 
     fn submit(&mut self, main: &NetworkHandle, row: usize, url: Url) {
         if url.scheme() == "data" {
-            self.enqueue(row, Input::Local(url));
+            match main.admit_data(elidex_net::make_get_request(url)) {
+                Ok(data) => self.enqueue(row, Input::Local(data)),
+                Err(error) => self.failures.push((row, error.to_string())),
+            }
         } else if !self.transport.submit(main, row, url) {
             self.failures
                 .push((row, self.transport.submission_error().into()));
