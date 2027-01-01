@@ -191,6 +191,10 @@ impl EcsDom {
     }
 
     fn finish_insertion(&mut self, parent: Entity, roots: &[Entity]) {
+        #[cfg(any(test, feature = "fixtures"))]
+        if !roots.is_empty() && !matches!(self.dispatcher, DispatcherSlot::Installed(_)) {
+            self.record_mutation("InsertionFinished", None, Some(parent));
+        }
         if !roots.is_empty() && matches!(self.dispatcher, DispatcherSlot::Installed(_)) {
             self.dispatch_event(&MutationEvent::InsertionFinished { parent, roots });
         }
@@ -238,6 +242,10 @@ impl EcsDom {
                     next_index = Some(index + usize::from(!self.is_shadow_root(child)));
                     self.fire_after_insert(child, parent, index, was_connected);
                 }
+            }
+            #[cfg(any(test, feature = "fixtures"))]
+            if !fire_insert && !self.is_shadow_root(child) {
+                self.record_mutation("Insert", Some(child), Some(parent));
             }
             if self
                 .world

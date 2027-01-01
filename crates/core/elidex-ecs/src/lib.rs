@@ -67,6 +67,8 @@ pub use dom::equality::{
     DOCUMENT_POSITION_PRECEDING,
 };
 pub use dom::shadow::{ShadowAttachError, ShadowInit, SlotAssignError};
+#[cfg(any(test, feature = "fixtures"))]
+pub use dom::RecordedMutation;
 pub use dom::{
     layout_output_types, AdoptedContents, AttributeWrite, CloneScope, ColumnBoxOwners,
     CreationCause, DespawnCapture, DispatcherTake, EcsDom, ElementNameQuery, FragmentInsertion,
