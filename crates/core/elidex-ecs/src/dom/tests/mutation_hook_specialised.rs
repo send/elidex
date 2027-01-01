@@ -205,6 +205,11 @@ fn insertion_finished_reports_the_linked_prefix_once_and_includes_replacement() 
         let mut dom = EcsDom::new();
         let parent = elem(&mut dom, "div");
         let [a, b, c] = ["a", "b", "c"].map(|name| elem(&mut dom, name));
+        let doc = dom.create_document_root();
+        assert!(dom.append_child(doc, parent));
+        for node in [a, b, c] {
+            dom.set_attribute(node, "id", "duplicate");
+        }
         let log = Arc::new(Mutex::new(Vec::new()));
         dom.set_mutation_dispatcher(Box::new(BatchHook {
             log: Arc::clone(&log),
@@ -214,7 +219,15 @@ fn insertion_finished_reports_the_linked_prefix_once_and_includes_replacement() 
             dom.insert_children_before(parent, &[a, b], None),
             !interrupt
         );
+        assert_eq!(
+            super::id_lookup::checked_first(&dom, doc, "duplicate"),
+            Some(a)
+        );
         assert!(dom.replace_child(parent, c, a));
+        assert_eq!(
+            super::id_lookup::checked_first(&dom, doc, "duplicate"),
+            Some(c)
+        );
         let linked = if interrupt { vec![a] } else { vec![a, b] };
         assert_eq!(*log.lock().unwrap(), [(parent, linked), (parent, vec![c])]);
     }

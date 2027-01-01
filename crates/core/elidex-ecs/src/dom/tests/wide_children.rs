@@ -112,6 +112,14 @@ fn c2_shadow_first_and_last() {
     let b = elem(&mut dom, "div");
     let other = populate(&mut dom, b, WIDE - 2);
     let (sr, light, shadow) = shadow_lists(&mut dom, a, WIDE);
+    assert_eq!(
+        super::id_lookup::checked_first(&dom, sr, "first"),
+        Some(shadow[0])
+    );
+    assert_eq!(
+        super::id_lookup::checked_first(&dom, a, "first"),
+        Some(light[0])
+    );
     let last = dom.attach_shadow(b, ShadowRootMode::Open).unwrap();
     assert_eq!(dom.get_first_child(a), Some(sr));
     assert_eq!(dom.get_last_child(b), Some(last));
