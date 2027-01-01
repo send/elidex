@@ -736,9 +736,8 @@ fn retained_event_ua_focus_tracks_shadow_endpoints() {
             .unwrap();
         let active = engine.active_document();
         let mut focus = DispatchEvent::new_composed("focusout", a);
-        focus.payload = EventPayload::Focus(elidex_plugin::FocusEventInit {
-            related_target: Some(b.to_bits().get()),
-        });
+        focus.payload = EventPayload::Focus;
+        focus.related_target = Some(b);
         script_dispatch_event(engine, &mut focus, ctx, active);
         let mut click = DispatchEvent::new_composed("click", a);
         script_dispatch_event(engine, &mut click, ctx, active);
@@ -978,3 +977,5 @@ fn trusted_redispatch_does_not_invoke_page_accessors() {
     ",
     );
 }
+
+mod ua_related;

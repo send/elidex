@@ -189,11 +189,8 @@ impl super::super::VmInner {
     ) {
         self.set_dispatch_target(id, Some(target));
         self.enter_invocation(id, current, event.phase);
-        if let elidex_plugin::EventPayload::Focus(focus) = &event.payload {
-            self.set_event_related_target(
-                id,
-                focus.related_target.and_then(elidex_ecs::Entity::from_bits),
-            );
+        if let Some(node) = event.related_target {
+            self.set_event_related_target(id, Some(node));
         }
         set_event_passive(self, id, passive);
     }
