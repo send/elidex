@@ -160,7 +160,7 @@ fn cell(page: &Page) {
 }
 
 #[test]
-#[ignore = "#11-render-constructs-in-dom-tree"]
+#[ignore = "#11-render-constructs-in-dom-tree C-form: passes once BX-4 lands"]
 fn form_select_wrapped_in_place_with_none_chosen() {
     cell(&Page {
         html: "<select id=s style='display:block'><option style='display:table-cell' value=a>A</option></select>",
@@ -172,7 +172,7 @@ fn form_select_wrapped_in_place_with_none_chosen() {
 }
 
 #[test]
-#[ignore = "#11-render-constructs-in-dom-tree"]
+#[ignore = "#11-render-constructs-in-dom-tree C-form: passes once BX-4 lands"]
 fn form_option_leaves_a_disabled_group() {
     cell(&Page {
         html: "<select id=s style='display:table'><optgroup disabled style='display:contents'><option style='display:block' value=a>A</option></optgroup><option disabled style='display:block' value=b>B</option></select>",
@@ -184,7 +184,7 @@ fn form_option_leaves_a_disabled_group() {
 }
 
 #[test]
-#[ignore = "#11-render-constructs-in-dom-tree"]
+#[ignore = "#11-render-constructs-in-dom-tree C-form: passes once BX-4 lands"]
 fn form_clean_textarea_is_wrapped() {
     cell(&Page {
         html: "<textarea id=t style='display:table'>abc</textarea>",

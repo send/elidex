@@ -163,8 +163,8 @@ the same shapes that have no row: the `textarea` after a value was typed; the `s
 script selected; a `select` and a `textarea` whose only render write is generated text (P); and a page that needs
 no fixup, where the counter records no event. They show that a red cell is red for its own write and for nothing
 else. All of them are checked in with this plan for the timing T-out, on PR 0's counter, the red three as
-`#[ignore]`d tests naming `#11-render-constructs-in-dom-tree`; PR 2 adds T-in. After
-BX-4 the W and F cells have the zero-event form, and PR 2 moves form control with them.
+`#[ignore]`d tests naming the cell C-form of `#11-render-constructs-in-dom-tree`; PR 2 adds T-in.
+After BX-4 the W and F cells have the zero-event form, and PR 2 moves form control with them.
 
 A consumer that fails a cell after it moved goes back to the binding group in the PR that finds it, and the cell
 stays as an `#[ignore]`d test naming the receiver. The rule reaches whatever depends on the consumer: a plan
