@@ -213,6 +213,8 @@ impl EcsDom {
         // `(parent, removed_index)` collapse required by DOM §4.2.3
         // "remove" step 3 → live range pre-remove steps (DOM §5.6 Interface
         // Range), steps 4–5 (Copilot PR186 R2 #3).
+        #[cfg(any(test, feature = "fixtures"))]
+        self.record_unsent_removal(entity, parent);
         let defer_focus_clear = if let (Some(p), Some((idx, was_connected))) = (parent, fire) {
             self.fire_after_remove(entity, p, idx, was_connected);
             false
