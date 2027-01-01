@@ -16,8 +16,9 @@ pub trait ListenerDriver {
 
     /// Read the live stopImmediatePropagation flag.
     fn immediate_stopped(&self) -> bool;
-    /// Remove the registration, keeping its callback alive.
-    fn remove_once(&mut self, target: Self::Target, id: ListenerId);
+    /// Remove the registration, keeping its callback alive. `false` if it was
+    /// not there; whoever removed it has pruned it.
+    fn remove_once(&mut self, target: Self::Target, id: ListenerId) -> bool;
     /// A removed listener yields None. Failures have already been reported.
     ///
     /// # Errors
@@ -93,8 +94,9 @@ pub fn run_phases<T: Copy, D: PhaseDriver<T>>(driver: &mut D, path: &[T], bubble
                 break;
             }
             // Inner invoke 2.5: nested dispatch must miss this registration.
-            if entry.once {
-                driver.remove_once(target, entry.id);
+            // One that is no longer there has its removed field true (step 2).
+            if entry.once && !driver.remove_once(target, entry.id) {
+                continue;
             }
             let callable = match driver.resolve(target, entry) {
                 Ok(Some(callable)) => callable,
@@ -160,15 +162,15 @@ impl ListenerDriver for ShellDriver<'_, '_> {
         self.event.flags.immediate_propagation_stopped
     }
 
-    fn remove_once(&mut self, target: Entity, id: ListenerId) {
+    fn remove_once(&mut self, target: Entity, id: ListenerId) -> bool {
         // Bound dispatch must never reborrow ctx.dom while the VM owns it.
         let dom: &mut EcsDom = match self.engine.bound_dom_mut() {
             Some(d) => d,
             None => self.ctx.dom,
         };
-        if let Ok(mut listeners) = dom.world_mut().get::<&mut EventListeners>(target) {
-            listeners.remove(id);
-        }
+        dom.world_mut()
+            .get::<&mut EventListeners>(target)
+            .is_ok_and(|mut listeners| listeners.remove(id))
     }
 
     fn resolve(&mut self, _: Entity, _: &ListenerPlanEntry) -> Result<Option<()>, ScriptFailure> {

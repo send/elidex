@@ -326,8 +326,8 @@ impl<S> ListenerDriver for VmDriver<'_, '_, S> {
         event_immediate_stopped(self.ctx.vm, self.event_id)
     }
 
-    fn remove_once(&mut self, (home, _): Self::Target, id: ListenerId) {
-        home.remove_listener_entry(self.ctx, id);
+    fn remove_once(&mut self, (home, _): Self::Target, id: ListenerId) -> bool {
+        home.remove_listener_entry(self.ctx, id)
     }
 
     fn resolve(
@@ -563,3 +563,6 @@ pub(super) fn dispatch_formdata_event(
     );
     dispatch_ua_event(ctx, event_id, target_entity)
 }
+
+#[cfg(test)]
+mod tests;
