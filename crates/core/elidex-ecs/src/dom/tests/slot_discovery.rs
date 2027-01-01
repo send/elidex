@@ -261,3 +261,20 @@ fn fallback_edits_and_small_reads_do_not_rediscover_the_shadow_tree() {
         assert_eq!(dom.slot_work_fixture()[1], before);
     }
 }
+
+#[test]
+fn unscoped_edit_retires_the_previous_projection_before_reading() {
+    let mut dom = EcsDom::new();
+    let host = elem(&mut dom, "div");
+    let root = dom.attach_shadow(host, ShadowRootMode::Open).unwrap();
+    let slot = named(&mut dom, root, "a");
+    let child = member(&mut dom, host, "a");
+    dom.prepare_slot_projections();
+    assert_eq!(dom.current_assigned_slot(child, true), Some(slot));
+    dom.topology_fixture(|world| {
+        world.get::<&mut Attributes>(slot).unwrap().set("name", "b");
+    });
+    dom.assert_named_slots(root, &[slot]);
+    assert_eq!(dom.current_assigned_slot(child, true), None);
+    assert_eq!(dom.historical_assigned_slot(child), Some(slot));
+}

@@ -270,15 +270,36 @@ impl EcsDom {
         edit: impl FnOnce(&mut hecs::World),
     ) {
         self.invalidate_fixture_input(node);
-        self.topology_fixture(edit);
+        self.apply_topology_edit(edit);
         self.invalidate_fixture_input(node);
     }
 
-    #[cfg(any(test, feature = "fixtures"))]
+    /// With no declared source even a previously prepared route can have
+    /// changed trees. Discard old proofs before a component can disappear.
+    #[cfg(test)]
     pub(in crate::dom) fn topology_fixture<T>(
         &mut self,
         edit: impl FnOnce(&mut hecs::World) -> T,
     ) -> T {
+        let roots: Vec<_> = self
+            .world
+            .query::<(Entity, &PreparedProjection)>()
+            .iter()
+            .map(|(root, _)| root)
+            .collect();
+        for root in roots {
+            self.retire_root_projection(root);
+            self.mark_projection_dirty(root);
+        }
+        let nodes: Vec<_> = self.world.iter().map(|entry| entry.entity()).collect();
+        for node in nodes {
+            self.discard_slot_routes(node);
+        }
+        self.apply_topology_edit(edit)
+    }
+
+    #[cfg(any(test, feature = "fixtures"))]
+    fn apply_topology_edit<T>(&mut self, edit: impl FnOnce(&mut hecs::World) -> T) -> T {
         self.sibling_index = SiblingIndex::WalkOnly;
         self.advance_link_revision();
         let result = edit(&mut self.world);
