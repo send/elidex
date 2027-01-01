@@ -253,10 +253,8 @@ impl EcsDom {
                 ElementNameQuery::Expanded(_, local) => local == tag,
             }
         };
+        // Only element creation and element cloning attach the tag component.
         matches_local
-            && node
-                .get::<&NodeKind>()
-                .is_some_and(|kind| *kind == NodeKind::Element)
             && match query {
                 ElementNameQuery::Html(_) => stored_namespace(node) == Namespace::Html,
                 ElementNameQuery::Svg(_) => stored_namespace(node) == Namespace::Svg,
