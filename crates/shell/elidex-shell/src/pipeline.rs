@@ -738,7 +738,18 @@ pub(crate) fn build_pipeline_interactive_shared(
     mut pre_eval_state: Option<PreEvalFrameState>,
 ) -> PipelineResult {
     let (generation, network_handle) = input.into_parts();
-    let parse_result = parse_progressive_str(elidex_html_parser::ParseDocumentOptions::PAGE, html);
+    // HTML §13.2.6.4.4 and §13.2.6.4.7 need the frame's scripting
+    // setting before the first noscript token is processed.
+    let flags = pre_eval_state
+        .as_ref()
+        .map_or(SandboxingFlagSet::unsandboxed(), |s| s.sandbox_flags);
+    let parse_result = parse_progressive_str(
+        elidex_html_parser::ParseDocumentOptions {
+            scripting_enabled: elidex_plugin::sandbox::scripting_enabled(flags),
+            allow_declarative_shadow: true,
+        },
+        html,
+    );
     for err in &parse_result.errors {
         eprintln!("HTML parse warning: {err}");
     }
@@ -757,9 +768,7 @@ pub(crate) fn build_pipeline_interactive_shared(
         &mut dom,
         document,
         &parse_result.scripts,
-        pre_eval_state
-            .as_ref()
-            .map_or(SandboxingFlagSet::unsandboxed(), |s| s.sandbox_flags),
+        flags,
         &document_url,
     );
 

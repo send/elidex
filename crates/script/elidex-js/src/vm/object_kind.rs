@@ -1416,6 +1416,8 @@ pub enum ObjectKind {
     // `has_virtual_names` names the kinds from the next one on. They stand
     // together, after `TypedArray`, so that the question is one comparison. The
     // order implements the predicate and does not define it.
+    /// A module namespace exotic object (ECMA-262 §10.4.6).
+    ModuleNamespace(Box<super::module::ModuleNamespace>),
     /// HTML §7.2.3. Restricted WindowProxy with virtual own properties.
     #[cfg(feature = "engine")]
     RestrictedWindow {

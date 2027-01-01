@@ -2,6 +2,7 @@
 //! element-filtered and shadow-exposed navigation, tag helpers, and the
 //! children iterators.
 
+use super::position::Position;
 use crate::dom::tree::SiblingIndex;
 use std::collections::HashSet;
 
@@ -108,6 +109,8 @@ impl EcsDom {
             .read_rel(parent, |r| Some((r.first_child(), r.last_child())))
             .ok_or(MissingRelation(parent))?;
         let mut previous = None;
+        #[cfg(debug_assertions)]
+        let mut bookmark = self.bookmark(parent);
         let mut admitted = 0;
         let (mut exposed, mut elements) = (0, 0);
         while let Some(child) = next {
@@ -125,6 +128,13 @@ impl EcsDom {
                 return Err(PrefixFailure::Backlink { child, admitted });
             }
             if RECOVERY || cfg!(debug_assertions) {
+                #[cfg(debug_assertions)]
+                if let Some((node, index)) = bookmark {
+                    if node == child {
+                        debug_assert_eq!(exposed, index);
+                        bookmark = None;
+                    }
+                }
                 exposed += usize::from(!self.is_shadow_root(child));
                 elements += usize::from(self.is_element(child));
             }
@@ -136,6 +146,8 @@ impl EcsDom {
         if previous != last {
             return Err(InconsistentLink(last.unwrap_or(parent)).into());
         }
+        #[cfg(debug_assertions)]
+        debug_assert!(bookmark.is_none());
         if RECOVERY {
             if self.exposed_child_count(parent) != exposed
                 || self.child_element_count(parent) != elements
@@ -262,26 +274,34 @@ impl EcsDom {
     /// Returns the **exposed** (light-tree) index of `entity` in its
     /// parent's child list, or `None` if `entity` has no parent OR the
     /// predecessor chain is cyclic. Only the root named by the parent's
-    /// `ShadowHost` is hidden. During attachment the root is appended last,
-    /// so it cannot precede another child before that link is installed.
+    /// `ShadowHost` is hidden. Without reentry, the root stays last
+    /// between its physical attachment and registration on the host.
     #[must_use]
     pub fn index_in_parent(&self, entity: Entity) -> Option<usize> {
+        self.position::<false>(entity).map(|p| p.index)
+    }
+
+    pub(super) fn measured_position(&self, entity: Entity) -> Option<Position> {
+        self.position::<true>(entity)
+    }
+
+    fn position<const EDIT: bool>(&self, entity: Entity) -> Option<Position> {
         // Count actual relation reads, including validation, instead of
         // charging get_prev_sibling again for the same reads.
         #[cfg(test)]
         let before = (super::RELATION_READS.get(), SIBLING_VISITS.get());
-        let index = self.exposed_index(entity);
+        let index = self.exposed_index::<EDIT>(entity);
         #[cfg(test)]
         SIBLING_VISITS.set(before.1 + (super::RELATION_READS.get() - before.0));
         index
     }
 
-    fn exposed_index(&self, entity: Entity) -> Option<usize> {
+    fn exposed_index<const EDIT: bool>(&self, entity: Entity) -> Option<Position> {
         let (parent, prev, next) =
             self.read_rel(entity, |r| (r.parent(), r.prev_sibling(), r.next_sibling()));
         let parent = parent?;
         let Some(prev) = prev else {
-            return Some(0);
+            return Some(Position::known(0));
         };
         let shadow_root = self.get_shadow_root(parent);
         let mut remaining = self.world.len();
@@ -290,30 +310,49 @@ impl EcsDom {
             remaining = remaining.checked_sub(1)?;
             current = self.get_prev_sibling(prev);
             if current.is_none() {
-                return Some(0);
+                return Some(Position::known(0));
             }
         }
         // DOM §1.1: only a light tail can use the exposed count here.
-        if self.sibling_index == SiblingIndex::Endpoints
-            && !self.version_propagation_suppressed
+        if self.positions_trusted()
             && (next.is_none() || next == shadow_root)
             && !self.is_shadow_root(entity)
         {
             let count = self.exposed_child_count(parent);
             // Two ends + four gap reads cost six after the count; walk up to six predecessors.
             if count > 7 && self.verified_tail(parent, entity, prev, next) {
-                return Some(count - 1);
+                return Some(Position::known(count - 1));
+            }
+        }
+        let bookmark = if EDIT && next.is_some() && next != shadow_root {
+            self.bookmark(parent)
+        } else {
+            None
+        };
+        if let Some((node, index)) = bookmark {
+            if node == entity {
+                return Some(Position::known(index));
             }
         }
         let mut index = 0usize;
+        let mut walked = 0;
         while let Some(prev) = current {
+            walked += 1;
             remaining = remaining.checked_sub(1)?;
             if Some(prev) != shadow_root {
                 index += 1;
+                if let Some((node, base)) = bookmark {
+                    if node == prev {
+                        return Some(Position {
+                            index: base + index,
+                            walked,
+                        });
+                    }
+                }
             }
             current = self.get_prev_sibling(prev);
         }
-        Some(index)
+        Some(Position { index, walked })
     }
 
     fn verified_tail(

@@ -1,19 +1,14 @@
-//! DOM parsing and serialization handlers: innerHTML (getter and setter),
-//! insertAdjacentHTML, and the HTML fragment serializer behind innerHTML,
-//! outerHTML, getHTML and XMLSerializer.
+//! Serialization for innerHTML, outerHTML, getHTML and XMLSerializer.
 //!
 //! WHATWG HTML §8.5.4 HTML serialization methods
 //! §8.5.5 The innerHTML property
 //! §8.5.6 The outerHTML property
-//! §8.5.7 The insertAdjacentHTML() method
 //! §8.5.9 The XMLSerializer interface
 //! §13.3 Serializing HTML fragments
 
 use elidex_ecs::{Attributes, EcsDom, Entity, TagType, TextContent};
-use elidex_plugin::{DomString, JsValue};
-use elidex_script_session::{
-    apply_insert_adjacent_html, DomApiError, DomApiHandler, Mutation, SessionCore,
-};
+use elidex_plugin::DomString;
+use elidex_script_session::ScriptingContext;
 
 // ---------------------------------------------------------------------------
 // innerHTML getter
@@ -29,13 +24,6 @@ const RAW_TEXT_ELEMENTS: &[&str] = &[
     "noframes",
     "plaintext",
 ];
-
-/// HTML §13.3 step 5.2 (Text), restricted to HTML elements by §2.1.3
-/// XML compatibility. Always escape noscript until the node's scripting
-/// predicate is available (#11-scripting-disabled-predicate-no-document).
-fn text_children_literal(dom: &EcsDom, parent: Entity, name: &str) -> bool {
-    RAW_TEXT_ELEMENTS.contains(&name) && dom.is_html_namespace(parent)
-}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum EscapingMode {
@@ -58,102 +46,32 @@ fn push_escaped_string(out: &mut Vec<u16>, units: impl Iterator<Item = u16>, mod
     }
 }
 
-/// `element.innerHTML` setter — replaces children with parsed HTML.
-///
-/// Records a `Mutation::SetInnerHtml` which is applied during
-/// `session.flush()` so that any caller flushing through the session
-/// (notably the boa runtime) keeps surfacing innerHTML changes as
-/// `MutationRecord`s through the flush return value — required for
-/// MutationObserver delivery and custom-element-reaction enqueueing
-/// on that path. The VM-direct path in `vm/host/dom_inner_html.rs`
-/// bypasses this handler and applies the algorithm synchronously
-/// (calling [`elidex_script_session::apply_set_inner_html`]) before invoking
-/// `Vm::deliver_mutation_records` itself, so the two paths share one
-/// engine-indep algorithm without colliding on observer delivery.
-pub struct SetInnerHtml;
-
-impl DomApiHandler for SetInnerHtml {
-    fn method_name(&self) -> &str {
-        "innerHTML.set"
-    }
-
-    fn invoke(
-        &self,
-        this: Entity,
-        args: &[JsValue],
-        session: &mut SessionCore,
-        _dom: &mut EcsDom,
-    ) -> Result<JsValue, DomApiError> {
-        let html = match args.first() {
-            Some(JsValue::String(s)) => s.clone(),
-            _ => DomString::default(),
-        };
-        session.record_mutation(Mutation::SetInnerHtml { entity: this, html });
-        Ok(JsValue::Undefined)
-    }
+/// HTML §8.5.5. Serialize children without shadow roots.
+pub fn serialize_inner_html(
+    entity: Entity,
+    dom: &EcsDom,
+    scripting: ScriptingContext,
+) -> DomString {
+    serialize_inner_html_with_options(entity, dom, &SerializeOptions::new(scripting))
 }
 
-/// `element.insertAdjacentHTML(position, text)` — parses HTML and inserts at position.
-///
-/// Apply synchronously and queue the resulting child-list record.
-pub struct InsertAdjacentHtml;
-
-impl DomApiHandler for InsertAdjacentHtml {
-    fn method_name(&self) -> &str {
-        "insertAdjacentHTML"
-    }
-
-    fn invoke(
-        &self,
-        this: Entity,
-        args: &[JsValue],
-        session: &mut SessionCore,
-        dom: &mut EcsDom,
-    ) -> Result<JsValue, DomApiError> {
-        let position = crate::util::require_string_arg(args, 0)?;
-        let html = crate::util::require_dom_string_arg(args, 1)?;
-        if let Some(record) = apply_insert_adjacent_html(dom, this, &position, &html)? {
-            session.push_notify_record(record);
-        }
-        Ok(JsValue::Undefined)
-    }
+/// HTML §8.5.6. Serialize the element and descendants without shadow roots.
+pub fn serialize_outer_html(
+    entity: Entity,
+    dom: &EcsDom,
+    scripting: ScriptingContext,
+) -> DomString {
+    serialize_outer_html_with_options(entity, dom, &SerializeOptions::new(scripting))
 }
 
-/// `element.innerHTML` getter — serializes children to HTML.
-pub struct GetInnerHtml;
-
-impl DomApiHandler for GetInnerHtml {
-    fn method_name(&self) -> &str {
-        "innerHTML.get"
-    }
-
-    fn invoke(
-        &self,
-        this: Entity,
-        _args: &[JsValue],
-        _session: &mut SessionCore,
-        dom: &mut EcsDom,
-    ) -> Result<JsValue, DomApiError> {
-        let html = serialize_inner_html(this, dom);
-        Ok(JsValue::String(html))
-    }
-}
-
-/// Serialize children of an entity to HTML using the default options
-/// (matches plain `innerHTML` / `outerHTML` getter behaviour — shadow
-/// roots are skipped to preserve encapsulation per WHATWG DOM §4.8).
-pub fn serialize_inner_html(entity: Entity, dom: &EcsDom) -> DomString {
-    serialize_inner_html_with_options(entity, dom, &SerializeOptions::default())
-}
-
-/// Serialize `entity` itself plus its descendants — opening tag with
-/// attributes, serialized children, closing tag. Shadow
-/// roots remain skipped per default `SerializeOptions`; for `getHTML`
-/// callers needing shadow visibility, the entity tag is serialized
-/// here and the inner content is routed through
-/// [`serialize_inner_html_with_options`] separately.
-pub fn serialize_outer_html(entity: Entity, dom: &EcsDom) -> DomString {
-    serialize_outer(entity, dom, &Walk::html(&SerializeOptions::default()))
+/// Serialize an element and its descendants with the caller's settings.
+#[must_use]
+pub fn serialize_outer_html_with_options(
+    entity: Entity,
+    dom: &EcsDom,
+    opts: &SerializeOptions,
+) -> DomString {
+    serialize_outer(entity, dom, &Walk::html(opts))
 }
 
 /// HTML §8.5.9 XMLSerializer uses the HTML tree walk with DOM Parsing
@@ -161,10 +79,14 @@ pub fn serialize_outer_html(entity: Entity, dom: &EcsDom) -> DomString {
 /// under HTML raw-text parents. Remaining XML serialization rules
 /// are tracked by `#11-domparser-xml-real-parsing`.
 #[must_use]
-pub fn serialize_node_to_string(entity: Entity, dom: &EcsDom) -> DomString {
+pub fn serialize_node_to_string(
+    entity: Entity,
+    dom: &EcsDom,
+    scripting: ScriptingContext,
+) -> DomString {
     use elidex_ecs::NodeKind;
     let walk = Walk {
-        opts: &SerializeOptions::default(),
+        opts: &SerializeOptions::new(scripting),
         escaping: CharacterEscaping::XmlSerialization,
     };
     match dom.node_kind(entity) {
@@ -189,6 +111,14 @@ struct Walk<'a> {
 }
 
 impl<'a> Walk<'a> {
+    /// HTML §13.3 step 5.2 (Text), HTML elements only (§2.1.3).
+    fn text_children_literal(&self, dom: &EcsDom, parent: Entity, name: &str) -> bool {
+        matches!(self.escaping, CharacterEscaping::HtmlFragment)
+            && dom.is_html_namespace(parent)
+            && (RAW_TEXT_ELEMENTS.contains(&name)
+                || (name == "noscript" && !self.opts.scripting.disabled_for(dom, parent)))
+    }
+
     fn html(opts: &'a SerializeOptions) -> Self {
         Self {
             opts,
@@ -246,8 +176,10 @@ fn serialize_outer(entity: Entity, dom: &EcsDom, walk: &Walk<'_>) -> DomString {
 ///   ALWAYS be emitted regardless of their `serializable` flag or mode
 ///   ("closed" included) — matches the spec's "regardless of whether or
 ///   not they are marked as serializable" clause.
-#[derive(Default, Clone, Debug)]
+#[derive(Clone, Debug)]
 pub struct SerializeOptions {
+    /// Settings for HTML §13.3 noscript Text parents.
+    pub scripting: ScriptingContext,
     /// When true, serialize each visited shadow root whose `serializable`
     /// flag is set as a declarative `<template shadowrootmode>` child of
     /// its host (HTML §13.3 Serializing HTML fragments, with shadow roots).
@@ -259,9 +191,19 @@ pub struct SerializeOptions {
     pub explicit_shadow_roots: std::collections::HashSet<Entity>,
 }
 
-/// Serialize children of `entity` to HTML, honouring `opts` for shadow
-/// root visibility. Equivalent to [`serialize_inner_html`] when `opts`
-/// is the default.
+impl SerializeOptions {
+    /// Exclude shadow roots unless explicitly requested.
+    #[must_use]
+    pub fn new(scripting: ScriptingContext) -> Self {
+        Self {
+            scripting,
+            serializable_shadow_roots: false,
+            explicit_shadow_roots: std::collections::HashSet::new(),
+        }
+    }
+}
+
+/// Serialize children with the caller's shadow root selection.
 ///
 /// Per HTML §13.3 Serializing HTML fragments, with shadow roots, when
 /// `entity` is itself a shadow host whose shadow root should be
@@ -323,7 +265,7 @@ fn serialize(entry: Entry, dom: &EcsDom, walk: &Walk<'_>) -> Output {
             {
                 return out;
             }
-            let literal = tag.is_some_and(|tag| text_children_literal(dom, node, &tag.0));
+            let literal = tag.is_some_and(|tag| walk.text_children_literal(dom, node, &tag.0));
             schedule_contents(node, dom, &mut out.html, literal, walk.opts, &mut pending);
         }
     }
@@ -555,7 +497,7 @@ fn emit_node(
         if walk.serializes_as_void(dom, entity, &tag.0) {
             return;
         }
-        let literal = text_children_literal(dom, entity, &tag.0);
+        let literal = walk.text_children_literal(dom, entity, &tag.0);
         pending.push(Action::EndElement(entity));
         schedule_contents(entity, dom, html, literal, walk.opts, pending);
         return;

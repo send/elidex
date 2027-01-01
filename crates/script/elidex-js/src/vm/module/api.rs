@@ -83,9 +83,9 @@ impl Vm {
     ///
     /// # Errors
     ///
-    /// A SyntaxError if an imported or re-exported name is missing or ambiguous, and
-    /// a TypeError for a module namespace, which is not supported.  The module is
-    /// not linked then and can be given again; each call makes a new error.
+    /// A SyntaxError if an imported or re-exported name is missing or ambiguous.
+    /// The module is not linked then and can be given again; each call makes a
+    /// new error.
     ///
     /// # Panics
     ///

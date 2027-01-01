@@ -171,7 +171,9 @@ impl EcsDom {
         node: Entity,
         prev: Option<Entity>,
         next: Option<Entity>,
+        position: Option<super::position::Position>,
     ) {
+        let allocated = self.forget_position(parent);
         self.update_rel(node, |rel| {
             rel.parent = Some(parent);
             rel.prev_sibling = prev;
@@ -200,6 +202,9 @@ impl EcsDom {
             }
         });
         self.change_child_count(parent, ChildCountChange::Link { exposed });
+        if let Some(position) = position.filter(|_| exposed) {
+            self.remember_position(parent, node, position, allocated);
+        }
     }
 
     /// Return whether the detached node was an internal shadow root.
@@ -209,7 +214,9 @@ impl EcsDom {
         entity: Entity,
         prev: Option<Entity>,
         next: Option<Entity>,
+        position: Option<super::position::Position>,
     ) -> bool {
+        let allocated = self.forget_position(parent);
         if let Some(prev_entity) = prev {
             self.update_rel(prev_entity, |rel| rel.next_sibling = next);
         }
@@ -239,10 +246,20 @@ impl EcsDom {
             },
         );
         self.clear_rel(entity);
+        if let (Some(position), Some(mut following)) = (position.filter(|_| !shadow_root), next) {
+            if Some(following) == self.get_shadow_root(parent) {
+                let Some(after) = self.get_next_sibling(following) else {
+                    return shadow_root;
+                };
+                following = after;
+            }
+            self.remember_position(parent, following, position, allocated);
+        }
         shadow_root
     }
 
     pub(super) fn orphan_children_before_despawn(&mut self, entity: Entity) {
+        self.forget_position(entity);
         self.invalidate_slot_routes(entity);
         self.invalidate_projection_source(entity);
         let first_child = self.read_rel(entity, |rel| rel.first_child);
@@ -271,6 +288,7 @@ impl EcsDom {
     /// Registration follows attachment. Link edits already account for
     /// the hidden root, so registration alone never updates the count.
     pub(in crate::dom) fn set_shadow_link(&mut self, host: Entity, root: Option<Entity>) -> bool {
+        self.forget_position(host);
         match root {
             Some(shadow_root) => self
                 .world
