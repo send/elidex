@@ -181,6 +181,7 @@ pub fn build_screen_list(
     // Missing sites cannot be interpreted as removed backgrounds.
     uses.generation = generation;
     uses.incomplete = stops.interrupted();
+    uses.short_of_space = stops.short_of_space();
     if !uses.incomplete {
         uses.checked = Vec::new();
     }

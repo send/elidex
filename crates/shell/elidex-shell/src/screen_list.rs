@@ -48,9 +48,22 @@ impl PipelineResult {
     }
 
     pub(super) fn background_current(&self) -> bool {
+        self.background_matches(false)
+    }
+
+    pub(super) fn background_settled(&self) -> bool {
+        self.background_matches(true)
+    }
+
+    fn background_matches(&self, allow_selected_depth_limit: bool) -> bool {
         self.background_frame.as_ref().is_some_and(|frame| {
-            self.same_background_generation(frame)
-                && frame.generated == self.dom.generated_revision()
+            frame.generated == self.dom.generated_revision()
+                && self.dom.published_screen_generation().is_some_and(|g| {
+                    frame.sites.sites(g).is_some()
+                        || (allow_selected_depth_limit
+                            && frame.selected_generation == Some(g)
+                            && frame.sites.depth_limited(g))
+                })
                 && !self.background_inputs_changed()
         })
     }
@@ -58,7 +71,7 @@ impl PipelineResult {
     // Initial selection uses the list as published. Only a subsequent update
     // may extend it, regardless of whether its images have been selected.
     pub(super) fn background_update_entry(&self) -> Option<LayoutEntry> {
-        if !self.background_current() {
+        if !self.background_settled() {
             return Some(LayoutEntry::capture());
         }
         if !elidex_layout::partial_layout(&self.dom) {

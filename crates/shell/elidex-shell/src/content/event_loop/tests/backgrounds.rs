@@ -816,3 +816,46 @@ fn moving_an_inline_background_keeps_its_attempt() {
         [1, 0]
     );
 }
+
+#[test]
+fn repeated_background_checks_keep_a_settled_selection() {
+    use elidex_ecs::Attributes;
+    use elidex_plugin::{ComputedStyle, Display};
+    use std::sync::Arc;
+    let _off = check_off();
+    let (mut state, _browser) = build_test_content_state("<div id=x></div>", "#x{height:20px}");
+    let p = &mut state.pipeline;
+    let mut parent = p.dom.find_by_id(p.document, "x").unwrap();
+    for _ in 0..elidex_layout::MAX_LAYOUT_DEPTH {
+        let node = p
+            .dom
+            .create_element_ownerless_fixture("span", Attributes::default());
+        assert!(p.dom.append_child(parent, node));
+        p.dom
+            .world_mut()
+            .insert_one(
+                node,
+                ComputedStyle {
+                    display: Display::Contents,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        parent = node;
+    }
+    let text = p.dom.create_text_ownerless_fixture("end");
+    assert!(p.dom.append_child(parent, text));
+    p.backgrounds = Some(Box::default());
+    p.rebuild_screen_list();
+    assert!(!p.background_settled());
+    p.select_backgrounds();
+    assert!(!p.background_current());
+    let list = Arc::clone(&p.display_list);
+    for _ in 0..2 {
+        assert!(!state.refresh_backgrounds());
+        state.pipeline.settle_backgrounds();
+        assert!(Arc::ptr_eq(&list, &state.pipeline.display_list));
+    }
+    assert!(state.pipeline.dom.remove_child(parent, text));
+    assert!(!state.pipeline.background_settled());
+}
