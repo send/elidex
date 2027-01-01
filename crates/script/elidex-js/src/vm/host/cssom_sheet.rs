@@ -6,7 +6,7 @@
 //! allocator helper. The `StyleSheetList` natives (`length` / `item` /
 //! indexed exotic) and `<style>.sheet` getter additionally call the
 //! engine-independent walker [`elidex_dom_api::collect_stylesheet_owners`]
-//! (and `EcsDom::has_tag` for the per-element brand) directly — same shape
+//! (and `EcsDom::matches_element_name` for the per-element brand) directly — same shape
 //! as PR-A's `getComputedStyle` host binding, which reads `ComputedStyle` /
 //! tag info via dom-api helpers without an `invoke_dom_api` round-trip.
 //!
@@ -877,35 +877,15 @@ pub(crate) fn try_indexed_get_style_sheet_list(
 /// brand-check semantics — `<style>.sheet` is a HTMLStyleElement IDL
 /// member, so the prototype install lives on `html_style_proto.rs`
 /// (slot `#11-tags-T2b-passive`). Link elements have their own sheet getter.
-pub(super) fn native_html_style_get_sheet(
+pub(super) fn native_html_style_get_sheet<const SVG: bool>(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    let entity =
-        super::event_target::require_receiver(ctx, this, "HTMLStyleElement", "sheet", |kind| {
-            matches!(kind, elidex_ecs::NodeKind::Element)
-        })?
-        .ok_or_else(|| {
-            VmError::type_error(
-                "Failed to execute 'sheet' on 'HTMLStyleElement': Illegal invocation",
-            )
-        })?;
-    let Some(hd) = ctx.host_if_bound() else {
+    let Some(entity) = super::html_style_proto::require_style_receiver::<SVG>(ctx, this, "sheet")?
+    else {
         return Ok(JsValue::Null);
     };
-    // ASCII case-insensitive tag match per WHATWG DOM §4.2.6.2.
-    // Mirrors `first_child_with_tag`'s `eq_ignore_ascii_case` pattern
-    // — accepts raw `create_element_with_owner("STYLE", ..)` callers and any
-    // future XML / mixed-case path.
-    let is_style = hd.dom().with_tag_name(entity, |t| {
-        t.is_some_and(|t| t.eq_ignore_ascii_case("style"))
-    });
-    if !is_style {
-        return Err(VmError::type_error(
-            "Failed to execute 'sheet' on 'HTMLStyleElement': Illegal invocation",
-        ));
-    }
     let id = ctx.vm.alloc_or_cached_stylesheet(entity);
     Ok(JsValue::Object(id))
 }

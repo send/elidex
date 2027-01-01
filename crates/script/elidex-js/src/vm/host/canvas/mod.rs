@@ -267,7 +267,11 @@ fn require_canvas_element(
         ))
     };
     let entity = entity_from_this(ctx, this).ok_or_else(illegal)?;
-    if ctx.host().tag_matches_ascii_case(entity, "canvas") {
+    if ctx
+        .host()
+        .dom_shared()
+        .matches_element_name(entity, elidex_ecs::ElementNameQuery::Html("canvas"))
+    {
         Ok(entity)
     } else {
         Err(illegal())

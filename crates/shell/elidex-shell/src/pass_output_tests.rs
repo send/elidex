@@ -53,9 +53,8 @@ fn seen(p: &PipelineResult) -> Seen {
     for entity in subtree(&p.dom, p.document) {
         let tag = p
             .dom
-            .world()
-            .get::<&elidex_ecs::TagType>(entity)
-            .map_or_else(|_| "#node".to_owned(), |tag| tag.0.clone());
+            .classify_known_element(entity, |_, name| name.to_owned())
+            .unwrap_or_else(|| "#node".to_owned());
         for f in geometry.box_fragments(entity) {
             let r = f.box_model.border_box();
             boxes.push(format!(

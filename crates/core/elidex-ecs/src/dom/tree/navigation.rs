@@ -7,7 +7,9 @@ use crate::dom::tree::SiblingIndex;
 use std::collections::HashSet;
 
 use super::super::{ChildrenIter, ChildrenIterRev, EcsDom};
-use crate::components::{ShadowRoot, TagType, TreeRelation};
+#[cfg(any(test, feature = "fixtures"))]
+use crate::components::TagType;
+use crate::components::{ShadowRoot, TreeRelation};
 use hecs::Entity;
 
 #[cfg(any(test, feature = "fixtures"))]
@@ -259,12 +261,14 @@ impl EcsDom {
 
     /// Returns the next sibling of `entity`, or `None` if it is the last sibling or does not exist.
     #[must_use]
+    #[inline]
     pub fn get_next_sibling(&self, entity: Entity) -> Option<Entity> {
         self.read_rel(entity, TreeRelation::next_sibling)
     }
 
     /// Returns the previous sibling of `entity`, or `None` if it is the first sibling or does not exist.
     #[must_use]
+    #[inline]
     pub fn get_prev_sibling(&self, entity: Entity) -> Option<Entity> {
         #[cfg(test)]
         SIBLING_VISITS.with(|n| n.set(n.get() + 1));
@@ -417,6 +421,7 @@ impl EcsDom {
 
     /// Return the next sibling of `entity` that is an element.
     #[must_use]
+    #[inline]
     pub fn next_element_sibling(&self, entity: Entity) -> Option<Entity> {
         let mut current = self.get_next_sibling(entity);
         while let Some(sib) = current {
@@ -430,6 +435,7 @@ impl EcsDom {
 
     /// Return the previous sibling of `entity` that is an element.
     #[must_use]
+    #[inline]
     pub fn prev_element_sibling(&self, entity: Entity) -> Option<Entity> {
         let mut current = self.get_prev_sibling(entity);
         while let Some(sib) = current {
@@ -472,71 +478,11 @@ impl EcsDom {
         None
     }
 
-    /// Return the first direct child of `parent` whose tag name
-    /// matches `tag` (ASCII case-insensitive).  Non-element children
-    /// are skipped.
+    /// First direct HTML child with this exact local name.
     #[must_use]
     pub fn first_child_with_tag(&self, parent: Entity, tag: &str) -> Option<Entity> {
-        for child in self.children_iter(parent) {
-            if let Ok(tag_comp) = self.world.get::<&TagType>(child) {
-                if tag_comp.0.eq_ignore_ascii_case(tag) {
-                    return Some(child);
-                }
-            }
-        }
-        None
-    }
-
-    /// Check if the entity's tag matches `tag`.
-    ///
-    /// Returns `false` for text nodes and entities without a `TagType` component.
-    #[must_use]
-    pub fn has_tag(&self, entity: Entity, tag: &str) -> bool {
-        self.world.get::<&TagType>(entity).is_ok_and(|t| t.0 == tag)
-    }
-
-    /// Returns the tag name of an entity.
-    ///
-    /// Returns `None` for non-element entities (text / comment /
-    /// document / window — anything without a `TagType` component)
-    /// AND for any `World::get::<&TagType>` failure (entity
-    /// destroyed, hecs borrow conflict).  Callers cannot
-    /// distinguish these from a genuinely tagless entity.
-    ///
-    /// Allocates a fresh `String` for the present-value arm;
-    /// prefer [`Self::with_tag_name`] for borrow-only consumers
-    /// (equality comparisons, case-insensitive matching,
-    /// intern-on-Some) — that path keeps the value as
-    /// `Option<&str>` and skips the per-call `String` allocation.
-    #[must_use]
-    pub fn get_tag_name(&self, entity: Entity) -> Option<String> {
-        self.with_tag_name(entity, |t| t.map(String::from))
-    }
-
-    /// Borrow the tag name of `entity` and project through `f`.
-    ///
-    /// `f` is called with `Some(tag)` for elements carrying a
-    /// `TagType` component, and `None` for every other case —
-    /// non-element nodes (text / comment / document / window) AND
-    /// any `World::get::<&TagType>` failure (entity destroyed,
-    /// borrow conflict).  Callers cannot distinguish these cases
-    /// from `None`.  Zero-allocation sibling of
-    /// [`Self::get_tag_name`].
-    ///
-    /// The closure parameter is `for<'b> FnOnce(Option<&'b str>) -> R`
-    /// so the borrowed `&str` cannot escape `f`'s scope: `hecs::World`
-    /// supports interior-mutable borrows via `&World`, so leaking the
-    /// `&str` past the internal `Ref<'_, TagType>` guard could allow a
-    /// later `&mut TagType` borrow to alias it.
-    pub fn with_tag_name<R>(
-        &self,
-        entity: Entity,
-        f: impl for<'b> FnOnce(Option<&'b str>) -> R,
-    ) -> R {
-        match self.world.get::<&TagType>(entity) {
-            Ok(tag) => f(Some(&tag.0)),
-            Err(_) => f(None),
-        }
+        self.children_iter(parent)
+            .find(|&child| self.matches_element_name(child, crate::ElementNameQuery::Html(tag)))
     }
 
     /// Collect every direct tree child in order (WHATWG DOM §1.1 Trees).
@@ -609,7 +555,9 @@ impl EcsDom {
         self.world
             .query::<(Entity, &TagType)>()
             .iter()
-            .filter(|(_, t)| t.0 == tag)
+            .filter(|(entity, _)| {
+                self.matches_element_name(*entity, crate::ElementNameQuery::Local(tag))
+            })
             .map(|(entity, _)| entity)
             .collect()
     }

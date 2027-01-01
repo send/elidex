@@ -2,15 +2,13 @@ use super::*;
 
 // --- Cross-layer regressions (API/VM boundary) ---------------------------
 //
-// Case-insensitive Forms/Images, cloneNode rev_version contract,
+// Exact HTML names in forms/images, cloneNode rev_version contract,
 // querySelectorAll Snapshot semantics, post-unbind silent-read.
 
 #[test]
-fn forms_uppercase_tag_seen_via_document_forms() {
-    // The HTML parser lowercases tags, but the `EcsDom` creators
-    // tolerate uppercase from non-parser paths. The Forms filter
-    // must match `<FORM>` via `eq_ignore_ascii_case` so document.forms
-    // is parser-input independent.
+fn document_forms_requires_the_exact_html_form_name() {
+    // The parser normally lowercases names. An uppercase local name
+    // supplied directly to ECS does not make an HTML form element.
     let mut vm = Vm::new();
     let mut session = SessionCore::new();
     let mut dom = EcsDom::new();
@@ -27,8 +25,10 @@ fn forms_uppercase_tag_seen_via_document_forms() {
     unsafe {
         bind_vm(&mut vm, &mut session, &mut dom, doc);
     }
-    let result = vm.eval("document.forms.length;").unwrap();
-    assert!(matches!(result, JsValue::Number(n) if (n - 2.0).abs() < 1e-9));
+    let result = vm
+        .eval("document.forms.length === 1 && document.forms[0] === document.body.lastChild")
+        .unwrap();
+    assert!(matches!(result, JsValue::Boolean(true)));
     vm.unbind();
 }
 
@@ -78,7 +78,7 @@ fn get_elements_by_tag_name_matches_uppercase_element_via_ascii_ci() {
 }
 
 #[test]
-fn images_uppercase_tag_seen_via_document_images() {
+fn document_images_requires_the_exact_html_img_name() {
     let mut vm = Vm::new();
     let mut session = SessionCore::new();
     let mut dom = EcsDom::new();
@@ -90,13 +90,17 @@ fn images_uppercase_tag_seen_via_document_images() {
     let mixed_img = dom.create_element_ownerless_fixture("Img", Attributes::default());
     assert!(dom.append_child(body, upper_img));
     assert!(dom.append_child(body, mixed_img));
+    let image = dom.create_element_ownerless_fixture("img", Attributes::default());
+    assert!(dom.append_child(body, image));
 
     #[allow(unsafe_code)]
     unsafe {
         bind_vm(&mut vm, &mut session, &mut dom, doc);
     }
-    let result = vm.eval("document.images.length;").unwrap();
-    assert!(matches!(result, JsValue::Number(n) if (n - 2.0).abs() < 1e-9));
+    let result = vm
+        .eval("document.images.length === 1 && document.images[0] === document.body.lastChild")
+        .unwrap();
+    assert!(matches!(result, JsValue::Boolean(true)));
     vm.unbind();
 }
 

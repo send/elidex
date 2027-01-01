@@ -34,11 +34,10 @@ mod tests {
             _session: &mut SessionCore,
             dom: &mut EcsDom,
         ) -> Result<JsValue, DomApiError> {
-            let tag = dom
-                .world()
-                .get::<&elidex_ecs::TagType>(this)
-                .map_err(|_| DomApiError::not_found("entity has no tag"))?;
-            Ok(JsValue::String(tag.0.to_uppercase().into()))
+            dom.classify_known_element(this, |_, name| {
+                JsValue::String(name.to_ascii_uppercase().into())
+            })
+            .ok_or_else(|| DomApiError::not_found("entity has no tag"))
         }
     }
 

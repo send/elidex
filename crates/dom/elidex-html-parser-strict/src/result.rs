@@ -184,7 +184,8 @@ pub fn mark_created_before_base(
 
 /// Whether `element` is an HTML or SVG script element.
 fn is_script(dom: &EcsDom, element: Entity) -> bool {
-    dom.has_tag(element, "script") && dom.namespace_of(element) != Namespace::MathMl
+    dom.matches_element_name(element, elidex_ecs::ElementNameQuery::Html("script"))
+        || dom.matches_element_name(element, elidex_ecs::ElementNameQuery::Svg("script"))
 }
 
 /// Options controlling fragment parsing semantics.

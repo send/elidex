@@ -79,7 +79,7 @@ use super::super::value::{JsValue, NativeContext, Object, ObjectKind, PropertySt
 use super::super::wrapper_intern::{WrapperKey, WrapperKind};
 use super::super::{NativeFn, VmInner};
 
-use elidex_ecs::{Entity, NodeKind};
+use elidex_ecs::Entity;
 
 impl VmInner {
     #[allow(clippy::too_many_lines)]
@@ -407,19 +407,7 @@ pub(super) fn require_input_receiver(
     this: JsValue,
     method: &str,
 ) -> Result<Option<Entity>, VmError> {
-    let Some(entity) =
-        super::event_target::require_receiver(ctx, this, "HTMLInputElement", method, |k| {
-            k == NodeKind::Element
-        })?
-    else {
-        return Ok(None);
-    };
-    if !ctx.host().tag_matches_ascii_case(entity, "input") {
-        return Err(VmError::type_error(format!(
-            "Failed to execute '{method}' on 'HTMLInputElement': Illegal invocation"
-        )));
-    }
-    Ok(Some(entity))
+    super::event_target::require_html_receiver(ctx, this, "HTMLInputElement", method, "input")
 }
 
 // ---------------------------------------------------------------------------

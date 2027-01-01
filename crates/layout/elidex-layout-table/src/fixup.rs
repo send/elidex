@@ -14,7 +14,7 @@ use std::collections::BTreeSet;
 use std::ops::Range;
 
 use crate::structure::climb;
-use elidex_ecs::{AnonymousTableMarker, Attributes, EcsDom, Entity, TagType};
+use elidex_ecs::{AnonymousTableMarker, Attributes, EcsDom, Entity};
 pub use elidex_layout_block::helpers::inherit_for_anonymous;
 use elidex_layout_block::table_parts::{
     is_proper_table_child, is_table_non_root, table_part_boxes,
@@ -138,7 +138,7 @@ pub(crate) fn sources_of(dom: &EcsDom, parent: Entity, container: Container) -> 
 /// wrapper also after a restyle, which gives it the author's `display` for that tag.
 fn is_wrapper(dom: &EcsDom, node: Entity, tag: &str) -> bool {
     dom.world().get::<&AnonymousTableMarker>(node).is_ok()
-        && dom.world().get::<&TagType>(node).is_ok_and(|t| t.0 == tag)
+        && dom.matches_element_name(node, elidex_ecs::ElementNameQuery::Html(tag))
 }
 
 /// Consecutive children that belong in a wrapper. Each field but `range` is an index of a

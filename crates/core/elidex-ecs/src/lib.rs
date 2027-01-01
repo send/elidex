@@ -51,7 +51,6 @@ pub fn about_srcdoc_url() -> url::Url {
         .clone()
 }
 
-pub(crate) use components::ShadowHost;
 pub use components::{
     AboutBaseUrl, AnonymousTableMarker, AttributeKey, Attributes, BaseFrozenUrl, ColumnFlowSlice,
     CommentData, CreatedBeforeBase, DialogReturnValue, DocTypeData, DocumentBaseUrl,
@@ -59,9 +58,10 @@ pub use components::{
     InlineBoxStarts, InlineFlow, InlineFlowLine, InlineFlowRun, InlineFragment, InlineStyle,
     IsModalDialog, LinkStylesheet, ListItemMarker, LoadingAttribute, Namespace, NodeKind,
     NonAtomicInlineBox, OutputDefaultValue, OutputValueOverride, PseudoElementMarker, ScrollState,
-    ShadowRoot, ShadowRootMode, SlotAssignmentMode, SrcdocReferrerSource, TagType, TextContent,
+    ShadowRoot, ShadowRootMode, SlotAssignmentMode, SrcdocReferrerSource, TextContent,
     TopLevelCreationUrl,
 };
+pub(crate) use components::{ShadowHost, TagType};
 pub use dom::document_loading::{DocumentLoading, ReadyState};
 pub use dom::equality::{
     DOCUMENT_POSITION_CONTAINED_BY, DOCUMENT_POSITION_CONTAINS, DOCUMENT_POSITION_DISCONNECTED,
@@ -73,11 +73,12 @@ pub use dom::shadow::{ShadowAttachError, ShadowInit, SlotAssignError};
 pub use dom::RecordedMutation;
 pub use dom::{
     layout_output_types, AdoptedContents, AttributeWrite, CloneScope, ColumnBoxOwners,
-    CreationCause, DespawnCapture, DispatcherTake, EcsDom, ElementNameQuery, FragmentInsertion,
-    FragmentView, InlineBoxPieces, InlinePieces, LayoutOutput, MutationDispatcher, MutationEvent,
-    NewNodeOwner, Placement, ScreenGeometry, SinceLayout, SlotExpansion, SlotOrigin,
-    StructuralStop, StyleOutput, SummarySlots, SweepCounts, TemplateContentsWalk, WorldBinding,
-    MAX_ANCESTOR_DEPTH, TRANSIENT_ACTIVATION_DURATION,
+    CreationCause, DespawnCapture, DispatcherTake, EcsDom, ElementNameCounts, ElementNameQuery,
+    ExpandedNameRef, FragmentInsertion, FragmentView, InlineBoxPieces, InlinePieces, LayoutOutput,
+    MutationDispatcher, MutationEvent, NameUnits, NamespaceRef, NewNodeOwner, Placement,
+    ScreenGeometry, SinceLayout, SlotExpansion, SlotOrigin, StructuralStop, StyleOutput,
+    SummarySlots, SweepCounts, TemplateContentsWalk, WorldBinding, MAX_ANCESTOR_DEPTH,
+    TRANSIENT_ACTIVATION_DURATION,
 };
 pub use fragment_tree::{BoxFragment, FragmentContent, FragmentId, FragmentNode, FragmentTree};
 /// The shared bytes of [`ImageData`], not the `Blob` of the File API.

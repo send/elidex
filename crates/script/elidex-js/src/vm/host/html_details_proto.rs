@@ -23,7 +23,7 @@
 #![cfg(feature = "engine")]
 
 use elidex_dom_api::element::details_exclusion::collect_open_details_by_name;
-use elidex_ecs::{Attributes, Entity, NodeKind};
+use elidex_ecs::{Attributes, Entity};
 
 use super::super::shape;
 use super::super::value::{JsValue, NativeContext, VmError};
@@ -64,19 +64,7 @@ fn require_details_receiver(
     this: JsValue,
     method: &str,
 ) -> Result<Option<Entity>, VmError> {
-    let Some(entity) =
-        super::event_target::require_receiver(ctx, this, "HTMLDetailsElement", method, |k| {
-            k == NodeKind::Element
-        })?
-    else {
-        return Ok(None);
-    };
-    if !ctx.host().tag_matches_ascii_case(entity, "details") {
-        return Err(VmError::type_error(format!(
-            "Failed to execute '{method}' on 'HTMLDetailsElement': Illegal invocation"
-        )));
-    }
-    Ok(Some(entity))
+    super::event_target::require_html_receiver(ctx, this, "HTMLDetailsElement", method, "details")
 }
 
 fn details_get_open(

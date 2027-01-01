@@ -856,16 +856,11 @@ fn native_draggable_set(
 /// Per-element `draggable` default (WHATWG §6.11.1 step 4).
 /// `<img>` and `<a href>` default to true; everything else false.
 fn draggable_default_for(dom: &elidex_ecs::EcsDom, entity: elidex_ecs::Entity) -> bool {
-    dom.with_tag_name(entity, |tag| match tag {
-        Some(t) if t.eq_ignore_ascii_case("img") => true,
-        Some(t)
-            if (t.eq_ignore_ascii_case("a") || t.eq_ignore_ascii_case("area"))
-                && dom.has_attribute(entity, "href") =>
-        {
-            true
-        }
-        _ => false,
-    })
+    use elidex_ecs::ElementNameQuery::Html;
+    dom.matches_element_name(entity, Html("img"))
+        || ((dom.matches_element_name(entity, Html("a"))
+            || dom.matches_element_name(entity, Html("area")))
+            && dom.has_attribute(entity, "href"))
 }
 
 // ---- translate (yes / no, defaults to true) ----

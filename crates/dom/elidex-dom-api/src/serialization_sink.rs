@@ -4,6 +4,12 @@ use std::convert::Infallible;
 pub(crate) trait Sink {
     type Error;
     fn write(&mut self, unit: u16) -> Result<(), Self::Error>;
+    fn name(&mut self, name: elidex_ecs::NameUnits<'_>) -> Result<(), Self::Error> {
+        match name {
+            elidex_ecs::NameUnits::Scalar(s) => self.units(s.encode_utf16()),
+            elidex_ecs::NameUnits::Dom(s) => self.units(s.units()),
+        }
+    }
     fn units(&mut self, units: impl Iterator<Item = u16>) -> Result<(), Self::Error> {
         for unit in units {
             self.write(unit)?;

@@ -49,7 +49,7 @@ mod tree_clone;
 mod world_binding;
 
 pub use attribute::AttributeWrite;
-pub use classify::ElementNameQuery;
+pub use classify::{ElementNameCounts, ElementNameQuery, ExpandedNameRef, NameUnits, NamespaceRef};
 pub use dispatcher_take::DispatcherTake;
 pub use geometry::{FragmentView, ScreenGeometry};
 pub use global_root::TRANSIENT_ACTIVATION_DURATION;
@@ -106,6 +106,11 @@ struct TreeVersions {
 /// describing its type, attributes, tree relationships, and content.
 ///
 /// See the module-level documentation for tree invariant guarantees.
+///
+/// Element tags are private to the storage layer.
+/// ```compile_fail
+/// use elidex_ecs::TagType;
+/// ```
 pub struct EcsDom {
     #[cfg(any(test, feature = "fixtures"))]
     after_physical_unlink: Option<UnlinkObservation>,
@@ -347,6 +352,22 @@ impl EcsDom {
     /// adding or modifying non-tree components (e.g., [`crate::InlineStyle`]).
     pub fn world_mut(&mut self) -> &mut World {
         &mut self.world
+    }
+
+    /// Construct a malformed entity without a node kind for validation tests.
+    #[cfg(any(test, feature = "fixtures"))]
+    pub fn create_kindless_tag_fixture(&mut self) -> Entity {
+        self.world.spawn((TagType("div".into()),))
+    }
+
+    /// Construct a malformed element without a tree relation for Range tests.
+    #[cfg(any(test, feature = "fixtures"))]
+    pub fn create_unlinked_element_fixture(&mut self) -> Entity {
+        self.world.spawn((
+            NodeKind::Element,
+            TagType("p".into()),
+            Attributes::default(),
+        ))
     }
 
     /// Create an ownerless element node with the given tag and attributes.

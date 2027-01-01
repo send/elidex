@@ -64,7 +64,7 @@ fn inner_html_rechecks_annotation_encoding_on_every_replacement() {
                     let children = replace(&mut dom, target, &input);
                     assert_eq!(children.len(), 1);
                     let x = children[0];
-                    assert!(dom.has_tag(x, "x"));
+                    assert!(dom.matches_element_name(x, elidex_ecs::ElementNameQuery::Local("x")));
                     assert_eq!(dom.namespace_of(x), expected);
                     let contents = dom.children(x);
                     assert_eq!(contents.len(), 1);
@@ -97,12 +97,14 @@ fn inner_html_observes_form_ancestor_during_recovery() {
         assert_eq!(children.len(), 2);
         check_text(&dom, children[0], 0xd800);
         if inside {
-            assert!(dom.has_tag(children[1], "b"));
+            assert!(dom.matches_element_name(children[1], elidex_ecs::ElementNameQuery::Html("b")));
         } else {
-            assert!(dom.has_tag(children[1], "form"));
+            assert!(
+                dom.matches_element_name(children[1], elidex_ecs::ElementNameQuery::Html("form"))
+            );
             let nested = dom.children(children[1]);
             assert_eq!(nested.len(), 1);
-            assert!(dom.has_tag(nested[0], "b"));
+            assert!(dom.matches_element_name(nested[0], elidex_ecs::ElementNameQuery::Html("b")));
         }
     }
 }

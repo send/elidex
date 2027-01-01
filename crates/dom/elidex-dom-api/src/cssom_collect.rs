@@ -374,6 +374,28 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_loaded_sheet_requires_the_exact_html_link_name() {
+        let (mut dom, root) = dom_with_root();
+        let uppercase = dom.create_element_ownerless_fixture("LINK", Attributes::default());
+        assert!(dom.append_child(root, uppercase));
+        dom.world_mut()
+            .insert_one(
+                uppercase,
+                LinkStylesheet {
+                    origin_clean: true,
+                    source: "ignored{}".into(),
+                    href: String::new(),
+                    version: 1,
+                },
+            )
+            .unwrap();
+        append_loaded_link(&mut dom, root, "included{}");
+        let sheets = parsed_sheets(root, &mut dom, parse_author);
+        assert_eq!(sheets.len(), 1);
+        assert_eq!(sheets[0].rules()[0].selector_text, "included");
+    }
+
     /// Read again and again, a tree is walked once for each of its versions. The list follows
     /// an owner that is added, moved or removed, and a link whose sheet arrives.
     #[test]
@@ -386,7 +408,7 @@ mod tests {
             assert!(dom.append_child(html, node));
         }
         let first = append_style(&mut dom, html, "a{}");
-        let link = dom.create_element_ownerless_fixture("LINK", Attributes::default());
+        let link = dom.create_element_ownerless_fixture("link", Attributes::default());
         assert!(dom.append_child(html, link));
         let read = |dom: &mut EcsDom, visits: usize| {
             super::VISITS.set(0);

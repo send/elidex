@@ -210,7 +210,11 @@ impl EcsDom {
         // so `clone()` clones the *data* rather than the reference
         // handle (which would keep `self.world` borrowed and block
         // the subsequent `spawn`).
-        let tag = self.world.get::<&TagType>(src).ok().map(|t| (*t).clone());
+        let tag = if kind == NodeKind::Element {
+            self.world.get::<&TagType>(src).ok().map(|t| (*t).clone())
+        } else {
+            None
+        };
         let text = self
             .world
             .get::<&TextContent>(src)
@@ -275,7 +279,7 @@ impl EcsDom {
         }
         builder.add(kind);
         if let Some(tag) = tag {
-            if namespace.unwrap_or(Namespace::Html) == Namespace::Html && tag.0 == "iframe" {
+            if self.matches_element_name(src, crate::ElementNameQuery::Html("iframe")) {
                 builder.add(super::iframe_connection::IframeConnection::default());
             }
             builder.add(tag);

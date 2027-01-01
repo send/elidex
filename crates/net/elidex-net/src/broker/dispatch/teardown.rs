@@ -366,7 +366,9 @@ impl NetworkProcessState {
         }
         drop(tokens);
         // Use the same row and notification path as an explicit cancellation.
-        for id in aborted.into_iter().chain(self.waiting.discard(client_id)) {
+        let waiting = self.waiting.discard(client_id);
+        self.withdraw_ineligible();
+        for id in aborted.into_iter().chain(waiting) {
             self.fail_fetch(client_id, id, super::super::FetchFailure::Retired, None);
         }
     }

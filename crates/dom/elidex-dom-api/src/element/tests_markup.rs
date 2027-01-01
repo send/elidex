@@ -384,7 +384,7 @@ fn adjacent_markup_inserts_synchronously_at_requested_position() {
         let children = dom.children(parent);
         assert_eq!(children.len(), 4);
         assert_eq!(record.added_nodes, children[..3]);
-        assert!(dom.has_tag(children[0], "b"));
+        assert!(dom.matches_element_name(children[0], elidex_ecs::ElementNameQuery::Html("b")));
         assert_eq!(children[3], old);
         assert_eq!(
             dom.world()

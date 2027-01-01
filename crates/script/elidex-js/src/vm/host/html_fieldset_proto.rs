@@ -33,7 +33,7 @@ use super::super::shape;
 use super::super::value::{JsValue, NativeContext, Object, ObjectKind, PropertyStorage, VmError};
 use super::super::VmInner;
 
-use elidex_ecs::{Entity, NodeKind};
+use elidex_ecs::Entity;
 
 impl VmInner {
     pub(in crate::vm) fn register_html_fieldset_prototype(&mut self) {
@@ -93,19 +93,7 @@ fn require_fieldset_receiver(
     this: JsValue,
     method: &str,
 ) -> Result<Option<Entity>, VmError> {
-    let Some(entity) =
-        super::event_target::require_receiver(ctx, this, "HTMLFieldSetElement", method, |k| {
-            k == NodeKind::Element
-        })?
-    else {
-        return Ok(None);
-    };
-    if !ctx.host().tag_matches_ascii_case(entity, "fieldset") {
-        return Err(VmError::type_error(format!(
-            "Failed to execute '{method}' on 'HTMLFieldSetElement': Illegal invocation"
-        )));
-    }
-    Ok(Some(entity))
+    super::event_target::require_html_receiver(ctx, this, "HTMLFieldSetElement", method, "fieldset")
 }
 
 fn native_fieldset_get_disabled(

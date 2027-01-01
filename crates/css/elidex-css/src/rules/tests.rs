@@ -106,8 +106,24 @@ fn type_names_that_differ_in_case_are_asked_together() {
     let sheet = sheet(&["linearGradient", "lineargradient", "p"]);
     let mut dom = EcsDom::new();
     for name in ["linearGradient", "lineargradient"] {
-        let entity = element(&mut dom, name, &[]);
-        assert_eq!(candidates(&sheet, entity, &dom), [0, 1], "{name}");
+        for ns in [elidex_ecs::Namespace::Html, elidex_ecs::Namespace::Svg] {
+            let entity = dom.create_element_ns(
+                name,
+                ns,
+                Attributes::default(),
+                elidex_ecs::NewNodeOwner::ownerless_fixture(),
+            );
+            let indexed = candidates(&sheet, entity, &dom);
+            assert_eq!(indexed, [0, 1], "{ns:?} {name}");
+            let matches = |i: &usize| sheet.rules[*i].selectors[0].matches(entity, &dom);
+            assert!(
+                indexed
+                    .into_iter()
+                    .filter(matches)
+                    .eq((0..sheet.rules.len()).filter(matches)),
+                "{ns:?} {name}"
+            );
+        }
     }
 }
 

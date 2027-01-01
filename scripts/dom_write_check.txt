@@ -17,7 +17,6 @@ crates/dom/elidex-dom-api/src/element/tests_tree.rs has_attributes_without_an_at
 crates/dom/elidex-dom-api/src/element/tests_tree.rs remove_attribute &mutAttributes
 crates/dom/elidex-dom-api/src/element/tests_tree.rs remove_attribute_case_insensitive &mutAttributes
 crates/dom/elidex-dom-api/src/node_methods/tests/clone.rs clone_node_destroyed_source_yields_not_found_error .despawn(
-crates/dom/elidex-dom-api/src/range/tests_contents.rs missing_destination_relation_rejects_before_source_removal .spawn Attributes
 crates/dom/elidex-dom-api/src/shadow.rs attach_shadow &mutShadowRoot
 crates/script/elidex-js/src/vm/host/shadow_root_proto.rs <module> ShadowRootasEcsShadowRoot
 crates/script/elidex-js/src/vm/tests/tests_dom_collection.rs get_elements_by_name_filters_non_element_nodes .insert_one bogus_attrs

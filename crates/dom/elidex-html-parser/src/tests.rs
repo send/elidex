@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::test_helpers::{child_text, find_tag, parse_html_fragment};
-use elidex_ecs::{Attributes, CommentData, DocTypeData, EcsDom, Entity, TagType, TextContent};
+use elidex_ecs::{Attributes, CommentData, DocTypeData, EcsDom, Entity, TextContent};
 use elidex_html_parser_strict::parse_fragment_strict;
 use std::collections::BTreeMap;
 
@@ -34,7 +34,7 @@ type NodeSig = (
 fn node_sig(dom: &EcsDom, e: Entity) -> NodeSig {
     let w = dom.world();
     (
-        w.get::<&TagType>(e).ok().map(|t| t.0.clone()),
+        dom.classify_known_element(e, |_, local| local.to_owned()),
         w.get::<&TextContent>(e).ok().map(|t| t.0.units().collect()),
         w.get::<&CommentData>(e).ok().map(|c| c.0.units().collect()),
         w.get::<&DocTypeData>(e).ok().map(|d| (*d).clone()),
@@ -392,14 +392,14 @@ fn fragment_top_level_declarative_shadow_is_plain_template() {
     assert!(dom.children(context).is_empty());
     assert_eq!(added.len(), 1, "one plain template is returned");
     let template = added[0];
-    assert!(dom.has_tag(template, "template"));
+    assert!(dom.matches_element_name(template, elidex_ecs::ElementNameQuery::Html("template")));
     let tpl_content = dom
         .template_contents_fragment(template)
         .expect("a plain template has a content fragment");
     assert!(
         dom.children(tpl_content)
             .iter()
-            .any(|c| dom.world().get::<&TagType>(*c).is_ok_and(|t| t.0 == "p")),
+            .any(|c| dom.matches_element_name(*c, elidex_ecs::ElementNameQuery::Html("p"))),
         "the template content holds the parsed <p>"
     );
 }
@@ -421,16 +421,15 @@ fn fragment_nested_declarative_shadow_attaches_to_inner_host() {
     );
     let outer_div = *added
         .iter()
-        .find(|&&e| dom.world().get::<&TagType>(e).is_ok_and(|t| t.0 == "div"))
+        .find(|&&e| dom.matches_element_name(e, elidex_ecs::ElementNameQuery::Html("div")))
         .expect("the outer <div> is returned");
     let sr = dom
         .get_shadow_root(outer_div)
         .expect("shadow root must attach to the inner div host");
-    let p_present = dom.children(sr).iter().any(|c| {
-        dom.world()
-            .get::<&elidex_ecs::TagType>(*c)
-            .is_ok_and(|t| t.0 == "p")
-    });
+    let p_present = dom
+        .children(sr)
+        .iter()
+        .any(|c| dom.matches_element_name(*c, elidex_ecs::ElementNameQuery::Html("p")));
     assert!(p_present, "the inner div's shadow tree holds the <p>");
 }
 
@@ -545,11 +544,7 @@ fn template_content_custom_element_derived_strict_and_tolerant() {
         let widget = dom
             .children(fragment)
             .into_iter()
-            .find(|&e| {
-                dom.world()
-                    .get::<&TagType>(e)
-                    .is_ok_and(|t| t.0 == "my-widget")
-            })
+            .find(|&e| dom.matches_element_name(e, elidex_ecs::ElementNameQuery::Html("my-widget")))
             .unwrap_or_else(|| panic!("{tier}: <my-widget> present in template content"));
         assert!(
             dom.world()
@@ -584,7 +579,7 @@ fn template_content_descendant_owner_document() {
     let p = dom
         .children(fragment)
         .into_iter()
-        .find(|&e| dom.world().get::<&TagType>(e).is_ok_and(|t| t.0 == "p"))
+        .find(|&e| dom.matches_element_name(e, elidex_ecs::ElementNameQuery::Html("p")))
         .expect("<p> present in template content");
     assert_eq!(
         dom.owner_document(p),
@@ -624,11 +619,7 @@ fn fragment_parsed_template_content_owner_is_context_documents_inert_template_do
     );
     let template = *added
         .iter()
-        .find(|&&e| {
-            dom.world()
-                .get::<&TagType>(e)
-                .is_ok_and(|t| t.0 == "template")
-        })
+        .find(|&&e| dom.matches_element_name(e, elidex_ecs::ElementNameQuery::Html("template")))
         .expect("the <template> is returned");
     let fragment = dom
         .template_contents_fragment(template)
@@ -642,7 +633,7 @@ fn fragment_parsed_template_content_owner_is_context_documents_inert_template_do
     let p = dom
         .children(fragment)
         .into_iter()
-        .find(|&e| dom.world().get::<&TagType>(e).is_ok_and(|t| t.0 == "p"))
+        .find(|&e| dom.matches_element_name(e, elidex_ecs::ElementNameQuery::Html("p")))
         .expect("<p> in content");
     assert_eq!(
         dom.owner_document(p),
@@ -669,7 +660,7 @@ fn fragment_template_content_documentless_context_is_unstamped_in_both_backends(
         };
         let template = *roots
             .iter()
-            .find(|&&e| dom.has_tag(e, "template"))
+            .find(|&&e| dom.matches_element_name(e, elidex_ecs::ElementNameQuery::Html("template")))
             .expect("the <template> is returned");
         let fragment = dom
             .template_contents_fragment(template)
@@ -706,11 +697,7 @@ fn fragment_returned_custom_element_carries_ce_state() {
     );
     let widget = *added
         .iter()
-        .find(|&&e| {
-            dom.world()
-                .get::<&TagType>(e)
-                .is_ok_and(|t| t.0 == "my-widget")
-        })
+        .find(|&&e| dom.matches_element_name(e, elidex_ecs::ElementNameQuery::Html("my-widget")))
         .expect("the <my-widget> custom element is returned");
     assert!(
         dom.world()
@@ -732,7 +719,7 @@ fn fragment_declarative_shadow_content_gets_derived_components() {
     // so the shadow lives on the inner `<div>`. `InlineStyle` is no longer
     // parser-derived — it materializes lazily on CSSOM access; the `style`
     // attribute is preserved here.
-    use elidex_ecs::{Attributes, EcsDom, InlineStyle, TagType};
+    use elidex_ecs::{Attributes, EcsDom, InlineStyle};
 
     let mut dom = EcsDom::new();
     let _ = dom.create_document_root();
@@ -745,7 +732,7 @@ fn fragment_declarative_shadow_content_gets_derived_components() {
     );
     let outer_div = *added
         .iter()
-        .find(|&&e| dom.world().get::<&TagType>(e).is_ok_and(|t| t.0 == "div"))
+        .find(|&&e| dom.matches_element_name(e, elidex_ecs::ElementNameQuery::Html("div")))
         .expect("outer <div> returned");
     let sr = dom
         .get_shadow_root(outer_div)
@@ -753,11 +740,7 @@ fn fragment_declarative_shadow_content_gets_derived_components() {
     let my_el = dom
         .children(sr)
         .into_iter()
-        .find(|c| {
-            dom.world()
-                .get::<&TagType>(*c)
-                .is_ok_and(|t| t.0 == "my-el")
-        })
+        .find(|c| dom.matches_element_name(*c, elidex_ecs::ElementNameQuery::Html("my-el")))
         .expect("<my-el> present in shadow tree");
     assert!(
         dom.world()
@@ -864,7 +847,7 @@ fn fragment_tolerant_derives_foreign_context_namespace() {
     let rect = nodes
         .iter()
         .copied()
-        .find(|&e| dom.world().get::<&TagType>(e).is_ok_and(|t| t.0 == "rect"));
+        .find(|&e| dom.matches_element_name(e, elidex_ecs::ElementNameQuery::Svg("rect")));
     assert!(rect.is_some(), "svg-context fragment produces a <rect>");
     assert_eq!(
         dom.namespace_of(rect.unwrap()),
@@ -998,5 +981,30 @@ fn parser_tiers_preserve_text_and_comment_units() {
             .query::<&CommentData>()
             .iter()
             .any(|c| c.0.units().eq("B😀".encode_utf16())));
+    }
+}
+
+#[test]
+fn both_backends_keep_svg_homonyms_foreign() {
+    use elidex_ecs::{ElementNameQuery, Namespace};
+    let source = "<!DOCTYPE html><html><head></head><body><svg><input/><form/><a/><fieldset/><details/><template><g/></template></svg></body></html>";
+    for result in [
+        parse_strict(crate::ParseDocumentOptions::PAGE, source).unwrap(),
+        parse_html(crate::ParseDocumentOptions::PAGE, source),
+    ] {
+        let dom = &result.dom;
+        let svg = find_tag(dom, result.document, "svg").unwrap();
+        for tag in ["input", "form", "a", "fieldset", "details", "template"] {
+            let node = find_tag(dom, svg, tag).unwrap();
+            assert_eq!(dom.namespace_of(node).uri(), Namespace::Svg.uri());
+            assert!(!dom.matches_element_name(node, ElementNameQuery::Html(tag)));
+            assert!(dom.matches_element_name(node, ElementNameQuery::Svg(tag)));
+        }
+        let template = find_tag(dom, svg, "template").unwrap();
+        assert!(!dom.is_template_element(template));
+        assert_eq!(
+            dom.get_parent(find_tag(dom, svg, "g").unwrap()),
+            Some(template)
+        );
     }
 }

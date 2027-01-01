@@ -7,7 +7,7 @@
 mod cursor;
 
 use cursor::Cursor;
-use elidex_ecs::{Attributes, EcsDom, Entity, TagType};
+use elidex_ecs::{Attributes, EcsDom, ElementNameQuery, Entity};
 use elidex_plugin::DomString;
 
 // ---------------------------------------------------------------------------
@@ -34,6 +34,8 @@ pub enum CollectionFilter {
     ByName(DomString),
     /// Match `<img>` elements.
     Images,
+    /// HTML §4.8.12, HTML area descendants of a map.
+    Areas,
     /// Match `<form>` elements.
     Forms,
     /// Match `<a>` and `<area>` elements that have an `href` attribute.
@@ -67,7 +69,7 @@ pub enum CollectionFilter {
     /// The live collection reflects changes on subsequent length/item access.
     SelectedOptions,
     /// Match *direct* children of the root whose tag matches any of
-    /// the given names (ASCII-case-insensitive).  Empty vec yields
+    /// the given HTML names exactly.  Empty vec yields
     /// an empty result.  Backs `<table>.tBodies`
     /// (`vec!["tbody"]`), section.rows / `<tr>.cells`
     /// (`vec!["tr"]` and `vec!["td","th"]` respectively).  Strings
@@ -314,7 +316,8 @@ impl LiveCollection {
                 tags.capacity() * size_of::<String>()
                     + tags.iter().map(String::capacity).sum::<usize>()
             }
-            CollectionFilter::Images
+            CollectionFilter::Areas
+            | CollectionFilter::Images
             | CollectionFilter::Forms
             | CollectionFilter::Links
             | CollectionFilter::ChildNodes
@@ -452,10 +455,8 @@ fn matches_filter(entity: Entity, filter: &CollectionFilter, dom: &EcsDom) -> bo
             // insensitively for HTML documents") and the pre-hoist VM
             // walker's behaviour. The constructor still lowercases
             // `tag`, so only the element side needs the CI compare.
-            match dom.world().get::<&TagType>(entity) {
-                Ok(tt) => tt.0.eq_ignore_ascii_case(tag),
-                Err(_) => false,
-            }
+            dom.classify_known_element(entity, |_, name| name.eq_ignore_ascii_case(tag))
+                .unwrap_or(false)
         }
         CollectionFilter::ByClassNames(names) => {
             // WHATWG §4.2.6.2 "descendant elements" — non-Element entities
@@ -488,13 +489,14 @@ fn matches_filter(entity: Entity, filter: &CollectionFilter, dom: &EcsDom) -> bo
                 Err(_) => false,
             }
         }
-        CollectionFilter::Images => matches_tag_ascii_ci(entity, "img", dom),
-        CollectionFilter::Forms => matches_tag_ascii_ci(entity, "form", dom),
-        CollectionFilter::FormControls => matches_tag_ascii_ci_listed(entity, dom),
+        CollectionFilter::Areas => dom.matches_element_name(entity, ElementNameQuery::Html("area")),
+        CollectionFilter::Images => dom.matches_element_name(entity, ElementNameQuery::Html("img")),
+        CollectionFilter::Forms => dom.matches_element_name(entity, ElementNameQuery::Html("form")),
+        CollectionFilter::FormControls => is_listed(entity, dom),
 
         CollectionFilter::Links => {
-            let is_link_tag =
-                matches_tag_ascii_ci(entity, "a", dom) || matches_tag_ascii_ci(entity, "area", dom);
+            let is_link_tag = dom.matches_element_name(entity, ElementNameQuery::Html("a"))
+                || dom.matches_element_name(entity, ElementNameQuery::Html("area"));
             if !is_link_tag {
                 return false;
             }
@@ -516,33 +518,14 @@ fn matches_filter(entity: Entity, filter: &CollectionFilter, dom: &EcsDom) -> bo
     }
 }
 
-/// Approximate the built-in listed elements in HTML §4.10.2 by tag name.
-/// This ASCII-insensitive comparison ignores namespace and exact local
-/// name (`#11-html-element-type-tests-without-namespace`). Form-associated
-/// custom elements are also listed (`#11-element-internals`).
-fn matches_tag_ascii_ci_listed(entity: Entity, dom: &EcsDom) -> bool {
-    let Ok(tt) = dom.world().get::<&TagType>(entity) else {
-        return false;
-    };
-    let tag = tt.0.as_str();
+/// HTML §4.10.2 built-in listed elements. Form-associated custom
+/// elements are tracked separately (`#11-element-internals`).
+fn is_listed(entity: Entity, dom: &EcsDom) -> bool {
     [
         "button", "fieldset", "input", "object", "output", "select", "textarea",
     ]
     .iter()
-    .any(|listed| tag.eq_ignore_ascii_case(listed))
-}
-
-/// Case-insensitive tag-name match (ASCII). Mirrors the WHATWG HTML
-/// canonicalisation that `Document.{forms,images,links}` perform — the
-/// HTML parser already lowercases tags, but `EcsDom::create_element_with_owner`
-/// is also reachable from non-parser paths (e.g. JS `document.createElementNS`),
-/// so the matcher tolerates uppercase input rather than relying on the
-/// parser's lowercase guarantee.
-fn matches_tag_ascii_ci(entity: Entity, tag: &str, dom: &EcsDom) -> bool {
-    match dom.world().get::<&TagType>(entity) {
-        Ok(tt) => tt.0.eq_ignore_ascii_case(tag),
-        Err(_) => false,
-    }
+    .any(|tag| dom.matches_element_name(entity, ElementNameQuery::Html(tag)))
 }
 
 #[cfg(test)]

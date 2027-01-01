@@ -91,7 +91,7 @@ fn start_tag(
             close_open_p_in_button_scope(tb)?;
             // A heading nested directly inside another heading is a parse
             // error (the spec pops the open heading as recovery).
-            if tb.current_node_has_any_tag(&["h1", "h2", "h3", "h4", "h5", "h6"]) {
+            if tb.current_node_is_any_html(&["h1", "h2", "h3", "h4", "h5", "h6"]) {
                 return Err(parse_error("nested-heading"));
             }
             tb.insert_html_element(tag)?;
@@ -306,7 +306,7 @@ fn end_tag(tb: &mut TreeBuilder, token: &Token, tag: &TagToken) -> Result<Flow, 
                 return Err(parse_error("unexpected-end-li"));
             }
             tb.generate_implied_end_tags_except("li");
-            if !tb.current_node_has_tag("li") {
+            if !tb.current_node_is_html("li") {
                 return Err(parse_error("misnested-end-li"));
             }
             tb.pop_until_tag("li");
@@ -318,7 +318,7 @@ fn end_tag(tb: &mut TreeBuilder, token: &Token, tag: &TagToken) -> Result<Flow, 
                 return Err(parse_error("unexpected-end-dd-dt"));
             }
             tb.generate_implied_end_tags_except(name);
-            if !tb.current_node_has_tag(name) {
+            if !tb.current_node_is_html(name) {
                 return Err(parse_error("misnested-end-dd-dt"));
             }
             tb.pop_until_tag(name);
@@ -330,7 +330,7 @@ fn end_tag(tb: &mut TreeBuilder, token: &Token, tag: &TagToken) -> Result<Flow, 
                 return Err(parse_error("unexpected-end-heading"));
             }
             tb.generate_implied_end_tags();
-            if !tb.current_node_has_tag(tag.name.as_str()) {
+            if !tb.current_node_is_html(tag.name.as_str()) {
                 return Err(parse_error("misnested-end-heading"));
             }
             tb.pop_until_any(HEADINGS);
@@ -380,7 +380,7 @@ fn close_open_p_in_button_scope(tb: &mut TreeBuilder) -> Result<(), StrictParseE
 /// §13.2.6.4.7 "close a p element".
 fn close_p(tb: &mut TreeBuilder) -> Result<(), StrictParseError> {
     tb.generate_implied_end_tags_except("p");
-    if !tb.current_node_has_tag("p") {
+    if !tb.current_node_is_html("p") {
         return Err(parse_error("misnested-p"));
     }
     tb.pop_until_tag("p");
@@ -394,7 +394,7 @@ fn close_element_in_scope(tb: &mut TreeBuilder, tag: &str) -> Result<(), StrictP
         return Err(parse_error("end-tag-without-open-element-in-scope"));
     }
     tb.generate_implied_end_tags();
-    if !tb.current_node_has_tag(tag) {
+    if !tb.current_node_is_html(tag) {
         return Err(parse_error("misnested-end-tag"));
     }
     tb.pop_until_tag(tag);
@@ -408,7 +408,7 @@ fn close_element_in_scope(tb: &mut TreeBuilder, tag: &str) -> Result<(), StrictP
 fn any_other_end_tag(tb: &mut TreeBuilder, tag: &str) -> Result<(), StrictParseError> {
     for idx in (0..tb.state.open_elements.len()).rev() {
         let node = tb.state.open_elements[idx];
-        if tb.entity_has_tag(node, tag) {
+        if tb.entity_is_html(node, tag) {
             tb.generate_implied_end_tags_except(tag);
             if tb.state.current_node() != Some(node) {
                 return Err(parse_error("misnested-end-tag"));
@@ -448,7 +448,7 @@ fn end_form(tb: &mut TreeBuilder) -> Result<Flow, StrictParseError> {
             return Err(parse_error("unexpected-end-form-no-form-in-scope"));
         }
         tb.generate_implied_end_tags();
-        if !tb.current_node_has_tag("form") {
+        if !tb.current_node_is_html("form") {
             return Err(parse_error("misnested-end-form"));
         }
         tb.pop_until_tag("form");
@@ -496,16 +496,16 @@ fn insert_list_item_like(
         if let Some(close_tag) = scan_tags
             .iter()
             .copied()
-            .find(|&t| tb.entity_has_tag(node, t))
+            .find(|&t| tb.entity_is_html(node, t))
         {
             tb.generate_implied_end_tags_except(close_tag);
-            if !tb.current_node_has_tag(close_tag) {
+            if !tb.current_node_is_html(close_tag) {
                 return Err(parse_error(misnest_err));
             }
             tb.pop_until_tag(close_tag);
             break;
         }
-        if tb.is_special(node) && !tb.entity_has_any_tag(node, &["address", "div", "p"]) {
+        if tb.is_special(node) && !tb.entity_is_any_html(node, &["address", "div", "p"]) {
             break;
         }
     }
@@ -537,7 +537,7 @@ fn start_option(tb: &mut TreeBuilder, tag: &TagToken) -> Result<Flow, StrictPars
         if tb.has_tag_in_scope("option", Scope::Default) {
             return Err(parse_error("misnested-option"));
         }
-    } else if tb.current_node_has_tag("option") {
+    } else if tb.current_node_is_html("option") {
         tb.pop();
     }
     tb.insert_html_element(tag)?;
@@ -553,7 +553,7 @@ fn start_optgroup(tb: &mut TreeBuilder, tag: &TagToken) -> Result<Flow, StrictPa
         {
             return Err(parse_error("misnested-optgroup"));
         }
-    } else if tb.current_node_has_tag("option") {
+    } else if tb.current_node_is_html("option") {
         tb.pop();
     }
     tb.insert_html_element(tag)?;
@@ -564,7 +564,7 @@ fn start_optgroup(tb: &mut TreeBuilder, tag: &TagToken) -> Result<Flow, StrictPa
 fn start_rb_rtc(tb: &mut TreeBuilder, tag: &TagToken) -> Result<Flow, StrictParseError> {
     if tb.has_tag_in_scope("ruby", Scope::Default) {
         tb.generate_implied_end_tags();
-        if !tb.current_node_has_tag("ruby") {
+        if !tb.current_node_is_html("ruby") {
             return Err(parse_error("misnested-ruby"));
         }
     }
@@ -576,7 +576,7 @@ fn start_rb_rtc(tb: &mut TreeBuilder, tag: &TagToken) -> Result<Flow, StrictPars
 fn start_rp_rt(tb: &mut TreeBuilder, tag: &TagToken) -> Result<Flow, StrictParseError> {
     if tb.has_tag_in_scope("ruby", Scope::Default) {
         tb.generate_implied_end_tags_except("rtc");
-        if !tb.current_node_has_any_tag(&["rtc", "ruby"]) {
+        if !tb.current_node_is_any_html(&["rtc", "ruby"]) {
             return Err(parse_error("misnested-ruby"));
         }
     }
@@ -594,10 +594,8 @@ const EOF_CLOSEABLE_TAGS: &[&str] = &[
 /// Whether the stack of open elements contains an element that is not
 /// implicitly closeable at EOF / `</body>`.
 fn has_unexpected_open_element(tb: &TreeBuilder) -> bool {
-    tb.state.open_elements.iter().any(|&entity| {
-        tb.dom.with_tag_name(entity, |tag| match tag {
-            Some(name) => !EOF_CLOSEABLE_TAGS.contains(&name),
-            None => true,
-        })
-    })
+    tb.state
+        .open_elements
+        .iter()
+        .any(|&entity| !tb.entity_is_any_html(entity, EOF_CLOSEABLE_TAGS))
 }

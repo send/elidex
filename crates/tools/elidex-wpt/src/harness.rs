@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use elidex_css::{parse_selector_from_str, parse_stylesheet_with_registry, Origin};
-use elidex_ecs::{EcsDom, Entity, TagType};
+use elidex_ecs::{EcsDom, Entity};
 use elidex_html_parser::parse_html;
 use elidex_plugin::ComputedStyle;
 use elidex_style::{resolve_styles, resolved_value_for_element, Ancestors};
@@ -149,9 +149,7 @@ fn find_matching(
         return None;
     }
     // Check entity itself (only elements).
-    if dom.world().get::<&TagType>(entity).is_ok()
-        && selectors.iter().any(|sel| sel.matches(entity, dom))
-    {
+    if dom.is_element(entity) && selectors.iter().any(|sel| sel.matches(entity, dom)) {
         return Some(entity);
     }
     // Recurse into children.

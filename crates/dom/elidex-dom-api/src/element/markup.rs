@@ -7,7 +7,7 @@
 //! §13.3 Serializing HTML fragments
 
 use crate::serialization_sink::Sink;
-use elidex_ecs::{Attributes, EcsDom, Entity, TagType, TextContent};
+use elidex_ecs::{Attributes, EcsDom, Entity, TextContent};
 use elidex_plugin::DomString;
 use elidex_script_session::ScriptingContext;
 
@@ -118,9 +118,16 @@ struct Walk<'a> {
 
 impl<'a> Walk<'a> {
     /// HTML §13.3 step 5.2 (Text), HTML elements only (§2.1.3).
-    fn text_children_literal(&self, dom: &EcsDom, parent: Entity, name: &str) -> bool {
+    fn text_children_literal(
+        &self,
+        dom: &EcsDom,
+        parent: Entity,
+        element: elidex_ecs::ExpandedNameRef<'_>,
+    ) -> bool {
+        let Some(name) = element.html_local() else {
+            return false;
+        };
         matches!(self.escaping, CharacterEscaping::HtmlFragment)
-            && dom.is_html_namespace(parent)
             && (RAW_TEXT_ELEMENTS.contains(&name)
                 || (name == "noscript" && !self.opts.scripting.disabled_for(dom, parent)))
     }
@@ -133,11 +140,14 @@ impl<'a> Walk<'a> {
     }
 
     /// HTML §13.3 "serializes as void", steps 1 and 5 (Element).
-    fn serializes_as_void(&self, dom: &EcsDom, entity: Entity, name: &str) -> bool {
+    fn serializes_as_void(&self, element: elidex_ecs::ExpandedNameRef<'_>) -> bool {
+        let Some(name) = element.local.as_scalar() else {
+            return false;
+        };
         let void = VOID_ELEMENTS.contains(&name);
         if matches!(self.escaping, CharacterEscaping::HtmlFragment) {
             (void || matches!(name, "basefont" | "bgsound" | "frame" | "keygen" | "param"))
-                && dom.is_html_namespace(entity)
+                && element.html_local().is_some()
         } else {
             // Retain XMLSerializer's existing element syntax until #11-domparser-xml-real-parsing.
             void || name == "param"
@@ -305,14 +315,17 @@ fn walk_into<S: Sink>(
     match entry {
         Entry::Node(node) => emit_node(node, dom, &mut out.html, false, walk, &mut pending)?,
         Entry::Contents(node) => {
-            let tag = dom.world().get::<&TagType>(node).ok();
-            if tag
-                .as_ref()
-                .is_some_and(|tag| walk.serializes_as_void(dom, node, &tag.0))
-            {
+            let (void, literal) = dom
+                .with_expanded_name(node, |element| {
+                    (
+                        walk.serializes_as_void(element),
+                        walk.text_children_literal(dom, node, element),
+                    )
+                })
+                .unwrap_or_default();
+            if void {
                 return Ok(());
             }
-            let literal = tag.is_some_and(|tag| walk.text_children_literal(dom, node, &tag.0));
             schedule_contents(node, dom, &mut out.html, literal, walk.opts, &mut pending)?;
         }
     }
@@ -336,11 +349,12 @@ fn walk_into<S: Sink>(
                 emit_node(next, dom, &mut out.html, literal, walk, &mut pending)?;
             }
             Action::EndElement(node) => {
-                if let Ok(tag) = dom.world().get::<&TagType>(node) {
+                dom.with_expanded_name(node, |element| {
                     out.html.units("</".encode_utf16())?;
-                    out.html.units(tag.0.encode_utf16())?;
-                    out.html.write(u16::from(b'>'))?;
-                }
+                    out.html.name(element.local)?;
+                    out.html.write(u16::from(b'>'))
+                })
+                .transpose()?;
             }
             Action::EndTemplate => out.html.units("</template>".encode_utf16())?,
         }
@@ -508,9 +522,9 @@ fn emit_node<S: Sink>(
         html.write(u16::from(b'>'))?;
         return Ok(());
     }
-    if let Ok(tag) = dom.world().get::<&TagType>(entity) {
+    if let Some(result) = dom.with_expanded_name(entity, |element| {
         html.write(u16::from(b'<'))?;
-        html.units(tag.0.encode_utf16())?;
+        html.name(element.local)?;
         // HTML §13.3 "Serializing HTML fragments": if the node's *is
         // value* is non-null and the element has no `is` attribute in
         // its attribute list, append ` is="..."` (the spec places this
@@ -550,13 +564,14 @@ fn emit_node<S: Sink>(
             }
         }
         html.write(u16::from(b'>'))?;
-        if walk.serializes_as_void(dom, entity, &tag.0) {
+        if walk.serializes_as_void(element) {
             return Ok(());
         }
-        let literal = walk.text_children_literal(dom, entity, &tag.0);
+        let literal = walk.text_children_literal(dom, entity, element);
         pending.push(Action::EndElement(entity));
-        schedule_contents(entity, dom, html, literal, walk.opts, pending)?;
-        return Ok(());
+        schedule_contents(entity, dom, html, literal, walk.opts, pending)
+    }) {
+        return result;
     }
     schedule_children(entity, dom, false, pending);
     Ok(())
