@@ -20,13 +20,16 @@
 //! Per-attr arms cite their respective HTML sections (§4.10.5.3.x for
 //! input-common attrs, §4.10.19.x for naming/disabled/autofill).
 
-use elidex_ecs::{CreationCause, EcsDom, ElementNameQuery, Entity, MutationEvent};
+use elidex_ecs::{
+    CreationCause, EcsDom, ElementNameQuery, Entity, MutationEvent, TemplateContentsWalk,
+};
 
 use elidex_form_core::{
     checked_attribute_changed, selectedness_attribute_changed, settle_created_selects,
-    uncheck_other_members, update_nearest_selects,
+    uncheck_other_members, update_nearest_selects, AwaitsPlacement,
 };
 
+use crate::init::{create_states_in_template_contents, place_control};
 use crate::value_mode::apply_type_change_value_migration;
 use crate::{create_form_control_state, parse_positive_with_fallback, sanitize_for_type_change};
 use crate::{FormControlKind, FormControlState};
@@ -76,20 +79,19 @@ impl FormControlReconciler {
                     settle_created_selects(dom, root);
                 }
                 CreationCause::FragmentParse => {
-                    settle_created_selects(dom, root);
+                    let templates = settle_created_selects(dom, root);
                     // A parser-created resettable element (HTML §4.10.2) that is not a
                     // form-associated custom element is reset (HTML §4.10.23) at its
                     // creation (HTML §13.2.6.1 *create an element for a token* step
                     // 28), which elidex does by attaching `FormControlState`. When
                     // a fragment parsed after the bind is placed in the tree, the
-                    // `Insert` arm attaches it, and its walk does not enter template
-                    // contents (HTML §4.12.3):
-                    // `#11-form-control-state-template-contents-fragment-parse`, whose
-                    // fix goes in this arm (T3-pre memo §8.3 item 2). `DOMParser`'s
-                    // build sends no `Insert`: `parse_into_inert_document` attaches it
-                    // in a walk of its own, template contents included. The form
-                    // *cloning steps* (HTML §4.10.5, §4.10.11; DOM §4.4 *clone a node*
-                    // step 3) are the `Clone` arm's.
+                    // `Insert` arm attaches it. Its walk does not enter template
+                    // contents (HTML §4.12.3), whose controls get their state here.
+                    // `DOMParser`'s build sends no `Insert`: `parse_into_inert_document`
+                    // attaches it in a walk of its own, template contents included. The
+                    // form *cloning steps* (HTML §4.10.5, §4.10.11; DOM §4.4 *clone a
+                    // node* step 3) are the `Clone` arm's.
+                    create_states_in_template_contents(dom, &templates);
                     //
                     // The window in which no consumer acts on this cause, and what
                     // ends it: T3-pre memo DoD item 7.
@@ -135,7 +137,8 @@ fn sync_child_text(dom: &mut EcsDom, parent: Entity) {
 /// existing FCS and destroying `dirty_value` / user-edit state.  The
 /// guard is applied per descendant so a DocumentFragment-move (re-parent
 /// of a subtree whose controls already carry FCS) preserves their
-/// user-edit state.
+/// user-edit state. A control that has a state and the [`AwaitsPlacement`] marker gets
+/// only what its place decides.
 ///
 /// Foreign-namespace elements are excluded centrally by
 /// [`create_form_control_state`]'s HTML-namespace gate (form controls are
@@ -148,11 +151,26 @@ fn handle_insert(node: Entity, dom: &mut EcsDom) {
     // mutate (the walker borrows `&self`; FCS attach needs `&mut`).
     let mut subtree = Vec::new();
     dom.for_each_shadow_inclusive_descendant(node, &mut |e| subtree.push(e));
+    // Every marked control under `node` is placed.
+    let waits = dom
+        .world()
+        .query::<&AwaitsPlacement>()
+        .iter()
+        .next()
+        .is_some();
+    if waits {
+        dom.for_each_uncapped_shadow_inclusive(node, TemplateContentsWalk::Exclude, &mut |e| {
+            if dom.world().satisfies::<&AwaitsPlacement>(e) {
+                subtree.push(e);
+            }
+        });
+    }
     for entity in subtree {
-        if dom.world().get::<&FormControlState>(entity).is_ok() {
-            continue;
+        if dom.world().get::<&FormControlState>(entity).is_err() {
+            let _ = create_form_control_state(dom, entity);
+        } else if dom.world().get::<&AwaitsPlacement>(entity).is_ok() {
+            place_control(dom, entity);
         }
-        let _ = create_form_control_state(dom, entity);
     }
 }
 
@@ -275,12 +293,11 @@ fn handle_attribute_change(
 
         // Boolean attributes (HTML §2.3.2 — presence ⇒ true).
         // HTML §4.10.19.5 disabled / §4.10.5.3.4 required /
-        // §4.10.5.3.3 readonly / §6.6.7 autofocus /
+        // §4.10.5.3.3 readonly /
         // §4.10.5.3.5 multiple.
         "disabled" => fcs.disabled = new_value.is_some(),
         "required" => fcs.required = new_value.is_some(),
         "readonly" => fcs.readonly = new_value.is_some(),
-        "autofocus" => fcs.autofocus = new_value.is_some(),
 
         "multiple" => {
             fcs.multiple = new_value.is_some();

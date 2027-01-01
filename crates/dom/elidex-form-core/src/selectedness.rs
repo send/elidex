@@ -200,14 +200,18 @@ fn select_defaults(dom: &mut EcsDom, select: Entity) -> bool {
 /// the state that it has after the *insertion steps* of all of them in tree order
 /// (HTML §4.10.10), whatever ran while the subtree was put together. The shown label
 /// of each option is kept too ([`crate::OptionLabel`]).
-pub fn settle_created_selects(dom: &mut EcsDom, root: Entity) {
+///
+/// Returns the `template` elements of the subtree, those in template contents too.
+pub fn settle_created_selects(dom: &mut EcsDom, root: Entity) -> Vec<Entity> {
     let mut selects = Vec::new();
     let mut options = Vec::new();
+    let mut templates = Vec::new();
     dom.for_each_uncapped_shadow_inclusive(root, TemplateContentsWalk::Include, &mut |node| {
-        if is_html(dom, node, "option") {
-            options.push(node);
-        } else if is_html(dom, node, "select") {
-            selects.push(node);
+        match dom.html_name_among(node, &["option", "select", "template"]) {
+            Some("option") => options.push(node),
+            Some("select") => selects.push(node),
+            Some(_) => templates.push(node),
+            None => {}
         }
     });
     let mut changed = false;
@@ -226,6 +230,7 @@ pub fn settle_created_selects(dom: &mut EcsDom, root: Entity) {
     if changed {
         dom.selector_state_changed(root);
     }
+    templates
 }
 
 /// The subtree of `root` was inserted into `parent` or removed from it: *update an

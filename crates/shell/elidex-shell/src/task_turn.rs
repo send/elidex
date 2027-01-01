@@ -2,7 +2,7 @@
 //! whether the display list changed.
 use crate::PipelineResult;
 use elidex_ecs::Entity;
-use elidex_form::FormControlState;
+use elidex_form::{AwaitsPlacement, FormControlState};
 use elidex_plugin::{DomString, Size};
 use elidex_script_session::{HostDriver, ScriptContext};
 
@@ -26,7 +26,8 @@ pub(super) struct RenderInputs {
 }
 
 // Live values and selection can change without an attribute write.
-// Query just the control archetypes, never walk the document.
+// Query just the control archetypes, never walk the document. A control of template
+// contents that no insertion placed is not painted.
 struct Control {
     entity: Entity,
     value: DomString,
@@ -134,6 +135,7 @@ impl PipelineResult {
             .dom
             .world()
             .query::<(Entity, &FormControlState)>()
+            .without::<&AwaitsPlacement>()
             .iter()
             .map(|(entity, state)| Control {
                 entity,
@@ -176,7 +178,9 @@ impl PipelineResult {
 
     fn controls_unchanged(&self, before: &[Control]) -> bool {
         let mut saved = before.iter();
-        for (entity, state) in &mut self.dom.world().query::<(Entity, &FormControlState)>() {
+        let world = self.dom.world();
+        let controls = world.query::<(Entity, &FormControlState)>();
+        for (entity, state) in &mut controls.without::<&AwaitsPlacement>() {
             let Some(old) = saved.next() else {
                 return false;
             };

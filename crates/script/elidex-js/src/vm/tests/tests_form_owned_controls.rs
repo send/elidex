@@ -224,7 +224,7 @@ mod pins {
     }
 }
 
-/// The parser of `innerHTML` makes the contents. Its elements have no `FormControlState`.
+/// The parser of `innerHTML` makes the contents. No insertion has placed the controls.
 #[test]
 fn a_form_in_the_contents_of_a_template_has_its_controls() {
     let markup = "<form id=f></form><template id=t><form><input name=a>\
@@ -250,6 +250,6 @@ fn a_form_in_the_contents_of_a_template_has_its_controls() {
     assert_eq!(names, [Some("input"), Some("output")]);
     assert!(dom
         .world()
-        .get::<&elidex_form::FormControlState>(controls[0])
-        .is_err());
+        .get::<&elidex_form::AwaitsPlacement>(controls[0])
+        .is_ok());
 }
