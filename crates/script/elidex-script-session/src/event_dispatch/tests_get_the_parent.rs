@@ -235,7 +235,7 @@ fn ua_related_other_document_retargets_without_changing_the_window() {
     event.payload = EventPayload::Mouse(elidex_plugin::MouseEventInit::default());
     for related in [Some(host), Some(child), None] {
         event.related_target = related;
-        let path = ua_path(&dom, &event, Some(active));
+        let path = build_propagation_path(&dom, &event, Some(active), event.related_endpoint());
         assert_eq!(path[0].invocation, active.window);
         assert!(path
             .iter()
@@ -243,7 +243,12 @@ fn ua_related_other_document_retargets_without_changing_the_window() {
     }
     event.target = host;
     event.related_target = Some(child);
-    assert!(ua_path(&dom, &event, Some(active)).is_empty());
+    assert!(
+        build_propagation_path(&dom, &event, Some(active), event.related_endpoint()).is_empty()
+    );
     event.related_target = Some(host);
-    assert_eq!(ua_path(&dom, &event, Some(active))[0].invocation, other);
+    assert_eq!(
+        build_propagation_path(&dom, &event, Some(active), event.related_endpoint())[0].invocation,
+        other
+    );
 }

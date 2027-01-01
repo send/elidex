@@ -37,7 +37,7 @@ pub use elidex_ecs::ReadyState;
 pub use engine::{EvalResult, HostDriver, ScriptContext, ScriptEngine};
 pub use event_dispatch::activation::ActivationHost;
 pub use event_dispatch::{
-    build_propagation_path, get_the_parent, has_listener_on_path, retarget, script_dispatch_event,
+    get_the_parent, has_listener_on_path, retarget, script_dispatch_event,
     script_dispatch_event_core, DispatchEvent, DispatchFlags, ListenerPlanEntry,
 };
 pub use event_handler_consumer::{

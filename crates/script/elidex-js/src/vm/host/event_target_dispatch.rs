@@ -16,10 +16,10 @@
 
 use crate::vm::event_state::EventInterface;
 use elidex_plugin::{EventPayload, EventPhase};
-use elidex_script_session::event_dispatch::phases::{run_phases, ListenerDriver, PhaseDriver};
+use elidex_script_session::event_dispatch::phases::{ListenerDriver, PhaseDriver};
 use elidex_script_session::event_dispatch::{
-    build_propagation_path, final_targets, DispatchEvent, DispatchFlags, DispatchOutcome,
-    EventPathItem, FinalTargets, ListenerPlanEntry, RelatedEndpoint,
+    dispatch_node_event, DispatchEvent, DispatchFlags, DispatchOutcome, EventPathItem,
+    FinalTargets, ListenerPlanEntry, NodeDispatchDriver, RelatedEndpoint,
 };
 use elidex_script_session::{ListenerId, ScriptFailure};
 
@@ -34,16 +34,16 @@ use super::events::EventInit;
 /// - `ctx.vm.dispatched_events` already has `event_id` inserted.
 ///
 /// A listener's exception is reported and leaves the walk running
-/// (see [`run_phases`]).
+/// (see `run_phases` of the session crate).
 pub(super) fn dispatch_script_event(
     ctx: &mut NativeContext<'_>,
     event_id: ObjectId,
     target_entity: elidex_ecs::Entity,
 ) -> DispatchOutcome {
-    dispatch_node_event(ctx, event_id, target_entity, false)
+    dispatch_at(ctx, event_id, target_entity, false)
 }
 
-fn dispatch_node_event(
+fn dispatch_at(
     ctx: &mut NativeContext<'_>,
     event_id: ObjectId,
     target_entity: elidex_ecs::Entity,
@@ -106,56 +106,17 @@ fn dispatch_node_event(
     local.composed = composed;
     local.flags = initial_flags;
 
-    // Freeze the path before callbacks. Each invocation reads its own listeners.
     let active = ctx.host().active_document();
-    let (path, targets) = {
-        let dom = ctx.host().dom();
-        let path = build_propagation_path(dom, &local, active, related);
-        let targets = final_targets(dom, &path, bubbles);
-        (path, targets)
-    };
-    // DOM §2.9 step 6 may leave the path empty. In that case no
-    // invocation assigns a target, but the flags still need cleanup.
-    if path.is_empty() {
-        return ctx.vm.finish_node_dispatch(event_id, None);
-    }
-    local.set_path(&path);
-
-    // ---- D. Seed the user event's `composed_path` internal slot ----
-    // Keep the wrapper list private across calls to composedPath().
-    let saved_target_wrapper_id = ctx.vm.create_element_wrapper(target_entity);
-    {
-        // Guard `saved_target_wrapper_id` across wrapper allocations
-        // for the composed-path entries; it's already rooted via
-        // `wrapper_cache`, so this is belt-and-braces in case GC
-        // trims the cache between allocations.
-        let mut g = ctx
-            .vm
-            .push_temp_root(JsValue::Object(saved_target_wrapper_id));
-        g.seed_composed_path(event_id, &local);
-        drop(g);
-    }
-
-    // ---- E. Seed `target` slot to the original target wrapper ----
-    ctx.vm
-        .set_dispatch_target(event_id, Some(saved_target_wrapper_id));
-
-    // Step E seeded the slot. Only crossing a target boundary needs another write.
     let state = NodeState {
         local,
         written: target_entity,
     };
-    run_phases(
-        &mut VmDriver {
-            ctx,
-            event_id,
-            state,
-        },
-        &path,
-        bubbles,
-    );
-
-    ctx.vm.finish_node_dispatch(event_id, targets)
+    let mut driver = VmDriver {
+        ctx,
+        event_id,
+        state,
+    };
+    dispatch_node_event(&mut driver, active, related)
 }
 
 impl super::super::VmInner {
@@ -164,7 +125,7 @@ impl super::super::VmInner {
         &mut self,
         event_id: ObjectId,
         targets: Option<FinalTargets>,
-    ) -> DispatchOutcome {
+    ) {
         if let Some(targets) = targets {
             let target = targets.target.map(|node| self.create_element_wrapper(node));
             self.set_dispatch_target(event_id, target);
@@ -174,7 +135,7 @@ impl super::super::VmInner {
                 self.set_event_related_target(event_id, Some(node));
             }
         }
-        self.finish_dispatch(event_id)
+        let _ = self.finish_dispatch(event_id);
     }
 
     pub(crate) fn update_ua_event(
@@ -208,12 +169,35 @@ pub(super) struct VmDriver<'a, 'vm, S> {
 
 struct NodeState {
     local: DispatchEvent,
+    /// The target that the event object has, from `publish_path` on.
     written: elidex_ecs::Entity,
 }
 
 impl<S> VmDriver<'_, '_, S> {
     pub(super) fn set_current(&mut self, current: ObjectId, phase: EventPhase) {
         self.ctx.vm.enter_invocation(self.event_id, current, phase);
+    }
+}
+
+impl NodeDispatchDriver for VmDriver<'_, '_, NodeState> {
+    fn dom_and_event(&mut self) -> (&mut elidex_ecs::EcsDom, &mut DispatchEvent) {
+        (self.ctx.host().dom(), &mut self.state.local)
+    }
+
+    /// `composed_path` keeps its wrappers private across calls to `composedPath()`.
+    fn publish_path(&mut self) {
+        let target = self.ctx.vm.create_element_wrapper(self.state.written);
+        // The wrapper cache keeps it too; the root holds it if a collection trims
+        // the cache while the wrappers of the path are made.
+        self.ctx
+            .vm
+            .push_temp_root(JsValue::Object(target))
+            .seed_composed_path(self.event_id, &self.state.local);
+        self.ctx.vm.set_dispatch_target(self.event_id, Some(target));
+    }
+
+    fn finish(&mut self, targets: Option<FinalTargets>) {
+        self.ctx.vm.finish_node_dispatch(self.event_id, targets);
     }
 }
 
@@ -450,7 +434,7 @@ fn dispatch_trusted(
     legacy: bool,
 ) -> DispatchOutcome {
     ctx.vm.dispatched_events.insert(event_id);
-    let outcome = dispatch_node_event(ctx, event_id, target_entity, legacy);
+    let outcome = dispatch_at(ctx, event_id, target_entity, legacy);
     ctx.vm.dispatched_events.remove(&event_id);
     outcome
 }

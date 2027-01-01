@@ -113,21 +113,19 @@ fn ua_window_error_uses_five_arguments_and_true_cancels() {
         let mut event = DispatchEvent::new("error", window);
         // The session payload has no ErrorEvent variant. Exercise the engine's
         // existing-object listener path with a real ErrorEvent in the frame.
-        engine.with_event_dispatch(
-            FinalTargets {
+        engine.with_event_dispatch(|engine| {
+            engine.vm.inner.dispatched_events.insert(id);
+            *engine.dispatches.last_mut().unwrap() = Some(id);
+            engine
+                .call_listener(listener, &mut event, window, false, true, ctx)
+                .unwrap();
+            engine.finish_event_listener(&mut event);
+            engine.finish_event_dispatch(Some(FinalTargets {
                 clear_targets: false,
                 target: Some(window),
                 related_target: None,
-            },
-            |engine| {
-                engine.vm.inner.dispatched_events.insert(id);
-                *engine.dispatches.last_mut().unwrap() = Some(id);
-                engine
-                    .call_listener(listener, &mut event, window, false, true, ctx)
-                    .unwrap();
-                engine.finish_event_listener(&mut event);
-            },
-        );
+            }));
+        });
         check(engine, "argsOK && failure.defaultPrevented");
         assert!(event.flags.default_prevented);
     });

@@ -3,7 +3,7 @@
 use elidex_ecs::{EcsDom, Entity};
 use elidex_plugin::EventPhase;
 
-use super::{DispatchEvent, EventPathItem, ListenerPlanEntry};
+use super::{DispatchEvent, EventPathItem, FinalTargets, ListenerPlanEntry, NodeDispatchDriver};
 use crate::engine::{ScriptContext, ScriptEngine};
 use crate::{EventListeners, ListenerId, ScriptFailure};
 
@@ -120,13 +120,30 @@ pub fn run_phases<T: Copy, D: PhaseDriver<T>>(driver: &mut D, path: &[T], bubble
     threw
 }
 
-pub(super) struct ShellDriver<'a, 'ctx> {
-    pub engine: &'a mut dyn ScriptEngine,
+pub(super) struct ShellDriver<'a, 'ctx, E> {
+    pub engine: &'a mut E,
     pub event: &'a mut DispatchEvent,
     pub ctx: &'a mut ScriptContext<'ctx>,
 }
 
-impl PhaseDriver<EventPathItem> for ShellDriver<'_, '_> {
+impl<E: ScriptEngine> NodeDispatchDriver for ShellDriver<'_, '_, E> {
+    /// The single derivation chain (`#11-bound-safe-dispatch-dom-aliasing`): a bound
+    /// engine holds a raw `*mut EcsDom`, which a new reborrow of `ctx.dom` would
+    /// invalidate under Stacked Borrows. So `ctx.dom` is for an unbound engine only.
+    fn dom_and_event(&mut self) -> (&mut EcsDom, &mut DispatchEvent) {
+        let dom = match self.engine.bound_dom_mut() {
+            Some(dom) => dom,
+            None => &mut *self.ctx.dom,
+        };
+        (dom, &mut *self.event)
+    }
+
+    fn finish(&mut self, targets: Option<FinalTargets>) {
+        self.engine.finish_event_dispatch(targets);
+    }
+}
+
+impl<E: ScriptEngine> PhaseDriver<EventPathItem> for ShellDriver<'_, '_, E> {
     fn halted(&self) -> bool {
         self.event.flags.propagation_stopped || self.immediate_stopped()
     }
@@ -136,14 +153,11 @@ impl PhaseDriver<EventPathItem> for ShellDriver<'_, '_> {
     }
 
     fn snapshot(&mut self, item: EventPathItem, capture: bool) -> Vec<ListenerPlanEntry> {
-        let dom = match self.engine.bound_dom_mut() {
-            Some(d) => d,
-            None => &mut *self.ctx.dom,
-        };
+        let (dom, event) = self.dom_and_event();
         dom.world()
             .get::<&EventListeners>(item.invocation)
             .ok()
-            .map(|list| list.snapshot_listeners(&self.event.event_type, capture))
+            .map(|list| list.snapshot_listeners(&event.event_type, capture))
             .unwrap_or_default()
     }
 
@@ -154,7 +168,7 @@ impl PhaseDriver<EventPathItem> for ShellDriver<'_, '_> {
     }
 }
 
-impl ListenerDriver for ShellDriver<'_, '_> {
+impl<E: ScriptEngine> ListenerDriver for ShellDriver<'_, '_, E> {
     type Target = Entity;
     type Callable = ();
 
@@ -163,11 +177,7 @@ impl ListenerDriver for ShellDriver<'_, '_> {
     }
 
     fn remove_once(&mut self, target: Entity, id: ListenerId) -> bool {
-        // Bound dispatch must never reborrow ctx.dom while the VM owns it.
-        let dom: &mut EcsDom = match self.engine.bound_dom_mut() {
-            Some(d) => d,
-            None => self.ctx.dom,
-        };
+        let (dom, _) = self.dom_and_event();
         dom.world_mut()
             .get::<&mut EventListeners>(target)
             .is_ok_and(|mut listeners| listeners.remove(id))

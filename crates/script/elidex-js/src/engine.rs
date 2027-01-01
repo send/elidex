@@ -323,20 +323,24 @@ impl ScriptEngine for ElidexJsEngine {
         }))
     }
 
-    fn with_event_dispatch(&mut self, targets: FinalTargets, invoke: impl FnOnce(&mut Self)) {
-        struct Frame<'a>(&'a mut ElidexJsEngine, FinalTargets);
+    fn with_event_dispatch<R>(&mut self, invoke: impl FnOnce(&mut Self) -> R) -> R {
+        struct Frame<'a>(&'a mut ElidexJsEngine);
         impl Drop for Frame<'_> {
             fn drop(&mut self) {
                 if let Some(Some(id)) = self.0.dispatches.pop() {
-                    let vm = &mut self.0.vm.inner;
-                    let _ = vm.finish_node_dispatch(id, Some(self.1));
-                    vm.dispatched_events.remove(&id);
+                    self.0.vm.inner.dispatched_events.remove(&id);
                 }
             }
         }
         self.dispatches.push(None);
-        let frame = Frame(self, targets);
-        invoke(frame.0);
+        let frame = Frame(self);
+        invoke(frame.0)
+    }
+
+    fn finish_event_dispatch(&mut self, targets: Option<FinalTargets>) {
+        if let Some(&Some(id)) = self.dispatches.last() {
+            self.vm.inner.finish_node_dispatch(id, targets);
+        }
     }
 
     fn finish_event_listener(&mut self, event: &mut DispatchEvent) {

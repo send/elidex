@@ -16,7 +16,7 @@
 //! object (isTrusted getter + `data` / `origin` / `lastEventId` /
 //! `source` / `ports` slots) and routes it through
 //! [`super::event_target_dispatch::dispatch_script_event`].  That helper
-//! freezes only the path via the session crate's `build_propagation_path`.
+//! freezes only the path via the session crate's `dispatch_node_event`.
 //! Each invocation reads its listeners in registration order. Dispatch
 //! preserves shared Event identity across
 //! handlers (WHATWG DOM §2.9 "same Event object"),
