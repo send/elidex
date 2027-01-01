@@ -4,7 +4,7 @@
 use std::rc::Rc;
 
 use elidex_net::broker::NetworkHandle;
-use elidex_script_session::HostDriver;
+use elidex_script_session::{take_window_opens, HostDriver};
 
 use super::error_document_tests::click;
 use super::navigation::{handle_navigate, HistoryCursorOp};
@@ -183,10 +183,8 @@ fn the_urls_that_a_script_gives_take_the_encoding() {
         assert_eq!(requests, expected);
 
         eval(&mut state.pipeline, "window.open('o?あ')");
-        let opened: Vec<_> = state
-            .pipeline
-            .runtime
-            .take_pending_window_opens()
+        let page = &mut state.pipeline;
+        let opened: Vec<_> = take_window_opens(&mut page.dom, page.document)
             .iter()
             .map(|intent| format!("{intent:?}"))
             .collect();

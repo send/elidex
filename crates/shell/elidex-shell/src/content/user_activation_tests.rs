@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use elidex_navigation::DrainCoordinator;
 use elidex_plugin::{parse_sandboxing_directive, LayoutBox};
-use elidex_script_session::{HostDriver, NavigationType};
+use elidex_script_session::{take_script_request, HostDriver, NavigationType};
 
 use super::event_handlers::{handle_click, handle_key};
 use super::focus::set_focus;
@@ -180,10 +180,9 @@ fn a_frames_listener_reads_the_activation_of_its_click() {
             button_page!()
         ));
         click(&mut state, "f");
-        let navigation = frame(&mut state, "f")
-            .runtime
-            .take_pending_navigation()
-            .unwrap_or_else(|| panic!("{event_type}: a navigation is queued"));
+        let child = frame(&mut state, "f");
+        let navigation = take_script_request(&mut child.dom, child.document)
+            .unwrap_or_else(|| panic!("{event_type}: a navigation is requested"));
         assert_eq!(navigation.url, "https://example.com/x", "{event_type}");
         assert_eq!(navigation.nav_type, NavigationType::Push, "{event_type}");
     }

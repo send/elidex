@@ -610,9 +610,28 @@ pub(super) fn entity(state: &ContentState, id: &str) -> elidex_ecs::Entity {
 }
 
 /// `eval_script`, asserting the script completed.
-pub(super) fn eval(p: &mut crate::PipelineResult, src: &str) {
+pub(crate) fn eval(p: &mut crate::PipelineResult, src: &str) {
     let r = p.eval_script(src);
     assert!(r.outcome.is_ok(), "eval failed: {src}: {:?}", r.error);
+}
+
+/// [`eval`] of a script that asks for a navigation or a window. What it asked waits on
+/// the document.
+pub(crate) fn eval_request(p: &mut crate::PipelineResult, src: &str) {
+    eval(p, src);
+    assert!(requests_wait(p), "nothing was requested: {src}");
+}
+
+/// Whether a request of script waits on the document.
+pub(crate) fn requests_wait(p: &crate::PipelineResult) -> bool {
+    elidex_script_session::has_outbound_requests(&p.dom, p.document)
+}
+
+/// Run the load of the document to its end. A navigation by script pushes an entry from
+/// then on; before, it replaces one (HTML §7.2.4 *Location-object navigate* step 3).
+pub(crate) fn finish_loading(p: &mut crate::PipelineResult) {
+    let _ = p.pump_host_turn();
+    assert!(p.dom.is_completely_loaded(p.document));
 }
 
 /// A user key press (`keydown`, no modifiers) at the focused element.

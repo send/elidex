@@ -724,6 +724,8 @@ mod worker_end_tests;
 
 #[cfg(test)]
 mod no_document_answer_tests;
+#[cfg(test)]
+mod outbound_request_tests;
 
 #[cfg(test)]
 mod base_element_tests;
