@@ -665,7 +665,7 @@ fn local_worker_load_error_reaches_parent() {
                     "NetworkError: failed to fetch worker script"
                 );
             }
-        })
+        });
     };
     check();
     drop(full);
