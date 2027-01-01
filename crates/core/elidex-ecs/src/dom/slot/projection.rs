@@ -122,11 +122,7 @@ impl EcsDom {
         #[cfg(test)]
         LAST_BUILD_ROOT.with(|last| last.set(Some(root)));
         let mut light = Vec::new();
-        let light_status = self.walk_attached_host(host, root, |node| {
-            if self.is_slottable(node) {
-                light.push(node);
-            }
-        })?;
+        let light_status = self.walk_light(host, root, |node| light.push(node))?;
         let manual = self
             .world
             .get::<&ShadowRoot>(root)

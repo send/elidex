@@ -13,11 +13,12 @@ use crate::screen_list::ShowCursor;
 
 use elidex_dom_api::focus::current_focus;
 
+use super::activation_host::perform_form_request;
 use super::caret;
 use super::focus::set_focus;
 use super::form_input::{
-    activate_button, dispatch_input_event, dispatch_input_event_typed,
-    dispatch_state_change_events, handle_label_click, pressed_control, submit_implicitly,
+    dispatch_input_event, dispatch_input_event_typed, dispatch_state_change_events,
+    handle_label_click, pressed_control, submit_implicitly,
 };
 use super::scroll::handle_scroll_key;
 use super::user_activation::{key_activates, InputDocument};
@@ -179,7 +180,10 @@ fn click_defaults(
                     fcs.dropdown_open = !fcs.dropdown_open;
                 }
             }
-            Some(_) => activate_button(state, control),
+            Some(_) => {
+                elidex_html_interaction::activate_button(state, control);
+                perform_form_request(state);
+            }
             None => {}
         }
     }

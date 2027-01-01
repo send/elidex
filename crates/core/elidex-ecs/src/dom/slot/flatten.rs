@@ -79,6 +79,10 @@ impl EcsDom {
     /// HTML §4.12.4. Publish each entered attachment on demand when reading live membership.
     pub fn assigned_nodes_exclusive(&mut self, slot: Entity, flatten: bool) -> Vec<Entity> {
         if !flatten {
+            if let Some(nodes) = self.with_prepared_members(slot, <[Entity]>::to_vec) {
+                return nodes;
+            }
+            self.prepare_direct_read(slot);
             return self.assigned_nodes(slot, false);
         }
         let mut views = Views::new();

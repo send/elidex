@@ -440,10 +440,9 @@ fn style_pass_scans_shadow_wrappers_and_named_children_linearly() {
             after[1] - before[1],
             after[2] - before[2]
         );
-        assert_eq!(
-            after[1], before[1],
-            "style reuses the published named assignment"
-        );
+        assert_eq!(after[1] - before[1], names);
+        resolve_styles(&mut dom, &[], Size::new(800., 600.));
+        assert_eq!(dom.slot_work_fixture()[1..], after[1..]);
         assert_eq!(after[2], before[2]);
         assert!(
             edges >= wrappers + names * 2 && edges <= 6 * (wrappers + names * 2 + 5),
@@ -693,9 +692,9 @@ fn generated_slot_content_preserves_prepared_assignment_between_style_reads() {
             assert!(dom.append_child(host, member));
             members.push((slot, member));
         }
-        for _ in 0..2 {
+        for expected_builds in [1, 0] {
             let before = dom.slot_projection_work_fixture()[0];
-            let readers = dom.slot_reader_work_fixture();
+            let [installs, temporary] = dom.slot_reader_work_fixture();
             let edges = dom.slot_work_fixture()[0];
             resolve_styles(&mut dom, &[], Size::new(800., 600.));
             assert!(dom.slot_work_fixture()[0] - edges <= 32 * n);
@@ -707,8 +706,14 @@ fn generated_slot_content_preserves_prepared_assignment_between_style_reads() {
                     .get::<&elidex_ecs::PseudoElementMarker>(node)
                     .is_ok()));
             }
-            assert_eq!(dom.slot_projection_work_fixture()[0], before);
-            assert_eq!(dom.slot_reader_work_fixture(), readers);
+            assert_eq!(
+                dom.slot_projection_work_fixture()[0],
+                before + expected_builds
+            );
+            assert_eq!(
+                dom.slot_reader_work_fixture(),
+                [installs + expected_builds, temporary]
+            );
         }
     }
 }

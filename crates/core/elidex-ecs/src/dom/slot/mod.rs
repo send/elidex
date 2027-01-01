@@ -1,4 +1,5 @@
 //! Direct slot membership and its DOM publication (DOM §§4.2.2.3–4).
+mod direct;
 mod evidence;
 mod flatten;
 mod mutation;
@@ -37,6 +38,13 @@ thread_local! {
 }
 
 impl EcsDom {
+    #[cfg(all(test, not(debug_assertions)))]
+    pub(in crate::dom) fn assert_redirect_rejected(&self, root: Entity) {
+        assert!(
+            matches!(self.shared_root_projection(root), Err(StructuralStop::InvalidRedirect(node)) if node == root)
+        );
+    }
+
     /// Fixture counters for physical edges, name lookups during discovery and projection
     /// construction (excluding direct inverse reads), and stored-list writes.
     #[cfg(any(test, feature = "fixtures"))]
@@ -81,7 +89,7 @@ impl EcsDom {
             self.set_manual_input(slot, nodes, &mut changed_slots);
         }
         if self.projection_recovery_pending && !changed_slots.is_empty() {
-            self.invalidate_world_projections();
+            self.invalidate_recovery_reads();
             return;
         }
         let roots: HashSet<_> = changed_slots
@@ -230,10 +238,18 @@ impl EcsDom {
         .unwrap_or_else(|stop| (vec![], Err(stop)))
     }
 
-    /// HTML §4.12.4 assignedNodes (stored or recursively flattened).
+    /// HTML §4.12.4 assignedNodes (direct or recursively flattened).
     #[must_use]
     pub fn assigned_nodes(&self, slot: Entity, flatten: bool) -> Vec<Entity> {
         if !flatten {
+            if let Some(nodes) = self.with_prepared_members(slot, <[Entity]>::to_vec) {
+                return nodes;
+            }
+            if let Ok(Some(root)) = self.slot_tree_root(slot) {
+                if self.uses_named_assignment(root) {
+                    return self.named_members(slot, root);
+                }
+            }
             return self
                 .world
                 .get::<&SlotAssignment>(slot)

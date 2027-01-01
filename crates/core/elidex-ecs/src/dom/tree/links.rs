@@ -136,14 +136,6 @@ impl ShadowHost {
     pub(crate) fn shadow_root(self) -> Entity {
         self.shadow_root
     }
-    #[cfg(any(test, feature = "fixtures"))]
-    pub(crate) fn fixture(shadow_root: Entity) -> Self {
-        Self { shadow_root }
-    }
-    #[cfg(test)]
-    pub(crate) fn set_fixture_shadow_root(&mut self, root: Entity) {
-        self.shadow_root = root;
-    }
 }
 
 impl EcsDom {
@@ -289,6 +281,11 @@ impl EcsDom {
     /// Registration follows attachment. Link edits already account for
     /// the hidden root, so registration alone never updates the count.
     pub(in crate::dom) fn set_shadow_link(&mut self, host: Entity, root: Option<Entity>) -> bool {
+        // A nested registration can finish during the outer append.
+        // Replacing its redirect does not physically move the inner root.
+        if let Some(old) = self.get_shadow_root(host).filter(|&old| Some(old) != root) {
+            self.forget_named_slots(old);
+        }
         self.forget_position(host);
         match root {
             Some(shadow_root) => self
