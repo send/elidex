@@ -104,12 +104,9 @@ fn node_interface_survives_rebinding_and_global_deletion() {
     let owner = dom.node_document_for_new_nodes(doc);
     let doctype = dom.create_document_type("html", "", "", owner);
     let cdata = dom.create_text_with_owner("data", owner);
-    let pi = dom.create_document_fragment_ownerless_fixture();
+    let pi = crate::vm::test_helpers::processing_instruction_without_data(&mut dom);
     dom.world_mut()
         .insert_one(cdata, NodeKind::CdataSection)
-        .unwrap();
-    dom.world_mut()
-        .insert_one(pi, NodeKind::ProcessingInstruction)
         .unwrap();
     let mut vm = Vm::new();
     // SAFETY: both bindings have exclusive access until unbind.

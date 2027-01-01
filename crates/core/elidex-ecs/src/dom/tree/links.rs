@@ -280,6 +280,7 @@ impl EcsDom {
                 rel.child_element_count = 0;
                 rel.update_element_ends(None);
             });
+            self.clear_ids(entity);
             self.change_child_count(entity, ChildCountChange::Clear);
             self.rev_version(entity);
         }
