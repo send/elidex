@@ -3,7 +3,8 @@
 use crate::interpolate::{is_animatable, transitionable_pair};
 use crate::style::{AnimStyle, TransitionProperty};
 use crate::timing::TimingFunction;
-use elidex_plugin::CssValue;
+use elidex_plugin::{CssPropertyRegistry, CssValue};
+use std::collections::HashMap;
 
 /// Maximum number of transitions detected per style change.
 const MAX_DETECTED_TRANSITIONS: usize = 1024;
@@ -25,27 +26,82 @@ pub struct DetectedTransition {
     pub timing_function: TimingFunction,
 }
 
+/// CSS Transitions 1 §2.1. Resolve shorthand membership once without
+/// changing the positions used to cycle the other transition lists.
+pub struct TransitionList<'a> {
+    style: &'a AnimStyle,
+    all: Option<usize>,
+    named: HashMap<String, usize>,
+}
+
+impl<'a> TransitionList<'a> {
+    /// Use the same property grammar that admitted the declarations.
+    #[must_use]
+    pub fn new(style: &'a AnimStyle, registry: Option<&CssPropertyRegistry>) -> Self {
+        let mut all = None;
+        let mut named = HashMap::new();
+        for (index, entry) in style.transition_property.iter().enumerate() {
+            match entry {
+                TransitionProperty::None => {}
+                TransitionProperty::All => all = Some(index),
+                TransitionProperty::Property(name) => {
+                    if let Some(family) = elidex_css::shorthand_family(name, registry) {
+                        for member in family.members {
+                            named.insert(member, index);
+                        }
+                    } else {
+                        named.insert(name.clone(), index);
+                    }
+                }
+            }
+        }
+        Self { style, all, named }
+    }
+
+    /// Last matching position in the authored list, even for zero duration.
+    #[must_use]
+    pub fn index(&self, longhand: &str) -> Option<usize> {
+        self.all.max(self.named.get(longhand).copied())
+    }
+
+    pub(crate) fn timing(&self, index: usize) -> Option<(f32, f32)> {
+        positive_timing(self.style, index)
+    }
+
+    /// CSS Transitions 1 §3. Only a possible start or an existing endpoint
+    /// needs the before-change and after-change computed values.
+    pub fn candidates<'b>(
+        &'b self,
+        effects: Option<&'b crate::engine::ActiveAnimations>,
+    ) -> impl Iterator<Item = &'static str> + 'b {
+        crate::interpolate::ANIMATABLE_PROPERTIES
+            .iter()
+            .copied()
+            .filter(move |name| {
+                self.index(name).and_then(|i| self.timing(i)).is_some()
+                    || effects.is_some_and(|target| target.has_endpoint(name))
+            })
+    }
+
+    /// Whether any supported longhand could start on a value change.
+    #[must_use]
+    pub fn can_start(&self) -> bool {
+        if self.named.is_empty() {
+            return self.all.and_then(|i| self.timing(i)).is_some();
+        }
+        self.candidates(None).next().is_some()
+    }
+}
+
 /// Detect transitions that should be triggered when computed values change.
 ///
 /// Compares old and new values for properties listed in `transition-property`.
 /// Returns a list of transitions that should be started.
 #[must_use]
 pub fn detect_transitions(
-    anim_style: &AnimStyle,
+    list: &TransitionList<'_>,
     changed_properties: &[(String, CssValue, CssValue)],
 ) -> Vec<DetectedTransition> {
-    if anim_style.transition_property.is_empty() {
-        return Vec::new();
-    }
-    // CSS Transitions §2.1: transition-property:none disables all transitions.
-    if anim_style
-        .transition_property
-        .iter()
-        .all(|p| matches!(p, TransitionProperty::None))
-    {
-        return Vec::new();
-    }
-
     let mut detected = Vec::new();
 
     for (property, old_value, new_value) in changed_properties {
@@ -56,13 +112,13 @@ pub fn detect_transitions(
             continue;
         }
         // Find the index for this property in the transition lists (also checks membership)
-        let Some(idx) = find_transition_index(&anim_style.transition_property, property) else {
+        let Some(idx) = list.index(property) else {
             continue;
         };
-        let Some((duration, delay)) = positive_timing(anim_style, idx) else {
+        let Some((duration, delay)) = list.timing(idx) else {
             continue;
         };
-        let timing = get_cyclic(&anim_style.transition_timing_function, idx)
+        let timing = get_cyclic(&list.style.transition_timing_function, idx)
             .cloned()
             .unwrap_or_default();
 
@@ -85,7 +141,7 @@ pub fn detect_transitions(
 
 /// CSS Transitions 1 §3 #starting, steps 1 and 4.2. A matching property
 /// can keep its endpoint even if the new timing would not start a transition.
-pub(crate) fn positive_timing(style: &AnimStyle, index: usize) -> Option<(f32, f32)> {
+fn positive_timing(style: &AnimStyle, index: usize) -> Option<(f32, f32)> {
     let duration = crate::time::duration(
         get_cyclic(&style.transition_duration, index)
             .copied()
@@ -97,22 +153,6 @@ pub(crate) fn positive_timing(style: &AnimStyle, index: usize) -> Option<(f32, f
             .unwrap_or_default(),
     );
     (duration + delay > 0.0).then_some((duration, delay))
-}
-
-/// Find the index of a property in the transition-property list.
-///
-/// Uses `rposition` to find the **last** matching entry, since CSS list cycling
-/// uses the index to select duration/delay/timing-function values, and duplicate
-/// property names should use the last occurrence's parameters.
-///
-/// Returns `Some(index)` when the property matches (either via `all` or a specific name),
-/// or `None` when it is not covered by any entry in the list.
-pub(crate) fn find_transition_index(props: &[TransitionProperty], property: &str) -> Option<usize> {
-    props.iter().rposition(|p| match p {
-        TransitionProperty::All => true,
-        TransitionProperty::Property(name) => name == property,
-        TransitionProperty::None => false,
-    })
 }
 
 /// Get a value from a list with CSS cycling behavior.
@@ -193,7 +233,7 @@ mod tests {
                 for (from, to) in [(&a, &b), (&b, &a)] {
                     let changes = [(name.into(), from.clone(), to.clone())];
                     assert_eq!(
-                        detect_transitions(&style, &changes).len(),
+                        detect_transitions(&TransitionList::new(&style, None), &changes).len(),
                         usize::from(starts),
                         "{name} {from:?} -> {to:?}"
                     );
@@ -214,7 +254,11 @@ mod tests {
         ))));
         let changes = [(property.to_owned(), from, to)];
         assert_eq!(
-            detect_transitions(&make_anim_style(property, 1.), &changes).len(),
+            detect_transitions(
+                &TransitionList::new(&make_anim_style(property, 1.), None),
+                &changes
+            )
+            .len(),
             1
         );
     }
@@ -241,7 +285,7 @@ mod tests {
             for (from, to) in [(left, right), (right, left)] {
                 let changes = [(name.into(), from.clone(), to.clone())];
                 assert_eq!(
-                    detect_transitions(&style, &changes).len(),
+                    detect_transitions(&TransitionList::new(&style, None), &changes).len(),
                     usize::from(starts)
                 );
                 assert_eq!(transitionable_pair(name, from, to), starts);
@@ -297,7 +341,7 @@ mod tests {
             interpolate(&size(10., 5.), &size(20., 10.), 0.5, "background-size"),
             Some(size(15., 7.5))
         );
-        let name = "border-radius";
+        let name = "border-top-left-radius";
         let from = CssValue::List(vec![px(2.), px(4.)]);
         let to = CssValue::List(vec![px(4.), px(8.)]);
         assert!(transitionable_pair(name, &from, &to));
@@ -324,7 +368,7 @@ mod tests {
         let right = list(33, 100.);
         assert!(!transitionable_pair(name, &left, &right));
         assert!(detect_transitions(
-            &make_anim_style(name, 1.),
+            &TransitionList::new(&make_anim_style(name, 1.), None),
             &[(name.into(), left.clone(), right.clone())]
         )
         .is_empty());
@@ -340,7 +384,7 @@ mod tests {
             CssValue::Number(1.0),
             CssValue::Number(0.5),
         )];
-        let detected = detect_transitions(&style, &changes);
+        let detected = detect_transitions(&TransitionList::new(&style, None), &changes);
         assert_eq!(detected.len(), 1);
         assert_eq!(detected[0].property, "opacity");
         assert_eq!(detected[0].duration, 0.3);
@@ -354,7 +398,7 @@ mod tests {
             CssValue::Number(1.0),
             CssValue::Number(1.0),
         )];
-        let detected = detect_transitions(&style, &changes);
+        let detected = detect_transitions(&TransitionList::new(&style, None), &changes);
         assert!(detected.is_empty());
     }
 
@@ -366,7 +410,7 @@ mod tests {
             CssValue::Keyword("block".into()),
             CssValue::Keyword("none".into()),
         )];
-        let detected = detect_transitions(&style, &changes);
+        let detected = detect_transitions(&TransitionList::new(&style, None), &changes);
         assert!(detected.is_empty());
     }
 
@@ -378,7 +422,7 @@ mod tests {
             CssValue::Number(1.0),
             CssValue::Number(0.0),
         )];
-        let detected = detect_transitions(&style, &changes);
+        let detected = detect_transitions(&TransitionList::new(&style, None), &changes);
         assert!(detected.is_empty());
     }
 
@@ -403,7 +447,7 @@ mod tests {
                 CssValue::Color(CssColor::BLUE),
             ),
         ];
-        let detected = detect_transitions(&style, &changes);
+        let detected = detect_transitions(&TransitionList::new(&style, None), &changes);
         assert_eq!(detected.len(), 2);
     }
 
@@ -421,7 +465,7 @@ mod tests {
             CssValue::Length(100.0, LengthUnit::Px),
             CssValue::Length(200.0, LengthUnit::Px),
         )];
-        let detected = detect_transitions(&style, &changes);
+        let detected = detect_transitions(&TransitionList::new(&style, None), &changes);
         assert_eq!(detected.len(), 1);
         assert_eq!(detected[0].delay, 0.5);
     }
@@ -450,7 +494,7 @@ mod tests {
             CssValue::Number(1.0),
             CssValue::Number(0.0),
         )];
-        let detected = detect_transitions(&style, &changes);
+        let detected = detect_transitions(&TransitionList::new(&style, None), &changes);
         assert!(
             detected.is_empty(),
             "transition-property:none should prevent transitions"
@@ -474,7 +518,7 @@ mod tests {
         ] {
             let mut style = make_anim_style("opacity", duration);
             style.transition_delay = vec![delay];
-            let detected = detect_transitions(&style, &changes);
+            let detected = detect_transitions(&TransitionList::new(&style, None), &changes);
             assert_eq!(detected.len(), usize::from(starts), "{duration} + {delay}");
         }
     }
@@ -498,7 +542,7 @@ mod tests {
             CssValue::Number(1.0),
             CssValue::Number(0.0),
         )];
-        let detected = detect_transitions(&style, &changes);
+        let detected = detect_transitions(&TransitionList::new(&style, None), &changes);
         assert_eq!(detected.len(), 1);
         // Should use index 1 (the last match): duration=0.7, delay=0.1
         assert_eq!(detected[0].duration, 0.7);
@@ -506,14 +550,14 @@ mod tests {
     }
 
     #[test]
-    fn empty_transition_property() {
+    fn initial_duration_does_not_start_a_transition() {
         let style = AnimStyle::default();
         let changes = vec![(
             "opacity".into(),
             CssValue::Number(1.0),
             CssValue::Number(0.0),
         )];
-        let detected = detect_transitions(&style, &changes);
+        let detected = detect_transitions(&TransitionList::new(&style, None), &changes);
         assert!(detected.is_empty());
     }
 }
@@ -534,7 +578,11 @@ mod indent_tests {
             ..AnimStyle::default()
         };
         let px = |n| CssValue::Length(n, LengthUnit::Px);
-        assert!(detect_transitions(&style, &[(name.into(), px(0.), px(20.))]).is_empty());
+        assert!(detect_transitions(
+            &TransitionList::new(&style, None),
+            &[(name.into(), px(0.), px(20.))]
+        )
+        .is_empty());
         let mut engine = crate::engine::AnimationEngine::new();
         engine.register_keyframes(crate::parse::parse_keyframes(
             "indent",

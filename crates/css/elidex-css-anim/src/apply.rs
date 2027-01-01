@@ -130,14 +130,6 @@ pub fn apply_animated_value(style: &mut ComputedStyle, property: &str, value: &C
                 style.line_height = LineHeight::Normal;
             }
         }
-        "border-radius" => {
-            if let CssValue::Length(v, LengthUnit::Px) | CssValue::Number(v) = value {
-                if v.is_finite() {
-                    let r = v.max(0.0);
-                    style.border_radii = [r; 4];
-                }
-            }
-        }
         "border-top-left-radius" => apply_px(&mut style.border_radii[0], value),
         "border-top-right-radius" => apply_px(&mut style.border_radii[1], value),
         "border-bottom-right-radius" => apply_px(&mut style.border_radii[2], value),
@@ -527,14 +519,14 @@ mod tests {
     }
 
     #[test]
-    fn apply_border_radius() {
+    fn apply_top_left_radius() {
         let mut style = ComputedStyle::default();
         apply_animated_value(
             &mut style,
-            "border-radius",
+            "border-top-left-radius",
             &CssValue::Length(8.0, LengthUnit::Px),
         );
-        assert_eq!(style.border_radii, [8.0; 4]);
+        assert_eq!(style.border_radii, [8., 0., 0., 0.]);
     }
 
     #[test]

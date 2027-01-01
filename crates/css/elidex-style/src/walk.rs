@@ -44,21 +44,15 @@ mod source_tests;
 fn build_anim_style_from_winners(
     winners: &std::collections::HashMap<&str, &CssValue>,
 ) -> Option<AnimStyle> {
-    let mut style = AnimStyle::default();
-    let mut found = false;
+    let mut style = None;
 
     for &name in ANIM_LONGHAND_NAMES {
         if let Some(&value) = winners.get(name) {
-            resolve_anim_property(name, value, &mut style);
-            found = true;
+            resolve_anim_property(name, value, style.get_or_insert_with(AnimStyle::default));
         }
     }
 
-    if found {
-        Some(style)
-    } else {
-        None
-    }
+    style
 }
 
 /// Returns whether the entity is a generated pseudo-element. The style walk
