@@ -41,7 +41,7 @@ use crate::create_form_control_state;
 ///
 /// The build runs against the `dom`'s existing world but does NOT clobber the
 /// page's cached `document_root` (the throwaway document is a separate
-/// `NodeKind::Document` entity from [`EcsDom::create_document_node`]). It is
+/// `NodeKind::Document` entity from [`EcsDom::create_document_with_type`]). It is
 /// performed inside a [`DispatcherTake`] window — see the inert discipline
 /// below — so the construction fires no script-activation reactions; the
 /// window is closed before returning, so the RETURNED
@@ -121,16 +121,18 @@ pub fn parse_into_inert_document(
     dom: &mut EcsDom,
     markup: impl Into<elidex_plugin::DomString>,
     caller_base_url: &Url,
+    kind: elidex_ecs::DocumentKind,
+    content_type: &str,
 ) -> Entity {
     let mut window = DispatcherTake::open(dom);
     let dom = window.dom();
 
     // Throwaway Document — does NOT clobber the page's cached `document_root`
-    // (see `EcsDom::create_document_node`). A synthesized `<html>` becomes its
+    // (see `EcsDom::create_document_with_type`). A synthesized `<html>` becomes its
     // documentElement; the markup is fragment-parsed INTO `<html>` so html5ever
     // synthesizes `<head>`/`<body>` and `doc.body`/`doc.head` resolve on real
     // markup.
-    let doc = dom.create_document_node();
+    let doc = dom.create_document_with_type(kind, content_type);
     let html_el = dom.create_element_with_owner(
         "html",
         Attributes::default(),
@@ -230,6 +232,16 @@ mod tests {
     use elidex_dom_api::element::document_base::document_base_url;
     use elidex_ecs::ElementNameQuery;
 
+    fn parse_html(dom: &mut EcsDom, markup: &str, url: &Url) -> Entity {
+        parse_into_inert_document(
+            dom,
+            markup,
+            url,
+            elidex_ecs::DocumentKind::Html,
+            "text/html",
+        )
+    }
+
     /// A `<base href>`-less inert document adopts the CALLER URL as its base
     /// (HTML §8.5.1 step 3), NOT `about:blank` — the R3-F1 fix.
     #[test]
@@ -238,7 +250,7 @@ mod tests {
         let _page = dom.create_document_root();
         let caller = Url::parse("https://example.com/dir/page.html").unwrap();
 
-        let doc = parse_into_inert_document(&mut dom, "<a href=\"p.html\">x</a>", &caller);
+        let doc = parse_html(&mut dom, "<a href=\"p.html\">x</a>", &caller);
 
         // No <base> in the markup → the document's base URL is the caller URL.
         assert_eq!(document_base_url(&dom, doc), caller);
@@ -251,7 +263,7 @@ mod tests {
         let mut dom = EcsDom::new();
         let page = dom.create_document_root();
         assert!(dom.advance_document_loading(page, elidex_ecs::DocumentLoading::Building));
-        let doc = parse_into_inert_document(&mut dom, "<p></p>", &elidex_ecs::about_blank_url());
+        let doc = parse_html(&mut dom, "<p></p>", &elidex_ecs::about_blank_url());
         let mut session = SessionCore::new();
         for (receiver, expected) in [(doc, "interactive"), (page, "loading")] {
             let state = elidex_dom_api::GetReadyState
@@ -272,7 +284,7 @@ mod tests {
         let _page = dom.create_document_root();
         let caller = Url::parse("https://example.com/dir/page.html").unwrap();
 
-        let doc = parse_into_inert_document(
+        let doc = parse_html(
             &mut dom,
             "<head><base href=\"https://other.example/sub/\"></head><body></body>",
             &caller,
@@ -291,7 +303,7 @@ mod tests {
         let page = dom.create_document_root();
         let caller = Url::parse("https://example.com/").unwrap();
 
-        let doc = parse_into_inert_document(&mut dom, "<div></div>", &caller);
+        let doc = parse_html(&mut dom, "<div></div>", &caller);
 
         assert_ne!(doc, page);
         assert_eq!(dom.document_root(), Some(page));
@@ -307,7 +319,7 @@ mod tests {
         let _page = dom.create_document_root();
         let caller = Url::parse("https://example.com/").unwrap();
 
-        let doc = parse_into_inert_document(&mut dom, "<input value=x>", &caller);
+        let doc = parse_html(&mut dom, "<input value=x>", &caller);
 
         // Locate the parsed <input> and confirm it carries FormControlState.
         let mut found = None;
@@ -347,7 +359,7 @@ mod tests {
         // The first append inside the window links the `<html>` root.
         dom.arm_append_panic_fixture(1);
         let payload = catch_unwind(AssertUnwindSafe(|| {
-            parse_into_inert_document(&mut dom, "<p></p>", &caller)
+            parse_html(&mut dom, "<p></p>", &caller)
         }))
         .expect_err("the armed append panics inside the build");
         let message = payload
@@ -394,7 +406,7 @@ mod tests {
         let log = Arc::new(Mutex::new(Vec::new()));
         dom.set_mutation_dispatcher(Box::new(Recorder(log.clone())));
 
-        let doc = parse_into_inert_document(&mut dom, "<body><p></p></body>", &caller);
+        let doc = parse_html(&mut dom, "<body><p></p></body>", &caller);
 
         let html = dom.children(doc)[0];
         let [head, body] = dom.children(html)[..] else {
@@ -414,7 +426,7 @@ mod tests {
         let mut dom = EcsDom::new();
         let page = dom.create_document_root();
         let caller = Url::parse("https://example.com/").unwrap();
-        let doc = parse_into_inert_document(
+        let doc = parse_html(
             &mut dom,
             "<body><script id=full>a</script><script id=empty></script>\
              <script id=unknown type=x>b</script>\

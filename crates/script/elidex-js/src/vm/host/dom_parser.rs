@@ -260,19 +260,18 @@ fn native_dom_parser_parse_from_string(
     // parser yet).
     // Deferred → slot `#11-domparser-xml-real-parsing`.
     let mime = ctx.vm.strings.get_utf8(type_sid);
-    match mime.as_str() {
-        "text/html"
-        | "text/xml"
-        | "application/xml"
-        | "application/xhtml+xml"
-        | "image/svg+xml" => {}
+    let kind = match mime.as_str() {
+        "text/html" => elidex_ecs::DocumentKind::Html,
+        "text/xml" | "application/xml" | "application/xhtml+xml" | "image/svg+xml" => {
+            elidex_ecs::DocumentKind::Xml
+        }
         other => {
             return Err(VmError::type_error(format!(
                 "Failed to execute 'parseFromString' on 'DOMParser': \
                  unsupported MIME type '{other}'"
             )));
         }
-    }
+    };
 
     // Resolve the markup to an owned DOMString first — the string-pool
     // borrow conflicts with the `&mut EcsDom` borrow held inside
@@ -297,7 +296,7 @@ fn native_dom_parser_parse_from_string(
         .host_if_bound()
         .expect("DOMParser bound: host_if_bound() checked at native entry")
         .with_session_and_dom(|_session, dom| {
-            elidex_form::parse_into_inert_document(dom, markup, &caller_url)
+            elidex_form::parse_into_inert_document(dom, markup, &caller_url, kind, &mime)
         });
 
     // Wrap the Document entity: `create_element_wrapper` gives every

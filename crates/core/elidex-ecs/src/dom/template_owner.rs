@@ -81,12 +81,8 @@ impl EcsDom {
     /// (without the inert document marker), it gets its *associated inert
     /// template document*, created on first use: step 1.1.1 creates a new
     /// Document (browsing context null) and marks it, step 1.1.3 links it from
-    /// `document`; step 1.2 sets `document` to it. Step 1.1.2 ("if document is
-    /// an HTML document, mark newDocument as an HTML document also") holds by
-    /// construction: every elidex Document is an HTML document (no XML
-    /// Document kind exists), so the new one is too, with no flag to set. A
-    /// future XML Document kind (`#11-domparser-xml-real-parsing`) makes it a
-    /// copy of that flag. Step 2: return `document`.
+    /// `document`; step 1.2 sets `document` to it. Step 1.1.2 copies the kind
+    /// but leaves the new content type at DOM §4.5's default. Step 2: return `document`.
     ///
     /// Idempotent over the pair: `f(D) = f(I) = I`, so a caller may pass either.
     /// Step 1.1.1 creates the new Document "given document's relevant realm";
@@ -109,7 +105,10 @@ impl EcsDom {
             );
             return inert;
         }
-        let inert = self.create_document_node();
+        let kind = self
+            .document_kind(document)
+            .expect("live Document has a type");
+        let inert = self.create_document_with_type(kind, "application/xml");
         let _ = self
             .world
             .insert_one(inert, InertTemplateDocument(document));
