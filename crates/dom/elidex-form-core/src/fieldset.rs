@@ -43,6 +43,8 @@ pub fn is_fieldset_disabled(entity: Entity, dom: &EcsDom) -> bool {
         dom.matches_element_name(fieldset, ElementNameQuery::Html("fieldset"))
             && dom.has_attribute(fieldset, "disabled")
             // Only an entity below a legend needs the search for the first one.
+            // Each such control walks the children of the fieldset up to its first legend:
+            // `#11-fieldset-first-legend-scanned-per-control`.
             && !(child != entity
                 && dom.matches_element_name(child, ElementNameQuery::Html("legend"))
                 && first_legend_child(dom, fieldset) == Some(child))
