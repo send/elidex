@@ -30,6 +30,7 @@ impl EcsDom {
     pub(in crate::dom) fn invalidate_world_projections(&mut self) {
         #[cfg(any(test, feature = "fixtures"))]
         RECOVERY_SWEEPS.with(|count| count.set(count.get() + 1));
+        self.rebuild_named_slots();
         self.sibling_index = SiblingIndex::WalkOnly;
         self.projection_recovery_pending = true;
         self.versions.authored = self.versions.authored.saturating_add(1);
@@ -325,12 +326,12 @@ impl EcsDom {
         self.sibling_index = SiblingIndex::WalkOnly;
         self.advance_link_revision();
         let result = edit(&mut self.world);
-        self.refresh_fixture_slots();
+        self.rebuild_named_slots();
         result
     }
 
     #[cfg(any(test, feature = "fixtures"))]
-    fn invalidate_fixture_input(&mut self, node: Entity) {
+    pub(in crate::dom) fn invalidate_fixture_input(&mut self, node: Entity) {
         self.invalidate_slot_routes(node);
         for source in [Some(node), self.get_parent(node)].into_iter().flatten() {
             self.invalidate_projection_source(source);

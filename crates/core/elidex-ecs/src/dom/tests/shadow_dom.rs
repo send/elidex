@@ -591,7 +591,7 @@ fn changing_light_slot_publishes_old_slot_first() {
 }
 
 #[test]
-fn named_publication_accounts_for_each_physical_edge_and_first_name() {
+fn manual_intent_on_named_slots_never_republishes_the_tree() {
     for (names, wrappers) in [(16, 16), (32, 32), (16, 32)] {
         let mut dom = EcsDom::new();
         let host = elem(&mut dom, "div");
@@ -634,11 +634,7 @@ fn named_publication_accounts_for_each_physical_edge_and_first_name() {
             );
             let after = dom.slot_work_fixture();
             let [edges, lookups, writes] = std::array::from_fn(|i| after[i] - before[i]);
-            assert_eq!(lookups, if cold { names } else { 0 });
-            assert_eq!(writes, names + 1);
-            if cold {
-                assert!(edges >= names);
-            }
+            assert_eq!((lookups, writes), (0, 0));
             assert!(edges <= 3 * (names + 4));
         }
         assert_eq!(dom.current_assigned_slot(member, true), None);
@@ -751,7 +747,13 @@ fn repeated_light_edge_keeps_verified_members_and_preserves_incomplete_publicati
             (Ok(()), vec![])
         );
         assert_eq!(dom.slot_work_fixture()[2], writes);
-        assert_eq!(dom.assigned_nodes(slot, false), vec![x, y, z]);
+        let expected = if mode == SlotAssignmentMode::Named {
+            vec![x, y]
+        } else {
+            vec![x, y, z]
+        };
+        assert_eq!(dom.assigned_nodes(slot, false), expected);
+        assert_eq!(dom.assigned_nodes_exclusive(slot, false), expected);
         for member in [x, y, z] {
             assert_eq!(dom.historical_assigned_slot(member), Some(slot));
         }

@@ -130,16 +130,23 @@ fn raw_name_edit_replaces_first_match_before_the_next_insertion() {
 
 #[test]
 fn reattaching_a_shadow_root_restores_lookup_without_republishing() {
-    for replace in [false, true] {
+    for (replace, filled) in [(false, false), (true, false), (false, true), (true, true)] {
         let mut dom = EcsDom::new();
         let host = elem(&mut dom, "div");
         let root = dom.attach_shadow(host, ShadowRootMode::Open).unwrap();
         let first_slot = named(&mut dom, root, "");
+        let x = filled.then(|| member(&mut dom, host, ""));
+        dom.prepare_assigned_nodes(first_slot);
         if replace {
             let comment = dom.create_comment_ownerless_fixture("");
             assert!(dom.replace_child(host, comment, root));
         } else {
             assert!(dom.remove_child(host, root));
+        }
+        assert!(dom.assigned_nodes(first_slot, false).is_empty());
+        assert!(dom.assigned_nodes_exclusive(first_slot, false).is_empty());
+        if let Some(x) = x {
+            assert_eq!(dom.historical_assigned_slot(x), Some(first_slot));
         }
         let first_child = elem(&mut dom, "p");
         assert_eq!(
@@ -154,11 +161,15 @@ fn reattaching_a_shadow_root_restores_lookup_without_republishing() {
             dom.current_assigned_slot(first_child, true),
             Some(first_slot)
         );
-        assert!(dom.assigned_nodes(first_slot, false).is_empty());
-        assert!(dom
-            .with_slot_changes(|dom| dom.set_attribute(first_slot, "name", "other"))
-            .1
-            .is_empty());
+        let expected: Vec<_> = x.into_iter().chain([first_child]).collect();
+        assert_eq!(dom.assigned_nodes(first_slot, false), expected);
+        assert_eq!(dom.assigned_nodes_exclusive(first_slot, false), expected);
+        assert_eq!(dom.historical_assigned_slot(first_child), None);
+        assert_eq!(
+            dom.with_slot_changes(|dom| dom.set_attribute(first_slot, "name", "other"))
+                .1,
+            [first_slot]
+        );
     }
 }
 
@@ -230,8 +241,7 @@ fn unmatched_named_child_still_publishes_its_historical_manual_slot() {
     }
 }
 
-// Main baseline: stored lists need no light walk on reads. Inserting a
-// fallback still verifies the host attachment once, including the light list.
+// A non-slot fallback does not invalidate a prepared direct read.
 #[test]
 fn fallback_edits_and_small_reads_do_not_rediscover_the_shadow_tree() {
     for (exclusive, warm) in [(false, false), (false, true), (true, false), (true, true)] {
@@ -251,6 +261,8 @@ fn fallback_edits_and_small_reads_do_not_rediscover_the_shadow_tree() {
             if warm {
                 dom.prepare_slot_projections();
             }
+            assert_eq!(dom.assigned_nodes(slot, false), [last]);
+            dom.prepare_assigned_nodes(slot);
             let before = dom.slot_work_fixture();
             for target in empty {
                 if edit {
@@ -270,10 +282,7 @@ fn fallback_edits_and_small_reads_do_not_rediscover_the_shadow_tree() {
             }
             let after = dom.slot_work_fixture();
             assert_eq!(after[1], before[1]);
-            assert_eq!(
-                after[0] - before[0],
-                if edit { 32 * (1 + 32 + 1) } else { 0 }
-            );
+            assert_eq!(after[0] - before[0], 0);
         }
     }
 }
@@ -304,6 +313,7 @@ fn prepared_inverse_skips_hashing_long_names() {
     let name = "n".repeat(65536);
     let slot = named(&mut dom, root, &name);
     let child = member(&mut dom, host, &name);
+    dom.prepare_slot_projections();
     let lookups = || DIRECT_LOOKUPS.with(std::cell::Cell::get);
     let start = lookups();
     for _ in 0..32 {
@@ -385,4 +395,262 @@ fn named_slot_takes_manual_intent_without_changing_distribution() {
     assert!(dom.append_child(root, sibling));
     assert!(dom.assigned_nodes(manual, false).is_empty());
     assert_eq!(dom.current_assigned_slot(child, false), None);
+}
+
+#[test]
+fn marking_an_attached_light_child_retires_counts_and_snapshot() {
+    let mut dom = EcsDom::new();
+    let host = elem(&mut dom, "div");
+    let x = member(&mut dom, host, "");
+    let y = member(&mut dom, host, "");
+    let root = dom.attach_shadow(host, ShadowRootMode::Open).unwrap();
+    let slot = named(&mut dom, root, "");
+    dom.assert_light_counts(host, &[("", 2)]);
+    assert_eq!(dom.assigned_nodes_exclusive(slot, false), [x, y]);
+    dom.mark_pseudo_element(x, host, crate::PseudoElementMarker::Before);
+    dom.assert_light_counts(host, &[("", 1)]);
+    assert_eq!(dom.assigned_nodes(slot, false), [y]);
+    assert_eq!(dom.assigned_nodes_exclusive(slot, false), [y]);
+    assert!(dom.remove_child(host, y));
+    dom.assert_light_counts(host, &[]);
+    let comment = dom.create_comment_ownerless_fixture("");
+    assert_eq!(
+        dom.with_slot_changes(|d| d.append_child(slot, comment)),
+        (true, vec![slot])
+    );
+}
+
+#[test]
+fn direct_reads_share_the_deep_path_and_one_light_walk() {
+    for exclusive in [false, true] {
+        let mut dom = EcsDom::new();
+        let host = elem(&mut dom, "div");
+        let root = dom.attach_shadow(host, ShadowRootMode::Closed).unwrap();
+        let mut parent = root;
+        for _ in 0..64 {
+            let next = elem(&mut dom, "div");
+            assert!(dom.append_child(parent, next));
+            parent = next;
+            member(&mut dom, host, "other");
+        }
+        let empty: Vec<_> = (0..64).map(|_| named(&mut dom, parent, "empty")).collect();
+        let slot = named(&mut dom, parent, "a");
+        let x = member(&mut dom, host, "a");
+        let before = crate::dom::slot::ANCESTRY_READS.with(std::cell::Cell::get);
+        let edges = dom.slot_work_fixture()[0];
+        let mut read = |target| {
+            if exclusive {
+                dom.assigned_nodes_exclusive(target, false)
+            } else {
+                dom.prepare_assigned_nodes(target);
+                dom.assigned_nodes(target, false)
+            }
+        };
+        for target in empty {
+            assert!(read(target).is_empty());
+        }
+        for _ in 0..64 {
+            assert_eq!(read(slot), [x]);
+        }
+        assert!(crate::dom::slot::ANCESTRY_READS.with(std::cell::Cell::get) - before <= 130);
+        assert_eq!(dom.slot_work_fixture()[0] - edges, 66);
+        dom.assert_light_counts(host, &[("other", 64), ("a", 1)]);
+    }
+}
+
+#[test]
+fn host_removal_keeps_named_reads_live_until_attachment_teardown() {
+    use crate::dom::{MutationDispatcher, MutationEvent};
+    struct Reenter {
+        host: Entity,
+        parent: Option<Entity>,
+        a: Entity,
+        b: Entity,
+        x: Entity,
+    }
+    impl MutationDispatcher for Reenter {
+        fn dispatch(&mut self, event: &MutationEvent<'_>, dom: &mut EcsDom) {
+            if matches!(event,MutationEvent::Remove{node,..} if *node==self.host) {
+                assert_eq!(dom.assigned_nodes(self.a, false), [self.x]);
+                assert!(dom.set_attribute_without_dispatch(self.x, "slot", "b"));
+                dom.assert_light_counts(self.host, &[("b", 1)]);
+                assert_eq!(dom.historical_assigned_slot(self.x), Some(self.b));
+                assert!(dom.assigned_nodes(self.a, false).is_empty());
+                assert_eq!(dom.assigned_nodes_exclusive(self.b, false), [self.x]);
+                if let Some(parent) = self.parent {
+                    // Dispatch forbids a nested append. Model a restored edge
+                    // via the fixture and exercise the post-hook abort check.
+                    dom.edit_slot_topology_fixture(self.host, |world| {
+                        world
+                            .get::<&mut TreeRelation>(self.host)
+                            .unwrap()
+                            .set_fixture_parent(Some(parent));
+                        let mut rel = world.get::<&mut TreeRelation>(parent).unwrap();
+                        rel.set_fixture_first_child(Some(self.host));
+                        rel.set_fixture_last_child(Some(self.host));
+                        rel.set_fixture_count(1);
+                        rel.child_element_count = 1;
+                    });
+                }
+            }
+        }
+    }
+    for abort in [false, true] {
+        let mut dom = EcsDom::new();
+        let document = dom.create_document_root();
+        let host = elem(&mut dom, "div");
+        assert!(dom.append_child(document, host));
+        let root = dom.attach_shadow(host, ShadowRootMode::Open).unwrap();
+        let a = named(&mut dom, root, "a");
+        let b = named(&mut dom, root, "b");
+        let x = member(&mut dom, host, "a");
+        dom.prepare_assigned_nodes(a);
+        dom.take_signal_slots();
+        dom.set_before_despawn(|_, node| {
+            Some(Box::new(move |dom| {
+                assert!(dom.contains(node));
+                assert!(!dom.has_named_state(node));
+            }))
+        });
+        dom.set_mutation_dispatcher(Box::new(Reenter {
+            host,
+            parent: abort.then_some(document),
+            a,
+            b,
+            x,
+        }));
+        assert_eq!(
+            dom.with_slot_changes(|d| d.destroy_entity(host)),
+            (!abort, vec![a, a, b])
+        );
+        assert_eq!(dom.take_signal_slots(), [a, b]);
+        assert_eq!(
+            dom.assigned_nodes(b, false),
+            if abort { vec![x] } else { vec![] }
+        );
+    }
+}
+
+#[test]
+fn prepared_positions_follow_light_and_shadow_changes() {
+    for mutable_first in [false, true] {
+        let mut dom = EcsDom::new();
+        let host = elem(&mut dom, "div");
+        let root = dom.attach_shadow(host, ShadowRootMode::Open).unwrap();
+        let a = named(&mut dom, root, "a");
+        let b = named(&mut dom, root, "a");
+        let x = member(&mut dom, host, "a");
+        let y = member(&mut dom, host, "b");
+        let verify = |d: &mut EcsDom| {
+            for slot in [b, a] {
+                let name = d.get_attribute(slot, "name");
+                let first = d
+                    .children(root)
+                    .into_iter()
+                    .find(|&n| d.get_attribute(n, "name") == name);
+                let expected: Vec<_> = d
+                    .children(host)
+                    .into_iter()
+                    .filter(|&n| first == Some(slot) && d.get_attribute(n, "slot") == name)
+                    .collect();
+                if mutable_first {
+                    assert_eq!(d.assigned_nodes_exclusive(slot, false), expected);
+                }
+                assert_eq!(d.assigned_nodes(slot, false), expected);
+                assert_eq!(d.assigned_nodes_exclusive(slot, false), expected);
+                assert_eq!(d.assigned_nodes(slot, false), expected);
+            }
+        };
+        verify(&mut dom);
+        let mut change = |edit: &dyn Fn(&mut EcsDom)| {
+            let old = dom.snapshot_stamp(host).unwrap();
+            edit(&mut dom);
+            assert_ne!(dom.snapshot_stamp(host), Some(old));
+            verify(&mut dom);
+        };
+        change(&|d| {
+            assert!(d.set_attribute_without_dispatch(y, "slot", "a"));
+        });
+        change(&|d| {
+            assert!(d.insert_before(host, y, x));
+        });
+        change(&|d| {
+            assert!(d.remove_child(host, x));
+        });
+        change(&|d| {
+            assert!(d.append_child(host, x));
+        });
+        change(&|d| {
+            assert!(d.insert_before(root, b, a));
+        });
+        change(&|d| {
+            d.set_attribute(b, "name", "b");
+        });
+        change(&|d| {
+            d.set_attribute(x, "slot", "b");
+        });
+        change(&|d| {
+            assert!(d.remove_child(root, b));
+        });
+        change(&|d| {
+            assert!(d.append_child(root, b));
+        });
+        let stamp = dom.snapshot_stamp(host).unwrap();
+        let fallback = elem(&mut dom, "i");
+        assert!(dom.append_child(a, fallback));
+        assert_eq!(dom.snapshot_stamp(host), Some(stamp));
+        verify(&mut dom);
+        dom.last_slot_snapshot = u64::MAX;
+        dom.set_attribute(x, "slot", "a");
+        verify(&mut dom);
+        assert!(dom.snapshot_stamp(host).is_none());
+    }
+}
+
+#[cfg(not(debug_assertions))]
+#[test]
+fn outer_manual_registration_retires_the_nested_named_snapshot() {
+    use crate::dom::{MutationDispatcher, MutationEvent};
+    use std::sync::{Arc, Mutex};
+    struct Attach(Arc<Mutex<Option<[Entity; 3]>>>, Entity);
+    impl MutationDispatcher for Attach {
+        fn dispatch(&mut self, event: &MutationEvent<'_>, dom: &mut EcsDom) {
+            let MutationEvent::InsertionFinished { parent, .. } = *event else {
+                return;
+            };
+            if self.0.lock().unwrap().is_some() {
+                return;
+            }
+            let inner = dom.attach_shadow(parent, ShadowRootMode::Open).unwrap();
+            let a = named(dom, inner, "");
+            let b = named(dom, inner, "b");
+            assert_eq!(dom.assigned_nodes_exclusive(a, false), [self.1]);
+            assert!(dom.assigned_nodes_exclusive(b, false).is_empty());
+            assert!(dom.snapshot_stamp(parent).is_some());
+            *self.0.lock().unwrap() = Some([inner, a, b]);
+        }
+    }
+    let mut dom = EcsDom::new();
+    let host = elem(&mut dom, "div");
+    let x = member(&mut dom, host, "");
+    let result = Arc::new(Mutex::new(None));
+    dom.set_mutation_dispatcher(Box::new(Attach(result.clone(), x)));
+    let outer = dom
+        .attach_shadow_with_init(
+            host,
+            ShadowInit {
+                mode: ShadowRootMode::Open,
+                slot_assignment: SlotAssignmentMode::Manual,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let [inner, a, b] = result.lock().unwrap().unwrap();
+    assert_eq!(dom.get_shadow_root(host), Some(outer));
+    assert!(!dom.has_named_state(host));
+    for slot in [a, b] {
+        assert!(dom.assigned_nodes(slot, false).is_empty());
+        assert!(dom.assigned_nodes_exclusive(slot, false).is_empty());
+    }
+    dom.assert_redirect_rejected(inner);
 }
