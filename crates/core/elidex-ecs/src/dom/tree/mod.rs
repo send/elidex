@@ -17,6 +17,8 @@
 //! `pub(super)`, which from here resolves to the `dom` module).
 
 mod admission;
+mod links;
+pub(crate) use links::{ShadowHost, TreeRelation};
 mod adoption;
 mod membership;
 pub(super) use membership::CheckedPrefix;
@@ -40,7 +42,7 @@ mod walkers;
 pub use walkers::TemplateContentsWalk;
 
 use super::EcsDom;
-use crate::components::TreeRelation;
+
 use hecs::Entity;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -70,7 +72,7 @@ impl EcsDom {
     pub(super) fn is_child_of(&self, child: Entity, parent: Entity) -> bool {
         self.world
             .get::<&TreeRelation>(child)
-            .is_ok_and(|rel| rel.parent == Some(parent))
+            .is_ok_and(|rel| rel.parent() == Some(parent))
     }
 
     /// Read a field from an entity's `TreeRelation` component.
@@ -91,23 +93,5 @@ impl EcsDom {
         if let Ok(mut rel) = self.world.get::<&mut TreeRelation>(entity) {
             rel.inclusive_descendants_version = version;
         }
-    }
-
-    /// Change physical links, invalidating every previously checked prefix.
-    pub(super) fn update_rel(&mut self, entity: Entity, f: impl FnOnce(&mut TreeRelation)) {
-        self.advance_link_revision();
-        if let Ok(mut rel) = self.world.get::<&mut TreeRelation>(entity) {
-            f(&mut rel);
-        }
-    }
-
-    /// Clear parent and sibling links on an entity, preserving its own
-    /// `first_child` / `last_child` (children stay with the node).
-    pub(super) fn clear_rel(&mut self, entity: Entity) {
-        self.update_rel(entity, |rel| {
-            rel.parent = None;
-            rel.prev_sibling = None;
-            rel.next_sibling = None;
-        });
     }
 }

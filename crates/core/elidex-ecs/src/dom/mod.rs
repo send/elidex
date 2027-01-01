@@ -42,6 +42,7 @@ pub use tree::StructuralStop;
 mod template_owner;
 mod text_data;
 mod tree;
+pub(crate) use tree::{ShadowHost, TreeRelation};
 mod tree_clone;
 mod world_binding;
 
@@ -63,7 +64,7 @@ use dispatcher_slot::DispatcherSlot;
 
 use crate::components::{
     AssociatedDocument, Attributes, CommentData, DocTypeData, DocumentBaseUrl, Namespace, NodeKind,
-    ShadowRoot, TagType, TextContent, TreeRelation,
+    ShadowRoot, TagType, TextContent,
 };
 use hecs::{Entity, World};
 #[cfg(test)]
@@ -662,7 +663,7 @@ impl EcsDom {
             if rel.inclusive_descendants_version == new_version {
                 break;
             }
-            let parent = rel.parent;
+            let parent = rel.parent();
             drop(rel);
             if change == ProjectionChange::Invalidate {
                 if let Some(root) = self.get_shadow_root(e) {
@@ -787,7 +788,7 @@ impl Iterator for ChildrenIter<'_> {
                 return None;
             }
             self.remaining -= 1;
-            self.next = self.dom.read_rel(entity, |rel| rel.next_sibling);
+            self.next = self.dom.read_rel(entity, TreeRelation::next_sibling);
             // M1: Skip ShadowRoot entities -- not exposed as children.
             if self.dom.world.get::<&ShadowRoot>(entity).is_err() {
                 return Some(entity);
@@ -821,7 +822,7 @@ impl Iterator for ChildrenIterRev<'_> {
                 return None;
             }
             self.remaining -= 1;
-            self.next = self.dom.read_rel(entity, |rel| rel.prev_sibling);
+            self.next = self.dom.read_rel(entity, TreeRelation::prev_sibling);
             if self.dom.world.get::<&ShadowRoot>(entity).is_err() {
                 return Some(entity);
             }
