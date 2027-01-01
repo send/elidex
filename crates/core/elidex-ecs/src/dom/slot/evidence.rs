@@ -28,8 +28,16 @@ struct ProjectionDependents(HashSet<Entity>);
 impl EcsDom {
     /// A disputed edge cannot establish which document or subscriber survived.
     pub(in crate::dom) fn invalidate_world_projections(&mut self) {
+        self.rebuild_named_slots();
+        self.invalidate_recovery_reads();
+    }
+
+    // A revision can advance between a physical edit and its slot steps.
+    // Those steps still need the old counts and first slots (DOM §4.2.2.4).
+    pub(in crate::dom) fn invalidate_recovery_reads(&mut self) {
         #[cfg(any(test, feature = "fixtures"))]
         RECOVERY_SWEEPS.with(|count| count.set(count.get() + 1));
+        self.discard_named_snapshots();
         self.sibling_index = SiblingIndex::WalkOnly;
         self.projection_recovery_pending = true;
         self.rebuild_ids();
@@ -325,12 +333,12 @@ impl EcsDom {
         self.advance_link_revision();
         let result = edit(&mut self.world);
         self.rebuild_ids();
-        self.refresh_fixture_slots();
+        self.rebuild_named_slots();
         result
     }
 
     #[cfg(any(test, feature = "fixtures"))]
-    fn invalidate_fixture_input(&mut self, node: Entity) {
+    pub(in crate::dom) fn invalidate_fixture_input(&mut self, node: Entity) {
         self.invalidate_slot_routes(node);
         for source in [Some(node), self.get_parent(node)].into_iter().flatten() {
             self.invalidate_projection_source(source);

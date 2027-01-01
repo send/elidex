@@ -22,19 +22,17 @@ impl EcsDom {
                     .insert_one(root, SlotDiscovery::default())
                     .expect("live shadow root");
             }
+            self.install_counts(root);
         }
     }
 
     pub(in crate::dom) fn forget_named_slots(&mut self, root: Entity) {
+        self.retire_counts(root);
         let _ = self.world.remove_one::<SlotDiscovery>(root);
     }
 
     pub(super) fn refresh_named_slots(&mut self, root: Entity) {
-        let Some(host) = self.shadow_host(root).filter(|&host| {
-            self.uses_named_assignment(root)
-                && self.get_parent(root) == Some(host)
-                && self.reciprocal_shadow_links(host, root)
-        }) else {
+        let Some(host) = self.attached_named_host(root) else {
             self.forget_named_slots(root);
             return;
         };
@@ -72,8 +70,7 @@ impl EcsDom {
         AssignmentLookup::Named(table.first_for(self, node))
     }
 
-    #[cfg(any(test, feature = "fixtures"))]
-    pub(super) fn refresh_fixture_slots(&mut self) {
+    pub(super) fn rebuild_named_slots(&mut self) {
         // A raw edit may even remove the ShadowRoot component itself.
         let mut roots: std::collections::HashSet<_> = self
             .world
@@ -87,8 +84,10 @@ impl EcsDom {
                 .iter()
                 .map(|(e, _)| e),
         );
+        self.clear_named_counts();
         for root in roots {
             self.refresh_named_slots(root);
+            self.install_counts(root);
         }
     }
 }

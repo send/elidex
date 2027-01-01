@@ -5,7 +5,8 @@ use std::collections::HashSet;
 
 type Outcome = Result<Entity, StructuralStop>;
 
-struct SlotRoute {
+pub(super) struct SlotRoute {
+    pub(super) direct: Option<super::direct::ReadPosition>,
     parent: Option<Entity>,
     outcome: Outcome,
 }
@@ -112,7 +113,14 @@ impl EcsDom {
                 result
             };
             self.world
-                .insert_one(node, SlotRoute { parent, outcome })
+                .insert_one(
+                    node,
+                    SlotRoute {
+                        parent,
+                        outcome,
+                        direct: None,
+                    },
+                )
                 .expect("live route node");
             let _ = self.world.remove_one::<PendingRoute>(node);
             if let Some(parent) = parent.filter(|&parent| self.contains(parent)) {

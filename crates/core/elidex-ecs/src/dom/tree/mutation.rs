@@ -612,6 +612,7 @@ impl EcsDom {
         );
         let pseudo = self.can_preserve_pseudo_projection(node, parent)
             && self.verified_gap(parent, prev, next);
+        let slots = self.before_slot_link(parent, node, true);
         self.connect_links(parent, node, prev, next, position);
         let root = self.publish_link_version(
             parent,
@@ -623,7 +624,7 @@ impl EcsDom {
         if let Some(root) = root {
             self.update_subtree_ids(root, node, true);
         }
-        self.slot_link_changed(parent, node, true);
+        self.slot_link_changed(parent, node, true, slots);
     }
 
     /// Detach an entity from its parent and siblings.
@@ -643,6 +644,7 @@ impl EcsDom {
         let incoming = self.verified_gap(parent, prev, Some(entity));
         let outgoing = self.verified_gap(parent, Some(entity), next);
         let pseudo = incoming && outgoing && self.can_preserve_pseudo_projection(entity, parent);
+        let slots = self.before_slot_link(parent, entity, false);
         let shadow_root = self.disconnect_links(parent, entity, prev, next, position);
         if shadow_root {
             // Its children's flat parent changed at this physical boundary.
@@ -656,7 +658,7 @@ impl EcsDom {
         if let Some(root) = root.or(teardown_root) {
             self.update_subtree_ids(root, entity, false);
         }
-        self.slot_link_changed(parent, entity, false);
+        self.slot_link_changed(parent, entity, false, slots);
     }
 
     /// Centralized `MutationEvent::Insert` fire site for tree mutations.

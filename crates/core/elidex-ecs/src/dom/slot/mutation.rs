@@ -14,6 +14,17 @@ pub struct SummarySlots {
 #[derive(Default)]
 struct SummaryEvaluations(usize);
 
+pub(in crate::dom) enum SlotLink {
+    NoRoots,
+    Active(Option<LightChange>),
+}
+
+pub(in crate::dom) struct LightChange {
+    root: Entity,
+    name: DomString,
+    previous: Option<Entity>,
+}
+
 impl EcsDom {
     /// Fixture count of UA assignment evaluations of this host.
     #[cfg(any(test, feature = "fixtures"))]
@@ -46,9 +57,9 @@ impl EcsDom {
 
     fn publish_projection(&mut self, projection: SlotProjection) -> Vec<Entity> {
         let mut changed = Vec::new();
-        for (slot, (nodes, status)) in projection.buckets {
+        for (slot, (_, status)) in projection.buckets {
             if status.is_ok() {
-                self.publish_bucket(slot, nodes, &mut changed);
+                changed.extend(self.clear_manual_bucket(slot));
             }
         }
         changed
@@ -58,6 +69,9 @@ impl EcsDom {
         let Ok(root) = self.assignment_tree_root(node) else {
             return vec![];
         };
+        if self.uses_named_assignment(root) {
+            return vec![];
+        }
         if self.is_shadow_root(root) {
             let projection = self.writer_projection(root);
             let mut changed = Vec::new();
@@ -82,19 +96,37 @@ impl EcsDom {
 
     /// Hard teardown severs a shadow attachment without unlinking each slot.
     pub(in crate::dom) fn clear_shadow_assignments(&mut self, root: Entity) {
+        if self.uses_named_assignment(root) {
+            let changes = self.named_nonempty(root);
+            self.note_slot_changes(changes);
+            return;
+        }
         let projection = self.subtree_slot_projection(root);
         let changes = self.publish_projection(projection);
         self.note_slot_changes(changes);
     }
 
+    fn clear_manual_bucket(&mut self, slot: Entity) -> Vec<Entity> {
+        if self
+            .world
+            .remove_one::<SlotAssignment>(slot)
+            .is_ok_and(|old| !old.assigned_nodes.is_empty())
+        {
+            vec![slot]
+        } else {
+            vec![]
+        }
+    }
+
     fn publish_one_slot(&mut self, slot: Entity) -> Vec<Entity> {
         let nodes = match self.slot_tree_root(slot) {
+            Ok(Some(root)) if self.uses_named_assignment(root) => None,
             Ok(Some(root)) => self.writer_projection(root).ok().and_then(|projection| {
                 projection
                     .copy_members(self, slot)
                     .and_then(|(nodes, status)| status.ok().map(|()| nodes))
             }),
-            Ok(None) => Some(Vec::new()),
+            Ok(None) => return self.clear_manual_bucket(slot),
             Err(_) => None,
         };
         let mut changed = Vec::new();
@@ -105,10 +137,7 @@ impl EcsDom {
     }
 
     /// DOM §4.2.2.4: find a slot for this child, then assign its slottables.
-    fn assign_slot_for_child(&mut self, host: Entity, child: Entity) -> Vec<Entity> {
-        let Some(root) = self.get_shadow_root(host) else {
-            return vec![];
-        };
+    fn assign_slot_for_child(&mut self, root: Entity, child: Entity) -> Vec<Entity> {
         let projection = self.writer_projection(root);
         let mut changed = Vec::new();
         if let Ok(evidence) = &projection {
@@ -128,26 +157,81 @@ impl EcsDom {
         old: Option<&DomString>,
         new: Option<&DomString>,
     ) {
+        // DOM §§4.2.2.1–2. Only these two null-namespace names affect
+        // assignment. Avoid comparing unrelated attribute values.
+        // The non-null writer belongs to #11-attribute-namespace-model.
+        let Some(attr @ ("name" | "slot")) = name.as_scalar() else {
+            return;
+        };
         if old.filter(|v| !v.is_empty()) == new.filter(|v| !v.is_empty()) {
             return;
         }
-        // DOM §§4.2.2.1–2. Attribute names at this chokepoint have null namespace.
-        // The non-null writer belongs to #11-attribute-namespace-model.
-        if name == "name" && self.is_slot_element(node) {
-            if let Ok(Some(root)) = self.slot_tree_root(node) {
-                self.refresh_named_slots(root);
+        if attr == "name" {
+            if self.is_slot_element(node) {
+                self.slot_name_changed(node);
             }
-            let changes = self.publish_slot_tree(node);
+        } else if self.is_slottable(node) {
+            self.light_slot_changed(node, old, new);
+        }
+    }
+
+    fn slot_name_changed(&mut self, node: Entity) {
+        if let Ok(Some(root)) = self.slot_tree_root(node) {
+            if self.uses_named_assignment(root) {
+                let (changed, _) = self.redistribute(root);
+                self.note_slot_changes(changed);
+                return;
+            }
+        }
+        let changes = self.publish_slot_tree(node);
+        self.note_slot_changes(changes);
+    }
+
+    fn light_slot_changed(
+        &mut self,
+        node: Entity,
+        old: Option<&DomString>,
+        new: Option<&DomString>,
+    ) {
+        let history = self.historical_assigned_slot(node);
+        let attachment = self
+            .get_parent(node)
+            .and_then(|host| self.get_shadow_root(host).map(|root| (host, root)));
+        if let Some((host, root)) = attachment {
+            if self.attached_named_host(root) == Some(host) {
+                let old = old.cloned().unwrap_or_default();
+                let previous = self.first_named(root, &old);
+                let destination = self.change_light_name(
+                    host,
+                    root,
+                    Some(old),
+                    Some(new.cloned().unwrap_or_default()),
+                );
+                self.publish_previous(history, previous);
+                if let Some(slot) = destination {
+                    self.publish_named_child(node, slot);
+                }
+                return;
+            }
+        }
+        self.publish_previous(history, None);
+        if let Some((_, root)) = attachment {
+            if !self.uses_named_assignment(root) {
+                let changes = self.assign_slot_for_child(root, node);
+                self.note_slot_changes(changes);
+            }
+        }
+    }
+
+    // A historical manual slot may have pending work even if this
+    // child currently has no destination (DOM §§4.2.2.2, 4.2.3).
+    fn publish_previous(&mut self, history: Option<Entity>, previous: Option<Entity>) {
+        if let Some(slot) = history.filter(|&slot| Some(slot) != previous) {
+            let changes = self.publish_one_slot(slot);
             self.note_slot_changes(changes);
-        } else if name == "slot" && self.is_slottable(node) {
-            if let Some(old_slot) = self.historical_assigned_slot(node) {
-                let changes = self.publish_one_slot(old_slot);
-                self.note_slot_changes(changes);
-            }
-            if let Some(host) = self.get_parent(node) {
-                let changes = self.assign_slot_for_child(host, node);
-                self.note_slot_changes(changes);
-            }
+        }
+        if let Some(slot) = previous {
+            self.note_slot_changes(vec![slot]);
         }
     }
 
@@ -157,90 +241,141 @@ impl EcsDom {
             .is_ok_and(|r| r.slot_assignment == SlotAssignmentMode::Named)
     }
 
+    pub(in crate::dom) fn before_slot_link(
+        &self,
+        parent: Entity,
+        child: Entity,
+        insert: bool,
+    ) -> SlotLink {
+        if self.world.query::<&ShadowRoot>().iter().next().is_none() {
+            return SlotLink::NoRoots;
+        }
+        SlotLink::Active(self.get_shadow_root(parent).and_then(|root| {
+            if self.attached_named_host(root) != Some(parent) || !self.is_slottable(child) {
+                return None;
+            }
+            let name = self.get_attribute(child, "slot").unwrap_or_default();
+            let previous = if insert {
+                None
+            } else {
+                self.first_named(root, &name)
+            };
+            Some(LightChange {
+                root,
+                name,
+                previous,
+            })
+        }))
+    }
+
     pub(in crate::dom) fn slot_link_changed(
         &mut self,
         parent: Entity,
         child: Entity,
         insert: bool,
+        before: SlotLink,
     ) {
         if self.world.get::<&PseudoElementMarker>(child).is_ok() || self.is_shadow_root(child) {
             if self.is_shadow_root(child) {
                 self.refresh_named_slots(child);
+                self.install_counts(child);
             } else if !self.is_leaf_text(child) {
-                // A marked fixture subtree can still contain real slots.
+                // Marked wrappers can still contain authored slots.
                 if let Ok(Some(root)) = self.slot_tree_root(parent) {
-                    self.refresh_named_slots(root);
+                    if self.uses_named_assignment(root)
+                        && !self.subtree_slot_projection(child).buckets.is_empty()
+                    {
+                        let (remaining, detached) = self.redistribute(root);
+                        self.note_slot_changes(remaining);
+                        self.note_slot_changes(detached);
+                    }
                 }
             }
             #[cfg(any(test, feature = "fixtures"))]
             self.observe_slot_unlink(child, insert);
             return;
         }
-        let has_roots = self.world.query::<&ShadowRoot>().iter().next().is_some();
-        // Earlier steps (including the historical slot) can already read
-        // the new tree. Discover before publishing, without reordering signals.
-        let enclosing = if has_roots && insert {
-            self.slot_tree_root(parent).ok().flatten()
-        } else {
-            None
-        };
-        let mut publish_tree = enclosing.is_some();
-        let mut detached = None;
-        if has_roots && (!insert || enclosing.is_some_and(|r| self.uses_named_assignment(r))) {
-            let slots = self.subtree_slot_projection(child);
-            publish_tree = !slots.buckets.is_empty() || slots.discovery_stop.is_some();
-            if publish_tree {
-                if let Some(root) = enclosing.or_else(|| self.slot_tree_root(parent).ok().flatten())
-                {
-                    self.refresh_named_slots(root);
+        let SlotLink::Active(light) = before else {
+            #[cfg(any(test, feature = "fixtures"))]
+            self.observe_slot_unlink(child, insert);
+            if !insert {
+                if let Some(slot) = self.historical_assigned_slot(child) {
+                    let changes = self.publish_one_slot(slot);
+                    self.note_slot_changes(changes);
                 }
             }
-            if !insert && !slots.buckets.is_empty() {
-                detached = Some(slots);
+            return;
+        };
+        let enclosing = self.slot_tree_root(parent).ok().flatten();
+        let named = enclosing.filter(|&r| self.uses_named_assignment(r));
+        // Steps 7.5 / 9 see the old parent bucket until the tree-wide step.
+        let fallback = self.is_slot_element(parent)
+            && enclosing.is_some_and(|root| {
+                if named.is_some() {
+                    self.attached_named_host(root).is_some()
+                        && self.direct_key(parent, root).is_none()
+                } else {
+                    matches!(self.checked_shadow_host(root), Ok(Some(_)))
+                        && self.assigned_nodes(parent, false).is_empty()
+                }
+            });
+        let mut remaining = vec![];
+        let mut detached = vec![];
+        let mut manual = None;
+        if named.is_some() || !insert {
+            let slots = self.subtree_slot_projection(child);
+            if !slots.buckets.is_empty() || slots.discovery_stop.is_some() {
+                if let Some(root) = named {
+                    (remaining, detached) = self.redistribute(root);
+                } else if !insert {
+                    manual = Some(slots);
+                }
             }
+        }
+        let mut previous = None;
+        let mut destination = None;
+        if let Some(change) = light {
+            previous = change.previous;
+            let (old, new) = if insert {
+                (None, Some(change.name))
+            } else {
+                (Some(change.name), None)
+            };
+            destination = self.change_light_name(parent, change.root, old, new);
         }
         #[cfg(any(test, feature = "fixtures"))]
         self.observe_slot_unlink(child, insert);
+        if let Some(slot) = destination {
+            self.publish_named_child(child, slot);
+        }
         if !insert {
             if let Some(slot) = self.historical_assigned_slot(child) {
-                let changes = self.publish_one_slot(slot);
-                self.note_slot_changes(changes);
+                if remaining.contains(&slot) || detached.contains(&slot) {
+                    remaining.retain(|&s| s != slot);
+                    detached.retain(|&s| s != slot);
+                    self.note_slot_changes(vec![slot]);
+                } else if previous != Some(slot) {
+                    let changes = self.publish_one_slot(slot);
+                    self.note_slot_changes(changes);
+                }
+            }
+            if let Some(slot) = previous {
+                self.note_slot_changes(vec![slot]);
             }
         }
-        if !has_roots {
-            return;
-        }
-        if insert {
-            // DOM §4.2.3 insert step 7.4 applies only to named assignment.
-            if self
-                .get_shadow_root(parent)
-                .is_some_and(|root| self.uses_named_assignment(root))
-            {
-                let changes = self.assign_slot_for_child(parent, child);
-                self.note_slot_changes(changes);
-            }
-        }
-        if self.is_slot_element(parent)
-            && self.slot_tree_root(parent).is_ok_and(|root| {
-                root.is_some_and(|root| matches!(self.checked_shadow_host(root), Ok(Some(_))))
-            })
-            && self.assigned_nodes(parent, false).is_empty()
-        {
+        if fallback {
             self.note_slot_changes(vec![parent]);
         }
-        if insert {
-            // DOM §4.2.3 insert 7.6. Manual assignment can change even
-            // without a newly introduced slot.
-            if publish_tree {
-                let changes = self.publish_slot_tree(parent);
-                self.note_slot_changes(changes);
-            }
-        } else if let Some(detached) = detached {
-            // DOM remove step 10 / move step 16. Publish the old tree first.
+        if named.is_some() {
+            self.note_slot_changes(remaining);
+            self.note_slot_changes(detached);
+        } else if (insert && enclosing.is_some()) || manual.is_some() {
             let changes = self.publish_slot_tree(parent);
             self.note_slot_changes(changes);
-            let changes = self.publish_projection(detached);
-            self.note_slot_changes(changes);
+            if let Some(slots) = manual {
+                let changes = self.publish_projection(slots);
+                self.note_slot_changes(changes);
+            }
         }
     }
 

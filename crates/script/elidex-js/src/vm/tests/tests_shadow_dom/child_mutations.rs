@@ -394,3 +394,34 @@ fn parsed_cloned_and_imported_hosts_use_their_own_first_slot() {
         }
     }
 }
+
+#[test]
+fn named_slot_reads_follow_reentrant_changes_across_checkpoints() {
+    // DOM §§4.2.2.4, 4.3. A listener can change the first slot before
+    // the next notification. A previously returned list stays a snapshot.
+    for warm in ["", "a.assignedNodes(); b.assignedNodes();"] {
+        let log = log_after(&[
+            "globalThis.log = [];
+             globalThis.a = document.createElement('slot');
+             globalThis.b = document.createElement('slot');
+             globalThis.x = document.createElement('i');
+             sr.appendChild(a);
+             sr.appendChild(b);
+             host.appendChild(x);",
+            warm,
+            "a.addEventListener('slotchange', () => {
+                 const before = a.assignedNodes();
+                 log.push(before.length);
+                 if (before.length === 0) {
+                     a.removeAttribute('name');
+                     log.push(before.length, a.assignedNodes()[0] === x,
+                              b.assignedNodes().length, x.assignedSlot === a);
+                 }
+             });
+             a.setAttribute('name', 'other');
+             log.push(x.assignedSlot === b);",
+            "log.push(a.assignedElements()[0] === x);",
+        ]);
+        assert_eq!(log, "true,0,0,true,0,true,1,true");
+    }
+}
