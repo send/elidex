@@ -134,7 +134,7 @@ fn the_load_of_a_frame_uses_the_network_of_the_frame() {
         } else {
             assert_eq!(sent_requests(&network), [format!("GET {target}")]);
         }
-        state.iframes.destroy_all();
+        state.iframes.destroy_all(&mut state.pipeline.dom);
     }
 }
 
@@ -245,7 +245,7 @@ fn check_failed_start(failure: StartFailure) {
     assert_eq!(entry.navigable.as_ref(), Some(&id));
     assert!(matches!(entry.handle, IframeHandle::OutOfProcess(_)));
     assert_eq!(sent_requests(&network), [format!("GET {next}")]);
-    state.iframes.destroy_all();
+    state.iframes.destroy_all(&mut state.pipeline.dom);
     assert!(state.iframes.is_empty());
 }
 
@@ -259,6 +259,10 @@ pub(in crate::content) fn make_out_of_process_entry(
     super::load::try_make_out_of_process_entry(
         loaded,
         state,
+        elidex_plugin::Size::new(
+            crate::DEFAULT_VIEWPORT_WIDTH,
+            crate::DEFAULT_VIEWPORT_HEIGHT,
+        ),
         device_facts,
         transition_generation,
         crate::DocumentInput::offline(),

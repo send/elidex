@@ -21,8 +21,7 @@
 //!   The setter uses Node.textContent to perform string replace all.
 //! - `defaultSelected` — boolean reflect of the `selected` content
 //!   attribute.
-//! - `selected` — currently aliases `defaultSelected`, so it loses
-//!   independent selectedness and dirtiness (`#11-select-value-split-sot`).
+//! - `selected` — the selectedness.
 //! - `index` — read-only position in the select element’s list of options,
 //!   or zero if this option belongs to no such list.
 //! - `form` — read-only, via the nearest ancestor select (HTML §4.10.10).
@@ -93,16 +92,11 @@ impl VmInner {
             Some(native_option_set_default_selected),
             attrs,
         );
-        // HTML §4.10.10: the selected getter reads selectedness. The setter
-        // sets selectedness to the given value and dirtiness to true, then
-        // resets the cached nearest ancestor select's selectedness if present.
-        // Reusing the reflectors here writes the attribute instead and cannot
-        // track dirtiness (#11-select-value-split-sot).
         self.install_accessor_pair(
             proto_id,
             self.well_known.selected,
-            native_option_get_default_selected,
-            Some(native_option_set_default_selected),
+            native_option_get_selected,
+            Some(native_option_set_selected),
             attrs,
         );
         // index — read-only.
@@ -333,6 +327,37 @@ fn native_option_set_text(
 }
 
 // ---------------------------------------------------------------------------
+// selected
+// ---------------------------------------------------------------------------
+
+fn native_option_get_selected(
+    ctx: &mut NativeContext<'_>,
+    this: JsValue,
+    _args: &[JsValue],
+) -> Result<JsValue, VmError> {
+    let Some(entity) = require_option_receiver(ctx, this, "selected")? else {
+        return Ok(JsValue::Boolean(false));
+    };
+    Ok(JsValue::Boolean(elidex_form::is_selected(
+        ctx.host().dom(),
+        entity,
+    )))
+}
+
+fn native_option_set_selected(
+    ctx: &mut NativeContext<'_>,
+    this: JsValue,
+    args: &[JsValue],
+) -> Result<JsValue, VmError> {
+    let Some(entity) = require_option_receiver(ctx, this, "selected")? else {
+        return Ok(JsValue::Undefined);
+    };
+    let val = args.first().copied().unwrap_or(JsValue::Undefined);
+    let selected = JsValue::Boolean(super::super::coerce::to_boolean(ctx.vm, val));
+    super::dom_bridge::invoke_dom_api(ctx, "option.selected.set", entity, &[selected])
+}
+
+// ---------------------------------------------------------------------------
 // index / form
 // ---------------------------------------------------------------------------
 
@@ -358,14 +383,12 @@ fn native_option_get_form(
         return Ok(JsValue::Null);
     };
     // HTML §4.10.10 form getter steps 1–2: return null if there is
-    // no nearest ancestor select. The helper misses the intervening
-    // ancestor checks (#11-option-nearest-ancestor-select).
+    // no nearest ancestor select.
     let dom = ctx.host().dom();
     let Some(select_entity) = elidex_form::find_option_select(dom, entity) else {
         return Ok(JsValue::Null);
     };
-    // Step 3 returns the select's form owner. This ancestor walk ignores
-    // its form attribute (HTML §4.10.18.3, #11-form-owner-ecs-component).
-    let form = elidex_form::find_form_ancestor(dom, select_entity);
+    // Step 3: return the select's form owner.
+    let form = elidex_form::resolve_form_owner(dom, select_entity);
     Ok(super::dom_bridge::wrap_entity_or_null(ctx.vm, form))
 }

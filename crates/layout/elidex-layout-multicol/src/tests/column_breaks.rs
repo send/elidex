@@ -379,11 +379,10 @@ fn column_break_before_the_line_of_a_generated_box() {
             let mut style = inline;
             style.padding.left = Dimension::Length(1.0);
             let pseudo = add(&mut dom, Some(owner), style);
-            let generated = (
-                elidex_ecs::PseudoElementMarker::After,
-                elidex_ecs::TextContent(content.into()),
-            );
-            dom.world_mut().insert(pseudo, generated).unwrap();
+            dom.mark_pseudo_element(pseudo, owner, elidex_ecs::PseudoElementMarker::After);
+            dom.world_mut()
+                .insert_one(pseudo, elidex_ecs::TextContent(content.into()))
+                .unwrap();
             let after = add(&mut dom, Some(owner), sized(5.0));
             lay_out(&mut dom, owner);
             let case = format!("preserved {preserved}, {content:?}");

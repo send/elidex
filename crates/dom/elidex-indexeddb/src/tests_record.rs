@@ -278,6 +278,8 @@ fn kinds() -> SerializedValue {
         vec![("cause", 7, cause)],
     );
     let blob = p.blob(&[1, 2, 3], "text/plain");
+    let named_blob = p.blob_with_a_name_and_a_time();
+    let file = p.file(&[1, 2], "a/b", "f.txt", 7.0);
     let sparse = p.array(
         5,
         vec![number(1.0)],
@@ -298,6 +300,8 @@ fn kinds() -> SerializedValue {
         ("regexp", regexp),
         ("error", error),
         ("blob", blob),
+        ("named_blob", named_blob),
+        ("file", file),
         ("sparse", sparse),
     ]);
     p.finish(root)
@@ -326,6 +330,19 @@ fn a_key_path_reads_each_kind_of_node() {
         ("blob.type.length", Key(k(10))),
         ("blob.size.x", Failure),
         ("blob.bytes", Failure),
+        ("blob.name", Failure),
+        ("blob.lastModified", Failure),
+        ("named_blob.type", Key(IdbKey::string("a/b"))),
+        ("named_blob.name", Failure),
+        ("named_blob.lastModified", Failure),
+        ("file", Invalid),
+        ("file.size", Key(k(2))),
+        ("file.type", Key(IdbKey::string("a/b"))),
+        ("file.name", Key(IdbKey::string("f.txt"))),
+        ("file.name.length", Key(k(5))),
+        ("file.lastModified", Key(k(7))),
+        ("file.lastModified.x", Failure),
+        ("file.bytes", Failure),
         ("sparse", Invalid),
         ("sparse.length", Key(k(5))),
         ("sparse.n", Key(k(3))),

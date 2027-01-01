@@ -3,9 +3,8 @@
 //! document commits nothing.
 
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use elidex_layout::HitTestQuery;
 use elidex_navigation::TraversalKind;
 use elidex_net::broker::NetworkHandle;
 use elidex_plugin::{LayoutBox, Point, Vector};
@@ -69,9 +68,12 @@ pub(super) fn click(state: &mut ContentState, id: &str) {
         .expect("the element has a layout box")
         .border_box();
     let point = bounds.center();
-    let scroll = state.viewport_scroll.scroll_offset;
-    let hit = state.pipeline.hit_test(&HitTestQuery { point, scroll });
-    assert_eq!(hit.map(|hit| hit.entity), Some(target), "{bounds:?}");
+    let hit = state.pipeline.hit_test(point);
+    assert_eq!(
+        hit.map(|hit| hit.target.entity()),
+        Some(target),
+        "{bounds:?}"
+    );
     event_handlers::handle_click(
         state,
         &MouseClickEvent {
@@ -337,7 +339,7 @@ fn the_thread_of_a_failed_first_load_runs_until_shutdown() {
     let (browser, content) = crate::ipc::channel_pair();
     let thread = super::spawn_content_thread_url(
         content,
-        NetworkHandle::mock_with_responses(Vec::new()),
+        (NetworkHandle::mock_with_responses(Vec::new()), None),
         std::sync::Arc::new(elidex_net::CookieJar::new()),
         test_web_storage(),
         url(MISSING),
@@ -557,25 +559,25 @@ fn a_failed_load_keeps_the_scroll_offset_of_the_entry() {
     let scrolled = Vector::new(0.0, 500.0);
     // A reload fails.
     let (mut state, _browser) = in_the_middle(TALL);
-    state.viewport_scroll.scroll_offset = scrolled;
+    state.pipeline.commit_page_scroll(Some(scrolled));
     send(&mut state, BrowserToContent::Reload);
     serve_page(&mut state, &base(), TALL);
     send(&mut state, BrowserToContent::Reload);
     assert_eq!(state.pipeline.url, Some(base()));
-    assert_eq!(state.viewport_scroll.scroll_offset, scrolled);
+    assert_eq!(state.pipeline.scroll_offset(), scrolled);
 
     // The way back to the page fails.
     let (mut state, _browser) = in_the_middle(TALL);
-    state.viewport_scroll.scroll_offset = scrolled;
+    state.pipeline.commit_page_scroll(Some(scrolled));
     serve_page(&mut state, &url(MISSING), "<p>next</p>");
     send(&mut state, BrowserToContent::Navigate(url(MISSING)));
     send(&mut state, BrowserToContent::GoBack);
     assert_eq!(state.nav_controller.current_index(), 1);
-    assert_eq!(state.viewport_scroll.scroll_offset, Vector::new(0.0, 0.0));
+    assert_eq!(state.pipeline.scroll_offset(), Vector::new(0.0, 0.0));
     serve_page(&mut state, &base(), TALL);
     send(&mut state, BrowserToContent::Reload);
     assert_eq!(state.pipeline.url, Some(base()));
-    assert_eq!(state.viewport_scroll.scroll_offset, scrolled);
+    assert_eq!(state.pipeline.scroll_offset(), scrolled);
 }
 
 /// The document that is left hands on the storage changes it queued, once.
@@ -589,7 +591,7 @@ fn a_storage_change_of_the_click_that_leaves_is_sent_once() {
     );
 
     click(&mut state, "link");
-    let _ = super::event_loop::pump_turn(&mut state, &mut Instant::now());
+    let _ = super::event_loop::pump_turn(&mut state);
 
     assert_eq!(sent(&browser).storage_keys, [Some("key".to_owned())]);
     assert_eq!(stored(&state, "key").as_deref(), Some("value"));
@@ -605,7 +607,7 @@ fn the_host_in_an_error_document_is_text() {
             NavigableFacts::top_level(),
             LoadFailure::NoResponse,
             Some(host),
-            old.font_db.clone(),
+            &old.font_db,
             crate::DocumentInput::for_test(&old.network_handle),
             old.registry.clone(),
             None,
@@ -633,7 +635,9 @@ fn check_text_subresources(status: u16) {
             version: elidex_net::HttpVersion::H1,
             url_list: vec![at.clone()],
             encoded_size: None,
+            status_message: std::borrow::Cow::Borrowed(&[]),
             is_redirect_tainted: false,
+            checked_cors: None,
         };
         (at, Ok(response))
     };
@@ -725,4 +729,44 @@ fn a_first_document_is_installed_only_in_a_live_tab() {
     assert!(RETIRE_BEFORE_INSTALL.take().is_none());
     assert!(state.is_none());
     assert!(browser.try_recv().is_err());
+}
+
+#[test]
+fn document_shaping_lifetime() {
+    use elidex_text::{shape_text, FontDatabase, FontStyle};
+    use std::sync::Arc;
+
+    let (state, _browser) = in_the_middle(PAGE);
+    let old = &state.pipeline;
+    let data = include_bytes!("../../../text/elidex-shaping/tests/fixtures/latin.ttf");
+    let fonts = Arc::new(FontDatabase::from_fixtures(&[data], "Straße Å").for_document());
+    let id = fonts.query(&["serif"], 400, FontStyle::Normal).unwrap();
+    let draw = |db: &FontDatabase| shape_text(db, id, 17.25, "AAA").unwrap();
+    let expected = draw(&fonts);
+    let mut pipeline = error_document(
+        NavigableFacts::top_level(),
+        LoadFailure::NoResponse,
+        None,
+        &fonts,
+        crate::DocumentInput::for_test(&old.network_handle),
+        old.registry.clone(),
+        None,
+        old.viewport,
+        crate::ipc::DeviceFacts::default(),
+        crate::DocumentActivation::new(true),
+    );
+    let current = Arc::clone(&pipeline.font_db);
+    assert!(!Arc::ptr_eq(&fonts, &current));
+    let before = current.shaping_hits();
+    assert_eq!(draw(&current), expected);
+    assert_eq!(current.shaping_hits(), before);
+    assert_eq!(draw(&current), expected);
+    assert_eq!(current.shaping_hits(), before + 1);
+    pipeline.destroy();
+    let retired = current.shaping_hits();
+    assert_eq!(draw(&current), expected);
+    assert_eq!(draw(&current), expected);
+    assert_eq!(current.shaping_hits(), retired);
+    assert_eq!(draw(&fonts), expected);
+    assert_eq!(fonts.shaping_hits(), 1);
 }

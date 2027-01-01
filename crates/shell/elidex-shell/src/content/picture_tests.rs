@@ -7,12 +7,12 @@ use elidex_ecs::NavigableId;
 use elidex_plugin::{CssColor, Point, Vector};
 use elidex_render::{DisplayItem, DisplayList, FrameChange, Picture, PictureUpdate};
 
-use super::event_loop::{idle_wait_timeout, pump_turn};
+use super::event_loop::pump_turn;
 use super::iframe::{BrowserToIframe, IframeHandle, IframeToBrowser, OutOfProcessIframe};
 use super::navigation::{handle_navigate, HistoryCursorOp};
 use super::test_support::{
     base, build_test_content_state_with_url, entity, eval, glyphs, iframe_entity, sent, serve_page,
-    take_send_calls, url, Browser,
+    take_send_calls, url, wait_after_opportunity, Browser,
 };
 use super::{
     iframe, message_dispatch, scroll, ContentState, DEFAULT_POLL_INTERVAL, FRAME_INTERVAL,
@@ -44,7 +44,7 @@ fn shown(html: &str) -> (ContentState, Browser, Picture) {
 }
 
 fn turn(state: &mut ContentState) {
-    assert!(pump_turn(state, &mut Instant::now()).is_continue());
+    assert!(pump_turn(state).is_continue());
 }
 
 pub(super) fn id_of(state: &ContentState, element: elidex_ecs::Entity) -> NavigableId {
@@ -213,17 +213,20 @@ fn a_wheel_scroll_sends_the_page_and_leaves_the_frame() {
 /// The offset of the page's list.
 pub(super) fn list_offset(list: &DisplayList) -> Option<f32> {
     list.iter().find_map(|item| match item {
-        DisplayItem::PushScrollOffset { scroll_offset } => Some(scroll_offset.y),
+        DisplayItem::PushScrollOffset {
+            owner: None,
+            scroll_offset,
+        } => Some(scroll_offset.y),
         _ => None,
     })
 }
 
 /// C8f of `docs/plans/2026-12-beforeunload-prompt.md`: the page is at the top, so the list
-/// that was sent before has no offset to patch.
+/// that was sent before records a zero translation.
 #[test]
 fn a_scroll_by_script_is_in_the_list_of_its_turn() {
     let (mut state, browser, picture) = shown("<div style='height:3000px'></div>");
-    assert_eq!(list_offset(picture.page()), None);
+    assert_eq!(list_offset(picture.page()), Some(0.));
     eval(&mut state.pipeline, "window.scrollTo(0, 100)");
     turn(&mut state);
     let page = sent_once(&browser).page.expect("a list of the page");
@@ -250,7 +253,10 @@ fn a_scroll_by_script_leaves_the_document_the_new_sizes() {
         let told = world.get::<&elidex_ecs::ScrollState>(document).unwrap();
         assert!(told.scroll_size.height >= 3000., "{told:?}");
         assert_eq!(told.scroll_offset.y < to, clamped, "{told:?}");
-        assert_eq!(*told, state.viewport_scroll);
+        assert_eq!(
+            list_offset(&state.pipeline.display_list),
+            Some(told.scroll_offset.y)
+        );
     }
 }
 
@@ -338,7 +344,10 @@ fn an_end_alone_is_sent_without_the_page() {
     let (mut state, browser, _) = shown(RED_FRAME);
     let element = iframe_entity(&state);
     let id = id_of(&state, element);
-    assert!(state.iframes.remove(element).is_some());
+    assert!(state
+        .iframes
+        .remove(element, &mut state.pipeline.dom)
+        .is_some());
     state.send_picture();
 
     let update = sent_once(&browser);
@@ -352,7 +361,7 @@ fn an_entry_that_is_written_over_ends() {
     let (mut state, browser, _) = shown("<iframe id=f></iframe><iframe id=g></iframe>");
     let [f, g] = ["f", "g"].map(|name| entity(&state, name));
     let [first, second] = [f, g].map(|element| id_of(&state, element));
-    let moved = state.iframes.remove(f).unwrap();
+    let moved = state.iframes.remove(f, &mut state.pipeline.dom).unwrap();
     state.iframes.insert(g, moved, true, &mut state.pipeline);
     state.send_picture();
     let update = sent_once(&browser);
@@ -432,22 +441,22 @@ fn the_end_of_a_frame_comes_before_the_list_with_what_an_observer_changed() {
     assert_eq!(glyphs(&sent_once(&browser).page.unwrap()), 4);
 }
 
-/// How long the page waits for a message if nothing happens.
-fn idle_wait(state: &mut ContentState) -> Duration {
-    let now = Instant::now();
-    idle_wait_timeout(state, now, now)
-}
-
 /// T3
 #[test]
 fn a_frame_thread_that_is_gone_asks_for_no_animation_frame() {
     let (mut state, _browser) = build_test_content_state_with_url("<iframe></iframe>", base());
     let element = iframe_entity(&state);
-    let mut entry = state.iframes.remove(element).unwrap();
+    let mut entry = state
+        .iframes
+        .remove(element, &mut state.pipeline.dom)
+        .unwrap();
     let (parent, child) = crate::ipc::channel_pair();
     entry.handle = IframeHandle::OutOfProcess(OutOfProcessIframe {
         generation: crate::DocumentGeneration::fresh(),
         needs_animation_frame: true,
+        frame_requested: None,
+        admitted: false,
+        sent_viewport: elidex_plugin::Size::ZERO,
         channel: parent,
         thread: None,
     });
@@ -456,7 +465,7 @@ fn a_frame_thread_that_is_gone_asks_for_no_animation_frame() {
         .insert(element, entry, true, &mut state.pipeline);
     state.page_changed();
     state.iframes.drain_frames(&state.pipeline.dom, true);
-    assert_eq!(idle_wait(&mut state), FRAME_INTERVAL);
+    assert_eq!(wait_after_opportunity(&mut state), FRAME_INTERVAL);
 
     // What was sent before the end does not outlive it.
     child
@@ -464,7 +473,7 @@ fn a_frame_thread_that_is_gone_asks_for_no_animation_frame() {
         .unwrap();
     drop(child);
     state.iframes.drain_frames(&state.pipeline.dom, true);
-    assert_eq!(idle_wait(&mut state), DEFAULT_POLL_INTERVAL);
+    assert_eq!(wait_after_opportunity(&mut state), DEFAULT_POLL_INTERVAL);
 }
 
 /// R17
@@ -495,11 +504,10 @@ fn a_frame_thread_tells_each_change_of_its_wish_once() {
         let (page_end, relay) = crate::ipc::channel_pair();
         let thread_end = std::mem::replace(&mut oop.channel, page_end);
         let thread = oop.thread.take().unwrap();
-        assert_eq!(idle_wait(&mut state), FRAME_INTERVAL);
+        assert_eq!(wait_after_opportunity(&mut state), FRAME_INTERVAL);
 
         let mut told = Vec::new();
         let mut lists_after = 0;
-        let mut last_frame = Instant::now();
         let deadline = Instant::now() + Duration::from_secs(20);
         // Lists that follow the last change show that it is not told again.
         while lists_after < 5 {
@@ -526,13 +534,13 @@ fn a_frame_thread_tells_each_change_of_its_wish_once() {
                 }
                 relay.send(message).unwrap();
             }
-            assert!(pump_turn(&mut state, &mut last_frame).is_continue());
+            assert!(pump_turn(&mut state).is_continue());
             while let Ok(answer) = relay.try_recv() {
                 thread_end.send(answer).unwrap();
             }
         }
         assert_eq!(told, expected);
-        assert_eq!(idle_wait(&mut state), DEFAULT_POLL_INTERVAL);
+        assert_eq!(wait_after_opportunity(&mut state), DEFAULT_POLL_INTERVAL);
 
         thread_end.send(BrowserToIframe::Shutdown).unwrap();
         thread.join().unwrap();

@@ -27,7 +27,7 @@ fn get() -> Request {
 
 async fn image(client: &NetClient, request: Request, at: Instant) -> Result<Response, NetError> {
     client
-        .send_assigned(request, None, Some(at.into_std()))
+        .send_assigned(request, None, Some(at.into_std()), None)
         .await
 }
 
@@ -125,7 +125,7 @@ async fn redirect_waits_share_one_allowance() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn options_and_cached_preflight_share_transfer_time() {
+async fn options_and_redirects_share_transfer_time() {
     let client = scripted_client();
     let mut request = get();
     request.mode = crate::RequestMode::Cors;
@@ -133,30 +133,28 @@ async fn options_and_cached_preflight_share_transfer_time() {
     request.credentials = crate::CredentialsMode::Omit;
     let origin = Url::parse("https://source.test/").unwrap();
     request.origin = Some(elidex_plugin::SecurityOrigin::from_url(&origin));
-    for cached in [false, true] {
+    for redirected in [false, true] {
         let mut actual = client.transport.script_http1(&request.url, false).await;
-        let mut start = if cached {
-            client.transport.script_http1(&origin, false).await
-        } else {
-            client.transport.script_http1(&request.url, false).await
-        };
+        let mut options = client.transport.script_http1(&request.url, false).await;
         let mut probe = request.clone();
-        if cached {
+        let mut start = if redirected {
             probe.url = origin.clone();
-        }
-        let mut pending = Box::pin(image(&client, probe, Instant::now()));
-        sent(
-            &mut pending,
-            &mut start,
-            if cached { "PUT " } else { "OPTIONS " },
-        )
-        .await;
-        advance(Duration::from_secs(20)).await;
-        if cached {
-            start.write_all(format!("HTTP/1.1 307 Temporary Redirect\r\nLocation: {}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n", request.url).as_bytes()).await.unwrap();
+            Some(client.transport.script_http1(&origin, false).await)
         } else {
-            start.write_all(b"HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: PUT\r\nAccess-Control-Max-Age: 600\r\nConnection: close\r\n\r\n").await.unwrap();
+            None
+        };
+        let mut pending = Box::pin(image(&client, probe, Instant::now()));
+        if let Some(start) = &mut start {
+            sent(&mut pending, start, "PUT ").await;
+        } else {
+            sent(&mut pending, &mut options, "OPTIONS ").await;
         }
+        advance(Duration::from_secs(20)).await;
+        if let Some(mut start) = start {
+            start.write_all(format!("HTTP/1.1 307 Temporary Redirect\r\nLocation: {}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n", request.url).as_bytes()).await.unwrap();
+            sent(&mut pending, &mut options, "OPTIONS ").await;
+        }
+        options.write_all(b"HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: PUT\r\nAccess-Control-Max-Age: 600\r\nConnection: close\r\n\r\n").await.unwrap();
         sent(&mut pending, &mut actual, "PUT ").await;
         advance(Duration::from_secs(11)).await;
         expired(pending.now_or_never());
@@ -169,8 +167,12 @@ async fn fragments_do_not_restart_transfer_and_cancellation_wins_a_tie() {
         let client = scripted_client();
         let token = crate::CancelHandle::new();
         let mut stream = client.transport.script_http1(&get().url, true).await;
-        let mut pending =
-            Box::pin(client.send_assigned(get(), Some(&token), Some(Instant::now().into_std())));
+        let mut pending = Box::pin(client.send_assigned(
+            get(),
+            Some(&token),
+            Some(Instant::now().into_std()),
+            None,
+        ));
         sent(&mut pending, &mut stream, "GET ").await;
         advance(Duration::from_secs(20)).await;
         stream

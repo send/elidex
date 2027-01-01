@@ -176,7 +176,7 @@ const EVERY_SCOPE: &str =
 /// and the `ServiceWorker` ones, which workers should have too.
 const WINDOW_ONLY: &str =
     "CSSConditionRule CSSGroupingRule CSSMediaRule CSSRule CSSRuleList CSSStyleRule CSSSupportsRule MediaList \
-    CustomElementRegistry DOMParser HTMLElement MediaQueryList MediaQueryListEvent Screen \
+    CustomElementRegistry DOMParser Node DocumentFragment ShadowRoot Element HTMLElement MediaQueryList MediaQueryListEvent Screen \
     SVGAnimatedString SVGElement SVGGraphicsElement SVGSVGElement SVGAElement SVGStyleElement SVGScriptElement MathMLElement \
     VisualViewport XMLSerializer Worker ServiceWorker ServiceWorkerContainer \
     ServiceWorkerRegistration";
@@ -196,6 +196,12 @@ const SERVICE_WORKER_ONLY: &str = "ExtendableEvent FetchEvent Clients Client";
 
 const ANNEX_B_GLOBALS: &str = if cfg!(feature = "compat-webapi") {
     "escape unescape"
+} else {
+    ""
+};
+
+const XHR: &str = if cfg!(feature = "compat-webapi") {
+    "XMLHttpRequest XMLHttpRequestEventTarget XMLHttpRequestUpload"
 } else {
     ""
 };
@@ -269,6 +275,7 @@ fn window_global_object_has_exactly_the_listed_properties() {
                     WINDOW_ONLY,
                     WINDOW_ONLY_ALSO_IN_WORKERS,
                     STORAGE,
+                    XHR,
                 ],
             ),
             (
@@ -320,12 +327,14 @@ fn dedicated_worker_has_exactly_the_listed_properties() {
         CredentialsMode::SameOrigin,
         elidex_plugin::EngineMode::BrowserCompat,
     );
+    let mut interfaces = worker_interfaces().to_vec();
+    interfaces.push(XHR);
     check_own_properties(
         &vm,
         vm.inner.global_object,
         &[
             ("---", &[VALUES]),
-            ("W-C", &worker_interfaces()),
+            ("W-C", &interfaces),
             ("WEC", &["name", PROBE]),
             ("aEC", &[ACCESSOR_PROBE, DEDICATED_HANDLERS]),
         ],

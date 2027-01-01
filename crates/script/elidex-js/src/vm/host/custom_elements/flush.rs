@@ -33,6 +33,7 @@ impl VmInner {
         if !self.is_bound() {
             return;
         }
+        self.run_pending_scripts(0);
         self.defer_ce_reactions(0);
         if self
             .host_data
@@ -67,13 +68,63 @@ impl VmInner {
         }
     }
 
-    /// The number of elements in the synchronous queues. An operation reads it
-    /// before it can queue a reaction, and passes it to
-    /// [`Self::leave_element_queue`].
+    /// Current number of entries in the synchronous reaction queues.
     pub(crate) fn element_queue_length(&self) -> usize {
+        #[cfg(test)]
+        QUEUE_READS.with(|n| n.set(n.get() + 1));
         self.host_data
             .as_deref()
             .map_or(0, |h| h.ce_element_queues.length())
+    }
+
+    /// Read the shared sequence at entry and exit. Only a changed sequence
+    /// requires resolving the two queues' individual boundaries.
+    fn native_mark(&self) -> u64 {
+        self.host_data.as_deref().map_or(0, |h| {
+            #[cfg(test)]
+            MARK_READS.with(|n| n.set(n.get() + 1));
+            h.ce_element_queues
+                .sequence()
+                .load(std::sync::atomic::Ordering::Relaxed)
+        })
+    }
+
+    /// A nested native entered after a replacement has a newer sequence
+    /// mark. Keep its records separate even before inserted scripts run.
+    pub(crate) fn enter_element_queue(&mut self) -> (u64, u64) {
+        let mark = self.native_mark();
+        let outer = self
+            .host_data
+            .as_deref_mut()
+            .filter(|h| h.is_bound())
+            .map_or(0, |host| host.session().replace_operation_mark(mark));
+        (mark, outer)
+    }
+
+    pub(crate) fn run_pending_scripts(&mut self, start: u64) {
+        let Some(host) = self.host_data.as_deref_mut().filter(|host| host.is_bound()) else {
+            return;
+        };
+        // A nested operation must not publish the outer replacement.
+        let replacement = host.session().take_replacement(start);
+        #[cfg(test)]
+        QUEUE_READS.with(|n| n.set(n.get() + 1));
+        if host.insertions.pending_since(start) {
+            if let Some(document) = host.document_entity_opt() {
+                #[cfg(test)]
+                INSERTION_READS.with(|n| n.set(n.get() + 1));
+                let changes = host.insertions.take(host.dom_shared(), document, start);
+                let flags = host.sandbox_flags();
+                elidex_script_element::run_insertions(self, document, flags, changes);
+            }
+        }
+        if let Some(record) = replacement {
+            if let Some(host) = self.host_data.as_deref_mut().filter(|host| host.is_bound()) {
+                let (dom, observers) = host.split_dom_mut_and_observers();
+                observers.notify(dom, &record);
+                self.schedule_pending_notifications();
+            }
+        }
     }
 
     /// The end of an operation with `[CEReactions]` (HTML §4.13.7): run the
@@ -90,14 +141,26 @@ impl VmInner {
     /// in its IDL (such as `attachShadow()`) transfers its entries to the backup
     /// queue before reaching this point.
     /// Also schedule pending observer and slot notifications here, even without reactions.
-    pub(crate) fn leave_element_queue(&mut self, mark: usize, kept: &[JsValue]) {
+    pub(crate) fn leave_element_queue(&mut self, (mark, outer): (u64, u64), kept: &[JsValue]) {
+        if let Some(host) = self.host_data.as_deref_mut().filter(|h| h.is_bound()) {
+            host.session().replace_operation_mark(outer);
+        }
         self.schedule_pending_notifications();
-        if self.element_queue_length() <= mark {
+        if self.native_mark() == mark {
             return;
         }
         let mut scope = self.push_stack_scope();
         scope.stack.extend_from_slice(kept);
-        scope.invoke_reactions_above(mark);
+        #[cfg(test)]
+        QUEUE_READS.with(|n| n.set(n.get() + 1));
+        let boundary = scope
+            .host_data
+            .as_deref()
+            .map_or(0, |h| h.ce_element_queues.boundary(mark));
+        scope.run_pending_scripts(mark);
+        if scope.element_queue_length() > boundary {
+            scope.invoke_reactions_above(boundary);
+        }
     }
 
     /// Run the reactions of the elements above `mark`, one element's queue to
@@ -137,11 +200,22 @@ impl VmInner {
 
 #[cfg(test)]
 thread_local! {
+    static MARK_READS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    static QUEUE_READS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    static INSERTION_READS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
     static RUNS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
 
 #[cfg(test)]
 impl VmInner {
+    pub(crate) fn take_native_reads() -> (u32, u32) {
+        (MARK_READS.take(), QUEUE_READS.take())
+    }
+
+    pub(crate) fn insertion_reads() -> u32 {
+        INSERTION_READS.with(std::cell::Cell::get)
+    }
+
     /// How often this thread has taken elements off the element queues.
     pub(crate) fn reaction_runs() -> u32 {
         RUNS.with(std::cell::Cell::get)

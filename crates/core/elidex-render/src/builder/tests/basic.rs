@@ -39,7 +39,7 @@ fn positioned_root_fixed_button_paints_and_hits() {
         .collect();
     assert_eq!(red, [Rect::new(0., 0., 160., 80.)]);
     assert_eq!(
-        elidex_layout::hit_test(&dom, Point::new(40., 30.)).map(|r| r.entity),
+        elidex_layout::hit_test(&dom, Point::new(40., 30.)).map(|r| r.target.entity()),
         Some(parent)
     );
 
@@ -93,8 +93,9 @@ fn background_color_emits_solid_rect() {
     );
     let font_db = elidex_text::FontDatabase::new();
     let dl = build_display_list(&dom, &font_db);
-    assert_eq!(dl.0.len(), 1);
-    let crate::display_list::DisplayItem::SolidRect { rect, color } = &dl.0[0] else {
+    assert_eq!(viewport_items(&dl).len(), 1);
+    let crate::display_list::DisplayItem::SolidRect { rect, color } = &viewport_items(&dl)[0]
+    else {
         panic!("expected SolidRect");
     };
     assert_eq!(*color, elidex_plugin::CssColor::RED);
@@ -116,7 +117,7 @@ fn transparent_background_no_item() {
     );
     let font_db = elidex_text::FontDatabase::new();
     let dl = build_display_list(&dom, &font_db);
-    assert!(dl.0.is_empty());
+    assert!(viewport_items(&dl).is_empty());
 }
 
 #[test]
@@ -200,8 +201,8 @@ fn nested_elements_painter_order() {
     let dl = build_display_list(&dom, &font_db);
 
     // Painter's order: outer first, inner second.
-    assert_eq!(dl.0.len(), 2);
-    match (&dl.0[0], &dl.0[1]) {
+    assert_eq!(viewport_items(&dl).len(), 2);
+    match (&viewport_items(&dl)[0], &viewport_items(&dl)[1]) {
         (
             crate::display_list::DisplayItem::SolidRect {
                 color: c1,
@@ -265,8 +266,8 @@ fn display_none_skipped() {
 
     let font_db = elidex_text::FontDatabase::new();
     let dl = build_display_list(&dom, &font_db);
-    assert_eq!(dl.0.len(), 1);
-    let crate::display_list::DisplayItem::SolidRect { color, .. } = &dl.0[0] else {
+    assert_eq!(viewport_items(&dl).len(), 1);
+    let crate::display_list::DisplayItem::SolidRect { color, .. } = &viewport_items(&dl)[0] else {
         panic!("expected SolidRect");
     };
     assert_eq!(*color, elidex_plugin::CssColor::RED);
@@ -299,8 +300,8 @@ fn background_uses_border_box() {
     );
     let font_db = elidex_text::FontDatabase::new();
     let dl = build_display_list(&dom, &font_db);
-    assert_eq!(dl.0.len(), 1);
-    let crate::display_list::DisplayItem::SolidRect { rect, .. } = &dl.0[0] else {
+    assert_eq!(viewport_items(&dl).len(), 1);
+    let crate::display_list::DisplayItem::SolidRect { rect, .. } = &viewport_items(&dl)[0] else {
         panic!("expected SolidRect");
     };
     // border box: x = 20 - 5 - 2 = 13, width = 100 + 10 + 4 = 114
@@ -329,7 +330,7 @@ fn whitespace_only_text_node_skipped() {
     let font_db = elidex_text::FontDatabase::new();
     let dl = build_display_list(&dom, &font_db);
     // Whitespace-only text should produce no display items.
-    assert!(dl.0.is_empty());
+    assert!(viewport_items(&dl).is_empty());
 }
 
 /// Each block slot remains a separate node in the composed walk. Only assigned
@@ -417,7 +418,10 @@ fn hit_test_sibling_block_slots_uses_linear_projection_work() {
             elidex_plugin::Point::new(f32::from(n) * 10.0 - 5.0, 5.0),
         );
         let after = dom.slot_work_fixture();
-        assert_eq!(hit.map(|result| result.entity), members.last().copied());
+        assert_eq!(
+            hit.map(|result| result.target.entity()),
+            members.last().copied()
+        );
         assert_eq!(after[1], before[1]);
         assert_eq!(dom.slot_reader_work_fixture(), readers);
         assert_eq!(dom.slot_projection_work_fixture()[0], builds);
@@ -490,7 +494,8 @@ fn formatter_hit_and_paint_share_a_phase_after_geometry_changes() {
                 let hit =
                     elidex_layout::hit_test(tree, Point::new(f32::from(n) * 10. - 5., offset + 1.))
                         .unwrap()
-                        .entity;
+                        .target
+                        .entity();
                 let rects = build_display_list(tree, &fonts)
                     .0
                     .into_iter()

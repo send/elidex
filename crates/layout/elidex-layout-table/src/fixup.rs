@@ -15,6 +15,7 @@ use std::ops::Range;
 
 use crate::structure::climb;
 use elidex_ecs::{AnonymousTableMarker, Attributes, EcsDom, Entity, TagType};
+pub use elidex_layout_block::helpers::inherit_for_anonymous;
 use elidex_layout_block::table_parts::{
     is_proper_table_child, is_table_non_root, table_part_boxes,
 };
@@ -462,47 +463,4 @@ fn create_wrapper(
         .world_mut()
         .insert(wrapper, (AnonymousTableMarker, style));
     Some(wrapper)
-}
-
-/// Create a `ComputedStyle` for an anonymous table entity by inheriting
-/// inheritable properties from the parent (CSS 2.1 §17.2.1).
-///
-/// Non-inherited properties use initial values. This is called when creating
-/// or reusing anonymous rows, cells, and table wrappers.
-#[must_use]
-pub fn inherit_for_anonymous(parent_style: &ComputedStyle, display: Display) -> ComputedStyle {
-    ComputedStyle {
-        display,
-        // Inherited text properties
-        color: parent_style.color,
-        font_size: parent_style.font_size,
-        font_weight: parent_style.font_weight,
-        font_style: parent_style.font_style,
-        font_family: parent_style.font_family.clone(),
-        line_height: parent_style.line_height,
-        text_transform: parent_style.text_transform,
-        text_align: parent_style.text_align,
-        white_space: parent_style.white_space,
-        list_style_type: parent_style.list_style_type,
-        list_style_position: parent_style.list_style_position,
-        writing_mode: parent_style.writing_mode,
-        text_orientation: parent_style.text_orientation,
-        direction: parent_style.direction,
-        visibility: parent_style.visibility,
-        pointer_events: parent_style.pointer_events,
-        letter_spacing: parent_style.letter_spacing,
-        word_spacing: parent_style.word_spacing,
-        // Inherited table properties
-        empty_cells: parent_style.empty_cells,
-        border_collapse: parent_style.border_collapse,
-        border_spacing_h: parent_style.border_spacing_h,
-        border_spacing_v: parent_style.border_spacing_v,
-        caption_side: parent_style.caption_side,
-        // Inherited fragmentation properties
-        orphans: parent_style.orphans,
-        widows: parent_style.widows,
-        // Inherited custom properties
-        custom_properties: parent_style.custom_properties.clone(),
-        ..Default::default()
-    }
 }

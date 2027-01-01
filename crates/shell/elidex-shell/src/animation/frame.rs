@@ -273,10 +273,14 @@ impl PipelineResult {
                 .is_ok_and(|queue| !queue.pending.is_empty())
     }
 
-    pub(crate) fn advance_animation_frame(&mut self, now: std::time::Instant) -> bool {
+    /// Move the timeline of this document to `now` and send the animation events that are
+    /// due. `None`: the timeline took no sample, because the document is hidden or was never
+    /// rendered, or `now` is not later than its last sample. `Some`: it took one, and
+    /// whether the document has to be painted for it.
+    pub(crate) fn advance_animation_frame(&mut self, now: std::time::Instant) -> Option<bool> {
         // HTML update the rendering, step 3 excludes hidden documents before step 11.
         if !self.is_visible() {
-            return false;
+            return None;
         }
         let time = self
             .dom
@@ -286,10 +290,7 @@ impl PipelineResult {
             .and_then(|mut timeline| {
                 timeline.sample_frame(now)?;
                 timeline.current_time()
-            });
-        let Some(time) = time else {
-            return false;
-        };
+            })?;
         let running = self.has_running_animations();
         self.produce_animation_events(time);
         #[cfg(test)]
@@ -326,7 +327,7 @@ impl PipelineResult {
         for record in &events {
             dispatch_anim_event(record.target, &record.event, self);
         }
-        running || !events.is_empty()
+        Some(running || !events.is_empty())
     }
 
     pub(super) fn produce_animation_events(&mut self, time: f64) {
@@ -346,19 +347,28 @@ impl PipelineResult {
     ) -> Vec<(u64, AnimationEvent)> {
         let mut events = Vec::new();
         let mut empty = Vec::new();
+        let mut last_sample = false;
         for (entity, target) in &mut self.dom.world().query::<(Entity, &mut ActiveAnimations)>() {
             if !super::can_sample(&self.dom, entity, self.document, target) {
                 continue;
             }
             #[cfg(test)]
             super::frame_tests::visit(entity, "tick");
+            let moving = target.needs_frame_sample();
             sample(target, entity.to_bits().get(), &mut events);
+            last_sample |= moving && !target.needs_frame_sample();
             if !target.has_active() && !target.has_transition_history() {
                 empty.push(entity);
             }
         }
         for entity in empty {
             let _ = self.dom.world_mut().remove_one::<ActiveAnimations>(entity);
+        }
+        // While an effect moves, no pass is reused. A pass published before the sample at which
+        // it stops does not hold that sample. The effects of a new document start after its
+        // first pass, and one can be past its end at once.
+        if last_sample {
+            crate::screen::unpublish(&mut self.dom);
         }
         events
     }
@@ -373,7 +383,7 @@ fn dispatch_anim_event(target: Entity, event: &AnimationEvent, result: &mut Pipe
     let mut dispatch = DispatchEvent::new_composed(name, target);
     dispatch.cancelable = false;
     dispatch.payload = payload;
-    result.dispatch_event(&mut dispatch);
+    result.dispatch_during_turn(&mut dispatch);
 }
 
 /// Establish the active default timeline at this document's initial render.
@@ -389,7 +399,7 @@ pub(crate) fn initialize_document_animations(result: &mut PipelineResult) {
     result.dom.set_before_despawn(prepare_effect_destruction);
     let mut timeline =
         elidex_css_anim::timeline::DocumentTimeline::new(result.runtime.time_origin());
-    timeline.sample_frame(std::time::Instant::now());
+    timeline.sample_frame(crate::content::frame_clock::now());
     result
         .dom
         .world_mut()

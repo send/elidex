@@ -7,14 +7,23 @@ use elidex_script_session::ScriptEngine;
 fn same_thread_initial_script_is_released_by_registration() {
     let (mut state, _browser) = build_test_content_state("<iframe></iframe>", "");
     let entity = single_iframe_entity(&state);
-    state.iframes.remove(entity).unwrap();
+    state
+        .iframes
+        .remove(entity, &mut state.pipeline.dom)
+        .unwrap();
     let origin = state.pipeline.runtime.origin();
-    let ctx = build_load_context(&state, entity, &origin, state.pipeline.api_base_url());
+    let ctx = build_load_context(
+        &state,
+        entity,
+        &origin,
+        state.pipeline.api_base_url(),
+        csp_list(&state.pipeline),
+    );
     let data = elidex_ecs::IframeData {
         srcdoc: Some("<div id='x'></div><script>document.getElementById('x').setAttribute('ran','yes')</script>".into()),
         ..elidex_ecs::IframeData::default()
     };
-    let source = IframeSource::from_attributes(&data, &ctx.creator_base_url);
+    let source = IframeSource::from_attributes(&data, &state.pipeline.url_environment());
     let entry = load_iframe(source, &data, &ctx).expect("a document")().unwrap();
     let observed = |entry: &IframeEntry| {
         let IframeHandle::InProcess(child) = &entry.handle else {
@@ -54,9 +63,18 @@ fn a_child_document_has_its_own_global_properties() {
         Some("false")
     );
     let entity = single_iframe_entity(&state);
-    state.iframes.remove(entity).unwrap();
+    state
+        .iframes
+        .remove(entity, &mut state.pipeline.dom)
+        .unwrap();
     let origin = state.pipeline.runtime.origin();
-    let ctx = build_load_context(&state, entity, &origin, state.pipeline.api_base_url());
+    let ctx = build_load_context(
+        &state,
+        entity,
+        &origin,
+        state.pipeline.api_base_url(),
+        csp_list(&state.pipeline),
+    );
     let data = elidex_ecs::IframeData {
         srcdoc: Some(
             "<div id='x'></div><script>
@@ -68,7 +86,7 @@ fn a_child_document_has_its_own_global_properties() {
         ),
         ..elidex_ecs::IframeData::default()
     };
-    let source = IframeSource::from_attributes(&data, &ctx.creator_base_url);
+    let source = IframeSource::from_attributes(&data, &state.pipeline.url_environment());
     let entry = load_iframe(source, &data, &ctx).expect("a document")().unwrap();
     register_iframe_entry(
         &mut state,
@@ -105,7 +123,9 @@ fn an_initial_iframe_resolves_against_the_url_an_initial_script_pushed() {
             version: elidex_net::HttpVersion::H1,
             url_list: vec![at.clone()],
             encoded_size: None,
+            status_message: std::borrow::Cow::Borrowed(&[]),
             is_redirect_tainted: false,
+            checked_cors: None,
         };
         (at.clone(), Ok(response))
     };
@@ -158,7 +178,13 @@ fn a_load_context_holds_the_base_read_at_the_start_of_the_navigation() {
         .runtime
         .set_current_url(Some(url("https://parent.example/new/p")));
     let origin = state.pipeline.runtime.origin();
-    let ctx = build_load_context(&state, entity, &origin, read.clone());
+    let ctx = build_load_context(
+        &state,
+        entity,
+        &origin,
+        read.clone(),
+        csp_list(&state.pipeline),
+    );
     assert_eq!(ctx.creator_base_url, read);
 }
 
@@ -226,7 +252,7 @@ fn sibling_documents_enter_the_animation_phase_in_live_container_order() {
     let parent = state.pipeline.dom.get_parent(first).unwrap();
     for expected in [["a", "b"], ["b", "a"]] {
         record_child_animation_phases(&mut state);
-        super::super::advance_document_animation_frames(&mut state, std::time::Instant::now());
+        super::super::run_document_frames(&mut state, std::time::Instant::now());
         assert_eq!(ANIMATION_VISITS.take(), expected);
         assert!(state.pipeline.dom.append_child(parent, first));
         rescan_iframes_by_diff(&mut state);
@@ -253,10 +279,12 @@ fn parent_animation_listener_reorder_takes_effect_next_frame() {
     assert!(install.error.is_none(), "{:?}", install.error);
     crate::re_render(&mut state.pipeline);
     let target = state.pipeline.dom.query_by_tag("div")[0];
-    let mut last_frame = std::time::Instant::now();
+    let clock = crate::content::frame_clock::test_clock::TestClock::start();
     for expected in [["a", "b"], ["b", "a"]] {
         record_child_animation_phases(&mut state);
-        assert!(crate::content::event_loop::pump_turn(&mut state, &mut last_frame).is_continue());
+        // Past the start of the document that the reordered frame gets in the first round.
+        clock.advance(std::time::Duration::from_secs(1));
+        assert!(crate::content::event_loop::pump_turn(&mut state).is_continue());
         assert_eq!(
             state.pipeline.dom.get_attribute(target, "moved"),
             Some("yes".into())
@@ -509,11 +537,20 @@ fn a_lost_receiver_cannot_install_a_document_in_a_removed_frame() {
     let (mut state, _browser) =
         build_test_content_state_with_network("<iframe id=f></iframe>", base(), &network);
     let entity = single_iframe_entity(&state);
-    let old = state.iframes.remove(entity).unwrap();
+    let old = state
+        .iframes
+        .remove(entity, &mut state.pipeline.dom)
+        .unwrap();
     destroy_iframe_handle(old.handle);
     let _ = state.iframes.take_changes();
     let parent = state.pipeline.runtime.origin();
-    let ctx = build_load_context(&state, entity, &parent, state.pipeline.api_base_url());
+    let ctx = build_load_context(
+        &state,
+        entity,
+        &parent,
+        state.pipeline.api_base_url(),
+        csp_list(&state.pipeline),
+    );
     let data = elidex_ecs::IframeData::default();
     FAIL_NEXT.set(Some(StartFailure::Activate));
     let entry = load_iframe(IframeSource::Url(target), &data, &ctx).expect("a document")().unwrap();
@@ -545,11 +582,20 @@ fn accepting_a_frame_response_does_not_request_its_stylesheet() {
             build_test_content_state_with_network("<iframe></iframe>", base(), &network);
         let entity = single_iframe_entity(&state);
         let parent = state.pipeline.runtime.origin();
-        let ctx = build_load_context(&state, entity, &parent, state.pipeline.api_base_url());
+        let ctx = build_load_context(
+            &state,
+            entity,
+            &parent,
+            state.pipeline.api_base_url(),
+            csp_list(&state.pipeline),
+        );
         let data = elidex_ecs::IframeData::default();
         let publish = load_iframe(IframeSource::Url(target.clone()), &data, &ctx).unwrap();
         assert_eq!(sent_requests(&network), [format!("GET {target}")]);
-        unload_entries(vec![state.iframes.remove(entity).unwrap()]);
+        unload_entries(vec![state
+            .iframes
+            .remove(entity, &mut state.pipeline.dom)
+            .unwrap()]);
         assert!(sent_requests(&network).is_empty());
         let entry = publish().unwrap();
         assert_eq!(
@@ -557,5 +603,42 @@ fn accepting_a_frame_response_does_not_request_its_stylesheet() {
             [format!("GET {}", target.join("/child.css").unwrap())]
         );
         destroy_iframe_handle(entry.handle);
+    }
+}
+
+/// The list of the initiator is read as the navigation starts, that of the parent as
+/// the document is made.
+#[test]
+fn a_local_document_takes_the_list_of_its_own_point_of_time() {
+    let (state, _browser) = build_test_content_state("<iframe></iframe>", "");
+    let entity = single_iframe_entity(&state);
+    let origin = state.pipeline.runtime.origin();
+    let at_start = csp_list(&state.pipeline);
+    let world = state.pipeline.dom.world();
+    world
+        .get::<&mut elidex_ecs::DocumentCspList>(state.pipeline.document)
+        .unwrap()
+        .0
+        .add_meta_policy("base-uri 'none'");
+    let later = csp_list(&state.pipeline);
+    assert_ne!(at_start, later);
+    let ctx = build_load_context(
+        &state,
+        entity,
+        &origin,
+        state.pipeline.api_base_url(),
+        at_start.clone(),
+    );
+    let data = elidex_ecs::IframeData::default();
+    let markup = "<p></p>".into();
+    for (source, expected) in [
+        (IframeSource::Blank(elidex_ecs::about_blank_url()), at_start),
+        (IframeSource::Srcdoc(&markup), later),
+    ] {
+        let entry = load_iframe(source, &data, &ctx).unwrap()().unwrap();
+        let IframeHandle::InProcess(frame) = entry.handle else {
+            panic!("expected an in-process frame");
+        };
+        assert_eq!(csp_list(&frame.pipeline), expected);
     }
 }

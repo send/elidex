@@ -2,6 +2,10 @@
 //!
 //! Compiles a parsed and scope-analyzed ES2020+ program into bytecode
 //! that can be executed by the elidex-js interpreter (M4-10).
+//!
+//! The compiler recurses along the syntax tree.  Every cycle of its functions
+//! goes through one of those that `CompileStep` names, and each of these
+//! calls `check_step` first.
 
 #[cfg(test)]
 mod bytecode_pins;
@@ -16,6 +20,9 @@ mod expr_object;
 mod expr_ops;
 pub mod function;
 mod legacy;
+mod module;
+#[cfg(test)]
+mod module_tests;
 mod pattern_node;
 pub mod resolve;
 mod stmt;
@@ -27,8 +34,13 @@ use crate::ast::Program;
 use crate::ast::{ExprKind, StmtKind};
 use crate::bytecode::compiled::CompiledScript;
 use crate::scope::ScopeAnalysis;
+use crate::vm::value::STACK_EXHAUSTED_MSG;
 use crate::vm::CompileOptions;
+use elidex_stack::{ensure_stack, StackExhausted};
 
+pub use module::compile_module;
+
+use crate::error::JsParseError;
 use expr_function::{compile_body, initialize_var_slots};
 use function::FunctionCompiler;
 use legacy::Lowering;
@@ -69,6 +81,44 @@ impl CompileError {
     }
 }
 
+/// The functions of the compiler that ask for stack.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CompileStep {
+    /// `compile_expr`.
+    Expr,
+    /// `compile_stmt`.
+    Stmt,
+    /// `compile_pattern`.
+    Pattern,
+    /// `compile_callee`.
+    Callee,
+    /// `compile_class`.
+    Class,
+    /// `compile_nested_function`.
+    Function,
+    /// `open_object_literal`.
+    ObjectLiteral,
+}
+
+/// Fails when the Rust stack has too little room left for one more step.
+#[inline]
+#[cfg_attr(not(test), allow(unused_variables))]
+fn check_step(step: CompileStep) -> Result<(), CompileError> {
+    #[cfg(test)]
+    crate::vm::resource_limit::compile_step_hook(step)?;
+    ensure_stack()?;
+    Ok(())
+}
+
+impl From<StackExhausted> for CompileError {
+    fn from(_: StackExhausted) -> Self {
+        Self {
+            kind: CompileErrorKind::ResourceLimit,
+            message: STACK_EXHAUSTED_MSG.to_string(),
+        }
+    }
+}
+
 impl std::fmt::Display for CompileError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.message)
@@ -77,7 +127,8 @@ impl std::fmt::Display for CompileError {
 
 impl std::error::Error for CompileError {}
 
-/// Compile a parsed program into bytecode.
+/// Compile a parsed script into bytecode. A module is compiled by
+/// [`compile_module`], not by this function.
 ///
 /// # Arguments
 /// * `program` — The parsed AST (from [`parse_script_with`](crate::parse_script_with))
@@ -165,21 +216,23 @@ fn compile_script_if(
     #[cfg(test)]
     crate::vm::resource_limit::compile_hook()?;
     let mut output = crate::parse_script_with(source, options);
-    if !output.errors.is_empty() {
-        return Err(CompileError {
-            kind: CompileErrorKind::Syntax,
-            message: format!("parse errors: {:?}", output.errors),
-        });
-    }
+    refuse_errors("parse", &output.errors)?;
     accept(&mut output.program)?;
     let analysis = crate::analyze_scopes(&output.program);
-    if !analysis.errors.is_empty() {
-        return Err(CompileError {
-            kind: CompileErrorKind::Syntax,
-            message: format!("scope errors: {:?}", analysis.errors),
-        });
-    }
+    refuse_errors("scope", &analysis.errors)?;
     compile(&output.program, &analysis, source, options)
+}
+
+/// Refuse a source for which `stage`, the parser or the scope analysis,
+/// found errors.
+fn refuse_errors(stage: &str, errors: &[JsParseError]) -> Result<(), CompileError> {
+    if errors.is_empty() {
+        return Ok(());
+    }
+    Err(CompileError {
+        kind: CompileErrorKind::Syntax,
+        message: format!("{stage} errors: {errors:?}"),
+    })
 }
 
 #[cfg(test)]

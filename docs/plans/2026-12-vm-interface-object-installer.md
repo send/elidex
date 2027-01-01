@@ -4,16 +4,21 @@ Owner: VM P4. Go: PM 3656. Base: `5859c86b2`. Tier: (1), product code. This is a
 mechanism, the census and the order of the PRs. Each PR in §6 gets its own short plan and its own review.
 Structure review: PASS (architect, 2026-12-26, r1 at `5a8a1996e`; r2 and r3 for the shared identity and the final form
 of the table; PM 3667, 3707, 3710). §10 has the decisions of r1.
+Revised 2026-12-30 on `a30be9f5e`, after PR 1 (#1595), PR 7 (#1582) and the publication of five interfaces by the DOM
+lane: `EventTarget` (#1600), `Node` (#1624), `Element` (#1626), `DocumentFragment` (#1628) and `ShadowRoot` (#1629).
 
 **Order.** All edges are here, and no other section repeats them:
 
-- PR 1 → PR 2 → PR 3 → PR 4 → PR 5 → PR 6. PR 7 depends on none of them.
+- PR 1 → PR 2 → PR 3 → PR 4 → PR 5 → PR 6. PR 7 depends on none of them. PR 1 and PR 7 have landed.
 - The lane takes this program after C2 of the unbind program and `#11-vm-global-store-rechecks-declarative-record`
   (PM 3667), and before R-JS-2 → R-JS-3 (PM 3656). This is the PM's order and no dependency (§0.1 item 4).
-- PR 4 → the publication of `EventTarget` (DOM lane), which waits for R-JS-3 as well (PM 3549). Before PR 4 its
-  function and its children would lack the spec form.
-- PR 7 → the publication of `Node` and `Element` (DOM lane), so that `class X extends Node {}` can be defined.
-- PR 7 and R-JS-3 both edit `vm/construct_admission.rs`. There is no order: the second one rebases.
+- `EventTarget`, `Node`, `Element`, `DocumentFragment` and `ShadowRoot` were published before PR 2 with the helpers of
+  today (architect ruling 2026-12-29, r2; PM 4445). PR 2 moves them like every other site (§5.4).
+- PR 2 and PR 7 → the publication, by rows, of `CharacterData`, `DocumentType`, `NodeList`, `NamedNodeMap`,
+  `DOMTokenList`, `DOMStringMap`, `ValidityState`, `StyleSheetList`, `CSSStyleDeclaration` and the `HTML*Element`
+  interfaces. `CharacterData` and `DocumentType` come after `Node`, which is there.
+- R-NAT → the publication of `Document`, `Text`, `CDATASection` and `CSSStyleSheet`, unless a ruling makes an
+  exception for one of them.
 - PR 2 → PR 3 → PR-1 of L3's brand-check program (PM 3696). If L3 is ready first, §5.7 says what its
   PR-1 brings.
 - PR 2 and S2a-2 of the serialized-value plan (CI/tools) have no order. The first adds the enum with the variants it
@@ -28,13 +33,12 @@ of the table; PM 3667, 3707, 3710). §10 has the decisions of r1.
 One place in the VM makes an interface object, its interface prototype object and the binding that publishes it,
 from a declaration. A declaration says: which interface, constructor or none, `length`, realms, spec level,
 constants, and a function that adds the members. The name and the parent come with the interface (§5.1). Every site
-that does this wiring by hand today moves to it. After that, the owner of `Node`, `Element` or any other interface
-publishes it by writing a declaration, not wiring.
+that does this wiring by hand today moves to it. After that, the owner of `CharacterData` or any other interface
+that is missing publishes it by writing a declaration, not wiring.
 
 Outside:
 
-- Publishing `EventTarget`, `Node`, `Element`, `CharacterData`, `Text`, `CDATASection`, `Document` and the
-  `HTML*Element` interfaces. The DOM lane does that.
+- Publishing the interfaces of §4.4. Their owners do that (the table at the end of §4.4).
 - Making instances. No constructor body changes.
 - ECMA-262 built-ins. Their functions keep `wire_constructor_global` and their own sites.
 - The attributes and operations of the interfaces. The helpers that install them stay as they are.
@@ -50,8 +54,10 @@ These are settled. The plan quotes them and does not reopen them.
 4. Same ruling: "機構は instance の生成に触れない". So there is no edge between this plan and R-JS or R-NAT. The
    ruling also says that "every user has its right parent" needs `EventTarget`, and that this plan must name that
    edge. §5.4 does.
-5. PM 3549 (architect ruling 2026-12-25, r2): the order is {this mechanism, R-JS-2 → R-JS-3} → `EventTarget` →
-   `Node` → `Element`. `EventTarget` is the only constructor published before R-NAT.
+5. Architect ruling 2026-12-29, r2, which replaces the order of PM 3549: `EventTarget` → `Node` → `Element` do not wait
+   for this mechanism. In return PR 2 takes them over without a step back: it may not undo a parent, a `length` or an
+   attribute that they have, not even for one commit, and test 2 of §9 finds a hand-made interface object that PR 2
+   forgot.
 6. PM 3550: `@@toStringTag` on every Web IDL interface prototype comes from this mechanism, from the name. No PR
    fixes single interfaces.
 
@@ -64,7 +70,8 @@ These are settled. The plan quotes them and does not reopen them.
 - `css_interface` in `vm/host/cssom_sheet/grouping.rs` is a second installer. It sets both parent links and the
   class string. `wire_rect_constructor` in `vm/host/dom_rect.rs` is a third.
 - The other sites repeat the property definitions inline.
-- No interface object has an own `length`: `create_native_function_keyed` in `vm/shape_ops.rs` defines only `name`.
+- 13 interface objects have an own `length` and 117 have none (D1). `create_native_function_keyed` in
+  `vm/shape_ops.rs` takes one, and most callers pass none.
 - A prototype is kept in a field of `VmInner`, named by hand in three more places: the struct, its initial value in
   `vm/init.rs`, and the `proto_roots` list in `vm/gc/collect.rs`.
 - Realms and spec levels are `if` blocks around calls in `register_globals` (`vm/globals.rs`). The Web Storage family
@@ -184,18 +191,28 @@ git grep -nP '\b(create_constructable_function|create_constructor_only_function|
   -- crates/script/elidex-js/src/vm | /usr/bin/grep -vE '/tests?(_|/|\.)|:\s*//|\bfn '
 ```
 
+This is the command for the base of the plan. Since then `create_illegal_interface` (`vm/shape_ops.rs`) and
+`create_constructor_only_function_with_arity` make such functions too, and `wire_constructor_global`
+(`vm/globals_install.rs`) links them. PR 2 searches for these three as well.
+
 Take the interface name at each hit, leave out the helpers' own bodies and the ECMA-262 names (`Promise`, `Error`,
 `Object`, `ArrayBuffer`, `Date`, `RegExp`, the typed arrays, the collections and the rest). The result is
-**124 interfaces in 63 files** (the census at `d06a89358` plus `SVGSVGElement` in `host/foreign_elements.rs`). By wiring: 43 inline, 17 calling `install_ctor` directly,
-54 through its thin wrappers, 8 through `css_interface`, 2 through `wire_rect_constructor`.
+**124 interfaces in 63 files** (the census at `d06a89358` plus `SVGSVGElement` in `host/foreign_elements.rs`). By wiring:
+43 inline, 17 calling `install_ctor` directly, 54 through its thin wrappers, 8 through `css_interface`, 2 through
+`wire_rect_constructor`.
 
-Control: the test `vm/tests/tests_global_object_record.rs` lists every global name per realm. Its interface names and
-the 119 interfaces of the census that sit on the global object are the same set. The other five are on
-`WebAssembly`. The names only that test has are `CSS`, `console`, `WebAssembly` (namespaces) and `NodeFilter` (a
+**On `a30be9f5e` there are 130 interfaces**: these 124, `DOMStringList` (#1471), and the five that the DOM lane has
+published. The number comes from the record of PR 1: the names in `vm/tests/tests_interface_object_record/*.facts.txt`
+whose shape is `ConstructorOnly` or `IllegalConstructor` are the rows of §4.2, no name more and none less (verified
+2026-12-30). PR 2 takes its list from the record in the same way on the day it is cut.
+
+Control for the 124: the test `vm/tests/tests_global_object_record.rs` lists every global name per realm. Its
+interface names and the 119 interfaces of the census that sit on the global object are the same set. The other five
+are on `WebAssembly`. The names only that test has are `CSS`, `console`, `WebAssembly` (namespaces) and `NodeFilter` (a
 callback interface).
 
-Realms today: a Window has 120 of them, a dedicated worker 90, a service worker 94. The IDL columns below agree with
-the IDL in all 124 rows. The script in Appendix A checks this. It reads every IDL file that webref has, so an
+Realms on `a30be9f5e`: a Window has 126 of them, a dedicated worker 92, a service worker 96. The IDL columns below agree
+with the IDL in all 130 rows. The script in Appendix A checks this. It reads every IDL file that webref has, so an
 interface that one spec only extends is found in the spec that defines it.
 
 Not in the property, and outside:
@@ -233,9 +250,15 @@ Not in the property, and outside:
 | CSSStyleRule | `host/cssom_sheet/grouping.rs` | CSSGroupingRule | Window | 0, no constructor | W |
 | CSSSupportsRule | `host/cssom_sheet/grouping.rs` | CSSConditionRule | Window | 0, no constructor | W |
 | MediaList | `host/cssom_sheet/media.rs` | none | Window | 0, no constructor | W |
+| DocumentFragment | `host/document_fragment_proto.rs` | Node | Window | 0 | W |
+| ShadowRoot | `host/shadow_root_proto.rs` | DocumentFragment | Window | 0, no constructor | W |
+| EventTarget | `host/event_target.rs` | none | * | 0 | W D S |
+| Node | `host/node_proto.rs` | EventTarget | Window | 0, no constructor | W |
+| Element | `host/element_proto.rs`; the function in `globals.rs` | Node | Window | 0, no constructor | W |
 | HTMLElement | `host/custom_elements/html_element.rs` | Element | Window | 0 | W |
 | CustomElementRegistry | `host/custom_elements/mod.rs` | none | Window | 0 | W |
 | DOMException | `host/dom_exception.rs` | none | * | 0 | W D S |
+| DOMStringList | `host/dom_string_list.rs` | none | (Window,Worker) | 0, no constructor | W D S |
 | DOMParser | `host/dom_parser.rs` | none | Window | 0 | W |
 | XMLSerializer | `host/dom_parser.rs` | none | Window | 0 | W |
 | DOMRect | `host/dom_rect.rs` | DOMRectReadOnly | (Window,Worker) | 0 | W D S |
@@ -351,45 +374,51 @@ exceptions. `CustomElementRegistry` and `IDBVersionChangeEvent` have constructor
 
 | # | Difference | Which | Changed by |
 |---|---|---|---|
-| D1 | The function has no own `length`. | all 124 | B1, PR 4 |
-| D2 | The prototype has no class string. | all but the 8 CSSOM ones, `DOMException` and `IDBRecord` (114) | B2, PR 4 |
-| D3 | The function's parent is %Function.prototype% though the parent interface is there. | 34: the `Event` descendants (31), `File`, `IDBOpenDBRequest`, `IDBCursorWithValue` | B3, PR 4 |
+| D1 | The function has no own `length`. | 117: all but the five of the DOM lane, `HTMLElement`, `MathMLElement` and the six SVG ones | B1, PR 4 |
+| D2 | The prototype has no class string. | 120: all but the 8 CSSOM ones, `DOMException` and `IDBRecord` | B2, PR 4 |
+| D3 | The function's parent is %Function.prototype% though the parent interface is there. | 48: the `Event` descendants (31), `File`, `IDBOpenDBRequest`, `IDBCursorWithValue`, and the 14 children of `EventTarget` other than `Node` | B3, PR 4 |
 | D4 | The prototype's parent is %Object.prototype% instead of `EventTarget.prototype`. | `ServiceWorker`, `ServiceWorkerRegistration`, `ServiceWorkerContainer` | B4, PR 4 |
 | D5 | Constants are configurable. | `Range`, `WheelEvent`, `NodeFilter` | B5, PR 5 |
 | D6 | Constants are not enumerable. | `WebSocket`, `EventSource`, `FileReader` | B5, PR 5 |
-| D7 | Constants are missing. | `Event` (4), `KeyboardEvent` (4), `DOMException` (25), 10 of the 13 of `CSSRule`, and on the unpublished `Node.prototype` all 18 (§4.5) | B6, PR 5 |
+| D7 | Constants are missing. | `Event` (4), `KeyboardEvent` (4), `DOMException` (25), 10 of the 13 of `CSSRule` (§4.5) | B6, PR 5 |
 | D8 | The prototype's `constructor` is { ¬W, ¬E, ¬C }. | the five `WebAssembly` interfaces | B7, PR 4 |
 | D9 | `NodeFilter` is an ordinary object, not a function. | `NodeFilter` | B8, PR 5 |
-| D10 | An interface with no constructor operation is not a constructor for IsConstructor. | every "no constructor" row | B9, PR 7 |
+| D10 | An interface with no constructor operation is not a constructor for IsConstructor. | none any more | B9, PR 7 (landed) |
 | D11 | A Window-only interface is there in workers. | 34, and `NodeFilter` | B10, PR 6 |
 | D12 | An interface exposed in workers is missing there. | `Worker` (dedicated worker), the three of D4 (both) | none, §5.5 |
-| D13 | The parent does not exist in the VM or is not published. | 19, §5.4 | none here |
+| D13 | The parent does not exist in the VM. | `Range`, `StaticRange` (§5.4) | none here |
+| D14 | The function and the prototype inherit from the parent's parent, `CSSRule`, though `CSSGroupingRule` is there. | `CSSStyleRule` (§5.4) | none here |
 
 PRs 2 and 3 change none of them: the installer writes only what the sites write today. For D1 to D3, D5 to D7 and D9
 that is nothing. The few sites that already write a class string, a function parent or a constant keep doing so in
 their hooks (a hook that sets the parent of its function takes the parent's function from the table), until PR 4 or PR
-5 writes it for all rows and deletes it there. D4 and D8 are different: there the installer itself must write
-something else for some rows than the row says. Those rows carry `Open::Interim` (§5.1) until PR 4.
+5 writes it for all rows and deletes it there. The own `length` of the 13 functions that have one is the exception: the
+installer writes it from PR 2 on (§5.1). D4 and D8 are different: there the installer itself must write
+something else for some rows than the row says. Those rows carry `Open::Interim` (§5.1) until PR 4. D14 is written
+as `ParentUnlinked`, because PR 4 does not end it.
 
 The three interfaces of D4 already count as event targets in `ObjectKind::is_non_node_event_target`, so only the
 prototype link is missing for `addEventListener` to work on them.
 
 ### §4.4 Prototypes without an interface object
 
-The VM also has prototypes for interfaces it does not publish: `EventTarget`, `Node`, `CharacterData`, `Text`,
-`CDATASection`, `DocumentType`, `Element`, `Document`, `DocumentFragment`, `ShadowRoot`, `Attr`, `NamedNodeMap`,
-`HTMLCollection`, `NodeList`, `HTMLOptionsCollection`, `HTMLFormControlsCollection`, `DOMTokenList`, `DOMStringMap`,
+The VM also has prototypes for interfaces it does not publish: `CharacterData`, `Text`, `CDATASection`,
+`DocumentType`, `Document`, `Attr`, `NamedNodeMap`,
+`HTMLCollection`, `NodeList`, `HTMLOptionsCollection`, `DOMTokenList`, `DOMStringMap`,
 `ValidityState`, `CSSStyleSheet`, `StyleSheetList`, `CSSStyleDeclaration`, `Window`, the two worker scope prototypes,
-and 55 `HTML*Element` prototypes. `vm/mod.rs` has 229 fields named `*_prototype`, and 194 of them belong to Web IDL
-interfaces (verified 2026-12-26: `grep -cE '_prototype: ' vm/mod.rs`, less the 29 of ECMA-262, the three of the pair
-iterators and the three of the `WebAssembly` error classes). Of these prototypes only `Text` and `CDATASection` have
+and 55 `HTML*Element` prototypes. `vm/mod.rs` has 225 fields named `*_prototype`, and 195 of them belong to Web IDL
+interfaces (verified 2026-12-30: `grep -cE '_prototype: ' vm/mod.rs`, less the 27 of ECMA-262 and the three of the pair
+iterators). One of the 195 is never filled: `html_form_controls_collection_prototype` is reserved, and
+`form.elements` has `HTMLCollection.prototype`. PR 1's record says "not made" for it in every realm. So its row is
+`Absent` in a Window with `#11-tags-radionodelist`, and the walk of `nearest_prototype` ends where it ends today. Of
+these prototypes only `Text` and `CDATASection` have
 a class string. That of `CSSStyleDeclaration` is made on first use and not when the VM is created (§5.3).
 
-By the IDL (Appendix A) all of them are `Exposed=Window` except `EventTarget` (`*`) and the worker scopes. The parents
+By the IDL (Appendix A) all of them are `Exposed=Window` except the worker scopes. The parents
 in the VM are those of the IDL, with these exceptions:
 
-- `Attr` inherits from `Node`. In the VM its prototype inherits from %Object.prototype%, because an `Attr` is not an
-  entity there. `#11-dom-api-attr-entity-model-unification` changes that.
+- `Attr` inherits from `Node`. In a Window its prototype does so since #1613. In a worker, where the IDL does not expose
+  `Attr`, the prototype that is there inherits from %Object.prototype%.
 - `CSSStyleSheet` inherits from `StyleSheet`, which the VM does not have.
 - The IDL has `WorkerGlobalScope` and two interfaces that inherit from it, `DedicatedWorkerGlobalScope`
   (`Exposed=DedicatedWorker`) and `ServiceWorkerGlobalScope` (`Exposed=ServiceWorker`, `[SecureContext]`). The VM has
@@ -405,9 +434,8 @@ Who publishes each of them (an unpublished row names this slot, §5.1):
 
 | Prototypes | Slot |
 |---|---|
-| `EventTarget` | `#11-eventtarget-constructor` |
-| `Node`, `CharacterData`, `Text`, `CDATASection`, `Element`, `Document`, the `HTML*Element` ones | `#11-dom-interface-objects-exposure` |
-| `DocumentType`, `DocumentFragment`, `ShadowRoot`, `Attr`, `NamedNodeMap`, `HTMLCollection`, `NodeList`, `HTMLOptionsCollection`, `HTMLFormControlsCollection`, `DOMTokenList`, `DOMStringMap`, `ValidityState`, `Window`, the two worker scopes | `#11-dom-interface-objects-exposure`, widened to them (proposed, §7) |
+| `CharacterData`, `Text`, `CDATASection`, `Document`, the `HTML*Element` ones | `#11-dom-interface-objects-exposure` |
+| `DocumentType`, `Attr`, `NamedNodeMap`, `HTMLCollection`, `NodeList`, `HTMLOptionsCollection`, `DOMTokenList`, `DOMStringMap`, `ValidityState`, `Window`, the two worker scopes | `#11-dom-interface-objects-exposure`, widened to them (proposed, §7) |
 | `CSSStyleSheet`, `StyleSheetList` | `#11-cssom-stylesheet-interface-missing` |
 | `CSSStyleDeclaration` | `#11-cssstyleproperties-interface` |
 
@@ -428,17 +456,21 @@ VM has carries the right value.
 | `WebSocket` | `CONNECTING` 0, `OPEN` 1, `CLOSING` 2, `CLOSED` 3 | all |
 | `EventSource` | `CONNECTING` 0, `OPEN` 1, `CLOSED` 2 | all |
 | `FileReader` | `EMPTY` 0, `LOADING` 1, `DONE` 2 | all |
-| `Node` (unpublished) | `ELEMENT_NODE` 1, `ATTRIBUTE_NODE` 2, `TEXT_NODE` 3, `CDATA_SECTION_NODE` 4, `ENTITY_REFERENCE_NODE` 5, `ENTITY_NODE` 6, `PROCESSING_INSTRUCTION_NODE` 7, `COMMENT_NODE` 8, `DOCUMENT_NODE` 9, `DOCUMENT_TYPE_NODE` 10, `DOCUMENT_FRAGMENT_NODE` 11, `NOTATION_NODE` 12, `DOCUMENT_POSITION_DISCONNECTED` 0x01, `DOCUMENT_POSITION_PRECEDING` 0x02, `DOCUMENT_POSITION_FOLLOWING` 0x04, `DOCUMENT_POSITION_CONTAINS` 0x08, `DOCUMENT_POSITION_CONTAINED_BY` 0x10, `DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC` 0x20 | none |
+| `Node` | `ELEMENT_NODE` 1, `ATTRIBUTE_NODE` 2, `TEXT_NODE` 3, `CDATA_SECTION_NODE` 4, `ENTITY_REFERENCE_NODE` 5, `ENTITY_NODE` 6, `PROCESSING_INSTRUCTION_NODE` 7, `COMMENT_NODE` 8, `DOCUMENT_NODE` 9, `DOCUMENT_TYPE_NODE` 10, `DOCUMENT_FRAGMENT_NODE` 11, `NOTATION_NODE` 12, `DOCUMENT_POSITION_DISCONNECTED` 0x01, `DOCUMENT_POSITION_PRECEDING` 0x02, `DOCUMENT_POSITION_FOLLOWING` 0x04, `DOCUMENT_POSITION_CONTAINS` 0x08, `DOCUMENT_POSITION_CONTAINED_BY` 0x10, `DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC` 0x20 | all, on both objects (#1624) |
 
 A row takes its constants from the crate that owns the values, and writes a number itself only where no other crate
-owns it (PR 5):
+owns it (PR 5). `Node` has its constants already: the PR that published it put them in `install_node_constants`
+(`vm/host/node_proto.rs`), which sets both objects from one list, in a Window only. In PR 2 the hook of `Node` calls
+that function where `InterfacePair` has a function, so not in a worker. PR 5 takes the list into the row and deletes
+the function, and no constant of `Node` changes in any realm, because the constants of a row go only where the
+interface object is (§5.1):
 
 | Constants | Owner today | The row |
 |---|---|---|
 | `NodeFilter` | `elidex-dom-api`, `traversal/filter.rs`. `vm/host/node_filter_namespace.rs` holds a second copy. | imports them; the copy goes |
 | `Range` | `elidex_dom_api::range` | imports them, as the site does today |
 | `Node`, document positions | `elidex-ecs`, `dom/equality.rs` | imports them |
-| `Node`, node types | `NodeKind::node_type` in `elidex-ecs`, for the nine kinds it has | reads that function, which becomes `const`; writes the three that no kind has (5, 6, 12) |
+| `Node`, node types | `NodeKind::node_type` in `elidex-ecs`, for the nine kinds it has | reads that function, which becomes `const`; writes the three that no kind has (5, 6, 12), as `install_node_constants` does today |
 | `Event` | `elidex_plugin::EventPhase` | converts the four variants |
 | `CSSRule` | `elidex_css::RuleKind`, for three | converts those three; writes the other ten |
 | `WebSocket`, `EventSource` | `elidex-api-ws`: `WS_READYSTATE_CONSTANTS`, `SSE_READYSTATE_CONSTANTS` | imports them |
@@ -495,8 +527,11 @@ enum LevelSource { Modern, WebApi(fn() -> WebApiSpecLevel), Dom(fn() -> DomSpecL
   would use it.
 - An interface that the VM does not have at all still gets a row when it becomes a variant, as the parent of a row or
   through another plan. Its row is `Absent` in every realm where the IDL exposes it, with the slot that brings the
-  interface. From PR 2 these are `NodeRange` and `AbstractRange`. The interfaces of the navigator family and the
-  records that observers hand out, which S2a-2 names, are such rows too.
+  interface. From PR 2 these are `NodeRange` and `AbstractRange`, and the 13 variants on main that have neither a
+  function nor a prototype in the VM: `History`, `IntersectionObserverEntry`, `Location`, `MimeTypeArray`,
+  `MutationRecord`, `Navigator`, `Performance`, `PluginArray`, `ResizeObserverEntry`, `ResizeObserverSize`,
+  `TextMetrics`, `WorkerLocation`, `WorkerNavigator` (verified 2026-12-30 against PR 1's record). The plan of PR 2 finds
+  the slot of each.
 - Every variant that is in the enum on the day PR 2 lands gets its true row in PR 2: `Unpublished` if the VM has the
   prototype, `Absent` if it has not. The old site that makes such a prototype goes in the same PR. After that, the PR
   that adds a variant writes its row.
@@ -522,9 +557,12 @@ enum LevelSource { Modern, WebApi(fn() -> WebApiSpecLevel), Dom(fn() -> DomSpecL
 | `PrototypeStays { realms, slot }` | The IDL does not expose it in these realms, and only the prototype exists there. |
 | `SecureContextNotGated { slot }` | The IDL says `[SecureContext]`, and the interface is installed in every context. |
 | `ConstructorRefused { slot }` | The IDL has a constructor operation and the VM refuses it. |
-| `ParentUnlinked { slot }` | The parent has a prototype, and this prototype does not inherit from it (`Attr` only). |
+| `ParentUnlinked { realms, instead, slot }` | The parent has a prototype in these realms, and this pair does not inherit from it. `instead` names the interface it inherits from, or none for %Object.prototype% (`CSSStyleRule`; `Attr` in workers; §5.4). |
 | `PrototypeShape { missing, slot }` | The prototype is an ordinary object, and the spec asks for more: a named properties object as its parent, an immutable prototype, or `@@unscopables` (§5.4). |
 | `Interim { what }` | The installer writes what the site writes today and not what the row says: the prototype's parent (D4) or the attributes of `constructor` (D8). It names no slot, because PR 4 removes the entries and the kind. |
+
+`ParentUnlinked` is only for a link that is missing on main today. A new row does not get it: the entry would change
+the lists of §5.4, and test 4 of §9 turns red.
 
 What a realm gets is computed from the row, and a site does not decide it. The gate of `level` comes first. If it does
 not admit, there is nothing. After it:
@@ -538,12 +576,18 @@ not admit, there is nothing. After it:
 | no | `Overexposed` | the pair and the binding |
 | no | `PrototypeStays` | the prototype alone |
 
-A prototype alone has its parent, its members, its constants and its class string. It has no `constructor`. The
-function in `InterfacePair` is an `Option`, so a member hook adds static members only where there is a function.
+A prototype alone has its parent, its members and its class string. It has no `constructor` and no constants. That is
+VM-defined: Web IDL has no prototype without its interface object here. It is what `Node.prototype` in a worker is
+today, and no row of §4.4 has constants. The function in `InterfacePair` is an `Option`, so a member hook adds static members
+only where there is a function. In PRs 2 to 4, while hooks still write constants, a hook writes them under the same
+condition.
 
-A part of the declaration comes with the PR that first uses it: `length` with PR 4, `constants` with PR 5, and `Made`,
-`Open::ParentUnlinked` and `LevelSource::Dom` with the first row that needs them. `LevelSource::WebApi` is under the
-`cfg` of its two rows. So no variant is unused in any build. What else `-D warnings` calls unused (a field of `Open`
+A part of the declaration comes with the PR that first uses it: `constants` with PR 5, and `Made` and
+`LevelSource::Dom` with the first row that needs them. `length` comes in two steps. In PR 2 it is an `Option<u8>` in all
+three variants, `Some` for the 13 functions that have one today (D1), and phase 1 writes it before `name`. A hook could
+only write it after `name`, and ECMA-262 §10.3.4 has it before (steps 12–13), as these 13 have it today (PR 1's record
+of the order). PR 4 fills in the rest and takes the `Option` away. `LevelSource::WebApi` is under the `cfg` of its two
+rows. So no variant is unused in any build. What else `-D warnings` calls unused (a field of `Open`
 that only tests read, a table read without a caller in PR 2) the plan of PR 2 settles when it compiles. Two parts are
 there only for a time: `fills` in PR 2 (§5.2), and `Open::Interim` in PRs 2 and 3.
 
@@ -563,9 +607,11 @@ For a row that gets the prototype alone it makes no function. The parents:
 
 - The prototype of `DOMException` inherits from %Error.prototype% (Web IDL §3.7.3 step 4). Every other prototype
   inherits from what `nearest_prototype` gives for the IDL parent, or from %Object.prototype% if there is no parent.
-  Rows with `ParentUnlinked` or `Interim` keep the parent of today (§5.1).
+  Rows with `ParentUnlinked` take the one it names, and rows with `Interim` keep the parent of today (§5.1).
 - The function inherits from the function of the IDL parent if this realm has one, and else from
-  %Function.prototype%. There is no walk and no stand-in (§5.4).
+  %Function.prototype%. With `ParentUnlinked` it is the function of the interface that the entry names, or
+  %Function.prototype% if it names none. There is no walk
+  and no stand-in (§5.4).
 
 **The one function that follows parents** is `nearest_prototype(&mut self, start: PlatformInterface) -> ObjectId`
 (NEW). It begins at `start` itself and goes from parent to parent up to the first interface that has a prototype in
@@ -579,8 +625,8 @@ reason for a missing prototype is right is for tests 1 and 4 to check and not fo
 
 **Phase 2** walks the table again. For each pair it writes the constants on the function, calls `members`
 (attributes and operations on the prototype, static members on the function), then writes the constants on the
-prototype, then `constructor`, then the binding on the global object (Web IDL §3.8) or the namespace (Web IDL
-§3.13.1 step 5). So constants come before static members on the function (Web IDL §3.7.1 steps 13–15), and
+prototype if there is a function, then `constructor`, then the binding on the global object (Web IDL §3.8) or the
+namespace (Web IDL §3.13.1 step 5). So constants come before static members on the function (Web IDL §3.7.1 steps 13–15), and
 `constructor` comes last on the prototype (§3.7.3 steps 12–14). No interface here has both constants and static
 members, so script cannot see the first today. The constants go through `define_constants` (NEW), the only writer of
 Web IDL constants.
@@ -590,8 +636,8 @@ functions too. In PR 2 the rest of the VM still reads the prototypes from the fi
 also has `fills`, a function that copies its pair into the old fields of its interface, and whoever stores a prototype
 in the table calls it: phase 1, or `nearest_prototype` for a row made on first use. The table is the original and the
 fields are the copy. PR 3 moves the readers and deletes `fills` with the fields. If a hook of PR 2 reads a prototype
-that has no row yet, that prototype gets its row in PR 2, as the three parents of §5.4 do. There is no second install
-point. So the hidden call order of §1 is gone for every row.
+that has no row yet, that prototype gets its row in PR 2. There is no second install point. So the hidden call order
+of §1 is gone for every row.
 
 Three sites today write members of another interface, or outside their own site: `getReader` is written from the
 site of `ReadableStreamDefaultReader`, three attributes from that of `SVGAnimatedString`, and the body mixin of
@@ -635,7 +681,7 @@ refuses a direct index. PR 3 rewrites the about 500 uses of the fields to these 
 whatever follows the read today (`.expect`, `.or`, a test for `None`) stays as it is, and no use gets a new abort. An
 entry is empty where the field is `None` today: a row that the gate or the realm leaves out, and a row under `cfg`.
 
-The 194 fields go away, and so do their rows in `vm/init.rs` and `vm/gc/collect.rs`.
+The 195 fields go away, and so do their rows in `vm/init.rs` and `vm/gc/collect.rs`.
 `VmInner::html_element_constructor` goes with them: it is the function of the `HTMLElement` row, and its readers
 take it from the table. One loop marks the table. Then publishing an interface needs no edit outside its declaration
 and the list.
@@ -691,26 +737,38 @@ that plan, "Multi-realm `Vm` rollout", names this section.
 
 ### §5.4 Parents that are not there yet
 
-Three parents have a prototype and no function: `EventTarget`, `Node`, `Element`. PR 2 adds their rows, with
-`Unpublished`, because rows of PR 2 inherit from them. A child of such a parent gets the right prototype parent. Its
-function stays on %Function.prototype%, as today, because there is no function to inherit from. No stand-in is made.
-The installer computes this from the parent's row, so when the owner removes `Unpublished` from `EventTarget`, all its
-children are linked in the same PR.
+**The three parents that were missing are there.** `EventTarget`, `Node` and `Element` have an interface object since
+#1600, #1624 and #1626, so their rows in PR 2 are ordinary rows with no `Unpublished`, and so are those of
+`DocumentFragment` and `ShadowRoot`. What these five have today, PR 2 keeps:
 
-`NodeRange` and its parent `AbstractRange` are not in the VM. Their rows are `Absent`, so `Range` and `StaticRange`
-get %Object.prototype% and %Function.prototype%, as today.
+- The function parents: `Node` → `EventTarget`; `Element` and `DocumentFragment` → `Node`; `ShadowRoot` →
+  `DocumentFragment`; `HTMLElement`, `SVGElement` and `MathMLElement` → `Element`.
+- Their own `length`, 0, and that of `HTMLElement`, `MathMLElement` and the six SVG interfaces.
+- The constants of `Node` on both objects, and their place among the keys.
 
-Among the 124 interfaces these 19 have a function that does not inherit from the function of the IDL parent:
+The other 14 children of `EventTarget` still have a function that inherits from %Function.prototype%: `AbortSignal`,
+`EventSource`, `FileReader`, `IDBDatabase`, `IDBRequest`, `IDBTransaction`, `MediaQueryList`, `OffscreenCanvas`,
+`ServiceWorker`, `ServiceWorkerContainer`, `ServiceWorkerRegistration`, `VisualViewport`, `WebSocket` and `Worker`. That
+is D3, and PR 4 links them with the rest. The test `event_target_child_function_parent_before_installer`
+(`vm/tests/tests_platform_object_census/event_target.rs`) fixes the value of today for one of them, and PR 4 rewrites it
+to the value of the spec.
 
-| Missing parent | Interfaces | Closed by |
-|---|---|---|
-| `EventTarget` | `AbortSignal`, `EventSource`, `FileReader`, `IDBDatabase`, `IDBRequest`, `IDBTransaction`, `MediaQueryList`, `OffscreenCanvas`, `ServiceWorker`, `ServiceWorkerContainer`, `ServiceWorkerRegistration`, `VisualViewport`, `WebSocket`, `Worker` (14) | `#11-eventtarget-constructor` (DOM) |
-| `Element` | `HTMLElement`, `MathMLElement`, `SVGElement` (3) | `#11-dom-interface-objects-exposure` |
-| `NodeRange` | `Range`, `StaticRange` (2) | `#11-range-interface-prototype-chain` (L3) |
+**Two parents are not in the VM**: `NodeRange` and its parent `AbstractRange`. Their rows are `Absent`, so `Range` and
+`StaticRange` get %Object.prototype% and %Function.prototype%, as today. The installer computes this from the parent's
+row, so the two are linked in the PR that removes `Absent` (`#11-range-interface-prototype-chain`, L3). No stand-in is
+made.
 
-**The edge that the ruling asks for**: "every user has its right parent" is not closed by this plan. It closes when
-`EventTarget`, `Element` and `NodeRange` are there. A test computes this set from the table and compares it with
-these 19 names, so nobody can add to it or close part of it unseen.
+**One parent is there and not linked.** By the IDL `CSSStyleRule` inherits from `CSSGroupingRule` (CSSOM §6.4.3). In
+the VM its function and its prototype inherit from those of `CSSRule`. The census of 2026-12-26 did not see this. The link
+alone would be wrong: the three members of `CSSGroupingRule` refuse a style rule (`group` in
+`vm/host/cssom_sheet/grouping.rs`), so `rule.cssRules` would change from `undefined` to a TypeError for every style
+rule. The link belongs with members that work on a style rule. So the row carries
+`ParentUnlinked { realms: Window, instead: CSSRule }` with `#11-css-nesting-missing` (L1, §7). The PR of that slot that
+makes the members work on a style rule links the parent and removes the entry.
+
+**The edge that the ruling asks for**: "every user has its right parent" is not closed by this plan. After PR 4 it is
+open for three interfaces: `Range`, `StaticRange` and `CSSStyleRule`. A test computes this set from the rows that
+have an interface object, and compares it with these three names, so nobody can add to it or close part of it unseen.
 
 PR 3 adds the rows of the other unpublished prototypes. Some of them, and some rows of PR 2, have a prototype that
 is not the one the spec describes. Each such row is in the list of the same test, with the slot that closes it:
@@ -720,7 +778,8 @@ is not the one the spec describes. Each such row is in the list of the same test
 | `Range`, `StaticRange` | the prototype inherits from %Object.prototype% | computed: `NodeRange` is `Absent` | `#11-range-interface-prototype-chain` (L3) |
 | `CSSStyleSheet` | the same | computed: `StyleSheet` is `Absent` | `#11-cssom-stylesheet-interface-missing` (L3) |
 | `DedicatedWorkerGlobalScope`, `ServiceWorkerGlobalScope` | the prototype inherits from `EventTarget.prototype` and has the members of `WorkerGlobalScope` | computed: `WorkerGlobalScope` is `Absent` | `#11-webidl-global-interface-members-own` (L3) |
-| `Attr` | the prototype inherits from %Object.prototype% though `Node.prototype` exists | `ParentUnlinked` | `#11-dom-api-attr-entity-model-unification` |
+| `CSSStyleRule` | the prototype inherits from `CSSRule.prototype` | `ParentUnlinked` | `#11-css-nesting-missing` (L1) |
+| `Attr`, in workers only | the prototype inherits from %Object.prototype% though `Node.prototype` exists | `ParentUnlinked`, beside `PrototypeStays` | `#11-worker-scope-exposes-window-only-interfaces` |
 | `Window` | no named properties object between it and `EventTarget.prototype` (Web IDL §3.7.3 step 2, §3.7.4) | `PrototypeShape` | `#11-window-named-properties-object` (NEW) |
 | `Window`, the two worker scopes, `EventTarget` | not an immutable prototype exotic object (§3.7.3 step 9) | `PrototypeShape` | `#11-webidl-prototype-unscopables-and-immutable` (NEW) |
 | `Element`, `Document`, `DocumentFragment`, `CharacterData`, `DocumentType` | no `@@unscopables` (§3.7.3 step 11) | `PrototypeShape` | the same |
@@ -743,8 +802,9 @@ internal document, and wrappers of that document may still need it. Both entries
 prototype. From then on these rows get nothing in a worker. The slot's date, 2027-02-28, is when it is looked at
 again and not when that PR lands.
 
-Some `Exposed=Window` prototypes are alone in a worker today: that of `HTMLElement`, and those of §4.4 that
-`register_globals` makes outside a branch by scope (`Node`, `Element` and most others). Their rows carry
+Some `Exposed=Window` prototypes are alone in a worker today: those of `Node`, `Element`, `DocumentFragment`,
+`ShadowRoot` and `HTMLElement`, and those of §4.4 that `register_globals` makes outside a branch by scope (most of
+them). Their rows carry
 `PrototypeStays { workers }` from the PR that adds the row, with the same slot and the same end. So §2's R × O has
 these exceptions and no others, and each is an entry that test 4 of §9 lists. I × G has none: the two gated
 interfaces are not in workers.
@@ -762,10 +822,16 @@ holds the exposure from PR 2 on, so the `if` go before PR 6:
 | `register_media_query_list_global` | PR 2 | |
 | `register_screen_global`, `register_visual_viewport_global` | PR 2 | |
 | `register_dom_parser_global`, `register_xml_serializer_global` | PR 2 | |
-| `register_custom_element_registry_global`, `register_html_element_constructor`, `register_foreign_element_prototypes` | PR 2 | the object `customElements` goes to the Window arm of the `match` |
+| the function of `Element`, `register_custom_element_registry_global`, `register_html_element_constructor`, `register_foreign_element_prototypes` | PR 2 | the object `customElements` goes to the Window arm of the `match` |
 | `register_service_worker_globals` (`is_service_worker`) | PR 2 | the object `clients` goes to the service worker arm of the `match` |
 | `register_cssom_sheet_prototypes` | PR 3 | PR 2 takes its interfaces, and PR 3 the prototypes of `CSSStyleSheet` and `StyleSheetList` |
 | the `match` | stays | PR 2 takes `Worker` and the three service worker interfaces out of it, and PR 3 the prototypes of `Document`, `Window` and the worker scopes |
+
+Three sites have such a branch in their own file: `Node` (`host/node_proto.rs`), `DocumentFragment`
+(`host/document_fragment_proto.rs`) and `ShadowRoot` (`host/shadow_root_proto.rs`). PR 2 deletes these with the sites.
+Two more files branch by scope while they build a prototype. `host/attr_proto.rs` chooses the parent of `Attr`; PR 3
+deletes that branch, and `ParentUnlinked` says it. `host/element_proto.rs` installs `insertAdjacentHTML` and
+`hasAttributes` in a Window only; that is a member and not an interface, so the branch stays in the hook.
 
 The `match` that stays installs no interface. It links the global object to its prototype and makes the objects that
 exist once per global (`navigator`, `location`, `history`, `performance` and the like), with the data of each kind of
@@ -773,7 +839,7 @@ global. No interface is declared exposed or not exposed there, so it is no secon
 stays (PM 3672). PR 6 checks that no other branch by scope is left in `vm/globals.rs`.
 
 **Spec level of the unpublished rows.** PR 3 gives them all `Modern`, which is today's behaviour: the prototypes of
-`HTMLCollection`, `NodeList` and the two collections that inherit from `HTMLCollection` exist in every mode, and
+`HTMLCollection`, `NodeList` and `HTMLOptionsCollection` exist in every mode, and
 `alloc_collection` relies on that. Whether such an interface is legacy is decided when it is published, with
 `#11-dom-interface-objects-exposure`.
 
@@ -803,8 +869,8 @@ no longer fails at the IsConstructor step. This does not depend on the installer
 ### §5.7 The other users of the identity
 
 Three plans share `PlatformInterface` (PM 3696). A PR that adds a variant writes the answer of every user that is on
-main by then: the row of this plan, the `match` of the brand check, and `platform_body` of S2a-2. What each of the other two
-keeps and what this plan gives it:
+main by then: the row of this plan, the `match` of the brand check, and `platform_body` of S2a-2. What each of the
+other two keeps and what this plan gives it:
 
 - **L3's brand check** (`docs/plans/2026-11-vm-host-receiver-brand-check.md` on the branch
   `vm-host-brand-check-plan`). Its `Installer` installs members with their brand, and it is what a `members` hook
@@ -828,6 +894,9 @@ keeps and what this plan gives it:
 - **P0** of the same plan gives prototypes a constructor of their own, `alloc_prototype_object` (NEW). For an
   interface prototype object its callers are phase 1, `alloc_scope_prototype` and `nearest_prototype`, and no hook.
   The second of these allocates without a parent (§5.2), so the form that is agreed takes an optional parent.
+- **The namespace program** (CS lane, PM 4530) does not add a variant. It fixes the interface of an element whose
+  namespace is null or any other URI: `Element`. When PR 3 moves the choice of a wrapper's prototype to the pair table,
+  the code of that program reads the same table through `nearest_prototype`, and keeps no choice of its own.
 
 ## §6. PRs
 
@@ -842,16 +911,17 @@ entries in the list of test 4, and its question to the code (a worker and `ensur
 | PR | Content | Behaviour | Files of other lanes |
 |---|---|---|---|
 | 1 | A test that records, for each realm, every interface object and prototype on the global object and `WebAssembly`, and the prototypes of §4.4: own keys with attributes, both parents, `length`, class string, constants. It records the order of the own keys too, and the order in which the globals are defined, apart from the rest ("The record" below). | none | none |
-| 2 | The mechanism, the enum of §5.1 (new, or extended if another plan was first), and all 124 interfaces moved to it. The rows of the five parents that are not among them: `EventTarget`, `Node`, `Element` (`Unpublished`), `NodeRange`, `AbstractRange` (`Absent`). If another plan has added variants by then, their rows too (§5.1). The pair table and its root; `fills` keeps the old fields as a copy. `install_ctor`, its wrappers, `css_interface` and `wire_rect_constructor` are deleted. `create_illegal_constructor_function` becomes private to the installer. Seven of the eight branches by scope in `vm/globals.rs` go (§5.5). | none but the order of keys ("Key order" below) | `elidex-plugin` (the enum); DOM (`events*.rs`, `events_modern/`), CS (`headers/`, `request_response/`, `cache/`, `readable_stream/`), CI/tools (`indexeddb/`), L3 (`range_proto.rs`, `static_range_proto.rs`, `custom_elements/`, `foreign_elements.rs`, `intersection_observer.rs`), L1 (`cssom_sheet/`) |
-| 3 | The unpublished prototypes of §4.4 that have no row yet get one (how many depends on what PR 2 had to take), that of `CSSStyleDeclaration` with `OnFirstUse`, those of the two worker scopes with `BeforeInstaller`. The 194 fields, `html_element_constructor` and their hand-written roots go, and every use goes through the table's reads (§5.3). `fills` goes. The last `if` by scope in `vm/globals.rs` goes (§5.5). | none | nearly every file under `vm/host/`, one expression at a time |
+| 2 | The mechanism, the enum of §5.1 (it is on main with 21 variants; PR 2 extends it), and all 130 interfaces moved to it, the five of the DOM lane among them, with what they have (§5.4). The rows of the two parents that the VM lacks, `NodeRange` and `AbstractRange`, and of the variants on main that have nothing in the VM (`Absent`, §5.1). The pair table and its root; `fills` keeps the old fields as a copy. `install_ctor`, its wrappers, `css_interface` and `wire_rect_constructor` are deleted. `create_illegal_constructor_function` becomes private to the installer, and `create_illegal_interface` and `create_constructor_only_function_with_arity` go. Seven of the eight branches by scope in `vm/globals.rs` go (§5.5). | none but the order of keys ("Key order" below) | `elidex-plugin` (the enum); DOM (`events*.rs`, `events_modern/`), CS (`headers/`, `request_response/`, `cache/`, `readable_stream/`), CI/tools (`indexeddb/`), L3 (`range_proto.rs`, `static_range_proto.rs`, `custom_elements/`, `foreign_elements.rs`, `intersection_observer.rs`), L1 (`cssom_sheet/`) |
+| 3 | The unpublished prototypes of §4.4 that have no row yet get one (how many depends on what PR 2 had to take), that of `CSSStyleDeclaration` with `OnFirstUse`, those of the two worker scopes with `BeforeInstaller`. The 195 fields, `html_element_constructor` and their hand-written roots go, and every use goes through the table's reads (§5.3). `fills` goes. The last `if` by scope in `vm/globals.rs` goes (§5.5). | none | nearly every file under `vm/host/`, one expression at a time |
 | 4 | `length`, class strings, function parents, the service worker prototypes, `constructor` on `WebAssembly` (B1–B4, B7). `Open::Interim` and its entries go. The `constructor` of the prototypes of the three `WebAssembly` error classes, outside the installer, with a red test first (B11). | yes | none, the change is in the installer, in rows and in `vm/host/wasm/errors.rs` |
-| 5 | Constants, each from its owner (§4.5), and `NodeFilter` (B5, B6, B8) | yes | rows in DOM, CS and L3 files; `NodeKind::node_type` in `elidex-ecs` becomes `const` |
+| 5 | Constants, each from its owner (§4.5), those of `Node` taken over from `install_node_constants`, and `NodeFilter` (B5, B6, B8) | yes | rows in DOM, CS and L3 files; `NodeKind::node_type` in `elidex-ecs` becomes `const` |
 | 6 | Window-only interface objects leave workers (B10): `Overexposed` becomes `PrototypeStays` (§5.5); `NodeFilter` has no prototype and just loses the entry. No branch by scope around an interface is left in `vm/globals.rs`. | yes | none. L3 has agreed (PM 3668) and removes the prototypes with the cause. |
-| 7 | IsConstructor (B9) | yes | none |
+| 7 | IsConstructor (B9). Landed (#1582). | yes | none |
 
 **Why PR 2 is one PR.** The ruling says the sites move together and no choice stays. A move per family leaves two ways
 until the last family lands, in every lane's files. The diff is wide but each site has the same shape, and PR 1's test
-proves that nothing changed but the order of keys. One commit per family keeps it readable.
+proves that nothing changed but the order of keys. One commit per family keeps it readable. The facts files stay the
+same in every one of these commits, so no commit undoes a parent, a `length` or an attribute that a later one restores.
 
 **The record.** PR 1's test compares the VM with files in its directory, two for each realm. The objects are the global
 object, `WebAssembly`, and the interface objects and prototypes.
@@ -869,7 +939,7 @@ key cannot be added or lost in the order file alone.
 The record is scaffolding for this program. It lives from PR 1 until the program's last PR has landed, and that PR
 deletes it; tests 1 to 8 of §9 and the tests of B1 to B11 stay. While it lives, every member that any lane adds or
 changes on a prototype changes a line of the facts files. So the failure message of the test gives the one command
-that writes the files again, the driver tells the lanes when PR 1 lands, and two lanes that both changed the files
+that writes the files again, and two lanes that both changed the files
 settle the conflict by running that command.
 
 **Key order.** In PR 2, `constructor` comes after the members on every prototype (Web IDL §3.7.3 step 14), and a
@@ -885,11 +955,11 @@ when it starts. A lane that adds an interface before PR 2 uses the old helper, a
 ways after PR 2 is in §5.3.
 
 **Files over 1,000 lines.** `VmInner` has a slot of its own for this question, `#11-vm-inner-substruct-decomposition`
-(VM P4). The pair table is the cohesion seam for the prototype fields, so PR 3 takes that part of the slot: 194 fields
-leave `vm/mod.rs` (2,793 lines), with their rows in the flat lists of `vm/gc/collect.rs` (1,581) and `vm/init.rs`
-(936). What is left of `VmInner` stays with the slot. Nothing is split before PR 2: PR 2 leaves `vm/globals.rs` (984)
-smaller and adds one field, the table. `vm/well_known.rs` (1,608) is a flat name table and loses the names nobody
-reads. `vm/tests/tests_css_style_declaration.rs` (1,029) changes in one line, the read of the field. The driver
+(VM P4). The pair table is the cohesion seam for the prototype fields, so PR 3 takes that part of the slot: 195 fields
+leave `vm/mod.rs` (2,756 lines), with their rows in the flat lists of `vm/gc/collect.rs` (1,603) and `vm/init.rs`
+(976). What is left of `VmInner` stays with the slot. Nothing is split before PR 2: PR 2 leaves `vm/globals.rs` (1,000)
+smaller and adds one field, the table. `vm/well_known.rs` (1,607) is a flat name table and loses the names nobody
+reads. `vm/tests/tests_css_style_declaration.rs` (1,025) changes in one line, the read of the field. The driver
 confirms this for each PR against the tree of that day.
 
 ## §7. Slots
@@ -899,17 +969,18 @@ show yet, and "proposed" is what this plan asks for.
 
 | Slot | Owner, Re-eval-date | This plan | Why, and what to write in the ledger |
 |---|---|---|---|
-| `#11-dom-interface-objects-exposure` | VM P4, 2027-01-31 (PM 3704) | partly | The mechanism lands here. The interfaces are published by the DOM lane, each by changing its row. Proposed: it also receives the 15 prototypes of §4.4 that have no slot, and the spec level of the live collections (§5.5). |
-| `#11-eventtarget-constructor` | DOM-Codex, 2027-01-31 | untouched | The DOM lane removes `Unpublished` and adds the steps. 14 children link in that PR (§5.4). |
+| `#11-dom-interface-objects-exposure` | VM P4, 2027-01-31 (PM 3704) | partly | The mechanism lands here. `Node`, `Element`, `DocumentFragment` and `ShadowRoot` are published. From PR 2 the rest is published by changing rows. Proposed: it also receives the 12 prototypes of §4.4 that have no slot, and the spec level of the live collections (§5.5). |
+| `#11-eventtarget-constructor` | DOM-Codex, 2027-01-31 | done by #1600 | PR 2 moves it, and PR 4 links the function of its 14 children (§5.4). |
 | `#11-interface-ctor-prototype-wiring-convergence` | none | closed by PR 2 | The same defect under an older name. |
 | `#11-vm-inner-substruct-decomposition` | VM P4, 2027-01-31 | partly, by PR 3 | The prototype fields leave `VmInner` (§6). |
-| `#11-webidl-interface-object-isconstructor` | VM P4, 2027-01-15 | closed by PR 7 | §5.6 settles the reading. |
+| `#11-webidl-interface-object-isconstructor` | VM P4, 2027-01-15 | closed by PR 7 (#1582) | §5.6 settles the reading. |
 | `#11-vm-webidl-constants-configurable` | VM P4, 2026-12-26; decided 2027-01-31 (PM 3659) | closed by PR 5 | Constants become data with one writer. |
 | `#11-worker-scope-exposes-window-only-interfaces` | L3, 2026-12-26; decided 2027-02-28 (PM 3668) | partly, by PR 6 | The interface objects leave workers. The cause, a worker VM bound to an internal document, stays with L3, and with it the prototypes that stay in workers and their `PrototypeStays` entries (§5.5). |
 | `#11-secure-context-window-interface-gating` | none; proposed VM P4, 2027-03-31 | untouched | It adds the condition for every realm at once and removes the eight `SecureContextNotGated` entries (§5.5). Proposed trigger: the secure context of a Window is known before its VM is made. |
 | `#11-storage-event-mode-aware-delivery` | none, 2026-12-31 | untouched | With it, no `StorageEvent` is made where the row is gated (§2, I × G). |
-| `#11-dom-api-attr-entity-model-unification` | L3, 2026-12-26 | untouched | When an `Attr` is an entity, its row loses `ParentUnlinked` (§5.4). |
+| `#11-dom-api-attr-entity-model-unification` | L3, 2026-12-26 | untouched | No row waits for it any more: in a Window the prototype of `Attr` inherits from `Node.prototype` since #1613 (§5.4). |
 | `#11-cssom-stylesheet-interface-missing` | decided L3, 2027-03-31 (PM 3672) | untouched | `StyleSheet` loses `Absent` and becomes the parent of `CSSStyleSheet` (§5.4). Proposed: it also publishes `CSSStyleSheet` and `StyleSheetList`. |
+| `#11-css-nesting-missing` | L1, 2027-01-15 | untouched | The PR that makes `cssRules`, `insertRule` and `deleteRule` work on a style rule also links `CSSStyleRule` to `CSSGroupingRule` and removes `ParentUnlinked` (§5.4). |
 | `#11-cssstyleproperties-interface` | L3, 2027-01-31 | untouched | Proposed: it ends `OnFirstUse` of `CSSStyleDeclaration` and makes the measurement of §5.3. |
 | `#11-webidl-global-interface-members-own` | L3, 2027-03-31 | untouched | It receives `WorkerGlobalScope` (§5.4) and the members of the `[Global]` interfaces (§7.1). |
 | `#11-window-platform-object-rigor-engine-wide` | none, 2026-12-31; decided 2027-03-31 (PM 3659) | untouched | See §7.1. |
@@ -926,8 +997,8 @@ show yet, and "proposed" is what this plan asks for.
 | `#11-vm-native-error-prototypes` | VM P4 | closed by E2 of the native-error program | The functions of the three `WebAssembly` error classes inherit from %Error% (ECMA-262 §20.5.6.2). PR 4 corrects only their `constructor`. |
 | `#11-elidex-js-no-default-features-support` | VM P4, 2027-01-15 | untouched | The build without `engine` keeps its `EventTarget` prototype outside the installer (§11). |
 
-New slots. The first two are decided (PM 3659: Owner VM P4, Re-eval-date 2027-03-31), and the other two are proposed
-with the same owner and date:
+New slots. The first two are decided (PM 3659: Owner VM P4, Re-eval-date 2027-03-31), the last two are proposed with
+the same owner and date:
 
 - `#11-service-worker-interfaces-in-workers` (NEW): `ServiceWorker`, `ServiceWorkerContainer` and
   `ServiceWorkerRegistration` are `Exposed=(Window,Worker)`, and workers do not have them.
@@ -935,7 +1006,7 @@ with the same owner and date:
   §3.8, define the global property references, step 3.1.4) that the VM does not define. It is a legacy name, so it
   belongs behind the compat gate, with a level of its own and not that of its interface's row.
 - `#11-window-named-properties-object` (NEW) and `#11-webidl-prototype-unscopables-and-immutable` (NEW): the last
-  three lines of the second table of §5.4.
+  three lines of the table of §5.4.
 
 ### §7.1 `#11-window-platform-object-rigor-engine-wide`
 
@@ -961,14 +1032,14 @@ it yet. Tests over the table loop over the declarations and do not hold a copy o
 |---|---|---|---|---|
 | B1 | Every interface object has an own `length`, { ¬W, ¬E, C }. | §3.7.1 steps 4–6 | Every row: the value declared, and the attributes. Fixed samples: `Event` 1, `File` 2, `Blob` 0, `Crypto` 0, `IDBVersionChangeEvent` 1. Red. | 4 |
 | B2 | Every prototype has its class string, { ¬W, ¬E, C }, unpublished ones too. | §3 (class string), §3.7.3, §2.2 (qualified name) | Every row: the tag is the qualified name. Samples: `Object.prototype.toString.call(new Headers())` is `[object Headers]`; an element from the parser; `WebAssembly.Module`. Red. | 4 |
-| B3 | The function inherits from its parent's function. | §3.7.1 steps 2–3 | Every row with a published parent. Samples: `MouseEvent` → `UIEvent` → `Event`, `File` → `Blob`. Red. | 4 |
+| B3 | The function inherits from its parent's function. | §3.7.1 steps 2–3 | Every row with a published parent, except those with `ParentUnlinked`. Samples: `MouseEvent` → `UIEvent` → `Event`, `File` → `Blob`, `FileReader` → `EventTarget` (this one rewrites the test that fixes the value of today, §5.4). Red. | 4 |
 | B4 | The three service worker prototypes inherit from `EventTarget.prototype`. | §3.7.3 step 3 | Prototype identity, and `navigator.serviceWorker.addEventListener` receives an event. Red. | 4 |
 | B5 | Constants are { ¬W, E, ¬C } on both objects. | §3.7.5 | Every constant of every row, compared with the names and values of §4.5 written out in the test, not with the row; `'use strict'; delete WheelEvent.DOM_DELTA_PIXEL` throws a TypeError (ECMA-262 §13.5.1.2), and the constant is still there. Red. | 5 |
-| B6 | The missing constants of `Event`, `KeyboardEvent`, `DOMException`, `CSSRule` and `Node` are there (§4.5). `Node` has them on its prototype only, until it is published. | §3.7.1 step 13, §3.7.3 step 13 | `Event.AT_TARGET` is 2, `KeyboardEvent.DOM_KEY_LOCATION_NUMPAD` is 3, `DOMException.INDEX_SIZE_ERR` is 1, `CSSRule.NAMESPACE_RULE` is 10, and the same on the prototypes. `document.ELEMENT_NODE` is 1. Red. | 5 |
+| B6 | The missing constants of `Event`, `KeyboardEvent`, `DOMException` and `CSSRule` are there (§4.5). Those of `Node` stay as they are, and `Node.prototype` in a worker still has none (§5.1). | §3.7.1 step 13, §3.7.3 step 13 | `Event.AT_TARGET` is 2, `KeyboardEvent.DOM_KEY_LOCATION_NUMPAD` is 3, `DOMException.INDEX_SIZE_ERR` is 1, `CSSRule.NAMESPACE_RULE` is 10, and the same on the prototypes. Red. `Node.ELEMENT_NODE` and `document.ELEMENT_NODE` are 1, green before and after. | 5 |
 | B7 | `constructor` on the `WebAssembly` prototypes is { W, ¬E, C }. | §3.7.3 step 14 | Every row. Red for five. | 4 |
 | B8 | `NodeFilter` is a function that throws a TypeError, and no constructor. | §3.11.1; ECMA-262 §10.3 | `typeof NodeFilter`, `length` 0, call and `new` throw, no `prototype`, and `class X extends NodeFilter {}` throws. Red for the first two. All green from PR 5, and still after PR 7. | 5 |
 | B9 | An interface without a constructor operation is a constructor for IsConstructor. | §3.7.1; ECMA-262 §7.2.4, §10.3 | Every such row: `class X extends I {}` is defined, and `new X()`, `new I()` and `I()` throw. Red for the first. One case for each other caller of `is_constructor` with such an interface: `customElements.define`, a species constructor, the `%TypedArray%` statics and NewPromiseCapability (`vm/natives_promise_capability.rs`). Each still ends in a TypeError. | 7 |
-| B10 | The 34 Window-only interfaces and `NodeFilter` are absent in both kinds of worker. | §3.3.7, §3.8 | The worker lists of `tests_global_object_record.rs` lose `WINDOW_ONLY_ALSO_IN_WORKERS`. Red. | 6 |
+| B10 | The 34 Window-only interfaces and `NodeFilter` are absent in both kinds of worker. The prototypes that stay there lose their `constructor` and their constants (`Range`, `WheelEvent`, `KeyboardEvent`; §5.1). | §3.3.7, §3.8 | The worker lists of `tests_global_object_record.rs` lose `WINDOW_ONLY_ALSO_IN_WORKERS`. Red. | 6 |
 | B11 | `constructor` on the prototypes of `WebAssembly.CompileError`, `LinkError` and `RuntimeError` is { W, ¬E, C }. | WebAssembly JavaScript Interface §5.10; ECMA-262 §20.5.6.3.1, §18 | The attributes for the three, and that the value is the constructor. Red for the attributes. | 4 |
 
 **What a page can notice.** Both follow the spec.
@@ -990,14 +1061,22 @@ it yet. Tests over the table loop over the declarations and do not hold a copy o
    there has one too, or its row is `Absent` there. Where the IDL does not expose the parent (a row with
    `PrototypeStays` or `Overexposed`), the parent has a prototype too, or its row is `Absent` in the realms where it
    is exposed (`Range` in a worker).
-2. (PR 2) The function's `prototype` is the row's prototype, and that prototype's `constructor` is the function.
+2. (PR 2) The table and the realm agree, in both directions. From the table: for each row that has a pair in this
+   realm, the value of the binding on its holder is the table's function, that function's `prototype` is the table's
+   prototype, and that prototype's `constructor` is the function. A row that has the prototype alone, or nothing, has no
+   own binding on its holder, and its prototype has no own `constructor`. From the realm: each function that test 5
+   takes for an interface object is the function of the row with its name, and no such row carries `Unpublished` for
+   this realm. A test of names alone would not see an interface object made by hand next to its row; this one does.
+   Control: a second function, bound by hand over a row's name in the test, makes it fail.
 3. (PR 2) The prototype's parent is the prototype of the first interface above it that has one in this realm, else
    %Object.prototype% (%Error.prototype% for `DOMException`), except for the rows with `ParentUnlinked` or `Interim`.
-   The test walks `parent()` itself and compares. For an `OnFirstUse` row, tests 1 and 3 ask `nearest_prototype`
-   first. (PR 4) The function's parent is the parent's function where the parent has one in this realm. The rows that
-   have a function while their exposed parent has none are the open set of test 4, cut to this realm.
-4. (PR 2, longer from PR 3) The open set is the 19 names of §5.4, and the rows whose prototype differs are those of
-   its second table. The set of every `Open` entry equals a list in the test, with slots, the
+   For a row with `ParentUnlinked` it is the prototype of the interface that the entry names. The test walks `parent()`
+   itself and compares. For an `OnFirstUse` row, tests 1 and 3 ask `nearest_prototype`
+   first. (PR 4) The function's parent is the parent's function where the parent has one in this realm. The exceptions
+   are the open set of test 4, cut to this realm. For a row with `ParentUnlinked` it is the function of the interface
+   that the entry names, or %Function.prototype% if it names none.
+4. (PR 2, longer from PR 3) The open set, among the rows that have an interface object, is the three names of §5.4, and the rows whose prototype differs are those of
+   its table. The set of every `Open` entry equals a list in the test, with slots, the
    `SecureContextNotGated` ones among them. This is the one hand-written list, and its purpose is that a change to
    it is seen in review. The realms of `Unpublished` and `Absent` are in `exposed`, those of
    `Overexposed` and `PrototypeStays` are not.
@@ -1057,10 +1136,10 @@ Source: the architect's structure review of 2026-12-26 (r1, at `5a8a1996e`), §2
 
 1. The declarations live in the VM (`vm/interfaces/` and `vm/host/`). `level` reads the existing source of the spec
    level and holds no copy.
-2. The move of all 124 interfaces is one PR (PR 2), with one commit per family.
+2. The move of all interfaces (124 then, 130 now) is one PR (PR 2), with one commit per family.
 3. This plan corrects the realms of the interface objects, in PR 6. L3 keeps the cause, and the prototypes stay in
    workers until L3 has removed it.
-4. The pair table replaces the 194 fields, in PR 3.
+4. The pair table replaces the prototype fields (194 then, 195 now), in PR 3.
 5. `[SecureContext]` stays with `#11-secure-context-window-interface-gating`. The shape for that slot is to decide the
    secure context of a Window before its VM is made, and to gate everywhere.
 6. This plan writes the rows of the unpublished prototypes, in PR 3.
@@ -1070,10 +1149,11 @@ identity of an interface lives below it (§5.1, PM 3696).
 
 ## §11. Not checked
 
-- Nothing was built or run. Every "red" in §8 and every "no change" in §6 comes from reading.
+- For PRs 2 to 6 nothing was built or run. Every "red" in §8 and every "no change" in §6 comes from reading. The counts
+  of the revision of 2026-12-30 come from PR 1's record on `a30be9f5e`.
 - The cost of creating a VM today has not been measured.
 - Existing tests that would change were searched by text only. `tests_global_object_record.rs` changes in PR 6.
-  Tests on IsConstructor may change in PR 7, and others may too.
+  Others may too.
 - Which code in worker VMs needs the prototypes of Window-only interfaces. PR 6 keeps them all.
 - Whether a member hook reads, when it runs, an object that `register_globals` makes after the install point.
   `ArrayBuffer`, the typed arrays and `DataView` are registered later today. PR 2's plan lists such hooks; for an
@@ -1099,7 +1179,7 @@ awk '/^```python/{on=1;next} /^```/{on=0} on' $P | python3 - . $P               
 awk '/^```python/{on=1;next} /^```/{on=0} on' $P | python3 - . $P Event Node Attr    # facts of single interfaces
 ```
 
-Result on 2026-12-26: "124 rows, 356 IDL files, 0 rows differ". Control: with a wrong `length` for `Blob` and
+Result on 2026-12-30: "130 rows, 356 IDL files, 0 rows differ". Control: with a wrong `length` for `Blob` and
 without "secure" for `Cache` in a copy of the plan, it reports these two rows. The second form gave the facts of §4.4
 and §4.5: parent, exposure, `length`, constants with their values, legacy extended attributes.
 

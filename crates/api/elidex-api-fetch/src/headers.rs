@@ -28,6 +28,15 @@ pub const FORBIDDEN_REQUEST_HEADERS: &[&str] = &[
     "via",
 ];
 
+/// Fetch §2.2.1, normalize a method. Other methods are case-sensitive.
+#[must_use]
+pub fn normalize_method(method: &str) -> &str {
+    ["DELETE", "GET", "HEAD", "OPTIONS", "POST", "PUT"]
+        .into_iter()
+        .find(|token| method.eq_ignore_ascii_case(token))
+        .unwrap_or(method)
+}
+
 /// Fetch §2.2.1, forbidden method.
 #[must_use]
 pub fn is_forbidden_method(method: &str) -> bool {
@@ -144,9 +153,31 @@ pub fn is_valid_header_value(value: &str) -> bool {
     value.bytes().all(|b| b != 0 && b != b'\n' && b != b'\r')
 }
 
+/// Fetch §2.2.2 #concept-header-value-normalize. Only ASCII HTTP
+/// whitespace is removed, so the range also preserves UTF-8 boundaries.
+#[must_use]
+pub fn normalized_header_range(value: &[u8]) -> std::ops::Range<usize> {
+    let content = |byte: &u8| !matches!(byte, b' ' | b'\t' | b'\r' | b'\n');
+    let start = value.iter().position(content).unwrap_or(value.len());
+    let end = value.iter().rposition(content).map_or(start, |i| i + 1);
+    start..end
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn normalize_method_only_uppercases_the_six_fetch_methods() {
+        for method in ["DELETE", "GET", "HEAD", "OPTIONS", "POST", "PUT"] {
+            assert_eq!(normalize_method(&method.to_ascii_lowercase()), method);
+            assert_eq!(normalize_method(method), method);
+        }
+        assert_eq!(normalize_method("pOsT"), "POST");
+        for method in ["patch", "Patch", "PATCH", "MkCol", "trace"] {
+            assert_eq!(normalize_method(method), method);
+        }
+    }
 
     #[test]
     fn script_mime_record() {
@@ -200,6 +231,20 @@ mod tests {
         assert!(!is_valid_header_name("Content Type")); // space
         assert!(!is_valid_header_name("Content\tType")); // tab
         assert!(!is_valid_header_name("Content:Type")); // colon
+    }
+
+    #[test]
+    fn normalized_header_boundaries() {
+        for (raw, expected) in [
+            (&b""[..], &b""[..]),
+            (b"\r\t\n ", b""),
+            (b"\t\r A \nB\n", b"A \nB"),
+            (b" \x0b\xff\x0c ", b"\x0b\xff\x0c"),
+        ] {
+            assert_eq!(&raw[normalized_header_range(raw)], expected);
+        }
+        let text = "\t\u{a0}é\r";
+        assert_eq!(&text[normalized_header_range(text.as_bytes())], "\u{a0}é");
     }
 
     #[test]

@@ -8,43 +8,57 @@
 //! CLAUDE.md 1000-line discipline — the re-collection is a distinct
 //! cohesion unit from the CSSOM API surface): `cssom_sheet` keeps the
 //! session sheet cache, the rule handlers, and the `document.styleSheets`
-//! walker; this module consumes its shared owner-source primitives
-//! (`parse_owner_source` / `sheet_version` / `collect_stylesheet_owners`).
+//! walker. This module caches document order and asks elidex-style to
+//! reuse or parse each owner, sharing source identity with shadow scopes.
 
 use std::sync::Arc;
 
 use elidex_css::Stylesheet;
 use elidex_ecs::{EcsDom, Entity};
 
-use crate::cssom_sheet::{collect_stylesheet_owners, sheet_version, with_owner_source};
+use crate::cssom_sheet::{can_own_sheet, owns_sheet};
+pub use elidex_style::sheets::CollectedStylesheet;
 
-/// Per-owner parsed-stylesheet cache backing
-/// [`collect_document_stylesheets`] — derived data stamped on the owner
-/// entity as an ECS component (CLAUDE.md side-store rule: per-entity,
-/// `Send + Sync`, not a per-VM identity handle ⇒ component, not a
-/// side map).
-///
-/// `version` is the owner's `sheet_version` at parse time; comparing it
-/// against the live signal detects source divergence in O(1) without
-/// materialising the source (the same discipline as the CSSOM cache in
-/// this module's doc). The component is written through the raw,
-/// non-instrumented `world_mut().insert_one` seam (the derived-data
-/// precedent: the `elidex-style` computed-style / pseudo-element writes),
-/// so the stamp write bumps NO version counter — the re-collection cannot
-/// self-trigger (E11 false-positive direction). The component is
-/// reclaimed at document teardown (`despawn_subtree`); a mid-life removal
-/// is a detach, so a script-removed owner keeps its stamp but drops out
-/// of the collection via the connectedness (tree-walk) filter.
-pub struct CollectedStylesheet {
-    /// The parsed stylesheet as of `version`, shared (`Arc`) with the
-    /// cascade-input `Vec` that [`collect_document_stylesheets`] returns —
-    /// a cache hit is a pointer bump, never a deep `Stylesheet` clone.
-    pub parsed: Arc<Stylesheet>,
-    /// The owner's `sheet_version` at parse time.
-    pub version: u64,
-    source: Option<Arc<str>>,
-    href: Option<String>,
-    registry: Option<Arc<elidex_plugin::CssPropertyRegistry>>,
+/// On a document: its elements that can own a sheet, in tree order, as of a version of the
+/// tree. Which of them has one is asked at each collection, because the load of a `<link>`
+/// moves no version. Derived data, written like [`CollectedStylesheet`].
+struct SheetElements {
+    /// [`EcsDom::inclusive_descendants_version`] of the document.
+    version: u64,
+    elements: Arc<[Entity]>,
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Nodes that [`sheet_elements`] visited on this thread.
+    static VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+fn sheet_elements(document: Entity, dom: &mut EcsDom) -> Arc<[Entity]> {
+    let version = dom.inclusive_descendants_version(document);
+    if let Ok(last) = dom.world().get::<&SheetElements>(document) {
+        if last.version == version {
+            return Arc::clone(&last.elements);
+        }
+    }
+    let mut elements = Vec::new();
+    dom.traverse_descendants(document, |entity| {
+        #[cfg(test)]
+        VISITS.set(VISITS.get() + 1);
+        if can_own_sheet(entity, dom) {
+            elements.push(entity);
+        }
+        true
+    });
+    let elements: Arc<[Entity]> = elements.into();
+    let _ = dom.world_mut().insert_one(
+        document,
+        SheetElements {
+            version,
+            elements: Arc::clone(&elements),
+        },
+    );
+    elements
 }
 
 /// Assemble the document's cascade-input stylesheets from the DOM —
@@ -64,8 +78,9 @@ pub struct CollectedStylesheet {
 /// cache miss shares the parsed sheet between the cascade-input `Vec` and the
 /// per-owner stamp with a single allocation.
 ///
-/// Designed to be called every frame: the no-change path is O(#owners)
-/// stamp checks (including href text) plus `Arc` bumps and the walk. The returned sheets
+/// Designed to be called every frame and at every style read of a new element: the no-change
+/// path is O(#owners) stamp checks (including href text) plus `Arc` bumps, and the walk only
+/// after the tree has changed. The returned sheets
 /// are `Arc`-shared with the per-owner stamps, so assembly is pointer
 /// copies and the S5-6b caller can take a fresh `Vec` on every `re_render`
 /// without deep-cloning a stylesheet. Removal needs no dedicated signal —
@@ -77,68 +92,18 @@ pub struct CollectedStylesheet {
 pub fn collect_document_stylesheets(
     document: Entity,
     dom: &mut EcsDom,
-    parse_fn: impl Fn(&str) -> Arc<Stylesheet>,
-) -> Vec<Arc<Stylesheet>> {
-    collect_with_registry(document, dom, None, parse_fn)
-}
-
-/// Include the author parser's registry in the cache key. Loader replacement
-/// can install a different link source with the same initial version.
-pub fn collect_with_registry(
-    document: Entity,
-    dom: &mut EcsDom,
     registry: Option<&Arc<elidex_plugin::CssPropertyRegistry>>,
     parse_fn: impl Fn(&str) -> Arc<Stylesheet>,
-) -> Vec<Arc<Stylesheet>> {
-    let owners = collect_stylesheet_owners(document, dom);
-    let mut sheets = Vec::with_capacity(owners.len());
-    for owner in owners {
-        let version = sheet_version(owner, dom);
-        let link = dom.world().get::<&elidex_ecs::LinkStylesheet>(owner).ok();
-        let source = link.as_ref().map(|l| &l.source);
-        let href = link.as_ref().map(|l| l.href.as_str());
-        let cached = dom
-            .world()
-            .get::<&CollectedStylesheet>(owner)
-            .ok()
-            .filter(|c| {
-                crate::cssom_sheet::same_source(c.version, c.source.as_ref(), version, source)
-                    && c.href.as_deref() == href
-                    && c.registry.as_ref().map(Arc::as_ptr) == registry.map(Arc::as_ptr)
-            })
-            .map(|c| Arc::clone(&c.parsed));
-        if let Some(parsed) = cached {
-            sheets.push(parsed);
+) -> Vec<elidex_style::sheets::OwnerSheet> {
+    let elements = sheet_elements(document, dom);
+    let mut sheets = Vec::with_capacity(elements.len());
+    for &owner in &*elements {
+        if !owns_sheet(owner, dom) {
             continue;
         }
-        // Miss: one injected parse over the shared owner-source branch
-        // (`parse_fn` already yields an `Arc`), then one `Arc` bump — one
-        // reference for the cascade input, one for the stamp.
-        let source = source.cloned();
-        let href = href.map(str::to_owned);
-        drop(link);
-        let mut parsed = with_owner_source(owner, dom, &parse_fn);
-        // The injected parser may share one parse between unrelated owners.
-        let location = href.as_deref().and_then(|s| url::Url::parse(s).ok());
-        if parsed.location() != location.as_ref() {
-            Arc::make_mut(&mut parsed).bind_location(location);
-        }
-        sheets.push(Arc::clone(&parsed));
-        // Raw non-instrumented stamp write (see [`CollectedStylesheet`]):
-        // routing this through an instrumented mutation path would bump the
-        // very versions the collect compares (and the document-root change
-        // signal) on every re-parse — self-triggering re-parse + spurious
-        // renders (E11 false-positive direction).
-        let _ = dom.world_mut().insert_one(
-            owner,
-            CollectedStylesheet {
-                parsed,
-                version,
-                source,
-                href,
-                registry: registry.cloned(),
-            },
-        );
+        sheets.push(elidex_style::sheets::collect_document_owner(
+            owner, dom, registry, &parse_fn,
+        ));
     }
     sheets
 }
@@ -151,11 +116,24 @@ mod tests {
     use elidex_ecs::{Attributes, EcsDom, Entity, LinkStylesheet};
     use elidex_script_session::SessionCore;
 
-    use super::{collect_document_stylesheets, CollectedStylesheet};
-    use crate::cssom_sheet::{flush_sheet_mutation, sheet_version, sync_and_get_state};
+    use super::CollectedStylesheet;
+    use crate::cssom_sheet::{flush_sheet_mutation, sync_and_get_state};
+    use elidex_style::sheets::sheet_version;
+
+    // Only tests inspecting raw parses can discard the owner conditions.
+    fn parsed_sheets(
+        document: Entity,
+        dom: &mut EcsDom,
+        parse_fn: impl Fn(&str) -> Arc<Stylesheet>,
+    ) -> Vec<Arc<Stylesheet>> {
+        super::collect_document_stylesheets(document, dom, None, parse_fn)
+            .into_iter()
+            .map(|sheet| sheet.parsed)
+            .collect()
+    }
 
     /// The injected parser the tests use: the bare `elidex_css` author parser
-    /// wrapped in the `Arc` `collect_document_stylesheets` returns. Production
+    /// wrapped in the `Arc` `parsed_sheets` returns. Production
     /// injects the shell's compat/registry parser instead (S5-6 §4.2 F3); the
     /// re-collection logic under test is parser-agnostic.
     fn parse_author(css: &str) -> Arc<Stylesheet> {
@@ -185,12 +163,279 @@ mod tests {
         let _ = dom.world_mut().insert_one(
             link,
             LinkStylesheet {
+                origin_clean: true,
                 source: css.into(),
                 href: "https://example.test/sheet.css".to_string(),
                 version: 1,
             },
         );
         link
+    }
+
+    #[test]
+    fn owner_media_changes_without_reparsing_the_rules() {
+        use elidex_css::media::{MediaEnvironment, Medium};
+        use elidex_plugin::Size;
+
+        for append in [append_style, append_loaded_link] {
+            let (mut dom, document) = dom_with_root();
+            let html = dom.create_element_ownerless_fixture("html", Attributes::default());
+            assert!(dom.append_child(document, html));
+            let owner = append(&mut dom, html, "p { background-color: red }");
+            let initial =
+                super::collect_document_stylesheets(document, &mut dom, None, parse_author);
+            assert_eq!(initial.len(), 1);
+            for (attr, expected) in [
+                (Some("   "), [true; 3]),
+                (Some("ALL"), [true; 3]),
+                (Some("not unknown"), [true; 3]),
+                (Some("ScReEn"), [true, false, true]),
+                (Some("screen and, screen"), [true, false, true]),
+                (Some("screen and, print"), [false, true, false]),
+                (Some("unknown"), [false; 3]),
+                (Some("not (unknown)"), [false; 3]),
+                (Some("screen and"), [false; 3]),
+                (Some("print"), [false, true, false]),
+                (Some("screen"), [true, false, true]),
+                (Some("screen and (min-width:600px)"), [true, false, false]),
+                (Some("???"), [false; 3]),
+                (Some("???, print, (max-width: 400px)"), [false, true, true]),
+                (Some(""), [true; 3]),
+                (Some("not all"), [false; 3]),
+                (None, [true; 3]),
+            ] {
+                if let Some(value) = attr {
+                    dom.set_attribute(owner, "media", value);
+                } else {
+                    dom.remove_attribute(owner, "media");
+                }
+                let sheets = super::collect_document_stylesheets(document, &mut dom, None, |_| {
+                    panic!("reparsed for {attr:?}")
+                });
+                assert_eq!(sheets.len(), 1);
+                assert!(Arc::ptr_eq(&sheets[0].parsed, &initial[0].parsed));
+                let matches = [
+                    (800., Medium::Screen),
+                    (800., Medium::Print),
+                    (400., Medium::Screen),
+                ]
+                .map(|(width, medium)| {
+                    let env = MediaEnvironment::for_viewport(Size::new(width, 600.), medium);
+                    sheets[0].applies(&env)
+                });
+                assert_eq!(matches, expected, "{attr:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn owner_and_nested_media_must_both_match() {
+        use elidex_css::media::{MediaEnvironment, Medium};
+        use elidex_plugin::{ComputedStyle, CssColor, EdgeSizes, PageGeometry, Size};
+
+        let size = Size::new(800., 600.);
+        let screen = MediaEnvironment::for_viewport(size, Medium::Screen);
+        let device = PageGeometry {
+            sheet: size,
+            margins: EdgeSizes::uniform(10.),
+        };
+        for append in [append_style, append_loaded_link] {
+            for inner in ["screen", "print"] {
+                let (mut dom, document) = dom_with_root();
+                let html = dom.create_element_ownerless_fixture("html", Attributes::default());
+                assert!(dom.append_child(document, html));
+                let css = format!("@media {inner} {{ html {{ background-color: red }} }}");
+                let owner = append(&mut dom, html, &css);
+                let red = |dom: &EcsDom| {
+                    dom.world()
+                        .get::<&ComputedStyle>(html)
+                        .unwrap()
+                        .background_color
+                        == CssColor::RED
+                };
+                for outer in [Some("screen"), Some("print"), None] {
+                    if let Some(attr) = outer {
+                        dom.set_attribute(owner, "media", attr);
+                    } else {
+                        dom.remove_attribute(owner, "media");
+                    }
+                    let sheets =
+                        super::collect_document_stylesheets(document, &mut dom, None, parse_author);
+                    let refs = elidex_style::sheets::applicable(&sheets, &screen);
+                    elidex_style::resolve_styles(&mut dom, &refs, size);
+                    assert_eq!(red(&dom), inner == "screen" && outer != Some("print"));
+                    let _ = elidex_style::page::prepare_owner_print_style(
+                        &mut dom,
+                        &sheets,
+                        &[],
+                        &|_, _| Vec::new(),
+                        device,
+                        1.,
+                    );
+                    assert_eq!(red(&dom), inner == "print" && outer != Some("screen"));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn adopted_style_uses_its_new_documents_viewport() {
+        use elidex_css::media::{MediaEnvironment, Medium};
+        use elidex_plugin::{ComputedStyle, CssColor, Size};
+
+        // Only the active document gets a full walk. Run with each side active.
+        for active_first in [true, false] {
+            let (mut dom, active) = dom_with_root();
+            let other = dom.create_document_node();
+            let [a, b] = if active_first {
+                [active, other]
+            } else {
+                [other, active]
+            };
+            let [first, second] = [a, b].map(|doc| {
+                let html = dom.create_element_ownerless_fixture("html", Attributes::default());
+                assert!(dom.append_child(doc, html));
+                html
+            });
+            let owner = append_style(&mut dom, first, "html { background-color: red }");
+            dom.set_attribute(owner, "media", "(min-width: 600px)");
+            let check = |dom: &mut EcsDom, parent: Option<Entity>, width| {
+                for (doc, html) in [(a, first), (b, second)] {
+                    let sheets = super::collect_document_stylesheets(doc, dom, None, parse_author);
+                    let present = parent == Some(html);
+                    assert_eq!(sheets.len(), usize::from(present));
+                    let size = Size::new(width, 600.);
+                    let media = MediaEnvironment::for_viewport(size, Medium::Screen);
+                    let refs = elidex_style::sheets::applicable(&sheets, &media);
+                    let applied = present && width >= 600.;
+                    assert_eq!(refs.len(), usize::from(applied));
+                    if doc == active {
+                        elidex_style::resolve_styles(dom, &refs, size);
+                        let style = dom.world().get::<&ComputedStyle>(html).unwrap();
+                        assert_eq!(style.background_color == CssColor::RED, applied);
+                    }
+                }
+            };
+            check(&mut dom, Some(first), 800.);
+            for (doc, html) in [(b, second), (a, first)] {
+                assert!(dom.adopt(owner, doc));
+                check(&mut dom, None, 800.);
+                assert!(dom.append_child(html, owner));
+                check(&mut dom, Some(html), 400.);
+                check(&mut dom, Some(html), 800.);
+            }
+        }
+    }
+
+    #[test]
+    fn style_owner_moves_between_shadow_roots_and_into_document() {
+        use elidex_ecs::ShadowRootMode;
+        use elidex_plugin::{ComputedStyle, CssColor, Size};
+
+        let (mut dom, document) = dom_with_root();
+        let mut append = |parent, name: &str| {
+            let node = dom.create_element_ownerless_fixture(name, Attributes::default());
+            assert!(dom.append_child(parent, node));
+            node
+        };
+        let html = append(document, "html");
+        let hosts = [append(html, "div"), append(html, "div")];
+        let light = append(html, "p");
+        let [a, b] = hosts.map(|host| dom.attach_shadow(host, ShadowRootMode::Open).unwrap());
+        let [first, second] = [a, b].map(|root| {
+            let node = dom.create_element_ownerless_fixture("p", Attributes::default());
+            assert!(dom.append_child(root, node));
+            node
+        });
+        let owner = append_style(&mut dom, a, "p { background-color: red }");
+        dom.set_attribute(owner, "media", "(min-width: 600px)");
+        for (parent, target) in [(a, first), (b, second), (html, light), (a, first)] {
+            if dom.get_parent(owner) != Some(parent) {
+                assert!(dom.append_child(parent, owner));
+            }
+            let sheets =
+                super::collect_document_stylesheets(document, &mut dom, None, parse_author);
+            assert_eq!(sheets.len(), usize::from(parent == html));
+            for width in [600., 599., 800.] {
+                use elidex_css::media::{MediaEnvironment, Medium};
+                let size = Size::new(width, 600.);
+                let media = MediaEnvironment::for_viewport(size, Medium::Screen);
+                let refs = elidex_style::sheets::applicable(&sheets, &media);
+                elidex_style::resolve_styles(&mut dom, &refs, size);
+                for node in [first, second, light] {
+                    let style = dom.world().get::<&ComputedStyle>(node).unwrap();
+                    assert_eq!(
+                        style.background_color == CssColor::RED,
+                        node == target && width >= 600.,
+                        "owner under {parent:?}, subject {node:?}, width {width}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// Read again and again, a tree is walked once for each of its versions. The list follows
+    /// an owner that is added, moved or removed, and a link whose sheet arrives.
+    #[test]
+    fn the_tree_is_walked_once_for_a_version() {
+        let (mut dom, root) = dom_with_root();
+        let html = dom.create_element_ownerless_fixture("html", Attributes::default());
+        assert!(dom.append_child(root, html));
+        for _ in 0..500 {
+            let node = dom.create_element_ownerless_fixture("p", Attributes::default());
+            assert!(dom.append_child(html, node));
+        }
+        let first = append_style(&mut dom, html, "a{}");
+        let link = dom.create_element_ownerless_fixture("LINK", Attributes::default());
+        assert!(dom.append_child(html, link));
+        let read = |dom: &mut EcsDom, visits: usize| {
+            super::VISITS.set(0);
+            let mut names = Vec::new();
+            for _ in 0..100 {
+                names = parsed_sheets(root, dom, parse_author)
+                    .iter()
+                    .map(|sheet| sheet.rules()[0].selector_text.clone())
+                    .collect();
+            }
+            assert_eq!(super::VISITS.get(), visits);
+            names
+        };
+        // `html`, the paragraphs, `style` with its text, and the link.
+        assert_eq!(read(&mut dom, 504), ["a"]);
+        dom.set_attribute(link, "media", "print");
+        assert_eq!(read(&mut dom, 504), ["a"]);
+        let sheet = LinkStylesheet {
+            origin_clean: true,
+            source: "b{}".into(),
+            href: String::new(),
+            version: 1,
+        };
+        dom.world_mut().insert_one(link, sheet).unwrap();
+        assert_eq!(read(&mut dom, 0), ["a", "b"]);
+        let sheets = super::collect_document_stylesheets(root, &mut dom, None, parse_author);
+        let screen = elidex_css::media::MediaEnvironment::default();
+        assert_eq!(elidex_style::sheets::applicable(&sheets, &screen).len(), 1);
+        assert!(dom.append_child(html, first));
+        assert_eq!(read(&mut dom, 504), ["b", "a"]);
+        append_style(&mut dom, html, "c{}");
+        assert_eq!(read(&mut dom, 506), ["b", "a", "c"]);
+        assert!(dom.remove_child(html, first));
+        assert_eq!(read(&mut dom, 504), ["b", "c"]);
+    }
+
+    /// The walk keeps its own stack.
+    #[test]
+    fn a_deep_tree_is_walked() {
+        let (mut dom, root) = dom_with_root();
+        let mut top = dom.create_element_ownerless_fixture("p", Attributes::default());
+        append_style(&mut dom, top, "a{}");
+        for _ in 0..9_000 {
+            let node = dom.create_element_ownerless_fixture("p", Attributes::default());
+            assert!(dom.append_child(node, top));
+            top = node;
+        }
+        assert!(dom.append_child(root, top));
+        assert_eq!(parsed_sheets(root, &mut dom, parse_author).len(), 1);
     }
 
     fn set_selector(
@@ -216,20 +461,20 @@ mod tests {
         let mut session = SessionCore::new();
         let old = sync_and_get_state(owner, &mut session, &mut dom)
             .parsed
-            .rules[0]
+            .rules()[0]
             .rule_id;
-        let first = collect_document_stylesheets(root, &mut dom, parse_author);
+        let first = parsed_sheets(root, &mut dom, parse_author);
         dom.world_mut()
             .get::<&mut LinkStylesheet>(owner)
             .unwrap()
             .source = "a{}".into();
-        let next = collect_document_stylesheets(root, &mut dom, parse_author);
+        let next = parsed_sheets(root, &mut dom, parse_author);
         assert!(!Arc::ptr_eq(&first[0], &next[0]));
         set_selector(owner, old, ".stale", &mut session, &mut dom);
         assert_eq!(sheet_version(owner, &dom), 1);
         let latest = &sync_and_get_state(owner, &mut session, &mut dom)
             .parsed
-            .rules[0];
+            .rules()[0];
         assert_ne!(latest.rule_id, old);
         assert_eq!(latest.selector_text, "a");
     }
@@ -249,7 +494,7 @@ mod tests {
             let mut session = SessionCore::new();
             let id = sync_and_get_state(owner, &mut session, &mut dom)
                 .parsed
-                .rules[0]
+                .rules()[0]
                 .rule_id;
             let colors = |dom: &mut EcsDom, sheet: &Stylesheet| {
                 elidex_style::resolve_styles(dom, &[sheet], elidex_plugin::Size::new(800., 600.));
@@ -260,7 +505,7 @@ mod tests {
                         .color
                 })
             };
-            let before = collect_document_stylesheets(root, &mut dom, parse_author);
+            let before = parsed_sheets(root, &mut dom, parse_author);
             let [red, other] = colors(&mut dom, &before[0]);
             assert_ne!(red, other);
             let key = sheet_version(owner, &dom);
@@ -270,7 +515,7 @@ mod tests {
                 assert_eq!(sheet_version(owner, &dom), key);
                 assert_eq!(dom.inclusive_descendants_version(root), version);
             }
-            let same = collect_document_stylesheets(root, &mut dom, parse_author);
+            let same = parsed_sheets(root, &mut dom, parse_author);
             assert!(Arc::ptr_eq(&before[0], &same[0]));
             set_selector(owner, id, "span", &mut session, &mut dom);
             assert!(sheet_version(owner, &dom) > key);
@@ -278,11 +523,11 @@ mod tests {
             assert_eq!(
                 sync_and_get_state(owner, &mut session, &mut dom)
                     .parsed
-                    .rules[0]
+                    .rules()[0]
                     .rule_id,
                 id
             );
-            let after = collect_document_stylesheets(root, &mut dom, parse_author);
+            let after = parsed_sheets(root, &mut dom, parse_author);
             assert!(!Arc::ptr_eq(&before[0], &after[0]));
             assert_eq!(colors(&mut dom, &after[0]), [other, red]);
         }
@@ -310,7 +555,7 @@ mod tests {
         });
         let count = Cell::new(0);
         let collect = |dom: &mut EcsDom| {
-            collect_document_stylesheets(root, dom, |_| {
+            parsed_sheets(root, dom, |_| {
                 count.set(count.get() + 1);
                 Arc::clone(&parse)
             })
@@ -374,9 +619,9 @@ mod tests {
         let style = append_style(&mut dom, root, "div { color: red }");
         let mut session = SessionCore::new();
 
-        let sheets = collect_document_stylesheets(root, &mut dom, parse_author);
+        let sheets = parsed_sheets(root, &mut dom, parse_author);
         assert_eq!(sheets.len(), 1);
-        assert_eq!(sheets[0].rules.len(), 1);
+        assert_eq!(sheets[0].rules().len(), 1);
 
         write_back(
             style,
@@ -384,10 +629,10 @@ mod tests {
             &mut session,
             &mut dom,
         );
-        let sheets = collect_document_stylesheets(root, &mut dom, parse_author);
+        let sheets = parsed_sheets(root, &mut dom, parse_author);
         assert_eq!(sheets.len(), 1);
         assert_eq!(
-            sheets[0].rules.len(),
+            sheets[0].rules().len(),
             2,
             "the <style> write-back must be re-collected into cascade input"
         );
@@ -399,9 +644,9 @@ mod tests {
         let link = append_loaded_link(&mut dom, root, "div { color: red }");
         let mut session = SessionCore::new();
 
-        let sheets = collect_document_stylesheets(root, &mut dom, parse_author);
+        let sheets = parsed_sheets(root, &mut dom, parse_author);
         assert_eq!(sheets.len(), 1);
-        assert_eq!(sheets[0].rules.len(), 1);
+        assert_eq!(sheets[0].rules().len(), 1);
 
         write_back(
             link,
@@ -409,10 +654,10 @@ mod tests {
             &mut session,
             &mut dom,
         );
-        let sheets = collect_document_stylesheets(root, &mut dom, parse_author);
+        let sheets = parsed_sheets(root, &mut dom, parse_author);
         assert_eq!(sheets.len(), 1);
         assert_eq!(
-            sheets[0].rules.len(),
+            sheets[0].rules().len(),
             2,
             "the LinkStylesheet write-back must be re-collected into cascade input"
         );
@@ -429,7 +674,7 @@ mod tests {
         let s2 = append_loaded_link(&mut dom, root, "p { color: blue }");
 
         let root_before = dom.inclusive_descendants_version(root);
-        let first = collect_document_stylesheets(root, &mut dom, parse_author);
+        let first = parsed_sheets(root, &mut dom, parse_author);
         assert_eq!(first.len(), 2);
         assert_eq!(
             dom.inclusive_descendants_version(root),
@@ -438,10 +683,10 @@ mod tests {
         );
 
         sentinel_swap_cached(&mut dom, &[s1, s2]);
-        let idle = collect_document_stylesheets(root, &mut dom, parse_author);
+        let idle = parsed_sheets(root, &mut dom, parse_author);
         assert_eq!(idle.len(), 2);
         assert!(
-            idle.iter().all(|s| s.rules.is_empty()),
+            idle.iter().all(|s| s.rules().is_empty()),
             "an idle collect must hit the cache (zero re-parse), got: {idle:?}"
         );
         for owner in [s1, s2] {
@@ -463,7 +708,7 @@ mod tests {
         let changed = append_style(&mut dom, root, "div { color: red }");
         let untouched = append_style(&mut dom, root, "p { color: blue }");
 
-        let _ = collect_document_stylesheets(root, &mut dom, parse_author);
+        let _ = parsed_sheets(root, &mut dom, parse_author);
         // Sentinel-swap both caches so a re-parse is observable per owner.
         sentinel_swap_cached(&mut dom, &[changed, untouched]);
 
@@ -473,14 +718,14 @@ mod tests {
         let text = dom.create_text_ownerless_fixture("div { color: green } span { color: red }");
         assert!(dom.append_child(changed, text));
 
-        let sheets = collect_document_stylesheets(root, &mut dom, parse_author);
+        let sheets = parsed_sheets(root, &mut dom, parse_author);
         assert_eq!(sheets.len(), 2);
         assert!(
-            !sheets[0].rules.is_empty(),
+            !sheets[0].rules().is_empty(),
             "the changed owner must re-parse"
         );
         assert!(
-            sheets[1].rules.is_empty(),
+            sheets[1].rules().is_empty(),
             "the untouched owner must stay cached (sentinel returned, no re-parse)"
         );
     }
@@ -495,16 +740,13 @@ mod tests {
         let removed = append_style(&mut dom, root, "div { color: red }");
         let _kept = append_style(&mut dom, root, "p { color: blue } em { color: blue }");
 
-        assert_eq!(
-            collect_document_stylesheets(root, &mut dom, parse_author).len(),
-            2
-        );
+        assert_eq!(parsed_sheets(root, &mut dom, parse_author).len(), 2);
 
         assert!(dom.remove_child(root, removed));
-        let sheets = collect_document_stylesheets(root, &mut dom, parse_author);
+        let sheets = parsed_sheets(root, &mut dom, parse_author);
         assert_eq!(sheets.len(), 1, "the detached owner drops out");
         // The survivor is `_kept`'s two-rule sheet, not the removed one-rule one.
-        assert_eq!(sheets[0].rules.len(), 2);
+        assert_eq!(sheets[0].rules().len(), 2);
         assert!(
             dom.world().get::<&CollectedStylesheet>(removed).is_ok(),
             "detach keeps the entity (and its stamp) alive — reclaimed only at teardown"
@@ -522,7 +764,7 @@ mod tests {
         let link = append_loaded_link(&mut dom, root, "div { color: red }");
         let mut session = SessionCore::new();
 
-        let _ = collect_document_stylesheets(root, &mut dom, parse_author);
+        let _ = parsed_sheets(root, &mut dom, parse_author);
         let key_before = sheet_version(link, &dom);
         let root_before = dom.inclusive_descendants_version(root);
 
@@ -612,7 +854,7 @@ mod tests {
             assert!(dom.append_child(style, text));
         }
         assert_eq!(
-            crate::cssom_sheet::with_owner_source(style, &dom, str::to_owned),
+            elidex_style::sheets::with_owner_source(style, &dom, str::to_owned),
             "😀�"
         );
     }

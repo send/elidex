@@ -348,35 +348,17 @@ fn shorthand_longhands_covers_every_multi_longhand_value_parse() {
     // `shorthand_longhands` entry covering its expansion — otherwise
     // CSSOM removeProperty leaves longhand residue (re-check finding:
     // `overflow` / `border-radius` were missing).
-    let samples = [
-        ("margin", "10px"),
-        ("padding", "10px"),
-        ("border", "1px solid red"),
-        ("border-top", "1px solid red"),
-        ("font", "16px serif"),
-        ("flex", "1"),
-        ("flex-flow", "row wrap"),
-        ("gap", "4px"),
-        ("text-decoration", "underline"),
-        ("overflow", "hidden"),
-        ("border-radius", "4px"),
-        ("columns", "2"),
-        ("column-rule", "1px solid red"),
-        ("grid-column", "1 / 2"),
-        ("grid-row", "1 / 2"),
-    ];
-    for (shorthand, value) in samples {
+    for &(shorthand, value) in shorthand::PHYSICAL_SHORTHANDS {
         let decls = parse_value_for_property(shorthand, value, None)
             .unwrap_or_else(|| panic!("{shorthand}: {value} should parse"));
-        if decls.len() > 1 || decls.iter().any(|d| d.property != shorthand) {
-            let map = shorthand_longhands(shorthand);
-            for d in &decls {
-                assert!(
-                    map.contains(&d.property),
-                    "{shorthand} expands to {} but shorthand_longhands lacks it",
-                    d.property
-                );
-            }
+        assert!(decls.len() > 1, "{shorthand}: {value} should expand");
+        let map = shorthand_longhands(shorthand);
+        for d in &decls {
+            assert!(
+                map.contains(&d.property),
+                "{shorthand} expands to {} but shorthand_longhands lacks it",
+                d.property
+            );
         }
     }
 }

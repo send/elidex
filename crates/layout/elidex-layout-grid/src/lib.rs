@@ -50,7 +50,8 @@ use helpers::{
 
 /// A grid item with resolved placement and sizing metrics.
 #[allow(clippy::struct_excessive_bools)]
-struct GridItem {
+struct GridItem<'a> {
+    text: Option<Box<elidex_layout_block::items::TextItem<'a>>>,
     entity: Entity,
     source_order: usize,
     order: i32,
@@ -92,7 +93,14 @@ struct GridItem {
     is_subgrid_rows: bool,
 }
 
-impl GridItem {
+impl GridItem<'_> {
+    fn style(&self, dom: &EcsDom) -> elidex_plugin::ComputedStyle {
+        self.text.as_ref().map_or_else(
+            || elidex_layout_block::get_style(dom, self.entity),
+            |run| run.style(),
+        )
+    }
+
     /// The physical axes on which the item is a subgrid, in a grid whose inline axis is
     /// `horizontal` or not.
     fn subgridded(&self, horizontal: bool) -> Size<bool> {
@@ -181,7 +189,7 @@ pub fn layout_grid(
     let unsized_gap_row = row_gap_in(block_available);
 
     // Explicit tracks can size a grid even when it has no children.
-    let children = elidex_layout_block::composed_children_flat(dom, entity);
+    let children = elidex_layout_block::items::layout_children(dom, entity, input.placement());
     if elidex_layout_block::limit::reached(depth) {
         let block_size = used_block.unwrap_or_else(|| limited(0.0));
         let (content_width, content_height) = if is_horizontal_wm {
@@ -207,7 +215,8 @@ pub fn layout_grid(
     }
 
     // --- 2. Collect child items (skip display:none) ---
-    let mut items = collect_grid_items(dom, &children, &style);
+    let grid_env = elidex_layout_block::LayoutEnv::from_input(input, dispatch);
+    let mut items = collect_grid_items(dom, entity, &children, &style, &grid_env);
 
     // --- 3. Sort by order (stable) ---
     items.sort_by(|a, b| {
@@ -300,7 +309,6 @@ pub fn layout_grid(
     let mut gap_row = unsized_gap_row;
     let mut content_block = 0.0;
 
-    let grid_env = elidex_layout_block::LayoutEnv::from_input(input, dispatch);
     let item_flow = input.flow_for_children(dom, entity, &style);
     let row_defs = build_track_definitions(expanded_rows, &style.grid_auto_rows, actual_rows);
     let auto_row_defs = percentage_tracks_to_auto(row_defs.clone());
@@ -570,7 +578,10 @@ pub fn layout_grid(
     // is the CB; otherwise, the container padding-box is used.
     let is_root = dom.get_parent(entity).is_none();
     let is_cb = !input.is_probe
-        && (is_root || elidex_ecs::containing_box::owns_positioned_descendants(&style));
+        && (is_root
+            || elidex_layout_block::helpers::BoxTree::owns_positioned_descendants(
+                dom, entity, &style,
+            ));
     let mut static_positions = elidex_layout_block::positioned::collect_abspos_static_positions(
         dom,
         &children,

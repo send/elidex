@@ -679,3 +679,97 @@ fn nullable_dom_string_cross_origin_removes_attribute_and_detaches_attr() {
         assert_eq!(result, "ok", "{tag}");
     }
 }
+
+// HTML §4.12.1, async IDL attribute, and §4.12.1.1, attribute change steps.
+#[test]
+fn script_async_without_an_attribute_distinguishes_a_new_element_from_a_write() {
+    let out = run("const s = document.createElement('script');
+         const before = s.async;
+         s.async = false;
+         const copy = s.cloneNode(false);
+         const t = document.createElement('script');
+         t.setAttribute('async', '');
+         t.removeAttribute('async');
+         [before, s.async, s.hasAttribute('async'), copy.async, t.async].join(',')");
+    assert_eq!(out, "true,false,false,true,false");
+}
+
+#[test]
+fn script_async_on_clones_includes_template_contents_and_shadow_trees() {
+    let out = run("const host = document.createElement('div');
+         const t = document.createElement('template');
+         const s = document.createElement('script');
+         s.setAttribute('async', '');
+         t.content.append(s);
+         host.append(t);
+         host.attachShadow({mode:'open', clonable:true}).append(s.cloneNode(true));
+         const copy = host.cloneNode(true);
+         function read(node) {
+             const present = node.async;
+             node.removeAttribute('async');
+             return present + ':' + node.async;
+         }
+         [read(copy.firstChild.content.firstChild), read(copy.shadowRoot.firstChild)].join(',')");
+    assert_eq!(out, "true:false,true:false");
+}
+
+#[test]
+fn script_async_accessors_reject_foreign_and_non_element_receivers() {
+    let out = run("const box = document.createElement('div');
+         box.innerHTML = '<svg><script></script></svg>';
+         const v = box.firstChild.firstChild.cloneNode(false);
+         const s = document.createElement('script');
+         const d = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(s), 'async');
+         function check(receiver) {
+             let log = '';
+             try { d.get.call(receiver); } catch (e) { log += e.name; }
+             try { d.set.call(receiver, true); } catch (e) { log += e.name; }
+             return log;
+         }
+         [check(v), v.hasAttribute('async'), check({}), check(document)].join(',')");
+    assert_eq!(
+        out,
+        "TypeErrorTypeError,false,TypeErrorTypeError,TypeErrorTypeError"
+    );
+}
+
+#[test]
+fn shared_script_accessors_check_the_installing_interface() {
+    let out = run("const box = document.createElement('div');
+         box.innerHTML = '<svg><script></script></svg>';
+         const v = box.firstChild.firstChild;
+         const s = document.createElement('script');
+         let errors = 0;
+         for (const [own, other] of [[v,s],[s,v]]) {
+             for (const name of ['type','crossOrigin','referrerPolicy']) {
+                 const d = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(own), name);
+                 try { d.get.call(other); } catch (e) { if (e.name === 'TypeError') errors++; }
+                 try { d.set.call(other,'x'); } catch (e) { if (e.name === 'TypeError') errors++; }
+             }
+         }
+         String(errors)");
+    assert_eq!(out, "12");
+}
+
+#[test]
+#[allow(unsafe_code)]
+fn script_accessors_keep_their_fallbacks_between_bindings() {
+    let mut vm = Vm::new();
+    let mut session = SessionCore::new();
+    let mut dom = EcsDom::new();
+    let doc = build_empty_doc(&mut dom);
+    unsafe { bind_vm(&mut vm, &mut session, &mut dom, doc) };
+    vm.eval("const s = document.createElement('script'); const box = document.createElement('div'); box.innerHTML = '<svg><script></script></svg>'; const svg = box.firstChild.firstChild; svg.type = 'old';").unwrap();
+    vm.unbind();
+    assert_eq!(
+        vm.eval("s.async = false; svg.type = 'new'; s.async === false && svg.type === ''")
+            .unwrap(),
+        JsValue::Boolean(true)
+    );
+    unsafe { bind_vm(&mut vm, &mut session, &mut dom, doc) };
+    assert_eq!(
+        vm.eval("s.async && svg.type === 'old'").unwrap(),
+        JsValue::Boolean(true)
+    );
+    vm.unbind();
+}

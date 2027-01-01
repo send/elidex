@@ -54,7 +54,7 @@ impl crate::CssRule {
 
     /// CSSOM §6.4.3 selectorText setter, steps 1–3. Replace only the
     /// prelude. An invalid group or an identical list leaves source intact.
-    pub fn set_selector_text(&mut self, text: &str) -> bool {
+    pub(crate) fn set_selector_text(&mut self, text: &str) -> bool {
         let Ok(selectors) = crate::parse_selector_from_str(text) else {
             return false;
         };

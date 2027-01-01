@@ -327,7 +327,7 @@ impl App {
     /// cursor mapping and the painted content (the `MouseWheel` IPC contract is
     /// CSS px).
     fn scroll_delta_to_css(delta: MouseScrollDelta, scale: f32) -> elidex_plugin::Vector<f64> {
-        const LINE_SCROLL_PX: f64 = 40.0;
+        use crate::content::scroll::LINE_SCROLL_PX;
         match delta {
             MouseScrollDelta::LineDelta(x, y) => elidex_plugin::Vector::new(
                 -f64::from(x) * LINE_SCROLL_PX,
@@ -627,7 +627,7 @@ impl App {
         let viewport_cell = std::sync::Arc::clone(&self.viewport.viewport_cell);
         let thread = crate::content::spawn_content_thread_blank(
             content_ch,
-            nh,
+            (nh, Some(network_root.navigation())),
             jar,
             web_storage,
             viewport_cell,

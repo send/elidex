@@ -27,6 +27,7 @@ pub(crate) mod connector;
 pub mod cookie_jar;
 pub mod cors;
 pub mod data_url;
+
 mod display_url;
 pub mod error;
 pub(crate) mod fetch_handle;
@@ -41,6 +42,7 @@ mod runtime;
 pub mod sse;
 pub(crate) mod tls;
 pub mod transport;
+mod upload;
 pub mod ws;
 
 use std::sync::Arc;
@@ -50,13 +52,12 @@ use elidex_plugin::{NetworkMiddleware, SecurityOrigin};
 
 pub use cancel::CancelHandle;
 pub use cookie_jar::{CookieJar, CookieSnapshot};
-pub use display_url::display_url;
+pub use display_url::{display_url, strip_url_credentials};
 pub use error::{NetError, NetErrorKind};
 pub use fetch_handle::FetchHandle;
 pub use middleware::MiddlewareChain;
 pub use preflight::{
-    build_preflight_request, requires_preflight, run_preflight, validate_actual_against_allowance,
-    validate_preflight_response, PreflightAllowance, PreflightCache, PreflightCacheKey,
+    build_preflight_request, requires_preflight, run_preflight, validate_preflight_response,
 };
 pub use resource_loader::{ResourceLoader, ResourceResponse, SchemeDispatcher};
 pub use transport::{HttpTransport, HttpVersion, TransportConfig};
@@ -185,6 +186,8 @@ pub struct Request {
     /// How the broker should handle 3xx redirects.  Default:
     /// [`RedirectMode::Follow`].
     pub redirect: RedirectMode,
+    /// Fetch §2.2.5 cache mode for transport-added headers.
+    pub cache: RequestCache,
     /// Whether to attach cookies on this request.  Default:
     /// [`CredentialsMode::SameOrigin`].
     pub credentials: CredentialsMode,
@@ -195,6 +198,8 @@ pub struct Request {
     /// default) so cross-origin custom-header / non-simple-method
     /// fetches go through preflight.
     pub mode: RequestMode,
+    /// Fetch §2.2.5 use-CORS-preflight flag. Defaults to false.
+    pub use_cors_preflight: bool,
 }
 
 /// Fetch §4.6 step 8.3. Same-origin credentials require basic response
@@ -216,6 +221,28 @@ fn include_credentials(
     }
 }
 
+/// Fetch §2.2.5 cache mode. There is no HTTP cache backend yet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RequestCache {
+    #[default]
+    Default,
+    NoStore,
+    Reload,
+    NoCache,
+    ForceCache,
+    OnlyIfCached,
+}
+
+/// Create a GET request with no headers or body for the given URL.
+#[must_use]
+pub fn make_get_request(url: url::Url) -> Request {
+    Request {
+        method: "GET".to_owned(),
+        url,
+        ..Request::default()
+    }
+}
+
 impl Default for Request {
     fn default() -> Self {
         Self {
@@ -230,9 +257,26 @@ impl Default for Request {
             body: Bytes::new(),
             origin: None,
             redirect: RedirectMode::Follow,
+            cache: crate::RequestCache::Default,
             credentials: CredentialsMode::SameOrigin,
             mode: RequestMode::NoCors,
+            use_cors_preflight: false,
         }
+    }
+}
+
+/// Network classification after the final Fetch §4.10 check, when required.
+/// Only the network client constructs this result.
+#[derive(Clone, Copy, Debug)]
+pub struct CheckedCors {
+    cross_origin: bool,
+}
+
+impl CheckedCors {
+    /// Whether the caller must use the CORS filtered response (§2.2.6).
+    #[must_use]
+    pub fn cross_origin(self) -> bool {
+        self.cross_origin
     }
 }
 
@@ -241,6 +285,8 @@ impl Default for Request {
 pub struct Response {
     /// HTTP status code.
     pub status: u16,
+    /// Fetch §2.2.6 status message, empty for HTTP/2.
+    pub status_message: std::borrow::Cow<'static, [u8]>,
     /// Header name-value pairs.
     pub headers: Vec<(String, String)>,
     /// Response body.
@@ -255,22 +301,53 @@ pub struct Response {
     /// [`Response::url`].  For a non-redirected response the list
     /// contains exactly one URL (the request URL).
     pub url_list: Vec<url::Url>,
-    /// WHATWG Fetch *redirect-tainted origin flag* (§4.4 step 14.3).
-    /// `true` when the redirect chain crossed origin at least once
-    /// — the broker's redirect loop sets this so the JS-side
-    /// response classifier (in `elidex-js`'s `vm/host/cors.rs`,
-    /// **not** [`crate::cors`] which is the broker-side §4.10 CORS
-    /// check) can drop the "current URL is same-origin" Basic
-    /// shortcut and run the cors path even when the **final** URL
-    /// happens to land back on the initiator origin.  Not relevant for embedder-driven (NoCors)
-    /// loads but defaults to `false` so all callers that don't
-    /// destructure this field behave as before.
+    /// Whether any redirect crossed an origin boundary. Cookie policy and
+    /// non-network classification use this independently of Fetch §2.2.5
+    /// redirect-taint, which determines how the request origin serializes.
     pub is_redirect_tainted: bool,
+    /// Fetch §4.1 classification for a completed CORS-mode network request.
+    /// Synthetic responses and unvalidated transports leave this unset.
+    pub checked_cors: Option<CheckedCors>,
     /// HTTP message body size before decoding. Absent for synthetic responses.
     pub encoded_size: Option<usize>,
 }
 
 impl Response {
+    /// Fetch §4.1, Main fetch, and §4.5, HTTP-redirect fetch.
+    /// A redirect back to the request
+    /// origin cannot restore a basic response once the chain is tainted.
+    #[must_use]
+    pub fn same_origin_chain(
+        origin: &SecurityOrigin,
+        request_url: &url::Url,
+        final_url: &url::Url,
+        tainted: bool,
+    ) -> bool {
+        !tainted
+            && origin.same_origin_with_url(request_url)
+            && origin.same_origin_with_url(final_url)
+    }
+
+    /// HTML §8.1.4.2, fetch a classic script, step 5.6. These requests
+    /// follow redirects or fail. Fetch §4.1 gives data URLs basic tainting.
+    #[must_use]
+    pub fn is_cors_cross_origin(
+        &self,
+        origin: &SecurityOrigin,
+        request_url: &url::Url,
+        mode: RequestMode,
+    ) -> bool {
+        if mode != RequestMode::NoCors || request_url.scheme() == "data" {
+            return false;
+        }
+        let tainted = self.is_redirect_tainted
+            || self
+                .url_list
+                .iter()
+                .any(|url| !origin.same_origin_with_url(url));
+        !Self::same_origin_chain(origin, request_url, &self.url, tainted)
+    }
+
     /// Fetch §4.7 body info excludes HTTP framing and trailers.
     #[must_use]
     pub fn encoded_body_size(&self) -> usize {
@@ -317,9 +394,6 @@ pub struct NetClient {
     /// When `true`, Cookie headers are not sent and `Set-Cookie` headers are
     /// not stored. Used for iframe `credentialless` attribute (WHATWG HTML §4.8.5).
     credentialless: bool,
-    /// CORS preflight cache (WHATWG Fetch §4.9) shared
-    /// across all requests routed through this client.
-    preflight_cache: Arc<PreflightCache>,
 }
 
 impl std::fmt::Debug for NetClient {
@@ -374,7 +448,6 @@ impl NetClient {
             dispatcher,
             config,
             credentialless: false,
-            preflight_cache: Arc::new(PreflightCache::new()),
         }
     }
 
@@ -401,7 +474,7 @@ impl NetClient {
         request: Request,
         cancel: Option<&CancelHandle>,
     ) -> Result<Response, NetError> {
-        self.send_assigned(request, cancel, None).await
+        self.send_assigned(request, cancel, None, None).await
     }
 
     async fn send_assigned(
@@ -409,6 +482,7 @@ impl NetClient {
         mut request: Request,
         cancel: Option<&CancelHandle>,
         assigned: Option<std::time::Instant>,
+        upload: Option<&upload::Observer>,
     ) -> Result<Response, NetError> {
         let mut image = assigned.map(pool::WaitBudget::image);
         if let Some(budget) = &image {
@@ -456,23 +530,6 @@ impl NetClient {
             ));
         }
 
-        // CORS preflight (WHATWG Fetch §4.8) — for `mode = Cors`
-        // cross-origin non-simple requests, issue an OPTIONS
-        // preflight (or hit the cache) before the actual request
-        // so the server gets a chance to allow / deny the
-        // method + non-safelisted headers up front.
-        if requires_preflight(&request) {
-            preflight::run_preflight_with_wire_mode(
-                &self.transport,
-                &self.preflight_cache,
-                &request,
-                request.credentials,
-                cancel,
-                image.as_mut(),
-            )
-            .await?;
-        }
-
         // Add cookies — gated by `request.credentials` (WHATWG
         // Fetch §5.3) AND the client-level `credentialless`
         // flag (HTML §4.8.5 iframe credentialless attribute).
@@ -507,19 +564,18 @@ impl NetClient {
         // returns the **post-redirect** credentials so any
         // elidex CORS redirect limit (`Include` →
         // `SameOrigin`) is honoured by the Set-Cookie storage
-        // gate below — Copilot R1 PR #134.  The shared
-        // [`PreflightCache`] is threaded so cross-origin
-        // CORS redirects can re-issue OPTIONS preflights
-        // against the redirect target (§4.4 step 14).
+        // gate below.
         let max_redirects = self.transport.config().max_redirects;
-        let (mut response, credentials_for_store) = redirect::follow_timed(
+        let (mut response, credentials_for_store, cors) = redirect::follow_timed(
             &self.transport,
             request,
             max_redirects,
-            Some(&self.preflight_cache),
             cancel,
             !self.credentialless,
-            image.as_mut(),
+            upload::Hop {
+                image: image.as_mut(),
+                upload,
+            },
         )
         .await?;
 
@@ -552,13 +608,8 @@ impl NetClient {
         self.middleware
             .process_response(response.status, &mut response.headers)?;
 
+        response.checked_cors = cors.finish(&response)?;
         Ok(response)
-    }
-
-    /// Access the shared preflight cache (for embedder reset /
-    /// tests).
-    pub fn preflight_cache(&self) -> &Arc<PreflightCache> {
-        &self.preflight_cache
     }
 
     /// Load a resource by URL (http/https, data:, file://).

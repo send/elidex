@@ -79,20 +79,6 @@ fn native_legend_get_form(
     let Some(entity) = require_legend_receiver(ctx, this, "form")? else {
         return Ok(JsValue::Null);
     };
-    // HTML §4.10.16: return the parent fieldset's form IDL value,
-    // or null if the immediate parent is not a fieldset.
-    let dom = ctx.host().dom();
-    let parent = dom.get_parent(entity);
-    let Some(parent_entity) = parent else {
-        return Ok(JsValue::Null);
-    };
-    // Only walk through if parent is a fieldset.
-    let parent_is_fieldset = ctx.host().tag_matches_ascii_case(parent_entity, "fieldset");
-    if !parent_is_fieldset {
-        return Ok(JsValue::Null);
-    }
-    // This walk ignores the fieldset's explicit form association
-    // (HTML §4.10.18.3, #11-form-owner-ecs-component).
-    let form = elidex_form::find_form_ancestor(ctx.host().dom(), parent_entity);
+    let form = elidex_form::legend_form_owner(ctx.host().dom(), entity);
     Ok(super::dom_bridge::wrap_entity_or_null(ctx.vm, form))
 }

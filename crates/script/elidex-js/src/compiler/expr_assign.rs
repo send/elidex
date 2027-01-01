@@ -134,14 +134,13 @@ pub(super) fn compile_identifier_store(
                 fc.emit_u32_u32(Op::SetGlobal, idx, ic);
             }
         }
-        // Slot: `#11-vm-assignment-target-completeness`.
-        VarLocation::Module(_) => emit_unsupported(
-            fc,
-            match store {
-                Store::Initialize(_) => "binding to an imported name is not supported",
-                Store::Assign => "assignment to an imported binding is not supported",
-            },
-        )?,
+        VarLocation::Module(idx) => {
+            let op = match store {
+                Store::Initialize(VarKind::Let | VarKind::Const) => Op::InitModuleVar,
+                Store::Initialize(VarKind::Var) | Store::Assign => Op::SetModuleVar,
+            };
+            fc.emit_u16(op, idx);
+        }
     }
     Ok(())
 }
@@ -471,8 +470,7 @@ pub(super) fn compile_assignment(
 /// heads ([`compile_assign_ref`]) and updates ask here, before the split between
 /// named and computed members and before any operand is compiled.
 ///
-/// Missing stores: a private name (`#11-vm-class-private-fields`) and a `super`
-/// property (`#11-step9-class-extras`).
+/// The missing store: a `super` property (`#11-step9-class-extras`).
 ///
 /// The rejection is a throw where the construct runs, not a [`CompileError`]:
 /// that would take down the whole script with it.
@@ -482,16 +480,13 @@ pub(super) fn unsupported_member_target(
     property: &MemberProp,
     computed: bool,
 ) -> Option<&'static str> {
-    // The slot is not in the message: a script reads it as `e.message`.
-    if matches!(property, MemberProp::PrivateIdentifier(_)) {
-        return Some("assignment to a private name is not yet supported");
-    }
     // `compile_expr` turns the base `super` into `undefined`.
     if matches!(prog.exprs.get(object).kind, ExprKind::Super) {
         return Some("assignment to a super property is not yet supported");
     }
     match (computed, property) {
-        (true, MemberProp::Expression(_)) | (false, MemberProp::Identifier(_)) => None,
+        (true, MemberProp::Expression(_))
+        | (false, MemberProp::Identifier(_) | MemberProp::PrivateIdentifier(_)) => None,
         // The parser produces no other (computed, MemberProp) pairing.
         _ => Some("this member target shape is not supported"),
     }

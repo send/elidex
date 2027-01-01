@@ -678,7 +678,7 @@ fn run_abort_steps(ctx: &mut NativeContext<'_>, signal_id: ObjectId) -> Result<(
     // `pending_fetches.remove` returned `Some` here, so the `tick_network`
     // settle-step's lookup will return `None`.
     if let Some(fetch_ids) = ctx.vm.fetch_abort_observers.remove(&signal_id) {
-        let handle = ctx.vm.network_handle.as_ref().map(std::rc::Rc::clone);
+        let handle = ctx.vm.realtime_handle().cloned();
         for fetch_id in fetch_ids {
             // Drop the reverse index up front — the fetch is no
             // longer signal-bound from this map's perspective.
@@ -695,7 +695,9 @@ fn run_abort_steps(ctx: &mut NativeContext<'_>, signal_id: ObjectId) -> Result<(
             // settlement path allocate (microtask record, capability
             // routing) and reclaim `promise` mid-settle.  Defensive
             // root matches the surrounding codebase's invariant.
-            if let Some(promise) = ctx.vm.pending_fetches.remove(&fetch_id) {
+            if let Some(super::fetch::FetchDestination::Promise(promise)) =
+                ctx.vm.pending_fetches.remove(&fetch_id)
+            {
                 ctx.vm.pending_fetch_cors.remove(&fetch_id);
                 let mut g = ctx.vm.push_temp_root(JsValue::Object(promise));
                 super::blob::reject_promise_sync(&mut g, promise, reason);

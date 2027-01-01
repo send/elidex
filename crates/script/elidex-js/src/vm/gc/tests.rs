@@ -144,9 +144,12 @@ fn gc_traces_function_upvalues() {
     let uv_id = vm.inner.alloc_upvalue(Upvalue {
         state: UpvalueState::Closed(JsValue::Object(captured)),
     });
+    let func_id = vm
+        .inner
+        .register_function(crate::bytecode::compiled::CompiledFunction::new());
     let func = vm.inner.alloc_object(Object {
         kind: ObjectKind::Function(FunctionObject {
-            func_id: super::super::value::FuncId(0),
+            func_id,
             upvalue_ids: vec![uv_id].into(),
             this_mode: super::super::value::ThisMode::Strict,
             this_env: None,
@@ -759,7 +762,8 @@ fn single_object_fields(vm: &super::super::VmInner) -> Vec<(&'static str, Option
         html_br_prototype, html_hr_prototype, html_pre_prototype, html_p_prototype,
         html_heading_prototype, html_quote_prototype, html_olist_prototype,
         html_ulist_prototype, html_li_prototype, html_dlist_prototype, html_menu_prototype,
-        html_map_prototype, html_picture_prototype, html_data_prototype, html_time_prototype,
+        html_map_prototype, html_picture_prototype, html_unknown_element_prototype,
+        html_data_prototype, html_time_prototype,
         html_table_prototype, html_table_section_prototype, html_table_row_prototype,
         html_table_cell_prototype, html_table_caption_prototype, html_table_col_prototype,
         html_dialog_prototype, html_details_prototype, html_template_prototype,
@@ -783,7 +787,7 @@ fn single_object_fields(vm: &super::super::VmInner) -> Vec<(&'static str, Option
         params_iterator_prototype, form_iterator_prototype, request_prototype,
         response_prototype, wasm_module_prototype, wasm_instance_prototype,
         wasm_memory_prototype, wasm_table_prototype, wasm_global_prototype,
-        array_buffer_prototype, blob_prototype, typed_array_prototype, data_view_prototype,
+        array_buffer_prototype, blob_prototype, file_prototype, typed_array_prototype, data_view_prototype,
         text_encoder_prototype, text_decoder_prototype, file_list_prototype,
         dom_string_list_prototype,
         url_search_params_prototype, url_prototype, form_data_prototype,

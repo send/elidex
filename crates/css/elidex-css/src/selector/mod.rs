@@ -27,6 +27,7 @@ use cssparser::{Parser, ParserInput};
 use elidex_ecs::{EcsDom, Entity};
 
 use matching::{match_components, Host};
+pub(crate) use matching::{visit_keys, Key, Kinds};
 
 /// A parsed CSS selector with its computed specificity.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]

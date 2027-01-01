@@ -138,7 +138,10 @@ fn fetch_async_on_disconnected_handle_buffers_terminal_error() {
     match &events[0] {
         NetworkToRenderer::FetchResponse(rid, Err(msg)) => {
             assert_eq!(*rid, id);
-            assert!(msg.contains("disconnected"), "got: {msg}");
+            assert!(
+                matches!(&msg, crate::broker::FetchFailure::Network(text) if text.contains("disconnected")),
+                "got: {msg}"
+            );
         }
         other => panic!("expected disconnected error, got {other:?}"),
     }

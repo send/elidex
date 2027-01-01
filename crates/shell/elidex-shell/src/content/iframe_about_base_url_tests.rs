@@ -13,20 +13,20 @@ use super::ContentState;
 use crate::ipc::{BrowserToContent, ContentToBrowser, LocalChannel};
 use crate::net_test_support::{page_with_headers, sent_requests};
 
-const PARENT: &str = "https://parent.example/dir/page?q#f";
+pub(super) const PARENT: &str = "https://parent.example/dir/page?q#f";
 
 type Browser = LocalChannel<BrowserToContent, ContentToBrowser>;
 
 /// A document at [`PARENT`] whose requests, and those of its frames, `network`
 /// records and refuses.
-struct Parent {
-    state: ContentState,
+pub(super) struct Parent {
+    pub(super) state: ContentState,
     network: Rc<NetworkHandle>,
     _browser: Browser,
 }
 
 impl Parent {
-    fn new(html: &str) -> Self {
+    pub(super) fn new(html: &str) -> Self {
         let (mut state, browser) = build_test_content_state_with_url(html, url(PARENT));
         let network = Rc::new(NetworkHandle::mock_with_responses(Vec::new()));
         state.pipeline.network_handle = Rc::clone(&network);
@@ -43,7 +43,7 @@ impl Parent {
 
     /// Appends a frame `id`, running `setup` on the element `f` first, and
     /// loads it.
-    fn append(&mut self, id: &str, setup: &str) {
+    pub(super) fn append(&mut self, id: &str, setup: &str) {
         self.eval(&format!(
             "{{ const f = document.createElement('iframe'); f.id = '{id}'; {setup}
                 document.body.appendChild(f); }}"
@@ -55,7 +55,7 @@ impl Parent {
         iframe::rescan_iframes_by_diff(&mut self.state);
     }
 
-    fn frame(&mut self, id: &str) -> &mut crate::PipelineResult {
+    pub(super) fn frame(&mut self, id: &str) -> &mut crate::PipelineResult {
         let element = entity(&self.state, id);
         match &mut self.state.iframes.get_mut(element).unwrap().handle {
             IframeHandle::InProcess(ip) => &mut ip.pipeline,
@@ -64,7 +64,7 @@ impl Parent {
     }
 
     /// The value of `expression` in the frame `id`, as a string.
-    fn read(&mut self, id: &str, expression: &str) -> String {
+    pub(super) fn read(&mut self, id: &str, expression: &str) -> String {
         let frame = self.frame(id);
         eval(
             frame,
@@ -227,17 +227,19 @@ fn a_frame_takes_the_base_element_of_the_creator() {
 }
 
 /// A relative `<base href>` of a creator that was loaded from a URL is frozen
-/// against `about:blank`, so its frames take its URL. Changes with the
-/// document-base-url umbrella's PR c2.
+/// against that URL, and its frames take the result.
 #[test]
 fn a_creator_with_a_relative_base_hands_down_its_url() {
     let mut parent = Parent::new("<head><base href='sub/'></head><body></body>");
     parent.append("a", "");
-    assert_eq!(parent.read("a", "document.baseURI"), PARENT);
+    assert_eq!(
+        parent.read("a", "document.baseURI"),
+        "https://parent.example/dir/sub/"
+    );
     parent.append("b", "f.src = 'f.html';");
     assert_eq!(
         sent_requests(&parent.network),
-        ["GET https://parent.example/dir/f.html"]
+        ["GET https://parent.example/dir/sub/f.html"]
     );
 }
 
@@ -266,5 +268,57 @@ fn only_an_about_document_has_an_about_base_url() {
                 .is_err(),
             "{id}"
         );
+    }
+}
+
+#[test]
+fn a_srcdoc_frame_has_its_base_in_the_first_cascade() {
+    let mut parent = Parent::new("<body></body>");
+    for (id, base, expected) in [
+        ("a", "", "https://parent.example/dir/i.png"),
+        (
+            "b",
+            "<base href=sub/>",
+            "https://parent.example/dir/sub/i.png",
+        ),
+    ] {
+        let html = format!(
+            "{base}<body style=background-image:url(i.png)><script>\
+             document.body.setAttribute(`data-first`, \
+             getComputedStyle(document.body).getPropertyValue(`background-image`))</script>"
+        );
+        parent.append(id, &format!("f.srcdoc = '{html}';"));
+        assert_eq!(
+            probe_body_attr(parent.frame(id), "data-first"),
+            Some(format!("url(\"{expected}\")"))
+        );
+    }
+}
+
+/// HTML §4.12.1.1: the `src` of a script is parsed at its element, and a failure is an
+/// `error` event.
+#[test]
+fn a_script_of_a_srcdoc_frame_takes_the_base_of_its_time() {
+    let mut parent = Parent::new("<head><base href=mailto:x></head><body></body>");
+    for (id, scripts, expected) in [
+        ("none", "<script src=s></script>", "1"),
+        (
+            "before",
+            "<script src=s></script><base href=https://o.example/>",
+            "1",
+        ),
+        (
+            "after",
+            "<base href=https://o.example/><script src=s></script>",
+            "0",
+        ),
+    ] {
+        let html = format!(
+            "<body><script>var n = 0; addEventListener(`error`, () => {{ n++ }}, true)</script>\
+             {scripts}"
+        );
+        parent.append(id, &format!("f.srcdoc = '{html}';"));
+        let _ = parent.frame(id).pump_host_turn();
+        assert_eq!(parent.read(id, "n"), expected, "{id}");
     }
 }

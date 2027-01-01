@@ -243,13 +243,12 @@ pub(in super::super) fn native_object_get_own_property_symbols(
     let obj_id = to_object_arg(ctx, args)?;
     #[cfg(feature = "engine")]
     if ctx.vm.remote_window(obj_id).is_some() {
-        let keys = ctx
-            .vm
-            .window_keys()
+        let keys = super::super::virtual_own::keys(ctx.vm, obj_id)?
             .into_iter()
+            .flatten()
             .filter_map(|k| match k {
-                PropertyKey::Symbol(id) => Some(JsValue::Symbol(id)),
-                PropertyKey::String(_) => None,
+                OwnKey::Named(PropertyKey::Symbol(id)) => Some(JsValue::Symbol(id)),
+                _ => None,
             })
             .collect();
         return Ok(create_array(ctx, keys));
@@ -275,13 +274,6 @@ pub(super) fn own_property(
     id: ObjectId,
     key: PropertyKey,
 ) -> Result<Option<Property>, VmError> {
-    #[cfg(feature = "engine")]
-    if let Some(value) = vm.window_property(id, key)? {
-        return Ok(Some(Property {
-            configurable: true,
-            ..Property::builtin(value)
-        }));
-    }
     OwnKey::Named(key).current(vm, id)
 }
 

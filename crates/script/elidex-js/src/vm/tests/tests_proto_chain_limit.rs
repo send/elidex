@@ -1,7 +1,7 @@
 //! A write or an index read whose deciding property is farther up the prototype
 //! chain than a walk goes (VM-defined).
 
-use super::super::coerce::PROTO_CHAIN_LIMIT;
+use super::super::property_lookup::PROTO_CHAIN_LIMIT;
 use super::tests_script_evaluation::{assert_refused, assert_true, run};
 use super::Vm;
 

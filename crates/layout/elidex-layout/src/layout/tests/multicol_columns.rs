@@ -226,10 +226,11 @@ impl Page {
             .fragments
             .iter()
             .flat_map(|fragment| &fragment.lines)
-            .map(|line| {
-                let run = line.runs.first();
-                let start = run.map_or(f32::NAN, elidex_ecs::InlineFlowRun::inline_start);
-                (start, line.block_start)
+            .filter_map(|line| {
+                // A positioned child has its own paint runs (page 53).
+                // Its parent's retained box alone has no run start.
+                assert!(!line.runs.is_empty() || !line.boxes.is_empty());
+                Some((line.runs.first()?.inline_start(), line.block_start))
             })
             .collect();
         Some(format!("lines {}", places(&starts)))
@@ -268,7 +269,7 @@ impl Page {
     }
 
     fn hit(&self, x: f32, y: f32) -> String {
-        let hit = crate::hit_test(&self.dom, Point::new(x, y)).map(|hit| hit.entity);
+        let hit = crate::hit_test(&self.dom, Point::new(x, y)).map(|hit| hit.target.entity());
         let entry = self.entries.iter().find(|entry| Some(entry.entity) == hit);
         let label = entry.map_or("outside", |entry| &entry.label);
         format!("hit {x},{y}: {label}")

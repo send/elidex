@@ -58,6 +58,7 @@ pub(super) fn get(
     _: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let (owner, id) = require_media_rule(ctx, this)?;
+    super::check_access(ctx, owner, Some(id))?;
     let obj = ctx.vm.intern_wrapper(
         WrapperKey::entity_rule(owner, WrapperKind::MediaList, id),
         |vm| {
@@ -83,7 +84,7 @@ pub(in crate::vm::host) fn media_length(
     let (owner, id) = list(ctx, this)?;
     let len = read(ctx, owner, Some(id), |s| {
         s.media_list(id).map_or(0, |q| q.0.len())
-    })
+    })?
     .unwrap_or(0);
     Ok(list_length(len))
 }
@@ -93,7 +94,7 @@ fn media_text(
     _: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let (owner, id) = list(ctx, this)?;
-    let text = read(ctx, owner, Some(id), |s| s.condition_text(id))
+    let text = read(ctx, owner, Some(id), |s| s.condition_text(id))?
         .flatten()
         .unwrap_or_default();
     Ok(JsValue::String(ctx.vm.strings.intern(&text)))
@@ -103,19 +104,22 @@ pub(super) fn indexed(
     owner: Entity,
     id: u64,
     index: u32,
-) -> Option<JsValue> {
-    let text = read(ctx, owner, Some(id), |s| {
+) -> Result<Option<JsValue>, VmError> {
+    let Some(text) = read(ctx, owner, Some(id), |s| {
         s.media_list(id)?
             .0
             .get(index as usize)
             .map(ToString::to_string)
-    })??;
-    Some(JsValue::String(ctx.vm.strings.intern(&text)))
+    })?
+    .flatten() else {
+        return Ok(None);
+    };
+    Ok(Some(JsValue::String(ctx.vm.strings.intern(&text))))
 }
 fn item(ctx: &mut NativeContext<'_>, this: JsValue, args: &[JsValue]) -> Result<JsValue, VmError> {
     let (owner, id) = list(ctx, this)?;
     let index = item_index(ctx, args)?;
-    Ok(indexed(ctx, owner, id, index).unwrap_or(JsValue::Null))
+    Ok(indexed(ctx, owner, id, index)?.unwrap_or(JsValue::Null))
 }
 
 fn change(

@@ -93,7 +93,7 @@ fn child_list_alone_traces_detached_descendants() {
         let session = vm.inner.host_data.as_deref_mut().unwrap().session();
         let sheet = &mut session.cssom_sheets.get_mut(&owner).unwrap().parsed;
         let tree = sheet.remove_rule_at(None, 0).unwrap();
-        let child = tree.rules[0].rule_id;
+        let child = tree.rules()[0].rule_id;
         let root = tree.rule_ids().find(|&id| id != child).unwrap();
         session.detached_rules.insert(owner, root, tree);
         let ids = &mut session.cssom_next_rule_id;
@@ -101,11 +101,11 @@ fn child_list_alone_traces_detached_descendants() {
             .detached_rules
             .edit(owner, root, |subtree| {
                 subtree.insert_rule_at(Some(root), 0, "b{}", ids).unwrap();
-                subtree.rules[0].rule_id
+                subtree.rules()[0].rule_id
             })
             .unwrap();
         assert!(session.detached_rules.get(owner, added).is_some());
-        assert!(session.cssom_sheets[&owner].parsed.rules.is_empty());
+        assert!(session.cssom_sheets[&owner].parsed.rules().is_empty());
         (root, child)
     };
     let list = vm.inner.alloc_css_rule_list(owner, Some(root));
@@ -223,7 +223,7 @@ fn untouched_link_rules_do_not_accumulate_between_collections() {
     let mut vm = Vm::new();
     let mut session = SessionCore::new();
     let mut dom = EcsDom::new();
-    let (doc, _) = super::build_doc_with_link(&mut dom, "p{}", "https://example.com/a.css");
+    let (doc, _) = super::links::build_doc_with_link(&mut dom, "p{}", "https://example.com/a.css");
     // SAFETY: exclusive access until unbind.
     #[allow(unsafe_code)]
     unsafe {

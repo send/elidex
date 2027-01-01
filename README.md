@@ -14,6 +14,7 @@ crates/
   core/
     elidex-plugin/          Plugin traits, registry, CSS property handler system
     elidex-ecs/             ECS-based DOM storage
+    elidex-stack/           Thread stack bounds and remaining-space checks
     elidex-render/          Rendering backend (Vello + wgpu)
     elidex-serialized-value/  Serialized record of a structured clone
   css/

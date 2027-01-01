@@ -68,23 +68,16 @@ pub(super) fn native_abort_signal_static_timeout(
     let delay = super::super::natives_timer::clamp_delay_to_duration(ms);
 
     let signal_id = ctx.vm.create_abort_signal();
-    // Reserve a timer id + push a heap entry.  The callback slot is
-    // a placeholder (we skip the JS dispatch when
-    // `pending_timeout_signals` has the entry); passing the signal
-    // itself as a stand-in avoids a fresh native-function alloc,
-    // and the drain guard never reads it.
-    let timer_id = ctx.vm.next_timer_id;
-    ctx.vm.next_timer_id = ctx.vm.next_timer_id.wrapping_add(1);
-    ctx.vm.active_timer_ids.insert(timer_id);
+    let timer_id = ctx.vm.reserve_timer_id()?;
     ctx.vm.pending_timeout_signals.insert(timer_id, signal_id);
+    let order = ctx.vm.timer_order();
     ctx.vm
         .timer_queue
         .push(super::super::natives_timer::TimerEntry {
             id: timer_id,
+            order,
             deadline: std::time::Instant::now() + delay,
-            callback: signal_id,
-            repeat: None,
-            args: Vec::new(),
+            operation: super::super::natives_timer::TimerOperation::AbortSignal,
         });
     Ok(JsValue::Object(signal_id))
 }

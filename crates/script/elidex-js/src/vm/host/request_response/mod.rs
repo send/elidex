@@ -84,7 +84,7 @@
 #![cfg(feature = "engine")]
 
 mod accessors;
-mod body_init;
+pub(super) mod body_init;
 mod request_ctor;
 mod response_ctor;
 mod response_statics;
@@ -149,37 +149,9 @@ pub(crate) use elidex_net::RequestMode;
 /// `Request` field share a single value without conversion.
 pub(crate) use elidex_net::CredentialsMode as RequestCredentials;
 
-/// `RequestCache` (WHATWG §5.3).  HTTP cache modes; PR5-cors
-/// injects the spec-prescribed `Cache-Control` / `Pragma`
-/// headers but does not implement an on-disk HTTP cache, so
-/// `ForceCache` / `OnlyIfCached` round-trip without affecting
-/// network behaviour (documented gap — see PR5-cors plan).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum RequestCache {
-    Default,
-    NoStore,
-    Reload,
-    NoCache,
-    ForceCache,
-    OnlyIfCached,
-}
+pub(crate) use elidex_net::RequestCache;
 
-/// `ResponseType` (WHATWG §5.5).  Surfaced via the `.type` IDL
-/// attribute.  All six variants (`Basic` / `Cors` / `Default` /
-/// `Error` / `Opaque` / `OpaqueRedirect`) are constructible
-/// today: `Basic` / `Cors` / `Opaque` / `OpaqueRedirect` from
-/// the fetch settlement path's CORS classifier
-/// ([`super::cors::classify_response_type`]); `Default` from
-/// `new Response(...)`; `Error` from `Response.error()`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ResponseType {
-    Basic,
-    Cors,
-    Default,
-    Error,
-    Opaque,
-    OpaqueRedirect,
-}
+pub(crate) use elidex_net::cors::ResponseType;
 
 // ---------------------------------------------------------------------------
 // WebIDL §3.2.18 converts provided enum values and rejects invalid strings.
@@ -529,42 +501,21 @@ impl VmInner {
 // Shared HTTP / URL helpers
 // ---------------------------------------------------------------------------
 
-/// Apply Fetch "normalize a method" + the §4.6 forbidden-method
-/// filter, with one deviation.  Returns the canonical form:
-/// - the uppercase token for the six normalized methods (`GET` /
-///   `HEAD` / `POST` / `PUT` / `DELETE` / `OPTIONS`) and also for
-///   `PATCH`, which the spec leaves as written (deviation),
-/// - the original case otherwise (unknown extensions like
-///   `CustomOperation` or `MKCOL` pass through verbatim —
-///   matches Chromium / Firefox).
-///
-/// Fetch §2.2.1 forbids three methods regardless of ASCII case.
-/// `connect` / `Trace` / `track` all reject.
+/// Fetch §2.2.1. Reject forbidden methods before normalization.
 /// Error messages are prefixed with `error_prefix` (e.g.
 /// `"Failed to construct 'Request'"` or
 /// `"Failed to execute 'fetch'"`) so the caller's reporting
 /// context is preserved.
-pub(in crate::vm::host) fn validate_http_method(
-    raw: &str,
+pub(in crate::vm::host) fn validate_http_method<'a>(
+    raw: &'a str,
     error_prefix: &str,
-) -> Result<String, VmError> {
+) -> Result<&'a str, VmError> {
     if elidex_api_fetch::is_forbidden_method(raw) {
         return Err(VmError::type_error(format!(
             "{error_prefix}: '{raw}' HTTP method is unsupported."
         )));
     }
-    let upper = raw.to_ascii_uppercase();
-    if matches!(
-        upper.as_str(),
-        "GET" | "HEAD" | "POST" | "PUT" | "DELETE" | "OPTIONS" | "PATCH"
-    ) {
-        Ok(upper)
-    } else {
-        // Non-canonical extension — preserve the original casing
-        // (spec §5.3 step 24 only canonicalises the seven known
-        // methods; unknown tokens bypass the uppercase step).
-        Ok(raw.to_string())
-    }
+    Ok(elidex_api_fetch::normalize_method(raw))
 }
 
 /// Parse `url` (relative or absolute) against the API base URL (WHATWG
@@ -622,4 +573,29 @@ pub(super) fn ensure_content_type(
             state.list_mut().push((ct_name_sid, default_ct_sid));
         }
     }
+}
+
+/// Fetch §5.5 statusText. The string pool signals exhaustion with
+/// the empty ID, which is also a legitimate empty status message.
+pub(super) fn intern_status_text(vm: &mut VmInner, units: &[u16]) -> Result<StringId, VmError> {
+    intern_response_string(
+        vm,
+        units,
+        "Response statusText exceeds string pool capacity",
+    )
+}
+
+pub(super) fn intern_response_string(
+    vm: &mut VmInner,
+    units: &[u16],
+    message: &'static str,
+) -> Result<StringId, VmError> {
+    if units.is_empty() {
+        return Ok(vm.well_known.empty);
+    }
+    let id = vm.strings.intern_utf16(units);
+    if id == vm.well_known.empty {
+        return Err(VmError::range_error(message));
+    }
+    Ok(id)
 }

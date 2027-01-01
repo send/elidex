@@ -251,5 +251,5 @@ fn a_key_for_a_frame_thread_leaves_the_page() {
     user_key(&mut state, "a");
 
     assert_eq!(take_updates(&mut state).0, 0);
-    state.iframes.destroy_all();
+    state.iframes.destroy_all(&mut state.pipeline.dom);
 }

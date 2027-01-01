@@ -3,11 +3,11 @@
 //! causes the element's value to change.
 //!
 //! §4.10.5.5: "any time the user causes the element's value to change … fire an
-//! event named `input`", and §6.6.4 focus update steps step 2.1 (`<input>` /
-//! `<textarea>` qualifier: see `focus_snapshot`) fires `change`
-//! on blur only for a value "the user has changed". Both consumers read the same
-//! predicate, computed here: the value after the edit differs from the value
-//! before it.
+//! event named `input`", for a `<textarea>` its raw value (§4.10.11). And §6.6.4 focus
+//! update steps step 2.1 (`<input>` / `<textarea>` qualifier: see `focus_snapshot`) fires
+//! `change` on blur only for a value "the user has changed", which is the API value. Both
+//! are decided here, by the value before the edit and the value after it. They differ only
+//! for an edit that changes nothing but the form of the newlines of a `<textarea>`.
 
 use elidex_ecs::{EcsDom, Entity};
 
@@ -19,15 +19,16 @@ use crate::FormControlState;
 pub struct UserEdit<R> {
     /// What the edit closure returned.
     pub result: R,
-    /// Whether the edit changed the control's value. The caller fires `input`
+    /// Whether the edit changed the control's raw value. The caller fires `input`
     /// iff this is `true`.
     pub changed: bool,
 }
 
 /// Run a **user** edit `edit` on `entity`'s [`FormControlState`] and report
-/// whether it changed the value. If it did, the change-on-blur snapshot (if
-/// any) is marked as user-changed, before the caller builds its `input` event,
-/// so a blur caused by an `input` listener sees the mark. Returns `None` when
+/// whether it changed the raw value. If it did, the value counts as last changed by
+/// a user edit ([`FormControlState::user_edited`]). If the API value changed, the
+/// change-on-blur snapshot (if any) is marked as user-changed, before the caller builds its
+/// `input` event, so a blur caused by an `input` listener sees the mark. Returns `None` when
 /// `entity` has no `FormControlState`.
 ///
 /// Every path by which the **user** writes a text control's value must call
@@ -52,23 +53,29 @@ pub fn apply_user_edit<R>(
     entity: Entity,
     edit: impl FnOnce(&mut FormControlState) -> R,
 ) -> Option<UserEdit<R>> {
-    let (result, before, changed) = {
+    let (result, before, raw_changed, api_changed) = {
         let mut fcs = dom.world_mut().get::<&mut FormControlState>(entity).ok()?;
         // HTML §4.10.5 and §4.10.11 use the raw value for the dirty
-        // flag. The API value used for events normalizes textarea newlines.
-        let was_dirty = fcs.dirty_value;
+        // flag, and for `input`. The API value used for `change` normalizes textarea
+        // newlines.
+        let (was_dirty, was_user_edited) = (fcs.dirty_value, fcs.user_edited);
         let before = fcs.api_value();
         // Reuse the event snapshot unless newline folding changed its contents.
-        let raw_before = (!was_dirty && fcs.value != before).then(|| fcs.value.clone());
+        let raw_before = (fcs.value != before).then(|| fcs.value.clone());
         let result = edit(&mut fcs);
-        fcs.dirty_value = was_dirty || &fcs.value != raw_before.as_ref().unwrap_or(&before);
-        let changed = fcs.api_value() != before;
-        (result, before, changed)
+        let raw_changed = &fcs.value != raw_before.as_ref().unwrap_or(&before);
+        fcs.dirty_value = was_dirty || raw_changed;
+        fcs.user_edited = was_user_edited || raw_changed;
+        let api_changed = raw_changed && fcs.api_value() != before;
+        (result, before, raw_changed, api_changed)
     };
-    if changed {
+    if api_changed {
         note_user_value_change(dom, entity, before);
     }
-    Some(UserEdit { result, changed })
+    Some(UserEdit {
+        result,
+        changed: raw_changed,
+    })
 }
 
 #[cfg(test)]
@@ -161,6 +168,7 @@ mod tests {
                     {
                         let mut state = dom.world_mut().get::<&mut FormControlState>(e).unwrap();
                         state.dirty_value = dirty;
+                        state.user_edited = dirty;
                         state.readonly = readonly;
                         state.set_cursor(2);
                     }
@@ -175,7 +183,7 @@ mod tests {
                         assert!(!edit.changed);
                         let state = dom.world().get::<&FormControlState>(e).unwrap();
                         assert_eq!(state.cursor_pos(), cursor);
-                        assert_eq!(state.dirty_value, dirty);
+                        assert_eq!((state.dirty_value, state.user_edited), (dirty, dirty));
                     }
                     let edit = apply_user_edit(&mut dom, e, |s| {
                         s.set_selection_range(1, 2, SelectionDirection::None);
@@ -184,7 +192,7 @@ mod tests {
                     .unwrap();
                     assert!(!edit.changed);
                     let state = dom.world().get::<&FormControlState>(e).unwrap();
-                    assert_eq!(state.dirty_value, dirty);
+                    assert_eq!((state.dirty_value, state.user_edited), (dirty, dirty));
                     if readonly {
                         assert_eq!(edit.result, crate::KeyAction::None);
                         assert_eq!(state.safe_selection_range(), (1, 2));
@@ -231,7 +239,7 @@ mod tests {
             .unwrap();
             assert!(edit.changed, "{key}");
             let state = dom.world().get::<&FormControlState>(e).unwrap();
-            assert!(state.dirty_value, "{key}");
+            assert!(state.dirty_value && state.user_edited, "{key}");
             let expected = match key {
                 "insert" => "axbcd",
                 "backward" => "bcd",
@@ -244,15 +252,17 @@ mod tests {
     }
 
     #[test]
-    fn textarea_raw_newline_change_dirties_without_an_api_value_change() {
+    fn a_raw_newline_change_fires_input_and_does_not_mark_the_snapshot() {
         let mut dom = EcsDom::new();
         let e = crate::test_support::attached_element(&mut dom, "textarea", &[]);
         dom.world_mut()
             .get::<&mut FormControlState>(e)
             .unwrap()
             .value = "a\r\nb".into();
+        crate::record_focus_snapshot(&mut dom, e);
         let edit = apply_user_edit(&mut dom, e, |s| s.value = "a\nb".into()).unwrap();
-        assert!(!edit.changed);
+        assert!(edit.changed);
+        assert!(!marked(&dom, e));
         assert!(dom.world().get::<&FormControlState>(e).unwrap().dirty_value);
     }
 }

@@ -32,7 +32,8 @@
 
 use std::collections::VecDeque;
 
-use elidex_script_session::{HistoryAction, NavigationRequest, WindowOpenIntent};
+use elidex_ecs::{DocumentEncoding, EncodingParsedUrl, UrlEnvironment};
+use elidex_script_session::{HistoryAction, NavigationRequest, NavigationType, WindowOpenIntent};
 use url::Url;
 
 use super::super::value::JsValue;
@@ -210,9 +211,14 @@ impl NavigationState {
     /// Enqueue a navigation intent for the shell (last-wins single slot, matching
     /// boa).  The enqueue-only `location` setters route through here so they
     /// never mutate `current_url` in place (the navigation commits when the shell
-    /// loads the document and calls `set_current_url`).
-    pub(crate) fn enqueue_navigation(&mut self, request: NavigationRequest) {
-        self.pending_navigation = Some(request);
+    /// loads the document and calls `set_current_url`). The request keeps the URL that
+    /// the document has now.
+    pub(crate) fn enqueue_navigation(&mut self, url: &Url, nav_type: NavigationType) {
+        self.pending_navigation = Some(NavigationRequest {
+            url: url.to_string(),
+            document_url: self.current_url.clone(),
+            nav_type,
+        });
     }
 
     /// Enqueue a history action for the shell, appending to the FIFO queue (so a
@@ -363,16 +369,46 @@ impl super::super::VmInner {
             return script_url.clone();
         }
         let document_url = &self.navigation.current_url;
-        let bound = self.host_data.as_deref().and_then(|hd| {
-            hd.document_entity_opt()
-                .map(|document| (hd.dom_shared(), document))
-        });
-        match (&self.global_scope_kind, bound) {
-            (super::super::GlobalScopeKind::Window, Some((dom, document))) => {
-                elidex_dom_api::api_base_url(dom, document, document_url)
-            }
-            _ => document_url.clone(),
+        match self.window_document() {
+            Some((dom, document)) => elidex_dom_api::api_base_url(dom, document, document_url),
+            None => document_url.clone(),
         }
+    }
+
+    /// The bound Document of this realm, where its global object is a Window.
+    fn window_document(&self) -> Option<(&elidex_ecs::EcsDom, elidex_ecs::Entity)> {
+        if !matches!(
+            self.global_scope_kind,
+            super::super::GlobalScopeKind::Window
+        ) {
+            return None;
+        }
+        let host_data = self.host_data.as_deref()?;
+        let document = host_data.document_entity_opt()?;
+        Some((host_data.dom_shared(), document))
+    }
+
+    /// What *encoding-parse a URL* (HTML §2.4.2) takes from this realm's settings object:
+    /// the API base URL, and the encoding of the bound Document in a Window. Any other
+    /// realm has UTF-8 (steps 1 and 3).
+    pub(crate) fn url_environment(&self) -> UrlEnvironment {
+        match self.window_document() {
+            Some((dom, document)) => {
+                elidex_dom_api::url_environment(dom, document, &self.navigation.current_url)
+            }
+            None => UrlEnvironment::new(self.api_base_url(), DocumentEncoding::default()),
+        }
+    }
+
+    /// *Encoding-parse* `input` relative to this realm's settings object (HTML §2.4.2).
+    ///
+    /// An API that only *parses* its URL, such as `fetch()`, takes
+    /// [`api_base_url`](Self::api_base_url) instead.
+    pub(crate) fn encoding_parse_url(
+        &self,
+        input: &str,
+    ) -> Result<EncodingParsedUrl, url::ParseError> {
+        self.url_environment().parse(input)
     }
 
     /// Whether the environment of this realm's Window is a secure context, as

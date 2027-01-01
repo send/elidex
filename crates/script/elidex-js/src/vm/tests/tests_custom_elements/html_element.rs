@@ -110,7 +110,7 @@ fn unregistered_ctor_cannot_spoof_registered_definition() {
 #[test]
 fn define_accepts_deep_class_extends_chain() {
     // The VM-defined inheritance check in `define` is bounded by the
-    // VM-wide `coerce::PROTO_CHAIN_LIMIT` (10_000), not a smaller
+    // VM-wide `property_lookup::PROTO_CHAIN_LIMIT` (10_000), not a smaller
     // bespoke cap. A valid `class extends` chain reaching
     // `HTMLElement` only after many hops must still be accepted at
     // `customElements.define` time. Mirrors `tests_canvas.rs::

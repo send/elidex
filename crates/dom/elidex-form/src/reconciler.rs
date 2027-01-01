@@ -20,7 +20,12 @@
 //! Per-attr arms cite their respective HTML sections (§4.10.5.3.x for
 //! input-common attrs, §4.10.19.x for naming/disabled/autofill).
 
-use elidex_ecs::{CreationCause, EcsDom, Entity, MutationEvent, TagType};
+use elidex_ecs::{CreationCause, EcsDom, ElementNameQuery, Entity, MutationEvent};
+
+use elidex_form_core::{
+    checked_attribute_changed, selectedness_attribute_changed, settle_created_selects,
+    uncheck_other_members, update_nearest_selects,
+};
 
 use crate::value_mode::apply_type_change_value_migration;
 use crate::{create_form_control_state, parse_positive_with_fallback, sanitize_for_type_change};
@@ -41,9 +46,13 @@ impl FormControlReconciler {
         match *event {
             MutationEvent::Insert { node, parent, .. } => {
                 handle_insert(node, dom);
+                update_nearest_selects(dom, node, parent);
                 sync_child_text(dom, parent);
             }
-            MutationEvent::Remove { parent, .. } => sync_child_text(dom, parent),
+            MutationEvent::Remove { node, parent, .. } => {
+                update_nearest_selects(dom, node, parent);
+                sync_child_text(dom, parent);
+            }
             MutationEvent::TextChange { node, .. } | MutationEvent::ReplaceData { node, .. } => {
                 if let Some(parent) = dom.get_parent(node) {
                     sync_child_text(dom, parent);
@@ -52,18 +61,22 @@ impl FormControlReconciler {
             MutationEvent::AttributeChange {
                 node,
                 name,
+                old_value,
                 new_value,
-                ..
             } => {
                 if let Some(name) = name.as_scalar() {
+                    let (was, is) = (old_value.is_some(), new_value.is_some());
+                    selectedness_attribute_changed(dom, node, name, was, is);
                     handle_attribute_change(node, name, new_value, dom);
                 }
             }
             MutationEvent::SubtreeCreated { root, cause } => match cause {
                 CreationCause::Clone(scope) => {
                     crate::clone::apply_clone_form_state(dom, root, scope);
+                    settle_created_selects(dom, root);
                 }
                 CreationCause::FragmentParse => {
+                    settle_created_selects(dom, root);
                     // A parser-created resettable element (HTML §4.10.2) that is not a
                     // form-associated custom element is reset (HTML §4.10.23) at its
                     // creation (HTML §13.2.6.1 *create an element for a token* step
@@ -87,7 +100,7 @@ impl FormControlReconciler {
     }
 }
 
-fn sync_child_text(dom: &EcsDom, parent: Entity) {
+fn sync_child_text(dom: &mut EcsDom, parent: Entity) {
     crate::select::refresh_ancestor_labels(dom, Some(parent));
     let Ok(mut state) = dom.world().get::<&mut FormControlState>(parent) else {
         return;
@@ -173,6 +186,10 @@ fn handle_attribute_change(
         reconcile_type_change(dom, node, new_value);
         return;
     }
+    if name == "checked" {
+        checked_attribute_changed(dom, node, new_value.is_some());
+        return;
+    }
 
     let Ok(mut fcs) = dom.world().get::<&mut FormControlState>(node) else {
         return;
@@ -186,7 +203,11 @@ fn handle_attribute_change(
     // is elidex's own (it skips re-compiling an unchanged regex); the spec
     // (§4.10.5.3.6) does not specify it.
     if name == "value" {
-        if fcs.kind == FormControlKind::TextArea {
+        if matches!(
+            fcs.kind,
+            FormControlKind::TextArea | FormControlKind::Select
+        ) && !dom.matches_element_name(node, ElementNameQuery::Html("input"))
+        {
             return;
         }
         let raw = new_value.cloned().unwrap_or_default();
@@ -252,15 +273,6 @@ fn handle_attribute_change(
         // HTML §4.10.19.1 "Naming form controls: the `name` attribute".
         "name" => fcs.name = new_value.cloned().unwrap_or_default(),
 
-        // HTML §4.10.18.3 "Association of controls and forms".
-        // Preserve `from_input_element` / `from_button_element`
-        // semantics: any `Some(s)` (including empty) stores `Some(s)`;
-        // attribute removal stores `None`.  Downstream
-        // `radio::find_form_by_id` treats `Some("")` as a no-match
-        // (no form has `id=""`), so empty-string vs `None` are
-        // functionally equivalent for form association.
-        "form" => fcs.form_owner = new_value.cloned(),
-
         // Boolean attributes (HTML §2.3.2 — presence ⇒ true).
         // HTML §4.10.19.5 disabled / §4.10.5.3.4 required /
         // §4.10.5.3.3 readonly / §6.6.7 autofocus /
@@ -270,12 +282,6 @@ fn handle_attribute_change(
         "readonly" => fcs.readonly = new_value.is_some(),
         "autofocus" => fcs.autofocus = new_value.is_some(),
 
-        // HTML §4.10.5 `#attr-input-checked` / `#concept-input-checked-dirty-flag`.
-        // The `checked` content attribute gives the DEFAULT checkedness; setting
-        // LIVE checkedness is gated on the (unmodeled → Slice 4) dirty checkedness
-        // flag, so 0b maintains only the default half — the half `reset_value`
-        // (elidex-form-core) consumes.
-        "checked" => fcs.default_checked = new_value.is_some(),
         "multiple" => {
             fcs.multiple = new_value.is_some();
             // HTML §4.10.5.1.5 (Email state): "When the multiple attribute
@@ -301,14 +307,8 @@ fn handle_attribute_change(
         "maxlength" => fcs.maxlength = crate::parse_nonnegative_integer(scalar().as_deref()),
         "minlength" => fcs.minlength = crate::parse_nonnegative_integer(scalar().as_deref()),
 
-        "size" if dom.has_tag(node, "input") => {
+        "size" if dom.matches_element_name(node, ElementNameQuery::Html("input")) => {
             fcs.size = elidex_form_core::input_visible_size(scalar().as_deref());
-        }
-        "size" => {
-            fcs.size = scalar()
-                .as_deref()
-                .and_then(elidex_plugin::html_integer::parse_html_u32)
-                .unwrap_or(0);
         }
 
         // HTML §4.10.5.3.10 "The `placeholder` attribute".
@@ -348,33 +348,34 @@ fn reconcile_type_change(
 ) {
     // Missing and invalid input use the same default for the type keyword grammar.
     let keyword = new_value.and_then(elidex_plugin::DomString::as_scalar);
-    let Some(new_kind) = dom
-        .world()
-        .get::<&TagType>(node)
-        .ok()
-        .and_then(|tag| FormControlKind::from_tag_and_type_attr(&tag.0, keyword))
-    else {
-        return;
+    let new_kind = match dom.html_name_among(node, &["input", "button"]) {
+        Some("input") => FormControlKind::of_input(keyword),
+        Some(_) => FormControlKind::of_button(keyword),
+        None => return,
     };
     // Read the old kind before any mutation (short borrow, dropped
     // before the migration's `&mut EcsDom` calls).
     let Ok(old_kind) = dom.world().get::<&FormControlState>(node).map(|s| s.kind) else {
         return;
     };
+    // HTML §4.10.5 attribute change steps 3.2: only another state updates.
+    if new_kind == old_kind {
+        return;
+    }
     // HTML §4.10.5 type-change steps 1–3: value-mode value migration.
     // Run migration before replacing the kind and settling the new value.
     // Step 1 writes the `value` content attribute via the
     // non-dispatching primitive (re-entry contract — see fn docs).
     apply_type_change_value_migration(old_kind, new_kind, dom, node);
-    // Set the kind (step 4), settle the value (step 6), and move the cursor
-    // when the input becomes selectable (steps 7–9). Step 5 is incomplete:
-    // a checked input becoming a radio must uncheck its peers (§4.10.5.1.16).
-    // Only this control is updated here (#11-input-type-change-radio-group).
-    {
-        let Ok(mut state) = dom.world_mut().get::<&mut FormControlState>(node) else {
-            return;
-        };
+    // Step 4 sets the state. Step 5 signals the change to the radio button
+    // group (§4.10.5.1.16).
+    if let Ok(mut state) = dom.world_mut().get::<&mut FormControlState>(node) {
         state.kind = new_kind;
+    }
+    uncheck_other_members(dom, node);
+    // Settle the value (step 6), and move the cursor when the input becomes
+    // selectable (steps 7–9).
+    if let Ok(mut state) = dom.world_mut().get::<&mut FormControlState>(node) {
         sanitize_for_type_change(&mut state, old_kind);
     }
 }

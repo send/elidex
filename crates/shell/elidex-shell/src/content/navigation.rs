@@ -3,7 +3,7 @@
 use std::rc::Rc;
 use std::sync::Arc;
 
-use elidex_script_session::{HistoryStepEvents, HostDriver};
+use elidex_script_session::{HistoryStepEvents, HostDriver, NavigationType};
 
 use crate::app::navigation::resolve_nav_url;
 use crate::ipc::ContentToBrowser;
@@ -20,10 +20,10 @@ use super::ContentState;
 /// returned, so `notify_navigation` shipped a stale pre-move state (Codex R5).
 #[derive(Clone, Copy)]
 pub(super) enum HistoryCursorOp {
-    /// Fresh navigation: push a new entry (cursor → the new last entry).
+    /// Fresh navigation that adds an entry (see [`Self::for_request`]): push a new entry (cursor → the new last entry).
     Push,
-    /// Fresh navigation with history handling "replace" (`location.replace()`): the new
-    /// document takes the place of the current entry.
+    /// Fresh navigation with history handling "replace" (`location.replace()`, or one to
+    /// the URL of the document): it takes the place of the current entry.
     Replace,
     /// JS traversal (`back`/`forward`/`go`): commit the peeked target index — the
     /// atomic half of peek-then-commit, moved INSIDE `handle_navigate` (before
@@ -32,6 +32,29 @@ pub(super) enum HistoryCursorOp {
     /// Reload, or a chrome-button traversal that already moved the cursor eagerly
     /// (`go_back`/`go_forward`): no cursor change here.
     Keep,
+}
+
+impl HistoryCursorOp {
+    /// What a request does to the history, decided when it is made: `document_url` is the
+    /// URL that the document has then ([`elidex_navigation::history_handling`]).
+    pub(super) fn for_request(
+        requested: NavigationType,
+        target: &url::Url,
+        document_url: Option<&url::Url>,
+    ) -> Self {
+        let resolved = elidex_navigation::history_handling(requested, target, document_url);
+        Self::of_resolved(resolved)
+    }
+
+    /// The effect of a navigation type that is resolved.
+    pub(super) fn of_resolved(nav_type: NavigationType) -> Self {
+        match nav_type {
+            NavigationType::Push => Self::Push,
+            NavigationType::Replace => Self::Replace,
+            // Rebuild, no cursor advance.
+            NavigationType::Reload => Self::Keep,
+        }
+    }
 }
 
 /// A navigation or traversal from its start to its commit, and the session-history
@@ -136,13 +159,13 @@ pub(super) fn handle_navigate(
     request: Option<elidex_net::Request>,
 ) -> bool {
     // Capture the departing entry's scroll BEFORE any same-document gate or
-    // rebuild reset (WHATWG HTML §7.4.6.1 *activate history entry* step 1 "save
+    // rebuild (WHATWG HTML §7.4.6.1 *activate history entry* step 1 "save
     // persisted state to the navigable's active session history entry" is the
     // common chokepoint on leaving ANY entry — fresh nav, fragment, traversal, or
     // reload). The cursor has not moved yet (Commit/Push happen below), so this
-    // writes the entry being left; `re_render`/rebuild reset `viewport_scroll`
-    // after (CR-6/DR-4). A step that applies nothing only writes the current scroll to
-    // the still-current entry.
+    // writes the entry being left; the document that a rebuild installs has its own
+    // offset (CR-6/DR-4). A step that applies nothing only writes the current scroll
+    // to the still-current entry.
     capture_scroll_on_leave(state);
 
     // The no-rebuild same-document path, split by `cursor_op`:
@@ -345,8 +368,13 @@ pub(super) fn handle_navigate(
     }
 
     let network_handle = state.pipeline.navigation_source();
-    let accepted = elidex_navigation::receive_document(url, request, network_handle)
-        .and_then(|response| response.accept(elidex_navigation::Embedding::TopLevel));
+    let accepted = elidex_navigation::receive_navigation(
+        url,
+        request,
+        network_handle,
+        state.channel.navigation,
+    )
+    .and_then(|response| response.accept(elidex_navigation::Embedding::TopLevel));
     // The answer makes no document: as for a scheme that makes none, nothing is replaced.
     let Some(accepted) = accepted.transpose() else {
         return false;
@@ -379,7 +407,7 @@ fn replace_document(
         .pipeline
         .unload_with_frames(|page| super::iframe::unload_frames(&mut state.iframes, page));
     state.focused_iframe = None;
-    super::event_loop::send_queued_for_others(state, queued);
+    super::queued_for_others::send_queued_for_others(state, queued);
     let Some(crate::document_activation::PublishedDocument {
         input,
         loaded,
@@ -445,7 +473,7 @@ fn replace_document(
         Ok(loaded) => crate::pipeline::build_pipeline_from_loaded_for_activation(
             loaded,
             input,
-            font_db,
+            &font_db,
             cookie_jar,
             // Re-install the SAME process-wide manager into the rebuilt
             // document so a cross-document nav keeps same-origin localStorage
@@ -462,7 +490,7 @@ fn replace_document(
             NavigableFacts::top_level(),
             LoadFailure::from(&e),
             requested.host_str(),
-            font_db,
+            &font_db,
             input,
             Arc::clone(&state.pipeline.registry),
             cookie_jar,
@@ -482,13 +510,16 @@ fn replace_document(
     if let Some(observe) = state.on_top_publication.take() {
         observe(&state.pipeline);
     }
+    // Restore the persisted scroll (F3) after the first layout. Before the scripts, because
+    // one of them can scroll too, and then its request wins.
+    let restored = restored_scroll.map(super::scroll::scroll_offset_from_position);
+    state.pipeline.want_scroll(restored);
     state.pipeline.run_initial_scripts();
     // Focus lives in the new pipeline's `EcsDom` (empty by construction
     // — a fresh document); no field to reset, no blur to dispatch.
     state.hover_chain.clear();
     state.active_chain.clear();
     state.focusable_cache = None;
-    state.viewport_scroll = elidex_ecs::ScrollState::default();
     // Re-base the viewport + facts high-water marks to the rebuild's cell-read
     // generations, in the per-pipeline reset cluster: every rebuild re-anchors
     // them so a queued `SetViewport` / `SetDeviceFacts` is judged against THIS
@@ -497,7 +528,6 @@ fn replace_document(
     // Unconditional — the new document consumed exactly `seq` / `facts_seq`.
     state.applied_viewport_seq = seq;
     state.applied_facts_seq = facts_seq;
-    super::scroll::update_viewport_scroll_dimensions(state);
 
     // Move the session-history cursor BEFORE `notify_navigation` below,
     // so the `NavigationState` it ships reads the post-move
@@ -509,18 +539,11 @@ fn replace_document(
         state.nav_controller.current_index(),
         state.nav_controller.len(),
     );
-    // Restore the persisted scroll onto the freshly-laid-out document, then
-    // `re_render` clamps it against the rebuilt content size + echoes
-    // `scrollX`/`scrollY`, so the display list `notify_navigation` ships is
-    // already scrolled (not an un-applied 0 offset). Only for a traversal /
-    // reload with a captured offset (F3).
     super::iframe::scan_initial_iframes(state);
-    if let Some((x, y)) = restored_scroll {
-        state.viewport_scroll.scroll_offset = super::scroll::scroll_offset_from_position((x, y));
+    if restored.is_some() {
         state.page_changed();
-    } else if !state.refresh_backgrounds() {
-        // The initial pass already built a list before the frame scan.
-        state.pipeline.select_backgrounds();
+    } else {
+        select_initial_backgrounds(state);
     }
     state.notify_navigation();
     if let Some(error) = failed {
@@ -531,6 +554,15 @@ fn replace_document(
         });
     }
     true
+}
+
+/// Use the initial list, even for a partial layout, if the frame scan left it current.
+fn select_initial_backgrounds(state: &mut ContentState) {
+    if state.pipeline.background_current() {
+        state.pipeline.select_backgrounds();
+    } else {
+        state.refresh_backgrounds();
+    }
 }
 
 /// Move the session-history cursor onto the document [`replace_document`] just
@@ -570,8 +602,8 @@ fn commit_document(
 /// source. One primitive, incrementally parameterized — NOT a fork
 /// (One-issue-one-way).
 enum SameDocStep {
-    /// A fresh fragment navigation replaces the current entry if `replace` or if the
-    /// URL is identical, and otherwise pushes. Popstate carries null state
+    /// A fresh fragment navigation replaces the current entry if `replace`, and otherwise
+    /// pushes. Popstate carries null state
     /// (§7.4.2.3.3 step 12.1 for push); scroll resolved from the target fragment against
     /// the live (un-rebuilt) layout (§7.4.6.4).
     FragmentNav { replace: bool },
@@ -612,18 +644,14 @@ fn same_document_step(
     // `document.URL`). No fetch, no pipeline rebuild.
     state.pipeline.url = Some(target.clone());
     state.pipeline.runtime.set_current_url(Some(target.clone()));
-    // A fresh fragment navigation replaces when its history handling is "replace" or
-    // on URL equality (including the fragment), and otherwise pushes. A traversal commits the
-    // peeked entry. HTML §7.4.2.2 step 14.1 applies only to automatic history
-    // handling. It requires a match with the active document's URL plus either
-    // browser UI involvement or an initiator of the same origin as that
-    // document. An explicit push skips step 14.
+    // A fresh fragment navigation replaces or pushes, as its request resolved. A
+    // traversal commits the peeked entry.
     match &step {
         SameDocStep::FragmentNav { replace } => {
             // A fragment navigation stays in the CURRENT document, so it inherits
             // its `document_sequence` (same-document push/replace) — a later
             // traversal between it and its document-siblings restores in place.
-            if *replace || current == target {
+            if *replace {
                 state.nav_controller.replace_same_document(target.clone());
             } else {
                 state.nav_controller.push_same_document(target.clone());
@@ -655,8 +683,8 @@ fn same_document_step(
             &state.pipeline.dom,
             state.pipeline.document,
             target.fragment().unwrap_or_default(),
-            state.viewport_scroll.scroll_offset,
-            state.viewport_scroll.client_size.width,
+            state.pipeline.scroll_offset(),
+            state.pipeline.viewport.width,
         ),
         SameDocStep::Traversal {
             scroll_position, ..
@@ -683,14 +711,9 @@ fn same_document_step(
             hashchange: None,
         });
     // scroll (§7.4.6.2 step 7.4.4 / §7.4.2.3.3 step 16) through the post-layout
-    // `re_render` seam — set the resolved offset on `viewport_scroll`, then
-    // `re_render` applies + clamps it against the content size, echoes
-    // `scrollX`/`scrollY` + the document-root `ScrollState`, flushes any popstate
-    // handler's DOM mutations, and rebuilds the display list — NOT an inline set +
-    // `send_picture` (which would ship the offset un-applied).
-    if let Some(offset) = offset {
-        state.viewport_scroll.scroll_offset = offset;
-    }
+    // `re_render` seam, which also flushes any popstate handler's DOM mutations. A scroll
+    // that the handler asked for wins.
+    state.pipeline.want_scroll(offset);
     state.page_changed();
     // Ship the scrolled frame + the new title / URL / nav-state (mirrors the
     // normal `Push` path's `notify_navigation`, MINUS the rebuild).
@@ -715,10 +738,9 @@ fn same_document_step(
 /// traversal moves the cursor or rebuilds. HTML §7.4.6.2 restores persisted
 /// state at step 7.4.4 for an existing document or 7.5.2 for a new one. Called in
 /// `handle_history_action` BEFORE `handle_navigate` (DR-4), whose cross-document
-/// rebuild resets `viewport_scroll` to `(0,0)` (the per-pipeline reset, ABOVE the
-/// `commit_index`) — so a capture placed after that reset would persist the top of
-/// the page. `set_current_scroll` writes the CURRENT entry: the cursor has not
-/// moved (peek does not commit). Auto mode only (the `Manual`-mode suppression is
+/// rebuild installs a document with its own offset — so a capture placed after it
+/// would persist the wrong one. `set_current_scroll` writes the CURRENT entry: the
+/// cursor has not moved (peek does not commit). Auto mode only (the `Manual`-mode suppression is
 /// `#11-history-scroll-restoration-manual-mode`). An error document saves nothing
 /// (HTML §7.4.5 *attempt to populate the history entry's document*, step 5.4.3): its
 /// entry keeps the offset of the document that was there before.
@@ -726,7 +748,7 @@ fn capture_scroll_on_leave(state: &mut ContentState) {
     if state.pipeline.is_error_document() {
         return;
     }
-    let offset = state.viewport_scroll.scroll_offset;
+    let offset = state.pipeline.scroll_offset();
     state
         .nav_controller
         .set_current_scroll((f64::from(offset.x), f64::from(offset.y)));
@@ -789,14 +811,13 @@ pub(crate) fn route_window_opens(
     intents: Vec<elidex_script_session::WindowOpenIntent>,
 ) -> WindowOpenOutcome {
     use elidex_script_session::WindowOpenIntent;
-    let base = state.pipeline.url.clone();
     let mut navigated_iframe = false;
     let mut any_effect = false;
     for intent in intents {
         match intent {
             WindowOpenIntent::Popup(req) => {
                 state.consume_user_activation();
-                if let Some(url) = resolve_nav_url(base.as_ref(), &req.url) {
+                if let Some(url) = resolve_nav_url(&req.url) {
                     state.notify_browser(crate::ipc::ContentToBrowser::OpenNewTab(url));
                     any_effect = true;
                 }
@@ -807,11 +828,7 @@ pub(crate) fn route_window_opens(
                 {
                     // HIT — existing navigable: navigate only for a non-null
                     // urlRecord (§7.2.2.1 step 16.1); an empty-url open is a no-op.
-                    if let Some(url) = nav
-                        .url
-                        .as_deref()
-                        .and_then(|u| resolve_nav_url(base.as_ref(), u))
-                    {
+                    if let Some(url) = nav.url.as_deref().and_then(resolve_nav_url) {
                         super::iframe::navigate_iframe(state, iframe_entity, &url);
                         navigated_iframe = true;
                         any_effect = true;
@@ -821,7 +838,7 @@ pub(crate) fn route_window_opens(
                     // MISS — new navigable: a null urlRecord defaults to
                     // about:blank (§7.2.2.1 step 15.3).
                     let url_str = nav.url.as_deref().unwrap_or("about:blank");
-                    if let Some(url) = resolve_nav_url(base.as_ref(), url_str) {
+                    if let Some(url) = resolve_nav_url(url_str) {
                         state.notify_browser(crate::ipc::ContentToBrowser::OpenNewTab(url));
                         any_effect = true;
                     }
@@ -897,7 +914,7 @@ fn apply_push_replace_state(
     serialized_state: Option<Vec<u8>>,
 ) {
     if let Some(url_str) = url_str {
-        let Some(resolved_url) = resolve_nav_url(state.pipeline.url.as_ref(), url_str) else {
+        let Some(resolved_url) = resolve_nav_url(url_str) else {
             return;
         };
         // Same-origin check (scheme + host + port).

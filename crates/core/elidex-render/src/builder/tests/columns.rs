@@ -21,6 +21,8 @@ mod paper;
 
 mod records;
 mod runs;
+mod splits;
+mod viewport;
 
 const VIEWPORT: Size = Size {
     width: 800.0,
@@ -244,18 +246,10 @@ impl Page {
                 DisplayItem::PushTransform { affine } => {
                     matrices.push(mul_affine(matrix, *affine));
                 }
-                DisplayItem::PopTransform => {
+                DisplayItem::PopTransform | DisplayItem::PopScrollOffset => {
                     matrices.pop();
                     assert!(!matrices.is_empty());
                 }
-                // Without scrolling the page is not in an offset that a fixed box can close.
-                DisplayItem::PopScrollOffset => {
-                    if matrices.len() > 1 {
-                        matrices.pop();
-                    }
-                }
-                DisplayItem::PushScrollOffset { scroll_offset }
-                    if *scroll_offset == elidex_plugin::Vector::<f32>::ZERO => {}
                 DisplayItem::PushClip { rect, .. } => {
                     let rect = mapped(matrix, *rect);
                     let outer = clips.last();
@@ -292,7 +286,7 @@ impl Page {
                     paint(if is_joined { "joined" } else { "t" }, rect, None);
                 }
                 // On the same stack as the transforms, as in the renderer.
-                DisplayItem::PushScrollOffset { scroll_offset } => {
+                DisplayItem::PushScrollOffset { scroll_offset, .. } => {
                     let (x, y) = (f64::from(scroll_offset.x), f64::from(scroll_offset.y));
                     matrices.push(mul_affine(matrix, [1.0, 0.0, 0.0, 1.0, -x, -y]));
                 }
@@ -319,7 +313,8 @@ impl Page {
 
     /// The name of the box that is hit, `-` for the container and what is around it.
     fn hit(&self, x: f32, y: f32) -> &str {
-        let hit = elidex_layout::hit_test(&self.dom, Point::new(x, y)).map(|hit| hit.entity);
+        let hit =
+            elidex_layout::hit_test(&self.dom, Point::new(x, y)).map(|hit| hit.target.entity());
         let node = self.nodes.iter().find(|node| Some(node.1) == hit);
         node.map_or("-", |node| if node.0 == "M" { "-" } else { &node.0 })
     }
@@ -352,7 +347,7 @@ impl Page {
         }
         for (x, y) in points {
             let point = Point::new(x, y);
-            let hit = elidex_layout::hit_test(&self.dom, point).map(|hit| hit.entity);
+            let hit = elidex_layout::hit_test(&self.dom, point).map(|hit| hit.target.entity());
             let mut hit = hit;
             while let Some(entity) = hit {
                 if painted.iter().any(|(_, at)| *at == entity) {

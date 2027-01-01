@@ -67,7 +67,7 @@ pub(crate) fn native_ce_define(
     // SyntaxError regardless of constructor shape (D-17b R14 G14-1
     // spec-ordering fix — the brand check would otherwise preempt
     // and throw TypeError on `define('x', class {})`).
-    if !elidex_custom_elements::is_valid_custom_element_name(&name) {
+    if !elidex_custom_elements::is_accepted_custom_element_name(&name) {
         return Err(VmError::dom_exception(
             ctx.vm.well_known.dom_exc_syntax_error,
             format!(

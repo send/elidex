@@ -282,9 +282,7 @@ fn only_the_last_adjacent_navigation_fetches_and_a_204_keeps_the_document() {
             browser.send(first).unwrap();
         }
         browser.send(BrowserToContent::Navigate(url(LAST))).unwrap();
-        assert!(
-            super::event_loop::pump_turn(&mut state, &mut std::time::Instant::now()).is_continue()
-        );
+        assert!(super::event_loop::pump_turn(&mut state).is_continue());
         assert_eq!(sent_requests(&network), [format!("GET {LAST}")]);
         assert_eq!(state.pipeline.generation, generation);
         assert!(state.deferred_reentrant_messages.is_empty());
@@ -311,17 +309,12 @@ fn an_intervening_message_preserves_both_navigations() {
         ] {
             browser.send(message).unwrap();
         }
-        assert!(
-            super::event_loop::pump_turn(&mut state, &mut std::time::Instant::now()).is_continue()
-        );
+        assert!(super::event_loop::pump_turn(&mut state).is_continue());
         assert_eq!(sent_requests(&network), [format!("GET {FIRST}")]);
         assert!(state.looked_ahead.is_some());
         assert_eq!(state.channel.len(), 1);
         for _ in 0..2 {
-            assert!(
-                super::event_loop::pump_turn(&mut state, &mut std::time::Instant::now())
-                    .is_continue()
-            );
+            assert!(super::event_loop::pump_turn(&mut state).is_continue());
         }
         let requests = sent_requests(&network);
         let last = format!("GET {LAST}");

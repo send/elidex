@@ -14,6 +14,7 @@ use crate::declaration::{parse_property_value, Declaration, Origin};
 use crate::groups::{AtRule, Child, Condition, GroupId, RuleTree};
 use crate::media::parse_media_query_list;
 use crate::page::{self, PageAlternative, PageRule};
+use crate::rules::Rules;
 use crate::selector::{parse_selector_list, Selector};
 
 /// Maximum combined `@media` and `@supports` nesting depth before a
@@ -34,8 +35,7 @@ pub struct Stylesheet {
     pub location: Option<std::sync::Arc<crate::SheetLocation>>,
     /// The cascade origin of this stylesheet.
     pub origin: Origin,
-    /// Rules in source order.
-    pub rules: Vec<CssRule>,
+    pub(crate) rules: Rules,
     /// Ordered roots and conditional groups for CSSOM and leaf activation.
     pub tree: RuleTree,
     /// Raw `@keyframes` blocks: `(name, body_text)`.
@@ -104,7 +104,7 @@ pub fn parse_single_rule_with_registry(
 ) -> Option<CssRule> {
     let sheet = parse_one(css, registry, &mut 0, 0)?;
     match sheet.tree.roots.as_slice() {
-        [Child::Style(_)] => sheet.rules.into_iter().next(),
+        [Child::Style(_)] => sheet.rules.into_first(),
         _ => None,
     }
 }
@@ -151,6 +151,16 @@ pub fn parse_stylesheet_with_registry(
 }
 
 impl Stylesheet {
+    /// Parse an independent sheet using an immutable grammar shared by its peers.
+    #[must_use]
+    pub fn parse_with_shared_registry(
+        css: &str,
+        origin: Origin,
+        registry: &std::sync::Arc<CssPropertyRegistry>,
+    ) -> Self {
+        parse_with_grammar(css, origin, Some(registry), &mut 0)
+    }
+
     /// Use the same counter for every parse and insertion in a script world.
     #[must_use]
     pub fn parse_with_ids(
@@ -169,10 +179,21 @@ pub(crate) fn parse_sheet(
     registry: Option<&CssPropertyRegistry>,
     next_rule_id: &mut u64,
 ) -> Stylesheet {
+    let grammar = registry.map(|r| std::sync::Arc::new(r.snapshot()));
+    parse_with_grammar(css, origin, grammar.as_ref(), next_rule_id)
+}
+
+fn parse_with_grammar(
+    css: &str,
+    origin: Origin,
+    grammar: Option<&std::sync::Arc<CssPropertyRegistry>>,
+    next_rule_id: &mut u64,
+) -> Stylesheet {
+    let registry = grammar.map(AsRef::as_ref);
     let mut pi = ParserInput::new(css);
     let mut input = Parser::new(&mut pi);
     let mut sheet = Stylesheet {
-        grammar_registry: registry.map(|r| std::sync::Arc::new(r.snapshot())),
+        grammar_registry: grammar.cloned(),
         origin,
         ..Stylesheet::default()
     };
@@ -370,6 +391,7 @@ impl<'i> QualifiedRuleParser<'i> for RuleListParser<'_> {
 
         let mut decl_parser = DeclarationListParser {
             registry: self.registry,
+            in_page: false,
         };
         let mut declarations = Vec::new();
 
@@ -410,6 +432,7 @@ impl<'i> QualifiedRuleParser<'i> for RuleListParser<'_> {
 }
 
 pub(crate) struct DeclarationListParser<'a> {
+    pub(crate) in_page: bool,
     pub(crate) registry: Option<&'a CssPropertyRegistry>,
 }
 
@@ -434,6 +457,18 @@ impl<'i> DeclarationParser<'i> for DeclarationListParser<'_> {
         } else {
             name.to_ascii_lowercase()
         };
+        // Keep @page and its margin boxes at their existing support level.
+        // The margin painter consumes widths without the corresponding styles
+        // and colors, so expanding these would paint even a 'none' border.
+        // See #11-page-margin-box-border-resolution.
+        if self.in_page
+            && matches!(
+                property_name.as_str(),
+                "border-width" | "border-style" | "border-color"
+            )
+        {
+            return Err(input.new_custom_error(()));
+        }
         let decls = parse_property_value(&property_name, input, self.registry);
         if decls.is_empty() {
             Err(input.new_custom_error(()))
@@ -564,7 +599,7 @@ mod tests {
         let ss = parse_stylesheet(&css, Origin::Author);
         // Either the rule is dropped (over cap) or retained with a bounded
         // chain; the contract is "no panic" + bounded depth.
-        for rule in &ss.rules {
+        for rule in ss.rules() {
             assert!(ss.tree.depth(rule.parent) <= MAX_AT_RULE_NESTING_DEPTH);
         }
         // A sane nesting depth still parses + retains the chain.

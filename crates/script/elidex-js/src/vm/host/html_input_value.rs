@@ -231,12 +231,8 @@ pub(super) fn native_input_set_checked(
         return Ok(JsValue::Undefined);
     };
     let val = args.first().copied().unwrap_or(JsValue::Undefined);
-    let flag = super::super::coerce::to_boolean(ctx.vm, val);
-    let dom = ctx.host().dom();
-    if let Ok(mut state) = dom.world_mut().get::<&mut FormControlState>(entity) {
-        state.checked = flag;
-    }
-    Ok(JsValue::Undefined)
+    let checked = JsValue::Boolean(super::super::coerce::to_boolean(ctx.vm, val));
+    super::dom_bridge::invoke_dom_api(ctx, "input.checked.set", entity, &[checked])
 }
 
 pub(super) fn native_input_get_default_checked(
@@ -296,12 +292,8 @@ pub(super) fn native_input_set_indeterminate(
         return Ok(JsValue::Undefined);
     };
     let val = args.first().copied().unwrap_or(JsValue::Undefined);
-    let flag = super::super::coerce::to_boolean(ctx.vm, val);
-    let dom = ctx.host().dom();
-    if let Ok(mut state) = dom.world_mut().get::<&mut FormControlState>(entity) {
-        state.indeterminate = flag;
-    }
-    Ok(JsValue::Undefined)
+    let indeterminate = JsValue::Boolean(super::super::coerce::to_boolean(ctx.vm, val));
+    super::dom_bridge::invoke_dom_api(ctx, "input.indeterminate.set", entity, &[indeterminate])
 }
 
 // -------------------------------------------------------------------------

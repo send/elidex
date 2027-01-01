@@ -577,8 +577,7 @@ fn duplicate_private_getter_error() {
 
 #[test]
 fn yield_in_generator_param_default_error() {
-    // E3: In a nested generator, the outer `in_generator` context leaks into
-    // the inner generator's param defaults. `yield` must be rejected there.
+    // §15.5.1: a generator's parameters contain no YieldExpression.
     let out = parse_script("function* outer() { function* inner(x = yield 1) {} }");
     assert!(
         out.errors
@@ -634,8 +633,6 @@ fn export_default_spans_are_the_source_text() {
     }
 }
 
-/// A private method is not callable from a script yet (`Op::GetPrivate` reads
-/// undefined), so its span is checked here.
 #[test]
 fn private_method_span_is_the_source_text() {
     for modifier in ["", "static "] {

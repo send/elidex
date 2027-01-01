@@ -1,9 +1,22 @@
 use super::*;
+use elidex_ecs::DocumentEncoding;
 use std::fmt::Write;
 use std::time::Duration;
 
 fn page() -> Url {
     Url::parse("https://example.test/page/").unwrap()
+}
+
+/// The environment of a page at [`page`] in UTF-8.
+fn page_environment() -> Arc<UrlEnvironment> {
+    Arc::new(UrlEnvironment::new(page(), DocumentEncoding::default()))
+}
+
+/// The bases of a page at [`page`] without a `<base>`.
+fn page_bases() -> ParserBases {
+    let mut dom = EcsDom::new();
+    let document = dom.create_document_root();
+    ParserBases::new(&dom, document, &page())
 }
 
 fn png() -> bytes::Bytes {
@@ -46,7 +59,7 @@ fn publish(main: &NetworkHandle, inputs: &mut [ImageSource]) -> (EcsDom, Vec<Row
     let rows = Driver::new(main.retirement()).drive(
         &mut dom,
         main,
-        Parsed::new(document, &page(), inputs),
+        Parsed::new(document, &page_bases(), inputs),
     );
     (dom, rows)
 }
@@ -56,10 +69,10 @@ fn test_driver(dom: &mut EcsDom, names: &[&str]) -> Driver {
     let document = register(dom, &mut inputs);
     let mut driver = Driver::new(NetworkHandle::disconnected().retirement());
     driver.manual = true;
-    let batch = ParsedImageBatch::new(document, &page());
+    let batch = ParsedImageBatch::new(document);
     for (representative, input) in inputs.iter().enumerate() {
         let (attempt, _) = dom
-            .bind_parsed_image(&batch, input.entity, &input.src)
+            .bind_parsed_image(&batch, input.entity, &page_environment(), &input.src)
             .unwrap()
             .unwrap();
         driver.rows.push(Row {
@@ -94,7 +107,12 @@ fn one_slot_with_delayed_refusals_still_delivers_all_six() {
     for row in 0..WINDOW {
         assert!(t.submit(&main, row, page()));
     }
-    let fail = |id| FetchEvent::Response(id, Err(String::new()));
+    let fail = |id| {
+        FetchEvent::Response(
+            id,
+            Err(elidex_net::broker::FetchFailure::Network(String::new())),
+        )
+    };
     for row in (1..WINDOW).rev() {
         let id = t.id_for(row);
         assert!(t.apply(fail(id)).is_none());
@@ -111,9 +129,7 @@ fn one_slot_with_delayed_refusals_still_delivers_all_six() {
         assert!(t.retry().is_none());
         let id = t.id_for(row);
         t.apply(FetchEvent::Started(id, Instant::now()));
-        let (delivered, reply) = t
-            .apply(FetchEvent::Response(id, response(page(), 200, png()).1))
-            .unwrap();
+        let (delivered, reply) = t.apply(FetchEvent::Response(id, image_reply(200))).unwrap();
         assert_eq!(delivered, row);
         assert_eq!(reply.unwrap().body, png());
     }
@@ -186,6 +202,12 @@ fn panicking_job_does_not_take_the_next_image_with_it() {
     }
 }
 
+fn image_reply(status: u16) -> Result<elidex_net::Response, elidex_net::broker::FetchFailure> {
+    response(page(), status, png())
+        .1
+        .map_err(elidex_net::broker::FetchFailure::Network)
+}
+
 fn response(
     url: Url,
     status: u16,
@@ -201,7 +223,9 @@ fn response(
             version: elidex_net::HttpVersion::H1,
             url_list: vec![url],
             encoded_size: None,
+            status_message: std::borrow::Cow::Borrowed(&[]),
             is_redirect_tainted: false,
+            checked_cors: None,
         }),
     )
 }
@@ -296,8 +320,7 @@ fn disconnect_keeps_local_images_and_received_bodies() {
     }
     driver.positions = 2;
     let id = driver.transport.id_for(0);
-    tx.send(FetchEvent::Response(id, response(page(), 404, png()).1))
-        .unwrap();
+    tx.send(FetchEvent::Response(id, image_reply(404))).unwrap();
     drop(tx);
     let reply = driver.receive(true).unwrap();
     assert!(matches!(reply, Notice::Fetch(FetchEvent::Response(received, _)) if received == id));
@@ -305,7 +328,7 @@ fn disconnect_keeps_local_images_and_received_bodies() {
     driver.step(
         &mut world,
         &main,
-        &mut Parsed::new(Entity::DANGLING, &page(), &[]),
+        &mut Parsed::new(Entity::DANGLING, &page_bases(), &[]),
         BUDGET,
     );
     assert!(driver.transport.subscription.is_none());
@@ -411,7 +434,7 @@ fn a_wait_for_connection_preserves_time_for_the_sixth_image() {
     assert!(t.expire(start + seconds(16)).is_empty());
     for (i, &id) in ids[..5].iter().enumerate() {
         assert_eq!(
-            t.apply(FetchEvent::Response(id, response(page(), 200, png()).1))
+            t.apply(FetchEvent::Response(id, image_reply(200)))
                 .unwrap()
                 .0,
             i
@@ -424,10 +447,10 @@ fn a_wait_for_connection_preserves_time_for_the_sixth_image() {
     assert!(t.expire(start + seconds(30)).is_empty());
     assert!(t.expire(start + seconds(32)).is_empty());
     assert!(t
-        .apply(FetchEvent::Response(ids[5], response(page(), 200, png()).1))
+        .apply(FetchEvent::Response(ids[5], image_reply(200)))
         .is_some());
     assert_eq!(
-        t.apply(FetchEvent::Response(last, response(page(), 200, png()).1))
+        t.apply(FetchEvent::Response(last, image_reply(200)))
             .unwrap()
             .0,
         6
@@ -453,13 +476,12 @@ fn empty_poll_before_a_pause_cannot_expire_an_arriving_reply() {
         let snapshot = drain(&mut driver, &mut world);
         let deadline = driver.transport.deadline().unwrap();
         assert!(snapshot < deadline);
-        tx.send(FetchEvent::Response(id, response(page(), 200, png()).1))
-            .unwrap();
+        tx.send(FetchEvent::Response(id, image_reply(200))).unwrap();
         assert!(driver.transport.expire(snapshot).is_empty());
         driver.step(
             &mut world,
             &main,
-            &mut Parsed::new(Entity::DANGLING, &page(), &[]),
+            &mut Parsed::new(Entity::DANGLING, &page_bases(), &[]),
             BUDGET,
         );
         assert!(driver
@@ -510,8 +532,8 @@ fn budget_cut_after_start_preserves_the_queued_response() {
     let mut dom = EcsDom::new();
     let mut driver = test_driver(&mut dom, &["a", "b"]);
     let main = NetworkHandle::mock_with_responses(vec![]);
-    let base = page();
-    let mut parsed = Parsed::new(Entity::DANGLING, &base, &[]);
+    let bases = page_bases();
+    let mut parsed = Parsed::new(Entity::DANGLING, &bases, &[]);
     let (tx, rx) = crossbeam_channel::unbounded();
     driver.events = Some(rx);
     for row in 0..2 {
@@ -525,8 +547,7 @@ fn budget_cut_after_start_preserves_the_queued_response() {
         .unwrap();
     }
     let id = driver.transport.id_for(1);
-    tx.send(FetchEvent::Response(id, response(page(), 200, png()).1))
-        .unwrap();
+    tx.send(FetchEvent::Response(id, image_reply(200))).unwrap();
     for budget in [2, 1] {
         assert!(matches!(
             driver.step(&mut dom, &main, &mut parsed, budget),
@@ -538,7 +559,7 @@ fn budget_cut_after_start_preserves_the_queued_response() {
     let late = driver.transport.id_for(0);
     driver.step(&mut dom, &main, &mut parsed, 1);
     assert_eq!(driver.failures.len(), 1);
-    tx.send(FetchEvent::Response(late, response(page(), 200, png()).1))
+    tx.send(FetchEvent::Response(late, image_reply(200)))
         .unwrap();
     assert!(matches!(
         driver.step(&mut dom, &main, &mut parsed, BUDGET),
@@ -563,8 +584,8 @@ fn disconnected_submissions_yield_even_between_rejection_and_publication() {
         })
         .collect();
     let document = register(&mut dom, &mut inputs);
-    let base = page();
-    let mut parsed = Parsed::new(document, &base, &inputs);
+    let bases = page_bases();
+    let mut parsed = Parsed::new(document, &bases, &inputs);
     let main = NetworkHandle::disconnected();
     let mut driver = Driver::new(main.retirement());
     driver.step(&mut dom, &main, &mut parsed, 1);
@@ -595,9 +616,9 @@ fn late_events_drain_before_a_deferred_retry() {
     let _serial = cpu::serial();
     let mut dom = EcsDom::new();
     let mut driver = test_driver(&mut dom, &["a", "b"]);
-    let base = page();
+    let bases = page_bases();
     let inputs = sources(&["a", "b"]);
-    let mut parsed = Parsed::new(Entity::DANGLING, &base, &inputs);
+    let mut parsed = Parsed::new(Entity::DANGLING, &bases, &inputs);
     parsed.next = inputs.len();
     let main = NetworkHandle::mock_with_responses(vec![]);
     let (tx, rx) = crossbeam_channel::unbounded();
@@ -607,8 +628,11 @@ fn late_events_drain_before_a_deferred_retry() {
         driver.positions += 1;
     }
     let refused = driver.transport.id_for(1);
-    tx.send(FetchEvent::Response(refused, Err(String::new())))
-        .unwrap();
+    tx.send(FetchEvent::Response(
+        refused,
+        Err(elidex_net::broker::FetchFailure::Network(String::new())),
+    ))
+    .unwrap();
     tx.send(FetchEvent::NotStarted(driver.transport.id_for(0)))
         .unwrap();
     for _ in 0..BUDGET {
@@ -631,8 +655,8 @@ fn refusal_during_resolution_retries_after_the_new_peer_succeeds() {
     let mut dom = EcsDom::new();
     let mut inputs = sources(&["a", "b"]);
     let document = register(&mut dom, &mut inputs);
-    let base = page();
-    let mut parsed = Parsed::new(document, &base, &inputs);
+    let bases = page_bases();
+    let mut parsed = Parsed::new(document, &bases, &inputs);
     let main = NetworkHandle::mock_with_responses(vec![]);
     let mut driver = Driver::new(main.retirement());
     let (tx, rx) = crossbeam_channel::unbounded();
@@ -641,8 +665,11 @@ fn refusal_during_resolution_retries_after_the_new_peer_succeeds() {
     let first = driver.transport.id_for(0);
     // The owner already observed Empty. The refusal is waiting by
     // the time the second URL has been resolved.
-    tx.send(FetchEvent::Response(first, Err(String::new())))
-        .unwrap();
+    tx.send(FetchEvent::Response(
+        first,
+        Err(elidex_net::broker::FetchFailure::Network(String::new())),
+    ))
+    .unwrap();
     driver.inspect(&mut dom, &main, &mut parsed);
     driver.step(&mut dom, &main, &mut parsed, BUDGET);
     assert!(driver.rows[0].fetch_error.is_none());
@@ -650,8 +677,7 @@ fn refusal_during_resolution_retries_after_the_new_peer_succeeds() {
     for row in [1, 0] {
         let id = driver.transport.id_for(row);
         assert_ne!(id, first);
-        tx.send(FetchEvent::Response(id, response(page(), 200, png()).1))
-            .unwrap();
+        tx.send(FetchEvent::Response(id, image_reply(200))).unwrap();
         driver.step(&mut dom, &main, &mut parsed, BUDGET);
     }
     driver.drive(&mut dom, &main, parsed);
@@ -668,8 +694,8 @@ fn expiry_snapshot_settles_one_row_per_operation() {
     let main = NetworkHandle::mock_with_responses(vec![]);
     let (_tx, rx) = crossbeam_channel::unbounded();
     driver.events = Some(rx);
-    let base = page();
-    let mut parsed = Parsed::new(Entity::DANGLING, &base, &[]);
+    let bases = page_bases();
+    let mut parsed = Parsed::new(Entity::DANGLING, &bases, &[]);
     let at = Instant::now().checked_sub(Duration::from_secs(61)).unwrap();
     for row in 0..3 {
         assert!(driver.transport.submit(&main, row, page()));
@@ -704,10 +730,10 @@ fn retired_document_does_not_return_a_pending_attempt() {
     let mut dom = EcsDom::new();
     let mut inputs = sources(&["data:,first"]);
     let document = register(&mut dom, &mut inputs);
-    let base = page();
+    let bases = page_bases();
     let mut driver = Driver::new(main.retirement());
     driver.manual = true;
-    let mut parsed = Parsed::new(document, &base, &inputs);
+    let mut parsed = Parsed::new(document, &bases, &inputs);
     driver.step(&mut dom, &main, &mut parsed, 1);
     assert_eq!(driver.tasks.len(), 1);
     root.end();
@@ -715,9 +741,14 @@ fn retired_document_does_not_return_a_pending_attempt() {
         driver.step(&mut dom, &main, &mut parsed, 1),
         Progress::Done
     ));
-    let batch = ParsedImageBatch::new(document, &base);
+    let batch = ParsedImageBatch::new(document);
     assert!(dom
-        .bind_parsed_image(&batch, inputs[0].entity, &inputs[0].src)
+        .bind_parsed_image(
+            &batch,
+            inputs[0].entity,
+            &page_environment(),
+            &inputs[0].src
+        )
         .unwrap()
         .is_some());
     process.shutdown();
@@ -806,8 +837,8 @@ fn staged_image_precedes_expiry_and_is_released_on_root_end() {
         assert!(driver.receive(false).is_none());
         driver.transport.force_expiry(a, false);
         driver.transport.force_expiry(b, silent);
-        let base = page();
-        let mut input = Parsed::new(Entity::DANGLING, &base, &[]);
+        let bases = page_bases();
+        let mut input = Parsed::new(Entity::DANGLING, &bases, &[]);
         driver.step(&mut dom, &main, &mut input, 1);
         assert_eq!(driver.failures.len(), 1);
         assert_eq!(driver.failures[0].0, 1);
@@ -831,4 +862,64 @@ fn staged_image_precedes_expiry_and_is_released_on_root_end() {
         }
         flush();
     }
+}
+
+/// A second try parses the source against the base of its own row.
+#[test]
+fn a_retry_keeps_the_base_of_its_row() {
+    let _serial = cpu::serial();
+    let html = "<!doctype html><img src=i><base href=b/><img src=i>";
+    let mut parsed_page = elidex_html_parser::parse_html(html);
+    let (dom, document) = (&mut parsed_page.dom, parsed_page.document);
+    elidex_dom_api::finish_parsed_document(dom, document, None, &page());
+    let bases = ParserBases::new(dom, document, &page());
+    let inputs = extract_image_sources(dom, document);
+    let mut parsed = Parsed::new(document, &bases, &inputs);
+    let main = NetworkHandle::mock_with_responses(vec![]);
+    let mut driver = Driver::new(main.retirement());
+    for expected in ["i", "b/i"] {
+        let row = driver.rows.len();
+        driver.inspect(dom, &main, &mut parsed);
+        let url = parsed.retry(&driver, dom, row);
+        assert_eq!(url, page().join(expected).unwrap());
+    }
+}
+
+/// A request that was refused is sent again with the URL in the encoding of the document.
+#[test]
+fn a_retry_keeps_the_encoding_of_its_document() {
+    let _serial = cpu::serial();
+    let html = "<!doctype html><img src='/a?あ'><img src='/b?あ'>";
+    let mut parsed_page = elidex_html_parser::parse_html(html);
+    let (dom, document) = (&mut parsed_page.dom, parsed_page.document);
+    let encoding = DocumentEncoding::from_label("shift_jis").unwrap();
+    dom.world_mut().insert_one(document, encoding).unwrap();
+    let bases = ParserBases::new(dom, document, &page());
+    let inputs = extract_image_sources(dom, document);
+    let mut parsed = Parsed::new(document, &bases, &inputs);
+    let main = NetworkHandle::mock_with_responses(vec![]);
+    let mut driver = Driver::new(main.retirement());
+    let (tx, rx) = crossbeam_channel::unbounded();
+    driver.events = Some(rx);
+    driver.step(dom, &main, &mut parsed, 1);
+    let first = driver.transport.id_for(0);
+    tx.send(FetchEvent::Response(
+        first,
+        Err(elidex_net::broker::FetchFailure::Network(String::new())),
+    ))
+    .unwrap();
+    driver.inspect(dom, &main, &mut parsed);
+    driver.step(dom, &main, &mut parsed, BUDGET);
+    let second = driver.transport.id_for(1);
+    tx.send(FetchEvent::Response(second, image_reply(200)))
+        .unwrap();
+    driver.step(dom, &main, &mut parsed, BUDGET);
+    assert_ne!(driver.transport.id_for(0), first);
+    let sent: Vec<_> = main
+        .drain_recorded_requests()
+        .into_iter()
+        .map(|request| request.url.to_string())
+        .collect();
+    let [a, b] = ["a", "b"].map(|path| format!("https://example.test/{path}?%82%A0"));
+    assert_eq!(sent, [a.clone(), b, a]);
 }

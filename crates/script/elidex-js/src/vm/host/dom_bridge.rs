@@ -34,7 +34,7 @@ impl VmInner {
             return;
         };
         let notify_records = host_data.session().take_notify_records();
-        for record in &notify_records {
+        for record in notify_records {
             self.queue_mutation_record(record);
         }
     }
@@ -432,6 +432,7 @@ pub(super) fn dom_api_error_to_vm_error(vm: &VmInner, err: DomApiError) -> VmErr
     let wk = &vm.well_known;
     match kind {
         // ECMA exception (call-site coercion failures, etc.)
+        DomApiErrorKind::StackExhausted => VmError::resource_limit(),
         DomApiErrorKind::TypeError => VmError::type_error(message),
         // DOMException variants — `SyntaxError` is a DOMException
         // name (WHATWG DOM §4.7), NOT the ECMA SyntaxError class.
@@ -440,6 +441,9 @@ pub(super) fn dom_api_error_to_vm_error(vm: &VmInner, err: DomApiError) -> VmErr
         }
         DomApiErrorKind::InvalidNodeTypeError => {
             VmError::dom_exception(wk.dom_exc_invalid_node_type_error, message)
+        }
+        DomApiErrorKind::SecurityError => {
+            VmError::dom_exception(wk.dom_exc_security_error, message)
         }
         DomApiErrorKind::SyntaxError => VmError::dom_exception(wk.dom_exc_syntax_error, message),
         DomApiErrorKind::NotFoundError => {

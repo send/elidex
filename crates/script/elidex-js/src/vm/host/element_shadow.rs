@@ -78,7 +78,7 @@ pub(super) fn native_element_attach_shadow(
             ctx.vm.defer_ce_reactions(mark);
             deferred = true;
         }
-        ctx.vm.queue_mutation_record(&record);
+        ctx.vm.queue_mutation_record(record);
     }
     // Even closed shadow roots return a wrapper from `attachShadow`
     // (the wrapper is what JS uses to populate the shadow tree); the

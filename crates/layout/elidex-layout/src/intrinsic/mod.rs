@@ -1,7 +1,7 @@
 //! The content measure of each formatting context.
 
-use crate::formatting::{formatting_context, FormattingContext};
 use elidex_ecs::EcsDom;
+use elidex_layout_block::formatting::{formatting_context, FormattingContext};
 use elidex_layout_block::intrinsic::{
     compute_block_intrinsic, compute_flex_intrinsic, ContentQuestion,
 };

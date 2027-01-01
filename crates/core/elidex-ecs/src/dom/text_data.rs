@@ -17,7 +17,11 @@ impl EcsDom {
 
     fn extend_child_text(&self, parent: Entity, units: &mut impl Extend<u16>) {
         self.visit_authored_children(parent, |child| {
+            #[cfg(feature = "fixtures")]
+            super::TEXT_CHILDREN.with(|count| count.set(count.get() + 1));
             if let Ok(data) = self.world.get::<&TextContent>(child) {
+                #[cfg(feature = "fixtures")]
+                super::TEXT_UNITS.with(|count| count.set(count.get() + data.0.len()));
                 units.extend(data.0.units());
             }
         });

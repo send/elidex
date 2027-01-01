@@ -57,7 +57,7 @@ DocumentFragment.prototype: getElementById prepend append replaceChildren firstE
 DocumentType.prototype: name publicId systemId before after replaceWith remove
 DragEvent.prototype: dataTransfer constructor
 DragEvent: name prototype
-Element.prototype: assignedSlot nextElementSibling previousElementSibling tagName id className attributes classList getAttribute setAttribute removeAttribute hasAttribute getAttributeNames toggleAttribute getAttributeNode setAttributeNode setAttributeNodeNS removeAttributeNode before after replaceWith remove prepend append replaceChildren firstElementChild lastElementChild children childElementCount querySelector querySelectorAll matches closest insertAdjacentElement insertAdjacentText getElementsByTagName getElementsByClassName attachShadow shadowRoot innerHTML outerHTML setHTMLUnsafe getHTML clientWidth clientHeight clientTop clientLeft
+Element.prototype: assignedSlot nextElementSibling previousElementSibling tagName id className attributes classList getAttribute setAttribute removeAttribute hasAttribute getAttributeNames toggleAttribute getAttributeNode setAttributeNode setAttributeNodeNS removeAttributeNode before after replaceWith remove prepend append replaceChildren firstElementChild lastElementChild children childElementCount querySelector querySelectorAll matches closest insertAdjacentElement insertAdjacentText getElementsByTagName getElementsByClassName attachShadow shadowRoot innerHTML outerHTML setHTMLUnsafe getHTML getBoundingClientRect clientWidth clientHeight clientTop clientLeft
 ErrorEvent.prototype: message filename lineno colno error constructor
 ErrorEvent: name prototype
 Event.prototype: type target srcElement currentTarget eventPhase bubbles cancelable defaultPrevented composed timeStamp composedPath stopPropagation stopImmediatePropagation preventDefault constructor
@@ -140,6 +140,7 @@ HTMLTextAreaElement.prototype: name placeholder wrap dirName autocomplete disabl
 HTMLTimeElement.prototype: dateTime
 HTMLTitleElement.prototype: text
 HTMLUListElement.prototype:
+HTMLUnknownElement.prototype:
 HashChangeEvent.prototype: oldURL newURL constructor
 HashChangeEvent: name prototype
 Headers.prototype: append set delete get has getSetCookie forEach keys values entries constructor @@iterator

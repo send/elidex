@@ -109,7 +109,7 @@ pub use paged::{
 pub use table::{BorderCollapse, CaptionSide, EmptyCells, TableLayout};
 pub use text::{
     FontStyle, LineHeight, ListStylePosition, ListStyleType, TextAlign, TextDecorationLine,
-    TextDecorationStyle, TextTransform, WhiteSpace,
+    TextDecorationStyle, TextIndent, TextTransform, WhiteSpace,
 };
 pub use writing_mode::{Direction, TextOrientation, UnicodeBidi, WritingMode};
 
@@ -187,6 +187,8 @@ pub struct ComputedStyle {
     pub text_transform: TextTransform,
     /// Text alignment. Initial: `Left`.
     pub text_align: TextAlign,
+    /// Indentation of lines in a block container (CSS Text 3 §8.1).
+    pub text_indent: TextIndent,
     /// White-space handling. Initial: `Normal`.
     pub white_space: WhiteSpace,
     /// List style type. Initial: `Disc`.
@@ -485,6 +487,7 @@ impl Default for ComputedStyle {
             line_height: LineHeight::Normal,
             text_transform: TextTransform::default(),
             text_align: TextAlign::default(),
+            text_indent: TextIndent::default(),
             white_space: WhiteSpace::default(),
             list_style_type: ListStyleType::default(),
             list_style_position: ListStylePosition::default(),
@@ -690,7 +693,7 @@ impl ComputedStyle {
 
     /// Returns `true` if this element creates a stacking context.
     ///
-    /// Full condition list per current CSS specifications:
+    /// Pass the box eligibility from CSS Transforms 1 #transformable-element.
     /// - CSS Positioned Layout L3 §3: position absolute/fixed (any z-index)
     /// - CSS 2.1 §9.9.1: position relative/sticky with z-index != auto
     /// - CSS Color L4: opacity < 1.0
@@ -698,7 +701,7 @@ impl ComputedStyle {
     /// - CSS Transforms L1 §2: transform != none
     /// - CSS Filter Effects L1 §2: filter != none
     /// - CSS Filter Effects L2: backdrop-filter != none
-    /// - CSS Transforms L2 §3.1: perspective != none
+    /// - CSS Transforms L2 §8: perspective != none
     /// - CSS Will Change L1 §2.2: will-change creates stacking context
     /// - CSS Compositing L1 §3: isolation: isolate
     /// - CSS Compositing L1 §3: mix-blend-mode != normal
@@ -706,7 +709,7 @@ impl ComputedStyle {
     /// - CSS Masking L1 §3.1: mask/mask-image != none
     /// - CSS Containment L2 §3: contain includes paint/layout/strict/content
     #[must_use]
-    pub fn creates_stacking_context(&self) -> bool {
+    pub fn creates_stacking_context(&self, transformable: impl FnOnce() -> bool) -> bool {
         // CSS 2.1 §9.9.1: positioned + z-index: <integer> → stacking context.
         // positioned + z-index: auto → NOT a stacking context (children bubble up).
         if self.position != Position::Static && self.z_index.is_some() {
@@ -720,16 +723,18 @@ impl ComputedStyle {
         if self.overflow_x != Overflow::Visible || self.overflow_y != Overflow::Visible {
             return true;
         }
-        // Transform, filter, masking, compositing, containment
-        self.has_transform
-            || self.has_filter
+        // CSS Will Change 1 §2: a hint only creates a context if the property could.
+        let other_hint = self.will_change_stacking
+            && crate::transform_math::will_change_creates_stacking(&self.will_change, false);
+        self.has_filter
             || self.has_backdrop_filter
             || self.has_clip_path
             || self.has_mask
-            || self.has_perspective
-            || self.will_change_stacking
+            || other_hint
             || self.isolation_isolate
             || self.has_mix_blend
             || self.contain_stacking
+            || ((self.has_transform || self.has_perspective || self.will_change_stacking)
+                && transformable())
     }
 }

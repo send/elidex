@@ -1,6 +1,6 @@
 //! Keyboard input handling for text-based form controls.
 
-use elidex_ecs::{Attributes, EcsDom, Entity, TagType};
+use elidex_ecs::{Attributes, EcsDom, ElementNameQuery, Entity};
 
 use crate::util::{next_char_boundary, prev_char_boundary};
 use crate::{datetime, FormControlKind, FormControlState};
@@ -43,22 +43,9 @@ pub fn form_control_key_input_action(
                 return KeyAction::None;
             }
 
-            if state.selection_start != state.selection_end {
-                match key {
-                    "Backspace" | "Delete" => {
-                        crate::delete_selection(state);
-                        return KeyAction::Consumed;
-                    }
-                    k if k.len() == 1 || (k.chars().count() == 1 && !k.starts_with("Arrow")) => {
-                        // Replace selection with typed character.
-                        let ch = k.chars().next().unwrap();
-                        if !ch.is_control() {
-                            state.replace_selection(k);
-                            return KeyAction::Consumed;
-                        }
-                    }
-                    _ => {}
-                }
+            if matches!(key, "Backspace" | "Delete") && crate::selection::has_selection(state) {
+                crate::delete_selection(state);
+                return KeyAction::Consumed;
             }
 
             handle_text_key(state, key)
@@ -546,33 +533,22 @@ pub fn apply_step(state: &mut FormControlState, n: f64, direction: f64) -> Resul
 /// new value, to bring `FormControlState` back into a consistent
 /// shape per the new type's invariants:
 ///
-/// 1. **Known defect** (#11-input-type-change-checkable-state-preservation):
-///    when a checkbox or radio becomes a non-checkable input, this function
-///    incorrectly clears `checked` and `indeterminate`. HTML §4.10.5 preserves
-///    both states across that transition. Scripts can still read them via
-///    `checked` (§4.10.5.4) and `indeterminate` (§4.10.5).
-/// 2. **Value sanitization** (type-change step 6): settle the value under
+/// 1. **Value sanitization** (type-change step 6): settle the value under
 ///    the new kind (HTML §4.10.5.1.x) via `settle_value` — the policy-free
 ///    value-establishment primitive (sanitize + bounds clamp), NOT
 ///    `set_value`, because a `type` change is not a dirty-value-flag
 ///    trigger (routing through `set_value` would wrongly mark the value
 ///    dirty and apply the §4.10.5.4 step-5 end-collapse policy).
-/// 3. **Selectability transition** (type-change steps 7–9): if the control
+/// 2. **Selectability transition** (type-change steps 7–9): if the control
 ///    was NOT selectable before the change and IS selectable after it,
 ///    set the text entry cursor position to the beginning and the
 ///    selection direction to "none".
+///
+/// Checkedness and indeterminateness stay as they are, also under a kind to
+/// which they do not apply.
 pub fn sanitize_for_type_change(state: &mut FormControlState, old_kind: FormControlKind) {
     if state.kind == old_kind {
         return;
-    }
-    let was_checkable = matches!(old_kind, FormControlKind::Checkbox | FormControlKind::Radio);
-    let is_checkable = matches!(
-        state.kind,
-        FormControlKind::Checkbox | FormControlKind::Radio
-    );
-    if was_checkable && !is_checkable {
-        state.checked = false;
-        state.indeterminate = false;
     }
     // Step 6: value sanitization + bounds clamp under the new kind.
     state.settle_value();
@@ -586,20 +562,18 @@ pub fn sanitize_for_type_change(state: &mut FormControlState, old_kind: FormCont
     }
 }
 
-/// Check the cached scalar count before inserting one character. HTML §4.10.5.3.1
-/// uses UTF-16 code units: an astral character needs two available units
-/// (`#11-form-length-utf16-units`).
-fn would_exceed_maxlength(state: &FormControlState) -> bool {
-    if let Some(max) = state.maxlength {
-        crate::selection::chars_outside_selection(state) >= max
-    } else {
-        false
-    }
-}
-
 /// Check if a character is valid for a Number input.
 fn is_valid_number_char(ch: char) -> bool {
     ch.is_ascii_digit() || ch == '.' || ch == '-' || ch == 'e' || ch == 'E' || ch == '+'
+}
+
+/// Insert the text of a key, if it has room.
+fn insert_typed(state: &mut FormControlState, text: &str) -> KeyAction {
+    if state.insert_user_text(text) {
+        KeyAction::Consumed
+    } else {
+        KeyAction::None
+    }
 }
 
 /// Handle a key press for a text-like control.
@@ -610,15 +584,7 @@ fn handle_text_key(state: &mut FormControlState, key: &str) -> KeyAction {
         "Backspace" | "Delete" => KeyAction::None,
         "Enter" => {
             if state.kind == FormControlKind::TextArea {
-                if would_exceed_maxlength(state) {
-                    return KeyAction::None;
-                }
-                if crate::selection::has_selection(state) {
-                    state.replace_selection("\n");
-                } else {
-                    state.insert_at_cursor("\n");
-                }
-                KeyAction::Consumed
+                insert_typed(state, "\n")
             } else if state.kind.is_single_line_text() || state.kind == FormControlKind::Number {
                 // Implicit form submission.
                 KeyAction::Submit
@@ -639,14 +605,7 @@ fn handle_text_key(state: &mut FormControlState, key: &str) -> KeyAction {
                     if state.kind == FormControlKind::Number && !is_valid_number_char(ch) {
                         return KeyAction::None;
                     }
-                    // HTML §4.10.5.1.12 excludes maxlength for Number. This guard
-                    // still rejects the first digit with maxlength=0 on an empty
-                    // Number input (#11-input-number-maxlength-applicability).
-                    if would_exceed_maxlength(state) {
-                        return KeyAction::None;
-                    }
-                    state.insert_at_cursor(key);
-                    return KeyAction::Consumed;
+                    return insert_typed(state, key);
                 }
             }
             KeyAction::None
@@ -697,25 +656,26 @@ pub fn resolve_input_list(dom: &EcsDom, input_entity: Entity) -> Option<Entity> 
 }
 
 fn matches_datalist_with_id(dom: &EcsDom, entity: Entity, id: &elidex_plugin::DomString) -> bool {
-    // Tag name is the cheapest discriminator (this runs on every descendant
-    // of the tree walk), so check it first and reject non-`<datalist>` nodes
-    // before the namespace lookup.
-    let Ok(tag) = dom.world().get::<&TagType>(entity) else {
-        return false;
-    };
-    if !tag.0.as_str().eq_ignore_ascii_case("datalist") {
-        return false;
-    }
-    drop(tag);
-    // The `list` attribute must reference an element of type
-    // `HTMLDataListElement` (HTML §4.10.8), so a foreign-namespace
-    // `<datalist>` look-alike (SVG / MathML) does not match.
-    if !dom.is_html_namespace(entity) {
-        return false;
-    }
-    dom.world()
-        .get::<&Attributes>(entity)
-        .is_ok_and(|a| a.get("id") == Some(id))
+    is_datalist(dom, entity) && dom.with_attribute(entity, "id", |value| value == Some(id))
+}
+
+/// An `HTMLDataListElement` (HTML §4.10.8).
+fn is_datalist(dom: &EcsDom, entity: Entity) -> bool {
+    dom.matches_element_name(entity, ElementNameQuery::Html("datalist"))
+}
+
+/// Whether `entity` has a datalist ancestor. Such a control is barred from
+/// constraint validation (HTML §4.10.8) and has no entry in the entry list of
+/// its form (HTML §4.10.22.4 step 5.1).
+///
+/// A valid chain of parents has each entity at most once, so the size of the
+/// world ends a corrupt one.
+#[must_use]
+pub fn has_datalist_ancestor(dom: &EcsDom, entity: Entity) -> bool {
+    std::iter::successors(dom.get_parent(entity), |&node| dom.get_parent(node))
+        .take(dom.world().len() as usize)
+        .take_while(|&node| !dom.is_shadow_root(node))
+        .any(|node| is_datalist(dom, node))
 }
 
 /// Input states supporting `list`, per the applicability table in HTML §4.10.5.

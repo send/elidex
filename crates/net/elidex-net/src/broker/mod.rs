@@ -61,6 +61,7 @@ pub(crate) mod realtime;
 mod register;
 mod registry;
 mod renderer;
+pub use renderer::upload::{FetchUpdate, UploadProgress};
 mod requests;
 #[cfg(test)]
 mod visits;
@@ -74,7 +75,7 @@ pub use buffered::RealtimeBatch;
 pub use handle::{
     spawn_network_process, try_spawn_network_process, NetworkHandle, NetworkProcessHandle,
 };
-pub use issuer::NetworkRoot;
+pub use issuer::{NetworkRoot, RootNavigation};
 pub use registry::{NetworkRetirement, RetirementRegistration, RetirementTable};
 
 // ---------------------------------------------------------------------------
@@ -92,7 +93,7 @@ pub use registry::{NetworkRetirement, RetirementRegistration, RetirementTable};
 /// use elidex_net::broker::FetchId;
 /// let id = FetchId::next();
 /// ```
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Ord, PartialOrd)]
 pub struct FetchId(u64);
 
 /// Monotonic counter for fetch request IDs.
@@ -121,6 +122,7 @@ enum BrokerRequest {
         Option<std::time::Instant>,
         Option<cancel::Blocking>,
         Option<admission::ImageStart>,
+        Option<RootNavigation>,
     ),
     Open(RendererToNetwork, Box<realtime::Completion>),
     Message(RendererToNetwork),
@@ -185,11 +187,31 @@ pub enum RetryTask {
     Resume,
 }
 
+/// Terminal failure of an asynchronous fetch.
+#[derive(Debug, Eq, PartialEq)]
+pub enum FetchFailure {
+    /// The broker cancelled the request before completion.
+    Cancelled,
+    /// The recipient no longer owns a live network client.
+    Retired,
+    /// The request failed while the client was live.
+    Network(String),
+}
+
+impl std::fmt::Display for FetchFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Cancelled | Self::Retired => "aborted",
+            Self::Network(message) => message,
+        })
+    }
+}
+
 /// Messages from the Network Process to a Renderer (content thread).
 #[derive(Debug)]
 pub enum NetworkToRenderer {
     /// HTTP fetch response.
-    FetchResponse(FetchId, Result<Response, String>),
+    FetchResponse(FetchId, Result<Response, FetchFailure>),
     /// WebSocket event.
     WebSocketEvent(u64, WsEvent),
     /// SSE event.

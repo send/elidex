@@ -216,29 +216,20 @@ impl VmInner {
     }
 
     /// Define a getter or setter accessor on the object at TOS (named key, `DefineGetter`/`DefineSetter`).
-    ///
-    /// PrivateMethodOrAccessorAdd (ECMA-262 §7.3.28) does not validate against
-    /// the object's properties.  Until private names have their own storage
-    /// (slice plan row 5), a private accessor stays a property under the bare
-    /// name, written without the public definition's checks.
     pub(crate) fn op_define_accessor(
         &mut self,
         name_id: super::value::StringId,
         is_getter: bool,
         flags: u8,
     ) -> Result<(), VmError> {
-        let (enumerable, private) = (flags & 1 != 0, flags & 2 != 0);
+        let enumerable = flags & 1 != 0;
         let closure = self.pop()?;
         let obj_val = self.peek()?;
         if let (JsValue::Object(obj_id), JsValue::Object(fn_id)) = (obj_val, closure) {
             let key = PropertyKey::String(name_id);
             self.set_function_name(fn_id, key, Some(accessor_prefix(is_getter)));
             let property = self.with_accessor_half(obj_id, key, fn_id, is_getter, enumerable);
-            if private {
-                self.write_own_property(obj_id, key, property)?;
-            } else {
-                self.define_own_property_or_throw(obj_id, key, property)?;
-            }
+            self.define_own_property_or_throw(obj_id, key, property)?;
         }
         Ok(())
     }
@@ -276,6 +267,15 @@ impl VmInner {
             .len()
             .checked_sub(2)
             .ok_or_else(|| VmError::internal("stack underflow on SetFunctionName"))?;
+        // The key of a private field is the name's cell, which is no property
+        // key: the function is named by the description (§10.2.9 step 3).
+        // This test is first, before `ToPropertyKey` would convert the cell.
+        if let JsValue::Object(cell) = self.stack[at] {
+            if let ObjectKind::PrivateName { description } = self.get_object(cell).kind {
+                self.set_function_name(function, PropertyKey::String(description), None);
+                return Ok(());
+            }
+        }
         let key = self.to_property_key(self.stack[at])?;
         self.set_function_name(function, key, None);
         Ok(())
@@ -416,7 +416,7 @@ impl VmInner {
                 ));
             };
             let mut current = self.get_object(obj).prototype;
-            for _ in 0..coerce::PROTO_CHAIN_LIMIT {
+            for _ in 0..super::property_lookup::PROTO_CHAIN_LIMIT {
                 let Some(id) = current else { break };
                 if id == prototype {
                     return Ok(true);
@@ -437,7 +437,7 @@ impl VmInner {
     ) -> Result<JsValue, VmError> {
         match self.lookup_property(target, key)? {
             None => Ok(JsValue::Undefined),
-            Some(coerce::PropertyResult::Data(value)) => Ok(value),
+            Some(super::property_lookup::PropertyResult::Data(value)) => Ok(value),
             Some(getter) => {
                 let mut roots = self.push_stack_scope();
                 roots.stack.extend([lhs, JsValue::Object(target)]);
@@ -470,7 +470,7 @@ impl VmInner {
                 return Ok(true);
             }
         }
-        Ok(self.lookup_property(obj_id, pk)?.is_some())
+        self.property_exists(obj_id, pk)
     }
 
     /// `DeleteProp` — `delete obj.name`.
@@ -486,6 +486,16 @@ impl VmInner {
 
     /// `DeleteElem` — `delete obj[key]`.
     pub(super) fn op_delete_elem(&mut self, obj_val: JsValue, key: JsValue) -> Result<(), VmError> {
+        if matches!(key, JsValue::Object(_)) {
+            // §13.5.1.2 step 4.e deletes from the object of step 4.c.
+            let mut scope = self.push_stack_scope();
+            scope.stack.push(key);
+            let id = resolve_delete_base(&mut scope, obj_val)?;
+            scope.stack.push(JsValue::Object(id));
+            let pk = scope.to_property_key(key)?;
+            drop(scope);
+            return self.finish_delete(id, pk);
+        }
         let id = resolve_delete_base(self, obj_val)?;
         // Resolve array index from Number or String key.
         let arr_idx = match key {

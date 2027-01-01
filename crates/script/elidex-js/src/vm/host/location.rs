@@ -9,7 +9,7 @@
 //! - Setters (`href` and the URL components), `assign`, `replace` and
 //!   `reload()` are **enqueue-only** (WHATWG HTML §7.4.2.2 "Beginning navigation"): they
 //!   synchronously parse and validate the URL (throwing `SyntaxError` on a bad
-//!   URL) then record a [`NavigationRequest`] for the shell to load.  They do
+//!   URL) then record a [`NavigationRequest`](elidex_script_session::NavigationRequest) for the shell to load.  They do
 //!   **not** mutate `current_url` — the navigation commits asynchronously when
 //!   the shell calls `set_current_url` after the load, so `location.href =
 //!   "/x"; location.href` reads the OLD URL (matching browsers).
@@ -40,7 +40,8 @@ use std::time::Instant;
 
 use elidex_dom_api::element::url_components;
 use elidex_dom_api::location_url;
-use elidex_script_session::{location_navigation_type, NavigationRequest, NavigationType};
+use elidex_ecs::EncodingParsedUrl;
+use elidex_script_session::{location_navigation_type, NavigationType};
 use url::Url;
 
 use super::super::coerce;
@@ -49,28 +50,18 @@ use super::super::value::{JsValue, NativeContext, ObjectId, PropertyKey, Propert
 use super::super::VmInner;
 use super::platform_object::generic_interface;
 
-/// Resolve `input` against the API base URL (HTML §7.2.4, the `href` setter
-/// step 2).  `Url::join` accepts both absolute and relative inputs per WHATWG
-/// URL §4.4 —
-/// an absolute input replaces the base, a relative input composes.
-/// Returns `None` on parse failure; the caller translates that to a
-/// `DOMException("SyntaxError")`.  Shared with the `window.open` native
-/// (`super::window`), whose §7.2.2.1 step 4.1 parses against the same base.
-pub(super) fn resolve_url(ctx: &NativeContext<'_>, input: &str) -> Option<Url> {
-    ctx.vm.api_base_url().join(input).ok()
-}
-
-/// [`resolve_url`] plus the shared parse-failure translation: a `None`
-/// becomes a `DOMException("SyntaxError")` whose message names the failing
-/// operation (`context`, e.g. `"set 'href' on 'Location'"`).  Every
-/// URL-taking navigation native (`href=`/`assign`/`replace`, `window.open`)
-/// throws this same shape on an unparseable input.
+/// Encoding-parse `input` relative to the settings object (HTML §7.2.4, the `href`
+/// setter step 2). A failure throws a `DOMException("SyntaxError")` whose message names
+/// the failing operation (`context`, e.g. `"set 'href' on 'Location'"`).  Every
+/// URL-taking navigation native (`href=`/`assign`/`replace`, and `window.open`
+/// of `super::window_dialogs`, §7.2.2.1 step 4.1) throws this same shape on an
+/// unparseable input.
 pub(super) fn resolve_url_or_syntax_error(
     ctx: &NativeContext<'_>,
     input: &str,
     context: &str,
-) -> Result<Url, VmError> {
-    resolve_url(ctx, input).ok_or_else(|| {
+) -> Result<EncodingParsedUrl, VmError> {
+    ctx.vm.encoding_parse_url(input).map_err(|_| {
         VmError::dom_exception(
             ctx.vm.well_known.dom_exc_syntax_error,
             format!("Failed to {context}: invalid URL '{input}'."),
@@ -82,6 +73,13 @@ pub(super) fn resolve_url_or_syntax_error(
 // Accessors
 // ---------------------------------------------------------------------------
 
+impl VmInner {
+    /// Whether `id` is the `Location` object.
+    pub(crate) fn is_location(&self, id: ObjectId) -> bool {
+        self.location_instance == Some(id)
+    }
+}
+
 /// Web IDL §3.7.6 and §3.7.7: a member runs only on the Location object, also
 /// before its arguments are converted. A null or undefined receiver is the global
 /// object, which is not a Location.
@@ -91,7 +89,7 @@ fn require_location_receiver(
     member: &str,
 ) -> Result<(), VmError> {
     match this {
-        JsValue::Object(id) if ctx.vm.location_instance == Some(id) => Ok(()),
+        JsValue::Object(id) if ctx.vm.is_location(id) => Ok(()),
         _ => Err(VmError::type_error(format!(
             "Failed to access '{member}' on 'Location': Illegal invocation"
         ))),
@@ -152,7 +150,7 @@ pub(super) fn is_unloading(ctx: &mut NativeContext<'_>) -> bool {
 /// `unload` runs, nothing is queued (*navigate* step 10).
 ///
 /// Enqueue-only (WHATWG HTML §7.4.2.2 "Beginning navigation"): records a
-/// [`NavigationRequest`] for the shell to load, leaving `current_url` unchanged
+/// [`NavigationRequest`](elidex_script_session::NavigationRequest) for the shell to load, leaving `current_url` unchanged
 /// until the shell commits it via `set_current_url`.  The shell's
 /// `NavigationController` owns the session-history stack, so the VM does not
 /// push/replace an entry here.
@@ -170,10 +168,8 @@ fn set_location(ctx: &mut NativeContext<'_>, new_url: &Url, nav_type: Navigation
             .is_some_and(|window| dom.has_transient_activation(window, now));
         (dom.is_completely_loaded(host.document()), active)
     });
-    ctx.vm.navigation.enqueue_navigation(NavigationRequest {
-        url: new_url.to_string(),
-        nav_type: location_navigation_type(nav_type, completely_loaded, active),
-    });
+    let nav_type = location_navigation_type(nav_type, completely_loaded, active);
+    ctx.vm.navigation.enqueue_navigation(new_url, nav_type);
 }
 
 fn native_location_set_href(
@@ -184,7 +180,7 @@ fn native_location_set_href(
     require_location_receiver(ctx, this, "href")?;
     let input = string_arg(ctx, args)?;
     let parsed = resolve_url_or_syntax_error(ctx, &input, "set 'href' on 'Location'")?;
-    set_location(ctx, &parsed, NavigationType::Push);
+    set_location(ctx, parsed.as_url(), NavigationType::Push);
     Ok(JsValue::Undefined)
 }
 
@@ -292,7 +288,7 @@ fn native_location_assign(
     require_location_receiver(ctx, this, "assign")?;
     let input = string_arg(ctx, args)?;
     let parsed = resolve_url_or_syntax_error(ctx, &input, "execute 'assign' on 'Location'")?;
-    set_location(ctx, &parsed, NavigationType::Push);
+    set_location(ctx, parsed.as_url(), NavigationType::Push);
     Ok(JsValue::Undefined)
 }
 
@@ -304,7 +300,7 @@ fn native_location_replace(
     require_location_receiver(ctx, this, "replace")?;
     let input = string_arg(ctx, args)?;
     let parsed = resolve_url_or_syntax_error(ctx, &input, "execute 'replace' on 'Location'")?;
-    set_location(ctx, &parsed, NavigationType::Replace);
+    set_location(ctx, parsed.as_url(), NavigationType::Replace);
     Ok(JsValue::Undefined)
 }
 
@@ -318,11 +314,10 @@ fn native_location_reload(
     // not a fragment/replace navigation — `isSameDocument=false`, so the shell
     // rebuilds even for a fragment-URL page (the drain maps `Reload` → no cursor
     // advance). Enqueue-only: the shell performs the actual reload.
-    let url = ctx.vm.navigation.current_url.to_string();
-    ctx.vm.navigation.enqueue_navigation(NavigationRequest {
-        url,
-        nav_type: NavigationType::Reload,
-    });
+    let url = ctx.vm.navigation.current_url.clone();
+    ctx.vm
+        .navigation
+        .enqueue_navigation(&url, NavigationType::Reload);
     Ok(JsValue::Undefined)
 }
 

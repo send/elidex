@@ -45,14 +45,10 @@ pub(super) fn join_values_comma_space(vm: &mut VmInner, values: &[StringId]) -> 
     if values.len() == 1 {
         return values[0];
     }
-    let mut joined = String::new();
-    for (i, &sid) in values.iter().enumerate() {
-        if i > 0 {
-            joined.push_str(", ");
-        }
-        joined.push_str(&vm.strings.get_utf8(sid));
-    }
-    vm.strings.intern(&joined)
+    let joined =
+        elidex_api_fetch::combine_header_values(values.iter().map(|&id| vm.strings.get(id)))
+            .unwrap_or_default();
+    vm.strings.intern_utf16(&joined)
 }
 
 pub(in crate::vm::host) fn pair(
@@ -72,11 +68,15 @@ pub(in crate::vm::host) fn pair(
 // Fetch §2.2.2. Stable sorting preserves occurrence order within a name.
 // Each set-cookie yields a separate pair.
 fn sort_and_combine(vm: &mut VmInner, mut list: Vec<Entry>) -> Vec<Entry> {
-    list.sort_by(|a, b| vm.strings.get(a.0).cmp(vm.strings.get(b.0)));
     let mut pairs = Vec::with_capacity(list.len());
-    for group in list.chunk_by(|a, b| a.0 == b.0) {
+    let cookie = vm.well_known.set_cookie_header;
+    for group in elidex_api_fetch::header_groups(
+        &mut list,
+        &|a, b| vm.strings.get(*a).cmp(vm.strings.get(*b)),
+        move |name| *name == cookie,
+    ) {
         let name = group[0].0;
-        if group.len() == 1 || name == vm.well_known.set_cookie_header {
+        if group.len() == 1 {
             pairs.extend_from_slice(group);
         } else {
             let values: Vec<_> = group.iter().map(|(_, value)| *value).collect();

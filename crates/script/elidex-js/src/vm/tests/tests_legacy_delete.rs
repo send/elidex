@@ -137,3 +137,60 @@ fn indexed_list_empty_refuses_prevent_extensions() {
         }
     });
 }
+
+// Web IDL §3.9.2 and ECMA-262 §10.1.9.2. A supported index stops the
+// search even when an ancestor further up the chain has a setter.
+#[test]
+fn inherited_list_indices_respect_writability_without_reading_values() {
+    with_page(|vm| {
+        vm.eval(SETUP).unwrap();
+        vm.eval(
+            "
+            var calls=0, list=root.childNodes;
+            Object.defineProperty(list,'length',{get(){throw Error('length')}});
+            for (let i of [0,2]) Object.defineProperty(Object.getPrototypeOf(list),i,
+                {set(){calls++},get(){throw Error('getter')}});
+            var select=document.createElement('select'), option=document.createElement('option');
+            select.appendChild(option);
+            Object.setPrototypeOf(select.options,list);",
+        )
+        .unwrap();
+        for receiver in ["{}", "[]"] {
+            let source = format!(
+                "(function() {{
+                'use strict';
+                var d=Object.setPrototypeOf({receiver},list), before=calls;
+                try {{d[0]=1;return false}}catch(e){{if(e.name!=='TypeError')return false}}
+                if(calls!==before || Object.hasOwn(d,0))return false;
+                d[1]=3; d[2]=4;
+                if(d[1]!==3 || calls!==before+1 || Object.hasOwn(d,2))return false;
+                var other=Object.setPrototypeOf({receiver},select.options);
+                other[0]=5;
+                return other[0]===5 && select.options[0]===option;
+            }})()"
+            );
+            assert_eq!(
+                vm.eval(&source).unwrap(),
+                JsValue::Boolean(true),
+                "{receiver}"
+            );
+        }
+    });
+}
+
+#[test]
+fn inherited_first_child_index_does_not_materialize_the_collection() {
+    with_page(|vm| {
+        vm.eval(SETUP).unwrap();
+        let JsValue::Object(id) = vm.eval("items").unwrap() else {
+            panic!()
+        };
+        let before = vm.inner.live_collection_states[&id].snapshot_bytes();
+        assert_eq!(before, 0);
+        assert_eq!(vm.eval("(function(){'use strict';try{Object.create(items)[0]=1}catch(e){return e.name==='TypeError'}})()").unwrap(), JsValue::Boolean(true));
+        assert_eq!(
+            vm.inner.live_collection_states[&id].snapshot_bytes(),
+            before
+        );
+    });
+}

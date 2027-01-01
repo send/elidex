@@ -3,10 +3,10 @@
 //! `overflow` does not clip a box whose containing block is outside the clipping box (CSS 2
 //! §11.1.1), so such a box is painted while the clips inside its containing block are closed.
 
-use elidex_ecs::containing_box::nodes_inside_containing_box;
 use elidex_ecs::Entity;
+use elidex_form::BoxTree;
 use elidex_plugin::transform_math::is_affine_identity;
-use elidex_plugin::{Position, Rect};
+use elidex_plugin::{Position, Rect, Vector};
 
 use super::PaintContext;
 use crate::display_list::DisplayItem;
@@ -15,7 +15,36 @@ use crate::display_list::DisplayItem;
 pub(crate) enum Open {
     Transform,
     /// With the box that clips, and what is needed to open it again.
-    Clip(Entity, Rect),
+    Clip(Entity, Rect, Option<Vector>),
+}
+
+impl Open {
+    // The clip stays put. Only its contents move.
+    fn begin(&self) -> impl Iterator<Item = DisplayItem> {
+        let (clip, scroll) = match self {
+            Self::Clip(entity, rect, offset) => (
+                Some(DisplayItem::PushClip {
+                    rect: *rect,
+                    radii: [0.; 4],
+                }),
+                offset.map(|scroll_offset| DisplayItem::PushScrollOffset {
+                    owner: Some(*entity),
+                    scroll_offset,
+                }),
+            ),
+            Self::Transform => (None, None),
+        };
+        clip.into_iter().chain(scroll)
+    }
+
+    fn end(&self) -> impl Iterator<Item = DisplayItem> {
+        let scroll =
+            matches!(self, Self::Clip(_, _, Some(_))).then_some(DisplayItem::PopScrollOffset);
+        scroll.into_iter().chain([match self {
+            Self::Transform => DisplayItem::PopTransform,
+            Self::Clip(..) => DisplayItem::PopClip,
+        }])
+    }
 }
 
 pub(crate) struct ClippedGroup {
@@ -85,16 +114,8 @@ impl PaintContext<'_> {
         // Only trailing clips can be left. Keep any common outer clip
         // around the whole sibling sequence, even for a nested escape.
         let clips = &self.open[keep..];
-        let reopen = || {
-            clips.iter().filter_map(|effect| match effect {
-                Open::Clip(_, rect) => Some(DisplayItem::PushClip {
-                    rect: *rect,
-                    radii: [0.; 4],
-                }),
-                Open::Transform => None,
-            })
-        };
-        let close = || clips.iter().map(|_| DisplayItem::PopClip);
+        let reopen = || clips.iter().flat_map(Open::begin);
+        let close = || clips.iter().rev().flat_map(Open::end);
         let push = self.dl.0[start].clone();
         self.dl
             .0
@@ -113,21 +134,23 @@ impl PaintContext<'_> {
     }
 
     pub(super) fn open_clip(&mut self, entity: Entity, rect: Rect) {
-        self.dl.push(DisplayItem::PushClip {
-            rect,
-            radii: [0.0; 4],
-        });
-        self.open.push(Open::Clip(entity, rect));
+        let offset = self
+            .dom
+            .world()
+            .get::<&elidex_ecs::ScrollState>(entity)
+            .ok()
+            .filter(|_| !self.paged)
+            .map(|s| s.scroll_offset);
+        let clip = Open::Clip(entity, rect, offset);
+        self.dl.0.extend(clip.begin());
+        self.open.push(clip);
     }
 
     /// Close all but the outermost `keep`.
     pub(super) fn close_to(&mut self, keep: usize) {
         while self.open.len() > keep {
             let Some(open) = self.open.pop() else { return };
-            self.dl.push(match open {
-                Open::Transform => DisplayItem::PopTransform,
-                Open::Clip(..) => DisplayItem::PopClip,
-            });
+            self.dl.0.extend(open.end());
         }
     }
 
@@ -141,16 +164,13 @@ impl PaintContext<'_> {
             }
         }
         let left = self.open.split_off(keep);
-        self.dl.0.extend(left.iter().map(|_| DisplayItem::PopClip));
+        self.dl.0.extend(left.iter().rev().flat_map(Open::end));
         left
     }
 
     pub(super) fn open_again(&mut self, left: Vec<Open>) {
-        for open in left {
-            if let Open::Clip(entity, rect) = open {
-                self.open_clip(entity, rect);
-            }
-        }
+        self.dl.0.extend(left.iter().flat_map(Open::begin));
+        self.open.extend(left);
     }
 
     /// How many of the innermost clips are of boxes between `entity` and its containing block.
@@ -159,9 +179,9 @@ impl PaintContext<'_> {
         if !matches!(self.open.last(), Some(Open::Clip(..))) {
             return 0;
         }
-        let mut inside = nodes_inside_containing_box(self.dom, entity, position);
+        let mut inside = BoxTree::nodes_inside_containing_box(self.dom, entity, position);
         let clips = self.open.iter().rev().map_while(|open| match open {
-            Open::Clip(entity, _) => Some(*entity),
+            Open::Clip(entity, ..) => Some(*entity),
             Open::Transform => None,
         });
         clips

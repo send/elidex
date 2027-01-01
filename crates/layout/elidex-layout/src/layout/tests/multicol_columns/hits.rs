@@ -16,8 +16,10 @@ fn a_box_in_an_atomic_is_turned_with_its_column() {
     let content = [span("S", "", content.concat())];
     let page = paragraph("transform:rotate(180deg)", &content);
     assert_eq!(page.hit(190.0, 70.0), "hit 190,70: Q");
-    // The box of `S` is in the first part too.
-    assert_eq!(page.hit(190.0, 50.0), "hit 190,50: S");
+    // The digit on this line occupies [0, 10) before the half turn.
+    // Its trailing edge is inside the wider union but outside the line.
+    assert_eq!(page.hit(195.0, 50.0), "hit 195,50: S");
+    assert_eq!(page.hit(190.0, 50.0), "hit 190,50: P");
 }
 
 /// The box of `S` or `D` is in the first part, with its text.
@@ -48,7 +50,8 @@ fn a_click_on_text_hits_the_box_around_it() {
     layout_tree(&mut page.dom, VIEWPORT, &page.fonts);
     let before = page.dom.get_first_child(page.named("P"));
     let hit = crate::hit_test(&page.dom, Point::new(5.0, 10.0));
-    assert_eq!(hit.map(|hit| hit.entity), before);
+    assert_eq!(hit.map(|hit| hit.box_entity), before);
+    assert_eq!(hit.map(|hit| hit.target.entity()), Some(page.named("P")));
     assert_eq!(page.hit(5.0, 30.0), "hit 5,30: P");
     assert_eq!(page.hit(25.0, 30.0), "hit 25,30: S");
     assert_eq!(page.hit(45.0, 30.0), "hit 45,30: P");

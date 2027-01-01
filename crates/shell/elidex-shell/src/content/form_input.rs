@@ -1,44 +1,16 @@
 //! Form control interaction: checkbox toggle, label click, and event dispatch.
 
-use elidex_ecs::ElementState as DomElementState;
-use elidex_ecs::Entity;
-use elidex_form::{FormControlKind, FormControlState};
+use elidex_ecs::{DocumentEncoding, ElementNameQuery, Entity};
+use elidex_form::{FormControlKind, FormControlState, ImplicitSubmission};
+use elidex_navigation::DrainCoordinator;
 use elidex_plugin::{EventPayload, MouseEventInit};
-use elidex_script_session::{DispatchEvent, HostDriver};
+use elidex_script_session::{DispatchEvent, HostDriver, NavigationType};
 
-use crate::app::hover::update_element_state;
+use crate::app::navigation::{nav_scheme_allowed, parse_nav_url};
+use crate::ipc::ModifierState;
 
 use super::focus::set_focus;
 use super::ContentState;
-
-/// Toggle a checkbox's checked state on click.
-///
-/// Returns `true` after toggling a checkbox whose own disabled flag is clear.
-/// HTML §4.10.19.5 requires disabled controls to suppress clicks queued on
-/// the user interaction task source. A disabled fieldset can also disable a control.
-pub(super) fn toggle_checkbox_if_needed(dom: &mut elidex_ecs::EcsDom, entity: Entity) -> bool {
-    let is_enabled_checkbox = dom
-        .world()
-        .get::<&FormControlState>(entity)
-        .is_ok_and(|fcs| fcs.kind == FormControlKind::Checkbox && !fcs.disabled);
-
-    if !is_enabled_checkbox {
-        return false;
-    }
-
-    let new_checked = if let Ok(mut fcs) = dom.world_mut().get::<&mut FormControlState>(entity) {
-        fcs.checked = !fcs.checked;
-        fcs.checked
-    } else {
-        return false;
-    };
-
-    // Sync ElementState CHECKED flag for CSS :checked matching.
-    update_element_state(dom, entity, |s| {
-        s.set(DomElementState::CHECKED, new_checked);
-    });
-    true
-}
 
 /// Handle label click: dispatch a synthetic click on the associated form control.
 ///
@@ -62,14 +34,19 @@ pub(super) fn handle_label_click(
 
     set_focus(&mut state.pipeline, target);
 
+    if !already_toggled {
+        elidex_form::click_dirties_checkedness(&mut state.pipeline.dom, target);
+    }
     // Dispatch a synthetic click event on the target control.
     let mut synthetic_click = DispatchEvent::new_composed("click", target);
     synthetic_click.payload = EventPayload::Mouse(MouseEventInit::default());
-    let prevented = state.pipeline.dispatch_event(&mut synthetic_click);
+    let prevented = state.pipeline.dispatch_during_turn(&mut synthetic_click);
 
     // If the target is a checkbox, toggle it (unless already toggled by direct click
     // or the synthetic click was prevented).
-    if !already_toggled && !prevented && toggle_checkbox_if_needed(&mut state.pipeline.dom, target)
+    if !already_toggled
+        && !prevented
+        && elidex_form::toggle_checkbox(&mut state.pipeline.dom, target).is_some()
     {
         dispatch_state_change_events(state, target);
     }
@@ -85,7 +62,7 @@ pub(super) fn dispatch_state_change_events(state: &mut ContentState, target: Ent
     // DOM spec: "change" event is NOT composed (does not cross shadow boundaries).
     let mut change_event = DispatchEvent::new("change", target);
     change_event.cancelable = false;
-    state.pipeline.dispatch_event(&mut change_event);
+    state.pipeline.dispatch_during_turn(&mut change_event);
 }
 
 /// Dispatch an "input" event on the given entity (HTML spec §4.10.5.5).
@@ -117,14 +94,61 @@ pub(super) fn dispatch_input_event_typed(
         data: data.map(String::from),
         is_composing: false,
     });
-    state.pipeline.dispatch_event(&mut event);
+    state.pipeline.dispatch_during_turn(&mut event);
 }
 
-/// Handle implicit form submission (Enter on text input/password).
+/// Enter in the text control `control`: implicitly submit its form (HTML §4.10.22.2).
 ///
-/// Per HTML §4.10.22.3 (form submission algorithm; the implicit-Enter
-/// trigger is §4.10.22.2): finds the form owner, dispatches a "submit"
-/// event, and if not prevented, runs the method-dispatched submission.
+/// The default button is the activation target of its own click (DOM §2.9 *dispatch*), so
+/// a label or a link around it does nothing. The submission can replace the document, so
+/// the caller reads no entity afterwards.
+pub(super) fn submit_implicitly(state: &mut ContentState, control: Entity, mods: ModifierState) {
+    match elidex_form::implicit_submission(&state.pipeline.dom, control) {
+        Some(ImplicitSubmission::ClickDefaultButton(button)) => {
+            let mut click = DispatchEvent::new_composed("click", button);
+            click.payload = EventPayload::Mouse(MouseEventInit {
+                alt_key: mods.alt,
+                ctrl_key: mods.ctrl,
+                meta_key: mods.meta,
+                shift_key: mods.shift,
+                ..Default::default()
+            });
+            if !state.pipeline.dispatch_during_turn(&mut click) {
+                activate_button(state, button);
+            }
+        }
+        Some(ImplicitSubmission::SubmitFromForm) => handle_form_submit(state, control),
+        None => {}
+    }
+}
+
+/// The activation behavior of a submit, image or reset button (HTML §4.10.6, §4.10.5.1.18,
+/// §4.10.5.1.19, §4.10.5.1.20). Nothing for another element. An image button submits the
+/// form without a submitter and a coordinate (`#11-input-image-state`).
+///
+/// It reads what the button is now: a listener of the click can have changed it.
+pub(super) fn activate_button(state: &mut ContentState, button: Entity) {
+    let dom = &state.pipeline.dom;
+    if elidex_form::is_effectively_disabled(dom, button) {
+        return;
+    }
+    let is_reset = dom
+        .world()
+        .get::<&FormControlState>(button)
+        .is_ok_and(|control| control.kind == FormControlKind::ResetButton);
+    if elidex_form::is_submit_button(dom, button) || elidex_form::is_image_button(dom, button) {
+        handle_form_submit(state, button);
+    } else if is_reset {
+        handle_form_reset(state, button);
+    }
+}
+
+/// Submit the form owner of `target` (HTML §4.10.22.3): dispatch a "submit" event, and if
+/// it is not prevented, run the method-dispatched submission.
+///
+/// `target` is the pressed submit button, or the text control of an implicit
+/// submission. That one is no submitter: the form is submitted from itself (HTML
+/// §4.10.22.2 step 3). So it is for an image button.
 ///
 /// Sandbox `allow-forms` enforcement: if this document is inside a sandboxed
 /// iframe without `allow-forms`, form submission is silently blocked
@@ -138,15 +162,29 @@ pub(super) fn handle_form_submit(state: &mut ContentState, target: Entity) {
     let Some(form_entity) = elidex_form::resolve_form_owner(&state.pipeline.dom, target) else {
         return;
     };
+    // §4.10.22.3 step 1.
+    if cannot_navigate(state, form_entity) {
+        return;
+    }
+    let submitter = elidex_form::is_submit_button(&state.pipeline.dom, target).then_some(target);
 
     // Dispatch the "submit" event on the form element.
     let mut submit_event = DispatchEvent::new("submit", form_entity);
     submit_event.cancelable = true;
-    let prevented = state.pipeline.dispatch_event(&mut submit_event);
+    let prevented = state.pipeline.dispatch_during_turn(&mut submit_event);
 
-    if prevented {
+    // §4.10.22.3 steps 5.8 and 5.9: a listener can have removed the form.
+    if prevented || cannot_navigate(state, form_entity) {
         return;
     }
+
+    // §4.10.22.3 step 7. The entries are sent as UTF-8, so `_charset_` names it.
+    let entries = elidex_form::collect_entry_list(
+        &state.pipeline.dom,
+        form_entity,
+        submitter,
+        DocumentEncoding::default(),
+    );
 
     // §4.10.22.3 steps 10-11: resolve the submitter's effective method and
     // branch. The submitter `formmethod`/`formaction` override + nearest-
@@ -154,7 +192,7 @@ pub(super) fn handle_form_submit(state: &mut ContentState, target: Entity) {
     // `build_form_submission`. `None` = method=dialog with no ancestor
     // `<dialog>` (step 11.1 silent return).
     let Some(submission) =
-        elidex_form::build_form_submission(&state.pipeline.dom, form_entity, Some(target))
+        elidex_form::build_form_submission(&state.pipeline.dom, form_entity, submitter, entries)
     else {
         return;
     };
@@ -177,10 +215,17 @@ pub(super) fn handle_form_submit(state: &mut ContentState, target: Entity) {
                 let mut close_event = DispatchEvent::new("close", subject);
                 close_event.bubbles = false;
                 close_event.cancelable = false;
-                state.pipeline.dispatch_event(&mut close_event);
+                state.pipeline.dispatch_during_turn(&mut close_event);
             }
         }
     }
+}
+
+/// Whether `form` cannot navigate (HTML §4.6.5): it is not connected, or not in the
+/// document that is shown.
+fn cannot_navigate(state: &ContentState, form: Entity) -> bool {
+    let pipeline = &state.pipeline;
+    !pipeline.dom.is_connected(form) || pipeline.dom.node_document(form) != Some(pipeline.document)
 }
 
 /// Navigate-branch submission (§4.10.22.3 steps 12+): resolve the action
@@ -192,57 +237,31 @@ fn navigate_submission(
     enctype: &str,
     data: &[elidex_form::FormDataEntry],
 ) {
-    // §4.10.22.3 step 13: empty action → the document's URL.
-    let action = if action.is_empty() {
-        state
-            .pipeline
-            .url
-            .as_ref()
-            .map(std::string::ToString::to_string)
-            .unwrap_or_default()
-    } else {
-        action.to_string()
-    };
-    if action.is_empty() {
+    let Some(document_url) = state.pipeline.runtime.current_url() else {
         return;
-    }
-    if let Some(target_url) = build_submission_url(state, method, data, &action) {
-        execute_submission(state, method, enctype, data, &target_url);
-    }
-}
-
-/// Resolve and build the submission target URL.
-///
-/// For GET: replaces query with form-encoded data, preserves fragment from action URL
-/// (WHATWG §4.10.22.3 "Mutate action URL").
-/// For POST: preserves existing query, strips fragment.
-fn build_submission_url(
-    state: &ContentState,
-    method: &str,
-    data: &[elidex_form::FormDataEntry],
-    action: &str,
-) -> Option<url::Url> {
-    let resolved = crate::app::navigation::resolve_nav_url(state.pipeline.url.as_ref(), action)?;
-    let encoded = elidex_form::encode_form_urlencoded(data);
-
-    if method == "get" {
-        let mut target_url = resolved;
-        // WHATWG §4.10.22.3 "Mutate action URL": GET replaces the query entirely.
-        target_url.set_query(if encoded.is_empty() {
-            None
-        } else {
-            Some(&encoded)
-        });
-        // WHATWG §4.10.22.3 "Mutate action URL": fragment is preserved from the action URL.
-        Some(target_url)
+    };
+    // §4.10.22.3 step 13: empty action → the document's URL. Step 14 parses any other
+    // one relative to the form's document.
+    let action = if action.is_empty() {
+        Some(document_url)
     } else {
-        let mut target_url = resolved;
-        target_url.set_fragment(None);
-        Some(target_url)
+        parse_nav_url(&state.pipeline.url_environment(), action)
+    };
+    let Some(mut target_url) = action.filter(nav_scheme_allowed) else {
+        return;
+    };
+    // "Mutate action URL": GET replaces the query, also with an empty one. "Submit as
+    // entity body": POST goes to the action as it is. Both keep the fragment.
+    if method == "get" {
+        target_url.set_query(Some(&elidex_form::encode_form_urlencoded(data)));
     }
+    execute_submission(state, method, enctype, data, &target_url);
 }
 
 /// Execute the form submission (navigate with GET or POST).
+///
+/// The request and its history handling are decided here, before anything else of the turn
+/// runs. Only the navigation comes after the history updates of the listeners.
 fn execute_submission(
     state: &mut ContentState,
     method: &str,
@@ -252,38 +271,47 @@ fn execute_submission(
 ) {
     // §4.10.22.3 steps 24 and 25.
     let pipeline = &state.pipeline;
-    let cursor_op = if pipeline.dom.is_completely_loaded(pipeline.document) {
-        super::navigation::HistoryCursorOp::Push
+    let requested = if pipeline.dom.is_completely_loaded(pipeline.document) {
+        NavigationType::Push
     } else {
-        super::navigation::HistoryCursorOp::Replace
+        NavigationType::Replace
     };
-    if method == "get" {
-        super::navigation::handle_navigate(state, target_url, cursor_op, None);
-    } else if method == "post" {
-        if enctype == "multipart/form-data" {
-            tracing::warn!(
+    let cursor_op = super::navigation::HistoryCursorOp::for_request(
+        requested,
+        target_url,
+        pipeline.runtime.current_url().as_ref(),
+    );
+    let request = match method {
+        "get" => None,
+        "post" => {
+            if enctype == "multipart/form-data" {
+                tracing::warn!(
+                    url = %elidex_net::display_url(target_url),
+                    "multipart/form-data enctype not yet supported, falling back to urlencoded"
+                );
+            }
+            let encoded = elidex_form::encode_form_urlencoded(data);
+            tracing::debug!(
                 url = %elidex_net::display_url(target_url),
-                "multipart/form-data enctype not yet supported, falling back to urlencoded"
+                entries = data.len(),
+                "POST form submission"
             );
+            Some(elidex_net::Request {
+                method: "POST".to_string(),
+                url: target_url.clone(),
+                headers: vec![(
+                    "Content-Type".to_string(),
+                    "application/x-www-form-urlencoded".to_string(),
+                )],
+                body: bytes::Bytes::from(encoded),
+                ..Default::default()
+            })
         }
-        let encoded = elidex_form::encode_form_urlencoded(data);
-        tracing::debug!(
-            url = %elidex_net::display_url(target_url),
-            entries = data.len(),
-            "POST form submission"
-        );
-        let request = elidex_net::Request {
-            method: "POST".to_string(),
-            url: target_url.clone(),
-            headers: vec![(
-                "Content-Type".to_string(),
-                "application/x-www-form-urlencoded".to_string(),
-            )],
-            body: bytes::Bytes::from(encoded),
-            ..Default::default()
-        };
-        super::navigation::handle_navigate(state, target_url, cursor_op, Some(request));
-    }
+        _ => return,
+    };
+    DrainCoordinator::navigate_after_updates(state, |state| {
+        super::navigation::handle_navigate(state, target_url, cursor_op, request)
+    });
 }
 
 /// Reset button path. HTML §4.10.23 fires a bubbling, cancelable reset
@@ -295,7 +323,7 @@ pub(super) fn handle_form_reset(state: &mut ContentState, target: Entity) {
 
     let mut reset_event = DispatchEvent::new("reset", form_entity);
     reset_event.cancelable = true;
-    let prevented = state.pipeline.dispatch_event(&mut reset_event);
+    let prevented = state.pipeline.dispatch_during_turn(&mut reset_event);
 
     if !prevented {
         let records = elidex_form::reset_form(&mut state.pipeline.dom, form_entity);
@@ -312,20 +340,20 @@ pub(super) fn pressed_control(dom: &elidex_ecs::EcsDom, hit: Entity) -> Entity {
     std::iter::successors(Some(hit), |&e| dom.get_parent(e))
         .take(elidex_ecs::MAX_ANCESTOR_DEPTH)
         .find(|&e| is_pressable(dom, e))
-        .filter(|&e| dom.has_tag(e, "button"))
+        .filter(|&e| dom.matches_element_name(e, ElementNameQuery::Html("button")))
         .unwrap_or(hit)
 }
 
 /// Whether a press acts on `element` itself and not on an element around it.
 fn is_pressable(dom: &elidex_ecs::EcsDom, element: Entity) -> bool {
-    let is = |tag| dom.has_tag(element, tag);
-    dom.is_html_namespace(element)
-        && (["button", "input", "label", "select"].into_iter().any(is)
-            || ((is("a") || is("area")) && dom.has_attribute(element, "href"))
-            || (is("summary")
-                && dom
-                    .get_parent(element)
-                    .is_some_and(|parent| dom.has_tag(parent, "details"))))
+    let is_html = |node, name| dom.matches_element_name(node, ElementNameQuery::Html(name));
+    let is = |name| is_html(element, name);
+    ["button", "input", "label", "select"].into_iter().any(is)
+        || ((is("a") || is("area")) && dom.has_attribute(element, "href"))
+        || (is("summary")
+            && dom
+                .get_parent(element)
+                .is_some_and(|parent| is_html(parent, "details")))
 }
 
 /// Walk up ancestors to find a `<label>` element.

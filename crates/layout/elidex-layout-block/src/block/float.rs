@@ -43,17 +43,17 @@ pub struct FloatContext {
 
 impl FloatContext {
     /// Returns `true` if there are any active floats.
-    #[cfg(test)]
     fn has_floats(&self) -> bool {
         !self.left_floats.is_empty() || !self.right_floats.is_empty()
     }
 
     /// Place a float and return its margin-box position.
     ///
-    /// The float is placed at or below `cursor_y`, at the left or right one of `edges`, the
-    /// content edges of its containing block, or beside the floats that reach past that edge
-    /// (CSS 2 §9.5.1, rules 1 and 2). It goes down only for a float that is in its way
-    /// (rules 3, 7 and 8), so one that is wider than its containing block can pass the far edge.
+    /// The float is placed at or below `cursor_y` and the top of every float placed before it
+    /// (CSS 2 §9.5.1, rule 5), at the left or right one of `edges`, the content edges of its
+    /// containing block, or beside the floats that reach past that edge (rules 1 and 2). From
+    /// there it goes down only for a float that is in its way (rules 3, 7 and 8), so one that is
+    /// wider than its containing block can pass the far edge.
     ///
     /// The positions given and returned are distances from the content start of the box that
     /// owns this context.
@@ -65,7 +65,8 @@ impl FloatContext {
         cursor_y: f32,
         [left, right]: [f32; 2],
     ) -> Point {
-        let mut y = cursor_y;
+        let earlier = self.left_floats.iter().chain(&self.right_floats);
+        let mut y = earlier.map(|float| float.origin.y).fold(cursor_y, f32::max);
         let x = loop {
             let (lefts, rights) = self.ends_beside(y, margin_box_height);
             // Rule 3: the float may not pass a float of the other side.
@@ -186,9 +187,23 @@ pub struct FloatFrame<'a> {
     inline_start: f32,
 }
 
+/// Free inline interval in the caller's coordinates (CSS 2 §9.5).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Band {
+    pub start: f32,
+    pub end: f32,
+    pub next: Option<f32>,
+}
+
+impl Band {
+    pub fn width(self) -> f32 {
+        (self.end - self.start).max(0.)
+    }
+}
+
 impl<'a> FloatFrame<'a> {
     /// The frame of the box that owns `ctx`.
-    pub(super) fn new(ctx: &'a RefCell<FloatContext>) -> Self {
+    pub(crate) fn new(ctx: &'a RefCell<FloatContext>) -> Self {
         Self {
             ctx,
             start: 0.0,
@@ -203,6 +218,67 @@ impl<'a> FloatFrame<'a> {
             inline_start: self.inline_start + inline,
             ..self
         }
+    }
+
+    pub(crate) fn active(&self, width: f32) -> bool {
+        let ctx = self.ctx.borrow();
+        ctx.has_floats()
+            && ctx.left_floats.iter().chain(&ctx.right_floats).any(|f| {
+                f.size.height > 0.
+                    && f.bottom() > self.start
+                    && f.right() > self.inline_start
+                    && f.origin.x < self.inline_start + width
+            })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn count(self) -> usize {
+        let (l, r) = self.counts();
+        l + r
+    }
+
+    /// Keep line-left coordinates even for RTL. Only the line aligner
+    /// interprets text direction. A zero-height line tests an interior point.
+    pub(crate) fn band(self, reach: [f32; 2], y: f32, height: f32) -> Band {
+        let ctx = self.ctx.borrow();
+        // Compare in the same coordinates as next. Adding the origin back
+        // can round a returned bottom down into the float again.
+        let [left, right] = reach.map(|x| x + self.inline_start);
+        let mut band = Band {
+            start: reach[0],
+            end: reach[1],
+            next: None,
+        };
+        #[cfg(test)]
+        let mut scanned = 0;
+        for (floats, from_left) in [(&ctx.left_floats, true), (&ctx.right_floats, false)] {
+            for f in floats {
+                #[cfg(test)]
+                {
+                    scanned += 1;
+                }
+                let bottom = f.bottom() - self.start;
+                if f.size.height <= 0.
+                    || bottom <= y
+                    || f.origin.y - self.start >= y + height
+                    || f.right() <= left
+                    || f.origin.x >= right
+                {
+                    continue;
+                }
+                if from_left {
+                    band.start = band.start.max(f.right() - self.inline_start);
+                } else {
+                    band.end = band.end.min(f.origin.x - self.inline_start);
+                }
+                if bottom.is_finite() {
+                    band.next = Some(band.next.map_or(bottom, |prev| prev.min(bottom)));
+                }
+            }
+        }
+        #[cfg(test)]
+        assert!(scanned <= self.count());
+        band
     }
 
     /// Where a box at `cursor` goes to clear the floats, or `None` if it is already past
@@ -257,6 +333,42 @@ impl<'a> FloatFrame<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn line_band_sees_only_the_reachable_overlap_in_local_coordinates() {
+        let ctx = RefCell::new(FloatContext {
+            left_floats: vec![
+                Rect::new(0., 10., 40., 30.),
+                Rect::new(0., 16., 70., 0.),
+                Rect::new(0., 18., 80., -1.),
+            ],
+            right_floats: vec![Rect::new(90., 10., 20., 15.), Rect::new(115., 10., 15., 1.)],
+        });
+        let frame = FloatFrame::new(&ctx).moved_by(10., 5.);
+        let free = Band {
+            start: 0.,
+            end: 100.,
+            next: None,
+        };
+        assert_eq!(frame.band([0., 100.], 0., 5.), free);
+        assert_eq!(frame.band([0., 100.], 5., 0.), free);
+        let both = Band {
+            start: 30.,
+            end: 80.,
+            next: Some(20.),
+        };
+        assert_eq!(frame.band([0., 100.], 6., 0.), both);
+        assert_eq!(frame.band([0., 100.], 5., 14.), both);
+        assert_eq!(
+            frame.band([0., 100.], 20., 1.),
+            Band {
+                start: 30.,
+                end: 100.,
+                next: Some(35.)
+            }
+        );
+        assert_eq!(frame.band([0., 100.], 35., 1.), free);
+    }
 
     #[test]
     fn empty_context() {
@@ -342,6 +454,24 @@ mod tests {
         // Second float doesn't fit beside the first (250 + 250 > 400).
         let pos = ctx.place_float(Float::Left, 250.0, 100.0, 0.0, [0.0, 400.0]);
         assert_eq!(pos.y, 100.0); // Drops below the first float
+    }
+
+    /// CSS 2 §9.5.1, rule 5.
+    #[test]
+    fn a_float_is_not_placed_above_an_earlier_one() {
+        for (side, x) in [(Float::Left, 300.0), (Float::Right, 700.0)] {
+            let mut ctx = FloatContext::default();
+            ctx.place_float(Float::Left, 600.0, 100.0, 0.0, [0.0, 800.0]);
+            let lower = ctx.place_float(Float::Left, 300.0, 50.0, 0.0, [0.0, 800.0]);
+            assert_eq!(lower, Point::new(0.0, 100.0));
+            let pos = ctx.place_float(side, 100.0, 10.0, 0.0, [0.0, 800.0]);
+            assert_eq!(pos, Point::new(x, 100.0), "{side:?}");
+        }
+        // A top above the start of the context holds nothing down.
+        let mut ctx = FloatContext::default();
+        ctx.place_float(Float::Left, 100.0, 50.0, -20.0, [0.0, 800.0]);
+        let pos = ctx.place_float(Float::Left, 100.0, 50.0, 0.0, [0.0, 800.0]);
+        assert_eq!(pos, Point::new(100.0, 0.0));
     }
 
     #[test]

@@ -87,7 +87,7 @@ impl Vm {
                 registrations.retain(|key, id| {
                     key.kind.is_primary()
                     || (key.kind == WrapperKind::Attr && self.inner.attr_states.get(id).is_some_and(|state| {
-                        dom.is_none_or(|dom| dom.world().contains(state.owner))
+                        state.owner().is_some_and(|owner| dom.is_none_or(|dom| dom.world().contains(owner)))
                     }))
                     || matches!(key.kind, WrapperKind::StyleSheet | WrapperKind::RootRuleList)
                     // IDs allocated after binding start at this VM's watermark.
@@ -144,6 +144,9 @@ impl Vm {
                 // (currently `()`); we don't read the result — Drop
                 // on the boxed bridge handles cleanup.
                 hd.dom().clear_mutation_dispatcher();
+                if let Some(document) = hd.document_entity_opt() {
+                    hd.insertions.take(hd.dom_shared(), document, 0);
+                }
                 hd.retire_removed_handlers();
                 // Custom element reactions that have not run are dropped: the
                 // elements listed in the queues, and the reactions on each of
@@ -391,6 +394,10 @@ impl Vm {
             //       which is sound because a `Vm` has one document.
             //     - An IndexedDB connection is closed when its execution context
             //       is destroyed (Indexed Database API 3.0 §2.1.1).
+            //     The two tables of `VmInner::modules` with the loads of module
+            //     graphs and the requests to the module loader are here too. A
+            //     bracket can end while an answer is on its way.
+            //     `drop_pending_module_loads` empties them.
             //     A new document has a new `Vm`, which is what keeps key material
             //     from it. A change that adds a way to replace the document adds
             //     the test that pins this for that way, in the same PR.
@@ -411,6 +418,13 @@ impl Vm {
             // original wrapper as `Foreign`.
         }
     }
+    #[cfg(feature = "engine")]
+    fn retire_document_requests(&mut self) {
+        // No reactions run for a retired document. Release its wrapper rows too.
+        self.inner.take_and_cancel_pending_fetches();
+        #[cfg(feature = "compat-webapi")]
+        self.inner.xhr.clear_document();
+    }
 
     /// Release everything whose lifetime is the document: cancel every
     /// pending fetch (WHATWG HTML §7.5.11 *abort* a document, step 2),
@@ -430,15 +444,13 @@ impl Vm {
     #[cfg(feature = "engine")]
     pub(crate) fn release_document_state(&mut self) {
         self.inner.discard_document_notifications();
-        // The promises stay unsettled: no reaction runs in a document that ends.
-        let _ = self.inner.take_and_cancel_pending_fetches();
+        self.retire_document_requests();
+        self.drop_pending_module_loads();
 
         // D-12 `#11-net-ws-sse` (CRIT-A): snapshot the active
         // realtime conn_ids BEFORE clearing HostData side-tables
         // so we can emit a `WebSocketClose` / `EventSourceClose`
-        // per conn through the outgoing handle (mirror of
-        // `reject_pending_fetches_with_error` shape at
-        // `vm/host/fetch_tick.rs:82-131`).  Without the explicit
+        // per conn through the outgoing handle.  Without the explicit
         // teardown, the broker's per-conn I/O thread would only
         // observe its `command_tx`'s `request_rx` drop when the
         // renderer Drops the `NetworkHandle` itself — which can be
@@ -648,7 +660,6 @@ impl super::VmInner {
         self.wasm_table_storage.clear();
         self.wasm_global_storage.clear();
         self.wasm_exported_func_storage.clear();
-        self.wasm_backed_buffers.clear();
 
         self.crypto_key_states.clear();
         self.crypto_key_js_cache.clear();

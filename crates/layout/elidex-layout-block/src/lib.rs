@@ -8,9 +8,11 @@ pub mod block;
 pub mod column_effects;
 pub mod content_alignment;
 mod dispatch;
+pub mod formatting;
 pub mod helpers;
 pub mod inline;
 pub mod intrinsic;
+pub mod items;
 pub mod limit;
 mod no_probe;
 pub mod paint_order;
@@ -459,7 +461,7 @@ impl ScrollLimits {
             })
         };
         let mut limits = Self {
-            x: if root || style.overflow_x.allows_programmatic_scroll() {
+            x: if root || style.overflow_x.is_scroll_container() {
                 edge(
                     rect.origin.x,
                     rect.size.width,
@@ -472,7 +474,7 @@ impl ScrollLimits {
             } else {
                 self.x
             },
-            y: if root || style.overflow_y.allows_programmatic_scroll() {
+            y: if root || style.overflow_y.is_scroll_container() {
                 edge(rect.origin.y, rect.size.height, !horizontal && rtl)
             } else {
                 self.y

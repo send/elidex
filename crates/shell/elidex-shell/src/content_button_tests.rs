@@ -5,7 +5,6 @@ use super::test_support::{
 };
 use super::{event_handlers, ContentState};
 use crate::ipc::{ModifierState, MouseClickEvent};
-use elidex_layout::HitTestQuery;
 use elidex_plugin::{LayoutBox, Point};
 
 fn page(attrs: &str) -> String {
@@ -41,12 +40,9 @@ fn press(state: &mut ContentState, target: elidex_ecs::Entity) {
     let point = bounds.center();
     let hit = state
         .pipeline
-        .hit_test(&HitTestQuery {
-            point,
-            scroll: state.viewport_scroll.scroll_offset,
-        })
+        .hit_test(point)
         .expect("hit the centre of the target");
-    assert_eq!(hit.entity, target);
+    assert_eq!(hit.target.entity(), target);
     event_handlers::handle_click(
         state,
         &MouseClickEvent {
@@ -135,6 +131,121 @@ fn auto_button_submit_listener_changes_override_but_keeps_entry() {
             &request.url[url::Position::BeforePath..]
         );
         assert_eq!(actual, expected, "{attrs} {listener}");
+    }
+}
+
+/// HTML §4.10.22.3: a GET submission replaces the query, also with an empty one, and a
+/// POST submission keeps the query. Both keep the fragment.
+#[test]
+fn the_query_and_fragment_of_a_submission() {
+    const FIELD: &str = "<input name=q value=1>";
+    for (page, form, fields, expected) in [
+        ("/p", "action=/x", "", "/x?"),
+        ("/p", "action='/x?old=1#f'", "", "/x?#f"),
+        ("/p", "action='/x?old=1#f'", FIELD, "/x?q=1#f"),
+        ("/p#here", "", "", "/p?#here"),
+        ("/p", "method=post action=/x", "", "/x"),
+        ("/p", "method=post action='/x?old=1#f'", FIELD, "/x?old=1#f"),
+        ("/p", "method=post action='/p#f'", FIELD, "/p#f"),
+        ("/p#here", "method=post", FIELD, "/p#here"),
+    ] {
+        let html = format!(
+            "<!doctype html><form id=f {form}>{fields}<button id=b>go</button></form>\
+             <div id=log></div>"
+        );
+        let page = base().join(page).unwrap();
+        let (mut state, _browser) = build_test_content_state_with_url(&html, page);
+        serve_page(&mut state, &base().join(expected).unwrap(), "<p>done</p>");
+        let network = std::rc::Rc::clone(&state.pipeline.network_handle);
+        click_button(&mut state, "");
+        let requests = network.drain_recorded_requests();
+        assert_eq!(requests.len(), 1, "{form}");
+        assert_eq!(
+            &requests[0].url[url::Position::BeforePath..],
+            expected,
+            "{form}"
+        );
+        let shown = state.pipeline.url.as_ref().expect("the page has a URL");
+        assert_eq!(&shown[url::Position::BeforePath..], expected, "{form}");
+    }
+}
+
+/// HTML §4.10.22.3 steps 12 to 14: a button's `formaction` counts also if it is empty,
+/// and an empty action is the document's URL as the submit listeners left it.
+#[test]
+fn the_action_of_a_submission() {
+    const PUSH: &str = "history.pushState(null, '', '/moved/page?old=1')";
+    for (form, button, listener, expected) in [
+        ("action=/base", "formaction=''", "", "/dir/page?q=1"),
+        ("action=/base", "", "", "/base?q=1"),
+        ("", "", "", "/dir/page?q=1"),
+        ("action=''", "", PUSH, "/moved/page?q=1"),
+        ("action=/base", "formaction=''", PUSH, "/moved/page?q=1"),
+        ("action=next", "", PUSH, "/moved/next?q=1"),
+    ] {
+        let html = format!(
+            "<!doctype html><form id=f {form}><input name=q value=1>\
+             <button id=b {button}>go</button></form><div id=log></div>"
+        );
+        let page = base().join("/dir/page").unwrap();
+        let (mut state, _browser) = build_test_content_state_with_url(&html, page);
+        serve_page(&mut state, &base().join(expected).unwrap(), "<p>done</p>");
+        let network = std::rc::Rc::clone(&state.pipeline.network_handle);
+        click_button(
+            &mut state,
+            &format!("f.addEventListener('submit', function() {{ {listener} }});"),
+        );
+        let requests = network.drain_recorded_requests();
+        assert_eq!(requests.len(), 1, "{form} {button} {listener}");
+        assert_eq!(
+            &requests[0].url[url::Position::BeforePath..],
+            expected,
+            "{form} {button} {listener}"
+        );
+    }
+}
+
+/// HTML §4.10.22.3 steps 1 and 5.9: a form that is not in the page is not submitted, and
+/// a listener of the submission can take it out.
+#[test]
+fn a_form_that_leaves_the_page_is_not_submitted() {
+    const TO_ANOTHER_DOCUMENT: &str =
+        "new DOMParser().parseFromString('<p></p>', 'text/html').body.appendChild(f)";
+    for (target, listener, events, requests) in [
+        ("f", "f.remove()", "1", 0),
+        ("f", "f.parentNode.remove()", "1", 0),
+        ("f", TO_ANOTHER_DOCUMENT, "1", 0),
+        ("f", "f.remove(); document.body.appendChild(f)", "1", 1),
+        ("f", "b.remove()", "1", 1),
+        ("b", "f.remove()", "0", 0),
+    ] {
+        let html = "<!doctype html><div id=log></div><div><form id=f action=/to>\
+                    <button id=b>go</button></form></div>";
+        let page = base().join("/dir/page").unwrap();
+        let (mut state, _browser) = build_test_content_state_with_url(html, page);
+        serve_page(&mut state, &base().join("/to").unwrap(), "<p>done</p>");
+        let network = std::rc::Rc::clone(&state.pipeline.network_handle);
+        let event = if target == "f" { "submit" } else { "click" };
+        click_button(
+            &mut state,
+            &format!(
+                "var n = 0; log.setAttribute('data-n', '0');
+                 f.addEventListener('submit', function() {{
+                     log.setAttribute('data-n', String(++n)); }});
+                 {target}.addEventListener('{event}', function() {{ {listener}; }});"
+            ),
+        );
+        assert_eq!(
+            network.drain_recorded_requests().len(),
+            requests,
+            "{target}: {listener}"
+        );
+        if requests == 0 {
+            assert_eq!(
+                probe_attr(&state.pipeline, "log", "data-n").as_deref(),
+                Some(events)
+            );
+        }
     }
 }
 

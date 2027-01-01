@@ -31,7 +31,7 @@
 //!
 //! Read-only:
 //! - `type` returns the constant `"textarea"`.
-//! - `form` walks via `find_form_ancestor`.
+//! - `form` resolves via `resolve_form_owner`.
 //! - `labels` returns the live NodeList of associated labels (HTML §4.10.4).
 //!
 //! Selection API mixin (HTML §4.10.20): `selectionStart`,
@@ -631,7 +631,7 @@ fn native_textarea_get_form(
     let Some(entity) = require_textarea_receiver(ctx, this, "form")? else {
         return Ok(JsValue::Null);
     };
-    let form = elidex_form::find_form_ancestor(ctx.host().dom(), entity);
+    let form = elidex_form::resolve_form_owner(ctx.host().dom(), entity);
     Ok(super::dom_bridge::wrap_entity_or_null(ctx.vm, form))
 }
 

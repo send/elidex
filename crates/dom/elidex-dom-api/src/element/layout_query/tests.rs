@@ -100,7 +100,9 @@ fn only_containing_boxes_scroll_a_box() {
         ("in the scroller", normal, 3),
         ("absolute in the page", in_page, 10),
     ] {
-        let _ = dom.world_mut().insert_one(node, lb.clone());
+        dom.screen_layout_pass(|d| {
+            assert!(d.put_output(node, lb.clone(), elidex_ecs::Placement::Definitive));
+        });
         let rect = GetBoundingClientRect.invoke(node, &[], &mut SessionCore::new(), &mut dom);
         let want = JsValue::String(format!("0,{top},10,10").into());
         assert_eq!(rect.unwrap(), want, "{what}");
@@ -132,8 +134,10 @@ fn a_node_without_a_box_has_no_rectangle_when_the_page_is_scrolled() {
         let rects = GetClientRects.invoke(node, &[], session, &mut dom);
         assert_eq!(rects.unwrap(), JsValue::String("".into()));
     }
-    let offsets = [in_page, detached, absolute].map(|n| accumulated_scroll_offset(&dom, n).1);
-    assert_eq!(offsets, [50.0, 0.0, 0.0]);
+    place_boxes(&mut dom, &[in_page, detached, absolute]);
+    let tops = [in_page, detached, absolute]
+        .map(|n| bounding_client_rect(&mut SessionCore::new(), &mut dom, n).unwrap()[1]);
+    assert_eq!(tops, [-50., 0., 0.]);
 }
 
 /// A slotted box is in the box around its slot (CSS Shadow 1 §4.1).
@@ -155,7 +159,11 @@ fn a_scroller_around_a_slot_scrolls_the_slotted_box() {
         ..Default::default()
     };
     let _ = dom.world_mut().insert_one(scroller, state);
-    assert_eq!(accumulated_scroll_offset(&dom, child), (2.0, 7.0));
+    place_boxes(&mut dom, &[child]);
+    assert_eq!(
+        bounding_client_rect(&mut SessionCore::new(), &mut dom, child).unwrap(),
+        [-2., -7., 0., 0.]
+    );
 }
 
 fn place_boxes(dom: &mut EcsDom, entities: &[Entity]) {
@@ -346,7 +354,7 @@ fn client_top_returns_border_width() {
 
 #[test]
 fn dom_rect_value_format() {
-    let rect = dom_rect_value(10.0, 20.0, 100.0, 50.0);
+    let rect = JsValue::String(rects::encode([10.0, 20.0, 100.0, 50.0]).into());
     if let JsValue::String(s) = rect {
         // Comma-separated format: "x,y,width,height"
         let s = s.to_scalar();
@@ -375,7 +383,7 @@ fn get_bounding_client_rect_subtracts_scroll() {
         content: elidex_plugin::Rect::new(100.0, 200.0, 50.0, 30.0),
         ..Default::default()
     };
-    let _ = dom.world_mut().insert_one(child, lb);
+    dom.screen_layout_pass(|d| assert!(d.put_output(child, lb, elidex_ecs::Placement::Definitive)));
 
     // Add a ScrollState to the parent with offset (10, 20).
     let scroll = elidex_ecs::ScrollState {
@@ -410,7 +418,7 @@ fn get_client_rects_returns_single_rect() {
         content: elidex_plugin::Rect::new(10.0, 20.0, 100.0, 50.0),
         ..Default::default()
     };
-    let _ = dom.world_mut().insert_one(div, lb);
+    dom.screen_layout_pass(|d| assert!(d.put_output(div, lb, elidex_ecs::Placement::Definitive)));
 
     let mut session = SessionCore::new();
     let result = GetClientRects
@@ -457,6 +465,7 @@ fn scroll_into_view_adjusts_scroll_state() {
             scroll_offset: elidex_plugin::Vector::new(0.0, 0.0),
             scroll_size: elidex_plugin::Size::new(800.0, 600.0),
             client_size: elidex_plugin::Size::new(400.0, 300.0),
+            ..Default::default()
         },
     );
 
@@ -503,6 +512,7 @@ fn scroll_into_view_block_end() {
             scroll_offset: elidex_plugin::Vector::new(0.0, 0.0),
             scroll_size: elidex_plugin::Size::new(400.0, 800.0),
             client_size: elidex_plugin::Size::new(400.0, 300.0),
+            ..Default::default()
         },
     );
 
@@ -556,6 +566,7 @@ fn scroll_into_view_clamped_to_max() {
             scroll_offset: elidex_plugin::Vector::new(0.0, 0.0),
             scroll_size: elidex_plugin::Size::new(400.0, 700.0),
             client_size: elidex_plugin::Size::new(400.0, 300.0),
+            ..Default::default()
         },
     );
 
@@ -570,4 +581,136 @@ fn scroll_into_view_clamped_to_max() {
         .unwrap();
     // Target would be 900, but clamped to max_scroll_y = 400.
     assert!((scroll.scroll_offset.y - 400.0).abs() < f32::EPSILON);
+}
+
+#[test]
+fn lines_are_included_only_when_there_is_a_non_degenerate_rect() {
+    let mut dom = EcsDom::new();
+    let node = dom.create_element_ownerless_fixture("span", Attributes::default());
+    let mut read = |lines| {
+        dom.screen_layout_pass(|d| {
+            assert!(d.put_output(
+                node,
+                InlineClientRects(lines),
+                elidex_ecs::Placement::Definitive
+            ));
+        });
+        bounding_client_rect(&mut SessionCore::new(), &mut dom, node).unwrap()
+    };
+    let point = Rect::new(-90., -90., 0., 0.);
+    let line = Rect::new(-4., 0., 0., 3.);
+    let flat = Rect::new(2., -1., 8., 0.);
+    assert_eq!(read(vec![line, point, flat]), [-4., 0., 0., 3.]);
+    assert_eq!(
+        read(vec![point, line, flat, Rect::new(1., 1., 4., 4.)]),
+        [-4., -1., 14., 6.]
+    );
+}
+
+#[test]
+fn each_fragment_is_transformed_before_the_union() {
+    let mut dom = EcsDom::new();
+    let parent = dom.create_element_ownerless_fixture("div", Attributes::default());
+    let child = dom.create_element_ownerless_fixture("div", Attributes::default());
+    assert!(dom.append_child(parent, child));
+    let style = ComputedStyle {
+        display: Display::Block,
+        has_transform: true,
+        transform: vec![elidex_plugin::TransformFunction::Matrix([
+            1., 0., -1., 1., 0., 0.,
+        ])],
+        ..Default::default()
+    };
+    dom.world_mut().insert_one(parent, style).unwrap();
+    dom.screen_layout_pass(|d| {
+        assert!(d.put_output(
+            parent,
+            LayoutBox::default(),
+            elidex_ecs::Placement::Definitive
+        ));
+        for (column, pos) in [(0, 0.), (1, 10.)] {
+            let lb = LayoutBox {
+                content: Rect::new(pos, pos, 3., 2.),
+                ..Default::default()
+            };
+            d.fragment_tree_mut()
+                .push_box(child, parent, column, (&lb).into(), true);
+        }
+    });
+    let session = &mut SessionCore::new();
+    assert_eq!(
+        GetClientRects
+            .invoke(child, &[], session, &mut dom)
+            .unwrap(),
+        JsValue::String("-2,0,5,2\n-2,10,5,2".into())
+    );
+    assert_eq!(
+        GetBoundingClientRect
+            .invoke(child, &[], session, &mut dom)
+            .unwrap(),
+        JsValue::String("-2,0,5,12".into())
+    );
+}
+
+fn translated_lines(tx: f64, ty: f64) -> (EcsDom, Entity, Entity) {
+    let mut dom = EcsDom::new();
+    let parent = dom.create_element_ownerless_fixture("div", Attributes::default());
+    let child = dom.create_element_ownerless_fixture("span", Attributes::default());
+    assert!(dom.append_child(parent, child));
+    let style = ComputedStyle {
+        display: Display::Block,
+        has_transform: true,
+        transform: vec![elidex_plugin::TransformFunction::Matrix([
+            1., 0., 0., 1., tx, ty,
+        ])],
+        ..Default::default()
+    };
+    dom.world_mut().insert_one(parent, style).unwrap();
+    dom.screen_layout_pass(|d| {
+        let lb = LayoutBox {
+            content: Rect::new(0., 0., 10., 12.),
+            ..Default::default()
+        };
+        assert!(d.put_output(parent, lb, elidex_ecs::Placement::Definitive));
+        let lines = InlineClientRects(vec![Rect::new(0., 0., 4., 5.), Rect::new(0., 7., 8., 5.)]);
+        assert!(d.put_output(child, lines, elidex_ecs::Placement::Definitive));
+    });
+    (dom, parent, child)
+}
+
+#[test]
+fn large_translation_preserves_single_and_multiline_widths() {
+    let (mut dom, parent, child) = translated_lines(1e20, 0.);
+    let session = &mut SessionCore::new();
+    let x = "100000000000000000000";
+    for (node, fragments, width) in [
+        (parent, format!("{x},0,10,12"), 10),
+        (child, format!("{x},0,4,5\n{x},7,8,5"), 8),
+    ] {
+        assert_eq!(
+            GetClientRects.invoke(node, &[], session, &mut dom).unwrap(),
+            JsValue::String(fragments.into())
+        );
+        assert_eq!(
+            GetBoundingClientRect
+                .invoke(node, &[], session, &mut dom)
+                .unwrap(),
+            JsValue::String(format!("{x},0,{width},12").into())
+        );
+    }
+}
+
+#[test]
+fn large_vertical_translation_preserves_line_separation() {
+    let (mut dom, _, child) = translated_lines(0., 1e20);
+    assert_eq!(
+        bounding_client_rect(&mut SessionCore::new(), &mut dom, child).unwrap(),
+        [0., 1e20, 8., 12.]
+    );
+}
+
+#[test]
+fn infinite_origin_does_not_erase_finite_spans() {
+    let rect = [f64::INFINITY, f64::NEG_INFINITY, 1e304, 1.];
+    assert_eq!(rects::union(&[(rect, [0., 0.])]), rect);
 }

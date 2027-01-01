@@ -125,7 +125,10 @@ impl Harness {
             let scope = url::Url::parse(SCOPE_URL).unwrap();
             let nh = NetworkHandle::mock_with_responses(responses);
             run_service_worker(
-                &source,
+                elidex_script_element::ClassicScript {
+                    source: &source,
+                    muted_errors: false,
+                },
                 &script_url,
                 &scope,
                 &sw_ch,
@@ -259,7 +262,9 @@ fn net_ok(url: &str, body: &'static str) -> (url::Url, Result<NetResponse, Strin
             version: HttpVersion::H1,
             url_list: vec![parsed],
             encoded_size: None,
+            status_message: std::borrow::Cow::Borrowed(b"From network"),
             is_redirect_tainted: false,
+            checked_cors: None,
         }),
     )
 }
@@ -450,7 +455,10 @@ fn respond_with_sync_response() {
     let h = Harness::spawn("self.onfetch = e => e.respondWith(new Response('sync'));");
     h.send(fetch_event("https://example.com/x", "c1"));
     match h.recv() {
-        SwToContent::FetchResponse { response, .. } => assert_eq!(body_string(&response), "sync"),
+        SwToContent::FetchResponse { response, .. } => {
+            assert_eq!(body_string(&response), "sync");
+            assert!(response.status_text.is_empty());
+        }
         other => panic!("expected FetchResponse, got {other:?}"),
     }
     h.shutdown();
@@ -499,6 +507,7 @@ fn respond_with_fetch_network_path() {
     match h.recv() {
         SwToContent::FetchResponse { response, .. } => {
             assert_eq!(body_string(&response), "from-network");
+            assert_eq!(response.status_text, "From network");
         }
         other => panic!("expected FetchResponse, got {other:?}"),
     }
@@ -984,3 +993,4 @@ fn reentrant_respond_with_keeps_the_inner_response() {
 }
 
 mod encoding;
+mod retirement;

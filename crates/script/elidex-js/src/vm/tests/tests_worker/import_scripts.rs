@@ -227,3 +227,39 @@ fn fetch_redirect_steps_import_status() {
         ));
     });
 }
+
+#[test]
+fn imported_classic_script_muted_errors() {
+    use crate::vm::value::VmErrorKind;
+    use elidex_script_element::ClassicScript;
+
+    with_worker_vm("", WORKER_URL, true, |vm| {
+        let response = js_response(
+            "https://other.test/helper.js",
+            "text/javascript",
+            b"throw 1",
+        );
+        let muted_errors = response.is_cors_cross_origin(
+            &outside_origin(),
+            &response.url,
+            elidex_net::RequestMode::NoCors,
+        );
+        assert!(muted_errors);
+        vm.inner
+            .run_imported_script(ClassicScript {
+                source: "1",
+                muted_errors,
+            })
+            .unwrap();
+        let err = vm
+            .inner
+            .run_imported_script(ClassicScript {
+                source: std::str::from_utf8(&response.body).unwrap(),
+                muted_errors,
+            })
+            .unwrap_err();
+        assert!(
+            matches!(err.kind, VmErrorKind::DomException { name } if name == vm.inner.well_known.dom_exc_network_error)
+        );
+    });
+}

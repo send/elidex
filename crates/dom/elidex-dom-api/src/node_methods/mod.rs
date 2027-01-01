@@ -15,10 +15,10 @@ mod core;
 mod text_content;
 
 pub(crate) use clone::clone_node_with_shadow_honor;
-pub use clone::{CloneNode, ClonedFrom};
+pub use clone::{check_import_registry, CloneNode, ClonedFrom, ImportNode};
 pub use core::{
     CompareDocumentPosition, Contains, GetRootNode, IsConnected, IsEqualNode, IsSameNode,
-    Normalize, OwnerDocument,
+    NodeInput, Normalize, OwnerDocument,
 };
 #[cfg(test)]
 pub(crate) use elidex_ecs::{
@@ -28,7 +28,7 @@ pub(crate) use elidex_ecs::{
 };
 pub use text_content::{GetTextContentNodeKind, SetNodeValue, SetTextContentNodeKind};
 
-use elidex_ecs::{EcsDom, Entity};
+use elidex_ecs::Entity;
 use elidex_plugin::JsValue;
 use elidex_script_session::{DomApiError, DomApiErrorKind, JsObjectRef, SessionCore};
 
@@ -59,26 +59,6 @@ pub(crate) fn resolve_optional_entity(
             message: format!("argument {index} must be a Node or null"),
         }),
     }
-}
-
-/// Walk ancestors to find the composed tree root (crosses shadow boundaries).
-pub(crate) fn find_root(entity: Entity, dom: &EcsDom) -> Entity {
-    let mut current = entity;
-    let mut depth = 0;
-    while let Some(parent) = dom.get_parent(current) {
-        current = parent;
-        depth += 1;
-        if depth > elidex_ecs::MAX_ANCESTOR_DEPTH {
-            break;
-        }
-    }
-    current
-}
-
-/// Walk ancestors to find the tree root, stopping at `ShadowRoot` boundaries
-/// (non-composed root). Delegates to `EcsDom::find_tree_root`.
-pub(crate) fn find_root_non_composed(entity: Entity, dom: &EcsDom) -> Entity {
-    dom.find_tree_root(entity)
 }
 
 #[cfg(test)]

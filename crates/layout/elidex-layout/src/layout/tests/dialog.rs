@@ -19,7 +19,7 @@ fn ua_dialog_only_open_has_a_box_and_short_text_stays_narrow() {
         layout_tree(dom, viewport, &fonts);
     };
     layout(&mut dom);
-    let closed = content_extent(&dom);
+    let closed = screen_content_extent(&dom);
     for node in [dialog, child] {
         assert!(dom.world().get::<&LayoutBox>(node).is_err());
     }
@@ -31,7 +31,7 @@ fn ua_dialog_only_open_has_a_box_and_short_text_stays_narrow() {
     assert!(get_layout(&dom, child).content.size.height > 0.0);
     assert!(get_layout(&dom, body).content.size.height.abs() < f32::EPSILON);
 
-    assert!(content_extent(&dom).height > closed.height);
+    assert!(screen_content_extent(&dom).height > closed.height);
 
     dom.remove_attribute(dialog, "open");
     layout(&mut dom);
@@ -42,5 +42,5 @@ fn ua_dialog_only_open_has_a_box_and_short_text_stays_narrow() {
     for node in [dialog, child] {
         assert!(dom.world().get::<&LayoutBox>(node).is_err());
     }
-    assert_eq!(content_extent(&dom), closed);
+    assert_eq!(screen_content_extent(&dom), closed);
 }

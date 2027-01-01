@@ -19,9 +19,10 @@ use std::cell::Cell;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StackExhausted;
 
-/// The bytes an entry into the interpreter asks for.  It covers what runs
-/// before the next check, building the error and unwinding to the handler
-/// (measured: about 31 KiB in debug builds, 15 KiB in release).  The margin is
+/// The bytes an entry into the interpreter and a step of the compiler ask for.
+/// It covers what runs before the next check, building the error and unwinding
+/// to the handler (measured at the interpreter's entries: about 31 KiB in debug
+/// builds, 15 KiB in release).  The margin is
 /// for natives that recurse without a check of their own.
 const RESERVE: usize = 256 * 1024;
 
@@ -33,12 +34,13 @@ const FALLBACK_SPAN: usize = 512 * 1024;
 thread_local! {
     /// The lowest address of this thread's stack; 0 until the first check.
     static LOW: Cell<usize> = const { Cell::new(0) };
+    static ESTIMATED: Cell<bool> = const { Cell::new(false) };
     static OS_LOW: Cell<Option<usize>> = const { Cell::new(None) };
     static RENDER_LOW: Cell<usize> = const { Cell::new(0) };
 }
 
 /// `Ok` if this thread's stack has room for one more entry into the
-/// interpreter.
+/// interpreter, or one more step of a recursion over a syntax tree.
 ///
 /// # Errors
 /// Returns `StackExhausted` when the interpreter reserve is unavailable.
@@ -47,16 +49,46 @@ pub fn ensure_stack() -> Result<(), StackExhausted> {
     ensure_stack_with_extra(0)
 }
 
+/// Check the entry from script into a synchronous rendering pass.
+///
+/// # Errors
+/// Returns `StackExhausted` if the interpreter cannot also leave room for layout.
+pub fn ensure_render_entry() -> Result<(), StackExhausted> {
+    const RENDER_ENTRY: usize = 384 * 1024;
+    const FALLBACK_ENTRY: usize = 192 * 1024;
+    // An estimated stack must leave space for script frames within FALLBACK_SPAN.
+    let low = script_low();
+    let extra = if ESTIMATED.with(Cell::get) {
+        FALLBACK_ENTRY
+    } else {
+        RENDER_ENTRY
+    };
+    check(low, extra)
+}
+
 /// Require additional space for work that cannot probe again while recursing.
 ///
 /// # Errors
 /// Returns `StackExhausted` when the combined reserve is unavailable.
 #[inline]
 pub fn ensure_stack_with_extra(extra: usize) -> Result<(), StackExhausted> {
-    let low = match LOW.with(Cell::get) {
+    check(script_low(), extra)
+}
+
+#[inline]
+fn script_low() -> usize {
+    match LOW.with(Cell::get) {
         0 => init_low(),
         low => low,
-    };
+    }
+}
+
+#[inline]
+fn check(low: usize, extra: usize) -> Result<(), StackExhausted> {
+    #[cfg(any(test, feature = "fixtures"))]
+    if extra != 0 && test_seam::extra_limit().is_some_and(|limit| extra > limit) {
+        return Err(StackExhausted);
+    }
     if fits(stack_pointer(), low, extra) {
         Ok(())
     } else {
@@ -78,7 +110,11 @@ fn stack_pointer() -> usize {
 
 #[cold]
 fn init_low() -> usize {
-    let low = known_low().unwrap_or_else(|| stack_pointer().saturating_sub(FALLBACK_SPAN));
+    let low = known_low().unwrap_or_else(|| {
+        // A later successful OS query for rendering cannot change this estimate.
+        ESTIMATED.with(|cell| cell.set(true));
+        stack_pointer().saturating_sub(FALLBACK_SPAN)
+    });
     // 0 means "not read yet".
     let low = low.max(1);
     LOW.with(|cell| cell.set(low));
@@ -206,7 +242,30 @@ pub mod test_seam {
     use std::cell::Cell;
 
     thread_local! {
+        static EXTRA: Cell<Option<usize>> = const { Cell::new(None) };
         static BOUND_UNKNOWN: Cell<bool> = const { Cell::new(false) };
+    }
+
+    pub(super) fn extra_limit() -> Option<usize> {
+        EXTRA.with(Cell::get)
+    }
+
+    /// Keep ordinary interpreter entries available while limiting extra work.
+    pub fn with_extra_limit<T>(bytes: usize, f: impl FnOnce() -> T) -> T {
+        struct Restore(Option<usize>);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                EXTRA.with(|cell| cell.set(self.0));
+            }
+        }
+        let _restore = Restore(EXTRA.with(|cell| cell.replace(Some(bytes))));
+        f()
+    }
+
+    #[cfg(test)]
+    pub(super) fn report_bound(address: usize) {
+        super::OS_LOW.with(|cell| cell.set(Some(address)));
+        BOUND_UNKNOWN.with(|cell| cell.set(false));
     }
 
     pub(super) fn unknown() -> bool {
@@ -250,6 +309,11 @@ pub mod test_seam {
         BOUND_UNKNOWN.with(|cell| cell.set(true));
     }
 
+    /// Act as if this thread's stack ended at `low`.
+    pub fn set_bound(low: usize) {
+        super::LOW.with(|cell| cell.set(low));
+    }
+
     /// The address below which this thread's checks fail: the bound plus the
     /// reserve.
     #[must_use]
@@ -273,6 +337,37 @@ pub mod test_seam {
 
 #[cfg(test)]
 mod extra_tests {
+    #[test]
+    fn a_later_os_bound_does_not_change_the_script_reserve() {
+        std::thread::spawn(|| {
+            super::test_seam::forget_bound();
+            let estimate = super::test_seam::bound();
+            super::test_seam::report_bound(estimate.saturating_sub(1024));
+            assert_ne!(super::known_low(), Some(estimate));
+            assert_eq!(super::test_seam::bound(), estimate);
+            super::test_seam::with_extra_limit(192 * 1024, || {
+                assert!(super::ensure_render_entry().is_ok());
+            });
+        })
+        .join()
+        .unwrap();
+    }
+
+    #[test]
+    fn synchronous_rendering_fits_a_fresh_estimated_stack() {
+        std::thread::spawn(|| {
+            super::test_seam::forget_bound();
+            assert!(super::ensure_stack().is_ok());
+            assert!(super::ensure_render_entry().is_ok());
+            super::test_seam::with_extra_limit(0, || {
+                assert_eq!(super::ensure_render_entry(), Err(super::StackExhausted));
+                assert!(super::ensure_stack().is_ok());
+            });
+        })
+        .join()
+        .unwrap();
+    }
+
     #[test]
     fn additional_reserve_is_checked_without_wrapping() {
         assert!(super::ensure_stack_with_extra(32).is_ok());

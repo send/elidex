@@ -55,10 +55,7 @@ fn text_of_a_contents_element_counts_for_the_box_around_it() {
     assert!(with.world().get::<&LayoutBox>(contents).is_err());
     assert!(with.world().get::<&InlineClientRects>(contents).is_err());
     let content = |dom: &EcsDom, node| dom.world().get::<&LayoutBox>(node).unwrap().content;
-    let rects = |dom: &EcsDom, node| {
-        let rects = dom.world().get::<&InlineClientRects>(node);
-        rects.expect("more than one line").0.clone()
-    };
+    let rects = |dom: &EcsDom, node| dom.inline_rects(node, Some(0)).expect("more than one line");
     assert_eq!(content(&with, outer), content(&without, plain));
     assert_eq!(rects(&with, outer), rects(&without, plain));
 }

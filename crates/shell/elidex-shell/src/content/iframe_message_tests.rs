@@ -81,14 +81,13 @@ fn child_report(threaded: bool, nested: bool, html: &'static str) -> String {
         threaded
     );
 
-    let mut last_frame = Instant::now();
-    let deadline = last_frame + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(5);
     let mut log = String::new();
     while !log.contains(":end;") && Instant::now() < deadline {
-        assert!(event_loop::pump_turn(&mut state, &mut last_frame).is_continue());
+        assert!(event_loop::pump_turn(&mut state).is_continue());
         log = probe_attr(&state.pipeline, "log", "data-seen").unwrap();
     }
-    state.iframes.destroy_all();
+    state.iframes.destroy_all(&mut state.pipeline.dom);
     assert!(log.contains(":end;"), "missing child report: {log}");
     log
 }

@@ -38,14 +38,24 @@ fn hierarchy_error(message: &str) -> DomApiError {
 }
 
 /// Validate parent node kind (step 1 shared by pre-insertion and replace).
-fn validate_parent_kind(parent: Entity, dom: &EcsDom) -> Result<NodeKind, DomApiError> {
-    match dom.node_kind(parent) {
+pub fn validate_parent_kind(kind: Option<NodeKind>) -> Result<NodeKind, DomApiError> {
+    match kind {
         Some(kind @ (NodeKind::Document | NodeKind::DocumentFragment | NodeKind::Element)) => {
             Ok(kind)
         }
         _ => Err(hierarchy_error(
             "parent must be Document, DocumentFragment, or Element",
         )),
+    }
+}
+
+/// DOM §4.2.3 pre-remove step 1. The ECS removal operation reports
+/// the relationship with its result. An Attr never has a tree parent.
+pub fn validate_pre_remove(is_child: bool) -> Result<(), DomApiError> {
+    if is_child {
+        Ok(())
+    } else {
+        Err(not_found_error("child is not a child of this element"))
     }
 }
 
@@ -231,7 +241,7 @@ fn ensure_validity(
     dom: &EcsDom,
 ) -> Result<(), DomApiError> {
     let child = insertion.reference();
-    let parent_kind = validate_parent_kind(parent, dom)?;
+    let parent_kind = validate_parent_kind(dom.node_kind(parent))?;
 
     // Step 2: node must not be a host-including inclusive ancestor of parent.
     if dom.is_host_including_ancestor_or_self(node, parent) {

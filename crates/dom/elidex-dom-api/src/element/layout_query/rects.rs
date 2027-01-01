@@ -1,0 +1,163 @@
+//! CSSOM View §6. Refresh boxes after a deferred style read, otherwise
+//! use the last completed screen layout
+//! (#11-forced-style-layout-flush-on-script-read). Layout supplies the
+//! fragments: #11-split-inline-block-range-not-in-union,
+//! #11-nested-inline-has-no-fragment, #11-inline-fragments-stop-at-first-column,
+//! #11-table-caption-inside-grid-box and #11-svg-layout-model still limit them.
+use elidex_ecs::{EcsDom, Entity};
+use elidex_form_core::BoxTree;
+use elidex_plugin::transform_math::apply_affine;
+use elidex_plugin::{BoxModel, InlineClientRects, JsValue, Point, Rect};
+use elidex_script_session::{DomApiError, DomApiHandler, SessionCore};
+
+/// A viewport rectangle in CSS pixels: x, y, width, height.
+type ClientRect = [f64; 4];
+
+// Keep translation separate until the union: at 1e20 even successive
+// line origins would round to the same viewport coordinate.
+type Fragment = (ClientRect, [f64; 2]);
+
+fn translate(([x, y, w, h], [dx, dy]): Fragment) -> ClientRect {
+    [x + dx, y + dy, w, h]
+}
+
+fn project(matrix: &[f64; 6], rect: Rect) -> Fragment {
+    // Project the two edge vectors separately. Computing a span from
+    // translated endpoints loses small sizes at large viewport offsets.
+    let [a, b, c, d, tx, ty] = *matrix;
+    let Point { x, y } = apply_affine(&[a, b, c, d, 0., 0.], rect.origin.to_f64());
+    let (source_width, source_height) = (f64::from(rect.size.width), f64::from(rect.size.height));
+    let span = |origin: f64, first: f64, second: f64| {
+        let low = first.min(0.) + second.min(0.);
+        (origin + low, first.abs() + second.abs())
+    };
+    let (left, width) = span(x, a * source_width, c * source_height);
+    let (top, height) = span(y, b * source_width, d * source_height);
+    ([left, top, width, height], [tx, ty])
+}
+
+fn client_rects(
+    session: &mut SessionCore,
+    dom: &mut EcsDom,
+    entity: Entity,
+) -> Result<Vec<Fragment>, DomApiError> {
+    session.refresh_boxes(dom, entity)?;
+    let Some(screen) = dom.screen_geometry() else {
+        return Ok(Vec::new());
+    };
+    let map = |rect, column| {
+        project(
+            &BoxTree::viewport_transform(&screen, entity, rect, column),
+            rect,
+        )
+    };
+    let mut pieces = Vec::new();
+    if dom.visit_inline_pieces(entity, None, |rect, part| {
+        let matrix = BoxTree::part_transform(&screen, entity, rect, None, part);
+        pieces.push(project(&matrix, rect));
+    }) {
+        return Ok(pieces);
+    }
+    if let Some(lines) = dom.output::<InlineClientRects>(entity) {
+        return Ok(lines.0.iter().map(|&line| map(line, None)).collect());
+    }
+    Ok(screen
+        .box_fragments(entity)
+        .map(|f| map(f.box_model.border_box(), f.fragmentainer))
+        .collect())
+}
+
+/// CSSOM View §6, get the bounding box. If every rectangle is degenerate,
+/// return the first. Otherwise include lines and exclude only points.
+///
+/// # Errors
+/// Propagates failure to refresh deferred layout.
+pub fn bounding_client_rect(
+    session: &mut SessionCore,
+    dom: &mut EcsDom,
+    entity: Entity,
+) -> Result<[f64; 4], DomApiError> {
+    Ok(union(&client_rects(session, dom, entity)?))
+}
+
+pub(super) fn union(rects: &[Fragment]) -> ClientRect {
+    let Some(&first) = rects.first() else {
+        return [0.; 4];
+    };
+    let Some(&(_, mut offset)) = rects.iter().find(|(r, _)| r[2] != 0. && r[3] != 0.) else {
+        return translate(first);
+    };
+    let included = rects.iter().filter(|(r, _)| r[2] != 0. || r[3] != 0.);
+    // Defer translation on each axis shared by all included fragments.
+    for (_, translation) in included.clone() {
+        for (common, value) in offset.iter_mut().zip(translation) {
+            if *common != *value {
+                *common = 0.;
+            }
+        }
+    }
+    let delta = |x: f64, y: f64| if x == y { 0. } else { x - y };
+    let boxes =
+        included.map(|&(r, [x, y])| translate((r, [delta(x, offset[0]), delta(y, offset[1])])));
+    let (left, top) = boxes
+        .clone()
+        .fold((f64::INFINITY, f64::INFINITY), |(x, y), r| {
+            (x.min(r[0]), y.min(r[1]))
+        });
+    // Measure the union relative to its origin for the same reason.
+    let (width, height) = boxes.fold((0_f64, 0_f64), |(w, h), [x, y, dx, dy]| {
+        (w.max(delta(x, left) + dx), h.max(delta(y, top) + dy))
+    });
+    translate(([left, top, width, height], offset))
+}
+
+pub(super) fn encode([x, y, w, h]: ClientRect) -> String {
+    format!("{x},{y},{w},{h}")
+}
+
+/// `element.getBoundingClientRect()` — returns a `DOMRect` with viewport-relative coordinates.
+pub struct GetBoundingClientRect;
+
+impl DomApiHandler for GetBoundingClientRect {
+    fn method_name(&self) -> &str {
+        "getBoundingClientRect"
+    }
+
+    fn invoke(
+        &self,
+        this: Entity,
+        _args: &[JsValue],
+        session: &mut SessionCore,
+        dom: &mut EcsDom,
+    ) -> Result<JsValue, DomApiError> {
+        Ok(JsValue::String(
+            encode(bounding_client_rect(session, dom, this)?).into(),
+        ))
+    }
+}
+
+/// `element.getClientRects()` — returns a list of `DOMRect` values.
+///
+/// One entry per supplied line or box fragment, in layout order.
+pub struct GetClientRects;
+
+impl DomApiHandler for GetClientRects {
+    fn method_name(&self) -> &str {
+        "getClientRects"
+    }
+
+    fn invoke(
+        &self,
+        this: Entity,
+        _args: &[JsValue],
+        session: &mut SessionCore,
+        dom: &mut EcsDom,
+    ) -> Result<JsValue, DomApiError> {
+        let entries: Vec<_> = client_rects(session, dom, this)?
+            .into_iter()
+            .map(translate)
+            .map(encode)
+            .collect();
+        Ok(JsValue::String(entries.join("\n").into()))
+    }
+}

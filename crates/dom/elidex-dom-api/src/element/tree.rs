@@ -151,9 +151,10 @@ impl DomApiHandler for RemoveChild {
             .identity_map()
             .get(JsObjectRef::from_raw(child_ref))
             .ok_or_else(|| not_found_error("child not found"))?;
-        match apply_remove_child(dom, this, child_entity) {
-            Some(record) => session.push_notify_record(record),
-            None => return Err(not_found_error("child is not a child of this element")),
+        let record = apply_remove_child(dom, this, child_entity);
+        crate::child_node::validate_pre_remove(record.is_some())?;
+        if let Some(record) = record {
+            session.push_notify_record(record);
         }
         Ok(JsValue::ObjectRef(child_ref))
     }

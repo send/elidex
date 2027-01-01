@@ -11,7 +11,7 @@ use hyper::Request as HyperRequest;
 
 use crate::error::{NetError, NetErrorKind};
 use crate::pool::{ConnectionPool, PooledConnection};
-use crate::{Request, Response};
+use crate::{Request, RequestCache, Response};
 
 /// HTTP version of a response.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -84,6 +84,34 @@ impl std::fmt::Debug for HttpTransport {
 impl Default for HttpTransport {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+// Fetch §4.7 and §2.2.6. hyper 1.10.1 (proto/h1/role.rs)
+// omits ReasonPhrase for a canonical match. An explicitly
+// empty extension must therefore win over the canonical text.
+// #11-h1-reason-phrase-obs-text-lost: httparse 1.10.1
+// parse_reason discards the whole phrase on obs-text.
+fn take_status_message<B>(
+    response: &mut hyper::Response<B>,
+    version: HttpVersion,
+) -> std::borrow::Cow<'static, [u8]> {
+    use std::borrow::Cow;
+    match version {
+        HttpVersion::H1 => match response
+            .extensions_mut()
+            .remove::<hyper::ext::ReasonPhrase>()
+        {
+            Some(phrase) => Cow::Owned(bytes::Bytes::from(phrase).into()),
+            None => Cow::Borrowed(
+                response
+                    .status()
+                    .canonical_reason()
+                    .unwrap_or_default()
+                    .as_bytes(),
+            ),
+        },
+        HttpVersion::H2 => Cow::Borrowed(&[]),
     }
 }
 
@@ -168,6 +196,7 @@ impl HttpTransport {
         let guard = SendGuard {
             conn: Some(conn),
             uploaded: None,
+            attempt: None,
             pool: self.pool.clone(),
             url: url.clone(),
             credentials,
@@ -190,16 +219,18 @@ impl HttpTransport {
         cancel: Option<&crate::CancelHandle>,
         credentials: bool,
     ) -> Result<Response, NetError> {
-        self.send_timed(request, cancel, credentials, None).await
+        self.send_observed(request, cancel, credentials, crate::upload::Hop::default())
+            .await
     }
 
-    pub(crate) async fn send_timed(
+    pub(crate) async fn send_observed(
         &self,
         request: &Request,
         cancel: Option<&crate::CancelHandle>,
         credentials: bool,
-        image: Option<&mut crate::pool::WaitBudget>,
+        hop: crate::upload::Hop<'_>,
     ) -> Result<Response, NetError> {
+        let image = hop.image;
         // Fast-path: caller already cancelled before we even
         // entered the transport.  Skip the connection checkout
         // entirely so cancel-spam workloads don't consume pool
@@ -232,11 +263,12 @@ impl HttpTransport {
         let budget = image.unwrap_or(&mut ordinary);
         let send_future = async {
             let mut fresh = false;
-            let (hyper_resp, version, mut guard) = loop {
+            let (mut hyper_resp, version, mut guard) = loop {
                 let hyper_req = self.build_request(request)?;
                 let (mut guard, reused) = self
                     .acquire_guard(&url, credentials, fresh, budget, cancel)
                     .await?;
+                guard.attempt = hop.upload.map(crate::upload::Attempt::new);
                 match budget.transfer(guard.send(hyper_req)).await? {
                     Ok((response, version)) => break (response, version, guard),
                     Err((error, retry)) => {
@@ -250,6 +282,7 @@ impl HttpTransport {
 
             // Collect response
             let status = hyper_resp.status().as_u16();
+            let status_message = take_status_message(&mut hyper_resp, version);
             let headers: Vec<(String, String)> = hyper_resp
                 .headers()
                 .iter()
@@ -272,6 +305,7 @@ impl HttpTransport {
 
             Ok(Response {
                 status,
+                status_message,
                 headers,
                 encoded_size: Some(body.encoded),
                 body: body.bytes,
@@ -288,6 +322,7 @@ impl HttpTransport {
                 // promotes this to `true` when a chain crosses
                 // origin (WHATWG Fetch §4.4 step 14.3).
                 is_redirect_tainted: false,
+                checked_cors: None,
             })
         };
         let operation = async {
@@ -362,6 +397,34 @@ impl HttpTransport {
             } else {
                 builder = builder.header(http::header::ACCEPT_ENCODING, explicit.join(", "));
             }
+        }
+
+        // Fetch §4.6 steps 8.16–18. Only the outgoing message receives
+        // defaults. Author fields still participate in every preflight.
+        let mode = if request.cache == RequestCache::Default
+            && [
+                "if-modified-since",
+                "if-none-match",
+                "if-unmodified-since",
+                "if-match",
+                "if-range",
+            ]
+            .into_iter()
+            .any(has_header)
+        {
+            RequestCache::NoStore
+        } else {
+            request.cache
+        };
+        if matches!(mode, RequestCache::NoStore | RequestCache::Reload) {
+            if !has_header("pragma") {
+                builder = builder.header(http::header::PRAGMA, "no-cache");
+            }
+            if !has_header("cache-control") {
+                builder = builder.header(http::header::CACHE_CONTROL, "no-cache");
+            }
+        } else if mode == RequestCache::NoCache && !has_header("cache-control") {
+            builder = builder.header(http::header::CACHE_CONTROL, "max-age=0");
         }
 
         // Set User-Agent if not already present
@@ -493,6 +556,7 @@ fn build_authority(url: &url::Url) -> Result<String, NetError> {
 /// If the sender is consumed without sending (e.g. on error), the `active_h1`
 /// counter is decremented on drop.
 struct SendGuard {
+    attempt: Option<crate::upload::Attempt>,
     credentials: bool,
     conn: Option<PooledConnection>,
     uploaded: Option<Arc<std::sync::atomic::AtomicBool>>,
@@ -543,21 +607,24 @@ fn h2_disconnected(
 impl SendGuard {
     /// Retain the sender until the caller finishes reading the body.
     ///
-    /// Holds the connection in `self.conn` *across* the
-    /// `send_request().await` so that if the future is dropped
-    /// (e.g. via [`crate::CancelHandle`] or the request_timeout),
-    /// `Drop::drop` still observes `Some(_)` and routes through
-    /// `release_h1()` — without this, a cancellation mid-await
-    /// leaks the per-origin `active_h1` counter and eventually
-    /// exhausts `max_connections_per_origin` (Copilot R1).
+    /// Drop must still release the pool slot if the send is cancelled mid-await.
     async fn send(
         &mut self,
         req: HyperRequest<Bytes>,
     ) -> Result<(hyper::Response<hyper::body::Incoming>, HttpVersion), (NetError, bool)> {
+        let tap = self
+            .attempt
+            .as_ref()
+            .map(crate::upload::Attempt::tap)
+            .unwrap_or_default();
+        // An explicit empty body has no bytes left to consume at handoff.
+        if req.body().is_empty() {
+            tap.record(0);
+        }
         let idempotent = req.method().is_idempotent();
         let (result, version, empty) = match self.conn.as_mut() {
             Some(PooledConnection::H1(h1)) => {
-                h1.progress.begin(req.body().len());
+                h1.progress.begin(req.body().len(), tap);
                 let result = h1
                     .sender
                     .try_send_request(req.map(Full::new))
@@ -568,7 +635,8 @@ impl SendGuard {
             Some(PooledConnection::H2(h2)) => {
                 let uploaded = Arc::new(std::sync::atomic::AtomicBool::new(req.body().is_empty()));
                 self.uploaded = Some(uploaded.clone());
-                let req = req.map(|data| Full::new(crate::pool::streams::Upload(data, uploaded)));
+                let req =
+                    req.map(|data| Full::new(crate::pool::streams::Upload(data, uploaded, tap)));
                 // A SETTINGS reduction racing admission can still allow a cancelled request to be sent later.
                 let result = h2
                     .sender
@@ -626,6 +694,7 @@ impl SendGuard {
         limit: Duration,
         transfer: Option<tokio::time::Instant>,
     ) {
+        self.attempt.take();
         if let Some(PooledConnection::H2(h)) = &self.conn {
             if self
                 .uploaded
@@ -669,6 +738,7 @@ impl SendGuard {
 
 impl Drop for SendGuard {
     fn drop(&mut self) {
+        self.attempt.take();
         match self.conn.take() {
             Some(PooledConnection::H1(_)) => self.pool.release_h1(&self.url),
             // Cancellation, a discarded body or an unfinished upload does
@@ -827,6 +897,12 @@ mod tests {
         let err = transport.send(&request, None).await.unwrap_err();
 
         assert_eq!(err.kind, NetErrorKind::Timeout);
+        for output in [err.to_string(), format!("{err:?}")] {
+            assert!(
+                !output.contains("user") && !output.contains("pw@"),
+                "{output}"
+            );
+        }
         assert!(
             err.to_string()
                 .contains(&format!("request to http://127.0.0.1:{port}/x timed out")),

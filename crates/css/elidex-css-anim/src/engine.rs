@@ -253,13 +253,11 @@ impl ActiveAnimations {
         property: &str,
         before: elidex_plugin::CssValue,
         after: &elidex_plugin::CssValue,
-        style: &crate::style::AnimStyle,
+        list: &crate::detection::TransitionList<'_>,
         events: &mut Vec<(EntityId, AnimationEvent)>,
     ) -> Option<elidex_plugin::CssValue> {
-        let matched = crate::detection::find_transition_index(&style.transition_property, property);
-        let can_start = matched
-            .and_then(|index| crate::detection::positive_timing(style, index))
-            .is_some();
+        let matched = list.index(property);
+        let can_start = matched.and_then(|index| list.timing(index)).is_some();
         if matched.is_some() && self.completed_transitions.get(property) == Some(after) {
             return None;
         }
@@ -284,6 +282,11 @@ impl ActiveAnimations {
         let outgoing = self.transitions.remove(index);
         push_transition_cancellation(events, entity, &outgoing);
         None
+    }
+
+    pub(crate) fn has_endpoint(&self, property: &str) -> bool {
+        self.completed_transitions.contains_key(property)
+            || self.transitions.iter().any(|t| t.property == property)
     }
 
     /// Completed endpoints participate in the next style change even after
@@ -498,13 +501,33 @@ impl ActiveAnimations {
         !self.transitions.is_empty() || !self.animations.is_empty()
     }
 
-    /// A paused or filled effect also needs one comparison after a timing edit.
+    /// Whether the sample at a later time can differ from the last one: an effect runs, has
+    /// no sample yet, or had its timing edited. A paused or filled effect then needs one more
+    /// comparison. While this is false a page may keep the styles that hold the last sample.
     pub fn needs_frame_sample(&self) -> bool {
         self.has_running()
             || self
                 .animations
                 .iter()
                 .any(|a| a.last_frame_phase.is_none() || a.timing_edit.is_some())
+    }
+
+    /// Whether one more style pass, with nothing written since the last one, can give this
+    /// target other styles or effects: at a later time ([`Self::needs_frame_sample`]), or
+    /// because `style`, that of the target, can start a transition beside an animation that
+    /// stands still. The start of a transition compares the published style, which holds the
+    /// sample of the animation, with the cascaded one, which does not. The answer is per
+    /// target, whatever the properties are.
+    pub fn next_pass_can_differ(
+        &self,
+        style: Option<&crate::style::AnimStyle>,
+        registry: &elidex_plugin::CssPropertyRegistry,
+    ) -> bool {
+        self.needs_frame_sample()
+            || !self.animations.is_empty()
+                && style.is_some_and(|style| {
+                    crate::detection::TransitionList::new(style, Some(registry)).can_start()
+                })
     }
 
     /// Whether advancing playback time can change this target.

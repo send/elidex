@@ -6,6 +6,50 @@ use elidex_plugin::{
     Size, WritingMode, WritingModeContext,
 };
 
+use crate::formatting::{formatting_context, FormattingContext};
+
+/// CSS Display 3 §1 (anonymous boxes) and CSS 2 §17.2.1. Anonymous
+/// flex/grid text items and table wrappers inherit the same properties.
+/// Other properties take their initial values, including item sizing.
+#[must_use]
+pub fn inherit_for_anonymous(parent_style: &ComputedStyle, display: Display) -> ComputedStyle {
+    ComputedStyle {
+        display,
+        // Inherited text properties
+        color: parent_style.color,
+        font_size: parent_style.font_size,
+        font_weight: parent_style.font_weight,
+        font_style: parent_style.font_style,
+        font_family: parent_style.font_family.clone(),
+        line_height: parent_style.line_height,
+        text_transform: parent_style.text_transform,
+        text_align: parent_style.text_align,
+        text_indent: parent_style.text_indent.clone(),
+        white_space: parent_style.white_space,
+        list_style_type: parent_style.list_style_type,
+        list_style_position: parent_style.list_style_position,
+        writing_mode: parent_style.writing_mode,
+        text_orientation: parent_style.text_orientation,
+        direction: parent_style.direction,
+        visibility: parent_style.visibility,
+        pointer_events: parent_style.pointer_events,
+        letter_spacing: parent_style.letter_spacing,
+        word_spacing: parent_style.word_spacing,
+        // Inherited table properties
+        empty_cells: parent_style.empty_cells,
+        border_collapse: parent_style.border_collapse,
+        border_spacing_h: parent_style.border_spacing_h,
+        border_spacing_v: parent_style.border_spacing_v,
+        caption_side: parent_style.caption_side,
+        // Inherited fragmentation properties
+        orphans: parent_style.orphans,
+        widows: parent_style.widows,
+        // Inherited custom properties
+        custom_properties: parent_style.custom_properties.clone(),
+        ..Default::default()
+    }
+}
+
 /// Whether adjacent unstyled text nodes contribute an anonymous item.
 /// CSS Flexbox 1 §4 and CSS Grid 2 §6 discard whitespace-only sequences
 /// regardless of the container's white-space property.
@@ -16,7 +60,7 @@ pub fn text_sequence_has_content(dom: &EcsDom, text: &[Entity]) -> bool {
             .get::<&elidex_ecs::TextContent>(node)
             .is_ok_and(|t| {
                 !t.0.to_scalar()
-                    .trim_matches([' ', '\t', '\r', '\n', '\x0c'])
+                    .trim_matches([' ', '\t', '\r', '\n'])
                     .is_empty()
             })
     })
@@ -317,23 +361,8 @@ pub fn resolve_explicit_height(
         .specified(containing_height, vertical_pb(padding, border))
 }
 
-/// The parent of a node reached through composed children, after flattening
-/// boxless ancestors (CSS Shadow 1 §4.1, CSS Display 3 §2.5). Like
-/// [`EcsDom::parent_of_reached_child`], this assumes the walk verified membership.
-#[must_use]
-pub fn box_parent_of_reached_child(dom: &EcsDom, mut node: Entity) -> Option<Entity> {
-    for _ in 0..elidex_ecs::MAX_ANCESTOR_DEPTH {
-        node = dom.parent_of_reached_child(node)?;
-        if !dom
-            .world()
-            .get::<&ComputedStyle>(node)
-            .is_ok_and(|s| s.display == Display::Contents)
-        {
-            return Some(node);
-        }
-    }
-    None
-}
+pub use elidex_ecs::containing_box::box_parent_of_reached_child;
+pub use elidex_form::BoxTree;
 
 /// Children for box generation, painting and hit testing. A drop-down
 /// substitutes its label for the options (HTML §15.5.16). Even an inline
@@ -454,7 +483,8 @@ pub fn try_get_style(dom: &EcsDom, entity: Entity) -> Option<ComputedStyle> {
 /// Natural dimensions of an element sized as a replaced box (`replaced_size`).
 ///
 /// Returns `Some(Size)` for an image, an iframe, a drawn canvas, a control the engine draws
-/// and a `<button>`, `None` otherwise.
+/// and a `<button>`, `None` otherwise. A `<button>` for which [`is_button_with_formatter`] holds
+/// has one too, but is not sized by it.
 #[must_use]
 pub fn get_intrinsic_size(dom: &EcsDom, entity: Entity) -> Option<Size> {
     replaced_size(dom, entity, None).map(|natural| natural.size)
@@ -495,7 +525,8 @@ enum ControlBox {
     /// it lays out and paints its children, which may overflow the box. Its `value` is the
     /// submission value, not a label, so it is never painted. The natural size is
     /// engine-defined until button layout (HTML §15.5.3–4) sizes the box from its children
-    /// (`#11-button-layout`).
+    /// (`#11-button-layout`). A flex, grid, table or multicol formatter does so already
+    /// ([`is_button_with_formatter`]).
     Button,
     /// An ordinary box that lays out its children: `<meter>` and `<progress>` until their
     /// gauge is drawn (`#11-meter-progress-not-painted`), and `<output>` (HTML §4.10.12).
@@ -576,21 +607,17 @@ pub fn is_replaced_element(dom: &EcsDom, entity: Entity) -> bool {
     .unwrap_or(false)
 }
 
-/// Whether an element with `display: inline` is one atomic item on its line (CSS Display 3
-/// §A, *atomic inline*): a replaced element ([`is_replaced`]), or a widget HTML §15.5
-/// renders as an `inline-block` box — an `<input>` of any type but hidden (§15.5.6–12), a
-/// `<button>` (§15.5.3–4, button layout), a `<meter>` (§15.5.14), a `<progress>` (§15.5.15),
-/// a `<select>` (§15.5.16) and a `<textarea>` (§15.5.17). A widget whose content is not
-/// substituted lays out its children inside the atomic box. `<output>` (HTML §4.10.12) and a
-/// hidden `<input>` are ordinary inline elements: a hidden `<input>` is sized as a replaced
-/// box of natural size zero where it is laid out as a box, but takes no room on a line.
+/// Whether this inline element occupies one item on its line.
 #[must_use]
 pub fn is_atomic_inline_element(dom: &EcsDom, entity: Entity) -> bool {
-    use elidex_form::FormControlKind as Kind;
-    match dom.world().get::<&elidex_form::FormControlState>(entity) {
-        Ok(control) => !matches!(control.kind, Kind::Output | Kind::Hidden),
-        Err(_) => is_replaced(dom, entity),
-    }
+    elidex_form::BoxTree::is_atomic_inline_element(dom, entity)
+}
+
+/// CSS Transforms 1 #transformable-element, using the same atomic
+/// inline classification as line layout and column selection.
+#[must_use]
+pub fn transformable_box(dom: &EcsDom, entity: Entity, style: &ComputedStyle) -> bool {
+    BoxTree::transformable_box(dom, entity, style)
 }
 
 /// Whether rule 3 of CSS Sizing 3 §5.2.1 (*compressible replaced elements*) applies to the
@@ -722,7 +749,7 @@ pub(crate) fn replaced_size(
             ReplacedContent::Image((width, height)) => Size::new(width as f32, height as f32),
             ReplacedContent::Iframe(frame) => Size::new(frame.width as f32, frame.height as f32),
             ReplacedContent::Control { control, .. } => {
-                let size = elidex_form::form_intrinsic_size(control);
+                let size = elidex_form::form_intrinsic_size(dom, entity, control);
                 Size::new(size.width.max(0.0), size.height.max(0.0))
             }
         });
@@ -734,6 +761,35 @@ pub(crate) fn replaced_size(
             lays_out_children,
         }
     })
+}
+
+/// Whether the element is a `<button>` whose `display` or columns give its contents another
+/// formatting context than block flow. HTML §15.5.3: "The type of this formatting context is
+/// determined by its 'display' value, as usual", and an `auto` inline size is the fit-content
+/// size. For `table` and `inline-table` it asks for `flow-root` and `inline-block`, but layout
+/// hands the box to the table formatter (`#11-button-layout`).
+#[must_use]
+pub fn is_button_with_formatter(dom: &EcsDom, entity: Entity, style: &ComputedStyle) -> bool {
+    formatting_context(style, false) != FormattingContext::Block
+        && with_replaced_content(dom, entity, |content| !content.substitutes()).unwrap_or(false)
+}
+
+/// The natural size of a box that is sized by it: [`replaced_size`], and `None` for a `<button>`
+/// that its formatter sizes ([`is_button_with_formatter`]). Layout and the measure both ask this.
+///
+/// A control that the engine draws (`ControlBox::Drawn`) answers with its natural size whatever
+/// its `display`, since its content is substituted. That is a known difference: layout still
+/// hands an `<input>` with `display: flex` to the flex formatter.
+pub(crate) fn sizing_natural_size(
+    dom: &EcsDom,
+    entity: Entity,
+    style: &ComputedStyle,
+    established: Option<Size>,
+) -> Option<NaturalSize> {
+    if is_button_with_formatter(dom, entity, style) {
+        return None;
+    }
+    replaced_size(dom, entity, established)
 }
 
 #[cfg(test)]

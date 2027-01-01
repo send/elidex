@@ -996,3 +996,48 @@ fn rows_on_either_side_of_omitted_contents_stay_in_order() {
     }
     assert!(!recovered.interrupted());
 }
+
+#[test]
+fn anonymous_cell_refreshes_text_indent_on_reuse() {
+    use crate::fixup::{fixup, Container};
+    use elidex_plugin::TextIndent;
+    let mut dom = EcsDom::new();
+    let row = dom.create_element_ownerless_fixture("tr", Attributes::default());
+    let explicit = dom.create_element_ownerless_fixture("td", Attributes::default());
+    let text = dom.create_text_ownerless_fixture("cell");
+    assert!(dom.append_child(row, explicit));
+    assert!(dom.append_child(row, text));
+    let mut previous = None;
+    for value in [15., -8.] {
+        let indent = TextIndent {
+            amount: Dimension::Percentage(value),
+            each_line: true,
+            hanging: false,
+        };
+        for (node, display) in [(row, Display::TableRow), (explicit, Display::TableCell)] {
+            dom.world_mut()
+                .insert_one(
+                    node,
+                    ComputedStyle {
+                        display,
+                        text_indent: indent.clone(),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+        }
+        let cells = fixup(&mut dom, row, Container::Row);
+        assert_eq!(cells.len(), 1);
+        assert_eq!(cells[0], *previous.get_or_insert(cells[0]));
+        assert_eq!(
+            dom.world()
+                .get::<&ComputedStyle>(cells[0])
+                .unwrap()
+                .text_indent,
+            dom.world()
+                .get::<&ComputedStyle>(explicit)
+                .unwrap()
+                .text_indent
+        );
+    }
+}

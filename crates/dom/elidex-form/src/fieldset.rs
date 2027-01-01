@@ -1,12 +1,12 @@
 //! Fieldset disabled propagation to descendant form controls (the push
 //! system).
 //!
-//! The pull predicates (`first_legend_child` / `is_in_first_legend` /
+//! The pull predicates (`first_legend_child` /
 //! `is_fieldset_disabled`) live in `elidex-form-core`; this module calls
 //! [`first_legend_child`] cross-crate (UP→DOWN, sound: `elidex-form`
 //! depends on `elidex-form-core`).
 
-use elidex_ecs::{Attributes, EcsDom, ElementState, Entity, TagType, MAX_ANCESTOR_DEPTH};
+use elidex_ecs::{Attributes, EcsDom, ElementNameQuery, ElementState, Entity, MAX_ANCESTOR_DEPTH};
 
 use crate::{first_legend_child, FormControlState};
 
@@ -15,18 +15,16 @@ use crate::{first_legend_child, FormControlState};
 /// Per HTML §4.10.19.5, controls inside a disabled fieldset are disabled,
 /// except those inside the first `<legend>` child.
 pub fn propagate_fieldset_disabled(dom: &mut EcsDom) {
-    let fieldsets: Vec<(Entity, bool)> = dom
+    let fieldsets: Vec<Entity> = dom
         .world()
-        .query::<(Entity, &TagType, &Attributes)>()
+        .query::<(Entity, &Attributes)>()
         .iter()
-        .filter(|(_, tag, _)| tag.0 == "fieldset")
-        .map(|(e, _, attrs)| (e, attrs.contains("disabled")))
+        .filter(|(_, attributes)| attributes.contains("disabled"))
+        .map(|(entity, _)| entity)
+        .filter(|&entity| dom.matches_element_name(entity, ElementNameQuery::Html("fieldset")))
         .collect();
 
-    for (fs_entity, disabled) in fieldsets {
-        if !disabled {
-            continue;
-        }
+    for fs_entity in fieldsets {
         let first_legend = first_legend_child(dom, fs_entity);
         disable_descendants(dom, fs_entity, first_legend, 0);
     }
@@ -184,5 +182,26 @@ mod tests {
                 .unwrap()
                 .disabled
         );
+    }
+
+    #[test]
+    fn a_foreign_fieldset_disables_nothing() {
+        for (foreign, expected) in [(false, true), (true, false)] {
+            let mut dom = EcsDom::new();
+            let mut attributes = Attributes::default();
+            attributes.set("disabled", "");
+            let fieldset = dom.create_element_ownerless_fixture("fieldset", attributes);
+            let input = dom.create_element_ownerless_fixture("input", Attributes::default());
+            assert!(dom.append_child(fieldset, input));
+            if foreign {
+                let world = dom.world_mut();
+                world
+                    .insert_one(fieldset, elidex_ecs::Namespace::Svg)
+                    .unwrap();
+            }
+            crate::init_form_controls(&mut dom);
+            let state = dom.world().get::<&FormControlState>(input).unwrap();
+            assert_eq!(state.disabled, expected);
+        }
     }
 }

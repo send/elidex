@@ -369,20 +369,14 @@ pub(super) fn resolve_overflow(
         Overflow::from_keyword
     );
 
-    // CSS Overflow L3 §3.2: If one axis is `visible` or `clip` and the other
-    // is neither `visible` nor `clip`, then `visible` computes to `auto` and
-    // `clip` computes to `hidden`.
+    // CSS Overflow 3 §3.1. Only visible computes to auto opposite
+    // a scrollable axis. Clip stays non-scrollable on that axis.
     let (ox, oy) = (style.overflow_x, style.overflow_y);
-    let other_is_scrollable = |o: Overflow| o != Overflow::Visible && o != Overflow::Clip;
-    if ox == Overflow::Visible && other_is_scrollable(oy) {
+    if ox == Overflow::Visible && oy.is_scroll_container() {
         style.overflow_x = Overflow::Auto;
-    } else if ox == Overflow::Clip && other_is_scrollable(oy) {
-        style.overflow_x = Overflow::Hidden;
     }
-    if oy == Overflow::Visible && other_is_scrollable(ox) {
+    if oy == Overflow::Visible && ox.is_scroll_container() {
         style.overflow_y = Overflow::Auto;
-    } else if oy == Overflow::Clip && other_is_scrollable(ox) {
-        style.overflow_y = Overflow::Hidden;
     }
 }
 

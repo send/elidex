@@ -6,7 +6,7 @@
 use std::convert::Infallible;
 use std::rc::Rc;
 use std::thread::JoinHandle;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use crossbeam_channel::{RecvTimeoutError, Sender, TryRecvError};
 use elidex_dom_api::focus::current_focus;
@@ -23,7 +23,7 @@ use super::iframe::IframeHandle;
 use super::picture_tests::{list_offset, paints};
 use super::test_support::{
     base, build_test_content_state_with_url, entity, eval, iframe_entity, send, settle, url,
-    user_key, Browser,
+    user_key, wait_after_opportunity, Browser,
 };
 use super::{event_loop, scroll, ContentState, DEFAULT_POLL_INTERVAL, FRAME_INTERVAL};
 use crate::ipc::{BrowserToContent, ContentToBrowser, UnloadAnswer, UnloadPurpose};
@@ -190,7 +190,7 @@ fn log(state: &ContentState) -> String {
 }
 
 fn turn(state: &mut ContentState) {
-    assert!(event_loop::pump_turn(state, &mut Instant::now()).is_continue());
+    assert!(event_loop::pump_turn(state).is_continue());
 }
 
 /// Navigate by the address bar, and count the prompts, each answered with Leave.
@@ -462,10 +462,7 @@ fn a_prompt_that_changes_nothing_lays_nothing_out() {
 #[test]
 fn an_owed_render_ends_the_wait_at_the_next_frame() {
     let (mut state, _browser) = build_test_content_state_with_url("", base());
-    let wait = |state: &mut ContentState| {
-        let now = Instant::now();
-        event_loop::idle_wait_timeout(state, now, now)
-    };
+    let wait = wait_after_opportunity;
     assert_eq!(wait(&mut state), DEFAULT_POLL_INTERVAL);
     state.pipeline.update_due = true;
     assert_eq!(wait(&mut state), FRAME_INTERVAL);
@@ -553,7 +550,7 @@ fn a_refused_close_changes_nothing_and_the_next_one_asks_again() {
     assert_eq!(ran.as_deref(), Some("yes"));
     assert_eq!(log(&state), "beforeunload;");
 
-    assert!(event_loop::pump_turn(&mut state, &mut Instant::now()).is_break());
+    assert!(event_loop::pump_turn(&mut state).is_break());
     assert_eq!(log(&state), "beforeunload;beforeunload;unload;");
     assert_eq!(answering.prompts(), [Close, Close]);
 }
@@ -565,7 +562,7 @@ fn a_shutdown_shows_no_prompt() {
     browser.send(BrowserToContent::Shutdown).unwrap();
     let answering = answering(browser, [], [Stay]);
 
-    assert!(event_loop::pump_turn(&mut state, &mut Instant::now()).is_break());
+    assert!(event_loop::pump_turn(&mut state).is_break());
 
     assert_eq!(log(&state), "beforeunload;unload;");
     assert_eq!(answering.prompts(), []);
@@ -588,7 +585,7 @@ fn a_prompt_that_nobody_can_answer_goes_on() {
         send(&mut state, BrowserToContent::Reload);
 
         assert!(state.pipeline.is_error_document(), "open: {open}");
-        assert!(event_loop::pump_turn(&mut state, &mut Instant::now()).is_break());
+        assert!(event_loop::pump_turn(&mut state).is_break());
     }
 }
 
@@ -609,7 +606,7 @@ fn a_close_goes_before_the_messages_that_wait() {
         browser.send(message).unwrap();
     }
 
-    assert!(event_loop::pump_turn(&mut state, &mut Instant::now()).is_break());
+    assert!(event_loop::pump_turn(&mut state).is_break());
 
     assert!(state.pipeline.is_destroyed());
     assert_eq!(state.deferred_reentrant_messages.len(), 2);
@@ -751,7 +748,7 @@ fn a_close_after_navigation_can_end_the_service_worker_wait() {
     browser.send(BrowserToContent::Close).unwrap();
     let answers = answering(browser, [], [Leave, Leave]);
 
-    assert!(event_loop::pump_turn(&mut state, &mut Instant::now()).is_break());
+    assert!(event_loop::pump_turn(&mut state).is_break());
     assert!(sent_requests(&source).is_empty());
     assert_eq!(answers.prompts(), [Navigation, Close]);
 }

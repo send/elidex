@@ -211,7 +211,8 @@ Six invariants hold at once in BX-0. Their 15 pairs are tabled below.
   rendering paths, that match the writer, creator, marker or content expressions (section `produce`), and in
   `crates/**/src/**`, every production use of a marker type's name that is not its declaration, an import or a
   producer (section `read`, §4.1). It is not defined by file names.
-- **J-shrink** — the allowlist only shrinks. Every row carries an ID of the frozen set {W1…W3, W12…W15, E1, E4, E5, K1…K8, P1}. In
+- **J-shrink** — the allowlist only shrinks except for [an approved exception](2026-12-render-constructs-bx0-census-ratchet-record.md#second-exception-to-the-frozen-reader-set).
+  The frozen set at the time of K1a was {W1…W3, W12…W15, E1, E4, E5, K1…K8, P1}. In
   each section the live multiset equals the allowlist's, in both directions. There is no command that appends rows.
 - **J-neutral** — BX-0 adds no production line. The same counting rule, applied to BX-0's diff, finds every added
   `.rs` line in a test item.
@@ -395,18 +396,21 @@ the umbrella's ruling, whose ratchet covers W1–W15 and E1–E5 only (umbrella 
 umbrella's mechanism on a second population: #948 added K8 and moved K4 after the umbrella's census, and no check
 caught either.
 
-K1a adds P1 once (29 rows, 12 producers and 17 reads) because BX-2 §6.1 requires positioned layout and paint to keep visiting the generated pair around shadow and assigned content until BX-3 removes the marker and P1 together. No further growth is allowed.
+K1a adds P1 once (29 rows, 12 producers and 17 reads) because BX-2 §6.1 requires positioned layout and paint to keep visiting the generated pair around shadow and assigned content until BX-3 removes the marker and P1 together. At that point, the plan allowed no further growth.
 
-The writer-removal PR adds S1 with the kind `style` (31 rows, 14 producers and 17 reads; PM 2755): the two styles that
+The writer-removal PR adds S1 with the kind `style` (31 rows, 14 producers and 17 reads at the time): the two styles that
 table fixup gives its wrappers. They were there before; only the population is wider. BX-4 deletes them with W1–W3 and E1.
+
+P2 is [an approved exception](2026-12-render-constructs-bx0-census-ratchet-record.md#second-exception-to-the-frozen-reader-set).
+It adds one read for BX-3, bringing the total to 21 IDs and 32 rows (14 producers and 18 reads).
 
 **Check (both directions, J-shrink).** It exits 0 only when all six hold:
 1. In each section, the live multiset of (kind, path, key text) equals the allowlist's.
    - A live match without a row fails, naming file:line, the section and the umbrella's "Exit criterion (ruling,
      adopted)" (§0, umbrella `:41` at `b0a270cd`); the rest of the message is the checker's own wording.
    - A row without a live line fails as "stale row: delete it in this commit", naming the row's ID.
-2. Every `id` is in `FROZEN` (NEW). `FROZEN` maps each of the 20 IDs to the multiset of its rows' (section, kind,
-   normalised text) at the base and to the slice that deletes it: BX-3 for W12–W15, E4, E5, K1–K8 and P1, BX-4 for W1–W3, E1 and S1 (§1.3,
+2. Every `id` is in `FROZEN` (NEW). `FROZEN` maps each of the 21 IDs to the multiset of its rows' (section, kind,
+   normalised text) at the base and to the slice that deletes it: BX-3 for W12–W15, E4, E5, K1–K8, P1 and P2, BX-4 for W1–W3, E1 and S1 (§1.3,
    "How producer slices delete rows" below). `FROZEN` is where the corrected BX-3 Removes column lives (K1–K8, not
    "K1–K5 and K7"). The umbrella's column is not edited, because the umbrella is at 999 lines.
 3. An ID is present whole or not at all: for every ID the allowlist holds, the multiset of its rows' (section,
@@ -494,8 +498,8 @@ zero or two cell tables.
 That is the same "2 = unscanned, not clean" convention as `plan-memo-umbrella-check.py`.
 
 **How producer slices delete rows.** BX-3 deletes seven production rows (W12–W15, E4, E5)
-and 15 reads (K1–K8, W12 and E5). BX-4 deletes seven production rows (W1–W3, E1 and S1)
-and the E1 read. Together these remove 22 + 8 = 30 rows, and BX-3 also P1. BX-2 changes the invocation of
+and 17 reads (K1–K8, W12, E5, P1 and P2). BX-4 deletes seven production rows (W1–W3, E1 and S1)
+and the E1 read. Together these remove 24 + 8 = 32 rows. BX-2 changes the invocation of
 table fixup and deletes no rows. If BX-2's hoist moves a
 W-line to another file, the row's path changes in the same commit. That is a path edit of an existing row, not an
 addition, so the test pins that the ID and text stay equal (T-move, §4.2). After BX-3 and BX-4 the file is present

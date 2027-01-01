@@ -66,6 +66,20 @@ fn location_href_setter_enqueues_and_leaves_url_unchanged() {
     assert_eq!(nav.nav_type, NavigationType::Push);
 }
 
+/// The request keeps the URL that the document has when the script asks (HTML §7.4.2.2
+/// *navigate* step 14).
+#[test]
+fn a_request_keeps_the_url_of_the_document() {
+    let mut vm = Vm::new();
+    for request in ["location.assign('/b')", "open('/b', '_self')"] {
+        set_base(&mut vm, "https://example.com/a#x");
+        vm.eval(&format!("{request}; history.replaceState(1, '', '/b')"))
+            .unwrap();
+        let nav = take_nav(&mut vm);
+        assert_eq!(nav.document_url.as_str(), "https://example.com/a#x");
+    }
+}
+
 #[test]
 fn location_component_getters() {
     let mut vm = Vm::new();
@@ -245,7 +259,7 @@ fn nav_type_in_document(script: &str, completely_loaded: bool) -> NavigationType
     with_bound_vm(
         |vm, session, dom, doc| {
             if completely_loaded {
-                dom.mark_completely_loaded(doc);
+                dom.finish_loading_fixture(doc);
             }
             // SAFETY: `with_bound_vm` keeps `session` / `dom` live until its guard
             // unbinds, and nothing touches them through a Rust reference meanwhile.

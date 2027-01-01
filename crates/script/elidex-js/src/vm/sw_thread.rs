@@ -88,7 +88,7 @@ pub fn sw_thread_main(
     cache_conn: Arc<Mutex<SqliteConnection>>,
     initial_clients: Vec<ClientSnapshot>,
 ) {
-    let source = match obtain_sw_source(&script_url, &network_handle) {
+    let (source, muted_errors) = match obtain_sw_source(&script_url, &network_handle) {
         Ok(source) => source,
         Err(message) => {
             let _ = channel.send(SwToContent::Error {
@@ -105,7 +105,10 @@ pub fn sw_thread_main(
         }
     };
     run_service_worker(
-        &source,
+        elidex_script_element::ClassicScript {
+            source: &source,
+            muted_errors,
+        },
         &script_url,
         &scope,
         &channel,
@@ -122,11 +125,15 @@ pub fn sw_thread_main(
 
 /// Service Workers, Update, processResponse step 7 checks the JavaScript
 /// MIME type for every service worker script.
-fn obtain_sw_source(script_url: &url::Url, handle: &NetworkHandle) -> Result<String, String> {
+fn obtain_sw_source(
+    script_url: &url::Url,
+    handle: &NetworkHandle,
+) -> Result<(String, bool), String> {
+    let outside = elidex_plugin::SecurityOrigin::from_url(script_url);
     let request = elidex_net::Request {
         method: "GET".to_string(),
         url: script_url.clone(),
-        origin: Some(elidex_plugin::SecurityOrigin::from_url(script_url)),
+        origin: Some(outside.clone()),
         credentials: CredentialsMode::SameOrigin,
         mode: elidex_net::RequestMode::SameOrigin,
         // Service Workers, Update, perform the fetch for the top-level script.
@@ -134,6 +141,7 @@ fn obtain_sw_source(script_url: &url::Url, handle: &NetworkHandle) -> Result<Str
         headers: vec![("Service-Worker".to_string(), "script".to_string())],
         ..Default::default()
     };
+    let mode = request.mode;
     let response = handle
         .fetch_blocking(request)
         .map_err(|e| format!("NetworkError: failed to fetch SW script: {e}"))?;
@@ -144,6 +152,12 @@ fn obtain_sw_source(script_url: &url::Url, handle: &NetworkHandle) -> Result<Str
         &response.body,
         &response.url,
     )
+    .map(|source| {
+        (
+            source,
+            response.is_cors_cross_origin(&outside, script_url, mode),
+        )
+    })
     .map_err(|e| format!("NetworkError: {e}"))
 }
 
@@ -157,7 +171,7 @@ fn obtain_sw_source(script_url: &url::Url, handle: &NetworkHandle) -> Result<Str
 /// never-settle branches.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn run_service_worker(
-    source: &str,
+    script: elidex_script_element::ClassicScript<'_>,
     script_url: &url::Url,
     scope: &url::Url,
     channel: &SwChannel,
@@ -213,7 +227,10 @@ pub(crate) fn run_service_worker(
         );
     }
 
-    if let Err(e) = vm.eval(source) {
+    if let Err(e) = vm
+        .inner
+        .run_classic_script(script.source, script.muted_errors)
+    {
         let _ = channel.send(SwToContent::Error {
             message: e.message.to_string(),
             filename: script_url.to_string(),
@@ -414,7 +431,7 @@ fn run_fetch(
 // ---------------------------------------------------------------------------
 
 /// Drain microtasks + timers + network until **all** `promises` are settled
-/// (returns `true`), any rejects (`false`), the realm closes (`false`), or
+/// (returns `true`), any rejects (`false`), the realm closes or loses its network client (`false`), or
 /// `deadline` passes (`false`; `None` = no deadline).
 /// An empty list (no `waitUntil`) settles immediately → `true`.
 pub(super) fn pump_lifetime(
@@ -423,7 +440,10 @@ pub(super) fn pump_lifetime(
     deadline: Option<Instant>,
 ) -> bool {
     loop {
-        vm.pump_once();
+        let retired = retire_wait(vm);
+        if !retired {
+            vm.pump_once();
+        }
         let mut all_settled = true;
         for &p in promises {
             match promise_status(vm, p) {
@@ -435,7 +455,7 @@ pub(super) fn pump_lifetime(
         if all_settled {
             return true;
         }
-        if vm.worker_closing.is_set() || deadline_passed(deadline, Instant::now()) {
+        if retired || wait_ended(vm, deadline) {
             return false;
         }
         std::thread::sleep(POLL_INTERVAL);
@@ -443,7 +463,7 @@ pub(super) fn pump_lifetime(
 }
 
 /// Drain microtasks + timers + network until `promise` settles, returning the
-/// fulfilled value (`Some`) or `None` on rejection / closing / timeout
+/// fulfilled value (`Some`) or `None` on rejection / closing / retirement / timeout
 /// (`deadline: None` = no deadline).
 pub(super) fn pump_response(
     vm: &mut VmInner,
@@ -451,17 +471,38 @@ pub(super) fn pump_response(
     deadline: Option<Instant>,
 ) -> Option<JsValue> {
     loop {
-        vm.pump_once();
+        let retired = retire_wait(vm);
+        if !retired {
+            vm.pump_once();
+        }
         match promise_status(vm, promise) {
             PromiseStatus::Fulfilled => return Some(promise_result(vm, promise)),
             PromiseStatus::Rejected => return None,
             PromiseStatus::Pending => {}
         }
-        if vm.worker_closing.is_set() || deadline_passed(deadline, Instant::now()) {
+        if retired || wait_ended(vm, deadline) {
             return None;
         }
         std::thread::sleep(POLL_INTERVAL);
     }
+}
+
+// Losing this realm's client ends even waits unrelated to Fetch. The
+// coordinator alone sets closing and controls task and timer shutdown.
+fn retire_wait(vm: &mut VmInner) -> bool {
+    if vm
+        .network_handle
+        .as_ref()
+        .is_some_and(|client| client.retirement().retired())
+    {
+        vm.take_and_cancel_pending_fetches();
+        return true;
+    }
+    false
+}
+
+fn wait_ended(vm: &mut VmInner, deadline: Option<Instant>) -> bool {
+    retire_wait(vm) || vm.worker_closing.is_set() || deadline_passed(deadline, Instant::now())
 }
 
 /// Whether a drain `deadline` has passed at `now` (`None` = no deadline:

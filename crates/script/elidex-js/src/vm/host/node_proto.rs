@@ -93,6 +93,67 @@ impl VmInner {
         self.install_node_ro_accessors(proto_id);
         self.install_node_rw_accessors(proto_id);
         self.install_node_methods(proto_id);
+        if matches!(self.global_scope_kind, crate::vm::GlobalScopeKind::Window) {
+            let ctor = self.create_illegal_interface("Node", event_target_proto);
+            // Web IDL §§3.7.1, 3.7.3: constants precede constructor on
+            // the prototype and follow prototype on the interface object.
+            self.install_node_constants(proto_id);
+            self.wire_constructor_global("Node", ctor, proto_id);
+            self.install_node_constants(ctor);
+        }
+    }
+
+    /// DOM §4.4, including the three historical node types, and Web IDL §3.7.5.
+    fn install_node_constants(&mut self, target: ObjectId) {
+        use crate::vm::value::{PropertyKey, PropertyValue};
+        use elidex_ecs::{
+            DOCUMENT_POSITION_CONTAINED_BY, DOCUMENT_POSITION_CONTAINS,
+            DOCUMENT_POSITION_DISCONNECTED, DOCUMENT_POSITION_FOLLOWING,
+            DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC, DOCUMENT_POSITION_PRECEDING,
+        };
+        for (name, value) in [
+            ("ELEMENT_NODE", NodeKind::Element.node_type()),
+            ("ATTRIBUTE_NODE", NodeKind::Attribute.node_type()),
+            ("TEXT_NODE", NodeKind::Text.node_type()),
+            ("CDATA_SECTION_NODE", NodeKind::CdataSection.node_type()),
+            ("ENTITY_REFERENCE_NODE", 5),
+            ("ENTITY_NODE", 6),
+            (
+                "PROCESSING_INSTRUCTION_NODE",
+                NodeKind::ProcessingInstruction.node_type(),
+            ),
+            ("COMMENT_NODE", NodeKind::Comment.node_type()),
+            ("DOCUMENT_NODE", NodeKind::Document.node_type()),
+            ("DOCUMENT_TYPE_NODE", NodeKind::DocumentType.node_type()),
+            (
+                "DOCUMENT_FRAGMENT_NODE",
+                NodeKind::DocumentFragment.node_type(),
+            ),
+            ("NOTATION_NODE", 12),
+            (
+                "DOCUMENT_POSITION_DISCONNECTED",
+                DOCUMENT_POSITION_DISCONNECTED,
+            ),
+            ("DOCUMENT_POSITION_PRECEDING", DOCUMENT_POSITION_PRECEDING),
+            ("DOCUMENT_POSITION_FOLLOWING", DOCUMENT_POSITION_FOLLOWING),
+            ("DOCUMENT_POSITION_CONTAINS", DOCUMENT_POSITION_CONTAINS),
+            (
+                "DOCUMENT_POSITION_CONTAINED_BY",
+                DOCUMENT_POSITION_CONTAINED_BY,
+            ),
+            (
+                "DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC",
+                DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC,
+            ),
+        ] {
+            let key = self.strings.intern(name);
+            self.define_shaped_property(
+                target,
+                PropertyKey::String(key),
+                PropertyValue::Data(JsValue::Number(f64::from(value))),
+                shape::PropertyAttrs::WEBIDL_RO_PERMANENT,
+            );
+        }
     }
 
     fn install_node_ro_accessors(&mut self, proto_id: ObjectId) {
@@ -396,6 +457,25 @@ fn native_node_get_child_nodes(
     this: JsValue,
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
+    if let JsValue::Object(id) = this {
+        if let Some(attr) = ctx.vm.attr_states.get(&id) {
+            if let Some(list) = attr.child_nodes {
+                return Ok(JsValue::Object(list));
+            }
+            // DOM §4.4 [SameObject] childNodes. An Attr can never gain
+            // children (§4.2), so its empty snapshot stays live.
+            let mut vm = ctx.vm.push_temp_root(this);
+            let list = vm.alloc_collection(elidex_dom_api::LiveCollection::new_snapshot(
+                Vec::new(),
+                elidex_dom_api::CollectionKind::NodeList,
+            ));
+            vm.attr_states
+                .get_mut(&id)
+                .expect("rooted Attr")
+                .child_nodes = Some(list);
+            return Ok(JsValue::Object(list));
+        }
+    }
     let Some(entity) = entity_from_this(ctx, this) else {
         return Ok(JsValue::Null);
     };
@@ -422,6 +502,10 @@ fn native_node_get_base_uri(
     this: JsValue,
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
+    if super::attr_proto::is_attr(ctx, this) {
+        let document = super::attr_proto::native_attr_get_owner_document(ctx, this, &[])?;
+        return native_node_get_base_uri(ctx, document, &[]);
+    }
     let Some(entity) = entity_from_this(ctx, this) else {
         return Ok(JsValue::String(ctx.vm.well_known.empty));
     };
@@ -450,6 +534,9 @@ fn native_node_get_node_type(
     this: JsValue,
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
+    if super::attr_proto::is_attr(ctx, this) {
+        return Ok(JsValue::Number(2.0));
+    }
     let Some(entity) = entity_from_this(ctx, this) else {
         return Ok(JsValue::Number(0.0));
     };
@@ -467,6 +554,9 @@ fn native_node_get_node_name(
         Upper(String),
         Hash(StringId),
         Empty,
+    }
+    if super::attr_proto::is_attr(ctx, this) {
+        return super::attr_proto::native_attr_get_name(ctx, this, &[]);
     }
     let Some(entity) = entity_from_this(ctx, this) else {
         return Ok(JsValue::String(ctx.vm.well_known.empty));
@@ -503,19 +593,36 @@ fn native_node_get_node_value(
     this: JsValue,
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
+    if super::attr_proto::is_attr(ctx, this) {
+        return super::attr_proto::native_attr_get_value(ctx, this, &[]);
+    }
     let Some(entity) = entity_from_this(ctx, this) else {
         return Ok(JsValue::Null);
     };
     super::dom_bridge::invoke_dom_api(ctx, "nodeValue.get", entity, &[])
 }
 
-/// `nodeValue` setter — spec-defined only for character-data (Text
-/// / Comment) nodes; no-op otherwise.
+// DOM §4.4. Both nullable Node setters replace null with the empty string.
+fn set_attribute_node_value(
+    ctx: &mut NativeContext<'_>,
+    this: JsValue,
+    args: &[JsValue],
+) -> Result<JsValue, VmError> {
+    let arg = args.first().copied().unwrap_or(JsValue::Undefined);
+    let value =
+        super::dom_bridge::nullable_dom_string(ctx, arg)?.unwrap_or(ctx.vm.well_known.empty);
+    super::attr_proto::native_attr_set_value(ctx, this, &[JsValue::String(value)])
+}
+
+/// DOM §4.4. Set the value of an attribute or character data node.
 fn native_node_set_node_value(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
+    if super::attr_proto::is_attr(ctx, this) {
+        return set_attribute_node_value(ctx, this, args);
+    }
     let Some(entity) = entity_from_this(ctx, this) else {
         return Ok(JsValue::Undefined);
     };
@@ -535,6 +642,9 @@ fn native_node_get_text_content(
     this: JsValue,
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
+    if super::attr_proto::is_attr(ctx, this) {
+        return super::attr_proto::native_attr_get_value(ctx, this, &[]);
+    }
     let Some(entity) = entity_from_this(ctx, this) else {
         return Ok(JsValue::Null);
     };
@@ -546,6 +656,9 @@ fn native_node_set_text_content(
     this: JsValue,
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
+    if super::attr_proto::is_attr(ctx, this) {
+        return set_attribute_node_value(ctx, this, args);
+    }
     let Some(entity) = entity_from_this(ctx, this) else {
         return Ok(JsValue::Undefined);
     };
@@ -581,6 +694,10 @@ fn native_node_contains(
     this: JsValue,
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
+    use super::attr_proto::{attribute_relation, Relation};
+    if let Some(value) = attribute_relation(ctx, this, args, Relation::Contains)? {
+        return Ok(value);
+    }
     let Some(self_entity) = entity_from_this(ctx, this) else {
         return Ok(JsValue::Boolean(false));
     };
@@ -648,13 +765,54 @@ fn reject_shadow_root_insertion(
     ))
 }
 
+/// DOM §4.2.3 pre-insert, replace and pre-remove. Attr is a Node
+/// without an ECS entity. Convert arguments before testing parentage.
+fn reject_attr_parent(
+    ctx: &mut NativeContext<'_>,
+    this: JsValue,
+    args: &[JsValue],
+    method: &str,
+) -> Result<JsValue, VmError> {
+    if !super::attr_proto::is_attr(ctx, this) {
+        return Ok(JsValue::Undefined);
+    }
+    let arity = if matches!(method, "insertBefore" | "replaceChild") {
+        2
+    } else {
+        1
+    };
+    let Some(required) = args.get(..arity) else {
+        return Err(VmError::type_error(format!(
+            "{method} requires {arity} arguments"
+        )));
+    };
+    for (index, &arg) in required.iter().enumerate() {
+        if index == 1
+            && method == "insertBefore"
+            && matches!(arg, JsValue::Null | JsValue::Undefined)
+        {
+            continue;
+        }
+        if !super::attr_proto::is_attr(ctx, arg) {
+            require_node_arg(ctx, arg, method)?;
+        }
+    }
+    let result = if method == "removeChild" {
+        elidex_dom_api::child_node::validate_pre_remove(false)
+    } else {
+        elidex_dom_api::child_node::validate_parent_kind(Some(NodeKind::Attribute)).map(|_| ())
+    };
+    result.map_err(|err| super::dom_bridge::dom_api_error_to_vm_error(ctx.vm, err))?;
+    Ok(JsValue::Undefined)
+}
+
 fn native_node_append_child(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let Some(parent) = entity_from_this(ctx, this) else {
-        return Ok(JsValue::Undefined);
+        return reject_attr_parent(ctx, this, args, "appendChild");
     };
     let child_arg = args.first().copied().unwrap_or(JsValue::Undefined);
     // Brand-check before dispatch so non-Node args raise TypeError
@@ -674,7 +832,7 @@ fn native_node_remove_child(
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let Some(parent) = entity_from_this(ctx, this) else {
-        return Ok(JsValue::Undefined);
+        return reject_attr_parent(ctx, this, args, "removeChild");
     };
     let child_arg = args.first().copied().unwrap_or(JsValue::Undefined);
     require_node_arg(ctx, child_arg, "removeChild")?;
@@ -691,7 +849,7 @@ fn native_node_insert_before(
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let Some(parent) = entity_from_this(ctx, this) else {
-        return Ok(JsValue::Undefined);
+        return reject_attr_parent(ctx, this, args, "insertBefore");
     };
     let new_arg = args.first().copied().unwrap_or(JsValue::Undefined);
     require_node_arg(ctx, new_arg, "insertBefore")?;
@@ -712,7 +870,7 @@ fn native_node_replace_child(
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let Some(parent) = entity_from_this(ctx, this) else {
-        return Ok(JsValue::Undefined);
+        return reject_attr_parent(ctx, this, args, "replaceChild");
     };
     let new_arg = args.first().copied().unwrap_or(JsValue::Undefined);
     require_node_arg(ctx, new_arg, "replaceChild")?;

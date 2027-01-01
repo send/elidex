@@ -207,7 +207,7 @@ fn shutdown_cancels_inflight_fetches_across_clients() {
     let mut saw_aborted = false;
     for ev in renderer.drain_events() {
         if let NetworkToRenderer::FetchResponse(rid, Err(msg)) = ev {
-            if rid == stall_id && msg.contains("aborted") {
+            if rid == stall_id && msg == crate::broker::FetchFailure::Retired {
                 saw_aborted = true;
             }
         }
@@ -249,7 +249,7 @@ fn shutdown_cancels_inflight_fetches_across_clients() {
             ev,
             NetworkToRenderer::FetchResponse(rid, Err(msg))
                 if *rid == post_id
-                    && (msg.contains("renderer unregistered") || msg.contains("disconnected"))
+                    && *msg == crate::broker::FetchFailure::Retired
         )
     });
     assert!(
@@ -464,7 +464,7 @@ fn unregister_renderer_delivers_synthetic_aborted_for_inflight_fetches() {
     while std::time::Instant::now() < deadline && !saw_aborted {
         for ev in renderer.drain_events() {
             if let NetworkToRenderer::FetchResponse(rid, Err(msg)) = ev {
-                if rid == stall_id && msg.contains("aborted") {
+                if rid == stall_id && msg == crate::broker::FetchFailure::Retired {
                     saw_aborted = true;
                 }
             }
@@ -531,7 +531,7 @@ fn fetch_async_after_unregister_returns_synthetic_err_synchronously() {
         matches!(
             ev,
             NetworkToRenderer::FetchResponse(rid, Err(msg))
-                if *rid == probe_id && msg.contains("renderer unregistered")
+                if *rid == probe_id && *msg == crate::broker::FetchFailure::Retired
         )
     });
     assert!(
@@ -637,7 +637,8 @@ fn fetches_on_both_sides_of_retirement_settle() {
     // events does not lose one.  (`await_terminal_err`'s
     // single-target drain would silently discard any non-
     // matching terminal events on the same call.)
-    let mut settled: std::collections::HashMap<FetchId, String> = std::collections::HashMap::new();
+    let mut settled: std::collections::HashMap<FetchId, crate::broker::FetchFailure> =
+        std::collections::HashMap::new();
     let deadline = std::time::Instant::now() + Duration::from_secs(2);
     while std::time::Instant::now() < deadline
         && (!settled.contains_key(&id_a) || !settled.contains_key(&id_c))
@@ -656,11 +657,11 @@ fn fetches_on_both_sides_of_retirement_settle() {
     let msg_a = settled.get(&id_a).expect("prior submission never settled");
     let msg_c = settled.get(&id_c).expect("late submission never settled");
     assert!(
-        msg_a.contains("aborted") || msg_a.contains("renderer unregistered"),
+        *msg_a == crate::broker::FetchFailure::Retired,
         "A's terminal Err: {msg_a:?}"
     );
     assert!(
-        msg_c.contains("renderer unregistered") || msg_c.contains("aborted"),
+        *msg_c == crate::broker::FetchFailure::Retired,
         "C's terminal Err: {msg_c:?}"
     );
 
@@ -717,7 +718,7 @@ fn retirement_settles_unanswered_fetches_in_id_order() {
     assert_eq!(replies.len(), ids.len());
     for ((id, result), expected) in replies.into_iter().zip(ids) {
         assert_eq!(id, expected);
-        assert_eq!(result.unwrap_err(), "aborted");
+        assert_eq!(result.unwrap_err(), crate::broker::FetchFailure::Retired);
     }
     assert!(renderer.drain_events().is_empty());
 }
@@ -763,7 +764,7 @@ fn sibling_handles_have_independent_unregistered_state() {
         ..Default::default()
     });
     let deadline = std::time::Instant::now() + Duration::from_secs(3);
-    let mut got: Option<Result<crate::Response, String>> = None;
+    let mut got: Option<Result<crate::Response, crate::broker::FetchFailure>> = None;
     while std::time::Instant::now() < deadline && got.is_none() {
         for ev in sibling.drain_events() {
             if let NetworkToRenderer::FetchResponse(rid, result) = ev {

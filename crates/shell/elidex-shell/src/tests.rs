@@ -1,4 +1,5 @@
 mod animation;
+mod document_loading;
 mod hidden_elements;
 mod mutation_records;
 mod rendered_text;
@@ -51,7 +52,7 @@ fn build_pipeline_interactive_returns_all_fields() {
         "<div id=\"test\">Hello</div>",
         "div { display: block; background-color: red; }",
     );
-    assert!(!result.display_list.is_empty());
+    assert!(result.display_list.iter().any(|item| matches!(item, DisplayItem::SolidRect { color, .. } if *color == elidex_plugin::CssColor::RED)));
     // Document entity should be valid.
     assert!(result.dom.contains(result.document));
 }
@@ -129,7 +130,7 @@ fn event_listener_with_pipeline_interactive() {
         "div { display: block; }",
     );
     // The pipeline should complete without panic.
-    assert!(!result.display_list.is_empty());
+    assert!(result.display_list.iter().any(|item| matches!(item, DisplayItem::SolidRect { color, .. } if *color == elidex_plugin::CssColor::BLUE)));
     assert!(result.dom.contains(result.document));
 
     // Simulate a click dispatch and re-render.
@@ -383,7 +384,7 @@ fn pipeline_interactive_event_with_promise() {
          </script>",
         "div { display: block; }",
     );
-    assert!(!result.display_list.is_empty());
+    assert!(result.display_list.iter().any(|item| matches!(item, DisplayItem::SolidRect { color, .. } if *color == elidex_plugin::CssColor::BLUE)));
 
     // Simulate click dispatch.
     if let Some(btn_entity) = find_by_id(&result, "div", "btn") {
@@ -395,8 +396,8 @@ fn pipeline_interactive_event_with_promise() {
 
 #[test]
 fn domcontentloaded_fires() {
-    // DOMContentLoaded listener should fire during pipeline build.
-    let result = build_pipeline_interactive(
+    // DOMContentLoaded listener should fire during a host turn.
+    let mut result = build_pipeline_interactive(
         "<div id=\"target\">Before</div>\
          <script>\
            document.addEventListener('DOMContentLoaded', function() {\
@@ -405,7 +406,8 @@ fn domcontentloaded_fires() {
          </script>",
         "",
     );
-    // The listener should have been invoked during build.
+    finish_static_tasks(&mut result);
+    // The listener should have been invoked during a host turn.
     // Check the DOM — textContent should have been changed.
     if let Some(target_entity) = find_by_id(&result, "div", "target") {
         assert_eq!(get_text_content(&result.dom, target_entity), "DCL fired");
@@ -414,11 +416,11 @@ fn domcontentloaded_fires() {
 
 #[test]
 fn load_event_fires() {
-    // load listener should fire during pipeline build. The document `load` event
+    // load listener should fire during a host turn. The document `load` event
     // fires at the Window ("the end" processing model), so it registers via
     // `window.addEventListener('load', …)` on the VM's Window entity — a
     // document-targeted listener would not catch the page load.
-    let result = build_pipeline_interactive(
+    let mut result = build_pipeline_interactive(
         "<div id=\"target\">Before</div>\
          <script>\
            window.addEventListener('load', function() {\
@@ -427,6 +429,7 @@ fn load_event_fires() {
          </script>",
         "",
     );
+    finish_static_tasks(&mut result);
     if let Some(target_entity) = find_by_id(&result, "div", "target") {
         assert_eq!(get_text_content(&result.dom, target_entity), "loaded");
     }
@@ -441,7 +444,7 @@ fn domcontentloaded_fires_before_load() {
     // cross-eval `var` global). `DOMContentLoaded` is a Document event
     // (`document.addEventListener`), while `load` fires at the Window
     // (`window.addEventListener`) — each registered on its spec-correct target.
-    let result = build_pipeline_interactive(
+    let mut result = build_pipeline_interactive(
         "<div id=\"order\"></div>\
          <script>\
            document.addEventListener('DOMContentLoaded', function() {\
@@ -453,6 +456,7 @@ fn domcontentloaded_fires_before_load() {
          </script>",
         "",
     );
+    finish_static_tasks(&mut result);
     let order_entity = find_by_id(&result, "div", "order").expect("the #order div must exist");
     assert_eq!(
         get_text_content(&result.dom, order_entity),
@@ -475,6 +479,7 @@ fn lifecycle_events_not_cancelable() {
          </script>",
         "",
     );
+    finish_static_tasks(&mut result);
     let messages = result.runtime.vm().console_messages();
     // DOMContentLoaded is not cancelable, so preventDefault should have no effect.
     // The `defaultPrevented` property should remain false.
@@ -728,7 +733,7 @@ fn pipeline_construction_installs_web_storage_manager() {
     let installed = build_pipeline_interactive_shared(
         "<script>localStorage.setItem('k', 'v');</script>",
         Some(url.clone()),
-        std::sync::Arc::clone(elidex_text::FontDatabase::system()),
+        elidex_text::FontDatabase::system(),
         crate::DocumentInput::offline(),
         std::sync::Arc::new(crate::create_css_property_registry()),
         None, // cookie jar
@@ -787,7 +792,7 @@ fn pseudo_class_admission_on_initial_style_resolution() {
 
 #[test]
 fn typed_endpoints_keep_parser_local_names_and_namespaces() {
-    use elidex_ecs::Namespace;
+    use elidex_ecs::ElementNameQuery;
     use elidex_html_parser::{parse_html, parse_strict};
     let input = "<!doctype html><html><head><title>types</title></head><body><a id='html'></a><section><DIV></DIV><div></div></section><svg><x:a/><a/><x:a/></svg></body></html>";
     let selectors = [":first-of-type", ":last-of-type", ":only-of-type"]
@@ -801,15 +806,14 @@ fn typed_endpoints_keep_parser_local_names_and_namespaces() {
     for parsed in [parse_strict(input).unwrap(), parse_html(input)] {
         let dom = &parsed.dom;
         let html = dom.find_by_id(parsed.document, "html").unwrap();
-        assert_eq!(dom.namespace_of(html), Namespace::Html);
-        assert!(dom.has_tag(html, "a"));
+        assert!(dom.matches_element_name(html, ElementNameQuery::Html("a")));
         let pair = dom.children(dom.query_by_tag("section")[0]);
         assert_eq!(pair.len(), 2);
         for (node, expected) in pair
             .into_iter()
             .zip([[true, false, false], [false, true, false]])
         {
-            assert!(dom.has_tag(node, "div"));
+            assert!(dom.matches_element_name(node, ElementNameQuery::Html("div")));
             assert_eq!(selectors.each_ref().map(|s| s.matches(node, dom)), expected);
             assert_eq!(positions.each_ref().map(|s| s.matches(node, dom)), expected);
         }
@@ -821,8 +825,7 @@ fn typed_endpoints_keep_parser_local_names_and_namespaces() {
             ("a", [true, true, true]),
             ("x:a", [false, true, false]),
         ]) {
-            assert_eq!(dom.namespace_of(node), Namespace::Svg);
-            assert!(dom.has_tag(node, name));
+            assert!(dom.matches_element_name(node, ElementNameQuery::Svg(name)));
             assert_eq!(selectors.each_ref().map(|s| s.matches(node, dom)), expected);
             assert_eq!(positions.each_ref().map(|s| s.matches(node, dom)), expected);
         }

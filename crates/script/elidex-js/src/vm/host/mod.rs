@@ -91,8 +91,6 @@ pub(super) mod childnode;
 #[cfg(feature = "engine")]
 pub(super) mod class_list;
 #[cfg(feature = "engine")]
-pub(crate) mod cors;
-#[cfg(feature = "engine")]
 pub(super) mod crypto;
 #[cfg(feature = "engine")]
 pub(super) mod css_style_declaration;
@@ -249,6 +247,8 @@ pub(super) mod shadow_root_proto;
 mod slottable;
 #[cfg(feature = "engine")]
 mod svg_animated_string;
+#[cfg(all(feature = "engine", feature = "compat-webapi"))]
+pub(super) mod xhr;
 
 #[cfg(feature = "engine")]
 pub(crate) mod crypto_key;
@@ -336,6 +336,8 @@ pub(crate) mod request_response;
 pub(super) mod resize_observer;
 #[cfg(feature = "engine")]
 pub(super) mod screen;
+#[cfg(feature = "engine")]
+mod script_execution;
 #[cfg(feature = "engine")]
 pub(super) mod selection_api;
 #[cfg(feature = "engine")]

@@ -347,7 +347,7 @@ fn rebuilding_the_list_preserves_the_pass_and_uses_the_current_view() {
     let expected = elidex_render::build_display_list(&page.dom, &page.font_db);
     assert_eq!(initial, format!("{expected:?}"));
     let passes = SCREEN_PASSES.get();
-    page.scroll_offset = elidex_plugin::Vector::new(0., 30.);
+    page.commit_page_scroll(Some(elidex_plugin::Vector::new(0., 30.)));
     page.caret_visible = false;
     page.rebuild_screen_list();
     let scrolled = format!("{:?}", page.display_list);
@@ -356,7 +356,7 @@ fn rebuilding_the_list_preserves_the_pass_and_uses_the_current_view() {
         &page.dom,
         &page.font_db,
         false,
-        page.scroll_offset,
+        page.scroll_offset(),
     );
     assert_eq!(scrolled, format!("{expected:?}"));
     assert_eq!(SCREEN_PASSES.get(), passes);
@@ -393,4 +393,91 @@ fn normal_gap_survives_cssom_and_the_cascade() {
         }
     ",
     );
+}
+
+#[test]
+fn owner_and_nested_queries_see_the_same_print_device() {
+    use elidex_plugin::{ComputedStyle, CssColor};
+
+    let mut p = build_pipeline_interactive(
+        r#"<style media="screen">#x { background-color: red } @page { size: 111px }</style>
+           <style media="print">#x { background-color: green } @page { size: 300px }</style>
+           <style media="print and (resolution: 2dppx)">@page { size: 350px }</style>
+           <style media="print and (width: 400px)">
+             @media (resolution: 2dppx) { #x { background-color: blue } }
+           </style>
+           <div id=x>printed</div>"#,
+        "",
+    );
+    let id = x(&p);
+    let color = |p: &PipelineResult| {
+        p.dom
+            .world()
+            .get::<&ComputedStyle>(id)
+            .unwrap()
+            .background_color
+    };
+    re_render(&mut p);
+    assert_eq!(color(&p), CssColor::RED);
+    let sheets = p.print_sheets();
+    let device = PageGeometry {
+        sheet: Size::new(400., 600.),
+        margins: EdgeSizes::uniform(10.),
+    };
+    for (scale, expected, width) in [
+        (2., CssColor::BLUE, 350.),
+        (1., CssColor::GREEN, 300.),
+        (2., CssColor::BLUE, 350.),
+    ] {
+        let (_, pages) = crate::pipeline::build_paged_pipeline_at_scale(
+            &mut p.dom,
+            &sheets,
+            &p.font_db,
+            device,
+            p.engine_mode,
+            scale,
+        );
+        assert_eq!(color(&p), expected);
+        assert_eq!(pages.select(1, false).geometry.sheet.width, width);
+    }
+    re_render(&mut p);
+    assert_eq!(color(&p), CssColor::RED);
+}
+
+// Owner filtering currently affects the cascade only. Animation captures
+// still use every sheet, including a later definition in a print owner.
+#[test]
+fn animation_capture_prefers_matching_owners_and_keeps_unique_names() {
+    let mut p = build_pipeline_interactive(
+        "<style>@keyframes pulse { to { opacity: 0 } } #x { animation: pulse 1s }</style>
+         <style id=later media=print>@keyframes pulse { to { opacity: 1 } }
+         @keyframes unique { to { opacity: 0.5 } }</style><div id=x></div>",
+        "",
+    );
+    let check = |engine: &AnimationEngine, expected| {
+        for (name, value) in [("pulse", expected), ("unique", 0.5)] {
+            let frames = engine.get_keyframes(name).unwrap();
+            assert_eq!(
+                frames.keyframes.last().unwrap().declarations[0].value,
+                elidex_plugin::CssValue::Number(value)
+            );
+        }
+    };
+    check(&p.animation_engine, 0.);
+    re_render(&mut p);
+    check(&p.animation_engine, 0.);
+    let print = elidex_css::media::MediaEnvironment::for_viewport(
+        p.viewport,
+        elidex_css::media::Medium::Print,
+    );
+    let mut engine = AnimationEngine::new();
+    crate::animation::sync_animation_sheets(&mut engine, &p.print_sheets(), &print);
+    check(&engine, 1.);
+    let later = p.dom.find_by_id(p.document, "later").unwrap();
+    p.dom.set_attribute(later, "media", "screen");
+    re_render(&mut p);
+    check(&p.animation_engine, 1.);
+    p.dom.set_attribute(later, "media", "print");
+    re_render(&mut p);
+    check(&p.animation_engine, 0.);
 }

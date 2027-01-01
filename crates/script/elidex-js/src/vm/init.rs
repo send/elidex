@@ -232,9 +232,11 @@ impl Vm {
                 bigints: BigIntPool::new(),
                 objects: Vec::new(),
                 free_objects: Vec::new(),
+                private_elements: Vec::new(),
                 compiled_functions: Vec::new(),
                 scripts: Vec::new(),
                 job_script: None,
+                modules: super::module::Modules::default(),
                 upvalues: Vec::new(),
                 free_upvalues: Vec::new(),
                 symbols,
@@ -304,6 +306,8 @@ impl Vm {
                 gc_enabled: false,
                 #[cfg(test)]
                 force_gc_before_next_alloc: false,
+                #[cfg(test)]
+                gc_every_allocation: false,
                 html_element_constructor: None,
                 object_constructor: None,
                 active_bound_key: None,
@@ -449,6 +453,8 @@ impl Vm {
                 websocket_prototype: None,
                 #[cfg(feature = "engine")]
                 event_source_prototype: None,
+                #[cfg(all(feature = "engine", feature = "compat-webapi"))]
+                xhr: super::host::xhr::Registry::default(),
                 #[cfg(feature = "engine")]
                 screen_prototype: None,
                 #[cfg(feature = "engine")]
@@ -561,6 +567,8 @@ impl Vm {
                 html_map_prototype: None,
                 #[cfg(feature = "engine")]
                 html_picture_prototype: None,
+                #[cfg(feature = "engine")]
+                html_unknown_element_prototype: None,
                 #[cfg(feature = "engine")]
                 html_data_prototype: None,
                 #[cfg(feature = "engine")]
@@ -743,6 +751,8 @@ impl Vm {
                 #[cfg(feature = "engine")]
                 blob_prototype: None,
                 #[cfg(feature = "engine")]
+                file_prototype: None,
+                #[cfg(feature = "engine")]
                 blob_data: HashMap::new(),
                 #[cfg(feature = "engine")]
                 file_list_prototype: None,
@@ -800,6 +810,8 @@ impl Vm {
                 byte_length_queuing_strategy_prototype: None,
                 #[cfg(feature = "engine")]
                 network_handle: None,
+                #[cfg(feature = "engine")]
+                standalone_client: None,
                 #[cfg(feature = "engine")]
                 idb_backend: None,
                 #[cfg(feature = "engine")]
@@ -930,6 +942,7 @@ impl Vm {
                 timer_queue: BinaryHeap::new(),
                 current_timer: None,
                 next_timer_id: 1,
+                timer_order: 0,
                 active_timer_ids: HashSet::new(),
                 cancelled_timers: HashSet::new(),
                 #[cfg(feature = "engine")]
@@ -969,6 +982,10 @@ impl Vm {
         vm.inner.register_globals();
         vm.inner.shape_transition_limit = Some(shape::TRANSITION_LIMIT);
         vm.inner.gc_enabled = true;
+        #[cfg(test)]
+        {
+            vm.inner.gc_every_allocation = super::inner::gc_every_allocation_by_default();
+        }
         vm
     }
 }

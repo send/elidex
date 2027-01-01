@@ -123,7 +123,7 @@ fn a_frame_is_drawn_from_the_table_in_the_place_of_its_reference() {
     let before = Rect::new(0., 0., 300., 10.);
     let after = Rect::new(0., 60., 300., 10.);
     assert_eq!(
-        format!("{:?}", list.0),
+        format!("{:?}", crate::display_list::viewport_items(&list)),
         format!(
             "{:?}",
             [
@@ -133,7 +133,9 @@ fn a_frame_is_drawn_from_the_table_in_the_place_of_its_reference() {
             ]
         )
     );
-    assert!(matches!(&list.0[1], DisplayItem::Frame { navigable, .. } if *navigable == id));
+    assert!(
+        matches!(&crate::display_list::viewport_items(&list)[1], DisplayItem::Frame { navigable, .. } if *navigable == id)
+    );
 
     let inner = Rect::new(5., 6., 30., 20.);
     let inside = DisplayList(vec![fill(inner, CssColor::BLACK)]);
@@ -230,7 +232,7 @@ fn the_opacity_of_an_iframe_is_around_its_reference() {
     let id = dom.iframe_navigable(frame).unwrap();
     let list = list_of(&dom);
     let [_, DisplayItem::PushOpacity { alpha: 0.5 }, DisplayItem::Frame { navigable, .. }, DisplayItem::PopOpacity, _] =
-        list.0.as_slice()
+        crate::display_list::viewport_items(&list)
     else {
         panic!("{list:?}");
     };

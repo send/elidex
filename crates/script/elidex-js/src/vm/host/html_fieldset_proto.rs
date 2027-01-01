@@ -14,7 +14,7 @@
 //! - `disabled` — boolean reflect.
 //! - `name` — DOMString reflect.
 //! - `type` — read-only constant `"fieldset"` per HTML §4.10.15.
-//! - `form` — read-only via `elidex_form::find_form_ancestor`.
+//! - `form` — read-only via `elidex_form::resolve_form_owner`.
 //! - `elements` — HTML §4.10.15 specifies a `[SameObject]` HTMLCollection
 //!   of listed descendants, rooted at the fieldset.
 //! - ConstraintValidation mixin (`validity` / `validationMessage` /
@@ -190,7 +190,7 @@ fn native_fieldset_get_form(
     let Some(entity) = require_fieldset_receiver(ctx, this, "form")? else {
         return Ok(JsValue::Null);
     };
-    let form = elidex_form::find_form_ancestor(ctx.host().dom(), entity);
+    let form = elidex_form::resolve_form_owner(ctx.host().dom(), entity);
     Ok(super::dom_bridge::wrap_entity_or_null(ctx.vm, form))
 }
 

@@ -176,36 +176,29 @@ fn validity_state_too_short() {
     assert!(!v.is_valid());
 }
 
-#[test]
-fn minlength_violation() {
+/// The value that a user edit left in an input with one length limit.
+fn edited(attr: &str, limit: &str, value: &str) -> ValidityState {
     let mut attrs = Attributes::default();
-    attrs.set("minlength", "5");
-    attrs.set("value", "abc");
+    attrs.set(attr, limit);
     let mut state = FormControlState::from_element("input", &attrs).unwrap();
-    // Exercise the dirty-value check with a nonempty value shorter than the minimum.
-    state.dirty_value = true;
-    let v = validate_detached(&state);
-    assert!(v.too_short);
+    state.set_value(value.to_string());
+    state.user_edited = true;
+    validate_detached(&state)
 }
 
 #[test]
-fn minlength_empty_skipped() {
-    // minlength is not checked on empty values (that's required's job).
-    let mut attrs = Attributes::default();
-    attrs.set("minlength", "5");
-    let state = FormControlState::from_element("input", &attrs).unwrap();
-    let v = validate_detached(&state);
-    assert!(!v.too_short);
-}
-
-#[test]
-fn maxlength_violation() {
-    let mut attrs = Attributes::default();
-    attrs.set("maxlength", "3");
-    attrs.set("value", "hello");
-    let state = FormControlState::from_element("input", &attrs).unwrap();
-    let v = validate_detached(&state);
-    assert!(v.too_long);
+fn a_length_limit_checks_the_value_of_a_user_edit() {
+    assert!(edited("minlength", "5", "abc").too_short);
+    assert!(!edited("minlength", "3", "abc").too_short);
+    assert!(edited("maxlength", "3", "hello").too_long);
+    assert!(!edited("maxlength", "5", "hello").too_long);
+    // The length is in UTF-16 code units (HTML §4.10.19.3).
+    assert!(edited("maxlength", "3", "a😀b").too_long);
+    assert!(!edited("maxlength", "4", "a😀b").too_long);
+    assert!(edited("minlength", "3", "😀").too_short);
+    assert!(!edited("minlength", "2", "😀").too_short);
+    // An empty value is not too short: `required` asks for one.
+    assert!(!edited("minlength", "5", "").too_short);
 }
 
 #[test]
@@ -309,21 +302,64 @@ fn type_mismatch_makes_invalid() {
     assert!(!v.is_valid());
 }
 
+/// HTML §4.10.19.3, §4.10.19.4: the length counts for a value that a user edit
+/// was the last to change.
 #[test]
-fn minlength_requires_dirty_value() {
-    // HTML §4.10.19.4 requires both a dirty value and a last change by a user edit.
-    // This test varies only the dirty flag (#11-form-length-user-edit).
-    let mut attrs = Attributes::default();
-    attrs.set("minlength", "5");
-    attrs.set("value", "abc");
-    let state = FormControlState::from_element("input", &attrs).unwrap();
-    let v = validate_detached(&state);
-    assert!(!v.too_short);
+fn length_of_a_value_that_no_user_edit_changed_is_not_checked() {
+    for tag in ["input", "textarea"] {
+        for (attr, limit, text) in [("maxlength", "3", "hello"), ("minlength", "5", "abc")] {
+            let mut attrs = Attributes::default();
+            attrs.set(attr, limit);
+            let mut state = FormControlState::from_element(tag, &attrs).unwrap();
+            let length_error = |state: &FormControlState| {
+                let v = validate_detached(state);
+                v.too_long || v.too_short
+            };
+            state.set_value_initial(text.to_string());
+            assert!(!length_error(&state), "{tag} {attr}: default value");
+            state.set_value(text.to_string());
+            assert!(!length_error(&state), "{tag} {attr}: script");
 
-    let mut dirty_state = state;
-    dirty_state.dirty_value = true;
-    let v = validate_detached(&dirty_state);
-    assert!(v.too_short);
+            state.user_edited = true;
+            assert!(length_error(&state), "{tag} {attr}: user edit");
+            state.set_value(text.to_string());
+            assert!(length_error(&state), "{tag} {attr}: script, same value");
+            state.set_value(text.to_uppercase());
+            assert!(!length_error(&state), "{tag} {attr}: script, other value");
+
+            state.user_edited = true;
+            state.set_range_text(&"X".into(), Some(0), Some(1)).unwrap();
+            assert!(!length_error(&state), "{tag} {attr}: setRangeText");
+
+            for end in [
+                FormControlState::reset_value,
+                FormControlState::clear_value_for_type_change,
+            ] {
+                state.user_edited = true;
+                end(&mut state);
+                assert!(!state.user_edited, "{tag} {attr}: reset or no value");
+            }
+        }
+    }
+}
+
+/// The sanitization of a new type changes the value; no user edit did.
+#[test]
+fn a_type_change_that_changes_the_value_ends_the_user_edit() {
+    let mut attrs = Attributes::default();
+    attrs.set("maxlength", "3");
+    let mut state = FormControlState::from_element("input", &attrs).unwrap();
+    state.set_value("hello".to_string());
+    for (kind, user_edited) in [
+        (FormControlKind::Search, true),
+        (FormControlKind::Color, false),
+    ] {
+        state.user_edited = true;
+        let old = state.kind;
+        state.kind = kind;
+        crate::sanitize_for_type_change(&mut state, old);
+        assert_eq!(state.user_edited, user_edited, "{kind:?}");
+    }
 }
 
 #[test]
@@ -331,14 +367,12 @@ fn email_type_mismatch() {
     let mut state = FormControlState {
         kind: FormControlKind::Email,
         value: "notanemail".into(),
-        char_count: 10,
         ..FormControlState::default()
     };
     let v = validate_detached(&state);
     assert!(v.type_mismatch);
 
     state.value = "user@example.com".into();
-    state.char_count = state.value().chars().count();
     let v = validate_detached(&state);
     assert!(!v.type_mismatch);
 }
@@ -348,7 +382,6 @@ fn email_rejects_multiple_at() {
     let state = FormControlState {
         kind: FormControlKind::Email,
         value: "a@b@c".into(),
-        char_count: 5,
         ..FormControlState::default()
     };
     assert!(validate_detached(&state).type_mismatch);
@@ -360,7 +393,6 @@ fn email_allows_dotless_domain() {
     let state = FormControlState {
         kind: FormControlKind::Email,
         value: "user@localhost".into(),
-        char_count: 14,
         ..FormControlState::default()
     };
     assert!(!validate_detached(&state).type_mismatch);
@@ -371,14 +403,12 @@ fn url_type_mismatch() {
     let mut state = FormControlState {
         kind: FormControlKind::Url,
         value: "notaurl".into(),
-        char_count: 7,
         ..FormControlState::default()
     };
     let v = validate_detached(&state);
     assert!(v.type_mismatch);
 
     state.value = "https://example.com".into();
-    state.char_count = state.value().chars().count();
     let v = validate_detached(&state);
     assert!(!v.type_mismatch);
 }
@@ -390,7 +420,6 @@ fn url_requires_valid_absolute_url() {
     let state = FormControlState {
         kind: FormControlKind::Url,
         value: "not-a-url".into(),
-        char_count: 9,
         ..FormControlState::default()
     };
     assert!(validate_detached(&state).type_mismatch);
@@ -402,7 +431,6 @@ fn url_accepts_mailto() {
     let state = FormControlState {
         kind: FormControlKind::Url,
         value: "mailto:foo@bar".into(),
-        char_count: 14,
         ..FormControlState::default()
     };
     assert!(!validate_detached(&state).type_mismatch);
@@ -447,42 +475,11 @@ fn number_infinity_is_bad_input() {
 }
 
 #[test]
-fn select_required_placeholder() {
-    let mut state = FormControlState {
-        kind: FormControlKind::Select,
-        required: true,
-        selected_index: 0,
-        value: String::new().into(),
-        options: vec![crate::SelectOption {
-            entity: elidex_ecs::EcsDom::new()
-                .create_element_ownerless_fixture("option", Attributes::default()),
-            text: "-- Select --".into(),
-            value: String::new().into(),
-            disabled: false,
-            group: None,
-            selected: true,
-        }],
-        ..FormControlState::default()
-    };
-    let v = validate_detached(&state);
-    assert!(
-        v.value_missing,
-        "placeholder option with empty value should be value_missing"
-    );
-
-    state.options[0].value = "real_value".into();
-    state.value = "real_value".into();
-    let v = validate_detached(&state);
-    assert!(!v.value_missing);
-}
-
-#[test]
 fn textarea_ignores_pattern() {
     // HTML §4.10.11: `pattern` is absent from the textarea content attributes.
     let mut state = FormControlState {
         kind: FormControlKind::TextArea,
         value: "wrong".into(),
-        char_count: 5,
         pattern: Some("expected".to_string()),
         cached_pattern_regex: Some(crate::compile_pattern_regex("expected")),
         ..FormControlState::default()
@@ -499,7 +496,6 @@ fn url_too_long_is_type_mismatch() {
     let state = FormControlState {
         kind: FormControlKind::Url,
         value: long_url.into(),
-        char_count: 2050,
         ..FormControlState::default()
     };
     let v = validate_detached(&state);
@@ -610,7 +606,6 @@ fn email_state(value: &str) -> FormControlState {
     FormControlState {
         kind: FormControlKind::Email,
         value: value.to_string().into(),
-        char_count: value.chars().count(),
         ..FormControlState::default()
     }
 }
@@ -675,9 +670,10 @@ fn candidate_text_input_default() {
 #[test]
 fn candidate_text_input_disabled_barred() {
     let mut dom = elidex_ecs::EcsDom::new();
-    let entity = dom.create_element_ownerless_fixture("input", Attributes::default());
-    let mut state = text_input("hello", false);
-    state.disabled = true;
+    let mut attrs = Attributes::default();
+    attrs.set("disabled", "");
+    let entity = dom.create_element_ownerless_fixture("input", attrs);
+    let state = text_input("hello", false);
     assert!(!is_constraint_validation_candidate(&state, entity, &dom));
 }
 
@@ -715,9 +711,9 @@ fn candidate_readonly_textarea_barred() {
 }
 
 #[test]
-fn candidate_readonly_checkbox_still_candidate() {
-    // `readonly` does not apply to checkbox per HTML §4.10.5.3.3,
-    // so setting it must not bar the control from validation.
+fn candidate_readonly_checkbox_barred() {
+    // HTML §4.10.5.3.3 bars an input with `readonly` even if the
+    // attribute does not apply to its type.
     let mut dom = elidex_ecs::EcsDom::new();
     let entity = dom.create_element_ownerless_fixture("input", Attributes::default());
     let mut attrs = Attributes::default();
@@ -725,11 +721,11 @@ fn candidate_readonly_checkbox_still_candidate() {
     attrs.set("required", "");
     let mut state = FormControlState::from_element("input", &attrs).unwrap();
     state.readonly = true;
-    assert!(is_constraint_validation_candidate(&state, entity, &dom));
+    assert!(!is_constraint_validation_candidate(&state, entity, &dom));
 }
 
 #[test]
-fn candidate_readonly_range_still_candidate() {
+fn candidate_readonly_range_barred() {
     // Same: `readonly` doesn't apply to `<input type=range>`.
     let mut dom = elidex_ecs::EcsDom::new();
     let entity = dom.create_element_ownerless_fixture("input", Attributes::default());
@@ -737,7 +733,7 @@ fn candidate_readonly_range_still_candidate() {
     attrs.set("type", "range");
     let mut state = FormControlState::from_element("input", &attrs).unwrap();
     state.readonly = true;
-    assert!(is_constraint_validation_candidate(&state, entity, &dom));
+    assert!(!is_constraint_validation_candidate(&state, entity, &dom));
 }
 
 #[test]
@@ -777,6 +773,28 @@ fn validity_message_distinguishes_the_failure_flags() {
         assert_eq!(
             validity.message(FormControlKind::Email),
             "Check this value."
+        );
+    }
+}
+
+/// A button that does not submit is no candidate (HTML §§4.10.5.1.20, 4.10.5.1.21 and
+/// 4.10.6).
+#[test]
+fn candidate_buttons_barred() {
+    let mut dom = elidex_ecs::EcsDom::new();
+    for (tag, kind) in [
+        ("button", "reset"),
+        ("button", "button"),
+        ("input", "reset"),
+        ("input", "button"),
+    ] {
+        let mut attrs = Attributes::default();
+        attrs.set("type", kind);
+        let entity = dom.create_element_ownerless_fixture(tag, attrs.clone());
+        let state = FormControlState::from_element(tag, &attrs).unwrap();
+        assert!(
+            !is_constraint_validation_candidate(&state, entity, &dom),
+            "{tag} {kind}"
         );
     }
 }

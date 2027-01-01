@@ -4,12 +4,13 @@
 //! project's 1000-line convention.  All APIs remain `pub(crate)` —
 //! call sites are unaffected by the move.
 
+mod compiled;
+
 use std::collections::HashMap;
 
 use super::value::{self, JsValue, NativeContext, Object, ObjectId, ObjectKind, StringId, VmError};
-use super::{coerce, frame, shape, VmInner};
-use crate::bytecode::compiled::{CompiledFunction, Constant, FunctionName};
-use value::{FuncId, NativeFunction, UpvalueId};
+use super::{shape, VmInner};
+use value::NativeFunction;
 
 impl VmInner {
     // -- Shape helpers --------------------------------------------------------
@@ -398,73 +399,6 @@ impl VmInner {
         dict
     }
 
-    // -- Compiled functions --------------------------------------------------
-
-    /// Register a compiled function and every function nested in it, returning
-    /// its `FuncId`.  Each function's code is registered once, here: evaluating
-    /// a function expression makes a closure over the registered code and
-    /// copies none of it.
-    ///
-    /// The inline caches live in the code, so closures of the same code share
-    /// them.  Every cached fact is guarded by what it depends on (the
-    /// receiver's layout, the prototype's identity and layout, the callee
-    /// object's identity), never by which closure is running.
-    pub(super) fn register_function(&mut self, func: CompiledFunction) -> FuncId {
-        let first = self.compiled_functions.len();
-        self.compiled_functions.push(func);
-        let mut parent = first;
-        while parent < self.compiled_functions.len() {
-            let name = &mut self.compiled_functions[parent].name;
-            if let FunctionName::Source(units) = name {
-                *name = FunctionName::Interned(self.strings.intern_utf16(units));
-            }
-            for index in 0..self.compiled_functions[parent].constants.len() {
-                let id = FuncId(self.compiled_functions.len() as u32);
-                let constant = &mut self.compiled_functions[parent].constants[index];
-                if !matches!(constant, Constant::Function(_)) {
-                    continue;
-                }
-                if let Constant::Function(nested) =
-                    std::mem::replace(constant, Constant::RegisteredFunction(id))
-                {
-                    self.compiled_functions.push(*nested);
-                }
-            }
-            parent += 1;
-        }
-        FuncId(first as u32)
-    }
-
-    /// The `name` the function objects of `id` are created with, which the
-    /// class call error shows too.
-    #[inline]
-    pub(crate) fn initial_function_name(&self, id: FuncId) -> StringId {
-        match self.get_compiled(id).name {
-            FunctionName::Interned(name) => name,
-            FunctionName::Source(_) => unreachable!("register_function interns every name"),
-        }
-    }
-
-    /// Get a reference to a compiled function.
-    #[inline]
-    pub(crate) fn get_compiled(&self, id: FuncId) -> &CompiledFunction {
-        &self.compiled_functions[id.0 as usize]
-    }
-
-    // -- Upvalues ------------------------------------------------------------
-
-    /// Allocate an upvalue, returning its `UpvalueId`.
-    pub(crate) fn alloc_upvalue(&mut self, uv: frame::Upvalue) -> UpvalueId {
-        if let Some(idx) = self.free_upvalues.pop() {
-            self.upvalues[idx as usize] = uv;
-            UpvalueId(idx)
-        } else {
-            let id = UpvalueId(self.upvalues.len() as u32);
-            self.upvalues.push(uv);
-            id
-        }
-    }
-
     // -- Native function helpers ---------------------------------------------
 
     /// Helper: create a [`CallShape::CallableOnly`](value::CallShape::CallableOnly) native function object —
@@ -513,6 +447,31 @@ impl VmInner {
     ) -> ObjectId {
         let name_id = self.strings.intern(name);
         self.create_native_function_impl(name_id, func, super::value::CallShape::ConstructorOnly)
+    }
+
+    /// Web IDL §3.7.1 steps 1–3. The parent pair is already installed in
+    /// this realm. Read its own data slot during initialization, before script.
+    #[cfg(feature = "engine")]
+    pub(in crate::vm) fn create_illegal_interface(
+        &mut self,
+        name: &str,
+        parent_prototype: ObjectId,
+    ) -> ObjectId {
+        let Some(JsValue::Object(parent)) =
+            self.own_data(parent_prototype, self.well_known.constructor)
+        else {
+            panic!("parent interface must be installed before {name}");
+        };
+        let name_id = self.strings.intern(name);
+        let ctor = self.create_native_function_keyed(
+            name_id,
+            value::native_illegal_constructor_unreachable,
+            value::CallShape::IllegalConstructor,
+            None,
+            Some(0),
+        );
+        self.get_object_mut(ctor).prototype = Some(parent);
+        ctor
     }
 
     /// Create a constructor with an own length before its name (ECMA-262
@@ -629,6 +588,17 @@ impl VmInner {
         func: super::NativeFn,
         key_sid: StringId,
     ) -> ObjectId {
+        self.bound_accessor(name, func, key_sid, 0)
+    }
+
+    #[cfg(feature = "engine")]
+    pub(in crate::vm) fn bound_accessor(
+        &mut self,
+        name: &str,
+        func: super::NativeFn,
+        key_sid: StringId,
+        arity: u8,
+    ) -> ObjectId {
         let name_id = self.strings.intern(name);
         // WebIDL §3.7.6 attribute accessors are method-shaped: callable via
         // get/set, never `new`-able.  `CallableOnly` matches the historic
@@ -638,7 +608,7 @@ impl VmInner {
             func,
             super::value::CallShape::CallableOnly,
             Some(key_sid),
-            None,
+            Some(arity),
         )
     }
 
@@ -670,7 +640,7 @@ impl VmInner {
             self.create_native_function_bound(&format!("get {display}"), getter, key_sid);
         let setter_id = setter.map(|f| {
             self.push_temp_root(JsValue::Object(getter_id))
-                .create_native_function_bound(&format!("set {display}"), f, key_sid)
+                .bound_accessor(&format!("set {display}"), f, key_sid, 1)
         });
         self.define_shaped_property(
             target,
@@ -929,8 +899,10 @@ impl VmInner {
     ) -> Result<JsValue, VmError> {
         let result = self.lookup_property(obj_id, key)?;
         match result {
-            Some(coerce::PropertyResult::Data(v)) => Ok(v),
-            Some(coerce::PropertyResult::Getter(g)) => self.call_getter(g, JsValue::Object(obj_id)),
+            Some(super::property_lookup::PropertyResult::Data(v)) => Ok(v),
+            Some(super::property_lookup::PropertyResult::Getter(g)) => {
+                self.call_getter(g, JsValue::Object(obj_id))
+            }
             None => Ok(JsValue::Undefined),
         }
     }

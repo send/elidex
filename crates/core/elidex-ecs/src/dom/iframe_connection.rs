@@ -9,6 +9,9 @@ use std::sync::Arc;
 #[derive(Default)]
 pub(super) struct IframeConnection(Option<Arc<NavigableId>>);
 
+// Replaced by the frame registry, independently of DOM connection changes.
+struct IframeRegistration(Arc<()>);
+
 /// Installed by the browsing-context owner. Parser and cloned Documents stay inert
 /// even when they own a connected subtree in this World.
 struct NavigableDocument;
@@ -59,16 +62,32 @@ impl EcsDom {
             .unwrap_or_default()
     }
 
-    fn document_is_root_of_connection(&self, mut node: Entity) -> bool {
-        loop {
-            if let Some(parent) = self.get_parent(node) {
-                node = parent;
-            } else if let Ok(shadow) = self.world.get::<&crate::ShadowRoot>(node) {
-                node = shadow.host;
-            } else {
-                return self.world.get::<&NavigableDocument>(node).is_ok();
-            }
-        }
+    /// A document was registered for this container. Only this component
+    /// owns the registration, so despawning the element ends it too.
+    pub fn register_iframe_document(&mut self, entity: Entity) {
+        self.world
+            .insert_one(entity, IframeRegistration(Arc::new(())))
+            .expect("live frame container");
+    }
+
+    /// The registry can retire a frame after its element has gone.
+    pub fn unregister_iframe_document(&mut self, entity: Entity) {
+        let _ = self.world.remove_one::<IframeRegistration>(entity);
+    }
+
+    /// Observe a registration without keeping the registered document current.
+    #[must_use]
+    pub fn iframe_registration_lifetime(&self, entity: Entity) -> std::sync::Weak<()> {
+        self.world
+            .get::<&IframeRegistration>(entity)
+            .ok()
+            .map(|registration| Arc::downgrade(&registration.0))
+            .unwrap_or_default()
+    }
+
+    fn document_is_root_of_connection(&self, node: Entity) -> bool {
+        let root = self.find_tree_root_composed(node);
+        self.world.get::<&NavigableDocument>(root).is_ok()
     }
 
     pub(super) fn update_iframe_connections(&mut self, root: Entity, connected: bool) {

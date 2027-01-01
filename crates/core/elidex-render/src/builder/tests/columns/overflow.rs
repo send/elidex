@@ -272,7 +272,8 @@ fn a_fixed_clip_does_not_scroll() {
     let page = Page::laid_out("", content.concat());
     let hit = |y| {
         let (point, scroll) = (Point::new(20.0, y), elidex_plugin::Vector::new(0.0, 10.0));
-        hit_test_with_scroll(&page.dom, &HitTestQuery { point, scroll }).map(|hit| hit.entity)
+        hit_test_with_scroll(&page.dom, &HitTestQuery { point, scroll })
+            .map(|hit| hit.target.entity())
     };
     let in_fixed = page.nodes.iter().position(|node| node.0 == "X").unwrap();
     let fixed = Some(page.nodes[in_fixed].1);
@@ -281,4 +282,67 @@ fn a_fixed_clip_does_not_scroll() {
     assert_eq!(hit(29.0), Some(last));
     assert_ne!(hit(31.0), Some(last));
     assert_ne!(hit(91.0), fixed);
+}
+
+/// CSS Multi-column Layout 1 §4: the rules travel with the columns.
+#[test]
+fn column_rules_move_with_the_scrolled_columns() {
+    let mut page = Page::laid_out(
+        "width:220px;height:50px;column-count:2;column-gap:20px;column-fill:auto;column-rule:2px solid red;overflow:auto",
+        repeated(3, "height:50px"),
+    );
+    let port = page.named("M");
+    for (offset, center) in [(0., 110.), (40., 70.)] {
+        if offset > 0. {
+            assert!(elidex_ecs::scroll_to(
+                &mut page.dom,
+                port,
+                elidex_plugin::Vector::new(offset, 0.)
+            ));
+        }
+        let painted = page.paint();
+        let rule = painted.iter().find(|p| p.what == "border").unwrap();
+        assert_eq!(rule.rect.origin.x + rule.rect.size.width / 2., center);
+        if offset > 0. {
+            assert_eq!(rule.clip, Some(Rect::new(0., 0., 220., 50.)));
+        }
+    }
+}
+
+#[test]
+fn scaled_content_moves_inside_a_stationary_clip_and_loses_its_offset_on_relayout() {
+    let mut page = Page::new(&div(
+        "wrap",
+        "transform:scale(2);transform-origin:0 0",
+        div(
+            "port",
+            "overflow:auto;width:100px;height:100px",
+            div("red", "background:red;height:300px", Tree::new()),
+        ),
+    ));
+    page.lay_out();
+    let port = page.named("port");
+    let child = |page: &Page| {
+        page.paint()
+            .into_iter()
+            .find(|p| p.what == "border")
+            .unwrap()
+    };
+    assert_eq!(child(&page).rect.origin.y, 0.);
+    assert!(elidex_ecs::scroll_to(
+        &mut page.dom,
+        port,
+        elidex_plugin::Vector::new(0., 50.)
+    ));
+    let moved = child(&page);
+    assert_eq!(moved.rect.origin.y, -100.);
+    assert_eq!(moved.clip, Some(Rect::new(0., 0., 200., 200.)));
+    page.restyle("port", "overflow:visible;width:100px;height:100px");
+    page.lay_out();
+    let list = build_display_list(&page.dom, &page.fonts);
+    assert!(!list.iter().any(
+        |item| matches!(item, DisplayItem::PushScrollOffset { owner: Some(id), .. } if *id == port)
+    ));
+    assert_eq!(child(&page).rect.origin.y, 0.);
+    assert!(child(&page).clip.is_none());
 }

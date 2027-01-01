@@ -70,7 +70,8 @@ impl Page {
         }
         if let Some(about_base) = self.about_base {
             let about_base = Url::parse(about_base).unwrap();
-            elidex_dom_api::set_about_base_url(&mut dom, doc, about_base);
+            let document_url = Url::parse(self.url).unwrap();
+            elidex_dom_api::finish_parsed_document(&mut dom, doc, Some(about_base), &document_url);
         }
         let network = Rc::new(NetworkHandle::mock_with_responses(Vec::new()));
         vm.install_network_handle(Rc::clone(&network));

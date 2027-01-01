@@ -307,9 +307,15 @@ pub(super) fn area_input<'a>(
         width: width.unwrap_or(0.),
         height,
     };
+    // HTML §15.5.3: "For the purpose of the 'normal' keyword of the 'align-self' property" a
+    // button is as a replaced element. For `justify-self` it is so only where it has a natural
+    // size: another box is stretched (CSS Align 3 §6.1).
     let natural = elidex_layout_block::get_intrinsic_size(dom, item.entity);
+    let item_style = item.style(dom);
+    let fits_content =
+        elidex_layout_block::helpers::is_button_with_formatter(dom, item.entity, &item_style);
     let inline_stretch = item.justify == AlignItems::Stretch
-        || (item.justify == AlignItems::Normal && natural.is_none());
+        || (item.justify == AlignItems::Normal && (natural.is_none() || fits_content));
     let block_stretch = item.align == AlignItems::Stretch
         || (item.align == AlignItems::Normal && natural.is_none());
     let physical_axes = |inline, block| {
@@ -330,15 +336,16 @@ pub(super) fn area_input<'a>(
         stretch: physical_axes(inline_stretch, block_stretch),
         subgridded: item.subgridded(is_horizontal_wm),
         inner_inline: elidex_layout_block::IntrinsicSizes::default(),
-        replaced: natural.is_some(),
+        replaced: natural.is_some() && !fits_content,
         measured: Size {
             width: None,
             height: None,
         },
     };
     // The content is measured only where `resolve` reads it.
-    let item_style = elidex_layout_block::get_style(dom, item.entity);
-    if sizing.uses_inner_inline(&item_style, &basis) {
+    if let Some(text) = &item.text {
+        sizing.inner_inline = text.sizes;
+    } else if sizing.uses_inner_inline(&item_style, &basis) {
         sizing.inner_inline = elidex_layout_block::intrinsic::content_sizes(
             dom,
             item.entity,
@@ -397,16 +404,17 @@ fn measure_in_area<'a>(
     let mut prelim_lb = if let Some((_, lb)) = cached {
         lb.clone()
     } else {
-        env.dispatch
-            .layout(
-                dom,
-                item.entity,
-                &LayoutInput {
-                    subgrid,
-                    ..prelim_input
-                },
-            )
-            .layout_box
+        elidex_layout_block::items::layout_item(
+            dom,
+            item.entity,
+            item.text.as_deref(),
+            &LayoutInput {
+                subgrid,
+                ..prelim_input
+            },
+            env.dispatch,
+        )
+        .layout_box
     };
     let sizing = elidex_layout_block::block::GridItemSizing {
         measured: Size {
@@ -461,7 +469,7 @@ fn start_input<'a>(
     if !can_start_without_measurement(item) {
         return None;
     }
-    let style = elidex_layout_block::get_style(dom, item.entity);
+    let style = item.style(dom);
     let mode = placement.writing_mode;
     let (inline, block) = if mode.is_horizontal() {
         (rect.size.width, rect.size.height)
@@ -519,7 +527,7 @@ pub(crate) fn position_items(
     let is_rtl = placement.direction == Direction::Rtl;
     let is_horizontal_wm = placement.writing_mode.is_horizontal();
     let measure = |dom: &mut EcsDom, item: &GridItem, rect| {
-        let style = elidex_layout_block::get_style(dom, item.entity);
+        let style = item.style(dom);
         let subgrid = placement.child_subgrid(item, &style);
         let (input, lb) = measure_in_area(
             dom,
@@ -567,7 +575,14 @@ pub(crate) fn position_items(
     // last-baseline groups yet (#11-last-baseline-alignment-missing).
     let mut first = None;
     let mut place = |dom: &mut EcsDom, item: &GridItem, input: &LayoutInput<'_>, top: f32| {
-        let lb = env.dispatch.layout(dom, item.entity, input).layout_box;
+        let lb = elidex_layout_block::items::layout_item(
+            dom,
+            item.entity,
+            item.text.as_deref(),
+            input,
+            env.dispatch,
+        )
+        .layout_box;
         let (track, cell, alignment) = if is_horizontal_wm {
             (item.row_start, item.col_start, item.align)
         } else {

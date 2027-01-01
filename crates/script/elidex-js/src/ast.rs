@@ -22,6 +22,9 @@ pub struct Program {
     pub interner: StringInterner,
     /// Pre-interned atoms for frequently used names.
     pub atoms: WellKnownAtoms,
+    /// Whether the top level of a module has an `await` or a `for await`
+    /// (`HasTLA`, §16.2.1.7.1). False for a script.
+    pub has_top_level_await: bool,
 }
 
 /// Script or Module.
@@ -466,7 +469,6 @@ pub enum PropertyKey {
     Identifier(Atom),
     Literal(Literal),
     Computed(NodeId<Expr>),
-    PrivateIdentifier(Atom),
 }
 
 #[derive(Debug, Clone)]
@@ -658,6 +660,20 @@ pub struct ClassMember {
     pub span: Span,
 }
 
+impl ClassMember {
+    /// The private name this element declares, one of the class body's
+    /// PrivateBoundIdentifiers (ECMA-262 §15.7.8), with the kind of a method
+    /// or accessor; a field has none.
+    #[must_use]
+    pub fn private_name(&self) -> Option<(Atom, Option<MethodKind>)> {
+        match self.kind {
+            ClassMemberKind::PrivateField { name, .. } => Some((name, None)),
+            ClassMemberKind::PrivateMethod { name, kind, .. } => Some((name, Some(kind))),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum ClassMemberKind {
     /// Method (including constructor, getter, setter).
@@ -684,6 +700,10 @@ pub enum ClassMemberKind {
     /// Private method (ES2022).
     PrivateMethod {
         name: Atom,
+        /// The `name` of its function object (ECMA-262 §10.2.9
+        /// SetFunctionName): `#m`, `get #a` or `set #a`.  The parser makes it,
+        /// because later steps cannot intern.
+        function_name: Atom,
         function: Function,
         kind: MethodKind,
         is_static: bool,

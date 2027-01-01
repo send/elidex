@@ -347,6 +347,20 @@ impl super::super::VmInner {
             self.install_methods(proto_id, DOCUMENT_LIVE_COLLECTION_METHODS);
         }
         self.install_methods(proto_id, DOCUMENT_METHODS_POST_LIVE_COLLECTION);
+        // Web IDL §3.7.7, one required argument.
+        let import = self.create_native_with_arity(
+            "importNode",
+            super::document_factories::native_document_import_node,
+            1,
+        );
+        let key = self.strings.intern("importNode");
+        self.define_shaped_property(
+            proto_id,
+            PropertyKey::String(key),
+            PropertyValue::Data(JsValue::Object(import)),
+            shape::PropertyAttrs::DATA,
+        );
+        self.install_methods(proto_id, &[("adoptNode", native_document_adopt_node)]);
         // WHATWG DOM §4.5 Interface Document factories (createRange /
         // createNodeIterator / createTreeWalker).  Slot
         // `#11-traversal-and-range-pr-a2-bindings`.  Installed
@@ -463,9 +477,6 @@ const DOCUMENT_METHODS_POST_LIVE_COLLECTION: &[(&str, super::super::NativeFn)] =
     // receiver; the Window's selection singleton (`HostData::selection_instance`)
     // only when the Document has a browsing context, else `null`.
     ("getSelection", native_document_get_selection),
-    // DOM §4.5 `adoptNode(node)`; appended so the existing names keep
-    // their enumeration order.
-    ("adoptNode", native_document_adopt_node),
 ];
 
 /// Seam-1c of the A1 Web-API core/compat gate: the `Document` live-collection
@@ -521,8 +532,24 @@ const DOCUMENT_RO_ACCESSORS: &[(&str, super::super::NativeFn)] = &[
     ("baseURI", native_document_get_base_uri),
     ("readyState", native_document_get_ready_state),
     ("compatMode", native_document_get_compat_mode),
+    (
+        "characterSet",
+        super::document_accessors::native_document_get_character_set,
+    ),
+    (
+        "charset",
+        super::document_accessors::native_document_get_charset,
+    ),
+    (
+        "inputEncoding",
+        super::document_accessors::native_document_get_input_encoding,
+    ),
     ("defaultView", native_document_get_default_view),
     ("doctype", native_document_get_doctype),
+    (
+        "currentScript",
+        super::document_accessors::native_document_get_current_script,
+    ),
     // `referrer` / `forms` / `images` / `links` — see the native-fn docstrings.
     ("referrer", native_document_get_referrer),
     ("forms", native_document_get_forms),

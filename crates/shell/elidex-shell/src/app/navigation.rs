@@ -4,6 +4,7 @@ use elidex_script_session::{HistoryStepEvents, HostDriver, NavigationType};
 
 use super::App;
 use super::InteractiveState;
+use crate::content::scroll::{scroll_offset_for_fragment, scroll_offset_from_position};
 use crate::pipeline::error_document::{error_document, LoadFailure, NavigableFacts};
 
 /// Which same-document history-step application [`App::same_document_step`] is
@@ -11,8 +12,8 @@ use crate::pipeline::error_document::{error_document, LoadFailure, NavigableFact
 /// primitive, parameterized over the two consumers (a fresh fragment navigation
 /// vs a same-document traversal); NOT a fork.
 enum AppSameDocStep {
-    /// A fresh fragment navigation (HTML §7.4.2.3.3). App mode replaces an
-    /// identical URL and otherwise follows the navigation type. The target
+    /// A fresh fragment navigation (HTML §7.4.2.3.3). It follows the
+    /// navigation type. The target
     /// fragment determines the scroll position and popstate carries null state.
     FragmentNav(NavigationType),
     /// A same-document traversal (§7.4.6.2 step 7.4): commit the cursor to the
@@ -27,16 +28,29 @@ enum AppSameDocStep {
 }
 
 impl App {
+    /// The page or the address bar asks now for a navigation to `url`.
+    pub(super) fn navigate_to(&mut self, url: &url::Url) {
+        let document_url = self
+            .interactive
+            .as_ref()
+            .and_then(|page| page.pipeline.runtime.current_url());
+        let nav_type =
+            elidex_navigation::history_handling(NavigationType::Push, url, document_url.as_ref());
+        self.navigate(url, nav_type);
+    }
+
     /// Navigate to a new URL, rebuilding the current pipeline.
     ///
     /// The [`NavigationType`] decides what happens to the session history:
-    /// - `Push` (`href=`/`assign`/`<a href>`) pushes a new history entry;
-    /// - `Replace` (`location.replace()`) replaces the current entry in place;
+    /// - `Push` pushes a new history entry;
+    /// - `Replace` replaces the current entry in place;
     /// - `Reload` (`location.reload()`) rebuilds with **no** cursor move — a
     ///   fragment-URL reload must neither push an entry nor (Phase 2b) take the
     ///   fragment no-rebuild path (§7.4.3 reload, `isSameDocument = false`). The
     ///   enum distinguishes `Reload` from `Replace`, which a `replace: bool`
     ///   could not.
+    ///
+    /// It is the resolved type: [`Self::navigate_to`] resolves the one of a request.
     pub(super) fn navigate(&mut self, url: &url::Url, nav_type: NavigationType) {
         // Capture the departing entry's scroll BEFORE any same-document gate or
         // rebuild (WHATWG HTML §7.4.6.1 *activate history entry* step 1 — the common
@@ -65,8 +79,14 @@ impl App {
             }
         }
 
+        // A reload keeps the cursor, so the current entry has the offset captured above.
+        let restored_scroll = self
+            .interactive
+            .as_ref()
+            .filter(|_| nav_type == NavigationType::Reload)
+            .and_then(|i| i.nav_controller.current_scroll_position());
         self.ask_inline_document();
-        let Some(entry_url) = self.load_url_into_pipeline(url) else {
+        let Some(entry_url) = self.load_url_into_pipeline(url, restored_scroll) else {
             return;
         };
         let Some(interactive) = self.interactive.as_mut() else {
@@ -88,22 +108,6 @@ impl App {
                     entry_url,
                     interactive.pipeline.redirected,
                 );
-                // The pre-reload scroll offset was captured onto the current entry
-                // (`capture_scroll_on_leave`) and `load_url_into_pipeline` reset
-                // `pipeline.scroll_offset` to 0; reapply it so `location.reload()` /
-                // chrome Reload lands where the user was (browsers preserve scroll on
-                // reload). Mirror of the content-thread `HistoryCursorOp::Keep` restore
-                // — the cursor did not move, so the CURRENT entry holds the offset. An
-                // error document stays at the top, and the entry keeps the offset.
-                let restored_scroll = interactive
-                    .nav_controller
-                    .current_scroll_position()
-                    .filter(|_| !interactive.pipeline.is_error_document());
-                if let Some((x, y)) = restored_scroll {
-                    interactive.pipeline.scroll_offset =
-                        crate::content::scroll::scroll_offset_from_position((x, y));
-                    crate::re_render(&mut interactive.pipeline);
-                }
             }
         }
         interactive.pipeline.runtime.set_session_history(
@@ -145,38 +149,27 @@ impl App {
             .pipeline
             .runtime
             .set_current_url(Some(target.clone()));
-        // For fresh fragment navigations, app mode replaces on URL equality
-        // (including the fragment) regardless of nav_type. Otherwise it follows
-        // nav_type. A traversal commits the peeked entry.
-        // HTML §7.4.2.2 step 14.1 applies only to automatic history handling.
-        // It requires a match with the active document's URL plus either
-        // browser UI involvement or an initiator of the same origin as that
-        // document. An explicit push skips step 14.
+        // A fresh fragment navigation follows nav_type. A traversal commits the peeked
+        // entry.
         match &step {
             AppSameDocStep::FragmentNav(nav_type) => {
                 // A fragment navigation stays in the CURRENT document → inherit its
                 // `document_sequence` (same-document push/replace).
-                if current == target {
-                    interactive
-                        .nav_controller
-                        .replace_same_document(target.clone());
-                } else {
-                    match nav_type {
-                        NavigationType::Push => {
-                            interactive
-                                .nav_controller
-                                .push_same_document(target.clone());
-                        }
-                        NavigationType::Replace => {
-                            interactive
-                                .nav_controller
-                                .replace_same_document(target.clone());
-                        }
-                        NavigationType::Reload => {
-                            unreachable!(
-                                "reload never takes the same-document fragment path (excluded by `navigate`)"
-                            )
-                        }
+                match nav_type {
+                    NavigationType::Push => {
+                        interactive
+                            .nav_controller
+                            .push_same_document(target.clone());
+                    }
+                    NavigationType::Replace => {
+                        interactive
+                            .nav_controller
+                            .replace_same_document(target.clone());
+                    }
+                    NavigationType::Reload => {
+                        unreachable!(
+                            "reload never takes the same-document fragment path (excluded by `navigate`)"
+                        )
                     }
                 }
                 // A fragment push sets `history.state` to null (§7.4.2.3.3 step
@@ -195,26 +188,22 @@ impl App {
         interactive.window_title = crate::chrome::window_title(target);
         interactive.chrome.set_url(target);
         // Resolve the scroll offset against the current (pre-step) layout, BEFORE
-        // firing popstate (below) so it reads live geometry. App-mode has no
-        // viewport-scroll application seam (unlike the content thread's `re_render`
-        // clamp/echo/`ScrollState` path), so the offset is set on the pipeline for
-        // the free `re_render` to read; the missing clamp/echo is an app-mode-wide
-        // gap (folds into the driver-unification backlog, cluster §8-D4), not a
-        // 5c one. A FRAGMENT nav resolves from the target fragment (§7.4.6.4, the
+        // firing popstate (below) so it reads live geometry.
+        // A FRAGMENT nav resolves from the target fragment (§7.4.6.4, the
         // shared engine-independent helper — One-issue-one-way with the content
         // thread); a TRAVERSAL restores the target entry's persisted scroll
         // (§7.4.6.2 step 7.4.4).
         let offset = match &step {
-            AppSameDocStep::FragmentNav(_) => crate::content::scroll::scroll_offset_for_fragment(
+            AppSameDocStep::FragmentNav(_) => scroll_offset_for_fragment(
                 &interactive.pipeline.dom,
                 interactive.pipeline.document,
                 target.fragment().unwrap_or_default(),
-                interactive.pipeline.scroll_offset,
+                interactive.pipeline.scroll_offset(),
                 interactive.pipeline.viewport.width,
             ),
             AppSameDocStep::Traversal {
                 scroll_position, ..
-            } => scroll_position.map(crate::content::scroll::scroll_offset_from_position),
+            } => scroll_position.map(scroll_offset_from_position),
         };
         // §7.4.6.2 step 7.3 + 7.4.3 (also §7.4.2.3.3 step 15): restore
         // `history.state` then fire popstate SYNCHRONOUSLY, BEFORE the scroll — a
@@ -236,9 +225,7 @@ impl App {
                 hashchange: None,
             });
         // step 7.4.4 / §7.4.2.3.3 step 16: scroll.
-        if let Some(offset) = offset {
-            interactive.pipeline.scroll_offset = offset;
-        }
+        interactive.pipeline.want_scroll(offset);
         crate::re_render(&mut interactive.pipeline);
         // HTML §7.4.6.2 step 7.4.5 queues hashchange if the fragments differ.
         // The second delivery call below queues it after the synchronous scroll.
@@ -265,8 +252,12 @@ impl App {
     /// It flows out through [`Self::traverse_to`] as
     /// [`DrainHost::apply_traversal`](elidex_navigation::DrainHost::apply_traversal)'s
     /// `shipped`, which gates the coordinator's Resolution-D **cursor-moved latch**.
-    pub(super) fn navigate_to_history_url(&mut self, url: &url::Url) -> Option<url::Url> {
-        let entry_url = self.load_url_into_pipeline(url)?;
+    pub(super) fn navigate_to_history_url(
+        &mut self,
+        url: &url::Url,
+        scroll: Option<(f64, f64)>,
+    ) -> Option<url::Url> {
+        let entry_url = self.load_url_into_pipeline(url, scroll)?;
         let interactive = self.interactive.as_mut()?;
         interactive.pipeline.runtime.set_session_history(
             interactive.nav_controller.current_index(),
@@ -287,7 +278,14 @@ impl App {
     /// which has none. The caller reads `redirected` from `interactive.pipeline`. `None`
     /// when the scheme of `url` or the answer gives the navigation no document: the old
     /// document stays (HTML §7.4.2.3.1 *finalize a cross-document navigation*, step 3).
-    fn load_url_into_pipeline(&mut self, url: &url::Url) -> Option<url::Url> {
+    ///
+    /// `scroll` is the offset that the entry has. An error document stays at the top, and
+    /// the entry keeps the offset.
+    fn load_url_into_pipeline(
+        &mut self,
+        url: &url::Url,
+        scroll: Option<(f64, f64)>,
+    ) -> Option<url::Url> {
         // Clone the process-wide manager before the `&mut self.interactive` borrow
         // so the rebuilt (legacy inline) pipeline re-installs the SAME localStorage
         // backend (F14).
@@ -299,9 +297,15 @@ impl App {
         }
         let network_handle = std::rc::Rc::clone(interactive.pipeline.navigation_source());
         let font_db = std::sync::Arc::clone(&interactive.pipeline.font_db);
-        let accepted = elidex_navigation::receive_document(url, None, &network_handle)
-            .and_then(|response| response.accept(elidex_navigation::Embedding::TopLevel))
-            .transpose()?;
+        let navigation = interactive
+            .pipeline
+            .broker_keepalive
+            .as_ref()
+            .and_then(|owner| owner.standalone_navigation(&network_handle));
+        let accepted =
+            elidex_navigation::receive_navigation(url, None, &network_handle, navigation)
+                .and_then(|response| response.accept(elidex_navigation::Embedding::TopLevel))
+                .transpose()?;
         if network_handle.retirement().retired() {
             return None;
         }
@@ -340,7 +344,7 @@ impl App {
             Ok(loaded) => crate::pipeline::build_pipeline_from_loaded_for_activation(
                 loaded,
                 input,
-                font_db,
+                &font_db,
                 cookie_jar,
                 Some(web_storage),
                 viewport,
@@ -361,7 +365,7 @@ impl App {
                 NavigableFacts::top_level(),
                 LoadFailure::from(&e),
                 url.host_str(),
-                font_db,
+                &font_db,
                 input,
                 std::sync::Arc::clone(&interactive.pipeline.registry),
                 cookie_jar,
@@ -376,6 +380,8 @@ impl App {
         new_pipeline.retry_source = retry_source;
         // The network process behind the handles of both documents.
         new_pipeline.broker_keepalive = interactive.pipeline.broker_keepalive.take();
+        let restored = scroll.filter(|_| !new_pipeline.is_error_document());
+        new_pipeline.want_scroll(restored.map(scroll_offset_from_position));
         interactive.pipeline = new_pipeline;
         interactive.pipeline.run_initial_scripts();
         interactive.window_title = crate::chrome::window_title(&entry_url);
@@ -426,7 +432,7 @@ impl App {
         // reload is `Rebuild`). Drop the borrow before the `&mut self`
         // restore/rebuild below.
         // Capture scroll-on-leave onto the entry being LEFT, BEFORE the cursor moves
-        // or a cross-document rebuild resets `pipeline.scroll_offset` (DR-4/CR-6).
+        // or a cross-document rebuild installs a document with its own offset (DR-4/CR-6).
         self.capture_scroll_on_leave();
         let (kind, current) = {
             let Some(interactive) = self.interactive.as_mut() else {
@@ -470,18 +476,15 @@ impl App {
         // document's `history.state`, although the target entry carries it: that
         // needs one navigation driver for both modes, not a second copy of
         // content-mode's seeding (`#11-app-mode-second-navigation-driver`).
-        // Read the target entry's persisted scroll BEFORE the rebuild resets
-        // `pipeline.scroll_offset`; reapply it after the commit (mirror of the
-        // content-thread `restored_scroll`, R2-F3). App-mode's scroll seam is a plain
-        // set-offset + `re_render` — no clamp/echo (the §8-D4 gap), but the offset
-        // still lands instead of the page staying at the top.
+        // Read the target entry's persisted scroll BEFORE the rebuild of the
+        // document, which gets it before its first layout (R2-F3).
         let restored_scroll = self
             .interactive
             .as_ref()
             .and_then(|i| i.nav_controller.entry(target_index))
             .and_then(|e| e.scroll_position);
         self.ask_inline_document();
-        let Some(entry_url) = self.navigate_to_history_url(target) else {
+        let Some(entry_url) = self.navigate_to_history_url(target, restored_scroll) else {
             return false;
         };
         if let Some(interactive) = self.interactive.as_mut() {
@@ -493,14 +496,6 @@ impl App {
                 entry_url,
                 interactive.pipeline.redirected,
             );
-            // An error document stays at the top, and the entry keeps the offset.
-            let restored_scroll =
-                restored_scroll.filter(|_| !interactive.pipeline.is_error_document());
-            if let Some((x, y)) = restored_scroll {
-                interactive.pipeline.scroll_offset =
-                    crate::content::scroll::scroll_offset_from_position((x, y));
-                crate::re_render(&mut interactive.pipeline);
-            }
         }
         true
     }
@@ -540,7 +535,7 @@ impl App {
                 match parsed {
                     // navigate() calls chrome.set_url() at the commit.
                     Ok(url) if nav_scheme_allowed(&url) => {
-                        self.navigate(&url, NavigationType::Push);
+                        self.navigate_to(&url);
                     }
                     Ok(_) => {}
                     Err(e) => eprintln!("Invalid URL: {e}"),
@@ -668,13 +663,13 @@ pub(super) fn handle_history_action(app: &mut App, action: &elidex_script_sessio
 /// Per the History API spec, `pushState`/`replaceState` must not change the
 /// origin. Returns `None` if the URL is cross-origin or cannot be parsed.
 /// If `url_str` is `None`, returns the current URL (no URL change).
-fn resolve_state_url(base: Option<&url::Url>, url_str: Option<&str>) -> Option<url::Url> {
+fn resolve_state_url(document_url: Option<&url::Url>, url_str: Option<&str>) -> Option<url::Url> {
     let Some(url_str) = url_str else {
-        return base.cloned();
+        return document_url.cloned();
     };
-    let resolved = resolve_nav_url(base, url_str)?;
+    let resolved = resolve_nav_url(url_str)?;
     // Same-origin check: scheme + host + port must match.
-    if let Some(current) = base {
+    if let Some(current) = document_url {
         if current.origin() != resolved.origin() {
             eprintln!(
                 "SecurityError: pushState/replaceState URL {} has different origin than {}",
@@ -695,7 +690,7 @@ fn save_current_scroll(interactive: &mut InteractiveState) {
     if interactive.pipeline.is_error_document() {
         return;
     }
-    let offset = interactive.pipeline.scroll_offset;
+    let offset = interactive.pipeline.scroll_offset();
     interactive
         .nav_controller
         .set_current_scroll((f64::from(offset.x), f64::from(offset.y)));
@@ -748,20 +743,22 @@ fn apply_state_change(
 /// rather than navigating. Allowing them would bypass security boundaries.
 pub(crate) const BLOCKED_NAV_SCHEMES: &[&str] = &["javascript", "vbscript"];
 
-/// Resolve a navigation URL string against the current page URL.
+/// Parse a navigation URL that the VM gives. The VM resolved it at the step of the call
+/// that asked for it, so there is no base here.
 ///
 /// Returns `None` if the URL cannot be parsed or has a blocked scheme
 /// (e.g. `javascript:`, `vbscript:`).
-pub(crate) fn resolve_nav_url(base: Option<&url::Url>, url_str: &str) -> Option<url::Url> {
-    parse_nav_url(base, url_str).filter(nav_scheme_allowed)
+pub(crate) fn resolve_nav_url(url_str: &str) -> Option<url::Url> {
+    url::Url::parse(url_str).ok().filter(nav_scheme_allowed)
 }
 
-/// Parse a navigation URL string against the current page URL.
-pub(crate) fn parse_nav_url(base: Option<&url::Url>, url_str: &str) -> Option<url::Url> {
-    match base {
-        Some(base_url) => base_url.join(url_str).ok(),
-        None => url::Url::parse(url_str).ok(),
-    }
+/// *Encoding-parse* the reference of a link or of a form's action in the environment of
+/// its document (HTML §4.6.5 step 4, §4.10.22.3 step 14).
+pub(crate) fn parse_nav_url(
+    environment: &elidex_ecs::UrlEnvironment,
+    reference: &str,
+) -> Option<url::Url> {
+    Some(environment.parse(reference).ok()?.into_url())
 }
 
 /// Whether the shell navigates to the scheme of `url`. Logs a refusal.

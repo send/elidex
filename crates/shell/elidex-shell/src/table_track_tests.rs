@@ -4,10 +4,7 @@
 use super::pipeline::build_paged_pipeline;
 use super::{build_pipeline_interactive, re_render, PipelineResult};
 use elidex_ecs::Entity;
-use elidex_layout::HitTestQuery;
-use elidex_plugin::{
-    EdgeSizes, InlineClientRects, LayoutBox, PageGeometry, Point, Rect, Size, Vector,
-};
+use elidex_plugin::{EdgeSizes, InlineClientRects, LayoutBox, PageGeometry, Point, Rect, Size};
 use elidex_render::{DisplayItem, DisplayList};
 
 /// Two 40px columns and 10px spacing: cells start at x 10 and 60, rows at y 10 and 50.
@@ -442,11 +439,12 @@ fn next_row_does_not_cover_a_spanning_cell() {
         [(GREEN, tall), (GREEN, b), (BLUE, d)]
     );
     for y in [12., 45., 78.] {
-        let hit = p.hit_test(&HitTestQuery {
-            point: Point::new(48., y),
-            scroll: Vector::<f32>::ZERO,
-        });
-        assert_eq!(hit.map(|h| h.entity), Some(id(&p, "a")), "at y {y}");
+        let hit = p.hit_test(Point::new(48., y));
+        assert_eq!(
+            hit.map(|h| h.target.entity()),
+            Some(id(&p, "a")),
+            "at y {y}"
+        );
     }
 }
 
@@ -472,11 +470,12 @@ fn a_cell_over_two_columns_draws_its_row_once() {
 fn a_point_in_a_cell_hits_the_cell() {
     let mut p = page(GROUPED, "#a, #d { width: 20px; height: 10px }");
     for (name, (_, cell)) in ["a", "b", "c", "d"].into_iter().zip(four_cells()) {
-        let hit = p.hit_test(&HitTestQuery {
-            point: Point::new(cell.right() - 1., cell.bottom() - 1.),
-            scroll: Vector::<f32>::ZERO,
-        });
-        assert_eq!(hit.map(|h| h.entity), Some(id(&p, name)), "#{name}");
+        let hit = p.hit_test(Point::new(cell.right() - 1., cell.bottom() - 1.));
+        assert_eq!(
+            hit.map(|h| h.target.entity()),
+            Some(id(&p, name)),
+            "#{name}"
+        );
     }
 }
 
@@ -506,6 +505,27 @@ fn a_cell_fills_its_columns_and_rows() {
     }
 }
 
+/// CSS 2 §10.6.1: the last line advances by line-height, but the inline
+/// content box ends at the font descent. Measure the fixture's actual face.
+fn trailing_space(p: &PipelineResult, name: &str) -> f32 {
+    let style = p
+        .dom
+        .world()
+        .get::<&elidex_plugin::ComputedStyle>(id(p, name))
+        .unwrap();
+    let families: Vec<_> = style.font_family.iter().map(String::as_str).collect();
+    let params = elidex_text::TextMeasureParams {
+        families: &families,
+        font_size: style.font_size,
+        weight: style.font_weight,
+        style: elidex_text::to_fontdb_style(style.font_style),
+        letter_spacing: 0.,
+        word_spacing: 0.,
+    };
+    let metrics = elidex_text::measure_text(&p.font_db, &params, "A").expect("fixture font");
+    style.line_height.resolve_px(style.font_size) - (metrics.ascent - metrics.descent)
+}
+
 /// `vertical-align` moves the box of an inline element with its text, once per layout.
 #[test]
 fn inline_box_stays_at_its_text_at_every_layout() {
@@ -524,7 +544,10 @@ fn inline_box_stays_at_its_text_at_every_layout() {
                 ),
             );
             let first = rect(&p, "s").expect("a box");
-            assert!(near(first.bottom(), rect(&p, "a").unwrap().bottom()));
+            assert!(near(
+                first.bottom() + trailing_space(&p, "s"),
+                rect(&p, "a").unwrap().bottom()
+            ));
             for _ in 0..3 {
                 assert_eq!(rect(&p, "s"), Some(first));
                 let runs = runs(&p.display_list);
@@ -639,7 +662,8 @@ fn an_element_that_begins_on_a_later_page_has_its_box_there() {
         let layout = p.dom.world().get::<&LayoutBox>(id(p, "s")).unwrap();
         (layout.content.origin.y, layout.content.size.height)
     };
-    assert_eq!(place(&p), (40., 40.));
+    let height = 40. - trailing_space(&p, "s");
+    assert_eq!(place(&p), (40., height));
     let device = PageGeometry {
         sheet: Size::new(400., 40.),
         margins: EdgeSizes::uniform(0.),
@@ -647,7 +671,7 @@ fn an_element_that_begins_on_a_later_page_has_its_box_there() {
     let sheets = p.print_sheets();
     let (printed, _) = build_paged_pipeline(&mut p.dom, &sheets, &p.font_db, device, p.engine_mode);
     assert_eq!(printed.pages.len(), 2);
-    assert_eq!(place(&p), (0., 40.));
+    assert_eq!(place(&p), (0., height));
 }
 
 /// A block that is split deeper, or text directly in the columns: no rectangle moves to

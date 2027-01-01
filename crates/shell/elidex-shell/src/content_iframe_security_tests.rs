@@ -456,6 +456,7 @@ fn oop_iframe_flags_installed_before_initial_scripts() {
             credentialless: false,
             referrer: None,
             about_base_url: None,
+            csp_list: None,
             top_level_creation_url: None,
             srcdoc_referrer_source: None,
         },
@@ -495,6 +496,7 @@ fn oop_sandboxed_iframe_initial_script_observes_opaque_origin() {
             credentialless: false,
             referrer: None,
             about_base_url: None,
+            csp_list: None,
             top_level_creation_url: None,
             srcdoc_referrer_source: None,
         },
@@ -539,6 +541,7 @@ fn document_cookie_throws_in_a_sandboxed_frame_with_an_opaque_origin() {
             credentialless: false,
             referrer: None,
             about_base_url: None,
+            csp_list: None,
             top_level_creation_url: None,
             srcdoc_referrer_source: None,
         },
@@ -573,6 +576,7 @@ fn oop_unsandboxed_iframe_initial_script_observes_tuple_origin() {
             credentialless: false,
             referrer: None,
             about_base_url: None,
+            csp_list: None,
             top_level_creation_url: None,
             srcdoc_referrer_source: None,
         },
@@ -622,6 +626,7 @@ fn oop_cross_origin_iframe_initial_script_observes_parent_origin_referrer() {
             // R3-F1), not the full parent URL.
             referrer: Some(url::Url::parse("https://parent.example/").unwrap()),
             about_base_url: None,
+            csp_list: None,
             top_level_creation_url: None,
             srcdoc_referrer_source: None,
         },
@@ -721,7 +726,7 @@ fn hidden_parent_updates_child_visibility_and_suppresses_animation() {
             crate::ipc::BrowserToContent::VisibilityChanged { visible },
             &mut state,
         );
-        super::iframe::advance_document_animation_frames(&mut state, std::time::Instant::now());
+        super::iframe::run_document_frames(&mut state, std::time::Instant::now());
         let child = &in_process_entry(&state).pipeline;
         assert_eq!(child.is_visible(), visible);
         assert_eq!(probe_attr(child, "x", "visibility-event"), None);

@@ -23,11 +23,13 @@ pub mod traversal_queue;
 
 pub use document_scheme::{document_scheme, DocumentScheme};
 pub use loader::{
-    prepare_inline_scripts, publish_document, receive_document, AcceptedResponse, DocumentResponse,
-    Embedding, FramingCheck, LoadError, LoadedDocument, ResolvedScript,
+    prepare_inline_scripts, publish_document, receive_document, receive_navigation,
+    AcceptedResponse, AsyncScriptFetch, DocumentResponse, Embedding, FramingCheck, LoadError,
+    LoadedDocument,
 };
 pub use navigation::{
-    classify_navigation, HistoryEntry, NavClass, NavigationController, TraversalKind,
+    classify_navigation, history_handling, script_history_handling, HistoryEntry, NavClass,
+    NavigationController, TraversalKind,
 };
 pub use resource::{ImageSource, StyleSource};
 pub use traversal_queue::{

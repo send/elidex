@@ -14,7 +14,7 @@ use super::super::fragmentation;
 use super::super::is_block_level;
 use super::super::margin::{collapse_margins, resolve_margin};
 use super::helpers::{flush_inline_run, layout_float};
-use super::{make_block_break_token, StackResult};
+use super::{make_block_break_token, FlowPiece, FlowPieces, StackResult};
 use crate::BlockContinuation;
 
 /// What a child of a block container is to [`stack_block_children`].
@@ -127,11 +127,7 @@ pub fn stack_block_children(
         .float_ctx
         .filter(|_| !is_bfc)
         .unwrap_or_else(|| FloatFrame::new(&local_ctx));
-    let mut inline_run: Vec<Entity> = Vec::new();
-    // Array index of the first child in the current inline run.
-    // Used for break token child_index when an inline run is fragmented.
     let mut column_runs = elidex_ecs::ColumnFlowSlice::default();
-    let mut inline_run_start_idx: Option<usize> = None;
     let mut static_positions: HashMap<Entity, Point> = HashMap::new();
     let mut first_baseline: Option<f32> = None;
 
@@ -198,85 +194,76 @@ pub fn stack_block_children(
     // Track whether we've seen any block children (for break candidate recording).
     let mut seen_block_child = false;
 
-    for (idx, &child) in children.iter().enumerate() {
-        // Skip children before the resume point.
-        if idx < start_index {
-            continue;
-        }
-        let child_style = crate::try_get_style(dom, child);
-        let kind = flow_child(child_style.as_ref());
-
-        // Skip display: none entirely.
-        if kind == FlowChild::Hidden {
-            continue;
-        }
-
-        // CSS 2.1 §9.3.1/§9.6: absolutely positioned elements are removed from flow.
-        // Record static position before skipping (CSS 2.1 §10.3.7 / §10.6.4).
-        if kind == FlowChild::OutOfFlow {
-            static_positions.insert(child, input.offset + wm.block_vector(cursor_block));
-            continue;
-        }
-
-        if !kind.ends_inline_run() {
-            // Text node or inline element — collect for anonymous block box.
-            if inline_run.is_empty() {
-                inline_run_start_idx = Some(idx);
+    let mut line = crate::inline::IndentLine::before_run(
+        dom,
+        parent_entity,
+        &parent_style,
+        &children[..start_index.min(children.len())],
+        input.basis.inline(),
+    );
+    let mut pieces = FlowPieces::from(start_index);
+    while let Some(piece) = pieces.next(dom, children) {
+        let (idx, child, is_float) = match piece {
+            // CSS 2.1 §9.3.1/§9.6: absolutely positioned elements are removed from flow.
+            // Record static position before skipping (CSS 2.1 §10.3.7 / §10.6.4).
+            FlowPiece::OutOfFlow(child) => {
+                static_positions.insert(child, input.offset + wm.block_vector(cursor_block));
+                continue;
             }
-            inline_run.push(child);
-            continue;
-        }
-
-        // Flush any pending inline run before this block child (CSS 2.1 §9.2.1.1).
-        if !inline_run.is_empty() {
-            let progress = resume_run
-                .filter(|(first, _)| Some(first) == inline_run.first())
-                .map(|(_, p)| p.clone());
-            let run_result = flush_inline_run(
-                dom,
-                &inline_run,
-                parent_entity,
-                input,
-                known_block,
-                wm,
-                cursor_block,
-                &env,
-                &mut static_positions,
-                progress,
-                &mut column_runs,
-            );
-            if first_baseline.is_none() {
-                first_baseline = run_result.first_baseline.map(|bl| cursor_block + bl);
-            }
-            cursor_block += run_result.block_extent;
-            content_end = content_end.map(|end| end.max(cursor_block));
-            resumes_at_break &= !run_result.has_lines;
-            // Anonymous block box has zero margins.
-            if first_child_margin_block_start.is_none() {
-                first_child_margin_block_start = Some(0.0);
-            }
-            prev_margin_block_end = Some(0.0);
-            last_child_margin_block_end = Some(0.0);
-            // Handle inline fragmentation break.
-            if let Some(progress) = run_result.continuation {
-                result_break_token = Some(make_block_break_token(
+            // An anonymous block box (CSS 2.1 §9.2.1.1).
+            FlowPiece::Run(run) => {
+                let progress = resume_run
+                    .filter(|(first, _)| *first == run.members[0])
+                    .map(|(_, p)| p.clone());
+                let run_result = flush_inline_run(
+                    dom,
+                    run.members,
                     parent_entity,
-                    cursor_block.max(0.0),
-                    inline_run_start_idx.unwrap_or(idx),
-                    BlockContinuation::LocalRun {
-                        first: inline_run[0],
-                        progress,
-                    },
-                ));
-                inline_run.clear();
-                inline_run_start_idx = None;
-                break;
+                    input,
+                    floats,
+                    known_block,
+                    wm,
+                    cursor_block,
+                    &env,
+                    &mut static_positions,
+                    progress,
+                    &mut column_runs,
+                    &mut line,
+                );
+                if first_baseline.is_none() {
+                    first_baseline = run_result.first_baseline.map(|bl| cursor_block + bl);
+                }
+                cursor_block += run_result.block_extent;
+                content_end = content_end.map(|end| end.max(cursor_block));
+                resumes_at_break &= !run_result.has_lines;
+                // Anonymous block box has zero margins.
+                if first_child_margin_block_start.is_none() {
+                    first_child_margin_block_start = Some(0.0);
+                }
+                prev_margin_block_end = Some(0.0);
+                last_child_margin_block_end = Some(0.0);
+                // Handle inline fragmentation break.
+                if let Some(progress) = run_result.continuation {
+                    result_break_token = Some(make_block_break_token(
+                        parent_entity,
+                        cursor_block.max(0.0),
+                        run.first_index,
+                        BlockContinuation::LocalRun {
+                            first: run.members[0],
+                            progress,
+                        },
+                    ));
+                    break;
+                }
+                continue;
             }
-            inline_run.clear();
-            inline_run_start_idx = None;
-        }
-
-        let child_style = child_style.unwrap();
+            FlowPiece::Float(idx, child) => (idx, child, true),
+            FlowPiece::InFlow(idx, child) => {
+                line = crate::inline::IndentLine::AfterForcedBreak;
+                (idx, child, false)
+            }
+        };
+        let child_style = crate::get_style(dom, child);
         let child_float = child_style.float;
         let child_clear = child_style.clear;
 
@@ -321,7 +308,7 @@ pub fn stack_block_children(
         // --- Floated children: out of normal flow (CSS 2.1 §9.5) ---
         // TODO(G9): Float fragmentation — push float to next fragmentainer if it
         // overflows. Requires fragmentainer-aware float placement (CSS Frag §4.1).
-        if kind == FlowChild::Float {
+        if is_float {
             layout_float(
                 dom,
                 child,
@@ -379,7 +366,11 @@ pub fn stack_block_children(
         // --- Fragmentation: check monolithic overflow before layout ---
         if let Some(frag) = frag_ctx {
             let child_has_intrinsic = crate::get_intrinsic_size(dom, child).is_some();
-            if fragmentation::is_monolithic(&child_style, child_has_intrinsic) {
+            if fragmentation::is_monolithic(
+                &child_style,
+                child_has_intrinsic,
+                crate::helpers::transformable_box(dom, child, &child_style),
+            ) {
                 let consumed = cursor_block.max(0.0);
                 // CSS Frag §4: if prior content exists and no remaining space,
                 // defer monolithic child to next fragmentainer.
@@ -415,7 +406,8 @@ pub fn stack_block_children(
             crate::block::size_child_of_measured_cell(dom, child, &child_style, &mut child_input);
         }
         // Resolve both physical axes together before handing the box to its formatter.
-        if let Some(natural) = crate::helpers::replaced_size(dom, child, None) {
+        let natural = crate::helpers::sizing_natural_size(dom, child, &child_style, None);
+        if let Some(natural) = natural {
             let padding = crate::resolve_padding(&child_style, inline_containing);
             let border = crate::sanitize_border(&child_style);
             let used = crate::block::used_replaced_size(
@@ -586,47 +578,6 @@ pub fn stack_block_children(
 
         prev_break_after = Some(child_style.break_after);
         seen_block_child = true;
-    }
-
-    // Flush trailing inline run (CSS 2.1 §9.2.1.1) — only if no break was produced.
-    if result_break_token.is_none() && !inline_run.is_empty() {
-        let progress = resume_run
-            .filter(|(first, _)| Some(first) == inline_run.first())
-            .map(|(_, p)| p.clone());
-        let run_result = flush_inline_run(
-            dom,
-            &inline_run,
-            parent_entity,
-            input,
-            known_block,
-            wm,
-            cursor_block,
-            &env,
-            &mut static_positions,
-            progress,
-            &mut column_runs,
-        );
-        if first_baseline.is_none() {
-            first_baseline = run_result.first_baseline.map(|bl| cursor_block + bl);
-        }
-        cursor_block += run_result.block_extent;
-        content_end = content_end.map(|end| end.max(cursor_block));
-        if first_child_margin_block_start.is_none() {
-            first_child_margin_block_start = Some(0.0);
-        }
-        last_child_margin_block_end = Some(0.0);
-        // Handle inline fragmentation break from trailing run.
-        if let Some(progress) = run_result.continuation {
-            result_break_token = Some(make_block_break_token(
-                parent_entity,
-                cursor_block.max(0.0),
-                inline_run_start_idx.unwrap_or(children.len()),
-                BlockContinuation::LocalRun {
-                    first: inline_run[0],
-                    progress,
-                },
-            ));
-        }
     }
 
     // CSS Fragmentation L3 §5.2: margins not collapsed at fragment end.

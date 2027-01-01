@@ -24,7 +24,6 @@ fn blocks(count: usize) -> String {
 
 struct Page {
     state: ContentState,
-    last_frame: Instant,
     // Keeps the channel open.
     browser: crate::content::test_support::Browser,
 }
@@ -33,11 +32,7 @@ impl Page {
     fn new(body: &str) -> Self {
         let html = format!("{STYLE}<body>{body}");
         let (state, browser) = build_test_content_state_with_url(&html, base());
-        let mut page = Self {
-            state,
-            last_frame: Instant::now(),
-            browser,
-        };
+        let mut page = Self { state, browser };
         for _ in 0..5 {
             page.turn();
         }
@@ -45,7 +40,7 @@ impl Page {
     }
 
     fn turn(&mut self) {
-        let turn = pump_turn_within(&mut self.state, &mut self.last_frame, Duration::ZERO);
+        let turn = pump_turn_within(&mut self.state, Duration::ZERO);
         assert!(turn.is_continue());
         while self.browser.try_recv().is_ok() {}
     }

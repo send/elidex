@@ -1,0 +1,17 @@
+[package]
+name = "elidex-api-xhr"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[dependencies]
+encoding_rs.workspace = true
+url.workspace = true
+elidex-plugin.workspace = true
+elidex-api-fetch.workspace = true
+
+[lints]
+workspace = true

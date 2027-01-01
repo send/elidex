@@ -1,7 +1,7 @@
 # render-constructs allowlist (BX-0). Plan: docs/plans/2026-12-render-constructs-bx0-census-ratchet.md, 4.1.
 # Checker: .claude/tools/render_constructs_ratchet.py. Columns, TAB-separated: section id kind path normalised_text.
 #   section: produce (the five rendering paths' tree writes, creators, marker and content writes; under crates/layout also writes of a computed style) | read (production reads of a marker type)
-#   id: W1-W3, W12-W15, E1, E4-E5, S1 (producers) and K1-K8 and P1 (compensating readers); the three producer-side reads carry their producer's ID.
+#   id: W1-W3, W12-W15, E1, E4-E5, S1 (producers) and K1-K8 and P1-P2 (compensating readers); the three producer-side reads carry their producer's ID.
 # Edited by hand only to delete rows. A deletion lands in the commit that deletes or rewrites the line. BX-3 and BX-4 empty the
 # file and BX-5 deletes it. A moved line is a path edit of its row, text and ID unchanged. There is no command that adds a row.
 produce	W1	write	crates/layout/elidex-layout-table/src/fixup.rs	let inserted = dom.insert_children_before(wrapper, &members, reference);
@@ -29,9 +29,10 @@ read	K4	read	crates/core/elidex-ecs/src/dom/text_data.rs	if self.world.get::<&cr
 read	K5	read	crates/css/elidex-style/src/walk.rs	dom.world().get::<&PseudoElementMarker>(entity).is_ok()
 read	K6	read	crates/core/elidex-render/src/builder/inline.rs	if dom.world().get::<&PseudoElementMarker>(entity).is_ok() {
 read	K6	read	crates/layout/elidex-layout-block/src/table_parts.rs	let generated = dom.world().get::<&PseudoElementMarker>(child).is_ok();
-read	K6	read	crates/layout/elidex-layout-block/src/inline/collect.rs	} else if dom.world().get::<&PseudoElementMarker>(child).is_ok() {
+read	K6	read	crates/core/elidex-ecs/src/column.rs	} else if dom.world().get::<&PseudoElementMarker>(child).is_ok() {
 read	K7	read	crates/core/elidex-ecs/src/dom/slot/evidence.rs	self.world.get::<&crate::PseudoElementMarker>(node).is_ok()
-read	K8	read	crates/dom/elidex-form/src/select/mod.rs	.get::<&elidex_ecs::PseudoElementMarker>(node)
+read	K8	read	crates/dom/elidex-form-core/src/option_text.rs	.get::<&elidex_ecs::PseudoElementMarker>(node)
 read	E1	read	crates/layout/elidex-layout-table/src/fixup.rs	dom.world().get::<&AnonymousTableMarker>(node).is_ok()
 read	E5	read	crates/css/elidex-style/src/generated_content.rs	if dom.world().get::<&PseudoElementMarker>(entity).is_ok() {
 read	P1	read	crates/layout/elidex-layout-block/src/positioned/mod.rs	if let Ok(marker) = dom.world().get::<&PseudoElementMarker>(child) {
+read	P2	read	crates/layout/elidex-layout/src/hit_test.rs	if dom.world().satisfies::<&PseudoElementMarker>(node) {

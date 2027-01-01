@@ -935,21 +935,30 @@ impl VmInner {
                     }
                 }
 
-                // ── Private (Step 9 stubs) ──────────────────────────
-                Op::GetPrivate | Op::SetPrivate | Op::PrivateIn => {
-                    self.read_u32_op();
-                    // Simplified: leave as-is or push undefined.
-                    if op == Op::GetPrivate {
-                        self.pop()?;
-                        self.stack.push(JsValue::Undefined);
-                    } else if op == Op::SetPrivate {
-                        // [obj val -- val]
-                        let val = self.pop()?;
-                        self.pop()?;
-                        self.stack.push(val);
-                    } else {
-                        self.pop()?;
-                        self.stack.push(JsValue::Boolean(false));
+                // ── Private elements (`private_elements.rs`) ──────────
+                Op::GetPrivate => {
+                    if let Err(e) = self.op_private_get() {
+                        self.throw_error(e, entry_frame_depth)?;
+                    }
+                }
+                Op::SetPrivate => {
+                    if let Err(e) = self.op_private_set() {
+                        self.throw_error(e, entry_frame_depth)?;
+                    }
+                }
+                Op::PrivateIn
+                | Op::NewPrivateName
+                | Op::DefinePrivateField
+                | Op::GetPrivateRef
+                | Op::IncPrivate
+                | Op::DecPrivate
+                | Op::SetInstanceBrand
+                | Op::AddPrivateBrand
+                | Op::CheckPrivateBrand
+                | Op::CheckPrivateBrandRef
+                | Op::SetPrivateAccessor => {
+                    if let Err(e) = self.op_private(op, func_id) {
+                        self.throw_error(e, entry_frame_depth)?;
                     }
                 }
                 Op::GetSuperProp | Op::SetSuperProp | Op::GetSuperElem => {
@@ -990,16 +999,17 @@ impl VmInner {
                 Op::NewTarget => {
                     self.op_new_target();
                 }
-                Op::ImportMeta => {
-                    self.stack.push(JsValue::Undefined);
-                }
+                // Body in `module/import_meta.rs`.
+                Op::ImportMeta => self.op_import_meta(entry_frame_depth)?,
                 Op::DynamicImport => {
-                    self.pop()?;
-                    self.stack.push(JsValue::Undefined);
+                    super::dynamic_import::evaluate_import_call(self);
                 }
-                Op::GetModuleVar => {
-                    self.read_u16_op();
-                    self.stack.push(JsValue::Undefined);
+                // Bodies in `module/environment.rs`.
+                Op::GetModuleVar => self.op_get_module_var(entry_frame_depth)?,
+                Op::SetModuleVar => self.op_set_module_var(entry_frame_depth)?,
+                Op::InitModuleVar => self.op_init_module_var()?,
+                Op::IncModuleVar | Op::DecModuleVar => {
+                    self.op_update_module_var(op == Op::IncModuleVar, entry_frame_depth)?;
                 }
                 Op::Wide => {
                     return Err(VmError::internal("Wide prefix not yet supported"));

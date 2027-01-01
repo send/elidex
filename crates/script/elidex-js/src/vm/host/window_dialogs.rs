@@ -20,7 +20,7 @@
 use std::time::Instant;
 
 use elidex_script_session::{
-    resolve_window_open, NamedFrameNavigation, NavigationRequest, NavigationType, OpenTabRequest,
+    resolve_window_open, NamedFrameNavigation, NavigationType, OpenTabRequest,
     WindowOpenDisposition, WindowOpenIntent,
 };
 
@@ -206,11 +206,9 @@ pub(super) fn native_window_open(
     let url_record = if url_input.is_empty() {
         None
     } else {
-        Some(super::location::resolve_url_or_syntax_error(
-            ctx,
-            &url_input,
-            "execute 'open' on 'Window'",
-        )?)
+        let context = "execute 'open' on 'Window'";
+        let url = super::location::resolve_url_or_syntax_error(ctx, &url_input, context)?;
+        Some(url.into_url())
     };
 
     // The target dispatch + sandbox gates (HTML §7.3.1.7 / §7.4.2.4) and the
@@ -244,10 +242,9 @@ pub(super) fn native_window_open(
         // `location.assign` (push, not replace).
         WindowOpenDisposition::SelfNavigate | WindowOpenDisposition::TopNavigate => {
             if let Some(record) = url_record {
-                ctx.vm.navigation.enqueue_navigation(NavigationRequest {
-                    url: record.to_string(),
-                    nav_type: NavigationType::Push,
-                });
+                ctx.vm
+                    .navigation
+                    .enqueue_navigation(&record, NavigationType::Push);
             }
         }
         // A named target rides the shared ordered queue with the call-time

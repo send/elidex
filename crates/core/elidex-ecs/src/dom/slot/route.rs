@@ -83,7 +83,7 @@ impl EcsDom {
             let parent = if self.is_shadow_root(current) {
                 Ok(None)
             } else {
-                self.read_rel(current, |relation| Some(relation.parent))
+                self.read_rel(current, |relation| Some(relation.parent()))
                     .ok_or(StructuralStop::MissingRelation(current))
             };
             path.insert(current, parent.ok().flatten());
@@ -247,7 +247,10 @@ mod tests {
         });
         for (node, parent) in [(a, b), (b, a), (tail, b)] {
             dom.edit_slot_topology_fixture(node, |world| {
-                world.get::<&mut TreeRelation>(node).unwrap().parent = Some(parent);
+                world
+                    .get::<&mut TreeRelation>(node)
+                    .unwrap()
+                    .set_fixture_parent(Some(parent));
             });
         }
         for (node, entry) in [(tail, b), (a, a), (b, b)] {
@@ -258,7 +261,10 @@ mod tests {
             );
         }
         dom.edit_slot_topology_fixture(a, |world| {
-            world.get::<&mut TreeRelation>(a).unwrap().parent = None;
+            world
+                .get::<&mut TreeRelation>(a)
+                .unwrap()
+                .set_fixture_parent(None);
         });
         for node in [a, b, tail] {
             dom.prepare_slot_route(node);

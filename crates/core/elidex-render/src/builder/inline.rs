@@ -1,5 +1,7 @@
 //! Inline run collection and emission.
 
+use std::ops::Range;
+
 use elidex_ecs::{EcsDom, Entity, InlineFlow, PseudoElementMarker, TextContent};
 use elidex_layout_block::positioned::ColumnPart;
 use elidex_plugin::transform_math::Perspective;
@@ -16,7 +18,7 @@ use super::inline_flow::{emit_inline_flow, fragment_matches_page};
 use super::text::shape_segment;
 use super::{
     bidi_visual_order, collapse_segments, compute_text_align_offset, find_nearest_layout_box,
-    place_glyphs_vertical, resolve_text_align, PaintContext, DECORATION_THICKNESS_DIVISOR,
+    place_glyphs_vertical, PaintContext, DECORATION_THICKNESS_DIVISOR,
     LINE_THROUGH_POSITION_FACTOR, OVERLINE_POSITION_FACTOR, UNDERLINE_POSITION_FACTOR,
 };
 use elidex_text::ShapeAxis;
@@ -79,13 +81,47 @@ pub(crate) struct InlineRunContext<'a> {
 /// Maximum recursion depth for inline text collection.
 const MAX_INLINE_DEPTH: u32 = 100;
 
-/// Collect styled text segments from an inline run and render them.
+/// Paint the inline runs of `parent` between two block-level children that are not positioned.
+/// A positioned one can be between two runs. `members` are those of all the runs, after the
+/// hidden child if they begin with one; `runs` are their places in it, each from its key.
 ///
-/// An inline run is a sequence of non-block children (text nodes and
-/// inline elements). Each text segment preserves its element's style
-/// (color, font, etc.), allowing `<span style="color:red">` to render
-/// in the correct color.
-pub(crate) fn emit_inline_run(
+/// A run with a flow is painted from it, and it does so too if the flow has nothing on this
+/// page. A run without one but with text goes to the legacy route, which puts everything on
+/// one line, so all of them go together, those with a flow too. But if `members` begin with a
+/// flow, a run without one is not painted (`#11-block-in-inline-anonymous-block-split`).
+pub(crate) fn emit_inline_runs(
+    ctx: &mut PaintContext,
+    parent: Entity,
+    members: &[Entity],
+    runs: &[Range<usize>],
+    depth: usize,
+    child_perspective: &Perspective,
+    in_transform: bool,
+) {
+    let dom = ctx.dom;
+    let has_flow = |run: &Range<usize>| dom.world().satisfies::<&InlineFlow>(members[run.start]);
+    let has_text = |run: &Range<usize>| {
+        let style = dom.world().get::<&ComputedStyle>(parent);
+        style.is_ok_and(|style| {
+            let (_, text) = legacy_text(dom, parent, &members[run.clone()], &style);
+            !text.is_empty()
+        })
+    };
+    let begins_with_flow = runs[0].start == 0 && has_flow(&runs[0]);
+    if !begins_with_flow
+        && (!runs.iter().any(has_flow) || runs.iter().any(|run| !has_flow(run) && has_text(run)))
+    {
+        emit_legacy_run(ctx, parent, members);
+        return;
+    }
+    for run in runs {
+        let run = &members[run.clone()];
+        emit_persisted_run(ctx, parent, run, depth, child_perspective, in_transform);
+    }
+}
+
+/// Paint a run from its flow, if it has one.
+pub(super) fn emit_persisted_run(
     ctx: &mut PaintContext,
     parent: Entity,
     run: &[Entity],
@@ -93,8 +129,8 @@ pub(crate) fn emit_inline_run(
     child_perspective: &Perspective,
     in_transform: bool,
 ) {
-    // Converged path: if layout persisted an `InlineFlow` on this run's start
-    // entity (`run[0]`, the same key both passes derive), consume its collapsed +
+    // Converged path: if layout persisted an `InlineFlow` on this run's key
+    // (`run[0]`, a member that is painted with the run), consume its collapsed +
     // positioned members instead of re-collecting/re-collapsing/re-measuring the
     // DOM. The generation check reads each fragment's OWN `generation`; off the
     // paged path (`expected_generation == None`) it is a no-op and presence alone
@@ -142,10 +178,13 @@ pub(crate) fn emit_inline_run(
                 child_perspective,
                 in_transform,
             );
-            return;
         }
     }
+}
 
+fn emit_legacy_run(ctx: &mut PaintContext, parent: Entity, run: &[Entity]) {
+    #[cfg(test)]
+    LEGACY_CALLS.set(LEGACY_CALLS.get() + 1);
     let fonts = ctx.output.font_db;
     // Legacy path: needs the full parent style for collect/collapse/measure.
     let parent_style = match ctx.dom.world().get::<&ComputedStyle>(parent) {
@@ -156,13 +195,7 @@ pub(crate) fn emit_inline_run(
         return;
     };
 
-    let segments = collect_styled_inline_text(ctx.dom, parent, run, &parent_style, 0);
-    if segments.is_empty() {
-        return;
-    }
-
-    // Check if all segments are whitespace-only after cross-segment collapsing.
-    let collapsed = collapse_segments(&segments, parent_style.white_space);
+    let (segments, collapsed) = legacy_text(ctx.dom, parent, run, &parent_style);
     if collapsed.is_empty() {
         return;
     }
@@ -187,6 +220,18 @@ pub(crate) fn emit_inline_run(
         parent_style: &parent_style,
     };
     emit_styled_segments(&run_ctx, fonts, ctx.dl);
+}
+
+/// The text of a run for the legacy route, and what it paints of it after collapsing.
+fn legacy_text(
+    dom: &EcsDom,
+    parent: Entity,
+    run: &[Entity],
+    parent_style: &ComputedStyle,
+) -> (Vec<StyledTextSegment>, Vec<(String, usize)>) {
+    let segments = collect_styled_inline_text(dom, parent, run, parent_style, 0);
+    let collapsed = collapse_segments(&segments, parent_style.white_space);
+    (segments, collapsed)
 }
 
 /// Recursively collect styled text segments from inline entities.
@@ -639,7 +684,7 @@ fn compute_vertical_text_align_offset(
 ) -> f32 {
     // Resolve start/end using the same direction logic as horizontal.
     // In vertical modes, Left maps to top-aligned, Right to bottom-aligned.
-    let resolved = resolve_text_align(align, direction);
+    let resolved = align.resolve_direction(direction);
     match resolved {
         TextAlign::Left | TextAlign::Start => 0.0,
         _ => {
@@ -886,6 +931,11 @@ impl InlineGroups {
             emit(DisplayItem::PopOpacity);
         }
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(super) static LEGACY_CALLS: std::cell::Cell<usize> = const {std::cell::Cell::new(0)};
 }
 
 #[cfg(test)]

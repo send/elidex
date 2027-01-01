@@ -252,6 +252,7 @@ fn check_grouping_repaint(link: bool) {
             .insert_one(
                 owner,
                 elidex_ecs::LinkStylesheet {
+                    origin_clean: true,
                     source: css.into(),
                     href: "https://example.com/a.css".into(),
                     version: 1,
@@ -294,7 +295,6 @@ fn check_grouping_repaint(link: bool) {
         &mut state,
     );
     check(&mut state.pipeline, true, CssColor::BLUE);
-    let mut last_frame = std::time::Instant::now();
     for (edit, expected, color) in [
         ("rule.media.mediaText='print'", false, CssColor::RED),
         ("rule.media='screen'", true, CssColor::BLUE),
@@ -311,7 +311,7 @@ fn check_grouping_repaint(link: bool) {
             &format!("setTimeout(()=>{{{edit}}},0)"),
         );
         for _ in 0..10 {
-            assert!(super::event_loop::pump_turn(&mut state, &mut last_frame).is_continue());
+            assert!(super::event_loop::pump_turn(&mut state).is_continue());
             if state.pipeline.runtime.next_timer_deadline().is_none() {
                 break;
             }
@@ -802,4 +802,47 @@ fn a_new_frame_reads_the_parents_geometry() {
         ip.pipeline.runtime.eval_string(GEOMETRY),
         "10,20,900,700,2560"
     );
+}
+
+#[test]
+fn child_owner_and_inner_query_use_the_childs_resolution() {
+    use elidex_plugin::{ComputedStyle, CssColor};
+
+    let (mut state, _browser) = build_test_content_state("<body></body>", "");
+    let result = state.pipeline.eval_script(
+        r#"var f = document.createElement('iframe');
+        f.srcdoc = '<style>p{background-color:red} @media (resolution:1dppx){#inner1{background-color:blue}} @media (resolution:2dppx){#inner2{background-color:blue}}</style>' +
+          '<style media="(resolution:1dppx)">#owner1{background-color:blue}</style>' +
+          '<style media="(resolution:2dppx)">#owner2{background-color:blue}</style>' +
+          '<p id=inner1>A</p><p id=owner1>B</p><p id=inner2>C</p><p id=owner2>D</p>';
+        document.body.appendChild(f);"#,
+    );
+    assert!(result.outcome.is_ok(), "{:?}", result.error);
+    let f = iframe_entity(&state);
+    assert!(iframe::rescan_iframes_by_diff(&mut state));
+    for (seq, dppx) in [(1, 1.), (2, 2.)] {
+        super::message_dispatch::handle_message_public(
+            geometry_message(WindowGeometry::default(), dppx, seq),
+            &mut state,
+        );
+        assert_eq!(state.pipeline.device_facts.dppx, dppx);
+        let entry = state.iframes.get_mut(f).unwrap();
+        let iframe::IframeHandle::InProcess(ip) = &mut entry.handle else {
+            panic!("srcdoc must load in process");
+        };
+        let child = &mut ip.pipeline;
+        crate::re_render(child);
+        for (scale, ids) in [(1., ["inner1", "owner1"]), (2., ["inner2", "owner2"])] {
+            let expected = if child.device_facts.dppx == scale {
+                CssColor::BLUE
+            } else {
+                CssColor::RED
+            };
+            for id in ids {
+                let node = child.dom.find_by_id(child.document, id).unwrap();
+                let style = child.dom.world().get::<&ComputedStyle>(node).unwrap();
+                assert_eq!(style.background_color, expected, "{seq}: {id}");
+            }
+        }
+    }
 }

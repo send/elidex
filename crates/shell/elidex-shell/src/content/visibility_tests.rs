@@ -1,5 +1,6 @@
 //! HTML §6.2 visibility initialization, live updates, and history/iframe lifetimes.
 
+use super::frame_clock::test_clock::TestClock;
 use super::iframe;
 use super::navigation::{handle_navigate, HistoryCursorOp};
 use super::test_support::{
@@ -131,7 +132,7 @@ fn production_oop_child_advances_two_frames_after_synthetic_parent_grants() {
         }
     }
     assert_eq!(collect(&state), ["start:visible"]);
-    state.iframes.destroy_all();
+    state.iframes.destroy_all(&mut state.pipeline.dom);
 }
 
 fn eval(p: &mut crate::PipelineResult, js: &str) {
@@ -140,16 +141,22 @@ fn eval(p: &mut crate::PipelineResult, js: &str) {
 }
 
 #[test]
-fn frame_admission_requires_current_connection_generation_and_system_opportunity() {
+fn frame_admission_requires_current_connection_and_generation() {
     use iframe::{BrowserToIframe, IframeHandle, IframeToBrowser};
     let (mut state, _browser) = build_test_content_state_with_url("<iframe></iframe>", base());
     let entity = iframe_entity(&state);
-    let mut entry = state.iframes.remove(entity).unwrap();
+    let mut entry = state
+        .iframes
+        .remove(entity, &mut state.pipeline.dom)
+        .unwrap();
     let generation = crate::DocumentGeneration::fresh();
     let (parent, child) = crate::ipc::channel_pair();
     entry.handle = IframeHandle::OutOfProcess(iframe::OutOfProcessIframe {
         generation,
         needs_animation_frame: false,
+        frame_requested: None,
+        admitted: false,
+        sent_viewport: elidex_plugin::Size::ZERO,
         channel: parent,
         thread: None,
     });
@@ -179,9 +186,6 @@ fn frame_admission_requires_current_connection_generation_and_system_opportunity
         }
     };
     assert!(admit(&mut state, generation));
-    state.system_visible = false;
-    assert!(!admit(&mut state, generation));
-    state.system_visible = true;
     assert!(!admit(&mut state, crate::DocumentGeneration::fresh()));
     let parent = state.pipeline.dom.get_parent(entity).unwrap();
     assert!(state.pipeline.dom.remove_child(parent, entity));
@@ -194,12 +198,18 @@ fn pump_advances_deadline_for_successive_oop_only_frames() {
     use iframe::{BrowserToIframe, IframeHandle, IframeToBrowser};
     let (mut state, _browser) = build_test_content_state_with_url("<iframe></iframe>", base());
     let entity = iframe_entity(&state);
-    let mut entry = state.iframes.remove(entity).unwrap();
+    let mut entry = state
+        .iframes
+        .remove(entity, &mut state.pipeline.dom)
+        .unwrap();
     let generation = crate::DocumentGeneration::fresh();
     let (parent, child) = crate::ipc::channel_pair();
     entry.handle = IframeHandle::OutOfProcess(iframe::OutOfProcessIframe {
         generation,
         needs_animation_frame: true,
+        frame_requested: None,
+        admitted: false,
+        sent_viewport: elidex_plugin::Size::ZERO,
         channel: parent,
         thread: None,
     });
@@ -211,17 +221,17 @@ fn pump_advances_deadline_for_successive_oop_only_frames() {
         Ok(BrowserToIframe::Activate { .. })
     ));
     state.page_changed();
+    let clock = TestClock::start();
     for _ in 0..2 {
-        let mut last = Instant::now().checked_sub(FRAME_INTERVAL * 3).unwrap();
+        clock.advance(FRAME_INTERVAL * 3);
         child
             .send(IframeToBrowser::RequestFrame(generation))
             .unwrap();
-        let before = Instant::now();
-        assert!(super::event_loop::pump_turn(&mut state, &mut last).is_continue());
+        assert!(super::event_loop::pump_turn(&mut state).is_continue());
         assert!(std::iter::from_fn(|| child.try_recv().ok())
             .any(|msg| matches!(msg, BrowserToIframe::FrameAdmission { admitted: true, .. })));
         assert_eq!(
-            super::event_loop::idle_wait_timeout(&mut state, last, last.max(before)),
+            super::event_loop::idle_wait_timeout(&mut state, Instant::now()),
             FRAME_INTERVAL
         );
     }
@@ -295,6 +305,7 @@ fn oop_activation_orders_first_eval_before_later_addressed_visibility() {
         credentialless: false,
         referrer: None,
         about_base_url: None,
+        csp_list: None,
         top_level_creation_url: None,
         srcdoc_referrer_source: None,
     };
@@ -347,13 +358,15 @@ fn oop_activation_orders_first_eval_before_later_addressed_visibility() {
         );
     }
     assert_eq!(log, ["first:hidden/true", "now:visible/false"]);
-    state.iframes.destroy_all();
+    state.iframes.destroy_all(&mut state.pipeline.dom);
 }
 
 const FIRST: &str = r#"<div id="x"></div><script>
 let x = document.getElementById("x");
 x.setAttribute("first", document.visibilityState + "/" + document.hidden);
 document.addEventListener("visibilitychange", () => x.setAttribute("event","seen"));
+window.addEventListener("pageshow", e => x.setAttribute("shows",
+    (x.getAttribute("shows") || "") + document.visibilityState + "/" + e.persisted));
 </script>"#;
 
 #[test]
@@ -421,6 +434,7 @@ fn reconnecting_same_container_revokes_registration_before_rescan() {
 fn fresh_fragment_and_back_preserve_generation_and_only_back_reinitializes_visibility() {
     let url = base();
     let (mut state, _browser) = build_test_content_state_with_url(FIRST, url.clone());
+    let _ = state.pipeline.pump_host_turn();
     state.nav_controller.push(url.clone());
     let generation = state.pipeline.generation;
     state.system_visible = false;
@@ -441,6 +455,11 @@ fn fresh_fragment_and_back_preserve_generation_and_only_back_reinitializes_visib
     assert_eq!(state.pipeline.generation, generation);
     assert!(!state.pipeline.is_visible());
     assert_eq!(probe_attr(&state.pipeline, "x", "event"), None);
+    let _ = state.pipeline.pump_host_turn();
+    assert_eq!(
+        probe_attr(&state.pipeline, "x", "shows").as_deref(),
+        Some("visible/false")
+    );
 }
 
 #[test]
@@ -464,7 +483,7 @@ fn reconnected_child_is_excluded_before_registry_rescan() {
     assert!(state.pipeline.dom.append_child(parent, frame));
     let now = Instant::now();
     for n in [1, 2] {
-        iframe::advance_document_animation_frames(&mut state, now + FRAME_INTERVAL * n);
+        iframe::run_document_frames(&mut state, now + FRAME_INTERVAL * n);
     }
     let pipeline = &in_process_entry(&state).pipeline;
     let body = pipeline.dom.query_by_tag("body")[0];
@@ -515,14 +534,14 @@ fn hidden_born_srcdoc_delivers_one_animation_start_on_show() {
     state.pipeline.dom.set_attribute(frame, "srcdoc", r#"<style>@keyframes k{to{opacity:0}}div{animation:k 10s linear}</style><div id="x"></div><script>let x=document.getElementById('x'); x.addEventListener('animationstart',()=>x.setAttribute('starts',(x.getAttribute('starts')||'')+document.visibilityState));</script>"#);
     assert!(iframe::rescan_iframes_by_diff(&mut state));
     let now = Instant::now();
-    iframe::advance_document_animation_frames(&mut state, now);
+    iframe::run_document_frames(&mut state, now);
     assert_eq!(
         probe_attr(&in_process_entry(&state).pipeline, "x", "starts"),
         None
     );
     visibility(&mut state, true);
     for n in [1, 2] {
-        iframe::advance_document_animation_frames(&mut state, now + FRAME_INTERVAL * n);
+        iframe::run_document_frames(&mut state, now + FRAME_INTERVAL * n);
     }
     assert_eq!(
         probe_attr(&in_process_entry(&state).pipeline, "x", "starts").as_deref(),
@@ -676,6 +695,11 @@ fn hidden_reload_initializes_before_first_script_and_preserves_url_origin() {
         state.pipeline.runtime.origin().serialize(),
         url.origin().ascii_serialization()
     );
+    let _ = state.pipeline.pump_host_turn();
+    assert_eq!(
+        probe_attr(&state.pipeline, "x", "shows").as_deref(),
+        Some("hidden/false")
+    );
 }
 
 /// A rejection that waits for the next turn is reported in an embedded document that nothing else wakes, and what its listener
@@ -688,7 +712,6 @@ fn child_tasks_run_every_turn_and_repaint_the_child() {
         state.pipeline.dom.set_attribute(frame, "srcdoc", r#"<div id="x" style="width:50px;height:50px;background:red"></div><script>var x=document.getElementById('x'); window.addEventListener('unhandledrejection',e=>{e.preventDefault(); if(e.reason===1)Promise.reject(2); else{x.setAttribute('reported','2');x.setAttribute('style','width:50px;height:50px;background:blue')}}); setTimeout(()=>Promise.reject(1),20);</script>"#);
         assert!(iframe::rescan_iframes_by_diff(&mut state));
         visibility(&mut state, visible);
-        let mut last_frame = Instant::now();
         let mut before = String::new();
         for _ in 0..40 {
             let child = in_process_entry(&state);
@@ -696,7 +719,7 @@ fn child_tasks_run_every_turn_and_repaint_the_child() {
                 break;
             }
             before = format!("{:?}", child.pipeline.display_list);
-            assert!(super::event_loop::pump_turn(&mut state, &mut last_frame).is_continue());
+            assert!(super::event_loop::pump_turn(&mut state).is_continue());
         }
         let child = in_process_entry(&state);
         assert_eq!(
@@ -725,6 +748,7 @@ fn posted_turns_only_render_changes() {
                 .dom
                 .set_attribute(frame, "srcdoc", "<body>child</body>");
             iframe::rescan_iframes_by_diff(&mut state);
+            super::test_support::fire_frame_loads(&mut state);
             state.page_changed();
             let p = if child {
                 let iframe::IframeHandle::InProcess(ip) =
@@ -746,9 +770,8 @@ fn posted_turns_only_render_changes() {
                 .outcome
                 .is_ok());
             take_updates(&mut state);
-            let mut last = Instant::now();
             for _ in 0..100 {
-                assert!(super::event_loop::pump_turn(&mut state, &mut last).is_continue());
+                assert!(super::event_loop::pump_turn(&mut state).is_continue());
                 let p = if child {
                     &in_process_entry(&state).pipeline
                 } else {
@@ -788,9 +811,8 @@ fn idle_and_timer_turns_skip_control_snapshots() {
         iframe::rescan_iframes_by_diff(&mut state);
         super::test_support::fire_frame_loads(&mut state);
         state.page_changed();
-        let mut last = Instant::now();
         crate::task_turn::SNAPSHOTS.with(|n| n.set(0));
-        assert!(super::event_loop::pump_turn(&mut state, &mut last).is_continue());
+        assert!(super::event_loop::pump_turn(&mut state).is_continue());
         assert_eq!(crate::task_turn::SNAPSHOTS.with(std::cell::Cell::get), 0);
         let p = if child {
             let iframe::IframeHandle::InProcess(ip) =
@@ -804,7 +826,7 @@ fn idle_and_timer_turns_skip_control_snapshots() {
         };
         assert!(p.eval_script("setTimeout(()=>{},0)").outcome.is_ok());
         take_updates(&mut state);
-        assert!(super::event_loop::pump_turn(&mut state, &mut last).is_continue());
+        assert!(super::event_loop::pump_turn(&mut state).is_continue());
         assert_eq!(
             take_updates(&mut state),
             (u32::from(!child), u32::from(child))
@@ -832,14 +854,13 @@ fn later_message_drains_paint_live_values() {
             assert!(turns <= 3, "generation {generation}");
             let last = state.pipeline.runtime.eval_f64("last");
             let painted = state.pipeline.render_passes;
-            let now = Instant::now();
             assert_eq!(
-                super::event_loop::idle_wait_timeout(&mut state, now, now),
+                super::event_loop::idle_wait_timeout(&mut state, Instant::now()),
                 Duration::ZERO,
                 "a task that waits ends the wait"
             );
             crate::task_turn::SNAPSHOTS.with(|n| n.set(0));
-            assert!(super::event_loop::pump_turn(&mut state, &mut Instant::now()).is_continue());
+            assert!(super::event_loop::pump_turn(&mut state).is_continue());
             let ran = state.pipeline.runtime.eval_f64("last") - last;
             if state.pipeline.render_passes == painted {
                 assert_eq!(ran, 1.0, "one generation in a turn");

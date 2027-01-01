@@ -54,10 +54,18 @@ impl Publisher {
     }
 
     pub(super) fn stage(&self, event: FetchEvent) -> Result<Option<Batch>, ()> {
+        self.stage_pending(&mut Some(event))
+    }
+
+    /// Take ownership only after the row accepts the event.
+    pub(super) fn stage_pending(
+        &self,
+        pending: &mut Option<FetchEvent>,
+    ) -> Result<Option<Batch>, ()> {
         #[cfg(feature = "test-hooks")]
         let mut hold = None;
         let batch = outbox::stage(&self.rows, &self.notices, |rows, queue| {
-            let id = match &event {
+            let id = match pending.as_ref().ok_or(())? {
                 FetchEvent::Started(id, _)
                 | FetchEvent::Response(id, _)
                 | FetchEvent::NotStarted(id) => *id,
@@ -66,7 +74,7 @@ impl Publisher {
             if row.claimed || row.terminal.is_some() {
                 return Err(());
             }
-            let notice = match event {
+            let notice = match pending.take().ok_or(())? {
                 FetchEvent::Started(_, at) => {
                     row.started = Some(at);
                     Notice::Start(id)
@@ -106,7 +114,7 @@ impl Publisher {
                 }
                 if let Some(FetchEvent::Response(_, Ok(body))) = row
                     .terminal
-                    .replace(FetchEvent::Response(id, Err("aborted".into())))
+                    .replace(FetchEvent::Response(id, Err(super::FetchFailure::Retired)))
                 {
                     discard.push(body);
                 }
@@ -203,7 +211,10 @@ impl Deliveries {
                 }
                 drop(guard);
                 drop(row);
-                Some(FetchEvent::Response(FetchId(id), Err("aborted".into())))
+                Some(FetchEvent::Response(
+                    FetchId(id),
+                    Err(super::FetchFailure::Network("aborted".into())),
+                ))
             }
         })
     }
@@ -246,7 +257,10 @@ mod tests {
         rx.reserve(a);
         rx.reserve(b);
         let batch = tx
-            .stage(FetchEvent::Response(a, Err("done".into())))
+            .stage(FetchEvent::Response(
+                a,
+                Err(crate::broker::FetchFailure::Network("done".into())),
+            ))
             .unwrap();
         assert_eq!(rx.claim(&[a]).len(), 1);
         drop(batch);
@@ -293,7 +307,10 @@ mod tests {
         events.reserve(late);
         publisher.send(FetchEvent::NotStarted(a)).unwrap();
         publisher
-            .send(FetchEvent::Response(b, Err("refused".into())))
+            .send(FetchEvent::Response(
+                b,
+                Err(crate::broker::FetchFailure::Network("refused".into())),
+            ))
             .unwrap();
         events.reserve(id);
         let body = bytes::Bytes::from(vec![1, 2, 3]);
@@ -315,14 +332,14 @@ mod tests {
             .unwrap_err();
         assert!(matches!(events.try_recv(),Ok(FetchEvent::NotStarted(actual)) if actual==a));
         assert!(
-            matches!(events.try_recv(),Ok(FetchEvent::Response(actual,Err(e))) if actual==b && e=="refused")
+            matches!(events.try_recv(),Ok(FetchEvent::Response(actual,Err(e))) if actual==b && e == crate::broker::FetchFailure::Network("refused".into()))
         );
         assert!(
-            matches!(events.try_recv(),Ok(FetchEvent::Response(actual,Err(e))) if actual==id && e=="aborted")
+            matches!(events.try_recv(),Ok(FetchEvent::Response(actual,Err(e))) if actual==id && e == crate::broker::FetchFailure::Retired)
         );
         assert!(matches!(events.try_recv(),Ok(FetchEvent::Started(actual,_)) if actual==late));
         assert!(
-            matches!(events.try_recv(),Ok(FetchEvent::Response(actual,Err(e))) if actual==late && e=="aborted")
+            matches!(events.try_recv(),Ok(FetchEvent::Response(actual,Err(e))) if actual==late && e == crate::broker::FetchFailure::Retired)
         );
         assert!(matches!(
             events.try_recv(),
@@ -349,7 +366,9 @@ mod tests {
                     version: crate::HttpVersion::H1,
                     url_list: vec![],
                     encoded_size: None,
+                    status_message: std::borrow::Cow::Borrowed(&[]),
                     is_redirect_tainted: false,
+                    checked_cors: None,
                 }),
             ))
             .unwrap();
@@ -359,6 +378,20 @@ mod tests {
         assert!(body.is_unique());
         assert!(paused.lock().unwrap().rows.is_empty());
         assert!(publisher.send(FetchEvent::NotStarted(second)).is_err());
+    }
+
+    #[test]
+    fn late_success_stays_with_the_sender_after_retirement() {
+        let id = FetchId::next();
+        let (publisher, receiver) = channel();
+        receiver.reserve(id);
+        outbox::flush(publisher.retire(&mut Vec::new())).unwrap();
+        let mut late = Some(FetchEvent::Response(
+            id,
+            Ok(super::super::tests::ok_response()),
+        ));
+        assert!(publisher.stage_pending(&mut late).is_err());
+        assert!(matches!(late, Some(FetchEvent::Response(_, Ok(_)))));
     }
 
     #[test]
@@ -373,7 +406,7 @@ mod tests {
         outbox::flush(batch).unwrap();
         assert!(matches!(rx.try_recv(), Ok(FetchEvent::Started(key,t)) if key == id && t == at));
         assert!(
-            matches!(rx.try_recv(), Ok(FetchEvent::Response(key,Err(e))) if key == id && e == "aborted")
+            matches!(rx.try_recv(), Ok(FetchEvent::Response(key,Err(e))) if key == id && e == crate::broker::FetchFailure::Retired)
         );
         assert!(rx.notices.is_empty());
     }
@@ -395,7 +428,7 @@ mod tests {
         assert!(rx.notices.is_empty());
         outbox::flush(batch).unwrap();
         assert!(
-            matches!(rx.try_recv(), Ok(FetchEvent::Response(key,Err(e))) if key == id && e == "aborted")
+            matches!(rx.try_recv(), Ok(FetchEvent::Response(key,Err(e))) if key == id && e == crate::broker::FetchFailure::Retired)
         );
         assert!(rx.notices.is_empty());
     }
@@ -431,15 +464,18 @@ mod tests {
         rx.reserve(second);
         tx.send(FetchEvent::Started(second, Instant::now()))
             .unwrap();
-        tx.send(FetchEvent::Response(second, Err("finished".into())))
-            .unwrap();
+        tx.send(FetchEvent::Response(
+            second,
+            Err(crate::broker::FetchFailure::Network("finished".into())),
+        ))
+        .unwrap();
         drop(tx);
         assert!(matches!(rx.try_recv(),Ok(FetchEvent::Started(id,_)) if id==second));
         assert!(
-            matches!(rx.try_recv(),Ok(FetchEvent::Response(id,Err(e))) if id==second && e=="finished")
+            matches!(rx.try_recv(),Ok(FetchEvent::Response(id,Err(e))) if id==second && e == crate::broker::FetchFailure::Network("finished".into()))
         );
         assert!(
-            matches!(rx.try_recv(),Ok(FetchEvent::Response(id,Err(e))) if id==first && e=="aborted")
+            matches!(rx.try_recv(),Ok(FetchEvent::Response(id,Err(e))) if id==first && e == crate::broker::FetchFailure::Network("aborted".into()))
         );
         assert!(matches!(rx.try_recv(), Err(TryRecvError::Disconnected)));
         assert!(rx.rows.lock().unwrap().rows.is_empty());
@@ -459,7 +495,10 @@ mod tests {
         drop(rx);
         assert!(tx.rows.upgrade().is_none());
         assert!(tx
-            .send(FetchEvent::Response(next, Err("late".into())))
+            .send(FetchEvent::Response(
+                next,
+                Err(crate::broker::FetchFailure::Network("late".into()))
+            ))
             .is_err());
     }
 }

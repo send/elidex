@@ -25,21 +25,23 @@ fn shell_click_reaches_the_window() {
 
 #[test]
 fn lifecycle_load_has_a_single_window_item() {
-    let (p, _network) = build_main_document(
+    let (mut p, _network) = build_main_document(
         "<body><script>
         window.addEventListener('load', e=>document.body.setAttribute('data-path', e.composedPath().length));
         </script></body>",
     );
+    let _ = p.pump_host_turn();
     assert_eq!(probe_body_attr(&p, "data-path").as_deref(), Some("1"));
 }
 
 #[test]
 fn lifecycle_document_ready_reaches_the_window() {
-    let (p, _network) = build_main_document(
+    let (mut p, _network) = build_main_document(
         "<body><script>
         window.addEventListener('DOMContentLoaded', e=>document.body.setAttribute('data-ready', e.target===document));
         </script></body>",
     );
+    let _ = p.pump_host_turn();
     assert_eq!(probe_body_attr(&p, "data-ready").as_deref(), Some("true"));
 }
 
@@ -57,7 +59,8 @@ fn bare_listeners_run_when_a_page_and_its_frame_load() {
         addEventListener('load', note);
         </script>";
     const LOADED: Option<&str> = Some("DOMContentLoaded,true,load,true");
-    let (p, _network) = build_main_document(&format!("<body>{SCRIPT}</body>"));
+    let (mut p, _network) = build_main_document(&format!("<body>{SCRIPT}</body>"));
+    let _ = p.pump_host_turn();
     assert_eq!(probe_body_attr(&p, "data-log").as_deref(), LOADED);
 
     let (mut state, _browser) =
@@ -68,6 +71,8 @@ fn bare_listeners_run_when_a_page_and_its_frame_load() {
         .dom
         .set_attribute(frame, "srcdoc", format!("<body>{SCRIPT}</body>"));
     assert!(super::iframe::rescan_iframes_by_diff(&mut state));
+    let _ = state.pipeline.pump_host_turn();
+    super::iframe::run_frame_turns(&mut state);
     assert_eq!(
         probe_body_attr(&in_process_entry(&state).pipeline, "data-log").as_deref(),
         LOADED
@@ -182,7 +187,7 @@ fn moving_the_target_does_not_change_later_focus_listeners() {
 
 #[test]
 fn lifecycle_load_targets_the_document() {
-    let (p, _network) = build_main_document(
+    let (mut p, _network) = build_main_document(
         "<body><script>
         const log=[];
         function record(name) {
@@ -196,6 +201,7 @@ fn lifecycle_load_targets_the_document() {
         window.addEventListener('load', record('capture'), true);
         </script></body>",
     );
+    let _ = p.pump_host_turn();
     assert_eq!(
         probe_body_attr(&p, "data-load").as_deref(),
         Some("capture true true true 2 1 true,bubble true true true 2 1 true")
@@ -204,13 +210,14 @@ fn lifecycle_load_targets_the_document() {
 
 #[test]
 fn lifecycle_load_handler_targets_the_document() {
-    let (p, _network) = build_main_document(
+    let (mut p, _network) = build_main_document(
         "<body><script>
         window.onload=function (e) {
             document.body.setAttribute('data-on', [e.target===document, this===window].join(','));
         };
         </script></body>",
     );
+    let _ = p.pump_host_turn();
     assert_eq!(probe_body_attr(&p, "data-on").as_deref(), Some("true,true"));
 }
 
@@ -253,6 +260,8 @@ fn frame_load_targets_the_frame_document() {
         </script></body>",
     );
     assert!(super::iframe::rescan_iframes_by_diff(&mut state));
+    let _ = state.pipeline.pump_host_turn();
+    super::iframe::run_frame_turns(&mut state);
     assert_eq!(
         probe_body_attr(&in_process_entry(&state).pipeline, "data-load").as_deref(),
         Some("true")
@@ -274,6 +283,7 @@ fn retained_load_keeps_the_document_target_and_clears_the_window_path() {
         });
         </script></body>",
     );
+    let _ = p.pump_host_turn();
     assert_eq!(
         probe_body_attr(&p, "data-during").as_deref(),
         Some("true,true,true")
@@ -295,6 +305,7 @@ fn a_kept_load_event_dispatched_again_targets_the_window() {
         window.addEventListener('load', e=>{ globalThis.kept = e; });
         </script></body>",
     );
+    let _ = p.pump_host_turn();
     assert!(p
         .eval_script(
             "const k = globalThis.kept;
@@ -312,5 +323,44 @@ fn a_kept_load_event_dispatched_again_targets_the_window() {
     assert_eq!(
         probe_body_attr(&p, "data-kept").as_deref(),
         Some("true,true,true,true")
+    );
+}
+
+#[test]
+fn shell_slot_path_survives_nested_dispatch_and_redispatch() {
+    let (mut pipeline, _network) = build_main_document(
+        "<body><div id=h><i id=x></i></div><script>
+        const h=document.getElementById('h'), x=document.getElementById('x');
+        const r=h.attachShadow({mode:'closed'}), s=document.createElement('slot');
+        r.appendChild(s);
+        const log=[];
+        let kept;
+        s.addEventListener('check', e=>{
+            kept=e;
+            const p=e.composedPath();
+            log.push(p[0]===x && p[1]===s && p[2]===r && p[3]===h);
+            p.length=0;
+            x.dispatchEvent(new Event('nested',{bubbles:true}));
+            log.push(e.composedPath()[1]===s);
+            throw Error('listener');
+        });
+        window.addEventListener('check',e=>{
+            const p=e.composedPath();
+            log.push(p[0]===x && p[1]===h && p[p.length-1]===window);
+        });
+        </script></body>",
+    );
+    let target = pipeline.dom.find_by_id(pipeline.document, "x").unwrap();
+    pipeline.dispatch_event(&mut DispatchEvent::new("check", target));
+    let result = pipeline.eval_script(
+        "log.push(kept.composedPath().length);
+         x.dispatchEvent(kept);
+         log.push(kept.composedPath().length);
+         document.body.setAttribute('data-log',log.join(','));",
+    );
+    assert!(result.error.is_none(), "{:?}", result.error);
+    assert_eq!(
+        probe_body_attr(&pipeline, "data-log").as_deref(),
+        Some("true,true,true,0,true,true,true,0")
     );
 }

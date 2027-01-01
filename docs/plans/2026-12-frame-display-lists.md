@@ -4,7 +4,7 @@
 - **Slot**: `#11-parent-display-list-holds-child-lists`. PR 4 also closes `#11-oop-iframe-parent-rerender-on-child-frame`. PR 5 closes `#11-frame-intersection-observer-implicit-root` and `#11-intersection-observer-cross-origin-rootbounds`.
 - **Base for every code cite**: `origin/main` at `5859c86b2`. Paths are under `crates/shell/elidex-shell/src/` unless they start with `crates/`. Plan only. Everything here was read, not run. The numbers in §9 come from #1371.
 - **Shape**: an umbrella with seven PRs (§8). Each PR gets its own plan and its own plan review before code.
-- **Not here**: nested frames (`#11-nested-iframe-loading`), the size a frame's document is laid out for (`#11-iframe-build-viewport`), a frame where only time moved (`#11-animation-time-only-frame-gate`).
+- **Not here**: nested frames (`#11-nested-iframe-loading`), a frame where only time moved (`#11-animation-time-only-frame-gate`).
 
 ## §0. What is decided
 
@@ -163,7 +163,7 @@ The table shows the end of the program. Between the PRs:
 
 **The wish for an animation frame is a message of its own.** Today `DisplayListReady` also carries `needs_animation_frame`, which the page's loop reads through `any_iframe_needs_animation_frame`. It starts true for a frame thread. If it stayed in the picture, a frame that sends no picture could not take it back. So PR 2 gives it its own message, `WantsAnimationFrame(bool)`. The thread keeps the last value it told, true at the start as on the page's side, and sends the new value after a turn in which it changed.
 
-A frame thread delivers when it has rendered, so the picture pairs the page's list with the newest list each thread has delivered. Every frame is laid out for 1024 x 768 (`DEFAULT_VIEWPORT_WIDTH`, `DEFAULT_VIEWPORT_HEIGHT`), in both kinds of thread; no code sends `BrowserToIframe::SetViewport`. The box clips the result.
+A frame thread delivers when it has rendered, so the picture pairs the page's list with the newest list each thread has delivered. Every frame is laid out for the content box of its element, in both kinds of thread; a frame without a box keeps its last size, 1024 x 768 at first. The box clips the result.
 
 ### §5.3 The lifetime of an entry
 
@@ -279,7 +279,7 @@ PR O stores the two values and compares them. It changes only the crate `elidex-
 
 **An `IntersectionObserver` with no root.** The spec treats it "as if the root were the top-level browsing context's document" (Intersection Observer §2.2, *root intersection rectangle*), and its steps run with the top document (§3.2.10 step 1). `deliver_intersection_observations` uses the viewport of its own VM. In a page that is the same thing; in a frame it is the frame's viewport. PR 3 delivers with that viewport. Every observer whose root is an element of the frame is then right. PR 5 makes the root right (§6.4). Until then:
 - a frame below the visible part of the page answers `isIntersecting: true`;
-- `rootBounds` has the size of the frame's viewport, which is 1024 x 768 whatever the size of the box (§5.2), and `rootMargin` moves the edges of that viewport;
+- `rootBounds` has the size of the frame's viewport, which is the content box of its element (§5.2), and `rootMargin` moves the edges of that viewport;
 - a target that is outside the box and inside that viewport counts as visible;
 - scrolling the page alone calls no observer in the frame.
 
@@ -304,7 +304,7 @@ So one rectangle that is already cut by the root is not enough: a target just ou
 
 - **The result for a target.** With a root rectangle: `isIntersecting` compares the target with the root expanded by `rootMargin` (§3.2.10 step 11), the intersection rectangle is the target cut by the clips and then by that expanded root, and `rootBounds` is the third part, expanded in the same way. Without one: `isIntersecting` and the intersection rectangle come from the clips, `rootMargin` has no effect, and `rootBounds` is null. The page's thread decides which parts to send; the receiver has nothing to leave out.
 - **The origin of the document decides, never the thread it runs in.** A `srcdoc` or `about:blank` document is built in the page's thread and can have an opaque origin (`parent_inherited_origin`: the sandbox, `credentialless`), and so has an error document. The comparison is between the origin of the frame's document and that of the top document. It is *same origin*, because the engine has no `document.domain`; whoever adds that changes this comparison.
-- **The frame's own part of the clip is the content box of its element.** That is what the page shows of the frame's viewport. The size that the frame is laid out for does not enter the calculation, so PR 5 does not wait for `#11-iframe-build-viewport`.
+- **The frame's own part of the clip is the content box of its element.** That is what the page shows of the frame's viewport. The size that the frame is laid out for does not enter the calculation.
 - **A frame without a box** has no place in the page, so the root rectangle has no counterpart in it and the clips leave nothing: its targets answer `false` with ratio 0.
 - **Who computes it.** The page's thread, after the page's update or after `after_list`, because only then are the boxes and the scroll offset of that turn known. That is the order of §6.1.
 - **How it arrives.** A frame in the page's thread reads it in `render_frames`. A frame in its own thread gets it in a message of its own, `BrowserToIframe::RootView`, sent when the value changed. A thread that has no value yet does not ask its observers without a root, and their targets are no reason for an update until the value is there.
@@ -356,7 +356,7 @@ PR F loads one frame at the end of a turn and decided that a loaded frame asks f
 | 2 | the reference and the picture: the item, `Picture`, the builder arm, the backend, both messages' type, the record of changes, the tab, inline mode, print, the tests. Frames in the page's thread go through the table, and registration records their first list. The wish for an animation frame gets its own message; the list field of `OutOfProcessIframe` goes. A page still renders when a frame does | 1, 0, the opacity PR | yes |
 | 3 | the turn: §6. The second build at the end of `ContentState::re_render` goes. `render_frames` after the page, `update_frame` in both kinds of thread, `needs_update` with the version in `PipelineResult`, routed input, the wheel, observers in a frame and not in a hidden document | 2, O, one turn for every document | yes |
 | 4 | frame threads: the thread's loop uses the answer of `run_frame_turn`; `drain_frames` records its list; a thread that is gone. `BrowserToIframe::ParentWaits` goes, which holds a thread's lists back while the parent asks the user, once only the newest list is kept | 3 (`needs_update`, `update_frame`), one turn for every document | yes |
-| 5 | the root of an `IntersectionObserver` with no root, in a frame: §6.4. Closes `#11-frame-intersection-observer-implicit-root` and `#11-intersection-observer-cross-origin-rootbounds`. Does not depend on `#11-iframe-build-viewport` | 3, 4 | yes |
+| 5 | the root of an `IntersectionObserver` with no root, in a frame: §6.4. Closes `#11-frame-intersection-observer-implicit-root` and `#11-intersection-observer-cross-origin-rootbounds`. | 3, 4 | yes |
 
 The unload PRs that §5.3 builds on are on main. **Order**: 0, 1, 2, 3, with O at any time before 3, then PR F and the small PR for `src` (§7.3), then 4, then 5.
 
@@ -379,7 +379,6 @@ File lengths at the base: `content/mod.rs` 901, `content/event_loop.rs` 852, `co
 
 - HTML runs each step for all documents before the next step. The updates here run document by document, so a page's intersection callbacks come before a frame's resize callbacks: the rest of `#11-cross-document-rendering-order` after PR 3.
 - A frame thread's message does not wake the page's loop, so its picture waits for the idle poll, at most 100 ms. PR-5 of `docs/plans/2026-12-webcrypto-in-parallel-umbrella.md` (`#11-webcrypto-ops-not-in-parallel`) gives the loop one wake and removes the poll. The channel of `IframeToBrowser` has to use the same wake.
-- Every frame is laid out for 1024 x 768, whatever its box: `#11-iframe-build-viewport`.
 - From PR 3 until PR 5, an `IntersectionObserver` with no root uses the frame's own viewport inside a frame (§6.3): `#11-frame-intersection-observer-implicit-root`. The text of PR 3 says so.
 - `gather_observations` applies no clip of a container inside the target's own document (Intersection Observer §3.2.7 step 3.4), in a page and in a frame. The receiver is `#11-intersection-observer-algorithm-conformance`.
 - After PR 5, in a frame of another origin, a target that is outside the part the page shows and inside the top document's viewport answers `isIntersecting: false`. §3.2.10 step 11 compares the target with the root only, which gives `true`; the ratio is 0 in both. The receiver is the same slot.

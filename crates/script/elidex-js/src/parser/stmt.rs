@@ -85,8 +85,8 @@ impl Parser<'_> {
             TokenKind::Identifier(name) => {
                 // A9/B21: `await`/`yield` in async/module/generator context are prefix unary —
                 // must go through parse_prefix() to be recognized.
-                if (name == self.atoms.r#await && self.context.await_is_keyword())
-                    || (name == self.atoms.r#yield && self.context.in_generator)
+                if (name == self.atoms.r#await && self.context.code.grammar.awaits)
+                    || (name == self.atoms.r#yield && self.context.code.grammar.yields)
                 {
                     return self.parse_expression_statement();
                 }
@@ -104,6 +104,15 @@ impl Parser<'_> {
         let start = self.span();
         self.advance(); // consume the identifier
         self.advance(); // consume :
+
+        // §13.1.1: `await` names nothing in a module.
+        if name == self.atoms.r#await && self.context.is_module {
+            self.error_at(
+                JsParseErrorKind::UnexpectedToken,
+                "'await' cannot be used as a label in a module".into(),
+                start,
+            );
+        }
 
         // Reject duplicates among all currently active labels.
         if self.labels.iter().any(|(l, _)| *l == name) {
@@ -139,16 +148,6 @@ impl Parser<'_> {
             kind: StmtKind::Labeled { label: name, body },
             span: start.merge(end),
         })
-    }
-
-    /// Continue parsing an expression that started with a primary already parsed.
-    /// Applies suffix operators (member, call, etc.) then delegates to the Pratt
-    /// parser for correct precedence handling of infix operators (H1-H3 fix).
-    pub(crate) fn continue_expression_from(&mut self, primary: NodeId<Expr>) -> NodeId<Expr> {
-        use super::expr::Bp;
-        let expr = self.parse_suffix_loop(primary, true);
-        // Bp(1) is below Bp::ASSIGN(2), so all operators will be parsed correctly.
-        self.parse_expr_bp_from(expr, Bp(1))
     }
 
     /// Parse expression statement (expression `;`).

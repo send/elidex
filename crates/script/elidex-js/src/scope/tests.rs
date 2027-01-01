@@ -769,14 +769,16 @@ fn computed_class_key_is_visited_in_the_class_scope() {
         assert!(sa.errors.is_empty(), "{member}: {:?}", sa.errors);
         let arrow = sa.scopes.iter().find(|s| s.is_arrow);
         let parent = arrow.expect("the arrow of the key").parent.unwrap();
+        assert_eq!(sa.scopes[parent].kind, ScopeKind::ClassBody, "{member}");
+        let class = sa.scopes[parent].parent.expect("the class scope");
         assert!(
-            sa.scopes[parent]
+            sa.scopes[class]
                 .bindings
                 .iter()
                 .any(|b| r(&out.program, b.name) == "C" && b.kind == BindingKind::Const),
             "{member}"
         );
-        assert_eq!(sa.scopes[parent].kind, ScopeKind::Block, "{member}");
+        assert_eq!(sa.scopes[class].kind, ScopeKind::Block, "{member}");
     }
 }
 
@@ -921,4 +923,45 @@ fn catch_parameter_conflicts_only_with_direct_function_declaration() {
             analysis.errors
         );
     }
+}
+
+// ── Module root bindings ──
+
+/// The names and kinds that the root of the module `source` declares.
+fn module_root_bindings(source: &str) -> Vec<(String, BindingKind)> {
+    let out = parse_module(source);
+    assert!(out.errors.is_empty(), "{source}: {:?}", out.errors);
+    let sa = analyze_scopes(&out.program);
+    assert!(sa.errors.is_empty(), "{source}: {:?}", sa.errors);
+    sa.scopes[0]
+        .bindings
+        .iter()
+        .map(|b| (r(&out.program, b.name), b.kind))
+        .collect()
+}
+
+#[test]
+fn an_unnamed_default_export_binds_the_default_name() {
+    for (source, kind) in [
+        ("export default 1;", BindingKind::Let),
+        ("export default function () {}", BindingKind::Function),
+        ("export default class {}", BindingKind::Class),
+    ] {
+        assert_eq!(
+            module_root_bindings(source),
+            [("*default*".to_string(), kind)],
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn a_var_name_has_one_binding_at_a_module_root() {
+    assert_eq!(
+        module_root_bindings("var a; var a, b; { var a }"),
+        [
+            ("a".to_string(), BindingKind::Var),
+            ("b".to_string(), BindingKind::Var),
+        ]
+    );
 }

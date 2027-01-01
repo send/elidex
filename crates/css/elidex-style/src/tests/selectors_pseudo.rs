@@ -472,8 +472,8 @@ fn pseudo_class_admission_discards_only_the_invalid_rule() {
         let ss = parse_stylesheet(&css, Origin::Author);
         resolve_styles(&mut dom, &[&ss], Size::new(800.0, 600.0));
         let style = get_style(&dom, span);
-        assert_eq!(ss.rules.len(), count, "{selector}");
-        assert_eq!(ss.rules.last().unwrap().selector_text.trim(), "span");
+        assert_eq!(ss.rules().len(), count, "{selector}");
+        assert_eq!(ss.rules().last().unwrap().selector_text.trim(), "span");
         assert_eq!(style.color, CssColor::BLUE, "{selector}");
         assert_eq!(style.background_color, background, "{selector}");
     }

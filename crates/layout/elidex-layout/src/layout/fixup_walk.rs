@@ -4,7 +4,7 @@
 //! boxes, so no size may be measured on a tree that fixup has not finished. One walk runs
 //! fixup on every parent that layout dispatch reaches, outer before inner, before layout
 //! starts. It keeps no description of its own of what layout dispatches: each step asks
-//! the function layout uses ([`formatting_context`], [`flow_child`], [`children_are_block`],
+//! the function layout uses ([`formatting_context`], [`FlowPieces`], [`children_are_block`],
 //! [`inline_child`], [`is_container_item`], [`split_segments`], [`fixup_table`],
 //! [`collect_positioned_descendants`], [`lays_out_fixed_descendants`], [`is_replaced`]).
 //! What the walk carries is what the layout input carries that changes the answer: the
@@ -13,7 +13,7 @@
 //! After the walk, table layout only reads the rows and cells, except for the tables the
 //! walk returns as left out ([`elidex_layout_table::LayoutAfterWalk`]).
 //!
-//! [`flow_child`]: elidex_layout_block::block::flow_child
+//! [`FlowPieces`]: elidex_layout_block::block::FlowPieces
 //! [`children_are_block`]: elidex_layout_block::block::children_are_block
 //! [`inline_child`]: elidex_layout_block::inline::inline_child
 //! [`is_container_item`]: elidex_layout_block::helpers::is_container_item
@@ -23,9 +23,9 @@
 //! [`lays_out_fixed_descendants`]: elidex_layout_block::positioned::lays_out_fixed_descendants
 //! [`is_replaced`]: elidex_layout_block::helpers::is_replaced
 
-use crate::formatting::{formatting_context, FormattingContext};
 use elidex_ecs::{EcsDom, Entity};
-use elidex_layout_block::block::{children_are_block, flow_child, FlowChild};
+use elidex_layout_block::block::{children_are_block, FlowPiece, FlowPieces};
+use elidex_layout_block::formatting::{formatting_context, FormattingContext};
 use elidex_layout_block::inline::{inline_child, InlineChild};
 use elidex_layout_block::limit::depth_reached;
 use elidex_layout_block::positioned;
@@ -132,12 +132,12 @@ fn dispatch_children(
         viewport,
     } = visit;
     let owns = dom.get_parent(entity).is_none()
-        || elidex_ecs::containing_box::owns_positioned_descendants(style);
+        || elidex_layout_block::helpers::BoxTree::owns_positioned_descendants(dom, entity, style);
     match formatting_context(style, super::is_replaced_element(dom, entity)) {
         FormattingContext::Contents => false,
         // `layout_flex`: nothing below an empty container or at the depth limit.
         FormattingContext::Flex => {
-            let children = elidex_layout_block::composed_children_flat(dom, entity);
+            let children = elidex_layout_block::items::item_children(dom, entity);
             if children.is_empty() || depth_reached(depth) {
                 return false;
             }
@@ -149,7 +149,7 @@ fn dispatch_children(
             if depth_reached(depth) {
                 return false;
             }
-            let children = elidex_layout_block::composed_children_flat(dom, entity);
+            let children = elidex_layout_block::items::item_children(dom, entity);
             next.extend(items(dom, &children).map(task(depth + 1, false)));
             owns
         }
@@ -208,7 +208,10 @@ fn dispatch_children(
                 }
             }
             standalone
-                || (!document && elidex_ecs::containing_box::owns_positioned_descendants(style))
+                || (!document
+                    && elidex_layout_block::helpers::BoxTree::owns_positioned_descendants(
+                        dom, entity, style,
+                    ))
         }
     }
 }
@@ -226,6 +229,7 @@ fn task(depth: u32, viewport: bool) -> impl Fn(Entity) -> Task {
 
 /// The children that a flex or grid container lays out as items.
 fn items<'a>(dom: &'a EcsDom, children: &'a [Entity]) -> impl Iterator<Item = Entity> + 'a {
+    // This walk needs only the element boundaries, never text or its white space.
     children.iter().copied().filter(|&child| {
         elidex_layout_block::helpers::is_container_item(
             elidex_layout_block::try_get_style(dom, child).as_ref(),
@@ -237,33 +241,27 @@ fn items<'a>(dom: &'a EcsDom, children: &'a [Entity]) -> impl Iterator<Item = En
 /// one deeper without a viewport (`layout_float`), and the atomic inlines of each inline
 /// run one deeper (`flush_inline_run` passes the stack's own input to the inline context).
 fn flow(dom: &EcsDom, children: &[Entity], depth: u32, viewport: bool, next: &mut Vec<Task>) {
-    let mut run = Vec::new();
-    for &child in children {
-        let kind = flow_child(elidex_layout_block::try_get_style(dom, child).as_ref());
-        match kind {
-            FlowChild::Hidden | FlowChild::OutOfFlow => {}
-            FlowChild::Inline => run.push(child),
-            FlowChild::Float | FlowChild::InFlow => {
-                atomic_inlines(dom, &run, depth + 1, next);
-                run.clear();
-                let visit = if kind == FlowChild::Float {
-                    Visit {
-                        entity: child,
-                        depth: depth + 1,
-                        viewport: false,
-                    }
-                } else {
-                    Visit {
-                        entity: child,
-                        depth,
-                        viewport,
-                    }
-                };
-                next.push(Task::Dispatch(visit));
+    let mut pieces = FlowPieces::default();
+    while let Some(piece) = pieces.next(dom, children) {
+        let visit = match piece {
+            FlowPiece::OutOfFlow(_) => continue,
+            FlowPiece::Run(run) => {
+                atomic_inlines(dom, run.members, depth + 1, next);
+                continue;
             }
-        }
+            FlowPiece::Float(_, entity) => Visit {
+                entity,
+                depth: depth + 1,
+                viewport: false,
+            },
+            FlowPiece::InFlow(_, entity) => Visit {
+                entity,
+                depth,
+                viewport,
+            },
+        };
+        next.push(Task::Dispatch(visit));
     }
-    atomic_inlines(dom, &run, depth + 1, next);
 }
 
 /// The atomic inlines of an inline run, at any depth of inline elements, in the order the
@@ -321,4 +319,73 @@ fn positioned_descendants(dom: &EcsDom, visit: Visit, next: &mut Vec<Task>) {
             }),
         }
     }));
+}
+
+#[cfg(test)]
+mod item_tests {
+    use super::{dispatch_children, Task, Visit};
+    use elidex_ecs::{Attributes, EcsDom, PseudoElementMarker, ShadowRootMode};
+    use elidex_layout_block::items::item_children;
+    use elidex_plugin::{ComputedStyle, Display, Position};
+
+    #[test]
+    fn projected_positioned_pair_separates_text_before_filtering_items() {
+        let mut dom = EcsDom::new();
+        let doc = dom.create_document_root();
+        let host = dom.create_element_ownerless_fixture("div", Attributes::default());
+        assert!(dom.append_child(doc, host));
+        let b = dom.create_text_ownerless_fixture("B");
+        assert!(dom.append_child(host, b));
+        let root = dom.attach_shadow(host, ShadowRootMode::Open).unwrap();
+        let a = dom.create_text_ownerless_fixture("A");
+        assert!(dom.append_child(root, a));
+        let slot = dom.create_element_ownerless_fixture("slot", Attributes::default());
+        assert!(dom.append_child(root, slot));
+        dom.world_mut()
+            .insert_one(
+                slot,
+                ComputedStyle {
+                    display: Display::Contents,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let before = dom.create_text_ownerless_fixture("");
+        assert!(dom.append_child(slot, before));
+        dom.mark_pseudo_element(before, slot, PseudoElementMarker::Before);
+        dom.prepare_slot_projections();
+        for position in [Position::Absolute, Position::Relative, Position::Sticky] {
+            dom.world_mut()
+                .insert_one(
+                    before,
+                    ComputedStyle {
+                        position,
+                        display: Display::Block,
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            let children = item_children(&dom, host);
+            assert_eq!(children, [a, before, b]);
+            let expected = (position != Position::Absolute).then_some(before);
+            let visit = Visit {
+                entity: host,
+                depth: 1,
+                viewport: true,
+            };
+            for display in [Display::Flex, Display::Grid] {
+                let style = ComputedStyle {
+                    display,
+                    ..Default::default()
+                };
+                let mut next = Vec::new();
+                dispatch_children(&mut dom, visit, &style, &mut next);
+                let dispatched = next.iter().map(|task| match task {
+                    Task::Dispatch(child) => child.entity,
+                    _ => panic!("unexpected task for {display:?}"),
+                });
+                assert!(dispatched.eq(expected), "{display:?}, {position:?}");
+            }
+        }
+    }
 }

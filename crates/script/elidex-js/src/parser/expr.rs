@@ -8,6 +8,7 @@ use crate::error::JsParseErrorKind;
 use crate::span::Span;
 use crate::token::{Keyword, TokenKind};
 
+use super::context::Region;
 use super::Parser;
 
 /// Binding power (precedence) levels.
@@ -32,6 +33,17 @@ impl Bp {
     const EXPONENTIAL: Self = Self(15);
     const UNARY: Self = Self(16);
     const POSTFIX: Self = Self(17);
+}
+
+/// What the comma list that is being read may turn out to be.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum CoverList {
+    /// An expression: it is in no parentheses of its own.
+    None,
+    /// `CoverParenthesizedExpressionAndArrowParameterList`.
+    Parens,
+    /// The Arguments of `CoverCallExpressionAndAsyncArrowHead`.
+    Arguments,
 }
 
 impl Parser<'_> {
@@ -64,28 +76,34 @@ impl Parser<'_> {
     /// Parse an expression including comma sequences, in which `in` is an
     /// operator.
     pub(crate) fn parse_expression(&mut self) -> NodeId<Expr> {
-        self.parse_sequence(false).0
+        self.parse_sequence_with(false, CoverList::None).0
     }
 
     /// The expression that a `for` head starts with: `Expression[~In]` of
     /// §14.7.4, or the target of §14.7.5, which the caller checks.
     pub(super) fn parse_expression_no_in(&mut self) -> NodeId<Expr> {
-        self.parse_sequence_with(true, false).0
+        self.parse_sequence_with(true, CoverList::None).0
     }
 
-    /// The comma sequence of `parse_expression`. With `before_paren`, a comma
+    /// The comma sequence of `parse_expression`. Inside parentheses, a comma
     /// directly before `)` ends the sequence and its span is returned; the
     /// caller decides whether that comma is allowed.
-    pub(super) fn parse_sequence(&mut self, before_paren: bool) -> (NodeId<Expr>, Option<Span>) {
-        self.parse_sequence_with(false, before_paren)
+    pub(super) fn parse_sequence(&mut self, cover: CoverList) -> (NodeId<Expr>, Option<Span>) {
+        self.parse_sequence_with(false, cover)
     }
 
     fn parse_sequence_with(
         &mut self,
         no_in: bool,
-        before_paren: bool,
+        cover: CoverList,
     ) -> (NodeId<Expr>, Option<Span>) {
-        let first = self.parse_assignment_expression_with(no_in);
+        // Only the Arguments can start with a `...`: the parameter list's own
+        // first `...` is read before this.
+        let first = if cover == CoverList::Arguments && matches!(self.at(), TokenKind::Ellipsis) {
+            self.parse_spread_in_parens()
+        } else {
+            self.parse_assignment_expression_with(no_in)
+        };
         if !matches!(self.at(), TokenKind::Comma) {
             return (first, None);
         }
@@ -95,11 +113,19 @@ impl Parser<'_> {
         while matches!(self.at(), TokenKind::Comma) && !self.aborted {
             let comma = self.span();
             self.advance();
-            if before_paren && matches!(self.at(), TokenKind::RParen) {
+            if cover != CoverList::None && matches!(self.at(), TokenKind::RParen) {
                 trailing_comma = Some(comma);
                 break;
             }
-            exprs.push(self.parse_assignment_expression_with(no_in));
+            // The parameter list of an arrow function, and the arguments of
+            // `async(..)`, take a `...` here; the caller checks which it was.
+            exprs.push(
+                if cover != CoverList::None && matches!(self.at(), TokenKind::Ellipsis) {
+                    self.parse_spread_in_parens()
+                } else {
+                    self.parse_assignment_expression_with(no_in)
+                },
+            );
             if self.check_list_limit(exprs.len(), "sequence expressions") {
                 break;
             }
@@ -118,13 +144,28 @@ impl Parser<'_> {
         (sequence, trailing_comma)
     }
 
+    /// `... element` inside parentheses
+    /// (CoverParenthesizedExpressionAndArrowParameterList, or the Arguments
+    /// of CoverCallExpressionAndAsyncArrowHead). `...` is no expression of its
+    /// own: every production that allows it reads the token itself.
+    fn parse_spread_in_parens(&mut self) -> NodeId<Expr> {
+        let start = self.span();
+        self.advance();
+        let arg = self.parse_assignment_expression();
+        let end = self.exprs.get(arg).span;
+        self.exprs.alloc(Expr {
+            kind: ExprKind::Spread(arg),
+            span: start.merge(end),
+        })
+    }
+
     // ── Pratt parser core ────────────────────────────────────────────
 
     fn parse_expr_bp(&mut self, min_bp: Bp) -> NodeId<Expr> {
         if !self.enter_recursion() {
             return self.error_expr(self.span());
         }
-        let lhs = self.parse_prefix();
+        let lhs = self.parse_prefix(min_bp);
         // ECMA-262 §13.15: an arrow function is not an operand of an operator.
         if min_bp > Bp::ASSIGN && self.is_arrow_function(lhs) {
             self.reject_arrow_operand(lhs);
@@ -135,8 +176,7 @@ impl Parser<'_> {
     }
 
     /// Continue Pratt parsing from an already-parsed LHS expression.
-    /// This is the infix loop extracted for reuse by `continue_expression_from`.
-    pub(crate) fn parse_expr_bp_from(&mut self, mut lhs: NodeId<Expr>, min_bp: Bp) -> NodeId<Expr> {
+    fn parse_expr_bp_from(&mut self, mut lhs: NodeId<Expr>, min_bp: Bp) -> NodeId<Expr> {
         loop {
             // ECMA-262 §13.15: these are whole AssignmentExpressions, so no
             // operator follows one that is not in parentheses.
@@ -206,7 +246,7 @@ impl Parser<'_> {
     /// Parse a prefix expression (unary, primary, or prefix update).
     #[allow(clippy::too_many_lines)]
     // Single match dispatcher over token/AST variants.
-    fn parse_prefix(&mut self) -> NodeId<Expr> {
+    fn parse_prefix(&mut self, min_bp: Bp) -> NodeId<Expr> {
         let start = self.span();
 
         match *self.at() {
@@ -227,6 +267,7 @@ impl Parser<'_> {
                         "Cannot delete an unqualified identifier in strict mode".into(),
                     );
                 }
+                self.check_private_delete(arg);
                 let end = self.exprs.get(arg).span;
                 self.exprs.alloc(Expr {
                     kind: ExprKind::Unary {
@@ -263,15 +304,9 @@ impl Parser<'_> {
             }
             // Await — B21: also valid at top level in modules (not inside sync functions)
             TokenKind::Identifier(s)
-                if s == self.atoms.r#await && self.context.await_is_keyword() =>
+                if s == self.atoms.r#await && self.context.code.grammar.awaits =>
             {
-                // T1: §15.8.3.1 — `await` in async function default parameters is a syntax error
-                if self.context.in_async_params {
-                    self.error(
-                        JsParseErrorKind::UnexpectedToken,
-                        "'await' expression is not allowed in async function parameters".into(),
-                    );
-                }
+                self.note_await(start);
                 self.advance();
                 let arg = self.parse_expr_bp(Bp::UNARY);
                 let end = self.exprs.get(arg).span;
@@ -281,15 +316,26 @@ impl Parser<'_> {
                 })
             }
             // S3: yield is a reserved keyword in strict mode; parse as expression in generators
-            TokenKind::Keyword(Keyword::Yield) if self.context.in_generator => {
+            TokenKind::Keyword(Keyword::Yield) if self.context.code.grammar.yields => {
+                // §13.15: a YieldExpression is a whole AssignmentExpression,
+                // so it is not an operand of an operator.
+                if min_bp > Bp::ASSIGN {
+                    self.error(
+                        JsParseErrorKind::UnexpectedToken,
+                        "A 'yield' expression here must be in parentheses".into(),
+                    );
+                }
                 self.parse_yield_expression(start)
             }
             // B5: #x in obj — private field membership test (ES2022)
             TokenKind::PrivateIdentifier(name) => {
                 self.advance();
-                if !self.context.no_in && self.at_keyword(Keyword::In) {
+                // §13.10: `PrivateIdentifier in ShiftExpression` is a
+                // RelationalExpression, so no tighter operator takes it.
+                if min_bp <= Bp::RELATIONAL && !self.context.no_in && self.at_keyword(Keyword::In) {
+                    self.note_private_reference(name, start);
                     self.advance();
-                    let right = self.parse_expr_bp(Bp::RELATIONAL);
+                    let right = self.parse_expr_bp(Bp::SHIFT);
                     let end = self.exprs.get(right).span;
                     self.exprs.alloc(Expr {
                         kind: ExprKind::PrivateIn { name, right },
@@ -303,28 +349,19 @@ impl Parser<'_> {
                     self.error_expr(start)
                 }
             }
-            // Spread (in arguments/array context)
-            TokenKind::Ellipsis => {
-                self.advance();
-                let arg = self.parse_assignment_expression_same_in();
-                let end = self.exprs.get(arg).span;
-                self.exprs.alloc(Expr {
-                    kind: ExprKind::Spread(arg),
-                    span: start.merge(end),
-                })
-            }
             _ => self.parse_primary_and_suffix(),
         }
     }
 
     fn parse_yield_expression(&mut self, start: Span) -> NodeId<Expr> {
         // E3: §15.5.1 — yield expression is not allowed in generator parameter defaults
-        if self.context.in_generator_params {
+        if self.context.code.region == Region::Parameters {
             self.error(
                 JsParseErrorKind::UnexpectedToken,
                 "'yield' expression is not allowed in generator function parameters".into(),
             );
         }
+        self.context.arrow_head.note_yield(start);
         self.advance();
         let delegate = matches!(self.at(), TokenKind::Star) && !self.had_newline_before;
         if delegate {
@@ -572,6 +609,29 @@ impl Parser<'_> {
                 ExprKind::Paren(inner) => current = *inner,
                 _ => return,
             }
+        }
+    }
+
+    /// ECMA-262 §13.5.1.1: `delete` of a private member, also in parentheses.
+    fn check_private_delete(&mut self, id: NodeId<Expr>) {
+        let mut current = id;
+        while let ExprKind::Paren(inner) = self.exprs.get(current).kind {
+            current = inner;
+        }
+        let property = match &self.exprs.get(current).kind {
+            ExprKind::Member { property, .. } => Some(property),
+            ExprKind::OptionalChain { chain, .. } => match chain.last() {
+                Some(OptionalChainPart::Member { property, .. }) => Some(property),
+                _ => None,
+            },
+            _ => None,
+        };
+        if matches!(property, Some(MemberProp::PrivateIdentifier(_))) {
+            self.error_at(
+                JsParseErrorKind::StrictModeViolation,
+                "Cannot delete a private member".into(),
+                self.exprs.get(id).span,
+            );
         }
     }
 

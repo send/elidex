@@ -4,9 +4,10 @@
 //! The public API is [`layout_tree`], which takes a styled DOM and produces
 //! layout boxes for the entire document.
 
-use crate::formatting::{formatting_context, FormattingContext, DISPATCH};
+use crate::formatting::DISPATCH;
 use elidex_ecs::{EcsDom, Entity};
 use elidex_layout_block::block::stack_block_children;
+use elidex_layout_block::formatting::{formatting_context, FormattingContext};
 use elidex_layout_block::LayoutInput;
 use elidex_layout_block::{helpers::is_replaced_element, positioned};
 use elidex_plugin::{
@@ -100,8 +101,7 @@ pub fn dispatch_layout_child(
         }
     }
     if !input.scroll_limits.measuring
-        && (style.overflow_x.allows_programmatic_scroll()
-            || style.overflow_y.allows_programmatic_scroll())
+        && (style.overflow_x.is_scroll_container() || style.overflow_y.is_scroll_container())
     {
         // Establish the scroll origin from this pass, before descendants are placed.
         let mut probe = input;
@@ -158,7 +158,12 @@ fn shrink_to_fit_input<'a>(
     ) || (style.display == Display::Inline
         && elidex_layout_block::helpers::is_atomic_inline_element(dom, entity));
     let fits = match input.assigned.fit {
-        elidex_layout_block::FitTarget::None => inline_level,
+        // HTML §15.5.3: the `auto` inline size of a button is its fit-content size, also where
+        // it is block-level.
+        elidex_layout_block::FitTarget::None => {
+            inline_level
+                || elidex_layout_block::helpers::is_button_with_formatter(dom, entity, style)
+        }
         elidex_layout_block::FitTarget::FitContent => true,
         _ => false,
     };
@@ -293,6 +298,9 @@ fn publish_relative_offset(
     dom.put_output(entity, offset_lb, input.placement());
     if delta.x.abs() > f32::EPSILON || delta.y.abs() > f32::EPSILON {
         let children: Vec<_> = positioned::positioned_children(dom, entity).collect();
+        if !input.is_probe {
+            elidex_layout_block::block::shift_column_slice(dom, entity, delta);
+        }
         elidex_layout_block::block::shift_descendants(dom, &children, delta, input.is_probe);
     }
 }
@@ -543,30 +551,22 @@ fn fragment_chain(
     (fragments, tokens)
 }
 
-/// The far edges of the page's content: the greatest right and bottom edge of the border boxes
-/// in the flat tree of the document root (CSSOM View §2 "scrolling area" counts the boxes of
-/// the viewport's descendants). A `display: none` element has no box and no descendant with
-/// one, so the walk stops there, as paint does.
-fn content_extent(dom: &EcsDom) -> Size {
-    let mut extent = Size::new(0.0, 0.0);
-    let mut pending: Vec<Entity> = dom.document_root().into_iter().collect();
-    while let Some(entity) = pending.pop() {
-        if let Ok(style) = dom.world().get::<&ComputedStyle>(entity) {
-            if style.display == Display::None {
-                continue;
-            }
-            if let Some(layout_box) = dom.output::<LayoutBox>(entity) {
-                let border_box = layout_box.border_box();
-                extent.width = extent.width.max(border_box.right());
-                extent.height = extent.height.max(border_box.bottom());
-            }
-        }
-        pending.extend(dom.composed_children(entity));
-    }
-    extent
-}
+mod scroll;
 
-struct ScreenContentExtent(Size);
+struct ScreenContentExtent(Size, [bool; 2]);
+
+/// Axes on which the last screen layout found a user-scrollable element with range.
+#[must_use]
+pub fn element_scroll_axes(dom: &EcsDom) -> [bool; 2] {
+    dom.document_root()
+        .and_then(|doc| {
+            dom.world()
+                .get::<&ScreenContentExtent>(doc)
+                .ok()
+                .map(|extent| extent.1)
+        })
+        .unwrap_or_default()
+}
 
 /// Far edges measured by the last screen layout, before viewport clamping.
 /// The shell and scrolling canvas layers use the same document bounds.
@@ -597,72 +597,83 @@ pub struct ScreenViewport(pub Size);
 /// `elidex_style::resolve_styles()` must have been called first so that
 /// every element has a [`ComputedStyle`] component.
 pub fn layout_tree(dom: &mut EcsDom, viewport: Size, font_db: &FontDatabase) {
-    // The standalone fragment tree (§15.4.1) is layout output, rebuilt from
-    // scratch each pass — clear it before the full-from-root relayout (the
-    // rebuild is the reconcile; no incremental / staleness model). Z-1a's only
-    // populator is multicol box fragments, and this screen pass is the only path
-    // the Z-1b render fragment-walk consumer reads. A screen render may use the
-    // tree of an earlier pass, but only where nothing that this pass reads has changed since.
-    // `layout_pages_with_tokens` clears it for the pages. The output on nodes becomes old
-    // with it, and what this pass does not place is removed at its end.
-    // Provenance (terminal-Z C-3a §2): a stale `CompletedScreen` from a prior pass must
-    // not be readable while this pass's store is empty/partial (the re-entrant-screen
-    // soundness hole). `screen_layout_pass` owns the whole window — it clears (which
-    // invalidates by construction: an emptied store is definitionally not a completed
-    // pass), runs the closure, and publishes at completion. There is deliberately no
-    // entry mark here or on the paged entry: the phase is driven by the WRITERS, under
-    // one rule — any write to either geometry source invalidates (`clear()` + the
-    // `FragmentTree` mutators for the store, `EcsDom::put_output`/`output_mut`/
-    // `take_output` for the output on nodes). Probes run inside this window, so they read
-    // `Invalid`. The bracket is also the ONLY path that can publish, since
-    // `FragmentTree::publish_completed_screen` is `pub(crate)` to `elidex-ecs`
-    // (Codex PR#488 R6).
-    let Some(document) = dom.document_root() else {
-        dom.screen_layout_pass(|_| ());
-        return;
-    };
-    let entry = elidex_layout_block::limit::available();
-    let stops = elidex_layout_block::limit::Stops::now();
-    dom.screen_layout_pass(|dom| {
-        let _ = dom
-            .world_mut()
-            .insert_one(document, ScreenViewport(viewport));
-        // CSS Tables 3 §2.2.1: fixup is part of box generation, so it ends before any
-        // size is measured.
-        let left_out = fixup_walk::fixup_before_layout(dom, document, fixup_walk::Entry::Screen);
-        let _after_walk = elidex_layout_table::LayoutAfterWalk::begin(left_out);
-        let flow = principal_flow(dom);
-        layout_document(dom, document, viewport, font_db, flow);
-        positioned::prepare_parents_in_columns(dom);
-    });
-    if stops.short_of_space() {
-        let _ = dom.world_mut().insert_one(document, PartialLayout(entry));
-    } else {
-        let _ = dom.world_mut().remove_one::<PartialLayout>(document);
+    LayoutEntry::capture().layout(dom, viewport, font_db);
+}
+
+/// A single stack-space sample for all reuse decisions and publication in one update.
+#[derive(Clone, Copy)]
+pub struct LayoutEntry(usize);
+
+impl LayoutEntry {
+    /// Take the sample before deciding whether this update needs a pass.
+    #[must_use]
+    pub fn capture() -> Self {
+        Self(elidex_layout_block::limit::available())
     }
-    // After the pass, when only the boxes it placed are left.
-    let extent = content_extent(dom);
-    let _ = dom
-        .world_mut()
-        .insert_one(document, ScreenContentExtent(extent));
+
+    /// Lay out and mark any partial result with this update's original sample.
+    pub fn layout(self, dom: &mut EcsDom, viewport: Size, font_db: &FontDatabase) {
+        // The standalone fragment tree (§15.4.1) is layout output, rebuilt from
+        // scratch each pass — clear it before the full-from-root relayout (the
+        // rebuild is the reconcile; no incremental / staleness model). Z-1a's only
+        // populator is multicol box fragments, and this screen pass is the only path
+        // the Z-1b render fragment-walk consumer reads. A screen render may use the
+        // tree of an earlier pass, but only where nothing that this pass reads has changed since.
+        // `layout_pages_with_tokens` clears it for the pages. The output on nodes becomes old
+        // with it, and what this pass does not place is removed at its end.
+        // Provenance (terminal-Z C-3a §2): a stale `CompletedScreen` from a prior pass must
+        // not be readable while this pass's store is empty/partial (the re-entrant-screen
+        // soundness hole). `screen_layout_pass_with_limit` owns the whole window — it clears (which
+        // invalidates by construction: an emptied store is definitionally not a completed
+        // pass), runs the closure, and publishes at completion. There is deliberately no
+        // entry mark here or on the paged entry: the phase is driven by the WRITERS, under
+        // one rule — any write to either geometry source invalidates (`clear()` + the
+        // `FragmentTree` mutators for the store, `EcsDom::put_output`/`output_mut`/
+        // `take_output` for the output on nodes). Probes run inside this window, so they read
+        // `Invalid`. The bracket is also the ONLY path that can publish, since
+        // `FragmentTree::publish_completed_screen` is `pub(crate)` to `elidex-ecs`
+        // (Codex PR#488 R6).
+        let Some(document) = dom.document_root() else {
+            dom.screen_layout_pass(|_| ());
+            elidex_ecs::reconcile_scroll(dom, std::iter::empty());
+            return;
+        };
+        let stops = elidex_layout_block::limit::Stops::now();
+        dom.screen_layout_pass_with_limit(|dom| {
+            let _ = dom
+                .world_mut()
+                .insert_one(document, ScreenViewport(viewport));
+            // CSS Tables 3 §2.2.1: fixup is part of box generation, so it ends before any
+            // size is measured.
+            let left_out =
+                fixup_walk::fixup_before_layout(dom, document, fixup_walk::Entry::Screen);
+            let _after_walk = elidex_layout_table::LayoutAfterWalk::begin(left_out);
+            let flow = principal_flow(dom);
+            layout_document(dom, document, viewport, font_db, flow);
+            positioned::prepare_parents_in_columns(dom);
+            ((), stops.short_of_space().then_some(self.0))
+        });
+        // After the pass, when only the boxes it placed are left.
+        let extent = scroll::measure(dom, document);
+        let _ = dom.world_mut().insert_one(document, extent);
+    }
+
+    /// Whether an otherwise current screen needs another layout for this entry.
+    #[must_use]
+    pub fn can_extend(self, dom: &EcsDom) -> bool {
+        partial_entry(dom).is_some_and(|last| self.0 > last)
+    }
 }
 
-// A partial pass still publishes its boxes. Only a later entry with more
-// room can extend the result without a change to the layout inputs.
-struct PartialLayout(usize);
-
-/// Whether an otherwise current screen needs another layout for this entry.
-#[must_use]
-pub fn can_extend_layout(dom: &EcsDom, document: Entity) -> bool {
-    dom.world()
-        .get::<&PartialLayout>(document)
-        .is_ok_and(|last| elidex_layout_block::limit::available() > last.0)
+fn partial_entry(dom: &EcsDom) -> Option<usize> {
+    dom.screen_geometry()
+        .and_then(|screen| screen.partial_entry())
 }
 
-/// Whether the current list must replace the previous background references.
+/// Whether the latest published screen layout was partial.
 #[must_use]
-pub fn partial_layout(dom: &EcsDom, document: Entity) -> bool {
-    dom.world().satisfies::<&PartialLayout>(document)
+pub fn partial_layout(dom: &EcsDom) -> bool {
+    partial_entry(dom).is_some()
 }
 
 /// Lay out the children of the Document as block-level boxes in the initial BFC.

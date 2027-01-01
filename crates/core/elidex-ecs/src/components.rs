@@ -124,6 +124,16 @@ impl Attributes {
 #[derive(Debug, Clone)]
 pub struct BaseFrozenUrl(pub url::Url);
 
+/// On an element that the parser of a document created before the `<base>` element that
+/// gives the document its base URL ([`crate::EcsDom::first_base_with_href`]). The parser
+/// was at the element when that `<base>` did not exist yet.
+///
+/// Written by `elidex_html_parser_strict::mark_created_before_base` when the parse has
+/// ended. It tells of the parse, so no later change of the tree writes it and no clone
+/// copies it.
+#[derive(Debug, Clone, Copy)]
+pub struct CreatedBeforeBase;
+
 /// Derived document base URL — first `<base>`'s frozen URL OR the
 /// fallback URL when no qualifying `<base>` exists.
 ///
@@ -138,10 +148,19 @@ pub struct DocumentBaseUrl(pub url::Url);
 /// Only an `about:blank` or `about:srcdoc` document has one. It is a snapshot
 /// that does not change for the life of the document.
 ///
-/// Written by `elidex_dom_api::set_about_base_url` and copied to a clone of the
+/// Written by `elidex_dom_api::finish_parsed_document` and copied to a clone of the
 /// Document.
 #[derive(Debug, Clone)]
 pub struct AboutBaseUrl(pub url::Url);
+
+/// The CSP list of a Document's policy container (HTML §7.1.7).
+///
+/// The writer that makes the document root of a navigation writes it with the
+/// root: the policies of the response, or the copy that a local document takes. It
+/// is there also without a policy. `elidex_dom_api::finish_parsed_document` adds the
+/// policies of the `meta` elements.
+#[derive(Debug, Clone)]
+pub struct DocumentCspList(pub elidex_plugin::CspList);
 
 /// The top-level creation URL of a frame's Document (HTML §8.1.3.1
 /// environments), which its settings object takes at creation (§7.5.1 *create and
@@ -167,55 +186,7 @@ pub struct TopLevelCreationUrl(pub url::Url);
 #[derive(Debug, Clone)]
 pub struct SrcdocReferrerSource(pub url::Url);
 
-/// Tree structure relationships linking entities into a DOM tree.
-///
-/// Fields are `pub(crate)` to ensure tree mutations go through [`EcsDom`]
-/// methods, which enforce invariants (no cycles, consistent sibling links).
-///
-/// **Warning:** `Clone` is derived for internal snapshotting only. Inserting a
-/// cloned `TreeRelation` as a component on a different entity will break tree
-/// invariants. Always use [`EcsDom`] mutation methods instead.
-///
-/// [`EcsDom`]: crate::EcsDom
-#[derive(Debug, Default)]
-pub struct TreeRelation {
-    pub(crate) parent: Option<Entity>,
-    pub(crate) first_child: Option<Entity>,
-    pub(crate) last_child: Option<Entity>,
-    // hecs uses u32 entity IDs. A parent takes one ID itself, so even
-    // a world with every other ID as a direct child fits both counters.
-    /// Direct children exposed by childNodes, excluding internal shadow roots.
-    pub(crate) exposed_child_count: u32,
-    /// Direct element children for ParentNode.children and childElementCount.
-    pub(crate) child_element_count: u32,
-    pub(crate) next_sibling: Option<Entity>,
-    pub(crate) prev_sibling: Option<Entity>,
-    /// Monotonically increasing version counter for live collection cache invalidation.
-    /// Bumped on any mutation (child add/remove, attribute change) that affects
-    /// the subtree rooted at this entity. Propagated to ancestors via `rev_version()`.
-    pub(crate) inclusive_descendants_version: u64,
-    // These are only hints derived from sibling order. Concurrent readers
-    // of the same tree find and publish the same endpoint in each direction.
-    element_ends: once_cell::race::OnceBox<element_ends::ElementEnds>,
-}
-
-mod element_ends;
-
-impl Clone for TreeRelation {
-    fn clone(&self) -> Self {
-        Self {
-            parent: self.parent,
-            first_child: self.first_child,
-            last_child: self.last_child,
-            exposed_child_count: self.exposed_child_count,
-            child_element_count: self.child_element_count,
-            next_sibling: self.next_sibling,
-            prev_sibling: self.prev_sibling,
-            inclusive_descendants_version: self.inclusive_descendants_version,
-            element_ends: once_cell::race::OnceBox::default(),
-        }
-    }
-}
+pub(crate) use crate::dom::{ShadowHost, TreeRelation};
 
 /// Text content for text nodes.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -226,7 +197,8 @@ pub struct TextContent(pub DomString);
 // (and friends) still resolve.
 mod inline_flow;
 pub use inline_flow::{
-    ColumnFlowSlice, InlineFlow, InlineFlowLine, InlineFlowRun, InlineFragment, NonAtomicInlineBox,
+    ColumnFlowSlice, InlineBoxStart, InlineBoxStarts, InlineFlow, InlineFlowLine, InlineFlowRun,
+    InlineFragment, NonAtomicInlineBox,
 };
 
 // `InlineStyle` (the CSSOM inline-declaration block) lives in its own
@@ -280,12 +252,10 @@ impl ElementState {
     pub const ACTIVE: u16 = 0x0004;
     pub const VISITED: u16 = 0x0010;
     pub const DISABLED: u16 = 0x0020;
-    pub const CHECKED: u16 = 0x0040;
     pub const REQUIRED: u16 = 0x0080;
     pub const VALID: u16 = 0x0100;
     pub const INVALID: u16 = 0x0200;
     pub const READ_ONLY: u16 = 0x0400;
-    pub const INDETERMINATE: u16 = 0x0800;
 
     /// Returns `true` if the given flag is set.
     #[must_use]
@@ -375,15 +345,6 @@ pub struct ShadowRoot {
     /// the association so the spec slot is modeled and clones / init
     /// round-trips preserve it.
     pub null_registry: bool,
-}
-
-/// Marker: this element hosts a shadow root.
-///
-/// Attached to elements that have had `attachShadow()` called on them.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct ShadowHost {
-    /// The shadow root entity.
-    pub shadow_root: Entity,
 }
 
 /// Forward-link from a `<template>` element to its associated **template
@@ -500,6 +461,8 @@ pub struct ImageData {
 /// failed — so component presence == "associated CSS style sheet exists".
 #[derive(Clone, Debug)]
 pub struct LinkStylesheet {
+    /// CSSOM §6.1 origin-clean flag of this fetched sheet.
+    pub origin_clean: bool,
     /// Raw CSS source text as fetched (parsed lazily by the CSSOM cache,
     /// mirroring how `<style>` text content is parsed lazily).
     pub source: Arc<str>,
@@ -673,6 +636,8 @@ pub(crate) struct FragmentParseRoot {
 /// for scroll containers (CSS Overflow L3 §3).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ScrollState {
+    /// Lower bounds of the scroll range, currently the physical origin.
+    pub min: Vector,
     /// Current scroll offset in CSS pixels (displacement from origin).
     pub scroll_offset: Vector,
     /// Total scrollable content size.
@@ -691,6 +656,7 @@ impl ScrollState {
         client_height: f32,
     ) -> Self {
         Self {
+            min: Vector::<f32>::ZERO,
             scroll_offset: Vector::<f32>::ZERO,
             scroll_size: Size {
                 width: scroll_width,
@@ -706,19 +672,19 @@ impl ScrollState {
     /// Maximum horizontal scroll offset (clamped to 0).
     #[must_use]
     pub fn max_scroll_x(&self) -> f32 {
-        (self.scroll_size.width - self.client_size.width).max(0.0)
+        self.min.x + (self.scroll_size.width - self.client_size.width).max(0.0)
     }
 
     /// Maximum vertical scroll offset (clamped to 0).
     #[must_use]
     pub fn max_scroll_y(&self) -> f32 {
-        (self.scroll_size.height - self.client_size.height).max(0.0)
+        self.min.y + (self.scroll_size.height - self.client_size.height).max(0.0)
     }
 
     /// Clamp scroll offsets to valid range.
     pub fn clamp_scroll(&mut self) {
-        self.scroll_offset.x = self.scroll_offset.x.clamp(0.0, self.max_scroll_x());
-        self.scroll_offset.y = self.scroll_offset.y.clamp(0.0, self.max_scroll_y());
+        self.scroll_offset.x = self.scroll_offset.x.clamp(self.min.x, self.max_scroll_x());
+        self.scroll_offset.y = self.scroll_offset.y.clamp(self.min.y, self.max_scroll_y());
     }
 }
 

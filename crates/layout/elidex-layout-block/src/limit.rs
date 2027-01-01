@@ -53,7 +53,7 @@ pub fn stop_if(by_depth: bool) -> bool {
     if !by_depth && elidex_stack::rendering_space() >= RESERVE {
         return false;
     }
-    record(by_depth);
+    record_stop(!by_depth);
     true
 }
 
@@ -63,15 +63,15 @@ pub fn depth_reached(depth: u32) -> bool {
     if depth < crate::MAX_LAYOUT_DEPTH {
         return false;
     }
-    record(true);
+    record_stop(false);
     true
 }
 
-fn record(by_depth: bool) {
+pub(crate) fn record_stop(short_of_space: bool) {
     STOPS.with(|cell| {
         let mut stops = cell.get();
         stops.any = stops.any.wrapping_add(1);
-        if !by_depth {
+        if short_of_space {
             stops.space = stops.space.wrapping_add(1);
         }
         cell.set(stops);

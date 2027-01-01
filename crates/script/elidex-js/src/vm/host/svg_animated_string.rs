@@ -5,7 +5,8 @@ use elidex_ecs::{Entity, Namespace, NodeKind};
 
 use super::super::shape::{self, PropertyAttrs};
 use super::super::value::{
-    JsValue, NativeContext, Object, ObjectId, ObjectKind, PropertyStorage, VmError,
+    native_illegal_constructor_unreachable, JsValue, NativeContext, Object, ObjectId, ObjectKind,
+    PropertyStorage, VmError,
 };
 use super::super::wrapper_intern::{WrapperKey, WrapperKind};
 use super::super::VmInner;
@@ -18,7 +19,12 @@ impl VmInner {
         script: ObjectId,
     ) {
         let parent = self.object_prototype.expect("Object registered");
-        let (proto, _) = self.foreign_interface("SVGAnimatedString", parent, None);
+        let proto = self.alloc_html_subclass_prototype(parent);
+        let ctor = self.create_illegal_constructor_function(
+            "SVGAnimatedString",
+            native_illegal_constructor_unreachable,
+        );
+        self.wire_constructor_global("SVGAnimatedString", ctor, proto);
         self.svg_animated_string_prototype = Some(proto);
         let base = self.strings.intern("baseVal");
         let anim = self.strings.intern("animVal");

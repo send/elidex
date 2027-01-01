@@ -11,18 +11,14 @@
 //!   prefix fixed before the first callback. Nested ticks share the cursor.
 //!   Each settled reply and each realtime event is a task of its own,
 //!   followed by its microtask checkpoint (HTML §8.1.7.3 step 2.8).
-//!   One more checkpoint always runs at the end, even when no handle
-//!   is installed (R4.1).
+//!   Except while a Window is unbound, one more checkpoint runs at
+//!   the end, even when no handle is installed (R4.1).
 //! - [`VmInner::settle_fetch`] — private helper that settles a single
 //!   pending Promise from a `FetchResponse(id, result)` event,
 //!   pruning the matching back-refs / abort-observer entries.
 //! - [`VmInner::take_and_cancel_pending_fetches`] — ends every pending
 //!   fetch without settling its Promise: the end of the document, and the
 //!   first half of the next one.
-//! - [`VmInner::reject_pending_fetches_with_error`] — handle-swap
-//!   teardown invoked by [`super::super::Vm::install_network_handle`]
-//!   so in-flight fetches against the old handle don't strand
-//!   un-settleable Promises (R3.3).
 //!
 //! Split out of [`super::fetch`] to keep that file under the
 //! project's 1000-line convention (R4.2).  Companion to
@@ -34,19 +30,28 @@
 use elidex_net::broker::FetchId;
 
 use super::super::natives_promise::reject_with_error;
-use super::super::value::{JsValue, NativeContext, ObjectId, VmError};
+use super::super::value::{JsValue, NativeContext, VmError};
 use super::super::VmInner;
 use super::blob::resolve_promise_sync;
-use super::cors::{classify_response_type, CorsOutcome};
-use super::fetch::create_response_from_net;
+use super::fetch::{create_response_from_net, filter_reply, FetchDestination};
 
 impl VmInner {
+    /// Allocate the local reply channel only when a request needs it.
+    pub(in crate::vm) fn submission_client(&mut self) -> &elidex_net::broker::NetworkHandle {
+        if let Some(handle) = &self.network_handle {
+            return handle;
+        }
+        self.standalone_client.get_or_insert_with(|| {
+            std::rc::Rc::new(elidex_net::broker::NetworkHandle::disconnected())
+        })
+    }
+
     pub(in crate::vm) fn realtime_handle(
         &self,
     ) -> Option<&std::rc::Rc<elidex_net::broker::NetworkHandle>> {
         self.network_handle
             .as_ref()
-            .or_else(|| self.host_data.as_deref()?.standalone_realtime.get())
+            .or(self.standalone_client.as_ref())
     }
 
     /// Drain pending fetch replies from the installed
@@ -70,39 +75,47 @@ impl VmInner {
     /// `close()`: *close a worker* step 1 (HTML §10.2.1.2) discards the
     /// tasks that wait, so nothing after it is delivered.
     ///
-    /// Always runs one more microtask checkpoint at the end, even when
+    /// Unless a Window is unbound, runs a final checkpoint even when
     /// no handle is installed — `tick_network` is also a generic
     /// "advance the event loop one beat" hook for embedders that
     /// only use the VM's microtask queue (R4.1).
     pub(in crate::vm) fn tick_network(&mut self) {
+        use elidex_net::broker::FetchUpdate;
+        if self.window_is_unbound() {
+            return;
+        }
         if let Some(handle) = self.realtime_handle().cloned() {
-            // A callback can replace the client. Its successor owns a different
-            // routing table even when both clients start their IDs at zero.
-            let active = |vm: &Self| {
-                !vm.worker_closing.is_set()
-                    && vm
-                        .realtime_handle()
-                        .is_some_and(|current| std::rc::Rc::ptr_eq(current, &handle))
-            };
-            let batch = handle.visit_fetches(|fetch_id, result| {
-                if !active(self) {
+            let batch = handle.visit_fetch_updates(|fetch_id, update| {
+                if self.worker_closing.is_set() {
                     return false;
                 }
-                self.settle_fetch(fetch_id, result);
-                self.drain_microtasks();
-                active(self)
+                match update {
+                    FetchUpdate::Upload(progress) => {
+                        #[cfg(feature = "compat-webapi")]
+                        if let Some(FetchDestination::Xhr(route)) =
+                            self.pending_fetches.get(&fetch_id)
+                        {
+                            self.receive_upload(*route, fetch_id, progress);
+                        }
+                        #[cfg(not(feature = "compat-webapi"))]
+                        let _ = progress;
+                    }
+                    FetchUpdate::Response(result) => {
+                        self.settle_fetch(fetch_id, result);
+                        self.drain_microtasks();
+                    }
+                }
+                !self.worker_closing.is_set()
             });
-            while active(self) {
+            while !self.worker_closing.is_set() {
                 let Some(event) = batch.pop_front() else {
                     break;
                 };
                 self.dispatch_realtime_event(event);
             }
         }
-        // The checkpoint of the call itself: what was queued before it
-        // runs before it returns, also when nothing has arrived and when
-        // no handle is installed (R4.1), so the public API's
-        // unconditional contract holds for handle-less embedders.
+        // Only an unbound Window skips this final checkpoint. It runs
+        // even without a handle or new arrivals (R4.1).
         self.drain_microtasks();
     }
 
@@ -273,9 +286,6 @@ impl VmInner {
             NetworkToRenderer::EventSourceRetry(id, task, permit) => {
                 // HTML §9.2.3 steps 1, 4 and 5. Error completion and the
                 // subsequent permission to reconnect are distinct tasks.
-                let Some(client) = self.realtime_handle().cloned() else {
-                    return;
-                };
                 let Some(target) = self
                     .host_data
                     .as_deref()
@@ -293,9 +303,6 @@ impl VmInner {
                     self.drain_microtasks();
                 }
                 if !self.worker_closing.is_set()
-                    && self
-                        .realtime_handle()
-                        .is_some_and(|current| std::rc::Rc::ptr_eq(current, &client))
                     && self.host_data.as_deref().is_some_and(|hd| {
                         hd.sse_conn_to_object.get(&id) == Some(&target)
                             && hd.event_source_states.get(&target).is_some_and(|s| {
@@ -318,47 +325,19 @@ impl VmInner {
         }
     }
 
-    /// Take every entry out of [`Self::pending_fetches`], with what is keyed
-    /// on the entries (`pending_fetch_cors`, `fetch_signal_back_refs`,
-    /// `fetch_abort_observers`), and send one `CancelFetch` for each through
-    /// the installed handle, so that the broker stops the work.  Returns the
-    /// Promises.
-    ///
-    /// Nothing is settled and no script runs; a late answer finds no entry.
-    /// It needs no bound VM.  The returned Promises are not rooted any more:
-    /// a caller that allocates roots them first.
-    pub(in crate::vm) fn take_and_cancel_pending_fetches(&mut self) -> Vec<ObjectId> {
+    /// Cancel pending requests at document teardown without running script.
+    /// Late replies find no destination.
+    pub(in crate::vm) fn take_and_cancel_pending_fetches(&mut self) {
+        #[cfg(feature = "compat-webapi")]
+        self.retire_xhr_transfers();
         self.pending_fetch_cors.clear();
         self.fetch_signal_back_refs.clear();
         self.fetch_abort_observers.clear();
-        let mut promises = Vec::with_capacity(self.pending_fetches.len());
-        for (fetch_id, promise) in self.pending_fetches.drain() {
-            // Best effort: `false` from a handle without a broker.
-            if let Some(handle) = &self.network_handle {
+        let client = self.realtime_handle().cloned();
+        for (fetch_id, _) in self.pending_fetches.drain() {
+            if let Some(handle) = &client {
                 let _ = handle.cancel_fetch(fetch_id);
             }
-            promises.push(promise);
-        }
-        promises
-    }
-
-    /// Cancel every pending fetch
-    /// ([`Self::take_and_cancel_pending_fetches`]) and reject its Promise
-    /// with a `TypeError` carrying `msg`.
-    /// Used by [`super::super::Vm::install_network_handle`] before
-    /// a handle swap (R3.3): the old handle's broker-reply channel
-    /// becomes unreachable, so otherwise-pending Promises would be
-    /// permanently un-settleable from the user's perspective, and this
-    /// is the last chance to cancel through the old handle (R6.3).
-    /// No-op when `pending_fetches` is empty (the common case —
-    /// production embedders install the handle once at VM
-    /// construction).
-    pub(in crate::vm) fn reject_pending_fetches_with_error(&mut self, msg: &str) {
-        let promises = self.take_and_cancel_pending_fetches();
-        let mut roots = self.root_promise_batch(promises.iter().copied());
-        for promise in promises {
-            let err = VmError::type_error(format!("Failed to fetch: {msg}"));
-            let _ = reject_with_error(&mut roots, promise, &err);
         }
     }
 
@@ -368,8 +347,12 @@ impl VmInner {
     /// reverse signal-back-refs entry and the abort fan-out list
     /// so a subsequent `controller.abort()` does not send a
     /// redundant CancelFetch for an already-completed fetch.
-    fn settle_fetch(&mut self, fetch_id: FetchId, result: Result<elidex_net::Response, String>) {
-        let Some(promise) = self.pending_fetches.remove(&fetch_id) else {
+    fn settle_fetch(
+        &mut self,
+        fetch_id: FetchId,
+        result: Result<elidex_net::Response, elidex_net::broker::FetchFailure>,
+    ) {
+        let Some(destination) = self.pending_fetches.remove(&fetch_id) else {
             // Late reply for a fetch already settled by abort —
             // the meta entry was already drained alongside the
             // Promise, but a defensive `remove` keeps the map
@@ -388,81 +371,61 @@ impl VmInner {
             }
         }
         let cors_meta = self.pending_fetch_cors.remove(&fetch_id);
-        // GC root the Promise across the settlement work (R2.2):
-        // `pending_fetches` was its only root for the
-        // user-discarded case
-        // (`promise_survives_user_dropping_reference`), and the
-        // success branch's `create_response_from_net` allocates an
-        // Object + Headers + body inserts that could trigger GC
-        // under a future runtime that relaxes the
-        // `gc_enabled = false` invariant inside native calls.  The
-        // Err branch's `vm_error_to_thrown` also allocates an
-        // Error object.  Match the rest of the codebase
-        // (`wrap_in_array_iterator` / `native_fetch` / etc.) by
-        // routing the post-remove work through a `push_temp_root`
-        // guard.
-        let mut g = self.push_temp_root(JsValue::Object(promise));
-        match result {
-            Ok(response) => {
-                // PR5-cors Stage 4: classify the response per
-                // request mode + redirect mode.  Returns either a
-                // `CorsClassification` (response_type + opaque-
-                // shape flag) or `NetworkError` (cors-mode failure
-                // → reject with TypeError).
-                //
-                // **Fail closed on missing meta** (Copilot R2):
-                // every successful broker reply for an in-flight
-                // fetch must have a `pending_fetch_cors` entry
-                // because `native_fetch` inserts both maps
-                // atomically.  An absent entry signals an
-                // internal bookkeeping bug — fall through to a
-                // permissive `Basic` default would silently
-                // disable CORS enforcement, so reject the Promise
-                // instead.  The success path therefore demands
-                // `cors_meta = Some(...)`; the abort/handle-swap
-                // paths drain both maps together, so this branch
-                // never fires for those.
-                let Some(cors_meta) = cors_meta.as_ref() else {
-                    let err = VmError::type_error(
-                        "Failed to fetch: missing CORS metadata for pending fetch (internal invariant)"
-                            .to_string(),
-                    );
-                    let _ = reject_with_error(&mut g, promise, &err);
-                    return;
-                };
-                let outcome = classify_response_type(
-                    cors_meta.request_origin.as_ref(),
-                    &cors_meta.request_url,
-                    cors_meta.request_mode,
-                    cors_meta.redirect_mode,
-                    &response.url,
-                    response.status,
-                    &response.headers,
-                    response.is_redirect_tainted,
-                    cors_meta.credentials == super::request_response::RequestCredentials::Include,
-                );
-                match outcome {
-                    CorsOutcome::Ok(classification) => {
-                        let resp_id = create_response_from_net(
-                            &mut g,
-                            response,
-                            classification,
-                            cors_meta.credentials,
+        // Scripts consume the original response and must clear the document's
+        // waiting set even when the network handle was retired.
+        let filtered = |result: Result<elidex_net::Response, elidex_net::broker::FetchFailure>| {
+            result.and_then(|response| {
+                filter_reply(response, cors_meta.as_ref())
+                    .map_err(elidex_net::broker::FetchFailure::Network)
+            })
+        };
+        match destination {
+            FetchDestination::Script(entity) => {
+                if let Some(document) = self
+                    .host_data
+                    .as_deref()
+                    .and_then(super::super::host_data::HostData::document_entity_opt)
+                {
+                    if matches!(result, Err(elidex_net::broker::FetchFailure::Retired)) {
+                        self.pending_fetches
+                            .retain(|_, dest| !matches!(dest, FetchDestination::Script(_)));
+                        elidex_script_element::retire_scripts(
+                            elidex_script_element::ScriptHost::dom(self),
+                            document,
                         );
+                    } else {
+                        elidex_script_element::settle(self, document, entity, result.ok());
+                    }
+                    elidex_script_element::loading::check_load(self, document);
+                }
+            }
+            #[cfg(feature = "compat-webapi")]
+            FetchDestination::Xhr(route) => {
+                if matches!(result, Err(elidex_net::broker::FetchFailure::Retired)) {
+                    self.discard_xhr_route(route);
+                } else {
+                    self.receive_xhr(route, filtered(result).ok());
+                }
+            }
+            FetchDestination::Promise(promise) => {
+                if matches!(result, Err(elidex_net::broker::FetchFailure::Retired)) {
+                    return;
+                }
+                let reply = filtered(result);
+                let mut g = self.push_temp_root(JsValue::Object(promise));
+
+                match reply
+                    // Keep broker diagnostics out of script-visible network errors.
+                    .map_err(|_| VmError::type_error("Failed to fetch"))
+                    .and_then(|response| create_response_from_net(&mut g, response))
+                {
+                    Ok(resp_id) => {
                         resolve_promise_sync(&mut g, promise, JsValue::Object(resp_id));
                     }
-                    CorsOutcome::NetworkError => {
-                        let err = VmError::type_error(
-                            "Failed to fetch: CORS check failed (no matching Access-Control-Allow-Origin)"
-                                .to_string(),
-                        );
+                    Err(err) => {
                         let _ = reject_with_error(&mut g, promise, &err);
                     }
                 }
-            }
-            Err(msg) => {
-                let err = VmError::type_error(format!("Failed to fetch: {msg}"));
-                let _ = reject_with_error(&mut g, promise, &err);
             }
         }
     }
@@ -478,26 +441,6 @@ mod tests {
     use super::super::super::value::JsValue;
     use super::super::super::Vm;
 
-    #[test]
-    fn fetch_teardown_roots_all_waiters_during_error_allocation() {
-        let mut vm = Vm::new();
-        vm.inner.navigation.current_url = url::Url::parse("http://example.com/page").unwrap();
-        vm.install_network_handle(Rc::new(NetworkHandle::mock_with_responses(vec![])));
-        vm.eval(
-            "globalThis.count=0;
-             fetch('http://example.com/a').catch(()=>count++);
-             fetch('http://example.com/b').catch(()=>count++);",
-        )
-        .unwrap();
-        assert_eq!(vm.inner.pending_fetches.len(), 2);
-        vm.inner.gc_enabled = true;
-        vm.inner.force_gc_before_next_alloc = true;
-        vm.inner.reject_pending_fetches_with_error("handle swap");
-        assert!(!vm.inner.force_gc_before_next_alloc);
-        vm.inner.drain_microtasks();
-        assert_eq!(vm.eval("count").unwrap(), JsValue::Number(2.0));
-    }
-
     fn ok_response(url: &str) -> NetResponse {
         let parsed = url::Url::parse(url).expect("valid URL");
         NetResponse {
@@ -508,12 +451,14 @@ mod tests {
             version: HttpVersion::H1,
             url_list: vec![parsed],
             encoded_size: None,
+            status_message: std::borrow::Cow::Borrowed(&[]),
             is_redirect_tainted: false,
+            checked_cors: None,
         }
     }
 
     #[test]
-    fn retired_root_rejects_a_buffered_success_and_a_late_fetch_once() {
+    fn retired_root_discards_buffered_and_late_replies_without_reactions() {
         use elidex_net::broker::spawn_network_process;
         use elidex_net::{NetClient, NetClientConfig, TransportConfig};
         use std::io::{BufRead, BufReader, Write};
@@ -536,7 +481,7 @@ mod tests {
             vm.install_network_handle(handle.clone());
             vm.eval(&format!(
                 "globalThis.ok=0; globalThis.failed=0;
-                 function sendOne() {{ fetch('{url}').then(()=>ok++,()=>failed++); }}
+                 function sendOne() {{ globalThis.last = fetch('{url}'); last.then(()=>ok++,()=>failed++); }}
                  sendOne();"
             ))
             .unwrap();
@@ -580,7 +525,7 @@ mod tests {
             root.end();
             vm.eval("sendOne()").unwrap();
             assert_eq!(vm.inner.pending_fetches.len(), 1);
-            // An in-progress flush can deliver the local rejection on
+            // An in-progress flush can deliver the local reply on
             // another thread. An unrelated notice need not settle this fetch.
             let deadline = Instant::now() + limit;
             while !vm.inner.pending_fetches.is_empty() {
@@ -592,6 +537,12 @@ mod tests {
                 vm.inner.tick_network();
                 std::thread::yield_now();
             }
+            let Some(JsValue::Object(last)) = vm.get_global("last") else {
+                panic!("expected promise")
+            };
+            assert!(
+                matches!(&vm.inner.get_object(last).kind, crate::vm::value::ObjectKind::Promise(state) if matches!(state.status, crate::vm::coroutine_types::PromiseStatus::Pending))
+            );
             // Check the aggregate callback counts after another checkpoint.
             vm.inner.tick_network();
             assert!(vm.inner.pending_fetches.is_empty());
@@ -599,10 +550,7 @@ mod tests {
                 vm.eval("ok").unwrap(),
                 JsValue::Number(if retire_first { 0.0 } else { 1.0 })
             );
-            assert_eq!(
-                vm.eval("failed").unwrap(),
-                JsValue::Number(if retire_first { 2.0 } else { 1.0 })
-            );
+            assert_eq!(vm.eval("failed").unwrap(), JsValue::Number(0.0));
         }
         broker.shutdown();
     }

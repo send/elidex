@@ -1,9 +1,14 @@
 //! `StyledRun` — a segment of text with its originating element's style, and the
 //! [`InlineItem`] enum that carries it through an inline formatting context.
 
+use std::ops::Range;
+
 use elidex_ecs::Entity;
 use elidex_plugin::{ComputedStyle, TextTransform, WhiteSpace};
-use elidex_text::{to_fontdb_style, FontStyle, TextMeasureParams};
+use elidex_text::{
+    find_break_opportunities, to_fontdb_style, BreakOpportunity, FontStyle, TextMeasureParams,
+    UnicodeSegmentation,
+};
 
 use super::line_start::Level;
 
@@ -120,10 +125,9 @@ pub struct StyledRun {
     /// paints `text` verbatim (no re-transform).
     pub text_transform: TextTransform,
     /// Which render-run-group this run's `InlineFlow` text member persists under:
-    /// the run-start entity render reads `InlineFlow` off (its `run[0]`) for the
-    /// `emit_inline_run` that paints this group — the IFC parent's first eligible
-    /// child (top-level) or a `position:relative`/`sticky` inline's first eligible
-    /// child (its Layer-6 sub-flow). `None` = not recorded into any flow (e.g. a
+    /// the entity render reads `InlineFlow` off to paint this group — the `run_key` of
+    /// the IFC parent's children (top-level) or of those of a `position:relative`/`sticky`
+    /// inline (its Layer-6 sub-flow). `None` = not recorded into any flow (e.g. a
     /// positioned subtree with a direct block child → anonymous-block-in-inline,
     /// left to render's legacy path; CSS 2 §9.2.1.1).
     pub group_key: Option<Entity>,
@@ -165,6 +169,39 @@ impl StyledRun {
             empty_box: None,
             before: Level::NONE,
         }
+    }
+
+    /// The pieces of the text between the places where a line can break inside it (CSS Text 3
+    /// §5), each with the break after it. They are what layout packs and what min-content
+    /// measures. The end of the text is no break here: what follows the run decides about it.
+    pub(super) fn pieces(&self) -> Vec<(Range<usize>, Option<BreakOpportunity>)> {
+        let text = &self.text;
+        let wraps = super::allows_soft_wraps(self.white_space);
+        let mut clusters = text
+            .grapheme_indices(true)
+            .map(|(offset, _)| offset)
+            .peekable();
+        let mut pieces = Vec::new();
+        let mut start = 0;
+        for (end, kind) in find_break_opportunities(text) {
+            if kind != BreakOpportunity::Mandatory && !wraps {
+                continue;
+            }
+            while clusters.peek().is_some_and(|&offset| offset < end) {
+                clusters.next();
+            }
+            if end != text.len() && clusters.peek() != Some(&end) {
+                continue;
+            }
+            if end > start {
+                pieces.push((start..end, Some(kind)));
+            }
+            start = end;
+        }
+        if start < text.len() {
+            pieces.push((start..text.len(), None));
+        }
+        pieces
     }
 
     /// Build `TextMeasureParams` borrowing from the given families slice.

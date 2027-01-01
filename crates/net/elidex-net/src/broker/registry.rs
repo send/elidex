@@ -57,10 +57,16 @@ impl ClientRegistry {
 
     fn insert(rows: &mut HashMap<u64, Row>, parent: Option<u64>, state: State) -> Option<u64> {
         let id = allocate(&NEXT)?;
+        let mut tree = id;
         if let Some(parent) = parent {
             let row = rows.get_mut(&parent)?;
             if matches!(row.state, State::Reserved(_)) {
                 return None;
+            }
+            // The process root owns independent window branches. A dedicated
+            // broker further down the tree changes lifetime, not accounting.
+            if row.parent.is_some() {
+                tree = row.work.tree;
             }
             row.children.insert(id);
         }
@@ -70,7 +76,7 @@ impl ClientRegistry {
                 parent,
                 children: HashSet::new(),
                 state,
-                work: Arc::default(),
+                work: Arc::new(super::work::ClientWork::new(tree)),
                 destinations: Destinations::default(),
                 tables: Vec::new(),
             },
@@ -369,6 +375,25 @@ mod tests {
     }
 
     #[test]
+    fn registrations_inherit_the_window_across_brokers() {
+        let registry = ClientRegistry::default();
+        let root = registry.root().unwrap();
+        let a = registry.branch(root).unwrap();
+        let b = registry.branch(root).unwrap();
+        let (tx, _rx) = crossbeam_channel::unbounded();
+        let control = Arc::new(tx);
+        let dedicated = registry.dedicated(a, &control).unwrap();
+        for (parent, tree) in [(a, a), (dedicated, a), (b, b)] {
+            let id = registry.reserve(parent, &control).unwrap();
+            assert!(publish(&registry, id));
+            assert_eq!(registry.client_work(id).unwrap().tree, tree);
+            let child = registry.reserve(id, &control).unwrap();
+            assert!(publish(&registry, child));
+            assert_eq!(registry.client_work(child).unwrap().tree, tree);
+        }
+    }
+
+    #[test]
     fn expired_publication_withdraws_the_tracked_reservation_once() {
         use std::time::{Duration, Instant};
         let registry = ClientRegistry::default();
@@ -586,6 +611,7 @@ mod retirement_tests {
 
     #[test]
     fn failed_registration_observes_the_tab_until_it_ends() {
+        use crate::broker::FetchFailure;
         let scope = Scope::new(ClientRegistry::default());
         let (tx, rx) = crossbeam_channel::unbounded();
         drop(rx);
@@ -598,9 +624,25 @@ mod retirement_tests {
         assert_eq!(result, Err(RegistrationError::Disconnected));
         let owner = failed.retirement();
         assert!(!owner.retired());
+        let send = |handle: &NetworkHandle| handle.fetch_async(crate::Request::default());
+        let read = |handle: &NetworkHandle| {
+            handle
+                .drain_fetch_responses_only()
+                .pop()
+                .unwrap()
+                .1
+                .unwrap_err()
+        };
+        send(&failed);
+        assert!(matches!(read(&failed), FetchFailure::Network(_)));
+        send(&failed);
         scope.end();
         assert!(owner.retired());
-        assert!(!NetworkHandle::disconnected().retirement().retired());
+        assert_eq!(read(&failed), FetchFailure::Retired);
+        let offline = NetworkHandle::disconnected();
+        assert!(!offline.retirement().retired());
+        send(&offline);
+        assert!(matches!(read(&offline), FetchFailure::Network(_)));
     }
 
     #[test]
@@ -635,7 +677,7 @@ mod retirement_tests {
             fn depart(&self) {}
             fn retire(&self) {
                 assert!(
-                    matches!(self.0.try_recv(), Ok(FetchEvent::Response(key, Err(e))) if key == self.1 && e == "aborted")
+                    matches!(self.0.try_recv(), Ok(FetchEvent::Response(key, Err(e))) if key == self.1 && e == crate::broker::FetchFailure::Retired)
                 );
                 self.2.store(true, Ordering::Relaxed);
             }
