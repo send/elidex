@@ -37,6 +37,7 @@ mod sanitize;
 mod select;
 mod selectedness;
 mod selection;
+mod text_length;
 mod text_value;
 pub mod util;
 mod validation;
@@ -448,8 +449,6 @@ pub struct FormControlState {
     pub composition_text: Option<String>,
     /// Whether the dropdown is open (for `<select>` controls).
     pub dropdown_open: bool,
-    /// Cached character count (O(1)).  Kept in sync with `value` by editing methods.
-    pub(crate) char_count: usize,
     /// Minimum value constraint (`min` attribute, for number/range/date types).
     pub min: Option<String>,
     /// Maximum value constraint (`max` attribute, for number/range/date types).
@@ -516,7 +515,6 @@ impl Default for FormControlState {
             selection_direction: SelectionDirection::None,
             composition_text: None,
             dropdown_open: false,
-            char_count: 0,
             min: None,
             max: None,
             step: None,
@@ -528,11 +526,6 @@ impl Default for FormControlState {
 }
 
 impl FormControlState {
-    /// Update the cached `char_count` from the current value.
-    pub fn update_char_count(&mut self) {
-        self.char_count = self.value().chars().count();
-    }
-
     /// Update the `pattern` attribute and rebuild the cached regex.
     ///
     /// Pass `None` to remove the pattern constraint.
@@ -558,12 +551,6 @@ impl FormControlState {
     }
 
     // ---- Read accessors (public API for external crates) ----
-
-    /// Returns the cached character count.
-    #[must_use]
-    pub fn char_count(&self) -> usize {
-        self.char_count
-    }
 
     /// Returns whether the value has been modified by the user.
     #[must_use]
@@ -598,8 +585,7 @@ impl FormControlState {
     // ---- High-level editing methods ----
 
     /// Settle a freshly-established `self.value`: run the §4.10.5.1.x
-    /// per-type value sanitization, re-sync the cached `char_count`, and
-    /// CLAMP the text-entry cursor / selection into the (possibly
+    /// per-type value sanitization, and CLAMP the text-entry cursor / selection into the (possibly
     /// shorter) value so the "selection is within the value" invariant
     /// holds by construction.
     ///
@@ -628,7 +614,6 @@ impl FormControlState {
         let edited = self.user_edited.then(|| self.value.clone());
         sanitize::sanitize_value(self);
         self.user_edited = edited.is_some_and(|value| value == self.value);
-        self.update_char_count();
         self.cursor_pos = util::snap_to_char_boundary(&self.value(), self.cursor_pos);
         self.selection_start = util::snap_to_char_boundary(&self.value(), self.selection_start);
         self.selection_end = util::snap_to_char_boundary(&self.value(), self.selection_end);
@@ -738,7 +723,6 @@ impl FormControlState {
         self.value = content;
         self.dirty_value = false;
         self.user_edited = false;
-        self.update_char_count();
     }
 
     /// HTML §4.10.5 type-change **step 3** (previous mode ≠ filename, new
@@ -747,7 +731,6 @@ impl FormControlState {
     pub fn clear_value_for_type_change(&mut self) {
         self.user_edited = false;
         self.value = elidex_plugin::DomString::default();
-        self.update_char_count();
     }
 
     /// HTML §4.10.5.4 filename-mode `value` setter, empty-string branch
@@ -758,7 +741,6 @@ impl FormControlState {
     /// leave that value observable to form submission (§4.10.22.4).
     pub fn clear_file_value(&mut self) {
         self.value = elidex_plugin::DomString::default();
-        self.update_char_count();
     }
 
     /// Insert text at the current cursor position.
@@ -766,7 +748,6 @@ impl FormControlState {
         let pos = self.safe_cursor_pos();
         self.edit_value(pos..pos, &text.into());
         self.set_cursor(pos + text.len());
-        self.update_char_count();
     }
 
     /// Delete the character before the cursor (Backspace). Returns `true` if deleted.
@@ -776,7 +757,6 @@ impl FormControlState {
             let prev = util::prev_char_boundary(&self.value(), pos);
             self.edit_value(prev..pos, &elidex_plugin::DomString::default());
             self.set_cursor(prev);
-            self.update_char_count();
             true
         } else {
             false
@@ -790,7 +770,6 @@ impl FormControlState {
             let next = util::next_char_boundary(&self.value(), pos);
             self.edit_value(pos..next, &elidex_plugin::DomString::default());
             self.set_cursor(pos);
-            self.update_char_count();
             true
         } else {
             false
@@ -823,7 +802,6 @@ impl FormControlState {
         self.edit_value(start..end, text);
         let cursor = start + insert.len();
         self.set_cursor(cursor);
-        self.update_char_count();
     }
 
     /// Create a `FormControlState` from an element's tag name and attributes.

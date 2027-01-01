@@ -43,22 +43,9 @@ pub fn form_control_key_input_action(
                 return KeyAction::None;
             }
 
-            if state.selection_start != state.selection_end {
-                match key {
-                    "Backspace" | "Delete" => {
-                        crate::delete_selection(state);
-                        return KeyAction::Consumed;
-                    }
-                    k if k.len() == 1 || (k.chars().count() == 1 && !k.starts_with("Arrow")) => {
-                        // Replace selection with typed character.
-                        let ch = k.chars().next().unwrap();
-                        if !ch.is_control() {
-                            state.replace_selection(k);
-                            return KeyAction::Consumed;
-                        }
-                    }
-                    _ => {}
-                }
+            if matches!(key, "Backspace" | "Delete") && crate::selection::has_selection(state) {
+                crate::delete_selection(state);
+                return KeyAction::Consumed;
             }
 
             handle_text_key(state, key)
@@ -575,20 +562,18 @@ pub fn sanitize_for_type_change(state: &mut FormControlState, old_kind: FormCont
     }
 }
 
-/// Check the cached scalar count before inserting one character. HTML §4.10.5.3.1
-/// uses UTF-16 code units: an astral character needs two available units
-/// (`#11-form-length-utf16-units`).
-fn would_exceed_maxlength(state: &FormControlState) -> bool {
-    if let Some(max) = state.maxlength {
-        crate::selection::chars_outside_selection(state) >= max
-    } else {
-        false
-    }
-}
-
 /// Check if a character is valid for a Number input.
 fn is_valid_number_char(ch: char) -> bool {
     ch.is_ascii_digit() || ch == '.' || ch == '-' || ch == 'e' || ch == 'E' || ch == '+'
+}
+
+/// Insert the text of a key, if it has room.
+fn insert_typed(state: &mut FormControlState, text: &str) -> KeyAction {
+    if state.insert_user_text(text) {
+        KeyAction::Consumed
+    } else {
+        KeyAction::None
+    }
 }
 
 /// Handle a key press for a text-like control.
@@ -599,15 +584,7 @@ fn handle_text_key(state: &mut FormControlState, key: &str) -> KeyAction {
         "Backspace" | "Delete" => KeyAction::None,
         "Enter" => {
             if state.kind == FormControlKind::TextArea {
-                if would_exceed_maxlength(state) {
-                    return KeyAction::None;
-                }
-                if crate::selection::has_selection(state) {
-                    state.replace_selection("\n");
-                } else {
-                    state.insert_at_cursor("\n");
-                }
-                KeyAction::Consumed
+                insert_typed(state, "\n")
             } else if state.kind.is_single_line_text() || state.kind == FormControlKind::Number {
                 // Implicit form submission.
                 KeyAction::Submit
@@ -628,14 +605,7 @@ fn handle_text_key(state: &mut FormControlState, key: &str) -> KeyAction {
                     if state.kind == FormControlKind::Number && !is_valid_number_char(ch) {
                         return KeyAction::None;
                     }
-                    // HTML §4.10.5.1.12 excludes maxlength for Number. This guard
-                    // still rejects the first digit with maxlength=0 on an empty
-                    // Number input (#11-input-number-maxlength-applicability).
-                    if would_exceed_maxlength(state) {
-                        return KeyAction::None;
-                    }
-                    state.insert_at_cursor(key);
-                    return KeyAction::Consumed;
+                    return insert_typed(state, key);
                 }
             }
             KeyAction::None
