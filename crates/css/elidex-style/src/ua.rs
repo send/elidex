@@ -5,7 +5,7 @@
 
 use std::sync::OnceLock;
 
-use elidex_css::{parse_stylesheet_with_registry, Origin, Stylesheet};
+use elidex_css::{parse_html_ua_stylesheet, Stylesheet};
 
 /// The UA stylesheet CSS source.
 ///
@@ -261,30 +261,10 @@ fn stylesheet(disabled: bool) -> &'static Stylesheet {
         } else {
             "noscript { display: none !important; }"
         };
-        // Keep a single UA sheet so shadow and slotted rules share one author index.
-        let mut next_rule_id = 0;
-        let mut sheet = Stylesheet::empty(Origin::UserAgent);
-        let html = parse_stylesheet_with_registry(
+        parse_html_ua_stylesheet(
             &format!("{UA_CSS}{LISTS}{HIDDEN_ELEMENTS}{noscript}{DIALOG}{TABLES}"),
-            Origin::UserAgent,
             crate::default_css_property_registry(),
-        );
-        for mut rule in html.rules().iter().cloned() {
-            rule.source_order = u32::try_from(sheet.rules().len()).expect("bounded UA sheet");
-            for selector in &mut rule.selectors {
-                use elidex_css::SelectorComponent::{Child, HtmlNamespace};
-                // Each compound in these HTML rules is joined by a child combinator.
-                let parts = &mut selector.components;
-                for i in (0..parts.len()).rev() {
-                    if parts[i] == Child {
-                        parts.insert(i, HtmlNamespace);
-                    }
-                }
-                parts.push(HtmlNamespace);
-            }
-            sheet.insert_style(sheet.rules().len(), rule, &mut next_rule_id);
-        }
-        sheet
+        )
     })
 }
 
@@ -297,7 +277,7 @@ pub fn ua_stylesheet() -> &'static Stylesheet {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use elidex_css::{CssRule, SelectorComponent};
+    use elidex_css::{CssRule, Origin, SelectorComponent};
     use elidex_plugin::{CssColor, CssValue, LengthUnit};
 
     /// Find a rule that matches a tag and has a declaration for the given property.

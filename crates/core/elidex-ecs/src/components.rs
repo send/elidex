@@ -12,6 +12,7 @@ mod attribute_key;
 pub use attribute_key::AttributeKey;
 
 /// Stored local name. Use the DOM element name queries for classification.
+/// Node kind writes are tracked by #11-ecs-component-write-capability.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct TagType(pub(crate) String);
 

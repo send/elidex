@@ -451,3 +451,81 @@ fn body_frameset() {
     let result = GetBody.invoke(doc, &[], &mut session, &mut dom).unwrap();
     assert!(matches!(result, JsValue::ObjectRef(_)));
 }
+
+#[test]
+fn title_in_body_is_reused_and_a_foreign_root_prevents_writes() {
+    use elidex_ecs::{Namespace, NewNodeOwner};
+    for ns in [Namespace::Html, Namespace::MathMl] {
+        let mut dom = EcsDom::new();
+        let doc = dom.create_document_root();
+        let root = dom.create_element_ns(
+            "html",
+            ns,
+            Attributes::default(),
+            NewNodeOwner::ownerless_fixture(),
+        );
+        assert!(dom.append_child(doc, root));
+        let [head, body, title] = ["head", "body", "title"]
+            .map(|name| dom.create_element_ownerless_fixture(name, Attributes::default()));
+        assert!(dom.append_child(root, head));
+        assert!(dom.append_child(root, body));
+        assert!(dom.append_child(body, title));
+        let mut session = SessionCore::new();
+        let text = dom.create_text_with_owner("old", NewNodeOwner::ownerless_fixture());
+        assert!(dom.append_child(title, text));
+        assert_eq!(
+            GetTitle.invoke(doc, &[], &mut session, &mut dom).unwrap(),
+            JsValue::String("old".into())
+        );
+        SetTitle
+            .invoke(
+                doc,
+                &[JsValue::String("new".into())],
+                &mut session,
+                &mut dom,
+            )
+            .unwrap();
+        let expected = if ns == Namespace::Html { "new" } else { "old" };
+        assert_eq!(
+            GetTitle.invoke(doc, &[], &mut session, &mut dom).unwrap(),
+            JsValue::String(expected.into())
+        );
+        assert!(dom.get_first_child(head).is_none());
+    }
+}
+
+#[test]
+fn svg_title_is_a_direct_child_and_is_created_first() {
+    use elidex_ecs::{Namespace, NewNodeOwner};
+    let mut dom = EcsDom::new();
+    let doc = dom.create_document_root();
+    let [svg, g, nested] = ["svg", "g", "title"].map(|name| {
+        dom.create_element_ns(
+            name,
+            Namespace::Svg,
+            Attributes::default(),
+            NewNodeOwner::ownerless_fixture(),
+        )
+    });
+    assert!(dom.append_child(doc, svg));
+    assert!(dom.append_child(svg, g));
+    assert!(dom.append_child(g, nested));
+    let mut session = SessionCore::new();
+    for value in ["first", "second"] {
+        SetTitle
+            .invoke(
+                doc,
+                &[JsValue::String(value.into())],
+                &mut session,
+                &mut dom,
+            )
+            .unwrap();
+        let title = dom.get_first_child(svg).unwrap();
+        assert_eq!(dom.namespace_of(title), Namespace::Svg);
+        assert_eq!(dom.children_iter(svg).collect::<Vec<_>>(), [title, g]);
+        assert_eq!(
+            GetTitle.invoke(doc, &[], &mut session, &mut dom).unwrap(),
+            JsValue::String(value.into())
+        );
+    }
+}

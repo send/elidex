@@ -106,6 +106,11 @@ struct TreeVersions {
 /// describing its type, attributes, tree relationships, and content.
 ///
 /// See the module-level documentation for tree invariant guarantees.
+///
+/// Element tags are private to the storage layer.
+/// ```compile_fail
+/// use elidex_ecs::TagType;
+/// ```
 pub struct EcsDom {
     #[cfg(any(test, feature = "fixtures"))]
     after_physical_unlink: Option<UnlinkObservation>,
