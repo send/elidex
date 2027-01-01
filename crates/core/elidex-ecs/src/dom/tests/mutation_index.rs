@@ -1,7 +1,7 @@
 //! DOM §1.1: an index counts preceding light siblings.
 use super::mutation_hook::{install_mock, MockEvent};
 use super::*;
-use crate::dom::tree::{SiblingIndex, SIBLING_VISITS};
+use crate::dom::tree::{position::LOOKUPS, SiblingIndex, SIBLING_VISITS};
 
 fn visits(run: impl FnOnce()) -> usize {
     SIBLING_VISITS.set(0);
@@ -288,7 +288,6 @@ fn alternating_text_keeps_interior_removals_distinct_from_a_reverse_batch() {
 
 #[test]
 fn fresh_insertions_before_an_interior_reference() {
-    use crate::dom::tree::position::LOOKUPS;
     for n in [128, 256, 1000, 2000, 4000, 10_002] {
         let mut dom = EcsDom::new();
         let doc = dom.create_document_root();
@@ -352,7 +351,6 @@ fn a_long_walk_remembers_only_the_next_light_child() {
         let host = elem(&mut dom, "div");
         let nodes: Vec<_> = (0..20).map(|_| elem(&mut dom, "b")).collect();
         assert!(dom.insert_children_before(host, &nodes, None));
-        use crate::dom::tree::position::LOOKUPS;
         LOOKUPS.set([0, 0]);
         assert_eq!(dom.index_in_parent(nodes[i]), Some(i));
         assert_eq!(LOOKUPS.get(), [0, 0]);
@@ -386,7 +384,6 @@ fn a_long_walk_remembers_only_the_next_light_child() {
 
 #[test]
 fn forward_interior_removals_bound_position_work() {
-    use crate::dom::tree::position::LOOKUPS;
     for n in [1000, 2000, 4000, 10_002] {
         for spaces in [false, true] {
             let mut dom = EcsDom::new();
