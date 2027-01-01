@@ -45,7 +45,7 @@ The program is eight PRs. Each replaces the old writer or entry in the same PR; 
 | per-element "pre-click state" member | a value returned by legacy-pre-activation, held on the stack of that one dispatch |
 | a frame / page object that owns "pending navigation" | an ordered component on the Document entity (`OutboundRequests`, NEW), drained by the owner |
 | callback from DOM code into the embedder | none: the behavior writes a value; the owner reads it in its own phase |
-| "is this document still current" checks at each use | a generation carried by the handle (`ScopedEntity`, NEW) and by each request |
+| "is this document still current" checks at each use | a generation carried by the handle (`ScopedEntity`, NEW), and by a request that leaves the world of its document (§2, REQ × GEN) |
 
 ### §1.2 The declaration (`elidex-plugin`)
 
@@ -67,15 +67,15 @@ pub trait ActivationBehaviors {
     fn legacy_canceled_activation(&self, dom: &mut EcsDom, target: Entity, saved: Self::Saved);
 }
 /// What a behavior may read of the event (step 12.1): `target` after step 11 (None when
-/// clearTargets applied), `is_trusted` (only to derive the user navigation involvement of a
-/// request, HTML §7.4.2.1), the modifiers, and `label_forwarded` (§4.3).
+/// clearTargets applied), `is_trusted` (for the click that a label passes on, §4.3, and for
+/// the user navigation involvement of a request, HTML §7.4.2.1), the modifiers, and
+/// `label_forwarded` (§4.3).
 pub struct ActivationEvent {
     pub target: Option<Entity>, pub is_trusted: bool, pub modifiers: Modifiers, pub label_forwarded: bool,
 }
 pub trait ActivationHost { // implemented by every node driver
     fn dom(&mut self) -> &mut EcsDom;
     fn document(&self) -> Entity;
-    fn generation(&self) -> DocumentGeneration;
     /// A nested DOM §2.9 dispatch at a node of this document, through the same procedure;
     /// returns the value of step 13 (false if canceled).
     fn fire(&mut self, event: &mut DispatchEvent) -> bool;

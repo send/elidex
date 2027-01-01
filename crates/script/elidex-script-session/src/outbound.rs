@@ -5,6 +5,8 @@
 //! that Document entity. Script appends while it runs; the owner takes each kind in the
 //! phase of its turn that performs it.
 
+use std::cmp::Ordering;
+
 use elidex_ecs::{EcsDom, Entity};
 
 use crate::{NavigationRequest, WindowOpenIntent};
@@ -91,10 +93,20 @@ impl OutboundRequests {
     fn append(&mut self, request: OutboundRequest) {
         if request.is_script() {
             self.0.retain(|earlier| !earlier.is_script());
-        } else if self.0.iter().filter(|r| !r.is_script()).count() >= MAX_PENDING_WINDOW_OPENS {
+        } else if self.opens_are_at_the_bound() {
             return;
         }
         self.0.push(request);
+    }
+
+    /// The list has at most one `Script`, so its length alone tells except when it equals
+    /// the bound.
+    fn opens_are_at_the_bound(&self) -> bool {
+        match self.0.len().cmp(&MAX_PENDING_WINDOW_OPENS) {
+            Ordering::Less => false,
+            Ordering::Equal => !self.0.iter().any(OutboundRequest::is_script),
+            Ordering::Greater => true,
+        }
     }
 }
 
@@ -227,7 +239,7 @@ mod tests {
     #[test]
     fn a_script_navigation_is_appended_when_the_opens_are_at_the_bound() {
         let (mut dom, document) = document();
-        for n in 0..MAX_PENDING_WINDOW_OPENS {
+        for n in 0..=MAX_PENDING_WINDOW_OPENS {
             append_request(&mut dom, document, popup(&n.to_string()));
         }
         append_request(&mut dom, document, script("last"));

@@ -331,6 +331,42 @@ fn a_link_to_the_top_needs_the_activation_that_an_open_consumes() {
     }
 }
 
+/// A script navigation before the end of the load pushes an entry only with the user
+/// activation of its window (HTML §7.2.4 *Location-object navigate* step 3). An open of a
+/// tab before it consumes the activation of the click, so the navigation replaces.
+#[test]
+fn a_location_after_an_open_in_a_click_during_load_replaces() {
+    let y = url::Url::parse("https://example.com/y").unwrap();
+    for (listener, tab, added) in [
+        ("location.assign('/y')", None, 1),
+        (
+            "window.open('/x'); location.assign('/y')",
+            Some("https://example.com/x"),
+            0,
+        ),
+    ] {
+        let (mut state, browser) = setup("<div id=\"d\" style=\"width:100px;height:50px\"></div>");
+        serve_page(&mut state, &y, "<!DOCTYPE html><body></body>");
+        let length = state.nav_controller.len();
+        eval(
+            &mut state.pipeline,
+            &format!(
+                "document.getElementById('d').addEventListener('click', () => {{ {listener} }})"
+            ),
+        );
+        let page = &state.pipeline;
+        assert!(!page.dom.is_completely_loaded(page.document));
+        click(&mut state, "d");
+        assert_eq!(
+            opened_tabs(&browser),
+            tab.into_iter().collect::<Vec<_>>(),
+            "{listener}"
+        );
+        assert_eq!(state.pipeline.url.as_ref(), Some(&y), "{listener}");
+        assert_eq!(state.nav_controller.len(), length + added, "{listener}");
+    }
+}
+
 /// W20 b.
 #[test]
 fn a_routed_open_consumes_the_activation_of_every_window() {

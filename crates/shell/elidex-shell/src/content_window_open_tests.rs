@@ -249,6 +249,33 @@ fn check_named_frame_connection(reconnect: bool, cleanup: bool) {
     );
 }
 
+/// The frame of a named target is looked up when the request is performed. It is connected
+/// at the call and not any more at the drain, so the open makes a tab.
+#[test]
+fn a_named_frame_removed_after_the_call_gives_a_tab() {
+    let base = super::test_support::base();
+    let target = base.join("destination").unwrap();
+    let (mut state, browser) = build_test_content_state_with_url(
+        "<iframe name='child' loading='lazy' src='/pending'></iframe>",
+        base,
+    );
+    super::test_support::serve_page(&mut state, &target, "<p>destination</p>");
+    let frame = state.pipeline.dom.query_by_tag("iframe")[0];
+    assert!(state.pipeline.dom.is_connected(frame));
+    eval_request(
+        &mut state.pipeline,
+        &format!(
+            "const f = document.querySelector('iframe'); \
+             window.open('{target}', 'child'); f.parentNode.removeChild(f);"
+        ),
+    );
+    assert!(!state.pipeline.dom.is_connected(frame));
+    let _ = DrainCoordinator::drain_synchronous_phase(&mut state);
+    assert_eq!(drain_open_new_tabs(&browser), [target]);
+    let sent = crate::net_test_support::sent_requests(&state.pipeline.network_handle);
+    assert!(sent.is_empty(), "{sent:?}");
+}
+
 #[test]
 fn reinserting_named_child_loads_the_authored_src_again() {
     let base = super::test_support::base();
