@@ -166,6 +166,7 @@ pub fn build_screen_list(
     caret_visible: bool,
     scroll_offset: Vector,
 ) -> (DisplayList, BackgroundUses) {
+    let stops = elidex_layout_block::limit::Stops::now();
     let mut uses = BackgroundUses::default();
     let generation = dom.published_screen_generation();
     let list = walk_output(
@@ -173,11 +174,16 @@ pub fn build_screen_list(
         Output {
             font_db,
             caret_visible,
-            sites: generation.map(|_| &mut uses.sites),
+            sites: generation.map(|_| &mut uses),
         },
         scroll_offset,
     );
+    // Missing sites cannot be interpreted as removed backgrounds.
     uses.generation = generation;
+    uses.incomplete = stops.interrupted();
+    if !uses.incomplete {
+        uses.checked = Vec::new();
+    }
     (list, uses)
 }
 

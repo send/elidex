@@ -21,8 +21,9 @@
 use elidex_dom_api::ClonedFrom;
 use elidex_ecs::{CloneScope, EcsDom, Entity, TemplateContentsWalk};
 
+use crate::init::create_unplaced_state;
 use crate::{create_form_control_state, FormControlKind, FormControlState};
-use elidex_form_core::write_checkedness;
+use elidex_form_core::{write_checkedness, AwaitsPlacement};
 
 /// Run the form-control cloning steps over the fresh clone rooted at
 /// `clone_root` (WHATWG HTML §4.10.5 / §4.10.11). Called from the
@@ -122,7 +123,8 @@ fn copy_form_state(dom: &mut EcsDom, source: Entity, dst: Entity) {
     // / `:required` / `:read-only` on the inserted clone would regress unless we
     // set `ElementState` on this path.
     //
-    // Caveat — fieldset-disabled: this creates the FCS while the clone is a
+    // Caveat — fieldset-disabled, of the clone root of a control that an insertion
+    // placed: this creates the FCS while the clone is a
     // detached orphan, so its `disabled` reflects its own attributes only (no
     // ancestor `<fieldset disabled>` to inherit from). Materializing it at clone
     // time is forced by the cloning steps' detached-read contract (a detached
@@ -133,8 +135,18 @@ fn copy_form_state(dom: &mut EcsDom, source: Entity, dst: Entity) {
     // `e8b`), not one this slice introduces: it aligns the clone path with those.
     // The proper fix — dynamic fieldset-disabled propagation on insert/move —
     // is deferred (`#11-fieldset-disabled-dynamic-insert`).
-    if !create_form_control_state(dom, dst) {
-        return;
+    // A descendant of the clone root has its state already: its insertion into the clone
+    // created it. The clone root of a control that no insertion placed waits for one too.
+    let world = dom.world();
+    if world.get::<&FormControlState>(dst).is_err() {
+        let awaits = world.get::<&AwaitsPlacement>(source).is_ok() && dom.get_parent(dst).is_none();
+        if awaits {
+            if !create_unplaced_state(dom, dst) {
+                return;
+            }
+        } else if !create_form_control_state(dom, dst) {
+            return;
+        }
     }
 
     {
@@ -260,6 +272,33 @@ mod tests {
         assert_eq!(d.value, "deep");
         assert!(d.dirty_value);
         assert!(dom.world().get::<&ClonedFrom>(dst_input).is_err());
+    }
+
+    /// The insertion into the clone placed the control; the copy changes its value only.
+    #[test]
+    fn a_clone_that_has_a_state_keeps_its_place() {
+        for awaits in [false, true] {
+            let mut dom = EcsDom::new();
+            let source = control(&mut dom, "input", &[("value", "v")]);
+            if awaits {
+                let _ = dom.world_mut().insert_one(source, AwaitsPlacement);
+            }
+            let clone = cloned_from(&mut dom, source, "input", &[("value", "v")]);
+            assert!(create_form_control_state(&mut dom, clone));
+            for (entity, value, disabled) in [(source, "typed", false), (clone, "v", true)] {
+                let mut state = dom
+                    .world_mut()
+                    .get::<&mut FormControlState>(entity)
+                    .unwrap();
+                state.value = value.into();
+                state.disabled = disabled;
+            }
+            apply_clone_form_state(&mut dom, clone, CloneScope::Subtree);
+            let state = dom.world().get::<&FormControlState>(clone).unwrap();
+            assert_eq!(state.value, "typed");
+            assert!(state.disabled);
+            assert!(dom.world().get::<&AwaitsPlacement>(clone).is_err());
+        }
     }
 
     #[test]

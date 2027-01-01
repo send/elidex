@@ -131,7 +131,9 @@ fn bubble_up(
     layers: &mut StackingContextLayers,
     depth: usize,
 ) {
-    if depth >= MAX_ANCESTOR_DEPTH || elidex_form::is_drop_down_select(dom, entity) {
+    if crate::limit::stop_if(depth >= MAX_ANCESTOR_DEPTH)
+        || elidex_form::is_drop_down_select(dom, entity)
+    {
         return;
     }
     if crate::items::is_item_container(display) {
@@ -331,6 +333,32 @@ mod tests {
 
         let layers = collect_sc_participants(&dom, &[child], None);
         assert_eq!(layers.positive_z.len(), 1);
+    }
+
+    #[test]
+    fn bubble_depth_stop_keeps_the_next_positioned_sibling() {
+        let mut dom = EcsDom::new();
+        let parent = elem(&mut dom, "div");
+        let first = elem(&mut dom, "div");
+        let second = elem(&mut dom, "div");
+        dom.append_child(parent, first);
+        dom.append_child(parent, second);
+        set_positioned(&mut dom, first, Position::Relative, None);
+        set_positioned(&mut dom, second, Position::Absolute, Some(5));
+
+        let mut layers = StackingContextLayers::new();
+        let stops = crate::limit::Stops::now();
+        bubble_up(
+            &dom,
+            parent,
+            Display::Block,
+            &mut layers,
+            MAX_ANCESTOR_DEPTH - 1,
+        );
+        assert!(stops.interrupted());
+        assert!(!stops.short_of_space());
+        assert_eq!(layers.layer6, [first]);
+        assert_eq!(layers.positive_z, [second]);
     }
 
     #[test]

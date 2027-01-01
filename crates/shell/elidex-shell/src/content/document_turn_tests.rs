@@ -779,3 +779,23 @@ fn missing_style_read_in_frame_timer() {
         );
     }
 }
+
+/// A control of template contents is not painted, so a write to it asks for no paint.
+#[test]
+fn a_control_that_is_in_template_contents_is_no_input_of_the_paint() {
+    let (mut state, _browser) =
+        super::test_support::build_test_content_state("<div id=host></div><input id=shown>", "");
+    eval(
+        &mut state.pipeline,
+        "document.getElementById('host').innerHTML = '<template><input></template>';
+         globalThis.hidden = document.getElementById('host').firstChild.content.firstChild;",
+    );
+    for (control, changed) in [
+        ("hidden", false),
+        ("document.getElementById('shown')", true),
+    ] {
+        let before = state.pipeline.render_inputs();
+        eval(&mut state.pipeline, &format!("{control}.value = 'typed';"));
+        assert_eq!(state.pipeline.render_changed(&before), changed, "{control}");
+    }
+}

@@ -15,7 +15,7 @@
 
 use hashbrown::HashMap;
 
-use super::property_lookup::{self, FoundProperty};
+use super::property_lookup::FoundProperty;
 use super::shape::PropertyAttrs;
 use super::value::{
     FuncId, JsValue, ObjectId, Property, PropertyKey, PropertyValue, StringId, VmError,
@@ -223,16 +223,20 @@ impl VmInner {
             self.fill_declarative_ic(position, cache.0, cache.1);
             return self.declarative_value(position, name);
         }
+        let global = self.global_object;
         let found = self
-            .locate_in_object_record(name)
+            .locate_property(global, PropertyKey::String(name))?
             .ok_or_else(|| self.global_not_defined(name))?;
-        self.ic_get_found(cache.0, cache.1, self.global_object, &found)
+        self.ic_get_found(cache.0, cache.1, global, &found)
     }
 
-    /// The property of the object record that `name` refers to, own or
-    /// inherited.
-    pub(super) fn locate_in_object_record(&self, name: StringId) -> Option<FoundProperty> {
-        property_lookup::locate_property(self, self.global_object, PropertyKey::String(name))
+    /// HasProperty of the object record: where the property that `name` refers
+    /// to is, own or inherited. It reads no value.
+    pub(super) fn locate_in_object_record(
+        &mut self,
+        name: StringId,
+    ) -> Result<Option<FoundProperty<()>>, VmError> {
+        self.locate_present(self.global_object, PropertyKey::String(name))
     }
 
     /// GetBindingValue of the declarative record.
@@ -278,19 +282,19 @@ impl VmInner {
     /// declarative record, then HasProperty of the global object. A name that
     /// nothing binds is not an error here. Runs no script.
     ///
-    /// The second value is the property that the object record answered with,
-    /// for a caller that caches its place.
+    /// The second value is the place of the property that the object record
+    /// answered with, for a caller that caches it.
     pub(super) fn resolve_global_binding(
-        &self,
+        &mut self,
         name: StringId,
-    ) -> (GlobalReference, Option<FoundProperty>) {
+    ) -> Result<(GlobalReference, Option<FoundProperty<()>>), VmError> {
         if let Some(position) = self.global_declarative.position(name) {
-            return (GlobalReference::Declarative(position), None);
+            return Ok((GlobalReference::Declarative(position), None));
         }
-        match self.locate_in_object_record(name) {
-            Some(found) => (GlobalReference::Object, Some(found)),
+        Ok(match self.locate_in_object_record(name)? {
+            Some(place) => (GlobalReference::Object, Some(place)),
             None => (GlobalReference::Unresolvable, None),
-        }
+        })
     }
 
     /// PutValue (ECMA-262 §6.2.5.6) through a reference to a global identifier.
@@ -321,10 +325,10 @@ impl VmInner {
                     return self.set_declarative_value(position, name, value);
                 }
                 let global = self.global_object;
-                let found = self
-                    .locate_in_object_record(name)
+                let place = self
+                    .locate_in_object_record(name)?
                     .ok_or_else(|| self.global_not_assignable(name))?;
-                self.cache_own_global_data(&found, cache);
+                self.cache_own_global_data(&place, cache);
                 self.set_property_val(JsValue::Object(global), name, value)
             }
         }
@@ -334,7 +338,11 @@ impl VmInner {
     /// that was found, if it is an own data property. The descriptor that is
     /// stored there is asked, not the result of the walk:
     /// `PropertyResult::Data` stands for an accessor without a getter too.
-    pub(super) fn cache_own_global_data(&mut self, found: &FoundProperty, cache: (FuncId, usize)) {
+    pub(super) fn cache_own_global_data(
+        &mut self,
+        found: &FoundProperty<()>,
+        cache: (FuncId, usize),
+    ) {
         let (0, Some(Ok(slot))) = (found.hops, found.position.map(u16::try_from)) else {
             return;
         };
@@ -355,7 +363,7 @@ impl VmInner {
         prefix: bool,
         cache: (FuncId, usize),
     ) -> Result<JsValue, VmError> {
-        let (reference, _) = self.resolve_global_binding(name);
+        let (reference, _) = self.resolve_global_binding(name)?;
         let value = match reference {
             GlobalReference::Declarative(position) => self.declarative_value(position, name)?,
             _ => self
@@ -547,9 +555,7 @@ impl VmInner {
     #[inline(never)]
     fn find_global_binding(&mut self, name: StringId) -> Result<Option<JsValue>, VmError> {
         let global = self.global_object;
-        match property_lookup::locate_property(self, global, PropertyKey::String(name))
-            .map(|found| found.result)
-        {
+        match self.lookup_property(global, PropertyKey::String(name))? {
             Some(found) => self
                 .resolve_property(found, JsValue::Object(global))
                 .map(Some),

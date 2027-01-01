@@ -46,9 +46,9 @@ pub use elidex_form_core::{
     is_checked, is_constraint_validation_candidate, is_effectively_disabled, is_fieldset_disabled,
     is_image_button, is_indeterminate, is_resettable, is_submit_button, parse_nonnegative_integer,
     parse_positive_with_fallback, reflected_nonnegative, resolve_form_owner, resolve_input_list,
-    sanitize_for_type_change, select_all, validate_control, BoxTree, FormControlKind,
-    FormControlState, KeyAction, SelectionDirection, SetRangeTextError, StepError, ValidityState,
-    ValueMode, ValueSetAction, MAX_PATTERN_LENGTH,
+    sanitize_for_type_change, select_all, validate_control, AwaitsPlacement, BoxTree,
+    FormControlKind, FormControlState, KeyAction, SelectionDirection, SetRangeTextError, StepError,
+    ValidityState, ValueMode, ValueSetAction, MAX_PATTERN_LENGTH,
 };
 
 pub use elidex_form_core::{
@@ -67,7 +67,7 @@ pub use fieldset::propagate_fieldset_disabled;
 pub use focus_snapshot::{record_focus_snapshot, take_change_on_blur, FocusValueSnapshot};
 pub use implicit_submission::{implicit_submission, ImplicitSubmission};
 pub use inert_document::parse_into_inert_document;
-pub use init::{create_form_control_state, find_autofocus_target, init_form_controls};
+pub use init::{create_form_control_state, init_form_controls};
 pub use key_click::key_fires_click;
 pub use key_scroll::control_uses_scroll_key;
 pub use radio::{radio_arrow_navigate, toggle_radio};

@@ -309,6 +309,7 @@ mod tests_string_replace;
 mod tests_structured_clone;
 mod tests_symbol_coercion;
 mod tests_symbol_iter;
+mod tests_template_contents_controls;
 mod tests_template_owner_document;
 mod tests_text_encoding;
 #[cfg(feature = "engine")]

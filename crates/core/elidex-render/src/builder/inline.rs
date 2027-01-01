@@ -246,7 +246,7 @@ fn collect_styled_inline_text(
     parent_style: &ComputedStyle,
     depth: u32,
 ) -> Vec<StyledTextSegment> {
-    if depth >= MAX_INLINE_DEPTH {
+    if elidex_layout_block::limit::stop_if(depth >= MAX_INLINE_DEPTH) {
         return Vec::new();
     }
     let mut segments = Vec::new();
@@ -936,4 +936,33 @@ impl InlineGroups {
 #[cfg(test)]
 thread_local! {
     pub(super) static LEGACY_CALLS: std::cell::Cell<usize> = const {std::cell::Cell::new(0)};
+}
+
+#[cfg(test)]
+#[test]
+fn inline_depth_stop_keeps_the_following_text() {
+    let mut dom = EcsDom::new();
+    let owner = dom.create_element_ownerless_fixture("div", elidex_ecs::Attributes::default());
+    let span = dom.create_element_ownerless_fixture("span", elidex_ecs::Attributes::default());
+    let inner = dom.create_text_ownerless_fixture("inner");
+    let after = dom.create_text_ownerless_fixture("after");
+    assert!(dom.append_child(owner, span));
+    assert!(dom.append_child(span, inner));
+    assert!(dom.append_child(owner, after));
+    dom.world_mut()
+        .insert_one(span, ComputedStyle::default())
+        .unwrap();
+
+    let stops = elidex_layout_block::limit::Stops::now();
+    let segments = collect_styled_inline_text(
+        &dom,
+        owner,
+        &[span, after],
+        &ComputedStyle::default(),
+        MAX_INLINE_DEPTH - 1,
+    );
+    assert!(stops.interrupted());
+    assert!(!stops.short_of_space());
+    assert_eq!(segments.len(), 1);
+    assert_eq!(segments[0].text, "after");
 }

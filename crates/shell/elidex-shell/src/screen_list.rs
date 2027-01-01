@@ -97,19 +97,23 @@ impl PipelineResult {
         let Some(generation) = self.dom.published_screen_generation() else {
             return;
         };
+        let Some((sites, checked)) = frame.sites.visited_sites(generation) else {
+            return;
+        };
+        let complete = frame.sites.sites(generation).is_some();
         if frame.selected_generation == Some(generation)
-            && !self.dom.has_background_releases(self.document)
+            && (!complete || !self.dom.has_background_releases(self.document))
         {
             return;
         }
-        let Some(sites) = frame.sites.sites(generation) else {
-            return;
-        };
         frame.selected_generation = Some(generation);
-        let changes = self.dom.reconcile_backgrounds(
-            self.document,
-            sites.iter().map(|site| (site.source, site.index)),
-        );
+        let slots = sites.iter().map(|site| (site.source, site.index));
+        let changes = if complete {
+            self.dom.reconcile_backgrounds(self.document, slots)
+        } else {
+            self.dom
+                .reconcile_visited_backgrounds(self.document, slots, checked)
+        };
         let repaint = changes.repaint;
         requests.update(changes);
         if repaint {
@@ -129,12 +133,18 @@ impl PipelineResult {
         self.display_list = Arc::new(list);
         self.listed_scroll = self.scroll_revision();
         if self.backgrounds.is_some() {
-            if self.background_current() {
+            // A partial walk cannot reuse a previous selection, even
+            // when both lists came from the same layout generation.
+            let complete = self
+                .dom
+                .published_screen_generation()
+                .is_some_and(|g| sites.sites(g).is_some());
+            if complete && self.background_current() {
                 return;
             }
             // A pass can refresh the input snapshot while keeping the same boxes.
             let (sites, selected_generation) = match self.background_frame.take() {
-                Some(frame) if self.same_background_generation(&frame) => {
+                Some(frame) if complete && self.same_background_generation(&frame) => {
                     (frame.sites, frame.selected_generation)
                 }
                 _ => (sites, None),
