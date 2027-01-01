@@ -740,14 +740,15 @@ fn child_pixel_turn_selects_the_second_image() {
     assert_both_images(&in_process_entry(&state).pipeline);
 }
 
-fn requests_after_image_changes(values: &[&str]) -> Vec<usize> {
+const BLOCK: &str = "<div id=x></div><div>next</div>";
+const INLINE: &str = "<p><span id=x>text</span></p><div>next</div>";
+
+fn requests_after_image_changes(html: &str, values: &[&str]) -> Vec<usize> {
     use elidex_render::DisplayItem;
     use elidex_stack::test_seam::with_rendering_space;
     let _off = check_off();
-    let (mut state, _browser) = build_test_content_state(
-        "<div id=x></div><div>next</div>",
-        "#x { height:20px; background-color:red }",
-    );
+    let (mut state, _browser) =
+        build_test_content_state(html, "div#x { height:20px; background-color:red }");
     let p = &mut state.pipeline;
     p.backgrounds = Some(Box::default());
     let mut counts = Vec::new();
@@ -761,7 +762,12 @@ fn requests_after_image_changes(values: &[&str]) -> Vec<usize> {
         p.refresh_layout(elidex_layout::LayoutEntry::capture());
         for skip in 0..64 {
             with_rendering_space(skip, 0, || p.rebuild_screen_list());
-            if p.display_list.iter().any(|item| matches!(item, DisplayItem::SolidRect { color, .. } if *color == elidex_plugin::CssColor::RED)) {
+            // Stop just after the target, even when the inline is transparent.
+            if p.display_list.iter().any(|item| match item {
+                DisplayItem::SolidRect { color, .. } => *color == elidex_plugin::CssColor::RED,
+                DisplayItem::Text { .. } => html == INLINE,
+                _ => false,
+            }) {
                 break;
             }
         }
@@ -779,7 +785,7 @@ fn requests_after_image_changes(values: &[&str]) -> Vec<usize> {
 fn restoring_a_removed_background_retries_it() {
     let image = "url(https://example.test/a)";
     assert_eq!(
-        requests_after_image_changes(&[image, "none", image]),
+        requests_after_image_changes(BLOCK, &[image, "none", image]),
         [1, 0, 1]
     );
 }
@@ -788,7 +794,25 @@ fn restoring_a_removed_background_retries_it() {
 fn moving_a_background_keeps_its_attempt() {
     let image = "url(https://example.test/a)";
     assert_eq!(
-        requests_after_image_changes(&[image, &format!("none,{image}")]),
+        requests_after_image_changes(BLOCK, &[image, &format!("none,{image}")]),
+        [1, 0]
+    );
+}
+
+#[test]
+fn restoring_a_removed_inline_background_retries_it() {
+    let image = "url(https://example.test/a)";
+    assert_eq!(
+        requests_after_image_changes(INLINE, &[image, "none", image]),
+        [1, 0, 1]
+    );
+}
+
+#[test]
+fn moving_an_inline_background_keeps_its_attempt() {
+    let image = "url(https://example.test/a)";
+    assert_eq!(
+        requests_after_image_changes(INLINE, &[image, &format!("none,{image}")]),
         [1, 0]
     );
 }
