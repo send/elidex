@@ -1,23 +1,23 @@
-//! Handler-direct tests for the HTML §8.5 parsing and serialization surface
-//! (`GetInnerHtml` and the `serialize_*` functions in `markup.rs`). Split out
-//! of `tests_tree.rs` together with the code they test (`element/markup.rs`).
+//! HTML §8.5 parsing and serialization.
 
 use super::*;
 use elidex_ecs::{Attributes, EcsDom, Namespace, NewNodeOwner, ShadowRootMode};
 use elidex_plugin::JsValue;
-use elidex_script_session::{DomApiHandler, SessionCore};
+use elidex_script_session::{
+    apply_insert_adjacent_html, apply_set_inner_html, DomApiHandler, ScriptingContext,
+    SetInnerHtmlOptions,
+};
 
 use crate::test_util::setup;
 
 #[test]
 fn inner_html_serialization() {
-    let (mut dom, parent, _, mut session) = setup();
+    let (mut dom, parent, _, _) = setup();
     let text = dom.create_text_ownerless_fixture("hello <world>");
     dom.append_child(parent, text);
 
-    let handler = GetInnerHtml;
-    let result = handler.invoke(parent, &[], &mut session, &mut dom).unwrap();
-    assert_eq!(result, JsValue::String("hello &lt;world&gt;".into()));
+    let result = serialize_inner_html(parent, &dom);
+    assert_eq!(result, "hello &lt;world&gt;");
 }
 
 #[test]
@@ -31,10 +31,8 @@ fn inner_html_void_elements() {
     dom.append_child(div, br);
     dom.append_child(div, img);
 
-    let mut session = SessionCore::new();
-    let handler = GetInnerHtml;
-    let result = handler.invoke(div, &[], &mut session, &mut dom).unwrap();
-    assert_eq!(result, JsValue::String("<br><img src=\"test.png\">".into()));
+    let result = serialize_inner_html(div, &dom);
+    assert_eq!(result, "<br><img src=\"test.png\">");
 }
 
 #[test]
@@ -56,13 +54,9 @@ fn inner_html_preserves_inter_element_whitespace() {
     dom.append_child(div, ws);
     dom.append_child(div, p2);
 
-    let mut session = SessionCore::new();
-    let result = GetInnerHtml
-        .invoke(div, &[], &mut session, &mut dom)
-        .unwrap();
+    let result = serialize_inner_html(div, &dom);
     assert_eq!(
-        result,
-        JsValue::String("<p>A</p>\n  <p>B</p>".into()),
+        result, "<p>A</p>\n  <p>B</p>",
         "inter-element whitespace must round-trip through innerHTML serialization"
     );
 }
@@ -78,10 +72,8 @@ fn inner_html_nested() {
     dom.append_child(div, p);
     dom.append_child(p, text);
 
-    let mut session = SessionCore::new();
-    let handler = GetInnerHtml;
-    let result = handler.invoke(div, &[], &mut session, &mut dom).unwrap();
-    assert_eq!(result, JsValue::String("<p class=\"intro\">hi</p>".into()));
+    let result = serialize_inner_html(div, &dom);
+    assert_eq!(result, "<p class=\"intro\">hi</p>");
 }
 
 #[test]
@@ -254,12 +246,9 @@ fn serialize_emits_is_equal_to_local_name() {
 
 #[test]
 fn markup_ingress_preserves_isolated_unit() {
-    let (mut dom, parent, _, mut session) = setup();
+    let (mut dom, parent, _, _) = setup();
     let input = elidex_plugin::DomString::from_units(vec![0xd800, 0xd83d, 0xde00]);
-    SetInnerHtml
-        .invoke(parent, &[JsValue::String(input)], &mut session, &mut dom)
-        .unwrap();
-    session.flush(&mut dom);
+    apply_set_inner_html(&mut dom, parent, &input, SetInnerHtmlOptions::default()).unwrap();
     let text = collect_text_content(parent, &dom);
     assert_eq!(text.units().collect::<Vec<_>>(), [0xd800, 0xd83d, 0xde00]);
 }
@@ -309,23 +298,34 @@ fn styled_insertion(position: &str, with_child: bool, text: bool) -> String {
             )
             .unwrap();
     } else {
-        let handler: &dyn DomApiHandler = if text {
-            &InsertAdjacentText
+        let target = if matches!(position, "beforebegin" | "afterend") {
+            old
         } else {
-            &InsertAdjacentHtml
+            host
         };
-        let outer = matches!(position, "beforebegin" | "afterend");
-        handler
-            .invoke(
-                if outer { old } else { host },
-                &[
-                    JsValue::String(position.into()),
-                    JsValue::String("x".into()),
-                ],
-                &mut session,
+        if text {
+            InsertAdjacentText
+                .invoke(
+                    target,
+                    &[
+                        JsValue::String(position.into()),
+                        JsValue::String("x".into()),
+                    ],
+                    &mut session,
+                    &mut dom,
+                )
+                .unwrap();
+        } else {
+            apply_insert_adjacent_html(
                 &mut dom,
+                target,
+                position,
+                &"x".into(),
+                ScriptingContext::Page,
             )
+            .unwrap()
             .unwrap();
+        }
     }
     let immediate = order(&dom);
     resolve(&mut dom);
@@ -357,29 +357,24 @@ fn adjacent_positions_after_style_resolution() {
 #[test]
 fn adjacent_markup_inserts_synchronously_at_requested_position() {
     for (unit, reference) in [(0xd800, "&#xD800;"), (0xdc00, "&#xDC00;")] {
-        let (mut dom, parent, old, mut session) = setup();
+        let (mut dom, parent, old, _) = setup();
         assert!(dom.append_child(parent, old));
         let input = format!("<b>ok</b>@�{reference}<!--@{reference}-->")
             .encode_utf16()
             .map(|u| if u == 64 { unit } else { u })
             .collect();
-        InsertAdjacentHtml
-            .invoke(
-                parent,
-                &[
-                    JsValue::String("afterbegin".into()),
-                    JsValue::String(elidex_plugin::DomString::from_units(input)),
-                ],
-                &mut session,
-                &mut dom,
-            )
-            .unwrap();
-        let records = session.take_notify_records();
-        assert!(session.take_notify_records().is_empty());
-        assert_eq!(records.len(), 1);
+        let record = apply_insert_adjacent_html(
+            &mut dom,
+            parent,
+            "afterbegin",
+            &elidex_plugin::DomString::from_units(input),
+            ScriptingContext::Inert,
+        )
+        .unwrap()
+        .unwrap();
         let children = dom.children(parent);
         assert_eq!(children.len(), 4);
-        assert_eq!(records[0].added_nodes, children[..3]);
+        assert_eq!(record.added_nodes, children[..3]);
         assert!(dom.has_tag(children[0], "b"));
         assert_eq!(children[3], old);
         assert_eq!(
@@ -402,7 +397,6 @@ fn adjacent_markup_inserts_synchronously_at_requested_position() {
                 .chain(reference.encode_utf16())
                 .collect::<Vec<_>>()
         );
-        assert!(session.flush(&mut dom).is_empty());
     }
 }
 

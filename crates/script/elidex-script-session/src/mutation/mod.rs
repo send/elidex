@@ -91,24 +91,6 @@ pub enum Mutation {
         /// New text content.
         text: DomString,
     },
-    /// Set innerHTML — parses HTML fragment and replaces children.
-    SetInnerHtml {
-        /// Target entity.
-        entity: Entity,
-        /// HTML string to parse and insert.
-        html: DomString,
-    },
-    /// Insert parsed HTML at a position relative to an element.
-    ///
-    /// Position: `"beforebegin"`, `"afterbegin"`, `"beforeend"`, `"afterend"`.
-    InsertAdjacentHtml {
-        /// Target entity.
-        entity: Entity,
-        /// Insertion position.
-        position: String,
-        /// HTML string to parse and insert.
-        html: DomString,
-    },
     /// Insert a CSS rule into a stylesheet (legacy variant, CSSOM uses bridge).
     InsertCssRule {
         /// Stylesheet entity.
@@ -236,22 +218,6 @@ pub fn apply_mutation(mutation: &Mutation, dom: &mut EcsDom) -> Vec<MutationReco
             .collect(),
         Mutation::SetTextContent { entity, text } => {
             apply_set_text(dom, *entity, text).into_iter().collect()
-        }
-        Mutation::SetInnerHtml { entity, html } => {
-            apply_set_inner_html(dom, *entity, html, SetInnerHtmlOptions::default())
-                .into_iter()
-                .collect()
-        }
-        Mutation::InsertAdjacentHtml {
-            entity,
-            position,
-            html,
-        } => {
-            apply_insert_adjacent_html(dom, *entity, position, html, crate::ScriptingContext::Page)
-                .ok()
-                .flatten()
-                .into_iter()
-                .collect()
         }
         // CSS rule mutations are handled directly by the HostBridge CSSOM layer
         // (not through the EcsDom mutation system). These variants are kept for

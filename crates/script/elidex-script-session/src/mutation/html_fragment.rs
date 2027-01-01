@@ -65,8 +65,7 @@ pub struct SetInnerHtmlOptions {
 ///
 /// `pub` so VM bindings can invoke the algorithm directly (CLAUDE.md
 /// layering mandate — DOM mutation logic lives engine-indep, not in
-/// `vm/host/`); the [`Mutation::SetInnerHtml`](super::Mutation::SetInnerHtml)
-/// queue path also routes through here for boa-compat (defaulted opts).
+/// `vm/host/`).
 pub fn apply_set_inner_html<'a>(
     dom: &mut EcsDom,
     entity: Entity,
@@ -214,9 +213,6 @@ mod tests_creation_event;
 #[allow(unused_must_use)] // Test setup calls dom.append_child() etc. without checking return values
 mod tests {
     use super::*;
-    // `Mutation` / `apply_mutation` live in the parent `mutation` module; the
-    // `SetInnerHtml` queue path routes through `apply_mutation`.
-    use super::super::{apply_mutation, Mutation};
     use elidex_ecs::Attributes;
 
     fn elem(dom: &mut EcsDom, tag: &str) -> Entity {
@@ -224,15 +220,13 @@ mod tests {
     }
 
     #[test]
-    fn queued_inner_html_only_records_actual_additions_or_removals() {
+    fn inner_html_only_records_actual_additions_or_removals() {
         let mut dom = EcsDom::new();
         let entity = elem(&mut dom, "div");
         for (html, count) in [("", 0), ("</span>", 0), ("x", 1), ("", 1), ("", 0)] {
-            let change = Mutation::SetInnerHtml {
-                entity,
-                html: html.into(),
-            };
-            assert_eq!(apply_mutation(&change, &mut dom).len(), count, "{html:?}");
+            let record =
+                apply_set_inner_html(&mut dom, entity, html, SetInnerHtmlOptions::default());
+            assert_eq!(usize::from(record.is_some()), count, "{html:?}");
         }
     }
 
@@ -318,13 +312,9 @@ mod tests {
         let old_child = dom.create_text_ownerless_fixture("old");
         let _ = dom.append_child(e, old_child);
 
-        let m = Mutation::SetInnerHtml {
-            entity: e,
-            html: "<p>new</p>".into(),
-        };
-        let records = apply_mutation(&m, &mut dom);
-        assert_eq!(records.len(), 1, "SetInnerHtml should return one record");
-        let record = &records[0];
+        let record =
+            apply_set_inner_html(&mut dom, e, "<p>new</p>", SetInnerHtmlOptions::default())
+                .unwrap();
         assert_eq!(record.removed_nodes.len(), 1, "should remove old child");
         assert_eq!(record.added_nodes.len(), 1, "should add <p>");
     }

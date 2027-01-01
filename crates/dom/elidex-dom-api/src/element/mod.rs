@@ -35,8 +35,7 @@ pub use layout_query::{
 };
 pub use markup::{
     serialize_inner_html, serialize_inner_html_with_options, serialize_node_to_string,
-    serialize_outer_html, serialize_outer_html_with_options, GetInnerHtml, InsertAdjacentHtml,
-    SerializeOptions, SetInnerHtml,
+    serialize_outer_html, serialize_outer_html_with_options, SerializeOptions,
 };
 pub use props::{GetAttribute, RemoveAttribute, SetAttribute};
 pub use select::{OptionsAdd, OptionsRemove, OptionsSetIndex, OptionsSetLength};

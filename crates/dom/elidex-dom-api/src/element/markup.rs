@@ -10,10 +10,7 @@
 //! §13.3 Serializing HTML fragments
 
 use elidex_ecs::{Attributes, EcsDom, Entity, TagType, TextContent};
-use elidex_plugin::{DomString, JsValue};
-use elidex_script_session::{
-    apply_insert_adjacent_html, DomApiError, DomApiHandler, Mutation, SessionCore,
-};
+use elidex_plugin::DomString;
 
 // ---------------------------------------------------------------------------
 // innerHTML getter
@@ -48,93 +45,6 @@ fn push_escaped_string(out: &mut Vec<u16>, units: impl Iterator<Item = u16>, mod
             0x22 if mode == EscapingMode::Attribute => out.extend("&quot;".encode_utf16()),
             _ => out.push(unit),
         }
-    }
-}
-
-/// `element.innerHTML` setter — replaces children with parsed HTML.
-///
-/// Records a `Mutation::SetInnerHtml` which is applied during
-/// `session.flush()` so that any caller flushing through the session
-/// (notably the boa runtime) keeps surfacing innerHTML changes as
-/// `MutationRecord`s through the flush return value — required for
-/// MutationObserver delivery and custom-element-reaction enqueueing
-/// on that path. The VM-direct path in `vm/host/dom_inner_html.rs`
-/// bypasses this handler and applies the algorithm synchronously
-/// (calling [`elidex_script_session::apply_set_inner_html`]) before invoking
-/// `Vm::deliver_mutation_records` itself, so the two paths share one
-/// engine-indep algorithm without colliding on observer delivery.
-pub struct SetInnerHtml;
-
-impl DomApiHandler for SetInnerHtml {
-    fn method_name(&self) -> &str {
-        "innerHTML.set"
-    }
-
-    fn invoke(
-        &self,
-        this: Entity,
-        args: &[JsValue],
-        session: &mut SessionCore,
-        _dom: &mut EcsDom,
-    ) -> Result<JsValue, DomApiError> {
-        let html = match args.first() {
-            Some(JsValue::String(s)) => s.clone(),
-            _ => DomString::default(),
-        };
-        session.record_mutation(Mutation::SetInnerHtml { entity: this, html });
-        Ok(JsValue::Undefined)
-    }
-}
-
-/// `element.insertAdjacentHTML(position, text)` — parses HTML and inserts at position.
-///
-/// Apply synchronously and queue the resulting child-list record.
-pub struct InsertAdjacentHtml;
-
-impl DomApiHandler for InsertAdjacentHtml {
-    fn method_name(&self) -> &str {
-        "insertAdjacentHTML"
-    }
-
-    fn invoke(
-        &self,
-        this: Entity,
-        args: &[JsValue],
-        session: &mut SessionCore,
-        dom: &mut EcsDom,
-    ) -> Result<JsValue, DomApiError> {
-        let position = crate::util::require_string_arg(args, 0)?;
-        let html = crate::util::require_dom_string_arg(args, 1)?;
-        if let Some(record) = apply_insert_adjacent_html(
-            dom,
-            this,
-            &position,
-            &html,
-            elidex_script_session::ScriptingContext::Page,
-        )? {
-            session.push_notify_record(record);
-        }
-        Ok(JsValue::Undefined)
-    }
-}
-
-/// `element.innerHTML` getter — serializes children to HTML.
-pub struct GetInnerHtml;
-
-impl DomApiHandler for GetInnerHtml {
-    fn method_name(&self) -> &str {
-        "innerHTML.get"
-    }
-
-    fn invoke(
-        &self,
-        this: Entity,
-        _args: &[JsValue],
-        _session: &mut SessionCore,
-        dom: &mut EcsDom,
-    ) -> Result<JsValue, DomApiError> {
-        let html = serialize_inner_html(this, dom);
-        Ok(JsValue::String(html))
     }
 }
 
