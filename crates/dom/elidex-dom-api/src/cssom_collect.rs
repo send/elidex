@@ -852,15 +852,33 @@ mod tests {
                 &mut dom,
             )
             .unwrap();
-        let after_writer = dom.slot_reader_work_fixture();
-        let fresh = dom.slot_projection_work_fixture()[0];
+        assert_eq!(dom.slot_reader_work_fixture(), before);
+        assert_eq!(dom.slot_projection_work_fixture()[0], builds);
         assert_eq!(
             dom.checked_composed_children(other_slot),
             (vec![peer], Ok(()))
         );
+        assert_eq!(dom.slot_reader_work_fixture(), before);
+        // A one-off shared read cannot install the changed host's projection.
+        let [installs, temporary] = before;
         assert_eq!(dom.checked_composed_children(slot), (vec![link, a], Ok(())));
-        assert_eq!(dom.slot_reader_work_fixture(), after_writer);
-        assert_eq!(dom.slot_projection_work_fixture()[0], fresh);
+        assert_eq!(dom.slot_reader_work_fixture(), [installs, temporary + 1]);
+        assert_eq!(dom.slot_projection_work_fixture()[0], builds + 1);
+
+        // Repeated shared readers prepare once, as in the style pass.
+        dom.prepare_slot_projections();
+        for _ in 0..2 {
+            assert_eq!(dom.checked_composed_children(slot), (vec![link, a], Ok(())));
+            assert_eq!(
+                dom.checked_composed_children(other_slot),
+                (vec![peer], Ok(()))
+            );
+            assert_eq!(
+                dom.slot_reader_work_fixture(),
+                [installs + 1, temporary + 1]
+            );
+            assert_eq!(dom.slot_projection_work_fixture()[0], builds + 2);
+        }
         dom.rev_version(host);
         assert_eq!(dom.checked_composed_children(slot), (vec![link, a], Ok(())));
     }

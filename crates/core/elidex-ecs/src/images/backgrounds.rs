@@ -103,9 +103,11 @@ impl EcsDom {
             crate::PseudoElementMarker::Before => BackgroundOwner::before(origin),
             crate::PseudoElementMarker::After => BackgroundOwner::after(origin),
         };
-        self.world_mut()
-            .insert(node, (side, owner))
-            .expect("live pseudo-element");
+        self.edit_slot_topology_fixture(node, |world| {
+            world
+                .insert(node, (side, owner))
+                .expect("live pseudo-element");
+        });
     }
 
     /// The element recorded at generation, independent of the current box parent.

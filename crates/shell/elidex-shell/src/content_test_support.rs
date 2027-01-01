@@ -646,6 +646,12 @@ pub(super) fn user_key(state: &mut ContentState, k: &str) {
     );
 }
 
+/// What a press on `button` does after its `click`.
+pub(super) fn press_button(state: &mut ContentState, button: elidex_ecs::Entity) {
+    elidex_html_interaction::activate_button(state, button);
+    super::activation_host::perform_form_request(state);
+}
+
 /// The logged events so far, comma-joined (`""` when none fired).
 pub(super) fn event_log(p: &crate::PipelineResult) -> String {
     probe_body_attr(p, "data-log").unwrap_or_default()

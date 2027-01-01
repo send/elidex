@@ -75,12 +75,7 @@ fn wrong_host_redirect_cannot_overwrite_summary_or_clear_foreign_slots() {
         primary: s2,
         secondary,
     };
-    dom.edit_slot_topology_fixture(h1, |world| {
-        world
-            .get::<&mut ShadowHost>(h1)
-            .unwrap()
-            .set_fixture_shadow_root(r2);
-    });
+    dom.set_shadow_redirect_fixture(h1, r2);
     assert!(!dom.set_summary_slots(h1, slots));
     dom.world.insert_one(h1, slots).unwrap();
     let child = elem(&mut dom, "summary");
