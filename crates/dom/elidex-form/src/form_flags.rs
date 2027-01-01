@@ -1,14 +1,17 @@
-//! The two flags of a form that keep its submission from starting inside itself (HTML
-//! §4.10.22.3): *firing submission events* and *constructing entry list*.
+//! The three flags of a form that keep an algorithm from starting inside itself: *firing
+//! submission events* and *constructing entry list* (HTML §4.10.22.3), and *locked for
+//! reset* (HTML §4.10.3).
 //!
 //! Each flag is a marker on the form, and one function sets and clears it. Script runs
-//! between the two: the listeners of `invalid` and `submit`, and the ones of `formdata`.
+//! between the two: the listeners of `invalid` and `submit`, the ones of `formdata`, and
+//! the ones of `reset`.
 
 use std::marker::PhantomData;
 
 use elidex_ecs::{DocumentEncoding, EcsDom, Entity};
+use elidex_script_session::MutationRecord;
 
-use crate::{collect_entry_list, FormDataEntry};
+use crate::{collect_entry_list, reset_form, FormDataEntry};
 
 /// The form is *firing submission events*.
 #[derive(Default)]
@@ -17,6 +20,10 @@ pub(crate) struct FiringSubmissionEvents;
 /// The form is *constructing entry list*.
 #[derive(Default)]
 pub(crate) struct ConstructingEntryList;
+
+/// The form is *locked for reset*.
+#[derive(Default)]
+pub(crate) struct LockedForReset;
 
 /// A flag `M` that is set on `form` until this value is dropped. It holds the host of the
 /// DOM, which the steps under the flag use through it.
@@ -89,6 +96,13 @@ pub trait FormEventSink {
         form: Entity,
         entries: Vec<FormDataEntry>,
     ) -> Result<Self::EntryList, Self::Error>;
+
+    /// HTML §4.10.23 step 1: fire `reset` at `form`. Whether no listener canceled it.
+    ///
+    /// # Errors
+    ///
+    /// The engine could not run the event.
+    fn fire_reset(&mut self, form: Entity) -> Result<bool, Self::Error>;
 }
 
 /// *Constructing the entry list* (HTML §4.10.22.4). `None` if `form` is constructing its
@@ -111,6 +125,36 @@ pub fn construct_entry_list<S: FormEventSink>(
     raised.host.fire_formdata(form, entries).map(Some)
 }
 
+/// The method `reset()` of a form (HTML §4.10.3). Nothing happens if `form` is locked for
+/// reset. Gives the child-list records of [`reset_form`] to deliver.
+///
+/// # Errors
+///
+/// The one of [`FormEventSink::fire_reset`].
+pub fn form_reset_method<S: FormEventSink>(
+    sink: &mut S,
+    form: Entity,
+) -> Result<Vec<MutationRecord>, S::Error> {
+    if sink.dom().world().satisfies::<&LockedForReset>(form) {
+        return Ok(Vec::new());
+    }
+    let raised = Raised::<_, LockedForReset>::on(sink, S::dom, form);
+    run_form_reset(raised.host, form)
+}
+
+/// *Reset* a form (HTML §4.10.23). The lock is the one of the method: a reset button does
+/// not ask for it.
+fn run_form_reset<S: FormEventSink>(
+    sink: &mut S,
+    form: Entity,
+) -> Result<Vec<MutationRecord>, S::Error> {
+    Ok(if sink.fire_reset(form)? {
+        reset_form(sink.dom(), form)
+    } else {
+        Vec::new()
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -118,11 +162,13 @@ mod tests {
     use elidex_ecs::Attributes;
 
     use super::*;
+    use crate::test_support::attached_element;
+    use crate::FormControlState;
 
-    /// A DOM with a form, and what its `formdata` event does.
+    /// A DOM with a form, and what its `formdata` and `reset` events do.
     struct Engine {
         dom: EcsDom,
-        on_formdata: fn(&mut Engine, Entity) -> Result<(), &'static str>,
+        on_event: fn(&mut Engine, Entity) -> Result<(), &'static str>,
     }
 
     impl FormEventSink for Engine {
@@ -138,16 +184,18 @@ mod tests {
             form: Entity,
             entries: Vec<FormDataEntry>,
         ) -> Result<usize, &'static str> {
-            (self.on_formdata)(self, form).map(|()| entries.len())
+            (self.on_event)(self, form).map(|()| entries.len())
+        }
+
+        fn fire_reset(&mut self, form: Entity) -> Result<bool, &'static str> {
+            (self.on_event)(self, form).map(|()| true)
         }
     }
 
-    fn engine(
-        on_formdata: fn(&mut Engine, Entity) -> Result<(), &'static str>,
-    ) -> (Engine, Entity) {
+    fn engine(on_event: fn(&mut Engine, Entity) -> Result<(), &'static str>) -> (Engine, Entity) {
         let mut dom = EcsDom::new();
         let form = dom.create_element_ownerless_fixture("form", Attributes::default());
-        (Engine { dom, on_formdata }, form)
+        (Engine { dom, on_event }, form)
     }
 
     fn fire<R>(
@@ -186,7 +234,7 @@ mod tests {
             let other = engine
                 .dom
                 .create_element_ownerless_fixture("form", Attributes::default());
-            engine.on_formdata = |_, _| Ok(());
+            engine.on_event = |_, _| Ok(());
             assert_eq!(fire(engine, other, |_| 1), Some(1));
             assert_eq!(construct(engine, other), Ok(Some(0)));
             Ok(())
@@ -204,7 +252,7 @@ mod tests {
             assert_eq!(result, Some(Err("steps")));
         }
 
-        engine.on_formdata = |_, _| panic!("in the event");
+        engine.on_event = |_, _| panic!("in the event");
         for _ in 0..2 {
             let unwound = catch_unwind(AssertUnwindSafe(|| construct(&mut engine, form)));
             assert!(unwound.is_err());
@@ -213,8 +261,62 @@ mod tests {
             }));
             assert!(unwound.is_err());
         }
-        engine.on_formdata = |_, _| Ok(());
+        engine.on_event = |_, _| Ok(());
         assert_eq!(construct(&mut engine, form), Ok(Some(0)));
+    }
+
+    #[test]
+    fn the_method_reset_is_locked_and_the_algorithm_is_not() {
+        fn locked(engine: &Engine, form: Entity) -> bool {
+            engine.dom.world().satisfies::<&LockedForReset>(form)
+        }
+        fn type_text(engine: &mut Engine, form: Entity) {
+            let input = engine.dom.get_first_child(form).unwrap();
+            let world = engine.dom.world_mut();
+            let mut state = world.get::<&mut FormControlState>(input).unwrap();
+            state.set_value("typed".to_string());
+        }
+        fn value(engine: &Engine, form: Entity) -> String {
+            let input = engine.dom.get_first_child(form).unwrap();
+            let state = engine.dom.world().get::<&FormControlState>(input);
+            state.unwrap().value().into_owned()
+        }
+        fn nested(engine: &mut Engine, form: Entity) {
+            assert!(locked(engine, form));
+            type_text(engine, form);
+            // A locked form fires no second `reset`: the error of this event would be seen.
+            engine.on_event = |_, _| Err("fired");
+            assert!(form_reset_method(engine, form).unwrap().is_empty());
+            assert!(locked(engine, form));
+            assert_eq!(value(engine, form), "typed");
+
+            assert!(run_form_reset(engine, form).is_err());
+            assert!(locked(engine, form));
+            assert_eq!(value(engine, form), "typed");
+
+            engine.on_event = |_, _| Ok(());
+            assert!(run_form_reset(engine, form).is_ok());
+            assert!(locked(engine, form));
+            assert_eq!(value(engine, form), "default");
+        }
+        let (mut engine, form) = engine(|engine, form| {
+            nested(engine, form);
+            Ok(())
+        });
+        let input = attached_element(&mut engine.dom, "input", &[("value", "default")]);
+        assert!(engine.dom.append_child(form, input));
+        assert!(form_reset_method(&mut engine, form).is_ok());
+        assert!(!locked(&engine, form));
+
+        type_text(&mut engine, form);
+        engine.on_event = |_, _| Err("event");
+        assert!(form_reset_method(&mut engine, form).is_err());
+        assert!(!locked(&engine, form));
+        assert_eq!(value(&engine, form), "typed");
+
+        engine.on_event = |_, _| Ok(());
+        assert!(form_reset_method(&mut engine, form).is_ok());
+        assert_eq!(value(&engine, form), "default");
     }
 
     #[test]

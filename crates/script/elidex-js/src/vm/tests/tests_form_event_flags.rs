@@ -1,7 +1,8 @@
-//! `formdata` of `new FormData(form)` (XHR §4), and the two flags of a form that a listener
-//! of `invalid`, `submit` and `formdata` meets (HTML §4.10.22.3 and §4.10.22.4).
+//! `formdata` of `new FormData(form)` (XHR §4), and the three flags of a form that a
+//! listener of `invalid`, `submit`, `formdata` and `reset` meets (HTML §4.10.3, §4.10.22.3
+//! and §4.10.22.4).
 //!
-//! A listener that submits or constructs again counts its runs and stops at the third.
+//! A listener that submits, constructs or resets again counts its runs and stops at the third.
 
 #![cfg(feature = "engine")]
 
@@ -13,7 +14,7 @@ const FORM: &str = "<form id=f><input id=a name=a value=1><button id=s></button>
      <form id=g><input name=b value=2><button id=other></button></form><div id=d></div>";
 
 /// Counts the events at `el` in `n[type]`, and runs `steps` in the first two.
-const COUNT: &str = "var n = { invalid: 0, submit: 0, formdata: 0 }; \
+const COUNT: &str = "var n = { invalid: 0, submit: 0, formdata: 0, reset: 0 }; \
      var on = function(el, type, steps) { el.addEventListener(type, function(e) { \
          n[type] += 1; if (steps && n[type] < 3) steps(e); }); }; \
      var counts = function() { return [n.invalid, n.submit, n.formdata].join(); };";
@@ -277,5 +278,81 @@ fn a_collection_in_a_listener_keeps_the_list_and_the_result() {
             ],
         ),
         "true,true,true,1,true,made1,3,1"
+    );
+}
+
+/// HTML §4.10.3 `reset()` steps 1 to 4: one reset of a form at a time, and every end of it
+/// clears the flag.
+#[test]
+fn a_form_is_not_reset_inside_its_reset() {
+    for (script, expected) in [
+        (
+            "var inner = []; on(f, 'reset', function() { inner.push(f.reset(), $('a').value); }); \
+             f.reset(); inner.join() + ' ' + $('a').value + ' ' + n.reset",
+            ",new 1 1",
+        ),
+        (
+            "on(f, 'reset', function() { throw new Error('listener'); }); \
+             f.reset(); var value = $('a').value; f.reset(); value + ' ' + n.reset",
+            "1 2",
+        ),
+        (
+            "var stop = function(e) { e.preventDefault(); }; f.addEventListener('reset', stop); \
+             f.reset(); var value = $('a').value; f.removeEventListener('reset', stop); \
+             on(f, 'reset'); f.reset(); value + ' ' + $('a').value + ' ' + n.reset",
+            "new 1 1",
+        ),
+        (
+            "var g = $('g'); var b = document.querySelector('[name=b]'); b.value = 'new'; \
+             on(g, 'reset'); f.addEventListener('reset', function() { g.reset(); }); \
+             f.reset(); b.value + ' ' + n.reset",
+            "2 1",
+        ),
+        (
+            "f.addEventListener('reset', function() { var c = f.cloneNode(true); \
+                 on(c, 'reset'); c.reset(); }); f.reset(); String(n.reset)",
+            "1",
+        ),
+    ] {
+        let script = format!("$('a').value = 'new'; {script}");
+        assert_eq!(flags(&script), expected, "{script}");
+    }
+}
+
+/// A reset and a construction run inside each other. The list has the values of its step 5.
+#[test]
+fn a_reset_and_a_construction_do_not_stop_each_other() {
+    for (script, expected) in [
+        (
+            "on(f, 'reset'); on(f, 'formdata', function() { f.reset(); }); \
+             text(new FormData(f)) + ' ' + $('a').value + ' ' + n.reset",
+            "a=new 1 1",
+        ),
+        (
+            "var inner; on(f, 'reset', function() { inner = text(new FormData(f)); }); \
+             f.reset(); inner + ' ' + $('a').value",
+            "a=new 1",
+        ),
+        (
+            "on(f, 'submit'); on(f, 'formdata'); on(f, 'reset', function() { \
+                 f.requestSubmit(); }); f.reset(); counts()",
+            "0,1,1",
+        ),
+    ] {
+        let script = format!("$('a').value = 'new'; {script}");
+        assert_eq!(flags(&script), expected, "{script}");
+    }
+}
+
+#[test]
+fn the_event_reset_bubbles_and_can_be_canceled() {
+    assert_eq!(
+        flags(
+            "var seen = []; var listen = function(e) { \
+                 seen.push([e.target === f, e.bubbles, e.cancelable].join()); }; \
+             f.addEventListener('reset', listen); document.addEventListener('reset', listen); \
+             f.reset(); seen.join(' ')"
+        ),
+        "true,true,true true,true,true"
     );
 }
