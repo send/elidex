@@ -16,13 +16,12 @@ impl FormControlState {
         let (start, end) = self.safe_selection_range();
         let value = self.value();
         let kept = [&value[..start], &value[end..]].map(|part| part.encode_utf16().count());
-        let mut free = limit.saturating_sub(kept[0] + kept[1]);
+        let mut length = kept[0] + kept[1];
         let end = text
             .char_indices()
             .find(|(_, character)| {
-                let rest = free.checked_sub(character.len_utf16());
-                free = rest.unwrap_or(free);
-                rest.is_none()
+                length += character.len_utf16();
+                length > limit
             })
             .map_or(text.len(), |(at, _)| at);
         &text[..end]
