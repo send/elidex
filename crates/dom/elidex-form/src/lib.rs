@@ -18,6 +18,7 @@ mod clone;
 mod entry_list;
 mod fieldset;
 pub mod focus_snapshot;
+mod form_flags;
 mod implicit_submission;
 mod inert_document;
 mod init;
@@ -66,6 +67,7 @@ pub use elidex_form_core::{
 pub use entry_list::{collect_entry_list, with_crlf_newlines, EntryValue, FormDataEntry};
 pub use fieldset::propagate_fieldset_disabled;
 pub use focus_snapshot::{record_focus_snapshot, take_change_on_blur, FocusValueSnapshot};
+pub use form_flags::{construct_entry_list, during_submission_events, FormEventSink};
 pub use implicit_submission::{implicit_submission, ImplicitSubmission};
 pub use inert_document::parse_into_inert_document;
 pub use init::{create_form_control_state, init_form_controls};

@@ -169,12 +169,20 @@ pub(super) fn handle_form_submit(state: &mut ContentState, target: Entity) {
     let submitter = elidex_form::is_submit_button(&state.pipeline.dom, target).then_some(target);
 
     // Dispatch the "submit" event on the form element.
-    let mut submit_event = DispatchEvent::new("submit", form_entity);
-    submit_event.cancelable = true;
-    let prevented = state.pipeline.dispatch_during_turn(&mut submit_event);
+    let prevented = elidex_form::during_submission_events(
+        state,
+        |state| &mut state.pipeline.dom,
+        form_entity,
+        |state| {
+            let mut submit_event = DispatchEvent::new("submit", form_entity);
+            submit_event.cancelable = true;
+            state.pipeline.dispatch_during_turn(&mut submit_event)
+        },
+    );
 
-    // §4.10.22.3 steps 5.8 and 5.9: a listener can have removed the form.
-    if prevented || cannot_navigate(state, form_entity) {
+    // `None` is §4.10.22.3 steps 2 and 5.1. Steps 5.8 and 5.9: a listener can have removed
+    // the form.
+    if prevented != Some(false) || cannot_navigate(state, form_entity) {
         return;
     }
 
