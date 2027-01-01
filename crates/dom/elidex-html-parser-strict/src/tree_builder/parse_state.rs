@@ -259,10 +259,9 @@ pub(crate) struct ParseState {
     /// `<frameset>` start tag in "in body", which strict rejects
     /// unconditionally. Kept as faithful §13.2.4.5 parse state.
     pub(crate) frameset_ok: bool,
-    /// §13.2.4.5 The scripting flag. Fixed to `true` for the v1 baseline: the
-    /// strict parser models a scripting-enabled document, so `<noscript>` in
-    /// "in head" follows the generic raw text algorithm and the "in head
-    /// noscript" mode is only reachable with scripting disabled.
+    /// HTML §13.2.4.5. Document and fragment parsers set this from their
+    /// options before tokenization. With scripting disabled, a head noscript
+    /// enters the "in head noscript" insertion mode.
     pub(crate) scripting: bool,
     /// Per-`<template>` content insertion target (§13.2.6.1 step 3 "appropriate
     /// place"): children inserted while a `<template>` is the current node are
@@ -307,7 +306,7 @@ impl ParseState {
             head_pointer: None,
             form_pointer: None,
             frameset_ok: true,
-            scripting: true,
+            scripting: true, // Initial value before the parser applies its options.
             template_content_targets: HashMap::new(),
             skip_next_lf: false,
             fragment_context: None,

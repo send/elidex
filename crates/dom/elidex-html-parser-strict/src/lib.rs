@@ -221,6 +221,44 @@ mod tests {
     use super::*;
     use elidex_ecs::{EcsDom, Entity, TextContent};
 
+    #[test]
+    fn detached_document_rollback_reclaims_template_owner() {
+        use elidex_ecs::DispatcherTake;
+        use std::collections::HashSet;
+        let entities = |dom: &EcsDom| dom.world().query::<Entity>().iter().collect::<HashSet<_>>();
+        let mut dom = EcsDom::new();
+        let page = dom.create_document_root();
+        let owner = dom.appropriate_template_contents_owner_document(page);
+        let before = entities(&dom);
+        let options = ParseDocumentOptions {
+            scripting_enabled: false,
+            allow_declarative_shadow: false,
+        };
+        let source =
+            "<!doctype html><html><head></head><body><template><p>x</p></template></body></html>";
+        let mut window = DispatcherTake::open(&mut dom);
+        // The complete prefix reaches the template and creates its own owner.
+        let doc = parse_detached_document(options, source.into(), &mut window).unwrap();
+        let template = find_tag(window.dom(), doc, "template").unwrap();
+        let contents = window.dom().template_contents_fragment(template).unwrap();
+        let built_owner = window.dom().node_document(contents).unwrap();
+        assert_ne!(built_owner, owner);
+        assert!(window.dom().is_inert_template_document(built_owner));
+        assert!(window.dom().despawn_subtree(doc));
+        assert_eq!(entities(window.dom()), before);
+
+        let broken = format!("{source}</bad>");
+        let result = parse_detached_document(options, broken.as_str().into(), &mut window);
+        assert!(matches!(result, Err(TreeBuildError::Markup(_))));
+        assert_eq!(
+            entities(window.dom()),
+            before,
+            "strict rollback before recovery"
+        );
+        window.close();
+        assert_eq!(entities(&dom), before);
+    }
+
     /// Recursively find the first element with the given tag.
     fn find_tag(dom: &EcsDom, parent: Entity, tag: &str) -> Option<Entity> {
         for child in dom.children_iter(parent) {

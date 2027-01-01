@@ -283,3 +283,26 @@ fn the_charset_of_a_script_is_for_its_body_alone() {
         Some("あ")
     );
 }
+
+#[test]
+fn dom_parser_resources_do_not_start_page_requests() {
+    for tail in ["", "</bad>"] {
+        let (mut state, network) = load("text/html", b"<!doctype html><body>".to_vec());
+        settle(&mut state);
+        // Drain the navigation itself before observing the parser.
+        let before = sent_requests(&network);
+        assert_eq!(before, [format!("GET {PAGE}")]);
+        let expression = format!(
+            r"(() => {{
+            const doc = new DOMParser().parseFromString(
+                '<!doctype html><html><head><link rel=stylesheet href=sheet><script src=external></script></head><body><img src=image><iframe src=frame></iframe></body></html>{tail}', 'text/html');
+            globalThis.parsed = doc;
+            return doc.querySelectorAll('link,script,img,iframe').length;
+        }})()"
+        );
+        assert_eq!(value(&mut state, &expression), "4");
+        settle(&mut state);
+        let extra = sent_requests(&network);
+        assert!(extra.is_empty(), "tail {tail:?}: {extra:?}");
+    }
+}

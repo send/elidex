@@ -218,13 +218,14 @@ pub struct ParseFragmentOptions {
     /// `<noscript>` content is parsed as ordinary elements (the strict "in
     /// head noscript" mode becomes reachable) rather than as raw text. The
     /// default (`false`) models a scripting-enabled document, matching live
-    /// `innerHTML`. Set for an inert parse (`DOMParser`, HTML §8.5.1).
+    /// `innerHTML`. The provisional XML path sets this flag.
     pub scripting_disabled: bool,
     /// When true, the fragment is the whole content of the context's node
     /// document, so its scripts get that document's marks (§13.2.6.4.4, a
     /// start tag "script", steps 2 to 4) and the caller prepares them. The
     /// default (`false`) is an ordinary fragment, whose scripts never run.
-    /// Set by `DOMParser` (HTML §8.5.1), which parses this way.
+    /// Only the provisional XML path uses this option. HTML `DOMParser`
+    /// uses the document parser (HTML §8.5.1).
     pub whole_document: bool,
 }
 
