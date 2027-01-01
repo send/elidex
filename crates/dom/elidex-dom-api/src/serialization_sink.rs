@@ -24,8 +24,8 @@ impl Sink for Vec<u16> {
     }
 }
 
-/// Encoding §4.1 UTF-8 encode after conversion to scalar values. A pair
-/// can span adjacent text nodes, so only finish flushes a trailing lead.
+/// Infra §4.7 convert, then Encoding §6 UTF-8 encode (XHR §3.5.6 step 4.2).
+/// A pair can span adjacent text nodes, so only finish flushes a trailing lead.
 pub(crate) struct Utf8 {
     pub(crate) bytes: Vec<u8>,
     limit: usize,
@@ -67,6 +67,10 @@ impl Sink for Utf8 {
             self.scalar(char::REPLACEMENT_CHARACTER)?;
         }
         if (0xd800..=0xdbff).contains(&unit) {
+            // Even an unpaired lead needs three bytes. A pair needs four.
+            if self.limit - self.bytes.len() < char::REPLACEMENT_CHARACTER.len_utf8() {
+                return Err(());
+            }
             self.lead = Some(unit);
             return Ok(());
         }
