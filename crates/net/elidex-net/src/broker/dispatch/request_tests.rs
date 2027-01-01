@@ -12,7 +12,7 @@ pub(super) fn register(
     register_with_work(state, client_id, Arc::new(ClientWork::new(client_id)))
 }
 
-fn register_with_work(
+pub(super) fn register_with_work(
     state: &mut NetworkProcessState,
     client_id: u64,
     work: Arc<ClientWork>,
@@ -256,15 +256,27 @@ fn only_the_matching_root_can_enter_and_reuse_a_full_queue() {
     let root = owner.child();
     let other = owner.child();
     let navigation = root.standalone_navigation(&owner).unwrap();
-    let mut state = NetworkProcessState::new(1);
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let mut state = NetworkProcessState::with_runtime(1, runtime.handle());
+    state.broker_limit = 1;
+    state.starts = Starts::new(crate::runtime::starts::Pool::new(1));
     state.active_workers = 1;
+    let client = Arc::new(NetClient::default());
+    let authority = other.standalone_navigation(&owner).unwrap();
+    let holder = test_client_id();
+    let _holder = register_with_work(
+        &mut state,
+        holder,
+        Arc::new(ClientWork::new(authority.tree_for_test())),
+    );
     let id = test_client_id();
     let (_sender, replies) = register_with_work(
         &mut state,
         id,
         Arc::new(ClientWork::new(navigation.tree_for_test())),
     );
-    let client = Arc::new(NetClient::default());
     let pending = || Pending {
         blocking: None,
         image: None,
@@ -275,7 +287,9 @@ fn only_the_matching_root_can_enter_and_reuse_a_full_queue() {
         deadline: None,
     };
     for _ in 0..1024 {
-        state.waiting.push(pending());
+        state
+            .waiting
+            .enqueue(navigation.tree_for_test(), false, pending());
     }
     for key in [None, other.standalone_navigation(&owner)] {
         let item = pending();
@@ -285,6 +299,22 @@ fn only_the_matching_root_can_enter_and_reuse_a_full_queue() {
             matches!(replies.try_recv(), Ok(NetworkToRenderer::FetchResponse(k, Err(_))) if k == fetch)
         );
     }
+    assert_eq!(state.parents, 0);
+    assert_eq!(state.starts.registrations(), 0);
+    state.handle_request(
+        holder,
+        BrokerRequest::Scheduled(
+            FetchId::next(),
+            Request::default(),
+            None,
+            None,
+            None,
+            Some(authority),
+        ),
+        &client,
+    );
+    assert_eq!(state.parents, 1);
+    assert_eq!(state.clients[&holder].started, 0);
     for _ in 0..2 {
         let item = pending();
         let fetch = item.id;
