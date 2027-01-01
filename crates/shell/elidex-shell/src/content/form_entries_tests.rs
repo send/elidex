@@ -193,6 +193,10 @@ impl elidex_form::FormEventSink for PressInFormdata<'_> {
         handle_form_submit(self.state, self.button);
         Ok(())
     }
+
+    fn fire_reset(&mut self, _form: elidex_ecs::Entity) -> Result<bool, Self::Error> {
+        unreachable!("the test resets nothing")
+    }
 }
 
 /// HTML §4.10.22.3 steps 2 and 5.1 for a press: no `submit` event and no request while the

@@ -33,9 +33,8 @@
 //!   §4.10.22.3 (`#11-form-navigation`), so even disconnected forms can
 //!   reach validation and event dispatch. See `native_form_request_submit`
 //!   for the order of its steps.
-//! - `reset()` fires a bubbling, cancelable `reset` event and delegates to
-//!   [`elidex_form::reset_form`] only if the event was not canceled
-//!   (HTML §4.10.23). See `native_form_reset` for the missing method lock.
+//! - `reset()` is [`elidex_form::form_reset_method`]: a bubbling, cancelable `reset`
+//!   event, then the reset of the controls, under the lock of the form.
 //! - HTML §4.10.3 calls for static validation in `checkValidity()` and
 //!   interactive validation in `reportValidity()`. Both currently use
 //!   [`run_form_check_validity`], which returns only the boolean outcome.
@@ -558,13 +557,8 @@ fn fire_submission_events(
     Ok(!cancelled)
 }
 
-/// HTML §4.10.3 reset() steps 1–4 lock this form for the duration of
-/// reset. A nested call on the same form must return before dispatch.
-/// This method omits the lock (`#11-form-reset-reentrancy-lock`).
-///
-/// HTML §4.10.23 fires reset first. Cancellation skips the per-element
-/// reset algorithms. [`elidex_form::reset_form`] lists the controls after the
-/// event, so a listener can change which ones the form owns.
+/// `reset()` (HTML §4.10.3): [`elidex_form::form_reset_method`]. The records of the reset
+/// controls are delivered when the form is no longer locked.
 fn native_form_reset(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
@@ -573,14 +567,7 @@ fn native_form_reset(
     let Some(entity) = require_form_receiver(ctx, this, "reset")? else {
         return Ok(JsValue::Undefined);
     };
-    let type_sid = ctx.vm.well_known.reset_event;
-    let cancelled = super::event_target_dispatch::dispatch_simple_event(
-        ctx, entity, type_sid, /*bubbles=*/ true, /*cancelable=*/ true,
-    )?;
-    if cancelled {
-        return Ok(JsValue::Undefined);
-    }
-    let records = elidex_form::reset_form(ctx.host().dom(), entity);
+    let records = elidex_form::form_reset_method(ctx, entity)?;
     ctx.vm.commit_notify_records(records);
     Ok(JsValue::Undefined)
 }

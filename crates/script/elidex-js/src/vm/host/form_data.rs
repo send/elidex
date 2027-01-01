@@ -284,6 +284,14 @@ impl elidex_form::FormEventSink for NativeContext<'_> {
         let list = self.vm.form_data_states.get(&id);
         Ok(list.cloned().unwrap_or_default())
     }
+
+    fn fire_reset(&mut self, form: elidex_ecs::Entity) -> Result<bool, VmError> {
+        let reset = self.vm.well_known.reset_event;
+        let canceled = super::event_target_dispatch::dispatch_simple_event(
+            self, form, reset, /*bubbles=*/ true, /*cancelable=*/ true,
+        )?;
+        Ok(!canceled)
+    }
 }
 
 /// A new `FormData` object of `entries`. A file of the list becomes a `File`.
