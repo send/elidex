@@ -122,8 +122,12 @@ fn document_limit_failure_keeps_headers_and_state() {
 fn document_method_and_upload() {
     for (method, value, expected) in [
         ("GET", "xml", None),
+        ("GET", "doc", None),
+        ("HEAD", "xml", None),
         ("HEAD", "doc", None),
         ("POST", "doc.cloneNode(false)", Some("")),
+        ("POST", "owner.cloneNode(false)", Some("")),
+        ("POST", "owner.cloneNode(true)", Some("")),
         (
             "POST",
             "doc.cloneNode(true)",
@@ -138,6 +142,8 @@ fn document_method_and_upload() {
         with_page(|vm, handle| {
             vm.eval(&format!(r#"
                 var parser=new DOMParser(),doc=parser.parseFromString("é","text/html"),xml=parser.parseFromString("<x/>","application/xml");
+                var owner=doc.createElement("template").content.ownerDocument;
+                if(owner.contentType!=="application/xml") throw Error("unexpected template owner MIME");
                 var x=new XMLHttpRequest(), totals=[];
                 x.upload.onloadstart=e=>totals.push(e.total);
                 x.open("{method}","/resource");
@@ -272,4 +278,71 @@ fn document_template_and_shadow() {
         assert_eq!(requests.len(), 1);
         assert_eq!(requests[0].body.as_ref(),b"<!DOCTYPE html><html><head></head><body><div><template><br></template></div></body></html>");
     });
+}
+
+#[test]
+fn document_noscript_uses_the_text_parents_document() {
+    for (source, expected) in [
+        ("document", "<noscript><b>&</noscript>"),
+        (
+            "new DOMParser().parseFromString('', 'text/html')",
+            "<html><head></head><body><noscript>&lt;b&gt;&amp;</noscript></body></html>",
+        ),
+    ] {
+        with_page(|vm, handle| {
+            vm.eval(&format!(
+                r#"
+                var doc={source}, n=doc.createElement("noscript");
+                n.textContent="<b>&";
+                (doc.body || doc).appendChild(n);
+                var x=new XMLHttpRequest();
+                x.open("POST","/resource");
+                x.send(doc);
+            "#
+            ))
+            .unwrap();
+            finish(vm);
+            let requests = handle.drain_recorded_requests();
+            assert_eq!(requests.len(), 1);
+            assert_eq!(requests[0].body.as_ref(), expected.as_bytes(), "{source}");
+        });
+    }
+}
+
+#[test]
+fn document_cross_origin_listener_flag_and_network_failure() {
+    for listening in [false, true] {
+        with_page(|vm, handle| {
+            // The mock has no response at this URL. Inspect the request at
+            // the broker boundary before the asynchronous error is delivered.
+            vm.eval(&format!(
+                r#"
+                var doc=new DOMParser().parseFromString("é","text/html");
+                var x=new XMLHttpRequest(), events=[], totals=[];
+                x.open("POST","http://elsewhere.example/item");
+                x.onerror=()=>events.push("error");
+                x.onloadend=()=>events.push("end");
+                if ({listening}) x.upload.onloadstart=e=>totals.push(e.total);
+                x.send(doc);
+            "#
+            ))
+            .unwrap();
+            let requests = handle.drain_recorded_requests();
+            assert_eq!(requests.len(), 1);
+            let req = &requests[0];
+            assert_eq!(req.use_cors_preflight, listening);
+            assert_eq!(
+                req.body.as_ref(),
+                "<html><head></head><body>é</body></html>".as_bytes()
+            );
+            finish(vm);
+            assert!(eval_bool(vm, "events.join()==='error,end' && x.status===0"));
+            let expected = if listening {
+                req.body.len().to_string()
+            } else {
+                String::new()
+            };
+            assert!(eval_bool(vm, &format!("totals.join()==='{expected}'")));
+        });
+    }
 }
