@@ -168,13 +168,14 @@ pub(super) struct VmDispatchOutcome {
 /// `VmObject` arm of `EventTarget.prototype.dispatchEvent` + the UA-fire
 /// helpers.  Preconditions (caller-validated, mirroring
 /// [`super::event_target_dispatch::dispatch_script_event`]): `event_id`
-/// is an `ObjectKind::Event`, and `ctx.vm.dispatched_events` already has
-/// `event_id` inserted (the §2.9 step 1 dispatch flag + GC root).
+/// is an `ObjectKind::Event` whose dispatch flag is unset.
 pub(super) fn dispatch_vm_event(
     ctx: &mut NativeContext<'_>,
     event_id: ObjectId,
     target_id: ObjectId,
 ) -> VmDispatchOutcome {
+    let scope = ctx.vm.event_dispatch_scope(event_id);
+    let ctx = &mut NativeContext::new_call(scope.vm);
     let ObjectKind::Event {
         type_sid, bubbles, ..
     } = ctx.vm.get_object(event_id).kind
@@ -234,7 +235,6 @@ pub(super) fn dispatch_vm_event(
 ///   allocates nothing (WHATWG fire-an-event is unobservable with no
 ///   listeners), returning the not-fired outcome.
 /// - **Build**: publish a trusted event with the selected interface.
-/// - **Dispatch**: keep it rooted until the shared VM walk returns.
 pub(super) fn fire_vm_event(
     ctx: &mut NativeContext<'_>,
     target_id: ObjectId,
@@ -254,20 +254,7 @@ pub(super) fn fire_vm_event(
     }
 
     let event_id = ctx.vm.ua_event(type_sid, init, interface, payload);
-    Ok(dispatch_observed_event(ctx, target_id, event_id))
-}
-
-/// The caller has already checked for a listener before building the event.
-fn dispatch_observed_event(
-    ctx: &mut NativeContext<'_>,
-    target_id: ObjectId,
-    event_id: ObjectId,
-) -> VmDispatchOutcome {
-    ctx.vm.dispatched_events.insert(event_id);
-    let result = dispatch_vm_event(ctx, event_id, target_id);
-    ctx.vm.dispatched_events.remove(&event_id);
-
-    result
+    Ok(dispatch_vm_event(ctx, event_id, target_id))
 }
 
 /// UA-fire a `MessageEvent(type, {data, origin, lastEventId})` at a
@@ -291,7 +278,7 @@ pub(super) fn fire_vm_message_event(
     // Lazy gate on the raw `event_type` (`&str`) up-front — MessageEvents are
     // non-bubbling, and no StringPool intern is needed to decide whether to
     // fire.  An unobserved target returns here having interned / allocated
-    // nothing; `dispatch_observed_event` then avoids a redundant second walk.
+    // nothing; `dispatch_vm_event` then avoids a redundant second walk.
     if !vm_path_has_listener(ctx.vm, target_id, event_type, false) {
         return Ok(DispatchOutcome::NotCanceled);
     }
@@ -332,7 +319,7 @@ pub(super) fn fire_vm_message_event(
         composed: false,
     };
     let event_id = ctx.vm.typed_event(None, type_sid, init, interface, payload);
-    Ok(dispatch_observed_event(ctx, target_id, event_id).outcome)
+    Ok(dispatch_vm_event(ctx, event_id, target_id).outcome)
 }
 
 /// UA-fire a `CloseEvent("close", {code, reason, wasClean})` at a `VmObject`
@@ -367,7 +354,7 @@ pub(super) fn fire_vm_close_event(
         composed: false,
     };
     let event_id = ctx.vm.typed_event(None, type_sid, init, interface, payload);
-    Ok(dispatch_observed_event(ctx, target_id, event_id).outcome)
+    Ok(dispatch_vm_event(ctx, event_id, target_id).outcome)
 }
 
 /// UA-fire a `ProgressEvent(type, {lengthComputable, loaded, total})` at a
@@ -395,7 +382,7 @@ pub(super) fn fire_vm_progress_event(
     // Lazy gate up-front (ProgressEvents are non-bubbling) so an unobserved
     // `FileReader` skips building the event; the gate's
     // `get_utf8` type `String` is the only remaining transient.
-    // `dispatch_observed_event` then runs the single observer walk for
+    // `dispatch_vm_event` then runs the single observer walk for
     // confirmed-observed targets.
     let type_str = ctx.vm.strings.get_utf8(type_sid);
     if !vm_path_has_listener(ctx.vm, target_id, &type_str, false) {
@@ -413,7 +400,7 @@ pub(super) fn fire_vm_progress_event(
         composed: false,
     };
     let event_id = ctx.vm.typed_event(None, type_sid, init, interface, payload);
-    Ok(dispatch_observed_event(ctx, target_id, event_id).outcome)
+    Ok(dispatch_vm_event(ctx, event_id, target_id).outcome)
 }
 
 /// UA-fire a plain `Event` of `type_sid` at a `VmObject` target — the

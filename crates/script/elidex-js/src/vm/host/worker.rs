@@ -263,12 +263,9 @@ impl VmInner {
             },
         );
 
-        let mut g = self.push_temp_root(JsValue::Object(event_id));
-        g.dispatched_events.insert(event_id);
-        let mut ctx = NativeContext::new_call(&mut g);
+        let mut ctx = NativeContext::new_call(self);
         let _ =
             super::event_target_dispatch::dispatch_script_event(&mut ctx, event_id, target_entity);
-        g.dispatched_events.remove(&event_id);
     }
 }
 

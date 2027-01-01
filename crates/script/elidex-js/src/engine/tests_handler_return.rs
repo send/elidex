@@ -114,8 +114,8 @@ fn ua_window_error_uses_five_arguments_and_true_cancels() {
         // The session payload has no ErrorEvent variant. Exercise the engine's
         // existing-object listener path with a real ErrorEvent in the frame.
         engine.with_event_dispatch(|engine| {
-            engine.vm.inner.dispatched_events.insert(id);
-            *engine.dispatches.last_mut().unwrap() = Some(id);
+            let mark = engine.vm.inner.enter_event_dispatch(id);
+            engine.dispatches.last_mut().unwrap().1 = Some(mark);
             engine
                 .call_listener(listener, &mut event, window, false, true, ctx)
                 .unwrap();

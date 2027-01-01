@@ -397,7 +397,7 @@ impl VmInner {
         self.event_state_mut(id).related = endpoint;
     }
 
-    pub(super) fn event_state_mut(&mut self, id: ObjectId) -> &mut EventState {
+    pub(in crate::vm) fn event_state_mut(&mut self, id: ObjectId) -> &mut EventState {
         let ObjectKind::Event { state, .. } = &mut self.get_object_mut(id).kind else {
             unreachable!("validated Event")
         };
@@ -419,7 +419,7 @@ impl VmInner {
         state.phase = phase;
     }
 
-    pub(super) fn finish_dispatch(&mut self, id: ObjectId) -> DispatchOutcome {
+    pub(in crate::vm) fn finish_dispatch(&mut self, id: ObjectId) -> DispatchOutcome {
         let ObjectKind::Event {
             state,
             composed_path,
@@ -434,6 +434,7 @@ impl VmInner {
         state.current = None;
         state.phase = elidex_plugin::EventPhase::None;
         state.boundaries = Vec::new();
+        state.dispatching = false;
         *composed_path = None;
         *propagation_stopped = false;
         *immediate_propagation_stopped = false;

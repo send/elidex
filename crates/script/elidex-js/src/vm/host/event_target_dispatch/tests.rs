@@ -7,6 +7,8 @@ use super::*;
 use crate::engine::ElidexJsEngine;
 use crate::tests_engine_common::with_bound_ctx;
 
+mod scope;
+
 /// A document with `<div><button>`, which script has as `outer` and `inner`.
 #[derive(Clone, Copy)]
 struct Page {

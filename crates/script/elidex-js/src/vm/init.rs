@@ -936,8 +936,6 @@ impl Vm {
                 #[cfg(feature = "engine")]
                 pending_timeout_signals: HashMap::new(),
                 #[cfg(feature = "engine")]
-                dispatched_events: HashSet::new(),
-                #[cfg(feature = "engine")]
                 vm_event_listeners: HashMap::new(),
                 generator_yielded: None,
                 current_microtask: None,

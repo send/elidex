@@ -7,6 +7,7 @@ use super::super::value::{
     VmError,
 };
 use super::super::{NativeFn, VmInner};
+use super::event_target_dispatch::dispatch_script_event;
 use super::events::{install_ctor, parse_event_init, type_arg, EventInit};
 use crate::vm::event_state::EventData;
 use elidex_script_session::event_dispatch::DispatchOutcome;
@@ -165,7 +166,7 @@ impl VmInner {
                 reason,
             },
         );
-        self.dispatch_global_event(target, event)
+        dispatch_script_event(&mut NativeContext::new_call(self), event, target)
     }
 
     /// Dispatch a trusted event at the global.
@@ -178,20 +179,7 @@ impl VmInner {
         payload: crate::vm::event_state::EventData,
     ) -> DispatchOutcome {
         let event_id = self.ua_event(type_sid, init, interface, payload);
-        self.dispatch_global_event(target, event_id)
-    }
-
-    fn dispatch_global_event(
-        &mut self,
-        target: elidex_ecs::Entity,
-        event_id: ObjectId,
-    ) -> DispatchOutcome {
-        self.dispatched_events.insert(event_id);
-        let mut ctx = NativeContext::new_call(self);
-        let outcome =
-            super::event_target_dispatch::dispatch_script_event(&mut ctx, event_id, target);
-        self.dispatched_events.remove(&event_id);
-        outcome
+        dispatch_script_event(&mut NativeContext::new_call(self), event_id, target)
     }
 }
 

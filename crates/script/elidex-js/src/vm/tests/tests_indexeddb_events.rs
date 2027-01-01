@@ -566,7 +566,7 @@ fn get_all_with_null_query_returns_all_records() {
 //     so it cannot be set up deterministically from the test harness.
 //   A live IDB target retains its callbacks. The shared dispatch core
 //   protects a detached once callback during invocation and keeps the
-//   event in `dispatched_events` throughout dispatch.
+//   event on the value stack throughout dispatch.
 
 // ---------------------------------------------------------------------------
 // #11-eventtarget-dispatch-core — facets the pre-migration in-VM copy lacked,

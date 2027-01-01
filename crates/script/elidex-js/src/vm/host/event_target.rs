@@ -767,12 +767,11 @@ pub(super) fn native_event_target_dispatch_event(
     };
 
     // ---- 3. Dispatch-flag check (WHATWG DOM §2.7 dispatchEvent() step 1) ----
-    // `dispatched_events` tracks in-flight membership only — the
-    // set-and-clear is bracketed across the walk, so a sequential
+    // Step 10 of the dispatch unsets the flag, so a sequential
     // `dispatchEvent(e); dispatchEvent(e);` succeeds both times
     // while a re-entrant `e.currentTarget.dispatchEvent(e)` from
     // inside a listener for `e` throws `InvalidStateError`.
-    if ctx.vm.dispatched_events.contains(&event_id) {
+    if ctx.vm.is_event_dispatching(event_id) {
         let name_sid = ctx.vm.well_known.dom_exc_invalid_state_error;
         return Err(super::dom_exception::invalid_state_error(
             name_sid,
@@ -788,11 +787,6 @@ pub(super) fn native_event_target_dispatch_event(
     ctx.vm.event_state_mut(event_id).trusted = false;
 
     // ---- 4. Perform the dispatch (step 3) ----
-    // Bracketed with `dispatched_events` insert/remove so a throw
-    // from any post-precondition step (very rare — listener
-    // throws are caught inside the walk, but a VM-level error
-    // path could still hit `?`) still clears membership.
-    ctx.vm.dispatched_events.insert(event_id);
     // §2.9 get-the-parent provider: a `Node` builds its DOM-tree / shadow
     // plan; a `VmObject` builds its (flat or ancestor-chain) plan.  Both
     // feed the one shared inner invoke.
@@ -800,6 +794,5 @@ pub(super) fn native_event_target_dispatch_event(
         DispatchTarget::Node(entity) => dispatch_script_event(ctx, event_id, entity),
         DispatchTarget::VmObject(id) => dispatch_vm_event(ctx, event_id, id).outcome,
     };
-    ctx.vm.dispatched_events.remove(&event_id);
     Ok(JsValue::Boolean(outcome.is_not_canceled()))
 }

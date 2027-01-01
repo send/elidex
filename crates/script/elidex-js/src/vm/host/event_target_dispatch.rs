@@ -31,10 +31,9 @@ use super::events::EventInit;
 /// Inner dispatch walker — assumed preconditions (caller-validated):
 /// - `event_id` names a fully initialized `ObjectKind::Event`.
 /// - `target_entity` is a bound HostObject's backing entity.
-/// - `ctx.vm.dispatched_events` already has `event_id` inserted.
+/// - its dispatch flag is unset; the event is rooted and the flag set here.
 ///
-/// A listener's exception is reported and leaves the walk running
-/// (see `run_phases` of the session crate).
+/// A listener's exception is reported and leaves the walk running.
 pub(super) fn dispatch_script_event(
     ctx: &mut NativeContext<'_>,
     event_id: ObjectId,
@@ -49,6 +48,8 @@ fn dispatch_at(
     target_entity: elidex_ecs::Entity,
     legacy_target_override: bool,
 ) -> DispatchOutcome {
+    let scope = ctx.vm.event_dispatch_scope(event_id);
+    let ctx = &mut NativeContext::new_call(scope.vm);
     // ---- A. Extract the event's invariant attributes ----
     // DOM §2.9 reads the internal attributes even under page shadows.
     let ObjectKind::Event {
@@ -187,13 +188,9 @@ impl NodeDispatchDriver for VmDriver<'_, '_, NodeState> {
     /// `composed_path` keeps its wrappers private across calls to `composedPath()`.
     fn publish_path(&mut self) {
         let target = self.ctx.vm.create_element_wrapper(self.state.written);
-        // The wrapper cache keeps it too; the root holds it if a collection trims
-        // the cache while the wrappers of the path are made.
-        self.ctx
-            .vm
-            .push_temp_root(JsValue::Object(target))
-            .seed_composed_path(self.event_id, &self.state.local);
-        self.ctx.vm.set_dispatch_target(self.event_id, Some(target));
+        let vm = &mut *self.ctx.vm;
+        vm.set_dispatch_target(self.event_id, Some(target));
+        vm.seed_composed_path(self.event_id, &self.state.local);
     }
 
     fn finish(&mut self, targets: Option<FinalTargets>) {
@@ -361,10 +358,7 @@ impl<S> ListenerDriver for VmDriver<'_, '_, S> {
 /// Shared helper for UA-initiated synthetic Event dispatch:
 /// `form.reset()` fires `reset` (bubbles=true, cancelable=true),
 /// `checkValidity()` fires `invalid` (bubbles=false,
-/// cancelable=true).  Lifecycle bracket matches
-/// `super::pending_tasks::deliver_post_message`: alloc the
-/// Event via the shared UA factory, register it for the dispatch
-/// window, walk via [`dispatch_script_event`], unregister.
+/// cancelable=true).
 pub(super) fn dispatch_simple_event(
     ctx: &mut NativeContext<'_>,
     target_entity: elidex_ecs::Entity,
@@ -384,16 +378,7 @@ pub(super) fn dispatch_simple_event(
         interface,
         payload,
     );
-    dispatch_ua_event(ctx, event_id, target_entity)
-}
-
-/// Root the event throughout the walk.
-fn dispatch_ua_event(
-    ctx: &mut NativeContext<'_>,
-    event_id: ObjectId,
-    target_entity: elidex_ecs::Entity,
-) -> DispatchOutcome {
-    dispatch_trusted(ctx, event_id, target_entity, false)
+    dispatch_script_event(ctx, event_id, target_entity)
 }
 
 /// HTML §13.2.7 step 11. Both events target Window with legacy target
@@ -424,19 +409,7 @@ pub(super) fn dispatch_window_load_event(
         interface,
         data,
     );
-    let _ = dispatch_trusted(ctx, id, window, true);
-}
-
-fn dispatch_trusted(
-    ctx: &mut NativeContext<'_>,
-    event_id: ObjectId,
-    target_entity: elidex_ecs::Entity,
-    legacy: bool,
-) -> DispatchOutcome {
-    ctx.vm.dispatched_events.insert(event_id);
-    let outcome = dispatch_at(ctx, event_id, target_entity, legacy);
-    ctx.vm.dispatched_events.remove(&event_id);
-    outcome
+    let _ = dispatch_at(ctx, id, window, true);
 }
 
 /// Dispatch a trusted ToggleEvent at the details element.
@@ -470,7 +443,7 @@ pub(super) fn dispatch_toggle_event(
         interface,
         payload,
     );
-    dispatch_ua_event(ctx, event_id, target_entity)
+    dispatch_script_event(ctx, event_id, target_entity)
 }
 
 /// Dispatch a `submit` `SubmitEvent` at `target_entity` (the `<form>`)
@@ -502,7 +475,7 @@ pub(super) fn dispatch_submit_event(
         interface,
         payload,
     );
-    dispatch_ua_event(ctx, event_id, target_entity)
+    dispatch_script_event(ctx, event_id, target_entity)
 }
 
 /// Dispatch the `formdata` event during entry-list construction (HTML
@@ -530,7 +503,7 @@ pub(super) fn dispatch_formdata_event(
         interface,
         payload,
     );
-    dispatch_ua_event(ctx, event_id, target_entity)
+    dispatch_script_event(ctx, event_id, target_entity)
 }
 
 #[cfg(test)]

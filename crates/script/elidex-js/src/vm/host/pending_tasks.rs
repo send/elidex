@@ -636,14 +636,8 @@ fn dispatch_post_message(
         },
     );
 
-    // Bracket `dispatched_events` membership around the dispatch.
-    // `dispatch_script_event`'s doc contract requires the event to
-    // already be present; the outer `native_event_target_dispatch_event`
-    // does the same insert/remove dance.
-    g.dispatched_events.insert(event_id);
     let mut ctx = NativeContext::new_call(&mut g);
     let _ = dispatch_script_event(&mut ctx, event_id, target_entity);
-    g.dispatched_events.remove(&event_id);
 }
 
 // ---------------------------------------------------------------------------
