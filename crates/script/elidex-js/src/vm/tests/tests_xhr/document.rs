@@ -126,8 +126,8 @@ fn document_method_and_upload() {
         ("HEAD", "xml", None),
         ("HEAD", "doc", None),
         ("POST", "doc.cloneNode(false)", Some("")),
-        ("POST", "owner.cloneNode(false)", Some("")),
-        ("POST", "owner.cloneNode(true)", Some("")),
+        ("POST", "cloneOwner(false)", Some("")),
+        ("POST", "cloneOwner(true)", Some("")),
         (
             "POST",
             "doc.cloneNode(true)",
@@ -147,6 +147,11 @@ fn document_method_and_upload() {
                 var x=new XMLHttpRequest(), totals=[];
                 x.upload.onloadstart=e=>totals.push(e.total);
                 x.open("{method}","/resource");
+                function cloneOwner(deep) {{
+                    var clone=owner.cloneNode(deep);
+                    if (clone.contentType!=="application/xml") throw Error("unexpected clone MIME");
+                    return clone;
+                }}
                 x.send({value});
             "#)).unwrap();
             finish(vm);
@@ -247,13 +252,13 @@ fn document_state_and_reopen_during_loadstart() {
             var x=new XMLHttpRequest(), doc=new DOMParser().parseFromString("one","text/html"),error="";
             try {x.send(doc)} catch(e) {error=e.name}
             x.open("POST","/resource");
-            x.onloadstart=()=>{ x.onloadstart=null; x.open("POST","/resource"); };
+            x.onloadstart=()=>{ doc.body.textContent='two'; x.onloadstart=null; x.open("POST","/resource"); };
             x.send(doc);
             error==="InvalidStateError" && x.readyState===1
         "#
         ));
         assert!(handle.drain_recorded_requests().is_empty());
-        vm.eval("doc.body.textContent='two'; x.send(doc)").unwrap();
+        vm.eval("x.send(doc)").unwrap();
         finish(vm);
         let requests = handle.drain_recorded_requests();
         assert_eq!(requests.len(), 1);
@@ -345,4 +350,32 @@ fn document_cross_origin_listener_flag_and_network_failure() {
             assert!(eval_bool(vm, &format!("totals.join()==='{expected}'")));
         });
     }
+}
+
+#[test]
+fn document_upload_counts_utf8_across_text_nodes() {
+    with_page(|vm, handle| {
+        vm.eval(
+            r#"
+            var doc=new DOMParser().parseFromString("", "text/html");
+            doc.body.appendChild(doc.createTextNode("\uD83D"));
+            doc.body.appendChild(doc.createTextNode("\uDE00"));
+            doc.body.appendChild(doc.createTextNode("\uD800"));
+            var x=new XMLHttpRequest(), totals=[];
+            x.upload.onloadstart=e=>totals.push(e.total);
+            x.open("POST","/resource");
+            x.send(doc);
+        "#,
+        )
+        .unwrap();
+        finish(vm);
+        let requests = handle.drain_recorded_requests();
+        assert_eq!(requests.len(), 1);
+        let expected = "<html><head></head><body>😀�</body></html>".as_bytes();
+        assert_eq!(requests[0].body.as_ref(), expected);
+        assert!(eval_bool(
+            vm,
+            &format!("totals.length===1 && totals[0]==={}", expected.len())
+        ));
+    });
 }
