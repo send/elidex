@@ -172,10 +172,13 @@ fn materialise(vm: &VmInner, entry: &FormDataEntry) -> MaterialisedEntry {
             is_blob: false,
         },
         FormDataValue::Blob(blob_id) => {
-            let raw_filename = entry.filename.map_or_else(
-                || vm.strings.get_utf8(vm.well_known.blob_default_filename),
-                |sid| vm.strings.get_utf8(sid),
-            );
+            // Without a given filename, a `File` keeps its name and a `Blob` is
+            // named "blob" (HTML §4.10.22.4 *create an entry* step 3).
+            let filename = entry
+                .filename
+                .or_else(|| vm.file_data.get(blob_id).map(|file| file.name))
+                .unwrap_or(vm.well_known.blob_default_filename);
+            let raw_filename = vm.strings.get_utf8(filename);
             let quoted_filename = header_quote(raw_filename.as_bytes());
             let blob_type_sid = super::blob::blob_type(vm, *blob_id);
             let content_type = if blob_type_sid == vm.well_known.empty {

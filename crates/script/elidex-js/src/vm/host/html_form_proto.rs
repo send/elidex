@@ -50,7 +50,6 @@ use elidex_dom_api::element::enumerated_reflect::{
 };
 
 use elidex_ecs::{Entity, NodeKind};
-use elidex_form::FormControlState;
 
 impl VmInner {
     pub(in crate::vm) fn register_html_form_prototype(&mut self) {
@@ -483,11 +482,9 @@ fn native_form_submit(
 /// check and the rechecks after dispatch (steps 5.9 and 9, `#11-form-navigation`).
 ///
 /// 1. Brand check (require form receiver).
-/// 2. If `submitter` argument is provided (non-null, non-undefined):
-///    - HTML §4.10.3 step 1.1: must be a submit button (`is_submit_button`) →
-///      otherwise throw `TypeError`.
-///    - HTML §4.10.3 step 1.2: must be owned by this form (`is_form_owner`) →
-///      otherwise throw `NotFoundError` `DOMException`.
+/// 2. If a submitter is given (neither null nor undefined), it must be an
+///    `HTMLElement` (`TypeError`) that passes the checks of requestSubmit
+///    step 1 ([`check_submitter`](super::form_data::check_submitter)).
 /// 3. Unless the no-validate state applies, check the form. A negative
 ///    result aborts before `submit` and `formdata` (HTML §4.10.22.3
 ///    step 5.4). Interactive reporting is missing (`#11-validation-ui`).
@@ -495,12 +492,8 @@ fn native_form_submit(
 ///    If a listener calls `preventDefault()` the submission is
 ///    cancelled and `requestSubmit` returns `undefined` without
 ///    firing the `formdata` event.
-/// 5. Construct `FormData` from this form's controls via the same
-///    code path as `new FormData(form)` ([`build_form_data_from_form`](super::form_data::build_form_data_from_form)).
-///    Spec defect: HTML §4.10.22.3 step 7 passes the submitter to entry-list
-///    construction. This call passes only the form, so an eligible named
-///    submit button's entry is missing from the event payload.
-///    `#11-form-requestsubmit-submitter-entry`
+/// 5. Construct the `FormData` of the form and the submitter (HTML §4.10.22.3
+///    step 7, [`build_form_data_from_form`](super::form_data::build_form_data_from_form)).
 /// 6. Dispatch non-cancelable `formdata` event with the FormData.
 ///
 /// The VM stops after event dispatch. Navigation remains deferred
@@ -519,26 +512,14 @@ fn native_form_request_submit(
     let submitter_entity = match submitter_arg {
         JsValue::Undefined | JsValue::Null => None,
         _ => {
+            const FAILED: &str = "Failed to execute 'requestSubmit' on 'HTMLFormElement'";
             let entity =
-                super::event_target::entity_from_this(ctx, submitter_arg).ok_or_else(|| {
-                    VmError::type_error(
-                        "Failed to execute 'requestSubmit' on 'HTMLFormElement': \
-                         parameter 1 is not of type 'HTMLElement'.",
-                    )
+                super::form_data::html_element_argument(ctx, submitter_arg).ok_or_else(|| {
+                    VmError::type_error(format!(
+                        "{FAILED}: parameter 1 is not of type 'HTMLElement'."
+                    ))
                 })?;
-            if !elidex_form::is_submit_button(ctx.host().dom(), entity) {
-                return Err(VmError::type_error(
-                    "Failed to execute 'requestSubmit' on 'HTMLFormElement': \
-                     The specified element is not a submit button.",
-                ));
-            }
-            if !elidex_form::is_form_owner(ctx.host().dom(), entity, form_entity) {
-                return Err(VmError::dom_exception(
-                    ctx.vm.well_known.dom_exc_not_found_error,
-                    "Failed to execute 'requestSubmit' on 'HTMLFormElement': \
-                     The specified element is not owned by this form element.",
-                ));
-            }
+            super::form_data::check_submitter(ctx, form_entity, entity, FAILED)?;
             Some(entity)
         }
     };
@@ -574,7 +555,8 @@ fn native_form_request_submit(
     // VM steps 5–6. HTML §4.10.22.3 step 5.9 would return here if a
     // submit listener disconnected the form. The VM goes straight to
     // entry-list construction at step 7 (#11-form-navigation).
-    let form_data_id = super::form_data::build_form_data_from_form(ctx, form_entity);
+    let form_data_id =
+        super::form_data::build_form_data_from_form(ctx, form_entity, submitter_entity);
     let _ = super::event_target_dispatch::dispatch_formdata_event(ctx, form_entity, form_data_id)?;
 
     Ok(JsValue::Undefined)
@@ -585,8 +567,8 @@ fn native_form_request_submit(
 /// This method omits the lock (`#11-form-reset-reentrancy-lock`).
 ///
 /// HTML §4.10.23 fires reset first. Cancellation skips the per-element
-/// reset algorithms. [`elidex_form::reset_form`] describes which controls
-/// the current walk reaches after an uncanceled event.
+/// reset algorithms. [`elidex_form::reset_form`] lists the controls after the
+/// event, so a listener can change which ones the form owns.
 fn native_form_reset(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
@@ -611,52 +593,25 @@ fn native_form_reset(
 // checkValidity / reportValidity (HTML §4.10.3)
 // ---------------------------------------------------------------------------
 
-/// HTML §4.10.21.2 static validation step 1 selects submittable elements
-/// by form owner. This descendant walk can miss externally associated
-/// controls (`#11-form-owner-ecs-component`). The snapshot fixes membership
-/// only. Step 3 must collect all failures before step 6 fires `invalid` in
-/// tree order. Here a listener can change a later control before its check
-/// (`#11-form-validation-snapshot-before-invalid-events`).
+/// HTML §4.10.21.2 *statically validate the constraints*: whether the result is
+/// positive. `invalid` is fired at each failing control of
+/// [`elidex_form::static_validation_failures`] (step 6).
+///
+/// The result of each event is dropped. The list of the controls whose event was not
+/// canceled is only needed to report them to the user (`#11-validation-ui`).
 fn run_form_check_validity(ctx: &mut NativeContext<'_>, entity: Entity) -> Result<bool, VmError> {
-    let mut coll = elidex_dom_api::LiveCollection::new(
-        entity,
-        elidex_dom_api::CollectionFilter::FormControls,
-        elidex_dom_api::CollectionKind::HtmlCollection,
-    );
-    let snap: Vec<Entity> = coll.snapshot(ctx.host().dom()).to_vec();
-
-    let mut all_valid = true;
-    for control in snap {
-        let dom = ctx.host().dom();
-        let Some(state) = dom.world().get::<&FormControlState>(control).ok() else {
-            continue;
-        };
-        // HTML §4.10.21.2 static validation step 3.1 — skip
-        // non-candidates, centralised in
-        // `elidex_form::is_constraint_validation_candidate`.
-        if !elidex_form::is_constraint_validation_candidate(&state, control, dom) {
-            continue;
-        }
-        let valid = elidex_form::validate_control(&state, control, dom).is_valid();
-        drop(state);
-        if !valid {
-            all_valid = false;
-            let invalid_sid = ctx.vm.well_known.invalid_event;
-            // HTML §4.10.21.2 steps 6–7: canceling invalid keeps this
-            // control off the unhandled list. The result stays negative.
-            // This loop discards the dispatch result. Form entry-list
-            // fe3 tracks collecting unhandled controls for reportValidity()
-            // and requestSubmit().
-            let _ = super::event_target_dispatch::dispatch_simple_event(
-                ctx,
-                control,
-                invalid_sid,
-                /*bubbles=*/ false,
-                /*cancelable=*/ true,
-            )?;
-        }
+    let failures = elidex_form::static_validation_failures(ctx.host().dom(), entity);
+    let invalid_sid = ctx.vm.well_known.invalid_event;
+    for &control in &failures {
+        let _ = super::event_target_dispatch::dispatch_simple_event(
+            ctx,
+            control,
+            invalid_sid,
+            /*bubbles=*/ false,
+            /*cancelable=*/ true,
+        )?;
     }
-    Ok(all_valid)
+    Ok(failures.is_empty())
 }
 
 fn native_form_check_validity(

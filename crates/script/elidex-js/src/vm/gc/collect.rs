@@ -271,6 +271,10 @@ impl VmInner {
                 self.blob_prototype,
                 #[cfg(not(feature = "engine"))]
                 None,
+                #[cfg(feature = "engine")]
+                self.file_prototype,
+                #[cfg(not(feature = "engine"))]
+                None,
                 // 42 + 2 (HTMLCollection + NodeList, PR5b §C3) = 44.
                 #[cfg(feature = "engine")]
                 self.html_collection_prototype,

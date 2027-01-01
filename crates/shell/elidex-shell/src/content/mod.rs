@@ -766,11 +766,15 @@ mod frame_render_timing_tests;
 #[cfg(test)]
 mod event_order_tests;
 #[cfg(test)]
+mod form_entries_tests;
+#[cfg(test)]
 mod key_scroll_tests;
 #[cfg(test)]
 mod loading_navigation_tests;
 #[cfg(test)]
 mod location_replace_tests;
+#[cfg(test)]
+mod select_options_tests;
 
 #[cfg(test)]
 #[path = "../content_unload_tests.rs"]

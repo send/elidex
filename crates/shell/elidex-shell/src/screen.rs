@@ -102,7 +102,8 @@ struct Inputs {
     states: Snapshot<ElementState, ElementState>,
     selector_state: u64,
     defined: Snapshot<CustomElementState, bool>,
-    controls: Snapshot<FormControlState, (FormControlKind, Size)>,
+    // The size of a select comes from its options: `revision` covers it.
+    controls: Snapshot<FormControlState, (FormControlKind, Option<Size>)>,
     frames: Snapshot<IframeData, (u32, u32)>,
     images: Snapshot<ImageRef, Option<(u32, u32)>>,
     canvases: Snapshot<ImageData, (u32, u32)>,
@@ -136,7 +137,7 @@ impl Inputs {
             states: Snapshot::read(dom, |s| *s),
             selector_state: dom.selector_state_version(document),
             defined: Snapshot::read(dom, |s| s.state.is_defined()),
-            controls: Snapshot::read(dom, |c| (c.kind, elidex_form::form_intrinsic_size(c))),
+            controls: Snapshot::read(dom, |c| (c.kind, elidex_form::intrinsic_size_of_state(c))),
             frames: Snapshot::read(dom, |f| (f.width, f.height)),
             images: Snapshot::read(dom, ImageRef::dimensions),
             canvases: Snapshot::read(dom, |i| (i.width, i.height)),

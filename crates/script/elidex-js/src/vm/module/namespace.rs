@@ -35,6 +35,16 @@ pub(in crate::vm) enum NamespaceTarget {
 }
 
 impl ModuleNamespace {
+    /// A namespace without exports, for a test that asks only about the kind.
+    #[cfg(all(test, feature = "engine"))]
+    pub(in crate::vm) fn without_exports(module: ModuleId) -> Self {
+        Self {
+            module,
+            names: Box::new([]),
+            targets: Box::new([]),
+        }
+    }
+
     /// What `name` means, if it is an export.
     pub(in crate::vm) fn export(&self, name: StringId) -> Option<NamespaceTarget> {
         let at = self.targets.binary_search_by_key(&name.0, |(id, _)| id.0);

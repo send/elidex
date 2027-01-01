@@ -1,6 +1,6 @@
 //! Property lookup on a prototype chain (ECMA-262 §10.1.8, §10.1.9).
 
-use super::value::{JsValue, ObjectId, PropertyKey, VmError};
+use super::value::{JsValue, ObjectId, PropertyKey, PropertyValue, VmError};
 use super::VmInner;
 
 // ---------------------------------------------------------------------------
@@ -18,47 +18,28 @@ pub(crate) enum PropertyResult {
 
 impl PropertyResult {
     /// What a read of the stored property `slot` gives.
-    pub(super) fn of(slot: &super::value::PropertyValue) -> Self {
+    pub(super) fn of(slot: &PropertyValue) -> Self {
         match slot {
-            super::value::PropertyValue::Data(v) => Self::Data(*v),
-            super::value::PropertyValue::Accessor {
+            PropertyValue::Data(v) => Self::Data(*v),
+            PropertyValue::Accessor {
                 getter: Some(g), ..
             } => Self::Getter(*g),
-            super::value::PropertyValue::Accessor { getter: None, .. } => {
-                Self::Data(JsValue::Undefined)
-            }
+            PropertyValue::Accessor { getter: None, .. } => Self::Data(JsValue::Undefined),
         }
     }
 }
 
-/// A property found on a prototype chain.
+/// A property found on a prototype chain and where it is stored, for the
+/// inline caches. `T` is `()` for a caller that asks only whether it is there.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct FoundProperty {
-    pub(super) result: PropertyResult,
-    pub(super) place: PropertyPlace,
-}
-
-/// Where a property was found, for the inline caches.
-#[derive(Clone, Copy, Debug)]
-pub(super) struct PropertyPlace {
+pub(super) struct FoundProperty<T = PropertyResult> {
+    pub(super) result: T,
     pub(super) holder: ObjectId,
     /// Prototype links from the start of the walk to `holder`.
     pub(super) hops: usize,
     /// The position in the named storage of `holder`. `None` for an element or
     /// the length of an array and for a virtual own property.
     pub(super) position: Option<usize>,
-}
-
-impl PropertyPlace {
-    /// An own property of `holder` that is not in its named storage.
-    #[cfg(feature = "engine")]
-    pub(super) fn unstored_own(holder: ObjectId) -> Self {
-        Self {
-            holder,
-            hops: 0,
-            position: None,
-        }
-    }
 }
 
 /// Maximum prototype-chain depth walked by any VM prototype traversal
@@ -101,9 +82,9 @@ pub(super) fn locate_property(
 ) -> Option<FoundProperty> {
     let Ok(found) =
         super::ops_property::walk_property(vm, obj_id, key, PropertyResult::of, |_, _| {
-            Ok::<_, std::convert::Infallible>(None)
+            Ok::<_, std::convert::Infallible>(super::ops_property::HolderAnswer::Absent)
         });
-    found.map(|(result, place)| FoundProperty { result, place })
+    found
 }
 
 /// Result of looking up an inherited property on the prototype chain.

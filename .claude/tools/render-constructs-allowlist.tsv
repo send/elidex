@@ -31,7 +31,7 @@ read	K6	read	crates/core/elidex-render/src/builder/inline.rs	if dom.world().get:
 read	K6	read	crates/layout/elidex-layout-block/src/table_parts.rs	let generated = dom.world().get::<&PseudoElementMarker>(child).is_ok();
 read	K6	read	crates/core/elidex-ecs/src/column.rs	} else if dom.world().get::<&PseudoElementMarker>(child).is_ok() {
 read	K7	read	crates/core/elidex-ecs/src/dom/slot/evidence.rs	self.world.get::<&crate::PseudoElementMarker>(node).is_ok()
-read	K8	read	crates/dom/elidex-form/src/select/mod.rs	.get::<&elidex_ecs::PseudoElementMarker>(node)
+read	K8	read	crates/dom/elidex-form-core/src/option_text.rs	.get::<&elidex_ecs::PseudoElementMarker>(node)
 read	E1	read	crates/layout/elidex-layout-table/src/fixup.rs	dom.world().get::<&AnonymousTableMarker>(node).is_ok()
 read	E5	read	crates/css/elidex-style/src/generated_content.rs	if dom.world().get::<&PseudoElementMarker>(entity).is_ok() {
 read	P1	read	crates/layout/elidex-layout-block/src/positioned/mod.rs	if let Ok(marker) = dom.world().get::<&PseudoElementMarker>(child) {

@@ -192,9 +192,9 @@ impl VmInner {
 }
 
 impl VmInner {
-    /// The module whose slots the running function names.
+    /// The module of the running function's code.
     #[inline]
-    fn running_module(&self) -> Result<ModuleId, VmError> {
+    pub(super) fn running_module(&self) -> Result<ModuleId, VmError> {
         let module = self.frames.last().and_then(|frame| frame.module);
         module.ok_or_else(|| VmError::internal("the running function has no module"))
     }

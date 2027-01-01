@@ -15,7 +15,7 @@
 
 use hashbrown::HashMap;
 
-use super::property_lookup::PropertyPlace;
+use super::property_lookup::FoundProperty;
 use super::shape::PropertyAttrs;
 use super::value::{
     FuncId, JsValue, ObjectId, Property, PropertyKey, PropertyValue, StringId, VmError,
@@ -235,7 +235,7 @@ impl VmInner {
     pub(super) fn locate_in_object_record(
         &mut self,
         name: StringId,
-    ) -> Result<Option<PropertyPlace>, VmError> {
+    ) -> Result<Option<FoundProperty<()>>, VmError> {
         self.locate_present(self.global_object, PropertyKey::String(name))
     }
 
@@ -287,7 +287,7 @@ impl VmInner {
     pub(super) fn resolve_global_binding(
         &mut self,
         name: StringId,
-    ) -> Result<(GlobalReference, Option<PropertyPlace>), VmError> {
+    ) -> Result<(GlobalReference, Option<FoundProperty<()>>), VmError> {
         if let Some(position) = self.global_declarative.position(name) {
             return Ok((GlobalReference::Declarative(position), None));
         }
@@ -338,7 +338,11 @@ impl VmInner {
     /// that was found, if it is an own data property. The descriptor that is
     /// stored there is asked, not the result of the walk:
     /// `PropertyResult::Data` stands for an accessor without a getter too.
-    pub(super) fn cache_own_global_data(&mut self, found: &PropertyPlace, cache: (FuncId, usize)) {
+    pub(super) fn cache_own_global_data(
+        &mut self,
+        found: &FoundProperty<()>,
+        cache: (FuncId, usize),
+    ) {
         let (0, Some(Ok(slot))) = (found.hops, found.position.map(u16::try_from)) else {
             return;
         };

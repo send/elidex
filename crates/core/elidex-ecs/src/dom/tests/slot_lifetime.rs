@@ -157,7 +157,7 @@ fn check_foreign_slot_unlink(removal: ForeignSlotRemoval) {
             let mut links = world.get::<&mut TreeRelation>(node).unwrap();
             links.first_child = Some(first);
             links.last_child = Some(first);
-            links.exposed_child_count = 1;
+            links.set_fixture_count(1);
             links.child_element_count = 1;
         });
     };
@@ -213,7 +213,7 @@ fn teardown_does_not_splice_an_unrelated_hosts_light_children() {
             let mut links = w.get::<&mut TreeRelation>(alias).unwrap();
             links.first_child = Some(first);
             links.last_child = Some(first);
-            links.exposed_child_count = 1;
+            links.set_fixture_count(1);
             links.child_element_count = 1;
         });
         dom.edit_slot_topology_fixture(first, |w| {
@@ -275,7 +275,7 @@ fn teardown_advances_a_surviving_projection_subscribers_document() {
             let mut links = world.get::<&mut TreeRelation>(foreign).unwrap();
             links.first_child = None;
             links.last_child = None;
-            links.exposed_child_count = 0;
+            links.set_fixture_count(0);
             links.child_element_count = 0;
         });
         dom.prepare_slot_projections();
@@ -369,7 +369,7 @@ fn observe_parent_teardown(hidden: bool) {
             let mut rel = w.get::<&mut TreeRelation>(parent).unwrap();
             rel.first_child = None;
             rel.last_child = None;
-            rel.exposed_child_count = 0;
+            rel.set_fixture_count(0);
             rel.child_element_count = 0;
         } else {
             w.get::<&mut TreeRelation>(first).unwrap().prev_sibling = Some(first);
@@ -566,7 +566,7 @@ fn recovery_stamps_remote_subscriber_until_full_exclusive_preparation() {
             let mut rel = world.get::<&mut TreeRelation>(foreign).unwrap();
             rel.first_child = None;
             rel.last_child = None;
-            rel.exposed_child_count = 0;
+            rel.set_fixture_count(0);
             rel.child_element_count = 0;
         });
         let peer = elem(&mut dom, "section");
@@ -648,7 +648,7 @@ fn fragment_finish_rejects_a_foreign_child_before_reclamation() {
         let mut rel = world.get::<&mut TreeRelation>(root).unwrap();
         rel.first_child = Some(x);
         rel.last_child = Some(x);
-        rel.exposed_child_count = 1;
+        rel.set_fixture_count(1);
         rel.child_element_count = 1;
     });
     assert!(build.finish_detached_fragment(root, document).is_none());

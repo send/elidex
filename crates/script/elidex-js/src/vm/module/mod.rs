@@ -9,12 +9,15 @@ mod api;
 mod environment;
 mod exports;
 mod graph;
+mod import_meta;
 mod loader;
 mod namespace;
 #[cfg(test)]
 mod tests_evaluate;
 #[cfg(test)]
 mod tests_gc;
+#[cfg(test)]
+mod tests_import_meta;
 #[cfg(test)]
 mod tests_link;
 #[cfg(test)]
@@ -29,7 +32,8 @@ mod tests_support;
 pub use namespace::ModuleNamespace;
 
 pub use loader::{
-    LoadAnswer, LoadErrorKind, LoadFailure, LoadState, LoadToken, ModuleLoader, Referrer,
+    ImportMetaProperty, ImportMetaValue, LoadAnswer, LoadErrorKind, LoadFailure, LoadState,
+    LoadToken, ModuleLoader, Referrer,
 };
 
 use std::collections::HashMap;
@@ -139,6 +143,8 @@ pub(crate) struct ModuleRecord {
     has_top_level_await: bool,
     /// The promise of `[[TopLevelCapability]]`, once Evaluate has made it.
     pub(in crate::vm) evaluation_promise: Option<ObjectId>,
+    /// `[[ImportMeta]]`, once `import.meta` has been evaluated.
+    pub(in crate::vm) import_meta: Option<ObjectId>,
 }
 
 impl ModuleRecord {
@@ -176,6 +182,7 @@ impl ModuleRecord {
             script,
             has_top_level_await: declarations.has_top_level_await,
             evaluation_promise: None,
+            import_meta: None,
         }
     }
 }
@@ -232,20 +239,21 @@ impl VmInner {
         Ok(ParsedModule(id))
     }
 
-    /// The names of a module as strings of the VM.  A full pool gives the empty
-    /// string for a name that it does not have, and two names would then be one.
+    /// The names of a module as strings of the VM.
     fn intern_names(&mut self, names: &[Vec<u16>]) -> Result<Box<[StringId]>, VmError> {
-        let empty = self.well_known.empty;
-        names
-            .iter()
-            .map(|name| match self.strings.intern_utf16(name) {
-                id if id == empty && !name.is_empty() => Err(VmError::new(
-                    VmErrorKind::ResourceLimit,
-                    "there is no room for the names of the module",
-                )),
-                id => Ok(id),
-            })
-            .collect()
+        names.iter().map(|name| self.intern_name(name)).collect()
+    }
+
+    /// One name of a module as a string of the VM.  A full pool gives the empty
+    /// string for a name that it does not have, and two names would then be one.
+    fn intern_name(&mut self, name: &[u16]) -> Result<StringId, VmError> {
+        match self.strings.intern_utf16(name) {
+            id if id == self.well_known.empty && !name.is_empty() => Err(VmError::new(
+                VmErrorKind::ResourceLimit,
+                "there is no room for the names of the module",
+            )),
+            id => Ok(id),
+        }
     }
 
     /// End the ownership of a record.

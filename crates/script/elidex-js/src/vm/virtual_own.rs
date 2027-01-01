@@ -13,14 +13,14 @@ use super::host::legacy_own;
 use super::value::{JsValue, ObjectId, ObjectKind, Property, PropertyKey, StringId, VmError};
 use super::VmInner;
 
-/// How far [`set`] has taken a [[Set]].
+/// How far [`set`] has taken a `[[Set]]`.
 pub(super) enum SetOutcome {
     /// Not answered: the ordinary steps go on.
     Ordinary,
     /// The value is written.
     #[cfg_attr(not(feature = "engine"), allow(dead_code))]
     Done,
-    /// The answer of [[Set]] is false.
+    /// The answer of `[[Set]]` is false.
     Refused,
 }
 
@@ -29,7 +29,7 @@ fn asked(vm: &VmInner, id: ObjectId) -> bool {
     vm.get_object(id).kind.has_virtual_names()
 }
 
-/// [[Get]] of an own name. `None` has the caller look in the storage. The
+/// `[[Get]]` of an own name. `None` has the caller look in the storage. The
 /// caller has asked for `has_virtual_names`.
 #[cold]
 #[inline(never)]
@@ -57,7 +57,7 @@ pub(super) fn get(
     }
 }
 
-/// [[HasProperty]], own names only. A namespace reads no value.
+/// `[[HasProperty]]`, own names only. A namespace reads no value.
 pub(super) fn has(vm: &mut VmInner, holder: ObjectId, key: PropertyKey) -> Result<bool, VmError> {
     match vm.get_object(holder).kind {
         ObjectKind::ModuleNamespace(_) => Ok(matches!(
@@ -115,7 +115,7 @@ pub(super) fn owns_name(vm: &mut VmInner, id: ObjectId, name: StringId) -> Resul
     }
 }
 
-/// [[GetOwnProperty]]. `None` has the caller look in the storage.
+/// `[[GetOwnProperty]]`. `None` has the caller look in the storage.
 #[inline]
 pub(super) fn own_property(
     vm: &mut VmInner,
@@ -154,7 +154,7 @@ fn window_descriptor(
     }))
 }
 
-/// [[OwnPropertyKeys]]. `None` has the caller list the storage.
+/// `[[OwnPropertyKeys]]`. `None` has the caller list the storage.
 #[inline]
 pub(super) fn keys(vm: &mut VmInner, id: ObjectId) -> Result<Option<Vec<OwnKey>>, VmError> {
     if !asked(vm, id) {
@@ -174,7 +174,7 @@ pub(super) fn keys(vm: &mut VmInner, id: ObjectId) -> Result<Option<Vec<OwnKey>>
     }
 }
 
-/// [[Delete]]. `None` leaves it to the ordinary steps.
+/// `[[Delete]]`. `None` leaves it to the ordinary steps.
 #[inline]
 pub(super) fn delete(
     vm: &mut VmInner,
@@ -199,7 +199,7 @@ pub(super) fn delete(
     }
 }
 
-/// [[DefineOwnProperty]].
+/// `[[DefineOwnProperty]]`.
 #[inline]
 pub(super) fn define(
     vm: &mut VmInner,
@@ -228,7 +228,7 @@ pub(super) fn define(
     }
 }
 
-/// [[Set]] with the object as the target.
+/// `[[Set]]` with the object as the target.
 #[cfg_attr(not(feature = "engine"), allow(unused_variables))]
 #[inline]
 pub(super) fn set(
@@ -259,13 +259,13 @@ pub(super) fn set(
     }
 }
 
-/// [[Set]] with the object as a prototype, for a named key: whether its
-/// [[Set]] answers false whatever it has (§10.1.9.2 step 1.b, §10.4.6.9).
+/// `[[Set]]` with the object as a prototype, for a named key: whether its
+/// `[[Set]]` answers false whatever it has (§10.1.9.2 step 1.b, §10.4.6.9).
 pub(super) fn refuses_inherited_set(vm: &VmInner, holder: ObjectId) -> bool {
     matches!(vm.get_object(holder).kind, ObjectKind::ModuleNamespace(_))
 }
 
-/// [[Set]] with the object as a prototype, for an index: whether the property
+/// `[[Set]]` with the object as a prototype, for an index: whether the property
 /// that it has there is writable. `None` when it has none.
 #[cfg_attr(not(feature = "engine"), allow(unused_variables))]
 #[inline]

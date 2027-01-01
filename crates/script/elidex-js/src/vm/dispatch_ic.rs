@@ -52,7 +52,7 @@ impl VmInner {
                 // a TypedArray. Never cache a prototype hit that would mask
                 // the latter's integer-indexed [[Get]] (§10.4.5.5).
                 #[cfg(feature = "engine")]
-                Some(found) if found.place.hops == 1 && self.is_canonical_numeric_name(name_id) => {
+                Some(found) if found.hops == 1 && self.is_canonical_numeric_name(name_id) => {
                     self.resolve_property(found.result, obj_val)
                 }
                 Some(found) => self.ic_get_found(func_id, ic_idx, obj_id, &found),
@@ -280,7 +280,7 @@ impl VmInner {
         obj_id: ObjectId,
         found: &FoundProperty,
     ) -> Result<JsValue, VmError> {
-        self.fill_get_prop_ic(obj_id, &found.place, func_id, ic_idx);
+        self.fill_get_prop_ic(obj_id, found, func_id, ic_idx);
         self.resolve_property(found.result, JsValue::Object(obj_id))
     }
 

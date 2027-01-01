@@ -478,36 +478,6 @@ fn number_infinity_is_bad_input() {
 }
 
 #[test]
-fn select_required_placeholder() {
-    let mut state = FormControlState {
-        kind: FormControlKind::Select,
-        required: true,
-        selected_index: 0,
-        value: String::new().into(),
-        options: vec![crate::SelectOption {
-            entity: elidex_ecs::EcsDom::new()
-                .create_element_ownerless_fixture("option", Attributes::default()),
-            text: "-- Select --".into(),
-            value: String::new().into(),
-            disabled: false,
-            group: None,
-            selected: true,
-        }],
-        ..FormControlState::default()
-    };
-    let v = validate_detached(&state);
-    assert!(
-        v.value_missing,
-        "placeholder option with empty value should be value_missing"
-    );
-
-    state.options[0].value = "real_value".into();
-    state.value = "real_value".into();
-    let v = validate_detached(&state);
-    assert!(!v.value_missing);
-}
-
-#[test]
 fn textarea_ignores_pattern() {
     // HTML §4.10.11: `pattern` is absent from the textarea content attributes.
     let mut state = FormControlState {
@@ -809,6 +779,28 @@ fn validity_message_distinguishes_the_failure_flags() {
         assert_eq!(
             validity.message(FormControlKind::Email),
             "Check this value."
+        );
+    }
+}
+
+/// A button that does not submit is no candidate (HTML §§4.10.5.1.20, 4.10.5.1.21 and
+/// 4.10.6).
+#[test]
+fn candidate_buttons_barred() {
+    let mut dom = elidex_ecs::EcsDom::new();
+    for (tag, kind) in [
+        ("button", "reset"),
+        ("button", "button"),
+        ("input", "reset"),
+        ("input", "button"),
+    ] {
+        let mut attrs = Attributes::default();
+        attrs.set("type", kind);
+        let entity = dom.create_element_ownerless_fixture(tag, attrs.clone());
+        let state = FormControlState::from_element(tag, &attrs).unwrap();
+        assert!(
+            !is_constraint_validation_candidate(&state, entity, &dom),
+            "{tag} {kind}"
         );
     }
 }
