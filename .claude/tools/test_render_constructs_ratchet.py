@@ -670,7 +670,7 @@ class Controls(Scratch):
     def test_C_cell_repo(self):
         with open(os.path.join(REPO, mod.UMBRELLA), encoding="utf-8") as f:
             cells, rows = mod.cell_table(f.read(), mod.UMBRELLA)
-        self.assertEqual((len(cells), rows), (49, 50))
+        self.assertEqual((len(cells), rows), (50, 51))
         self.assertIn("C-title", cells)
         self.assertEqual(len(cells["C-anim-sample-none"]), 2)
         self.assertEqual(len(cells["C-title"]), 1)
