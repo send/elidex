@@ -654,3 +654,135 @@ fn outer_manual_registration_retires_the_nested_named_snapshot() {
     }
     dom.assert_redirect_rejected(inner);
 }
+
+#[derive(Clone, Copy, Debug)]
+enum Edit {
+    Remove,
+    Insert,
+    Rename,
+    Enter,
+    Leave,
+    Retarget,
+}
+
+fn check_recovery(edit: Edit) {
+    use Edit::{Enter, Insert, Leave, Remove, Rename, Retarget};
+    for recover in [false, true] {
+        for exclusive in [false, true] {
+            let mut dom = EcsDom::new();
+            let host = elem(&mut dom, "div");
+            let root = dom.attach_shadow(host, ShadowRootMode::Open).unwrap();
+            let a = named(&mut dom, root, "");
+            let b = named(&mut dom, root, "");
+            if matches!(edit, Enter) {
+                assert!(dom.remove_child(root, a));
+            }
+            let x = elem(&mut dom, "span");
+            let y = elem(&mut dom, "span");
+            if !matches!(edit, Insert) {
+                assert!(dom.append_child(host, x));
+            }
+            assert!(dom.append_child(host, y));
+            dom.take_signal_slots();
+            if recover {
+                let doc = dom.create_document_root();
+                let owner = dom.node_document_for_new_nodes(doc);
+                let template =
+                    dom.create_element_with_owner("template", Attributes::default(), owner);
+                let owner = dom.node_document_for_new_nodes(template);
+                let contents = dom.attach_template_contents(template, owner);
+                assert!(!dom.destroy_entity(contents));
+                assert!(!dom.has_signal_slots());
+            }
+            let ((), signals) = dom.with_slot_changes(|dom| match edit {
+                Remove => assert!(dom.remove_child(host, x)),
+                Insert => assert!(dom.insert_before(host, x, y)),
+                Rename => {
+                    dom.set_attribute(a, "name", "other");
+                }
+                Enter => assert!(dom.insert_before(root, a, b)),
+                Leave => assert!(dom.remove_child(root, a)),
+                Retarget => {
+                    dom.set_attribute(x, "slot", "other");
+                }
+            });
+            let (first, expected, changed) = match edit {
+                Remove | Retarget => (a, vec![y], vec![a]),
+                Insert => (a, vec![x, y], vec![a]),
+                Rename => (b, vec![x, y], vec![a, b]),
+                Enter => (a, vec![x, y], vec![a, b]),
+                Leave => (b, vec![x, y], vec![b, a]),
+            };
+            assert_eq!(signals, changed, "{edit:?} recovery={recover}");
+            assert_eq!(dom.take_signal_slots(), changed);
+            for prepared in [false, true] {
+                if prepared {
+                    dom.prepare_slot_projections();
+                }
+                let order = [a, b];
+                dom.assert_named_slots(
+                    root,
+                    if matches!(edit, Leave) {
+                        &order[1..]
+                    } else {
+                        &order
+                    },
+                );
+                for slot in order {
+                    let nodes = if slot == first {
+                        expected.as_slice()
+                    } else {
+                        &[]
+                    };
+                    if exclusive {
+                        assert_eq!(dom.assigned_nodes_exclusive(slot, false), nodes);
+                        assert_eq!(dom.assigned_nodes(slot, false), nodes);
+                    } else {
+                        assert_eq!(dom.assigned_nodes(slot, false), nodes);
+                        assert_eq!(dom.assigned_nodes_exclusive(slot, false), nodes);
+                    }
+                    assert_eq!(dom.assigned_nodes_exclusive(slot, true), nodes);
+                }
+                for &child in &expected {
+                    assert_eq!(dom.current_assigned_slot(child, true), Some(first));
+                    assert_eq!(dom.historical_assigned_slot(child), Some(first));
+                }
+                if matches!(edit, Remove | Retarget) {
+                    assert_eq!(dom.current_assigned_slot(x, true), None);
+                    assert_eq!(dom.historical_assigned_slot(x), Some(a));
+                }
+                assert!(!dom.has_signal_slots());
+                if matches!(edit, Retarget) {
+                    dom.assert_light_counts(host, &[("", 1), ("other", 1)]);
+                } else {
+                    dom.assert_light_counts(host, &[("", expected.len())]);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn recovery_edit_remove() {
+    check_recovery(Edit::Remove);
+}
+#[test]
+fn recovery_edit_insert() {
+    check_recovery(Edit::Insert);
+}
+#[test]
+fn recovery_edit_rename() {
+    check_recovery(Edit::Rename);
+}
+#[test]
+fn recovery_edit_enter() {
+    check_recovery(Edit::Enter);
+}
+#[test]
+fn recovery_edit_leave() {
+    check_recovery(Edit::Leave);
+}
+#[test]
+fn recovery_edit_retarget() {
+    check_recovery(Edit::Retarget);
+}

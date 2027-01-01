@@ -89,7 +89,7 @@ impl EcsDom {
             self.set_manual_input(slot, nodes, &mut changed_slots);
         }
         if self.projection_recovery_pending && !changed_slots.is_empty() {
-            self.invalidate_world_projections();
+            self.invalidate_recovery_reads();
             return;
         }
         let roots: HashSet<_> = changed_slots

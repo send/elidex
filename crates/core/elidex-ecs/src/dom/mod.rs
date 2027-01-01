@@ -692,7 +692,7 @@ impl EcsDom {
             self.versions.authored = self.versions.authored.saturating_add(1);
         }
         if self.projection_recovery_pending && change != ProjectionChange::Unchanged {
-            self.invalidate_world_projections();
+            self.invalidate_recovery_reads();
             return None;
         }
         // Suppressed during a complete-subtree teardown (`despawn_subtree`),

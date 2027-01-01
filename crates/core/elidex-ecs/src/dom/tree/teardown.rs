@@ -279,7 +279,7 @@ impl EcsDom {
         }
         self.despawn_with_link_revision(entity);
         if self.projection_recovery_pending {
-            self.invalidate_world_projections();
+            self.invalidate_recovery_reads();
         }
 
         // Deferred §2.1.4 focused-area reset (no-dispatcher / parentless-root

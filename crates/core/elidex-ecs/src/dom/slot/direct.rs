@@ -124,6 +124,12 @@ impl EcsDom {
         }
     }
 
+    pub(super) fn discard_named_snapshots(&mut self) {
+        for state in self.world.query_mut::<&mut NamedChildren>() {
+            state.snapshot = None;
+        }
+    }
+
     pub(super) fn clear_named_counts(&mut self) {
         let hosts: Vec<_> = self
             .world
