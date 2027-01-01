@@ -9,6 +9,15 @@ use crate::components::{Attributes, NodeKind, ShadowRoot};
 use elidex_plugin::DomString;
 use hecs::Entity;
 
+/// Entry and exit of a node in a light-tree walk (DOM §1.1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LightTreeStep {
+    /// Before visiting children.
+    Enter(Entity),
+    /// After visiting children.
+    Leave(Entity),
+}
+
 /// Whether [`EcsDom::for_each_uncapped_shadow_inclusive`] enters a
 /// `<template>`'s content fragment.
 ///
@@ -455,18 +464,58 @@ impl EcsDom {
         current
     }
 
-    /// Pre-order DFS over descendants of `root` (excluding `root`
-    /// itself).  Traversal uses [`Self::children_iter_rev`], so it
-    /// respects shadow boundaries — shadow-root subtrees are not
-    /// entered.  `visitor` receives each entity in document order
-    /// and returns `true` to continue or `false` to stop early.
-    pub fn traverse_descendants(&self, root: Entity, mut visitor: impl FnMut(Entity) -> bool) {
-        let mut stack: Vec<Entity> = self.children_iter_rev(root).collect();
-        while let Some(entity) = stack.pop() {
-            if !visitor(entity) {
-                return;
+    /// Visit the inclusive subtree in tree order (DOM §1.1, §4.2.2).
+    /// Only the starting root may itself be a shadow root. The cursor follows
+    /// parent links on exit and reads no further edges after a caller stops.
+    pub fn light_tree_steps(&self, root: Entity) -> impl Iterator<Item = LightTreeStep> + '_ {
+        use LightTreeStep::{Enter, Leave};
+        let mut previous = None;
+        // Each node accounts for two steps at most, including hidden roots.
+        // Charge skipped siblings too, so a corrupt hidden cycle also stops.
+        let mut remaining = 2 * u64::from(self.world.len());
+        std::iter::from_fn(move || {
+            remaining = remaining.checked_sub(1)?;
+            let (mut next, parent) = match previous {
+                None => {
+                    if !self.contains(root) {
+                        return None;
+                    }
+                    previous = Some(Enter(root));
+                    return previous;
+                }
+                Some(Enter(node)) => (self.get_first_child(node), Some(node)),
+                Some(Leave(node)) if node == root => return None,
+                Some(Leave(node)) => self.read_rel(node, |r| (r.next_sibling(), r.parent())),
+            };
+            while let Some(child) = next {
+                // A fixture can redirect the ascent outside this subtree.
+                #[cfg(any(test, feature = "fixtures"))]
+                if matches!(self.sibling_index, super::SiblingIndex::WalkOnly)
+                    && self.get_parent(child) != parent
+                {
+                    return None;
+                }
+                if !self.is_shadow_root(child) {
+                    previous = Some(Enter(child));
+                    return previous;
+                }
+                remaining = remaining.checked_sub(1)?;
+                next = self.get_next_sibling(child);
             }
-            stack.extend(self.children_iter_rev(entity));
+            previous = parent.map(Leave);
+            previous
+        })
+        .fuse()
+    }
+
+    /// Visit descendants in pre-order, excluding the root. Stop on `false`.
+    pub fn traverse_descendants(&self, root: Entity, mut visitor: impl FnMut(Entity) -> bool) {
+        for step in self.light_tree_steps(root).skip(1) {
+            if let LightTreeStep::Enter(node) = step {
+                if !visitor(node) {
+                    break;
+                }
+            }
         }
     }
 
@@ -486,19 +535,7 @@ impl EcsDom {
             }
         }
         let mut result = None;
-        // A fixture can point a previous sibling back to an ancestor.
-        // Per-sibling limits do not bound a repeated descent.
-        #[cfg(any(test, feature = "fixtures"))]
-        let mut remaining =
-            matches!(self.sibling_index, super::SiblingIndex::WalkOnly).then(|| self.world.len());
         self.traverse_descendants(root, |entity| {
-            #[cfg(any(test, feature = "fixtures"))]
-            if let Some(left) = &mut remaining {
-                if *left == 0 {
-                    return false;
-                }
-                *left -= 1;
-            }
             #[cfg(test)]
             crate::dom::id_index::LOOKUP_VISITS.with(|n| n.set(n.get() + 1));
             if let Ok(attrs) = self.world().get::<&Attributes>(entity) {

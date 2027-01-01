@@ -75,8 +75,8 @@ pub use dom::{
     layout_output_types, AdoptedContents, AttributeWrite, CloneScope, ColumnBoxOwners,
     CreationCause, DespawnCapture, DispatcherTake, EcsDom, ElementNameCounts, ElementNameQuery,
     ExpandedNameRef, FragmentInsertion, FragmentView, InlineBoxPieces, InlinePieces, LayoutOutput,
-    MutationDispatcher, MutationEvent, NameUnits, NamespaceRef, NewNodeOwner, Placement,
-    ScreenGeometry, SinceLayout, SlotExpansion, SlotOrigin, StructuralStop, StyleOutput,
+    LightTreeStep, MutationDispatcher, MutationEvent, NameUnits, NamespaceRef, NewNodeOwner,
+    Placement, ScreenGeometry, SinceLayout, SlotExpansion, SlotOrigin, StructuralStop, StyleOutput,
     SummarySlots, SweepCounts, TemplateContentsWalk, WorldBinding, MAX_ANCESTOR_DEPTH,
     TRANSIENT_ACTIVATION_DURATION,
 };

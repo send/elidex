@@ -28,7 +28,8 @@ mod navigation;
 pub(super) mod position;
 #[cfg(test)]
 thread_local! {
-    static RELATION_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub(super) static READ_LIMIT: std::cell::Cell<usize> = const { std::cell::Cell::new(usize::MAX) };
+    pub(super) static RELATION_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 pub use navigation::StructuralStop;
 #[cfg(test)]
@@ -40,7 +41,7 @@ mod teardown;
 pub(super) use teardown::TeardownWindow;
 mod walkers;
 
-pub use walkers::TemplateContentsWalk;
+pub use walkers::{LightTreeStep, TemplateContentsWalk};
 
 use super::EcsDom;
 
@@ -82,7 +83,10 @@ impl EcsDom {
         R: Default,
     {
         #[cfg(test)]
-        RELATION_READS.set(RELATION_READS.get() + 1);
+        {
+            RELATION_READS.set(RELATION_READS.get() + 1);
+            assert!(RELATION_READS.get() <= READ_LIMIT.get());
+        }
         self.world
             .get::<&TreeRelation>(entity)
             .ok()
