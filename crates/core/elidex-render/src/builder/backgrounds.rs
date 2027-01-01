@@ -34,6 +34,7 @@ pub struct BackgroundUse {
 pub struct BackgroundUses {
     pub(super) generation: Option<u64>,
     pub(super) incomplete: bool,
+    pub(super) short_of_space: bool,
     pub(super) sites: Vec<BackgroundUse>,
     pub(super) checked: Vec<Entity>,
 }
@@ -43,6 +44,13 @@ impl BackgroundUses {
     #[must_use]
     pub fn sites(&self, generation: u64) -> Option<&[BackgroundUse]> {
         (self.generation == Some(generation) && !self.incomplete).then_some(&self.sites)
+    }
+
+    /// Another walk of this publication cannot extend a depth-only selection.
+    /// It still does not authorize releasing unseen layers.
+    #[must_use]
+    pub fn depth_limited(&self, generation: u64) -> bool {
+        self.generation == Some(generation) && self.incomplete && !self.short_of_space
     }
 
     /// Sites paired with this list, including those in an incomplete walk.

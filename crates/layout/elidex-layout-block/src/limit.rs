@@ -57,6 +57,16 @@ pub fn stop_if(by_depth: bool) -> bool {
     true
 }
 
+/// Iterative walks have a fixed depth budget independent of stack space.
+#[must_use]
+pub fn depth_reached(depth: u32) -> bool {
+    if depth < crate::MAX_LAYOUT_DEPTH {
+        return false;
+    }
+    record_stop(false);
+    true
+}
+
 pub(crate) fn record_stop(short_of_space: bool) {
     STOPS.with(|cell| {
         let mut stops = cell.get();

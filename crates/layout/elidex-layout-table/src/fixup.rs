@@ -19,7 +19,7 @@ pub use elidex_layout_block::helpers::inherit_for_anonymous;
 use elidex_layout_block::table_parts::{
     is_proper_table_child, is_table_non_root, table_part_boxes,
 };
-use elidex_layout_block::{get_style, try_get_style, MAX_LAYOUT_DEPTH};
+use elidex_layout_block::{get_style, try_get_style};
 use elidex_plugin::{ComputedStyle, Display};
 
 /// What the parent of the children is.
@@ -72,6 +72,8 @@ enum Kind {
     Wrapper,
     /// A `contents` element; its children follow as sources of their own.
     Contents,
+    /// A contents box whose children were omitted. Runs end here.
+    Boundary,
     /// `display: none`.
     Hidden,
     Node,
@@ -86,44 +88,49 @@ struct Source {
     kind: Kind,
 }
 
-fn collect(
-    dom: &EcsDom,
-    container: Container,
-    parent: Entity,
-    depth: u32,
-    sources: &mut Vec<Source>,
-) {
-    if depth >= MAX_LAYOUT_DEPTH {
-        return;
-    }
-    for node in dom.composed_children(parent) {
-        let display = try_get_style(dom, node).map(|style| style.display);
-        let kind = if is_wrapper(dom, node, container.wrapper().0) {
-            Kind::Wrapper
-        } else if display == Some(Display::None) {
-            Kind::Hidden
-        } else if display == Some(Display::Contents) && container.flattens_contents() {
-            Kind::Contents
-        } else {
-            Kind::Node
-        };
-        sources.push(Source {
-            node,
-            home: dom.get_parent(node),
-            kind,
-        });
-        if kind == Kind::Contents {
-            collect(dom, container, node, depth + 1, sources);
+fn collect(dom: &EcsDom, container: Container, parent: Entity) -> Vec<Source> {
+    let children = dom.composed_children(parent);
+    let mut sources = Vec::with_capacity(children.len());
+    let skipped = elidex_layout_block::helpers::visit_contents(
+        dom,
+        &children,
+        0,
+        EcsDom::composed_children,
+        |node| {
+            let display = try_get_style(dom, node).map(|style| style.display);
+            let kind = if is_wrapper(dom, node, container.wrapper().0) {
+                Kind::Wrapper
+            } else if display == Some(Display::None) {
+                Kind::Hidden
+            } else if display == Some(Display::Contents) && container.flattens_contents() {
+                Kind::Contents
+            } else {
+                Kind::Node
+            };
+            sources.push(Source {
+                node,
+                home: dom.get_parent(node),
+                kind,
+            });
+            kind == Kind::Contents
+        },
+    );
+    // The two lists have the same order. Only scan again on omission.
+    let mut remaining = sources.iter_mut();
+    for node in skipped {
+        if let Some(source) = remaining.find(|s| s.node == node) {
+            source.kind = Kind::Boundary;
         }
     }
+    sources
 }
 
 /// The children of `parent` as fixup of it as `container` reads them ([`collect`]):
 /// `contents` elements looked through where the readers of the container do so, each
 /// listed before its own children.
 pub(crate) fn sources_of(dom: &EcsDom, parent: Entity, container: Container) -> Vec<Entity> {
-    let mut sources = Vec::new();
-    collect(dom, container, parent, 0, &mut sources);
+    // Slot detection still needs every visible sibling of a skipped branch.
+    let sources = collect(dom, container, parent);
     sources.into_iter().map(|source| source.node).collect()
 }
 
@@ -142,7 +149,7 @@ struct Run {
     left: Option<usize>,
     /// The wrapper directly after it.
     right: Option<usize>,
-    /// The last box before it.
+    /// The last box or contents boundary before it.
     previous: Option<usize>,
 }
 
@@ -166,16 +173,14 @@ impl Run {
 
 /// Whether [`fixup`] of `parent` would move a child into a wrapper.
 pub(crate) fn has_loose_children(dom: &EcsDom, parent: Entity, container: Container) -> bool {
-    let mut sources = Vec::new();
-    collect(dom, container, parent, 0, &mut sources);
+    let sources = collect(dom, container, parent);
     !runs(container, &sources, &boxes(dom, container, &sources)).is_empty()
 }
 
 /// Give the children of `parent` the anonymous wrappers they need, and return all its
 /// wrappers.
 pub(crate) fn fixup(dom: &mut EcsDom, parent: Entity, container: Container) -> Vec<Entity> {
-    let mut sources = Vec::new();
-    collect(dom, container, parent, 0, &mut sources);
+    let sources = collect(dom, container, parent);
     let (tag, display) = container.wrapper();
     let parent_style = get_style(dom, parent);
     let mut wrappers = Vec::new();
@@ -347,14 +352,14 @@ pub mod trace {
 fn boxes(dom: &EcsDom, container: Container, sources: &[Source]) -> Vec<Option<Display>> {
     let nodes: Vec<Entity> = sources
         .iter()
-        .filter(|source| source.kind != Kind::Contents)
+        .filter(|source| !matches!(source.kind, Kind::Contents | Kind::Boundary))
         .map(|source| source.node)
         .collect();
     let mut boxes = table_part_boxes(dom, &nodes, container != Container::Other).into_iter();
     sources
         .iter()
         .map(|source| {
-            if source.kind == Kind::Contents {
+            if matches!(source.kind, Kind::Contents | Kind::Boundary) {
                 None
             } else {
                 boxes.next().flatten()
@@ -400,13 +405,14 @@ fn runs(container: Container, sources: &[Source], boxes: &[Option<Display>]) -> 
         // not have to move for that. Outside a table, and for `display: none` in a row or
         // a row group, it ends the run.
         let ends = display.is_some()
+            || source.kind == Kind::Boundary
             || container == Container::Other
             || (source.kind == Kind::Hidden && container != Container::Table);
         if ends {
             open = false;
             left = (source.kind == Kind::Wrapper).then_some(index);
         }
-        if display.is_some() {
+        if display.is_some() || source.kind == Kind::Boundary {
             previous = Some(index);
         }
     }
@@ -414,7 +420,7 @@ fn runs(container: Container, sources: &[Source], boxes: &[Option<Display>]) -> 
 }
 
 /// Before which child of `home` a foreign run that starts with `first` goes: the one that
-/// `first` is in or, if the box `previous` before the run is in the same one, the next.
+/// `first` is in or, if the preceding box or boundary is in the same one, the next.
 /// `None` is the end.
 fn place_in(
     dom: &EcsDom,
