@@ -520,13 +520,9 @@ impl VmInner {
     fn fire_current_timer(&mut self, callback: ObjectId, args: &[JsValue]) -> Result<(), VmError> {
         // Sanity: if the callback object was GC'd (shouldn't happen —
         // `current_timer` keeps it marked), bail quietly.
-        let still_callable = {
-            let slot = self
-                .objects
-                .get(callback.0 as usize)
-                .and_then(Option::as_ref);
-            slot.is_some_and(|o| o.kind.is_callable())
-        };
+        let still_callable = self
+            .live_object(callback)
+            .is_some_and(|o| o.kind.is_callable());
         if !still_callable {
             return Ok(());
         }

@@ -6,6 +6,7 @@
 use super::frame::{FrameThisEnv, ThisEnvId};
 use super::global_env::{DeclarativeBinding, GlobalReference};
 use super::ic::{ICHolder, LayoutId, PropertyIC};
+use super::inner::live_place;
 use super::property_lookup::FoundProperty;
 use super::value::{
     FuncId, JsCalleeInfo, JsValue, ObjectId, ObjectKind, PropertyKey, PropertyStorage,
@@ -262,7 +263,7 @@ impl VmInner {
             return None;
         };
         let position = ic.slot;
-        let object = self.objects[global.0 as usize].as_mut()?;
+        let object = live_place(self.objects[global.0 as usize].as_mut())?;
         object.storage.writable_data_at(position, &self.shapes)
     }
 
@@ -299,7 +300,7 @@ impl VmInner {
             .ic_slots
             .get(ic_idx)?
             .as_ref()?;
-        let obj = self.objects[obj_id.0 as usize].as_ref()?;
+        let obj = self.live_object(obj_id)?;
         if !obj.storage.has_layout(ic.receiver_layout) {
             return None;
         }
@@ -312,7 +313,7 @@ impl VmInner {
                 if obj.prototype != Some(proto_id) {
                     return None;
                 }
-                let proto = &self.objects[proto_id.0 as usize].as_ref()?.storage;
+                let proto = &self.live_object(proto_id)?.storage;
                 if !proto.has_layout(proto_layout) {
                     return None;
                 }
@@ -423,12 +424,8 @@ impl VmInner {
         let JsValue::Object(id) = self.peek()? else {
             return Err(VmError::internal("expected packed arguments"));
         };
-        let Some(elements) = self
-            .objects
-            .get(id.0 as usize)
-            .and_then(Option::as_ref)
-            .and_then(|object| object.kind.packed_arguments())
-        else {
+        let object = live_place(self.objects.get(id.0 as usize).and_then(Option::as_ref));
+        let Some(elements) = object.and_then(|object| object.kind.packed_arguments()) else {
             return Err(VmError::internal("expected argument array"));
         };
         let count = super::ops::checked_arg_count(0, elements.len())?;

@@ -19,7 +19,7 @@
 //!   [`super::VmInner::ensure_instance_or_alloc`] /
 //!   [`super::VmInner::promote_to_string_wrapper`]
 //! - **Object access**: [`super::VmInner::get_object`] /
-//!   [`super::VmInner::get_object_mut`]
+//!   [`super::VmInner::get_object_mut`] / [`super::VmInner::live_object`]
 
 use super::shape;
 use super::value::{self, JsValue, Object, ObjectId, ObjectKind, StringId, SymbolId, SymbolRecord};
@@ -288,6 +288,14 @@ impl VmInner {
         );
     }
 
+    /// The object at `id`, or `None` if its place in the object table is
+    /// empty, for a caller that has an answer for an empty place. Such a read
+    /// goes through here; [`Self::get_object`] is for one that has none.
+    #[inline]
+    pub(crate) fn live_object(&self, id: ObjectId) -> Option<&Object> {
+        live_place(self.objects.get(id.0 as usize).and_then(Option::as_ref))
+    }
+
     /// Get a reference to an object.
     ///
     /// # Panics
@@ -309,4 +317,11 @@ impl VmInner {
             .as_mut()
             .expect("object already freed")
     }
+}
+
+/// [`VmInner::live_object`] for a caller that holds another field of the VM
+/// borrowed, and so reads the object table itself: the place it has found.
+#[inline]
+pub(super) fn live_place<T>(found: Option<T>) -> Option<T> {
+    found
 }

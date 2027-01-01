@@ -848,7 +848,7 @@ pub(crate) fn typeof_str(vm: &VmInner, val: JsValue) -> StringId {
         JsValue::Symbol(_) => vm.well_known.symbol_type,
         JsValue::BigInt(_) => vm.well_known.bigint_type,
         JsValue::Object(id) => {
-            if let Some(obj) = vm.objects[id.0 as usize].as_ref() {
+            if let Some(obj) = vm.live_object(id) {
                 if obj.kind.is_callable() {
                     vm.well_known.function_type
                 } else {
