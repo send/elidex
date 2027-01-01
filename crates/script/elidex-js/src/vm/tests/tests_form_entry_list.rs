@@ -17,7 +17,12 @@ use super::super::Vm;
 /// entries of a `FormData`, `sent(submitter)` those of a new one of `f`, `posted(b)`
 /// those that the `formdata` event of `f.requestSubmit(b)` carries, and `thrown(run)`
 /// the name of what `run` throws, after its interface if that is `DOMException`.
-fn run(markup: &str, scripts: &[&str]) -> String {
+pub(super) fn run(markup: &str, scripts: &[&str]) -> String {
+    run_with(markup, |_| (), scripts)
+}
+
+/// [`run`] in a VM that `prepare` has changed.
+pub(super) fn run_with(markup: &str, prepare: fn(&mut Vm), scripts: &[&str]) -> String {
     let mut vm = Vm::new();
     let mut session = SessionCore::new();
     let mut dom = EcsDom::new();
@@ -30,6 +35,7 @@ fn run(markup: &str, scripts: &[&str]) -> String {
     unsafe {
         bind_vm(&mut vm, &mut session, &mut dom, doc);
     }
+    prepare(&mut vm);
     vm.eval(&format!(
         "document.body.innerHTML = `{markup}`; \
          var $ = function(id) {{ return document.getElementById(id); }}; \

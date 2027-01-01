@@ -6,9 +6,11 @@ use elidex_net::broker::NetworkHandle;
 
 use super::error_document_tests::click;
 use super::focus::set_focus;
+use super::form_input::handle_form_submit;
 use super::test_support::{
     build_test_content_state_with_url, by_id, eval, probe_body_attr, settle, url, user_key,
 };
+use super::ContentState;
 use crate::net_test_support::sent_requests;
 
 /// HTML §4.10.22.3 step 7: the entry list is made after the `submit` event, from the
@@ -150,5 +152,87 @@ fn a_submission_has_crlf_newlines() {
     assert_eq!(
         sent_by_a_click(html, "document.getElementById('h').name = 'a\\nb';"),
         ["GET https://example.com/go?t=1%0D%0A2&a%0D%0Ab=v"]
+    );
+}
+
+/// HTML §4.10.22.3 step 5.1: `requestSubmit()` in the `submit` event of a press does
+/// nothing. The listener stops at its third run.
+#[test]
+fn a_press_is_not_submitted_again_by_its_listener() {
+    assert_eq!(
+        sent_by_a_click(
+            TWO_BUTTONS,
+            "var n = 0; var f = document.getElementById('f'); \
+             f.addEventListener('submit', function() { \
+                 n += 1; document.querySelector('[name=a]').value = n; \
+                 if (n < 3) f.requestSubmit(); })"
+        ),
+        ["GET https://example.com/go?a=1&s=go&b=2"]
+    );
+}
+
+/// The construction of an entry list whose `formdata` event presses the button.
+struct PressInFormdata<'a> {
+    state: &'a mut ContentState,
+    button: elidex_ecs::Entity,
+}
+
+impl elidex_form::FormEventSink for PressInFormdata<'_> {
+    type EntryList = ();
+    type Error = std::convert::Infallible;
+
+    fn dom(&mut self) -> &mut elidex_ecs::EcsDom {
+        &mut self.state.pipeline.dom
+    }
+
+    fn fire_formdata(
+        &mut self,
+        _form: elidex_ecs::Entity,
+        _entries: Vec<elidex_form::FormDataEntry>,
+    ) -> Result<(), Self::Error> {
+        handle_form_submit(self.state, self.button);
+        Ok(())
+    }
+}
+
+/// HTML §4.10.22.3 steps 2 and 5.1 for a press: no `submit` event and no request while the
+/// form constructs its entry list or fires its submission events.
+#[test]
+fn a_press_reads_the_two_flags_of_the_form() {
+    let (mut state, _browser) =
+        build_test_content_state_with_url(TWO_BUTTONS, url("https://example.com/p"));
+    let network = Rc::new(NetworkHandle::mock_with_responses(Vec::new()));
+    state.pipeline.network_handle = Rc::clone(&network);
+    settle(&mut state);
+    eval(
+        &mut state.pipeline,
+        "document.getElementById('f').addEventListener('submit', function() { \
+             document.querySelector('[name=a]').value += '!'; })",
+    );
+    let form = by_id(&state.pipeline, "f");
+    let button = by_id(&state.pipeline, "go");
+
+    let fired = elidex_form::during_submission_events(
+        &mut state,
+        |state| &mut state.pipeline.dom,
+        form,
+        |state| handle_form_submit(state, button),
+    );
+    assert_eq!(fired, Some(()));
+    let mut sink = PressInFormdata {
+        state: &mut state,
+        button,
+    };
+    let encoding = elidex_ecs::DocumentEncoding::default();
+    let constructed = elidex_form::construct_entry_list(&mut sink, form, None, encoding);
+    assert_eq!(constructed, Ok(Some(())));
+    settle(&mut state);
+    assert!(sent_requests(&network).is_empty());
+
+    // The same press without a flag. Its `submit` event is the first one.
+    handle_form_submit(&mut state, button);
+    assert_eq!(
+        sent_requests(&network),
+        ["GET https://example.com/go?a=1%21&s=go&b=2"]
     );
 }

@@ -141,6 +141,7 @@ mod tests_form_barred_controls;
 mod tests_form_control_reconciliation;
 mod tests_form_data;
 mod tests_form_entry_list;
+mod tests_form_event_flags;
 mod tests_form_owned_controls;
 mod tests_form_submit;
 mod tests_frame_completion_disentanglement;
