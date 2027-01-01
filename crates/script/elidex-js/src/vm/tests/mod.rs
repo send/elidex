@@ -152,6 +152,7 @@ mod tests_function_own_properties;
 mod tests_function_prototype;
 mod tests_function_source_text;
 mod tests_gc_audit;
+mod tests_gc_every_allocation;
 #[cfg(feature = "engine")]
 mod tests_gc_host_objects;
 mod tests_generator;

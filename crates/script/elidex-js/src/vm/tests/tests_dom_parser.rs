@@ -16,6 +16,7 @@ use super::super::value::JsValue;
 use super::super::Vm;
 
 mod attribute_units;
+mod document_lifetime;
 mod tests_html_serialize_escape;
 
 /// Build a bound VM over a minimal page document (so the DOMParser /

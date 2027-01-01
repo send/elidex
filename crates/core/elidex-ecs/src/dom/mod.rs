@@ -32,6 +32,8 @@ mod inline_pieces;
 pub use inline_pieces::{ColumnBoxOwners, InlineBoxPieces, InlinePieces};
 mod layout_output;
 mod mutation_event;
+#[cfg(any(test, feature = "fixtures"))]
+mod mutation_recorder;
 mod node_document;
 mod selector_state;
 pub mod shadow;
@@ -55,6 +57,8 @@ pub use layout_output::{layout_output_types, LayoutOutput, Placement, SweepCount
 pub use mutation_event::{
     AdoptedContents, CloneScope, CreationCause, MutationDispatcher, MutationEvent,
 };
+#[cfg(any(test, feature = "fixtures"))]
+pub use mutation_recorder::RecordedMutation;
 pub use node_document::NewNodeOwner;
 pub use style_output::{SinceLayout, StyleOutput};
 pub use tree::{FragmentInsertion, TemplateContentsWalk};
@@ -114,6 +118,9 @@ pub struct EcsDom {
     signal_slots: indexmap::IndexSet<Entity>,
     #[cfg(any(test, feature = "fixtures"))]
     slot_change_trace: Option<Vec<Entity>>,
+    /// The list of [`Self::record_mutations`]; `None` until it is called.
+    #[cfg(any(test, feature = "fixtures"))]
+    mutation_recorder: Option<Vec<RecordedMutation>>,
     /// Optional mutation event dispatcher.  Fires synchronously from
     /// `append_child` / `insert_before` / `remove_child` /
     /// `replace_child` / `destroy_entity` / `set_text_data` /
@@ -192,6 +199,8 @@ impl EcsDom {
             signal_slots: indexmap::IndexSet::new(),
             #[cfg(any(test, feature = "fixtures"))]
             slot_change_trace: None,
+            #[cfg(any(test, feature = "fixtures"))]
+            mutation_recorder: None,
             dispatcher: DispatcherSlot::Absent,
             prepare_despawn: None,
             dispatch_depth: 0,
