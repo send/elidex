@@ -86,6 +86,7 @@ define_well_known_strings! {
         window_post_message => "postMessage",
         window_then => "then",
         null => "null",
+        module_tag => "Module",
         r#true => "true",
         r#false => "false",
         nan => "NaN",

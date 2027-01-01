@@ -38,7 +38,7 @@ pub(super) struct FoundProperty<T = PropertyResult> {
     /// Prototype links from the start of the walk to `holder`.
     pub(super) hops: usize,
     /// The position in the named storage of `holder`. `None` for an element or
-    /// the length of an array and for a host value.
+    /// the length of an array and for a virtual own property.
     pub(super) position: Option<usize>,
 }
 
@@ -130,11 +130,9 @@ pub(crate) fn find_inherited_property(
         if let Some(i) = super::ops::parse_array_index_u16(vm.strings.get(sid)) {
             return Ok(match super::array_index::lookup(vm, start, i, Some(key))? {
                 super::array_index::Lookup::Found(p) => inherited_descriptor(&p.slot, p.writable),
-                #[cfg(feature = "engine")]
                 super::array_index::Lookup::Virtual { writable: false } => {
                     InheritedProperty::WritableFalse
                 }
-                #[cfg(feature = "engine")]
                 super::array_index::Lookup::Virtual { writable: true } => InheritedProperty::None,
                 super::array_index::Lookup::Missing => InheritedProperty::None,
                 #[cfg(feature = "engine")]
@@ -152,6 +150,9 @@ pub(crate) fn find_inherited_property(
         #[cfg(feature = "engine")]
         if vm.invalid_typed_index(id, key) == Some(true) {
             return Ok(InheritedProperty::InvalidTypedIndex);
+        }
+        if super::virtual_own::refuses_inherited_set(vm, id) {
+            return Ok(InheritedProperty::WritableFalse);
         }
         if let Some(obj) = vm.live_object(id) {
             if key == PropertyKey::String(vm.well_known.length) {

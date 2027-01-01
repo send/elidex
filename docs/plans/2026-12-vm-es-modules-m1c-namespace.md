@@ -217,7 +217,7 @@ in the same files, `ObjectKind::ModuleNamespace` none. The searches `\.extensibl
 | `OwnSnapshot::capture` | `keys` | `legacy_own::keys`; for a window `window_keys` | the same, `Object.keys`, `getOwnPropertyNames`, `JSON.stringify`, `webidl_record.rs`, the options of `import()` | N16 to N19, N27 |
 | `OwnKey::get` | — | `has_virtual_names` | the value is in the descriptor; no second read | N25 |
 | `try_delete_property` | `delete` | `legacy_own::try_delete` | `delete`, the JSON reviver, `array_mutation.rs` | N28 |
-| `define_exotic` (`vm/exotic_define.rs`) | `define` | `legacy_own::try_define` | `Object.defineProperty`, `create_data_property`, class fields, the reviver, `Array.from` | N29 to N31 |
+| `define_exotic` (`vm/exotic_define.rs`) | `define` | `legacy_own::try_define` | `Object.defineProperty`, `create_data_property`, class fields, the reviver | N29 to N31 |
 | `ordinary_set_with_throw` | `set` | `legacy_own::try_set_index` | `ns.x = 1`, `ns[k] = 1`, `++`, a pattern target | N20 |
 | `write_data_to_receiver` | `define` | `legacy_own::try_define` | not reached: `set` has refused before | §1 |
 | `find_inherited_property` (`vm/coerce.rs`, after the move `vm/property_lookup.rs`) | `refuses_inherited_set` | — | a write to an object below a namespace | N21 |
@@ -588,7 +588,7 @@ that `cfg`. Values are from the sections named.
 | N28 | `delete ns.x`, `ns.nope`, `ns[0]`, `ns[Symbol.toStringTag]`, `ns[sym]`; without a value | TypeError, true, by export, TypeError, true; TypeError | §10.4.6.10 |
 | N29 | `defineProperty(ns, "x", d)` for { }, the same value, another, NaN for NaN, `0` for `-0`, W false, E false, C true, C false, a getter, all four right; a missing name; the tag with its value and another; a new symbol | accepted: { }, same, NaN, C false, all right, tag same; all others TypeError | §10.4.6.6 |
 | N30 | N29 { } and { C: true } without a value; a missing name | ReferenceError twice; TypeError | §10.4.6.6 step 2 |
-| N31 | `getPrototypeOf`, `setPrototypeOf(ns, null)`, `(ns, {})`, `isExtensible`, `preventExtensions`; a class field on a returned `ns`; `Array.from.call(function () { return ns }, [1])` | null; ns; TypeError; false; ns; TypeError twice | §10.4.6.1 to §10.4.6.4 |
+| N31 | `getPrototypeOf`, `setPrototypeOf(ns, null)`, `(ns, {})`, `isExtensible`, `preventExtensions`; a class field on a returned `ns`. `Array.from` with a receiver that constructs `ns` is slice 9a's | null; ns; TypeError; false; ns; TypeError | §10.4.6.1 to §10.4.6.4 |
 | N32 | the four integrity natives, every slot filled | ns; TypeError; true; false | §7.3.15, §7.3.16 |
 | N33 | names `a` with, `b` without a value | `seal`, `isSealed`: ReferenceError. `freeze`: TypeError. `isFrozen`: false | §4.6 |
 | N34 | names `a` without, `b` with a value | ReferenceError from each | the same |

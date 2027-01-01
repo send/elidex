@@ -7,6 +7,7 @@
 use elidex_ecs::{Attributes, EcsDom};
 use elidex_script_session::{NavigableId, SessionCore, WindowRoutes};
 
+use super::super::module::{ModuleId, ModuleNamespace};
 use super::super::object_kind::DomTokenListSource;
 use super::super::test_helpers::bind_vm;
 use super::super::value::{ElementKind, JsValue, ObjectId, ObjectKind};
@@ -371,6 +372,10 @@ fn virtual_kinds(object: ObjectId) -> Vec<(&'static str, ObjectKind)> {
     let entity_bits = 1;
     let sheet_entity_bits = 1;
     Vec::from([
+        (
+            "ModuleNamespace",
+            ObjectKind::ModuleNamespace(Box::new(ModuleNamespace::without_exports(ModuleId(0)))),
+        ),
         (
             "RestrictedWindow",
             ObjectKind::RestrictedWindow {

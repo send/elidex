@@ -4,6 +4,7 @@
 use super::super::global_env::{BindingRefusal, DeclarativeBinding};
 use super::super::value::{JsValue, VmError};
 use super::super::VmInner;
+use super::namespace::NamespaceTarget;
 use super::{broken, ModuleId, ModuleRecord, Modules, Resolution};
 use crate::bytecode::module::{ImportName, NameId, SlotDeclaration, SlotKind};
 
@@ -66,8 +67,12 @@ impl VmInner {
         for index in 0..self.modules.record(id).indirect_exports.len() {
             let record = self.modules.record(id);
             let export = record.indirect_exports[index];
+            // `export * as` resolves to its module (§16.2.1.7.2.2 step 6.a.iii).
+            let ImportName::Name(name) = export.import_name else {
+                continue;
+            };
             let export_name = record.names[export.export_name as usize];
-            let wanted = (export.request, imported_name(export.import_name)?);
+            let wanted = (export.request, name);
             let found = self.resolve_export(id, export_name)?;
             self.expect_binding(id, wanted, found)?;
         }
@@ -79,32 +84,49 @@ impl VmInner {
         for index in 0..self.modules.record(id).imports.len() {
             let record = self.modules.record(id);
             let import = record.imports[index];
-            let name = imported_name(import.import_name)?;
-            let import_name = record.names[name as usize];
             let imported = self.modules.imported_module(id, import.request)?;
-            let found = self.resolve_export(imported, import_name)?;
-            let target = self.expect_binding(id, (import.request, name), found)?;
-            if let Some(slot) = self.modules.slot_mut(id, import.slot) {
-                *slot = target;
+            let target = match import.import_name {
+                // Step 7.b.
+                ImportName::Namespace => NamespaceTarget::Namespace(imported),
+                ImportName::Name(name) => {
+                    let import_name = self.modules.record(id).names[name as usize];
+                    let found = self.resolve_export(imported, import_name)?;
+                    self.expect_binding(id, (import.request, name), found)?
+                }
+            };
+            match target {
+                // Step 7.c.
+                NamespaceTarget::Binding { module, slot } => {
+                    if let Some(own) = self.modules.slot_mut(id, import.slot) {
+                        *own = ModuleSlot::Indirect { module, slot };
+                    }
+                }
+                // Steps 7.b.iii and 7.c.iv.  The slot of an import is an
+                // immutable binding without a value until now.
+                NamespaceTarget::Namespace(module) => {
+                    let namespace = self.get_module_namespace(module)?;
+                    self.init_module_var(id, import.slot, JsValue::Object(namespace))?;
+                }
             }
         }
         // Step 24.a.iii.
         self.run_module_function(self.modules.record(id).instantiation)
     }
 
-    /// The import slot for what ResolveExport found.  `wanted` is what `referrer`
-    /// asks for: a request and an import name.  The messages are VM-defined.
+    /// What ResolveExport found, if it is a binding or a namespace.  `wanted` is
+    /// what `referrer` asks for: a request and an import name.  The messages are
+    /// VM-defined.
     fn expect_binding(
         &self,
         referrer: ModuleId,
         wanted: (u32, NameId),
         found: Resolution,
-    ) -> Result<ModuleSlot, VmError> {
+    ) -> Result<NamespaceTarget, VmError> {
         let problem = match found {
             Resolution::Binding { module, slot } => {
-                return Ok(ModuleSlot::Indirect { module, slot });
+                return Ok(NamespaceTarget::Binding { module, slot });
             }
-            Resolution::Namespace(_) => return Err(namespace_refused()),
+            Resolution::Namespace(module) => return Ok(NamespaceTarget::Namespace(module)),
             Resolution::Null => "has no export",
             Resolution::Ambiguous => "has more than one export",
         };
@@ -115,19 +137,6 @@ impl VmInner {
             "module '{specifier}' {problem} '{name}'"
         )))
     }
-}
-
-/// The name that an entry imports; a namespace is refused.
-fn imported_name(name: ImportName) -> Result<NameId, VmError> {
-    match name {
-        ImportName::Name(name) => Ok(name),
-        ImportName::Namespace => Err(namespace_refused()),
-    }
-}
-
-/// The refusal and its text are VM-defined.
-fn namespace_refused() -> VmError {
-    VmError::type_error("module namespace objects are not supported")
 }
 
 // ── The instructions on a slot ─────────────────────────────────────
@@ -200,14 +209,29 @@ impl VmInner {
         let value = match self.modules.slot(module, position) {
             Some(ModuleSlot::Own(binding)) => binding.get_value(),
             // Step 3.
-            Some(&ModuleSlot::Indirect { module, slot }) => match self.modules.slot(module, slot) {
-                Some(ModuleSlot::Own(binding)) => binding.get_value(),
-                Some(ModuleSlot::Indirect { .. }) => {
-                    return Err(broken("an import names an own slot of its target"));
-                }
-                None => Err(BindingRefusal::Uninitialized),
-            },
+            Some(&ModuleSlot::Indirect { module, slot }) => {
+                return self.module_binding(module, slot);
+            }
             None => return Err(broken(NO_ENVIRONMENT)),
+        };
+        value.map_err(|refusal| self.module_binding_refused(module, position, refusal))
+    }
+
+    /// GetBindingValue of the binding that `module` exports from its own slot
+    /// `position`.  A module without an environment is a ReferenceError
+    /// (§10.4.6.8 step 11), as is a binding without a value.
+    #[inline]
+    pub(in crate::vm) fn module_binding(
+        &self,
+        module: ModuleId,
+        position: u16,
+    ) -> Result<JsValue, VmError> {
+        let value = match self.modules.slot(module, position) {
+            Some(ModuleSlot::Own(binding)) => binding.get_value(),
+            Some(ModuleSlot::Indirect { .. }) => {
+                return Err(broken("an import names an own slot of its target"));
+            }
+            None => Err(BindingRefusal::Uninitialized),
         };
         value.map_err(|refusal| self.module_binding_refused(module, position, refusal))
     }
