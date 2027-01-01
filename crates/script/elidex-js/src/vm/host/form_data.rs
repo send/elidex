@@ -289,7 +289,11 @@ fn populate_form_data_from_form(
                     let name = ctx.vm.strings.intern(&name);
                     let mime_type = ctx.vm.strings.intern(&mime_type);
                     FormDataValue::Blob(super::file::create_file_from_bytes(
-                        ctx.vm, name, mime_type, bytes,
+                        ctx.vm,
+                        name,
+                        mime_type,
+                        bytes,
+                        super::super::natives_date::now_epoch_ms(),
                     ))
                 }
             };

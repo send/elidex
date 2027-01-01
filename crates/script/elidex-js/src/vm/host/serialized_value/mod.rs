@@ -9,8 +9,8 @@
 //!
 //! # Not covered
 //!
-//! - `#11-file-filelist-serializable`: File and `FileList` are serializable (File
-//!   API §4, §5) and are refused (defect).
+//! - `#11-file-filelist-serializable`: `FileList` is serializable (File API §5) and
+//!   is refused (defect).
 //! - `#11-messageport-transfer`: `MessagePort` is not transferred. The VM
 //!   transfers nothing (VM-defined), so every nonempty list is refused, where HTML
 //!   §2.7.8 step 2 admits one.
