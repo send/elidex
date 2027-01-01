@@ -244,3 +244,27 @@ fn document_leaves_and_void_resume_in_order() {
     assert_eq!(serialize_node_to_string(doc, &dom), expected);
     assert_eq!(serialize_inner_html(doc, &dom), expected);
 }
+
+#[test]
+fn utf8_limit_stops_during_escape_before_next_sibling() {
+    let mut dom = EcsDom::new();
+    let root = element(&mut dom, "div");
+    text(&mut dom, root, "😀&&");
+    let opts = SerializeOptions::default();
+    let expected = "😀&amp;&amp;".as_bytes();
+    assert_eq!(
+        serialize_html_utf8(root, &dom, &opts, expected.len()).as_deref(),
+        Some(expected)
+    );
+    let limit = expected.len() - 1;
+    assert_eq!(serialize_html_utf8(root, &dom, &opts, limit), None);
+    append(&mut dom, root, "br");
+    let mut out = Output {
+        html: crate::serialization_sink::Utf8::new(limit),
+        peak: 0,
+        visited: 0,
+    };
+    assert!(walk_into(Entry::Contents(root), &dom, &Walk::html(&opts), &mut out).is_err());
+    assert_eq!(out.visited, 1);
+    assert_eq!(out.html.bytes, &expected[..limit]);
+}
