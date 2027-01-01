@@ -31,7 +31,7 @@ crates/core/elidex-ecs/src/dom/shadow.rs	attach_shadow_with_init	classify_known_
 crates/core/elidex-ecs/src/dom/tests/clone.rs	clone_subtree_pairs_cover_every_node_root_first	classify_known_element	2
 crates/core/elidex-ecs/src/dom/tests/creation.rs	element_name_projects_exact_spelling_and_document_case	classify_known_element	1
 crates/core/elidex-ecs/src/dom/tree/navigation.rs	-	TagType	1
-crates/core/elidex-ecs/src/dom/tree/navigation.rs	index_in_parent	.0	1
+crates/core/elidex-ecs/src/dom/tree/navigation.rs	position	.0	1
 crates/core/elidex-ecs/src/dom/tree/navigation.rs	query_by_tag	TagType	1
 crates/core/elidex-ecs/src/dom/tree_clone.rs	-	TagType	1
 crates/core/elidex-ecs/src/dom/tree_clone.rs	clone_node_shallow_unchecked	TagType	1
