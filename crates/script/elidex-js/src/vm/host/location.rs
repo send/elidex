@@ -169,7 +169,7 @@ fn set_location(ctx: &mut NativeContext<'_>, new_url: &Url, nav_type: Navigation
         (dom.is_completely_loaded(host.document()), active)
     });
     let nav_type = location_navigation_type(nav_type, completely_loaded, active);
-    ctx.vm.navigation.enqueue_navigation(new_url, nav_type);
+    ctx.vm.request_navigation(new_url, nav_type);
 }
 
 fn native_location_set_href(
@@ -315,9 +315,7 @@ fn native_location_reload(
     // rebuilds even for a fragment-URL page (the drain maps `Reload` → no cursor
     // advance). Enqueue-only: the shell performs the actual reload.
     let url = ctx.vm.navigation.current_url.clone();
-    ctx.vm
-        .navigation
-        .enqueue_navigation(&url, NavigationType::Reload);
+    ctx.vm.request_navigation(&url, NavigationType::Reload);
     Ok(JsValue::Undefined)
 }
 

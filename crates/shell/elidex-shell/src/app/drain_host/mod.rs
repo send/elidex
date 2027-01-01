@@ -139,7 +139,6 @@
 //! 2/3 break and app-mode inherits Slice 4's canonical DIRECT-nav serialization.)
 
 use elidex_navigation::{DrainCoordinator, DrainOutcome};
-use elidex_script_session::HostDriver;
 
 use super::App;
 
@@ -310,8 +309,8 @@ impl App {
     ///
     /// # The three exits — none of which schedules anything
     ///
-    /// (1) **quiescent** — [`HostDriver::has_pending_session_history_work`] reads
-    /// false. (2) **cap-hit** — [`MAX_TURN_COMPLETION_ROUNDS`] iterations, for a
+    /// (1) **quiescent** — [`Self::staged_work_pending`] reads false.
+    /// (2) **cap-hit** — [`MAX_TURN_COMPLETION_ROUNDS`] iterations, for a
     /// handler that re-stages unconditionally
     /// (`onpopstate = () => history.pushState(…)`), which would otherwise hang the
     /// single-writer renderer thread; an adversarial-but-legal page must degrade,
@@ -319,10 +318,10 @@ impl App {
     /// `MAX_CE_STABILIZATION_ROUNDS` idiom) rather than asserting. (3) **pipeline
     /// swap** — the document marker moved (`current_document_marker`).
     ///
-    /// Neither non-quiescent exit records any state: the work stays on the
-    /// **surviving** runtime's channels, which is where the peek reads. On the swap
-    /// exit "surviving" is doing real work — what the OLD runtime held is not
-    /// waiting anywhere, it was dropped with that runtime (see
+    /// Neither non-quiescent exit records any state: the work stays with the
+    /// **surviving** pipeline, which is where the peek reads. On the swap
+    /// exit "surviving" is doing real work — what the OLD pipeline held is not
+    /// waiting anywhere, it was dropped with that pipeline (see
     /// [`Self::staged_work_pending`]).
     ///
     /// **⚠ What this slice does NOT do — the residue is not bounded here.** On a
@@ -398,7 +397,7 @@ impl App {
             merge_turn_outcome(&mut outcome, iteration);
             if self.current_document_marker() != doc_marker {
                 // EXIT (3) — a pipeline swap ended the turn. The predicate would
-                // otherwise silently switch to reading the NEW document's runtime,
+                // otherwise silently switch to reading the NEW document's work,
                 // making "work this turn's handlers staged" and "the new document's
                 // initial staging" indistinguishable; and §7.4.6.1 step 14.13.5
                 // queues `updateDocument` as a later task when the target document
@@ -416,15 +415,15 @@ impl App {
             if round == MAX_TURN_COMPLETION_ROUNDS - 1 {
                 // EXIT (2) — cap. `eprintln!`, never `debug_assert!`: an
                 // adversarial-but-legal page must degrade, not panic a debug build.
-                // The staged work stays on the current runtime's channels for
+                // The staged work stays with the current pipeline for
                 // the next drive that is reached — bounded work per turn and no
                 // hang, but NOT a bounded residue, and the message must not imply
                 // one (module doc, DRIVE REACHABILITY R1 + R2).
                 eprintln!(
                     "[history] app-mode turn-completion loop hit max rounds \
                      ({MAX_TURN_COMPLETION_ROUNDS}) — a page script is re-staging \
-                     history work every round. The staged work stays on the current \
-                     runtime's channels: nothing schedules a drive, so it applies \
+                     history work every round. The staged work stays with the current \
+                     pipeline: nothing schedules a drive, so it applies \
                      only if some later click/keypress reaches one (and is dropped \
                      outright if this document is replaced first)"
                 );
@@ -546,24 +545,25 @@ impl App {
     }
 
     /// The §4.4 quiescence predicate — "is session-history work staged on the
-    /// CURRENT runtime?", read through the non-consuming
-    /// [`HostDriver::has_pending_session_history_work`] peek.
+    /// CURRENT document?", read through the non-consuming
+    /// [`PipelineResult::has_staged_navigation_work`](crate::PipelineResult::has_staged_navigation_work)
+    /// peek.
     ///
-    /// **This loop's obligation, per that trait's consumer-side note**: the peek's
-    /// three channels must equal what THIS loop's Phase 1 consumes. They do —
-    /// `drain_same_turn`'s Phase 1a/1b/1c consume window-opens, the history FIFO and
-    /// the navigation slot respectively, and nothing else. A loop built on
+    /// **This loop's obligation**: what the peek asks for must equal what THIS loop's
+    /// Phase 1 consumes. It does —
+    /// `drain_same_turn`'s Phase 1a/1b/1c consume the opens, the history FIFO and
+    /// the script navigation respectively, and nothing else. A loop built on
     /// [`DrainCoordinator::drain_synchronous_updates`] instead (Phase 1a+1b only —
     /// the shape the fenced residue-bounding slice needs) would NOT satisfy it: it
-    /// never consumes the navigation slot, so this predicate would hold it true
+    /// never consumes the script navigation, so this predicate would hold it true
     /// forever and cap-loop. That slice must compose its own predicate.
     ///
-    /// Reached through `interactive.pipeline.runtime`, which a swap replaces
-    /// wholesale together with the pipeline (`app/navigation.rs`
+    /// Reached through `interactive.pipeline`, which a swap replaces
+    /// wholesale (`app/navigation.rs`
     /// `unload_with_frames` + the assignment that follows), so this can only ever
     /// see the CURRENT document's staged work — never a torn-down document's
-    /// residue, which is dropped with the old runtime (the pre-existing
-    /// runtime-scoped-FIFO divergence fenced to
+    /// residue, which is dropped with the old pipeline (the pre-existing
+    /// document-scoped divergence fenced to
     /// `#11-session-history-task-queue-model`'s queue substrate).
     ///
     /// `false` in threaded mode (no inline state, so nothing to drive).
@@ -575,7 +575,7 @@ impl App {
     pub(super) fn staged_work_pending(&self) -> bool {
         self.interactive
             .as_ref()
-            .is_some_and(|i| i.pipeline.runtime.has_pending_session_history_work())
+            .is_some_and(|i| i.pipeline.has_staged_navigation_work())
     }
 
     /// The **document-swap marker** the loop compares across an iteration.

@@ -13,7 +13,7 @@ use elidex_plugin::SecurityOrigin;
 use elidex_script_session::SessionCore;
 use url::Url;
 
-use super::super::test_helpers::bind_vm;
+use super::super::test_helpers::{bind_vm, take_navigation};
 use super::super::value::JsValue;
 use super::super::Vm;
 use super::tests_worker::with_worker_vm;
@@ -197,7 +197,7 @@ fn a_loaded_document_with_a_relative_base_uses_its_url() {
     Page::loaded("/b/").run(|vm, network| {
         assert_eq!(fetched(vm, network, "x"), ["https://parent.example/dir/x"]);
         vm.eval("location.href = 'x';").unwrap();
-        let navigation = vm.inner.navigation.pending_navigation.as_ref().unwrap();
+        let navigation = take_navigation(vm).unwrap();
         assert_eq!(navigation.url, "https://parent.example/dir/x");
     });
 }

@@ -13,7 +13,7 @@ use elidex_js::ElidexJsEngine;
 use elidex_style::sheets::OwnerSheet;
 
 use elidex_navigation::prepare_inline_scripts;
-use elidex_script_session::{HostDriver, ScriptContext, SessionCore};
+use elidex_script_session::{has_outbound_requests, HostDriver, ScriptContext, SessionCore};
 use elidex_text::FontDatabase;
 
 use elidex_plugin::ViewportOverflow;
@@ -341,6 +341,13 @@ impl PipelineResult {
     /// What a URL of this document is encoding-parsed in (HTML §2.4.2).
     pub(crate) fn url_environment(&self) -> elidex_ecs::UrlEnvironment {
         elidex_dom_api::url_environment(&self.dom, self.document, &self.document_url())
+    }
+
+    /// Whether script left something for the navigation phase of the turn: a history
+    /// action, or a request of the document. These are what `drain_same_turn` takes in its
+    /// first phase, no more and no less, so a loop that drains until this is false ends.
+    pub(crate) fn has_staged_navigation_work(&self) -> bool {
+        self.runtime.has_pending_history() || has_outbound_requests(&self.dom, self.document)
     }
 
     /// The VM's URL: a script's `pushState` changes it at once, the shell's

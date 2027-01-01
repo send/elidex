@@ -4,7 +4,7 @@
 //! drain group — a cohesive group carved out of `host_data.rs` so the
 //! effect-queue state ([`HostEffectQueues`]) and its enqueue/take behaviour
 //! live in one bounded module.  Standing counterpart to the
-//! `pending_history` / `pending_window_open` event queues (B1-neutral).
+//! `pending_history` event queue (B1-neutral).
 //!
 //! **Not** cleared on `Vm::unbind`: like the navigation back-channel, the
 //! shell drains these after the batch bracket closes, so they must survive

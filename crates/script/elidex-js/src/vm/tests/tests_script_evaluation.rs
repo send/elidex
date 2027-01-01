@@ -414,7 +414,7 @@ fn update_of_a_local_stays_a_local_op() {
 
 #[cfg(feature = "engine")]
 mod scopes {
-    use super::super::super::test_helpers::with_page;
+    use super::super::super::test_helpers::{take_navigation, take_requests, with_page};
     use super::super::super::value::JsValue;
     use super::super::tests_worker::{with_worker_vm, WORKER_URL};
     use super::{assert_refused, assert_true, run, ATTRS};
@@ -506,13 +506,13 @@ mod scopes {
                     "var location = '/a'",
                 ],
             );
-            let request = vm.inner.navigation.pending_navigation.take();
+            let request = take_navigation(vm);
             assert_eq!(request.expect("a navigation").url, "https://example.com/a");
             assert_true(
                 vm,
                 "location === place && describe().every((v, i) => v === before[i])",
             );
-            assert!(vm.inner.navigation.pending_navigation.is_none());
+            assert!(take_requests(vm).is_empty());
         });
     }
 
