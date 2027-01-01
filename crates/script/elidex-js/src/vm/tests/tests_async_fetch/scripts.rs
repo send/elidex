@@ -535,8 +535,11 @@ fn local_request_limit_delivers_script_errors_and_releases_results() {
         vm.install_network_handle(handle.clone());
         let source = TWO.replace("https://example.test/", "data:text/javascript,//");
         let full = handle.test_hold_tree_metadata();
+        let calls = elidex_net::data_url::test_decode_calls;
+        let before = calls();
         vm.eval(&source).unwrap();
         check_waiting(vm, 2);
+        assert_eq!(calls(), before);
         drop(full);
         vm.tick_network();
         check_waiting(vm, 0);
@@ -544,6 +547,7 @@ fn local_request_limit_delivers_script_errors_and_releases_results() {
         vm.eval(&source).unwrap();
         check_waiting(vm, 2);
         assert_eq!(handle.test_request_usage(), (0, 0, 0));
+        assert_eq!(calls(), before + 2);
         vm.tick_network();
         check_waiting(vm, 0);
         assert_eq!(eval_str_on(vm, "log"), "AB");

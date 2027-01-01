@@ -44,7 +44,7 @@ pub struct DataUrl {
 /// Default media type is `text/plain;charset=US-ASCII` (Fetch §6 step 13).
 /// Decoded body is limited to 2 MB.
 pub fn parse_data_url(url: &url::Url) -> Result<DataUrl, NetError> {
-    #[cfg(feature = "test-hooks")]
+    #[cfg(any(test, feature = "test-hooks"))]
     DECODE_CALLS.with(|count| count.set(count.get() + 1));
     if url.scheme() != "data" {
         return Err(NetError::new(
@@ -156,13 +156,13 @@ fn hex_val(b: u8) -> Option<u8> {
     }
 }
 
-#[cfg(feature = "test-hooks")]
+#[cfg(any(test, feature = "test-hooks"))]
 thread_local! {
     static DECODE_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// Count calls on this thread so tests can drive decoding synchronously.
-#[cfg(feature = "test-hooks")]
+#[cfg(any(test, feature = "test-hooks"))]
 #[must_use]
 pub fn test_decode_calls() -> usize {
     DECODE_CALLS.with(std::cell::Cell::get)

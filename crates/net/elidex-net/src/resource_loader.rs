@@ -297,9 +297,13 @@ mod tests {
 
         let url = url::Url::parse("data:text/plain,Hello").unwrap();
         let held = dispatcher.local.hold_metadata();
+        let calls = crate::data_url::test_decode_calls;
+        let before = calls();
         assert!(dispatcher.load(&url).await.is_err());
+        assert_eq!(calls(), before);
         drop(held);
         let result = dispatcher.load(&url).await.unwrap();
+        assert_eq!(calls(), before + 1);
         assert_eq!(result.status, 200);
         assert_eq!(result.body.as_ref(), b"Hello");
         assert_eq!(result.content_type.as_deref(), Some("text/plain"));
