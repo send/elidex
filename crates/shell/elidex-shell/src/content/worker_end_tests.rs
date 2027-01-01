@@ -208,14 +208,13 @@ fn xhr_in_a_page_and_its_dedicated_worker() {
         post.onload=()=>document.body.setAttribute("data-post",String(starts));
         post.open("POST","retry");
         post.setRequestHeader("X-Retry","kept");
-        try { post.send(document); }
+        const xml=new DOMParser().parseFromString("<root/>","application/xml");
+        try { post.send(xml); }
         catch(e) {
-            if(e.name==="NotSupportedError" && e.message.includes("Elidex") &&
-               e.message.includes('#11-xhr-document-and-upload-missing') &&
-               post.readyState===1 && starts===0)
+            if(e.name==="NotSupportedError" && post.readyState===1 && starts===0)
                 document.body.setAttribute("data-unsupported","yes");
         }
-        post.send("ordinary");
+        post.send(document);
         globalThis.xhr = new XMLHttpRequest();
         xhr.onload = () => {
             document.body.setAttribute("data-page",xhr.responseText);
@@ -253,6 +252,9 @@ fn xhr_in_a_page_and_its_dedicated_worker() {
         assert_eq!(posts.len(), 1);
         assert!(posts[0].starts_with("POST /page/retry "));
         assert!(posts[0].lines().any(|s| s == "x-retry: kept"));
+        assert!(posts[0]
+            .lines()
+            .any(|s| s == "content-type: text/html;charset=utf-8"));
     }
     assert_eq!(requests(&log, "scripts/value"), 1);
     assert_eq!(requests(&log, "page/value"), 1);
