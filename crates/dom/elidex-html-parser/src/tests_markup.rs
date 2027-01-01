@@ -32,7 +32,7 @@ fn fragment(s: &str) -> (EcsDom, Vec<Entity>) {
     let mut dom = EcsDom::new();
     let ctx = dom.create_element_ownerless_fixture("div", Attributes::default());
     let nodes =
-        parse_fragment_progressive(&markup(s), ctx, &mut dom, ParseFragmentOptions::default());
+        parse_fragment_progressive(&markup(s), ctx, &mut dom, ParseFragmentOptions::new(false));
     (dom, nodes)
 }
 
@@ -40,7 +40,7 @@ fn fragment(s: &str) -> (EcsDom, Vec<Entity>) {
 fn strict_reports_source_offsets_and_discards_prefix() {
     let mut dom = EcsDom::new();
     let ctx = dom.create_element_ownerless_fixture("div", Attributes::default());
-    let opts = ParseFragmentOptions::default();
+    let opts = ParseFragmentOptions::new(false);
     let count = dom.world().len();
     for (s, error, offset) in [
         ("<b>ok</b>@", "surrogate", 9),
@@ -258,7 +258,7 @@ fn form_pointer_depends_on_current_ancestors() {
             &markup("@<form><b></b></form>"),
             ctx,
             &mut dom,
-            ParseFragmentOptions::default(),
+            ParseFragmentOptions::new(false),
         );
         assert_eq!(nodes.len(), 2);
         assert_eq!(data(&dom, nodes[0]), [0xd800]);
@@ -297,7 +297,7 @@ fn recovery_reads_current_fragment_context_encoding() {
             "<x></x>",
             context,
             &mut dom,
-            ParseFragmentOptions::default(),
+            ParseFragmentOptions::new(false),
         );
         assert_eq!(nodes.len(), 1);
         assert_eq!(dom.namespace_of(nodes[0]), expected);
@@ -324,7 +324,7 @@ fn annotation_context_tracks_current_encoding() {
                 }
                 for (source, unit) in [("<x>a</x>", 97), ("<x>@</x>", 0xd800)] {
                     let input = markup(source);
-                    let opts = ParseFragmentOptions::default();
+                    let opts = ParseFragmentOptions::new(false);
                     let nodes = if unit == 97 {
                         parse_fragment_strict(&input, ctx, &mut dom, opts).unwrap()
                     } else {
@@ -397,7 +397,7 @@ fn completed_tree_is_independent_of_backend_feed_boundaries() {
                     &rc.rc_dom.document.children.borrow()[0],
                     root,
                     &mut dom,
-                    ParseFragmentOptions::default(),
+                    ParseFragmentOptions::new(false),
                     mode,
                     &mut Converted::default(),
                 );
@@ -496,7 +496,7 @@ fn earlier_syntax_errors_win_over_later_input_errors() {
         &markup("<i a=>@"),
         ctx,
         &mut dom,
-        ParseFragmentOptions::default(),
+        ParseFragmentOptions::new(false),
     )
     .unwrap_err();
     assert!(err.errors[0].starts_with("missing-attribute-value"));
@@ -510,7 +510,7 @@ fn scalar_recovery_escapes_markers_when_only_context_has_unpaired_units() {
     dom.set_attribute(ctx, "data-x", value.clone());
     let text = "\u{80}\u{e000}\u{80}\u{e800}";
     let source = format!("</bogus>{text}");
-    let opts = ParseFragmentOptions::default();
+    let opts = ParseFragmentOptions::new(false);
     assert!(parse_fragment_strict(&source, ctx, &mut dom, opts).is_err());
     let nodes = parse_fragment_progressive(&source, ctx, &mut dom, opts);
     assert_eq!(nodes.len(), 1);
@@ -529,7 +529,7 @@ fn scalar_recovery_escapes_markers_when_only_context_key_has_unpaired_units() {
     dom.set_attribute(ctx, &key, "scalar");
     let text = "\u{80}\u{e000}\u{80}\u{e800}";
     let source = format!("</bogus>{text}");
-    let opts = ParseFragmentOptions::default();
+    let opts = ParseFragmentOptions::new(false);
     assert!(parse_fragment_strict(&source, ctx, &mut dom, opts).is_err());
     let nodes = parse_fragment_progressive(&source, ctx, &mut dom, opts);
     assert_eq!(nodes.len(), 1);
@@ -642,7 +642,7 @@ fn recovered_attribute_derived_data_and_nested_destinations() {
 fn recovered_attribute_replay_after_strict_prefix() {
     let mut dom = EcsDom::new();
     let ctx = dom.create_element_ownerless_fixture("div", Attributes::default());
-    let opts = ParseFragmentOptions::default();
+    let opts = ParseFragmentOptions::new(false);
     let prefix = "<i title='😀'></i>";
     let strict = parse_fragment_strict(prefix, ctx, &mut dom, opts).unwrap();
     assert_eq!(dom.get_attribute(strict[0], "title"), Some("😀".into()));

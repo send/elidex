@@ -5,7 +5,15 @@ use elidex_plugin::DomString;
 
 fn replace(dom: &mut EcsDom, target: Entity, markup: &DomString) -> Vec<Entity> {
     let old = dom.children(target);
-    let record = apply_set_inner_html(dom, target, markup, SetInnerHtmlOptions::default()).unwrap();
+    let scripting = match dom.document_root() {
+        Some(document) => crate::ScriptingContext::Bound {
+            document,
+            flags: elidex_plugin::SandboxingFlagSet::unsandboxed(),
+        },
+        None => crate::ScriptingContext::Inert,
+    };
+    let record =
+        apply_set_inner_html(dom, target, markup, SetInnerHtmlOptions::new(scripting)).unwrap();
     let children = dom.children(target);
     assert_eq!(record.target, target);
     assert_eq!(record.removed_nodes, old);
@@ -158,26 +166,28 @@ fn recovered_attribute_context_and_source_share_transport() {
 }
 
 #[test]
-fn recovered_attribute_queued_adjacent_html_emits_only_insertion() {
+fn recovered_attribute_adjacent_html_emits_only_insertion() {
     let mut dom = EcsDom::new();
     let entity = dom.create_element_ownerless_fixture("div", Attributes::default());
-    let mut session = crate::SessionCore::new();
-    session.record_mutation(crate::Mutation::InsertAdjacentHtml {
+    let html = DomString::from_units(
+        "<i a"
+            .encode_utf16()
+            .chain([0xd800, 61, 0xdc00])
+            .chain("></i>".encode_utf16())
+            .collect(),
+    );
+    let record = crate::apply_insert_adjacent_html(
+        &mut dom,
         entity,
-        position: "beforeend".into(),
-        html: DomString::from_units(
-            "<i a"
-                .encode_utf16()
-                .chain([0xd800, 61, 0xdc00])
-                .chain("></i>".encode_utf16())
-                .collect(),
-        ),
-    });
-    let records = session.flush(&mut dom);
-    assert_eq!(records.len(), 1);
+        "beforeend",
+        &html,
+        crate::ScriptingContext::Inert,
+    )
+    .unwrap()
+    .unwrap();
     let children = dom.children(entity);
-    assert_eq!(records[0].target, entity);
-    assert_eq!(records[0].added_nodes, children);
+    assert_eq!(record.target, entity);
+    assert_eq!(record.added_nodes, children);
     assert_eq!(
         dom.get_attribute(children[0], &DomString::from_units(vec![97, 0xd800])),
         Some(DomString::from_units(vec![0xdc00]))

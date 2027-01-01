@@ -120,7 +120,7 @@ fn parse_script(strict: bool, div: Entity, dom: &mut EcsDom, opts: ParseFragment
 fn fragment_scripts_are_started() {
     for strict in [true, false] {
         let (mut dom, _, div) = context();
-        let script = parse_script(strict, div, &mut dom, ParseFragmentOptions::default());
+        let script = parse_script(strict, div, &mut dom, ParseFragmentOptions::new(false));
         assert_eq!(state(&dom, script), ScriptState::parsed_in_fragment());
     }
 }
@@ -129,7 +129,7 @@ fn fragment_scripts_are_started() {
 fn whole_document_fragment_marks_like_a_document() {
     let opts = ParseFragmentOptions {
         whole_document: true,
-        ..ParseFragmentOptions::default()
+        ..ParseFragmentOptions::new(false)
     };
     for strict in [true, false] {
         let (mut dom, document, div) = context();
@@ -235,8 +235,8 @@ fn fallback_after_a_recorded_script_lists_each_script_once() {
     assert_eq!(parsed.dom.query_by_tag("script").len(), 2);
 
     let (mut dom, _, div) = context();
-    assert!(parse_fragment_strict(body, div, &mut dom, ParseFragmentOptions::default()).is_err());
-    let nodes = parse_fragment_progressive(body, div, &mut dom, ParseFragmentOptions::default());
+    assert!(parse_fragment_strict(body, div, &mut dom, ParseFragmentOptions::new(false)).is_err());
+    let nodes = parse_fragment_progressive(body, div, &mut dom, ParseFragmentOptions::new(false));
     assert_eq!(nodes.len(), 2);
     assert_eq!(dom.query_by_tag("script").len(), 2);
     for node in nodes {

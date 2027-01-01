@@ -57,7 +57,7 @@ pub(crate) fn convert_into(
         dom,
         ParseFragmentOptions {
             allow_declarative_shadow: options.allow_declarative_shadow,
-            ..ParseFragmentOptions::default()
+            ..ParseFragmentOptions::new(!options.scripting_enabled)
         },
         mode,
         &mut converted,

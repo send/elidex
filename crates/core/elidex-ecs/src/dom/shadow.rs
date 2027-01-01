@@ -203,6 +203,11 @@ impl EcsDom {
                 guard.dom.despawn_with_link_revision(shadow_root_entity);
                 return Err(ShadowAttachError::InvalidEntity);
             }
+            // A reentrant attachment may already have installed a different
+            // root. The count omits both, but the walk skips only one.
+            if guard.dom.world.get::<&ShadowHost>(host).is_ok() {
+                guard.dom.sibling_index = SiblingIndex::WalkOnly;
+            }
             if !guard.dom.set_shadow_link(host, Some(shadow_root_entity)) {
                 return Err(ShadowAttachError::InvalidEntity);
             }

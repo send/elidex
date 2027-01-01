@@ -146,9 +146,6 @@ pub fn create_dom_registry_with_policy(policy: SpecLevelPolicy) -> DomHandlerReg
     ] {
         reg(handler.name(), Box::new(handler));
     }
-    reg("innerHTML.get", Box::new(super::GetInnerHtml));
-    reg("innerHTML.set", Box::new(super::SetInnerHtml));
-    reg("insertAdjacentHTML", Box::new(super::InsertAdjacentHtml));
 
     // --- Layout query ---
     reg(
@@ -581,7 +578,6 @@ mod tests {
             "id.set",
             "textContent.get",
             "textContent.set",
-            "innerHTML.get",
             "insertAdjacentElement",
             "insertAdjacentText",
             "options.add",

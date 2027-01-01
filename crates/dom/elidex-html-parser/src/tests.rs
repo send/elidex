@@ -615,7 +615,7 @@ fn fragment_parsed_template_content_owner_is_context_documents_inert_template_do
         "<template><p>x</p></template>",
         context,
         &mut dom,
-        ParseFragmentOptions::default(),
+        ParseFragmentOptions::new(false),
     );
     let template = *added
         .iter()
@@ -653,10 +653,10 @@ fn fragment_template_content_documentless_context_is_unstamped_in_both_backends(
         let context = dom.create_element_ownerless_fixture("div", Attributes::default());
         let html = "<template><p>x</p></template>";
         let roots = if strict {
-            parse_fragment_strict(html, context, &mut dom, ParseFragmentOptions::default())
+            parse_fragment_strict(html, context, &mut dom, ParseFragmentOptions::new(false))
                 .expect("strict parses")
         } else {
-            parse_html_fragment(html, context, &mut dom, ParseFragmentOptions::default())
+            parse_html_fragment(html, context, &mut dom, ParseFragmentOptions::new(false))
         };
         let template = *roots
             .iter()
@@ -693,7 +693,7 @@ fn fragment_returned_custom_element_carries_ce_state() {
         "<my-widget></my-widget>",
         context,
         &mut dom,
-        ParseFragmentOptions::default(),
+        ParseFragmentOptions::new(false),
     );
     let widget = *added
         .iter()
@@ -771,7 +771,7 @@ fn fragment_progressive_strict_first_then_tolerant_fallback() {
         "<p>ok</p>",
         context,
         &mut dom,
-        ParseFragmentOptions::default(),
+        ParseFragmentOptions::new(false),
     );
     assert_eq!(clean.len(), 1, "strict path returns the <p>");
 
@@ -779,7 +779,7 @@ fn fragment_progressive_strict_first_then_tolerant_fallback() {
         "<div><span></div>",
         context,
         &mut dom,
-        ParseFragmentOptions::default(),
+        ParseFragmentOptions::new(false),
     );
     assert!(
         !recovered.is_empty(),
@@ -808,7 +808,7 @@ fn fragment_progressive_returns_detached_nodes_owned_by_context_document() {
         "<p>x</p><span>y</span>",
         context,
         &mut dom,
-        ParseFragmentOptions::default(),
+        ParseFragmentOptions::new(false),
     );
     assert_eq!(nodes.len(), 2);
     for &n in &nodes {
@@ -842,7 +842,7 @@ fn fragment_tolerant_derives_foreign_context_namespace() {
         "<rect></rect>",
         context,
         &mut dom,
-        ParseFragmentOptions::default(),
+        ParseFragmentOptions::new(false),
     );
     let rect = nodes
         .iter()
@@ -932,7 +932,7 @@ fn tolerant_parser_insertion_updates_declared_summary_slots() {
         &container,
         host,
         &mut dom,
-        ParseFragmentOptions::default(),
+        ParseFragmentOptions::new(false),
         Transport::Scalar,
         &mut Converted::default(),
     );

@@ -515,7 +515,7 @@ fn ut9_fragment_walk_set() {
         append(&mut dom, body, context);
         let options = ParseFragmentOptions {
             allow_declarative_shadow: true,
-            ..ParseFragmentOptions::default()
+            ..ParseFragmentOptions::new(false)
         };
         let roots = elidex_html_parser::parse_fragment_progressive_checked(
             markup.as_str(),
@@ -596,7 +596,7 @@ fn ut9_v_fragment_body_follows_the_context_document() {
             "<body onfocus=\"B\" onhashchange=\"C\">",
             context,
             &mut dom,
-            ParseFragmentOptions::default(),
+            ParseFragmentOptions::new(false),
         )
         .expect("the fragment parses");
         let body = *roots.last().expect("a root");

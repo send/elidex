@@ -623,9 +623,7 @@ impl App {
 /// it is the ONE shared default-suppression signal, consumed by
 /// `events::handle_click` as an early return, so if iteration 1 suppressed (an
 /// own-context effect or a pending traversal) and iteration 2 is a quiet settle
-/// returning all-false, the `<a href>` default must STAY dropped. OR-latching is
-/// also what keeps the `hit_entity` staleness invariant's reasoning valid across
-/// iterations (`events.rs`: "every rebuild path also latched `suppress_default`").
+/// returning all-false, the `<a href>` default must STAY dropped.
 ///
 /// Destructured rather than field-accessed so that adding a field to
 /// [`DrainOutcome`] is a compile error here instead of a silently-dropped signal.
