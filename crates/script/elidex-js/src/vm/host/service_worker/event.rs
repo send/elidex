@@ -147,12 +147,9 @@ pub(crate) fn dispatch_event_at_sw_scope(
         return Err(VmError::type_error("invalid SW scope entity"));
     };
     vm.dispatched_events.insert(event_id);
-    let result = {
-        let mut ctx = NativeContext::new_call(vm);
-        dispatch_script_event(&mut ctx, event_id, target_entity)
-    };
+    let _ = dispatch_script_event(&mut NativeContext::new_call(vm), event_id, target_entity);
     vm.dispatched_events.remove(&event_id);
-    result.map(|_| ())
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------

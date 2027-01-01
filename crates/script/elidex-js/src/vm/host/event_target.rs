@@ -796,12 +796,10 @@ pub(super) fn native_event_target_dispatch_event(
     // §2.9 get-the-parent provider: a `Node` builds its DOM-tree / shadow
     // plan; a `VmObject` builds its (flat or ancestor-chain) plan.  Both
     // feed the one shared inner invoke.
-    let result = match target {
+    let outcome = match target {
         DispatchTarget::Node(entity) => dispatch_script_event(ctx, event_id, entity),
-        DispatchTarget::VmObject(id) => {
-            dispatch_vm_event(ctx, event_id, id).map(|outcome| outcome.not_prevented)
-        }
+        DispatchTarget::VmObject(id) => dispatch_vm_event(ctx, event_id, id).outcome,
     };
     ctx.vm.dispatched_events.remove(&event_id);
-    result.map(JsValue::Boolean)
+    Ok(JsValue::Boolean(outcome.is_not_canceled()))
 }

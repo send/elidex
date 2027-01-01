@@ -331,7 +331,7 @@ fn dialog_close(
         let close_sid = ctx.vm.well_known.close;
         let _ = super::event_target_dispatch::dispatch_simple_event(
             ctx, entity, close_sid, /*bubbles=*/ false, /*cancelable=*/ false,
-        )?;
+        );
     }
     Ok(JsValue::Undefined)
 }

@@ -18,13 +18,13 @@ use crate::vm::event_state::EventInterface;
 use elidex_plugin::{EventPayload, EventPhase};
 use elidex_script_session::event_dispatch::phases::{run_phases, ListenerDriver, PhaseDriver};
 use elidex_script_session::event_dispatch::{
-    build_propagation_path, final_targets, DispatchEvent, DispatchFlags, EventPathItem,
-    FinalTargets, ListenerPlanEntry, RelatedEndpoint,
+    build_propagation_path, final_targets, DispatchEvent, DispatchFlags, DispatchOutcome,
+    EventPathItem, FinalTargets, ListenerPlanEntry, RelatedEndpoint,
 };
 use elidex_script_session::{ListenerId, ScriptFailure};
 
 use super::super::event_state::RelatedTarget;
-use super::super::value::{JsValue, NativeContext, ObjectId, ObjectKind, VmError};
+use super::super::value::{JsValue, NativeContext, ObjectId, ObjectKind};
 use super::dispatch_target::DispatchTarget;
 use super::events::EventInit;
 
@@ -33,15 +33,13 @@ use super::events::EventInit;
 /// - `target_entity` is a bound HostObject's backing entity.
 /// - `ctx.vm.dispatched_events` already has `event_id` inserted.
 ///
-/// Return contract: `Ok(!default_prevented)` on normal completion;
-/// errors are surfaced only if the VM itself cannot continue
-/// (e.g. allocator failure). A listener's exception is reported and leaves
-/// the walk running (see [`run_phases`]).
+/// A listener's exception is reported and leaves the walk running
+/// (see [`run_phases`]).
 pub(super) fn dispatch_script_event(
     ctx: &mut NativeContext<'_>,
     event_id: ObjectId,
     target_entity: elidex_ecs::Entity,
-) -> Result<bool, VmError> {
+) -> DispatchOutcome {
     dispatch_node_event(ctx, event_id, target_entity, false)
 }
 
@@ -50,7 +48,7 @@ fn dispatch_node_event(
     event_id: ObjectId,
     target_entity: elidex_ecs::Entity,
     legacy_target_override: bool,
-) -> Result<bool, VmError> {
+) -> DispatchOutcome {
     // ---- A. Extract the event's invariant attributes ----
     // DOM §2.9 reads the internal attributes even under page shadows.
     let ObjectKind::Event {
@@ -119,7 +117,7 @@ fn dispatch_node_event(
     // DOM §2.9 step 6 may leave the path empty. In that case no
     // invocation assigns a target, but the flags still need cleanup.
     if path.is_empty() {
-        return Ok(ctx.vm.finish_node_dispatch(event_id, None));
+        return ctx.vm.finish_node_dispatch(event_id, None);
     }
     local.set_path(&path);
 
@@ -157,7 +155,7 @@ fn dispatch_node_event(
         bubbles,
     );
 
-    Ok(ctx.vm.finish_node_dispatch(event_id, targets))
+    ctx.vm.finish_node_dispatch(event_id, targets)
 }
 
 impl super::super::VmInner {
@@ -166,7 +164,7 @@ impl super::super::VmInner {
         &mut self,
         event_id: ObjectId,
         targets: Option<FinalTargets>,
-    ) -> bool {
+    ) -> DispatchOutcome {
         if let Some(targets) = targets {
             let target = targets.target.map(|node| self.create_element_wrapper(node));
             self.set_dispatch_target(event_id, target);
@@ -374,8 +372,7 @@ impl<S> ListenerDriver for VmDriver<'_, '_, S> {
 }
 
 /// Construct a plain `Event` with the given `type` / `bubbles` /
-/// `cancelable` flags and dispatch it on `target_entity`.  Returns
-/// `true` when the dispatch was cancelled (default-prevented).
+/// `cancelable` flags and dispatch it on `target_entity`.
 ///
 /// Shared helper for UA-initiated synthetic Event dispatch:
 /// `form.reset()` fires `reset` (bubbles=true, cancelable=true),
@@ -390,7 +387,7 @@ pub(super) fn dispatch_simple_event(
     type_sid: super::super::value::StringId,
     bubbles: bool,
     cancelable: bool,
-) -> Result<bool, VmError> {
+) -> DispatchOutcome {
     let interface = EventInterface::Event;
     let payload = crate::vm::event_state::EventData::None;
     let event_id = ctx.vm.ua_event(
@@ -406,13 +403,12 @@ pub(super) fn dispatch_simple_event(
     dispatch_ua_event(ctx, event_id, target_entity)
 }
 
-/// Root the event throughout the walk. UA callers ask whether the event
-/// was canceled, the inverse of the public dispatchEvent result.
+/// Root the event throughout the walk.
 fn dispatch_ua_event(
     ctx: &mut NativeContext<'_>,
     event_id: ObjectId,
     target_entity: elidex_ecs::Entity,
-) -> Result<bool, VmError> {
+) -> DispatchOutcome {
     dispatch_trusted(ctx, event_id, target_entity, false)
 }
 
@@ -452,11 +448,11 @@ fn dispatch_trusted(
     event_id: ObjectId,
     target_entity: elidex_ecs::Entity,
     legacy: bool,
-) -> Result<bool, VmError> {
+) -> DispatchOutcome {
     ctx.vm.dispatched_events.insert(event_id);
-    let result = dispatch_node_event(ctx, event_id, target_entity, legacy);
+    let outcome = dispatch_node_event(ctx, event_id, target_entity, legacy);
     ctx.vm.dispatched_events.remove(&event_id);
-    result.map(|not_prevented| !not_prevented)
+    outcome
 }
 
 /// Dispatch a trusted ToggleEvent at the details element.
@@ -468,11 +464,6 @@ fn dispatch_trusted(
 /// `is_trusted=true` since this is a UA-fired event (the setter is
 /// the spec-mandated dispatch site, not a script-side `dispatchEvent`).
 ///
-/// Returns `Ok(true)` when the event was cancelled (bubbles=false +
-/// cancelable=false, so always returns `Ok(false)` in practice — but
-/// the same contract is preserved for caller symmetry).  `Err` is
-/// only returned for VM-level failures.
-///
 /// No `EventPayload::Toggle` variant is added to elidex-plugin — the
 /// dispatch path here is fully VM-side, so the engine-indep
 /// `EventPayload` enum stays untouched.
@@ -483,7 +474,7 @@ pub(super) fn dispatch_toggle_event(
     target_entity: elidex_ecs::Entity,
     old_state: &str,
     new_state: &str,
-) -> Result<bool, VmError> {
+) -> DispatchOutcome {
     let interface = EventInterface::Toggle;
     let payload = crate::vm::event_state::EventData::Toggle {
         old_state: ctx.vm.strings.intern(old_state),
@@ -508,15 +499,13 @@ pub(super) fn dispatch_toggle_event(
 /// since this is a UA-fired dispatch from the spec algorithm, not a
 /// script-side `dispatchEvent` call.
 ///
-/// Returns `Ok(true)` when the event was cancelled by a listener
-/// (default prevented) and `Ok(false)` otherwise. Infrastructure errors
-/// propagate to the caller. Listener exceptions stay inside the walk.
+/// Listener exceptions stay inside the walk.
 /// See #11-html-report-an-exception.
 pub(super) fn dispatch_submit_event(
     ctx: &mut NativeContext<'_>,
     target_entity: elidex_ecs::Entity,
     submitter: JsValue,
-) -> Result<bool, VmError> {
+) -> DispatchOutcome {
     let interface = EventInterface::Submit;
     let payload = crate::vm::event_state::EventData::Submit(submitter);
     let event_id = ctx.vm.ua_event(
@@ -541,15 +530,11 @@ pub(super) fn dispatch_submit_event(
 /// (listeners receive a chance to mutate the carried `FormData` but
 /// cannot abort the dispatch).  `is_trusted=true` since this is a
 /// UA-fired dispatch.
-///
-/// Returns `Ok(false)` in practice (cancelable=false), but preserves
-/// the `Result<bool, VmError>` signature for caller symmetry with
-/// [`dispatch_submit_event`] and the other UA-dispatch helpers.
 pub(super) fn dispatch_formdata_event(
     ctx: &mut NativeContext<'_>,
     target_entity: elidex_ecs::Entity,
     form_data_id: super::super::value::ObjectId,
-) -> Result<bool, VmError> {
+) -> DispatchOutcome {
     let interface = EventInterface::FormData;
     let payload = crate::vm::event_state::EventData::FormData(JsValue::Object(form_data_id));
     let event_id = ctx.vm.ua_event(

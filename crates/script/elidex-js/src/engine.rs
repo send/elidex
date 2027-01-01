@@ -329,7 +329,7 @@ impl ScriptEngine for ElidexJsEngine {
             fn drop(&mut self) {
                 if let Some(Some(id)) = self.0.dispatches.pop() {
                     let vm = &mut self.0.vm.inner;
-                    vm.finish_node_dispatch(id, Some(self.1));
+                    let _ = vm.finish_node_dispatch(id, Some(self.1));
                     vm.dispatched_events.remove(&id);
                 }
             }

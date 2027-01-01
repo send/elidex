@@ -86,6 +86,7 @@ mod tests_destructuring_order;
 mod tests_destructuring_param;
 mod tests_destructuring_refusal;
 mod tests_dispatch_event;
+mod tests_dispatch_outcome;
 mod tests_document_global;
 mod tests_document_lifetime_brackets;
 mod tests_document_lifetime_charges;

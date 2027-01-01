@@ -4,7 +4,7 @@
 #![cfg(feature = "engine")]
 
 use elidex_plugin::EventPayload;
-use elidex_script_session::event_dispatch::{DispatchEvent, DispatchFlags};
+use elidex_script_session::event_dispatch::{DispatchEvent, DispatchFlags, DispatchOutcome};
 
 use super::super::event_state::{
     EventData, EventDetail, EventInterface, EventState, MouseData, MouseExtra, RelatedTarget,
@@ -419,7 +419,7 @@ impl VmInner {
         state.phase = phase;
     }
 
-    pub(super) fn finish_dispatch(&mut self, id: ObjectId) -> bool {
+    pub(super) fn finish_dispatch(&mut self, id: ObjectId) -> DispatchOutcome {
         let ObjectKind::Event {
             state,
             composed_path,
@@ -437,7 +437,7 @@ impl VmInner {
         *composed_path = None;
         *propagation_stopped = false;
         *immediate_propagation_stopped = false;
-        !*default_prevented
+        DispatchOutcome::from_canceled_flag(*default_prevented)
     }
 
     pub(in crate::vm) fn register_event_global(&mut self) {

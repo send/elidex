@@ -242,19 +242,11 @@ fn fire_idb_event_with_data(
 
     // §2.9 step 1 dispatch flag + GC root for the walk window.
     ctx.vm.dispatched_events.insert(event_id);
-    let outcome = dispatch_vm_event(ctx, event_id, target);
+    let fired = dispatch_vm_event(ctx, event_id, target);
     ctx.vm.dispatched_events.remove(&event_id);
 
-    match outcome {
-        Ok(o) => FireResult {
-            threw: o.threw,
-            canceled: !o.not_prevented,
-        },
-        // A listener exception sets o.threw (#11-html-report-an-exception). Treat a VM
-        // dispatch failure as a throw too, so the transaction aborts.
-        Err(_) => FireResult {
-            threw: true,
-            canceled: false,
-        },
+    FireResult {
+        threw: fired.threw,
+        canceled: fired.outcome.is_canceled(),
     }
 }

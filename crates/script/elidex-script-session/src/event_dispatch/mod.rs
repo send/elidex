@@ -6,6 +6,7 @@
 //! engine-independent.
 
 pub mod activation;
+mod node;
 pub mod phases;
 
 use elidex_ecs::{EcsDom, Entity, NodeKind, ShadowRoot, MAX_ANCESTOR_DEPTH};
@@ -13,6 +14,7 @@ use elidex_plugin::{EventPayload, EventPhase};
 
 use crate::event_listener::{EventListeners, ListenerId};
 use crate::ActiveDocument;
+pub use node::DispatchOutcome;
 use phases::{run_phases, ShellDriver};
 
 /// Mutable dispatch state flags, set by event handler methods

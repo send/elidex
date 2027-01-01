@@ -541,7 +541,7 @@ impl VmInner {
                 super::history_events::dispatch_hashchange_task(self, old_url_sid, new_url_sid);
             }
             PendingTask::RejectionHandled { promise } => {
-                self.fire_rejection_event(promise, false);
+                let _ = self.fire_rejection_event(promise, false);
             }
             PendingTask::NotifyRejectedPromises { promises } => {
                 super::super::natives_promise::report_rejected_promises(self, &promises);
@@ -642,11 +642,8 @@ fn dispatch_post_message(
     // does the same insert/remove dance.
     g.dispatched_events.insert(event_id);
     let mut ctx = NativeContext::new_call(&mut g);
-    let dispatch_result = dispatch_script_event(&mut ctx, event_id, target_entity);
+    let _ = dispatch_script_event(&mut ctx, event_id, target_entity);
     g.dispatched_events.remove(&event_id);
-    // Delivery runs in the task queued by HTML §9.3.3 step 8. This helper
-    // discards VM dispatch errors after removing the temporary GC root.
-    let _ = dispatch_result;
 }
 
 // ---------------------------------------------------------------------------

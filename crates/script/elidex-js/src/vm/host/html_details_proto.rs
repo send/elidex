@@ -185,14 +185,14 @@ fn details_set_open(
             continue;
         }
         super::element_attrs::attr_remove(ctx, sibling, "open");
-        let _cancelled = dispatch_toggle_event(ctx, sibling, "open", "closed")?;
+        let _ = dispatch_toggle_event(ctx, sibling, "open", "closed");
     }
     // 6. Fire ToggleEvent on self with the appropriate state pair.
     //    (Own attribute mutation already happened at step 2 — see the
     //    "Apply attribute mutation UNCONDITIONALLY" block.)
     let old_state = if prior_open { "open" } else { "closed" };
     let new_state = if new_open { "open" } else { "closed" };
-    let _cancelled = dispatch_toggle_event(ctx, entity, old_state, new_state)?;
+    let _ = dispatch_toggle_event(ctx, entity, old_state, new_state);
     Ok(JsValue::Undefined)
 }
 

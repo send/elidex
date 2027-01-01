@@ -434,7 +434,7 @@ fn native_check_validity(
             invalid_sid,
             /*bubbles=*/ false,
             /*cancelable=*/ true,
-        )?;
+        );
     }
     Ok(JsValue::Boolean(valid))
 }
