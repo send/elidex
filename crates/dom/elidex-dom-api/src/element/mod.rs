@@ -1,5 +1,5 @@
 //! Element-level DOM API handlers: appendChild, insertBefore, removeChild,
-//! getAttribute/setAttribute/removeAttribute, textContent, innerHTML.
+//! getAttribute/setAttribute/removeAttribute, textContent, and HTML serialization.
 
 mod attrs;
 pub mod details_exclusion;
@@ -35,8 +35,8 @@ pub use layout_query::{
 };
 pub use markup::{
     serialize_html_utf8, serialize_inner_html, serialize_inner_html_with_options,
-    serialize_node_to_string, serialize_outer_html, GetInnerHtml, InsertAdjacentHtml,
-    SerializeOptions, SetInnerHtml,
+    serialize_node_to_string, serialize_outer_html, serialize_outer_html_with_options,
+    SerializeOptions,
 };
 pub use props::{GetAttribute, RemoveAttribute, SetAttribute};
 pub use select::{OptionsAdd, OptionsRemove, OptionsSetIndex, OptionsSetLength};

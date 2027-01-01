@@ -1,6 +1,7 @@
 //! HTML §13.3 traversal across child lists, template contents and shadow trees.
 use super::*;
 use elidex_ecs::{NewNodeOwner, ShadowRootMode};
+use elidex_script_session::ScriptingContext;
 use std::fmt::Write as _;
 
 fn element(dom: &mut EcsDom, name: &str) -> Entity {
@@ -25,19 +26,32 @@ fn contents(dom: &mut EcsDom, node: Entity) -> Entity {
 fn selected(root: Entity) -> SerializeOptions {
     SerializeOptions {
         explicit_shadow_roots: [root].into(),
-        ..SerializeOptions::default()
+        ..SerializeOptions::new(ScriptingContext::Inert)
     }
 }
 
 fn all_entries(dom: &EcsDom, root: Entity, inner: &str) {
     let outer = format!("<div>{inner}</div>");
-    assert_eq!(serialize_inner_html(root, dom), inner);
     assert_eq!(
-        serialize_inner_html_with_options(root, dom, &SerializeOptions::default()),
+        serialize_inner_html(root, dom, ScriptingContext::Inert),
         inner
     );
-    assert_eq!(serialize_outer_html(root, dom), outer.as_str());
-    assert_eq!(serialize_node_to_string(root, dom), outer.as_str());
+    assert_eq!(
+        serialize_inner_html_with_options(
+            root,
+            dom,
+            &SerializeOptions::new(ScriptingContext::Inert)
+        ),
+        inner
+    );
+    assert_eq!(
+        serialize_outer_html(root, dom, ScriptingContext::Inert),
+        outer.as_str()
+    );
+    assert_eq!(
+        serialize_node_to_string(root, dom, ScriptingContext::Inert),
+        outer.as_str()
+    );
 }
 
 const DEPTH: usize = 1024;
@@ -81,7 +95,7 @@ fn deep_shadow_returns_to_each_light_tail() {
     small_stack(|| {
         let mut dom = EcsDom::new();
         let root = element(&mut dom, "div");
-        let mut opts = SerializeOptions::default();
+        let mut opts = SerializeOptions::new(ScriptingContext::Inert);
         let mut host = root;
         let mut expected = String::new();
         for depth in 0..DEPTH {
@@ -133,7 +147,7 @@ fn wide_siblings_keep_one_cursor() {
             let out = serialize(
                 Entry::Contents(node),
                 &dom,
-                &Walk::html(&SerializeOptions::default()),
+                &Walk::html(&SerializeOptions::new(ScriptingContext::Inert)),
             );
             assert_eq!(out.peak, 1);
         }
@@ -156,8 +170,14 @@ fn wide_redirected_lists() {
         serialize_inner_html_with_options(host, &dom, &selected(shadow)),
         expected.as_str()
     );
-    assert_eq!(serialize_inner_html(shadow, &dom), first.as_str());
-    assert_eq!(serialize_inner_html(template, &dom), second.as_str());
+    assert_eq!(
+        serialize_inner_html(shadow, &dom, ScriptingContext::Inert),
+        first.as_str()
+    );
+    assert_eq!(
+        serialize_inner_html(template, &dom, ScriptingContext::Inert),
+        second.as_str()
+    );
 }
 
 #[test]
@@ -168,9 +188,12 @@ fn literal_siblings_restore_the_parent_mode() {
     let span = append(&mut dom, script, "span");
     text(&mut dom, span, "&");
     text(&mut dom, script, ">");
-    assert_eq!(serialize_inner_html(script, &dom), "<<span>&amp;</span>>");
     assert_eq!(
-        serialize_node_to_string(script, &dom),
+        serialize_inner_html(script, &dom, ScriptingContext::Inert),
+        "<<span>&amp;</span>>"
+    );
+    assert_eq!(
+        serialize_node_to_string(script, &dom, ScriptingContext::Inert),
         "<script>&lt;<span>&amp;</span>&gt;</script>"
     );
 }
@@ -180,8 +203,14 @@ fn outer_fragment_uses_fallback_children() {
     let mut dom = EcsDom::new();
     let fragment = dom.create_document_fragment_ownerless_fixture();
     text(&mut dom, fragment, "&");
-    assert_eq!(serialize_outer_html(fragment, &dom), "&amp;");
-    assert_eq!(serialize_node_to_string(fragment, &dom), "&amp;");
+    assert_eq!(
+        serialize_outer_html(fragment, &dom, ScriptingContext::Inert),
+        "&amp;"
+    );
+    assert_eq!(
+        serialize_node_to_string(fragment, &dom, ScriptingContext::Inert),
+        "&amp;"
+    );
 }
 
 #[test]
@@ -201,7 +230,10 @@ fn shadow_template_then_light_then_sibling() {
         serialize_inner_html_with_options(root, &dom, &selected(shadow)),
         r#"<div><template shadowrootmode="open"><template><script>&</script></template></template>&amp;</div><i></i>"#
     );
-    assert_eq!(serialize_outer_html(host, &dom), "<div>&amp;</div>");
+    assert_eq!(
+        serialize_outer_html(host, &dom, ScriptingContext::Inert),
+        "<div>&amp;</div>"
+    );
 }
 
 #[test]
@@ -231,6 +263,10 @@ fn selected_empty_shadow_is_emitted_once() {
 fn document_leaves_and_void_resume_in_order() {
     let mut dom = EcsDom::new();
     let doc = dom.create_document_root();
+    let scripting = ScriptingContext::Bound {
+        document: doc,
+        flags: elidex_plugin::SandboxingFlagSet::unsandboxed(),
+    };
     let owner = dom.node_document_for_new_nodes(doc);
     let dt = dom.create_document_type("html", "", "", owner);
     assert!(dom.append_child(doc, dt));
@@ -241,8 +277,8 @@ fn document_leaves_and_void_resume_in_order() {
     text(&mut dom, br, "hidden");
     append(&mut dom, root, "i");
     let expected = "<!DOCTYPE html><!--<&>--><div><br><i></i></div>";
-    assert_eq!(serialize_node_to_string(doc, &dom), expected);
-    assert_eq!(serialize_inner_html(doc, &dom), expected);
+    assert_eq!(serialize_node_to_string(doc, &dom, scripting), expected);
+    assert_eq!(serialize_inner_html(doc, &dom, scripting), expected);
 }
 
 #[test]
@@ -250,7 +286,7 @@ fn utf8_limit_stops_during_escape_before_next_sibling() {
     let mut dom = EcsDom::new();
     let root = element(&mut dom, "div");
     text(&mut dom, root, "😀&&");
-    let opts = SerializeOptions::default();
+    let opts = SerializeOptions::new(ScriptingContext::Inert);
     let expected = "😀&amp;&amp;".as_bytes();
     assert_eq!(
         serialize_html_utf8(root, &dom, &opts, expected.len()).as_deref(),

@@ -105,16 +105,16 @@ pub use element::parser_bases::ParserBases;
 pub use element::{
     camel_to_data_attr, collect_text_content, data_attr_to_camel, decode_dataset_keys,
     serialize_html_utf8, serialize_inner_html, serialize_inner_html_with_options,
-    serialize_node_to_string, serialize_outer_html, validate_attribute_name, AppendChild,
-    DatasetDelete, DatasetGet, DatasetKeys, DatasetSet, GetAttribute, GetAttributeNames,
-    GetBoundingClientRect, GetClassName, GetClientHeight, GetClientLeft, GetClientRects,
-    GetClientTop, GetClientWidth, GetId, GetInnerHtml, GetOffsetHeight, GetOffsetLeft,
-    GetOffsetParent, GetOffsetTop, GetOffsetWidth, GetScrollHeight, GetScrollLeft, GetScrollTop,
-    GetScrollWidth, HasAttribute, HasAttributes, InputSetChecked, InputSetIndeterminate,
-    InsertAdjacentElement, InsertAdjacentHtml, InsertAdjacentText, InsertBefore, OptionSetSelected,
-    OptionsAdd, OptionsRemove, OptionsSetIndex, OptionsSetLength, RemoveAttribute, RemoveChild,
-    ReplaceChild, ScrollIntoView, SelectSetSelectedIndex, SelectSetValue, SerializeOptions,
-    SetAttribute, SetClassName, SetId, SetInnerHtml, ToggleAttribute,
+    serialize_node_to_string, serialize_outer_html, serialize_outer_html_with_options,
+    validate_attribute_name, AppendChild, DatasetDelete, DatasetGet, DatasetKeys, DatasetSet,
+    GetAttribute, GetAttributeNames, GetBoundingClientRect, GetClassName, GetClientHeight,
+    GetClientLeft, GetClientRects, GetClientTop, GetClientWidth, GetId, GetOffsetHeight,
+    GetOffsetLeft, GetOffsetParent, GetOffsetTop, GetOffsetWidth, GetScrollHeight, GetScrollLeft,
+    GetScrollTop, GetScrollWidth, HasAttribute, HasAttributes, InputSetChecked,
+    InputSetIndeterminate, InsertAdjacentElement, InsertAdjacentText, InsertBefore,
+    OptionSetSelected, OptionsAdd, OptionsRemove, OptionsSetIndex, OptionsSetLength,
+    RemoveAttribute, RemoveChild, ReplaceChild, ScrollIntoView, SelectSetSelectedIndex,
+    SelectSetValue, SerializeOptions, SetAttribute, SetClassName, SetId, ToggleAttribute,
 };
 pub use element_interface::{html_element_interface, HtmlElementInterface};
 pub use live_collection::{CollectionFilter, CollectionKind, LiveCollection};

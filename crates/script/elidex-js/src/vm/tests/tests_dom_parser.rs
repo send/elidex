@@ -115,6 +115,32 @@ fn dom_parser_unsupported_mime_throws_type_error() {
 }
 
 #[test]
+fn dom_parser_records_the_requested_mime_and_kind_independently_of_the_tree() {
+    use elidex_ecs::{DocumentContentType, DocumentKind, Entity};
+
+    for (mime, kind) in [
+        ("text/html", DocumentKind::Html),
+        ("text/xml", DocumentKind::Xml),
+        ("application/xml", DocumentKind::Xml),
+        ("application/xhtml+xml", DocumentKind::Xml),
+        ("image/svg+xml", DocumentKind::Xml),
+    ] {
+        let (mut vm, _session, dom) = bound_vm();
+        vm.eval(&format!(
+            "globalThis.parsed = new DOMParser().parseFromString('<html></html>', '{mime}')"
+        ))
+        .unwrap();
+        vm.unbind();
+        let mut docs = dom.world().query::<(Entity, &DocumentContentType)>();
+        let mut parsed = docs.iter().filter(|(node, _)| !dom.is_document_root(*node));
+        let (node, content_type) = parsed.next().expect("parsed Document");
+        assert_eq!(content_type.0.as_ref(), mime);
+        assert_eq!(dom.document_kind(node), Some(kind));
+        assert!(parsed.next().is_none());
+    }
+}
+
+#[test]
 fn dom_parser_xml_family_mime_accepted() {
     let (mut vm, _s, _d) = bound_vm();
     // `application/xml` is in the accepted set; all accepted types are

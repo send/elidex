@@ -148,14 +148,15 @@ pub(super) fn send(
             let limit = elidex_net::REQUEST_BODY_BUDGET_BYTES;
             #[cfg(test)]
             let limit = ctx.vm.xhr.document_limit.unwrap_or(limit);
-            let (dom, _) = ctx.dom_and_strings_if_bound().ok_or(SendError::Document)?;
+            let host = ctx.host_if_bound().ok_or(SendError::Document)?;
+            let dom = host.dom_shared();
             if dom.document_kind(doc) != Some(elidex_ecs::DocumentKind::Html) {
                 return Err(SendError::Document);
             }
             let bytes = elidex_dom_api::serialize_html_utf8(
                 doc,
                 dom,
-                &elidex_dom_api::SerializeOptions::default(),
+                &elidex_dom_api::SerializeOptions::new(host.scripting_context()),
                 limit,
             )
             .ok_or(SendError::TooLarge)?;

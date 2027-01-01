@@ -5,7 +5,7 @@ use elidex_form::{control_uses_scroll_key, FormControlKind, FormControlState, Ke
 use elidex_layout::HitTestResult;
 use elidex_navigation::DrainCoordinator;
 use elidex_plugin::{EventPayload, KeyboardEventInit, MouseEventInit, Point};
-use elidex_script_session::DispatchEvent;
+use elidex_script_session::{DispatchEvent, ScopedEntity};
 
 use crate::app::hover::{apply_hover_diff, collect_hover_chain, update_element_state};
 use crate::ipc::ModifierState;
@@ -144,6 +144,7 @@ fn click_defaults(
     control: elidex_ecs::Entity,
     performs: bool,
 ) {
+    let hit = state.pipeline.scoped(hit_entity);
     // Checkbox toggle on click (if not prevented).
     let checkbox_toggled =
         performs && elidex_form::toggle_checkbox(&mut state.pipeline.dom, hit_entity).is_some();
@@ -183,11 +184,25 @@ fn click_defaults(
         }
     }
 
+    finish_click(state, hit, performs, checkbox_toggled);
+}
+
+/// The part of [`click_defaults`] after the activation of the control, which can have
+/// replaced the document by a submission. A label or a link around `hit` acts only while
+/// the document of `hit` is there.
+fn finish_click(
+    state: &mut ContentState,
+    hit: ScopedEntity,
+    performs: bool,
+    checkbox_toggled: bool,
+) {
     // Label click → focus associated control.
     // Skip label-triggered toggle if the hit entity itself was already toggled
     // (prevents double-toggle when clicking a checkbox inside a <label>).
     if performs {
-        handle_label_click(state, hit_entity, checkbox_toggled);
+        if let Some(hit) = state.pipeline.resolve(hit) {
+            handle_label_click(state, hit, checkbox_toggled);
+        }
     }
 
     state.page_changed();
@@ -219,7 +234,10 @@ fn click_defaults(
     // `_top` / `_parent` / named-frame sandbox gates + navigate) is a cohesive
     // unit carved into `link_nav` (touch-time split). It owns the click turn's
     // remaining frame shipping, so this handler does NOT ship again.
-    super::link_nav::perform_link_default_navigation(state, hit_entity, performs);
+    match state.pipeline.resolve(hit) {
+        Some(hit) => super::link_nav::perform_link_default_navigation(state, hit, performs),
+        None => state.send_picture(),
+    }
 }
 
 /// Handle mouse button release — clear `:active` state.

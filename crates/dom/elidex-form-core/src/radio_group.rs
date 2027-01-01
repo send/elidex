@@ -3,7 +3,7 @@
 use elidex_ecs::{EcsDom, Entity};
 use elidex_plugin::DomString;
 
-use crate::{resolve_form_owner, FormControlKind, FormControlState};
+use crate::{resolve_form_owner, AwaitsPlacement, FormControlKind, FormControlState};
 
 /// Find the radio button group of `radio` (HTML §4.10.5.1.16 "radio button
 /// group"), in tree order, including `radio` itself.
@@ -63,15 +63,26 @@ fn other_members(
     }
     // Collect candidates by their own state first, then filter by tree and
     // form owner.
-    let candidates: Vec<Entity> = dom
-        .world()
+    let world = dom.world();
+    let mut candidates = Vec::new();
+    for batch in world
         .query::<(Entity, &FormControlState)>()
-        .iter()
-        .filter(|(e, fcs)| {
-            *e != radio && fcs.kind == FormControlKind::Radio && fcs.name == *name && wanted(fcs)
-        })
-        .map(|(e, _)| e)
-        .collect();
+        .iter_batched(u32::MAX)
+    {
+        // The entities of a batch have the same components.
+        let mut batch = batch.peekable();
+        let waits = batch
+            .peek()
+            .is_some_and(|&(e, _)| world.satisfies::<&AwaitsPlacement>(e));
+        // The tree of a document has no marked control.
+        if waits && dom.is_connected(radio) {
+            continue;
+        }
+        let members = batch.filter(|&(e, fcs)| {
+            e != radio && fcs.kind == FormControlKind::Radio && fcs.name == *name && wanted(fcs)
+        });
+        candidates.extend(members.map(|(e, _)| e));
+    }
     if candidates.is_empty() {
         return candidates;
     }
@@ -132,6 +143,20 @@ mod tests {
         let _ = dom.append_child(doc, a);
         let _ = dom.append_child(doc, b);
         (dom, a, b)
+    }
+
+    /// A search from the tree of a document passes the controls that wait for a place by.
+    #[test]
+    fn a_control_that_awaits_a_place_is_looked_at_only_from_outside_of_a_document() {
+        let mut dom = EcsDom::new();
+        let doc = dom.create_document_root();
+        let div = dom.create_element_ownerless_fixture("div", Attributes::default());
+        for (parent, members) in [(doc, 1), (div, 2)] {
+            let asking = radio(&mut dom, parent, "g", &[]);
+            let waiting = radio(&mut dom, parent, "g", &["checked"]);
+            let _ = dom.world_mut().insert_one(waiting, AwaitsPlacement);
+            assert_eq!(find_radio_group_scoped(&dom, asking).len(), members);
+        }
     }
 
     #[test]
