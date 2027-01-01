@@ -9,8 +9,8 @@ use super::super::value::{JsValue, ObjectId, ObjectKind, VmError};
 use super::super::Vm;
 use super::graph::{Evaluated, EvaluationError, ModuleStatus};
 use super::{
-    LoadAnswer, LoadErrorKind, LoadFailure, LoadState, LoadToken, ModuleId, ModuleLoader,
-    ModuleRecord, ParsedModule, Referrer,
+    ImportMetaProperty, LoadAnswer, LoadErrorKind, LoadFailure, LoadState, LoadToken, ModuleId,
+    ModuleLoader, ModuleRecord, ParsedModule, Referrer,
 };
 use crate::bytecode::module::ModuleRequest;
 
@@ -45,9 +45,17 @@ pub(super) struct Call {
 struct TestLoader {
     modes: RefCell<HashMap<String, Mode>>,
     calls: RefCell<Vec<Call>>,
+    /// What [`ModuleLoader::import_meta_properties`] names for a module.
+    meta: RefCell<HashMap<ModuleId, Vec<ImportMetaProperty>>>,
+    meta_calls: RefCell<Vec<ModuleId>>,
 }
 
 impl ModuleLoader for TestLoader {
+    fn import_meta_properties(&self, module: ModuleId) -> Vec<ImportMetaProperty> {
+        self.meta_calls.borrow_mut().push(module);
+        self.meta.borrow().get(&module).cloned().unwrap_or_default()
+    }
+
     fn load_imported_module(
         &self,
         referrer: Referrer,
@@ -135,6 +143,17 @@ impl Graph {
         self.set(name, Mode::Now(module.id()));
         self.ids.insert(name.to_owned(), module.id());
         self.owned.insert(name.to_owned(), module);
+    }
+
+    /// The properties that the loader names for the `import.meta` of a module.
+    pub(super) fn set_meta(&self, name: &str, properties: Vec<ImportMetaProperty>) {
+        let module = self.id(name);
+        self.loader.meta.borrow_mut().insert(module, properties);
+    }
+
+    /// The modules whose `import.meta` properties the loader was asked for.
+    pub(super) fn meta_calls(&self) -> Vec<ModuleId> {
+        self.loader.meta_calls.borrow().clone()
     }
 
     pub(super) fn set(&self, name: &str, mode: Mode) {

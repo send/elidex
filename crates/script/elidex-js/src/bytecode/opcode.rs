@@ -417,7 +417,8 @@ pub enum Op {
     // ── Misc ────────────────────────────────────────────────────────
     /// `[ -- new.target_or_undefined]`
     NewTarget,
-    /// `[ -- import.meta_object]`
+    /// `[ -- import.meta_object]`; the one object of the running module
+    /// (ECMA-262 §13.3.12.1).
     ImportMeta,
     /// `[specifier options -- promise]`; `options` is undefined when the
     /// call has one argument (ECMA-262 EvaluateImportCall).
