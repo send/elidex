@@ -808,7 +808,7 @@ mod tests {
         let owner = dom.node_document_for_new_nodes(document);
         let frag = dom.create_document_fragment_with_owner(owner);
         let context = outer_context(&mut dom, frag);
-        assert!(dom.has_tag(context, "body"));
+        assert!(dom.matches_element_name(context, elidex_ecs::ElementNameQuery::Html("body")));
         assert_eq!(dom.owner_document(context), Some(document));
         let _ = dom.destroy_entity(context);
         let html = dom.create_element_with_owner("html", Attributes::default(), owner);
