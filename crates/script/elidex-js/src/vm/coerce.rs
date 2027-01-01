@@ -372,18 +372,16 @@ pub(crate) fn f64_to_int64(n: f64) -> f64 {
     if !n.is_finite() {
         return 0.0;
     }
-    let integer = n.trunc();
-    if integer.abs() < HALF {
-        // Positive zero for a zero.
-        return integer + 0.0;
+    let mut integer = n.trunc();
+    if integer.abs() >= HALF {
+        // Numbers of this size are multiples of 2^11, so nothing is rounded.
+        integer = integer.rem_euclid(2.0 * HALF);
+        if integer >= HALF {
+            integer -= 2.0 * HALF;
+        }
     }
-    // Numbers of this size are multiples of 2^11, so nothing is rounded.
-    let wrapped = integer.rem_euclid(2.0 * HALF);
-    if wrapped >= HALF {
-        wrapped - 2.0 * HALF
-    } else {
-        wrapped
-    }
+    // Positive zero for a zero.
+    integer + 0.0
 }
 
 /// Wraps a number to the unsigned 16-bit range for `ToUint16` (ECMA-262
