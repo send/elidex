@@ -7,6 +7,12 @@ use crate::components::{
 use hecs::Entity;
 use std::collections::HashSet;
 
+pub(super) struct ReclaimNode {
+    pub(super) entity: Entity,
+    pub(super) parent_tree: Option<Entity>,
+    pub(super) id_root: Entity,
+}
+
 impl EcsDom {
     /// Snapshot the exposed children for a compound writer. A damaged endpoint
     /// rejects the phase even when the exposed prefix happens to be empty.
@@ -91,16 +97,32 @@ impl EcsDom {
     }
 
     pub(super) fn admit_hierarchy(&mut self, node: Entity, parent: Entity) -> bool {
-        // Reject non-tree entities before adoption or removal changes either tree.
-        // DOM §4.2.3 and §4.8: the internal shadow link belongs only to its host.
-        if self.world.get::<&TreeRelation>(node).is_err()
-            || self
-                .world
-                .get::<&ShadowRoot>(node)
-                .is_ok_and(|root| root.host != parent)
-        {
+        // DOM §4.2.3. Ordinary fragments expand instead of becoming a child.
+        let Ok(entry) = self.world.entity(node) else {
+            return false;
+        };
+        if !entry.has::<TreeRelation>() {
             return false;
         }
+        if let Some(shadow) = entry.get::<&ShadowRoot>() {
+            if shadow.host != parent {
+                return false;
+            }
+        } else if entry.has::<crate::dom::id_index::IdIndex>() {
+            // Exactly Document and DocumentFragment carry a root table.
+            return false;
+        }
+        self.admit_cycle_check(node, parent)
+    }
+
+    pub(super) fn admit_ancestry(&mut self, node: Entity, parent: Entity) -> bool {
+        if self.world.get::<&TreeRelation>(node).is_err() {
+            return false;
+        }
+        self.admit_cycle_check(node, parent)
+    }
+
+    fn admit_cycle_check(&mut self, node: Entity, parent: Entity) -> bool {
         if let Some(cycle) = self.host_including_ancestry(node, parent) {
             return !cycle;
         }
@@ -134,26 +156,37 @@ impl EcsDom {
     }
 
     /// Check the path used by a surviving version walk once on entry.
-    pub(super) fn verified_version_path(&self, start: Entity) -> bool {
+    fn verified_version_path(&self, start: Entity) -> bool {
+        self.verified_version_root(start).is_some()
+    }
+
+    fn verified_version_root(&self, start: Entity) -> Option<Entity> {
+        let mut boundary = None;
         let mut seen = HashSet::new();
         let mut current = Some(start);
         while let Some(node) = current {
+            #[cfg(test)]
+            crate::dom::id_index::VERIFIED_VISITS.with(|n| n.set(n.get() + 1));
             if !seen.insert(node) || !self.verified_unlink(node) {
-                return false;
+                return None;
             }
             let parent = self.get_parent(node);
             if let Ok(shadow) = self.world.get::<&crate::components::ShadowRoot>(node) {
                 if !self.reciprocal_shadow_links(shadow.host, node)
                     || parent.is_some_and(|p| p != shadow.host)
                 {
-                    return false;
+                    return None;
                 }
+                boundary.get_or_insert(node);
                 current = Some(shadow.host);
             } else {
+                if parent.is_none() {
+                    boundary.get_or_insert(node);
+                }
                 current = parent;
             }
         }
-        true
+        boundary
     }
 
     pub(super) fn verified_ownership(&self, node: Entity) -> bool {
@@ -243,17 +276,15 @@ impl EcsDom {
                 })
     }
 
-    pub(super) fn verified_subtree(&self, root: Entity) -> Option<Vec<(Entity, Option<Entity>)>> {
-        if !self.verified_version_path(root) {
-            return None;
-        }
+    pub(super) fn verified_subtree(&self, root: Entity) -> Option<Vec<ReclaimNode>> {
+        let outer = self.verified_version_root(root)?;
         let mut nodes = Vec::new();
         let parent_tree = self
             .get_parent(root)
             .and_then(|p| self.slot_tree_root(p).ok().flatten());
-        let mut stack = vec![(root, parent_tree)];
+        let mut stack = vec![(root, parent_tree, outer)];
         let mut seen = HashSet::new();
-        while let Some((node, parent_tree)) = stack.pop() {
+        while let Some((node, parent_tree, id_root)) = stack.pop() {
             if !seen.insert(node) || !self.verified_unlink(node) || !self.verified_ownership(node) {
                 return None;
             }
@@ -262,13 +293,16 @@ impl EcsDom {
             } else {
                 parent_tree
             };
-            self.walk_structural_children(node, node, |child| stack.push((child, tree)))
-                .ok()?;
+            let child_root = if tree == Some(node) { node } else { id_root };
+            self.walk_structural_children(node, node, |child| {
+                stack.push((child, tree, child_root));
+            })
+            .ok()?;
             if let Some(sr) = self
                 .get_shadow_root(node)
                 .filter(|&r| self.get_parent(r).is_none())
             {
-                stack.push((sr, None));
+                stack.push((sr, None, sr));
             }
             for target in [
                 self.template_contents_fragment(node),
@@ -277,9 +311,13 @@ impl EcsDom {
             .into_iter()
             .flatten()
             {
-                stack.push((target, None));
+                stack.push((target, None, target));
             }
-            nodes.push((node, parent_tree));
+            nodes.push(ReclaimNode {
+                entity: node,
+                parent_tree,
+                id_root,
+            });
         }
         Some(nodes)
     }

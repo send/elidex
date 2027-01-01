@@ -201,6 +201,8 @@ fn interrupted_shadow_attachment_keeps_the_physical_root_in_the_index() {
     }
     let mut dom = EcsDom::new();
     let host = elem(&mut dom, "div");
+    let doc = dom.create_document_root();
+    assert!(dom.append_child(doc, host));
     let [a, b, c, z] = ["a", "b", "span", "i"].map(|tag| elem(&mut dom, tag));
     assert!(dom.append_child(host, a));
     dom.set_mutation_dispatcher(Box::new(Interrupt(true)));
@@ -208,6 +210,22 @@ fn interrupted_shadow_attachment_keeps_the_physical_root_in_the_index() {
         dom.attach_shadow(host, ShadowRootMode::Open)
     }));
     assert!(result.is_err());
+    let shadow = dom.get_last_child(host).unwrap();
+    assert!(dom.is_shadow_root(shadow));
+    assert_eq!(dom.get_shadow_root(host), None);
+    for root in [doc, shadow] {
+        assert_eq!(dom.find_by_id(root, "x"), None);
+    }
+    let leaf = elem(&mut dom, "span");
+    dom.set_attribute(leaf, "id", "x");
+    assert!(dom.append_child(shadow, leaf));
+    for id in ["x", "y"] {
+        if id == "y" {
+            dom.set_attribute(leaf, "id", id);
+        }
+        assert_eq!(dom.find_by_id(doc, id), None);
+        assert_eq!(dom.find_by_id(shadow, id), Some(leaf));
+    }
     for node in [b, c, z] {
         assert!(dom.append_child(host, node));
     }

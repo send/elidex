@@ -476,8 +476,31 @@ impl EcsDom {
     #[must_use]
     pub fn find_by_id(&self, root: Entity, id: impl Into<DomString>) -> Option<Entity> {
         let id = id.into();
+        if !id.is_empty() {
+            use crate::dom::id_index::{Candidates, IdIndex};
+            if let Ok(table) = self.world.get::<&IdIndex>(root) {
+                match table.for_lookup(self, root).candidates(&id)? {
+                    Candidates::One(node) => return Some(*node),
+                    Candidates::Many(_) => {}
+                }
+            }
+        }
         let mut result = None;
+        // A fixture can point a previous sibling back to an ancestor.
+        // Per-sibling limits do not bound a repeated descent.
+        #[cfg(any(test, feature = "fixtures"))]
+        let mut remaining =
+            matches!(self.sibling_index, super::SiblingIndex::WalkOnly).then(|| self.world.len());
         self.traverse_descendants(root, |entity| {
+            #[cfg(any(test, feature = "fixtures"))]
+            if let Some(left) = &mut remaining {
+                if *left == 0 {
+                    return false;
+                }
+                *left -= 1;
+            }
+            #[cfg(test)]
+            crate::dom::id_index::LOOKUP_VISITS.with(|n| n.set(n.get() + 1));
             if let Ok(attrs) = self.world().get::<&Attributes>(entity) {
                 if attrs.get("id") == Some(&id) {
                     result = Some(entity);

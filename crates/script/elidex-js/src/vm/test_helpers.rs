@@ -468,3 +468,17 @@ pub(crate) fn count_wrapper_kind(vm: &Vm, kind: super::wrapper_intern::WrapperKi
         hd.wrapper_store.keys().filter(|k| k.kind == kind).count()
     })
 }
+
+// Keep a leaf relation without a data payload. A fragment also carries
+// root-only state and cannot stand in for an ordinary child.
+#[cfg(test)]
+pub(super) fn processing_instruction_without_data(dom: &mut EcsDom) -> Entity {
+    let node = dom.create_comment_ownerless_fixture("");
+    dom.world_mut()
+        .remove_one::<elidex_ecs::CommentData>(node)
+        .unwrap();
+    dom.world_mut()
+        .insert_one(node, elidex_ecs::NodeKind::ProcessingInstruction)
+        .unwrap();
+    node
+}

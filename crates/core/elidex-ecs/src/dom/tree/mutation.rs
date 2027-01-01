@@ -105,7 +105,7 @@ impl EcsDom {
         reference: Option<Entity>,
     ) -> FragmentInsertion {
         let mut batch = FragmentInsertion::default();
-        if !self.is_document_fragment(fragment) || !self.admit_hierarchy(fragment, parent) {
+        if !self.is_document_fragment(fragment) || !self.admit_ancestry(fragment, parent) {
             return batch;
         }
         let Some(children) = self.admit_child_list(fragment) else {
@@ -570,7 +570,12 @@ impl EcsDom {
         forward && backward && (prev.is_none() || prev != next)
     }
 
-    fn publish_link_version(&mut self, parent: Entity, node: Entity, verified_pseudo: bool) {
+    fn publish_link_version(
+        &mut self,
+        parent: Entity,
+        node: Entity,
+        verified_pseudo: bool,
+    ) -> Option<Entity> {
         self.invalidate_slot_routes(node);
         // Batch insertion skips dispatch when no dispatcher is installed.
         if self.versions.tracks_children && !verified_pseudo && !self.is_shadow_root(node) {
@@ -580,11 +585,13 @@ impl EcsDom {
             self.advance_descendants_version(
                 parent,
                 crate::dom::ProjectionChange::VerifiedPseudoEdit,
-            );
+            )
         } else {
-            self.rev_version(parent);
+            let root =
+                self.advance_descendants_version(parent, crate::dom::ProjectionChange::Invalidate);
             self.invalidate_projection_source(parent);
             self.invalidate_projection_source(node);
+            root
         }
     }
 
@@ -607,18 +614,29 @@ impl EcsDom {
             && self.verified_gap(parent, prev, next);
         let slots = self.before_slot_link(parent, node, true);
         self.connect_links(parent, node, prev, next, position);
-        self.publish_link_version(
+        let root = self.publish_link_version(
             parent,
             node,
             pseudo
                 && self.verified_gap(parent, prev, Some(node))
                 && self.verified_gap(parent, Some(node), next),
         );
+        if let Some(root) = root {
+            self.update_subtree_ids(root, node, true);
+        }
         self.slot_link_changed(parent, node, true, slots);
     }
 
     /// Detach an entity from its parent and siblings.
     pub(super) fn detach(&mut self, entity: Entity, position: Option<Position>) {
+        self.detach_from_tree(entity, position, None);
+    }
+    pub(super) fn detach_from_tree(
+        &mut self,
+        entity: Entity,
+        position: Option<Position>,
+        teardown_root: Option<Entity>,
+    ) {
         let (parent, prev, next) = self.read_rel(entity, |rel| {
             (rel.parent(), rel.prev_sibling(), rel.next_sibling())
         });
@@ -632,11 +650,14 @@ impl EcsDom {
             // Its children's flat parent changed at this physical boundary.
             self.rev_version(entity);
         }
-        self.publish_link_version(
+        let root = self.publish_link_version(
             parent,
             entity,
             pseudo && self.verified_gap(parent, prev, next),
         );
+        if let Some(root) = root.or(teardown_root) {
+            self.update_subtree_ids(root, entity, false);
+        }
         self.slot_link_changed(parent, entity, false, slots);
     }
 

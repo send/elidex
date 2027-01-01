@@ -33,6 +33,7 @@ impl EcsDom {
         self.rebuild_named_slots();
         self.sibling_index = SiblingIndex::WalkOnly;
         self.projection_recovery_pending = true;
+        self.rebuild_ids();
         self.versions.authored = self.versions.authored.saturating_add(1);
         self.versions.descendants = self.versions.descendants.wrapping_add(1);
         let stamp = self.versions.descendants;
@@ -72,12 +73,10 @@ impl EcsDom {
     pub(in crate::dom) fn restamp_slot_projection(
         &mut self,
         host: Entity,
+        root: Entity,
         new_version: u64,
         require_complete: bool,
     ) {
-        let Some(root) = self.get_shadow_root(host) else {
-            return;
-        };
         if let Ok(mut prepared) = self.world.get::<&mut PreparedProjection>(root) {
             if self.reciprocal_shadow_links(host, root)
                 && self.stamp_is_current(host, &prepared)
@@ -326,6 +325,7 @@ impl EcsDom {
         self.sibling_index = SiblingIndex::WalkOnly;
         self.advance_link_revision();
         let result = edit(&mut self.world);
+        self.rebuild_ids();
         self.rebuild_named_slots();
         result
     }

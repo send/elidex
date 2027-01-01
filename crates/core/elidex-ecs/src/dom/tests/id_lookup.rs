@@ -43,6 +43,7 @@ pub(super) fn checked_first(
 }
 
 fn check(dom: &EcsDom, root: Entity) {
+    crate::dom::id_index::IdIndex::check_tree(dom, root);
     for key in ["", "x", "y", "missing", "�"] {
         checked_first(dom, root, key);
     }
@@ -197,7 +198,9 @@ struct Transfer {
 
 impl Transfer {
     fn verify(&self, dom: &EcsDom, attached: Option<Entity>) {
+        crate::dom::id_index::IdIndex::check_tree(dom, self.contents);
         for doc in self.documents {
+            crate::dom::id_index::IdIndex::check_tree(dom, doc);
             assert_eq!(
                 checked_first(dom, doc, "unique"),
                 (attached == Some(doc)).then_some(self.grandchild)
@@ -270,4 +273,248 @@ fn transfer_subtree_and_template_between_documents() {
     assert!(dom.append_child(a, subtree));
     probe().verify(&dom, Some(a));
     assert_eq!(*phases.lock().unwrap(), [None, Some(b), None, Some(a)]);
+}
+
+#[test]
+fn id_tree_roots_are_not_physical_children() {
+    let mut dom = EcsDom::new();
+    let doc = dom.create_document_root();
+    let fragment = dom.create_document_fragment_ownerless_fixture();
+    let parent = elem(&mut dom, "section");
+    let child = elem(&mut dom, "span");
+    assert!(dom.append_child(parent, child));
+    for root in [doc, fragment] {
+        check(&dom, root);
+        let x = elem(&mut dom, "i");
+        dom.set_attribute(x, "id", "x");
+        assert!(dom.append_child(root, x));
+        let copy = dom.clone_node_shallow(root, NewNodeOwner::NONE).unwrap();
+        check(&dom, copy);
+        assert_eq!(dom.find_by_id(copy, "x"), None);
+        let version = dom.authored_revision();
+        assert!(!dom.append_child(parent, root));
+        assert!(!dom.replace_child(parent, root, child));
+        assert_eq!(dom.authored_revision(), version);
+        assert_eq!(dom.get_parent(child), Some(parent));
+        assert_eq!(dom.get_parent(x), Some(root));
+        check(&dom, root);
+        assert_eq!(dom.find_by_id(root, "x"), Some(x));
+    }
+}
+
+#[test]
+fn light_shadow_transfer_publishes_each_edge() {
+    let mut dom = EcsDom::new();
+    let doc = dom.create_document_root();
+    let host = elem(&mut dom, "section");
+    assert!(dom.append_child(doc, host));
+    let shadow = dom.attach_shadow(host, ShadowRootMode::Open).unwrap();
+    let x = elem(&mut dom, "span");
+    dom.set_attribute(x, "id", "x");
+    assert!(dom.append_child(host, x));
+    for (dest, tree) in [(shadow, shadow), (host, doc)] {
+        dom.observe_next_unlink_fixture(move |dom, _| {
+            for root in [doc, shadow] {
+                check(dom, root);
+                assert_eq!(dom.find_by_id(root, "x"), None);
+            }
+        });
+        assert!(dom.append_child(dest, x));
+        for root in [doc, shadow] {
+            check(&dom, root);
+            assert_eq!(dom.find_by_id(root, "x"), (root == tree).then_some(x));
+        }
+    }
+    for key in ["ID", "xml:id", "xlink:id"] {
+        dom.set_attribute(x, key, "y");
+    }
+    for id in [
+        DomString::from_units(vec![0xdc00]),
+        DomString::from_units(vec![0xd800]),
+        DomString::from("�"),
+    ] {
+        dom.set_attribute(x, "id", id.clone());
+        assert!(dom.set_attribute_without_dispatch(x, "id", id.clone()));
+        check(&dom, doc);
+        assert_eq!(dom.find_by_id(doc, id), Some(x));
+    }
+    assert!(dom.remove_attribute(x, "id").is_some());
+    assert!(dom.remove_attribute(x, "id").is_none());
+    check(&dom, doc);
+}
+
+#[test]
+fn orphaned_children_leave_before_despawn_capture() {
+    fn prepare(dom: &EcsDom, root: Entity) -> crate::dom::DespawnCapture {
+        check(dom, root);
+        let host = dom.find_by_id(root, "x").unwrap();
+        let shadow = dom.get_shadow_root(host).unwrap();
+        let inner = dom.find_by_id(shadow, "x").unwrap();
+        assert_ne!(inner, host);
+        Box::new(move |dom| {
+            check(dom, root);
+            assert_eq!(dom.find_by_id(root, "x"), None);
+            check(dom, shadow);
+            assert_eq!(dom.find_by_id(shadow, "x"), Some(inner));
+        })
+    }
+    let mut dom = EcsDom::new();
+    let outer = elem(&mut dom, "section");
+    let roots = [
+        dom.create_document_root(),
+        dom.create_document_fragment_ownerless_fixture(),
+        dom.attach_shadow(outer, ShadowRootMode::Open).unwrap(),
+    ];
+    dom.set_before_despawn(|dom, root| Some(prepare(dom, root)));
+    for root in roots {
+        let host = elem(&mut dom, "div");
+        let shadow = dom.attach_shadow(host, ShadowRootMode::Open).unwrap();
+        let inner = elem(&mut dom, "i");
+        for (p, x) in [(root, host), (shadow, inner)] {
+            dom.set_attribute(x, "id", "x");
+            assert!(dom.append_child(p, x));
+        }
+        assert!(dom.destroy_entity(root));
+        check(&dom, shadow);
+    }
+}
+
+#[test]
+fn detached_fragment_success_and_rollback_release_the_table() {
+    let mut dom = EcsDom::new();
+    let context = elem(&mut dom, "section");
+    for finish in [true, false] {
+        let (mut window, doc, root) = dom.begin_detached_fragment(context);
+        let tree = window.dom();
+        let x = elem(tree, "span");
+        tree.set_attribute(x, "id", "x");
+        assert!(tree.append_child(root, x));
+        check(tree, doc);
+        if finish {
+            assert_eq!(tree.finish_detached_fragment(root, doc), Some(vec![x]));
+            assert_eq!(tree.get_parent(x), None);
+        } else {
+            assert!(tree.despawn_subtree(doc));
+            assert!(!tree.contains(x));
+        }
+        assert_eq!(*tree.built_id_roots.get_mut(), 0);
+        assert!(!tree.contains(doc));
+    }
+}
+
+#[test]
+fn repaired_siblings_rebuild_all_active_id_tables() {
+    for warm in [false, true] {
+        let mut dom = EcsDom::new();
+        let doc = dom.create_document_root();
+        let [a, b, c] = std::array::from_fn(|_| elem(&mut dom, "div"));
+        for (node, key) in [(a, "x"), (b, "x"), (c, "y")] {
+            dom.set_attribute(node, "id", key);
+        }
+        assert!(dom.insert_children_before(doc, &[a, b, c], None));
+        if warm {
+            assert_eq!(dom.find_by_id(doc, "x"), Some(a));
+        }
+        dom.set_slot_predecessor_fixture(c, None);
+        // While fixture links are broken, only termination and matching IDs are guaranteed.
+        for key in ["x", "y", "z"] {
+            if let Some(node) = dom.find_by_id(doc, key) {
+                assert_eq!(dom.get_attribute(node, "id"), Some(key.into()));
+            }
+        }
+        dom.set_attribute(c, "id", "z");
+        for key in ["x", "y", "z"] {
+            if let Some(node) = dom.find_by_id(doc, key) {
+                assert_eq!(dom.get_attribute(node, "id"), Some(key.into()));
+            }
+        }
+        dom.set_slot_predecessor_fixture(c, Some(doc));
+        for key in ["x", ""] {
+            if let Some(node) = dom.find_by_id(doc, key) {
+                assert_eq!(dom.get_attribute(node, "id"), Some(key.into()));
+            }
+        }
+        dom.set_slot_predecessor_fixture(c, Some(b));
+        assert_eq!(checked_first(&dom, doc, "x"), Some(a));
+        assert_eq!(checked_first(&dom, doc, "z"), Some(c));
+        check(&dom, doc);
+    }
+}
+
+#[test]
+fn first_id_lookup_sees_prior_changes_only_in_its_own_tree() {
+    use crate::dom::id_index::{BUILDS, SUBTREE_VISITS};
+    for active in [false, true] {
+        for first in ["x", "y", "missing"] {
+            let mut dom = EcsDom::new();
+            let doc = dom.create_document_root();
+            let other = dom.create_document_fragment_ownerless_fixture();
+            if active {
+                assert_eq!(dom.find_by_id(other, "x"), None);
+            }
+            let [a, b, c, d] = std::array::from_fn(|_| elem(&mut dom, "i"));
+            BUILDS.set(0);
+            SUBTREE_VISITS.set(0);
+            assert!(dom.insert_children_before(doc, &[a, b, c, d], None));
+            for node in [a, b, c, d] {
+                dom.set_attribute(node, "id", "x");
+            }
+            dom.set_attribute(c, "id", "y");
+            dom.remove_attribute(d, "id");
+            assert!(dom.remove_child(doc, d));
+            assert!(dom.insert_before(doc, b, a));
+            assert_eq!(dom.find_by_id(doc, ""), None);
+            assert_eq!(dom.find_by_id(a, "x"), None);
+            assert_eq!(BUILDS.get(), 0);
+            assert_eq!(SUBTREE_VISITS.get(), 0);
+            checked_first(&dom, doc, first);
+            check(&dom, doc);
+            assert_eq!(dom.find_by_id(doc, "x"), Some(b));
+            assert_eq!(BUILDS.get(), 1);
+            assert!(dom.append_child(other, b));
+            assert_eq!(dom.find_by_id(doc, "x"), Some(a));
+            assert_eq!(dom.find_by_id(other, "x"), Some(b));
+            check(&dom, other);
+            check(&dom, doc);
+            assert!(dom.destroy_entity(other));
+            check(&dom, doc);
+            assert!(dom.destroy_entity(doc));
+            assert_eq!(
+                dom.built_id_roots
+                    .load(std::sync::atomic::Ordering::Relaxed),
+                0
+            );
+        }
+    }
+}
+
+#[test]
+fn id_membership_shares_version_paths_and_unique_reads_skip_the_walk() {
+    use crate::dom::id_index::{LOOKUP_VISITS, SUBTREE_VISITS, VERIFIED_VISITS, VERSION_VISITS};
+    let mut dom = EcsDom::new();
+    let doc = dom.create_document_root();
+    let parent = elem(&mut dom, "div");
+    let x = elem(&mut dom, "i");
+    SUBTREE_VISITS.set(0);
+    assert!(dom.append_child(parent, x));
+    assert_eq!(SUBTREE_VISITS.get(), 0);
+    assert_eq!(dom.find_by_id(doc, "missing"), None);
+    assert!(dom.append_child(doc, parent));
+    assert_eq!(SUBTREE_VISITS.get(), 2);
+    VERSION_VISITS.set(0);
+    dom.set_attribute(x, "id", "x");
+    assert_eq!(VERSION_VISITS.get(), 3);
+    LOOKUP_VISITS.set(0);
+    assert_eq!(dom.find_by_id(doc, "x"), Some(x));
+    assert_eq!(dom.find_by_id(doc, "missing"), None);
+    assert_eq!(LOOKUP_VISITS.get(), 0);
+    dom.set_attribute(parent, "id", "x");
+    assert_eq!(dom.find_by_id(doc, "x"), Some(parent));
+    assert_eq!(LOOKUP_VISITS.get(), 1);
+    VERIFIED_VISITS.set(0);
+    SUBTREE_VISITS.set(0);
+    assert!(dom.despawn_subtree(parent));
+    assert_eq!(VERIFIED_VISITS.get(), 2);
+    assert_eq!(SUBTREE_VISITS.get(), 2);
+    check(&dom, doc);
 }

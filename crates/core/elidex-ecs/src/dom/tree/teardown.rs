@@ -64,11 +64,16 @@ impl<'a> TeardownWindow<'a> {
     /// set is frozen, so the link mutations do not affect the order.
     /// `destroy_entity` skips its own admission check while the version flag is on,
     /// so the caller must have admitted the whole set.
-    pub(in crate::dom) fn reclaim(&mut self, nodes: Vec<(Entity, Option<Entity>)>) {
+    fn reclaim(&mut self, nodes: Vec<super::admission::ReclaimNode>) {
         let dom = self.dom();
-        for (entity, parent_tree) in nodes.into_iter().rev() {
+        for super::admission::ReclaimNode {
+            entity,
+            parent_tree,
+            id_root,
+        } in nodes.into_iter().rev()
+        {
             dom.invalidate_teardown_parent(dom.get_parent(entity), parent_tree);
-            let _ = dom.destroy_entity(entity);
+            let _ = dom.destroy_in_tree(entity, Some(id_root));
         }
     }
 
@@ -142,6 +147,10 @@ impl EcsDom {
     /// Returns `false` if the entity does not exist.
     #[must_use = "returns false if the entity does not exist"]
     pub fn destroy_entity(&mut self, entity: Entity) -> bool {
+        self.destroy_in_tree(entity, None)
+    }
+
+    fn destroy_in_tree(&mut self, entity: Entity, teardown_root: Option<Entity>) -> bool {
         if !self.contains(entity) {
             return false;
         }
@@ -191,7 +200,7 @@ impl EcsDom {
         self.retire_root_projection(entity);
         self.invalidate_projection_source(entity);
         self.update_iframe_connections(entity, false);
-        self.detach(entity, None);
+        self.detach_from_tree(entity, None, teardown_root);
         if let Some(parent) = parent {
             self.slot_children_changed(parent, entity);
         }
