@@ -365,6 +365,12 @@ pub(crate) struct VmInner {
     /// so it adds no production field.
     #[cfg(test)]
     pub(crate) force_gc_before_next_alloc: bool,
+    /// Test mode: collect before every object allocation, never use an object
+    /// id again, and panic where the object table has no object at an id that
+    /// was expected to have one. Tests should give the same result whenever
+    /// the collector runs.
+    #[cfg(test)]
+    pub(crate) gc_every_allocation: bool,
     /// `globalThis.HTMLElement` constructable function `ObjectId`. Populated
     /// by `register_html_element_constructor` (D-17b §4.1) at globals init,
     /// `None` until registered. Read by `native_html_element_ctor`

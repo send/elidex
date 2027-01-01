@@ -1492,6 +1492,8 @@ impl VmInner {
 
         let weak = trace_work_list(
             roots.objects,
+            #[cfg(test)]
+            self.gc_every_allocation,
             roots.upvalues,
             &self.private_elements,
             #[cfg(feature = "engine")]

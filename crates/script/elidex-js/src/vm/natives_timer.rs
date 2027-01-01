@@ -517,7 +517,11 @@ impl VmInner {
     /// this returns; the callee's `this` is `globalThis`
     /// per HTML §8.7 timer initialization steps, steps 2 and 10.7. The caller clones the arguments
     /// so the original vector stays in the GC-rooted slot during JS.
-    fn fire_current_timer(&mut self, callback: ObjectId, args: &[JsValue]) -> Result<(), VmError> {
+    pub(super) fn fire_current_timer(
+        &mut self,
+        callback: ObjectId,
+        args: &[JsValue],
+    ) -> Result<(), VmError> {
         // Sanity: if the callback object was GC'd (shouldn't happen —
         // `current_timer` keeps it marked), bail quietly.
         let still_callable = self

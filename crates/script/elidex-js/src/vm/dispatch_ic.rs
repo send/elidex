@@ -256,14 +256,24 @@ impl VmInner {
     /// The value of the cached property, if every guard holds and it is an own
     /// writable data property of the global object.
     #[inline]
-    fn ic_global_data(&mut self, func_id: FuncId, ic_idx: usize) -> Option<&mut JsValue> {
+    pub(super) fn ic_global_data(
+        &mut self,
+        func_id: FuncId,
+        ic_idx: usize,
+    ) -> Option<&mut JsValue> {
         let global = self.global_object;
         let (ic, _) = self.ic_guard(func_id, ic_idx, global)?;
         let ICHolder::Own = ic.holder else {
             return None;
         };
         let position = ic.slot;
-        let object = live_place(self.objects[global.0 as usize].as_mut())?;
+        let object = live_place(
+            self.objects[global.0 as usize].as_mut(),
+            #[cfg(test)]
+            self.gc_every_allocation,
+            #[cfg(test)]
+            global,
+        )?;
         object.storage.writable_data_at(position, &self.shapes)
     }
 
@@ -290,7 +300,7 @@ impl VmInner {
     /// The cache and the storage its position is in, if every guard holds. The
     /// guards say where the property is, not what it is now.
     #[inline]
-    fn ic_guard(
+    pub(super) fn ic_guard(
         &self,
         func_id: FuncId,
         ic_idx: usize,
@@ -424,7 +434,13 @@ impl VmInner {
         let JsValue::Object(id) = self.peek()? else {
             return Err(VmError::internal("expected packed arguments"));
         };
-        let object = live_place(self.objects.get(id.0 as usize).and_then(Option::as_ref));
+        let object = live_place(
+            self.objects.get(id.0 as usize).and_then(Option::as_ref),
+            #[cfg(test)]
+            self.gc_every_allocation,
+            #[cfg(test)]
+            id,
+        );
         let Some(elements) = object.and_then(|object| object.kind.packed_arguments()) else {
             return Err(VmError::internal("expected argument array"));
         };
