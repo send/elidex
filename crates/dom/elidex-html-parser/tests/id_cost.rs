@@ -6,12 +6,11 @@ use std::fmt::Write;
 use std::hint::black_box;
 use std::time::Instant;
 
-fn median(mut sample: impl FnMut() -> u128) -> u128 {
+fn samples(mut sample: impl FnMut() -> u128) -> [u128; 11] {
     sample();
     let mut times = [0; 11];
     times.fill_with(&mut sample);
-    times.sort_unstable();
-    times[times.len() / 2]
+    times
 }
 
 fn timed<T>(run: impl FnOnce() -> T) -> (u128, T) {
@@ -53,7 +52,7 @@ fn measure(kind: &str, ids: &[Option<String>]) {
     }
     html.push_str("</body></html>");
     for strict in [true, false] {
-        let ns = median(|| {
+        let ns = samples(|| {
             let (elapsed, parsed) = timed(|| {
                 if strict {
                     parse_strict(ParseDocumentOptions::PAGE, html.as_str()).unwrap()
@@ -64,10 +63,10 @@ fn measure(kind: &str, ids: &[Option<String>]) {
             assert!(parsed.dom.contains(parsed.document));
             elapsed
         });
-        println!("{kind} {n} parse strict={strict} {ns} ns");
+        println!("{kind} {n} parse strict={strict} {ns:?} ns");
     }
     for deep in [false, true] {
-        let ns = median(|| {
+        let ns = samples(|| {
             let (mut dom, _, root) = tree(ids, deep);
             let mut pairs = Vec::new();
             let (elapsed, copy) =
@@ -76,9 +75,9 @@ fn measure(kind: &str, ids: &[Option<String>]) {
             assert_eq!(pairs.len(), n + 1);
             elapsed
         });
-        println!("{kind} {n} clone deep={deep} {ns} ns");
+        println!("{kind} {n} clone deep={deep} {ns:?} ns");
     }
-    let moved = median(|| {
+    let moved = samples(|| {
         let (mut dom, _, root) = tree(ids, false);
         let dest = dom.create_document_fragment_ownerless_fixture();
         let (elapsed, ok) = timed(|| dom.append_child(dest, root));
@@ -86,17 +85,17 @@ fn measure(kind: &str, ids: &[Option<String>]) {
         assert_eq!(dom.get_parent(root), Some(dest));
         elapsed
     });
-    let removed = median(|| {
+    let removed = samples(|| {
         let (mut dom, _, root) = tree(ids, false);
         let (elapsed, ok) = timed(|| dom.despawn_subtree(root));
         assert!(ok);
         assert!(!dom.contains(root));
         elapsed
     });
-    println!("{kind} {n} move {moved} ns destroy {removed} ns");
+    println!("{kind} {n} move {moved:?} ns destroy {removed:?} ns");
     let (dom, doc, _) = tree(ids, false);
     let key = ids[n - 1].as_deref().unwrap_or("missing");
-    let read = median(|| {
+    let read = samples(|| {
         timed(|| {
             for _ in 0..100 {
                 black_box(dom.find_by_id(doc, black_box(key)));
@@ -105,7 +104,7 @@ fn measure(kind: &str, ids: &[Option<String>]) {
         .0
     });
     assert_eq!(dom.find_by_id(doc, key).is_some(), ids[n - 1].is_some());
-    println!("{kind} {n} lookup x100 {read} ns");
+    println!("{kind} {n} lookup x100 {read:?} ns");
 }
 
 #[test]
@@ -118,5 +117,40 @@ fn id_cost() {
             &(0..n).map(|i| Some(format!("k{i}"))).collect::<Vec<_>>(),
         );
         measure("duplicate", &vec![Some("same".to_owned()); n]);
+    }
+}
+
+#[test]
+fn lookup_immediately_after_parsing() {
+    let html = r#"<!doctype html><html><head><title>x</title></head><body><div><i id="a"></i></div><b id="a"></b><p id="b"></p></body></html>"#;
+    for parsed in [
+        parse_strict(ParseDocumentOptions::PAGE, html).unwrap(),
+        parse_html(ParseDocumentOptions::PAGE, html),
+    ] {
+        let dom = &parsed.dom;
+        let mut nodes = Vec::new();
+        let mut cursor = dom.get_first_child(parsed.document);
+        let mut pending = Vec::new();
+        while let Some(node) = cursor {
+            nodes.push(node);
+            pending.extend(dom.get_next_sibling(node));
+            cursor = dom.get_first_child(node).or_else(|| pending.pop());
+        }
+        for (key, count) in [("a", 2), ("b", 1), ("missing", 0)] {
+            let matches: Vec<_> = nodes
+                .iter()
+                .copied()
+                .filter(|&node| {
+                    dom.get_attribute(node, "id")
+                        .as_ref()
+                        .is_some_and(|value| value == key)
+                })
+                .collect();
+            assert_eq!(matches.len(), count);
+            assert_eq!(
+                dom.find_by_id(parsed.document, key),
+                matches.first().copied()
+            );
+        }
     }
 }
