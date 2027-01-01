@@ -73,6 +73,30 @@ fn a_control_has_its_value_before_it_is_placed() {
     ]);
 }
 
+/// A tree that left the contents is in no document. Its radio buttons are one group, also
+/// the one that no insertion placed and the one that a script made.
+#[test]
+fn a_radio_button_group_in_a_tree_that_left_the_contents() {
+    let markup = "<div><input class=x type=radio name=g checked></div>";
+    let leave = "const d = c.firstChild, k = document.createElement('input');
+         k.type = 'radio'; k.name = 'g'; d.appendChild(k); d.remove();";
+    let both = "return i.checked + ',' + k.checked;";
+    for (script, expected) in [
+        (format!("{leave} {both}"), "true,false"),
+        (format!("{leave} k.checked = true; {both}"), "false,true"),
+        (
+            format!("{leave} k.checked = true; on.appendChild(d); {both}"),
+            "false,true",
+        ),
+        (
+            format!("{leave} k.required = true; return k.validity.valueMissing;"),
+            "false",
+        ),
+    ] {
+        assert_eq!(run(markup, &script), expected, "{script}");
+    }
+}
+
 #[test]
 fn an_insertion_keeps_what_a_control_holds() {
     check(&[
