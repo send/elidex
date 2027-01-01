@@ -192,8 +192,7 @@ merge の後、PM に 1 通で送る:
 - lane が書く slot の文案には `**Re-eval-date**: YYYY-MM-DD` を付ける (PM 489)。overdue scan の読み方は `$PMD/tools/overdue_scan.py` の docstring が正
 - 件数は計測の出力として、コマンド・head・件数の 3 つで書き、固定の数字で書かない。母集団は性質で定義し、件数は「その head での測定値」とする (PM 659/662)
 
-report を送ったら、着地した branch の worktree (hook が消さなかった時) と、その PR の比較用の worktree を消す。基準と手順は
-`/pm` §5 の 6 が正 (Codex driver の分は PM が消す)。
+report を送ったら、`/pm` §5 の 6 (本文は `pm/merge.md`) に従って自分の worktree を片付ける (Codex driver の分は PM)。
 
 台帳・MEMORY Active state は書かない (PM が pmo に渡す)。自分の lane SSoT だけを更新する。
 
