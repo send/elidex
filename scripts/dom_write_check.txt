@@ -1,0 +1,28 @@
+crates/api/elidex-api-canvas/src/offscreen.rs transfer_refuses_despawned_canvas_with_no_such_entity .despawn(
+crates/css/elidex-style/src/generated_content.rs a_new_generated_text_is_a_changed_style_output &mutAttributes
+crates/css/elidex-style/src/generated_content.rs a_new_or_removed_marker_is_a_changed_style_output &mutAttributes
+crates/css/elidex-style/src/tests/substitution.rs inline_and_shadow_share_registered_grammar_after_substitution &mutAttributes
+crates/css/elidex-style/src/tests/substitution.rs inline_and_stylesheet_members_compare_at_their_original_priority &mutAttributes
+crates/css/elidex-style/src/tests/substitution.rs inline_eof_repairs_only_the_computed_join &mutAttributes
+crates/css/elidex-style/src/tests/substitution.rs updating_a_parent_recomputes_descendants &mutAttributes
+crates/dom/elidex-dom-api/src/dialog_tests.rs dialog &mutAttributes
+crates/dom/elidex-dom-api/src/element/tests_attrs.rs dataset_delete &mutAttributes
+crates/dom/elidex-dom-api/src/element/tests_attrs.rs dataset_delete_rev_version &mutAttributes
+crates/dom/elidex-dom-api/src/element/tests_attrs.rs dataset_keys &mutAttributes
+crates/dom/elidex-dom-api/src/element/tests_attrs.rs dataset_keys_excludes_uppercase_remainder &mutAttributes
+crates/dom/elidex-dom-api/src/element/tests_attrs.rs seed_hydrated_style &mutAttributes
+crates/dom/elidex-dom-api/src/element/tests_attrs.rs toggle_attribute_force_false &mutAttributes
+crates/dom/elidex-dom-api/src/element/tests_attrs.rs toggle_attribute_removes_when_present &mutAttributes
+crates/dom/elidex-dom-api/src/element/tests_tree.rs has_attributes_without_an_attribute_component .remove_one::<Attributes
+crates/dom/elidex-dom-api/src/element/tests_tree.rs remove_attribute &mutAttributes
+crates/dom/elidex-dom-api/src/element/tests_tree.rs remove_attribute_case_insensitive &mutAttributes
+crates/dom/elidex-dom-api/src/node_methods/tests/clone.rs clone_node_destroyed_source_yields_not_found_error .despawn(
+crates/dom/elidex-dom-api/src/range/tests_contents.rs missing_destination_relation_rejects_before_source_removal .spawn Attributes
+crates/dom/elidex-dom-api/src/shadow.rs attach_shadow &mutShadowRoot
+crates/script/elidex-js/src/vm/host/shadow_root_proto.rs <module> ShadowRootasEcsShadowRoot
+crates/script/elidex-js/src/vm/tests/tests_dom_collection.rs get_elements_by_name_filters_non_element_nodes .insert_one bogus_attrs
+crates/script/elidex-js/src/vm/tests/tests_element_subtree_collection.rs element_get_elements_by_class_name_skips_non_element_with_attributes .insert_one bogus_attrs
+crates/script/elidex-js/src/vm/tests/tests_selection_preconditions.rs failed_registered_setter_does_not_schedule_selectionchange .despawn(
+crates/script/elidex-script-session/src/mutation/tests.rs apply_set_attribute_records_old_value &mutAttributes
+crates/script/elidex-script-session/src/mutation/tests.rs apply_style_attribute_invalidates_inline_style_cache &mutAttributes
+crates/shell/elidex-shell/src/content/iframe/lifecycle/tests.rs lazy_to_eager_flip_loads_immediately_on_rescan_without_scroll &mutelidex_ecs::Attributes
