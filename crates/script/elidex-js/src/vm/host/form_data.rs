@@ -32,9 +32,8 @@
 //!
 //! - The XHR §4 constructor accepts an optional HTMLFormElement and an
 //!   optional nullable submitter. With no form it creates an empty list.
-//!   For a form it takes the entries of [`elidex_form::collect_entry_list`].
-//!   Spec defect: the constructor omits the `formdata` event required by
-//!   HTML §4.10.22.4 step 7. `#11-formdata-constructor-formdata-event`
+//!   For a form it takes the entry list of [`elidex_form::construct_entry_list`],
+//!   which fires `formdata`.
 //! - `.append(name, value, filename?)` /
 //!   `.delete(name)` / `.get(name)` / `.getAll(name)` /
 //!   `.has(name)` / `.set(name, value, filename?)`.
@@ -69,7 +68,7 @@ pub(crate) enum FormDataValue {
 
 /// One row in [`super::super::VmInner::form_data_states`].
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct FormDataEntry {
+pub struct FormDataEntry {
     pub(crate) name: StringId,
     pub(crate) value: FormDataValue,
 }
@@ -171,8 +170,7 @@ impl VmInner {
 
 const CONSTRUCTOR: &str = "Failed to construct 'FormData'";
 
-/// `new FormData(form, submitter)` (XHR §4). The entry list is that of HTML
-/// §4.10.22.4, without its `formdata` event (step 7).
+/// `new FormData(form, submitter)` (XHR §4). The entry list is that of HTML §4.10.22.4.
 fn native_form_data_constructor(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
@@ -212,13 +210,19 @@ fn native_form_data_constructor(
     if let (Some(form), Some(submitter)) = (form, submitter) {
         check_submitter(ctx, form, submitter, CONSTRUCTOR)?;
     }
+    let entries = match form {
+        // Steps 1.2 to 1.4. The object of the `formdata` event is another one, with
+        // another list.
+        Some(form) => construct_entry_list(ctx, form, submitter)?.ok_or_else(|| {
+            VmError::dom_exception(
+                ctx.vm.well_known.dom_exc_invalid_state_error,
+                format!("{CONSTRUCTOR}: The form is constructing its entry list."),
+            )
+        })?,
+        None => Vec::new(),
+    };
     ctx.vm.get_object_mut(id).kind = ObjectKind::FormData;
-    match form {
-        Some(form) => populate_form_data_from_form(ctx, id, form, submitter),
-        None => {
-            ctx.vm.form_data_states.insert(id, Vec::new());
-        }
-    }
+    ctx.vm.form_data_states.insert(id, entries);
     Ok(JsValue::Object(id))
 }
 
@@ -249,25 +253,55 @@ pub(super) fn check_submitter(
     })
 }
 
-/// Give the `FormData` instance at `id` the entry list of `form_entity` and
-/// `submitter` (HTML §4.10.22.4 steps 3–5). A file of the list becomes a `File`.
-///
-/// Shared by [`native_form_data_constructor`] and by `form.requestSubmit()`.
-fn populate_form_data_from_form(
+/// *Constructing the entry list* (HTML §4.10.22.4) of `form` and `submitter`. `None` if the
+/// form is constructing its entry list.
+pub(super) fn construct_entry_list(
     ctx: &mut NativeContext<'_>,
-    id: ObjectId,
-    form_entity: elidex_ecs::Entity,
+    form: elidex_ecs::Entity,
     submitter: Option<elidex_ecs::Entity>,
-) {
-    let raw_entries = elidex_form::collect_entry_list(
-        ctx.host().dom(),
-        form_entity,
-        submitter,
-        DocumentEncoding::default(),
-    );
+) -> Result<Option<Vec<FormDataEntry>>, VmError> {
+    elidex_form::construct_entry_list(ctx, form, submitter, DocumentEncoding::default())
+}
+
+impl elidex_form::FormEventSink for NativeContext<'_> {
+    type EntryList = Vec<FormDataEntry>;
+    type Error = VmError;
+
+    fn dom(&mut self) -> &mut elidex_ecs::EcsDom {
+        self.host().dom()
+    }
+
+    fn fire_formdata(
+        &mut self,
+        form: elidex_ecs::Entity,
+        entries: Vec<elidex_form::FormDataEntry>,
+    ) -> Result<Self::EntryList, VmError> {
+        let id = alloc_form_data(self, entries);
+        // The event holds the object during the walk.
+        super::event_target_dispatch::dispatch_formdata_event(self, form, id)?;
+        // No collection runs inside a native call, so the files of the copy live until
+        // the caller stores it.
+        let list = self.vm.form_data_states.get(&id);
+        Ok(list.cloned().unwrap_or_default())
+    }
+
+    fn fire_reset(&mut self, form: elidex_ecs::Entity) -> Result<bool, VmError> {
+        let reset = self.vm.well_known.reset_event;
+        let canceled = super::event_target_dispatch::dispatch_simple_event(
+            self, form, reset, /*bubbles=*/ true, /*cancelable=*/ true,
+        )?;
+        Ok(!canceled)
+    }
+}
+
+/// A new `FormData` object of `entries`. A file of the list becomes a `File`.
+fn alloc_form_data(
+    ctx: &mut NativeContext<'_>,
+    entries: Vec<elidex_form::FormDataEntry>,
+) -> ObjectId {
     // No collection runs inside a native call, so each new `File` lives until the
     // list below holds it.
-    let entries: Vec<FormDataEntry> = raw_entries
+    let entries: Vec<FormDataEntry> = entries
         .into_iter()
         .map(|entry| {
             let value = match entry.value {
@@ -296,16 +330,6 @@ fn populate_form_data_from_form(
             }
         })
         .collect();
-    ctx.vm.form_data_states.insert(id, entries);
-}
-
-/// A new `FormData` with the entry list of `form_entity` and `submitter`: the one
-/// that `form.requestSubmit()` gives its `formdata` event.
-pub(super) fn build_form_data_from_form(
-    ctx: &mut NativeContext<'_>,
-    form_entity: elidex_ecs::Entity,
-    submitter: Option<elidex_ecs::Entity>,
-) -> ObjectId {
     let proto = ctx.vm.form_data_prototype;
     let id = ctx.vm.alloc_object(Object {
         kind: ObjectKind::FormData,
@@ -313,7 +337,7 @@ pub(super) fn build_form_data_from_form(
         prototype: proto,
         extensible: true,
     });
-    populate_form_data_from_form(ctx, id, form_entity, submitter);
+    ctx.vm.form_data_states.insert(id, entries);
     id
 }
 

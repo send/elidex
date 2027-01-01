@@ -2,7 +2,7 @@
 
 use elidex_script_session::NavigationType;
 
-use super::test_support::{app_at, base, current_index, cursor_over_content, serve_page};
+use super::test_support::{app_at, base, current_index, cursor_over_content, eval, serve_page};
 use super::App;
 use crate::chrome::ChromeAction;
 use crate::content::page_scroll_tests::{offset, PAGE, SCROLLS_TO_30};
@@ -10,12 +10,6 @@ use crate::PipelineResult;
 
 fn pipeline(app: &mut App) -> &mut PipelineResult {
     &mut app.interactive.as_mut().unwrap().pipeline
-}
-
-/// Run `script` with the document bound, which `test_support::eval` does not do.
-fn eval(app: &mut App, script: &str) {
-    let result = pipeline(app).eval_script(script);
-    assert!(result.outcome.is_ok(), "{script}: {:?}", result.error);
 }
 
 /// [`PAGE`], scrolled to 50px by script.

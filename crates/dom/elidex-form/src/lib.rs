@@ -18,6 +18,7 @@ mod clone;
 mod entry_list;
 mod fieldset;
 pub mod focus_snapshot;
+mod form_flags;
 mod implicit_submission;
 mod inert_document;
 mod init;
@@ -46,9 +47,10 @@ pub use elidex_form_core::{
     is_checked, is_constraint_validation_candidate, is_effectively_disabled, is_fieldset_disabled,
     is_image_button, is_indeterminate, is_resettable, is_submit_button, parse_nonnegative_integer,
     parse_positive_with_fallback, reflected_nonnegative, resolve_form_owner, resolve_input_list,
-    sanitize_for_type_change, select_all, validate_control, AwaitsPlacement, BoxTree,
-    FormControlKind, FormControlState, KeyAction, SelectionDirection, SetRangeTextError, StepError,
-    ValidityState, ValueMode, ValueSetAction, MAX_PATTERN_LENGTH,
+    sanitize_for_type_change, select_all, set_custom_validity, validate_control,
+    validation_message, validity, AwaitsPlacement, BoxTree, FormControlKind, FormControlState,
+    KeyAction, SelectionDirection, SetRangeTextError, StepError, ValidityState, ValueMode,
+    ValueSetAction, MAX_PATTERN_LENGTH,
 };
 
 pub use elidex_form_core::{
@@ -65,6 +67,9 @@ pub use elidex_form_core::{
 pub use entry_list::{collect_entry_list, with_crlf_newlines, EntryValue, FormDataEntry};
 pub use fieldset::propagate_fieldset_disabled;
 pub use focus_snapshot::{record_focus_snapshot, take_change_on_blur, FocusValueSnapshot};
+pub use form_flags::{
+    construct_entry_list, during_submission_events, form_reset_method, FormEventSink,
+};
 pub use implicit_submission::{implicit_submission, ImplicitSubmission};
 pub use inert_document::parse_into_inert_document;
 pub use init::{create_form_control_state, init_form_controls};

@@ -22,6 +22,8 @@ use elidex_ecs::{Attributes, EcsDom, Entity};
 use elidex_plugin::{EventPayload, EventPhase, LayoutBox, Rect};
 use elidex_script_session::event_dispatch::DispatchEvent;
 use elidex_script_session::{EventListeners, SessionCore};
+#[cfg(test)]
+use elidex_script_session::{NavigationRequest, WindowOpenIntent};
 
 use super::host_data::HostData;
 use super::value::JsValue;
@@ -161,6 +163,65 @@ pub(crate) fn with_bound_vm(
     let mut guard = BoundVm(vm);
     body(&mut guard.0);
     // `guard` drops here (or on unwind), unbinding before `dom` / `session`.
+}
+
+/// Run `body` in a VM whose bound document is at `url` and completely loaded.
+#[cfg(test)]
+pub(crate) fn with_loaded_document_at<R>(url: &str, body: impl FnOnce(&mut Vm) -> R) -> R {
+    let mut result = None;
+    with_bound_vm(
+        |vm, session, dom, doc| {
+            dom.finish_loading_fixture(doc);
+            #[allow(unsafe_code)]
+            // SAFETY: `with_bound_vm` keeps `session` / `dom` live until its guard
+            // unbinds, and nothing touches them through a Rust reference meanwhile.
+            unsafe {
+                bind_vm(vm, session, dom, doc);
+            }
+        },
+        |vm| {
+            vm.inner
+                .navigation
+                .set_current_url(Some(url::Url::parse(url).unwrap()));
+            result = Some(body(vm));
+        },
+    );
+    result.expect("`with_bound_vm` runs the body")
+}
+
+/// What the scripts of the bound document asked of the owner of its navigable.
+#[cfg(test)]
+#[derive(Debug)]
+pub(crate) struct TakenRequests {
+    pub(crate) navigation: Option<NavigationRequest>,
+    /// Popups and named opens, in call order.
+    pub(crate) opens: Vec<WindowOpenIntent>,
+}
+
+#[cfg(test)]
+impl TakenRequests {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.navigation.is_none() && self.opens.is_empty()
+    }
+}
+
+/// Take every request of the bound document, as the owner of its navigable does.
+#[cfg(test)]
+pub(crate) fn take_requests(vm: &mut Vm) -> TakenRequests {
+    let host = vm.host_data().expect("a bound VM");
+    let document = host.document();
+    TakenRequests {
+        navigation: elidex_script_session::take_script_request(host.dom(), document),
+        opens: elidex_script_session::take_window_opens(host.dom(), document),
+    }
+}
+
+/// Take the navigation that script requested, and check that it opened nothing.
+#[cfg(test)]
+pub(crate) fn take_navigation(vm: &mut Vm) -> Option<NavigationRequest> {
+    let requests = take_requests(vm);
+    assert!(requests.opens.is_empty(), "{:?}", requests.opens);
+    requests.navigation
 }
 
 /// Run `body` against a fresh VM bound to a [`setup_page`] page.

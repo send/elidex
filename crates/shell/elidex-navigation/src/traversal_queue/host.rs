@@ -205,16 +205,16 @@ pub trait DrainHost {
     /// (the coordinator ships once at end); it must NOT peek/commit the cursor.
     fn handle_history_action(&mut self, action: &HistoryAction);
 
-    /// **Phase 1c** — drain the last-wins own-context navigation slot
-    /// (`pending_navigation`, §7.4.2). Returns `true` iff a navigation applied
+    /// **Phase 1c** — drain the last-wins own-context navigation that script
+    /// asked for (§7.4.2). Returns `true` iff a navigation applied
     /// (replaced the pipeline **and** shipped its own frame).
     ///
     /// **`suppress` is drain-and-DISCARD, not skip (plan §1 A / F1).** When a
     /// same-turn (or cross-turn still-queued) in-range traversal is pending, the
-    /// coordinator passes `suppress = true`: the impl MUST still drain the VM
-    /// `pending_navigation` slot (its only drain) but **drop** the request
+    /// coordinator passes `suppress = true`: the impl MUST still take the
+    /// script navigation (its only drain) but **drop** the request
     /// without applying, returning `false`. Skipping the drain would strand the
-    /// slot so the suppressed `location.*` fires **a turn late** (a spurious
+    /// request so the suppressed `location.*` fires **a turn late** (a spurious
     /// deferred nav).
     ///
     /// **Spec basis — this is a deliberate DIVERGENCE, NOT an application of

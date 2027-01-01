@@ -25,8 +25,8 @@ use elidex_navigation::{DrainCoordinator, DrainHost};
 use elidex_script_session::HostDriver;
 
 use super::test_support::{
-    base, build_test_content_state_with_url, count_pictures, drain_browser,
-    seed_same_document_pair, take_send_calls,
+    base, build_test_content_state_with_url, count_pictures, drain_browser, eval, eval_request,
+    finish_loading, seed_same_document_pair, take_send_calls,
 };
 use crate::ipc::{BrowserToContent, ContentToBrowser};
 
@@ -50,11 +50,10 @@ fn click_at(x: f32, y: f32) -> crate::ipc::MouseClickEvent {
 fn phase_sep_pushstate_then_back_orders_across_task_boundary() {
     let (mut state, browser) = build_test_content_state_with_url("<p>doc</p>", base());
     state.nav_controller.push(base()); // index 0, base (a prior entry to go back to)
-    let _ = state
-        .pipeline
-        .runtime
-        .vm()
-        .eval("history.pushState(null, '', '/a'); history.back();");
+    eval(
+        &mut state.pipeline,
+        "history.pushState(null, '', '/a'); history.back();",
+    );
     drain_browser(&browser);
 
     // Phase 1: the pushState /a committed (in-task); the back() is QUEUED, not applied.
@@ -126,7 +125,7 @@ fn nav_vs_traversal_supersede_lands_on_back_target() {
     ] {
         let (mut state, browser) = build_test_content_state_with_url("<p>doc</p>", base());
         seed_same_document_pair(&mut state); // [base, /a], cursor on /a
-        let _ = state.pipeline.runtime.vm().eval(script);
+        eval_request(&mut state.pipeline, script);
         drain_browser(&browser);
 
         let _ = DrainCoordinator::drain_synchronous_phase(&mut state);
@@ -164,12 +163,12 @@ fn nav_vs_traversal_supersede_lands_on_back_target() {
 #[test]
 fn noop_traversal_peek_classify_does_not_defer_trailing_intents() {
     let (mut state, browser) = build_test_content_state_with_url("<p>doc</p>", base());
+    finish_loading(&mut state.pipeline);
     state.nav_controller.push(base()); // index 0 (go(999) is out of range)
-    let _ = state
-        .pipeline
-        .runtime
-        .vm()
-        .eval("history.go(999); history.pushState(null, '', '/x'); location.assign('/y');");
+    eval_request(
+        &mut state.pipeline,
+        "history.go(999); history.pushState(null, '', '/x'); location.assign('/y');",
+    );
     drain_browser(&browser);
 
     let outcome = DrainCoordinator::drain_synchronous_phase(&mut state);
@@ -215,7 +214,7 @@ fn cross_turn_pending_traversal_suppresses_turn2_default_and_nav() {
     seed_same_document_pair(&mut state); // [base, /a], cursor on /a
 
     // Turn 1: back() enqueued, Phase 2 NOT pumped (the traversal stays queued).
-    let _ = state.pipeline.runtime.vm().eval("history.back();");
+    eval(&mut state.pipeline, "history.back();");
     let _ = DrainCoordinator::drain_synchronous_phase(&mut state);
     assert!(
         state.traversal_queue().has_pending_traversal(),
@@ -227,7 +226,7 @@ fn cross_turn_pending_traversal_suppresses_turn2_default_and_nav() {
     // is still queued. Phase 1c drains-and-discards /c; the suppression predicate
     // (own_context_action || has_pending_traversal) is TRUE → the <a href> default
     // is suppressed.
-    let _ = state.pipeline.runtime.vm().eval("location.assign('/c');");
+    eval_request(&mut state.pipeline, "location.assign('/c');");
     let outcome = DrainCoordinator::drain_synchronous_phase(&mut state);
     // The production single-home predicate (`suppress_default` = own-context effect
     // OR a pending traversal) reads TRUE across the turn boundary (E1).
@@ -255,7 +254,7 @@ fn cross_turn_pending_traversal_suppresses_turn2_default_and_nav() {
 fn content_apply_traversal_does_not_re_enqueue() {
     let (mut state, browser) = build_test_content_state_with_url("<p>doc</p>", base());
     seed_same_document_pair(&mut state);
-    let _ = state.pipeline.runtime.vm().eval("history.back();");
+    eval(&mut state.pipeline, "history.back();");
     drain_browser(&browser);
 
     let _ = DrainCoordinator::drain_synchronous_phase(&mut state);
@@ -282,11 +281,7 @@ fn content_apply_traversal_does_not_re_enqueue() {
 fn back_then_forward_applies_both_and_nets_to_last_entry() {
     let (mut state, browser) = build_test_content_state_with_url("<p>doc</p>", base());
     seed_same_document_pair(&mut state); // [base, /a], cursor on /a
-    let _ = state
-        .pipeline
-        .runtime
-        .vm()
-        .eval("history.back(); history.forward();");
+    eval(&mut state.pipeline, "history.back(); history.forward();");
     drain_browser(&browser);
 
     // Phase 1 enqueues BOTH — the forward() is not dropped by peeking the unmoved
@@ -333,11 +328,7 @@ fn back_then_forward_applies_both_and_nets_to_last_entry() {
 fn stacked_back_back_second_traversal_is_a_noop() {
     let (mut state, browser) = build_test_content_state_with_url("<p>doc</p>", base());
     seed_same_document_pair(&mut state); // [base, /a], cursor on /a
-    let _ = state
-        .pipeline
-        .runtime
-        .vm()
-        .eval("history.back(); history.back();");
+    eval(&mut state.pipeline, "history.back(); history.back();");
     drain_browser(&browser);
 
     // Phase 1: both backs peek the unmoved cursor (index 1 → index 0) and enqueue.
@@ -508,7 +499,7 @@ fn pump_drains_popstate_staged_pushstate_this_turn() {
     );
     seed_same_document_pair(&mut state); // [base, /a], cursor on /a → back() same-document
                                          // Queue a same-document back() (Phase 1); it applies at the TOP of the pump turn.
-    let _ = state.pipeline.runtime.vm().eval("history.back();");
+    eval(&mut state.pipeline, "history.back();");
     let _ = DrainCoordinator::drain_synchronous_phase(&mut state);
     assert!(
         state.traversal_queue().has_pending_traversal(),
@@ -569,7 +560,7 @@ fn pump_enqueues_popstate_staged_traversal_for_next_turn_not_same_turn() {
         .nav_controller
         .push_same_document(url::Url::parse("https://example.com/b").unwrap()); // 2
                                                                                 // Queue the first back() (from /b, in-range → applies at the top of turn 1).
-    let _ = state.pipeline.runtime.vm().eval("history.back();");
+    eval(&mut state.pipeline, "history.back();");
     let _ = DrainCoordinator::drain_synchronous_phase(&mut state);
     drain_browser(&browser);
 
@@ -632,11 +623,10 @@ fn deferred_syncupdate_canceled_behind_same_document_traversal() {
         url::Url::parse("https://example.com/a").unwrap(),
     );
     seed_same_document_pair(&mut state); // [base, /a], cursor on /a; call-time URL = /a
-    let _ = state
-        .pipeline
-        .runtime
-        .vm()
-        .eval("history.back(); history.replaceState(null, '', '/x');");
+    eval(
+        &mut state.pipeline,
+        "history.back(); history.replaceState(null, '', '/x');",
+    );
     drain_browser(&browser);
 
     // Phase 1: back() enqueued (barrier); the replace('/x') defers behind it (I2).

@@ -49,8 +49,25 @@ pub fn validate_parent_kind(kind: Option<NodeKind>) -> Result<NodeKind, DomApiEr
     }
 }
 
-/// DOM §4.2.3 pre-remove step 1. The ECS removal operation reports
-/// the relationship with its result. An Attr never has a tree parent.
+/// DOM §4.8. The internal host edge is not a node-tree parent edge.
+fn tree_parent(dom: &EcsDom, child: Entity) -> Option<Entity> {
+    if dom.is_shadow_root(child) {
+        None
+    } else {
+        dom.get_parent(child)
+    }
+}
+
+/// DOM §4.2.3 pre-remove step 1, before the storage operation.
+pub(crate) fn ensure_pre_remove_validity(
+    parent: Entity,
+    child: Entity,
+    dom: &EcsDom,
+) -> Result<(), DomApiError> {
+    validate_pre_remove(tree_parent(dom, child) == Some(parent))
+}
+
+/// Shared with the VM's Attr receiver, which can never have children.
 pub fn validate_pre_remove(is_child: bool) -> Result<(), DomApiError> {
     if is_child {
         Ok(())
@@ -252,7 +269,7 @@ fn ensure_validity(
 
     // Step 3: child must be a child of parent.
     if let Some(ref_child) = child {
-        if dom.get_parent(ref_child) != Some(parent) {
+        if tree_parent(dom, ref_child) != Some(parent) {
             return Err(not_found_error("reference child is not a child of parent"));
         }
     }

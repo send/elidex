@@ -5,8 +5,8 @@
 //! **marshal-only**: they WebIDL-convert their JsValue arguments, run the
 //! engine-independent gate (the `elidex_plugin::sandbox` predicates via
 //! `HostData`, and `elidex_script_session::resolve_window_open` for the
-//! target dispatch), and either enqueue on the `NavigationState`
-//! back-channels or return the spec's step-1 constant.  No algorithm bodies
+//! target dispatch), and either append a request to the Document's
+//! `OutboundRequests` or return the spec's step-1 constant.  No algorithm bodies
 //! live here (Layering mandate) — the decision logic is in the two
 //! engine-independent crates; this module only coerces at the JsValue
 //! boundary and routes.  Split out of `window.rs` at S5-4c landing
@@ -20,7 +20,7 @@
 use std::time::Instant;
 
 use elidex_script_session::{
-    resolve_window_open, NamedFrameNavigation, NavigationType, OpenTabRequest,
+    resolve_window_open, NamedFrameNavigation, NavigationType, OpenTabRequest, OutboundRequest,
     WindowOpenDisposition, WindowOpenIntent,
 };
 
@@ -158,8 +158,8 @@ pub(super) fn native_window_prompt(
 /// optional arguments, resolve `url` at the JsValue boundary (parse failure
 /// → `"SyntaxError"` DOMException, step 4.2 — boundary marshalling, thrown
 /// BEFORE dispatch), route the target through the engine-independent
-/// [`elidex_script_session::resolve_window_open`], and enqueue on the
-/// matching `NavigationState` back-channel.
+/// [`elidex_script_session::resolve_window_open`], and append the matching
+/// request to the Document's `OutboundRequests`.
 ///
 /// Returns `null` on every non-throw path: the WindowProxy return (steps
 /// 17-18) needs the auxiliary browsing-context model (S5-8), and a
@@ -242,9 +242,7 @@ pub(super) fn native_window_open(
         // `location.assign` (push, not replace).
         WindowOpenDisposition::SelfNavigate | WindowOpenDisposition::TopNavigate => {
             if let Some(record) = url_record {
-                ctx.vm
-                    .navigation
-                    .enqueue_navigation(&record, NavigationType::Push);
+                ctx.vm.request_navigation(&record, NavigationType::Push);
             }
         }
         // A named target rides the shared ordered queue with the call-time
@@ -254,13 +252,12 @@ pub(super) fn native_window_open(
         // payload as `Option`, because the existing-vs-new navigable choice
         // (step 16.1 no-op vs step 15.3 about:blank) is the shell's to make.
         WindowOpenDisposition::Named { aux_nav_allowed } => {
-            ctx.vm
-                .navigation
-                .enqueue_window_open(WindowOpenIntent::NamedFrame(NamedFrameNavigation {
-                    name: target,
-                    url: url_record.map(|record| record.to_string()),
-                    aux_nav_allowed,
-                }));
+            let open = WindowOpenIntent::NamedFrame(NamedFrameNavigation {
+                name: target,
+                url: url_record.map(|record| record.to_string()),
+                aux_nav_allowed,
+            });
+            ctx.vm.append_request(OutboundRequest::Open(open));
         }
         // A `_blank`/popup target is ALWAYS a new auxiliary navigable, so
         // §7.2.2.1 step 15.3 applies: a null urlRecord defaults to
@@ -272,9 +269,8 @@ pub(super) fn native_window_open(
                 || super::navigation::parse_about_blank().to_string(),
                 |record| record.to_string(),
             );
-            ctx.vm
-                .navigation
-                .enqueue_window_open(WindowOpenIntent::Popup(OpenTabRequest { url }));
+            let open = WindowOpenIntent::Popup(OpenTabRequest { url });
+            ctx.vm.append_request(OutboundRequest::Open(open));
         }
     }
     Ok(JsValue::Null)
