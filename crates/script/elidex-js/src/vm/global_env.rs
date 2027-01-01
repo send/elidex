@@ -15,7 +15,7 @@
 
 use hashbrown::HashMap;
 
-use super::coerce::{self, FoundProperty};
+use super::property_lookup::{self, FoundProperty};
 use super::shape::PropertyAttrs;
 use super::value::{
     FuncId, JsValue, ObjectId, Property, PropertyKey, PropertyValue, StringId, VmError,
@@ -25,9 +25,9 @@ use crate::bytecode::compiled::Constant;
 
 /// One binding of a Declarative Environment Record (ECMA-262 §9.1.1.1) and its
 /// three concrete methods. Nothing here is about the global environment: the
-/// closures' environments (`#11-vm-declarative-environment-and-capture-representation`)
-/// and those of modules are to keep their bindings in this type, extended where
-/// they need more, and not in another one.
+/// environments of modules keep their bindings in this type too, and those of the
+/// closures are to (`#11-vm-declarative-environment-and-capture-representation`),
+/// extended where they need more, and not in another one.
 pub(super) struct DeclarativeBinding {
     /// `None` until the declaration has run.
     value: Option<JsValue>,
@@ -44,6 +44,15 @@ pub(super) enum BindingRefusal {
 }
 
 impl DeclarativeBinding {
+    /// CreateMutableBinding and CreateImmutableBinding (ECMA-262 §9.1.1.1.2 and
+    /// §9.1.1.1.3).
+    pub(super) fn uninitialized(mutable: bool) -> Self {
+        Self {
+            value: None,
+            mutable,
+        }
+    }
+
     /// GetBindingValue (ECMA-262 §9.1.1.1.6) steps 2 and 3.
     #[inline]
     pub(super) fn get_value(&self) -> Result<JsValue, BindingRefusal> {
@@ -64,8 +73,20 @@ impl DeclarativeBinding {
         Ok(())
     }
 
+    /// `++` or `--` (ECMA-262 §13.4.2.1 to §13.4.5.1) of a writable Number, which runs
+    /// no script: the old value and the new one.  Otherwise `None`, and nothing is done.
+    #[inline]
+    pub(super) fn step_number(&mut self, increment: bool) -> Option<(f64, f64)> {
+        let Ok(JsValue::Number(old)) = self.get_value() else {
+            return None;
+        };
+        let new = if increment { old + 1.0 } else { old - 1.0 };
+        self.set_mutable(JsValue::Number(new)).ok()?;
+        Some((old, new))
+    }
+
     /// InitializeBinding (ECMA-262 §9.1.1.1.4).
-    fn initialize(&mut self, value: JsValue) {
+    pub(super) fn initialize(&mut self, value: JsValue) {
         debug_assert!(self.value.is_none(), "a declaration runs once");
         self.value = Some(value);
     }
@@ -147,10 +168,8 @@ impl GlobalDeclarativeRecord {
     fn create(&mut self, name: StringId, mutable: bool) {
         let previous = self.positions.insert(name, self.bindings.len());
         debug_assert!(previous.is_none(), "step 3.a refuses a second one");
-        self.bindings.push(DeclarativeBinding {
-            value: None,
-            mutable,
-        });
+        self.bindings
+            .push(DeclarativeBinding::uninitialized(mutable));
     }
 
     /// The value of an initialized binding.
@@ -213,7 +232,7 @@ impl VmInner {
     /// The property of the object record that `name` refers to, own or
     /// inherited.
     pub(super) fn locate_in_object_record(&self, name: StringId) -> Option<FoundProperty> {
-        coerce::locate_property(self, self.global_object, PropertyKey::String(name))
+        property_lookup::locate_property(self, self.global_object, PropertyKey::String(name))
     }
 
     /// GetBindingValue of the declarative record.
@@ -528,7 +547,7 @@ impl VmInner {
     #[inline(never)]
     fn find_global_binding(&mut self, name: StringId) -> Result<Option<JsValue>, VmError> {
         let global = self.global_object;
-        match coerce::locate_property(self, global, PropertyKey::String(name))
+        match property_lookup::locate_property(self, global, PropertyKey::String(name))
             .map(|found| found.result)
         {
             Some(found) => self
@@ -557,7 +576,7 @@ impl VmInner {
     /// The messages are VM-defined.
     #[cold]
     #[inline(never)]
-    fn binding_refused(&self, refusal: BindingRefusal, name: StringId) -> VmError {
+    pub(super) fn binding_refused(&self, refusal: BindingRefusal, name: StringId) -> VmError {
         let name = self.strings.get_utf8(name);
         match refusal {
             BindingRefusal::Uninitialized => {

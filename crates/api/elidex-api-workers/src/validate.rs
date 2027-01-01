@@ -1,13 +1,13 @@
-//! Engine-independent worker-script validation + URL resolution.
+//! Engine-independent worker-script validation.
 //!
 //! Pure algorithm extracted from the binding layer per the elidex Layering
-//! mandate: URL same-origin/`blob:`/`data:` resolution (WHATWG HTML §10.2.6.3)
+//! mandate: the same-origin/`blob:`/`data:` check of the URL (WHATWG HTML §10.2.6.3)
 //! and worker-script MIME/status validation (WHATWG HTML §10.2.4, invoked by
 //! "fetch a classic worker script"). No JS-runtime / VM / boa types — the VM
 //! binding layer (`marshal_worker_script_error`) maps each
 //! [`WorkerScriptError`] to its JS-visible form: `NotSameOrigin` → a
-//! `SecurityError` DOMException, `InvalidUrl` → a JS `SyntaxError`, every other
-//! variant → a JS `TypeError`. There is **no** `NetworkError` exception here:
+//! `SecurityError` DOMException, every other variant → a JS `TypeError`. The binding
+//! layer parses the URL. There is **no** `NetworkError` exception here:
 //! fetch failures on the worker script surface as the worker's `error` event
 //! carrying a `"NetworkError: …"` message string (`worker_thread`), not a
 //! thrown DOMException.
@@ -22,10 +22,6 @@ pub use elidex_api_fetch::JS_MIME_TYPES;
 /// fetch → `NetworkError`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WorkerScriptError {
-    /// `new Worker("")` — the script URL argument was empty.
-    EmptyUrl,
-    /// The script URL failed to parse / resolve against the base URL.
-    InvalidUrl(String),
     /// The resolved URL is not same origin with the creator's origin
     /// (`SecurityError`).
     NotSameOrigin {
@@ -58,8 +54,6 @@ pub enum WorkerScriptError {
 impl std::fmt::Display for WorkerScriptError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::EmptyUrl => write!(f, "Worker: script URL is required"),
-            Self::InvalidUrl(e) => write!(f, "Worker: invalid URL: {e}"),
             Self::NotSameOrigin { resolved, origin } => write!(
                 f,
                 "Worker script URL {resolved} is not same-origin with {origin}"
@@ -87,13 +81,11 @@ impl std::fmt::Display for WorkerScriptError {
 
 impl std::error::Error for WorkerScriptError {}
 
-/// Resolve a worker script URL against a base URL and enforce the same-origin
-/// restriction (WHATWG HTML §10.2.6.3 — the `Worker(scriptURL, options)`
-/// constructor steps).
+/// Check the parsed URL of a worker script (WHATWG HTML §10.2.6.3 — the
+/// `Worker(scriptURL, options)` constructor steps) and give it back.
 ///
-/// `base` is the URL that `url_str` is parsed against; the check is against
-/// `origin`, the origin of the creator (HTML §8.1.4.2 *fetch a classic worker
-/// script* step 1, "same-origin" mode).
+/// The check is against `origin`, the origin of the creator (HTML §8.1.4.2 *fetch a
+/// classic worker script* step 1, "same-origin" mode).
 ///
 /// `data:` URLs are always permitted (decoded inline); any other scheme must be
 /// same origin with `origin`. `blob:` is rejected until the worker runtime gains a
@@ -102,23 +94,12 @@ impl std::error::Error for WorkerScriptError {}
 /// source-fetch step.
 ///
 /// # Errors
-/// [`WorkerScriptError::EmptyUrl`] when `url_str` is empty,
-/// [`WorkerScriptError::InvalidUrl`] when it fails to resolve,
 /// [`WorkerScriptError::UnsupportedScheme`] for `blob:`, and
-/// [`WorkerScriptError::NotSameOrigin`] when the resolved URL is cross-origin.
+/// [`WorkerScriptError::NotSameOrigin`] when the URL is cross-origin.
 pub fn resolve_worker_script_url(
-    base: &Url,
+    resolved: Url,
     origin: &SecurityOrigin,
-    url_str: &str,
 ) -> Result<Url, WorkerScriptError> {
-    if url_str.is_empty() {
-        return Err(WorkerScriptError::EmptyUrl);
-    }
-
-    let resolved = base
-        .join(url_str)
-        .map_err(|e| WorkerScriptError::InvalidUrl(e.to_string()))?;
-
     // `blob:` worker scripts need a blob-URL source loader that does not yet
     // exist (no `URL.createObjectURL` in the runtime) — reject rather than
     // accept-then-fail.
@@ -254,37 +235,27 @@ mod tests {
         Url::parse("https://example.com/app/index.html").expect("valid base")
     }
 
-    fn origin() -> SecurityOrigin {
-        SecurityOrigin::from_url(&base())
+    /// Check `url` for a creator at [`base`].
+    fn check(url: &str) -> Result<Url, WorkerScriptError> {
+        let url = Url::parse(url).unwrap();
+        resolve_worker_script_url(url, &SecurityOrigin::from_url(&base()))
     }
 
     #[test]
-    fn resolves_relative_same_origin() {
-        let resolved =
-            resolve_worker_script_url(&base(), &origin(), "worker.js").expect("same-origin");
+    fn allows_same_origin() {
+        let resolved = check("https://example.com/app/worker.js").expect("same-origin");
         assert_eq!(resolved.as_str(), "https://example.com/app/worker.js");
     }
 
     #[test]
-    fn rejects_empty_url() {
-        assert_eq!(
-            resolve_worker_script_url(&base(), &origin(), ""),
-            Err(WorkerScriptError::EmptyUrl)
-        );
-    }
-
-    #[test]
     fn rejects_cross_origin() {
-        let err = resolve_worker_script_url(&base(), &origin(), "https://evil.example/w.js")
-            .expect_err("cross-origin");
+        let err = check("https://evil.example/w.js").expect_err("cross-origin");
         assert!(matches!(err, WorkerScriptError::NotSameOrigin { .. }));
     }
 
     #[test]
     fn allows_data_url() {
-        let resolved =
-            resolve_worker_script_url(&base(), &origin(), "data:text/javascript,close()")
-                .expect("data: ok");
+        let resolved = check("data:text/javascript,close()").expect("data: ok");
         assert_eq!(resolved.scheme(), "data");
     }
 
@@ -293,9 +264,7 @@ mod tests {
         // `blob:` needs a blob-URL source loader the runtime lacks (no
         // `URL.createObjectURL`) — reject rather than accept-then-fail
         // (defer slot `#11-worker-blob-script`).
-        let err =
-            resolve_worker_script_url(&base(), &origin(), "blob:https://example.com/uuid-123")
-                .expect_err("blob: unsupported");
+        let err = check("blob:https://example.com/uuid-123").expect_err("blob: unsupported");
         assert!(matches!(err, WorkerScriptError::UnsupportedScheme(s) if s == "blob"));
     }
 

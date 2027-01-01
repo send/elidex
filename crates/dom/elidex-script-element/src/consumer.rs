@@ -190,12 +190,16 @@ fn prepare_inserted(
     if dom.is_destroyed(document) || !dom.is_connected(entity) {
         return;
     }
-    let Some(script) = crate::prepare(dom, entity, Some(document), flags) else {
+    let active = crate::ActiveDocument {
+        document,
+        environment: Arc::new(host.url_environment()),
+    };
+    let Some(script) = crate::prepare(host.dom(), entity, Some(active), flags) else {
         return;
     };
     match script.source {
         crate::ScriptSource::External(src, options) => {
-            crate::external::start(host, document, entity, &src, options, script.schedule);
+            crate::external::start(host, document, entity, &src, &options, script.schedule);
         }
         crate::ScriptSource::Inline(text) => {
             crate::ReadyScript::new(crate::ScriptResult::Inline(text), false)

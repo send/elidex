@@ -1,6 +1,6 @@
 //! Form control interaction: checkbox toggle, label click, and event dispatch.
 
-use elidex_ecs::{ElementNameQuery, Entity};
+use elidex_ecs::{DocumentEncoding, ElementNameQuery, Entity};
 use elidex_navigation::DrainCoordinator;
 use elidex_plugin::{EventPayload, MouseEventInit};
 use elidex_script_session::{DispatchEvent, HostDriver, NavigationType};
@@ -101,6 +101,10 @@ pub(super) fn dispatch_input_event_typed(
 /// trigger is §4.10.22.2): finds the form owner, dispatches a "submit"
 /// event, and if not prevented, runs the method-dispatched submission.
 ///
+/// `target` is the pressed submit button, or the text control of an implicit
+/// submission. That one is no submitter: the form is submitted from itself (HTML
+/// §4.10.22.2 step 3).
+///
 /// Sandbox `allow-forms` enforcement: if this document is inside a sandboxed
 /// iframe without `allow-forms`, form submission is silently blocked
 /// (WHATWG HTML §4.8.5).
@@ -117,6 +121,7 @@ pub(super) fn handle_form_submit(state: &mut ContentState, target: Entity) {
     if cannot_navigate(state, form_entity) {
         return;
     }
+    let submitter = elidex_form::is_submit_button(&state.pipeline.dom, target).then_some(target);
 
     // Dispatch the "submit" event on the form element.
     let mut submit_event = DispatchEvent::new("submit", form_entity);
@@ -128,13 +133,21 @@ pub(super) fn handle_form_submit(state: &mut ContentState, target: Entity) {
         return;
     }
 
+    // §4.10.22.3 step 7. The entries are sent as UTF-8, so `_charset_` names it.
+    let entries = elidex_form::collect_entry_list(
+        &state.pipeline.dom,
+        form_entity,
+        submitter,
+        DocumentEncoding::default(),
+    );
+
     // §4.10.22.3 steps 10-11: resolve the submitter's effective method and
     // branch. The submitter `formmethod`/`formaction` override + nearest-
     // ancestor-dialog resolution live in the engine-independent
     // `build_form_submission`. `None` = method=dialog with no ancestor
     // `<dialog>` (step 11.1 silent return).
     let Some(submission) =
-        elidex_form::build_form_submission(&state.pipeline.dom, form_entity, Some(target))
+        elidex_form::build_form_submission(&state.pipeline.dom, form_entity, submitter, entries)
     else {
         return;
     };
@@ -187,7 +200,7 @@ fn navigate_submission(
     let action = if action.is_empty() {
         Some(document_url)
     } else {
-        parse_nav_url(&state.pipeline.api_base_url(), action)
+        parse_nav_url(&state.pipeline.url_environment(), action)
     };
     let Some(mut target_url) = action.filter(nav_scheme_allowed) else {
         return;

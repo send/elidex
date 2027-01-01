@@ -10,7 +10,7 @@
 
 #![cfg(feature = "engine")]
 
-use super::super::coerce;
+use super::super::property_lookup;
 use super::super::shape::{self, PropertyAttrs};
 use super::super::value::{
     element_kind_index, ElementKind, ElementKindExt, JsValue, NativeContext, Object, ObjectId,
@@ -284,7 +284,7 @@ impl VmInner {
         // `%TypedArray%.prototype[Symbol.iterator]` — spec-mandated
         // identity-equal to `.values` (ECMA-262 §23.2.3.37).  Install
         // after `values` so we can reuse the same function id.
-        let values_slot = coerce::data_without_getters_or_host(
+        let values_slot = property_lookup::data_without_getters_or_host(
             self,
             proto_id,
             PropertyKey::String(self.well_known.values),
@@ -305,11 +305,13 @@ impl VmInner {
         // `Uint8Array.prototype.toString === Array.prototype.toString`.
         if let Some(array_proto) = self.array_prototype {
             let to_string_sid = self.strings.intern("toString");
-            if let Some(JsValue::Object(array_to_string)) = coerce::data_without_getters_or_host(
-                self,
-                array_proto,
-                PropertyKey::String(to_string_sid),
-            ) {
+            if let Some(JsValue::Object(array_to_string)) =
+                property_lookup::data_without_getters_or_host(
+                    self,
+                    array_proto,
+                    PropertyKey::String(to_string_sid),
+                )
+            {
                 self.define_shaped_property(
                     proto_id,
                     PropertyKey::String(to_string_sid),

@@ -10,8 +10,7 @@ use std::fmt::Write as _;
 use super::super::value::{JsValue, ObjectKind, UpvalueId};
 use super::super::Vm;
 use super::tests_scope_entry::{check_bodies, check_scripts};
-use crate::bytecode::compiled::Constant;
-use crate::bytecode::opcode::Op;
+use super::{assert_eval_string, evaluate_module};
 
 /// `[setup, later steps, expected]`: run `setup`, then `later`, each with its
 /// microtasks, then compare the global `out` as a string. All cases are
@@ -461,41 +460,9 @@ fn top_level_loops_of_a_module() {
     let source =
         "const r = []; for (let i = 0; i < 2; i++) { let y = i * 10; r.push(() => i, () => y); } \
                   globalThis.out = '' + r.map(f => f());";
-    let module = crate::compiler::compile_module(source).unwrap();
-    // The local of the body that each of the two arrows captures.
-    let captured: Vec<u16> = module
-        .body
-        .constants
-        .iter()
-        .filter_map(|constant| match constant {
-            Constant::Function(f) => f.upvalues.first().map(|upvalue| upvalue.index),
-            _ => None,
-        })
-        .collect();
-    let [i, y] = captured[..] else {
-        panic!("two arrows capture a local: {captured:?}")
-    };
-    let code = &module.body.bytecode;
-    let count = |wanted: Op, slot: u16| {
-        let mut found = 0;
-        let mut pc = 0;
-        while pc < code.len() {
-            let op = Op::from_byte(code[pc]).unwrap();
-            if op == wanted && u16::from_le_bytes([code[pc + 1], code[pc + 2]]) == slot {
-                found += 1;
-            }
-            pc += 1 + op.operand_size();
-        }
-        found
-    };
-    // §14.7.4.3 ForBodyEvaluation steps 2 and 3.5 renew `i`; each entry of the
-    // block renews `y`.
-    assert_eq!(count(Op::CloseLocal, i), 2);
-    assert_eq!(count(Op::FreshLocal, y), 1);
-    // `r` is a slot of the module.
-    assert_eq!(module.declarations.slots.len(), 1);
-    assert_eq!(count(Op::InitModuleVar, 0), 1);
-    assert!(count(Op::GetModuleVar, 0) > 0);
+    let mut vm = Vm::new();
+    evaluate_module(&mut vm, source).unwrap();
+    assert_eval_string(&mut vm, "out", "0,0,1,10");
 }
 
 /// Captured by a grandchild only, by sibling blocks of one name, or by static

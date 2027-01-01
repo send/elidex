@@ -724,7 +724,7 @@ pub(crate) fn replaced_size(
             ReplacedContent::Image((width, height)) => Size::new(width as f32, height as f32),
             ReplacedContent::Iframe(frame) => Size::new(frame.width as f32, frame.height as f32),
             ReplacedContent::Control { control, .. } => {
-                let size = elidex_form::form_intrinsic_size(control);
+                let size = elidex_form::form_intrinsic_size(dom, entity, control);
                 Size::new(size.width.max(0.0), size.height.max(0.0))
             }
         });

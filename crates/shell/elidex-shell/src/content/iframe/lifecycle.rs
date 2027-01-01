@@ -297,7 +297,8 @@ fn try_load_iframe_entity(
     let Some(data) = iframe_data else { return };
     // What this document hands to the navigation, read once as it starts: the
     // unload of the frame's old document comes later, when there is a new one.
-    let creator_base_url = state.pipeline.api_base_url();
+    let creator = state.pipeline.url_environment();
+    let creator_base_url = creator.base().clone();
     let initiator_csp_list = csp_list(&state.pipeline);
 
     // A target can be selected before the turn's reconciliation pass.
@@ -310,9 +311,7 @@ fn try_load_iframe_entity(
     }
     let source = match request {
         FrameLoad::Navigate(url) => IframeSource::from_url(url.clone()),
-        FrameLoad::Attributes | FrameLoad::Resume => {
-            IframeSource::from_attributes(&data, &creator_base_url)
-        }
+        FrameLoad::Attributes | FrameLoad::Resume => IframeSource::from_attributes(&data, &creator),
     };
     let parent_origin = state.pipeline.runtime.origin();
     if state.iframes.get(entity).is_none() {

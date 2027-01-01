@@ -83,16 +83,20 @@ fn other_members(
         .collect()
 }
 
-/// Whether the radio button `radio`, whose state is `state`, is suffering from
-/// being missing: it is required and no member of its group is checked.
+/// Whether another member of the group of `radio`, whose state is `state`, is checked.
+pub(crate) fn group_is_checked(dom: &EcsDom, radio: Entity, state: &FormControlState) -> bool {
+    !other_members(dom, radio, &state.name, |other| other.checked).is_empty()
+}
+
+/// Whether a radio button with this state is suffering from being missing: it is
+/// required and no member of its group is checked. `others` tells whether another
+/// member is; it is asked only if the answer depends on it.
 ///
 /// By HTML §4.10.5.1.16 a required member makes the others missing too. That
 /// needs the controls of a form owner, the candidates of validation and the entry
 /// list to agree first (`#11-form-owner-ecs-component`).
-pub(crate) fn is_radio_missing(dom: &EcsDom, radio: Entity, state: &FormControlState) -> bool {
-    state.required
-        && !state.checked
-        && other_members(dom, radio, &state.name, |other| other.checked).is_empty()
+pub(crate) fn is_radio_missing(state: &FormControlState, others: impl FnOnce() -> bool) -> bool {
+    state.required && !state.checked && !others()
 }
 
 #[cfg(test)]

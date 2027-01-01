@@ -41,6 +41,8 @@ fn with_fcs<R>(dom: &EcsDom, entity: Entity, f: impl FnOnce(&FormControlState) -
 
 #[path = "reconciler_option_tests.rs"]
 mod option;
+#[path = "reconciler_select_tests.rs"]
+mod select;
 
 #[test]
 fn e1_set_name_attribute_reflects_to_fcs() {
@@ -58,14 +60,9 @@ fn e2_set_type_attribute_full_rederives_kind() {
     });
     assert!(dom.set_attribute(e, "type", "button").did_set);
     with_fcs(&dom, e, |s| assert_eq!(s.kind, FormControlKind::Button));
-}
-
-#[test]
-fn e3_set_form_attribute_reflects_form_owner() {
-    let (mut dom, e) = setup("input", &[]);
-    assert!(dom.set_attribute(e, "form", "login").did_set);
+    dom.remove_attribute(e, "type");
     with_fcs(&dom, e, |s| {
-        assert_eq!(s.form_owner, Some("login".into()));
+        assert_eq!(s.kind, FormControlKind::SubmitButton);
     });
 }
 
@@ -788,8 +785,8 @@ fn checked_arm_reset_restores_default_checked() {
     // fell through `_ => {}` → reset restored a stale (false) checkedness.
     let (mut dom, e) = setup("input", &[("type", "checkbox")]);
     assert!(dom.set_attribute(e, "checked", "").did_set);
-    crate::set_dirty_checkedness(&mut dom, e, false);
-    crate::checkedness::reset_checkedness(&mut dom, e);
+    elidex_form_core::set_dirty_checkedness(&mut dom, e, false);
+    elidex_form_core::reset_checkedness(&mut dom, e);
     with_fcs(&dom, e, |s| {
         assert!(s.checked, "reset restores checked from default_checked");
         assert!(!s.dirty_checkedness);
@@ -805,7 +802,7 @@ fn checked_attribute_moves_the_checkedness_until_it_is_dirty() {
     dom.remove_attribute(e, "checked");
     with_fcs(&dom, e, |s| assert!(!s.checked));
 
-    crate::set_dirty_checkedness(&mut dom, e, true);
+    elidex_form_core::set_dirty_checkedness(&mut dom, e, true);
     assert!(dom.set_attribute(e, "checked", "").did_set);
     dom.remove_attribute(e, "checked");
     with_fcs(&dom, e, |s| {
@@ -846,7 +843,7 @@ fn rows_cols_reconcile_to_intrinsic_size() {
     let (mut dom, e) = setup("textarea", &[]);
     assert!(dom.set_attribute(e, "rows", "5").did_set);
     assert!(dom.set_attribute(e, "cols", "40").did_set);
-    let size = with_fcs(&dom, e, crate::form_intrinsic_size);
+    let size = with_fcs(&dom, e, |s| crate::form_intrinsic_size(&dom, e, s));
     // sizing.rs: w = cols * 8.0, h = rows * 18.0.
     assert_eq!(size.width, 40.0 * 8.0);
     assert_eq!(size.height, 5.0 * 18.0);

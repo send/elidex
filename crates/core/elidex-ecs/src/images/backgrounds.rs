@@ -1,5 +1,7 @@
 //! Reconcile the union of painted sites before dropping any old use.
-use super::{Arc, DocumentImages, EcsDom, Entity, HashMap, ImageAttempt, ImageData, Url};
+use super::{
+    Arc, DocumentImages, EcsDom, Entity, HashMap, ImageAttempt, ImageData, NewSource, Url,
+};
 use elidex_plugin::{
     background::{BackgroundImage, BackgroundLists},
     ComputedStyle,
@@ -362,7 +364,8 @@ impl EcsDom {
                 self.move_background(user, &attempt);
                 attempt
             } else {
-                let (binding, new) = self.bind_image(document, user, &url, None, &url);
+                let (binding, new) =
+                    self.bind_image(document, user, NewSource::Computed(&url), &url);
                 changes.repaint |= binding.dimensions.is_some();
                 if new {
                     changes.pending.push((binding.attempt.clone(), url.clone()));

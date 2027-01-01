@@ -1,5 +1,5 @@
 //! DOM §4.9 adjacent insertion positions and HTML §8.5.7 fragment insertion.
-use super::{empty_record, MutationKind, MutationRecord};
+use super::super::{child_record, MutationRecord};
 use crate::{DomApiError, DomApiErrorKind};
 use elidex_ecs::{EcsDom, Entity};
 
@@ -131,7 +131,7 @@ pub fn apply_insert_adjacent_html(
         previous_sibling,
         next_sibling: before,
         parent_was_connected,
-        ..empty_record(MutationKind::ChildList, parent)
+        ..child_record(parent)
     }))
 }
 

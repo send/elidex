@@ -1,6 +1,8 @@
-use super::{bind_vm, Attributes, EcsDom, JsValue, LinkStylesheet, SessionCore, Vm};
+//! The style sheet of `<link rel="stylesheet">`.
 
-// --- <link rel="stylesheet"> (D-27 #11-link-stylesheet-loading) ----------
+use elidex_ecs::LinkStylesheet;
+
+use super::{bind_vm, Attributes, EcsDom, JsValue, SessionCore, Vm};
 
 /// Build a document with a single `<link rel="stylesheet" href>` in
 /// `<head>` carrying a `LinkStylesheet` component — emulating the loader

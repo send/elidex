@@ -5,7 +5,10 @@
 //! (§13.4), which those declarations now are.
 
 use super::super::Vm;
-use super::{arm_gc_at_alloc, armed_gc_fired, assert_eval_number, assert_eval_string};
+use super::{
+    arm_gc_at_alloc, armed_gc_fired, assert_eval_bool, assert_eval_number, assert_eval_string,
+    evaluate_module,
+};
 use crate::bytecode::disasm::{disassemble_module, disassemble_script};
 use crate::vm::CompileOptions;
 
@@ -300,6 +303,10 @@ fn only_a_script_root_instantiates_globals() {
     let source = "export function m() {} var v; { function b() {} }";
     let module = crate::compiler::compile_module(source).expect("compiles");
     assert!(!disassemble_module(&module).contains(OP));
+    let mut vm = Vm::new();
+    evaluate_module(&mut vm, source).unwrap();
+    let found = "['m', 'v', 'b'].some(name => name in globalThis)";
+    assert_eval_bool(&mut vm, found, false);
 
     let script = crate::compiler::compile_script(
         "function m() { function n() {} { function o() {} } }",

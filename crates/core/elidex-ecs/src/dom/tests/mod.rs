@@ -39,6 +39,7 @@ mod mutation_hook;
 mod mutation_hook_batch;
 mod mutation_hook_fire_helpers;
 mod mutation_hook_specialised;
+mod mutation_index;
 mod namespace;
 mod node_kind;
 mod shadow_dom;

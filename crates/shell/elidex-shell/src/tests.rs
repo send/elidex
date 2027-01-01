@@ -792,7 +792,7 @@ fn pseudo_class_admission_on_initial_style_resolution() {
 
 #[test]
 fn typed_endpoints_keep_parser_local_names_and_namespaces() {
-    use elidex_ecs::Namespace;
+    use elidex_ecs::ElementNameQuery;
     use elidex_html_parser::{parse_html, parse_strict};
     let input = "<!doctype html><html><head><title>types</title></head><body><a id='html'></a><section><DIV></DIV><div></div></section><svg><x:a/><a/><x:a/></svg></body></html>";
     let selectors = [":first-of-type", ":last-of-type", ":only-of-type"]
@@ -806,15 +806,14 @@ fn typed_endpoints_keep_parser_local_names_and_namespaces() {
     for parsed in [parse_strict(input).unwrap(), parse_html(input)] {
         let dom = &parsed.dom;
         let html = dom.find_by_id(parsed.document, "html").unwrap();
-        assert_eq!(dom.namespace_of(html), Namespace::Html);
-        assert!(dom.has_tag(html, "a"));
+        assert!(dom.matches_element_name(html, ElementNameQuery::Html("a")));
         let pair = dom.children(dom.query_by_tag("section")[0]);
         assert_eq!(pair.len(), 2);
         for (node, expected) in pair
             .into_iter()
             .zip([[true, false, false], [false, true, false]])
         {
-            assert!(dom.has_tag(node, "div"));
+            assert!(dom.matches_element_name(node, ElementNameQuery::Html("div")));
             assert_eq!(selectors.each_ref().map(|s| s.matches(node, dom)), expected);
             assert_eq!(positions.each_ref().map(|s| s.matches(node, dom)), expected);
         }
@@ -826,8 +825,7 @@ fn typed_endpoints_keep_parser_local_names_and_namespaces() {
             ("a", [true, true, true]),
             ("x:a", [false, true, false]),
         ]) {
-            assert_eq!(dom.namespace_of(node), Namespace::Svg);
-            assert!(dom.has_tag(node, name));
+            assert!(dom.matches_element_name(node, ElementNameQuery::Svg(name)));
             assert_eq!(selectors.each_ref().map(|s| s.matches(node, dom)), expected);
             assert_eq!(positions.each_ref().map(|s| s.matches(node, dom)), expected);
         }

@@ -14,6 +14,7 @@ use elidex_serialized_value::{Field, Node, Num, Value};
 use super::super::array_store::with_byte_limit;
 use super::super::error::VmErrorKind;
 use super::super::host::array_buffer::array_buffer_detach;
+use super::super::host::file::file_name_and_time;
 use super::super::host::serialized_value::structured_clone;
 use super::super::host::serialized_value::test_seam::{
     clone_with, deserialize_nodes, deserialize_platform,
@@ -156,6 +157,7 @@ var v = {
     map: new Map([[shared, [2]]]), set: new Set([shared, 3n]),
     error: Object.assign(new RangeError('m'), {cause: shared, more: [4]}),
     blob: new Blob(['hi'], {type: 'a/b'}),
+    file: new File(['hey'], 'f.txt', {type: 'c/d', lastModified: 7}),
     image: new ImageData(new Uint8ClampedArray([5, 6, 7, 8]), 1), rect: new DOMRect(1, 2, 3, 4),
     fixed: new DOMRectReadOnly(5, 6, 7, 8), exception: new DOMException('m', 'AbortError'),
 };
@@ -180,6 +182,8 @@ function check(c) {
         error: c.error instanceof RangeError && c.error.name === 'RangeError'
             && c.error.message === 'm' && c.error.more[0] === 4,
         blob: c.blob instanceof Blob && c.blob.size === 2 && c.blob.type === 'a/b',
+        file: c.file instanceof File && c.file.size === 3 && c.file.type === 'c/d'
+            && c.file.name === 'f.txt' && c.file.lastModified === 7,
         image: c.image instanceof ImageData && c.image.data === c.pixels
             && c.pixels !== v.pixels && c.pixels.join() === '5,6,7,8',
         rect: c.rect instanceof DOMRect && c.rect.width === 3 && !(c.fixed instanceof DOMRect)
@@ -272,7 +276,54 @@ fn a_platform_object_whose_fields_are_not_its_interfaces_is_refused() {
     let word = || Field::Value(Value::String(text));
     let blob = deserialize_platform(vm, "Blob", vec![("bytes", bytes()), ("type", word())]);
     assert!(blob.is_ok(), "the control: {blob:?}");
+    let time = |n| Field::Value(Value::Number(Num::new(n)));
+    let file = |last_modified| {
+        vec![
+            ("bytes", bytes()),
+            ("type", word()),
+            ("name", word()),
+            ("lastModified", last_modified),
+        ]
+    };
+    let limit = 2.0_f64.powi(63);
+    for last_modified in [0.0, -7.0, 1e15, -limit, limit.next_down()] {
+        let made = deserialize_platform(vm, "File", file(time(last_modified)));
+        let Ok(JsValue::Object(made)) = made else {
+            panic!("{last_modified}: {made:?}")
+        };
+        let (_, got) = file_name_and_time(vm, made);
+        assert_eq!(got.to_bits(), last_modified.to_bits());
+    }
+    // Stored code units are kept, also those that no script can give to a File.
+    let mut lone = file(time(1.0));
+    let surrogate = vm.strings.intern_utf16(&[0xD800]);
+    lone[2].1 = Field::Value(Value::String(surrogate));
+    let Ok(JsValue::Object(made)) = deserialize_platform(vm, "File", lone) else {
+        panic!("a lone surrogate")
+    };
+    assert_eq!(file_name_and_time(vm, made).0, surrogate);
+    let mut reordered = file(time(1.0));
+    reordered.swap(2, 3);
+    let mut renamed = file(time(1.0));
+    renamed.swap(1, 2);
+    let mut longer = file(time(1.0));
+    longer.push(("more", word()));
+    let mut without_time = file(time(1.0));
+    without_time.pop();
     for (interface, fields) in [
+        ("File", vec![("bytes", bytes()), ("type", word())]),
+        ("File", without_time),
+        ("File", reordered),
+        ("File", renamed),
+        ("File", longer),
+        ("File", file(word())),
+        ("File", file(time(0.5))),
+        ("File", file(time(f64::NAN))),
+        ("File", file(time(f64::INFINITY))),
+        ("File", file(time(-0.0))),
+        ("File", file(time(limit))),
+        ("File", file(time((-limit).next_down()))),
+        ("Blob", file(time(1.0))),
         ("Blob", vec![("bytes", bytes())]),
         ("Blob", vec![("type", word())]),
         ("Blob", vec![("bytes", word()), ("type", word())]),

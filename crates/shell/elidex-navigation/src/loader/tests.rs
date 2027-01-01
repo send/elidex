@@ -63,6 +63,12 @@ fn fetch_redirect_steps_document_status() {
     );
 }
 
+/// The environment of a UTF-8 document at `base`.
+pub(super) fn utf_8(base: &str) -> Arc<UrlEnvironment> {
+    let base = url::Url::parse(base).unwrap();
+    Arc::new(UrlEnvironment::new(base, DocumentEncoding::default()))
+}
+
 /// The base URLs of a parsed document at `https://example.test/`.
 fn bases(parsed: &elidex_html_parser::ParseResult) -> ParserBases {
     let url = url::Url::parse("https://example.test/").unwrap();
@@ -81,7 +87,7 @@ fn resolved(html: &str, sandbox_flags: SandboxingFlagSet) -> Vec<DomString> {
         sandbox_flags,
         &bases,
         AsyncScriptFetch::BeforePublication,
-        |_, src, _| {
+        |src, _| {
             Some((
                 if src == "missing" {
                     ScriptResult::FetchError
@@ -124,8 +130,8 @@ fn deferred_scripts_run_last() {
 
 #[test]
 fn a_logged_reference_has_no_username_or_password() {
-    let base = url::Url::parse("https://user:pw@example.com/a/").unwrap();
-    let shown = |reference: &str| display_reference(&base, reference);
+    let environment = utf_8("https://user:pw@example.com/a/");
+    let shown = |reference: &str| display_parsed(environment.parse(reference));
     assert_eq!(shown("b.css?q"), "https://example.com/a/b.css?q");
     assert_eq!(shown("//u:p@cdn.example/c.js"), "https://cdn.example/c.js");
     assert_eq!(shown("https://u:secret@[/x"), "an invalid URL");
@@ -133,12 +139,12 @@ fn a_logged_reference_has_no_username_or_password() {
 
 #[test]
 fn the_error_for_a_reference_that_does_not_parse_does_not_repeat_it() {
-    let base = url::Url::parse("https://example.com/").unwrap();
+    let environment = utf_8("https://example.com/");
     let error = link::request(
-        &base,
+        &environment,
         "https://u:secret@[/x",
         CrossOrigin::Missing,
-        &SecurityOrigin::from_url(&base),
+        &SecurityOrigin::from_url(environment.base()),
     )
     .unwrap_err();
     assert!(!error.to_string().contains("secret"), "{error}");
@@ -278,7 +284,7 @@ fn parser_script_fetch_failure_keeps_its_place() {
         SandboxingFlagSet::unsandboxed(),
         &bases,
         AsyncScriptFetch::BeforePublication,
-        |_, _, _| Some((ScriptResult::FetchError, false)),
+        |_, _| Some((ScriptResult::FetchError, false)),
     );
     let scripts = take_scripts(&mut dom, parsed.document);
     assert_eq!(scripts.len(), 3);
@@ -320,7 +326,7 @@ fn sandboxed_document_runs_and_fetches_nothing() {
         flags,
         &bases,
         AsyncScriptFetch::BeforePublication,
-        |_, src, _| panic!("fetched {src}"),
+        |src, _| panic!("fetched {src}"),
     );
     assert!(take_scripts(&mut dom, parsed.document).is_empty());
 }
@@ -433,7 +439,7 @@ fn a_link_in_an_svg_names_no_manifest() {
     let html = "<svg><link rel=manifest href=/a></link></svg>\
                 <div><p><link rel=manifest href=/b></p></div>";
     let parsed = elidex_html_parser::parse_progressive_str(html);
-    let base = url::Url::parse("https://example.test/").unwrap();
-    let found = extract_manifest_url(&parsed.dom, parsed.document, &base);
-    assert_eq!(found, base.join("/b").ok());
+    let environment = utf_8("https://example.test/");
+    let found = extract_manifest_url(&parsed.dom, parsed.document, &environment);
+    assert_eq!(found, environment.base().join("/b").ok());
 }

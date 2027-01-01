@@ -76,7 +76,10 @@ fn wrong_host_redirect_cannot_overwrite_summary_or_clear_foreign_slots() {
         secondary,
     };
     dom.edit_slot_topology_fixture(h1, |world| {
-        world.get::<&mut ShadowHost>(h1).unwrap().shadow_root = r2;
+        world
+            .get::<&mut ShadowHost>(h1)
+            .unwrap()
+            .set_fixture_shadow_root(r2);
     });
     assert!(!dom.set_summary_slots(h1, slots));
     dom.world.insert_one(h1, slots).unwrap();
@@ -109,7 +112,10 @@ fn slot_ancestry_errors_suppress_fallback_independently_of_other_roots() {
         );
         assert_eq!(dom.flat_tree_parent(fallback), Some(slot));
         dom.edit_slot_topology_fixture(ancestor, |world| {
-            world.get::<&mut TreeRelation>(ancestor).unwrap().parent = Some(ancestor);
+            world
+                .get::<&mut TreeRelation>(ancestor)
+                .unwrap()
+                .set_fixture_parent(Some(ancestor));
         });
         assert_eq!(
             dom.checked_composed_children(slot),
@@ -117,7 +123,10 @@ fn slot_ancestry_errors_suppress_fallback_independently_of_other_roots() {
         );
         assert_eq!(dom.flat_tree_parent(fallback), None);
         dom.edit_slot_topology_fixture(ancestor, |world| {
-            world.get::<&mut TreeRelation>(ancestor).unwrap().parent = None;
+            world
+                .get::<&mut TreeRelation>(ancestor)
+                .unwrap()
+                .set_fixture_parent(None);
         });
     }
 }
@@ -196,8 +205,10 @@ fn traversal_reads_each_slot_ancestor_once_on_complete_and_failed_paths() {
             }
             for cyclic in [false, true] {
                 dom.edit_slot_topology_fixture(slots[0], |world| {
-                    world.get::<&mut TreeRelation>(slots[0]).unwrap().parent =
-                        cyclic.then_some(slots[1]);
+                    world
+                        .get::<&mut TreeRelation>(slots[0])
+                        .unwrap()
+                        .set_fixture_parent(cyclic.then_some(slots[1]));
                 });
                 dom.prepare_slot_projections();
                 ANCESTRY_READS.with(|reads| reads.set(0));
@@ -240,13 +251,19 @@ fn summary_slots_require_downward_membership_before_mutating_intent() {
     assert!(dom.append_child(h2, x));
     dom.slot_assign(primary, vec![x]).unwrap();
     dom.edit_slot_topology_fixture(primary, |world| {
-        world.get::<&mut TreeRelation>(primary).unwrap().parent = Some(r1);
+        world
+            .get::<&mut TreeRelation>(primary)
+            .unwrap()
+            .set_fixture_parent(Some(r1));
     });
     assert!(!dom.set_summary_slots(h1, slots));
     let summary = elem(&mut dom, "summary");
     assert!(dom.append_child(h1, summary));
     dom.edit_slot_topology_fixture(primary, |world| {
-        world.get::<&mut TreeRelation>(primary).unwrap().parent = Some(r2);
+        world
+            .get::<&mut TreeRelation>(primary)
+            .unwrap()
+            .set_fixture_parent(Some(r2));
     });
     assert_eq!(dom.current_assigned_slot(x, false), Some(primary));
     assert_eq!(dom.assigned_nodes(primary, false), vec![x]);
@@ -462,9 +479,9 @@ fn hidden_slot_tracks_its_wrapper_across_an_attachment() {
     assert!(dom.append_child(hidden, fallback));
     dom.edit_slot_topology_fixture(wrapper, |world| {
         let mut relation = world.get::<&mut TreeRelation>(wrapper).unwrap();
-        relation.first_child = None;
-        relation.last_child = None;
-        relation.exposed_child_count = 0;
+        relation.set_fixture_first_child(None);
+        relation.set_fixture_last_child(None);
+        relation.set_fixture_count(0);
         relation.child_element_count = 0;
     });
     dom.prepare_slot_projections();
@@ -509,8 +526,10 @@ fn broken_foreign_parent_invalidates_every_subscribing_attachment() {
     let broken = owners[0].2;
     for damaged in [true, false] {
         dom.edit_slot_topology_fixture(broken, |world| {
-            world.get::<&mut TreeRelation>(broken).unwrap().prev_sibling =
-                (!damaged).then_some(first);
+            world
+                .get::<&mut TreeRelation>(broken)
+                .unwrap()
+                .set_fixture_prev_sibling((!damaged).then_some(first));
         });
         let writes = dom.slot_work_fixture()[2];
         for prepared in [false, true] {

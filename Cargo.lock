@@ -1797,6 +1797,7 @@ name = "elidex-ecs"
 version = "0.1.0"
 dependencies = [
  "elidex-plugin",
+ "encoding_rs",
  "hashbrown 0.17.2",
  "hecs",
  "indexmap",

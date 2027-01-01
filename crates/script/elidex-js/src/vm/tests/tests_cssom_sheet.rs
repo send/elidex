@@ -20,11 +20,10 @@ mod child_positions;
 mod generations;
 mod grouping;
 mod links;
-use links::{build_doc_with_link, run_with_link};
 mod selector_set;
 mod style_delete;
 
-use elidex_ecs::{Attributes, EcsDom, LinkStylesheet};
+use elidex_ecs::{Attributes, EcsDom};
 use elidex_script_session::SessionCore;
 
 use super::super::test_helpers::{bind_vm, count_wrapper_kind};

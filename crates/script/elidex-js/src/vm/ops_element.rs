@@ -131,6 +131,13 @@ fn classify_typed_array_string_key(vm: &mut VmInner, sid: StringId) -> TypedArra
         if units == [u16::from(b'-'), u16::from(b'0')] {
             return TypedArrayStringKey::CanonicalNonInteger;
         }
+        // Number::toString (§6.1.6.1.20) begins with a digit, "-", "Infinity"
+        // or "NaN", so no other string is the string of a Number.
+        if !units.first().is_some_and(|&unit| {
+            u8::try_from(unit).is_ok_and(|c| matches!(c, b'0'..=b'9' | b'-' | b'I' | b'N'))
+        }) {
+            return TypedArrayStringKey::NotNumeric;
+        }
     }
     // Slow path: round-trip via ES Number::toString.  If
     // ToString(ToNumber(key)) == key, the key is canonical numeric
@@ -354,11 +361,6 @@ impl VmInner {
         self.require_readable_base(obj, key)?;
         let key = self.element_key(key)?;
         if let JsValue::Object(id) = obj {
-            #[cfg(feature = "engine")]
-            if self.remote_window(id).is_some() {
-                let pk = self.to_property_key(key)?;
-                return self.get_property_value(id, pk);
-            }
             // A Number key on a TypedArray uses indexed access before ordinary
             // lookup. A valid index reads its element. An invalid index returns
             // undefined (§10.4.5.17 step 1), including NaN and fractions.
@@ -420,7 +422,7 @@ impl VmInner {
             }
 
             #[cfg(feature = "engine")]
-            if let Some(result) = self.try_host_property(id, key) {
+            if let Some(result) = super::virtual_own::get_element(self, id, key) {
                 return result;
             }
             // Symbol key -> direct property lookup.
@@ -473,42 +475,6 @@ impl VmInner {
                     if let Some(&unit) = self.strings.get(sid).get(idx) {
                         let ch_id = self.strings.intern_utf16(&[unit]);
                         return Ok(JsValue::String(ch_id));
-                    }
-                }
-            }
-            // A canonical numeric string (§7.1.23) bypasses ordinary lookup.
-            // A valid index such as "0" reads the element. Invalid indices,
-            // including "-0" and "NaN", return undefined (§10.4.5.17 step 1).
-            #[cfg(feature = "engine")]
-            {
-                if let ObjectKind::TypedArray {
-                    buffer_id,
-                    byte_offset,
-                    byte_length,
-                    element_kind,
-                } = self.get_object(id).kind
-                {
-                    match classify_typed_array_string_key(self, key_id) {
-                        TypedArrayStringKey::IntegerIndex(i) => {
-                            let len_elem =
-                                byte_length / u32::from(element_kind.bytes_per_element());
-                            if i < len_elem
-                                && !super::host::array_buffer::is_detached_buffer(self, buffer_id)
-                            {
-                                return Ok(super::host::typed_array::read_element_raw(
-                                    self,
-                                    buffer_id,
-                                    byte_offset,
-                                    i,
-                                    element_kind,
-                                ));
-                            }
-                            return Ok(missing);
-                        }
-                        TypedArrayStringKey::CanonicalNonInteger => {
-                            return Ok(missing);
-                        }
-                        TypedArrayStringKey::NotNumeric => {}
                     }
                 }
             }
@@ -675,6 +641,12 @@ impl VmInner {
             match super::array_index::lookup(self, proto, idx, key)? {
                 #[cfg(feature = "engine")]
                 super::array_index::Lookup::InvalidTypedIndex => return Ok(()),
+                #[cfg(feature = "engine")]
+                super::array_index::Lookup::Virtual { writable: false } => {
+                    return Err(self.read_only_index_error(idx));
+                }
+                #[cfg(feature = "engine")]
+                super::array_index::Lookup::Virtual { writable: true } => None,
                 other => other.property(),
             }
         };
@@ -687,11 +659,15 @@ impl VmInner {
                 return Ok(());
             }
             if !p.writable || matches!(p.slot, PropertyValue::Accessor { .. }) {
-                let key = PropertyKey::String(self.strings.intern(&idx.to_string()));
-                return Err(self.read_only_error(key));
+                return Err(self.read_only_index_error(idx));
             }
         }
         self.set_receiver_index(id, idx, val)
+    }
+
+    fn read_only_index_error(&mut self, idx: usize) -> VmError {
+        let key = PropertyKey::String(self.strings.intern(&idx.to_string()));
+        self.read_only_error(key)
     }
 
     /// ECMA-262 §10.4.5.18 TypedArraySetElement. Only non-numeric keys

@@ -430,11 +430,10 @@ fn match_pseudo_class(pseudo: PseudoClass, entity: Entity, dom: &EcsDom) -> bool
         }
         PseudoClass::Valid => matches_validity(entity, dom, ElementState::VALID),
         PseudoClass::Invalid => matches_validity(entity, dom, ElementState::INVALID),
-        // :checked matches <input type=checkbox|radio> AND <option selected>.
+        // HTML §4.16.3: a check box or radio button by its checkedness, an option by its
+        // selectedness.
         PseudoClass::Checked => {
-            elidex_form_core::is_checked(dom, entity)
-                || (dom.matches_element_name(entity, ElementNameQuery::Html("option"))
-                    && dom.has_attribute(entity, "selected"))
+            elidex_form_core::is_checked(dom, entity) || elidex_form_core::is_selected(dom, entity)
         }
         // :required only matches input/select/textarea (HTML §4.16.3 Pseudo-classes).
         PseudoClass::Required => {

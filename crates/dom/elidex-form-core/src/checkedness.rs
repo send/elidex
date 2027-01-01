@@ -103,7 +103,7 @@ pub fn click_dirties_checkedness(dom: &mut EcsDom, entity: Entity) {
 /// The `checked` attribute of `entity` was added, set or removed (HTML §4.10.5
 /// attribute change steps 2): without a dirty checkedness, its addition checks the
 /// input and its removal unchecks it.
-pub(crate) fn checked_attribute_changed(dom: &mut EcsDom, entity: Entity, present: bool) {
+pub fn checked_attribute_changed(dom: &mut EcsDom, entity: Entity, present: bool) {
     let follows = {
         let Ok(mut fcs) = dom.world_mut().get::<&mut FormControlState>(entity) else {
             return;
@@ -118,7 +118,7 @@ pub(crate) fn checked_attribute_changed(dom: &mut EcsDom, entity: Entity, presen
 
 /// The checkedness part of the reset algorithm (HTML §4.10.5): the default one,
 /// and the flag is cleared.
-pub(crate) fn reset_checkedness(dom: &mut EcsDom, entity: Entity) {
+pub fn reset_checkedness(dom: &mut EcsDom, entity: Entity) {
     let default = dom
         .world()
         .get::<&FormControlState>(entity)
@@ -128,7 +128,7 @@ pub(crate) fn reset_checkedness(dom: &mut EcsDom, entity: Entity) {
 
 /// If `entity` is a checked radio button, set the checkedness of the other
 /// members of its group to false (HTML §4.10.5.1.16). Their flags stay.
-pub(crate) fn uncheck_other_members(dom: &mut EcsDom, entity: Entity) {
+pub fn uncheck_other_members(dom: &mut EcsDom, entity: Entity) {
     if uncheck_group(dom, entity) {
         dom.selector_state_changed(entity);
     }
@@ -154,7 +154,7 @@ fn uncheck_group(dom: &mut EcsDom, entity: Entity) -> bool {
 /// Write the checkedness of one control and its dirty flag if given, and return
 /// whether the checkedness changed. Every other write but [`toggle_checkbox`] goes
 /// through this one; alone it is for a control that joins no group, which a clone is.
-pub(crate) fn write_checkedness(
+pub fn write_checkedness(
     dom: &mut EcsDom,
     entity: Entity,
     checked: bool,

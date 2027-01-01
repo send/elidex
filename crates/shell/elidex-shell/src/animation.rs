@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 
+use elidex_css_anim::detection::TransitionList;
 use elidex_css_anim::engine::{ActiveAnimations, AnimationEvent};
 use elidex_css_anim::style::AnimStyle;
 use elidex_ecs::Entity;
@@ -184,8 +185,6 @@ pub(crate) fn detect_and_start_transitions(
     result: &mut PipelineResult,
     old_styles: &[(Entity, BeforeChange)],
 ) {
-    use elidex_css_anim::style::TransitionProperty;
-
     result.reconcile_animation_targets();
     let generation = result
         .transition_generation
@@ -203,18 +202,22 @@ pub(crate) fn detect_and_start_transitions(
     let registry = &result.registry;
     let mut cancel_dispatches = Vec::new();
 
+    let initial = AnimStyle::default();
     for &(entity, ref old) in old_styles {
         let entity_bits = entity.to_bits().get();
-        if old.animation.is_none()
-            && !result
-                .dom
-                .world()
-                .get::<&AnimStyle>(entity)
-                .is_ok_and(|style| !style.transition_property.is_empty())
-        {
+        let world = result.dom.world();
+        let effects = world.get::<&ActiveAnimations>(entity).ok();
+        let current = world
+            .get::<&AnimStyle>(entity)
+            .ok()
+            .map(|style| (*style).clone());
+        if current.is_none() && effects.is_none() {
             continue;
         }
-        if !eligible_for_effects(&result.dom, entity, result.document) {
+        let after = TransitionList::new(current.as_ref().unwrap_or(&initial), Some(registry));
+        let candidates: Vec<_> = after.candidates(effects.as_deref()).collect();
+        drop(effects);
+        if candidates.is_empty() || !eligible_for_effects(&result.dom, entity, result.document) {
             continue;
         }
         let new_computed = {
@@ -224,28 +227,12 @@ pub(crate) fn detect_and_start_transitions(
             ComputedStyle::clone(&r)
         };
 
-        let new_anim_style = result
-            .dom
-            .world()
-            .get::<&AnimStyle>(entity)
-            .ok()
-            .map(|a| AnimStyle::clone(&a))
-            .unwrap_or_default();
-
-        // Union of old and new transition-property lists for change detection.
-        let prop_sources: &[&[TransitionProperty]] = &[
-            old.animation
-                .as_ref()
-                .map_or(&[], |anim| anim.transition_property.as_slice()),
-            &new_anim_style.transition_property,
-        ];
-
         detect_changed_and_add(
             entity_bits,
             &old.computed,
             &new_computed,
-            prop_sources,
-            &new_anim_style,
+            &candidates,
+            &after,
             registry,
             &mut result.dom,
             result.document,
@@ -385,15 +372,15 @@ fn has_repeated_names(names: &[&str]) -> bool {
     names.iter().any(|name| !seen.insert(*name))
 }
 
-/// Compare old vs new computed values for the given transition-property lists,
+/// Compare old vs new computed values for possible starts and existing endpoints,
 /// detect transitions, and add them to the target.
 #[allow(clippy::too_many_arguments)]
 fn detect_changed_and_add(
     entity_bits: u64,
     old_computed: &ComputedStyle,
     new_computed: &ComputedStyle,
-    prop_sources: &[&[elidex_css_anim::style::TransitionProperty]],
-    params_style: &AnimStyle,
+    candidates: &[&str],
+    new_list: &TransitionList<'_>,
     registry: &elidex_plugin::CssPropertyRegistry,
     dom: &mut elidex_ecs::EcsDom,
     document: Entity,
@@ -403,42 +390,25 @@ fn detect_changed_and_add(
 ) {
     use elidex_css_anim::detection::detect_transitions;
     use elidex_css_anim::instance::TransitionInstance;
-    use elidex_css_anim::style::TransitionProperty;
-
-    let has_all = prop_sources
-        .iter()
-        .flat_map(|s| s.iter())
-        .any(|p| matches!(p, TransitionProperty::All));
-
-    let named_props: std::collections::HashSet<&str> = if has_all {
-        std::collections::HashSet::new()
-    } else {
-        prop_sources
-            .iter()
-            .flat_map(|s| s.iter())
-            .filter_map(|p| match p {
-                TransitionProperty::Property(name) => Some(name.as_str()),
-                _ => None,
-            })
-            .collect()
-    };
 
     let entity = Entity::from_bits(entity_bits).expect("style snapshot has a valid entity");
     let mut previous = dom.world().get::<&mut ActiveAnimations>(entity).ok();
     let mut changed = Vec::new();
-    for prop_name in elidex_css_anim::interpolate::ANIMATABLE_PROPERTIES {
-        if !has_all && !named_props.contains(prop_name) {
-            continue;
-        }
-        let old_val = elidex_style::get_computed_with_registry(prop_name, old_computed, registry);
-        let new_val = elidex_style::get_computed_with_registry(prop_name, new_computed, registry);
+    for &prop_name in candidates {
+        let read = |style: &ComputedStyle| {
+            #[cfg(test)]
+            frame_tests::visit(entity, "transition-value");
+            elidex_style::get_computed_with_registry(prop_name, style, registry)
+        };
+        let old_val = read(old_computed);
+        let new_val = read(new_computed);
         let old_val = if let Some(target) = previous.as_mut() {
             let Some(before) = target.transition_before_change(
                 entity_bits,
                 prop_name,
                 old_val,
                 &new_val,
-                params_style,
+                new_list,
                 cancel_dispatches,
             ) else {
                 continue;
@@ -457,7 +427,7 @@ fn detect_changed_and_add(
         return;
     }
 
-    let detected = detect_transitions(params_style, &changed);
+    let detected = detect_transitions(new_list, &changed);
     for dt in detected {
         let mut trans = TransitionInstance::new(
             dt.property,

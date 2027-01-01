@@ -615,15 +615,8 @@ fn handle_key_widget(
         }
         Some(FormControlKind::Select) => {
             if key == "ArrowDown" || key == "ArrowUp" {
-                let changed = state
-                    .pipeline
-                    .dom
-                    .world_mut()
-                    .get::<&mut FormControlState>(target)
-                    .is_ok_and(|mut fcs| {
-                        elidex_form::navigate_select(&mut fcs, key == "ArrowDown")
-                    });
-                if changed {
+                let down = key == "ArrowDown";
+                if elidex_form::navigate_select(&mut state.pipeline.dom, target, down) {
                     dispatch_input_event(state, target);
                 }
             } else if key == "Enter" || key == "Escape" || key == " " {

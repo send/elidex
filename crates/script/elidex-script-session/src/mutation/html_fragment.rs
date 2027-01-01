@@ -11,7 +11,7 @@
 
 use elidex_ecs::{EcsDom, Entity};
 
-use super::{empty_record, MutationKind, MutationRecord};
+use super::{replacement_record, MutationRecord};
 
 /// Options controlling [`apply_set_inner_html`] fragment-parse semantics.
 ///
@@ -124,7 +124,7 @@ pub fn apply_set_inner_html<'a>(
         added_nodes: added,
         removed_nodes: removed,
         parent_was_connected,
-        ..empty_record(MutationKind::ChildList, placement_target)
+        ..replacement_record(placement_target)
     })
 }
 
@@ -198,7 +198,7 @@ pub fn apply_set_outer_html<'a>(
         previous_sibling: prev_sibling,
         next_sibling,
         parent_was_connected,
-        ..empty_record(MutationKind::ChildList, parent)
+        ..replacement_record(parent)
     })
 }
 

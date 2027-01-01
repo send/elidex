@@ -25,6 +25,65 @@ pub fn resolve_form_owner(dom: &EcsDom, entity: Entity) -> Option<Entity> {
     }
 }
 
+/// The *listed elements* (HTML §4.10.2) whose form owner is `form`, in tree order.
+/// Form-associated custom elements are missing (`#11-element-internals`).
+///
+/// It answers from the tree as it is at the call: a listed element of the tree of
+/// `form` is in the result exactly if [`resolve_form_owner`] gives `form` for it. An
+/// element needs no `FormControlState` to be listed.
+#[must_use]
+pub fn form_owned_controls(dom: &EcsDom, form: Entity) -> Vec<Entity> {
+    // The elements of one tree are all connected or all not. Only a connected one
+    // is associated by its `form` attribute.
+    let connected = dom.is_connected(form);
+    let id = dom.get_attribute(form, "id").filter(|id| !id.is_empty());
+    // Without an ID to name, or outside of a document, a form owns only descendants.
+    let root = if connected && id.is_some() {
+        dom.find_tree_root(form)
+    } else {
+        form
+    };
+    // The answer for this ID is the same for each control of the tree.
+    let mut form_has_id_first = None;
+    let mut owns = |control| {
+        let named = if connected {
+            dom.get_attribute(control, "form")
+        } else {
+            None
+        };
+        match named {
+            None => find_form_ancestor(dom, control) == Some(form),
+            Some(named) if Some(&named) == id.as_ref() => *form_has_id_first
+                .get_or_insert_with(|| find_form_by_id(dom, form, named) == Some(form)),
+            Some(_) => false,
+        }
+    };
+    let mut controls = Vec::new();
+    dom.traverse_descendants(root, |node| {
+        if is_listed(dom, node) && owns(node) {
+            controls.push(node);
+        }
+        true
+    });
+    controls
+}
+
+/// Whether `entity` is a *listed element* (HTML §4.10.2).
+fn is_listed(dom: &EcsDom, entity: Entity) -> bool {
+    let names = [
+        "button", "fieldset", "input", "object", "output", "select", "textarea",
+    ];
+    dom.html_name_among(entity, &names).is_some()
+}
+
+/// Whether `entity` is a *resettable element* (HTML §4.10.2), which an `input` is in
+/// each of its states.
+#[must_use]
+pub fn is_resettable(dom: &EcsDom, entity: Entity) -> bool {
+    dom.html_name_among(entity, &["input", "output", "select", "textarea"])
+        .is_some()
+}
+
 /// The `form` getter of a legend (HTML §4.10.16): the form owner of its parent,
 /// if that is a `<fieldset>`.
 #[must_use]
@@ -34,13 +93,13 @@ pub fn legend_form_owner(dom: &EcsDom, legend: Entity) -> Option<Entity> {
         .and_then(|fieldset| resolve_form_owner(dom, fieldset))
 }
 
-/// The first element in tree order with ID `id` in `control`'s tree, if it is a
+/// The first element in tree order with ID `id` in the tree of `node`, if it is a
 /// `<form>`. The empty string is never an ID.
-fn find_form_by_id(dom: &EcsDom, control: Entity, id: DomString) -> Option<Entity> {
+fn find_form_by_id(dom: &EcsDom, node: Entity, id: DomString) -> Option<Entity> {
     if id.is_empty() {
         return None;
     }
-    dom.find_by_id(dom.find_tree_root(control), id)
+    dom.find_by_id(dom.find_tree_root(node), id)
         .filter(|&first| dom.matches_element_name(first, ElementNameQuery::Html("form")))
 }
 
@@ -51,6 +110,10 @@ fn find_form_ancestor(dom: &EcsDom, entity: Entity) -> Option<Entity> {
         .take(dom.world().len() as usize)
         .find(|&node| dom.matches_element_name(node, ElementNameQuery::Html("form")))
 }
+
+#[cfg(test)]
+#[path = "form_owner_listing_tests.rs"]
+mod listing_tests;
 
 #[cfg(test)]
 mod tests {

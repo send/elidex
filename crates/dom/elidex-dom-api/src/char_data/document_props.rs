@@ -116,7 +116,8 @@ impl DomApiHandler for GetCompatMode {
     }
 }
 
-/// `document.characterSet` getter — returns `"UTF-8"`.
+/// The `characterSet` getter and its aliases `charset` and `inputEncoding` (DOM §4.5): the
+/// name of the document's encoding.
 pub struct GetCharacterSet;
 
 impl DomApiHandler for GetCharacterSet {
@@ -126,12 +127,12 @@ impl DomApiHandler for GetCharacterSet {
 
     fn invoke(
         &self,
-        _this: Entity,
+        this: Entity,
         _args: &[JsValue],
         _session: &mut SessionCore,
-        _dom: &mut EcsDom,
+        dom: &mut EcsDom,
     ) -> Result<JsValue, DomApiError> {
-        Ok(JsValue::String("UTF-8".into()))
+        Ok(JsValue::String(dom.document_encoding(this).name().into()))
     }
 }
 

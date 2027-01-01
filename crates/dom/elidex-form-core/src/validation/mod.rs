@@ -7,7 +7,7 @@ use elidex_ecs::{EcsDom, ElementNameQuery, Entity};
 use crate::input::{
     allowed_value_step, convert_value_to_number, is_step_aligned, maximum, minimum, step_base,
 };
-use crate::radio_group::is_radio_missing;
+use crate::radio_group::{group_is_checked, is_radio_missing};
 use crate::{FormControlKind, FormControlState};
 
 /// HTML §4.10.21.1 makes submittable elements candidates unless barred.
@@ -23,6 +23,15 @@ pub fn is_constraint_validation_candidate(
     dom: &EcsDom,
 ) -> bool {
     if !state.kind.is_submittable() {
+        return false;
+    }
+    // No button is a candidate. HTML §§4.10.5.1.20, 4.10.5.1.21 and 4.10.6 bar the
+    // ones that do not submit; the submit buttons are left out with them
+    // (`#11-constraint-validation-candidate-coverage`).
+    if matches!(
+        state.kind,
+        FormControlKind::SubmitButton | FormControlKind::ResetButton | FormControlKind::Button
+    ) {
         return false;
     }
     if matches!(state.kind, FormControlKind::Hidden) {
@@ -129,6 +138,18 @@ impl ValidityState {
 /// Validate a form control and return its validity state.
 #[must_use]
 pub fn validate_control(state: &FormControlState, entity: Entity, dom: &EcsDom) -> ValidityState {
+    validate_group_member(state, entity, dom, || group_is_checked(dom, entity, state))
+}
+
+/// [`validate_control`] for a caller that knows the radio button groups. For a radio
+/// button `group_is_checked` tells whether another member of its group is checked.
+#[must_use]
+pub fn validate_group_member(
+    state: &FormControlState,
+    entity: Entity,
+    dom: &EcsDom,
+    group_is_checked: impl FnOnce() -> bool,
+) -> ValidityState {
     let mut validity = ValidityState::default();
 
     // Check kind-specific constraints before the shared custom error check.
@@ -141,7 +162,13 @@ pub fn validate_control(state: &FormControlState, entity: Entity, dom: &EcsDom) 
             check_text_constraints(&mut validity, state, entity, dom);
         }
         FormControlKind::Select => {
-            check_required_select(&mut validity, state);
+            // An `input` has this kind through `type=select-one`, and has no options.
+            validity.value_missing = state.required
+                && if dom.matches_element_name(entity, ElementNameQuery::Html("select")) {
+                    crate::select_is_missing(dom, entity)
+                } else {
+                    state.value.is_empty()
+                };
         }
         FormControlKind::Email => {
             check_text_constraints(&mut validity, state, entity, dom);
@@ -170,7 +197,7 @@ pub fn validate_control(state: &FormControlState, entity: Entity, dom: &EcsDom) 
         // HTML §4.10.5.1.15.
         FormControlKind::Checkbox => validity.value_missing = state.required && !state.checked,
         FormControlKind::Radio => {
-            validity.value_missing = is_radio_missing(dom, entity, state);
+            validity.value_missing = is_radio_missing(state, group_is_checked);
         }
         FormControlKind::Range => {
             // Range writes attempt to correct underflow, overflow and step
@@ -370,32 +397,6 @@ fn check_range(validity: &mut ValidityState, state: &FormControlState) {
     if let Some(hi) = max {
         if val > hi {
             validity.range_overflow = true;
-        }
-    }
-}
-
-/// Check whether a required select is missing a selection.
-///
-/// HTML §4.10.7: a required select is missing if no option is selected or
-/// its only selected option is the placeholder label option. That placeholder
-/// is the first option, with an empty value, at display size 1 and with no
-/// intervening optgroup. This check also flags a selected non-placeholder
-/// option when the control's value is empty.
-fn check_required_select(validity: &mut ValidityState, state: &FormControlState) {
-    if !state.required {
-        return;
-    }
-    if state.value.is_empty() {
-        validity.value_missing = true;
-        return;
-    }
-    // This first-option check omits display size, optgroup ancestry, and
-    // whether another option is also selected.
-    if state.selected_index == 0 {
-        if let Some(first) = state.options.first() {
-            if first.value.is_empty() {
-                validity.value_missing = true;
-            }
         }
     }
 }

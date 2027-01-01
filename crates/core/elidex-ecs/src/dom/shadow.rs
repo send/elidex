@@ -3,6 +3,7 @@
 use crate::components::{
     NodeKind, ShadowHost, ShadowRoot, ShadowRootMode, SlotAssignmentMode, TreeRelation,
 };
+use crate::dom::tree::SiblingIndex;
 use hecs::Entity;
 
 use super::EcsDom;
@@ -106,6 +107,22 @@ fn is_valid_shadow_host(tag: &str) -> bool {
     is_accepted_custom_element_name(tag) || VALID_SHADOW_HOST_TAGS.contains(&tag)
 }
 
+// InsertionFinished may unwind after the physical append but before the
+// host names the hidden child. From then on the stored count cannot be
+// used as the length of the exposed list until all links are verified.
+struct Attaching<'a> {
+    dom: &'a mut EcsDom,
+    registered: bool,
+}
+
+impl Drop for Attaching<'_> {
+    fn drop(&mut self) {
+        if !self.registered {
+            self.dom.sibling_index = SiblingIndex::WalkOnly;
+        }
+    }
+}
+
 impl EcsDom {
     /// Attach a shadow root to the given host element with default init.
     ///
@@ -177,17 +194,20 @@ impl EcsDom {
         );
         let shadow_root_entity = self.spawn_node(NodeKind::DocumentFragment, shadow_root, owner);
 
-        if !self.append_child(host, shadow_root_entity) {
-            self.despawn_with_link_revision(shadow_root_entity);
-            return Err(ShadowAttachError::InvalidEntity);
+        {
+            let mut guard = Attaching {
+                dom: self,
+                registered: false,
+            };
+            if !guard.dom.append_child(host, shadow_root_entity) {
+                guard.dom.despawn_with_link_revision(shadow_root_entity);
+                return Err(ShadowAttachError::InvalidEntity);
+            }
+            if !guard.dom.set_shadow_link(host, Some(shadow_root_entity)) {
+                return Err(ShadowAttachError::InvalidEntity);
+            }
+            guard.registered = true;
         }
-
-        let _ = self.world.insert_one(
-            host,
-            ShadowHost {
-                shadow_root: shadow_root_entity,
-            },
-        );
 
         self.mark_projection_dirty(shadow_root_entity);
         Ok(shadow_root_entity)
@@ -213,7 +233,7 @@ impl EcsDom {
         self.world
             .get::<&ShadowHost>(host)
             .ok()
-            .map(|sh| sh.shadow_root)
+            .map(|sh| sh.shadow_root())
             .filter(|&sr| self.world.contains(sr))
     }
 
@@ -222,7 +242,7 @@ impl EcsDom {
     pub fn set_shadow_redirect_fixture(&mut self, host: Entity, root: Entity) {
         self.edit_slot_topology_fixture(host, |world| {
             world
-                .insert_one(host, ShadowHost { shadow_root: root })
+                .insert_one(host, ShadowHost::fixture(root))
                 .expect("fixture host exists");
         });
     }
@@ -286,7 +306,7 @@ impl EcsDom {
         let Ok(link) = self.world.get::<&ShadowHost>(host) else {
             return Ok(None);
         };
-        let root = link.shadow_root;
+        let root = link.shadow_root();
         self.verify_attachment(host, root)?;
         Ok(Some(root))
     }

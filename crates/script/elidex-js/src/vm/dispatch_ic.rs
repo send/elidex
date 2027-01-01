@@ -3,10 +3,10 @@
 //! Extracted from `dispatch.rs` to keep the main dispatch loop concise.
 //! Each method encapsulates the IC hit/miss logic for a single opcode.
 
-use super::coerce::FoundProperty;
 use super::frame::{FrameThisEnv, ThisEnvId};
 use super::global_env::{DeclarativeBinding, GlobalReference};
 use super::ic::{ICHolder, LayoutId, PropertyIC};
+use super::property_lookup::FoundProperty;
 use super::value::{
     FuncId, JsCalleeInfo, JsValue, ObjectId, ObjectKind, PropertyKey, PropertyStorage,
     PropertyValue, VmError,
@@ -198,11 +198,8 @@ impl VmInner {
         let step = |old: f64| if increment { old + 1.0 } else { old - 1.0 };
         let result = |old, new| Ok(JsValue::Number(if prefix { new } else { old }));
         if let Some(binding) = self.ic_declarative(func_id, ic_idx) {
-            if let Ok(JsValue::Number(old)) = binding.get_value() {
-                let new = step(old);
-                if binding.set_mutable(JsValue::Number(new)).is_ok() {
-                    return result(old, new);
-                }
+            if let Some((old, new)) = binding.step_number(increment) {
+                return result(old, new);
             }
         } else if let Some(stored) = self.ic_global_data(func_id, ic_idx) {
             if let JsValue::Number(old) = *stored {

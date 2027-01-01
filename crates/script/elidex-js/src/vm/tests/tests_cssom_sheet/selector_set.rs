@@ -1,6 +1,5 @@
-use super::{
-    bind_vm, build_doc_with_style, run_with_css, run_with_link, EcsDom, JsValue, SessionCore, Vm,
-};
+use super::links::run_with_link;
+use super::{bind_vm, build_doc_with_style, run_with_css, EcsDom, JsValue, SessionCore, Vm};
 use crate::vm::value::{NativeContext, VmError};
 
 #[test]

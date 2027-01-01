@@ -31,6 +31,7 @@ use super::super::value::{Object, ObjectKind, PropertyStorage, PropertyValue};
 use super::{mark_frame, mark_object, mark_reaction_target, mark_upvalue, mark_value};
 
 /// Trace the work list: pop enqueued ObjectIds, mark their transitive references.
+/// Marked module records are traced in the same loop, when the list is empty.
 ///
 /// Uses exhaustive matching on `ObjectKind` — adding a new variant without
 /// updating this function will produce a compile error (no wildcard fallback).
@@ -248,10 +249,11 @@ pub(super) fn trace_work_list(
     >,
     obj_marks: &mut [u64],
     uv_marks: &mut [u64],
+    modules: &mut super::modules::ModuleMarker<'_>,
     work: &mut Vec<u32>,
 ) -> super::weak::Ephemerons {
     let mut weak = super::weak::Ephemerons::default();
-    while let Some(obj_idx) = work.pop() {
+    while let Some(obj_idx) = modules.next_object(obj_marks, work) {
         weak.activate(obj_idx, obj_marks, work);
         #[cfg(feature = "engine")]
         if !cssom.is_empty() {
@@ -291,7 +293,7 @@ pub(super) fn trace_work_list(
                     for p in table.values() {trace_property_value(&p.slot, obj_marks, work);}
                 }
             }
-            ObjectKind::Function(fo) => code::function(fo, upvalues, uv_marks, obj_marks, work),
+            ObjectKind::Function(fo) => code::function(fo, upvalues, uv_marks, obj_marks, modules, work),
             ObjectKind::ThisEnvironment(record, constructor) => code::this_environment(record, *constructor, obj_marks, work),
             ObjectKind::BoundFunction {
                 target,
@@ -438,7 +440,7 @@ pub(super) fn trace_work_list(
                     mark_object(id, obj_marks, work);
                 }
             }
-            ObjectKind::Generator(state) => code::generator(state, upvalues, uv_marks, obj_marks, work),
+            ObjectKind::Generator(state) => code::generator(state, upvalues, uv_marks, obj_marks, modules, work),
             #[cfg(feature = "engine")]
             ObjectKind::AbortSignal => {
                 host::abort_signal(obj_idx, abort_signal_states, dependent_candidates, obj_marks, work);

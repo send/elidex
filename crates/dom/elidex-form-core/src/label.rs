@@ -13,16 +13,13 @@ pub use index::{ensure_label_index, labels_for_control};
 /// (`#11-element-internals`).
 #[must_use]
 pub fn is_labelable_element(dom: &EcsDom, entity: Entity) -> bool {
-    if !dom.is_html_namespace(entity) {
-        return false;
-    }
-    let by_name = dom.with_tag_name(entity, |tag| match tag {
-        Some("button" | "meter" | "output" | "progress" | "select" | "textarea") => Some(true),
-        Some("input") => None,
-        _ => Some(false),
-    });
-    if let Some(labelable) = by_name {
-        return labelable;
+    let names = [
+        "input", "button", "meter", "output", "progress", "select", "textarea",
+    ];
+    match dom.html_name_among(entity, &names) {
+        None => return false,
+        Some("input") => {}
+        Some(_) => return true,
     }
     // `<input type=hidden>` is explicitly NOT labelable.  Prefer
     // `FormControlState.kind` (already ASCII-lowered at attach
@@ -381,14 +378,14 @@ mod tests {
     }
 
     #[test]
-    fn is_labelable_element_accepts_button_select_textarea() {
+    fn is_labelable_element_accepts_the_other_labelable_tags() {
         let mut dom = EcsDom::new();
-        let button = dom.create_element_ownerless_fixture("button", Attributes::default());
-        let select = dom.create_element_ownerless_fixture("select", Attributes::default());
-        let textarea = dom.create_element_ownerless_fixture("textarea", Attributes::default());
-        assert!(is_labelable_element(&dom, button));
-        assert!(is_labelable_element(&dom, select));
-        assert!(is_labelable_element(&dom, textarea));
+        for tag in [
+            "button", "meter", "output", "progress", "select", "textarea",
+        ] {
+            let element = dom.create_element_ownerless_fixture(tag, Attributes::default());
+            assert!(is_labelable_element(&dom, element), "{tag}");
+        }
     }
 
     #[test]

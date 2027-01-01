@@ -889,21 +889,7 @@ fn inserted_inline_script_keeps_a_return_or_throw_alive() {
     }
 }
 
-#[test]
-fn inserted_inline_script_observes_the_current_replace_record_timing() {
-    // #11-replace-record-queued-before-inserted-scripts
-    assert_eq!(
-        during(
-            "globalThis.obs = new MutationObserver(() => {});
-         obs.observe(x,{childList:true});
-         globalThis.a = document.createElement('script');
-         a.textContent = 'say(obs.takeRecords().length)';
-         globalThis.b = a.cloneNode(true);",
-            "x.append(a); x.replaceChildren(b); say(obs.takeRecords().length);"
-        ),
-        "1,1,0"
-    );
-}
+mod replacement;
 
 #[test]
 fn inserted_inline_script_from_the_host_obeys_the_sandbox_at_the_checkpoint() {

@@ -9,8 +9,10 @@
 //! fast paths) was further split out into [`super::ops_element`]
 //! during the 1000-line cleanup tranche 2.
 
-use super::coerce::{find_inherited_property, FoundProperty, InheritedProperty, PropertyResult};
 use super::ic::{ICHolder, LayoutId, PropertyIC};
+use super::property_lookup::{
+    find_inherited_property, FoundProperty, InheritedProperty, PropertyResult,
+};
 use super::value::{
     FuncId, JsValue, ObjectId, ObjectKind, PropertyKey, PropertyValue, StringId, VmError,
 };
@@ -27,6 +29,22 @@ impl ObjectKind {
         #[cfg(feature = "engine")]
         {
             super::host::legacy_own::supports(self) || matches!(self, Self::RestrictedWindow { .. })
+        }
+        #[cfg(not(feature = "engine"))]
+        {
+            let _ = self;
+            false
+        }
+    }
+
+    /// Whether an object of this kind answers for names outside its `storage`,
+    /// so that a walk asks it. The kinds are `TypedArray`, whose numeric names
+    /// are its own (ECMA-262 §10.4.5), and the kinds with virtual names.
+    #[inline]
+    pub(super) fn answers_names_outside_storage(&self) -> bool {
+        #[cfg(feature = "engine")]
+        {
+            matches!(self, Self::TypedArray { .. }) || self.has_virtual_names()
         }
         #[cfg(not(feature = "engine"))]
         {
@@ -52,34 +70,31 @@ impl ObjectKind {
     }
 }
 
-#[cfg(feature = "engine")]
-#[cold]
-#[inline(never)]
-fn virtual_name(
-    vm: &mut VmInner,
-    holder: ObjectId,
-    key: PropertyKey,
-) -> Result<Option<JsValue>, VmError> {
-    if let Some(value) = vm.window_property(holder, key)? {
-        return Ok(Some(value));
-    }
-    let PropertyKey::String(sid) = key else {
-        return Ok(None);
-    };
-    vm.try_host_property(holder, JsValue::String(sid))
-        .transpose()
+/// What a holder says of a name that is not in its storage.
+#[cfg_attr(not(feature = "engine"), allow(dead_code))]
+pub(super) enum HolderAnswer<T> {
+    /// Not an own property: the prototype is asked next.
+    Absent,
+    /// An own property.
+    Present(T),
+    /// Not an own property, and no prototype is asked: an invalid numeric name
+    /// of a `TypedArray` (ECMA-262 §10.4.5.3, §10.4.5.5).
+    End,
 }
 
 /// OrdinaryGet and HasProperty examine each holder before moving to its
-/// prototype. A host descriptor may shadow an inherited ordinary property.
-pub(super) fn walk_property<V: std::ops::Deref<Target = VmInner>, E>(
+/// prototype. A host descriptor may shadow an inherited ordinary property, and
+/// a `TypedArray` may end the search. `take` says what the caller wants of a
+/// stored property, and `outside_storage` gives the same of another one.
+pub(super) fn walk_property<V: std::ops::Deref<Target = VmInner>, T, E>(
     mut vm: V,
     id: ObjectId,
     key: PropertyKey,
-    mut host: impl FnMut(&mut V, ObjectId) -> Result<Option<JsValue>, E>,
-) -> Result<Option<FoundProperty>, E> {
+    take: impl Fn(&PropertyValue) -> T,
+    mut outside_storage: impl FnMut(&mut V, ObjectId) -> Result<HolderAnswer<T>, E>,
+) -> Result<Option<FoundProperty<T>>, E> {
     let mut current = Some(id);
-    for hops in 0..super::coerce::PROTO_CHAIN_LIMIT {
+    for hops in 0..super::property_lookup::PROTO_CHAIN_LIMIT {
         let Some(holder) = current else { break };
         let Some(obj) = vm.objects[holder.0 as usize].as_ref() else {
             break;
@@ -97,31 +112,26 @@ pub(super) fn walk_property<V: std::ops::Deref<Target = VmInner>, E>(
                 .map(|(position, slot)| (Some(position), slot)),
         };
         if let Some((position, slot)) = stored {
-            let result = match slot {
-                PropertyValue::Data(v) => PropertyResult::Data(*v),
-                PropertyValue::Accessor {
-                    getter: Some(g), ..
-                } => PropertyResult::Getter(*g),
-                PropertyValue::Accessor { getter: None, .. } => {
-                    PropertyResult::Data(JsValue::Undefined)
-                }
-            };
             return Ok(Some(FoundProperty {
-                result,
+                result: take(slot),
                 holder,
                 hops,
                 position,
             }));
         }
         current = obj.prototype;
-        if obj.kind.has_virtual_names() {
-            if let Some(value) = host(&mut vm, holder)? {
-                return Ok(Some(FoundProperty {
-                    result: PropertyResult::Data(value),
-                    holder,
-                    hops,
-                    position: None,
-                }));
+        if obj.kind.answers_names_outside_storage() {
+            match outside_storage(&mut vm, holder)? {
+                HolderAnswer::Absent => {}
+                HolderAnswer::Present(result) => {
+                    return Ok(Some(FoundProperty {
+                        result,
+                        holder,
+                        hops,
+                        position: None,
+                    }));
+                }
+                HolderAnswer::End => return Ok(None),
             }
         }
     }
@@ -145,24 +155,64 @@ impl VmInner {
     ) -> Result<Option<FoundProperty>, VmError> {
         #[cfg(feature = "engine")]
         {
-            // §10.4.5.5 step 1.b. An invalid canonical index masks the
-            // prototype. A valid one has no cacheable named storage slot.
-            if let Some(index) = self.typed_index(id, key) {
-                let super::ops_element::TypedIndex::Valid(i) = index else {
-                    return Ok(None);
-                };
-                let value = self.get_element(JsValue::Object(id), JsValue::Number(f64::from(i)))?;
-                return Ok(Some(FoundProperty {
-                    result: PropertyResult::Data(value),
-                    holder: id,
-                    hops: 0,
-                    position: None,
-                }));
-            }
-            walk_property(self, id, key, |vm, holder| virtual_name(vm, holder, key))
+            walk_property(self, id, key, PropertyResult::of, |vm, holder| {
+                vm.outside_storage(
+                    holder,
+                    key,
+                    |vm, index| {
+                        vm.get_element(JsValue::Object(holder), index)
+                            .map(PropertyResult::Data)
+                    },
+                    PropertyResult::Data,
+                )
+            })
         }
         #[cfg(not(feature = "engine"))]
-        Ok(super::coerce::locate_property(self, id, key))
+        Ok(super::property_lookup::locate_property(self, id, key))
+    }
+
+    /// HasProperty (ECMA-262 §7.3.11): the walk of [`Self::locate_property`]
+    /// without the value. An element of a `TypedArray` is not read.
+    pub(super) fn property_exists(
+        &mut self,
+        id: ObjectId,
+        key: PropertyKey,
+    ) -> Result<bool, VmError> {
+        #[cfg(feature = "engine")]
+        let found = walk_property(
+            self,
+            id,
+            key,
+            |_| (),
+            |vm, holder| vm.outside_storage(holder, key, |_, _| Ok(()), |_| ()),
+        )?;
+        // No kind answers for such names in this build.
+        #[cfg(not(feature = "engine"))]
+        let found = super::property_lookup::locate_property(self, id, key);
+        Ok(found.is_some())
+    }
+
+    /// The answer of a holder for which
+    /// [`ObjectKind::answers_names_outside_storage`] holds. `element` gives
+    /// what the caller wants of a valid index, `virtual_own` of a virtual name.
+    #[cfg(feature = "engine")]
+    fn outside_storage<T>(
+        &mut self,
+        holder: ObjectId,
+        key: PropertyKey,
+        element: impl FnOnce(&mut Self, JsValue) -> Result<T, VmError>,
+        virtual_own: impl FnOnce(JsValue) -> T,
+    ) -> Result<HolderAnswer<T>, VmError> {
+        use super::ops_element::TypedIndex;
+        let answer = match self.typed_index(holder, key) {
+            Some(TypedIndex::Valid(i)) => Some(element(self, JsValue::Number(f64::from(i)))?),
+            Some(TypedIndex::Invalid) => return Ok(HolderAnswer::End),
+            None if self.get_object(holder).kind.has_virtual_names() => {
+                super::virtual_own::get(self, holder, key)?.map(virtual_own)
+            }
+            None => None,
+        };
+        Ok(answer.map_or(HolderAnswer::Absent, HolderAnswer::Present))
     }
 
     // §10.4.3 String exotic objects expose non-writable, non-configurable indices.
@@ -402,7 +452,7 @@ impl VmInner {
             return Ok(result);
         }
         #[cfg(feature = "engine")]
-        if let Some(result) = super::host::legacy_own::try_delete(self, id, pk)? {
+        if let Some(result) = super::virtual_own::delete(self, id, pk)? {
             return Ok(result);
         }
         if self.is_array_length(id, pk) || self.string_own_key(id, pk) {
@@ -527,16 +577,12 @@ impl VmInner {
         // Unsupported indices can reach an inherited setter before
         // [[DefineOwnProperty]] is attempted on the receiver.
         #[cfg(feature = "engine")]
-        if super::host::legacy_own::supports(&self.get_object(id).kind)
-            && super::host::legacy_own::try_set_index(
-                self,
-                id,
-                pk,
-                val,
-                matches!(receiver,JsValue::Object(r) if r==id),
-            )?
         {
-            return Ok(());
+            use super::virtual_own::{set, SetOutcome};
+            let same_receiver = matches!(receiver, JsValue::Object(r) if r == id);
+            if let SetOutcome::Done = set(self, id, pk, val, same_receiver)? {
+                return Ok(());
+            }
         }
         // Step 1: read own descriptor on target (no mutation yet).
         let own = {
@@ -644,10 +690,11 @@ impl VmInner {
             ));
         }
         #[cfg(feature = "engine")]
-        if super::host::legacy_own::supports(&self.get_object(recv_id).kind)
-            && super::host::legacy_own::try_define(self, recv_id, pk, Some(val))?.or_throw()?
         {
-            return Ok(());
+            let desc = super::value::Property::data(val).into();
+            if super::virtual_own::define(self, recv_id, pk, &desc)?.or_throw()? {
+                return Ok(());
+            }
         }
         self.try_define_shaped_property(
             recv_id,

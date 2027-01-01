@@ -22,7 +22,11 @@
 
 use elidex_ecs::{CreationCause, EcsDom, ElementNameQuery, Entity, MutationEvent};
 
-use crate::checkedness::{checked_attribute_changed, uncheck_other_members};
+use elidex_form_core::{
+    checked_attribute_changed, selectedness_attribute_changed, settle_created_selects,
+    uncheck_other_members, update_nearest_selects,
+};
+
 use crate::value_mode::apply_type_change_value_migration;
 use crate::{create_form_control_state, parse_positive_with_fallback, sanitize_for_type_change};
 use crate::{FormControlKind, FormControlState};
@@ -42,9 +46,13 @@ impl FormControlReconciler {
         match *event {
             MutationEvent::Insert { node, parent, .. } => {
                 handle_insert(node, dom);
+                update_nearest_selects(dom, node, parent);
                 sync_child_text(dom, parent);
             }
-            MutationEvent::Remove { parent, .. } => sync_child_text(dom, parent),
+            MutationEvent::Remove { node, parent, .. } => {
+                update_nearest_selects(dom, node, parent);
+                sync_child_text(dom, parent);
+            }
             MutationEvent::TextChange { node, .. } | MutationEvent::ReplaceData { node, .. } => {
                 if let Some(parent) = dom.get_parent(node) {
                     sync_child_text(dom, parent);
@@ -53,18 +61,22 @@ impl FormControlReconciler {
             MutationEvent::AttributeChange {
                 node,
                 name,
+                old_value,
                 new_value,
-                ..
             } => {
                 if let Some(name) = name.as_scalar() {
+                    let (was, is) = (old_value.is_some(), new_value.is_some());
+                    selectedness_attribute_changed(dom, node, name, was, is);
                     handle_attribute_change(node, name, new_value, dom);
                 }
             }
             MutationEvent::SubtreeCreated { root, cause } => match cause {
                 CreationCause::Clone(scope) => {
                     crate::clone::apply_clone_form_state(dom, root, scope);
+                    settle_created_selects(dom, root);
                 }
                 CreationCause::FragmentParse => {
+                    settle_created_selects(dom, root);
                     // A parser-created resettable element (HTML §4.10.2) that is not a
                     // form-associated custom element is reset (HTML §4.10.23) at its
                     // creation (HTML §13.2.6.1 *create an element for a token* step
@@ -88,7 +100,7 @@ impl FormControlReconciler {
     }
 }
 
-fn sync_child_text(dom: &EcsDom, parent: Entity) {
+fn sync_child_text(dom: &mut EcsDom, parent: Entity) {
     crate::select::refresh_ancestor_labels(dom, Some(parent));
     let Ok(mut state) = dom.world().get::<&mut FormControlState>(parent) else {
         return;
@@ -191,7 +203,11 @@ fn handle_attribute_change(
     // is elidex's own (it skips re-compiling an unchanged regex); the spec
     // (§4.10.5.3.6) does not specify it.
     if name == "value" {
-        if fcs.kind == FormControlKind::TextArea {
+        if matches!(
+            fcs.kind,
+            FormControlKind::TextArea | FormControlKind::Select
+        ) && !dom.matches_element_name(node, ElementNameQuery::Html("input"))
+        {
             return;
         }
         let raw = new_value.cloned().unwrap_or_default();
@@ -256,11 +272,6 @@ fn handle_attribute_change(
     match name {
         // HTML §4.10.19.1 "Naming form controls: the `name` attribute".
         "name" => fcs.name = new_value.cloned().unwrap_or_default(),
-
-        // HTML §4.10.18.3 "Association of controls and forms". An empty
-        // attribute is stored too: it names no form, while without the
-        // attribute the nearest ancestor form is the owner.
-        "form" => fcs.form_owner = new_value.cloned(),
 
         // Boolean attributes (HTML §2.3.2 — presence ⇒ true).
         // HTML §4.10.19.5 disabled / §4.10.5.3.4 required /
@@ -337,10 +348,10 @@ fn reconcile_type_change(
 ) {
     // Missing and invalid input use the same default for the type keyword grammar.
     let keyword = new_value.and_then(elidex_plugin::DomString::as_scalar);
-    let Some(new_kind) = dom.with_tag_name(node, |tag| {
-        FormControlKind::from_tag_and_type_attr(tag?, keyword)
-    }) else {
-        return;
+    let new_kind = match dom.html_name_among(node, &["input", "button"]) {
+        Some("input") => FormControlKind::of_input(keyword),
+        Some(_) => FormControlKind::of_button(keyword),
+        None => return,
     };
     // Read the old kind before any mutation (short borrow, dropped
     // before the migration's `&mut EcsDom` calls).
