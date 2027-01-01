@@ -32,7 +32,7 @@ fn fragment(s: &str) -> (EcsDom, Vec<Entity>) {
     let mut dom = EcsDom::new();
     let ctx = dom.create_element_ownerless_fixture("div", Attributes::default());
     let nodes =
-        parse_fragment_progressive(&markup(s), ctx, &mut dom, ParseFragmentOptions::default());
+        parse_fragment_progressive(&markup(s), ctx, &mut dom, ParseFragmentOptions::new(false));
     (dom, nodes)
 }
 
@@ -40,7 +40,7 @@ fn fragment(s: &str) -> (EcsDom, Vec<Entity>) {
 fn strict_reports_source_offsets_and_discards_prefix() {
     let mut dom = EcsDom::new();
     let ctx = dom.create_element_ownerless_fixture("div", Attributes::default());
-    let opts = ParseFragmentOptions::default();
+    let opts = ParseFragmentOptions::new(false);
     let count = dom.world().len();
     for (s, error, offset) in [
         ("<b>ok</b>@", "surrogate", 9),
@@ -63,7 +63,10 @@ fn strict_reports_source_offsets_and_discards_prefix() {
 
 #[test]
 fn document_decodes_completed_fields_independently() {
-    let result = parse_progressive_dom(&markup("<!DOCTYPE html PUBLIC 'a@' 'b~'><body>@<!--~-->"));
+    let result = parse_progressive_dom(
+        crate::ParseDocumentOptions::PAGE,
+        &markup("<!DOCTYPE html PUBLIC 'a@' 'b~'><body>@<!--~-->"),
+    );
     assert_eq!(result.tier, ParseTier::Recovered);
     assert!(result
         .errors
@@ -115,7 +118,7 @@ fn escaped_and_scalar_text_survive_preprocessing() {
         let (dom, roots) = fragment(source);
         assert_eq!(roots.len(), 1);
         assert_eq!(data(&dom, roots[0]), expected);
-        let result = parse_progressive_dom(&markup(source));
+        let result = parse_progressive_dom(crate::ParseDocumentOptions::PAGE, &markup(source));
         let body = find_tag(&result.dom, result.document, "body").unwrap();
         let children = result.dom.children(body);
         assert_eq!(children.len(), 1);
@@ -148,7 +151,7 @@ fn recovered_attribute_names_preserve_distinct_spellings() {
         };
         let (dom, roots) = fragment(&source);
         check(&dom, roots[0]);
-        let result = parse_progressive_dom(&markup(&source));
+        let result = parse_progressive_dom(crate::ParseDocumentOptions::PAGE, &markup(&source));
         assert_eq!(result.tier, ParseTier::Recovered);
         check(
             &result.dom,
@@ -188,7 +191,7 @@ fn tag_names_and_foreign_adjustments_keep_existing_behavior() {
         "<svg><a xlink:href='2' href='1'>@</a></svg>",
     ] {
         let (dom, roots) = fragment(source);
-        let result = parse_progressive_dom(&markup(source));
+        let result = parse_progressive_dom(crate::ParseDocumentOptions::PAGE, &markup(source));
         let a = find_tag(&result.dom, result.document, "a").unwrap();
         assert_eq!(result.dom.get_attribute(a, "href"), Some("1".into()));
         assert_eq!(result.dom.get_attribute(a, "xlink:href"), Some("2".into()));
@@ -219,7 +222,7 @@ fn foreign_attributes_keep_their_qualified_names() {
         (strict.as_str(), ParseTier::Clean),
         (markup, ParseTier::Recovered),
     ] {
-        let result = crate::parse_progressive_str(source);
+        let result = crate::parse_progressive_str(crate::ParseDocumentOptions::PAGE, source);
         assert_eq!(result.tier, tier);
         let svg = find_tag(&result.dom, result.document, "svg").unwrap();
         for (name, value) in [
@@ -252,7 +255,7 @@ fn form_pointer_depends_on_current_ancestors() {
             &markup("@<form><b></b></form>"),
             ctx,
             &mut dom,
-            ParseFragmentOptions::default(),
+            ParseFragmentOptions::new(false),
         );
         assert_eq!(nodes.len(), 2);
         assert_eq!(data(&dom, nodes[0]), [0xd800]);
@@ -288,7 +291,7 @@ fn recovery_reads_current_fragment_context_encoding() {
             "<x></x>",
             context,
             &mut dom,
-            ParseFragmentOptions::default(),
+            ParseFragmentOptions::new(false),
         );
         assert_eq!(nodes.len(), 1);
         assert_eq!(dom.namespace_of(nodes[0]), expected);
@@ -315,7 +318,7 @@ fn annotation_context_tracks_current_encoding() {
                 }
                 for (source, unit) in [("<x>a</x>", 97), ("<x>@</x>", 0xd800)] {
                     let input = markup(source);
-                    let opts = ParseFragmentOptions::default();
+                    let opts = ParseFragmentOptions::new(false);
                     let nodes = if unit == 97 {
                         parse_fragment_strict(&input, ctx, &mut dom, opts).unwrap()
                     } else {
@@ -388,7 +391,7 @@ fn completed_tree_is_independent_of_backend_feed_boundaries() {
                     &rc.rc_dom.document.children.borrow()[0],
                     root,
                     &mut dom,
-                    ParseFragmentOptions::default(),
+                    ParseFragmentOptions::new(false),
                     mode,
                     &mut Converted::default(),
                 );
@@ -403,8 +406,8 @@ fn completed_tree_is_independent_of_backend_feed_boundaries() {
                     assert_subtree_eq(&whole, one, &dom, chunked, fixture);
                 }
             } else {
-                let result = convert_document(rc, mode);
-                let whole = parse_progressive_dom(&input);
+                let result = convert_document(crate::ParseDocumentOptions::PAGE, rc, mode);
+                let whole = parse_progressive_dom(crate::ParseDocumentOptions::PAGE, &input);
                 if fixture == ATTRIBUTE_FEED {
                     for parsed in [&whole, &result] {
                         let i = find_tag(&parsed.dom, parsed.document, "i").unwrap();
@@ -426,7 +429,11 @@ fn completed_tree_is_independent_of_backend_feed_boundaries() {
 #[test]
 fn scalar_network_and_frameset_controls() {
     let source = "<!DOCTYPE html><html><head><title>x</title></head><body>😀</body></html>";
-    let result = parse_progressive(source.as_bytes(), Some("UTF-8"));
+    let result = parse_progressive(
+        crate::ParseDocumentOptions::PAGE,
+        source.as_bytes(),
+        Some("UTF-8"),
+    );
     assert_eq!(result.tier, ParseTier::Clean);
     let body = find_tag(&result.dom, result.document, "body").unwrap();
     assert_eq!(
@@ -434,7 +441,10 @@ fn scalar_network_and_frameset_controls() {
         [0xd83d, 0xde00]
     );
 
-    let result = parse_progressive_dom(&markup("<frameset>@<frame></frameset>"));
+    let result = parse_progressive_dom(
+        crate::ParseDocumentOptions::PAGE,
+        &markup("<frameset>@<frame></frameset>"),
+    );
     let frameset = find_tag(&result.dom, result.document, "frameset").unwrap();
     let children = result.dom.children(frameset);
     assert_eq!(children.len(), 1);
@@ -478,7 +488,7 @@ fn earlier_syntax_errors_win_over_later_input_errors() {
         &markup("<i a=>@"),
         ctx,
         &mut dom,
-        ParseFragmentOptions::default(),
+        ParseFragmentOptions::new(false),
     )
     .unwrap_err();
     assert!(err.errors[0].starts_with("missing-attribute-value"));
@@ -492,7 +502,7 @@ fn scalar_recovery_escapes_markers_when_only_context_has_unpaired_units() {
     dom.set_attribute(ctx, "data-x", value.clone());
     let text = "\u{80}\u{e000}\u{80}\u{e800}";
     let source = format!("</bogus>{text}");
-    let opts = ParseFragmentOptions::default();
+    let opts = ParseFragmentOptions::new(false);
     assert!(parse_fragment_strict(&source, ctx, &mut dom, opts).is_err());
     let nodes = parse_fragment_progressive(&source, ctx, &mut dom, opts);
     assert_eq!(nodes.len(), 1);
@@ -511,7 +521,7 @@ fn scalar_recovery_escapes_markers_when_only_context_key_has_unpaired_units() {
     dom.set_attribute(ctx, &key, "scalar");
     let text = "\u{80}\u{e000}\u{80}\u{e800}";
     let source = format!("</bogus>{text}");
-    let opts = ParseFragmentOptions::default();
+    let opts = ParseFragmentOptions::new(false);
     assert!(parse_fragment_strict(&source, ctx, &mut dom, opts).is_err());
     let nodes = parse_fragment_progressive(&source, ctx, &mut dom, opts);
     assert_eq!(nodes.len(), 1);
@@ -567,7 +577,7 @@ fn recovered_attribute_value_states_and_references() {
         };
         let (dom, nodes) = fragment(&source);
         check(&dom, nodes[0]);
-        let parsed = parse_progressive_dom(&markup(&source));
+        let parsed = parse_progressive_dom(crate::ParseDocumentOptions::PAGE, &markup(&source));
         check(
             &parsed.dom,
             find_tag(&parsed.dom, parsed.document, "i").unwrap(),
@@ -624,7 +634,7 @@ fn recovered_attribute_derived_data_and_nested_destinations() {
 fn recovered_attribute_replay_after_strict_prefix() {
     let mut dom = EcsDom::new();
     let ctx = dom.create_element_ownerless_fixture("div", Attributes::default());
-    let opts = ParseFragmentOptions::default();
+    let opts = ParseFragmentOptions::new(false);
     let prefix = "<i title='😀'></i>";
     let strict = parse_fragment_strict(prefix, ctx, &mut dom, opts).unwrap();
     assert_eq!(dom.get_attribute(strict[0], "title"), Some("😀".into()));

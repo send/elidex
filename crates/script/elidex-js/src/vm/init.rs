@@ -307,6 +307,8 @@ impl Vm {
                 #[cfg(test)]
                 force_gc_before_next_alloc: false,
                 #[cfg(test)]
+                ic_get_prop_cache_paths: 0,
+                #[cfg(test)]
                 gc_every_allocation: false,
                 html_element_constructor: None,
                 object_constructor: None,

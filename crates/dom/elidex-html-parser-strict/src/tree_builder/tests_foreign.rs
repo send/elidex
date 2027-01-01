@@ -19,7 +19,8 @@ use super::TreeBuilder;
 /// `expected_body` is trimmed for readable inline literals.
 fn assert_body(body: &str, expected_body: &str) {
     let html = format!("<!DOCTYPE html><html><head></head><body>{body}</body></html>");
-    let result = TreeBuilder::build(&html).expect("valid HTML5 should parse");
+    let result = TreeBuilder::build(crate::ParseDocumentOptions::PAGE, &html)
+        .expect("valid HTML5 should parse");
     let got = serialize_document(&result);
     let expected = format!(
         "| <!DOCTYPE html>\n| <html>\n|   <head>\n|   <body>\n{}",
@@ -32,7 +33,7 @@ fn assert_body(body: &str, expected_body: &str) {
 fn assert_reject(body: &str) {
     let html = format!("<!DOCTYPE html><html><head></head><body>{body}</body></html>");
     assert!(
-        TreeBuilder::build(&html).is_err(),
+        TreeBuilder::build(crate::ParseDocumentOptions::PAGE, &html).is_err(),
         "expected strict reject for: {html}"
     );
 }
@@ -266,7 +267,8 @@ fn foreign_elements_carry_namespace_and_html_reentry() {
     let html = "<!DOCTYPE html><html><head></head><body>\
         <svg><foreignObject><div></div></foreignObject></svg><math></math>\
         </body></html>";
-    let result = TreeBuilder::build(html).expect("valid HTML5 should parse");
+    let result = TreeBuilder::build(crate::ParseDocumentOptions::PAGE, html)
+        .expect("valid HTML5 should parse");
     let dom = &result.dom;
 
     let svg = find_tag(dom, result.document, "svg").expect("svg element");
@@ -322,7 +324,8 @@ fn foreign_content_inside_table_cell() {
     let html = "<!DOCTYPE html><html><head></head><body>\
         <table><tbody><tr><td><svg><circle></circle></svg></td></tr></tbody></table>\
         </body></html>";
-    let result = TreeBuilder::build(html).expect("valid HTML5 should parse");
+    let result = TreeBuilder::build(crate::ParseDocumentOptions::PAGE, html)
+        .expect("valid HTML5 should parse");
     let circle = find_tag(&result.dom, result.document, "circle").expect("circle in cell");
     assert_eq!(result.dom.namespace_of(circle), Namespace::Svg);
 }

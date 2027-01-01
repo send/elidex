@@ -72,7 +72,7 @@ A setter and the attributes come from the page. They reach no parser and no new 
 | `:indeterminate` | `input` as check box | the component and the `switch` attribute: `is_indeterminate` |
 | `:indeterminate` | `progress` | its `value` attribute, by its tag and the HTML namespace |
 
-`FormControlState` is attached by the HTML namespace and the local name (`is_html_namespace` comes first at both places of `init.rs`), so an SVG element named `input` has none and matches neither. A control in the contents of a `template` that a fragment parse made has none either (`#11-form-control-state-template-contents-fragment-parse`): the predicates answer false for it, as today, and nothing takes a missing component for "not an HTML element". The typed test for HTML elements (`#11-html-element-type-tests-without-namespace`) replaces the test at the two places when it is there.
+`FormControlState` is attached by the HTML namespace and the local name (`is_html_namespace` comes first at both places of `init.rs`), so an SVG element named `input` has none and matches neither. A control in the contents of a `template` has one, whichever parser made it. Nothing takes a missing component for "not an HTML element". The typed test for HTML elements (`#11-html-element-type-tests-without-namespace`) replaces the test at the two places when it is there.
 
 `elidex-css` gets a dependency on `elidex-form-core`, which depends on `elidex-ecs` and `elidex-plugin` of this workspace only. No cycle.
 

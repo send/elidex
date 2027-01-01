@@ -145,7 +145,8 @@ pub(super) fn serialize_node(dom: &EcsDom, entity: Entity, depth: usize, out: &m
 /// Parse `html` and assert the serialized tree equals `expected` (with a
 /// leading newline trimmed for readable inline literals).
 fn assert_tree(html: &str, expected: &str) {
-    let result = TreeBuilder::build(html).expect("valid HTML5 should parse");
+    let result = TreeBuilder::build(crate::ParseDocumentOptions::PAGE, html)
+        .expect("valid HTML5 should parse");
     let got = serialize_document(&result);
     assert_eq!(got, expected.trim_start_matches('\n'), "\ninput: {html}");
 }
@@ -357,6 +358,7 @@ fn template_content_in_detached_fragment_not_light_children() {
     // content fragment (the appropriate-place redirect), not the template
     // element's light children.
     let result = TreeBuilder::build(
+        crate::ParseDocumentOptions::PAGE,
         "<!DOCTYPE html><html><head><template><div>x</div></template></head></html>",
     )
     .expect("valid template parses");
@@ -415,7 +417,8 @@ fn declarative_shadow_attaches_to_host() {
     // div; the template itself is not in the light DOM, and its children live
     // in the shadow root.
     let html = "<!DOCTYPE html><html><body><div><template shadowrootmode=\"open\"><span>s</span></template></div></body></html>";
-    let result = TreeBuilder::build(html).expect("valid declarative shadow should parse");
+    let result = TreeBuilder::build(crate::ParseDocumentOptions::PAGE, html)
+        .expect("valid declarative shadow should parse");
     let dom = &result.dom;
     // Locate body > div.
     let html_el = children(dom, result.document)
@@ -463,8 +466,14 @@ fn declarative_shadow_disallowed_leaves_template() {
     // With declarative shadow roots disabled, the template stays an ordinary
     // element in the light DOM.
     let html = "<!DOCTYPE html><html><body><div><template shadowrootmode=\"open\"><span>s</span></template></div></body></html>";
-    let result = TreeBuilder::build_with_declarative_shadow(html, false)
-        .expect("valid template should parse");
+    let result = TreeBuilder::build(
+        crate::ParseDocumentOptions {
+            allow_declarative_shadow: false,
+            scripting_enabled: true,
+        },
+        html,
+    )
+    .expect("valid template should parse");
     let dom = &result.dom;
     let html_el = children(dom, result.document)
         .into_iter()
@@ -500,8 +509,14 @@ fn failed_declarative_shadow_template_falls_back_to_ordinary_with_content_fragme
         <template shadowrootmode=\"open\"></template>\
         <template shadowrootmode=\"open\"><span>x</span></template>\
         </div></body></html>";
-    let result = TreeBuilder::build_with_declarative_shadow(html, true)
-        .expect("valid templates should parse");
+    let result = TreeBuilder::build(
+        crate::ParseDocumentOptions {
+            allow_declarative_shadow: true,
+            scripting_enabled: true,
+        },
+        html,
+    )
+    .expect("valid templates should parse");
     let dom = &result.dom;
     // The div is a shadow host (first declarative template succeeded) and has
     // exactly one light child: the fallback ordinary template.
@@ -530,7 +545,7 @@ fn failed_declarative_shadow_template_falls_back_to_ordinary_with_content_fragme
 
 #[track_caller]
 fn assert_rejected(html: &str) {
-    let result = TreeBuilder::build(html);
+    let result = TreeBuilder::build(crate::ParseDocumentOptions::PAGE, html);
     assert!(
         result.is_err(),
         "expected strict reject for {html:?}, got Ok"

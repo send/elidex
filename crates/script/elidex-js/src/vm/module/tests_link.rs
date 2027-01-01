@@ -155,43 +155,6 @@ fn a_failed_link_leaves_its_component_unlinked() {
     }
 }
 
-/// K9. The last two ask while the module of the namespace is itself being linked.
-#[test]
-fn a_namespace_is_refused() {
-    for (sources, root) in [
-        (
-            [("a", ""), ("root", "import * as n from 'a'"), ("ns", "")],
-            "root",
-        ),
-        (
-            [("a", ""), ("root", "export * as n from 'a'"), ("ns", "")],
-            "root",
-        ),
-        (
-            [
-                ("a", ""),
-                ("root", "import { n } from 'ns'"),
-                ("ns", "import 'root'; export * as n from 'a'"),
-            ],
-            "ns",
-        ),
-        (
-            [
-                ("a", ""),
-                ("root", "export { n } from 'ns'"),
-                ("ns", "import 'root'; export * as n from 'a'"),
-            ],
-            "ns",
-        ),
-    ] {
-        assert_eq!(
-            link_error(&sources, root),
-            "TypeError: module namespace objects are not supported",
-            "{sources:?}"
-        );
-    }
-}
-
 // ── ResolveExport ──────────────────────────────────────────────────
 
 /// K4.

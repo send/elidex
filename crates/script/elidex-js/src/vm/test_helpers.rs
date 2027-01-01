@@ -254,9 +254,13 @@ pub(crate) fn parsed_page_cell(strict: bool, html: &str, prelude: &str, script: 
     with_bound_vm(
         |vm, session, dom, _doc| {
             let parsed = if strict {
-                elidex_html_parser::parse_strict(html).expect("conforming input parses strict")
+                elidex_html_parser::parse_strict(
+                    elidex_html_parser::ParseDocumentOptions::PAGE,
+                    html,
+                )
+                .expect("conforming input parses strict")
             } else {
-                elidex_html_parser::parse_html(html)
+                elidex_html_parser::parse_html(elidex_html_parser::ParseDocumentOptions::PAGE, html)
             };
             // The parser builds its own World, which takes the fresh one's place.
             *dom = parsed.dom;

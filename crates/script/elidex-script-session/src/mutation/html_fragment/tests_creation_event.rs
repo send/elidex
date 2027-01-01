@@ -44,7 +44,10 @@ fn inner_html_dispatches_creation_events_before_the_placement() {
         &mut dom,
         target,
         "<p></p><i></i>",
-        SetInnerHtmlOptions::default(),
+        SetInnerHtmlOptions::new(crate::ScriptingContext::Bound {
+            document,
+            flags: elidex_plugin::SandboxingFlagSet::unsandboxed(),
+        }),
     )
     .unwrap();
 

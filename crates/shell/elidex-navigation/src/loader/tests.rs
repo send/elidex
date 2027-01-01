@@ -77,7 +77,10 @@ fn bases(parsed: &elidex_html_parser::ParseResult) -> ParserBases {
 
 /// Parse `html` and resolve its scripts; `src` values stand for their text.
 fn resolved(html: &str, sandbox_flags: SandboxingFlagSet) -> Vec<DomString> {
-    let parsed = elidex_html_parser::parse_progressive_str(html);
+    let parsed = elidex_html_parser::parse_progressive_str(
+        elidex_html_parser::ParseDocumentOptions::PAGE,
+        html,
+    );
     let bases = bases(&parsed);
     let mut dom = parsed.dom;
     resolve_scripts(
@@ -182,6 +185,7 @@ fn svg_script_is_fetched_by_href_and_its_text_ignored() {
 fn adjacent_html_prepares_only_the_document_script() {
     for markup in ["<script>b</script>", "<script>b</script></stray>"] {
         let parsed = elidex_html_parser::parse_progressive_str(
+            elidex_html_parser::ParseDocumentOptions::PAGE,
             "<!DOCTYPE html><html><head></head><body><script>a</script></body></html>",
         );
         let (mut dom, document) = (parsed.dom, parsed.document);
@@ -192,6 +196,10 @@ fn adjacent_html_prepares_only_the_document_script() {
             body,
             "beforeend",
             &markup.into(),
+            elidex_script_session::ScriptingContext::Bound {
+                document,
+                flags: elidex_plugin::SandboxingFlagSet::unsandboxed(),
+            },
         )
         .unwrap()
         .unwrap();
@@ -221,7 +229,10 @@ fn adjacent_html_prepares_only_the_document_script() {
 #[test]
 fn template_script_runs_once_for_each_clone_and_once_itself() {
     for html in both_tiers("<template><script>a</script></template>") {
-        let parsed = elidex_html_parser::parse_progressive_str(&html);
+        let parsed = elidex_html_parser::parse_progressive_str(
+            elidex_html_parser::ParseDocumentOptions::PAGE,
+            &html,
+        );
         let (mut dom, document) = (parsed.dom, parsed.document);
         let run = |dom: &mut EcsDom, script| {
             let flags = SandboxingFlagSet::unsandboxed();
@@ -273,6 +284,7 @@ fn scripts_of_declarative_shadow_trees_run_in_markup_order() {
 #[test]
 fn parser_script_fetch_failure_keeps_its_place() {
     let parsed = elidex_html_parser::parse_progressive_str(
+        elidex_html_parser::ParseDocumentOptions::PAGE,
         "<script>a</script><script src=missing></script><script>b</script>",
     );
     let bases = bases(&parsed);
@@ -314,8 +326,10 @@ fn script_without_end_tag_neither_runs_nor_is_fetched() {
 
 #[test]
 fn sandboxed_document_runs_and_fetches_nothing() {
-    let parsed =
-        elidex_html_parser::parse_progressive_str("<script src=a></script><script>b</script>");
+    let parsed = elidex_html_parser::parse_progressive_str(
+        elidex_html_parser::ParseDocumentOptions::PAGE,
+        "<script src=a></script><script>b</script>",
+    );
     let bases = bases(&parsed);
     let mut dom = parsed.dom;
     let flags = elidex_plugin::parse_sandboxing_directive("");
@@ -438,7 +452,10 @@ fn a_link_in_an_svg_names_no_manifest() {
     // The search is breadth first, so the link of the document is the deeper one.
     let html = "<svg><link rel=manifest href=/a></link></svg>\
                 <div><p><link rel=manifest href=/b></p></div>";
-    let parsed = elidex_html_parser::parse_progressive_str(html);
+    let parsed = elidex_html_parser::parse_progressive_str(
+        elidex_html_parser::ParseDocumentOptions::PAGE,
+        html,
+    );
     let environment = utf_8("https://example.test/");
     let found = extract_manifest_url(&parsed.dom, parsed.document, &environment);
     assert_eq!(found, environment.base().join("/b").ok());

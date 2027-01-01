@@ -369,3 +369,34 @@ fn inert_document_redirect_cannot_reclaim_another_live_document() {
         }
     }
 }
+
+#[test]
+fn template_owner_inherits_only_the_kind_and_document_clones_keep_both_facts() {
+    use crate::{DocumentContentType, DocumentKind};
+    let mut dom = EcsDom::new();
+    let page = dom.create_document_root();
+    let xml = dom.create_document_with_type(DocumentKind::Xml, "image/svg+xml");
+    for (document, kind, mime) in [
+        (page, DocumentKind::Html, "text/html"),
+        (xml, DocumentKind::Xml, "image/svg+xml"),
+    ] {
+        let inert = dom.appropriate_template_contents_owner_document(document);
+        for (src, expected) in [(document, mime), (inert, "application/xml")] {
+            let owner = dom.node_document_for_new_nodes(src);
+            let shallow = dom.clone_node_shallow(src, owner).unwrap();
+            let deep = dom.clone_subtree(src, &mut Vec::new(), owner).unwrap();
+            for node in [src, shallow, deep] {
+                assert_eq!(dom.document_kind(node), Some(kind));
+                assert_eq!(
+                    dom.world()
+                        .get::<&DocumentContentType>(node)
+                        .unwrap()
+                        .0
+                        .as_ref(),
+                    expected
+                );
+            }
+        }
+    }
+    assert_eq!(dom.document_root(), Some(page));
+}

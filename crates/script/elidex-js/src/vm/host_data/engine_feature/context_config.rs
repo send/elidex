@@ -13,6 +13,14 @@ use elidex_storage_core::WebStorageManager;
 use std::sync::Arc;
 
 impl HostData {
+    /// Bound realm inputs for HTML fragment parsing and serialization.
+    pub(crate) fn scripting_context(&self) -> elidex_script_session::ScriptingContext {
+        elidex_script_session::ScriptingContext::Bound {
+            document: self.document(),
+            flags: self.sandbox_flags(),
+        }
+    }
+
     /// Install the shell-owned `WebStorageManager` (idempotent
     /// replace).  Tests that exercise `localStorage` persistence
     /// across VM lifetimes pass a `tempfile::tempdir()`-based

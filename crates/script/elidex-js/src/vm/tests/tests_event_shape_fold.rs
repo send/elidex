@@ -5,8 +5,8 @@
 
 use elidex_ecs::{Attributes, EcsDom};
 use elidex_plugin::{
-    CompositionEventInit, EventPayload, FocusEventInit, InputEventInit, KeyboardEventInit,
-    MouseEventInit, WheelEventInit,
+    CompositionEventInit, EventPayload, InputEventInit, KeyboardEventInit, MouseEventInit,
+    WheelEventInit,
 };
 use elidex_script_session::SessionCore;
 
@@ -287,19 +287,17 @@ fn focus_payload_values() {
     let doc = dom.create_document_root();
     let el = dom.create_element_ownerless_fixture("input", Attributes::default());
     let related = dom.create_element_ownerless_fixture("button", Attributes::default());
-    let related_bits = related.to_bits().get();
 
     #[allow(unsafe_code)]
     unsafe {
         bind_vm(&mut vm, &mut session, &mut dom, doc);
     }
 
-    let payload = EventPayload::Focus(FocusEventInit {
-        related_target: Some(related_bits),
-    });
+    let payload = EventPayload::Focus;
     let target = vm.inner.create_element_wrapper(el);
     let global = vm.inner.global_object;
-    let ev = make_event("focus", false, payload, el);
+    let mut ev = make_event("focus", false, payload, el);
+    ev.related_target = Some(related);
     let obj = vm.inner.create_event_object(&ev, target, target, false);
 
     assert_eq!(
@@ -474,7 +472,7 @@ fn focus_ua_and_ctor_share_own_property_names() {
         doc,
         el,
         "focus",
-        EventPayload::Focus(FocusEventInit::default()),
+        EventPayload::Focus,
     );
     let ctor_names = ctor_event_property_names(&mut vm, "new FocusEvent('focus')");
     assert_eq!(ua_names, ctor_names, "UA Focus vs ctor FocusEvent");

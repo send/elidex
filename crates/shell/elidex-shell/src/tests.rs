@@ -803,7 +803,10 @@ fn typed_endpoints_keep_parser_local_names_and_namespaces() {
         ":nth-of-type(1):nth-last-of-type(1)",
     ]
     .map(|s| elidex_css::parse_selector_from_str(s).unwrap().remove(0));
-    for parsed in [parse_strict(input).unwrap(), parse_html(input)] {
+    for parsed in [
+        parse_strict(elidex_html_parser::ParseDocumentOptions::PAGE, input).unwrap(),
+        parse_html(elidex_html_parser::ParseDocumentOptions::PAGE, input),
+    ] {
         let dom = &parsed.dom;
         let html = dom.find_by_id(parsed.document, "html").unwrap();
         assert!(dom.matches_element_name(html, ElementNameQuery::Html("a")));

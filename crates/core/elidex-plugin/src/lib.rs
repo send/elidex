@@ -71,10 +71,10 @@ pub use error::ParseError;
 pub use event_types::{
     AnimationEventData, AnimationEventInit, ClipboardEventInit, CloseEventData, CloseEventInit,
     CompositionEventData, CompositionEventInit, ErrorEventData, EventPayload, EventPhase,
-    FocusEventInit, HashChangeEventData, HashChangeEventInit, InputEventData, InputEventInit,
-    KeyboardEventData, KeyboardEventInit, MessageEventData, MouseEventInit,
-    PageTransitionEventInit, PointerEventData, ProgressEventData, TouchModifiers,
-    TransitionEventData, TransitionEventInit, UiEventData, WheelEventInit,
+    HashChangeEventData, HashChangeEventInit, InputEventData, InputEventInit, KeyboardEventData,
+    KeyboardEventInit, MessageEventData, MouseEventInit, PageTransitionEventInit, PointerEventData,
+    ProgressEventData, TouchModifiers, TransitionEventData, TransitionEventInit, UiEventData,
+    WheelEventInit,
 };
 pub use forgiving_base64::{forgiving_base64_decode, forgiving_base64_encode};
 pub use ipc_channel::{IpcChannel, IpcRecvTimeoutError, IpcSendError, IpcTryRecvError};

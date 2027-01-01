@@ -32,6 +32,10 @@ impl VmInner {
                 let name = self.constant_to_string_id(func_id, name_idx)?;
                 return self.get_property_val(obj_val, name);
             }
+            #[cfg(test)]
+            {
+                self.ic_get_prop_cache_paths += 1;
+            }
             // The layout does not cover an array's own length and elements, and
             // a plain object with the same layout can have filled the cache.
             if matches!(self.get_object(obj_id).kind, ObjectKind::Array { .. }) {
@@ -63,7 +67,8 @@ impl VmInner {
     }
 
     /// GetGlobal with IC: a read of the declarative record, or of the global
-    /// object, which has no virtual names and is not an array.
+    /// object, which has no virtual own names and is not an array. A name that
+    /// an object on its prototype chain has outside its storage is not cached.
     pub(super) fn ic_get_global(
         &mut self,
         func_id: FuncId,
@@ -102,7 +107,7 @@ impl VmInner {
             return Ok(());
         }
         let name_id = self.constant_to_string_id(func_id, name_idx)?;
-        let (reference, _) = self.resolve_global_binding(name_id);
+        let (reference, _) = self.resolve_global_binding(name_id)?;
         if let GlobalReference::Declarative(position) = reference {
             self.fill_declarative_ic(position, func_id, ic_idx);
         }
@@ -126,11 +131,11 @@ impl VmInner {
             return Ok(GlobalReference::Object);
         }
         let name_id = self.constant_to_string_id(func_id, name_idx)?;
-        let (reference, found) = self.resolve_global_binding(name_id);
+        let (reference, place) = self.resolve_global_binding(name_id)?;
         if let GlobalReference::Declarative(position) = reference {
             self.fill_declarative_ic(position, func_id, ic_idx);
-        } else if let Some(found) = found {
-            self.fill_get_prop_ic(global, &found, func_id, ic_idx);
+        } else if let Some(place) = place {
+            self.fill_get_prop_ic(global, &place, func_id, ic_idx);
         }
         Ok(reference)
     }

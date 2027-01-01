@@ -442,7 +442,10 @@ pub(super) fn in_process_entry(state: &ContentState) -> &InProcessIframe {
 /// `parse_progressive_str` (strict first, tolerant fallback), as the loader
 /// parses a fetched document.
 pub(super) fn synth_loaded(html: &str, url: &str) -> elidex_navigation::LoadedDocument {
-    let mut parsed = elidex_html_parser::parse_progressive_str(html);
+    let mut parsed = elidex_html_parser::parse_progressive_str(
+        elidex_html_parser::ParseDocumentOptions::PAGE,
+        html,
+    );
     let document_url = url::Url::parse(url).expect("test URL should parse");
     elidex_dom_api::finish_parsed_document(&mut parsed.dom, parsed.document, None, &document_url);
     elidex_navigation::prepare_inline_scripts(
