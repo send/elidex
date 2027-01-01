@@ -29,7 +29,7 @@
 
 #![cfg(feature = "engine")]
 
-use elidex_ecs::{Entity, NodeKind};
+use elidex_ecs::{ElementNameQuery, Entity};
 
 use super::super::shape;
 use super::super::value::{JsValue, NativeContext, VmError};
@@ -44,24 +44,27 @@ impl VmInner {
         let proto_id = self.alloc_html_subclass_prototype(parent);
         self.html_style_prototype = Some(proto_id);
 
-        self.install_style_members(proto_id);
+        self.install_style_members::<false>(proto_id);
     }
 
-    pub(super) fn install_style_members(&mut self, proto_id: super::super::value::ObjectId) {
+    pub(super) fn install_style_members<const SVG: bool>(
+        &mut self,
+        proto_id: super::super::value::ObjectId,
+    ) {
         let media_sid = self.strings.intern("media");
         self.install_accessor_pair(
             proto_id,
             media_sid,
-            style_get_media,
-            Some(style_set_media),
+            style_get_media::<SVG>,
+            Some(style_set_media::<SVG>),
             shape::PropertyAttrs::WEBIDL_RO_ACCESSOR,
         );
         let type_sid = self.strings.intern("type");
         self.install_accessor_pair(
             proto_id,
             type_sid,
-            style_get_type,
-            Some(style_set_type),
+            style_get_type::<SVG>,
+            Some(style_set_type::<SVG>),
             shape::PropertyAttrs::WEBIDL_RO_ACCESSOR,
         );
         // `<style>.sheet` getter — installed here (not on
@@ -72,41 +75,34 @@ impl VmInner {
         self.install_accessor_pair(
             proto_id,
             self.well_known.sheet,
-            super::cssom_sheet::native_html_style_get_sheet,
+            super::cssom_sheet::native_html_style_get_sheet::<SVG>,
             None,
             shape::PropertyAttrs::WEBIDL_RO_ACCESSOR,
         );
     }
 }
 
-fn require_style_receiver(
+pub(super) fn require_style_receiver<const SVG: bool>(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
     method: &str,
 ) -> Result<Option<Entity>, VmError> {
-    let Some(entity) =
-        super::event_target::require_receiver(ctx, this, "HTMLStyleElement", method, |k| {
-            k == NodeKind::Element
-        })?
-    else {
-        return Ok(None);
+    let (interface, query) = if SVG {
+        ("SVGStyleElement", ElementNameQuery::Svg("style"))
+    } else {
+        ("HTMLStyleElement", ElementNameQuery::Html("style"))
     };
-    if !ctx.host().tag_matches_ascii_case(entity, "style") {
-        return Err(VmError::type_error(format!(
-            "Failed to execute '{method}' on 'HTMLStyleElement': Illegal invocation"
-        )));
-    }
-    Ok(Some(entity))
+    super::event_target::require_installed_element(ctx, this, interface, method, query)
 }
 
 macro_rules! style_reflect_getter {
     ($name:ident, $attr:literal, $idl:literal) => {
-        fn $name(
+        fn $name<const SVG: bool>(
             ctx: &mut NativeContext<'_>,
             this: JsValue,
             _args: &[JsValue],
         ) -> Result<JsValue, VmError> {
-            let Some(entity) = require_style_receiver(ctx, this, $idl)? else {
+            let Some(entity) = require_style_receiver::<SVG>(ctx, this, $idl)? else {
                 return Ok(JsValue::String(ctx.vm.well_known.empty));
             };
             if ctx.host_if_bound().is_none() {
@@ -125,12 +121,12 @@ macro_rules! style_reflect_getter {
 
 macro_rules! style_reflect_setter {
     ($name:ident, $attr:literal, $idl:literal) => {
-        fn $name(
+        fn $name<const SVG: bool>(
             ctx: &mut NativeContext<'_>,
             this: JsValue,
             args: &[JsValue],
         ) -> Result<JsValue, VmError> {
-            let Some(entity) = require_style_receiver(ctx, this, $idl)? else {
+            let Some(entity) = require_style_receiver::<SVG>(ctx, this, $idl)? else {
                 return Ok(JsValue::Undefined);
             };
             let value_sid = coerce_first_arg_to_string_id(ctx, args)?;

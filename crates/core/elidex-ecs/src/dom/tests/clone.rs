@@ -123,7 +123,7 @@ fn clone_subtree_skips_shadow_root() {
     // Light child was cloned.
     let kids = dom.children(clone);
     assert_eq!(kids.len(), 1);
-    assert!(dom.has_tag(kids[0], "span"));
+    assert!(dom.matches_element_name(kids[0], crate::ElementNameQuery::Html("span")));
 }
 
 // -----------------------------------------------------------------------
@@ -193,8 +193,8 @@ fn clone_subtree_pairs_cover_every_node_root_first() {
     // Mapping fidelity: every pair's two sides agree on TagType (or
     // both lack one, for the Text node).
     for (s, d) in &pairs {
-        let src_tag = dom.world().get::<&TagType>(*s).ok().map(|t| t.0.clone());
-        let dst_tag = dom.world().get::<&TagType>(*d).ok().map(|t| t.0.clone());
+        let src_tag = dom.classify_known_element(*s, |ns, name| (ns, name.to_owned()));
+        let dst_tag = dom.classify_known_element(*d, |ns, name| (ns, name.to_owned()));
         assert_eq!(src_tag, dst_tag);
         assert_ne!(s, d, "pair must map source to a fresh entity");
     }
@@ -207,7 +207,7 @@ fn clone_node_shallow_and_subtree_return_none_for_kindless_source() {
     let mut dom = EcsDom::new();
     let src = dom
         .world_mut()
-        .spawn((TagType("div".to_string()), TreeRelation::default()));
+        .spawn((crate::TagType("div".into()), TreeRelation::default()));
     assert_eq!(dom.node_kind(src), None);
     let sentinel = elem(&mut dom, "p");
     let mut pairs = vec![(sentinel, sentinel)];

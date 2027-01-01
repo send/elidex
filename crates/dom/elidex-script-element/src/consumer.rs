@@ -16,7 +16,7 @@ pub fn is_async(dom: &EcsDom, script: Entity) -> bool {
 }
 
 fn html_script(dom: &EcsDom, node: Entity) -> bool {
-    dom.has_tag(node, "script") && dom.is_html_namespace(node)
+    dom.matches_element_name(node, elidex_ecs::ElementNameQuery::Html("script"))
 }
 
 /// DOM §4.9, append an attribute, step 4, also applies when cloning

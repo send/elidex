@@ -70,9 +70,12 @@ fn rank_input_key(case: &str, css: &str, dom: &EcsDom, nodes: &[Entity]) -> Stri
     let m = nodes.len();
     let mut spans = 0;
     for (i, &node) in nodes.iter().enumerate() {
-        let span = dom.has_tag(node, "span");
+        let span = dom.matches_element_name(node, elidex_ecs::ElementNameQuery::Local("span"));
         assert_eq!(span, case != "names" || i % 2 == 0);
-        assert_eq!(dom.has_tag(node, "b"), !span);
+        assert_eq!(
+            dom.matches_element_name(node, elidex_ecs::ElementNameQuery::Local("b")),
+            !span
+        );
         spans += usize::from(span);
     }
     format!(

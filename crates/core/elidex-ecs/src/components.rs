@@ -11,9 +11,10 @@ use elidex_plugin::{DomString, Size, Vector};
 mod attribute_key;
 pub use attribute_key::AttributeKey;
 
-/// The HTML tag name of an element (e.g., "div", "span", "a").
+/// Stored local name. Use the DOM element name queries for classification.
+/// Node kind writes are tracked by #11-ecs-component-write-capability.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct TagType(pub String);
+pub(crate) struct TagType(pub(crate) String);
 
 /// The namespace of an element, stored as a sparse ECS component.
 ///

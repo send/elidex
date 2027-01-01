@@ -9,7 +9,7 @@
 //! Red-first base formulation of U8 (§6.5): the counter does not exist on the
 //! base; the HEAD proxy was that non-foreign parser nodes read `None` (H-4).
 
-use elidex_ecs::{Attributes, EcsDom, Entity, TagType};
+use elidex_ecs::{Attributes, EcsDom, Entity};
 use elidex_html_parser_strict::parse_fragment_strict;
 
 use crate::test_helpers::parse_html_fragment;
@@ -51,7 +51,7 @@ fn all_nodes(dom: &EcsDom, document: Entity) -> Vec<Entity> {
 }
 
 fn tag_of(dom: &EcsDom, n: Entity) -> Option<String> {
-    dom.world().get::<&TagType>(n).ok().map(|t| t.0.clone())
+    dom.classify_known_element(n, |_, local| local.to_owned())
 }
 
 /// The nodes of `parsed` not stamped with their expected document (`D`, or

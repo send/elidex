@@ -243,7 +243,7 @@ impl<'d> TreeBuilder<'d> {
         // mode stack so a `</template>` / table reset resolves correctly. The
         // spec's `template` reference is HTML-namespace-only, so an SVG/MathML
         // element whose local name is `template` does not seed it.
-        if dom.namespace_of(context) == Namespace::Html && dom.has_tag(context, "template") {
+        if dom.matches_element_name(context, elidex_ecs::ElementNameQuery::Html("template")) {
             state.template_modes.push(InsertionMode::InTemplate);
         }
         let scripts = ParsedScripts::of_fragment(dom, context, opts);
@@ -308,14 +308,17 @@ impl<'d> TreeBuilder<'d> {
             return;
         }
         let scripting = self.state.scripting;
-        let state = self.dom.with_tag_name(context, |tag| match tag {
-            Some("title" | "textarea") => State::Rcdata,
-            Some("style" | "xmp" | "iframe" | "noembed" | "noframes") => State::Rawtext,
-            Some("noscript") if scripting => State::Rawtext,
-            Some("script") => State::ScriptData,
-            Some("plaintext") => State::Plaintext,
-            _ => State::Data,
-        });
+        let state = self
+            .dom
+            .classify_known_element(context, |_, tag| match tag {
+                "title" | "textarea" => State::Rcdata,
+                "style" | "xmp" | "iframe" | "noembed" | "noframes" => State::Rawtext,
+                "noscript" if scripting => State::Rawtext,
+                "script" => State::ScriptData,
+                "plaintext" => State::Plaintext,
+                _ => State::Data,
+            })
+            .unwrap_or(State::Data);
         if !matches!(state, State::Data) {
             self.tokenizer.set_state(state);
         }
@@ -349,7 +352,7 @@ impl<'d> TreeBuilder<'d> {
     pub(super) fn fragment_context_is_select(&self) -> bool {
         self.state
             .fragment_context
-            .is_some_and(|ctx| self.dom.has_tag(ctx, "select"))
+            .is_some_and(|ctx| self.entity_is_html(ctx, "select"))
     }
 
     /// The §13.2.6 tree-construction driver loop: pull tokens and dispatch

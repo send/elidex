@@ -79,10 +79,8 @@ impl Cursor {
                     F::ChildNodes => (true, false),
                     F::ElementChildren => (dom.is_element(node), false),
                     F::DirectChildrenByTagName(tags) => (
-                        dom.with_tag_name(node, |tag| {
-                            tag.is_some_and(|name| {
-                                tags.iter().any(|t| name.eq_ignore_ascii_case(t))
-                            })
+                        tags.iter().any(|tag| {
+                            dom.matches_element_name(node, elidex_ecs::ElementNameQuery::Html(tag))
                         }),
                         false,
                     ),
@@ -158,8 +156,9 @@ impl Cursor {
             Rows::Foot => "tfoot",
         };
         (
-            dom.has_tag(node, "tr") && (!direct || matches!(self.rows, Rows::Body)),
-            direct && dom.has_tag(node, section),
+            dom.matches_element_name(node, elidex_ecs::ElementNameQuery::Html("tr"))
+                && (!direct || matches!(self.rows, Rows::Body)),
+            direct && dom.matches_element_name(node, elidex_ecs::ElementNameQuery::Html(section)),
         )
     }
 }

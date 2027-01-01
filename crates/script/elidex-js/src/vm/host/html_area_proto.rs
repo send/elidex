@@ -14,7 +14,7 @@
 use elidex_dom_api::element::enumerated_reflect::{
     AREA_SHAPE_INVALID_DEFAULT, AREA_SHAPE_MISSING_DEFAULT, AREA_SHAPE_VALUES,
 };
-use elidex_ecs::{Entity, NodeKind};
+use elidex_ecs::Entity;
 
 use super::super::shape;
 use super::super::value::{JsValue, NativeContext, Object, ObjectId, ObjectKind, PropertyStorage};
@@ -36,10 +36,14 @@ impl VmInner {
             extensible: true,
         });
         self.html_area_prototype = Some(proto_id);
-        self.install_rel(proto_id);
+        self.install_rel::<super::html_hyperlink_mixin::Area>(proto_id);
 
-        super::html_hyperlink_mixin::install_hyperlink_url_accessors(self, proto_id);
-        super::html_hyperlink_mixin::install_html_url_string(self, proto_id);
+        super::html_hyperlink_mixin::install_hyperlink_url_accessors::<
+            super::html_hyperlink_mixin::Area,
+        >(self, proto_id);
+        super::html_hyperlink_mixin::install_html_url_string::<super::html_hyperlink_mixin::Area>(
+            self, proto_id,
+        );
         self.install_html_area_string_reflect(proto_id);
         self.install_html_area_enumerated_reflect(proto_id);
         self.install_html_area_rel_list(proto_id);
@@ -111,19 +115,7 @@ fn require_area_receiver(
     this: JsValue,
     method: &str,
 ) -> Result<Option<Entity>, super::super::value::VmError> {
-    let Some(entity) =
-        super::event_target::require_receiver(ctx, this, "HTMLAreaElement", method, |k| {
-            k == NodeKind::Element
-        })?
-    else {
-        return Ok(None);
-    };
-    if !ctx.host().tag_matches_ascii_case(entity, "area") {
-        return Err(super::super::value::VmError::type_error(format!(
-            "Failed to execute '{method}' on 'HTMLAreaElement': Illegal invocation"
-        )));
-    }
-    Ok(Some(entity))
+    super::event_target::require_html_receiver(ctx, this, "HTMLAreaElement", method, "area")
 }
 
 // ---------------------------------------------------------------------------

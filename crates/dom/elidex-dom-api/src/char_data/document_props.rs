@@ -1,6 +1,6 @@
 //! Additional `Document` property handlers.
 
-use elidex_ecs::{Attributes, EcsDom, Entity, TagType};
+use elidex_ecs::{Attributes, EcsDom, ElementNameQuery, Entity, Namespace};
 use elidex_plugin::JsValue;
 use elidex_script_session::{ComponentKind, DomApiError, DomApiHandler, SessionCore};
 
@@ -136,19 +136,8 @@ impl DomApiHandler for GetCharacterSet {
     }
 }
 
-/// Find the first child element of `parent` whose tag matches
-/// `tag_name` ASCII case-insensitively.  Mirrors
-/// [`EcsDom::first_child_with_tag`] — HTML elements are identified
-/// by their localName per WHATWG, but `TagType` stores the raw
-/// (parser- or API-supplied) tag string which may not yet be
-/// normalised, so accessor lookups must compare without regard to
-/// case.
-fn find_child_element(dom: &EcsDom, parent: Entity, tag_name: &str) -> Option<Entity> {
-    dom.first_child_with_tag(parent, tag_name)
-}
-
 /// Find the first child of `html` that is a `<body>` or `<frameset>`
-/// element, in document order, ASCII case-insensitively.
+/// element, in document order. Both must be in the HTML namespace.
 ///
 /// Shared between `GetBody::invoke` (this module) and the VM-side
 /// focus-fallback walker in
@@ -166,10 +155,9 @@ fn find_child_element(dom: &EcsDom, parent: Entity, tag_name: &str) -> Option<En
 #[doc(hidden)]
 #[must_use]
 pub fn first_body_or_frameset_child(dom: &EcsDom, html: Entity) -> Option<Entity> {
-    dom.children_iter(html).find(|child| {
-        dom.world()
-            .get::<&TagType>(*child)
-            .is_ok_and(|t| t.0.eq_ignore_ascii_case("body") || t.0.eq_ignore_ascii_case("frameset"))
+    dom.children_iter(html).find(|&child| {
+        dom.matches_element_name(child, ElementNameQuery::Html("body"))
+            || dom.matches_element_name(child, ElementNameQuery::Html("frameset"))
     })
 }
 
@@ -188,11 +176,9 @@ impl DomApiHandler for GetDocumentElement {
         session: &mut SessionCore,
         dom: &mut EcsDom,
     ) -> Result<JsValue, DomApiError> {
-        for child in dom.children_iter(this) {
-            if dom.world().get::<&TagType>(child).is_ok() {
-                let obj_ref = session.get_or_create_wrapper(child, ComponentKind::Element);
-                return Ok(JsValue::ObjectRef(obj_ref.to_raw()));
-            }
+        if let Some(child) = dom.first_element_child(this) {
+            let obj_ref = session.get_or_create_wrapper(child, ComponentKind::Element);
+            return Ok(JsValue::ObjectRef(obj_ref.to_raw()));
         }
         Ok(JsValue::Null)
     }
@@ -213,10 +199,10 @@ impl DomApiHandler for GetHead {
         session: &mut SessionCore,
         dom: &mut EcsDom,
     ) -> Result<JsValue, DomApiError> {
-        let Some(html) = find_child_element(dom, this, "html") else {
+        let Some(html) = dom.first_child_with_tag(this, "html") else {
             return Ok(JsValue::Null);
         };
-        let Some(head) = find_child_element(dom, html, "head") else {
+        let Some(head) = dom.first_child_with_tag(html, "head") else {
             return Ok(JsValue::Null);
         };
         let obj_ref = session.get_or_create_wrapper(head, ComponentKind::Element);
@@ -239,7 +225,7 @@ impl DomApiHandler for GetBody {
         session: &mut SessionCore,
         dom: &mut EcsDom,
     ) -> Result<JsValue, DomApiError> {
-        let Some(html) = find_child_element(dom, this, "html") else {
+        let Some(html) = dom.first_child_with_tag(this, "html") else {
             return Ok(JsValue::Null);
         };
         let Some(body) = first_body_or_frameset_child(dom, html) else {
@@ -256,7 +242,25 @@ pub fn child_text_content(entity: Entity, dom: &EcsDom) -> elidex_plugin::DomStr
     dom.child_text_content(entity)
 }
 
-/// `document.title` getter — finds `<title>` in `<head>`, strips and collapses whitespace.
+// HTML §3.1.7 #dom-document-title. Only an SVG svg document element
+// changes the search from document order to direct children.
+fn document_title(dom: &EcsDom, doc: Entity, root: Entity) -> Option<Entity> {
+    if dom.matches_element_name(root, ElementNameQuery::Svg("svg")) {
+        return dom
+            .children_iter(root)
+            .find(|&e| dom.matches_element_name(e, ElementNameQuery::Svg("title")));
+    }
+    let mut result = None;
+    dom.traverse_descendants(doc, |e| {
+        result = dom
+            .matches_element_name(e, ElementNameQuery::Html("title"))
+            .then_some(e);
+        result.is_none()
+    });
+    result
+}
+
+/// `document.title` getter.
 pub struct GetTitle;
 
 impl DomApiHandler for GetTitle {
@@ -271,23 +275,19 @@ impl DomApiHandler for GetTitle {
         _session: &mut SessionCore,
         dom: &mut EcsDom,
     ) -> Result<JsValue, DomApiError> {
-        let Some(html) = find_child_element(dom, this, "html") else {
+        let Some(title_elem) = dom
+            .first_element_child(this)
+            .and_then(|root| document_title(dom, this, root))
+        else {
             return Ok(JsValue::String(elidex_plugin::DomString::default()));
         };
-        let Some(head) = find_child_element(dom, html, "head") else {
-            return Ok(JsValue::String(elidex_plugin::DomString::default()));
-        };
-        let Some(title_elem) = find_child_element(dom, head, "title") else {
-            return Ok(JsValue::String(elidex_plugin::DomString::default()));
-        };
-
         let raw = child_text_content(title_elem, dom);
         // HTML document.title strips and collapses ASCII whitespace.
         Ok(JsValue::String(raw.collapse_ascii_whitespace()))
     }
 }
 
-/// `document.title` setter — finds or creates `<title>` in `<head>`, sets text content.
+/// `document.title` setter (HTML §3.1.7 #dom-document-title).
 pub struct SetTitle;
 
 impl DomApiHandler for SetTitle {
@@ -304,27 +304,39 @@ impl DomApiHandler for SetTitle {
     ) -> Result<JsValue, DomApiError> {
         let title_text = require_dom_string_arg(args, 0)?;
 
-        let Some(html) = find_child_element(dom, this, "html") else {
+        let Some(root) = dom.first_element_child(this) else {
             return Ok(JsValue::Undefined);
         };
-        let Some(head) = find_child_element(dom, html, "head") else {
+        let svg = dom.matches_element_name(root, ElementNameQuery::Svg("svg"));
+        if !svg && dom.namespace_of(root) != Namespace::Html {
             return Ok(JsValue::Undefined);
-        };
-
-        let title_elem = if let Some(e) = find_child_element(dom, head, "title") {
+        }
+        let title_elem = if let Some(e) = document_title(dom, this, root) {
             e
         } else {
-            // Anchor the new <title> to the receiver Document (WHATWG
-            // DOM §4.4 "node document") so a setter call on a cloned
-            // doc puts the synthesised element under the clone, not
-            // the bound document.
-            let t = dom.create_element_with_owner(
+            let (parent, ns, before) = if svg {
+                (root, Namespace::Svg, dom.get_first_child(root))
+            } else {
+                let Some(head) = dom
+                    .first_child_with_tag(this, "html")
+                    .and_then(|html| dom.first_child_with_tag(html, "head"))
+                else {
+                    return Ok(JsValue::Undefined);
+                };
+                (head, Namespace::Html, None)
+            };
+            let t = dom.create_element_ns(
                 "title",
+                ns,
                 Attributes::default(),
                 dom.node_document_for_new_nodes(this),
             );
-            let ok = dom.append_child(head, t);
-            debug_assert!(ok, "append_child: head verified");
+            let ok = if let Some(first) = before {
+                dom.insert_before(parent, t, first)
+            } else {
+                dom.append_child(parent, t)
+            };
+            debug_assert!(ok);
             t
         };
 

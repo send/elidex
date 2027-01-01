@@ -161,11 +161,21 @@ fn only_canvas_uses_direct_bitmaps() {
     let doc = dom.create_document_root();
     let img = add(&mut dom, doc, "img");
     let canvas = add(&mut dom, img, "canvas");
-    for node in [canvas, img] {
+    let foreign = dom.create_element_ns(
+        "canvas",
+        crate::Namespace::Svg,
+        Attributes::default(),
+        crate::NewNodeOwner::NONE,
+    );
+    assert!(dom.append_child(doc, foreign));
+    assert_eq!(dom.namespace_of(foreign).uri(), crate::Namespace::Svg.uri());
+    for node in [canvas, img, foreign] {
         dom.world_mut().insert_one(node, picture(1)).unwrap();
     }
     assert!(dom.image_dimensions(img).is_none());
     assert!(dom.image_for_paint(img).is_none());
+    assert!(dom.image_dimensions(foreign).is_none());
+    assert!(dom.image_for_paint(foreign).is_none());
     assert_eq!(dom.image_dimensions(canvas), Some((1, 1)));
     assert!(dom.image_for_paint(canvas).is_some());
 }
@@ -648,6 +658,32 @@ fn a_failure_is_shared_by_the_batch_whatever_the_base() {
     assert_eq!(failed_rows(&dom), (1, 1));
     dom.release_parsed(other_base);
     assert_eq!(failed_rows(&dom), (0, 0));
+}
+
+#[test]
+fn only_html_img_registers_a_parsed_image() {
+    use crate::{Namespace, NewNodeOwner};
+    let mut dom = EcsDom::new();
+    let doc = dom.create_document_root();
+    let batch = ParsedImageBatch::new(doc);
+    let base = base();
+    for ns in [Namespace::Svg, Namespace::MathMl] {
+        let foreign = dom.create_element_ns("img", ns, Attributes::default(), NewNodeOwner::NONE);
+        assert!(dom.append_child(doc, foreign));
+        assert_eq!(dom.node_document(foreign), Some(doc));
+        assert_eq!(dom.namespace_of(foreign).uri(), ns.uri());
+        assert!(dom
+            .bind_parsed_image(&batch, foreign, &base, "tile")
+            .unwrap()
+            .is_none());
+        assert!(dom.world().get::<&ImageRef>(foreign).is_err());
+    }
+    let img = add(&mut dom, doc, "img");
+    assert!(dom
+        .bind_parsed_image(&batch, img, &base, "tile")
+        .unwrap()
+        .is_some());
+    assert!(dom.world().get::<&ImageRef>(img).is_ok());
 }
 
 /// A document with two images, a batch for it, and an environment in Shift_JIS.

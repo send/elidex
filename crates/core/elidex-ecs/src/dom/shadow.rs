@@ -1,7 +1,7 @@
 //! Shadow DOM methods for [`EcsDom`].
 
 use crate::components::{
-    NodeKind, ShadowHost, ShadowRoot, ShadowRootMode, SlotAssignmentMode, TagType, TreeRelation,
+    NodeKind, ShadowHost, ShadowRoot, ShadowRootMode, SlotAssignmentMode, TreeRelation,
 };
 use crate::dom::tree::SiblingIndex;
 use hecs::Entity;
@@ -164,13 +164,12 @@ impl EcsDom {
         host: Entity,
         init: ShadowInit,
     ) -> Result<Entity, ShadowAttachError> {
-        let tag = self
-            .world
-            .get::<&TagType>(host)
-            .map_err(|_| ShadowAttachError::InvalidEntity)?
-            .0
-            .clone();
-        if !self.is_html_namespace(host) || !is_valid_shadow_host(&tag) {
+        let valid = self
+            .classify_known_element(host, |ns, local| {
+                ns == crate::Namespace::Html && is_valid_shadow_host(local)
+            })
+            .ok_or(ShadowAttachError::InvalidEntity)?;
+        if !valid {
             return Err(ShadowAttachError::InvalidTag);
         }
         if self.world.get::<&ShadowHost>(host).is_ok() {

@@ -8,7 +8,7 @@
 //! Red-first: the cells name C1's NEW API (the rule, the marker component),
 //! so on the base they are red by absence (compile error).
 
-use elidex_ecs::{Attributes, EcsDom, Entity, TagType};
+use elidex_ecs::{Attributes, EcsDom, Entity};
 use elidex_html_parser_strict::parse_fragment_strict;
 
 use crate::test_helpers::parse_html_fragment;
@@ -23,7 +23,7 @@ fn marked(dom: &EcsDom) -> usize {
 }
 
 fn tag_of(dom: &EcsDom, n: Entity) -> Option<String> {
-    dom.world().get::<&TagType>(n).ok().map(|t| t.0.clone())
+    dom.classify_known_element(n, |_, local| local.to_owned())
 }
 
 /// Every node under `root` (light tree, template contents, shadow trees),

@@ -34,7 +34,7 @@
 //! by `elidex_dom_api`'s `ensure_inline_style` — the single
 //! materialization point (One-issue-one-way).
 
-use elidex_ecs::{Attributes, EcsDom, Entity, TagType};
+use elidex_ecs::{Attributes, EcsDom, Entity};
 
 /// Attach parser-derived components to every element in `root`'s
 /// shadow-inclusive subtree, **including `<template>` content** (HTML
@@ -80,7 +80,7 @@ pub(crate) fn derive_element_components(dom: &mut EcsDom, root: Entity) {
 }
 
 /// Derive and attach components for a single element entity. A no-op for
-/// non-element entities (those without a [`TagType`], e.g. the Document
+/// non-element entities (those without a `TagType`, e.g. the Document
 /// node, text, comments).
 ///
 /// Called per-node at element-creation time by the tolerant backend
@@ -88,27 +88,22 @@ pub(crate) fn derive_element_components(dom: &mut EcsDom, root: Entity) {
 /// components exist when a dispatcher-bound `innerHTML` insert fires) and
 /// per-subtree by [`derive_element_components`] for the strict backend.
 pub(crate) fn attach_derived(dom: &mut EcsDom, entity: Entity) {
-    // `namespace_of` returns `Html` by absence, so plain HTML elements (no
-    // `Namespace` component) pass; foreign elements derive neither component.
-    let namespace = dom.namespace_of(entity);
-
     // Phase 1: read (tag, is, attrs) under shared borrows and build the
     // derived-component set via the single canonical derivation (shared with
     // the `elidex_dom_api` `createElement` handler); hold no borrow across the
     // mutating inserts below. The parse-time `is` content attribute IS the is
     // value at creation (DOM §4.9 step 6.3).
-    let components = {
+    let Some(components) = dom.classify_known_element(entity, |namespace, local| {
         let world = dom.world();
-        let Ok(tag_ref) = world.get::<&TagType>(entity) else {
-            return; // not an element
-        };
         let attrs = world.get::<&Attributes>(entity);
         let is_value = attrs.as_ref().ok().and_then(|a| a.get("is"));
         let empty = Attributes::default();
         let attrs_ref = attrs.as_deref().unwrap_or(&empty);
         elidex_custom_elements::derive_created_element_components(
-            &tag_ref.0, namespace, is_value, attrs_ref,
+            local, namespace, is_value, attrs_ref,
         )
+    }) else {
+        return;
     };
 
     if let Some(ce_state) = components.custom_element_state {
@@ -143,12 +138,10 @@ mod tests {
     fn find_by_tag(dom: &EcsDom, root: Entity, tag: &str) -> Option<Entity> {
         let mut found = None;
         dom.for_each_shadow_inclusive_descendant(root, &mut |e| {
-            if found.is_none() {
-                if let Ok(t) = dom.world().get::<&TagType>(e) {
-                    if t.0 == tag {
-                        found = Some(e);
-                    }
-                }
+            if found.is_none()
+                && dom.matches_element_name(e, elidex_ecs::ElementNameQuery::Local(tag))
+            {
+                found = Some(e);
             }
         });
         found

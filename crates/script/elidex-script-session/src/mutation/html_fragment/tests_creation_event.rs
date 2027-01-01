@@ -54,7 +54,10 @@ fn inner_html_dispatches_creation_events_before_the_placement() {
     let [p, i] = record.added_nodes[..] else {
         panic!("two roots, got {:?}", record.added_nodes);
     };
-    assert!(dom.has_tag(p, "p") && dom.has_tag(i, "i"));
+    assert!(
+        dom.matches_element_name(p, elidex_ecs::ElementNameQuery::Html("p"))
+            && dom.matches_element_name(i, elidex_ecs::ElementNameQuery::Html("i"))
+    );
     assert_eq!(
         *log.lock().unwrap(),
         [

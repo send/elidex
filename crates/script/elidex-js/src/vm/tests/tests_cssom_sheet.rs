@@ -698,9 +698,7 @@ fn an_element_with_the_local_name_in_uppercase_is_not_a_style_element() {
 }
 
 #[test]
-fn document_style_sheets_includes_uppercase_style_via_ascii_ci() {
-    // R5 IMP regression: `document.styleSheets` walker must also match
-    // `<STYLE>` (mixed-case) per WHATWG DOM §4.2.6.2.
+fn document_style_sheets_excludes_uppercase_style() {
     let mut vm = Vm::new();
     let mut session = SessionCore::new();
     let mut dom = EcsDom::new();
@@ -723,7 +721,7 @@ fn document_style_sheets_includes_uppercase_style_via_ascii_ci() {
     };
     let out = vm.inner.strings.get_utf8(sid);
     vm.unbind();
-    assert_eq!(out, "2");
+    assert_eq!(out, "1");
 }
 
 #[test]

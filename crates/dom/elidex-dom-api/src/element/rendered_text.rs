@@ -188,7 +188,7 @@ mod tests {
             .unwrap();
         let children = dom.children(root);
         assert_eq!(children.len(), 3);
-        assert!(dom.has_tag(children[1], "br"));
+        assert!(dom.matches_element_name(children[1], elidex_ecs::ElementNameQuery::Html("br")));
         assert!(dom.is_html_namespace(children[1]));
         let text = RenderedText::Get
             .invoke(root, &[], &mut session, &mut dom)

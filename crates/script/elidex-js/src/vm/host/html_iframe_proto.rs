@@ -49,7 +49,7 @@ use super::super::value::{
 };
 use super::super::{NativeFn, VmInner};
 
-use elidex_ecs::{Entity, NodeKind};
+use elidex_ecs::Entity;
 
 impl VmInner {
     /// Allocate `HTMLIFrameElement.prototype` with
@@ -147,29 +147,7 @@ fn require_iframe_receiver(
     this: JsValue,
     method: &str,
 ) -> Result<Option<Entity>, VmError> {
-    let Some(entity) =
-        super::event_target::require_receiver(ctx, this, "HTMLIFrameElement", method, |k| {
-            k == NodeKind::Element
-        })?
-    else {
-        return Ok(None);
-    };
-    // Inside the element cohort, reject non-iframe tags — a plain
-    // <div> would otherwise satisfy the kind filter but has no
-    // business on HTMLIFrameElement.prototype methods.
-    //
-    // Use `HostData::tag_matches_ascii_case` directly rather than
-    // `EcsDom::get_tag_name(...).eq_ignore_ascii_case(...)` — the
-    // latter clones the TagType String on every accessor call, and
-    // this brand check fires on every `iframe.src` read.  The helper
-    // walks the ECS component in place and never allocates.
-    let is_iframe = ctx.host().tag_matches_ascii_case(entity, "iframe");
-    if !is_iframe {
-        return Err(VmError::type_error(format!(
-            "Failed to execute '{method}' on 'HTMLIFrameElement': Illegal invocation"
-        )));
-    }
-    Ok(Some(entity))
+    super::event_target::require_html_receiver(ctx, this, "HTMLIFrameElement", method, "iframe")
 }
 
 /// Return a native getter that reads the reflected string (empty when absent).

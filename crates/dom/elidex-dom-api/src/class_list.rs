@@ -297,13 +297,11 @@ fn rel_supported_tokens(
     if attr_name != "rel" || !dom.is_html_namespace(entity) {
         return None;
     }
-    dom.with_tag_name(entity, |tag| match tag {
-        Some(t) if t.eq_ignore_ascii_case("link") => Some(LINK_REL_IMPLEMENTED),
-        Some(t) if t.eq_ignore_ascii_case("a") || t.eq_ignore_ascii_case("area") => {
-            Some(HYPERLINK_REL_IMPLEMENTED)
-        }
+    dom.classify_known_element(entity, |_, tag| match tag {
+        "link" => Some(LINK_REL_IMPLEMENTED),
+        "a" | "area" => Some(HYPERLINK_REL_IMPLEMENTED),
         _ => None,
-    })
+    })?
 }
 
 impl DomApiHandler for TokenListHandler {

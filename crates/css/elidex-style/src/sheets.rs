@@ -265,7 +265,9 @@ pub(crate) fn collect_shadow_styles(
             continue;
         };
         remaining -= 1;
-        if !dom.has_tag(owner, "style") {
+        if !dom.matches_element_name(owner, elidex_ecs::ElementNameQuery::Html("style"))
+            && !dom.matches_element_name(owner, elidex_ecs::ElementNameQuery::Svg("style"))
+        {
             stack.push(dom.checked_physical_children(owner).0.into_iter());
             continue;
         }

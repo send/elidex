@@ -6,7 +6,7 @@ use std::hash::{BuildHasher, RandomState};
 use std::sync::Arc;
 use url::Url;
 
-use crate::{EcsDom, Entity, ImageData, UrlEnvironment};
+use crate::{EcsDom, ElementNameQuery, Entity, ImageData, UrlEnvironment};
 
 /// One publication. Its allocation identifies its cohort, whatever base URL
 /// each source has: later sources in this batch see a failure even if it
@@ -338,7 +338,9 @@ impl EcsDom {
         source: &str,
     ) -> Result<Option<(ImageAttempt, Url)>, url::ParseError> {
         let document = batch.document;
-        if self.node_document(entity) != Some(document) || !self.has_tag(entity, "img") {
+        if self.node_document(entity) != Some(document)
+            || !self.matches_element_name(entity, ElementNameQuery::Html("img"))
+        {
             return Ok(None);
         }
         let url = environment
@@ -471,7 +473,8 @@ impl EcsDom {
     // needs a tag check: an injected bitmap must never draw on an img.
     fn canvas_bitmap(&self, entity: Entity) -> Option<hecs::Ref<'_, ImageData>> {
         let bitmap = self.world().get::<&ImageData>(entity).ok()?;
-        self.has_tag(entity, "canvas").then_some(bitmap)
+        self.matches_element_name(entity, ElementNameQuery::Html("canvas"))
+            .then_some(bitmap)
     }
 
     /// Size of a ready image or canvas, including zero-sized bitmaps.

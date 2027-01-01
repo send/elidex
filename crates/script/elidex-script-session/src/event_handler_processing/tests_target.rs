@@ -143,7 +143,7 @@ fn ut12_bind_treats_svg_frameset_as_an_ordinary_element() {
     let frameset = only_child(&dom, svg);
     assert_eq!(
         (
-            dom.with_tag_name(frameset, |t| t.map(str::to_owned)),
+            dom.classify_known_element(frameset, |_, name| name.to_owned()),
             dom.namespace_of(frameset)
         ),
         (Some("frameset".to_owned()), Namespace::Svg),
@@ -565,7 +565,7 @@ fn ut9_fragment_walk_set() {
                 (is_marked(&dom, e), entry(&dom, e, "click")),
                 (true, raw("A")),
                 "{tier}: step 2: {:?}",
-                dom.with_tag_name(e, |t| t.map(str::to_owned))
+                dom.classify_known_element(e, |_, name| name.to_owned())
             );
         }
         assert_eq!(
@@ -601,7 +601,8 @@ fn ut9_v_fragment_body_follows_the_context_document() {
         .expect("the fragment parses");
         let body = *roots.last().expect("a root");
         assert_eq!(
-            dom.with_tag_name(body, |t| t.map(str::to_owned)).as_deref(),
+            dom.classify_known_element(body, |_, name| name.to_owned())
+                .as_deref(),
             Some("body"),
             "control: {owner}"
         );
@@ -631,5 +632,14 @@ fn ut9_v_fragment_body_follows_the_context_document() {
             (Entry::Absent, Entry::Absent),
             "U-T9 (v): {owner}: body"
         );
+    }
+}
+
+#[test]
+fn uppercase_html_names_do_not_delegate_to_window() {
+    let mut dom = EcsDom::new();
+    for local in ["BODY", "FRAMESET"] {
+        let node = dom.create_element_ownerless_fixture(local, Attributes::default());
+        assert!(!super::is_body_or_frameset(&dom, node));
     }
 }

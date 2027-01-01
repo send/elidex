@@ -1,7 +1,7 @@
 //! Selector matching: right-to-left component matching against the DOM.
 
 use elidex_ecs::{
-    Attributes, EcsDom, ElementState, Entity, NodeKind, ShadowRoot, TagType, TextContent,
+    Attributes, EcsDom, ElementNameQuery, ElementState, Entity, NodeKind, ShadowRoot, TextContent,
 };
 
 use elidex_plugin::DomString;
@@ -23,13 +23,22 @@ pub(super) enum Host {
     Slotted(Entity),
 }
 
+#[inline]
+fn matches_tag(dom: &EcsDom, entity: Entity, tag: &super::types::SelectorName) -> bool {
+    dom.matches_element_name(entity, ElementNameQuery::Local(tag.html_key()))
+}
+
 /// Recursive right-to-left selector matching.
+#[inline]
 pub(super) fn match_components(
     components: &[SelectorComponent],
     entity: Entity,
     dom: &EcsDom,
     host: Option<Host>,
 ) -> bool {
+    if let [SelectorComponent::Tag(tag)] = components {
+        return matches_tag(dom, entity, tag);
+    }
     local(components, entity, dom, host, &mut Mode::Direct).expect("direct match")
 }
 
@@ -204,7 +213,7 @@ fn match_simple<'s>(
         SelectorComponent::Not(inner) => !local(inner, entity, dom, host, mode)?,
         SelectorComponent::Universal => true,
         SelectorComponent::HtmlNamespace => dom.is_html_namespace(entity),
-        SelectorComponent::Tag(tag) => dom.has_tag(entity, tag.html_key()),
+        SelectorComponent::Tag(tag) => matches_tag(dom, entity, tag),
         SelectorComponent::Class(class) => dom
             .world()
             .get::<&Attributes>(entity)
@@ -306,9 +315,8 @@ fn form_element_state(entity: Entity, dom: &EcsDom) -> Option<ElementState> {
 /// Filter by the element names listed for `:required` and `:optional` in HTML §4.16.3.
 /// For inputs, the spec also considers whether the required attribute applies.
 fn is_requirable_element(entity: Entity, dom: &EcsDom) -> bool {
-    dom.world()
-        .get::<&TagType>(entity)
-        .is_ok_and(|t| matches!(t.0.as_str(), "input" | "select" | "textarea"))
+    dom.html_name_among(entity, &["input", "select", "textarea"])
+        .is_some()
 }
 
 /// Selectors 4 §13.2 uses document white space for `:empty`. CSS Text 3 §§4–4.1
@@ -321,7 +329,9 @@ fn is_document_white_space(c: char) -> bool {
 /// `a` and `area` elements with an `href` attribute match `:link` (WHATWG HTML §4.16.3; an
 /// SVG `a` also by `xlink:href`). No link is treated as visited.
 fn is_link(entity: Entity, dom: &EcsDom) -> bool {
-    (dom.has_tag(entity, "a") || dom.has_tag(entity, "area"))
+    (dom.matches_element_name(entity, ElementNameQuery::Html("a"))
+        || dom.matches_element_name(entity, ElementNameQuery::Html("area"))
+        || dom.matches_element_name(entity, ElementNameQuery::Svg("a")))
         && dom.has_attribute(entity, dom.href_reference_name(entity))
 }
 
@@ -420,7 +430,8 @@ fn match_pseudo_class(pseudo: PseudoClass, entity: Entity, dom: &EcsDom) -> bool
         // HTML §4.16.3: a check box, and a progress element without a value.
         PseudoClass::Indeterminate => {
             elidex_form_core::is_indeterminate(dom, entity)
-                || (is_html_tag(entity, "progress", dom) && !dom.has_attribute(entity, "value"))
+                || (dom.matches_element_name(entity, ElementNameQuery::Html("progress"))
+                    && !dom.has_attribute(entity, "value"))
         }
         PseudoClass::Valid => matches_validity(entity, dom, ElementState::VALID),
         PseudoClass::Invalid => matches_validity(entity, dom, ElementState::INVALID),
@@ -452,7 +463,7 @@ fn match_pseudo_class(pseudo: PseudoClass, entity: Entity, dom: &EcsDom) -> bool
             if let Some(s) = form_element_state(entity, dom) {
                 s.contains(ElementState::READ_ONLY) || s.contains(ElementState::DISABLED)
             } else {
-                dom.world().get::<&TagType>(entity).is_ok() && !dom.is_contenteditable(entity)
+                dom.is_element(entity) && !dom.is_contenteditable(entity)
             }
         }
         PseudoClass::ReadWrite => {
@@ -473,10 +484,7 @@ fn matches_validity(entity: Entity, dom: &EcsDom, flag: u16) -> bool {
         // The matcher currently treats output as valid. HTML §4.10.2
         // excludes it from the submittable elements considered by §4.10.21.1.
         flag == ElementState::VALID
-            && dom
-                .world()
-                .get::<&TagType>(entity)
-                .is_ok_and(|t| t.0 == "output")
+            && dom.matches_element_name(entity, ElementNameQuery::Html("output"))
     }
 }
 
@@ -583,31 +591,19 @@ fn match_attr(
 
 /// Check if an entity is a form element that can be disabled/enabled.
 fn is_form_element(entity: Entity, dom: &EcsDom) -> bool {
-    dom.world().get::<&TagType>(entity).is_ok_and(|t| {
-        matches!(
-            t.0.as_str(),
-            "input"
-                | "button"
-                | "textarea"
-                | "select"
-                | "fieldset"
-                | "progress"
-                | "meter"
-                | "output"
-        )
-    })
-}
-
-/// Whether `entity` is the HTML element `tag`.
-fn is_html_tag(entity: Entity, tag: &str, dom: &EcsDom) -> bool {
-    dom.has_tag(entity, tag) && dom.is_html_namespace(entity)
+    dom.html_name_among(
+        entity,
+        &[
+            "input", "button", "textarea", "select", "fieldset", "progress", "meter", "output",
+        ],
+    )
+    .is_some()
 }
 
 /// Element types currently checked for enabled and disabled state by this matcher.
 fn is_disableable_element(entity: Entity, dom: &EcsDom) -> bool {
-    dom.world()
-        .get::<&TagType>(entity)
-        .is_ok_and(|t| matches!(t.0.as_str(), "input" | "button" | "textarea" | "select"))
+    dom.html_name_among(entity, &["input", "button", "textarea", "select"])
+        .is_some()
 }
 
 /// A condition on the subject itself that [`match_simple`] tests by equality.
@@ -664,10 +660,10 @@ pub(crate) fn visit_keys(
     mut visit: impl FnMut(Key<'_>),
 ) {
     if kinds.types {
-        if let Ok(tag) = dom.world().get::<&TagType>(entity) {
-            let folded = super::types::folded(&tag.0);
-            visit(Key::Type(folded.as_deref().unwrap_or(&tag.0)));
-        }
+        dom.with_selector_index_name(entity, |tag| {
+            let folded = super::types::folded(tag);
+            visit(Key::Type(folded.as_deref().unwrap_or(tag)));
+        });
     }
     if !kinds.ids && !kinds.classes {
         return;

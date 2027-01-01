@@ -208,7 +208,7 @@ pub fn fragment_form_ancestor(
         if dom.is_shadow_root(entity) {
             break;
         }
-        if dom.namespace_of(entity) == elidex_ecs::Namespace::Html && dom.has_tag(entity, "form") {
+        if dom.matches_element_name(entity, elidex_ecs::ElementNameQuery::Html("form")) {
             return Some(entity);
         }
         node = dom.get_parent(entity);
@@ -262,7 +262,7 @@ mod tests {
     /// Recursively find the first element with the given tag.
     fn find_tag(dom: &EcsDom, parent: Entity, tag: &str) -> Option<Entity> {
         for child in dom.children_iter(parent) {
-            if dom.has_tag(child, tag) {
+            if dom.matches_element_name(child, elidex_ecs::ElementNameQuery::Local(tag)) {
                 return Some(child);
             }
             if let Some(found) = find_tag(dom, child, tag) {

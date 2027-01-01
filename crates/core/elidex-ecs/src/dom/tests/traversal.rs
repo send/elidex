@@ -202,16 +202,24 @@ fn element_walkers_agree_with_is_element_on_node_kind_only_entity() {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn first_child_with_tag_case_insensitive() {
+fn first_child_with_tag_requires_exact_html_name() {
     let mut dom = EcsDom::new();
     let root = elem(&mut dom, "div");
+    let foreign = dom.create_element_ns(
+        "a",
+        Namespace::Svg,
+        Attributes::default(),
+        NewNodeOwner::NONE,
+    );
+    assert!(dom.append_child(root, foreign));
+    assert_eq!(dom.namespace_of(foreign).uri(), Namespace::Svg.uri());
     let a = elem(&mut dom, "a");
     let b = elem(&mut dom, "b");
     assert!(dom.append_child(root, a));
     assert!(dom.append_child(root, b));
 
     assert_eq!(dom.first_child_with_tag(root, "a"), Some(a));
-    assert_eq!(dom.first_child_with_tag(root, "A"), Some(a));
+    assert_eq!(dom.first_child_with_tag(root, "A"), None);
     assert_eq!(dom.first_child_with_tag(root, "b"), Some(b));
 }
 
