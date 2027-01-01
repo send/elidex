@@ -60,8 +60,8 @@ fn focus_and_form_actions_leave_posts_for_the_outer_turn() {
         let t = entity(&state, "t");
         let c = entity(&state, "c");
         let l = entity(&state, "l");
-        let b = entity(&state, "b");
-        let r = entity(&state, "r");
+        let submit = entity(&state, "b");
+        let reset = entity(&state, "r");
         if (id, name) == ("t", "change") {
             focus::set_focus(&mut state.pipeline, t);
             user_key(&mut state, "x");
@@ -77,8 +77,8 @@ fn focus_and_form_actions_leave_posts_for_the_outer_turn() {
             (_, "click") => form_input::handle_label_click(&mut state, l, false),
             (_, "change") => form_input::dispatch_state_change_events(&mut state, c),
             (_, "input") => form_input::dispatch_input_event(&mut state, t),
-            (_, "submit" | "close") => press_button(&mut state, b),
-            (_, "reset") => press_button(&mut state, r),
+            (_, "submit" | "close") => press_button(&mut state, submit),
+            (_, "reset") => press_button(&mut state, reset),
             _ => unreachable!(),
         }
         verify(&mut state.pipeline, name, false);
