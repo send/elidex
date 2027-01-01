@@ -46,6 +46,22 @@ fn parsed_owner_survives_collection_and_rebinding_until_teardown() {
             "
                 ),
             );
+            let owner = if keep_child {
+                "kept.ownerDocument"
+            } else {
+                "kept"
+            };
+            let check = format!(
+                r"
+                ((doc) => doc !== document && doc.nodeType === 9 &&
+                    doc.body.ownerDocument === doc && doc.documentElement.tagName === 'HTML' &&
+                    ({keep_child} ? kept.parentNode === null && kept.textContent === 'x' :
+                      kept.ownerDocument === null))({owner})
+            "
+            );
+            vm.inner.collect_garbage();
+            assert_true(&mut vm, &check);
+            let original = vm.eval(owner).unwrap();
             vm.unbind();
             let page = dom.document_root().unwrap();
             let parsed = dom
@@ -60,6 +76,8 @@ fn parsed_owner_survives_collection_and_rebinding_until_teardown() {
                 })
                 .unwrap();
             let wrapper = vm.host_data().unwrap().primary_wrapper(parsed).unwrap();
+            assert_eq!(original, super::JsValue::Object(wrapper));
+            assert_eq!(dom.document_kind(parsed), Some(DocumentKind::Html));
             vm.inner.collect_garbage();
             // SAFETY: same boxed DOM and session, neither accessed until teardown.
             #[allow(unsafe_code)]
@@ -67,22 +85,8 @@ fn parsed_owner_survives_collection_and_rebinding_until_teardown() {
                 bind_vm(&mut vm, &mut session, &mut dom, page);
             }
             vm.inner.collect_garbage();
-            let owner = if keep_child {
-                "kept.ownerDocument"
-            } else {
-                "kept"
-            };
-            assert_true(
-                &mut vm,
-                &format!(
-                    r"
-                ((doc) => doc !== document && doc.nodeType === 9 &&
-                    doc.body.ownerDocument === doc && doc.documentElement.tagName === 'HTML' &&
-                    ({keep_child} ? kept.parentNode === null && kept.textContent === 'x' :
-                      kept.ownerDocument === null))({owner})
-            "
-                ),
-            );
+            assert_true(&mut vm, &check);
+            assert_eq!(vm.eval(owner).unwrap(), super::JsValue::Object(wrapper));
             assert_eq!(
                 vm.host_data().unwrap().primary_wrapper(parsed),
                 Some(wrapper)
