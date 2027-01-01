@@ -27,6 +27,7 @@ pub(crate) mod equality;
 mod error_document;
 mod geometry;
 mod global_root;
+mod id_index;
 mod iframe_connection;
 mod inline_pieces;
 pub use inline_pieces::{ColumnBoxOwners, InlineBoxPieces, InlinePieces};
@@ -154,6 +155,7 @@ pub struct EcsDom {
     last_sweep: SweepCounts,
     versions: TreeVersions,
     last_dispatch_edit: u64,
+    built_id_roots: std::sync::atomic::AtomicUsize,
     projection_recovery_pending: bool,
     /// A broken physical chain can invalidate even a healthy tail's index.
     sibling_index: tree::SiblingIndex,
@@ -215,6 +217,7 @@ impl EcsDom {
             last_sweep: SweepCounts::default(),
             versions: TreeVersions::default(),
             last_dispatch_edit: 0,
+            built_id_roots: std::sync::atomic::AtomicUsize::new(0),
             projection_recovery_pending: false,
             sibling_index: tree::SiblingIndex::Endpoints,
             version_propagation_suppressed: false,
@@ -475,14 +478,17 @@ impl EcsDom {
         kind: crate::DocumentKind,
         content_type: &str,
     ) -> Entity {
-        self.spawn_with_link_revision((
-            kind,
-            crate::DocumentContentType(content_type.into()),
-            TreeRelation::default(),
+        self.spawn_with_link_revision(
             NodeKind::Document,
-            DocumentVisibility::default(),
-            DocumentBaseUrl(crate::about_blank_url()),
-        ))
+            (
+                kind,
+                crate::DocumentContentType(content_type.into()),
+                TreeRelation::default(),
+                NodeKind::Document,
+                DocumentVisibility::default(),
+                DocumentBaseUrl(crate::about_blank_url()),
+            ),
+        )
     }
 
     /// Read the Document's delivered visibility (HTML §6.2).
@@ -673,7 +679,11 @@ impl EcsDom {
         self.screen_geometry().map(|_| self.layout_pass)
     }
 
-    fn advance_descendants_version(&mut self, entity: Entity, change: ProjectionChange) {
+    fn advance_descendants_version(
+        &mut self,
+        entity: Entity,
+        change: ProjectionChange,
+    ) -> Option<Entity> {
         if change == ProjectionChange::VerifiedPseudoEdit {
             self.versions.generated = self.versions.generated.wrapping_add(1);
         } else {
@@ -681,13 +691,13 @@ impl EcsDom {
         }
         if self.projection_recovery_pending && change != ProjectionChange::Unchanged {
             self.invalidate_world_projections();
-            return;
+            return None;
         }
         // Suppressed during a complete-subtree teardown (`despawn_subtree`),
         // where most targets will disappear before their ancestors need a bump.
         if self.version_propagation_suppressed {
             self.defer_teardown_version(entity);
-            return;
+            return None;
         }
         self.versions.descendants = self.versions.descendants.wrapping_add(1);
         let new_version = self.versions.descendants;
@@ -696,8 +706,12 @@ impl EcsDom {
         // When the parent chain ends at a ShadowRoot (no parent), jump to the
         // shadow host and continue propagating, so that LiveCollections rooted
         // at the host see the version change.
+        let mut boundary = None;
+        let indexing = *self.built_id_roots.get_mut() != 0;
         let mut current = Some(entity);
         while let Some(e) = current {
+            #[cfg(test)]
+            id_index::VERSION_VISITS.with(|n| n.set(n.get() + 1));
             let Ok(rel) = self.world.get::<&TreeRelation>(e) else {
                 break;
             };
@@ -706,16 +720,25 @@ impl EcsDom {
             }
             let parent = rel.parent();
             drop(rel);
-            if change == ProjectionChange::Invalidate {
-                if let Some(root) = self.get_shadow_root(e) {
+            // A physical shadow root bounds ID lookup even if attachment
+            // unwound before the host registered its projection.
+            if indexing && boundary.is_none() && self.is_shadow_root(e) {
+                boundary = Some(e);
+            }
+            if let Some(root) = self.get_shadow_root(e) {
+                if change == ProjectionChange::Invalidate {
                     self.mark_projection_dirty(root);
+                } else {
+                    self.restamp_slot_projection(
+                        e,
+                        root,
+                        new_version,
+                        change == ProjectionChange::VerifiedPseudoEdit,
+                    );
                 }
-            } else {
-                self.restamp_slot_projection(
-                    e,
-                    new_version,
-                    change == ProjectionChange::VerifiedPseudoEdit,
-                );
+            }
+            if parent.is_none() {
+                boundary.get_or_insert(e);
             }
             self.set_descendant_version(e, new_version);
             current = if parent.is_some() {
@@ -725,6 +748,7 @@ impl EcsDom {
                 self.world.get::<&ShadowRoot>(e).ok().map(|sr| sr.host)
             };
         }
+        boundary
     }
 
     /// Returns the `inclusive_descendants_version` for an entity.

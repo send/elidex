@@ -90,6 +90,7 @@ fn clone_node_shallow_replicates_own_clonable_shadow_deeply() {
         .attach_shadow_with_init(host, clonable_init())
         .expect("attach clonable shadow");
     let span = dom.create_element_ownerless_fixture("span", Attributes::default());
+    dom.set_attribute(span, "id", "x");
     let text = dom.create_text_ownerless_fixture("deep");
     dom.append_child(span, text);
     dom.append_child(sr, span);
@@ -110,6 +111,12 @@ fn clone_node_shallow_replicates_own_clonable_shadow_deeply() {
         .expect("clonable shadow root replicated even on shallow clone");
     let shadow_kids = dom.children(cloned_sr);
     assert_eq!(shadow_kids.len(), 1, "shadow child cloned");
+    assert_ne!(span, shadow_kids[0]);
+    assert_eq!(dom.find_by_id(sr, "x"), Some(span));
+    assert_eq!(dom.find_by_id(cloned_sr, "x"), Some(shadow_kids[0]));
+    dom.set_attribute(span, "id", "y");
+    assert_eq!(dom.find_by_id(sr, "x"), None);
+    assert_eq!(dom.find_by_id(cloned_sr, "x"), Some(shadow_kids[0]));
     assert_eq!(
         dom.children(shadow_kids[0]).len(),
         1,
