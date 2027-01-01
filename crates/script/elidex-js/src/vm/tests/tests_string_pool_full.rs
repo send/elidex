@@ -6,7 +6,8 @@
 use super::super::error::CONCATENATION_LIMIT_MSG;
 use super::super::host::serialized_value::{deserialize_from_storage, serialize_for_storage};
 use super::super::value::{JsValue, StringId, VmError, VmErrorKind};
-use super::super::Vm;
+use super::super::{NativeFn, Vm};
+use super::assert_eval_bool;
 
 /// What `body` gives while the pool takes no new string.
 fn while_full<T>(vm: &mut Vm, body: impl FnOnce(&mut Vm) -> T) -> T {
@@ -238,5 +239,132 @@ fn a_failed_concatenation_is_an_ordinary_throw() {
         }
         assert_eq!(vm.get_global("result"), Some(JsValue::Null), "{expression}");
         assert_eq!(vm.get_global("next"), Some(JsValue::String(b)));
+    }
+}
+
+// ── Errors made by the VM ──────────────────────────────────────────
+
+/// The names that the host gives an exception as text.
+const EXCEPTION_NAMES: [&str; 11] = [
+    "ConstraintError",
+    "DataError",
+    "InvalidAccessError",
+    "InvalidStateError",
+    "NotFoundError",
+    "NotSupportedError",
+    "ReadOnlyError",
+    "SecurityError",
+    "SyntaxError",
+    "TransactionInactiveError",
+    "UnknownError",
+];
+
+#[test]
+fn the_pool_of_a_new_vm_has_every_exception_name() {
+    use elidex_indexeddb::BackendError;
+    let vm = Vm::new();
+    let text = String::new;
+    let backend = [
+        BackendError::ConstraintError(text()),
+        BackendError::NotFoundError(text()),
+        BackendError::DataError(text()),
+        BackendError::NotReadable(text()),
+        BackendError::ReadOnlyError(text()),
+        BackendError::TransactionInactiveError(text()),
+        BackendError::VersionError(text()),
+        BackendError::InvalidAccessError(text()),
+        BackendError::InvalidStateError(text()),
+        BackendError::QuotaExceededError(text()),
+        BackendError::Internal(text()),
+    ];
+    for name in backend
+        .iter()
+        .map(BackendError::dom_exception_name)
+        .chain(EXCEPTION_NAMES)
+    {
+        assert!(vm.inner.strings.lookup(name).is_some(), "{name}");
+    }
+}
+
+/// A VM whose `go(name)` takes the step `name`, which makes an error with a
+/// message that the pool does not have.
+fn vm_with_failing_steps() -> Vm {
+    let mut vm = Vm::new();
+    let natives: [(&str, NativeFn); 2] = [
+        ("typeError", |_, _, _| {
+            Err(VmError::type_error("an unheard type error"))
+        }),
+        ("domException", |ctx, _, _| {
+            let name = ctx.vm.strings.intern("ConstraintError");
+            Err(VmError::dom_exception(name, "an unheard exception"))
+        }),
+    ];
+    for (name, steps) in natives {
+        let function = vm.inner.create_native_function(name, steps);
+        vm.set_global(name, JsValue::Object(function));
+    }
+    // The run with `good` bytes enters every name of the script in the pool.
+    vm.eval(
+        "var good = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0]), bad = new Uint8Array([1, 2, 3]);
+         var thrown, rejected, throws, rejections, next, bytes = good;
+         var steps = {
+             typeError, domException,
+             compileError() { new WebAssembly.Module(bytes); },
+             rejectedCompileError() { return WebAssembly.compile(bytes); },
+             aggregateError() {
+                 return Promise.any(bytes === good ? [1] : [Promise.reject(1), Promise.reject(2)]);
+             },
+         };
+         function go(name) {
+             thrown = rejected = null;
+             throws = rejections = 0;
+             const step = steps[name];
+             try {
+                 const promise = step();
+                 if (promise) promise.then(() => {}, e => { rejected = e; rejections++; });
+             } catch (e) { thrown = e; throws++; }
+         }
+         function after() { next = good; }
+         go('compileError'); go('rejectedCompileError'); go('aggregateError'); after();
+         bytes = bad; next = null;",
+    )
+    .unwrap();
+    vm
+}
+
+#[test]
+fn an_error_without_room_for_its_message_keeps_its_kind_and_name() {
+    for (step, expected, rejects) in [
+        ("typeError", "TypeError", false),
+        ("domException", "ConstraintError", false),
+        ("compileError", "CompileError", false),
+        ("rejectedCompileError", "CompileError", true),
+        ("aggregateError", "AggregateError", true),
+    ] {
+        let class = match step {
+            "typeError" => "TypeError",
+            "domException" => "DOMException",
+            "aggregateError" => "AggregateError",
+            _ => "WebAssembly.CompileError",
+        };
+        let call = format!("go('{step}')");
+        let error = if rejects { "rejected" } else { "thrown" };
+        let check = |message: &str| {
+            format!(
+                "throws === {} && rejections === {} && {error} instanceof {class} && \
+                 {error}.name === '{expected}' && {error}.message {message}",
+                i32::from(!rejects),
+                i32::from(rejects),
+            )
+        };
+        let mut vm = vm_with_failing_steps();
+        while_full(&mut vm, |vm| {
+            vm.eval(&call).unwrap();
+            vm.eval("after()").unwrap();
+        });
+        assert_eval_bool(&mut vm, &check("=== ''"), true);
+        assert_eval_bool(&mut vm, "next === good", true);
+        vm.eval(&call).unwrap();
+        assert_eval_bool(&mut vm, &check("!== ''"), true);
     }
 }

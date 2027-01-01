@@ -779,6 +779,13 @@ define_well_known_strings! {
         // code → not added to `legacy_code_for_name`).
         dom_exc_data_error => "DataError",
         dom_exc_operation_error => "OperationError",
+        // Names of WebIDL §2.8.1 that only IndexedDB gives.
+        dom_exc_constraint_error => "ConstraintError",
+        dom_exc_not_readable_error => "NotReadableError",
+        dom_exc_read_only_error => "ReadOnlyError",
+        dom_exc_transaction_inactive_error => "TransactionInactiveError",
+        dom_exc_version_error => "VersionError",
+        dom_exc_unknown_error => "UnknownError",
     }
 
     "Headers (WHATWG Fetch §5.2)" {

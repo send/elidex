@@ -13,8 +13,8 @@ use super::pools::PoolFull;
 use super::property_lookup::PropertyResult;
 use super::script_table::ScriptId;
 use super::value::{
-    ErrorClass, FuncId, JsValue, ObjectKind, PropertyKey, PropertyValue, ThrowScript, UpvalueId,
-    VmError, VmErrorKind,
+    ErrorClass, FuncId, JsValue, ObjectKind, PropertyKey, PropertyValue, StringId, ThrowScript,
+    UpvalueId, VmError, VmErrorKind,
 };
 use super::VmInner;
 use crate::bytecode::compiled::Constant;
@@ -167,7 +167,7 @@ impl VmInner {
             VmErrorKind::DomException { name } => self.build_dom_exception(*name, &error.message),
             kind => {
                 let class = kind.error_class().unwrap_or(ErrorClass::Error);
-                let msg_id = self.strings.intern(&error.message);
+                let msg_id = self.error_message(&error.message);
                 let error_obj = self.create_error_object(self.error_prototype_of(class));
                 // §20.5.1.1 step 3 defines `message` as `{W, ¬E, C}`
                 // (METHOD); `name` is the prototype's.
@@ -180,6 +180,15 @@ impl VmInner {
                 JsValue::Object(error_obj)
             }
         }
+    }
+
+    /// The `message` of an error object that the VM makes.  It is empty if the
+    /// string pool has no room for `text`, so that the error stays what it is
+    /// (VM-defined).
+    pub(crate) fn error_message(&mut self, text: &str) -> StringId {
+        self.strings
+            .try_intern(text)
+            .unwrap_or(self.well_known.empty)
     }
 }
 
