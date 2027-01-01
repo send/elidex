@@ -154,24 +154,20 @@ pub(crate) fn find_inherited_property(
         if super::virtual_own::refuses_inherited_set(vm, id) {
             return Ok(InheritedProperty::WritableFalse);
         }
-        if let Some(obj) = vm.live_object(id) {
-            if key == PropertyKey::String(vm.well_known.length) {
-                if let Some((_, length_writable)) = vm.array_length_descriptor(id) {
-                    return Ok(if length_writable {
-                        InheritedProperty::None
-                    } else {
-                        InheritedProperty::WritableFalse
-                    });
-                }
+        let obj = vm.get_object(id);
+        if key == PropertyKey::String(vm.well_known.length) {
+            if let Some((_, length_writable)) = vm.array_length_descriptor(id) {
+                return Ok(if length_writable {
+                    InheritedProperty::None
+                } else {
+                    InheritedProperty::WritableFalse
+                });
             }
-            if let Some((val, attrs)) = obj.storage.get(key, &vm.shapes) {
-                return Ok(inherited_descriptor(val, attrs.writable));
-            }
-            current = obj.prototype;
-        } else {
-            current = None;
-            break;
         }
+        if let Some((val, attrs)) = obj.storage.get(key, &vm.shapes) {
+            return Ok(inherited_descriptor(val, attrs.writable));
+        }
+        current = obj.prototype;
     }
     if current.is_some() {
         return Err(prototype_chain_too_deep());
