@@ -6,7 +6,6 @@ fn text_state(value: &str, cursor: usize) -> FormControlState {
         kind: FormControlKind::TextInput,
         value: value.to_string().into(),
         cursor_pos: cursor,
-        char_count: value.chars().count(),
         ..FormControlState::default()
     }
 }
@@ -16,7 +15,6 @@ fn textarea_state(value: &str, cursor: usize) -> FormControlState {
         kind: FormControlKind::TextArea,
         value: value.to_string().into(),
         cursor_pos: cursor,
-        char_count: value.chars().count(),
         rows: 2,
         cols: 20,
         ..FormControlState::default()
@@ -252,13 +250,26 @@ fn newline_rejected_in_text_input() {
     assert_eq!(s.value, "ab");
 }
 
+/// HTML §4.10.19.3: a character outside the BMP has the length 2.
+#[test]
+fn a_typed_character_needs_room_for_its_code_units() {
+    for (maxlength, action, value) in [(2, KeyAction::None, "a"), (3, KeyAction::Consumed, "a😀")]
+    {
+        let mut state = text_state("a", 1);
+        state.maxlength = Some(maxlength);
+        assert_eq!(form_control_key_input_action(&mut state, "😀", ""), action);
+        assert_eq!(state.value, value);
+        let none = form_control_key_input_action(&mut state, "b", "");
+        assert_eq!(none == KeyAction::None, maxlength == 3);
+    }
+}
+
 #[test]
 fn maxlength_blocks_insertion() {
     let mut s = FormControlState {
         kind: FormControlKind::TextInput,
         value: "abcd".into(),
         cursor_pos: 4,
-        char_count: 4,
         maxlength: Some(4),
         ..FormControlState::default()
     };
@@ -698,7 +709,7 @@ fn readonly_selection_rejects_deletion_and_replacement() {
             );
             assert_eq!(state.value, "abcd");
             assert_eq!((state.selection_start, state.selection_end), (1, 3));
-            assert_eq!((state.cursor_pos, state.char_count), (3, 4));
+            assert_eq!(state.cursor_pos, 3);
         }
     }
 }
@@ -781,6 +792,5 @@ fn enter_in_a_textarea_replaces_the_selection() {
         assert_eq!(action, expected, "{case}");
         assert_eq!(s.value, value, "{case}");
         assert_eq!(s.cursor_pos, cursor, "{case}");
-        assert_eq!(s.char_count, value.chars().count(), "{case}");
     }
 }

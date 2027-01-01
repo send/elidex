@@ -575,15 +575,11 @@ pub fn sanitize_for_type_change(state: &mut FormControlState, old_kind: FormCont
     }
 }
 
-/// Check the cached scalar count before inserting one character. HTML §4.10.5.3.1
-/// uses UTF-16 code units: an astral character needs two available units
-/// (`#11-form-length-utf16-units`).
-fn would_exceed_maxlength(state: &FormControlState) -> bool {
-    if let Some(max) = state.maxlength {
-        crate::selection::chars_outside_selection(state) >= max
-    } else {
-        false
-    }
+/// Whether `maxlength` leaves no room for `text` (HTML §4.10.5.3.1).
+fn would_exceed_maxlength(state: &FormControlState, text: &str) -> bool {
+    state
+        .maxlength
+        .is_some_and(|max| state.start_within(max, text) != text)
 }
 
 /// Check if a character is valid for a Number input.
@@ -599,7 +595,7 @@ fn handle_text_key(state: &mut FormControlState, key: &str) -> KeyAction {
         "Backspace" | "Delete" => KeyAction::None,
         "Enter" => {
             if state.kind == FormControlKind::TextArea {
-                if would_exceed_maxlength(state) {
+                if would_exceed_maxlength(state, "\n") {
                     return KeyAction::None;
                 }
                 if crate::selection::has_selection(state) {
@@ -631,7 +627,7 @@ fn handle_text_key(state: &mut FormControlState, key: &str) -> KeyAction {
                     // HTML §4.10.5.1.12 excludes maxlength for Number. This guard
                     // still rejects the first digit with maxlength=0 on an empty
                     // Number input (#11-input-number-maxlength-applicability).
-                    if would_exceed_maxlength(state) {
+                    if would_exceed_maxlength(state, key) {
                         return KeyAction::None;
                     }
                     state.insert_at_cursor(key);

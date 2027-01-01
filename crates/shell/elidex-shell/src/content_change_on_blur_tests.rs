@@ -362,6 +362,19 @@ fn c11_ime_commit_with_full_maxlength_fires_no_input() {
     );
 }
 
+/// The committed text is cut where `maxlength`, in UTF-16 code units, leaves no room for
+/// the next character (HTML §4.10.19.3).
+#[test]
+fn an_ime_commit_is_cut_by_code_units() {
+    for (maxlength, expected) in [("maxlength=2", "z"), ("maxlength=3", "z😀")] {
+        let (mut s, _b) = setup(&pair("input", maxlength, "z"));
+        ua_focus(&mut s, "b");
+        select(&mut s, 1, 1);
+        handle_ime(&mut s, ImeKind::Commit("😀x".to_string()));
+        assert_eq!(value(&s, "b"), expected, "{maxlength}");
+    }
+}
+
 /// C12 (N2): ArrowLeft in a `readonly` control moves the caret; no `input`.
 #[test]
 fn c12_readonly_navigation_fires_no_input() {

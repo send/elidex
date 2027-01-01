@@ -28,34 +28,31 @@ pub fn clipboard_cut(state: &mut FormControlState) -> String {
     selection::delete_selection(state)
 }
 
-/// Fallback limit on the resulting value's Unicode scalar count when pasting.
-const MAX_PASTE_CHARS: usize = 1_000_000;
+/// Fallback limit on the length of the resulting value when pasting.
+const MAX_PASTED_LENGTH: usize = 1_000_000;
 
 /// Paste text at cursor position (replaces selection if any).
 ///
-/// Truncates by Unicode scalar count. An astral character uses two UTF-16
-/// code units under HTML §4.10.19.3 (`#11-form-length-utf16-units`).
+/// The text is cut at the limit (HTML §4.10.19.3), between two characters.
 /// For textarea, HTML counts CRLF as one newline. This path truncates the
 /// raw paste first, so CRLF consumes two places and can displace a following
 /// character (`#11-textarea-edit-path-newline-normalization`).
 /// Without `maxlength`, the existing text outside the selection and the
-/// inserted text share a budget of one million Unicode scalars.
+/// inserted text share a budget of one million UTF-16 code units.
 pub fn clipboard_paste(state: &mut FormControlState, text: &str) {
     if state.readonly {
         return;
     }
-    // Only the scalars outside the selection count against the budget for new text.
-    let limit = state.maxlength.unwrap_or(MAX_PASTE_CHARS);
-    let available = limit.saturating_sub(selection::chars_outside_selection(state));
-    if available == 0 {
+    // An explicit maxlength can allow more than the fallback.
+    let limit = state.maxlength.unwrap_or(MAX_PASTED_LENGTH);
+    let text = state.start_within(limit, text);
+    if text.is_empty() {
         return;
     }
-    // An explicit maxlength can allow more scalars than the fallback.
-    let truncated: String = text.chars().take(available).collect();
     if selection::has_selection(state) {
-        selection::replace_selection(state, &truncated);
+        selection::replace_selection(state, text);
     } else {
-        state.insert_at_cursor(&truncated);
+        state.insert_at_cursor(text);
     }
 }
 
@@ -68,7 +65,6 @@ mod tests {
         FormControlState {
             value: value.into(),
             cursor_pos: value.len(),
-            char_count: value.chars().count(),
             ..FormControlState::default()
         }
     }
@@ -169,6 +165,17 @@ mod tests {
         clipboard_paste(&mut s, "xyz");
         // Only "xy" should be pasted (4 - 2 = 2 available).
         assert_eq!(s.value, "abxy");
+    }
+
+    #[test]
+    fn paste_does_not_divide_a_character() {
+        for (maxlength, expected) in [(3, "ab"), (4, "ab😀"), (5, "ab😀x")] {
+            let mut s = text_state("ab");
+            s.maxlength = Some(maxlength);
+            s.cursor_pos = 2;
+            clipboard_paste(&mut s, "😀xy");
+            assert_eq!(s.value, expected, "{maxlength}");
+        }
     }
 
     #[test]

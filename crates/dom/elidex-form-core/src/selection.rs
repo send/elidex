@@ -126,13 +126,6 @@ pub fn has_selection(state: &FormControlState) -> bool {
     state.selection_start != state.selection_end
 }
 
-/// The count of Unicode scalars of the value that an edit over the selection keeps.
-pub(crate) fn chars_outside_selection(state: &FormControlState) -> usize {
-    let (start, end) = state.safe_selection_range();
-    let selected = state.value()[start..end].chars().count();
-    state.char_count.saturating_sub(selected)
-}
-
 /// Get the selected text.
 #[must_use]
 pub fn selected_text(state: &FormControlState) -> String {
@@ -146,7 +139,6 @@ pub fn delete_selection(state: &mut FormControlState) -> String {
     let deleted = state.value()[start..end].to_owned();
     state.edit_value(start..end, &elidex_plugin::DomString::default());
     state.set_cursor(start);
-    state.update_char_count();
     deleted
 }
 
@@ -162,7 +154,6 @@ mod tests {
     fn text_state(value: &str) -> FormControlState {
         FormControlState {
             value: value.into(),
-            char_count: value.chars().count(),
             ..FormControlState::default()
         }
     }
@@ -321,21 +312,21 @@ mod tests {
     }
 
     #[test]
-    fn delete_selection_updates_char_count() {
+    fn delete_selection_shortens_the_value() {
         let mut s = text_state("hello");
         s.selection_start = 1;
         s.selection_end = 4;
         delete_selection(&mut s);
-        assert_eq!(s.char_count, 2); // "ho"
+        assert_eq!(s.value, "ho");
     }
 
     #[test]
-    fn replace_selection_updates_char_count() {
+    fn replace_selection_writes_the_text() {
         let mut s = text_state("hello");
         s.selection_start = 1;
         s.selection_end = 4;
         replace_selection(&mut s, "XY");
-        assert_eq!(s.char_count, 4); // "hXYo"
+        assert_eq!(s.value, "hXYo");
     }
 
     #[test]

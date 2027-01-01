@@ -6,8 +6,8 @@ use crate::{
 };
 use elidex_ecs::{Attributes, DocumentEncoding, EcsDom, Entity};
 
-/// A control state of the given kind + live value, built through `set_value`
-/// so `char_count` is in sync.  (`FormControlState`'s value-model fields are
+/// A control state of the given kind + live value, built through `set_value`.
+/// (`FormControlState`'s value-model fields are
 /// `elidex-form-core`-private, so this builds from `default()` rather than a
 /// `..Default::default()` functional update.)
 pub(crate) fn fcs(kind: FormControlKind, value: &str) -> FormControlState {

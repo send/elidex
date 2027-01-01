@@ -120,18 +120,11 @@ pub(super) fn handle_ime(state: &mut ContentState, kind: ImeKind) {
                         elidex_form::delete_selection(fcs);
                     }
                     // Enforce maxlength on committed text (P13).
-                    let insert_text = if let Some(max) = fcs.maxlength {
-                        let available = max.saturating_sub(fcs.char_count());
-                        if available == 0 {
-                            String::new()
-                        } else {
-                            text.chars().take(available).collect()
-                        }
-                    } else {
-                        text.clone()
-                    };
+                    let insert_text = fcs
+                        .maxlength
+                        .map_or(text.as_str(), |max| fcs.start_within(max, &text));
                     if !insert_text.is_empty() {
-                        fcs.insert_at_cursor(&insert_text);
+                        fcs.insert_at_cursor(insert_text);
                     }
                 });
 
