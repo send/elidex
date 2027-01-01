@@ -19,8 +19,9 @@ enum Step {
     Resolve(ListenerId),
     Call(ListenerId),
     Prune(ListenerId),
-    /// The final target, unless the path was empty.
-    Finish(Option<Option<Entity>>),
+    /// With the final target.
+    Finish(Option<Entity>),
+    FinishEmptyPath,
 }
 
 /// What a listener does, given the DOM, the record and its own ID.
@@ -107,7 +108,8 @@ impl NodeDispatchDriver for Stub<'_> {
     }
 
     fn finish(&mut self, targets: Option<FinalTargets>) {
-        self.log.push(Step::Finish(targets.map(|t| t.target)));
+        let step = targets.map_or(Step::FinishEmptyPath, |t| Step::Finish(t.target));
+        self.log.push(step);
     }
 }
 
@@ -224,7 +226,7 @@ fn the_steps_of_a_dispatch_have_one_order_and_either_outcome() {
                 Step::Enter(target, EventPhase::AtTarget),
                 Step::Resolve(id),
                 Step::Call(id),
-                Step::Finish(Some(Some(target))),
+                Step::Finish(Some(target)),
             ]
         );
         assert_finished(&event);
@@ -246,7 +248,7 @@ fn an_empty_path_only_finishes_the_event() {
         let (outcome, log, event) = dispatch(dom, event, None, &mut no_listener);
         assert_eq!(outcome.is_canceled(), canceled);
         assert_eq!(outcome.is_not_canceled(), !canceled);
-        assert_eq!(log, [Step::Finish(None)]);
+        assert_eq!(log, [Step::FinishEmptyPath]);
         assert_eq!((event.target, event.related_target), (host, Some(child)));
         assert_finished(&event);
     }
@@ -263,10 +265,7 @@ fn the_record_gets_its_routing_target_back_under_the_legacy_override() {
     let (_, log, event) = dispatch(dom, event, Some(active), &mut no_listener);
     assert_eq!(
         log,
-        [
-            Step::Publish(vec![window]),
-            Step::Finish(Some(Some(document)))
-        ]
+        [Step::Publish(vec![window]), Step::Finish(Some(document))]
     );
     assert_eq!(event.target, window);
 }
@@ -288,7 +287,7 @@ fn the_record_ends_with_the_final_related_target() {
         event.composed = !from_inside;
         let (_, log, event) = dispatch(dom, event, None, &mut no_listener);
         let seen = (!from_inside).then_some(target);
-        assert_eq!(log.last(), Some(&Step::Finish(Some(seen))));
+        assert_eq!(log.last(), Some(&Step::Finish(seen)));
         assert_eq!((event.target, event.related_target), (target, expected));
     }
 }
