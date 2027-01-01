@@ -1822,6 +1822,7 @@ dependencies = [
  "elidex-dom-api",
  "elidex-ecs",
  "elidex-form-core",
+ "elidex-html-parser",
  "elidex-plugin",
  "elidex-script-element",
  "elidex-script-session",

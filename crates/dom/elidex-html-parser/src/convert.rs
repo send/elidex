@@ -20,21 +20,7 @@ pub(crate) fn convert_document(
 ) -> ParseResult {
     let mut dom = EcsDom::new();
     let document = dom.create_document_root();
-    let mut converted = Converted::of_document(&tree);
-    convert_children(
-        &tree.rc_dom.document,
-        document,
-        &mut dom,
-        ParseFragmentOptions {
-            allow_declarative_shadow: options.allow_declarative_shadow,
-            ..ParseFragmentOptions::default()
-        },
-        mode,
-        &mut converted,
-    );
-    converted.mark_before_base(&mut dom, document);
-    let mut scripts = ParsedScripts::of_document(document);
-    converted.report(&tree, &mut dom, &mut scripts);
+    let scripts = convert_into(options, &tree, mode, &mut dom, document);
     let errors = tree
         .rc_dom
         .errors
@@ -55,6 +41,31 @@ pub(crate) fn convert_document(
         // strict-parse-error fallback path.
         tier: ParseTier::Recovered,
     }
+}
+
+pub(crate) fn convert_into(
+    options: crate::ParseDocumentOptions,
+    tree: &Tree,
+    mode: Transport,
+    dom: &mut EcsDom,
+    document: Entity,
+) -> ParsedScripts {
+    let mut converted = Converted::of_document(tree);
+    convert_children(
+        &tree.rc_dom.document,
+        document,
+        dom,
+        ParseFragmentOptions {
+            allow_declarative_shadow: options.allow_declarative_shadow,
+            ..ParseFragmentOptions::default()
+        },
+        mode,
+        &mut converted,
+    );
+    converted.mark_before_base(dom, document);
+    let mut scripts = ParsedScripts::of_document(document);
+    converted.report(tree, dom, &mut scripts);
+    scripts
 }
 
 /// Convert children under their real parent, including declarative shadow

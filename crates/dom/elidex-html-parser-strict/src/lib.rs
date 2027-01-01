@@ -150,8 +150,8 @@ pub fn parse_fragment_strict<'a>(
     opts: ParseFragmentOptions,
 ) -> Result<Vec<elidex_ecs::Entity>, StrictParseError> {
     parse_fragment_strict_checked(html, context, dom, opts).map_err(|error| match error {
-        FragmentBuildError::Markup(error) => error,
-        FragmentBuildError::DamagedTree => StrictParseError {
+        TreeBuildError::Markup(error) => error,
+        TreeBuildError::DamagedTree => StrictParseError {
             errors: vec!["fragment teardown rejected".into()],
         },
     })
@@ -159,9 +159,28 @@ pub fn parse_fragment_strict<'a>(
 
 /// Only a markup error permits retry with the tolerant parser.
 #[derive(Debug)]
-pub enum FragmentBuildError {
+pub enum TreeBuildError {
     Markup(StrictParseError),
     DamagedTree,
+}
+
+/// HTML §13.2.6 in a new HTML Document in the caller's world. The
+/// caller owns finalization and publishes the creation event on success.
+///
+/// # Errors
+/// A markup error permits retry. A failed teardown does not.
+pub fn parse_detached_document(
+    options: ParseDocumentOptions,
+    html: Markup<'_>,
+    window: &mut elidex_ecs::DispatcherTake<'_>,
+) -> Result<elidex_ecs::Entity, TreeBuildError> {
+    let dom = window.dom();
+    let document = dom.create_document_node();
+    let mut parser = tree_builder::TreeBuilder::document_parser(options, html, dom, document);
+    match parser.drive_document() {
+        Ok(()) => Ok(document),
+        Err(error) => Err(parser.rollback(error)),
+    }
 }
 
 /// Parse a fragment, preserving whether the throwaway tree could be retired.
@@ -174,7 +193,7 @@ pub fn parse_fragment_strict_checked<'a>(
     context: elidex_ecs::Entity,
     dom: &mut elidex_ecs::EcsDom,
     opts: ParseFragmentOptions,
-) -> Result<Vec<elidex_ecs::Entity>, FragmentBuildError> {
+) -> Result<Vec<elidex_ecs::Entity>, TreeBuildError> {
     tree_builder::TreeBuilder::build_fragment(html.into(), dom, context, opts)
 }
 

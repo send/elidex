@@ -39,13 +39,6 @@
 //!
 //! ## Deferred
 //!
-//! - True §13.2 full-document parse — `parseFromString(text/html)` routes
-//!   via HTML §8.5.1 through the DOCUMENT parser in §13.2 (doctype + exact
-//!   html/head/body construction from arbitrary markup) — slot
-//!   `#11-domparser-full-document-parse-fidelity`. The fragment-parse
-//!   approach in [`elidex_form::parse_into_inert_document`] is
-//!   boa-parity-bounded; cross-`EcsDom` adoption of a true `parse_html`
-//!   document tree is out of scope for this narrow-additive PR.
 //! - Real XML parsing + XML serialization (self-closing void elements,
 //!   namespace prefixes) — slot `#11-domparser-xml-real-parsing`. All
 //!   accepted MIME types are HTML-parsed (boa parity).
@@ -297,7 +290,8 @@ fn native_dom_parser_parse_from_string(
         .expect("DOMParser bound: host_if_bound() checked at native entry")
         .with_session_and_dom(|_session, dom| {
             elidex_form::parse_into_inert_document(dom, markup, &caller_url, kind, &mime)
-        });
+        })
+        .ok_or_else(|| VmError::internal("DOMParser could not retire the partial document"))?;
 
     // Wrap the Document entity: `create_element_wrapper` gives every
     // Document entity `Document.prototype`, so the returned object exposes

@@ -324,23 +324,8 @@ fn dom_parser_inert_document_no_custom_element_upgrade() {
     // §13.2.4.5 scripting flag disabled), so a custom element in the parsed
     // markup must NOT be upgraded and must NOT fire `connectedCallback`.
     //
-    // Mechanism the suppression defeats: `apply_set_inner_html` appends the
-    // parsed `<x-test>` under an `<html>` rooted at a `NodeKind::Document`,
-    // so `dom.is_connected(node)` is TRUE. With the page dispatcher live,
-    // the `CustomElementReactionConsumer`'s Insert handler would
-    // `try-to-upgrade` the element (its name matches the registered
-    // definition) → the constructor runs, with a Connected
-    // reaction queued → `connectedCallback` fires at the eval-tail CE
-    // drain. The dispatcher suppression scoped to the throwaway build is the
-    // ONLY thing preventing that.
-    //
-    // This test PINS the fix: empirically verified that REMOVING the
-    // `DispatcherTake` window of `parse_into_inert_document`
-    // flips both counters to 1 (constructor + connectedCallback fire), so a
-    // regression would fail this assertion — unlike the prior page-element
-    // MutationObserver test, which passed identically with the fix reverted
-    // because the parsed nodes live in a disjoint tree the observer never
-    // saw (tree disjointness, not suppression, made that one pass).
+    // The parser inserts into a Document in the bound world. Suppress
+    // connected insertions until that inert document is complete.
     let out = eval_then_read(
         &mut vm,
         r"
@@ -351,7 +336,9 @@ fn dom_parser_inert_document_no_custom_element_upgrade() {
             connectedCallback() { globalThis.__connected += 1; }
         });
         var parser = new DOMParser();
-        parser.parseFromString('<x-test></x-test>', 'text/html');
+        for (const tail of ['', '</bad>']) {
+            parser.parseFromString('<!DOCTYPE html><html><head></head><body><x-test></x-test></body></html>' + tail, 'text/html');
+        }
     ",
         "'' + globalThis.__ctor + ':' + globalThis.__connected;",
     );

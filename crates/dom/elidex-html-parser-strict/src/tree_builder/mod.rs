@@ -67,7 +67,7 @@ pub(crate) enum Flow {
 /// The strict tree builder: owns the tokenizer and the parse state, borrows the
 /// DOM it builds into, and drives WHATWG HTML §13.2.6 tree construction. The
 /// dom's owner keeps it in its place for the whole parse: the caller for §13.4
-/// fragment parsing, `build_into` for document parsing.
+/// fragment parsing, `document_parser` for document parsing.
 pub(crate) struct TreeBuilder<'d> {
     /// The token source. The tree builder drives raw-text transitions on
     /// it via [`Tokenizer::set_state`].
@@ -136,7 +136,9 @@ impl<'d> TreeBuilder<'d> {
     ) -> Result<ParseResult, StrictParseError> {
         let mut dom = EcsDom::new();
         let document = dom.create_document_root();
-        let scripts = Self::build_into(options, html.into(), &mut dom, document)?;
+        let mut parser = TreeBuilder::document_parser(options, html.into(), &mut dom, document);
+        parser.drive_document()?;
+        let scripts = parser.scripts.into_elements();
         Ok(ParseResult {
             dom,
             document,
@@ -147,27 +149,48 @@ impl<'d> TreeBuilder<'d> {
         })
     }
 
-    pub(crate) fn build_into(
+    pub(crate) fn document_parser(
         options: crate::ParseDocumentOptions,
         html: crate::Markup<'_>,
-        dom: &mut EcsDom,
+        dom: &'d mut EcsDom,
         document: Entity,
-    ) -> Result<Vec<Entity>, StrictParseError> {
+    ) -> Self {
         let mut state = ParseState::new();
         state.scripting = options.scripting_enabled;
-        let mut tb = TreeBuilder::new(
+        Self::new(
             html,
             dom,
             document,
             state,
             options.allow_declarative_shadow,
             ParsedScripts::of_document(document),
-        );
-        tb.drive()?;
-        if tb.has_base {
-            mark_created_before_base(tb.dom, document, std::mem::take(&mut tb.created));
+        )
+    }
+
+    pub(crate) fn drive_document(&mut self) -> Result<(), StrictParseError> {
+        self.drive()?;
+        if self.has_base {
+            mark_created_before_base(self.dom, self.document, std::mem::take(&mut self.created));
         }
-        Ok(tb.scripts.into_elements())
+        Ok(())
+    }
+
+    /// Consumed shadow templates still on the stack are outside the tree.
+    /// Ordinary template contents are reclaimed by the subtree teardown.
+    pub(crate) fn rollback(self, error: StrictParseError) -> crate::TreeBuildError {
+        let reclaimed = self
+            .state
+            .open_elements
+            .iter()
+            .copied()
+            .filter(|&e| self.state.is_consumed_shadow_template(e))
+            .all(|template| self.dom.destroy_entity(template))
+            && self.dom.despawn_subtree(self.document);
+        if reclaimed {
+            crate::TreeBuildError::Markup(error)
+        } else {
+            crate::TreeBuildError::DamagedTree
+        }
     }
 
     /// Parse `html` as an HTML fragment in the given `context` element's
@@ -192,7 +215,7 @@ impl<'d> TreeBuilder<'d> {
         dom: &mut EcsDom,
         context: Entity,
         opts: ParseFragmentOptions,
-    ) -> Result<Vec<Entity>, crate::FragmentBuildError> {
+    ) -> Result<Vec<Entity>, crate::TreeBuildError> {
         // HTML §13.4: create the throwaway Document, create root, "Append root
         // to document", and seed the stack of open elements with just root
         // (plus elidex's mutation-dispatch suppression, not a spec step). The shared
@@ -238,34 +261,8 @@ impl<'d> TreeBuilder<'d> {
         let result = match tb.drive() {
             Ok(()) => tb
                 .take_fragment_children(root)
-                .ok_or(crate::FragmentBuildError::DamagedTree),
-            Err(err) => {
-                // Rollback. Any consumed declarative-shadow template still on
-                // the stack (its `</template>` never arrived) is stack-only —
-                // not reachable from `document` — so despawn those first, then
-                // tear the whole throwaway document subtree out. Ordinary
-                // (`ContentFragment`-kind) templates are in-tree and are torn
-                // down by `despawn_subtree(document)` below (which reaches their
-                // detached content fragments out-of-band), so only the
-                // `ShadowRoot`-kind ones are despawned individually here. The
-                // caller's dom is left with no orphaned live entities.
-                let stack_only_templates: Vec<Entity> = tb
-                    .state
-                    .open_elements
-                    .iter()
-                    .copied()
-                    .filter(|&e| tb.state.is_consumed_shadow_template(e))
-                    .collect();
-                let reclaimed = stack_only_templates
-                    .into_iter()
-                    .all(|template| tb.dom.destroy_entity(template))
-                    && tb.dom.despawn_subtree(document);
-                Err(if reclaimed {
-                    crate::FragmentBuildError::Markup(err)
-                } else {
-                    crate::FragmentBuildError::DamagedTree
-                })
-            }
+                .ok_or(crate::TreeBuildError::DamagedTree),
+            Err(err) => Err(tb.rollback(err)),
         };
         // Closed before returning, so the caller's placement of the returned
         // detached nodes fires events.
@@ -359,7 +356,7 @@ impl<'d> TreeBuilder<'d> {
     /// each to the current insertion mode, reprocessing across mode switches,
     /// until a mode reaches "stop parsing" (returns `Ok(())`).
     ///
-    /// Shared by document parsing ([`Self::build_into`]) and §13.4
+    /// Shared by document parsing ([`Self::document_parser`]) and §13.4
     /// fragment parsing ([`Self::build_fragment`]); only what each does with
     /// the finished tree differs (a [`ParseResult`] vs. the fragment root's
     /// detached children), not how tokens are driven.

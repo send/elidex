@@ -13,8 +13,8 @@
 //!
 //! `elidex-form` is the correct crate for this: it is the lowest
 //! engine-independent crate that can reach ALL three layers the build
-//! touches — `elidex_script_session::apply_set_inner_html` (the §11.3
-//! strict-first fragment parse), `elidex_dom_api::initialize_base_url_for_document`
+//! touches — `elidex_html_parser::parse_detached_html` (the §11.3
+//! strict-first document parse), `elidex_dom_api::initialize_base_url_for_document`
 //! (the §2.4.3 base-URL finalizer), and this crate's own
 //! [`create_form_control_state`] (the §4.10
 //! form-control-state attach). The crate DAG is
@@ -51,8 +51,8 @@ use crate::create_form_control_state;
 /// # Inert-document discipline (HTML §8.5.1, §13.2.4.5 scripting disabled)
 ///
 /// A DOMParser document has no browsing context and scripting is disabled,
-/// so its construction must fire NO mutation reactions. `apply_set_inner_html`'s
-/// final append/remove run against a target rooted at a `NodeKind::Document`
+/// so its construction must fire NO mutation reactions. Tree mutations run
+/// against a target rooted at a `NodeKind::Document`
 /// (so `is_connected` is true) and would otherwise drive the live page
 /// dispatcher that `Vm::bind` installs — firing Insert events, custom-element
 /// reactions, and Range side effects for an inert document. This is
@@ -60,7 +60,7 @@ use crate::create_form_control_state;
 /// registered definition would be `try-to-upgrade`'d on the connected Insert
 /// (constructor runs → connectedCallback fires) — exactly the inert-document
 /// violation §8.5.1 forbids. So the whole build runs inside one
-/// [`DispatcherTake`] window, and the fragment parse's own window nests in it.
+/// [`DispatcherTake`] window, including the rollback of a rejected strict tree.
 /// A panic in the build drops the guard, which puts the dispatcher back.
 ///
 /// ## Structural-fact reconcilers re-run here vs. script-activation suppressed
@@ -112,10 +112,8 @@ use crate::create_form_control_state;
 /// (persistent inert-document state). This primitive keeps today's behavior
 /// (inert during build only).
 ///
-/// Likewise the fragment-parse-in-`<html>` approximation here is
-/// boa-parity-bounded; a true §13.2 full-document parse (doctype + exact
-/// html/head/body construction from arbitrary markup) is deferred to the same
-/// slot.
+/// Returns None if a failed strict document could not be reclaimed safely.
+/// XML still uses the provisional HTML fragment tree until real XML parsing lands.
 #[must_use]
 pub fn parse_into_inert_document(
     dom: &mut EcsDom,
@@ -123,42 +121,45 @@ pub fn parse_into_inert_document(
     caller_base_url: &Url,
     kind: elidex_ecs::DocumentKind,
     content_type: &str,
-) -> Entity {
+) -> Option<Entity> {
     let mut window = DispatcherTake::open(dom);
-    let dom = window.dom();
-
-    // Throwaway Document — does NOT clobber the page's cached `document_root`
-    // (see `EcsDom::create_document_with_type`). A synthesized `<html>` becomes its
-    // documentElement; the markup is fragment-parsed INTO `<html>` so html5ever
-    // synthesizes `<head>`/`<body>` and `doc.body`/`doc.head` resolve on real
-    // markup.
-    let doc = dom.create_document_with_type(kind, content_type);
-    let html_el = dom.create_element_with_owner(
-        "html",
-        Attributes::default(),
-        dom.node_document_for_new_nodes(doc),
-    );
-    let _ = dom.append_child(doc, html_el);
-
-    // §11.3 strict-first fragment parse via the engine-indep
-    // `apply_set_inner_html` seam (no `elidex_html_parser` call here directly).
-    // `scripting_disabled: true` parses the inert (§13.2.4.5 scripting-disabled)
-    // document so `<noscript>` content becomes real elements (not raw text).
-    // The returned MutationRecord is intentionally dropped: a throwaway document
-    // has no registered MutationObserver.
-    //
-    // Full-document insertion modes remain with #11-domparser-full-document-parse-fidelity.
     let markup = markup.into();
-    let _ = apply_set_inner_html(
-        dom,
-        html_el,
-        &markup,
-        SetInnerHtmlOptions {
-            scripting_disabled: true,
-            whole_document: true,
-            ..SetInnerHtmlOptions::default()
-        },
-    );
+    let doc = match kind {
+        elidex_ecs::DocumentKind::Html => {
+            let options = elidex_html_parser::ParseDocumentOptions {
+                scripting_enabled: false,
+                allow_declarative_shadow: false,
+            };
+            let Some(doc) = elidex_html_parser::parse_detached_html(options, &markup, &mut window)
+            else {
+                window.close();
+                return None;
+            };
+            doc
+        }
+        elidex_ecs::DocumentKind::Xml => {
+            let dom = window.dom();
+            let doc = dom.create_document_with_type(kind, content_type);
+            let html = dom.create_element_with_owner(
+                "html",
+                Attributes::default(),
+                dom.node_document_for_new_nodes(doc),
+            );
+            let _ = dom.append_child(doc, html);
+            let _ = apply_set_inner_html(
+                dom,
+                html,
+                &markup,
+                SetInnerHtmlOptions {
+                    scripting_disabled: true,
+                    whole_document: true,
+                    ..SetInnerHtmlOptions::default()
+                },
+            );
+            doc
+        }
+    };
+    let dom = window.dom();
 
     // HTML §13.2.6.4.8 prepares each script at its end tag. None runs, but one
     // that is empty or of an unknown type does not count as started, so it may
@@ -223,7 +224,7 @@ pub fn parse_into_inert_document(
     let advanced = dom.advance_document_loading(doc, elidex_ecs::DocumentLoading::Inert);
     debug_assert!(advanced);
     window.close();
-    doc
+    Some(doc)
 }
 
 #[cfg(test)]
@@ -240,6 +241,7 @@ mod tests {
             elidex_ecs::DocumentKind::Html,
             "text/html",
         )
+        .expect("HTML document")
     }
 
     /// A `<base href>`-less inert document adopts the CALLER URL as its base
@@ -401,21 +403,43 @@ mod tests {
         }
 
         let mut dom = EcsDom::new();
-        let _page = dom.create_document_root();
+        let page = dom.create_document_root();
         let caller = Url::parse("https://example.com/").unwrap();
         let log = Arc::new(Mutex::new(Vec::new()));
         dom.set_mutation_dispatcher(Box::new(Recorder(log.clone())));
 
-        let doc = parse_html(&mut dom, "<body><p></p></body>", &caller);
-
-        let html = dom.children(doc)[0];
-        let [head, body] = dom.children(html)[..] else {
-            panic!("the build has a head and a body");
-        };
-        assert!(dom.matches_element_name(head, ElementNameQuery::Html("head")));
-        assert!(dom.matches_element_name(body, ElementNameQuery::Html("body")));
-        let created = |root| Some((root, CreationCause::FragmentParse, Some(html)));
-        assert_eq!(*log.lock().unwrap(), [created(head), created(body)]);
+        let version = dom.inclusive_descendants_version(page);
+        for tail in ["", "</bad>"] {
+            let source = format!(
+                "<!DOCTYPE html><html lang=ja><head></head><body>\
+                <script src=x></script><div><template shadowrootmode=open><p>x</p></template></div>\
+                </body></html>{tail}"
+            );
+            let doc = parse_html(&mut dom, &source, &caller);
+            let [doctype, html] = dom.children(doc)[..] else {
+                panic!("the build has a doctype and a document element");
+            };
+            assert!(dom.is_document_type(doctype));
+            assert_eq!(dom.get_attribute(html, "lang").unwrap().to_scalar(), "ja");
+            let [head, body] = dom.children(html)[..] else {
+                panic!("the build has a head and a body");
+            };
+            assert!(dom.matches_element_name(head, ElementNameQuery::Html("head")));
+            assert!(dom.matches_element_name(body, ElementNameQuery::Html("body")));
+            let [script, host] = dom.children(body)[..] else {
+                panic!("script and host")
+            };
+            assert!(dom.get_shadow_root(host).is_none());
+            let template = dom.children(host)[0];
+            let contents = dom.template_contents_fragment(template).unwrap();
+            assert_eq!(dom.children(contents).len(), 1);
+            assert_eq!(dom.node_document(script), Some(doc));
+            assert_eq!(dom.inclusive_descendants_version(page), version);
+            assert_eq!(dom.document_root(), Some(page));
+            let events = std::mem::take(&mut *log.lock().unwrap());
+            assert_eq!(events, [Some((doc, CreationCause::FragmentParse, None))]);
+        }
+        assert_eq!(dom.world().query::<&ScriptState>().iter().count(), 2);
     }
 
     /// No script of the document runs, and one counts as started only if

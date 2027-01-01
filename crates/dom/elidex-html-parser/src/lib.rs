@@ -55,9 +55,45 @@ pub fn parse_html(options: ParseDocumentOptions, html: &str) -> ParseResult {
 }
 
 fn recover_document(options: ParseDocumentOptions, input: Markup<'_>) -> ParseResult {
+    let (tree, mode) = recover_tree(options, input);
+    convert_document(options, tree, mode)
+}
+
+fn recover_tree(options: ParseDocumentOptions, input: Markup<'_>) -> (recover::Tree, Transport) {
     let (mode, html) = Transport::prepare(input);
     let tree = Recovery::document(decoded_options(options.scripting_enabled)).one(html.as_ref());
-    convert_document(options, tree, mode)
+    (tree, mode)
+}
+
+/// HTML §8.5.1, parse a full HTML document without replacing the page.
+/// A failed strict tree must be retired before recovery. Only the completed
+/// tree queues a creation event, delivered after the caller finalizes it.
+/// Returns None if teardown could not verify the partial tree.
+pub fn parse_detached_html(
+    options: ParseDocumentOptions,
+    input: &elidex_plugin::DomString,
+    window: &mut elidex_ecs::DispatcherTake<'_>,
+) -> Option<elidex_ecs::Entity> {
+    use elidex_html_parser_strict::{parse_detached_document, TreeBuildError};
+    let html = Markup::from(input);
+    let document = match parse_detached_document(options, html, window) {
+        Ok(document) => {
+            element_init::derive_element_components(window.dom(), document);
+            document
+        }
+        Err(TreeBuildError::Markup(_)) => {
+            let (tree, mode) = recover_tree(options, html);
+            let dom = window.dom();
+            let document = dom.create_document_node();
+            convert::convert_into(options, &tree, mode, dom, document);
+            document
+        }
+        Err(TreeBuildError::DamagedTree) => return None,
+    };
+    window
+        .dom()
+        .fire_subtree_created(document, elidex_ecs::CreationCause::FragmentParse);
+    Some(document)
 }
 
 fn decoded_options(scripting_enabled: bool) -> ParseOpts {
@@ -348,10 +384,10 @@ pub fn parse_fragment_progressive_checked<'a>(
         }
         // Tier-2 fallback over the pristine dom; the tolerant path derives
         // inline during conversion.
-        Err(elidex_html_parser_strict::FragmentBuildError::Markup(_)) => {
+        Err(elidex_html_parser_strict::TreeBuildError::Markup(_)) => {
             parse_html_fragment_checked(html, context, dom, opts)?
         }
-        Err(elidex_html_parser_strict::FragmentBuildError::DamagedTree) => return None,
+        Err(elidex_html_parser_strict::TreeBuildError::DamagedTree) => return None,
     };
     for &root in &roots {
         dom.fire_subtree_created(root, elidex_ecs::CreationCause::FragmentParse);
