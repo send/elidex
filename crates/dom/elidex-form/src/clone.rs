@@ -123,7 +123,8 @@ fn copy_form_state(dom: &mut EcsDom, source: Entity, dst: Entity) {
     // / `:required` / `:read-only` on the inserted clone would regress unless we
     // set `ElementState` on this path.
     //
-    // Caveat — fieldset-disabled: this creates the FCS while the clone is a
+    // Caveat — fieldset-disabled, of the clone root of a control that an insertion
+    // placed: this creates the FCS while the clone is a
     // detached orphan, so its `disabled` reflects its own attributes only (no
     // ancestor `<fieldset disabled>` to inherit from). Materializing it at clone
     // time is forced by the cloning steps' detached-read contract (a detached
@@ -276,22 +277,28 @@ mod tests {
     /// The insertion into the clone placed the control; the copy changes its value only.
     #[test]
     fn a_clone_that_has_a_state_keeps_its_place() {
-        let mut dom = EcsDom::new();
-        let source = control(&mut dom, "input", &[("value", "v")]);
-        let clone = cloned_from(&mut dom, source, "input", &[("value", "v")]);
-        assert!(create_form_control_state(&mut dom, clone));
-        for (entity, value, disabled) in [(source, "typed", false), (clone, "v", true)] {
-            let mut state = dom
-                .world_mut()
-                .get::<&mut FormControlState>(entity)
-                .unwrap();
-            state.value = value.into();
-            state.disabled = disabled;
+        for awaits in [false, true] {
+            let mut dom = EcsDom::new();
+            let source = control(&mut dom, "input", &[("value", "v")]);
+            if awaits {
+                let _ = dom.world_mut().insert_one(source, AwaitsPlacement);
+            }
+            let clone = cloned_from(&mut dom, source, "input", &[("value", "v")]);
+            assert!(create_form_control_state(&mut dom, clone));
+            for (entity, value, disabled) in [(source, "typed", false), (clone, "v", true)] {
+                let mut state = dom
+                    .world_mut()
+                    .get::<&mut FormControlState>(entity)
+                    .unwrap();
+                state.value = value.into();
+                state.disabled = disabled;
+            }
+            apply_clone_form_state(&mut dom, clone, CloneScope::Subtree);
+            let state = dom.world().get::<&FormControlState>(clone).unwrap();
+            assert_eq!(state.value, "typed");
+            assert!(state.disabled);
+            assert!(dom.world().get::<&AwaitsPlacement>(clone).is_err());
         }
-        apply_clone_form_state(&mut dom, clone, CloneScope::Subtree);
-        let state = dom.world().get::<&FormControlState>(clone).unwrap();
-        assert_eq!(state.value, "typed");
-        assert!(state.disabled);
     }
 
     #[test]

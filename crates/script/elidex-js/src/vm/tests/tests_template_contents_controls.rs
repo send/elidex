@@ -152,6 +152,7 @@ fn the_first_insertion_decides_the_state_of_the_place() {
         // A clone of the control itself is placed by its own insertion, and a descendant of
         // a clone by the one in the clone.
         (TEXT, "const n = i.cloneNode(); off.appendChild(n); return n.matches(':disabled');".into(), "true"),
+        ("<textarea class=x></textarea>", "const n = i.cloneNode(true); off.appendChild(n); return n.matches(':disabled');".into(), "true"),
         (TEXT, "const n = i.cloneNode(); on.appendChild(n); off.appendChild(n); return n.matches(':disabled');".into(), "false"),
         (TEXT, "const n = c.cloneNode(true); const k = n.querySelector('.x'); off.appendChild(n); return k.matches(':disabled');".into(), "false"),
         // A move in the contents is an insertion.

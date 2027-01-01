@@ -5,16 +5,6 @@ use elidex_form_core::{AwaitsPlacement, CreationFlags};
 
 use crate::{fieldset, FormControlKind, FormControlState};
 
-/// Find the first element with `autofocus` attribute in the DOM tree.
-#[must_use]
-pub fn find_autofocus_target(dom: &EcsDom) -> Option<Entity> {
-    dom.world()
-        .query::<(Entity, &FormControlState)>()
-        .iter()
-        .find(|(_, fcs)| fcs.autofocus && !fcs.disabled)
-        .map(|(e, _)| e)
-}
-
 /// The tag of `entity`, if it is an HTML form control.
 fn control_tag(dom: &EcsDom, entity: Entity) -> Option<&'static str> {
     let names = [
@@ -364,6 +354,43 @@ mod tests {
             place_control(&mut dom, control);
             let state = dom.world().get::<&FormControlState>(control).unwrap();
             assert_eq!(state.disabled, disabled);
+        }
+    }
+
+    #[test]
+    fn an_insertion_places_every_control_under_the_root() {
+        let mut dom = EcsDom::new();
+        let place = dom.create_document_root();
+        let disabled: &[(&str, &str)] = &[("disabled", "")];
+        let (template, controls) = contents_with(&mut dom, &[disabled; 3]);
+        create_states_in_template_contents(&mut dom, &[template]);
+        let mut div = || dom.create_element_ownerless_fixture("div", Attributes::default());
+        let (root, host, mut outer) = (div(), div(), div());
+        let shadow = dom
+            .attach_shadow(host, elidex_ecs::ShadowRootMode::Open)
+            .unwrap();
+        assert!(dom.append_child(outer, controls[0]));
+        for _ in 0..12_000 {
+            let parent = dom.create_element_ownerless_fixture("div", Attributes::default());
+            assert!(dom.append_child(parent, outer));
+            outer = parent;
+        }
+        assert!(dom.append_child(shadow, controls[1]));
+        for child in [outer, host, controls[2]] {
+            assert!(dom.append_child(root, child));
+        }
+        assert!(dom.append_child(place, root));
+        let event = elidex_ecs::MutationEvent::Insert {
+            node: root,
+            parent: place,
+            index: 0,
+            was_connected: false,
+        };
+        crate::FormControlReconciler.handle(&event, &mut dom);
+        for control in controls {
+            assert!(!awaits(&dom, control));
+            let bits = dom.world().get::<&ElementState>(control).map(|bits| *bits);
+            assert!(bits.unwrap().contains(ElementState::DISABLED));
         }
     }
 

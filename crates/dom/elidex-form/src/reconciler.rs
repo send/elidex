@@ -20,7 +20,9 @@
 //! Per-attr arms cite their respective HTML sections (§4.10.5.3.x for
 //! input-common attrs, §4.10.19.x for naming/disabled/autofill).
 
-use elidex_ecs::{CreationCause, EcsDom, ElementNameQuery, Entity, MutationEvent};
+use elidex_ecs::{
+    CreationCause, EcsDom, ElementNameQuery, Entity, MutationEvent, TemplateContentsWalk,
+};
 
 use elidex_form_core::{
     checked_attribute_changed, selectedness_attribute_changed, settle_created_selects,
@@ -148,7 +150,9 @@ fn handle_insert(node: Entity, dom: &mut EcsDom) {
     // Two-phase: collect the subtree under the read-only walker, then
     // mutate (the walker borrows `&self`; FCS attach needs `&mut`).
     let mut subtree = Vec::new();
-    dom.for_each_shadow_inclusive_descendant(node, &mut |e| subtree.push(e));
+    dom.for_each_uncapped_shadow_inclusive(node, TemplateContentsWalk::Exclude, &mut |e| {
+        subtree.push(e);
+    });
     for entity in subtree {
         if dom.world().get::<&FormControlState>(entity).is_err() {
             let _ = create_form_control_state(dom, entity);
@@ -277,12 +281,11 @@ fn handle_attribute_change(
 
         // Boolean attributes (HTML §2.3.2 — presence ⇒ true).
         // HTML §4.10.19.5 disabled / §4.10.5.3.4 required /
-        // §4.10.5.3.3 readonly / §6.6.7 autofocus /
+        // §4.10.5.3.3 readonly /
         // §4.10.5.3.5 multiple.
         "disabled" => fcs.disabled = new_value.is_some(),
         "required" => fcs.required = new_value.is_some(),
         "readonly" => fcs.readonly = new_value.is_some(),
-        "autofocus" => fcs.autofocus = new_value.is_some(),
 
         "multiple" => {
             fcs.multiple = new_value.is_some();

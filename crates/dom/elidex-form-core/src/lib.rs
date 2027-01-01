@@ -431,8 +431,6 @@ pub struct FormControlState {
     pub maxlength: Option<usize>,
     /// Pattern constraint (`pattern` attribute, regex string).
     pub pattern: Option<String>,
-    /// Whether the control has the `autofocus` attribute.
-    pub autofocus: bool,
     /// Horizontal scroll offset for text controls (pixels).
     pub scroll_offset_x: f32,
     /// Whether multiple selection is allowed (`<select multiple>`).
@@ -507,7 +505,6 @@ impl Default for FormControlState {
             minlength: None,
             maxlength: None,
             pattern: None,
-            autofocus: false,
             scroll_offset_x: 0.0,
             multiple: false,
             size: 0,
@@ -873,7 +870,6 @@ impl FormControlState {
             maxlength: parse_nonnegative_integer(integer_input(attrs, "maxlength").as_deref()),
             cached_pattern_regex: pattern.as_deref().map(compile_pattern_regex),
             pattern,
-            autofocus: attrs.contains("autofocus"),
             autocomplete: attrs
                 .get("autocomplete")
                 .map(|v| v.to_scalar().into_owned())
@@ -911,7 +907,6 @@ impl FormControlState {
             kind,
             value: attrs.get("value").cloned().unwrap_or_default(),
             name: attrs.get("name").cloned().unwrap_or_default(),
-            autofocus: attrs.contains("autofocus"),
             ..Self::default()
         }
     }

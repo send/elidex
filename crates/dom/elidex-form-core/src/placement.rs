@@ -7,7 +7,8 @@ use elidex_ecs::Attributes;
 /// value, its checkedness and its own attributes. What its place decides is written at the
 /// insertion: the disabled state by a `fieldset`, and the `ElementState`.
 ///
-/// No marked control is in the tree of a document.
+/// Once an insertion is delivered, no control under the inserted node is marked, so none is
+/// in the tree of a document.
 ///
 /// [`FormControlState`]: crate::FormControlState
 #[derive(Debug, Clone, Copy)]
