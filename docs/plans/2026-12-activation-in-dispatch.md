@@ -24,7 +24,7 @@ The program is eight PRs. Each replaces the old writer or entry in the same PR; 
 | Q4 | the shell's submit / reset synchronous part becomes one function of the new crate | unchanged but for §8 D20 |
 | P0 | the four "press → mousedown, mouseup, click" sites become one entry per document | unchanged but for §8 D2 |
 | E | pure state transitions, request builders and the focus event sink move to the new crate, called by the old shell code | unchanged |
-| M | the two submission flags (firing submission events, constructing entry list) become marker components of the form, read and written by both submission entries: the activation function and the VM's `requestSubmit` | changes: §8 D18 |
+| M | the two submission flags (firing submission events, constructing entry list) become marker components of the form. Both submission entries, the activation function and the VM's `requestSubmit`, read both and write the firing mark; the construction that fires `formdata` writes the constructing mark | changes: §8 D18 |
 | SW | the switch: §2.9 activation for every node entry; link, submit / reset, label, checkbox, radio, Enter / Space move; the shell's selection, toggles and forwarding go | changes: §8 D3–D17, D19 |
 
 **What a page has gained when SW lands.** The 11 rows that were red on 6952e28dd are green on main before Q1 is cut, by the two PRs of §7, and SW keeps them green through the dispatch. Mouse (4), the form-owner PR: a press on a `<span>`, a `<b><span>` or an `<img>` inside a submit button submits; on a `<span>` inside a reset button resets. Keyboard (7), the key PR: Enter on a link; Enter and Space on `<button>`, `<input type=submit>` and `<input type=button>` each fire one `click` (in a frame document the `click` fires; what it activates there arrives with SW, §8 D16).
@@ -454,7 +454,7 @@ Moves into `elidex-html-interaction`, each with the shell as its caller:
 
 ### §6.7 M — the submission markers in both entries
 
-Done by slice `fe2` of `docs/plans/2026-12-form-entry-list-umbrella.md`, which takes its firing mark from `fe4a` for this; nothing of M is left. The markers are private to `elidex-form` and have one function each, called by the press entry and by the VM's `requestSubmit`. The cells that were listed here are in `tests_form_event_flags.rs`, in `content/form_entries_tests.rs` and in the unit tests of `form_flags.rs`.
+Done by slice `fe2` of `docs/plans/2026-12-form-entry-list-umbrella.md`, which takes its firing mark from `fe4a` for this; nothing of M is left. The markers are private to `elidex-form` and have one writer each: `during_submission_events`, which reads both and is called by the press entry and by the VM's `requestSubmit`, and `construct_entry_list`, which the VM calls. The cells that were listed here are in `tests_form_event_flags.rs`, in `content/form_entries_tests.rs` and in the unit tests of `form_flags.rs`.
 
 ### §6.8 SW — the switch (one PR)
 

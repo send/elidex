@@ -115,7 +115,7 @@ fn a_form_is_not_submitted_inside_its_own_events() {
         let script = format!(
             "var inner = []; on(f, 'submit'); on(f, 'formdata'); \
              f.addEventListener('{type_}', function() {{ \
-                 if (inner.length < 3) inner.push(String(f.requestSubmit())); }}); \
+                 if (n.{type_} < 3) inner.push(String(f.requestSubmit())); }}); \
              f.requestSubmit(); inner.join() + ' ' + counts()"
         );
         assert_eq!(flags(&script), "undefined 0,1,1", "{type_}");
@@ -183,18 +183,22 @@ fn a_form_is_submitted_again_after_its_events() {
              f.requestSubmit(); f.requestSubmit(); counts()",
             "0,2,2",
         ),
-        // Without the form in its tree, and in another document.
+        // The flag stays on a form that leaves its tree, comes back or changes its document.
         (
-            "on(f, 'submit', function() { f.remove(); }); on(f, 'formdata'); \
-             f.requestSubmit(); document.body.append(f); f.requestSubmit(); \
-             String(n.submit)",
-            "2",
+            "var seen = []; on(f, 'submit', function() { \
+                 f.remove(); seen.push(f.parentNode === null); document.body.append(f); \
+                 f.requestSubmit(); seen.push(n.submit); f.remove(); }); \
+             f.requestSubmit(); document.body.append(f); f.requestSubmit(); seen.join()",
+            "true,1,true,2",
         ),
         (
-            "var other = new DOMParser().parseFromString('<p>', 'text/html'); \
-             on(f, 'formdata', function() { other.body.append(f); }); \
-             new FormData(f); text(new FormData(f)) + ' ' + counts()",
-            "a=1 0,0,2",
+            "var other = new DOMParser().parseFromString('<p>', 'text/html'), seen = []; \
+             on(f, 'formdata', function() { other.body.append(f); \
+                 seen.push(f.parentNode === other.body, f.ownerDocument === other, \
+                     thrown(function() { new FormData(f); })); }); \
+             new FormData(f); text(new FormData(f)) + ' ' + seen.join() + ' ' + counts()",
+            "a=1 true,true,DOMException InvalidStateError,\
+             true,true,DOMException InvalidStateError 0,0,2",
         ),
     ] {
         assert_eq!(flags(script), expected, "{script}");
@@ -249,8 +253,11 @@ fn a_wrong_submitter_throws_inside_the_events() {
 fn a_collection_in_a_listener_keeps_the_list_and_the_result() {
     let prepare = |vm: &mut Vm| {
         let collect = vm.inner.create_native_function("collect", |ctx, _, _| {
+            let allocated = ctx.vm.gc_bytes_since_last;
             ctx.vm.collect_garbage();
-            Ok(JsValue::Undefined)
+            Ok(JsValue::Boolean(
+                allocated > 0 && ctx.vm.gc_bytes_since_last == 0,
+            ))
         });
         vm.set_global("collect", JsValue::Object(collect));
     };
@@ -260,14 +267,14 @@ fn a_collection_in_a_listener_keeps_the_list_and_the_result() {
             prepare,
             &[
                 COUNT,
-                "on(f, 'formdata', function(e) { \
+                "var inside; on(f, 'formdata', function(e) { \
                      e.formData.append('k', new File(['abc'], 'made' + n.formdata)); \
-                     collect(); }); \
-                 var made = new FormData(f); collect(); var file = made.get('k'); \
-                 [made instanceof FormData, made.get('a'), made.get('file') instanceof File, \
-                  file.name, file.size, n.formdata].join()"
+                     inside = collect(); }); \
+                 var made = new FormData(f), after = collect(), file = made.get('k'); \
+                 [inside, after, made instanceof FormData, made.get('a'), \
+                  made.get('file') instanceof File, file.name, file.size, n.formdata].join()"
             ],
         ),
-        "true,1,true,made1,3,1"
+        "true,true,true,1,true,made1,3,1"
     );
 }
