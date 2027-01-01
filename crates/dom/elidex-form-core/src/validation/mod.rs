@@ -3,6 +3,7 @@
 use std::sync::OnceLock;
 
 use elidex_ecs::{EcsDom, ElementNameQuery, Entity};
+use elidex_plugin::DomString;
 
 use crate::input::{
     allowed_value_step, convert_value_to_number, is_step_aligned, maximum, minimum, step_base,
@@ -10,10 +11,13 @@ use crate::input::{
 use crate::radio_group::{group_is_checked, is_radio_missing};
 use crate::{FormControlKind, FormControlState};
 
+mod custom_message;
+
+pub use custom_message::set_custom_validity;
+use custom_message::{custom_message, CustomValidityMessage};
+
 /// HTML §4.10.21.1 makes submittable elements candidates unless barred.
 /// This predicate drives willValidate and the checks in §§4.10.21.2–3.
-/// It excludes submit buttons
-/// (§§4.10.2, 4.10.6, #11-constraint-validation-candidate-coverage).
 /// A disabled control can still have a custom error. ValidityState getters
 /// therefore read the constraints independently of this predicate.
 #[must_use]
@@ -25,13 +29,14 @@ pub fn is_constraint_validation_candidate(
     if !state.kind.is_submittable() {
         return false;
     }
-    // No button is a candidate. HTML §§4.10.5.1.20, 4.10.5.1.21 and 4.10.6 bar the
-    // ones that do not submit; the submit buttons are left out with them
-    // (`#11-constraint-validation-candidate-coverage`).
+    // HTML §§4.10.5.1.20, 4.10.5.1.21 and 4.10.6 bar a button that does not submit.
+    // The kind alone does not tell: a `button` with `command`, or a child of a
+    // `select`, has the submit button kind and does not submit.
     if matches!(
         state.kind,
         FormControlKind::SubmitButton | FormControlKind::ResetButton | FormControlKind::Button
-    ) {
+    ) && !crate::is_submit_button(dom, entity)
+    {
         return false;
     }
     if matches!(state.kind, FormControlKind::Hidden) {
@@ -81,8 +86,6 @@ pub struct ValidityState {
     pub bad_input: bool,
     /// A custom validity message has been set via `setCustomValidity()`.
     pub custom_error: bool,
-    /// Custom error message (set via `setCustomValidity`).
-    pub custom_error_message: String,
 }
 
 impl ValidityState {
@@ -101,13 +104,10 @@ impl ValidityState {
             && !self.custom_error
     }
 
-    /// HTML §4.10.21.3 validationMessage step 2 for validation candidates.
-    /// VM-defined priority for simultaneous failures, with the custom message first.
-    #[must_use]
-    pub fn message(&self, kind: FormControlKind) -> &str {
-        if self.custom_error {
-            &self.custom_error_message
-        } else if self.bad_input {
+    /// The message for a constraint other than the custom error, empty if the
+    /// control satisfies them all. VM-defined priority for simultaneous failures.
+    fn message(&self, kind: FormControlKind) -> &'static str {
+        if self.bad_input {
             "Enter a value in the requested format."
         } else if self.value_missing {
             "Fill in this field or make a selection."
@@ -133,6 +133,40 @@ impl ValidityState {
             ""
         }
     }
+}
+
+/// The validity state of an element with the constraint validation API, with or
+/// without a form state. Without one only the custom error can hold.
+#[must_use]
+pub fn validity(dom: &EcsDom, element: Entity) -> ValidityState {
+    if let Ok(state) = dom.world().get::<&FormControlState>(element) {
+        return validate_control(&state, element, dom);
+    }
+    let mut validity = ValidityState::default();
+    check_custom_error(&mut validity, dom, element);
+    validity
+}
+
+/// The `validationMessage` of an element (HTML §4.10.21.3): empty unless it is a
+/// candidate for constraint validation that does not satisfy its constraints. The
+/// custom validity error message comes before the built-in messages.
+#[must_use]
+pub fn validation_message(dom: &EcsDom, element: Entity) -> DomString {
+    let Ok(state) = dom.world().get::<&FormControlState>(element) else {
+        return DomString::default();
+    };
+    if !is_constraint_validation_candidate(&state, element, dom) {
+        return DomString::default();
+    }
+    custom_message(dom, element).unwrap_or_else(|| {
+        validate_control(&state, element, dom)
+            .message(state.kind)
+            .into()
+    })
+}
+
+fn check_custom_error(validity: &mut ValidityState, dom: &EcsDom, element: Entity) {
+    validity.custom_error = dom.world().get::<&CustomValidityMessage>(element).is_ok();
 }
 
 /// Validate a form control and return its validity state.
@@ -222,12 +256,7 @@ pub fn validate_group_member(
     // HTML §§4.10.21.1 and 4.10.21.3: a nonempty message sets customError.
     // valid is true only when all ten error flags are false. Clearing the
     // message therefore leaves the control invalid if another flag is set.
-    if let Some(msg) = state.custom_validity_message.as_deref() {
-        if !msg.is_empty() {
-            validity.custom_error = true;
-            validity.custom_error_message = msg.to_string();
-        }
-    }
+    check_custom_error(&mut validity, dom, entity);
 
     validity
 }

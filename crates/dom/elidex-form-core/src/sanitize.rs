@@ -31,7 +31,24 @@ fn strip_newlines(s: &DomString) -> Vec<u16> {
 /// observe. FormControlState retains the raw value and applies this projection
 /// when computing scalar API text or the displayed length of an edit.
 pub(crate) fn normalize_newlines(s: &str) -> String {
-    s.replace("\r\n", "\n").replace('\r', "\n")
+    if !s.contains('\r') {
+        return s.to_owned();
+    }
+    with_lf_newlines(s.chars()).collect()
+}
+
+/// The steps of [`normalize_newlines`] over characters or over code units.
+pub(crate) fn with_lf_newlines<T: Copy + PartialEq + From<u8>>(
+    text: impl Iterator<Item = T>,
+) -> impl Iterator<Item = T> {
+    let (cr, lf) = (T::from(b'\r'), T::from(b'\n'));
+    let mut after_cr = false;
+    text.filter_map(move |item| {
+        // The LF of a CRLF pair is already given for its CR.
+        let paired = after_cr && item == lf;
+        after_cr = item == cr;
+        (!paired).then_some(if after_cr { lf } else { item })
+    })
 }
 
 /// HTML "strip leading and trailing ASCII whitespace".
