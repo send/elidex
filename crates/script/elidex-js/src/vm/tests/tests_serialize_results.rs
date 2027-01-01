@@ -155,6 +155,14 @@ fn values_that_are_equal_after_a_clone() {
                 "c.text().then((t) => eq(c !== v && Object.getPrototypeOf(c) === File.prototype \
                     && t === 'hi' && c.size === 2 && c.type === 'a/b' && c.name === 'f.txt' \
                     && c.lastModified === 7))", "equal"),
+            row("File, one in two places", "var f = new File([], 'f'); var v = {a: f, b: f};",
+                "eq(c.a !== f && c.a === c.b)", "equal"),
+            row("File, name with a lone surrogate", "var v = new File([], 'a\\ud800');",
+                "eq(v.name === 'a\\ufffd' && c.name === v.name)", "equal"),
+            row("File, time of 2^63", "var v = new File([], 'f', {lastModified: 2 ** 63});",
+                "eq(c.lastModified === -(2 ** 63))", "equal"),
+            row("File, time of 2^64", "var v = new File([], 'f', {lastModified: 2 ** 64});",
+                "eq(Object.is(c.lastModified, 0))", "equal"),
             row("RegExp", "var v = /a(b)/gi;",
                 "eq(c !== v && c instanceof RegExp && c.source === 'a(b)' && c.flags === 'gi' \
                     && c.exec('xAB')[1] === 'B')", "equal"),
@@ -263,6 +271,10 @@ fn platform_objects_and_refused_values() {
         (
             "CountQueuingStrategy",
             "var v = new CountQueuingStrategy({highWaterMark: 1});",
+        ),
+        (
+            "FileList",
+            "var i = document.createElement('input'); i.type = 'file'; var v = i.files;",
         ),
         ("History", "var v = history;"),
         ("Location", "var v = location;"),

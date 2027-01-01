@@ -9,6 +9,7 @@ use elidex_indexeddb::key_path::{
 };
 use elidex_serialized_value::{Field, Num, Value};
 
+use super::super::super::coerce::f64_to_int64;
 use super::super::super::value::{ObjectId, StringId, VmError};
 use super::super::super::VmInner;
 use super::super::blob::{blob_bytes, blob_type, create_blob_from_bytes};
@@ -93,7 +94,7 @@ pub(super) static BLOB: Steps = Steps {
 };
 
 /// File API §4, the serialization and deserialization steps of File: the fields of a
-/// Blob, then the name and the modification time, an integer.
+/// Blob, then the name and the modification time, a `long long`.
 pub(super) static FILE: Steps = Steps {
     serialize: |s, id| {
         let [bytes, file_type] = blob_fields(&s.vm, id);
@@ -122,8 +123,8 @@ pub(super) static FILE: Steps = Steps {
             return None;
         };
         let last_modified = last_modified.get();
-        // The fraction of an infinity or of NaN is NaN.
-        if last_modified.fract() != 0.0 {
+        // The attribute has only values that the conversion gives.
+        if f64_to_int64(last_modified).to_bits() != last_modified.to_bits() {
             return None;
         }
         Some(create_file_from_bytes(

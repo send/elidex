@@ -519,7 +519,7 @@ permanent, as above:
 |---|---|---|---|
 | File | `bytes`, `type` | as a Blob's | as for a Blob |
 | | `name` | String | nothing |
-| | `lastModified` | Number | not an integer |
+| | `lastModified` | Number | not a value that the conversion to `long long` gives (Web IDL §3.2.4.9): an integer from −2^63 to below 2^63, and no negative zero |
 
 A field added later (ImageData's `colorSpace` and `pixelFormat`, DOMException's `stack`) comes after these, and a record
 without it stays readable.

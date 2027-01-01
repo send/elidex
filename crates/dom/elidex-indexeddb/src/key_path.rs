@@ -113,7 +113,7 @@ fn own_property<'r>(
 }
 
 /// §7.1 step 4 for the derived properties of a Blob and of a File, which are no
-/// own properties. A File is a Blob; the record of a Blob has no name and no time.
+/// own properties. A File is a Blob; a Blob has no name and no time.
 #[allow(clippy::cast_precision_loss)] // lengths are far below 2^53
 fn special_property<'r>(
     record: &'r SerializedValue,
@@ -122,10 +122,8 @@ fn special_property<'r>(
 ) -> Option<Evaluated<'r>> {
     match record.node(node)? {
         Node::Platform { interface, fields } => {
-            if ![BLOB_INTERFACE, FILE_INTERFACE]
-                .iter()
-                .any(|name| text_is(record, *interface, name))
-            {
+            let is_file = text_is(record, *interface, FILE_INTERFACE);
+            if !is_file && !text_is(record, *interface, BLOB_INTERFACE) {
                 return None;
             }
             let field = |name| {
@@ -144,8 +142,8 @@ fn special_property<'r>(
                     _ => None,
                 },
                 "type" => text(BLOB_TYPE_FIELD),
-                "name" => text(FILE_NAME_FIELD),
-                "lastModified" => match field(FILE_LAST_MODIFIED_FIELD)? {
+                "name" if is_file => text(FILE_NAME_FIELD),
+                "lastModified" if is_file => match field(FILE_LAST_MODIFIED_FIELD)? {
                     Field::Value(Value::Number(time)) => Some(Evaluated::Number(time.get())),
                     _ => None,
                 },

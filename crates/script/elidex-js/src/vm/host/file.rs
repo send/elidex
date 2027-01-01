@@ -207,7 +207,7 @@ fn native_file_constructor(
 }
 
 /// The name and the modification time of the File `id`.
-pub(super) fn file_name_and_time(vm: &VmInner, id: ObjectId) -> (StringId, f64) {
+pub(in crate::vm) fn file_name_and_time(vm: &VmInner, id: ObjectId) -> (StringId, f64) {
     vm.file_data
         .get(&id)
         .map_or((vm.well_known.empty, 0.0), |file| {
@@ -263,25 +263,8 @@ fn parse_file_options(
             let last_modified_ms = match last_modified_val {
                 JsValue::Undefined => super::super::natives_date::now_epoch_ms(),
                 other => {
-                    // WebIDL `long long` coercion: ToNumber then
-                    // ToInt64 (truncate toward zero, modulo 2^64).
-                    // For File.lastModified, negative and large
-                    // values are spec-allowed (the value is opaque
-                    // to UA — just stored verbatim).
                     let n = super::super::coerce::to_number(ctx.vm, other)?;
-                    // Truncate to long long range — finite trunc, NaN → 0.
-                    // Normalize `-0` (from e.g. `-0.5.trunc()`) to `+0`
-                    // per WebIDL §3.2.4.7 `long long` and §3.2.4.9 ConvertToInt.
-                    if n.is_finite() {
-                        let t = n.trunc();
-                        if t == 0.0 {
-                            0.0
-                        } else {
-                            t
-                        }
-                    } else {
-                        0.0
-                    }
+                    super::super::coerce::f64_to_int64(n)
                 }
             };
             Ok((type_sid, endings, last_modified_ms))
