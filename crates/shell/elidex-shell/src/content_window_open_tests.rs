@@ -424,16 +424,18 @@ fn route_window_opens_blocks_javascript_scheme_popup() {
 /// navigation must BOTH surface. Phase 1a drains the (non-destructive) window.open
 /// queue BEFORE the Phase-1c pipeline-replacing navigation, so the popup is not
 /// stranded on the old document. One script requests both (a
-/// `_blank` open + a navigation of the own context to a `data:` URL — inline,
-/// no network); the popup's `OpenNewTab` fires and the document is replaced.
+/// `_blank` open + a navigation of the own context); the popup's `OpenNewTab` fires and the document is replaced.
 #[test]
 fn window_open_popup_survives_same_turn_self_navigation() {
     let (mut state, browser) = build_test_content_state("<div>doc</div>", "");
+    let next = super::test_support::url("https://example.com/next");
+    super::test_support::serve_page(&mut state, &next, "<p>next</p>");
+    let network = std::rc::Rc::clone(&state.pipeline.network_handle);
     let old = state.pipeline.generation;
     eval_request(
         &mut state.pipeline,
         "window.open('https://popup.example/', '_blank'); \
-         location.assign('data:text/html,<p>next</p>');",
+         location.assign('https://example.com/next');",
     );
     let outcome = DrainCoordinator::drain_synchronous_phase(&mut state);
     assert!(
@@ -445,7 +447,11 @@ fn window_open_popup_survives_same_turn_self_navigation() {
         vec![url::Url::parse("https://popup.example/").unwrap()],
         "the _blank popup must open even though a same-turn _self navigation ran"
     );
-    assert_ne!(state.pipeline.generation, old, "the navigation ran");
+    assert_eq!(
+        crate::net_test_support::sent_requests(&network),
+        ["GET https://example.com/next"]
+    );
+    assert_ne!(state.pipeline.generation, old, "the document is replaced");
 }
 
 /// Global ordering (Codex R2): a named-MISS and a `_blank` popup interleaved
