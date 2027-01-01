@@ -1,11 +1,9 @@
-//! What a document asks of the owner of its navigable: the navigation of a script and the
-//! windows it opens.
+//! What a document asks of the owner of its navigable: the navigation of a script or of a
+//! form, and the windows it opens.
 //!
 //! The requests are facts of the document that issued them, so they are a component of
-//! that Document entity. Script appends while it runs; the owner takes each kind in the
+//! that Document entity. They are appended while it runs; the owner takes each kind in the
 //! phase of its turn that performs it.
-
-use std::cmp::Ordering;
 
 use elidex_ecs::{EcsDom, Entity};
 
@@ -22,6 +20,23 @@ pub enum OutboundRequest {
     Script(NavigationRequest),
     /// A `window.open` that creates a navigable or looks one up by name.
     Open(WindowOpenIntent),
+    /// The navigation of a submitted form (HTML §4.10.22.3 steps 24 to 26).
+    Form(FormNavigation),
+}
+
+/// What a submission asks for, decided when the form is submitted. `post` is `None` for a
+/// GET, whose entries are in the URL.
+#[derive(Clone, Debug)]
+pub struct FormNavigation {
+    pub navigation: NavigationRequest,
+    pub post: Option<PostBody>,
+}
+
+/// The body of a POST, and its `Content-Type`.
+#[derive(Clone, Debug)]
+pub struct PostBody {
+    pub content_type: &'static str,
+    pub bytes: Vec<u8>,
 }
 
 /// The requests that wait on a Document, in the order in which they were issued.
@@ -56,7 +71,23 @@ pub fn take_script_request(dom: &mut EcsDom, document: Entity) -> Option<Navigat
     let at = requests.0.iter().position(OutboundRequest::is_script)?;
     match requests.0.remove(at) {
         OutboundRequest::Script(navigation) => Some(navigation),
-        OutboundRequest::Open(_) => None,
+        OutboundRequest::Open(_) | OutboundRequest::Form(_) => None,
+    }
+}
+
+/// Take the first navigation of a form. The other requests keep their order. Who submits
+/// a form takes its request at once, so none is left for a later phase.
+#[must_use]
+pub fn take_form_request(dom: &mut EcsDom, document: Entity) -> Option<FormNavigation> {
+    let mut requests = dom
+        .world_mut()
+        .get::<&mut OutboundRequests>(document)
+        .ok()?;
+    let is_form = |request: &OutboundRequest| matches!(request, OutboundRequest::Form(_));
+    let at = requests.0.iter().position(is_form)?;
+    match requests.0.remove(at) {
+        OutboundRequest::Form(form) => Some(form),
+        OutboundRequest::Script(_) | OutboundRequest::Open(_) => None,
     }
 }
 
@@ -66,11 +97,11 @@ pub fn take_window_opens(dom: &mut EcsDom, document: Entity) -> Vec<WindowOpenIn
     let Ok(mut requests) = dom.world_mut().get::<&mut OutboundRequests>(document) else {
         return Vec::new();
     };
-    let opens = requests.0.extract_if(.., |request| !request.is_script());
+    let opens = requests.0.extract_if(.., |request| request.is_open());
     opens
         .filter_map(|request| match request {
             OutboundRequest::Open(open) => Some(open),
-            OutboundRequest::Script(_) => None,
+            OutboundRequest::Script(_) | OutboundRequest::Form(_) => None,
         })
         .collect()
 }
@@ -87,26 +118,27 @@ impl OutboundRequest {
     fn is_script(&self) -> bool {
         matches!(self, Self::Script(_))
     }
+
+    fn is_open(&self) -> bool {
+        matches!(self, Self::Open(_))
+    }
 }
 
 impl OutboundRequests {
     fn append(&mut self, request: OutboundRequest) {
         if request.is_script() {
             self.0.retain(|earlier| !earlier.is_script());
-        } else if self.opens_are_at_the_bound() {
+        } else if request.is_open() && self.opens_are_at_the_bound() {
             return;
         }
         self.0.push(request);
     }
 
-    /// The list has at most one `Script`, so its length alone tells except when it equals
-    /// the bound.
+    /// A list shorter than the bound cannot have that many opens, so they are counted only
+    /// from there on.
     fn opens_are_at_the_bound(&self) -> bool {
-        match self.0.len().cmp(&MAX_PENDING_WINDOW_OPENS) {
-            Ordering::Less => false,
-            Ordering::Equal => !self.0.iter().any(OutboundRequest::is_script),
-            Ordering::Greater => true,
-        }
+        self.0.len() >= MAX_PENDING_WINDOW_OPENS
+            && self.0.iter().filter(|request| request.is_open()).count() >= MAX_PENDING_WINDOW_OPENS
     }
 }
 
@@ -121,12 +153,23 @@ mod tests {
         (dom, document)
     }
 
-    fn script(path: &str) -> OutboundRequest {
+    fn navigation(path: &str) -> NavigationRequest {
         let document_url = url::Url::parse("https://example.com/").unwrap();
-        OutboundRequest::Script(NavigationRequest {
+        NavigationRequest {
             url: document_url.join(path).unwrap().to_string(),
             document_url,
             nav_type: NavigationType::Push,
+        }
+    }
+
+    fn script(path: &str) -> OutboundRequest {
+        OutboundRequest::Script(navigation(path))
+    }
+
+    fn form(path: &str) -> OutboundRequest {
+        OutboundRequest::Form(FormNavigation {
+            navigation: navigation(path),
+            post: None,
         })
     }
 
@@ -151,6 +194,7 @@ mod tests {
         let describe = |request: &OutboundRequest| match request {
             OutboundRequest::Script(navigation) => format!("script {}", last(&navigation.url)),
             OutboundRequest::Open(open) => describe_open(open),
+            OutboundRequest::Form(form) => format!("form {}", last(&form.navigation.url)),
         };
         requests.0.iter().map(describe).collect()
     }
@@ -216,34 +260,72 @@ mod tests {
     }
 
     #[test]
-    fn the_bound_drops_the_new_open_and_counts_only_opens() {
+    fn a_form_navigation_is_taken_from_between_the_others() {
         let (mut dom, document) = document();
-        append_request(&mut dom, document, script("first"));
-        for n in 0..=MAX_PENDING_WINDOW_OPENS {
-            // Both kinds of open share the one bound.
-            let name = n.to_string();
-            let open = if n % 2 == 0 {
-                popup(&name)
-            } else {
-                named(&name)
-            };
-            append_request(&mut dom, document, open);
-        }
-        let opens = take_window_opens(&mut dom, document);
-        assert_eq!(opens.len(), MAX_PENDING_WINDOW_OPENS);
-        assert_eq!(describe_open(&opens[0]), "popup 0");
-        assert_eq!(describe_open(opens.last().unwrap()), "named 1023");
-        assert_eq!(waiting(&dom, document), ["script first"]);
+        assert!(take_form_request(&mut dom, document).is_none());
+        let requests = [popup("a"), form("b"), script("c"), form("d"), named("e")];
+        append_all(&mut dom, document, requests);
+        let taken = take_form_request(&mut dom, document).expect("a form");
+        assert_eq!(taken.navigation.url, "https://example.com/b");
+        assert_eq!(
+            waiting(&dom, document),
+            ["popup a", "script c", "form d", "named e"]
+        );
+        assert!(take_form_request(&mut dom, document).is_some());
+        assert!(take_form_request(&mut dom, document).is_none());
+        assert_eq!(waiting(&dom, document), ["popup a", "script c", "named e"]);
     }
 
     #[test]
-    fn a_script_navigation_is_appended_when_the_opens_are_at_the_bound() {
+    fn the_other_takes_and_a_script_navigation_leave_the_form_navigation() {
+        let (mut dom, document) = document();
+        let requests = [script("a"), form("b"), popup("c"), script("d")];
+        append_all(&mut dom, document, requests);
+        assert_eq!(waiting(&dom, document), ["form b", "popup c", "script d"]);
+        assert_eq!(take_window_opens(&mut dom, document).len(), 1);
+        assert!(take_script_request(&mut dom, document).is_some());
+        assert!(take_script_request(&mut dom, document).is_none());
+        assert_eq!(waiting(&dom, document), ["form b"]);
+    }
+
+    #[test]
+    fn the_bound_drops_the_new_open_and_counts_only_opens() {
+        for (before, kept) in [
+            (vec![], vec![]),
+            (vec![script("a")], vec!["script a"]),
+            (vec![form("a")], vec!["form a"]),
+            (vec![form("a"), script("b")], vec!["form a", "script b"]),
+            (vec![form("a"), form("b")], vec!["form a", "form b"]),
+        ] {
+            let (mut dom, document) = document();
+            append_all(&mut dom, document, before);
+            for n in 0..=MAX_PENDING_WINDOW_OPENS {
+                // Both kinds of open share the one bound.
+                let name = n.to_string();
+                let open = if n % 2 == 0 {
+                    popup(&name)
+                } else {
+                    named(&name)
+                };
+                append_request(&mut dom, document, open);
+            }
+            let opens = take_window_opens(&mut dom, document);
+            assert_eq!(opens.len(), MAX_PENDING_WINDOW_OPENS, "{kept:?}");
+            assert_eq!(describe_open(&opens[0]), "popup 0");
+            assert_eq!(describe_open(opens.last().unwrap()), "named 1023");
+            assert_eq!(waiting(&dom, document), kept);
+        }
+    }
+
+    #[test]
+    fn a_navigation_is_appended_when_the_opens_are_at_the_bound() {
         let (mut dom, document) = document();
         for n in 0..=MAX_PENDING_WINDOW_OPENS {
             append_request(&mut dom, document, popup(&n.to_string()));
         }
-        append_request(&mut dom, document, script("last"));
+        append_all(&mut dom, document, [script("last"), form("last")]);
         assert!(take_script_request(&mut dom, document).is_some());
+        assert!(take_form_request(&mut dom, document).is_some());
         assert_eq!(
             take_window_opens(&mut dom, document).len(),
             MAX_PENDING_WINDOW_OPENS
@@ -270,6 +352,11 @@ mod tests {
             assert_eq!(take_window_opens(&mut dom, document).len(), 1);
             assert!(!has_outbound_requests(&dom, document));
         }
+
+        append_request(&mut dom, document, form("d"));
+        assert!(has_outbound_requests(&dom, document));
+        assert!(take_form_request(&mut dom, document).is_some());
+        assert!(!has_outbound_requests(&dom, document));
     }
 
     #[test]
