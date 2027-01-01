@@ -135,11 +135,11 @@ fn c3_corrupt_sibling_cycles_stop_within_world_size() {
     dom.topology_fixture()
         .get::<&mut TreeRelation>(c[2])
         .unwrap()
-        .next_sibling = Some(c[0]);
+        .set_fixture_next_sibling(Some(c[0]));
     dom.topology_fixture()
         .get::<&mut TreeRelation>(c[0])
         .unwrap()
-        .prev_sibling = Some(c[2]);
+        .set_fixture_prev_sibling(Some(c[2]));
     let n = dom.world.len() as usize;
     // Bound the test even if a mutant drops the termination check.
     let forward = dom.children_iter(p).take(n + 1).count();

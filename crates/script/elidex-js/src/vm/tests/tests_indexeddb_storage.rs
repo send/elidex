@@ -13,7 +13,7 @@ use super::tests_indexeddb_common::{eval_string, in_store, script_log, with_vm};
 #[test]
 fn each_value_is_read_back_with_and_without_an_index() {
     // The values of the script, the CryptoKey included; each has three records.
-    let records = 45 * 3;
+    let records = 46 * 3;
     for indexes in ["[]", "['i']"] {
         let got = script_log(&format!(
             r"const nan = new Float64Array(new Uint8Array([1, 0, 0, 0, 0, 0, 248, 127]).buffer)[0];
@@ -29,6 +29,7 @@ fn each_value_is_read_back_with_and_without_an_index() {
                  '\ud800', {{ ['\udc00']: 1 }}, new ImageData(1, 1), nan, 0n, Object(0n),
                  new Number(NaN), new Number(-Infinity), -Infinity, [undefined], new Error('m'),
                  {{ x: 1 }}, [1], new Blob(['x']),
+                 new File(['x'], 'f', {{ lastModified: 7 }}),
                  new DOMException('m', 'DataError'), new DOMRect(1, -2, NaN, -0),
                  new DOMRectReadOnly(1, 2, 3, 4),
              ];
@@ -139,6 +140,29 @@ fn a_blob_is_indexed_by_its_size_and_type() {
          b.onsuccess = () => __log.push('type ' + b.result);",
     );
     assert_eq!(got, "size 1; type 1");
+}
+
+/// A stored File comes back with its name and its modification time, and is
+/// indexed by them (§7.1).
+#[test]
+fn a_file_is_stored_and_indexed() {
+    let got = in_store(
+        "",
+        "['size', 'type', 'name', 'lastModified']",
+        "store.put(new File(['abc'], 'f.txt', { type: 'text/plain', lastModified: 7 }), 1);
+         for (const [name, key] of [['size', 3], ['type', 'text/plain'], ['name', 'f.txt'],
+                 ['lastModified', 7]]) {
+             const r = store.index(name).getKey(key);
+             r.onsuccess = () => __log.push(name + ' ' + r.result);
+         }
+         const r = store.get(1);
+         r.onsuccess = () => __log.push([r.result instanceof File, r.result.size, r.result.type,
+             r.result.name, r.result.lastModified].join());",
+    );
+    assert_eq!(
+        got,
+        "size 1; type 1; name 1; lastModified 1; true,3,text/plain,f.txt,7"
+    );
 }
 
 /// The attributes of these interfaces are accessors of a prototype, and a key path

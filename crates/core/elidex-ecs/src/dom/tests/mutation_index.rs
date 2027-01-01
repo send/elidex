@@ -161,11 +161,13 @@ fn recovery_rejects_wrong_counts_and_unreachable_children() {
     }
     dom.edit_slot_topology_fixture(p, |w| {
         let mut rel = w.get::<&mut TreeRelation>(p).unwrap();
-        rel.last_child = Some(a);
+        rel.set_fixture_last_child(Some(a));
         rel.set_fixture_count(1);
         rel.child_element_count = 1;
         drop(rel);
-        w.get::<&mut TreeRelation>(a).unwrap().next_sibling = None;
+        w.get::<&mut TreeRelation>(a)
+            .unwrap()
+            .set_fixture_next_sibling(None);
     });
     dom.prepare_slot_projections();
     assert!(dom.sibling_index == SiblingIndex::WalkOnly);
@@ -281,5 +283,60 @@ fn alternating_text_keeps_interior_removals_distinct_from_a_reverse_batch() {
                 }
             );
         }
+    }
+}
+
+#[test]
+fn fresh_insertions_before_an_interior_reference() {
+    for n in [128, 256] {
+        let mut dom = EcsDom::new();
+        let doc = dom.create_document_root();
+        let parent = elem(&mut dom, "div");
+        let reference = elem(&mut dom, "b");
+        let last = elem(&mut dom, "i");
+        assert!(dom.append_child(doc, parent));
+        assert!(dom.insert_children_before(parent, &[reference, last], None));
+        let owner = dom.node_document_for_new_nodes(doc);
+        let nodes: Vec<_> = (0..n)
+            .map(|_| dom.create_element_with_owner("span", Attributes::default(), owner))
+            .collect();
+        let events = install_mock(&mut dom);
+        let versions = |tree: &EcsDom| [parent, doc].map(|e| tree.inclusive_descendants_version(e));
+        let mut changes = Vec::new();
+        let work = visits(|| {
+            for &node in &nodes {
+                let [p, d] = versions(&dom);
+                assert!(dom.insert_before(parent, node, reference));
+                let [p1, d1] = versions(&dom);
+                changes.push((p1 - p, d1 - d));
+            }
+        });
+        assert!(work > 32 * n);
+        assert!(dom
+            .children_iter(parent)
+            .eq(nodes.iter().copied().chain([reference, last])));
+        let log = events.lock().unwrap();
+        assert_eq!(log.len(), n);
+        for (index, &node) in nodes.iter().enumerate() {
+            assert_eq!(
+                log[index],
+                MockEvent::Insert {
+                    node,
+                    parent,
+                    index
+                }
+            );
+        }
+        eprintln!("interior n={n} reads={work} versions={changes:?}");
+        drop(log);
+        events.lock().unwrap().clear();
+        let start = versions(&dom);
+        let shadow = visits(|| {
+            let root = dom.attach_shadow(parent, ShadowRootMode::Open).unwrap();
+            assert!(dom.destroy_entity(root));
+        });
+        let end = versions(&dom);
+        assert!(events.lock().unwrap().is_empty());
+        eprintln!("shadow n={n} reads={shadow} start={start:?} end={end:?}");
     }
 }

@@ -204,16 +204,9 @@ impl EcsDom {
                 guard.dom.despawn_with_link_revision(shadow_root_entity);
                 return Err(ShadowAttachError::InvalidEntity);
             }
-            guard
-                .dom
-                .world
-                .insert_one(
-                    host,
-                    ShadowHost {
-                        shadow_root: shadow_root_entity,
-                    },
-                )
-                .map_err(|_| ShadowAttachError::InvalidEntity)?;
+            if !guard.dom.set_shadow_link(host, Some(shadow_root_entity)) {
+                return Err(ShadowAttachError::InvalidEntity);
+            }
             guard.registered = true;
         }
 
@@ -241,7 +234,7 @@ impl EcsDom {
         self.world
             .get::<&ShadowHost>(host)
             .ok()
-            .map(|sh| sh.shadow_root)
+            .map(|sh| sh.shadow_root())
             .filter(|&sr| self.world.contains(sr))
     }
 
@@ -250,7 +243,7 @@ impl EcsDom {
     pub fn set_shadow_redirect_fixture(&mut self, host: Entity, root: Entity) {
         self.edit_slot_topology_fixture(host, |world| {
             world
-                .insert_one(host, ShadowHost { shadow_root: root })
+                .insert_one(host, ShadowHost::fixture(root))
                 .expect("fixture host exists");
         });
     }
@@ -314,7 +307,7 @@ impl EcsDom {
         let Ok(link) = self.world.get::<&ShadowHost>(host) else {
             return Ok(None);
         };
-        let root = link.shadow_root;
+        let root = link.shadow_root();
         self.verify_attachment(host, root)?;
         Ok(Some(root))
     }

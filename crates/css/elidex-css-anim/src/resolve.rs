@@ -14,7 +14,7 @@ pub fn resolve_transition_property(value: &CssValue) -> Vec<TransitionProperty> 
     let s = match value {
         CssValue::String(s) | CssValue::RawTokens(s) => s.as_str(),
         CssValue::Keyword(k) => k.as_str(),
-        _ => return vec![TransitionProperty::All],
+        _ => return AnimStyle::default().transition_property,
     };
     elidex_css::map_comma_list(s, MAX_LIST_ITEMS, |part| {
         let name = decode_identifier(part);

@@ -105,7 +105,7 @@ impl EcsDom {
     ) -> Result<(), PrefixFailure> {
         use StructuralStop::{InconsistentLink, MissingRelation};
         let (mut next, last) = self
-            .read_rel(parent, |r| Some((r.first_child, r.last_child)))
+            .read_rel(parent, |r| Some((r.first_child(), r.last_child())))
             .ok_or(MissingRelation(parent))?;
         let mut previous = None;
         let mut admitted = 0;
@@ -117,7 +117,9 @@ impl EcsDom {
                 return Err(InconsistentLink(child).into());
             }
             let (actual_parent, predecessor, successor) = self
-                .read_rel(child, |r| Some((r.parent, r.prev_sibling, r.next_sibling)))
+                .read_rel(child, |r| {
+                    Some((r.parent(), r.prev_sibling(), r.next_sibling()))
+                })
                 .ok_or(MissingRelation(child))?;
             if actual_parent != Some(parent) || predecessor != previous {
                 return Err(PrefixFailure::Backlink { child, admitted });
@@ -164,9 +166,9 @@ impl EcsDom {
             }
         }
         for (node, rel) in &mut self.world.query::<(Entity, &TreeRelation)>() {
-            if rel.parent.is_some() != reached.contains(&node)
-                || (rel.parent.is_none()
-                    && (rel.prev_sibling.is_some() || rel.next_sibling.is_some()))
+            if rel.parent().is_some() != reached.contains(&node)
+                || (rel.parent().is_none()
+                    && (rel.prev_sibling().is_some() || rel.next_sibling().is_some()))
             {
                 return false;
             }
@@ -175,9 +177,9 @@ impl EcsDom {
             .world
             .query::<(Entity, &crate::components::ShadowHost)>()
         {
-            if !self.reciprocal_shadow_links(host, link.shadow_root)
-                || self.get_parent(link.shadow_root) != Some(host)
-                || !reached.contains(&link.shadow_root)
+            if !self.reciprocal_shadow_links(host, link.shadow_root())
+                || self.get_parent(link.shadow_root()) != Some(host)
+                || !reached.contains(&link.shadow_root())
             {
                 return false;
             }
@@ -228,25 +230,25 @@ impl EcsDom {
     /// Returns the parent of `entity`, or `None` if it has no parent or does not exist.
     #[must_use]
     pub fn get_parent(&self, entity: Entity) -> Option<Entity> {
-        self.read_rel(entity, |rel| rel.parent)
+        self.read_rel(entity, TreeRelation::parent)
     }
 
     /// Returns the first child of `entity`, or `None` if it has no children or does not exist.
     #[must_use]
     pub fn get_first_child(&self, entity: Entity) -> Option<Entity> {
-        self.read_rel(entity, |rel| rel.first_child)
+        self.read_rel(entity, TreeRelation::first_child)
     }
 
     /// Returns the last child of `entity`, or `None` if it has no children or does not exist.
     #[must_use]
     pub fn get_last_child(&self, entity: Entity) -> Option<Entity> {
-        self.read_rel(entity, |rel| rel.last_child)
+        self.read_rel(entity, TreeRelation::last_child)
     }
 
     /// Returns the next sibling of `entity`, or `None` if it is the last sibling or does not exist.
     #[must_use]
     pub fn get_next_sibling(&self, entity: Entity) -> Option<Entity> {
-        self.read_rel(entity, |rel| rel.next_sibling)
+        self.read_rel(entity, TreeRelation::next_sibling)
     }
 
     /// Returns the previous sibling of `entity`, or `None` if it is the first sibling or does not exist.
@@ -254,7 +256,7 @@ impl EcsDom {
     pub fn get_prev_sibling(&self, entity: Entity) -> Option<Entity> {
         #[cfg(test)]
         SIBLING_VISITS.with(|n| n.set(n.get() + 1));
-        self.read_rel(entity, |rel| rel.prev_sibling)
+        self.read_rel(entity, TreeRelation::prev_sibling)
     }
 
     /// Returns the **exposed** (light-tree) index of `entity` in its
@@ -276,7 +278,7 @@ impl EcsDom {
 
     fn exposed_index(&self, entity: Entity) -> Option<usize> {
         let (parent, prev, next) =
-            self.read_rel(entity, |r| (r.parent, r.prev_sibling, r.next_sibling));
+            self.read_rel(entity, |r| (r.parent(), r.prev_sibling(), r.next_sibling()));
         let parent = parent?;
         let Some(prev) = prev else {
             return Some(0);
@@ -505,7 +507,7 @@ impl EcsDom {
     #[must_use]
     pub fn children(&self, parent: Entity) -> Vec<Entity> {
         let mut result = Vec::new();
-        let mut current = self.read_rel(parent, |rel| rel.first_child);
+        let mut current = self.read_rel(parent, TreeRelation::first_child);
         // Termination: `mark` moves to the current child at each power of two
         // steps, so once a gap is longer than a malformed sibling cycle the walk
         // comes back to `mark`. A well-formed list needs no set.
@@ -524,7 +526,7 @@ impl EcsDom {
             if self.world.get::<&ShadowRoot>(entity).is_err() {
                 result.push(entity);
             }
-            current = self.read_rel(entity, |rel| rel.next_sibling);
+            current = self.read_rel(entity, TreeRelation::next_sibling);
         }
         result
     }
@@ -534,7 +536,7 @@ impl EcsDom {
     /// elidex limits the walk to `world.len()` physical links.
     #[must_use]
     pub fn children_iter(&self, parent: Entity) -> ChildrenIter<'_> {
-        let next = self.read_rel(parent, |rel| rel.first_child);
+        let next = self.read_rel(parent, TreeRelation::first_child);
         ChildrenIter {
             dom: self,
             next,
@@ -547,7 +549,7 @@ impl EcsDom {
     /// chains elidex limits the walk to `world.len()` physical links.
     #[must_use]
     pub fn children_iter_rev(&self, parent: Entity) -> ChildrenIterRev<'_> {
-        let next = self.read_rel(parent, |rel| rel.last_child);
+        let next = self.read_rel(parent, TreeRelation::last_child);
         ChildrenIterRev {
             dom: self,
             next,

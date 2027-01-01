@@ -159,7 +159,7 @@ impl EcsDom {
             .world
             .get::<&crate::components::ShadowHost>(entity)
             .ok()
-            .map(|sh| sh.shadow_root);
+            .map(|sh| sh.shadow_root());
         // Publishing needs a physical attachment. A surviving reciprocal pointer
         // must also be retired when the physical edge was unlinked earlier.
         let shadow_pairs = || {
@@ -251,7 +251,7 @@ impl EcsDom {
         for (host, root) in shadow_pairs() {
             if self.reciprocal_shadow_links(host, root) {
                 if root == entity {
-                    let _ = self.world.remove_one::<crate::components::ShadowHost>(host);
+                    let _ = self.set_shadow_link(host, None);
                     self.rev_version(host);
                 } else {
                     self.invalidate_slot_routes(root);
@@ -286,32 +286,6 @@ impl EcsDom {
         }
 
         true
-    }
-
-    fn orphan_children_before_despawn(&mut self, entity: Entity) {
-        self.invalidate_slot_routes(entity);
-        self.invalidate_projection_source(entity);
-        let first_child = self.read_rel(entity, |rel| rel.first_child);
-        let mut child = first_child;
-        while let Some(c) = child {
-            let next = self.get_next_sibling(c);
-            self.invalidate_slot_routes(c);
-            self.invalidate_projection_source(c);
-            self.clear_rel(c);
-            child = next;
-        }
-
-        if first_child.is_some() {
-            // A despawn callback can read both a new list and a saved snapshot.
-            self.update_rel(entity, |rel| {
-                rel.first_child = None;
-                rel.last_child = None;
-                rel.child_element_count = 0;
-                rel.update_element_ends(None);
-            });
-            self.change_child_count(entity, crate::components::ChildCountChange::Clear);
-            self.rev_version(entity);
-        }
     }
 
     /// Despawn `root` and its entire subtree (shadow-including), returning
