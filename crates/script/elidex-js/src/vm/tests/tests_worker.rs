@@ -716,7 +716,9 @@ fn worker_data_url_skips_mime_check() {
             String::new(),
             true,
             CredentialsMode::SameOrigin,
-            Some(elidex_net::broker::NetworkHandle::disconnected()),
+            Some(super::super::worker_thread::WorkerClient::SourceOnly(
+                elidex_net::broker::NetworkHandle::disconnected(),
+            )),
             elidex_plugin::EngineMode::BrowserCompat,
             &ch,
             closing,

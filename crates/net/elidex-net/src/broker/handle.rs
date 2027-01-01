@@ -358,7 +358,7 @@ impl NetworkHandle {
         // Failed registration keeps a live scope for a later retry.
         if self.client_id == 0 && !self.scope.live() {
             return (
-                Self::disconnected(),
+                Self::disconnected_in(self.scope.clone()),
                 Err(super::RegistrationError::Disconnected),
             );
         }
@@ -369,7 +369,7 @@ impl NetworkHandle {
                 (handle, Ok(()))
             } else {
                 (
-                    Self::disconnected(),
+                    Self::disconnected_in(self.scope.clone()),
                     Err(super::RegistrationError::Disconnected),
                 )
             };

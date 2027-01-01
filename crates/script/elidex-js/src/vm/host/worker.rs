@@ -31,6 +31,7 @@
 
 use crate::vm::event_state::EventData;
 use crate::vm::event_state::EventInterface;
+use crate::vm::worker_thread::WorkerClient;
 use elidex_api_workers::{
     resolve_worker_script_url, spawn_worker, validate_credentials, validate_worker_type, WorkerId,
     WorkerScriptError, WorkerToParent,
@@ -341,13 +342,12 @@ fn native_worker_constructor(
     // documented Web-Worker mint path, `NetworkHandle::create_sibling_handle`)
     // and move it into the worker thread; `NetworkHandle` is `Send` so the
     // by-value move across the spawn boundary is sound.
-    let sibling = if resolved.scheme() == "data" {
-        Some(ctx.vm.submission_client().create_sibling_handle())
-    } else {
-        ctx.vm
-            .network_handle
-            .as_ref()
-            .map(|h| h.create_sibling_handle())
+    let client = match ctx.vm.network_handle.as_ref() {
+        Some(handle) => Some(WorkerClient::Network(handle.create_sibling_handle())),
+        None if resolved.scheme() == "data" => Some(WorkerClient::SourceOnly(
+            ctx.vm.submission_client().create_sibling_handle(),
+        )),
+        None => None,
     };
 
     // HTML §8.1.3.5 *Secure contexts*: a worker is a secure context if its
@@ -368,7 +368,7 @@ fn native_worker_constructor(
             worker_name,
             is_secure_context,
             credentials,
-            sibling,
+            client,
             engine_mode,
             &channel,
             closing,

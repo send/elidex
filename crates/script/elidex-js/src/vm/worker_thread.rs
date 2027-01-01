@@ -62,6 +62,12 @@ impl WorkerSettings {
 
 /// Worker thread entry (WHATWG HTML §10.2.4 "run a worker", from the "fetch a
 /// classic worker script" step). Runs **on the worker thread** as the
+/// A local source account does not give the worker a network connection.
+pub(crate) enum WorkerClient {
+    Network(NetworkHandle),
+    SourceOnly(NetworkHandle),
+}
+
 /// `spawn_worker` closure body: obtains the script source, then hands off to
 /// [`run_worker_with_source`].
 ///
@@ -82,7 +88,7 @@ pub(crate) fn run_worker(
     name: String,
     is_secure_context: bool,
     credentials: elidex_net::CredentialsMode,
-    network_handle: Option<NetworkHandle>,
+    client: Option<WorkerClient>,
     engine_mode: elidex_plugin::EngineMode,
     channel: &WorkerChannel,
     closing: ClosingFlag,
@@ -92,7 +98,9 @@ pub(crate) fn run_worker(
         &settings.script_url,
         outside,
         credentials,
-        network_handle.as_ref(),
+        client.as_ref().map(|client| match client {
+            WorkerClient::Network(handle) | WorkerClient::SourceOnly(handle) => handle,
+        }),
     ) {
         Ok(source) => source,
         Err(message) => {
@@ -110,7 +118,10 @@ pub(crate) fn run_worker(
         name,
         is_secure_context,
         credentials,
-        network_handle,
+        match client {
+            Some(WorkerClient::Network(handle)) => Some(handle),
+            _ => None,
+        },
         engine_mode,
         channel,
         closing,
@@ -143,7 +154,7 @@ fn obtain_worker_source(
     if script_url.scheme() == "data" {
         let data = handle
             .admit_data(request)
-            .map_err(|e| format!("NetworkError: failed to fetch worker script: {e}"))?
+            .map_err(|_| "NetworkError: failed to fetch worker script".to_string())?
             .decode(std::convert::identity)
             .map_err(|e| format!("NetworkError: invalid worker data: URL: {e}"))?;
         // HTML, fetch a classic worker script, response step 3 exempts data URLs.
