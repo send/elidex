@@ -1,12 +1,15 @@
 //! Form control interaction: checkbox toggle, label click, and event dispatch.
 
 use elidex_ecs::{DocumentEncoding, ElementNameQuery, Entity};
+use elidex_form::ImplicitSubmission;
 use elidex_navigation::DrainCoordinator;
 use elidex_plugin::{EventPayload, MouseEventInit};
 use elidex_script_session::{DispatchEvent, HostDriver, NavigationType};
 
 use crate::app::navigation::{nav_scheme_allowed, parse_nav_url};
+use crate::ipc::ModifierState;
 
+use super::event_handlers::click_defaults;
 use super::focus::set_focus;
 use super::ContentState;
 
@@ -95,11 +98,38 @@ pub(super) fn dispatch_input_event_typed(
     state.pipeline.dispatch_during_turn(&mut event);
 }
 
-/// Handle implicit form submission (Enter on text input/password).
+/// Enter in the text control `control`: implicitly submit its form (HTML §4.10.22.2).
 ///
-/// Per HTML §4.10.22.3 (form submission algorithm; the implicit-Enter
-/// trigger is §4.10.22.2): finds the form owner, dispatches a "submit"
-/// event, and if not prevented, runs the method-dispatched submission.
+/// Whether a button was clicked. Its default actions have then ended the turn.
+pub(super) fn submit_implicitly(
+    state: &mut ContentState,
+    control: Entity,
+    mods: ModifierState,
+) -> bool {
+    match elidex_form::implicit_submission(&state.pipeline.dom, control) {
+        Some(ImplicitSubmission::ClickDefaultButton(button)) => {
+            let mut click = DispatchEvent::new_composed("click", button);
+            click.payload = EventPayload::Mouse(MouseEventInit {
+                alt_key: mods.alt,
+                ctrl_key: mods.ctrl,
+                meta_key: mods.meta,
+                shift_key: mods.shift,
+                ..Default::default()
+            });
+            let prevented = state.pipeline.dispatch_during_turn(&mut click);
+            click_defaults(state, button, button, !prevented);
+            true
+        }
+        Some(ImplicitSubmission::SubmitFromForm) => {
+            handle_form_submit(state, control);
+            false
+        }
+        None => false,
+    }
+}
+
+/// Submit the form owner of `target` (HTML §4.10.22.3): dispatch a "submit" event, and if
+/// it is not prevented, run the method-dispatched submission.
 ///
 /// `target` is the pressed submit button, or the text control of an implicit
 /// submission. That one is no submitter: the form is submitted from itself (HTML

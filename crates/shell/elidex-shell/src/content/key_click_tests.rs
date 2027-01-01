@@ -200,3 +200,61 @@ fn a_key_clicks_in_a_frame_thread() {
     iframe::dispatch_key_in_pipeline(&mut state.pipeline, "keydown", " ", "", false, mods);
     assert_eq!(event_log(&state.pipeline), "click");
 }
+
+/// HTML §4.10.22.2: Enter in a text control clicks the default button of its form, or
+/// without one submits the form from itself if the control is its only such field.
+#[test]
+fn enter_in_a_text_control_submits_implicitly() {
+    let form = |inner: &str| format!("<form id=f>{inner}</form>");
+    let field = "<input id=t>";
+    for (body, expected) in [
+        (form(field), "submit"),
+        (form("<input id=t><input>"), ""),
+        (form("<input id=t><input type=checkbox>"), "submit"),
+        (form("<input id=t><button id=b>x</button>"), "click,submit"),
+        (
+            form("<input id=t><input><button id=b>x</button>"),
+            "click,submit",
+        ),
+        (
+            form("<input id=t><button disabled>x</button><button>y</button>"),
+            "",
+        ),
+        (form("<input id=t><button type=button>x</button>"), "submit"),
+        (
+            form("<input id=t>") + "<button form=f>x</button>",
+            "click,submit",
+        ),
+        (field.to_owned(), ""),
+    ] {
+        assert_eq!(events(&body, "", "Enter"), expected, "{body}");
+    }
+}
+
+#[test]
+fn the_default_button_is_the_submitter_and_its_click_can_be_canceled() {
+    let body = "<form><input id=t><button id=b>x</button><button id=c>y</button></form>";
+    let script = "document.addEventListener('click', (e) => __log.push(e.target.id)); \
+        document.getElementById('b').addEventListener('click', (e) => { CHANGE });";
+    for (change, expected) in [
+        ("", "click,b,submit"),
+        ("e.preventDefault();", "click,b"),
+        // What the button is after the listeners decides, as for a pressed one.
+        ("e.target.type = 'button';", "click,b"),
+        ("e.target.type = 'reset';", "click,b,reset"),
+    ] {
+        let script = script.replace("CHANGE", change);
+        assert_eq!(events(body, &script, "Enter"), expected, "{change}");
+    }
+}
+
+#[test]
+fn an_implicit_submission_ships_one_picture() {
+    let script = "document.addEventListener('click', () => { t.value = 'pressed'; });";
+    let body = "<form><input id=t><button>x</button></form>";
+    let (mut state, _browser) = setup(body, script);
+    take_updates(&mut state);
+    forget_sends(&mut state);
+    user_key(&mut state, "Enter");
+    assert_eq!(take_sends(&mut state), 1);
+}
