@@ -393,6 +393,7 @@ pub(super) fn pump_turn_within(state: &mut ContentState, max_wait: Duration) -> 
         if pixels && !state.pipeline.needs_update() {
             // Only pixels of the page changed: its boxes stay.
             state.pipeline.rebuild_screen_list();
+            state.pipeline.select_backgrounds();
         }
         state.update_documents();
         // Also without an update: a frame that ended is a change of the picture.

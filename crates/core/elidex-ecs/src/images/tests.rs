@@ -681,3 +681,26 @@ fn one_reference_again_after_its_failure_is_no_request_in_the_encoding_of_the_do
     let again = dom.bind_parsed_image(&batch, second, &environment, "/p?あ");
     assert!(again.unwrap().is_none());
 }
+
+#[test]
+fn visited_slots_replace_pixels_without_releasing_absent_slots() {
+    let mut dom = EcsDom::new();
+    let doc = dom.create_document_root();
+    let row = add(&mut dom, doc, "div");
+    let a = "https://example.test/a";
+    let b = "https://example.test/b";
+    background(&mut dom, row, &[a, b]);
+    let first = dom.reconcile_visited_backgrounds(doc, [(row, 0), (row, 1)], &[row]);
+    assert_eq!(first.pending.len(), 2);
+    dom.complete_image(&first.pending[0].0, Some(picture(1)));
+    assert!(dom.background_source(row).image(0).is_some());
+    background(&mut dom, row, &["https://example.test/c", b]);
+    let changed = dom.reconcile_visited_backgrounds(doc, [(row, 0)], &[]);
+    assert!(changed.repaint && changed.released.is_empty());
+    assert_eq!(changed.pending.len(), 1);
+    assert!(dom.background_source(row).image(0).is_none());
+    let full = dom.reconcile_backgrounds(doc, [(row, 0)]);
+    assert!(full.pending.is_empty());
+    assert_eq!(full.released.len(), 1);
+    assert!(full.released[0].matches(&first.pending[1].0));
+}
