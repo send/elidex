@@ -1,22 +1,60 @@
-//! The length of a control's text, and the text that `maxlength` lets in.
+//! The length of a control's text, and the text that a user edit puts in.
 
-use crate::FormControlState;
+use crate::{sanitize, selection, FormControlKind, FormControlState};
+
+/// The UTF-16 code units of `text`: one for a character, and a second for each of the
+/// characters whose UTF-8 form has four bytes.
+fn code_units(text: &str) -> usize {
+    text.chars().count() + text.bytes().filter(|byte| *byte >= 0xF0).count()
+}
 
 impl FormControlState {
     /// The length of the API value, which `maxlength` and `minlength` measure (HTML
     /// §4.10.19.3, §4.10.19.4): its UTF-16 code units, a newline of a textarea as one.
     pub(crate) fn api_value_length(&self) -> usize {
-        self.value().encode_utf16().count()
+        code_units(&self.value())
     }
 
-    /// The longest start of `text` that can take the place of the selection with at most
-    /// `limit` code units in the value. A character of two code units is not divided.
-    #[must_use]
-    pub fn start_within<'text>(&self, limit: usize, text: &'text str) -> &'text str {
+    /// Put `text` in the place of the selection, or at the cursor, as the user types,
+    /// pastes or commits it. Returns whether it did: if no character of `text` has room,
+    /// the value and the selection stay.
+    ///
+    /// The text is cut where `maxlength` has no room for the next character (HTML
+    /// §4.10.19.3), with a newline of a textarea as one (§4.10.11).
+    pub fn insert_user_text(&mut self, text: &str) -> bool {
+        let normalized;
+        let mut text = text;
+        if self.kind == FormControlKind::TextArea && text.contains('\r') {
+            normalized = sanitize::normalize_newlines(text);
+            text = &normalized;
+        }
+        text = self.start_within_limit(text);
+        if text.is_empty() {
+            return false;
+        }
+        if selection::has_selection(self) {
+            self.replace_selection(text);
+        } else {
+            self.insert_at_cursor(text);
+        }
+        true
+    }
+
+    /// The `maxlength` that applies: a number has none (HTML §4.10.5.1.12).
+    pub(crate) fn length_limit(&self) -> Option<usize> {
+        self.maxlength
+            .filter(|_| self.kind != FormControlKind::Number)
+    }
+
+    /// The longest start of `text` that can take the place of the selection. A character
+    /// of two code units is not divided.
+    fn start_within_limit<'text>(&self, text: &'text str) -> &'text str {
+        let Some(limit) = self.length_limit() else {
+            return text;
+        };
         let (start, end) = self.safe_selection_range();
         let value = self.value();
-        let kept = [&value[..start], &value[end..]].map(|part| part.encode_utf16().count());
-        let mut length = kept[0] + kept[1];
+        let mut length = code_units(&value[..start]) + code_units(&value[end..]);
         let end = text
             .char_indices()
             .find(|(_, character)| {
@@ -41,11 +79,19 @@ mod tests {
         state
     }
 
+    /// The value after `text` is put in, and whether it was.
+    fn put_in(mut state: FormControlState, limit: usize, text: &str) -> (String, bool) {
+        state.maxlength = Some(limit);
+        let inserted = state.insert_user_text(text);
+        (state.value().into_owned(), inserted)
+    }
+
     #[test]
     fn the_length_counts_code_units() {
         for (kind, value, length) in [
             (FormControlKind::TextInput, "", 0),
             (FormControlKind::TextInput, "aあ", 2),
+            (FormControlKind::TextInput, "a\u{FFFF}é", 3),
             (FormControlKind::TextInput, "a😀", 3),
             (FormControlKind::TextArea, "a\r\n😀\r", 5),
         ] {
@@ -54,27 +100,69 @@ mod tests {
     }
 
     #[test]
-    fn a_start_has_whole_characters_within_the_limit() {
+    fn whole_characters_within_the_limit_get_in() {
         for (value, limit, text, expected) in [
-            ("ab", 4, "xyz", "xy"),
-            ("ab", 2, "x", ""),
-            ("ab", 1, "x", ""),
-            ("a", 3, "😀x", "😀"),
-            ("a", 2, "😀x", ""),
-            ("a", 3, "x😀", "x"),
-            ("😀", 3, "xy", "x"),
-            ("a", 9, "xy", "xy"),
+            ("ab", 4, "xyz", "abxy"),
+            ("ab", 2, "x", "ab"),
+            ("ab", 1, "x", "ab"),
+            ("a", 3, "😀x", "a😀"),
+            ("a", 2, "😀x", "a"),
+            ("a", 3, "x😀", "ax"),
+            ("😀", 3, "xy", "😀x"),
+            ("a", 9, "xy", "axy"),
+            ("a", 9, "", "a"),
         ] {
             let state = state(FormControlKind::TextInput, value);
-            assert_eq!(state.start_within(limit, text), expected, "{value} {limit}");
+            let expected = (expected.to_owned(), expected != value);
+            assert_eq!(put_in(state, limit, text), expected, "{value} {limit}");
         }
     }
 
     #[test]
-    fn the_selection_makes_room() {
-        let mut state = state(FormControlKind::TextInput, "a😀b");
-        state.set_selection_range(1, 5, SelectionDirection::None);
-        assert_eq!(state.start_within(4, "xyz"), "xy");
-        assert_eq!(state.start_within(4, "😀z"), "😀");
+    fn a_newline_of_a_textarea_is_one() {
+        for (value, limit, text, expected) in [
+            ("", 4, "😀\r\nx", "😀\nx"),
+            ("", 3, "😀\r\nx", "😀\n"),
+            ("a\r\n", 4, "\r\r\n", "a\n\n\n"),
+        ] {
+            let (value, _) = put_in(state(FormControlKind::TextArea, value), limit, text);
+            assert_eq!(value, expected, "{limit}");
+        }
+        let mut state = state(FormControlKind::TextArea, "");
+        assert!(state.insert_user_text("a\r\nb"));
+        assert_eq!(state.cursor_pos, 3);
+    }
+
+    #[test]
+    fn the_selection_makes_room_and_stays_if_nothing_gets_in() {
+        for (text, expected, selection) in [
+            ("xyz", "axyb", (3, 3)),
+            ("😀z", "a😀b", (5, 5)),
+            ("", "a😀b", (1, 5)),
+        ] {
+            let mut state = state(FormControlKind::TextInput, "a😀b");
+            state.maxlength = Some(4);
+            state.set_selection_range(1, 5, SelectionDirection::None);
+            assert_eq!(state.insert_user_text(text), !text.is_empty());
+            assert_eq!(state.value, expected, "{text}");
+            assert_eq!(state.safe_selection_range(), selection, "{text}");
+        }
+        let mut state = state(FormControlKind::TextInput, "a");
+        state.maxlength = Some(1);
+        state.set_selection_range(0, 1, SelectionDirection::None);
+        assert!(!state.insert_user_text("😀"));
+        assert_eq!(state.value, "a");
+        assert_eq!(state.safe_selection_range(), (0, 1));
+    }
+
+    #[test]
+    fn a_number_has_no_maxlength() {
+        for (kind, expected) in [
+            (FormControlKind::Number, "1234"),
+            (FormControlKind::TextInput, "1"),
+        ] {
+            let (value, _) = put_in(state(kind, "1"), 1, "234");
+            assert_eq!(value, expected);
+        }
     }
 }

@@ -128,7 +128,7 @@ pub fn validity(entity: Entity, dom: &EcsDom) -> ValidityState;        // → va
 
 `ElementState` keeps `HOVER`/`FOCUS`/`ACTIVE`/`LINK`/`VISITED` (genuinely UI/pure-function state with real writers).
 
-**Sibling manually-synced cache (F4): gone.** `FormControlState` had a count of the characters of its value, kept in step by hand. Its readers derive what they need from the value now: `start_within` for the text that `maxlength` lets in and `api_value_length` for the validation, both in UTF-16 code units (HTML §4.10.19.3, §4.10.19.4), and the painter of the password mask counts the characters it replaces.
+**Sibling manually-synced cache (F4): gone.** `FormControlState` had a count of the characters of its value, kept in step by hand. Its readers derive what they need from the value now: `insert_user_text` for the text that `maxlength` lets in and `api_value_length` for the validation, both in UTF-16 code units (HTML §4.10.19.3, §4.10.19.4), and the painter of the password mask counts the characters it replaces.
 
 ### §3.3 Why not the alternatives
 

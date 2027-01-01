@@ -375,6 +375,33 @@ fn an_ime_commit_is_cut_by_code_units() {
     }
 }
 
+/// A commit takes the place of the selection as far as it has room. With no room, the
+/// value and the selection stay. The commit of no text deletes the selection.
+#[test]
+fn an_ime_commit_over_a_selection() {
+    let changed = "compositionend,input:insertFromComposition";
+    for (tag, maxlength, text, expected, log) in [
+        ("input", "maxlength=1", "😀", "z", "compositionend"),
+        ("input", "maxlength=2", "😀x", "😀", changed),
+        ("input", "maxlength=1", "", "", changed),
+        ("textarea", "maxlength=4", "😀\r\nx", "😀\nx", changed),
+    ] {
+        let (mut s, _b) = setup(&pair(tag, maxlength, "z"));
+        ua_focus(&mut s, "b");
+        select(&mut s, 0, 1);
+        clear_log(&mut s);
+        handle_ime(&mut s, ImeKind::Commit(text.to_string()));
+        assert_eq!(value(&s, "b"), expected, "{maxlength} {text:?}");
+        assert_eq!(event_log(&s.pipeline), log, "{maxlength} {text:?}");
+        if expected == "z" {
+            let control = entity(&s, "b");
+            let world = s.pipeline.dom.world();
+            let range = world.get::<&FormControlState>(control).unwrap();
+            assert_eq!(range.safe_selection_range(), (0, 1));
+        }
+    }
+}
+
 /// C12 (N2): ArrowLeft in a `readonly` control moves the caret; no `input`.
 #[test]
 fn c12_readonly_navigation_fires_no_input() {

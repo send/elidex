@@ -113,18 +113,14 @@ pub(super) fn handle_ime(state: &mut ContentState, kind: ImeKind) {
             {
                 // Clear composition and insert the committed text, through the
                 // user-edit funnel (`input` iff the value changed).
-                // If there is an active selection, delete it first (F-09).
+                // The text takes the place of the selection, as far as it has room. The
+                // commit of no text deletes the selection.
                 let edit = elidex_form::apply_user_edit(&mut state.pipeline.dom, target, |fcs| {
                     fcs.composition_text = None;
-                    if fcs.selection_start() != fcs.selection_end() {
+                    if !text.is_empty() {
+                        fcs.insert_user_text(&text);
+                    } else if fcs.selection_start() != fcs.selection_end() {
                         elidex_form::delete_selection(fcs);
-                    }
-                    // Enforce maxlength on committed text (P13).
-                    let insert_text = fcs
-                        .maxlength
-                        .map_or(text.as_str(), |max| fcs.start_within(max, &text));
-                    if !insert_text.is_empty() {
-                        fcs.insert_at_cursor(insert_text);
                     }
                 });
 

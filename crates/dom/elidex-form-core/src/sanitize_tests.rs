@@ -362,8 +362,6 @@ fn textarea_default_value_stays_unnormalized() {
 fn textarea_replace_selection_normalizes_newlines() {
     // `setRangeText` → `replace_selection` bypasses `settle_value`; for a
     // textarea the inserted CR/CRLF folds to LF (the API-value invariant).
-    // (Paste / IME insertion is the carved follow-up
-    // `#11-textarea-edit-path-newline-normalization`.)
     let mut s = raw_state(FormControlKind::TextArea, "ab");
     s.set_selection_range(1, 1, SelectionDirection::None);
     s.replace_selection("x\r\ny");

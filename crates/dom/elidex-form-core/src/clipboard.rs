@@ -28,32 +28,27 @@ pub fn clipboard_cut(state: &mut FormControlState) -> String {
     selection::delete_selection(state)
 }
 
-/// Fallback limit on the length of the resulting value when pasting.
-const MAX_PASTED_LENGTH: usize = 1_000_000;
+/// Limit on the characters of the value after a paste where no `maxlength` applies.
+const MAX_CHARACTERS: usize = 1_000_000;
 
-/// Paste text at cursor position (replaces selection if any).
-///
-/// The text is cut at the limit (HTML §4.10.19.3), between two characters.
-/// For textarea, HTML counts CRLF as one newline. This path truncates the
-/// raw paste first, so CRLF consumes two places and can displace a following
-/// character (`#11-textarea-edit-path-newline-normalization`).
-/// Without `maxlength`, the existing text outside the selection and the
-/// inserted text share a budget of one million UTF-16 code units.
+/// Paste text at cursor position (replaces selection if any), as far as it has room
+/// ([`FormControlState::insert_user_text`]).
 pub fn clipboard_paste(state: &mut FormControlState, text: &str) {
     if state.readonly {
         return;
     }
-    // An explicit maxlength can allow more than the fallback.
-    let limit = state.maxlength.unwrap_or(MAX_PASTED_LENGTH);
-    let text = state.start_within(limit, text);
-    if text.is_empty() {
-        return;
+    let mut text = text;
+    if state.length_limit().is_none() {
+        let (start, end) = state.safe_selection_range();
+        let value = state.value();
+        let kept = value[..start].chars().count() + value[end..].chars().count();
+        let room = MAX_CHARACTERS.saturating_sub(kept);
+        text = text
+            .char_indices()
+            .nth(room)
+            .map_or(text, |(at, _)| &text[..at]);
     }
-    if selection::has_selection(state) {
-        selection::replace_selection(state, text);
-    } else {
-        state.insert_at_cursor(text);
-    }
+    state.insert_user_text(text);
 }
 
 #[cfg(test)]
@@ -176,6 +171,18 @@ mod tests {
             clipboard_paste(&mut s, "😀xy");
             assert_eq!(s.value, expected, "{maxlength}");
         }
+    }
+
+    #[test]
+    fn without_maxlength_a_paste_is_limited_in_characters() {
+        let mut s = text_state("ab");
+        s.set_selection_range(1, 2, crate::SelectionDirection::None);
+        clipboard_paste(&mut s, &"😀".repeat(MAX_CHARACTERS + 1));
+        assert_eq!(s.value().chars().count(), MAX_CHARACTERS);
+        clipboard_paste(&mut s, "x");
+        assert_eq!(s.value().chars().count(), MAX_CHARACTERS);
+        // The limit is not for typing.
+        assert!(s.insert_user_text("x"));
     }
 
     #[test]

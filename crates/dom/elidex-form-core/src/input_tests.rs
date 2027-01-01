@@ -264,6 +264,50 @@ fn a_typed_character_needs_room_for_its_code_units() {
     }
 }
 
+/// A typed character that has no room leaves the value and the selection.
+#[test]
+fn a_typed_character_over_a_selection_needs_room_too() {
+    for (kind, value, key, action, expected) in [
+        (FormControlKind::TextInput, "a", "😀", KeyAction::None, "a"),
+        (
+            FormControlKind::TextInput,
+            "a",
+            "b",
+            KeyAction::Consumed,
+            "b",
+        ),
+        // HTML §4.10.5.1.12: `maxlength` does not apply to a number.
+        (
+            FormControlKind::Number,
+            "1234",
+            "7",
+            KeyAction::Consumed,
+            "7234",
+        ),
+        (
+            FormControlKind::Number,
+            "1234",
+            "a",
+            KeyAction::None,
+            "1234",
+        ),
+    ] {
+        let mut state = text_state(value, 0);
+        state.kind = kind;
+        state.maxlength = Some(1);
+        state.set_selection_range(0, 1, SelectionDirection::None);
+        let case = format!("{kind:?} {key}");
+        assert_eq!(
+            form_control_key_input_action(&mut state, key, ""),
+            action,
+            "{case}"
+        );
+        assert_eq!(state.value, expected, "{case}");
+        let end = usize::from(action == KeyAction::None);
+        assert_eq!(state.safe_selection_range().0 + end, 1, "{case}");
+    }
+}
+
 #[test]
 fn maxlength_blocks_insertion() {
     let mut s = FormControlState {

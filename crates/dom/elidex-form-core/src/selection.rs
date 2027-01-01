@@ -142,11 +142,6 @@ pub fn delete_selection(state: &mut FormControlState) -> String {
     deleted
 }
 
-/// Replace the current selection with the given text.
-pub fn replace_selection(state: &mut FormControlState, text: &str) {
-    state.replace_selection(text);
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -261,7 +256,7 @@ mod tests {
         let mut s = text_state("hello");
         s.selection_start = 1;
         s.selection_end = 4;
-        replace_selection(&mut s, "XY");
+        s.replace_selection("XY");
         assert_eq!(s.value, "hXYo");
         assert_eq!(s.cursor_pos, 3);
     }
@@ -325,7 +320,7 @@ mod tests {
         let mut s = text_state("hello");
         s.selection_start = 1;
         s.selection_end = 4;
-        replace_selection(&mut s, "XY");
+        s.replace_selection("XY");
         assert_eq!(s.value, "hXYo");
     }
 
