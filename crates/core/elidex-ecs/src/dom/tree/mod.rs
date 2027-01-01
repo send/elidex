@@ -25,6 +25,7 @@ pub(super) use membership::CheckedPrefix;
 mod mutation;
 pub use mutation::FragmentInsertion;
 mod navigation;
+pub(super) mod position;
 #[cfg(test)]
 thread_local! {
     static RELATION_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };

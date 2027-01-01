@@ -288,7 +288,8 @@ fn alternating_text_keeps_interior_removals_distinct_from_a_reverse_batch() {
 
 #[test]
 fn fresh_insertions_before_an_interior_reference() {
-    for n in [128, 256] {
+    use crate::dom::tree::position::LOOKUPS;
+    for n in [128, 256, 1000, 2000, 4000, 10_002] {
         let mut dom = EcsDom::new();
         let doc = dom.create_document_root();
         let parent = elem(&mut dom, "div");
@@ -303,6 +304,7 @@ fn fresh_insertions_before_an_interior_reference() {
         let events = install_mock(&mut dom);
         let versions = |tree: &EcsDom| [parent, doc].map(|e| tree.inclusive_descendants_version(e));
         let mut changes = Vec::new();
+        LOOKUPS.set([0, 0]);
         let work = visits(|| {
             for &node in &nodes {
                 let [p, d] = versions(&dom);
@@ -311,7 +313,9 @@ fn fresh_insertions_before_an_interior_reference() {
                 changes.push((p1 - p, d1 - d));
             }
         });
-        assert!(work > 32 * n);
+        let [hits, misses] = LOOKUPS.get();
+        assert!(work + hits + misses <= 32 * n);
+        assert_eq!(changes, vec![(1, 1); n]);
         assert!(dom
             .children_iter(parent)
             .eq(nodes.iter().copied().chain([reference, last])));
@@ -327,7 +331,7 @@ fn fresh_insertions_before_an_interior_reference() {
                 }
             );
         }
-        eprintln!("interior n={n} reads={work} versions={changes:?}");
+        eprintln!("interior n={n} reads={work} hits={hits} misses={misses}");
         drop(log);
         events.lock().unwrap().clear();
         let start = versions(&dom);
@@ -338,5 +342,143 @@ fn fresh_insertions_before_an_interior_reference() {
         let end = versions(&dom);
         assert!(events.lock().unwrap().is_empty());
         eprintln!("shadow n={n} reads={shadow} start={start:?} end={end:?}");
+    }
+}
+
+#[test]
+fn a_long_walk_remembers_only_the_next_light_child() {
+    for i in [15, 16, 17] {
+        let mut dom = EcsDom::new();
+        let host = elem(&mut dom, "div");
+        let nodes: Vec<_> = (0..20).map(|_| elem(&mut dom, "b")).collect();
+        assert!(dom.insert_children_before(host, &nodes, None));
+        assert_eq!(dom.index_in_parent(nodes[i]), Some(i));
+        assert!(!dom.has_bookmark(host));
+        assert!(dom.remove_child(host, nodes[i]));
+        assert_eq!(dom.has_bookmark(host), i >= 16);
+        assert_eq!(dom.saved_child(host), (i >= 16).then_some(nodes[i + 1]));
+        assert_eq!(dom.index_in_parent(nodes[i + 1]), Some(i));
+        if i < 16 {
+            continue;
+        }
+        let root = dom.attach_shadow(host, ShadowRootMode::Open).unwrap();
+        assert!(dom.has_bookmark(host));
+        assert_eq!(dom.saved_child(host), None);
+        assert!(dom.remove_child(host, nodes[1]));
+        assert_eq!(dom.saved_child(host), Some(nodes[2]));
+        assert!(dom.destroy_entity(root));
+        assert!(dom.has_bookmark(host));
+        assert_eq!(dom.saved_child(host), None);
+        assert!(dom.remove_child(host, nodes[2]));
+        assert_eq!(dom.saved_child(host), Some(nodes[3]));
+        dom.set_slot_predecessor_fixture(nodes[3], Some(nodes[3]));
+        assert_eq!(dom.index_in_parent(nodes[3]), None);
+        dom.set_slot_predecessor_fixture(nodes[3], Some(nodes[0]));
+        dom.prepare_slot_projections();
+        assert!(dom.has_bookmark(host));
+        assert_eq!(dom.saved_child(host), None);
+        assert_eq!(dom.index_in_parent(nodes[3]), Some(1));
+    }
+}
+
+#[test]
+fn forward_interior_removals_bound_position_work() {
+    use crate::dom::tree::position::LOOKUPS;
+    for n in [1000, 2000, 4000, 10_002] {
+        for spaces in [false, true] {
+            let mut dom = EcsDom::new();
+            let parent = elem(&mut dom, "div");
+            let children: Vec<_> = (0..n)
+                .map(|i| {
+                    if spaces && i % 2 == 0 {
+                        dom.create_text_ownerless_fixture(" ")
+                    } else {
+                        elem(&mut dom, "i")
+                    }
+                })
+                .collect();
+            assert!(dom.insert_children_before(parent, &children, None));
+            let events = install_mock(&mut dom);
+            LOOKUPS.set([0, 0]);
+            let reads = visits(|| {
+                for j in 0..n / 2 {
+                    let i = if spaces { 2 * j + 1 } else { n / 2 + j };
+                    assert!(dom.remove_child(parent, children[i]));
+                }
+            });
+            let [hits, misses] = LOOKUPS.get();
+            eprintln!("forward {n} spaces={spaces} reads={reads} hits={hits} misses={misses}");
+            assert!(reads + hits + misses <= 32 * n);
+            let log = events.lock().unwrap();
+            assert_eq!(log.len(), n / 2);
+            for (j, event) in log.iter().enumerate() {
+                let i = if spaces { 2 * j + 1 } else { n / 2 + j };
+                assert_eq!(
+                    *event,
+                    MockEvent::Remove {
+                        node: children[i],
+                        parent,
+                        index: i - j
+                    }
+                );
+            }
+        }
+    }
+}
+
+#[cfg(not(debug_assertions))]
+#[test]
+fn reentry_during_shadow_registration_cannot_leave_a_position() {
+    struct Reenter([Entity; 3]);
+    impl MutationDispatcher for Reenter {
+        fn dispatch(&mut self, event: &MutationEvent<'_>, dom: &mut EcsDom) {
+            if let MutationEvent::InsertionFinished { parent, .. } = *event {
+                assert!(dom.insert_children_before(parent, &self.0, None));
+                assert!(dom.remove_child(parent, self.0[0]));
+                assert!(!dom.has_bookmark(parent));
+            }
+        }
+    }
+    let mut dom = EcsDom::new();
+    let host = elem(&mut dom, "div");
+    let nodes: Vec<_> = (0..16).map(|_| elem(&mut dom, "i")).collect();
+    assert!(dom.insert_children_before(host, &nodes, None));
+    let extra = ["i", "b", "span"].map(|tag| elem(&mut dom, tag));
+    dom.set_mutation_dispatcher(Box::new(Reenter(extra)));
+    dom.attach_shadow(host, ShadowRootMode::Open).unwrap();
+    assert_eq!(dom.index_in_parent(extra[1]), Some(16));
+    assert_eq!(dom.index_in_parent(extra[2]), Some(17));
+}
+
+#[test]
+fn a_same_parent_move_and_entity_reuse_cannot_restore_an_old_position() {
+    let mut dom = EcsDom::new();
+    let p = elem(&mut dom, "div");
+    let nodes: Vec<_> = (0..24).map(|_| elem(&mut dom, "i")).collect();
+    assert!(dom.insert_children_before(p, &nodes, None));
+    assert!(dom.remove_child(p, nodes[16]));
+    assert_eq!(dom.saved_child(p), Some(nodes[17]));
+    let mut phases = Vec::new();
+    assert!(
+        dom.move_for_slot_steps(nodes[0], p, Some(nodes[20]), |tree| {
+            assert_eq!(tree.saved_child(p), None);
+            phases.push((
+                tree.index_in_parent(nodes[0]),
+                tree.index_in_parent(nodes[17]),
+            ));
+        })
+    );
+    assert_eq!(phases, [(None, Some(15)), (Some(18), Some(15))]);
+    assert!(dom.remove_child(p, nodes[15]));
+    assert_eq!(dom.saved_child(p), Some(nodes[17]));
+    assert!(dom.destroy_entity(nodes[17]));
+    let recycled = elem(&mut dom, "i");
+    assert_eq!(recycled.id(), nodes[17].id());
+    assert_ne!(recycled, nodes[17]);
+    assert!(dom.insert_before(p, recycled, nodes[1]));
+    assert_eq!(dom.index_in_parent(recycled), Some(0));
+    assert_eq!(dom.index_in_parent(nodes[17]), None);
+    for (index, node) in dom.children_iter(p).enumerate() {
+        assert_eq!(dom.index_in_parent(node), Some(index));
     }
 }

@@ -345,11 +345,11 @@ impl EcsDom {
                     })
                 });
         }
-        if self.sibling_index == SiblingIndex::WalkOnly
-            && !self.version_propagation_suppressed
-            && self.sibling_lists_valid()
-        {
-            self.sibling_index = SiblingIndex::Endpoints;
+        if self.sibling_index == SiblingIndex::WalkOnly && !self.version_propagation_suppressed {
+            self.forget_all_positions();
+            if self.sibling_lists_valid() {
+                self.sibling_index = SiblingIndex::Endpoints;
+            }
         }
     }
 

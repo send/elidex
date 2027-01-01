@@ -191,7 +191,7 @@ impl EcsDom {
         self.retire_root_projection(entity);
         self.invalidate_projection_source(entity);
         self.update_iframe_connections(entity, false);
-        self.detach(entity);
+        self.detach(entity, None);
         if let Some(parent) = parent {
             self.slot_children_changed(parent, entity);
         }
