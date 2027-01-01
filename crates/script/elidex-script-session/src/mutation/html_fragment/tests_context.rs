@@ -5,7 +5,15 @@ use elidex_plugin::DomString;
 
 fn replace(dom: &mut EcsDom, target: Entity, markup: &DomString) -> Vec<Entity> {
     let old = dom.children(target);
-    let record = apply_set_inner_html(dom, target, markup, SetInnerHtmlOptions::default()).unwrap();
+    let scripting = match dom.document_root() {
+        Some(document) => crate::ScriptingContext::Bound {
+            document,
+            flags: elidex_plugin::SandboxingFlagSet::unsandboxed(),
+        },
+        None => crate::ScriptingContext::Inert,
+    };
+    let record =
+        apply_set_inner_html(dom, target, markup, SetInnerHtmlOptions::new(scripting)).unwrap();
     let children = dom.children(target);
     assert_eq!(record.target, target);
     assert_eq!(record.removed_nodes, old);

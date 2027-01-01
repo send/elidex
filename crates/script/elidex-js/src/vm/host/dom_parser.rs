@@ -355,7 +355,10 @@ fn native_xml_serializer_serialize_to_string(
         ));
     };
 
-    // Bound (checked at entry): borrow the DOM + string pool for the read.
+    let scripting = ctx
+        .host_if_bound()
+        .expect("XMLSerializer bound")
+        .scripting_context();
     let (dom, strings) = ctx
         .dom_and_strings_if_bound()
         .expect("XMLSerializer bound: host_if_bound() checked at native entry");
@@ -373,7 +376,7 @@ fn native_xml_serializer_serialize_to_string(
         ));
     }
     // The engine chooses the walk and XML escaping from this entry.
-    let serialized = elidex_dom_api::serialize_node_to_string(entity, dom);
+    let serialized = elidex_dom_api::serialize_node_to_string(entity, dom, scripting);
     let sid = strings.intern_utf16(&serialized.units().collect::<Vec<_>>());
     Ok(JsValue::String(sid))
 }

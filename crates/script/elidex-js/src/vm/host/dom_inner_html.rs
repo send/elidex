@@ -117,13 +117,11 @@ fn get_inner_html_for(
         let empty = ctx.vm.strings.intern("");
         return Ok(JsValue::String(empty));
     };
-    let serialize_opts = SerializeOptions {
-        scripting: ctx
-            .host_if_bound()
+    let serialize_opts = SerializeOptions::new(
+        ctx.host_if_bound()
             .expect("bound by require_brand")
             .scripting_context(),
-        ..SerializeOptions::default()
-    };
+    );
     let Some((dom, strings)) = ctx.dom_and_strings_if_bound() else {
         let empty = ctx.vm.strings.intern("");
         return Ok(JsValue::String(empty));
@@ -159,8 +157,7 @@ fn set_inner_html_for(
         .expect("bound by require_brand");
     let opts = SetInnerHtmlOptions {
         allow_declarative_shadow,
-        scripting: host_data.scripting_context(),
-        whole_document: false,
+        ..SetInnerHtmlOptions::new(host_data.scripting_context())
     };
     let record = host_data
         .with_session_and_dom(|_session, dom| apply_set_inner_html(dom, entity, &html, opts));
@@ -356,13 +353,11 @@ pub(super) fn native_element_get_outer_html(
         let empty = ctx.vm.strings.intern("");
         return Ok(JsValue::String(empty));
     };
-    let serialize_opts = SerializeOptions {
-        scripting: ctx
-            .host_if_bound()
+    let serialize_opts = SerializeOptions::new(
+        ctx.host_if_bound()
             .expect("bound by require_brand")
             .scripting_context(),
-        ..SerializeOptions::default()
-    };
+    );
     let Some((dom, strings)) = ctx.dom_and_strings_if_bound() else {
         let empty = ctx.vm.strings.intern("");
         return Ok(JsValue::String(empty));

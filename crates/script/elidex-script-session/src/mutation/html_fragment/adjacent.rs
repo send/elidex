@@ -74,9 +74,7 @@ fn adjacent_context(dom: &mut EcsDom, parent: Entity) -> Entity {
     if !dom.is_element(parent)
         || (dom.namespace_of(parent) == elidex_ecs::Namespace::Html && dom.has_tag(parent, "html"))
     {
-        // Documents use the HTML parser until #11-domparser-xml-real-parsing.
-        let owner = dom.node_document_for_new_nodes(parent);
-        dom.create_element_with_owner("body", elidex_ecs::Attributes::default(), owner)
+        super::body_context(dom, parent)
     } else {
         parent
     }
@@ -105,19 +103,7 @@ pub fn apply_insert_adjacent_html(
         }
     };
     let context = adjacent_context(dom, parent);
-    let scripting_disabled = scripting.disabled_for(dom, context);
-    let parsed = elidex_html_parser::parse_fragment_progressive_checked(
-        html,
-        context,
-        dom,
-        elidex_html_parser::ParseFragmentOptions {
-            scripting_disabled,
-            ..Default::default()
-        },
-    );
-    if context != parent {
-        let _ = dom.destroy_entity(context);
-    }
+    let parsed = super::parse_in_context(dom, parent, context, html, scripting);
     let added_nodes = parsed.ok_or_else(|| DomApiError::syntax_error("Fragment parsing failed"))?;
     if added_nodes.is_empty() {
         return Ok(None);
@@ -161,7 +147,10 @@ mod tests {
             svg,
             "beforeend",
             &"<linearGradient/>".into(),
-            crate::ScriptingContext::Page,
+            crate::ScriptingContext::Bound {
+                document,
+                flags: elidex_plugin::SandboxingFlagSet::unsandboxed(),
+            },
         )
         .unwrap()
         .unwrap();

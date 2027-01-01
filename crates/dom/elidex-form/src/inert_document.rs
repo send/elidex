@@ -153,7 +153,7 @@ pub fn parse_into_inert_document(
                 SetInnerHtmlOptions {
                     scripting: elidex_script_session::ScriptingContext::Inert,
                     whole_document: true,
-                    ..SetInnerHtmlOptions::default()
+                    allow_declarative_shadow: false,
                 },
             );
             doc

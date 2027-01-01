@@ -15,7 +15,7 @@ use super::{replacement_record, MutationRecord};
 
 /// Options controlling [`apply_set_inner_html`] fragment-parse semantics.
 ///
-/// Per HTML §8.5.4 (innerHTML setter) vs §8.5.2 (setHTMLUnsafe), the only
+/// Per HTML §8.5.5 (innerHTML setter) vs §8.5.2 (setHTMLUnsafe), the only
 /// behavioural difference is whether `<template shadowrootmode>` children
 /// are converted into declarative shadow roots on their parent element (nested
 /// templates only; a top-level one is hostIsRoot and stays plain) or left as
@@ -23,7 +23,7 @@ use super::{replacement_record, MutationRecord};
 /// to Trusted Types sanitization which is unrelated to engine semantics;
 /// from the algorithm's perspective the distinction is purely
 /// "honour declarative shadow root markup yes/no".
-#[derive(Default, Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug)]
 pub struct SetInnerHtmlOptions {
     /// When true, `<template shadowrootmode="open|closed">` children attach
     /// as a shadow root on their parent element (per HTML §4.12.3 (the
@@ -42,7 +42,19 @@ pub struct SetInnerHtmlOptions {
     pub whole_document: bool,
 }
 
-/// Apply the `innerHTML` / `setHTMLUnsafe` setter algorithm (§8.5.4): parse
+impl SetInnerHtmlOptions {
+    /// HTML §8.5.6. Parse an ordinary innerHTML fragment.
+    #[must_use]
+    pub fn new(scripting: crate::ScriptingContext) -> Self {
+        Self {
+            scripting,
+            allow_declarative_shadow: false,
+            whole_document: false,
+        }
+    }
+}
+
+/// Apply the `innerHTML` / `setHTMLUnsafe` setter algorithm (§8.5.5): parse
 /// `html` as a fragment in the context element, then replace all of the
 /// target's children with the parsed nodes. The return value is the record to
 /// queue, if any. An empty replacement of an empty target produces none.
@@ -122,7 +134,44 @@ pub fn apply_set_inner_html<'a>(
     })
 }
 
-/// Error variants for [`apply_set_outer_html`] per WHATWG HTML §8.5.5
+fn body_context(dom: &mut EcsDom, parent: Entity) -> Entity {
+    let owner = dom.node_document_for_new_nodes(parent);
+    dom.create_element_with_owner("body", elidex_ecs::Attributes::default(), owner)
+}
+
+fn outer_context(dom: &mut EcsDom, parent: Entity) -> Entity {
+    if dom.node_kind(parent) == Some(elidex_ecs::NodeKind::DocumentFragment) {
+        body_context(dom, parent)
+    } else {
+        parent
+    }
+}
+
+// HTML §§8.5.6–7. Only the parse uses the temporary body.
+fn parse_in_context<'a>(
+    dom: &mut EcsDom,
+    parent: Entity,
+    context: Entity,
+    html: impl Into<elidex_html_parser::Markup<'a>>,
+    scripting: crate::ScriptingContext,
+) -> Option<Vec<Entity>> {
+    let scripting_disabled = scripting.disabled_for(dom, context);
+    let parsed = elidex_html_parser::parse_fragment_progressive_checked(
+        html,
+        context,
+        dom,
+        elidex_html_parser::ParseFragmentOptions {
+            scripting_disabled,
+            ..Default::default()
+        },
+    );
+    if context != parent {
+        let _ = dom.destroy_entity(context);
+    }
+    parsed
+}
+
+/// Error variants for [`apply_set_outer_html`] per WHATWG HTML §8.5.6
 /// `outerHTML` setter algorithm.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]
@@ -133,7 +182,7 @@ pub enum OuterHtmlError {
     NoModificationAllowed,
 }
 
-/// Apply the `outerHTML` setter algorithm (HTML §8.5.5): parse `html`
+/// Apply the `outerHTML` setter algorithm (HTML §8.5.6): parse `html`
 /// in the parent's context, then replace `entity` with the parsed
 /// fragment in the parent's child list.
 ///
@@ -141,11 +190,7 @@ pub enum OuterHtmlError {
 /// targeting the parent, with `removed_nodes = [entity]` and
 /// `added_nodes` = the freshly parsed fragment roots).
 ///
-/// When the parent is a `DocumentFragment` the §8.5.5 algorithm reads the
-/// parent's `localName` (the spec documents `<body>` as the fallback context);
-/// `DocumentFragment` has no tag, so `parse_fragment_progressive`'s "div"
-/// fallback applies — observationally equivalent (both parse in the "in body"
-/// insertion mode), so the resulting tree matches.
+/// HTML §8.5.6 step 5 uses a body in the same document for fragment parents.
 pub fn apply_set_outer_html<'a>(
     dom: &mut EcsDom,
     entity: Entity,
@@ -161,12 +206,6 @@ pub fn apply_set_outer_html<'a>(
     if matches!(dom.node_kind(parent), Some(elidex_ecs::NodeKind::Document)) {
         return Err(OuterHtmlError::NoModificationAllowed);
     }
-    // §8.5.5: the fragment-parse context is the parent. A `DocumentFragment`
-    // parent has no tag; `parse_fragment_progressive` derives the context tag
-    // from `parent` and falls back to "div" — which parses in the same
-    // "in body" insertion mode + Data tokenizer state as the spec's documented
-    // "body" fallback context, so the tree is identical (the old explicit
-    // "body" string and a "div" fallback are observationally equivalent here).
     // Capture exposed siblings before placement (the inserts below change
     // `entity`'s previous sibling). The exposed-sibling helpers skip internal
     // `ShadowRoot` entities so `MutationRecord.previousSibling/.nextSibling`
@@ -177,13 +216,9 @@ pub fn apply_set_outer_html<'a>(
     // disconnectedCallback gate, captured before the replace (parent's own
     // connectedness is unchanged by it).
     let parent_was_connected = dom.is_connected(parent);
-    let parse_opts = elidex_html_parser::ParseFragmentOptions {
-        scripting_disabled: scripting.disabled_for(dom, parent),
-        ..Default::default()
-    };
-    let added =
-        elidex_html_parser::parse_fragment_progressive_checked(html, parent, dom, parse_opts)
-            .ok_or(OuterHtmlError::NoModificationAllowed)?;
+    let context = outer_context(dom, parent);
+    let added = parse_in_context(dom, parent, context, html, scripting)
+        .ok_or(OuterHtmlError::NoModificationAllowed)?;
     // The parsed roots come back detached; insert them in order before
     // `entity`, then unhook `entity`.
     for &node in &added {
@@ -215,6 +250,13 @@ mod tests {
     use super::*;
     use elidex_ecs::Attributes;
 
+    fn bound(document: Entity) -> crate::ScriptingContext {
+        crate::ScriptingContext::Bound {
+            document,
+            flags: elidex_plugin::SandboxingFlagSet::unsandboxed(),
+        }
+    }
+
     fn elem(dom: &mut EcsDom, tag: &str) -> Entity {
         dom.create_element_ownerless_fixture(tag, Attributes::default())
     }
@@ -224,8 +266,12 @@ mod tests {
         let mut dom = EcsDom::new();
         let entity = elem(&mut dom, "div");
         for (html, count) in [("", 0), ("</span>", 0), ("x", 1), ("", 1), ("", 0)] {
-            let record =
-                apply_set_inner_html(&mut dom, entity, html, SetInnerHtmlOptions::default());
+            let record = apply_set_inner_html(
+                &mut dom,
+                entity,
+                html,
+                SetInnerHtmlOptions::new(crate::ScriptingContext::Inert),
+            );
             assert_eq!(usize::from(record.is_some()), count, "{html:?}");
         }
     }
@@ -249,7 +295,7 @@ mod tests {
                 anchor,
                 "afterend",
                 &input,
-                crate::ScriptingContext::Page,
+                crate::ScriptingContext::Inert,
             )
             .unwrap()
             .unwrap();
@@ -291,8 +337,13 @@ mod tests {
         let slot = elem(&mut dom, "slot");
         assert!(dom.append_child(root, slot));
         dom.prepare_slot_projections();
-        let record =
-            apply_set_inner_html(&mut dom, target, "", SetInnerHtmlOptions::default()).unwrap();
+        let record = apply_set_inner_html(
+            &mut dom,
+            target,
+            "",
+            SetInnerHtmlOptions::new(crate::ScriptingContext::Inert),
+        )
+        .unwrap();
         let physical = dom.children(target);
         let shared = dom.checked_composed_children(slot);
         dom.retire_root_projection_fixture(root);
@@ -312,9 +363,13 @@ mod tests {
         let old_child = dom.create_text_ownerless_fixture("old");
         let _ = dom.append_child(e, old_child);
 
-        let record =
-            apply_set_inner_html(&mut dom, e, "<p>new</p>", SetInnerHtmlOptions::default())
-                .unwrap();
+        let record = apply_set_inner_html(
+            &mut dom,
+            e,
+            "<p>new</p>",
+            SetInnerHtmlOptions::new(bound(root)),
+        )
+        .unwrap();
         assert_eq!(record.removed_nodes.len(), 1, "should remove old child");
         assert_eq!(record.added_nodes.len(), 1, "should add <p>");
     }
@@ -335,7 +390,7 @@ mod tests {
             &mut dom,
             host,
             r#"<div><template shadowrootmode="open"><p>x</p></template></div>"#,
-            SetInnerHtmlOptions::default(),
+            SetInnerHtmlOptions::new(bound(root)),
         );
         // Default opts → no shadow attached, template remains as a
         // child element of the inner <div>.
@@ -385,7 +440,7 @@ mod tests {
             r#"<template shadowrootmode="open"><p>x</p></template>"#,
             SetInnerHtmlOptions {
                 allow_declarative_shadow: true,
-                scripting: crate::ScriptingContext::Page,
+                scripting: bound(root),
                 whole_document: false,
             },
         )
@@ -432,7 +487,7 @@ mod tests {
             r#"<template shadowrootmode="open"><p>shadow content</p></template>"#,
             SetInnerHtmlOptions {
                 allow_declarative_shadow: true,
-                scripting: crate::ScriptingContext::Page,
+                scripting: bound(root),
                 whole_document: false,
             },
         );
@@ -467,7 +522,7 @@ mod tests {
             r#"<div><template shadowrootmode="open"><p>shadow content</p></template></div>"#,
             SetInnerHtmlOptions {
                 allow_declarative_shadow: true,
-                scripting: crate::ScriptingContext::Page,
+                scripting: bound(root),
                 whole_document: false,
             },
         );
@@ -509,7 +564,7 @@ mod tests {
             r#"<div><template shadowrootmode="closed"></template></div>"#,
             SetInnerHtmlOptions {
                 allow_declarative_shadow: true,
-                scripting: crate::ScriptingContext::Page,
+                scripting: bound(root),
                 whole_document: false,
             },
         );
@@ -533,7 +588,7 @@ mod tests {
             r#"<div><template shadowrootmode="weird"></template></div>"#,
             SetInnerHtmlOptions {
                 allow_declarative_shadow: true,
-                scripting: crate::ScriptingContext::Page,
+                scripting: bound(root),
                 whole_document: false,
             },
         );
@@ -567,7 +622,7 @@ mod tests {
             r#"<template shadowrootmode="open"><p>x</p></template>"#,
             SetInnerHtmlOptions {
                 allow_declarative_shadow: true,
-                scripting: crate::ScriptingContext::Page,
+                scripting: bound(root),
                 whole_document: false,
             },
         );
@@ -605,7 +660,7 @@ mod tests {
             r#"<div><template shadowrootmode="open"><i>a</i></template><template shadowrootmode="open"><i>b</i></template></div>"#,
             SetInnerHtmlOptions {
                 allow_declarative_shadow: true,
-                scripting: crate::ScriptingContext::Page,
+                scripting: bound(root),
                 whole_document: false,
             },
         );
@@ -639,7 +694,7 @@ mod tests {
             r#"<div><template shadowrootmode="OPEN"></template></div>"#,
             SetInnerHtmlOptions {
                 allow_declarative_shadow: true,
-                scripting: crate::ScriptingContext::Page,
+                scripting: bound(root),
                 whole_document: false,
             },
         );
@@ -669,7 +724,7 @@ mod tests {
             &mut dom,
             sr,
             "<p>in shadow</p>",
-            SetInnerHtmlOptions::default(),
+            SetInnerHtmlOptions::new(bound(root)),
         );
         assert!(
             dom.children(sr).iter().any(|c| dom
@@ -718,7 +773,7 @@ mod tests {
             &mut dom,
             host,
             "<span>a</span><b>c</b>",
-            SetInnerHtmlOptions::default(),
+            SetInnerHtmlOptions::new(bound(root)),
         );
         let tags = log.lock().unwrap();
         assert!(
@@ -736,13 +791,8 @@ mod tests {
         let target = elem(&mut dom, "span");
         let _ = dom.append_child(parent, target);
 
-        let record = apply_set_outer_html(
-            &mut dom,
-            target,
-            "<p>new</p>",
-            crate::ScriptingContext::Page,
-        )
-        .expect("outer html should apply");
+        let record = apply_set_outer_html(&mut dom, target, "<p>new</p>", bound(root))
+            .expect("outer html should apply");
         assert_eq!(record.removed_nodes, vec![target]);
         assert_eq!(record.added_nodes.len(), 1);
         assert_ne!(
@@ -761,23 +811,23 @@ mod tests {
     fn apply_set_outer_html_no_parent_returns_error() {
         let mut dom = EcsDom::new();
         let orphan = elem(&mut dom, "div");
-        let err = apply_set_outer_html(&mut dom, orphan, "<p></p>", crate::ScriptingContext::Page)
+        let err = apply_set_outer_html(&mut dom, orphan, "<p></p>", crate::ScriptingContext::Inert)
             .unwrap_err();
         assert_eq!(err, OuterHtmlError::NoModificationAllowed);
     }
 
     #[test]
     fn apply_set_outer_html_document_fragment_parent_uses_body_context() {
-        // PR201 Copilot R14 regression: `apply_set_outer_html` falls
-        // back to the synthetic `<body>` fragment-parse context when
-        // parent is a `DocumentFragment` (per HTML §4.4.5 — fragment
-        // parents have no tag name, so the spec uses `<body>` as the
-        // fallback context). The branch was added without a direct
-        // test; this case locks it so a future refactor cannot
-        // silently regress to e.g. `<div>` context (which would parse
-        // table-context fragments incorrectly).
         let mut dom = EcsDom::new();
-        let frag = dom.create_document_fragment_ownerless_fixture();
+        let document = dom.create_document_node();
+        let owner = dom.node_document_for_new_nodes(document);
+        let frag = dom.create_document_fragment_with_owner(owner);
+        let context = outer_context(&mut dom, frag);
+        assert!(dom.has_tag(context, "body"));
+        assert_eq!(dom.owner_document(context), Some(document));
+        let _ = dom.destroy_entity(context);
+        let html = dom.create_element_with_owner("html", Attributes::default(), owner);
+        assert_eq!(outer_context(&mut dom, html), html);
         let target = elem(&mut dom, "span");
         let _ = dom.append_child(frag, target);
 
@@ -785,7 +835,7 @@ mod tests {
             &mut dom,
             target,
             "<p>new</p>",
-            crate::ScriptingContext::Page,
+            crate::ScriptingContext::Inert,
         )
         .expect("outerHTML on a DocumentFragment child should apply");
         assert_eq!(record.removed_nodes, vec![target]);
@@ -808,7 +858,10 @@ mod tests {
             &mut dom,
             html_elem,
             "<html></html>",
-            crate::ScriptingContext::Page,
+            crate::ScriptingContext::Bound {
+                document: doc,
+                flags: elidex_plugin::SandboxingFlagSet::unsandboxed(),
+            },
         )
         .unwrap_err();
         assert_eq!(err, OuterHtmlError::NoModificationAllowed);
@@ -828,7 +881,7 @@ mod tests {
         // "post-parse next-sibling sees the appended output" hazard is
         // gone — but the inserts still change `entity`'s previous sibling,
         // so the capture order still matters. Lock that `MutationRecord`
-        // reflects the pre-mutation tree state per the §8.5.5 `outerHTML`
+        // reflects the pre-mutation tree state per the §8.5.6 `outerHTML`
         // replacement algorithm.
         let mut dom = EcsDom::new();
         let root = dom.create_document_root();
@@ -840,13 +893,8 @@ mod tests {
         let target = elem(&mut dom, "p");
         let _ = dom.append_child(parent, target);
 
-        let record = apply_set_outer_html(
-            &mut dom,
-            target,
-            "<b>new</b>",
-            crate::ScriptingContext::Page,
-        )
-        .expect("outer html should apply");
+        let record = apply_set_outer_html(&mut dom, target, "<b>new</b>", bound(root))
+            .expect("outer html should apply");
         assert_eq!(
             record.next_sibling, None,
             "MutationRecord.next_sibling for the last-child case must \
@@ -885,13 +933,8 @@ mod tests {
             Some(shadow_root),
             "shadow root sits between host and target in the raw sibling chain"
         );
-        let record = apply_set_outer_html(
-            &mut dom,
-            target,
-            "<p>new</p>",
-            crate::ScriptingContext::Page,
-        )
-        .expect("outer html should apply");
+        let record = apply_set_outer_html(&mut dom, target, "<p>new</p>", bound(root))
+            .expect("outer html should apply");
         assert_ne!(
             record.previous_sibling,
             Some(shadow_root),

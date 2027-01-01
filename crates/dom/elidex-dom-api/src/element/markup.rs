@@ -11,6 +11,7 @@
 
 use elidex_ecs::{Attributes, EcsDom, Entity, TagType, TextContent};
 use elidex_plugin::DomString;
+use elidex_script_session::ScriptingContext;
 
 // ---------------------------------------------------------------------------
 // innerHTML getter
@@ -48,21 +49,22 @@ fn push_escaped_string(out: &mut Vec<u16>, units: impl Iterator<Item = u16>, mod
     }
 }
 
-/// Serialize children of an entity to HTML using the default options
-/// (matches plain `innerHTML` / `outerHTML` getter behaviour — shadow
-/// roots are skipped to preserve encapsulation per WHATWG DOM §4.8).
-pub fn serialize_inner_html(entity: Entity, dom: &EcsDom) -> DomString {
-    serialize_inner_html_with_options(entity, dom, &SerializeOptions::default())
+/// HTML §8.5.5. Serialize children without shadow roots.
+pub fn serialize_inner_html(
+    entity: Entity,
+    dom: &EcsDom,
+    scripting: ScriptingContext,
+) -> DomString {
+    serialize_inner_html_with_options(entity, dom, &SerializeOptions::new(scripting))
 }
 
-/// Serialize `entity` itself plus its descendants — opening tag with
-/// attributes, serialized children, closing tag. Shadow
-/// roots remain skipped per default `SerializeOptions`; for `getHTML`
-/// callers needing shadow visibility, the entity tag is serialized
-/// here and the inner content is routed through
-/// [`serialize_inner_html_with_options`] separately.
-pub fn serialize_outer_html(entity: Entity, dom: &EcsDom) -> DomString {
-    serialize_outer_html_with_options(entity, dom, &SerializeOptions::default())
+/// HTML §8.5.6. Serialize the element and descendants without shadow roots.
+pub fn serialize_outer_html(
+    entity: Entity,
+    dom: &EcsDom,
+    scripting: ScriptingContext,
+) -> DomString {
+    serialize_outer_html_with_options(entity, dom, &SerializeOptions::new(scripting))
 }
 
 /// Serialize an element and its descendants with the caller's settings.
@@ -80,10 +82,14 @@ pub fn serialize_outer_html_with_options(
 /// under HTML raw-text parents. Remaining XML serialization rules
 /// are tracked by `#11-domparser-xml-real-parsing`.
 #[must_use]
-pub fn serialize_node_to_string(entity: Entity, dom: &EcsDom) -> DomString {
+pub fn serialize_node_to_string(
+    entity: Entity,
+    dom: &EcsDom,
+    scripting: ScriptingContext,
+) -> DomString {
     use elidex_ecs::NodeKind;
     let walk = Walk {
-        opts: &SerializeOptions::default(),
+        opts: &SerializeOptions::new(scripting),
         escaping: CharacterEscaping::XmlSerialization,
     };
     match dom.node_kind(entity) {
@@ -173,10 +179,10 @@ fn serialize_outer(entity: Entity, dom: &EcsDom, walk: &Walk<'_>) -> DomString {
 ///   ALWAYS be emitted regardless of their `serializable` flag or mode
 ///   ("closed" included) — matches the spec's "regardless of whether or
 ///   not they are marked as serializable" clause.
-#[derive(Default, Clone, Debug)]
+#[derive(Clone, Debug)]
 pub struct SerializeOptions {
     /// Settings for HTML §13.3 noscript Text parents.
-    pub scripting: elidex_script_session::ScriptingContext,
+    pub scripting: ScriptingContext,
     /// When true, serialize each visited shadow root whose `serializable`
     /// flag is set as a declarative `<template shadowrootmode>` child of
     /// its host (HTML §13.3 Serializing HTML fragments, with shadow roots).
@@ -188,9 +194,19 @@ pub struct SerializeOptions {
     pub explicit_shadow_roots: std::collections::HashSet<Entity>,
 }
 
-/// Serialize children of `entity` to HTML, honouring `opts` for shadow
-/// root visibility. Equivalent to [`serialize_inner_html`] when `opts`
-/// is the default.
+impl SerializeOptions {
+    /// Exclude shadow roots unless explicitly requested.
+    #[must_use]
+    pub fn new(scripting: ScriptingContext) -> Self {
+        Self {
+            scripting,
+            serializable_shadow_roots: false,
+            explicit_shadow_roots: std::collections::HashSet::new(),
+        }
+    }
+}
+
+/// Serialize children with the caller's shadow root selection.
 ///
 /// Per HTML §13.3 Serializing HTML fragments, with shadow roots, when
 /// `entity` is itself a shadow host whose shadow root should be
