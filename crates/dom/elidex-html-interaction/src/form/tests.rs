@@ -2,9 +2,9 @@
 
 use std::cell::{Cell, RefCell};
 
-use elidex_ecs::{DialogReturnValue, DocumentLoading, DomString, EcsDom};
+use elidex_ecs::{DialogReturnValue, DocumentLoading, EcsDom};
 use elidex_html_parser::{parse_html, ParseDocumentOptions};
-use elidex_plugin::{parse_sandboxing_directive, SandboxingFlagSet};
+use elidex_plugin::{parse_sandboxing_directive, DomString, SandboxingFlagSet};
 use elidex_script_session::{has_outbound_requests, take_form_request, MutationRecord};
 use url::Url;
 
