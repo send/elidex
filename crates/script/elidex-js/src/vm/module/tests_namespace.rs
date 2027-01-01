@@ -678,6 +678,7 @@ fn integrity_is_tested_and_set_by_the_internal_methods() {
 /// reason of the promise.
 #[test]
 fn import_options_are_read_from_a_namespace() {
+    const NOT_A_STRING: &str = "TypeError:An import attribute must have a string value";
     let main = "import * as typed from 'typed'; import * as texts from 'texts'; \
                 import * as numbers from 'numbers'; import * as main from 'main'; \
                 const reason = p => p.catch(e => log(e.name + ':' + e.message)); \
@@ -697,7 +698,6 @@ fn import_options_are_read_from_a_namespace() {
     graph.logged();
     let out = graph.logged();
     let got: Vec<_> = out.split(',').collect();
-    const NOT_A_STRING: &str = "TypeError:An import attribute must have a string value";
     assert_eq!(got.len(), 4, "{out}");
     assert_eq!(got[0], NOT_A_STRING);
     assert_eq!(got[3], NOT_A_STRING);
