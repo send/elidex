@@ -3,12 +3,13 @@
 
 use std::sync::Arc;
 
-use super::coerce::{to_boolean, to_string};
+use super::coerce::{append_to_string, to_boolean, to_string};
 use super::coerce_ops::{
     abstract_relational, op_bitwise, op_numeric_binary, to_numeric_operands, BitwiseOp,
     NumericBinaryOp, NumericOperands,
 };
 use super::frame::{Upvalue, UpvalueState};
+use super::pools::PoolFull;
 use super::property_lookup::PropertyResult;
 use super::script_table::ScriptId;
 use super::value::{
@@ -306,15 +307,10 @@ impl VmInner {
         let rhs = self.to_primitive(rhs, "default")?;
         // If either operand is a string, concatenate.
         if matches!(lhs, JsValue::String(_)) || matches!(rhs, JsValue::String(_)) {
-            let ls = to_string(self, lhs)?;
-            let rs = to_string(self, rhs)?;
-            let left = self.strings.get(ls);
-            let right = self.strings.get(rs);
-            let mut concat: Vec<u16> = Vec::with_capacity(left.len() + right.len());
-            concat.extend_from_slice(left);
-            concat.extend_from_slice(right);
-            let id = self.strings.intern_utf16(&concat);
-            return Ok(JsValue::String(id));
+            let mut units = Vec::with_capacity(self.text_length(lhs) + self.text_length(rhs));
+            append_to_string(self, lhs, &mut units)?;
+            append_to_string(self, rhs, &mut units)?;
+            return self.concatenated(&units);
         }
         match to_numeric_operands(self, lhs, rhs)? {
             NumericOperands::Numbers(a, b) => Ok(JsValue::Number(a + b)),
@@ -323,6 +319,27 @@ impl VmInner {
                 Ok(JsValue::BigInt(self.bigints.alloc(result)))
             }
         }
+    }
+
+    /// The room to reserve for `part` in a concatenation.  It is a guess for a
+    /// part that is no string: room for the digits of a Number.
+    #[inline]
+    pub(crate) fn text_length(&self, part: JsValue) -> usize {
+        match part {
+            JsValue::String(id) => self.strings.get(id).len(),
+            _ => 24,
+        }
+    }
+
+    /// The string value of a concatenation.
+    ///
+    /// # Errors
+    /// [`VmError::no_room_for_concatenation`] if the string pool has no room for it.
+    pub(crate) fn concatenated(&mut self, units: &[u16]) -> Result<JsValue, VmError> {
+        self.strings
+            .try_intern_utf16(units)
+            .map(JsValue::String)
+            .map_err(|PoolFull| VmError::no_room_for_concatenation())
     }
 }
 

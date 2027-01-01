@@ -193,35 +193,64 @@ fn string_to_number_u16(units: &[u16]) -> f64 {
 // ToString (ECMA-262 §7.1.19)
 // ---------------------------------------------------------------------------
 
+/// The result of ToString before it is entered in the string pool.
+enum Text {
+    Pooled(StringId),
+    /// The digits of a Number or a BigInt, all ASCII.
+    Written(String),
+}
+
 /// ToString (ECMA-262 §7.1.19). Returns a `StringId` or throws `TypeError`
 /// for Symbol values, per spec.
 pub(crate) fn to_string(vm: &mut VmInner, val: JsValue) -> Result<StringId, VmError> {
-    match val {
-        JsValue::Empty | JsValue::Undefined => Ok(vm.well_known.undefined),
-        JsValue::Null => Ok(vm.well_known.null),
-        JsValue::Boolean(true) => Ok(vm.well_known.r#true),
-        JsValue::Boolean(false) => Ok(vm.well_known.r#false),
-        JsValue::Number(n) => Ok(number_to_string_id(vm, n)),
-        JsValue::String(id) => Ok(id),
-        JsValue::Symbol(_) => Err(VmError::type_error(
-            "Cannot convert a Symbol value to a string",
-        )),
-        JsValue::BigInt(id) => {
-            let s = vm.bigints.get(id).to_string();
-            Ok(vm.strings.intern(&s))
+    Ok(match to_text(vm, val)? {
+        Text::Pooled(id) => id,
+        Text::Written(digits) => vm.strings.intern(&digits),
+    })
+}
+
+/// Append ToString (ECMA-262 §7.1.19) of `val` to `units`.  The string pool gets
+/// no entry for it.
+pub(crate) fn append_to_string(
+    vm: &mut VmInner,
+    val: JsValue,
+    units: &mut Vec<u16>,
+) -> Result<(), VmError> {
+    match to_text(vm, val)? {
+        Text::Pooled(id) => units.extend_from_slice(vm.strings.get(id)),
+        Text::Written(digits) => units.extend(digits.bytes().map(u16::from)),
+    }
+    Ok(())
+}
+
+/// ToString (ECMA-262 §7.1.19).
+fn to_text(vm: &mut VmInner, val: JsValue) -> Result<Text, VmError> {
+    let id = match val {
+        JsValue::Empty | JsValue::Undefined => vm.well_known.undefined,
+        JsValue::Null => vm.well_known.null,
+        JsValue::Boolean(true) => vm.well_known.r#true,
+        JsValue::Boolean(false) => vm.well_known.r#false,
+        JsValue::Number(n) => return Ok(number_text(vm, n)),
+        JsValue::String(id) => id,
+        JsValue::Symbol(_) => {
+            return Err(VmError::type_error(
+                "Cannot convert a Symbol value to a string",
+            ))
         }
+        JsValue::BigInt(id) => return Ok(Text::Written(vm.bigints.get(id).to_string())),
         JsValue::Object(_) => {
             // §7.1.19 steps 9-12: ? ToPrimitive(val, string) → ? ToString(prim).
             // No wrapper slot shortcut: a boxed primitive's overridden
             // `toString` / `valueOf` / `@@toPrimitive` must be honored. The
             // OrdinaryToPrimitive fallback inside `to_primitive` invokes the
-            // user-defined method per §7.1.1.1; the recursive `to_string` call
+            // user-defined method per §7.1.1.1; the recursive call
             // below sees a non-Object primitive (a TypeError would have already
             // propagated) and finishes the conversion.
             let prim = vm.to_primitive(val, "string")?;
-            to_string(vm, prim)
+            return to_text(vm, prim);
         }
-    }
+    };
+    Ok(Text::Pooled(id))
 }
 
 /// Display-oriented string conversion that never throws. Used for
@@ -247,25 +276,24 @@ pub(crate) fn to_display_string(vm: &mut VmInner, val: JsValue) -> StringId {
     }
 }
 
-/// Convert a number to its string representation and intern it.
-/// Uses ECMA-262 §6.1.6.1.20 Number::toString formatting.
-fn number_to_string_id(vm: &mut VmInner, n: f64) -> StringId {
+/// Number::toString (ECMA-262 §6.1.6.1.20) with radix 10.
+fn number_text(vm: &VmInner, n: f64) -> Text {
     if n.is_nan() {
-        return vm.well_known.nan;
+        return Text::Pooled(vm.well_known.nan);
     }
     if n.is_infinite() {
-        return if n.is_sign_positive() {
+        return Text::Pooled(if n.is_sign_positive() {
             vm.well_known.infinity
         } else {
             vm.well_known.neg_infinity
-        };
+        });
     }
     if n == 0.0 {
-        return vm.well_known.zero;
+        return Text::Pooled(vm.well_known.zero);
     }
-    let mut buf = String::with_capacity(24);
-    write_number_es(n, &mut buf);
-    vm.strings.intern(&buf)
+    let mut digits = String::with_capacity(24);
+    write_number_es(n, &mut digits);
+    Text::Written(digits)
 }
 
 // ---------------------------------------------------------------------------

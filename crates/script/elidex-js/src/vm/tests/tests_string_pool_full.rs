@@ -3,6 +3,7 @@
 
 #![cfg(feature = "engine")]
 
+use super::super::error::CONCATENATION_LIMIT_MSG;
 use super::super::host::serialized_value::{deserialize_from_storage, serialize_for_storage};
 use super::super::value::{JsValue, StringId, VmError, VmErrorKind};
 use super::super::Vm;
@@ -98,5 +99,144 @@ fn an_escaped_string_without_room_is_a_range_error() {
         let known = vm.inner.strings.intern(output);
         let result = while_full(&mut vm, |vm| vm.eval("convert()").unwrap());
         assert_eq!(result, JsValue::String(known));
+    }
+}
+
+// ── Concatenation ──────────────────────────────────────────────────
+
+/// `+` and the template literal, each given the two operands.
+type Concatenate = fn(&mut Vm, JsValue, JsValue) -> Result<JsValue, VmError>;
+
+const CONCATENATIONS: [(&str, Concatenate); 2] = [
+    ("+", |vm, a, b| vm.inner.op_add(a, b)),
+    ("template", |vm, a, b| {
+        vm.inner.stack.extend([a, b]);
+        vm.inner.op_template_concat(2)?;
+        Ok(vm.inner.stack.pop().unwrap())
+    }),
+];
+
+/// Pairs of operands, each with their concatenation.  The pool has none of the
+/// concatenations, nor the text of an operand that is no string.  The pairs
+/// whose concatenation is such a text come last.
+fn operands(vm: &mut Vm) -> Vec<(JsValue, JsValue, &'static str)> {
+    let empty = JsValue::String(vm.inner.well_known.empty);
+    let x = JsValue::String(vm.inner.strings.intern("x"));
+    let yz = JsValue::String(vm.inner.strings.intern("yz"));
+    let number = JsValue::Number(-12345.5);
+    let bigint = JsValue::BigInt(vm.inner.bigints.alloc((-987_654_321).into()));
+    vec![
+        (x, yz, "xyz"),
+        (x, number, "x-12345.5"),
+        (number, x, "-12345.5x"),
+        (x, bigint, "x-987654321"),
+        (bigint, x, "-987654321x"),
+        (empty, number, "-12345.5"),
+        (number, empty, "-12345.5"),
+        (empty, bigint, "-987654321"),
+    ]
+}
+
+#[test]
+fn a_concatenation_without_room_is_a_resource_limit() {
+    for (what, concatenate) in CONCATENATIONS {
+        let mut vm = Vm::new();
+        for (a, b, text) in operands(&mut vm) {
+            assert_eq!(vm.inner.strings.lookup(text), None, "{what} {text}");
+            let depth = vm.inner.stack.len();
+            let error = while_full(&mut vm, |vm| concatenate(vm, a, b)).unwrap_err();
+            assert!(error.is_resource_limit(), "{what} {text}: {error:?}");
+            assert_eq!(&*error.message, CONCATENATION_LIMIT_MSG, "{what} {text}");
+            assert_eq!(vm.inner.stack.len(), depth, "{what} {text}");
+        }
+    }
+}
+
+#[test]
+fn a_concatenation_that_the_pool_has_needs_no_room() {
+    for (what, concatenate) in CONCATENATIONS {
+        let mut vm = Vm::new();
+        for (a, b, text) in operands(&mut vm) {
+            let known = vm.inner.strings.intern(text);
+            for operand in ["-12345.5", "-987654321"] {
+                if text.contains('x') {
+                    assert_eq!(vm.inner.strings.lookup(operand), None, "{what} {text}");
+                }
+            }
+            let result = while_full(&mut vm, |vm| concatenate(vm, a, b));
+            assert_eq!(result.unwrap(), JsValue::String(known), "{what} {text}");
+        }
+    }
+}
+
+#[test]
+fn a_concatenation_enters_only_its_result_in_the_pool() {
+    for (what, concatenate) in CONCATENATIONS {
+        let mut vm = Vm::new();
+        let x = JsValue::String(vm.inner.strings.intern("x"));
+        let before = vm.inner.strings.len();
+        let result = concatenate(&mut vm, x, JsValue::Number(1e21)).unwrap();
+        let text = vm.inner.strings.lookup("x1e+21").map(JsValue::String);
+        assert_eq!(Some(result), text, "{what}");
+        assert_eq!(vm.inner.strings.len(), before + 1, "{what}");
+    }
+}
+
+#[test]
+fn a_failed_concatenation_is_an_ordinary_throw() {
+    let limit = format!(
+        "e instanceof RangeError && e.name === 'RangeError' && \
+         e.message === '{CONCATENATION_LIMIT_MSG}'"
+    );
+    for expression in ["a + b", "`${a}${b}`"] {
+        let mut vm = Vm::new();
+        // The script below has the message too, so look before it runs.
+        let message = vm.inner.strings.lookup(CONCATENATION_LIMIT_MSG);
+        assert!(message.is_some(), "a new pool has the message");
+        set_string(&mut vm, "a", "");
+        let b = vm.inner.strings.intern("yz");
+        vm.set_global("b", JsValue::String(b));
+        // The first run enters every name of the script in the pool.
+        vm.eval(&format!(
+            "var inner, finals, outer, rejections, steps, next, result;
+             var isLimit = e => {limit};
+             function* generate() {{ yield 1; yield {expression}; }}
+             async function reject() {{ return {expression}; }}
+             function go() {{
+                 inner = finals = outer = rejections = steps = 0;
+                 result = null;
+                 try {{
+                     try {{ result = {expression}; }}
+                     catch (e) {{ inner += isLimit(e) ? 1 : 100; }}
+                     finally {{ finals++; }}
+                 }} catch (e) {{ outer++; }}
+                 reject().then(() => {{}}, e => {{ rejections += isLimit(e) ? 1 : 100; }});
+                 const g = generate();
+                 g.next();
+                 try {{ g.next(); }} catch (e) {{ steps += isLimit(e) ? 1 : 100; }}
+                 if (g.next().done) steps += 10;
+             }}
+             function after() {{ next = b; }}
+             go(); after(); isLimit({{}}); isLimit(new RangeError('yz'));"
+        ))
+        .unwrap();
+        vm.eval("next = null").unwrap();
+        set_string(&mut vm, "a", "x");
+        while_full(&mut vm, |vm| {
+            vm.eval("go()").unwrap();
+            vm.eval("after()").unwrap();
+        });
+        for (name, expected) in [
+            ("inner", 1.0),
+            ("finals", 1.0),
+            ("outer", 0.0),
+            ("rejections", 1.0),
+            ("steps", 11.0),
+        ] {
+            let got = vm.get_global(name);
+            assert_eq!(got, Some(JsValue::Number(expected)), "{expression}: {name}");
+        }
+        assert_eq!(vm.get_global("result"), Some(JsValue::Null), "{expression}");
+        assert_eq!(vm.get_global("next"), Some(JsValue::String(b)));
     }
 }
