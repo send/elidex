@@ -7,7 +7,9 @@ use crate::dom::tree::SiblingIndex;
 use std::collections::HashSet;
 
 use super::super::{ChildrenIter, ChildrenIterRev, EcsDom};
-use crate::components::{ShadowRoot, TagType, TreeRelation};
+#[cfg(any(test, feature = "fixtures"))]
+use crate::components::TagType;
+use crate::components::{ShadowRoot, TreeRelation};
 use hecs::Entity;
 
 #[cfg(any(test, feature = "fixtures"))]
