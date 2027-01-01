@@ -5,7 +5,15 @@ use crate::{sanitize, selection, FormControlKind, FormControlState};
 /// The UTF-16 code units of `text`: one for a character, and a second for each of the
 /// characters whose UTF-8 form has four bytes.
 fn code_units(text: &str) -> usize {
-    text.chars().count() + text.bytes().filter(|byte| *byte >= 0xF0).count()
+    // In chunks that a byte can count, so that the compiler can use vector instructions.
+    let in_chunk = |chunk: &[u8]| {
+        let units = chunk
+            .iter()
+            .map(|byte| u8::from(byte & 0xC0 != 0x80) + u8::from(*byte >= 0xF0))
+            .sum::<u8>();
+        usize::from(units)
+    };
+    text.as_bytes().chunks(127).map(in_chunk).sum()
 }
 
 impl FormControlState {
@@ -96,6 +104,16 @@ mod tests {
             (FormControlKind::TextArea, "a\r\n😀\r", 5),
         ] {
             assert_eq!(state(kind, value).api_value_length(), length, "{value:?}");
+        }
+        for character in ["a", "é", "あ", "😀"] {
+            for count in [126, 127, 128, 255, 1000] {
+                let text = character.repeat(count);
+                assert_eq!(
+                    super::code_units(&text),
+                    text.encode_utf16().count(),
+                    "{count}"
+                );
+            }
         }
     }
 

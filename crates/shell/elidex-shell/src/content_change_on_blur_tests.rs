@@ -402,6 +402,40 @@ fn an_ime_commit_over_a_selection() {
     }
 }
 
+/// `input` follows the raw value of a `<textarea>` (HTML §4.10.11), and `change` at the
+/// blur its API value, in which the newlines are normalized.
+#[test]
+fn an_edit_of_only_the_form_of_a_newline_fires_input_and_no_change() {
+    for (raw, limits, input) in [
+        ("\\r\\n", "", true),
+        ("\\r\\n", "minlength=2 maxlength=4", true),
+        ("\\n", "", false),
+        ("\\n", "maxlength=4", false),
+    ] {
+        for paste in [true, false] {
+            let (mut s, _b) = setup(&pair("textarea", limits, ""));
+            script_set_value(&mut s, raw);
+            ua_focus(&mut s, "b");
+            cmd_key(&mut s, "a");
+            clear_log(&mut s);
+            let expected = if paste {
+                set_test_clipboard("\r\n");
+                cmd_key(&mut s, "v");
+                "input:insertFromPaste"
+            } else {
+                handle_ime(&mut s, ImeKind::Commit("\r\n".to_string()));
+                "input:insertFromComposition"
+            };
+            let case = format!("{raw} {limits} {paste}");
+            assert_eq!(value(&s, "b"), "\n", "{case}");
+            assert_eq!(event_log(&s.pipeline).contains(expected), input, "{case}");
+            assert_eq!(has_input(&s), input, "{case}");
+            ua_focus(&mut s, "c");
+            assert!(has_event(&s, "blur") && !has_change(&s), "{case}");
+        }
+    }
+}
+
 /// C12 (N2): ArrowLeft in a `readonly` control moves the caret; no `input`.
 #[test]
 fn c12_readonly_navigation_fires_no_input() {
