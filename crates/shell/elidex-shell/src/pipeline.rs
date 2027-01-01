@@ -352,7 +352,7 @@ impl PipelineResult {
 
     /// The VM's URL: a script's `pushState` changes it at once, the shell's
     /// copy only when the history work is drained.
-    fn document_url(&self) -> url::Url {
+    pub(crate) fn document_url(&self) -> url::Url {
         self.runtime
             .current_url()
             .unwrap_or_else(elidex_ecs::about_blank_url)

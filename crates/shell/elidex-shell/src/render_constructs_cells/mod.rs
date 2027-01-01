@@ -14,6 +14,7 @@ mod bx2;
 mod bx3;
 mod bx4;
 mod bx5;
+mod delivery;
 mod tree_writes;
 
 fn rect(p: &PipelineResult, name: &str) -> Rect {

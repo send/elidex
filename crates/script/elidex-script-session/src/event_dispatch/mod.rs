@@ -5,6 +5,7 @@
 //! invokes listeners through a `ScriptEngine`, keeping the implementation
 //! engine-independent.
 
+pub mod activation;
 pub mod phases;
 
 use elidex_ecs::{EcsDom, Entity, NodeKind, ShadowRoot, MAX_ANCESTOR_DEPTH};

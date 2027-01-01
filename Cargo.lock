@@ -1842,6 +1842,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "elidex-html-interaction"
+version = "0.1.0"
+dependencies = [
+ "elidex-dom-api",
+ "elidex-ecs",
+ "elidex-form",
+ "elidex-html-parser",
+ "elidex-plugin",
+ "elidex-script-session",
+ "url",
+]
+
+[[package]]
 name = "elidex-html-parser"
 version = "0.1.0"
 dependencies = [
@@ -2172,6 +2185,7 @@ dependencies = [
  "elidex-dom-compat",
  "elidex-ecs",
  "elidex-form",
+ "elidex-html-interaction",
  "elidex-html-parser",
  "elidex-indexeddb",
  "elidex-js",
