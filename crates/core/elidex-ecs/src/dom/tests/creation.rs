@@ -157,13 +157,13 @@ fn element_name_projects_exact_spelling_and_document_case() {
     assert_eq!(
         dom.element_node_name(html)
             .as_ref()
-            .and_then(|name| name.as_scalar()),
+            .and_then(elidex_plugin::DomString::as_scalar),
         Some("DIV")
     );
     assert_eq!(
         dom.element_node_name(svg)
             .as_ref()
-            .and_then(|name| name.as_scalar()),
+            .and_then(elidex_plugin::DomString::as_scalar),
         Some("linearGradient")
     );
     assert_eq!(dom.element_node_name(text), None);

@@ -154,19 +154,19 @@ impl<'a> ExpandedNameRef<'a> {
                 }
         })
     }
+}
 
-    fn node_name(self) -> DomString {
-        let html = matches!(self.namespace, NamespaceRef::Known(Namespace::Html));
-        match self.local {
-            NameUnits::Scalar(s) if html => s.to_ascii_uppercase().into(),
-            NameUnits::Scalar(s) => s.into(),
-            NameUnits::Dom(s) if html => DomString::from_units(
-                s.units()
-                    .map(|u| if (97..=122).contains(&u) { u - 32 } else { u })
-                    .collect(),
-            ),
-            NameUnits::Dom(s) => s.clone(),
-        }
+fn node_name(name: ExpandedNameRef<'_>) -> DomString {
+    let html = matches!(name.namespace, NamespaceRef::Known(Namespace::Html));
+    match name.local {
+        NameUnits::Scalar(s) if html => s.to_ascii_uppercase().into(),
+        NameUnits::Scalar(s) => s.into(),
+        NameUnits::Dom(s) if html => DomString::from_units(
+            s.units()
+                .map(|u| if (97..=122).contains(&u) { u - 32 } else { u })
+                .collect(),
+        ),
+        NameUnits::Dom(s) => s.clone(),
     }
 }
 
@@ -210,7 +210,7 @@ impl EcsDom {
     /// DOM §§4.4 and 4.9. HTML documents uppercase only HTML element names.
     #[must_use]
     pub fn element_node_name(&self, node: Entity) -> Option<DomString> {
-        self.with_expanded_name(node, |name| name.node_name())
+        self.with_expanded_name(node, node_name)
     }
 
     /// Compare element types by expanded name (Selectors 4 §13.4).
@@ -383,7 +383,7 @@ impl EcsDom {
 
 #[cfg(test)]
 mod projection_tests {
-    use super::{DomString, ExpandedNameRef, NameUnits, Namespace, NamespaceRef};
+    use super::{node_name, DomString, ExpandedNameRef, NameUnits, Namespace, NamespaceRef};
 
     #[test]
     fn exact_output_keeps_unpaired_units_and_null_namespace_distinct() {
@@ -397,7 +397,7 @@ mod projection_tests {
         name.uri().unwrap().append_to(&mut out);
         name.local.append_to(&mut out);
         assert_eq!(out, [0xd800, 97, 0xdc00]);
-        assert_eq!(name.node_name(), local);
+        assert_eq!(node_name(name), local);
         assert!(ExpandedNameRef {
             namespace: NamespaceRef::Other(None),
             ..name
@@ -408,6 +408,6 @@ mod projection_tests {
             namespace: NamespaceRef::Known(Namespace::Html),
             ..name
         };
-        assert_eq!(html.node_name(), DomString::from_units(vec![65, 0xdc00]));
+        assert_eq!(node_name(html), DomString::from_units(vec![65, 0xdc00]));
     }
 }
