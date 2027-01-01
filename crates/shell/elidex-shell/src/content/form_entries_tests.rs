@@ -207,7 +207,7 @@ fn a_press_reads_the_two_flags_of_the_form() {
     eval(
         &mut state.pipeline,
         "document.getElementById('f').addEventListener('submit', function() { \
-             document.body.setAttribute('data-submit', ''); })",
+             document.querySelector('[name=a]').value += '!'; })",
     );
     let form = by_id(&state.pipeline, "f");
     let button = by_id(&state.pipeline, "go");
@@ -227,12 +227,12 @@ fn a_press_reads_the_two_flags_of_the_form() {
     let constructed = elidex_form::construct_entry_list(&mut sink, form, None, encoding);
     assert_eq!(constructed, Ok(Some(())));
     settle(&mut state);
-    assert_eq!(probe_body_attr(&state.pipeline, "data-submit"), None);
     assert!(sent_requests(&network).is_empty());
 
-    // The same press without a flag.
+    // The same press without a flag. Its `submit` event is the first one.
     handle_form_submit(&mut state, button);
-    assert!(probe_body_attr(&state.pipeline, "data-submit").is_some());
-    settle(&mut state);
-    assert_eq!(sent_requests(&network).len(), 1);
+    assert_eq!(
+        sent_requests(&network),
+        ["GET https://example.com/go?a=1%21&s=go&b=2"]
+    );
 }
