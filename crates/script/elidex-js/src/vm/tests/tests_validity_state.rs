@@ -555,3 +555,150 @@ fn validation_message_prefers_custom_then_reports_the_constraint() {
         "Enter your name./Fill in this field or make a selection./"
     );
 }
+
+// ---------------------------------------------------------------------------
+// Submit buttons as candidates, and the custom message of each element
+// ---------------------------------------------------------------------------
+
+/// HTML §4.10.21.1 and §4.10.6: a submit button is a candidate unless it is
+/// barred. `willValidate` is the same with and without a message.
+#[test]
+fn submit_candidate_table() {
+    for (tag, setup, candidate) in [
+        ("button", "", true),
+        ("button", "b.type = 'submit'", true),
+        ("button", "b.type = 'reset'", false),
+        ("button", "b.type = 'button'", false),
+        ("button", "b.setAttribute('command', '--x')", false),
+        (
+            "button",
+            "var s = document.createElement('select'); f.appendChild(s); s.appendChild(b)",
+            false,
+        ),
+        ("button", "b.disabled = true", false),
+        (
+            "button",
+            "var d = document.createElement('datalist'); f.appendChild(d); d.appendChild(b)",
+            false,
+        ),
+        ("input", "b.type = 'submit'", true),
+        ("input", "b.type = 'reset'", false),
+        ("input", "b.type = 'button'", false),
+        ("input", "b.type = 'submit'; b.readOnly = true", false),
+    ] {
+        let out = run(&format!(
+            "var f = document.createElement('form'); document.body.appendChild(f); \
+             var b = document.createElement('{tag}'); f.appendChild(b); {setup}; \
+             var before = b.willValidate; b.setCustomValidity('no'); \
+             before + '/' + b.willValidate;"
+        ));
+        assert_eq!(out, format!("{candidate}/{candidate}"), "{tag}: {setup}");
+    }
+}
+
+#[test]
+fn barred_custom_error() {
+    for (tag, setup) in [
+        ("button", "e.disabled = true"),
+        ("button", "e.type = 'button'"),
+        ("fieldset", ""),
+        ("output", ""),
+    ] {
+        let out = run(&format!(
+            "var e = document.createElement('{tag}'); document.body.appendChild(e); {setup}; \
+             e.setCustomValidity('no'); \
+             [e.validity.customError, e.validity.valid, e.willValidate, e.checkValidity(), \
+              e.validationMessage].join('/');"
+        ));
+        assert_eq!(out, "true/false/false/true/", "{tag}: {setup}");
+    }
+}
+
+/// HTML §4.10.21.3 `setCustomValidity` normalizes the newlines of the string and
+/// keeps its other code units.
+#[test]
+fn custom_message_roundtrip() {
+    let out = run("var t = document.createElement('textarea'); \
+         t.setCustomValidity('a\\r\\nb\\rc\\nd\\uD800'); \
+         var m = t.validationMessage, units = []; \
+         for (var i = 0; i < m.length; i++) units.push(m.charCodeAt(i)); \
+         units.join(',');");
+    assert_eq!(out, "97,10,98,10,99,10,100,55296");
+}
+
+#[test]
+fn each_element_keeps_its_custom_message() {
+    for (tag, candidate) in [
+        ("button", true),
+        ("fieldset", false),
+        ("input", true),
+        ("output", false),
+        ("select", true),
+        ("textarea", true),
+    ] {
+        let out = run(&format!(
+            "var e = document.createElement('{tag}'); document.body.appendChild(e); \
+             e.setCustomValidity('no'); \
+             var seen = [e.validity.customError, e.validationMessage]; \
+             e.setCustomValidity(''); \
+             seen.concat([e.validity.customError, e.validationMessage]).join('/');"
+        ));
+        let message = if candidate { "no" } else { "" };
+        assert_eq!(out, format!("true/{message}/false/"), "{tag}");
+    }
+}
+
+#[test]
+fn clone_starts_clean() {
+    for tag in [
+        "button", "fieldset", "input", "output", "select", "textarea",
+    ] {
+        let out = run(&format!(
+            "var e = document.createElement('{tag}'); document.body.appendChild(e); \
+             e.setCustomValidity('no'); var copy = e.cloneNode(true); \
+             document.body.appendChild(copy); \
+             e.validity.customError + '/' + copy.validity.customError;"
+        ));
+        assert_eq!(out, "true/false", "{tag}");
+    }
+}
+
+/// The message is on the element: a type change, a form reset and an adoption into
+/// another document keep the element and so the message.
+#[test]
+fn custom_message_stays_with_the_element() {
+    let out = run(
+        "var f = document.createElement('form'); document.body.appendChild(f); \
+         var i = document.createElement('input'); f.appendChild(i); \
+         i.setCustomValidity('no'); var seen = []; \
+         function look() { seen.push(i.validity.customError + ' ' + i.validationMessage); } \
+         i.type = 'submit'; look(); \
+         i.type = 'text'; f.reset(); look(); \
+         var other = new DOMParser().parseFromString('<p></p>', 'text/html'); \
+         other.body.appendChild(other.adoptNode(f)); look(); \
+         seen.join('/') + '/' + (i.ownerDocument === other);",
+    );
+    assert_eq!(out, "true no/true no/true no/true");
+}
+
+#[test]
+fn submit_custom_error_blocks_form() {
+    for tag in ["button", "input"] {
+        let out = run(&format!(
+            "var f = document.createElement('form'); document.body.appendChild(f); \
+             var b = document.createElement('{tag}'); b.type = 'submit'; \
+             b.name = 'go'; b.value = 'x'; f.appendChild(b); \
+             var seen = []; \
+             b.addEventListener('invalid', function() {{ seen.push('invalid'); }}); \
+             f.addEventListener('submit', function(e) {{ \
+                 seen.push('submit'); e.preventDefault(); }}); \
+             b.setCustomValidity('no'); \
+             seen.push(f.checkValidity()); f.requestSubmit(b); \
+             b.setCustomValidity(''); \
+             seen.push(f.checkValidity()); f.requestSubmit(b); \
+             seen.push(new FormData(f, b).getAll('go').join()); \
+             seen.join('/');"
+        ));
+        assert_eq!(out, "invalid/false/invalid/true/submit/x", "{tag}");
+    }
+}

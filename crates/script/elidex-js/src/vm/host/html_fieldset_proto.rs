@@ -22,10 +22,9 @@
 //!   `setCustomValidity()`) is installed by
 //!   `VmInner::install_constraint_validation_mixin` from Phase 9.
 //!   A fieldset exposes the API and is not submittable (HTML §4.10.15).
-//!   In elidex it has no `FormControlState`: the no-state path returns
-//!   false for `willValidate` and true for both validity checks. It also
-//!   loses custom errors (#11-fieldset-custom-validity-message), which
-//!   should remain visible via `validity` (HTML §§4.10.21.1 and 4.10.21.3).
+//!   In elidex it has no `FormControlState`: `willValidate` is false and
+//!   both validity checks return true. A custom validity message still
+//!   shows in `validity` (HTML §§4.10.21.1 and 4.10.21.3).
 
 #![cfg(feature = "engine")]
 

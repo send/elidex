@@ -81,7 +81,8 @@ pub use selectedness::{
 };
 pub use selection::{delete_selection, extend_selection, select_all, SetRangeTextError};
 pub use validation::{
-    is_constraint_validation_candidate, validate_control, validate_group_member, ValidityState,
+    is_constraint_validation_candidate, set_custom_validity, validate_control,
+    validate_group_member, validation_message, validity, ValidityState,
 };
 pub use value_mode::{ValueMode, ValueSetAction};
 
@@ -461,11 +462,6 @@ pub struct FormControlState {
     /// - `Some(None)` — pattern set but regex compilation failed (invalid or too long).
     /// - `Some(Some(re))` — valid compiled regex.
     pub cached_pattern_regex: Option<Option<Arc<regex::Regex>>>,
-    /// Custom validity message set via `setCustomValidity(message)`
-    /// (HTML §4.10.21.3).  `None` means no custom error;
-    /// `Some(empty)` is also "no custom error" per spec — both
-    /// trigger `customError = false`.
-    pub custom_validity_message: Option<String>,
     /// IDL-only `indeterminate` bit for `<input type=checkbox>`
     /// (HTML §4.10.5, `#dom-input-indeterminate`), independent of `checked`.
     /// HTML §4.16.3 matches an indeterminate checkbox without `switch`.
@@ -518,7 +514,6 @@ impl Default for FormControlState {
             max: None,
             step: None,
             cached_pattern_regex: None,
-            custom_validity_message: None,
             indeterminate: false,
         }
     }
