@@ -100,3 +100,15 @@ impl EcsDom {
             .and_then(|entry| entry.0.map(|(e, _)| e))
     }
 }
+
+#[cfg(test)]
+impl EcsDom {
+    pub(in crate::dom) fn orphan_for_position_test(&mut self, parent: Entity) {
+        self.orphan_children_before_despawn(parent);
+    }
+
+    pub(in crate::dom) fn inject_stale_position(&mut self, parent: Entity, old: Entity) {
+        self.world.get::<&mut Bookmark>(parent).unwrap().0 = Some((old, 7));
+        assert_eq!(self.bookmark(parent), None);
+    }
+}

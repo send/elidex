@@ -274,8 +274,8 @@ impl EcsDom {
     /// Returns the **exposed** (light-tree) index of `entity` in its
     /// parent's child list, or `None` if `entity` has no parent OR the
     /// predecessor chain is cyclic. Only the root named by the parent's
-    /// `ShadowHost` is hidden. During attachment the root is appended last,
-    /// so it cannot precede another child before that link is installed.
+    /// `ShadowHost` is hidden. Without reentry, the root stays last
+    /// between its physical attachment and registration on the host.
     #[must_use]
     pub fn index_in_parent(&self, entity: Entity) -> Option<usize> {
         self.measured_position(entity).map(|p| p.index)

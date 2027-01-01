@@ -482,3 +482,113 @@ fn a_same_parent_move_and_entity_reuse_cannot_restore_an_old_position() {
         assert_eq!(dom.index_in_parent(node), Some(index));
     }
 }
+
+#[cfg(not(debug_assertions))]
+#[test]
+fn nested_shadow_registration_preserves_the_physical_predecessor_count() {
+    struct AttachOnce(bool);
+    impl MutationDispatcher for AttachOnce {
+        fn dispatch(&mut self, event: &MutationEvent<'_>, dom: &mut EcsDom) {
+            if let MutationEvent::InsertionFinished { parent, .. } = *event {
+                if !self.0 {
+                    self.0 = true;
+                    dom.attach_shadow(parent, ShadowRootMode::Open).unwrap();
+                }
+            }
+        }
+    }
+    let mut dom = EcsDom::new();
+    let host = elem(&mut dom, "div");
+    let nodes: Vec<_> = (0..20).map(|_| elem(&mut dom, "i")).collect();
+    assert!(dom.insert_children_before(host, &nodes, None));
+    assert!(dom.remove_child(host, nodes[16]));
+    dom.set_mutation_dispatcher(Box::new(AttachOnce(false)));
+    let outer = dom.attach_shadow(host, ShadowRootMode::Open).unwrap();
+    assert_eq!(dom.get_shadow_root(host), Some(outer));
+    let reference = elem(&mut dom, "b");
+    let child = elem(&mut dom, "i");
+    assert!(dom.append_child(host, reference));
+    let events = install_mock(&mut dom);
+    assert!(dom.insert_before(host, child, reference));
+    // The host names only the outer root. The other still counts in the walk.
+    assert_eq!(dom.index_in_parent(child), Some(20));
+    dom.prepare_slot_projections();
+    assert_eq!(dom.index_in_parent(child), Some(20));
+    assert_eq!(
+        *events.lock().unwrap(),
+        [MockEvent::Insert {
+            node: child,
+            parent: host,
+            index: 20
+        }]
+    );
+}
+
+#[test]
+fn registration_alone_and_orphaning_clear_the_stored_position() {
+    let mut dom = EcsDom::new();
+    let host = elem(&mut dom, "div");
+    let root = dom.attach_shadow(host, ShadowRootMode::Open).unwrap();
+    let nodes: Vec<_> = (0..24).map(|_| elem(&mut dom, "i")).collect();
+    assert!(dom.insert_children_before(host, &nodes, None));
+    assert!(dom.remove_child(host, nodes[16]));
+    assert_eq!(dom.saved_child(host), Some(nodes[17]));
+    assert!(dom.set_shadow_link(host, Some(root)));
+    assert_eq!(dom.saved_child(host), None);
+    assert!(dom.destroy_entity(root));
+    assert!(dom.remove_child(host, nodes[17]));
+    assert_eq!(dom.saved_child(host), Some(nodes[18]));
+    dom.orphan_for_position_test(host);
+    assert_eq!(dom.saved_child(host), None);
+    assert_eq!(dom.get_parent(nodes[18]), None);
+}
+
+#[test]
+fn a_stale_generation_cannot_supply_a_middle_index() {
+    let mut dom = EcsDom::new();
+    let parent = elem(&mut dom, "div");
+    let nodes: Vec<_> = (0..24).map(|_| elem(&mut dom, "i")).collect();
+    assert!(dom.insert_children_before(parent, &nodes, None));
+    assert!(dom.remove_child(parent, nodes[16]));
+    let old = nodes[17];
+    assert_eq!(dom.saved_child(parent), Some(old));
+    assert!(dom.destroy_entity(old));
+    let new = elem(&mut dom, "b");
+    assert_eq!(old.id(), new.id());
+    assert_ne!(old, new);
+    assert!(dom.insert_before(parent, new, nodes[10]));
+    dom.inject_stale_position(parent, old);
+    assert_eq!(dom.saved_child(parent), Some(old));
+    assert_eq!(dom.index_in_parent(new), Some(10));
+    assert_eq!(dom.index_in_parent(nodes[10]), Some(11));
+}
+
+#[test]
+fn insertions_on_both_sides_of_a_saved_position_match_enumeration() {
+    let mut dom = EcsDom::new();
+    let host = elem(&mut dom, "div");
+    let nodes: Vec<_> = (0..24).map(|_| elem(&mut dom, "i")).collect();
+    assert!(dom.insert_children_before(host, &nodes, None));
+    assert!(dom.remove_child(host, nodes[16]));
+    let mut saved = nodes[17];
+    let events = install_mock(&mut dom);
+    for reference in [nodes[5], nodes[21], nodes[3], nodes[22]] {
+        assert_eq!(dom.saved_child(host), Some(saved));
+        let child = elem(&mut dom, "b");
+        assert!(dom.insert_before(host, child, reference));
+        for (index, node) in dom.children_iter(host).enumerate() {
+            assert_eq!(dom.index_in_parent(node), Some(index));
+            if node == child {
+                assert_eq!(
+                    events.lock().unwrap().last(),
+                    Some(&MockEvent::Insert {
+                        node,
+                        parent: host,
+                        index
+                    })
+                );
+            }
+        }
+        saved = child;
+    }
+}
