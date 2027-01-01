@@ -182,9 +182,7 @@ fn a_missing_host_link_makes_the_root_a_predecessor() {
     assert!(dom.append_child(host, light));
     assert_eq!(dom.index_in_parent(light), Some(0));
     assert_eq!(dom.index_in_parent(root), Some(0));
-    dom.topology_fixture()
-        .remove_one::<ShadowHost>(host)
-        .unwrap();
+    dom.topology_fixture(|world| world.remove_one::<ShadowHost>(host).unwrap());
     assert_eq!(dom.index_in_parent(light), Some(1));
     dom.prepare_slot_projections();
     assert_eq!(dom.index_in_parent(light), Some(1));

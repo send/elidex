@@ -634,12 +634,12 @@ fn named_publication_accounts_for_each_physical_edge_and_first_name() {
             );
             let after = dom.slot_work_fixture();
             let [edges, lookups, writes] = std::array::from_fn(|i| after[i] - before[i]);
-            assert_eq!(lookups, if cold { names * 2 + 1 } else { 0 });
+            assert_eq!(lookups, if cold { names } else { 0 });
             assert_eq!(writes, names + 1);
             if cold {
-                assert!(edges >= 2 * names + wrappers);
+                assert!(edges >= names);
             }
-            assert!(edges <= 3 * (names * 2 + wrappers + 4));
+            assert!(edges <= 3 * (names + 4));
         }
         assert_eq!(dom.current_assigned_slot(member, true), None);
         assert_eq!(dom.current_assigned_slot(member, false), Some(slot));

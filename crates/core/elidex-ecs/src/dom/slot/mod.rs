@@ -2,6 +2,9 @@
 mod evidence;
 mod flatten;
 mod mutation;
+mod named;
+#[cfg(test)]
+pub(in crate::dom) use named::DIRECT_LOOKUPS;
 mod projection;
 mod route;
 
@@ -34,7 +37,8 @@ thread_local! {
 }
 
 impl EcsDom {
-    /// Fixture counters for physical edges, slot-name lookups, and stored-list writes.
+    /// Fixture counters for physical edges, name lookups during discovery and projection
+    /// construction (excluding direct inverse reads), and stored-list writes.
     #[cfg(any(test, feature = "fixtures"))]
     pub fn slot_work_fixture(&self) -> [usize; 3] {
         [
@@ -174,10 +178,13 @@ impl EcsDom {
             .filter(|&s| self.contains(s))
     }
 
-    /// Retain the host's projection for subsequent DOM §4.2.9 reads.
+    /// DOM §4.2.2.3. Retain a projection only when direct lookup is unavailable.
     #[must_use]
     pub fn prepare_assigned_slot(&mut self, node: Entity, open: bool) -> Option<Entity> {
         let root = self.assignment_root(node, open)?;
+        if let named::AssignmentLookup::Named(answer) = self.named_assignment(root, node) {
+            return answer;
+        }
         self.writer_projection(root).ok()?.slot_for(node)
     }
 
@@ -186,6 +193,9 @@ impl EcsDom {
     #[must_use]
     pub fn current_assigned_slot(&self, node: Entity, open: bool) -> Option<Entity> {
         let root = self.assignment_root(node, open)?;
+        if let named::AssignmentLookup::Named(answer) = self.named_assignment(root, node) {
+            return answer;
+        }
         self.read_direct_projection(root, |projection| projection.slot_for(node))
             .ok()
             .flatten()

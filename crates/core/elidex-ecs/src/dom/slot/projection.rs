@@ -13,6 +13,31 @@ thread_local! {
     static MEMBER_COPIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+/// DOM §4.2.2.3. Keep tree order even for slots shadowed by a preceding name.
+#[derive(Default, Debug, PartialEq, Eq)]
+pub(super) struct SlotDiscovery {
+    pub(super) order: Vec<Entity>,
+    pub(super) first: HashMap<DomString, Entity>,
+    pub(super) stop: Option<StructuralStop>,
+}
+
+impl SlotDiscovery {
+    pub(super) fn first_for(&self, dom: &EcsDom, child: Entity) -> Option<Entity> {
+        dom.with_attribute(child, "slot", |name| {
+            self.first
+                .get(name.unwrap_or(&DomString::default()))
+                .copied()
+        })
+    }
+
+    pub(super) fn seed(&self, projection: &mut SlotProjection) {
+        projection.discovery_stop = self.stop;
+        projection
+            .buckets
+            .extend(self.order.iter().map(|&slot| (slot, (vec![], Ok(())))));
+    }
+}
+
 type Bucket = (Vec<Entity>, Result<(), StructuralStop>);
 
 /// Direct membership derived for one shadow tree in one DOM state.
@@ -108,11 +133,21 @@ impl EcsDom {
             .map_err(|_| StructuralStop::InvalidRedirect(root))?
             .slot_assignment
             == SlotAssignmentMode::Manual;
-        let by_name = self.discover_slots(host, root, manual, &mut projection);
+
         if manual {
+            self.discover_slots(host, root, false).seed(&mut projection);
             self.project_manual_members(host, light, light_status, &mut projection);
         } else {
-            for &slot in by_name.values() {
+            let table = self.world.get::<&SlotDiscovery>(root);
+            let local;
+            let discovery = if let Ok(ref table) = table {
+                &**table
+            } else {
+                local = self.discover_slots(host, root, true);
+                &local
+            };
+            discovery.seed(&mut projection);
+            for &slot in discovery.first.values() {
                 projection
                     .buckets
                     .get_mut(&slot)
@@ -122,8 +157,7 @@ impl EcsDom {
             for child in light {
                 #[cfg(any(test, feature = "fixtures"))]
                 super::NAME_LOOKUPS.with(|n| n.set(n.get() + 1));
-                let name = self.get_attribute(child, "slot").unwrap_or_default();
-                if let Some(&slot) = by_name.get(&name) {
+                if let Some(slot) = discovery.first_for(self, child) {
                     projection
                         .buckets
                         .get_mut(&slot)
@@ -209,35 +243,30 @@ impl EcsDom {
         }
     }
 
-    pub(super) fn discover_slots(
-        &self,
-        host: Entity,
-        root: Entity,
-        manual: bool,
-        projection: &mut SlotProjection,
-    ) -> HashMap<DomString, Entity> {
+    pub(super) fn discover_slots(&self, host: Entity, root: Entity, named: bool) -> SlotDiscovery {
         // Stack entries for outgoing errors run after the already-verified sibling prefix.
         let mut stack = vec![Ok(root)];
         let mut visited = HashSet::new();
-        let mut by_name = HashMap::new();
+        let mut discovery = SlotDiscovery::default();
         while let Some(entry) = stack.pop() {
             let node = match entry {
                 Ok(node) => node,
                 Err(stop) => {
-                    projection.discovery_stop = Some(stop);
+                    discovery.stop = Some(stop);
                     break;
                 }
             };
             if !visited.insert(node) {
-                projection.discovery_stop = Some(StructuralStop::Repeated(node));
+                discovery.stop = Some(StructuralStop::Repeated(node));
                 break;
             }
             if self.is_slot_element(node) {
-                projection.buckets.insert(node, (vec![], Ok(())));
-                if !manual {
+                discovery.order.push(node);
+                if named {
                     #[cfg(any(test, feature = "fixtures"))]
                     super::NAME_LOOKUPS.with(|n| n.set(n.get() + 1));
-                    by_name
+                    discovery
+                        .first
                         .entry(self.get_attribute(node, "name").unwrap_or_default())
                         .or_insert(node);
                 }
@@ -253,6 +282,6 @@ impl EcsDom {
             }
             stack.extend(children.into_iter().rev().map(Ok));
         }
-        by_name
+        discovery
     }
 }

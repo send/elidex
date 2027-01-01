@@ -275,3 +275,94 @@ fn declarative_reuse_during_a_backup_reaction_drains_the_new_batch() {
     ]);
     assert_eq!(out, "new,in,attribute,set,returned,nested,out,promise");
 }
+
+#[test]
+// Main baseline: a detached link must stay silent through the next checkpoint.
+fn named_insert_does_not_publish_through_a_detached_shadow_link() {
+    let mut dom = EcsDom::new();
+    let doc = build_doc(&mut dom);
+    let ((), changes) = dom.with_slot_changes(|tree| {
+        let mut vm = Vm::new();
+        let mut session = SessionCore::new();
+        #[allow(unsafe_code)]
+        unsafe {
+            bind_vm(&mut vm, &mut session, tree, doc);
+        }
+        vm.eval(PRELUDE).unwrap();
+        vm.eval(
+            "globalThis.s = document.createElement('slot');
+             sr.appendChild(s);
+             globalThis.fired = 0;
+             s.addEventListener('slotchange', () => fired++);",
+        )
+        .unwrap();
+        // When ta lands (#11-shadow-root-accepted-as-ref-or-old-child),
+        // expect NotFoundError here and keep the low-level detached-link test.
+        vm.eval(
+            "host.removeChild(host.shadowRoot);
+             globalThis.x = document.createElement('span');
+             x.id = 'inserted';
+             host.appendChild(x);",
+        )
+        .unwrap();
+        let observed = vm
+            .eval("fired === 0 && x.assignedSlot === null && s.assignedNodes().length === 0")
+            .unwrap();
+        vm.unbind();
+        assert!(matches!(observed, JsValue::Boolean(true)));
+    });
+    assert!(changes.is_empty());
+    let child = dom.find_by_id(doc, "inserted").unwrap();
+    assert_eq!(dom.historical_assigned_slot(child), None);
+}
+
+#[test]
+fn parsed_cloned_and_imported_hosts_use_their_own_first_slot() {
+    use elidex_html_parser::{parse_html, parse_strict, ParseDocumentOptions};
+    let html = "<!DOCTYPE html><html><head></head><body><div id=source><template shadowrootmode=open shadowrootclonable><slot name=n></slot><slot name=n></slot></template><span slot=n></span></div></body></html>";
+    for parsed in [
+        parse_strict(ParseDocumentOptions::PAGE, html).unwrap(),
+        parse_html(ParseDocumentOptions::PAGE, html),
+    ] {
+        let mut dom = parsed.dom;
+        let doc = parsed.document;
+        let mut vm = Vm::new();
+        let mut session = SessionCore::new();
+        #[allow(unsafe_code)]
+        unsafe {
+            bind_vm(&mut vm, &mut session, &mut dom, doc);
+        }
+        vm.eval(
+            "const original = document.getElementById('source');
+            const copy = original.cloneNode(true);
+            const imported = document.importNode(original, true);
+            copy.id = 'copy'; imported.id = 'imported';
+            document.body.appendChild(copy); document.body.appendChild(imported);",
+        )
+        .unwrap();
+        vm.unbind();
+        let source = dom.find_by_id(doc, "source").unwrap();
+        let root = dom.get_shadow_root(source).unwrap();
+        let first = dom.children(root)[0];
+        for renamed in [false, true] {
+            if renamed {
+                dom.set_attribute(first, "name", "other");
+            }
+            for id in ["source", "copy", "imported"] {
+                let host = dom.find_by_id(doc, id).unwrap();
+                let shadow = dom.get_shadow_root(host).unwrap();
+                let slots = dom.children(shadow);
+                assert_eq!(slots.len(), 2);
+                assert_eq!(slots[0] == first, host == source);
+                let member = dom.children(host)[0];
+                let index = usize::from(renamed && host == source);
+                let expected = slots[index];
+                dom.retire_root_projection_fixture(shadow);
+                assert_eq!(dom.current_assigned_slot(member, true), Some(expected));
+                assert_eq!(dom.historical_assigned_slot(member), Some(expected));
+                assert_eq!(dom.assigned_nodes(expected, false), [member]);
+                assert!(dom.assigned_nodes(slots[1 - index], false).is_empty());
+            }
+        }
+    }
+}

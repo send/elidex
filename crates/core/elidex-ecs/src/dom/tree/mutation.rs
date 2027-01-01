@@ -635,10 +635,6 @@ impl EcsDom {
             entity,
             pseudo && self.verified_gap(parent, prev, next),
         );
-        #[cfg(any(test, feature = "fixtures"))]
-        if let Some(observe) = self.after_physical_unlink.take() {
-            observe(self, entity);
-        }
         self.slot_link_changed(parent, entity, false);
     }
 

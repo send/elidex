@@ -93,6 +93,24 @@ impl EcsDom {
         prepared.host == host && Some(self.inclusive_descendants_version(host)) == prepared.version
     }
 
+    pub(super) fn prepared_inverse(
+        &self,
+        host: Entity,
+        root: Entity,
+        node: Entity,
+    ) -> Option<super::named::AssignmentLookup> {
+        let prepared = self.world.get::<&PreparedProjection>(root).ok()?;
+        self.stamp_is_current(host, &prepared).then(|| {
+            super::named::AssignmentLookup::Named(
+                prepared
+                    .projection
+                    .as_ref()
+                    .ok()
+                    .and_then(|p| p.slot_for(node)),
+            )
+        })
+    }
+
     pub(super) fn shared_root_projection(
         &self,
         root: Entity,
@@ -151,12 +169,16 @@ impl EcsDom {
         parent: Entity,
     ) -> bool {
         self.world.get::<&crate::PseudoElementMarker>(node).is_ok()
-            && self.node_kind(node) == Some(crate::NodeKind::Text)
+            && self.is_leaf_text(node)
+            && self.world.get::<&ProjectionDependents>(node).is_err()
+            && self.world.get::<&ProjectionDependents>(parent).is_err()
+    }
+
+    pub(super) fn is_leaf_text(&self, node: Entity) -> bool {
+        self.node_kind(node) == Some(crate::NodeKind::Text)
             && self.read_rel(node, |r| {
                 r.first_child().is_none() && r.last_child().is_none()
             })
-            && self.world.get::<&ProjectionDependents>(node).is_err()
-            && self.world.get::<&ProjectionDependents>(parent).is_err()
     }
 
     pub(in crate::dom) fn invalidate_projection_source(&mut self, source: Entity) {
@@ -270,15 +292,41 @@ impl EcsDom {
         edit: impl FnOnce(&mut hecs::World),
     ) {
         self.invalidate_fixture_input(node);
-        edit(self.topology_fixture());
+        self.apply_topology_edit(edit);
         self.invalidate_fixture_input(node);
     }
 
+    /// With no declared source even a previously prepared route can have
+    /// changed trees. Discard old proofs before a component can disappear.
+    #[cfg(test)]
+    pub(in crate::dom) fn topology_fixture<T>(
+        &mut self,
+        edit: impl FnOnce(&mut hecs::World) -> T,
+    ) -> T {
+        let roots: Vec<_> = self
+            .world
+            .query::<(Entity, &PreparedProjection)>()
+            .iter()
+            .map(|(root, _)| root)
+            .collect();
+        for root in roots {
+            self.retire_root_projection(root);
+            self.mark_projection_dirty(root);
+        }
+        let nodes: Vec<_> = self.world.iter().map(|entry| entry.entity()).collect();
+        for node in nodes {
+            self.discard_slot_routes(node);
+        }
+        self.apply_topology_edit(edit)
+    }
+
     #[cfg(any(test, feature = "fixtures"))]
-    pub(in crate::dom) fn topology_fixture(&mut self) -> &mut hecs::World {
+    fn apply_topology_edit<T>(&mut self, edit: impl FnOnce(&mut hecs::World) -> T) -> T {
         self.sibling_index = SiblingIndex::WalkOnly;
         self.advance_link_revision();
-        &mut self.world
+        let result = edit(&mut self.world);
+        self.refresh_fixture_slots();
+        result
     }
 
     #[cfg(any(test, feature = "fixtures"))]

@@ -256,6 +256,7 @@ impl EcsDom {
                 } else {
                     self.invalidate_slot_routes(root);
                     self.retire_root_projection(root);
+                    self.forget_named_slots(root);
                     let _ = self.world.remove_one::<ShadowRoot>(root);
                     self.rev_version(root);
                 }
