@@ -430,7 +430,7 @@ impl EcsDom {
         entity
     }
 
-    /// Spawn a bare `Document` node ([`NodeKind::Document`]) **without**
+    /// Spawn a detached HTML `Document` node ([`NodeKind::Document`]) **without**
     /// making it the document root.
     ///
     /// For transient / throwaway documents that must not clobber the
@@ -445,7 +445,18 @@ impl EcsDom {
     /// *document base URL* steps 1–3 → *fallback base URL* steps 1–2 (its URL
     /// is DOM §4.5's default "about:blank", its about base URL is null).
     pub fn create_document_node(&mut self) -> Entity {
+        self.create_document_with_type(crate::DocumentKind::Html, "text/html")
+    }
+
+    /// Create a detached Document with both DOM §4.5 facts supplied by its creator.
+    pub fn create_document_with_type(
+        &mut self,
+        kind: crate::DocumentKind,
+        content_type: &str,
+    ) -> Entity {
         self.spawn_with_link_revision((
+            kind,
+            crate::DocumentContentType(content_type.into()),
             TreeRelation::default(),
             NodeKind::Document,
             DocumentVisibility::default(),

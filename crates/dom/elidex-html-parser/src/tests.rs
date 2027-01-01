@@ -72,7 +72,7 @@ pub(super) fn assert_subtree_eq(a: &EcsDom, an: Entity, b: &EcsDom, bn: Entity, 
 fn progressive_charset_utf8_bytes() {
     // No DOCTYPE ⇒ strict rejects ⇒ Tier-2 tolerant fallback.
     let html = b"<html><body><p>Hello</p></body></html>";
-    let result = parse_progressive(html, None);
+    let result = parse_progressive(crate::ParseDocumentOptions::PAGE, html, None);
     assert_eq!(result.encoding, Some("UTF-8"));
     assert_eq!(result.tier, ParseTier::Recovered);
     let p = find_tag(&result.dom, result.document, "p").expect("p");
@@ -86,7 +86,7 @@ fn progressive_charset_shift_jis() {
     bytes.extend_from_slice(b"<html><body><p>");
     bytes.extend_from_slice(&[0x93, 0xFA, 0x96, 0x7B, 0x8C, 0xEA]);
     bytes.extend_from_slice(b"</p></body></html>");
-    let result = parse_progressive(&bytes, Some("Shift_JIS"));
+    let result = parse_progressive(crate::ParseDocumentOptions::PAGE, &bytes, Some("Shift_JIS"));
     assert_eq!(result.encoding, Some("Shift_JIS"));
     let p = find_tag(&result.dom, result.document, "p").expect("p");
     assert_eq!(child_text(&result.dom, p), "日本語");
@@ -95,7 +95,7 @@ fn progressive_charset_shift_jis() {
 #[test]
 fn progressive_charset_with_hint() {
     let html = b"<html><body>OK</body></html>";
-    let result = parse_progressive(html, Some("UTF-8"));
+    let result = parse_progressive(crate::ParseDocumentOptions::PAGE, html, Some("UTF-8"));
     assert_eq!(result.encoding, Some("UTF-8"));
     let body = find_tag(&result.dom, result.document, "body").expect("body");
     assert_eq!(child_text(&result.dom, body), "OK");
@@ -106,7 +106,7 @@ fn progressive_clean_tier_for_conforming_html5() {
     // Conforming HTML5 (leading DOCTYPE, explicit head/body) takes the
     // strict Tier-1 fast path.
     let html = b"<!DOCTYPE html><html><head></head><body><p>Hi</p></body></html>";
-    let result = parse_progressive(html, None);
+    let result = parse_progressive(crate::ParseDocumentOptions::PAGE, html, None);
     assert_eq!(result.tier, ParseTier::Clean);
     assert_eq!(result.encoding, Some("UTF-8"));
     assert!(result.errors.is_empty());
@@ -117,7 +117,7 @@ fn progressive_clean_tier_for_conforming_html5() {
 #[test]
 fn progressive_broken_html_falls_back_to_recovered() {
     let html = b"<div><span></div>";
-    let result = parse_progressive(html, None);
+    let result = parse_progressive(crate::ParseDocumentOptions::PAGE, html, None);
     assert_eq!(result.tier, ParseTier::Recovered);
     // html5ever recovered and still built a tree.
     assert!(!result.errors.is_empty());
@@ -129,9 +129,9 @@ fn progressive_fallback_matches_direct_tolerant() {
     // On the fallback path, parse_progressive must equal a direct
     // parse_html over the same decoded text (errors + tree).
     let bytes = b"<div><span></div>";
-    let prog = parse_progressive(bytes, None);
+    let prog = parse_progressive(crate::ParseDocumentOptions::PAGE, bytes, None);
     let decoded = detect_and_decode(bytes, None);
-    let direct = parse_html(&decoded.text);
+    let direct = parse_html(crate::ParseDocumentOptions::PAGE, &decoded.text);
     assert_eq!(prog.tier, ParseTier::Recovered);
     assert_eq!(prog.errors, direct.errors);
     assert_subtree_eq(
@@ -150,7 +150,7 @@ fn progressive_str_clean_tier_for_conforming_html5() {
     // Conforming HTML5 takes the strict Tier-1 path; encoding stays None
     // on the bare-&str entry (no charset step runs).
     let html = "<!DOCTYPE html><html><head></head><body><p>Hi</p></body></html>";
-    let result = parse_progressive_str(html);
+    let result = parse_progressive_str(crate::ParseDocumentOptions::PAGE, html);
     assert_eq!(result.tier, ParseTier::Clean);
     assert_eq!(result.encoding, None);
     assert!(result.errors.is_empty());
@@ -160,7 +160,7 @@ fn progressive_str_clean_tier_for_conforming_html5() {
 
 #[test]
 fn progressive_str_broken_html_falls_back_to_recovered() {
-    let result = parse_progressive_str("<div><span></div>");
+    let result = parse_progressive_str(crate::ParseDocumentOptions::PAGE, "<div><span></div>");
     assert_eq!(result.tier, ParseTier::Recovered);
     assert!(!result.errors.is_empty());
     assert!(find_tag(&result.dom, result.document, "html").is_some());
@@ -176,9 +176,9 @@ fn parse_progressive_wraps_str_core_and_stamps_encoding() {
     // strict-vs-tolerant tree equivalence itself is pinned by the separate
     // `strict_and_tolerant_agree_*` differential tests, not here.
     let bytes = b"<!DOCTYPE html><html><head></head><body><p>x</p></body></html>";
-    let prog = parse_progressive(bytes, None);
+    let prog = parse_progressive(crate::ParseDocumentOptions::PAGE, bytes, None);
     let decoded = detect_and_decode(bytes, None);
-    let core = parse_progressive_str(&decoded.text);
+    let core = parse_progressive_str(crate::ParseDocumentOptions::PAGE, &decoded.text);
     assert_eq!(prog.tier, core.tier);
     assert_eq!(prog.errors, core.errors);
     assert_eq!(prog.encoding, Some("UTF-8"));
@@ -191,11 +191,19 @@ fn parse_progressive_wraps_str_core_and_stamps_encoding() {
 #[test]
 fn tier_is_clean_from_strict_and_recovered_from_tolerant() {
     let valid = "<!DOCTYPE html><html><head></head><body><p>x</p></body></html>";
-    assert_eq!(parse_strict(valid).expect("valid").tier, ParseTier::Clean);
+    assert_eq!(
+        parse_strict(crate::ParseDocumentOptions::PAGE, valid)
+            .expect("valid")
+            .tier,
+        ParseTier::Clean
+    );
     // parse_html (the tolerant backend) always reports Recovered, even on
     // already-valid markup — the label names the producing tier, not
     // whether recovery rules fired.
-    assert_eq!(parse_html(valid).tier, ParseTier::Recovered);
+    assert_eq!(
+        parse_html(crate::ParseDocumentOptions::PAGE, valid).tier,
+        ParseTier::Recovered
+    );
 }
 
 // --- differential correctness: strict tree ≅ tolerant tree on valid HTML5 ---
@@ -230,10 +238,10 @@ fn strict_and_tolerant_agree_on_conforming_html5() {
         "<!DOCTYPE html>\n<html>\n<head>\n<title>T</title>\n</head>\n<body><p>x</p></body>\n</html>",
     ];
     for (i, &html) in cases.iter().enumerate() {
-        let strict =
-            parse_strict(html).unwrap_or_else(|e| panic!("case {i} should be valid HTML5: {e}"));
+        let strict = parse_strict(crate::ParseDocumentOptions::PAGE, html)
+            .unwrap_or_else(|e| panic!("case {i} should be valid HTML5: {e}"));
         assert_eq!(strict.tier, ParseTier::Clean, "case {i}");
-        let tolerant = parse_html(html);
+        let tolerant = parse_html(crate::ParseDocumentOptions::PAGE, html);
         assert_subtree_eq(
             &strict.dom,
             strict.document,
@@ -255,8 +263,8 @@ fn tolerant_preserves_inter_element_whitespace_matching_strict() {
     // innerHTML(tolerant) DOM consistency the unify program targets.
     let html =
         "<!DOCTYPE html><html><head></head><body>\n  <p>Hi</p>\n  <p>Bye</p>\n</body></html>";
-    let strict = parse_strict(html).expect("valid HTML5");
-    let tolerant = parse_html(html);
+    let strict = parse_strict(crate::ParseDocumentOptions::PAGE, html).expect("valid HTML5");
+    let tolerant = parse_html(crate::ParseDocumentOptions::PAGE, html);
     let sbody = find_tag(&strict.dom, strict.document, "body").expect("strict body");
     let tbody = find_tag(&tolerant.dom, tolerant.document, "body").expect("tolerant body");
     let s_kids = strict.dom.children_iter(sbody).count();
@@ -282,7 +290,7 @@ fn tolerant_preserves_inter_element_whitespace_matching_strict() {
 
 #[test]
 fn parse_html_encoding_is_none() {
-    let result = parse_html("<p>Hello</p>");
+    let result = parse_html(crate::ParseDocumentOptions::PAGE, "<p>Hello</p>");
     assert!(result.encoding.is_none());
 }
 
@@ -520,8 +528,14 @@ fn template_content_custom_element_derived_strict_and_tolerant() {
     // later breaks clone/upgrade for those nodes).
     let html = "<!DOCTYPE html><template><my-widget></my-widget></template>";
     for (tier, result) in [
-        ("tolerant", parse_html(html)),
-        ("strict", parse_strict(html).expect("strict parse")),
+        (
+            "tolerant",
+            parse_html(crate::ParseDocumentOptions::PAGE, html),
+        ),
+        (
+            "strict",
+            parse_strict(crate::ParseDocumentOptions::PAGE, html).expect("strict parse"),
+        ),
     ] {
         let dom = &result.dom;
         let template = find_tag(dom, result.document, "template").expect("template");
@@ -554,7 +568,10 @@ fn template_content_descendant_owner_document() {
     // `content.ownerDocument` — not null. Since C1 both are the document's
     // inert template document (HTML §4.12.3 *appropriate template contents
     // owner document*), not the document.
-    let mut result = parse_html("<template><p>x</p></template>");
+    let mut result = parse_html(
+        crate::ParseDocumentOptions::PAGE,
+        "<template><p>x</p></template>",
+    );
     let inert = result
         .dom
         .appropriate_template_contents_owner_document(result.document);
@@ -862,6 +879,7 @@ fn parse_strict_public_entry_derives_components() {
     // derive components on its own (no caller-side derive), so a direct
     // strict parse of a custom element carries CustomElementState.
     let result = parse_strict(
+        crate::ParseDocumentOptions::PAGE,
         "<!DOCTYPE html><html><head></head><body><my-widget></my-widget></body></html>",
     )
     .expect("conforming HTML5");
@@ -883,7 +901,10 @@ fn tolerant_foreign_content_not_marked_custom() {
     // <my-foo> parsed via `parse_html` must NOT receive CustomElementState
     // (custom element names are HTML-namespace-scoped, HTML §4.13.3).
     use elidex_ecs::Namespace;
-    let result = parse_html("<svg><my-foo></my-foo></svg>");
+    let result = parse_html(
+        crate::ParseDocumentOptions::PAGE,
+        "<svg><my-foo></my-foo></svg>",
+    );
     let my_foo = find_tag(&result.dom, result.document, "my-foo").expect("my-foo in svg");
     assert_eq!(
         result.dom.namespace_of(my_foo),
@@ -950,10 +971,20 @@ fn parser_tiers_preserve_text_and_comment_units() {
     let body = "<html><head></head><body><p>A😀<!--B😀--></p></body></html>";
     let valid = format!("<!DOCTYPE html>{body}");
     for (result, tier) in [
-        (parse_progressive_str(&valid), ParseTier::Clean),
-        (parse_progressive_str(body), ParseTier::Recovered),
         (
-            parse_progressive(valid.as_bytes(), Some("UTF-8")),
+            parse_progressive_str(crate::ParseDocumentOptions::PAGE, &valid),
+            ParseTier::Clean,
+        ),
+        (
+            parse_progressive_str(crate::ParseDocumentOptions::PAGE, body),
+            ParseTier::Recovered,
+        ),
+        (
+            parse_progressive(
+                crate::ParseDocumentOptions::PAGE,
+                valid.as_bytes(),
+                Some("UTF-8"),
+            ),
             ParseTier::Clean,
         ),
     ] {
