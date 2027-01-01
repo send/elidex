@@ -613,28 +613,42 @@ fn a_srcdoc_frame_in_a_srcdoc_document_takes_the_outer_page_facts() {
 }
 
 #[test]
-fn sandboxed_srcdoc_noscript_uses_data_for_document_and_fragments() {
+fn srcdoc_noscript_uses_the_frames_scripting_flag() {
     let mut parent = Parent::new("<body></body>");
-    parent.srcdoc(
-        "child",
-        "<body><noscript><b>x</b></noscript>",
-        "f.setAttribute('sandbox', 'allow-same-origin');",
-    );
-    // The test driver inspects the child directly without enabling page scripts.
-    assert_eq!(parent.read("child", r"(function() {
-        var ns = document.querySelector('noscript');
-        function parsed() {
-            return ns.firstChild.localName === 'b' && ns.innerHTML === '<b>x</b>';
+    for (id, setup, enabled) in [
+        (
+            "restricted",
+            "f.setAttribute('sandbox', 'allow-same-origin');",
+            false,
+        ),
+        (
+            "enabled",
+            "f.setAttribute('sandbox', 'allow-same-origin allow-scripts');",
+            true,
+        ),
+    ] {
+        parent.srcdoc(
+            id,
+            "<!doctype html><html><head></head><body><noscript><b>x</b></noscript></body></html>",
+            setup,
+        );
+        // A restricted frame cannot run a script to report its own tree.
+        let frame = parent.frame(id);
+        assert_eq!(
+            elidex_plugin::sandbox::scripting_enabled(frame.runtime.sandbox_flags()),
+            enabled
+        );
+        let dom = &frame.dom;
+        let html = dom.first_child_with_tag(frame.document, "html").unwrap();
+        let body = dom.first_child_with_tag(html, "body").unwrap();
+        let ns = dom.first_child_with_tag(body, "noscript").unwrap();
+        let child = dom.get_first_child(ns).unwrap();
+        assert_eq!(dom.get_next_sibling(child), None);
+        if enabled {
+            let text = dom.world().get::<&elidex_ecs::TextContent>(child).unwrap();
+            assert_eq!(text.0, "<b>x</b>");
+        } else {
+            assert_eq!(dom.first_child_with_tag(ns, "b"), Some(child));
         }
-        if (!parsed()) return 'document';
-        ns.innerHTML = ns.innerHTML;
-        if (!parsed()) return 'inner';
-        ns.firstChild.outerHTML = '<b>x</b>';
-        if (!parsed()) return 'outer';
-        ns.textContent = '';
-        ns.insertAdjacentHTML('beforeend', '<b>x</b>');
-        if (!parsed()) return 'adjacent';
-        ns.textContent = '<b>&';
-        return ns.innerHTML === '&lt;b&gt;&amp;' && ns.outerHTML === '<noscript>&lt;b&gt;&amp;</noscript>' && ns.getHTML() === ns.innerHTML;
-    })()"), "true");
+    }
 }

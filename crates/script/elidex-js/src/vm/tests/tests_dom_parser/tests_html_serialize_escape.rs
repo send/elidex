@@ -128,29 +128,38 @@ fn noscript_serialization_uses_each_parents_document() {
 
 #[test]
 fn noscript_fragment_context_selects_tokenizer() {
-    check(
-        r"
-        function verify(ns, type) {
-            function matches() {
-                return ns.firstChild.nodeType===type && ns.innerHTML==='<b>x</b>' &&
-                    (type===3 ? ns.firstChild.data==='<b>x</b>' : ns.firstChild.localName==='b');
-            }
-            ns.innerHTML='<b>x</b>';
-            if (!matches()) return false;
-            ns.innerHTML=ns.innerHTML;
-            if (!matches()) return false;
-            ns.textContent='';
-            ns.insertAdjacentHTML('beforeend','<b>x</b>');
-            if (!matches()) return false;
-            ns.textContent='';
-            ns.appendChild(document.createElement('i'));
-            ns.firstChild.outerHTML='<b>x</b>';
-            return matches();
+    for (sandboxed, target, expected_type) in [
+        (false, "document.createElement('noscript')", 3),
+        (false, "new DOMParser().parseFromString('<body><noscript></noscript>', 'text/html').querySelector('noscript')", 1),
+        (true, "document.createElement('noscript')", 1),
+    ] {
+        let (mut vm, _session, _dom) = bound_vm();
+        if sandboxed {
+            // Exercise the DOM bindings directly with the frame settings.
+            vm.host_data().unwrap().set_sandbox_flags(
+                elidex_plugin::parse_sandboxing_directive("allow-same-origin"),
+            );
         }
-        var doc=new DOMParser().parseFromString('<body><noscript></noscript>', 'text/html');
-        verify(document.createElement('noscript'),3) && verify(doc.querySelector('noscript'),1);
-    ",
-    );
+        vm.eval(&format!("globalThis.ns = {target};")).unwrap();
+        for op in [
+            "ns.innerHTML='<b>x</b>';",
+            "ns.innerHTML=ns.innerHTML;",
+            "ns.textContent=''; ns.insertAdjacentHTML('beforeend','<b>x</b>');",
+            "ns.textContent=''; ns.appendChild(document.createElement('i')); ns.firstChild.outerHTML='<b>x</b>';",
+        ] {
+            assert_true(&mut vm, &format!(
+                "{op} ns.firstChild.nodeType==={expected_type} && ns.innerHTML==='<b>x</b>' &&
+                 ({expected_type}===3 ? ns.firstChild.data==='<b>x</b>' : ns.firstChild.tagName==='B')"
+            ));
+        }
+        if sandboxed {
+            assert_true(&mut vm, "ns.textContent='<b>&';
+                ns.innerHTML==='&lt;b&gt;&amp;' &&
+                ns.outerHTML==='<noscript>&lt;b&gt;&amp;</noscript>' &&
+                ns.getHTML()===ns.innerHTML");
+        }
+        vm.unbind();
+    }
 }
 
 #[test]
