@@ -338,11 +338,10 @@ pub(super) fn url(
 }
 
 // `FormData`'s entry list (`form_data_states`) carries
-// Blob `ObjectId`s for `FormDataValue::Blob` entries;
-// mark each one so the Blobs survive as long as the
+// the `ObjectId`s of its `FormDataValue::File` entries;
+// mark each one so the files survive as long as the
 // FormData itself is reachable.  String entries hold
-// only pool-permanent `StringId`s.  Filenames are
-// `StringId`s too (no marking required).
+// only pool-permanent `StringId`s.
 pub(super) fn form_data(
     obj_idx: u32,
     form_data_states: &HashMap<ObjectId, Vec<crate::vm::host::form_data::FormDataEntry>>,
@@ -351,8 +350,8 @@ pub(super) fn form_data(
 ) {
     if let Some(entries) = form_data_states.get(&ObjectId(obj_idx)) {
         for entry in entries {
-            if let crate::vm::host::form_data::FormDataValue::Blob(blob_id) = entry.value {
-                mark_object(blob_id, obj_marks, work);
+            if let crate::vm::host::form_data::FormDataValue::File(file_id) = entry.value {
+                mark_object(file_id, obj_marks, work);
             }
         }
     }
