@@ -65,6 +65,17 @@ fn rendered(p: &mut PipelineResult, passes: usize) -> Vec<RecordedMutation> {
     p.dom.take_recorded_mutations()
 }
 
+/// The writer as far as the platform tells it. A test build has no debug information, and
+/// without it a backtrace on Windows gives a private function the name of a public one
+/// beside it. So there the kinds of the writes are compared, without their writers.
+fn comparable(writer: &str) -> &str {
+    if cfg!(windows) {
+        ""
+    } else {
+        writer
+    }
+}
+
 #[test]
 fn recorded_writes_equal_the_list() {
     let _off = check_off();
@@ -110,10 +121,16 @@ fn recorded_writes_equal_the_list() {
 
     let recorded: BTreeSet<(&str, &str, &str)> = scenes
         .iter()
-        .flat_map(|(scene, records)| records.iter().map(|r| (*scene, r.kind, r.writer.as_str())))
+        .flat_map(|(scene, records)| {
+            records
+                .iter()
+                .map(|r| (*scene, r.kind, comparable(&r.writer)))
+        })
         .collect();
-    let listed: BTreeSet<(&str, &str, &str)> =
-        WRITES.iter().map(|w| (w.scene, w.kind, w.writer)).collect();
+    let listed: BTreeSet<(&str, &str, &str)> = WRITES
+        .iter()
+        .map(|w| (w.scene, w.kind, comparable(w.writer)))
+        .collect();
     assert_eq!(recorded, listed);
     assert!(WRITES.iter().all(|w| !w.disposition.is_empty()));
 }
