@@ -90,6 +90,9 @@ impl SwClientBroadcast {
     }
 }
 
+#[cfg(test)]
+type CaptureNetwork = Box<dyn FnOnce(elidex_net::broker::NetworkHandle) + Send>;
+
 #[allow(dead_code)]
 pub struct SwCoordinator {
     /// Worker replies can arrive after the last content or display update.
@@ -99,6 +102,8 @@ pub struct SwCoordinator {
     // Saving the same scope twice still leaves one row (INSERT OR REPLACE).
     #[cfg(test)]
     registration_saves: usize,
+    #[cfg(test)]
+    pub(super) capture_network: Option<CaptureNetwork>,
     handles: HashMap<String, SwHandle>,
     update_checker: UpdateChecker,
     sync_manager: SyncManager,
@@ -119,6 +124,8 @@ impl SwCoordinator {
             persistence: None,
             #[cfg(test)]
             registration_saves: 0,
+            #[cfg(test)]
+            capture_network: None,
             handles: HashMap::new(),
             update_checker: UpdateChecker::new(),
             sync_manager: SyncManager::new(),
@@ -145,6 +152,8 @@ impl SwCoordinator {
             client_states: HashMap::new(),
             #[cfg(test)]
             registration_saves: 0,
+            #[cfg(test)]
+            capture_network: None,
             handles: HashMap::new(),
             update_checker: UpdateChecker::new(),
             sync_manager: SyncManager::new(),
@@ -236,6 +245,10 @@ impl SwCoordinator {
 
         // Spawn SW thread.
         let nh = create_network_handle();
+        #[cfg(test)]
+        if let Some(capture) = self.capture_network.take() {
+            return capture(nh);
+        }
         let (browser_ch, sw_ch) = elidex_plugin::channel_pair();
         let sw_ch = match &self.wake {
             Some(wake) => sw_ch.with_send_wake(wake.clone()),

@@ -128,6 +128,11 @@ impl Ledger {
 }
 
 impl Budget {
+    #[cfg(test)]
+    pub(crate) fn small() -> Self {
+        Self::new(1, 1024)
+    }
+
     fn new(requests: usize, bytes: u64) -> Self {
         Self {
             limit: Usage {
@@ -268,6 +273,12 @@ impl Drop for Body<'_> {
 
 #[cfg(test)]
 impl Budget {
+    pub(crate) fn client_usage(&self, id: u64) -> (usize, u64, u64) {
+        let ledger = self.ledger.lock().unwrap();
+        let usage = ledger.clients.get(&id).copied().unwrap_or_default();
+        (usage.requests, usage.bytes, usage.metadata)
+    }
+
     pub(crate) fn usage(&self) -> (usize, u64) {
         let ledger = self.ledger.lock().unwrap();
         (ledger.total.requests, ledger.total.bytes)

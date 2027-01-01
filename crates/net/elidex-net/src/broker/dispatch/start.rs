@@ -2,6 +2,7 @@
 
 use super::{FetchEvent, NetClient, NetworkProcessState, Operation, Pending};
 use crate::broker::cancel::{CancelMapEntryGuard, Reply, Running};
+use crate::runtime::starts::{Class, Permit};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -17,13 +18,35 @@ impl NetworkProcessState {
         }
     }
 
+    pub(super) fn withdraw_ineligible(&mut self) {
+        let available = self.active_workers < self.broker_limit;
+        self.starts.retain(|key| {
+            (available || key.class == Class::Navigation) && self.waiting.eligible(key)
+        });
+    }
+
     pub(super) fn start_waiting_fetches(&mut self, client: &Arc<NetClient>) {
-        self.expire_waiting(Instant::now());
-        while self.active_workers < self.broker_limit {
-            let Some(mut item) = self.waiting.pop() else {
+        self.start_waiting_with(client, Instant::now);
+    }
+
+    pub(super) fn start_waiting_with(
+        &mut self,
+        client: &Arc<NetClient>,
+        mut now: impl FnMut() -> Instant,
+    ) {
+        self.expire_waiting(now());
+        let mut blocked = std::collections::HashSet::new();
+        while self.starts_left != 0 {
+            let Some((mut item, permit)) = self.waiting.scan(
+                &mut self.starts,
+                self.active_workers < self.broker_limit,
+                &mut blocked,
+            ) else {
                 break;
             };
-            let at = Instant::now();
+            self.starts_left -= 1;
+            self.withdraw_ineligible();
+            let at = now();
             if item.deadline.is_some_and(|deadline| at >= deadline)
                 || item
                     .image
@@ -50,12 +73,15 @@ impl NetworkProcessState {
                 );
                 continue;
             };
-            let registered = self.clients.get_mut(&item.client).expect("live client");
-            registered.started += 1;
-            if registered.started == self.max_concurrent_fetches {
-                self.waiting.pause(item.client);
+            if permit.class() == Class::Ordinary {
+                let registered = self.clients.get_mut(&item.client).expect("live client");
+                registered.started += 1;
+                if registered.started == self.max_concurrent_fetches {
+                    self.waiting.pause(item.client);
+                }
+                self.active_workers += 1;
+                self.withdraw_ineligible();
             }
-            self.active_workers += 1;
             self.parents += 1;
             let _ = super::super::outbox::flush(batch);
             self.cancel_tokens
@@ -68,7 +94,7 @@ impl NetworkProcessState {
                         blocking: item.blocking.take(),
                     },
                 );
-            self.spawn_fetch_worker(item, at, cancel, Arc::clone(client));
+            self.spawn_fetch_worker(item, at, cancel, Arc::clone(client), permit);
         }
     }
 
@@ -78,6 +104,7 @@ impl NetworkProcessState {
         at: Instant,
         cancel: crate::CancelHandle,
         client: Arc<NetClient>,
+        permit: Permit,
     ) {
         let Pending {
             client: cid,
@@ -104,6 +131,7 @@ impl NetworkProcessState {
             body: Some(body),
             slot: Some(Arc::new(crate::runtime::Reservation {
                 count: Some(count),
+                permit: Some(permit),
                 released: self.released_tx.clone(),
                 #[cfg(test)]
                 probe: self.probe.clone(),
