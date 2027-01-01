@@ -586,7 +586,7 @@ impl VmInner {
             byte_length,
             element_kind,
             ..
-        } = self.live_object(id)?.kind
+        } = self.find_live_object(id)?.kind
         else {
             return None;
         };

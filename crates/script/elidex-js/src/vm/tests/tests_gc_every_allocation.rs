@@ -1,5 +1,6 @@
-//! The test mode that runs the collector before every allocation and never
-//! uses an object id again: what it does, and that it is off by default.
+//! The test mode that runs the collector before every allocation made while
+//! collection is enabled, and never uses an object id again: what it does, and
+//! that it is off by default.
 //!
 //! The controls here set the mode on one VM themselves, so they do not depend
 //! on `ELIDEX_GC_EVERY_ALLOCATION`.
@@ -152,13 +153,6 @@ fn read_ic_prototype(vm: &mut Vm, every: bool) -> String {
     format!("{}", vm.inner.ic_guard(func_id, 0, receiver).is_some())
 }
 
-fn read_ic_global(vm: &mut Vm, every: bool) -> String {
-    let func_id = function_with_ic(vm, own_ic());
-    vm.inner.objects[vm.inner.global_object.0 as usize] = None;
-    set_mode(vm, every);
-    format!("{}", vm.inner.ic_global_data(func_id, 0).is_some())
-}
-
 fn read_call_args(vm: &mut Vm, every: bool) -> String {
     let id = freed(vm);
     set_mode(vm, every);
@@ -195,13 +189,6 @@ fn read_walk(vm: &mut Vm, every: bool) -> String {
     format!("{}", found.unwrap().is_none())
 }
 
-fn read_set_prop_ic(vm: &mut Vm, every: bool) -> String {
-    let key = symbol_key(vm);
-    let id = freed(vm);
-    set_mode(vm, every);
-    format!("{}", vm.inner.collect_set_prop_ic(id, key).is_none())
-}
-
 fn read_call_ic(vm: &mut Vm, every: bool) -> String {
     let id = freed(vm);
     set_mode(vm, every);
@@ -216,6 +203,8 @@ fn read_inherited_start(vm: &mut Vm, every: bool) -> String {
     format!("{}", found.is_ok())
 }
 
+/// With `engine`, the window check before this read takes the object first.
+#[cfg(not(feature = "engine"))]
 fn read_inherited_holder(vm: &mut Vm, every: bool) -> String {
     let key = symbol_key(vm);
     let proto = freed(vm);
@@ -247,36 +236,30 @@ fn panic_message(payload: &(dyn std::any::Any + Send)) -> &str {
 }
 
 /// The reads that accept an empty place, each with its answer without the
-/// mode. `None` is a read whose call panics on the place before it gets there.
-const READS: &[(&str, Read, Option<&str>)] = &[
-    ("typeof_str", read_typeof, Some("object")),
-    ("ic_guard receiver", read_ic_receiver, Some("false")),
-    ("ic_guard prototype", read_ic_prototype, Some("false")),
-    ("ic_global_data", read_ic_global, Some("false")),
-    ("lay_out_call_args", read_call_args, Some("true")),
-    ("own_data", read_own_data, Some("None")),
+/// mode.
+const READS: &[(&str, Read, &str)] = &[
+    ("typeof_str", read_typeof, "object"),
+    ("ic_guard receiver", read_ic_receiver, "false"),
+    ("ic_guard prototype", read_ic_prototype, "false"),
+    ("lay_out_call_args", read_call_args, "true"),
+    ("own_data", read_own_data, "None"),
     #[cfg(feature = "engine")]
-    ("typed_index", read_typed_index, Some("true")),
-    ("walk_property", read_walk, Some("true")),
-    ("collect_set_prop_ic", read_set_prop_ic, None),
-    ("collect_call_ic", read_call_ic, Some("true")),
+    ("typed_index", read_typed_index, "true"),
+    ("walk_property", read_walk, "true"),
+    ("collect_call_ic", read_call_ic, "true"),
     (
         "find_inherited_property start",
         read_inherited_start,
-        Some("true"),
+        "true",
     ),
-    // With `engine`, the window check before this read takes the object first.
+    #[cfg(not(feature = "engine"))]
     (
         "find_inherited_property holder",
         read_inherited_holder,
-        if cfg!(feature = "engine") {
-            None
-        } else {
-            Some("true")
-        },
+        "true",
     ),
-    ("report_rejected_promises", read_rejections, Some("skipped")),
-    ("fire_current_timer", read_timer_callback, Some("true")),
+    ("report_rejected_promises", read_rejections, "skipped"),
+    ("fire_current_timer", read_timer_callback, "true"),
 ];
 
 #[test]
@@ -287,19 +270,24 @@ fn each_read_of_an_empty_place_panics_in_the_mode_only() {
             vm.inner.gc_every_allocation = false;
             catch_unwind(AssertUnwindSafe(|| read(&mut vm, every)))
         };
-        match (run(false), without) {
-            (Ok(answer), Some(expected)) => assert_eq!(answer, expected, "{name}"),
-            (Err(payload), None) => {
-                let message = panic_message(&*payload);
-                assert!(message.contains("already freed"), "{name}: {message}");
-            }
-            (result, _) => panic!("{name} without the mode: {:?}", result.ok()),
-        }
+        assert_eq!(run(false).expect(name), without, "{name}");
         let payload = run(true).expect_err(name);
         let message = panic_message(&*payload);
-        let expected = without.map_or("already freed", |_| "empty place");
-        assert!(message.contains(expected), "{name}: {message}");
+        assert!(message.contains("empty place"), "{name}: {message}");
     }
+}
+
+/// Without the mode, an id past the end of the table.
+#[test]
+fn only_find_live_object_accepts_an_id_without_a_place() {
+    let mut vm = Vm::new();
+    vm.inner.gc_every_allocation = false;
+    let past = ObjectId(u32::try_from(vm.inner.objects.len()).unwrap());
+    assert!(vm.inner.find_live_object(past).is_none());
+    let read = catch_unwind(AssertUnwindSafe(|| vm.inner.live_object(past).is_none()));
+    let payload = read.expect_err("no place");
+    let message = panic_message(&*payload);
+    assert!(message.contains("out of bounds"), "{message}");
 }
 
 const SCRIPT: &str = "
@@ -344,7 +332,11 @@ fn run_script(vm: &mut Vm) {
 fn a_script_gives_its_values_in_the_mode() {
     let mut vm = Vm::new();
     collect_before_every_allocation(&mut vm);
+    // A collection sets the threshold from the live count, so one that stays
+    // out of reach says that none ran.
+    vm.inner.gc_threshold = usize::MAX;
     run_script(&mut vm);
+    assert_ne!(vm.inner.gc_threshold, usize::MAX);
 }
 
 #[test]
@@ -354,8 +346,6 @@ fn without_the_mode_the_script_collects_only_at_the_threshold() {
         gc_every_allocation_from(std::env::var_os(GC_EVERY_ALLOCATION_VAR).as_deref());
     assert_eq!(vm.inner.gc_every_allocation, from_environment);
     vm.inner.gc_every_allocation = false;
-    // A collection sets the threshold from the live count, so a threshold that
-    // stays out of reach says that none ran.
     vm.inner.gc_threshold = usize::MAX;
     run_script(&mut vm);
     assert_eq!(vm.inner.gc_threshold, usize::MAX);

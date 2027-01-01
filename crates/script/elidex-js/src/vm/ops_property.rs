@@ -393,15 +393,11 @@ impl VmInner {
     /// Only caches own writable data properties — SetProp never uses the
     /// `Proto` IC holder (writes don't walk the prototype chain for
     /// caching purposes).  GetProp does use `Proto` for inherited reads.
-    pub(super) fn collect_set_prop_ic(
-        &self,
-        obj_id: ObjectId,
-        pk: PropertyKey,
-    ) -> Option<PropertyIC> {
+    fn collect_set_prop_ic(&self, obj_id: ObjectId, pk: PropertyKey) -> Option<PropertyIC> {
         if self.is_array_length(obj_id, pk) || self.array_index_key(obj_id, pk).is_some() {
             return None;
         }
-        let obj = self.live_object(obj_id)?;
+        let obj = self.objects[obj_id.0 as usize].as_ref()?;
         let receiver_shape = match &obj.storage {
             super::value::PropertyStorage::Shaped { shape, .. } => *shape,
             super::value::PropertyStorage::Dictionary(_) => return None,

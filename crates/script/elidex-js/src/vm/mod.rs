@@ -365,9 +365,10 @@ pub(crate) struct VmInner {
     /// so it adds no production field.
     #[cfg(test)]
     pub(crate) force_gc_before_next_alloc: bool,
-    /// Test mode: collect before every object allocation, never use an object
-    /// id again, and panic where the object table has no object at an id that
-    /// was expected to have one. Tests should give the same result whenever
+    /// Test mode: collect before every object allocation made while
+    /// `gc_enabled` is set, never use an object id again, whatever
+    /// `gc_enabled` says, and panic where the object table has no object at an
+    /// id that was expected to have one. Tests should give the same result whenever
     /// the collector runs.
     #[cfg(test)]
     pub(crate) gc_every_allocation: bool,

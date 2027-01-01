@@ -292,8 +292,9 @@ pub(crate) fn forged_frame(
     }
 }
 
-/// Put `vm` in the test mode that collects before every object allocation and
-/// never uses an object id again, whatever the environment says.
+/// Put `vm` in the test mode `gc_every_allocation`, whatever the environment
+/// says: it collects before every object allocation made while collection is
+/// enabled, and never uses an object id again.
 pub(crate) fn collect_before_every_allocation(vm: &mut Vm) {
     vm.inner.gc_every_allocation = true;
 }

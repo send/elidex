@@ -525,7 +525,7 @@ impl VmInner {
         // Sanity: if the callback object was GC'd (shouldn't happen —
         // `current_timer` keeps it marked), bail quietly.
         let still_callable = self
-            .live_object(callback)
+            .find_live_object(callback)
             .is_some_and(|o| o.kind.is_callable());
         if !still_callable {
             return Ok(());

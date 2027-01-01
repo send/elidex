@@ -304,13 +304,32 @@ impl VmInner {
 
     /// The object at `id`, or `None` if its place in the object table is
     /// empty, for a caller that has an answer for an empty place. Such a read
-    /// goes through here; [`Self::get_object`] is for one that has none.
+    /// goes through here or through [`Self::find_live_object`];
+    /// [`Self::get_object`] is for one that has none.
     ///
     /// # Panics
-    /// In the test mode `gc_every_allocation`, if the place is empty.
+    /// If the table has no place for `id`. In the test mode
+    /// `gc_every_allocation`, also if the place is empty.
     #[inline]
     #[cfg_attr(test, track_caller)]
     pub(crate) fn live_object(&self, id: ObjectId) -> Option<&Object> {
+        live_place(
+            self.objects[id.0 as usize].as_ref(),
+            #[cfg(test)]
+            self.gc_every_allocation,
+            #[cfg(test)]
+            id,
+        )
+    }
+
+    /// [`Self::live_object`] for a caller that has an answer also for an id
+    /// that the table has no place for.
+    ///
+    /// # Panics
+    /// In the test mode `gc_every_allocation`, if it gives `None`.
+    #[inline]
+    #[cfg_attr(test, track_caller)]
+    pub(crate) fn find_live_object(&self, id: ObjectId) -> Option<&Object> {
         live_place(
             self.objects.get(id.0 as usize).and_then(Option::as_ref),
             #[cfg(test)]

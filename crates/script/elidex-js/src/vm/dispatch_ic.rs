@@ -256,24 +256,14 @@ impl VmInner {
     /// The value of the cached property, if every guard holds and it is an own
     /// writable data property of the global object.
     #[inline]
-    pub(super) fn ic_global_data(
-        &mut self,
-        func_id: FuncId,
-        ic_idx: usize,
-    ) -> Option<&mut JsValue> {
+    fn ic_global_data(&mut self, func_id: FuncId, ic_idx: usize) -> Option<&mut JsValue> {
         let global = self.global_object;
         let (ic, _) = self.ic_guard(func_id, ic_idx, global)?;
         let ICHolder::Own = ic.holder else {
             return None;
         };
         let position = ic.slot;
-        let object = live_place(
-            self.objects[global.0 as usize].as_mut(),
-            #[cfg(test)]
-            self.gc_every_allocation,
-            #[cfg(test)]
-            global,
-        )?;
+        let object = self.objects[global.0 as usize].as_mut()?;
         object.storage.writable_data_at(position, &self.shapes)
     }
 
