@@ -143,5 +143,10 @@ fn request_navigation(
 }
 
 fn encode(entries: &[FormDataEntry]) -> String {
+    #[cfg(test)]
+    tests::ENCODINGS.set(tests::ENCODINGS.get() + 1);
     elidex_form::encode_form_urlencoded(entries)
 }
+
+#[cfg(test)]
+mod tests;
