@@ -68,3 +68,34 @@ impl NetworkHandle {
         })
     }
 }
+
+impl NetworkHandle {
+    /// Hold the metadata limit on three siblings without allocating their payloads.
+    #[must_use]
+    pub fn test_fill_sibling_metadata(&self) -> impl Sized {
+        static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let serial = SERIAL
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let work = self.scope.registry().client_work(self.client_id).unwrap();
+        let held = [(); 3].map(|()| {
+            let child = self.create_sibling_handle();
+            let tree = child
+                .scope
+                .registry()
+                .client_work(child.client_id)
+                .unwrap()
+                .tree;
+            assert_eq!(tree, work.tree);
+            let charge = crate::runtime::budget::PROCESS.fill_metadata(child.client_id, tree);
+            (charge, child)
+        });
+        (held, serial)
+    }
+
+    /// Current request count, body and metadata bytes.
+    #[must_use]
+    pub fn test_request_usage(&self) -> (usize, u64, u64) {
+        crate::runtime::budget::PROCESS.client_usage(self.client_id)
+    }
+}

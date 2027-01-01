@@ -525,3 +525,28 @@ fn retirement_after_the_ordered_head_is_destroyed_discards_the_buffered_answer()
         check_waiting(vm, 0);
     });
 }
+
+#[test]
+fn local_tree_pressure_delivers_script_errors_and_releases_results() {
+    let broker = elidex_net::broker::spawn_network_process(elidex_net::NetClient::default());
+    let (_root, main) = broker.create_root();
+    let handle = Rc::new(main);
+    with_page(|vm| {
+        vm.install_network_handle(handle.clone());
+        let source = TWO.replace("https://example.test/", "data:text/javascript,//");
+        let full = handle.test_fill_sibling_metadata();
+        vm.eval(&source).unwrap();
+        check_waiting(vm, 2);
+        drop(full);
+        vm.tick_network();
+        check_waiting(vm, 0);
+        assert_eq!(eval_str_on(vm, "log"), "a!b!");
+        vm.eval(&source).unwrap();
+        check_waiting(vm, 2);
+        assert_eq!(handle.test_request_usage(), (0, 0, 0));
+        vm.tick_network();
+        check_waiting(vm, 0);
+        assert_eq!(eval_str_on(vm, "log"), "AB");
+    });
+    broker.shutdown();
+}

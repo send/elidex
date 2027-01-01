@@ -401,3 +401,26 @@ fn fetch_redirect_steps_worker_status() {
     .is_err());
     assert_eq!(handle.drain_recorded_requests().len(), 1);
 }
+
+#[test]
+fn local_tree_pressure_precedes_worker_source_decode() {
+    let broker = elidex_net::broker::spawn_network_process(elidex_net::NetClient::default());
+    let (_root, main) = broker.create_root();
+    let handle = main.create_sibling_handle();
+    let url = url::Url::parse("data:text/javascript,42").unwrap();
+    let outside = SecurityOrigin::from_url(&url::Url::parse("https://outside.test/").unwrap());
+    let load = || {
+        obtain_worker_source(
+            &url,
+            &outside,
+            elidex_net::CredentialsMode::SameOrigin,
+            Some(&handle),
+        )
+    };
+    let full = main.test_fill_sibling_metadata();
+    assert!(load().is_err());
+    drop(full);
+    assert_eq!(load().unwrap().0, "42");
+    assert_eq!(handle.test_request_usage(), (0, 0, 0));
+    broker.shutdown();
+}

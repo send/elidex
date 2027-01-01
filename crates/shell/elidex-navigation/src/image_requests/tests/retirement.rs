@@ -170,3 +170,26 @@ fn ending_many_documents_releases_all_queued_inputs() {
     drop(permits);
     process.shutdown();
 }
+
+#[test]
+fn local_tree_pressure_prevents_cpu_submission() {
+    let process = elidex_net::broker::spawn_network_process(elidex_net::NetClient::new());
+    let (_root, main) = process.create_root();
+    let mut driver = Driver::new(main.retirement());
+    driver.manual = true;
+    let full = main.test_fill_sibling_metadata();
+    let url = Url::parse("data:image/png,invalid").unwrap();
+    driver.submit(&main, 0, url.clone());
+    assert!(driver.tasks.is_empty());
+    assert_eq!(driver.failures.len(), 1);
+    drop(full);
+    driver.submit(&main, 1, url.clone());
+    assert_eq!(driver.tasks.len(), 1);
+    assert_eq!(
+        main.test_request_usage(),
+        (1, 0, url.as_str().len() as u64 + 3)
+    );
+    drop(driver);
+    assert_eq!(main.test_request_usage(), (0, 0, 0));
+    process.shutdown();
+}

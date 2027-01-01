@@ -275,7 +275,25 @@ impl Drop for Body<'_> {
     }
 }
 
-#[cfg(test)]
+#[cfg(feature = "test-hooks")]
+impl Budget {
+    pub(crate) fn fill_metadata(&self, client: u64, tree: u64) -> (Count<'_>, Body<'_>) {
+        self.reserve(
+            client,
+            tree,
+            Usage {
+                requests: 1,
+                metadata: self.limit.metadata,
+                bytes: 0,
+            },
+            false,
+            false,
+        )
+        .expect("empty sibling")
+    }
+}
+
+#[cfg(any(test, feature = "test-hooks"))]
 impl Budget {
     pub(crate) fn client_usage(&self, id: u64) -> (usize, u64, u64) {
         let ledger = self.ledger.lock().unwrap();
@@ -283,6 +301,7 @@ impl Budget {
         (usage.requests, usage.bytes, usage.metadata)
     }
 
+    #[cfg(test)]
     pub(crate) fn usage(&self) -> (usize, u64) {
         let ledger = self.ledger.lock().unwrap();
         (ledger.total.requests, ledger.total.bytes)
