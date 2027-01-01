@@ -23,6 +23,7 @@ mod host_effects;
 mod identity_map;
 mod mutation;
 mod navigation;
+mod outbound;
 mod outcome;
 pub mod scripting;
 mod session;
@@ -72,6 +73,10 @@ pub use navigation::{
     location_navigation_type, resolve_window_open, window_open_disposition, HistoryAction,
     HistoryStepEvents, NamedFrameNavigation, NavigationRequest, NavigationType, OpenTabRequest,
     SerializedState, WindowOpenDisposition, WindowOpenIntent,
+};
+pub use outbound::{
+    append_request, has_outbound_requests, take_script_request, take_window_opens, OutboundRequest,
+    OutboundRequests,
 };
 pub use outcome::ScriptFailure;
 pub use scripting::{scripting_disabled_for_platform_object, ScriptingContext};

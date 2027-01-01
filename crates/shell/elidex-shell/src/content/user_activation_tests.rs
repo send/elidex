@@ -1,22 +1,27 @@
 //! User activation over the Windows of a tree (HTML §6.4): who writes it, and who
 //! consumes it.
 
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use elidex_navigation::DrainCoordinator;
+use elidex_net::broker::NetworkHandle;
 use elidex_plugin::{parse_sandboxing_directive, LayoutBox};
-use elidex_script_session::{HostDriver, NavigationType};
+use elidex_script_session::{take_script_request, HostDriver, NavigationType};
 
+use super::document_network_tests::text_response;
 use super::event_handlers::{handle_click, handle_key};
 use super::focus::set_focus;
 use super::iframe::{self, BrowserToIframe, IframeHandle, IframeToBrowser};
 use super::link_nav::link_source_has_activation;
 use super::test_support::{
     base, build_test_content_state_with_url, capture_routes, entity, eval, event_log,
-    log_listener_js, serve_page, synth_loaded, Browser,
+    log_listener_js, send, serve_page, synth_loaded, Browser,
 };
 use super::ContentState;
-use crate::ipc::{ContentToBrowser, LocalChannel, ModifierState, MouseClickEvent};
+use crate::ipc::{
+    BrowserToContent, ContentToBrowser, LocalChannel, ModifierState, MouseClickEvent,
+};
 use crate::PipelineResult;
 
 /// The document of a frame: a button over the whole default frame box.
@@ -180,10 +185,9 @@ fn a_frames_listener_reads_the_activation_of_its_click() {
             button_page!()
         ));
         click(&mut state, "f");
-        let navigation = frame(&mut state, "f")
-            .runtime
-            .take_pending_navigation()
-            .unwrap_or_else(|| panic!("{event_type}: a navigation is queued"));
+        let child = frame(&mut state, "f");
+        let navigation = take_script_request(&mut child.dom, child.document)
+            .unwrap_or_else(|| panic!("{event_type}: a navigation is requested"));
         assert_eq!(navigation.url, "https://example.com/x", "{event_type}");
         assert_eq!(navigation.nav_type, NavigationType::Push, "{event_type}");
     }
@@ -329,6 +333,51 @@ fn a_link_to_the_top_needs_the_activation_that_an_open_consumes() {
             "{listener}"
         );
         assert_eq!(state.pipeline.url.as_ref(), Some(&landed), "{listener}");
+    }
+}
+
+/// A script navigation before the end of the load pushes an entry only with the user
+/// activation of its window (HTML §7.2.4 *Location-object navigate* step 3). An open of a
+/// tab before it consumes the activation of the click, so the navigation replaces.
+#[test]
+fn a_location_after_an_open_in_a_click_during_load_replaces() {
+    let [page, script, y] = ["/page", "/wait.js", "/y"].map(|path| base().join(path).unwrap());
+    let html = "<!DOCTYPE html><body><div id=d style='width:100px;height:50px'></div>\
+                <script async src='/wait.js'></script>";
+    for (listener, tab, added) in [
+        ("location.assign('/y')", None, 1),
+        (
+            "window.open('/x'); location.assign('/y')",
+            Some("https://example.com/x"),
+            0,
+        ),
+    ] {
+        let (mut state, browser) = setup("");
+        state.pipeline.network_handle = Rc::new(NetworkHandle::mock_with_responses(vec![
+            (page.clone(), Ok(text_response(&page, html))),
+            (script.clone(), Ok(text_response(&script, ""))),
+            (y.clone(), Ok(text_response(&y, "<!DOCTYPE html><body>"))),
+        ]));
+        send(&mut state, BrowserToContent::Navigate(page.clone()));
+        // The answer of the async script does not arrive, so the load does not end.
+        let doc = &state.pipeline;
+        assert_eq!(doc.network_handle.drain_events().len(), 1);
+        assert!(!doc.dom.is_completely_loaded(doc.document));
+        let length = state.nav_controller.len();
+        eval(
+            &mut state.pipeline,
+            &format!(
+                "document.getElementById('d').addEventListener('click', () => {{ {listener} }})"
+            ),
+        );
+        click(&mut state, "d");
+        assert_eq!(
+            opened_tabs(&browser),
+            tab.into_iter().collect::<Vec<_>>(),
+            "{listener}"
+        );
+        assert_eq!(state.pipeline.url.as_ref(), Some(&y), "{listener}");
+        assert_eq!(state.nav_controller.len(), length + added, "{listener}");
     }
 }
 

@@ -22,7 +22,9 @@ use elidex_script_session::HostDriver;
 use elidex_navigation::DrainCoordinator;
 
 use super::navigation::{handle_navigate, HistoryCursorOp};
-use super::test_support::{base, build_test_content_state_with_url, drain_browser, url};
+use super::test_support::{
+    base, build_test_content_state_with_url, drain_browser, eval_request, url,
+};
 use super::ContentState;
 use crate::ipc::{BrowserToContent, ContentToBrowser, LocalChannel};
 
@@ -326,7 +328,7 @@ fn reload_of_fragment_url_rebuilds_without_history_growth() {
     state.nav_controller.push(url("https://example.com/a#x")); // seed the entry (len 1)
 
     // JS `location.reload()` enqueues a Reload navigation to the current URL.
-    let _ = state.pipeline.runtime.vm().eval("location.reload();");
+    eval_request(&mut state.pipeline, "location.reload();");
     drain_browser(&browser);
 
     assert!(DrainCoordinator::drain_synchronous_phase(&mut state).own_context_action);

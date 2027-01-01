@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use elidex_css::media::ColorScheme;
 use elidex_plugin::Size;
-use elidex_script_session::HostDriver;
+use elidex_script_session::take_window_opens;
 
 use super::iframe::{self, BrowserToIframe, IframeHandle, IframeToBrowser, OutOfProcessIframe};
 use super::test_support::{
@@ -163,7 +163,8 @@ fn a_document_that_a_script_opens_in_a_changed_frame_is_built_at_its_new_box() {
             &mut state.pipeline,
             &format!("{change}; window.open('{target}', 'g')"),
         );
-        let opens = state.pipeline.runtime.take_pending_window_opens();
+        let opens = take_window_opens(&mut state.pipeline.dom, state.pipeline.document);
+        assert_eq!(opens.len(), 1);
         super::navigation::route_window_opens(&mut state, opens);
         state.update_documents();
         assert_eq!(read(&mut state, ["first", "innerWidth"]), [500., 500.]);
