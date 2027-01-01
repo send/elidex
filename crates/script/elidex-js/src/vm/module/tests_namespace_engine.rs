@@ -45,6 +45,41 @@ fn a_record_of_a_namespace_has_its_names() {
     );
 }
 
+/// A TypedArray ends the search for a numeric name (§10.4.5.3, §10.4.5.5)
+/// before the exports of a namespace that is its prototype.
+#[test]
+fn a_typed_array_hides_the_numeric_names_of_a_namespace() {
+    check(
+        "import * as ns from 'd'; \
+         const ta = Object.setPrototypeOf(new Uint8Array([3]), ns); \
+         const empty = Object.create(Object.setPrototypeOf(new Uint8Array(0), ns)); \
+         const all = [ta, Object.create(ta)]; \
+         const names = ['0', '5', '1.5', '-0', 'NaN', 'Infinity', 'x'];",
+        "",
+        &[(
+            "d",
+            "const v = 7; export { v as '0', v as '5', v as '1.5', v as '-0', \
+             v as 'NaN', v as 'Infinity', v as x }",
+        )],
+        &[
+            ("names.map(n => ns[n]).join()", "7,7,7,7,7,7,7"),
+            (
+                "all.map(o => names.map(n => n in o).join()).join(';')",
+                "true,false,false,false,false,false,true;\
+                 true,false,false,false,false,false,true",
+            ),
+            (
+                "all.map(o => names.map(n => o[n]).join()).join(';')",
+                "3,,,,,,7;3,,,,,,7",
+            ),
+            (
+                "[0 in empty, '1.5' in empty, empty['1.5'], empty[0]].map(String).join()",
+                "false,false,undefined,undefined",
+            ),
+        ],
+    );
+}
+
 /// N37. A named property of a collection is not visible where its prototype
 /// is a namespace with that name (Web IDL §3.9.7).
 #[test]
