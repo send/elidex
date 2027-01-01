@@ -144,12 +144,15 @@ impl<'a> ExpandedNameRef<'a> {
     #[must_use]
     #[inline]
     pub fn matches_element_sibling(self, dom: &EcsDom, sibling: Entity) -> bool {
-        dom.world.get::<&crate::TagType>(sibling).is_ok_and(|tag| {
+        let Ok(node) = dom.world.entity(sibling) else {
+            return false;
+        };
+        node.get::<&crate::TagType>().is_some_and(|tag| {
             self.local.as_scalar() == Some(tag.0.as_str())
                 && match self.namespace {
-                    NamespaceRef::Known(ns) => ns == dom.namespace_of(sibling),
+                    NamespaceRef::Known(ns) => ns == stored_namespace(node),
                     NamespaceRef::Other(uri) => {
-                        uri.is_some_and(|s| s == dom.namespace_of(sibling).uri())
+                        uri.is_some_and(|s| s == stored_namespace(node).uri())
                     }
                 }
         })
@@ -168,6 +171,11 @@ fn node_name(name: ExpandedNameRef<'_>) -> DomString {
         ),
         NameUnits::Dom(s) => s.clone(),
     }
+}
+
+#[inline]
+fn stored_namespace(node: hecs::EntityRef<'_>) -> Namespace {
+    node.get::<&Namespace>().map_or(Namespace::Html, |ns| *ns)
 }
 
 impl EcsDom {
@@ -224,29 +232,32 @@ impl EcsDom {
     /// Match an element by name. Non-elements never match, even though
     /// [`Self::namespace_of`] defaults to HTML for an absent component.
     #[must_use]
+    #[inline]
     pub fn matches_element_name(&self, entity: Entity, query: ElementNameQuery<'_>) -> bool {
         // The name first: a walk asks about many nodes, and few have it.
-        let matches_local = self
-            .world
-            .get::<&crate::TagType>(entity)
-            .is_ok_and(|component| {
-                let tag = component.0.as_str();
-                match query {
-                    ElementNameQuery::Html(local)
-                    | ElementNameQuery::Svg(local)
-                    | ElementNameQuery::MathMl(local)
-                    | ElementNameQuery::Local(local) => tag == local,
-                    ElementNameQuery::Expanded(_, local) => local == tag,
-                }
-            });
+        let Ok(node) = self.world.entity(entity) else {
+            return false;
+        };
+        let matches_local = node.get::<&crate::TagType>().is_some_and(|component| {
+            let tag = component.0.as_str();
+            match query {
+                ElementNameQuery::Html(local)
+                | ElementNameQuery::Svg(local)
+                | ElementNameQuery::MathMl(local)
+                | ElementNameQuery::Local(local) => tag == local,
+                ElementNameQuery::Expanded(_, local) => local == tag,
+            }
+        });
         matches_local
-            && self.is_element(entity)
+            && node
+                .get::<&NodeKind>()
+                .is_some_and(|kind| *kind == NodeKind::Element)
             && match query {
-                ElementNameQuery::Html(_) => self.namespace_of(entity) == Namespace::Html,
-                ElementNameQuery::Svg(_) => self.namespace_of(entity) == Namespace::Svg,
-                ElementNameQuery::MathMl(_) => self.namespace_of(entity) == Namespace::MathMl,
+                ElementNameQuery::Html(_) => stored_namespace(node) == Namespace::Html,
+                ElementNameQuery::Svg(_) => stored_namespace(node) == Namespace::Svg,
+                ElementNameQuery::MathMl(_) => stored_namespace(node) == Namespace::MathMl,
                 ElementNameQuery::Expanded(uri, _) => {
-                    uri.is_some_and(|uri| uri == self.namespace_of(entity).uri())
+                    uri.is_some_and(|uri| uri == stored_namespace(node).uri())
                 }
                 ElementNameQuery::Local(_) => true,
             }
@@ -319,8 +330,8 @@ impl EcsDom {
     #[must_use]
     pub fn namespace_of(&self, entity: Entity) -> Namespace {
         self.world
-            .get::<&Namespace>(entity)
-            .map_or(Namespace::Html, |n| *n)
+            .entity(entity)
+            .map_or(Namespace::Html, stored_namespace)
     }
 
     /// Returns `true` if the entity is an element node (its `NodeKind` is `Element`).

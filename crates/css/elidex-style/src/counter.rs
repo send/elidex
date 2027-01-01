@@ -390,6 +390,15 @@ pub fn apply_implicit_list_counters_from_dom(
     let Some(tag) = dom.html_name_among(entity, &["ol", "ul", "li"]) else {
         return;
     };
+    apply_list_tag(dom, entity, style, tag);
+}
+
+pub(crate) fn apply_list_tag(
+    dom: &elidex_ecs::EcsDom,
+    entity: elidex_ecs::Entity,
+    style: &mut ComputedStyle,
+    tag: &str,
+) {
     // Only <ol> (start/reversed) and <li> (value) read attributes; <ul> reads none.
     let attrs = if matches!(tag, "ol" | "li") {
         dom.world()
@@ -400,7 +409,7 @@ pub fn apply_implicit_list_counters_from_dom(
     } else {
         elidex_ecs::Attributes::default()
     };
-    let li_count = if tag == "ol" {
+    let li_count = if tag == "ol" && attrs.contains("reversed") {
         count_li_children(dom, entity)
     } else {
         0

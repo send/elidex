@@ -23,6 +23,11 @@ pub(super) enum Host {
     Slotted(Entity),
 }
 
+#[inline]
+fn matches_tag(dom: &EcsDom, entity: Entity, tag: &super::types::SelectorName) -> bool {
+    dom.matches_element_name(entity, ElementNameQuery::Local(tag.html_key()))
+}
+
 /// Recursive right-to-left selector matching.
 pub(super) fn match_components(
     components: &[SelectorComponent],
@@ -30,6 +35,9 @@ pub(super) fn match_components(
     dom: &EcsDom,
     host: Option<Host>,
 ) -> bool {
+    if let [SelectorComponent::Tag(tag)] = components {
+        return matches_tag(dom, entity, tag);
+    }
     local(components, entity, dom, host, &mut Mode::Direct).expect("direct match")
 }
 
@@ -204,9 +212,7 @@ fn match_simple<'s>(
         SelectorComponent::Not(inner) => !local(inner, entity, dom, host, mode)?,
         SelectorComponent::Universal => true,
         SelectorComponent::HtmlNamespace => dom.is_html_namespace(entity),
-        SelectorComponent::Tag(tag) => {
-            dom.matches_element_name(entity, ElementNameQuery::Local(tag.html_key()))
-        }
+        SelectorComponent::Tag(tag) => matches_tag(dom, entity, tag),
         SelectorComponent::Class(class) => dom
             .world()
             .get::<&Attributes>(entity)
