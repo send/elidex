@@ -76,6 +76,8 @@ pub use navigation::{
 pub use outcome::ScriptFailure;
 pub use scripting::scripting_disabled_for_platform_object;
 pub use session::{CssomSheetState, DetachedRules, DomOperationEffects, LayoutReader, SessionCore};
-pub use types::{ComponentKind, DocumentGeneration, DomApiError, DomApiErrorKind, JsObjectRef};
+pub use types::{
+    ComponentKind, DocumentGeneration, DomApiError, DomApiErrorKind, JsObjectRef, ScopedEntity,
+};
 pub use window_geometry::WindowGeometry;
 pub use window_message::{DocumentTarget, NavigableId, TargetOrigin, WindowMessage, WindowRoutes};

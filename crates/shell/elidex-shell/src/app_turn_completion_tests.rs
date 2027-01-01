@@ -677,3 +677,22 @@ fn inline_turn_runs_its_due_timer() {
         "OK"
     );
 }
+
+/// The navigation that a listener of a link asks for is the one of the turn. The link does
+/// not navigate the document that came.
+#[test]
+fn app_turn_listener_navigation_wins_over_the_link() {
+    let mut app = app_at(
+        "<a href=\"/other\" style=\"display:block;width:200px;height:100px\">link</a>\
+         <script>document.querySelector('a').addEventListener('click', function () {\
+             location.href = '/mine'; });</script>",
+        base(),
+    );
+    cursor_over_content(&mut app, 50.0, 50.0);
+    app.handle_click(winit::event::MouseButton::Left);
+    assert_eq!(
+        current_url(&app).as_deref(),
+        Some("https://example.com/mine")
+    );
+    assert_eq!(history_len(&app), 2);
+}

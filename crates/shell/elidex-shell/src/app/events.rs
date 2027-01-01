@@ -20,7 +20,7 @@ impl App {
     pub(super) fn handle_click(&mut self, button: winit::event::MouseButton) {
         // Dispatch events and re-render. Capture values needed after the
         // mutable borrow of `self.interactive` is released.
-        let (button_num, click_prevented, hit_entity) = {
+        let (button_num, click_prevented, hit) = {
             let Some(interactive) = &mut self.interactive else {
                 return;
             };
@@ -90,7 +90,7 @@ impl App {
             // Re-render after event handling.
             crate::re_render(pipeline);
 
-            (button_num, click_prevented, hit_entity)
+            (button_num, click_prevented, pipeline.scoped(hit_entity))
         };
 
         // Drain this turn's staged navigation / history intents (Phase 1 in-task,
@@ -112,56 +112,19 @@ impl App {
 
         // Link navigation: if click was not prevented, check for <a href>.
         if button_num == 0 && !click_prevented {
-            // ⚠ LOAD-BEARING CROSS-CRATE INVARIANT — `hit_entity` is captured BEFORE
-            // the drain above and resolved AFTER it, and a drain can replace the
-            // whole `EcsDom`: `load_url_into_pipeline` runs
-            // `unload_with_frames()` and then `interactive.pipeline = new_pipeline`,
-            // and `EcsDom::new()` builds a FRESH `hecs::World`, so entity ids and
-            // generations restart. A stale `Entity` would not dangle — it would
-            // ALIAS a live one and resolve a DIFFERENT element's `href`.
-            //
-            // This is unreachable today only because every rebuild path also latched
-            // `DrainOutcome::suppress_default`, on which the caller already returned:
-            //   · Phase 1c — `handle_navigation` → `App::navigate` → rebuild reports
-            //     `true`, so `own_context_action` (hence `suppress_default`) is set.
-            //   · Phase 2 — `apply_traversal` can only rebuild for a traversal that
-            //     was ENQUEUED in Phase 1b, so `has_pending_traversal()` was already
-            //     true when the coordinator latched `suppress` at the end of
-            //     `run_synchronous_phase_body` (`elidex-navigation`
-            //     `traversal_queue/coordinator.rs`) — independent of whether the apply then
-            //     succeeded, and true for a cross-turn queued traversal too.
-            //
-            // ⚠ SCOPE — this invariant covers **rebuilds performed by the drain
-            // above, and nothing else.** It is NOT a general "a handler may hold an
-            // `Entity` across a document swap" clearance: `suppress_default` reports
-            // only what the COORDINATOR did, so a HANDLER-initiated rebuild is outside
-            // it entirely. The content shell has a LIVE instance of exactly that shape
-            // — `content/event_handlers.rs` captures `hit_entity`, then
-            // `handle_form_submit` (`:155`) synchronously replaces the whole pipeline
-            // (form submission never enters the coordinator, so the `:180`
-            // `suppress_default` guard does not cover it) and the stale entity is still
-            // used at `handle_label_click` (`:168`) and
-            // `perform_link_default_navigation` (`:200`). Registered as its own class
-            // slot, `#11-stale-entity-across-document-swap` — a PRE-EXISTING
-            // content-shell defect on the production path, not an app-mode one.
-            //
-            // ⚠ TRAJECTORY — the safety argued above is coupled to a value that is
-            // deliberately being changed. `handle_navigation` returns `true`
-            // UNCONDITIONALLY today (`app/drain_host/host.rs`), and that `true` is what
-            // feeds `own_context_action` → `suppress_default` on the Phase-1c leg;
-            // `#11-nav-applied-shipped-decouple` is scheduled to stop it. Any change
-            // that lets a drain rebuild WITHOUT setting `suppress_default` — that slot
-            // edits exactly this field — must re-hit-test here instead of reusing
-            // `hit_entity`.
+            // The drain can have replaced the document.
             let nav_target = {
                 let Some(interactive) = &self.interactive else {
                     return;
                 };
                 let pipeline = &interactive.pipeline;
-                find_link_ancestor(&pipeline.dom, hit_entity).and_then(|href| {
-                    super::navigation::parse_nav_url(&pipeline.url_environment(), &href)
-                        .filter(super::navigation::nav_scheme_allowed)
-                })
+                pipeline
+                    .resolve(hit)
+                    .and_then(|hit| find_link_ancestor(&pipeline.dom, hit))
+                    .and_then(|href| {
+                        super::navigation::parse_nav_url(&pipeline.url_environment(), &href)
+                            .filter(super::navigation::nav_scheme_allowed)
+                    })
             };
             if let Some(target_url) = nav_target {
                 self.navigate_to(&target_url);

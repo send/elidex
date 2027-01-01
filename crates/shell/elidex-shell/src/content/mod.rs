@@ -756,6 +756,8 @@ mod iframe_viewport_tests;
 #[cfg(test)]
 pub(crate) mod page_scroll_tests;
 #[cfg(test)]
+mod replaced_document_tests;
+#[cfg(test)]
 mod reuse_tests;
 
 #[cfg(test)]

@@ -3,7 +3,7 @@
 use std::fmt;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use elidex_ecs::NodeKind;
+use elidex_ecs::{Entity, NodeKind};
 
 /// Identity of one live document, including a document rebuilt from history.
 /// Generations compare in allocation order.
@@ -16,6 +16,30 @@ impl DocumentGeneration {
     pub fn fresh() -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         Self(NEXT.fetch_add(1, Ordering::Relaxed))
+    }
+}
+
+/// An entity and the document that it belongs to.
+///
+/// Each document has its own ECS world, and two worlds can give out the same [`Entity`].
+/// So code that can go on after its document was replaced keeps this, not an `Entity`.
+#[derive(Clone, Copy, Debug)]
+pub struct ScopedEntity {
+    entity: Entity,
+    document: DocumentGeneration,
+}
+
+impl ScopedEntity {
+    /// The `entity` of `document`.
+    #[must_use]
+    pub fn new(entity: Entity, document: DocumentGeneration) -> Self {
+        Self { entity, document }
+    }
+
+    /// The entity, if its document is still the `current` one.
+    #[must_use]
+    pub fn resolve(self, current: DocumentGeneration) -> Option<Entity> {
+        (self.document == current).then_some(self.entity)
     }
 }
 
@@ -317,5 +341,14 @@ mod tests {
         assert_eq!(ComponentKind::Element.node_type(), Some(1));
         assert_eq!(ComponentKind::TextNode.node_type(), Some(3));
         assert_eq!(ComponentKind::Document.node_type(), Some(9));
+    }
+
+    #[test]
+    fn an_entity_is_of_one_document() {
+        let entity = elidex_ecs::EcsDom::new().create_document_root();
+        let (first, second) = (DocumentGeneration::fresh(), DocumentGeneration::fresh());
+        let scoped = ScopedEntity::new(entity, first);
+        assert_eq!(scoped.resolve(first), Some(entity));
+        assert_eq!(scoped.resolve(second), None);
     }
 }
