@@ -201,3 +201,80 @@ fn is_base_element_html_namespace_only() {
         "foreign-namespace <base> is not the document base element"
     );
 }
+
+#[test]
+fn element_name_queries_separate_html_expanded_and_local_matches() {
+    use crate::ElementNameQuery::{Expanded, Html, Local, MathMl, Svg};
+    use elidex_plugin::DomString;
+
+    let local = DomString::from("a");
+    let custom = DomString::from("urn:x");
+    let html = DomString::from(Namespace::Html.uri());
+
+    let mut dom = EcsDom::new();
+    for ns in [Namespace::Html, Namespace::Svg, Namespace::MathMl] {
+        let link = dom.create_element_ns("a", ns, Attributes::default(), NewNodeOwner::NONE);
+        assert_eq!(
+            dom.matches_element_name(link, Html("a")),
+            ns == Namespace::Html
+        );
+        let uri = DomString::from(ns.uri());
+        assert!(dom.matches_element_name(link, Expanded(Some(&uri), &local)));
+        assert_eq!(
+            dom.matches_element_name(link, Expanded(Some(&html), &local)),
+            ns == Namespace::Html
+        );
+        assert!(!dom.matches_element_name(link, Expanded(Some(&custom), &local)));
+        assert!(!dom.matches_element_name(link, Expanded(None, &local)));
+        assert_eq!(
+            dom.matches_element_name(link, Svg("a")),
+            ns == Namespace::Svg
+        );
+        assert_eq!(
+            dom.matches_element_name(link, MathMl("a")),
+            ns == Namespace::MathMl
+        );
+        assert!(dom.matches_element_name(link, Local("a")));
+        assert!(!dom.matches_element_name(link, Local("A")));
+        assert!(!dom.matches_element_name(link, Expanded(Some(&uri), &DomString::from("A"))));
+    }
+    let replacement = elem(&mut dom, "\u{fffd}");
+    let isolated = DomString::from_units(vec![0xd800]);
+    assert!(!dom.matches_element_name(replacement, Expanded(Some(&html), &isolated)));
+
+    let upper = elem(&mut dom, "BASE");
+    assert!(dom.matches_element_name(upper, Html("BASE")));
+    assert!(!dom.matches_element_name(upper, Html("base")));
+
+    let text = dom.create_text_ownerless_fixture("a");
+    // Give the non-element a matching tag so only the node kind rules it out.
+    dom.world_mut()
+        .insert_one(text, crate::TagType("a".into()))
+        .unwrap();
+    for query in [Html("a"), Expanded(Some(&html), &local), Local("a")] {
+        assert!(!dom.matches_element_name(text, query));
+    }
+}
+
+#[test]
+fn an_html_name_is_found_among_the_names_given() {
+    let mut dom = EcsDom::new();
+    let names = ["input", "button"];
+    let mut found = |local: &str, namespace| {
+        let node =
+            dom.create_element_ns(local, namespace, Attributes::default(), NewNodeOwner::NONE);
+        dom.html_name_among(node, &names)
+    };
+    assert_eq!(found("button", Namespace::Html), Some("button"));
+    assert_eq!(found("input", Namespace::Html), Some("input"));
+    for (local, namespace) in [
+        ("select", Namespace::Html),
+        ("BUTTON", Namespace::Html),
+        ("button", Namespace::Svg),
+        ("input", Namespace::MathMl),
+    ] {
+        assert_eq!(found(local, namespace), None, "{local}");
+    }
+    let text = dom.create_text_ownerless_fixture("input");
+    assert_eq!(dom.html_name_among(text, &names), None);
+}

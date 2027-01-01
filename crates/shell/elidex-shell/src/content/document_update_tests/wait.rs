@@ -2,9 +2,10 @@
 
 use std::time::Instant;
 
-use super::super::event_loop::idle_wait_timeout;
 use super::super::message_dispatch::handle_message;
-use super::super::test_support::{eval, glyphs, sent, take_updates, Browser};
+use super::super::test_support::{
+    eval, glyphs, sent, take_updates, wait_after_opportunity as wait, Browser,
+};
 use super::super::{ContentState, DEFAULT_POLL_INTERVAL, FRAME_INTERVAL};
 use super::{child, number, page, settle, turn, FONT};
 use crate::ipc::BrowserToContent;
@@ -13,12 +14,6 @@ use crate::screen::check::SCREEN_PASSES;
 fn visibility(state: &mut ContentState, visible: bool) {
     let message = BrowserToContent::VisibilityChanged { visible };
     assert!(handle_message(message, state));
-}
-
-/// The wait of a loop whose last frame was now.
-fn wait(state: &mut ContentState) -> std::time::Duration {
-    let now = Instant::now();
-    idle_wait_timeout(state, now, now)
 }
 
 /// T5: the page calls `observe()` in the `load` listener of an `<iframe>` and changes
@@ -35,7 +30,8 @@ fn a_target_that_a_load_listener_observes_gets_one_update() {
              { threshold: 0.5 }).observe(document.getElementById('t')));
          document.body.appendChild(f);",
     );
-    // The insertion, then the load.
+    // The insertion, child completion, then notification of the parent.
+    turn(&mut state);
     turn(&mut state);
     assert_eq!(number(&mut state.pipeline, "n"), 0.0);
     take_updates(&mut state);
@@ -66,14 +62,13 @@ fn an_observer_that_always_changes_its_target_updates_once_a_frame_interval() {
         assert_eq!(take_updates(&mut state), (0, 1));
     }
     let now = Instant::now();
-    let wait = idle_wait_timeout(&mut state, now, now);
+    let wait = wait(&mut state);
     assert!(
         wait > std::time::Duration::ZERO && wait <= FRAME_INTERVAL,
         "{wait:?}"
     );
     // Nothing else wakes: the loop comes back when the interval ends, and updates then.
-    let mut last = now;
-    assert!(super::super::event_loop::pump_turn(&mut state, &mut last).is_continue());
+    assert!(super::super::event_loop::pump_turn(&mut state).is_continue());
     assert!(Instant::now() >= now + wait);
     assert_eq!(take_updates(&mut state), (0, 1));
 }
@@ -212,7 +207,7 @@ fn a_scroll_by_script_of_a_frame_updates_the_frame_once() {
 
     assert_eq!(take_updates(&mut state), (0, 1));
     assert!(child(&mut state, "f").display_list.iter().any(|item| {
-        matches!(item, elidex_render::DisplayItem::PushScrollOffset { scroll_offset }
+        matches!(item, elidex_render::DisplayItem::PushScrollOffset { scroll_offset, .. }
             if scroll_offset.y == 100.0)
     }));
     turn(&mut state);
@@ -304,8 +299,7 @@ fn a_paused_animation_leaves_the_page_idle() {
 }
 
 /// U12: a page that loads background images has an observer that reads the layout in each
-/// call. A paused animation keeps the boxes of an update from being used again, so each
-/// read publishes boxes that the list does not have.
+/// call. The paused animation lets the read use the boxes of the update.
 #[test]
 fn an_observer_that_only_reads_the_layout_leaves_the_page_idle() {
     let _off = crate::screen::check::check_off();
@@ -329,7 +323,7 @@ fn an_observer_that_only_reads_the_layout_leaves_the_page_idle() {
     turn(&mut state);
     assert_eq!(take_updates(&mut state).0, 1);
     assert_eq!(number(&mut state.pipeline, "n"), 2.0);
-    assert!(SCREEN_PASSES.get() > before + 1, "the read lays out");
+    assert_eq!(SCREEN_PASSES.get(), before + 1, "the read uses the pass");
     assert!(state.pipeline.background_current());
     for _ in 0..3 {
         turn(&mut state);

@@ -55,7 +55,7 @@ fn mid_delivery_gc_keeps_mutation_observer_alive_and_still_delivers() {
 
     // Queue a record WITHOUT delivering (notify microtask not run).
     vm.inner
-        .queue_mutation_record(&child_list_added(target, added));
+        .queue_mutation_record(child_list_added(target, added));
 
     // Despawn the sole observed entity → its `MutationObservedBy` vanishes
     // (observation membership drops to zero). Now the ONLY anchor is the queued

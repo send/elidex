@@ -1,6 +1,6 @@
 //! Function, arrow, and class declarations/expressions.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use crate::arena::NodeId;
 #[allow(clippy::wildcard_imports)]
@@ -11,6 +11,7 @@ use crate::error::JsParseErrorKind;
 use crate::span::Span;
 use crate::token::{Keyword, TokenKind};
 
+use super::context::{CodeContext, FunctionKind, SuperUse};
 use super::Parser;
 
 /// R7: Check if a property key matches a given name (identifier or string literal).
@@ -67,7 +68,7 @@ impl Parser<'_> {
         if is_async {
             self.advance(); // skip `async`
         }
-        let func = self.parse_function_inner(is_async, start);
+        let func = self.parse_function_inner(is_async, start, false);
         // B11: function declarations require a name (except export default)
         if func.name.is_none() {
             self.error(
@@ -92,7 +93,7 @@ impl Parser<'_> {
         is_async: bool,
         start: Span,
     ) -> NodeId<Expr> {
-        let func = self.parse_function_inner(is_async, start);
+        let func = self.parse_function_inner(is_async, start, true);
         let end = func.span;
         self.exprs.alloc(Expr {
             kind: ExprKind::Function(Box::new(func)),
@@ -101,7 +102,12 @@ impl Parser<'_> {
     }
 
     /// `start` is the first token of the function's text: `async` or `function`.
-    pub(crate) fn parse_function_inner(&mut self, is_async: bool, start: Span) -> Function {
+    pub(crate) fn parse_function_inner(
+        &mut self,
+        is_async: bool,
+        start: Span,
+        is_expression: bool,
+    ) -> Function {
         let _ = self.expect_keyword(Keyword::Function);
 
         let is_generator = if matches!(self.at(), TokenKind::Star) {
@@ -111,16 +117,21 @@ impl Parser<'_> {
             false
         };
 
-        let name = if let TokenKind::Identifier(n) = *self.at() {
-            self.check_reserved_binding(n, "a function name");
-            self.advance();
-            Some(n)
+        let kind = FunctionKind {
+            is_async,
+            is_generator,
+            super_use: SuperUse::None,
+        };
+        // The name of an expression has the function's own parameters, the
+        // name of a declaration those around it (§15.2, §15.5, §15.6, §15.8).
+        let name = if is_expression {
+            self.within(kind.body(), Self::parse_function_name)
         } else {
-            None
+            self.parse_function_name()
         };
 
-        let params = self.parse_formal_params(is_async, is_generator);
-        let body = self.with_function_context(is_async, is_generator, Self::parse_function_body);
+        let params = self.within(kind.parameters(), Self::parse_formal_params);
+        let body = self.within(kind.body(), Self::parse_function_body);
 
         Function {
             name,
@@ -132,18 +143,18 @@ impl Parser<'_> {
         }
     }
 
+    fn parse_function_name(&mut self) -> Option<Atom> {
+        let TokenKind::Identifier(name) = *self.at() else {
+            return None;
+        };
+        self.check_reserved_binding(name, "a function name");
+        self.advance();
+        Some(name)
+    }
+
     /// Parse formal parameters `(param, param = default, ...rest)`.
-    /// `is_async`: when true, `await` is recognized as keyword but forbidden as expression (T1).
-    /// `is_generator`: when true, `yield` is a keyword but forbidden as expression (E3).
-    pub(crate) fn parse_formal_params(&mut self, is_async: bool, is_generator: bool) -> Vec<Param> {
-        let saved_in_async_params = self.context.in_async_params;
-        let saved_in_generator_params = self.context.in_generator_params;
-        if is_async {
-            self.context.in_async_params = true;
-        }
-        if is_generator {
-            self.context.in_generator_params = true;
-        }
+    /// The caller enters [`FunctionKind::parameters`].
+    pub(crate) fn parse_formal_params(&mut self) -> Vec<Param> {
         let _ = self.expect(&TokenKind::LParen);
         let mut params = Vec::new();
 
@@ -204,8 +215,6 @@ impl Parser<'_> {
         }
 
         let _ = self.expect(&TokenKind::RParen);
-        self.context.in_async_params = saved_in_async_params;
-        self.context.in_generator_params = saved_in_generator_params;
         // R8/B10: check for duplicate parameter names after collecting all params
         self.check_duplicate_params(&params);
         params
@@ -276,40 +285,85 @@ impl Parser<'_> {
 
     /// E8/§15.7.1: Check for duplicate private names in a class.
     /// `sets[0]` = general, `sets[1]` = getters, `sets[2]` = setters.
-    /// Allows matching get/set pairs for the same private name.
-    fn check_private_name_dup(&mut self, member: &ClassMember, sets: &mut [HashSet<Atom>; 3]) {
-        let (name, accessor_idx) = match &member.kind {
-            ClassMemberKind::PrivateField { name, .. } => (*name, 0),
-            ClassMemberKind::PrivateMethod { name, kind, .. } => {
-                let idx = match kind {
-                    MethodKind::Get => 1,
-                    MethodKind::Set => 2,
-                    _ => 0,
-                };
-                (*name, idx)
-            }
-            _ => return,
+    /// Allows matching get/set pairs for the same private name, both static or
+    /// both not: `first_static` keeps the `static` of the first half.
+    fn check_private_name_dup(
+        &mut self,
+        member: &ClassMember,
+        sets: &mut [HashSet<Atom>; 3],
+        first_static: &mut HashMap<Atom, bool>,
+    ) {
+        let Some((name, method)) = member.private_name() else {
+            return;
+        };
+        let accessor_idx = match method {
+            Some(MethodKind::Get) => 1,
+            Some(MethodKind::Set) => 2,
+            _ => 0,
         };
         let name_str = self.resolve(name);
         if accessor_idx == 0 {
             if !sets[0].insert(name) {
                 self.error(
                     JsParseErrorKind::DuplicateBinding,
-                    format!("Duplicate private name '#{name_str}'"),
+                    format!("Duplicate private name '{name_str}'"),
                 );
             }
         } else {
             let other_idx = 3 - accessor_idx;
-            let is_dup = !sets[accessor_idx].insert(name)
+            let is_static = matches!(
+                member.kind,
+                ClassMemberKind::PrivateMethod {
+                    is_static: true,
+                    ..
+                }
+            );
+            let differs = *first_static.entry(name).or_insert(is_static) != is_static;
+            let is_dup = differs
+                || !sets[accessor_idx].insert(name)
                 || (sets[0].contains(&name) && !sets[other_idx].contains(&name));
             if is_dup {
                 self.error(
                     JsParseErrorKind::DuplicateBinding,
-                    format!("Duplicate private name '#{name_str}'"),
+                    format!("Duplicate private name '{name_str}'"),
                 );
             }
             sets[0].insert(name);
         }
+    }
+
+    // ── Private names ────────────────────────────────────────────────
+
+    /// The function name of a private method or accessor (ECMA-262 §10.2.9
+    /// SetFunctionName steps 3 and 5).
+    fn private_function_name(&mut self, name: Atom, kind: MethodKind) -> Atom {
+        let prefix = match kind {
+            MethodKind::Get => "get",
+            MethodKind::Set => "set",
+            MethodKind::Method | MethodKind::Constructor => return name,
+        };
+        let full = format!("{prefix} {}", self.resolve(name));
+        self.intern(&full)
+    }
+
+    /// Note a private name read as a reference. A declaration and a property
+    /// key are not references.
+    pub(super) fn note_private_reference(&mut self, name: Atom, span: Span) {
+        self.private_references.push((name, span));
+    }
+
+    /// At the end of a class body, drop the references from `mark` on that the
+    /// body declares (ECMA-262 §15.7.7 AllPrivateIdentifiersValid). The rest
+    /// belongs to the class around it.
+    fn resolve_private_references(&mut self, mark: usize, names: &HashSet<Atom>) {
+        let mut kept = mark;
+        for index in mark..self.private_references.len() {
+            if !names.contains(&self.private_references[index].0) {
+                self.private_references.swap(kept, index);
+                kept += 1;
+            }
+        }
+        self.private_references.truncate(kept);
     }
 
     // ── Class Declaration / Expression ────────────────────────────────
@@ -365,6 +419,10 @@ impl Parser<'_> {
             None
         };
 
+        // The references of the heritage stay before the mark: it sees the
+        // names around the class only (§15.7.14 step 8).
+        let references_mark = self.private_references.len();
+
         let _ = self.expect(&TokenKind::LBrace);
         let mut body = Vec::new();
         let mut seen_constructor = false;
@@ -372,6 +430,7 @@ impl Parser<'_> {
         // Indexed by: 0 = general, 1 = getter, 2 = setter
         let mut private_names: [HashSet<Atom>; 3] =
             [HashSet::new(), HashSet::new(), HashSet::new()];
+        let mut accessor_static = HashMap::new();
 
         while !matches!(self.at(), TokenKind::RBrace | TokenKind::Eof) && !self.aborted {
             if matches!(self.at(), TokenKind::Semicolon) {
@@ -385,7 +444,7 @@ impl Parser<'_> {
             }
             let member = self.parse_class_member(&mut seen_constructor, super_class.is_some());
             // E8: check duplicate private names
-            self.check_private_name_dup(&member, &mut private_names);
+            self.check_private_name_dup(&member, &mut private_names, &mut accessor_static);
             body.push(member);
             if self.check_list_limit(body.len(), "class members") {
                 break;
@@ -393,6 +452,8 @@ impl Parser<'_> {
         }
 
         let _ = self.expect(&TokenKind::RBrace);
+        // The first set holds every declared name.
+        self.resolve_private_references(references_mark, &private_names[0]);
 
         Class {
             name,
@@ -418,19 +479,7 @@ impl Parser<'_> {
             // Static block: `static { ... }` (ES2022)
             // B22: static blocks are NOT function contexts — return is not allowed
             if matches!(self.at(), TokenKind::LBrace) {
-                let saved = self.context;
-                self.context.in_function = false;
-                self.context.in_async = false;
-                self.context.in_generator = false;
-                self.context.in_loop = false;
-                self.context.in_switch = false;
-                self.context.no_in = false;
-                self.context.in_static_block = true;
-                // ECMA-262 §15.7.1: labels do not cross a static block boundary.
-                let labels = std::mem::take(&mut self.labels);
-                let body = self.parse_block_body();
-                self.labels = labels;
-                self.context = saved;
+                let body = self.within(CodeContext::static_block(), Self::parse_block_body);
                 let end = self.span();
                 return ClassMember {
                     kind: ClassMemberKind::StaticBlock(body),
@@ -451,7 +500,7 @@ impl Parser<'_> {
         // Private field/method
         if let TokenKind::PrivateIdentifier(name) = *self.at() {
             // B15: #constructor is not allowed
-            if name == self.atoms.constructor {
+            if name == self.atoms.private_constructor {
                 self.error(
                     JsParseErrorKind::UnexpectedToken,
                     "Class cannot have a private member named '#constructor'".into(),
@@ -464,9 +513,11 @@ impl Parser<'_> {
                     self.parse_method_function(method_start, is_async, is_generator, false, false);
                 self.validate_accessor_params(method_kind, &func.params);
                 let end = func.span;
+                let function_name = self.private_function_name(name, method_kind);
                 return ClassMember {
                     kind: ClassMemberKind::PrivateMethod {
                         name,
+                        function_name,
                         function: func,
                         kind: method_kind,
                         is_static,
@@ -613,9 +664,9 @@ impl Parser<'_> {
     /// over the Initializer, then MakeMethod), so it is
     /// parsed in a fresh function context: labels and loop/switch state do not
     /// leak in, `new.target` is allowed, `super.x` is allowed (the function is
-    /// a method, `in_method`), and `super()` is an early error (§15.7.1:
+    /// a method), and `super()` is an early error (§15.7.1:
     /// "It is a Syntax Error if Initializer is present and Initializer
-    /// Contains SuperCall is true"), since the constructor flags are cleared.
+    /// Contains SuperCall is true"), since it is no constructor.
     /// The grammar passes `[?Yield, ?Await]` through, so `yield` and `await`
     /// keep the meaning they have outside the class.
     fn parse_field_initializer(&mut self) -> Option<NodeId<Expr>> {
@@ -623,13 +674,7 @@ impl Parser<'_> {
             return None;
         }
         self.advance();
-        let outer = self.context;
-        Some(
-            self.with_function_context(outer.await_is_keyword(), outer.in_generator, |this| {
-                this.context.in_method = true;
-                this.parse_assignment_expression()
-            }),
-        )
+        Some(self.within_field_initializer(Self::parse_assignment_expression))
     }
 }
 

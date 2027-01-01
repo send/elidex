@@ -24,10 +24,96 @@ fn prepare(sheets: &[&Stylesheet]) -> PreparedPages {
 fn supports_page_respects_print_conditions() {
     let s = sheet(
         "@supports (display:grid){@media print and (width:700px){@page{size:300px}}}
-        @media screen{@page{size:400px}} @supports (unknown:x){@page{size:500px}}",
+        @media screen{@page{size:400px; margin:0}} @supports (unknown:x){@page{size:500px; margin:0}}",
         Origin::Author,
     );
-    assert_eq!(prepare(&[&s]).select(1, false).geometry.sheet.width, 300.);
+    let pages = prepare(&[&s]);
+    let geometry = &pages.select(1, false).geometry;
+    assert_eq!(geometry.margins, EdgeSizes::uniform(10.));
+    assert_eq!(geometry.sheet.width, 700.);
+}
+
+// CSS Page 3 §7.1 excludes only size, before cascading the page declarations.
+#[test]
+fn paper_dependent_first_page_keeps_margins_and_margin_box() {
+    use elidex_plugin::{ContentItem, ContentValue};
+    let s = sheet(
+        "@page { size:500px; margin:12px }
+         @media (width:700px) { @supports (display:grid) { @media print {
+           @page :first { size:300px!important; margin:24px; @top-left { content:'first' } }
+         } } }",
+        Origin::Author,
+    );
+    let pages = prepare(&[&s]);
+    let first = pages.select(1, false);
+    let second = pages.select(2, false);
+    assert_eq!(first.geometry.margins, EdgeSizes::uniform(24.));
+    assert_eq!(first.boxes.len(), 1);
+    assert_eq!(first.boxes[0].0, "top-left");
+    assert_eq!(
+        first.boxes[0].1.content,
+        ContentValue::Items(vec![ContentItem::String("first".into())])
+    );
+    assert_eq!(second.geometry.margins, EdgeSizes::uniform(12.));
+    assert!(second.boxes.is_empty());
+    assert_eq!(second.geometry.sheet, Size::new(500., 500.));
+    assert_eq!(first.geometry.sheet, second.geometry.sheet);
+}
+
+#[test]
+fn paper_dependent_size_tracks_replaced_media() {
+    let mut s = sheet(
+        "@media print { @page { size:300px; margin:0 } }",
+        Origin::Author,
+    );
+    let id = s.single_rule_id().unwrap();
+    for (condition, width) in [("print", 300.), ("(width:700px)", 700.), ("print", 300.)] {
+        let list = elidex_css::media::parse_media_query_list(condition);
+        assert!(s.tree.replace_media(id, &list));
+        let pages = prepare(&[&s]);
+        let geometry = &pages.select(1, false).geometry;
+        assert_eq!(geometry.margins, EdgeSizes::uniform(0.), "{condition}");
+        assert_eq!(geometry.sheet.width, width, "{condition}");
+    }
+}
+
+#[test]
+fn paper_dependent_size_checks_the_whole_condition() {
+    let mut wrong_sizes = Vec::new();
+    for (condition, width) in [
+        ("print", 300.),
+        ("(min-resolution: 1dppx)", 300.),
+        ("print, unknown(width)", 300.),
+        ("print, (width:red)", 300.),
+        ("print, (1px < height > 2px)", 300.),
+        ("print, (color)", 300.),
+        ("print, (prefers-color-scheme:dark)", 300.),
+        ("print, (prefers-reduced-motion:reduce), (prefers-reduced-motion), (prefers-color-scheme), (resolution), (color:8)", 300.),
+        ("(width)", 500.),
+        ("(height)", 500.),
+        ("(aspect-ratio)", 500.),
+        ("(orientation)", 500.),
+        ("only print and (min-width:700px)", 500.),
+        ("(800px < height <= 900px)", 500.),
+        ("(aspect-ratio:7/9)", 500.),
+        ("not (orientation:landscape)", 500.),
+        ("print, (width:1px)", 500.),
+        ("(resolution:1dppx) or ((height:1px) and (width:1px))", 500.),
+    ] {
+        let s = sheet(
+            &format!(
+                "@page {{ size:500px }} @media {condition} {{ @page {{ size:300px; margin:0 }} }}"
+            ),
+            Origin::Author,
+        );
+        let pages = prepare(&[&s]);
+        let geometry = &pages.select(1, false).geometry;
+        assert_eq!(geometry.margins, EdgeSizes::uniform(0.), "{condition}");
+        if geometry.sheet.width != width {
+            wrong_sizes.push((condition, geometry.sheet.width, width));
+        }
+    }
+    assert!(wrong_sizes.is_empty(), "{wrong_sizes:?}");
 }
 
 #[test]
@@ -359,4 +445,55 @@ fn inherited_margin_box_padding_uses_computed_page_length() {
             .value,
         CssValue::Length(24., LengthUnit::Px)
     );
+}
+
+fn assert_margin_box_alignment(css: &str, expected: &str) {
+    let s = sheet(css, Origin::Author);
+    let pages = prepare(&[&s]);
+    let props = &pages.select(1, false).boxes[0].1.properties;
+    assert_eq!(
+        props
+            .iter()
+            .find(|d| d.property == "text-align")
+            .unwrap()
+            .value,
+        CssValue::Keyword(expected.into())
+    );
+}
+
+#[test]
+fn margin_box_match_parent_keeps_the_page_alignment() {
+    assert_margin_box_alignment(
+        "@page{margin:40px;text-align:left;@top-center{content:'X';text-align:left;text-align:match-parent}}",
+        "left",
+    );
+}
+
+#[test]
+fn margin_box_match_parent_uses_the_page_direction() {
+    assert_margin_box_alignment(
+        "@page{direction:rtl;text-align:start;@top-center{content:'X';direction:ltr;text-align:match-parent}}",
+        "right",
+    );
+}
+
+// Until the margin painter consumes line styles, admitting only the width
+// of a four-side shorthand would add a black border even for none.
+#[test]
+fn border_four_sides_do_not_create_phantom_page_borders() {
+    let page = sheet(
+        "@page { @top-center { content:'x'; border-left-width:1px;
+           BORDER-WIDTH:2px; border-style:none; border-color:red; padding-top:4px } }",
+        Origin::Author,
+    );
+    let pages = prepare(&[&page]);
+    let props = &pages.select(1, false).boxes[0].1.properties;
+    let borders: Vec<_> = props
+        .iter()
+        .filter(|p| p.property.starts_with("border-"))
+        .collect();
+    assert_eq!(borders.len(), 1);
+    assert_eq!(borders[0].property, "border-left-width");
+    assert_eq!(borders[0].value, CssValue::Length(1., LengthUnit::Px));
+    assert!(props.iter().any(|p| p.property == "padding-top"));
 }

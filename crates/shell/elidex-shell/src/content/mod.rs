@@ -13,6 +13,7 @@ mod event_handlers;
 mod event_loop;
 pub(crate) mod focus;
 mod form_input;
+pub(crate) mod frame_clock;
 pub(crate) mod iframe;
 mod ime;
 mod link_nav;
@@ -24,6 +25,7 @@ mod picture_tests;
 mod place_alignment_tests;
 #[cfg(test)]
 mod pointer_events_tests;
+mod queued_for_others;
 pub(crate) mod scroll;
 mod unload_prompt;
 mod update;
@@ -121,8 +123,6 @@ struct ContentState {
     caret_last_toggle: Instant,
     /// Cached list of focusable entities for Tab navigation (invalidated on DOM changes).
     focusable_cache: Option<Vec<Entity>>,
-    /// Viewport-level scroll state (not attached to a DOM entity).
-    viewport_scroll: elidex_ecs::ScrollState,
     /// Registry of child iframes (same-origin in-process + cross-origin out-of-process).
     iframes: iframe::IframeRegistry,
     /// Which iframe currently has focus (`None` = parent document has focus).
@@ -149,9 +149,12 @@ struct ContentState {
     /// so a navigation racing rapid DPI/theme changes or window moves does not
     /// replay an obsolete fact backward.
     applied_facts_seq: u64,
-    /// The wheel scrolled the page since [`Self::after_list`] ran last. The list is patched
+    /// The rendering opportunities of this thread. It belongs to the tab, so it goes on when
+    /// the document is replaced.
+    frame_clock: frame_clock::FrameClock,
+    /// The user scrolled the page since [`Self::after_list`] ran last. The list is patched
     /// for the new offset, so this is no reason for an update.
-    wheel_scrolled: bool,
+    viewport_scrolled: bool,
     /// The page's display list sent last, an empty one before the first send. Holding it
     /// keeps its address from being used again, and makes `Arc::make_mut` patch a copy.
     sent_list: Arc<elidex_render::DisplayList>,
@@ -282,10 +285,10 @@ impl ContentState {
             caret_visible: true,
             caret_last_toggle: Instant::now(),
             focusable_cache: None,
-            viewport_scroll: elidex_ecs::ScrollState::default(),
             system_visible: pipeline.is_visible(),
             #[cfg(test)]
             on_top_publication: None,
+            frame_clock: frame_clock::FrameClock::new(pipeline.viewport),
             pipeline,
             client_id: uuid::Uuid::new_v4().to_string(),
             iframes: iframe::IframeRegistry::new(),
@@ -293,7 +296,7 @@ impl ContentState {
             viewport_cell,
             applied_viewport_seq,
             applied_facts_seq,
-            wheel_scrolled: false,
+            viewport_scrolled: false,
             sent_list: Arc::default(),
             #[cfg(test)]
             picture_send_calls: 0,
@@ -302,36 +305,6 @@ impl ContentState {
         };
         state.pipeline.run_initial_scripts();
         state
-    }
-
-    /// Echo the committed viewport scroll offset to the two JS-observable
-    /// consumers: the document-root `ScrollState` component (read by
-    /// `getBoundingClientRect` via `accumulated_scroll_offset`, CSSOM View §5)
-    /// and the script bridge (`window.scrollX` / `scrollY`).
-    ///
-    /// Both viewport-scroll commit paths route through this single sink so they
-    /// cannot diverge: the `re_render` path (JS `scrollTo` / `scrollBy` applied
-    /// via `take_pending_scroll`) and the wheel fast path
-    /// (`scroll::handle_wheel`), which patches the display list in place without
-    /// re-rendering and would otherwise leave `scrollX` / `scrollY` and
-    /// `getBoundingClientRect` stale after user wheel scrolling until some
-    /// unrelated render happened.
-    fn echo_viewport_scroll(&mut self) {
-        // Store viewport scroll on the document root so getBoundingClientRect
-        // includes it via accumulated_scroll_offset (CSSOM View §5).
-        let _ = self
-            .pipeline
-            .dom
-            .world_mut()
-            .insert_one(self.pipeline.document, self.viewport_scroll.clone());
-        // Sync scroll offset to the script bridge so scrollX/scrollY reflect
-        // current state.
-        // The `HostDriver` scroll surface is f64 (DOM coordinates); the shell's
-        // `viewport_scroll` is f32 (render space) — widen at the seam.
-        self.pipeline.runtime.set_scroll_offset(
-            self.viewport_scroll.scroll_offset.x.into(),
-            self.viewport_scroll.scroll_offset.y.into(),
-        );
     }
 
     /// Reset caret blink timer (call on key input to keep caret visible).
@@ -378,7 +351,10 @@ impl ContentState {
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn spawn_content_thread(
     channel: LocalChannel<ContentToBrowser, BrowserToContent>,
-    network_handle: elidex_net::broker::NetworkHandle,
+    (network_handle, navigation): (
+        elidex_net::broker::NetworkHandle,
+        Option<elidex_net::broker::RootNavigation>,
+    ),
     cookie_jar: std::sync::Arc<elidex_net::CookieJar>,
     web_storage: std::sync::Arc<elidex_storage_core::WebStorageManager>,
     html: String,
@@ -386,7 +362,8 @@ pub(crate) fn spawn_content_thread(
     viewport_cell: std::sync::Arc<crate::ipc::ViewportCell>,
     wake: crate::WakeHandle,
 ) -> JoinHandle<()> {
-    let channel = BrowserChannel::new(channel, wake);
+    let mut channel = BrowserChannel::new(channel, wake);
+    channel.navigation = navigation;
     elidex_plugin::spawn_script_thread(move || {
         content_thread_main(
             channel,
@@ -405,14 +382,18 @@ pub(crate) fn spawn_content_thread(
 /// Returns a `JoinHandle` for the thread.
 pub(crate) fn spawn_content_thread_url(
     channel: LocalChannel<ContentToBrowser, BrowserToContent>,
-    network_handle: elidex_net::broker::NetworkHandle,
+    (network_handle, navigation): (
+        elidex_net::broker::NetworkHandle,
+        Option<elidex_net::broker::RootNavigation>,
+    ),
     cookie_jar: std::sync::Arc<elidex_net::CookieJar>,
     web_storage: std::sync::Arc<elidex_storage_core::WebStorageManager>,
     url: url::Url,
     viewport_cell: std::sync::Arc<crate::ipc::ViewportCell>,
     wake: crate::WakeHandle,
 ) -> JoinHandle<()> {
-    let channel = BrowserChannel::new(channel, wake);
+    let mut channel = BrowserChannel::new(channel, wake);
+    channel.navigation = navigation;
     elidex_plugin::spawn_script_thread(move || {
         content_thread_main_url(
             channel,
@@ -430,13 +411,17 @@ pub(crate) fn spawn_content_thread_url(
 /// Renders a minimal "New Tab" page.
 pub(crate) fn spawn_content_thread_blank(
     channel: LocalChannel<ContentToBrowser, BrowserToContent>,
-    network_handle: elidex_net::broker::NetworkHandle,
+    (network_handle, navigation): (
+        elidex_net::broker::NetworkHandle,
+        Option<elidex_net::broker::RootNavigation>,
+    ),
     cookie_jar: std::sync::Arc<elidex_net::CookieJar>,
     web_storage: std::sync::Arc<elidex_storage_core::WebStorageManager>,
     viewport_cell: std::sync::Arc<crate::ipc::ViewportCell>,
     wake: crate::WakeHandle,
 ) -> JoinHandle<()> {
-    let channel = BrowserChannel::new(channel, wake);
+    let mut channel = BrowserChannel::new(channel, wake);
+    channel.navigation = navigation;
     elidex_plugin::spawn_script_thread(move || {
         content_thread_main(
             channel,
@@ -500,7 +485,6 @@ fn content_thread_main(
         build_seq,
         build_facts_seq,
     );
-    scroll::update_viewport_scroll_dimensions(&mut state);
     // Scan for <iframe> elements present in the initial parsed DOM.
     // Mutation-based detection only catches dynamically added iframes;
     // statically parsed iframes need an explicit initial scan.
@@ -557,7 +541,7 @@ fn load_initial_document(
     if elidex_navigation::document_scheme(url) == elidex_navigation::DocumentScheme::NoDocument {
         return None;
     }
-    let accepted = elidex_navigation::receive_document(url, None, nh)
+    let accepted = elidex_navigation::receive_navigation(url, None, nh, channel.navigation)
         .and_then(|response| response.accept(elidex_navigation::Embedding::TopLevel))
         .transpose()?;
     let crate::document_activation::PublishedDocument {
@@ -574,7 +558,7 @@ fn load_initial_document(
     // Device facts (dppx / color-scheme / geometry) ride the same construction read (C3).
     let snapshot = viewport_cell.read();
     let (viewport, build_seq, build_facts_seq) = (snapshot.size, snapshot.seq, snapshot.facts_seq);
-    let font_db = std::sync::Arc::clone(elidex_text::FontDatabase::system());
+    let font_db = elidex_text::FontDatabase::system();
     // The manifest URL and the entry's URL are read before the builder consumes `loaded`.
     let (mut pipeline, entry_url, manifest_url) = match loaded {
         Ok(loaded) => {
@@ -631,7 +615,6 @@ fn load_initial_document(
         build_seq,
         build_facts_seq,
     );
-    scroll::update_viewport_scroll_dimensions(&mut state);
 
     // Notify browser thread of manifest discovery.
     if let Some(manifest) = manifest_url {
@@ -708,6 +691,9 @@ pub(crate) mod test_support;
 mod content_tests;
 
 #[cfg(test)]
+mod indent_tests;
+
+#[cfg(test)]
 #[path = "../content_key_target_tests.rs"]
 mod key_target_tests;
 
@@ -724,6 +710,8 @@ mod iframe_security_tests;
 mod error_document_tests;
 
 #[cfg(test)]
+mod document_encoding_tests;
+#[cfg(test)]
 mod document_network_tests;
 #[cfg(test)]
 mod document_turn_tests;
@@ -738,7 +726,13 @@ mod worker_end_tests;
 mod no_document_answer_tests;
 
 #[cfg(test)]
+mod base_element_tests;
+
+#[cfg(test)]
 mod iframe_about_base_url_tests;
+
+#[cfg(test)]
+mod iframe_csp_list_tests;
 
 #[cfg(test)]
 mod iframe_document_url_tests;
@@ -758,15 +752,29 @@ mod top_level_framing_header_tests;
 #[cfg(test)]
 mod iframe_message_tests;
 #[cfg(test)]
+mod iframe_viewport_tests;
+#[cfg(test)]
+pub(crate) mod page_scroll_tests;
+#[cfg(test)]
 mod reuse_tests;
 
+#[cfg(test)]
+mod frame_opportunity_tests;
 #[cfg(test)]
 mod frame_render_timing_tests;
 
 #[cfg(test)]
+mod event_order_tests;
+#[cfg(test)]
+mod form_entries_tests;
+#[cfg(test)]
+mod key_scroll_tests;
+#[cfg(test)]
 mod loading_navigation_tests;
 #[cfg(test)]
 mod location_replace_tests;
+#[cfg(test)]
+mod select_options_tests;
 
 #[cfg(test)]
 #[path = "../content_unload_tests.rs"]

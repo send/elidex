@@ -11,7 +11,7 @@ fn c_hit_stale_move() {
 
 #[test]
 fn c_hit_boundary() {
-    // BX-2 has an identity mapping. Generated and anonymous targets change in BX-3/4.
+    // An author box reports its own node.
     let mut p = hit_fixture("author");
     let origin = id(&p, "p");
     twice(&mut p, |p| {

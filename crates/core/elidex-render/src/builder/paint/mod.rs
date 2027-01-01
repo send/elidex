@@ -1,6 +1,8 @@
 //! Background, border, image, and list marker painting.
 
 mod geometry;
+mod inline_box;
+pub(super) use inline_box::InlineBackgrounds;
 #[cfg(test)]
 mod tests;
 mod track;
@@ -47,24 +49,8 @@ pub(crate) fn emit_background(
     dl: &mut DisplayList,
     mut layers: super::backgrounds::Layers,
 ) {
-    // The source style and the destination box are independent.
+    emit_color(lb, bg, border_radii, style, dl);
     let lists = style.backgrounds();
-    // CSS Backgrounds 3 §2.2: the last image slot determines the color clip.
-    let color = bg;
-    if color.a > 0 {
-        let (rect, border_radii) = clip_box(lb, lists.color_clip(), border_radii);
-        let has_radius = border_radii.iter().any(|r| *r > 0.0);
-        if has_radius {
-            dl.push(DisplayItem::RoundedRect {
-                rect,
-                radii: border_radii,
-                color,
-            });
-        } else {
-            dl.push(DisplayItem::SolidRect { rect, color });
-        }
-    }
-
     // CSS Backgrounds 3 §2.1: paint back to front without renumbering URL slots.
     layers.checked_all();
     if style.background_lists.is_none() {
@@ -85,6 +71,40 @@ pub(crate) fn emit_background(
             dl.push(item);
         }
     }
+}
+
+fn emit_color(
+    lb: &dyn BoxModel,
+    color: CssColor,
+    border_radii: [f32; 4],
+    style: &ComputedStyle,
+    dl: &mut DisplayList,
+) {
+    // The source style and the destination box are independent.
+    let lists = style.backgrounds();
+    // CSS Backgrounds 3 §2.2: the last image slot determines the color clip.
+
+    if color.a > 0 {
+        let (rect, border_radii) = clip_box(lb, lists.color_clip(), border_radii);
+        let has_radius = border_radii.iter().any(|r| *r > 0.0);
+        if has_radius {
+            dl.push(DisplayItem::RoundedRect {
+                rect,
+                radii: border_radii,
+                color,
+            });
+        } else {
+            dl.push(DisplayItem::SolidRect { rect, color });
+        }
+    }
+}
+
+/// A track or canvas has a separate destination. A sliced inline keeps
+/// its own clip, but positions its images on the joined lines.
+#[derive(Clone, Copy)]
+pub(super) enum LayerPart {
+    Destination(Rect),
+    Inline { position: Rect, size: Size },
 }
 
 fn clip_box(lb: &dyn BoxModel, area: BoxArea, border_radii: [f32; 4]) -> (Rect, [f32; 4]) {
@@ -195,7 +215,7 @@ pub(super) fn background_layer(
     index: usize,
     lb: &dyn BoxModel,
     border_radii: [f32; 4],
-    part: Option<Rect>,
+    part: Option<LayerPart>,
     current_color: CssColor,
     bg_images: Option<BackgroundSource<'_>>,
     decoration_offset: Vector,

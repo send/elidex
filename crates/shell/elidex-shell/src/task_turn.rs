@@ -18,6 +18,7 @@ thread_local! {
 pub(super) struct RenderInputs {
     base: Option<url::Url>,
     version: u64,
+    selector_state: u64,
     images: u64,
     viewport: Size,
     focus: Option<Entity>,
@@ -32,8 +33,6 @@ struct Control {
     checked: bool,
     indeterminate: bool,
     selection: (usize, usize, usize),
-    selected: i32,
-    options: Vec<bool>,
 }
 
 /// Whether one turn of one document needs a paint.
@@ -103,6 +102,7 @@ impl PipelineResult {
     pub(crate) fn needs_update(&self) -> bool {
         self.update_due
             || self.listed_version != Some(self.tree_version())
+            || self.listed_scroll != self.scroll_revision()
             || self.runtime.has_pending_scroll()
             || self.has_dirty_canvas()
             // Only a visible document delivers, so only there does an update end this.
@@ -145,8 +145,6 @@ impl PipelineResult {
                     state.selection_start(),
                     state.selection_end(),
                 ),
-                selected: state.selected_index,
-                options: state.options.iter().map(|o| o.selected).collect(),
             })
             .collect();
         RenderInputs {
@@ -154,6 +152,7 @@ impl PipelineResult {
                 .then(|| self.api_base_url()),
             images: self.dom.image_paint_revision(self.document),
             version: self.tree_version(),
+            selector_state: self.dom.selector_state_version(self.document),
             viewport: self.viewport,
             focus: elidex_dom_api::focus::current_focus(&self.dom, self.document),
             controls,
@@ -164,6 +163,7 @@ impl PipelineResult {
         self.runtime.has_pending_scroll()
             || self.has_dirty_canvas()
             || self.tree_version() != before.version
+            || self.dom.selector_state_version(self.document) != before.selector_state
             || before
                 .base
                 .as_ref()
@@ -189,12 +189,6 @@ impl PipelineResult {
                     state.selection_start(),
                     state.selection_end(),
                 ) != old.selection
-                || state.selected_index != old.selected
-                || !state
-                    .options
-                    .iter()
-                    .map(|o| o.selected)
-                    .eq(old.options.iter().copied())
             {
                 return false;
             }
@@ -202,17 +196,10 @@ impl PipelineResult {
         saved.next().is_none()
     }
 
-    /// Embedded and inline documents do not have ContentState's scroll
-    /// consumer. Flush the effects used to decide whether to paint.
+    /// Flush the canvases, one of the effects used to decide whether to paint, then paint.
     pub(super) fn render_after_tasks(&mut self) {
         if self.has_dirty_canvas() {
             self.sync_dirty_canvases();
-        }
-        if let Some((x, y)) = self.runtime.take_pending_scroll() {
-            #[allow(clippy::cast_possible_truncation)] // DOM coordinates to render space
-            let offset = elidex_plugin::Vector::new(x as f32, y as f32);
-            self.scroll_offset = offset;
-            self.runtime.set_scroll_offset(x, y);
         }
         crate::re_render(self);
     }

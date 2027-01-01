@@ -47,6 +47,10 @@ mod user_activation_tests;
 mod fragment_nav_tests;
 
 #[cfg(test)]
+#[path = "../app_page_scroll_tests.rs"]
+mod page_scroll_tests;
+
+#[cfg(test)]
 #[path = "../app_history_drain_tests.rs"]
 mod history_drain_tests;
 
@@ -69,6 +73,10 @@ mod error_document_tests;
 #[cfg(test)]
 #[path = "../app_unload_tests.rs"]
 mod unload_tests;
+
+#[cfg(test)]
+#[path = "../app_document_encoding_tests.rs"]
+mod document_encoding_tests;
 
 #[cfg(test)]
 #[path = "../app_framing_header_tests.rs"]

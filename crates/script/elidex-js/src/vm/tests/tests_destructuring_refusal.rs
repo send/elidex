@@ -91,14 +91,10 @@ fn v3_a_name_created_by_the_read_stays_unresolvable() {
 
 #[test]
 fn v3_a_target_with_no_store_yet_throws_before_the_step() {
-    let private = "assignment to a private name is not yet supported";
     let parent = "assignment to a super property is not yet supported";
     let mut cells = Vec::new();
     for (statement, log, message) in [
-        ("[this.#p, a] = it(1, 2)", "iter,ret,", private),
-        ("[...this.#p] = it(1)", "iter,ret,", private),
         ("[super.x = f()] = it(1)", "iter,ret,", parent),
-        ("({x: this.#p} = {})", "", private),
         ("({[f()]: super.x, a} = {})", "f,", parent),
         ("({...super.x} = {})", "", parent),
     ] {
@@ -220,14 +216,11 @@ fn e1_an_invalid_target_refuses_the_whole_script() {
         "({...{a}} = b)",
         "({...[a]} = b)",
         "({...({a})} = b)",
-        "[...a, b] = c",
         "[...a = 1] = b",
-        "({...a, b} = c)",
         "({...a = 1} = b)",
         "({a() {}} = b)",
         "({get a() {}} = b)",
         "({set a(v) {}} = b)",
-        "({#p: a} = b)",
         "for ([eval] of c) ;",
         "for ([f()] in c) ;",
         "for ({a: 1} of c) ;",

@@ -72,25 +72,27 @@ fn input_validity_valid_when_no_constraints_violated() {
     assert_eq!(out, "true");
 }
 
+/// HTML §4.10.19.3, §4.10.19.4: a default value and a value that a script set
+/// have no length error, and do not hold the submission back.
 #[test]
-fn input_validity_too_long_when_max_length_exceeded() {
-    let out = run("var i = document.createElement('input'); \
-         i.maxLength = 3; \
-         i.value = 'abcdef'; \
-         '' + i.validity.tooLong;");
-    assert_eq!(out, "true");
-}
-
-#[test]
-fn textarea_validity_too_long_when_max_length_exceeded() {
-    // Regression test for C-2 — textarea.maxLength setter must
-    // mirror into FormControlState.maxlength so validate_control()
-    // observes the constraint without re-attach.
-    let out = run("var t = document.createElement('textarea'); \
-         t.maxLength = 3; \
-         t.value = 'abcdef'; \
-         '' + t.validity.tooLong;");
-    assert_eq!(out, "true");
+fn length_limits_do_not_apply_to_values_of_the_page() {
+    for tag in ["input", "textarea"] {
+        for (attr, limit) in [("maxlength", 3), ("minlength", 9)] {
+            let out = run(&format!(
+                "var f = document.createElement('form'); document.body.appendChild(f); \
+                 var c = document.createElement('{tag}'); f.appendChild(c); \
+                 c.setAttribute('{attr}', '{limit}'); \
+                 var submits = 0, seen = []; \
+                 f.addEventListener('submit', function(e) {{ submits++; e.preventDefault(); }}); \
+                 function look() {{ f.requestSubmit(); \
+                     seen.push(c.value + ' ' + c.validity.valid + ' ' + submits); }} \
+                 c.defaultValue = 'abcdef'; look(); \
+                 c.value = 'ghijkl'; look(); \
+                 seen.join('/');"
+            ));
+            assert_eq!(out, "abcdef true 1/ghijkl true 2", "{tag} {attr}");
+        }
+    }
 }
 
 #[test]
@@ -136,7 +138,9 @@ fn rejected_length_setters_preserve_validity() {
                     "c.{property} = 3;
                  var before = c.validity.{flag}; var error = 'none';
                  try {{ c.{property} = -1; }} catch (e) {{ error = e.name; }}
-                 error + '/' + before + '/' + c.validity.{flag};"
+                 var after = c.validity.{flag}; c.value = c.value + '';
+                 var same = c.validity.{flag}; c.value = c.value.toUpperCase();
+                 [error, before, after, same, c.validity.{flag}].join('/');"
                 ))
                 .unwrap();
             let JsValue::String(sid) = result else {
@@ -144,7 +148,10 @@ fn rejected_length_setters_preserve_validity() {
             };
             let out = vm.inner.strings.get_utf8(sid);
             vm.unbind();
-            assert_eq!(out, "IndexSizeError/true/true", "{tag}.{property}");
+            assert_eq!(
+                out, "IndexSizeError/true/true/true/false",
+                "{tag}.{property}"
+            );
         }
     }
 }
@@ -478,11 +485,9 @@ fn check_validity_returns_true_for_readonly_text_input() {
 }
 
 #[test]
-fn check_validity_runs_for_readonly_checkbox() {
-    // HTML §4.10.5.3.3: `readonly` does NOT apply to checkbox, so
-    // setting it must not bar the control from validation — a
-    // required, unchecked, readonly checkbox still fails validation
-    // and fires `invalid`.
+fn check_validity_skips_readonly_checkbox() {
+    // HTML §4.10.5.3.3: the `readonly` attribute bars an input from
+    // validation, also of a type to which it does not apply.
     let out = run("var i = document.createElement('input'); \
          i.type = 'checkbox'; \
          i.required = true; \
@@ -491,7 +496,7 @@ fn check_validity_runs_for_readonly_checkbox() {
          i.addEventListener('invalid', function() { fired = true; }); \
          var v = i.checkValidity(); \
          '' + v + '/' + fired + '/' + i.willValidate;");
-    assert_eq!(out, "false/true/true");
+    assert_eq!(out, "true/false/false");
 }
 
 #[test]

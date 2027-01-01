@@ -99,7 +99,7 @@ fn an_image_stays_between_the_words_around_it() {
     assert_eq!(image.size, Size::new(20., 10.));
     assert_eq!(pictures(&p.display_list), vec![image]);
     let hit = elidex_layout::hit_test(&p.dom, image.center()).expect("a hit");
-    assert_eq!(hit.entity, node(&p, "i"));
+    assert_eq!(hit.target.entity(), node(&p, "i"));
 }
 
 #[test]
@@ -205,8 +205,7 @@ fn read(p: &mut PipelineResult, expression: &str) -> String {
 }
 
 /// A script reads the image's box: the resolved `width` of a replaced element is its used
-/// width (CSSOM §9, `resolved_value_for_element`). The engine has no `getBoundingClientRect`
-/// yet, so this is the script-visible read of the box.
+/// width (CSSOM §9, `resolved_value_for_element`).
 #[test]
 fn a_script_reads_the_used_width_of_an_inline_image() {
     let mut p = page("<p>AA<img id='i'>CCC</p>", "", &[("i", 20, 10)]);
@@ -354,4 +353,91 @@ fn layout_metrics_distinguish_wrapped_lines_and_boxless_elements() {
         super::render_constructs_effects::read(&mut p, "document.getElementById('w').clientLeft"),
         "2"
     );
+}
+
+#[test]
+fn bounding_rect_of_multiline_and_transformed_elements() {
+    let mut p = page(
+        "<div id=p><span id=x>one<br>two</span><div id=y></div></div>",
+        "#p{transform:scale(2);transform-origin:0 0;line-height:20px}#y{width:10.25px;height:10px}",
+        &[],
+    );
+    assert_eq!(
+        read(
+            &mut p,
+            "document.getElementById('y').getBoundingClientRect().width"
+        ),
+        "20.5"
+    );
+    assert_eq!(
+        read(
+            &mut p,
+            "document.getElementById('x').getBoundingClientRect().height>40"
+        ),
+        "true"
+    );
+}
+
+#[test]
+fn bounding_rect_uses_the_css_boxes_available_for_svg_and_tables() {
+    let svg = "<svg><rect id='r' x='10' width='30' height='20'/></svg>";
+    for (css, expected) in [
+        ("", "0"),
+        ("svg,rect{display:block;width:30px;height:20px}", "30"),
+    ] {
+        let mut p = page(svg, css, &[]);
+        assert_eq!(
+            read(
+                &mut p,
+                "document.getElementById('r').getBoundingClientRect().width"
+            ),
+            expected
+        );
+    }
+    let mut p = page(
+        "<table id='t'><caption id='c'>title</caption><tr><td>body</td></tr></table>",
+        "table{border-spacing:0}caption{height:25px}td{height:40px}",
+        &[],
+    );
+    assert_eq!(
+        read(
+            &mut p,
+            "document.getElementById('t').getBoundingClientRect().height>=65"
+        ),
+        "true"
+    );
+    assert_eq!(
+        read(
+            &mut p,
+            "document.getElementById('c').getBoundingClientRect().height"
+        ),
+        "25"
+    );
+}
+
+#[test]
+fn large_translation_preserves_bounding_rect_sizes() {
+    let mut p = page(
+        "<div id=d></div><div id=p><span id=x>a<br>long</span></div><div><span id=y>a<br>long</span></div>",
+        "#d,#p{transform:matrix(1,0,0,1,1e20,0)}#d{width:10px;height:10px}",
+        &[],
+    );
+    assert_eq!(
+        read(
+            &mut p,
+            "document.getElementById('d').getBoundingClientRect().width"
+        ),
+        "10"
+    );
+    assert_eq!(read(&mut p, "((w)=>w('x')===w('y') && w('y')>0)(id=>document.getElementById(id).getBoundingClientRect().width)"),"true");
+}
+
+#[test]
+fn large_vertical_translation_preserves_multiline_height() {
+    let mut p = page(
+        "<div id=p><span id=x>a<br>a</span></div><div><span id=y>a<br>a</span></div>",
+        "div{line-height:20px}#p{transform:matrix(1,0,0,1,0,1e20)}",
+        &[],
+    );
+    assert_eq!(read(&mut p,"((h)=>h('x')===h('y') && h('y')>20)(id=>document.getElementById(id).getBoundingClientRect().height)"),"true");
 }

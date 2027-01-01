@@ -41,6 +41,20 @@ pub(in crate::inline) enum PackItem {
 }
 
 impl PackItem {
+    pub(in crate::inline) fn after_consumed(
+        &self,
+        line: crate::inline::IndentLine,
+        item: &InlineItem,
+    ) -> crate::inline::IndentLine {
+        if let (Self::Text { text, .. }, InlineItem::Text(run)) = (self, item) {
+            if super::super::collapses_away(text, run.white_space) {
+                return line;
+            }
+            return crate::inline::IndentLine::after_text(text);
+        }
+        line.after_item(item)
+    }
+
     pub(in crate::inline) fn source(&self) -> (usize, crate::source_progress::SourcePosition) {
         match self {
             Self::Text {
@@ -56,6 +70,12 @@ impl PackItem {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(in crate::inline) struct Joined {
+    pub width: Option<f32>,
+    pub height: f32,
+}
+
 /// For each item, the width that must fit after it because no line can start there: up to the
 /// next place where one can, without the white space that the end of the line removes (CSS
 /// Text 3 §4.1.2). `None` if a line can end after the item.
@@ -64,9 +84,10 @@ pub(in crate::inline) fn joined_widths(
     items: &[InlineItem],
     font_db: &FontDatabase,
     axis: ShapeAxis,
-) -> Vec<Option<f32>> {
+    vertical: bool,
+) -> Vec<Option<Joined>> {
     let mut joined = vec![None; items.len()];
-    let mut next: Option<f32> = None;
+    let mut next: Option<Joined> = None;
     for chunk in pieces.chunk_by(|a, b| a.source().0 == b.source().0).rev() {
         let index = chunk[0].source().0;
         let forced = Some(BreakOpportunity::Mandatory);
@@ -77,22 +98,51 @@ pub(in crate::inline) fn joined_widths(
         };
         next = None;
         // Nothing is before the first item, so its width is not asked for.
-        if items[index].can_start_line() || index == pieces[0].source().0 {
+        if index == pieces[0].source().0 {
             continue;
         }
-        let (full, trimmed) = match (&items[index], &chunk[0]) {
+        // LB6: a preserved break alone stays with its predecessor, even
+        // when the wrapping mode would otherwise allow a new line here.
+        let break_only = matches!((&items[index], &chunk[0]),
+            (InlineItem::Text(run), PackItem::Text { text, .. })
+                if super::break_only(text, run.white_space));
+        if items[index].can_start_line() && !break_only {
+            continue;
+        }
+        let ((full, trimmed), height) = match (&items[index], &chunk[0]) {
             (InlineItem::Text(run), PackItem::Text { text, .. }) => {
                 let families = run.family_refs();
                 let params = run.measure_params(&families);
-                measure_segment_widths(font_db, &params, trim_mandatory_break(text), axis)
+                (
+                    measure_segment_widths(font_db, &params, trim_mandatory_break(text), axis),
+                    if super::super::collapses_away(text, run.white_space)
+                        && joined[index].and_then(|j| j.width).is_none()
+                    {
+                        0.
+                    } else if vertical {
+                        run.font_size
+                    } else {
+                        run.line_height
+                    },
+                )
             }
-            (InlineItem::Atomic { inline_size, .. }, _) => (*inline_size, *inline_size),
+            (
+                InlineItem::Atomic {
+                    inline_size,
+                    block_size,
+                    ..
+                },
+                _,
+            ) => ((*inline_size, *inline_size), *block_size),
             _ => continue,
         };
         // Only the first piece joins. White space alone at the end adds nothing.
         let rest = joined[index].filter(|_| chunk.len() == 1);
         let last = (trimmed != 0.0).then_some(trimmed);
-        next = rest.map(|rest| full + rest).or(last);
+        next = Some(Joined {
+            width: rest.and_then(|r| r.width).map(|w| full + w).or(last),
+            height: height.max(rest.map_or(0., |r| r.height)),
+        });
     }
     joined
 }
@@ -129,7 +179,6 @@ pub(super) enum FlowMember<'a> {
 /// A segment break at the end of a run is a forced line break like any other (CSS Text 3
 /// §5.5) when something follows it. The last one of the content opens no line.
 pub(in crate::inline) fn build_pack_items(items: &[InlineItem]) -> Vec<PackItem> {
-    use elidex_text::{find_break_opportunities, UnicodeSegmentation};
     let mut pack_items: Vec<PackItem> = Vec::new();
     // The last item ends in a segment break, and nothing has followed it yet.
     let mut pending_break = false;
@@ -148,53 +197,24 @@ pub(in crate::inline) fn build_pack_items(items: &[InlineItem]) -> Vec<PackItem>
             }
             InlineItem::Text(run) => {
                 debug_assert!(run.empty_box.is_none(), "an empty box is a run of its own");
-                let breaks = find_break_opportunities(&run.text);
-                let mut prev_pos = 0;
                 let mut scalar_index = 0;
-                let mut start_of = |piece: &str| {
-                    run.source_positions
-                        .as_ref()
-                        .map_or_else(Default::default, |positions| {
-                            // Break pieces partition the mapped run on UTF-8 boundaries.
-                            // cargo test -p elidex-layout-block fragment_cursor
-                            let start = positions[scalar_index];
-                            scalar_index += piece.chars().count();
-                            start
-                        })
-                };
-                let mut clusters = run
-                    .text
-                    .grapheme_indices(true)
-                    .map(|(offset, _)| offset)
-                    .peekable();
-                for &(bp, kind) in &breaks {
-                    if kind != BreakOpportunity::Mandatory
-                        && !crate::inline::allows_soft_wraps(run.white_space)
-                    {
-                        continue;
-                    }
-                    while clusters.peek().is_some_and(|&offset| offset < bp) {
-                        clusters.next();
-                    }
-                    if bp != run.text.len() && clusters.peek() != Some(&bp) {
-                        continue;
-                    }
-                    if bp > prev_pos {
-                        pack_items.push(PackItem::Text {
-                            item_index: idx,
-                            text: run.text[prev_pos..bp].to_string(),
-                            start: start_of(&run.text[prev_pos..bp]),
-                            break_after: Some(kind),
-                        });
-                    }
-                    prev_pos = bp;
-                }
-                if prev_pos < run.text.len() {
+                for (range, break_after) in run.pieces() {
+                    let text = run.text[range].to_string();
+                    let start =
+                        run.source_positions
+                            .as_ref()
+                            .map_or_else(Default::default, |positions| {
+                                // Break pieces partition the mapped run on UTF-8 boundaries.
+                                // cargo test -p elidex-layout-block fragment_cursor
+                                let start = positions[scalar_index];
+                                scalar_index += text.chars().count();
+                                start
+                            });
                     pack_items.push(PackItem::Text {
                         item_index: idx,
-                        text: run.text[prev_pos..].to_string(),
-                        start: start_of(&run.text[prev_pos..]),
-                        break_after: None,
+                        text,
+                        start,
+                        break_after,
                     });
                 }
                 pending_break = trim_mandatory_break(&run.text).len() < run.text.len();

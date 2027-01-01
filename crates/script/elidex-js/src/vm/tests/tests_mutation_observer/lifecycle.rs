@@ -59,6 +59,7 @@ fn mutation_observer_methods_after_unbind_do_not_panic() {
         next_sibling: None,
         attribute_name: None,
         old_value: None,
+        after_insertion: false,
         parent_was_connected: false,
     };
     vm.deliver_mutation_records(std::slice::from_ref(&record));
@@ -158,6 +159,7 @@ fn mutation_observer_unbind_drains_pending_records() {
         next_sibling: None,
         attribute_name: Some("class".into()),
         old_value: None,
+        after_insertion: false,
         parent_was_connected: false,
     };
     vm.inner
@@ -232,6 +234,7 @@ fn mutation_observer_methods_after_unbind_then_rebind_to_same_dom() {
         next_sibling: None,
         attribute_name: None,
         old_value: None,
+        after_insertion: false,
         parent_was_connected: false,
     }]);
     assert_eq!(vm.eval("calls").unwrap(), JsValue::Number(1.0));

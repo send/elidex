@@ -88,7 +88,7 @@ fn shadow_parent_depends_on_composed() {
 fn shadow_target_retargets_for_window() {
     let (mut dom, _, host, _, t) = setup_shadow_dom(ShadowRootMode::Open);
     let w = dom.create_window_root();
-    assert_eq!(adjusted_target(&dom, t, w), host);
+    assert_eq!(retarget(&dom, t, w), host);
 }
 
 #[test]
@@ -144,8 +144,8 @@ fn listener_observes_the_dispatch_plan_path() {
     let mut session = SessionCore::new();
     let mut ctx = ScriptContext::new(&mut session, &mut dom, a.document);
     for (active, want) in [
-        (Some(a), vec![a.window, a.document, html, body, t]),
-        (None, vec![a.document, html, body, t]),
+        (Some(a), vec![t, body, html, a.document, a.window]),
+        (None, vec![t, body, html, a.document]),
     ] {
         let mut engine = RecordingEngine::default();
         let mut event = DispatchEvent::new("click", t);
@@ -168,6 +168,8 @@ fn legacy_target_override_makes_the_document_the_target_of_the_window_item() {
         items,
         [EventPathItem {
             invocation: a.window,
+            invocation_in_shadow: false,
+            boundary: ClosedBoundary::None,
             at_target: true,
             target: a.document,
             related_target: None,

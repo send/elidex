@@ -3,13 +3,14 @@
 use crate::arena::NodeId;
 #[allow(clippy::wildcard_imports)]
 use crate::ast::*;
+use crate::atom::Atom;
 use crate::bytecode::compiled::{Constant, FunctionName};
 use crate::bytecode::opcode::Op;
 
 use super::function::{in_scope, FunctionCompiler};
 use super::resolve::FunctionScope;
-use super::{CompileError, CompileErrorKind};
-use crate::scope::{ScopeAnalysis, ScopeKind};
+use super::{check_step, CompileError, CompileErrorKind, CompileStep};
+use crate::scope::{BindingKind, PrivateKind, ScopeAnalysis, ScopeKind};
 use crate::span::Span;
 
 use super::expr::{compile_expr, compile_property_key};
@@ -101,7 +102,8 @@ fn synthesize_default_class_ctor(
 
 /// Compile a class declaration or expression.
 ///
-/// Desugars the class into existing opcodes:
+/// Desugars the class into existing opcodes, after the heritage and the cells of
+/// the private names of its fields and of its brands:
 /// 1. Compile the constructor (or create a default one) as a function →
 ///    `Closure`, which also makes the prototype object
 /// 2. Link both to the superclass
@@ -119,31 +121,191 @@ pub(super) fn compile_class(
     class: &Class,
     named_by_key_below: bool,
 ) -> Result<(), CompileError> {
+    check_step(CompileStep::Class)?;
     // ECMA-262 §15.7.14 steps 1-2 and 8.a: the heritage and the elements are
     // evaluated in classEnv, the scope the analysis made with the class's span
-    // (it holds the class's own name, uninitialized until step 28.a).
-    let class_scope = *analysis
-        .expression_scopes
-        .get(&(ScopeKind::Block, class.span))
-        .ok_or_else(|| CompileError {
-            kind: CompileErrorKind::Syntax,
-            message: format!("no class scope found for the class at {:?}", class.span),
-        })?;
+    // (it holds the class's own name, uninitialized until step 28.a).  The
+    // elements are also inside the scope of the class body, which holds the
+    // private names; the heritage is not (step 8.b).
+    let scope_of = |kind| {
+        analysis
+            .expression_scopes
+            .get(&(kind, class.span))
+            .copied()
+            .ok_or_else(|| CompileError {
+                kind: CompileErrorKind::Syntax,
+                message: format!("no {kind:?} scope for the class at {:?}", class.span),
+            })
+    };
+    let class_scope = scope_of(ScopeKind::Block)?;
+    let body_scope = scope_of(ScopeKind::ClassBody)?;
     in_scope(fc, analysis, func_scopes, class_scope, |fc, func_scopes| {
-        compile_class_in_scope(
-            fc,
-            prog,
-            analysis,
-            func_scopes,
-            class,
-            named_by_key_below,
-            class_scope,
-        )
+        let heritage = classify_heritage(prog, class.super_class);
+        let super_slot = match heritage {
+            ClassHeritage::Expr(super_id) => {
+                Some(compile_heritage(fc, prog, analysis, func_scopes, super_id)?)
+            }
+            ClassHeritage::None | ClassHeritage::Null => None,
+        };
+        in_scope(fc, analysis, func_scopes, body_scope, |fc, func_scopes| {
+            compile_class_body(
+                fc,
+                prog,
+                analysis,
+                func_scopes,
+                class,
+                named_by_key_below,
+                class_scope,
+                &heritage,
+                super_slot,
+            )
+        })
     })
 }
 
-#[allow(clippy::too_many_lines)]
-fn compile_class_in_scope(
+/// Evaluate a ClassHeritage expression into a hidden local and check that it
+/// can be a heritage.  Leaves nothing on the stack.
+fn compile_heritage(
+    fc: &mut FunctionCompiler,
+    prog: &Program,
+    analysis: &ScopeAnalysis,
+    func_scopes: &mut [FunctionScope],
+    super_id: NodeId<Expr>,
+) -> Result<u16, CompileError> {
+    // ECMA-262 §15.7.14 ClassDefinitionEvaluation step 8.c: the ClassHeritage
+    // expression is evaluated **exactly once**.  Stash the super value in a
+    // temp local so both prototype splices read from it instead of
+    // re-emitting (and re-evaluating) the expression.
+    let super_slot = func_scopes[fc.func_scope_idx].reserve_slot()?;
+    compile_expr(fc, prog, analysis, func_scopes, super_id)?; // [super]
+
+    // `Op::SetLocal` is peek-then-store (stack effect `[value -- value]`).
+    fc.emit_u16(Op::SetLocal, super_slot); //                    [super]
+
+    // Step 8: the heritage value must be either `null` (step 8.f) or a
+    // constructor (step 8.g throws).  Non-constructable callables (Symbol /
+    // BigInt / arrow fn) throw TypeError at class-definition time — NOT later
+    // at super() dispatch.  `Op::AssertConstructor` pops the duplicate left by
+    // `SetLocal`, so the splice reads the validated value via `GetLocal`.
+    fc.emit(Op::AssertConstructor); //                            []
+    Ok(super_slot)
+}
+
+/// Make the name cell of each private field and each brand of the current
+/// scope, the class body's, and store it in its binding (ECMA-262 §15.7.14
+/// steps 4-6).  The functions of methods and accessors are stored when their
+/// elements are evaluated.  Stack: `[]`.
+fn emit_private_names(
+    fc: &mut FunctionCompiler,
+    prog: &Program,
+    analysis: &ScopeAnalysis,
+    func_scopes: &[FunctionScope],
+) -> Result<(), CompileError> {
+    let scope = fc.current_scope_idx;
+    for binding in &analysis.scopes[scope].bindings {
+        let cell = matches!(
+            binding.kind,
+            BindingKind::PrivateName {
+                kind: PrivateKind::Field,
+                ..
+            } | BindingKind::PrivateBrand
+        );
+        if !cell {
+            continue;
+        }
+        if let Some(info) = func_scopes[fc.func_scope_idx]
+            .locals
+            .get(&(scope, binding.name))
+        {
+            let slot = info.slot;
+            let idx = fc.add_name_u16(prog.interner.get(binding.name))?;
+            fc.emit_u32(Op::NewPrivateName, idx); //      [name]
+            fc.emit_u16(Op::SetLocal, slot);
+            fc.emit_u16(Op::InitLocal, slot);
+            fc.emit(Op::Pop); //                          []
+        }
+    }
+    Ok(())
+}
+
+/// Make the function of the private method or accessor half `function` and
+/// store it in its binding: it touches neither the class nor its prototype
+/// (ECMA-262 §15.7.14 step 26).  `[ -- ]`
+#[allow(clippy::too_many_arguments)]
+fn define_private_method(
+    fc: &mut FunctionCompiler,
+    prog: &Program,
+    analysis: &ScopeAnalysis,
+    func_scopes: &mut [FunctionScope],
+    name: Atom,
+    function_name: Atom,
+    kind: MethodKind,
+    function: &Function,
+) -> Result<(), CompileError> {
+    let scope = fc.current_scope_idx;
+    let declared = &analysis.scopes[scope];
+    let pair = declared.binding_index.get(&name).is_some_and(|&index| {
+        matches!(
+            declared.bindings[index].kind,
+            BindingKind::PrivateName {
+                kind: PrivateKind::Pair { .. },
+                ..
+            }
+        )
+    });
+    // The setter of a pair has a binding of its own, named as its function.
+    let binding = if pair && kind == MethodKind::Set {
+        function_name
+    } else {
+        name
+    };
+    let slot = func_scopes[fc.func_scope_idx]
+        .locals
+        .get(&(scope, binding))
+        .map(|info| info.slot)
+        .ok_or_else(|| CompileError {
+            kind: CompileErrorKind::Syntax,
+            message: format!(
+                "private name {} has no binding",
+                prog.interner.get_utf8(name)
+            ),
+        })?;
+    let mut child = compile_nested_function(
+        fc,
+        prog,
+        analysis,
+        func_scopes,
+        function,
+        FunctionCreation::Method,
+    )?;
+    child.name = FunctionName::Source(prog.interner.get(function_name).to_vec());
+    let idx = fc.add_constant(Constant::Function(Box::new(child)))?;
+    fc.emit_u32(Op::Closure, idx); //                      [function]
+    fc.emit_u16(Op::SetLocal, slot);
+    fc.emit_u16(Op::InitLocal, slot);
+    fc.emit(Op::Pop); //                                   []
+    Ok(())
+}
+
+/// `[ -- brand]`: load `brand` of the class body scope, the current one.
+/// `false`, and nothing is emitted, if the class has no method or accessor of
+/// that placement.
+fn load_brand(fc: &mut FunctionCompiler, func_scopes: &[FunctionScope], brand: Atom) -> bool {
+    let Some(slot) = func_scopes[fc.func_scope_idx]
+        .locals
+        .get(&(fc.current_scope_idx, brand))
+        .map(|info| info.slot)
+    else {
+        return false;
+    };
+    fc.emit_u16(Op::GetLocal, slot);
+    true
+}
+
+/// The rest of `compile_class`, in the scope of the class body.  `super_slot`
+/// is the local that holds the value of a heritage expression.
+#[allow(clippy::too_many_lines, clippy::too_many_arguments)]
+fn compile_class_body(
     fc: &mut FunctionCompiler,
     prog: &Program,
     analysis: &ScopeAnalysis,
@@ -151,7 +313,13 @@ fn compile_class_in_scope(
     class: &Class,
     named_by_key_below: bool,
     class_scope: usize,
+    heritage: &ClassHeritage,
+    super_slot: Option<u16>,
 ) -> Result<(), CompileError> {
+    // Before any closure of the class: each captures the names and brands it
+    // uses.
+    emit_private_names(fc, prog, analysis, func_scopes)?;
+
     // 1. Find and compile the constructor method, or create a default one.
     let constructor = class.body.iter().find(|m| {
         matches!(
@@ -169,7 +337,6 @@ fn compile_class_in_scope(
         FunctionName::Source(prog.interner.get(name).to_vec())
     });
 
-    let heritage = classify_heritage(prog, class.super_class);
     // §10.2.2 [[Construct]] step 6.b, for a base constructor.  A derived one
     // (`extends null` included, §15.7.14 step 18) defines the fields after
     // `super()`.
@@ -178,6 +345,12 @@ fn compile_class_in_scope(
             matches!(
                 member.kind,
                 ClassMemberKind::Property {
+                    is_static: false,
+                    ..
+                } | ClassMemberKind::PrivateField {
+                    is_static: false,
+                    ..
+                } | ClassMemberKind::PrivateMethod {
                     is_static: false,
                     ..
                 }
@@ -200,7 +373,7 @@ fn compile_class_in_scope(
             let idx = fc.add_constant(Constant::Function(Box::new(child)))?;
             fc.emit_u32(Op::Closure, idx);
         }
-    } else if matches!(heritage, ClassHeritage::Expr(_)) {
+    } else if super_slot.is_some() {
         // Default DERIVED constructor synthesis ([C16] §15.7.14
         // default-constructor branch when ClassHeritage is present):
         // modeled on `constructor(...args) { super(...args); }`.
@@ -267,7 +440,9 @@ fn compile_class_in_scope(
     // `MyEl.prototype.__proto__ === HTMLElement.prototype` & instance
     // method inheritance works).
     match heritage {
-        ClassHeritage::None => {} // default proto chain inherited from %Object.prototype%.
+        // No clause: the default chain, from %Object.prototype%.  An
+        // expression is spliced below, from its local.
+        ClassHeritage::None | ClassHeritage::Expr(_) => {}
         ClassHeritage::Null => {
             // `extends null` (ECMA-262 §15.7.14 ClassDefinitionEvaluation
             // step 8.f): protoParent = null (8.f.i), ctorParent =
@@ -288,77 +463,52 @@ fn compile_class_in_scope(
             fc.emit(Op::SetPrototype); //                 [ctor ctor.prototype]
             fc.emit(Op::Pop); //                          [ctor]
         }
-        ClassHeritage::Expr(super_id) => {
-            // ECMA-262 §15.7.14 ClassDefinitionEvaluation step 8.c: the
-            // ClassHeritage expression is evaluated **exactly once**.
-            // Stash the super value in a temp local so both prototype
-            // splices below read from it instead of re-emitting (and
-            // re-evaluating) the expression — fixes the duplicate
-            // side-effect bug Copilot R6-1 flagged.
-            let super_slot = func_scopes[fc.func_scope_idx].reserve_slot()?;
+    }
+    if let Some(super_slot) = super_slot {
+        // Runtime null-branch: if heritage evaluated to null, take
+        // the same path as `ClassHeritage::Null` (protoParent =
+        // null, constructorParent defaults to %Function.prototype%).
+        // JumpIfNullish leaves the value on the stack so each
+        // branch independently discards it (D-17b R20 G20-1).
+        fc.emit_u16(Op::GetLocal, super_slot); //                     [ctor super]
+        let null_branch = fc.emit_jump(Op::JumpIfNullish); //         [ctor super]
 
-            // Stack: [ctor]
-            compile_expr(fc, prog, analysis, func_scopes, super_id)?; // [ctor super]
-                                                                      // `Op::SetLocal` is peek-then-store (stack effect
-                                                                      // `[value -- value]`), so an explicit `Pop` is needed to
-                                                                      // discard the duplicate.
-            fc.emit_u16(Op::SetLocal, super_slot); //                    [ctor super]
-                                                   // ECMA-262 §15.7.14 ClassDefinitionEvaluation step 8:
-                                                   // the heritage value must be either `null` (step 8.f)
-                                                   // or a constructor (step 8.g throws). Non-constructable
-                                                   // callables (Symbol / BigInt / arrow fn) throw TypeError
-                                                   // at class-definition time — NOT later at super()
-                                                   // dispatch (D-17b R17 G17-1, null-acceptance added in
-                                                   // R20 G20-1). `Op::AssertConstructor` pops the duplicate
-                                                   // left by `SetLocal` so the splice phase below reads
-                                                   // the validated value via `GetLocal super_slot`.
-            fc.emit(Op::AssertConstructor); //                            [ctor]
+        // Non-null branch: super is a constructor.
+        fc.emit(Op::Pop); //                          [ctor]
+                          // First splice: ctor.prototype.__proto__ = super.prototype.
+        fc.emit(Op::Dup); //                          [ctor ctor]
+        let proto_name = fc.add_name("prototype")?;
+        let ic1 = fc.alloc_ic_slot()?;
+        fc.emit_u32_u32(Op::GetProp, proto_name, ic1); // [ctor ctor.prototype]
+        fc.emit_u16(Op::GetLocal, super_slot); //       [ctor ctor.prototype super]
+        let proto_name2 = fc.add_name("prototype")?;
+        let ic2 = fc.alloc_ic_slot()?;
+        fc.emit_u32_u32(Op::GetProp, proto_name2, ic2); // [ctor ctor.prototype super.prototype]
+        fc.emit(Op::SetPrototype); //                 [ctor ctor.prototype]
+        fc.emit(Op::Pop); //                          [ctor]
 
-            // Runtime null-branch: if heritage evaluated to null, take
-            // the same path as `ClassHeritage::Null` (protoParent =
-            // null, constructorParent defaults to %Function.prototype%).
-            // JumpIfNullish leaves the value on the stack so each
-            // branch independently discards it (D-17b R20 G20-1).
-            fc.emit_u16(Op::GetLocal, super_slot); //                     [ctor super]
-            let null_branch = fc.emit_jump(Op::JumpIfNullish); //         [ctor super]
+        // Second splice: ctor.__proto__ = super.
+        fc.emit(Op::Dup); //                          [ctor ctor]
+        fc.emit_u16(Op::GetLocal, super_slot); //       [ctor ctor super]
+        fc.emit(Op::SetPrototype); //                 [ctor ctor]
+        fc.emit(Op::Pop); //                          [ctor]
 
-            // Non-null branch: super is a constructor.
-            fc.emit(Op::Pop); //                          [ctor]
-                              // First splice: ctor.prototype.__proto__ = super.prototype.
-            fc.emit(Op::Dup); //                          [ctor ctor]
-            let proto_name = fc.add_name("prototype")?;
-            let ic1 = fc.alloc_ic_slot()?;
-            fc.emit_u32_u32(Op::GetProp, proto_name, ic1); // [ctor ctor.prototype]
-            fc.emit_u16(Op::GetLocal, super_slot); //       [ctor ctor.prototype super]
-            let proto_name2 = fc.add_name("prototype")?;
-            let ic2 = fc.alloc_ic_slot()?;
-            fc.emit_u32_u32(Op::GetProp, proto_name2, ic2); // [ctor ctor.prototype super.prototype]
-            fc.emit(Op::SetPrototype); //                 [ctor ctor.prototype]
-            fc.emit(Op::Pop); //                          [ctor]
+        let end_jump = fc.emit_jump(Op::Jump);
 
-            // Second splice: ctor.__proto__ = super.
-            fc.emit(Op::Dup); //                          [ctor ctor]
-            fc.emit_u16(Op::GetLocal, super_slot); //       [ctor ctor super]
-            fc.emit(Op::SetPrototype); //                 [ctor ctor]
-            fc.emit(Op::Pop); //                          [ctor]
+        // Null branch (jump target from JumpIfNullish).
+        fc.patch_jump(null_branch);
+        fc.emit(Op::Pop); //                          [ctor]  (drop super=null)
+                          // ctor.prototype.[[Prototype]] = null; ctor.__proto__
+                          // defaults to %Function.prototype% so no second splice.
+        fc.emit(Op::Dup); //                          [ctor ctor]
+        let proto_name3 = fc.add_name("prototype")?;
+        let ic3 = fc.alloc_ic_slot()?;
+        fc.emit_u32_u32(Op::GetProp, proto_name3, ic3); // [ctor ctor.prototype]
+        fc.emit(Op::PushNull); //                     [ctor ctor.prototype null]
+        fc.emit(Op::SetPrototype); //                 [ctor ctor.prototype]
+        fc.emit(Op::Pop); //                          [ctor]
 
-            let end_jump = fc.emit_jump(Op::Jump);
-
-            // Null branch (jump target from JumpIfNullish).
-            fc.patch_jump(null_branch);
-            fc.emit(Op::Pop); //                          [ctor]  (drop super=null)
-                              // ctor.prototype.[[Prototype]] = null; ctor.__proto__
-                              // defaults to %Function.prototype% so no second splice.
-            fc.emit(Op::Dup); //                          [ctor ctor]
-            let proto_name3 = fc.add_name("prototype")?;
-            let ic3 = fc.alloc_ic_slot()?;
-            fc.emit_u32_u32(Op::GetProp, proto_name3, ic3); // [ctor ctor.prototype]
-            fc.emit(Op::PushNull); //                     [ctor ctor.prototype null]
-            fc.emit(Op::SetPrototype); //                 [ctor ctor.prototype]
-            fc.emit(Op::Pop); //                          [ctor]
-
-            fc.patch_jump(end_jump);
-        }
+        fc.patch_jump(end_jump);
     }
 
     // 3. First walk, in source order (§15.7.14 step 26): define the methods
@@ -376,6 +526,25 @@ fn compile_class_in_scope(
             | ClassMemberKind::PrivateField { .. }
             | ClassMemberKind::StaticBlock(_)
             | ClassMemberKind::Empty => None,
+            ClassMemberKind::PrivateMethod {
+                name,
+                function_name,
+                function,
+                kind,
+                ..
+            } => {
+                define_private_method(
+                    fc,
+                    prog,
+                    analysis,
+                    func_scopes,
+                    *name,
+                    *function_name,
+                    *kind,
+                    function,
+                )?;
+                None
+            }
             ClassMemberKind::Method {
                 key,
                 function,
@@ -431,53 +600,6 @@ fn compile_class_in_scope(
                 }
                 None
             }
-            ClassMemberKind::PrivateMethod {
-                name,
-                function,
-                kind,
-                is_static,
-            } => {
-                let child = compile_nested_function(
-                    fc,
-                    prog,
-                    analysis,
-                    func_scopes,
-                    function,
-                    FunctionCreation::Method,
-                )?;
-                let const_idx = fc.add_constant(Constant::Function(Box::new(child)))?;
-                let name_u16 = prog.interner.get(*name);
-
-                if *is_static {
-                    fc.emit(Op::Dup); // [ctor ctor]
-                    fc.emit_u32(Op::Closure, const_idx); // [ctor ctor method]
-                    let define_op = match kind {
-                        MethodKind::Get => Op::DefineGetter,
-                        MethodKind::Set => Op::DefineSetter,
-                        _ => Op::DefineProperty,
-                    };
-                    let idx = fc.add_name_u16(name_u16)?;
-                    emit_private_define_op(fc, define_op, idx);
-                    fc.emit(Op::Pop); // [ctor]
-                } else {
-                    fc.emit(Op::Dup); // [ctor ctor]
-                    let proto_name = fc.add_name("prototype")?;
-                    {
-                        let ic = fc.alloc_ic_slot()?;
-                        fc.emit_u32_u32(Op::GetProp, proto_name, ic);
-                    } // [ctor proto]
-                    fc.emit_u32(Op::Closure, const_idx); // [ctor proto method]
-                    let define_op = match kind {
-                        MethodKind::Get => Op::DefineGetter,
-                        MethodKind::Set => Op::DefineSetter,
-                        _ => Op::DefineProperty,
-                    };
-                    let idx = fc.add_name_u16(name_u16)?;
-                    emit_private_define_op(fc, define_op, idx);
-                    fc.emit(Op::Pop); // [ctor]
-                }
-                None
-            }
             ClassMemberKind::Property { key, .. } => {
                 evaluate_field_key(fc, prog, analysis, func_scopes, key)?
             }
@@ -503,9 +625,19 @@ fn compile_class_in_scope(
         }
     }
 
-    // §15.7.14 step 30: record the instance fields before any static element
-    // runs (one can construct an instance).
+    // §15.7.14 steps 29 and 30: record the brand of the instance methods and
+    // the instance fields before any static element runs (one can construct an
+    // instance).
+    if load_brand(fc, func_scopes, prog.atoms.instance_brand) {
+        fc.emit(Op::SetInstanceBrand); //                  [ctor]
+    }
     set_instance_elements(fc, prog, analysis, func_scopes, class, &key_slots)?;
+
+    // Step 31: the class gets its static methods and accessors before any
+    // static element runs.
+    if load_brand(fc, func_scopes, prog.atoms.static_brand) {
+        fc.emit(Op::AddPrivateBrand); //                   [ctor]
+    }
 
     // 4. Second walk, in source order (§15.7.14 step 32): the static fields
     // and static blocks, each with the class as `this`.
@@ -590,14 +722,4 @@ fn emit_class_method_define(
         }
     }
     Ok(())
-}
-
-/// Emit a private method's define op with its name operand.  DefineGetter /
-/// DefineSetter carry a flags byte: not enumerable, private name (bit 1).
-fn emit_private_define_op(fc: &mut FunctionCompiler, op: Op, name_idx: u32) {
-    if matches!(op, Op::DefineGetter | Op::DefineSetter) {
-        fc.emit_u32_u8(op, name_idx, 2);
-    } else {
-        fc.emit_u32(op, name_idx);
-    }
 }

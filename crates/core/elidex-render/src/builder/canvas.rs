@@ -13,7 +13,7 @@ use elidex_plugin::{
 /// its box background. A missing resource does not turn a URL into none.
 pub(super) fn paint(
     dom: &EcsDom,
-    scroll: Option<Vector>,
+    scroll: Vector,
     dl: &mut DisplayList,
     output: &mut Output,
 ) -> Option<Entity> {
@@ -84,7 +84,7 @@ pub(super) fn paint(
             let (area, clip, offset) = if layer.attachment == BgAttachment::Fixed {
                 (&initial, viewport, None)
             } else if let Some(area) = &root_box {
-                (area, canvas, scroll)
+                (area, canvas, Some(scroll))
             } else {
                 checked_all = false;
                 continue;
@@ -95,7 +95,7 @@ pub(super) fn paint(
                 i,
                 area,
                 [0.; 4],
-                Some(clip),
+                Some(super::paint::LayerPart::Destination(clip)),
                 root_style.color,
                 Some(resources),
                 Vector::<f32>::ZERO,
@@ -103,7 +103,10 @@ pub(super) fn paint(
                 continue;
             };
             if let Some(scroll_offset) = offset {
-                dl.push(DisplayItem::PushScrollOffset { scroll_offset });
+                dl.push(DisplayItem::PushScrollOffset {
+                    owner: None,
+                    scroll_offset,
+                });
             }
             dl.push(item);
             if offset.is_some() {

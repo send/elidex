@@ -1,7 +1,7 @@
 //! Core Node interface methods: contains, compareDocumentPosition, normalize,
 //! isConnected, getRootNode, ownerDocument, isSameNode, isEqualNode.
 //!
-//! `compareDocumentPosition` and `isEqualNode` are marshalling-only
+//! For tree nodes, position and equality are marshalling-only
 //! delegates over [`elidex_ecs::EcsDom::compare_document_position`] /
 //! [`elidex_ecs::EcsDom::nodes_equal`].  Algorithmic concerns
 //! (bitmask construction, light-tree
@@ -9,10 +9,10 @@
 //! Layering mandate.
 
 use elidex_ecs::{EcsDom, Entity, NodeKind, TextContent};
-use elidex_plugin::JsValue;
+use elidex_plugin::{DomString, JsValue};
 use elidex_script_session::{ComponentKind, DomApiError, DomApiHandler, JsObjectRef, SessionCore};
 
-use super::{find_root, find_root_non_composed, resolve_optional_entity};
+use super::resolve_optional_entity;
 use crate::util::{not_found_error, require_object_ref_arg};
 
 // ---------------------------------------------------------------------------
@@ -258,9 +258,7 @@ impl DomApiHandler for IsConnected {
         _session: &mut SessionCore,
         dom: &mut EcsDom,
     ) -> Result<JsValue, DomApiError> {
-        let root = find_root(this, dom);
-        let is_doc = dom.node_kind(root) == Some(NodeKind::Document);
-        Ok(JsValue::Bool(is_doc))
+        Ok(JsValue::Bool(dom.is_connected(this)))
     }
 }
 
@@ -286,9 +284,9 @@ impl DomApiHandler for GetRootNode {
         let composed = matches!(args.first(), Some(JsValue::Bool(true)));
 
         let root = if composed {
-            find_root(this, dom)
+            dom.find_tree_root_composed(this)
         } else {
-            find_root_non_composed(this, dom)
+            dom.find_tree_root(this)
         };
 
         // Unreachable: `this` passed the node brand check and `link_node` asserts
@@ -397,6 +395,136 @@ impl DomApiHandler for IsEqualNode {
             other.is_some_and(|b| dom.nodes_equal(this, b)),
         ))
     }
+}
+
+/// DOM §4.4 inputs when either node is an attribute. Keys are stable
+/// within a caller and distinguish detached attributes without entities.
+pub enum NodeInput {
+    /// A node in the ECS.
+    Tree { key: u32, entity: Entity },
+    /// Attribute data in the current namespace-free model.
+    Attribute {
+        key: u32,
+        owner: Option<Entity>,
+        name: DomString,
+        /// Only equality requires the attribute value.
+        value: Option<DomString>,
+    },
+}
+
+impl NodeInput {
+    fn key(&self) -> u32 {
+        match self {
+            Self::Tree { key, .. } | Self::Attribute { key, .. } => *key,
+        }
+    }
+
+    fn location(&self) -> Option<(Entity, Option<&DomString>)> {
+        match self {
+            Self::Tree { entity, .. } => Some((*entity, None)),
+            Self::Attribute { owner, name, .. } => owner.map(|e| (e, Some(name))),
+        }
+    }
+}
+
+impl IsSameNode {
+    /// DOM §4.4. Attribute identity is independent of its value.
+    #[must_use]
+    pub fn with_attributes(this: &NodeInput, other: Option<&NodeInput>) -> bool {
+        other.is_some_and(|node| this.key() == node.key())
+    }
+}
+
+impl Contains {
+    /// DOM §4.4. An attribute has no ancestors or descendants except itself inclusively.
+    #[must_use]
+    pub fn with_attributes(this: &NodeInput, other: Option<&NodeInput>) -> bool {
+        IsSameNode::with_attributes(this, other)
+    }
+}
+
+impl IsEqualNode {
+    /// DOM §4.4. Compare local name and value in the absence of namespaces.
+    #[must_use]
+    pub fn with_attributes(this: &NodeInput, other: Option<&NodeInput>) -> bool {
+        matches!((this, other), (
+            NodeInput::Attribute {name: a, value: Some(x), ..},
+            Some(NodeInput::Attribute {name: b, value: Some(y), ..})
+        ) if a == b && x == y)
+    }
+}
+
+impl CompareDocumentPosition {
+    /// DOM §4.4 steps 1–10. Substitute owners before comparing tree order.
+    #[must_use]
+    pub fn with_attributes(dom: Option<&EcsDom>, this: &NodeInput, other: &NodeInput) -> u32 {
+        use elidex_ecs::{
+            DOCUMENT_POSITION_DISCONNECTED, DOCUMENT_POSITION_FOLLOWING,
+            DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC, DOCUMENT_POSITION_PRECEDING,
+        };
+        if IsSameNode::with_attributes(this, Some(other)) {
+            return 0;
+        }
+        if let (Some(dom), Some((a, left)), Some((b, right))) =
+            (dom, this.location(), other.location())
+        {
+            if let Some(order) = compare_with_attributes(dom, a, left, b, right) {
+                return order;
+            }
+        }
+        DOCUMENT_POSITION_DISCONNECTED
+            | DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC
+            | if this.key() < other.key() {
+                DOCUMENT_POSITION_FOLLOWING
+            } else {
+                DOCUMENT_POSITION_PRECEDING
+            }
+    }
+}
+
+/// DOM §4.4 steps 4–10 for distinct nodes with known locations.
+fn compare_with_attributes(
+    dom: &EcsDom,
+    this: Entity,
+    this_attr: Option<&DomString>,
+    other: Entity,
+    other_attr: Option<&DomString>,
+) -> Option<u32> {
+    use elidex_ecs::{
+        Attributes, DOCUMENT_POSITION_CONTAINED_BY as BY, DOCUMENT_POSITION_CONTAINS as HAS,
+        DOCUMENT_POSITION_FOLLOWING as AFTER, DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC as IMPL,
+        DOCUMENT_POSITION_PRECEDING as BEFORE,
+    };
+    if this == other {
+        return match (this_attr, other_attr) {
+            (Some(a), Some(b)) => {
+                dom.world()
+                    .get::<&Attributes>(this)
+                    .ok()?
+                    .iter()
+                    .find_map(|(name, _)| {
+                        if name == b {
+                            Some(IMPL | BEFORE)
+                        } else if name == a {
+                            Some(IMPL | AFTER)
+                        } else {
+                            None
+                        }
+                    })
+            }
+            (Some(_), None) => Some(HAS | BEFORE),
+            (None, Some(_)) => Some(BY | AFTER),
+            (None, None) => Some(0),
+        };
+    }
+    let mut position = dom.compare_document_position(this, other);
+    if this_attr.is_some() {
+        position &= !BY;
+    }
+    if other_attr.is_some() {
+        position &= !HAS;
+    }
+    Some(position)
 }
 
 #[cfg(test)]

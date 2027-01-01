@@ -10,10 +10,11 @@ use super::exit::Region;
 use super::expr::{compile_class, compile_expr};
 use super::expr_assign::{compile_store_via, emit_reference_for_store, Store, StoreVia};
 use super::function::{with_scope, FunctionCompiler};
+use super::module::{compile_export, initialize_default_named};
 use super::resolve::FunctionScope;
 use super::stmt_destructure::{compile_destructure_pattern, compile_pattern_store};
 use super::stmt_loop;
-use super::{CompileError, CompileErrorKind};
+use super::{check_step, CompileError, CompileErrorKind, CompileStep};
 
 // VM-defined per-function budget, sampled at statement boundaries. Inlined
 // finally bodies can otherwise expand exponentially before PC validation.
@@ -28,6 +29,7 @@ pub fn compile_stmt(
     func_scopes: &mut [FunctionScope],
     stmt_id: NodeId<Stmt>,
 ) -> Result<(), CompileError> {
+    check_step(CompileStep::Stmt)?;
     if fc.pc() > STATEMENT_BYTECODE_LIMIT {
         return Err(CompileError {
             kind: CompileErrorKind::ResourceLimit,
@@ -38,25 +40,26 @@ pub fn compile_stmt(
     fc.source_map.add(fc.pc(), stmt.span);
 
     match &stmt.kind {
-        // No-ops: empty, parse error, debugger, stubs, hoisted function declarations.
+        // No-ops: empty, parse error, debugger, hoisted function declarations,
+        // imports.
         StmtKind::Empty
         | StmtKind::Error
         | StmtKind::Debugger
+        // Evaluating an import gives nothing (§16.2.1.14): its bindings are
+        // made when the module is linked.
         | StmtKind::ImportDeclaration(_)
-        | StmtKind::ExportDeclaration(_)
         | StmtKind::FunctionDeclaration(_) => {
             // A function declaration is initialized on entry to its scope
-            // (`instantiate_functions`).
+            // (`instantiate_functions`), and at the top of a module by the
+            // instantiation function.
+        }
+
+        StmtKind::ExportDeclaration(decl) => {
+            compile_export(fc, prog, analysis, func_scopes, decl)?;
         }
 
         StmtKind::ClassDeclaration(class) => {
-            compile_class(fc, prog, analysis, func_scopes, class, false)?;
-            // §15.7.15 BindingClassDeclarationEvaluation: InitializeBoundName.
-            if let Some(name) = class.name {
-                compile_pattern_store(fc, prog, analysis, func_scopes, name, VarKind::Let)?;
-            } else {
-                fc.emit(Op::Pop);
-            }
+            compile_class_declaration(fc, prog, analysis, func_scopes, class)?;
         }
 
         StmtKind::ForIn { left, right, body } => {
@@ -325,6 +328,27 @@ pub fn compile_stmt(
     }
 
     Ok(())
+}
+
+/// The evaluation of a class declaration, the `export default` of a class
+/// included (ECMA-262 §15.7.15 BindingClassDeclarationEvaluation, §16.2.3.7).
+pub(super) fn compile_class_declaration(
+    fc: &mut FunctionCompiler,
+    prog: &Program,
+    analysis: &ScopeAnalysis,
+    func_scopes: &mut [FunctionScope],
+    class: &Class,
+) -> Result<(), CompileError> {
+    if let Some(name) = class.name {
+        compile_class(fc, prog, analysis, func_scopes, class, false)?;
+        // InitializeBoundName.
+        compile_pattern_store(fc, prog, analysis, func_scopes, name, VarKind::Let)
+    } else {
+        // Only `export default` has a class declaration without a name.
+        initialize_default_named(fc, prog, analysis, |fc| {
+            compile_class(fc, prog, analysis, func_scopes, class, true)
+        })
+    }
 }
 
 /// Compile statements in the current scope.

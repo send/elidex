@@ -2,9 +2,9 @@
 
 use std::thread::JoinHandle;
 
-use elidex_ecs::ScrollState;
+use crossbeam_channel::Select;
 use elidex_navigation::NavigationController;
-use elidex_plugin::SecurityOrigin;
+use elidex_plugin::{SecurityOrigin, Size};
 use elidex_render::PictureUpdate;
 
 use crate::ipc::LocalChannel;
@@ -52,12 +52,7 @@ pub enum BrowserToIframe {
         mods: crate::ipc::ModifierState,
     },
     /// Viewport size changed.
-    SetViewport {
-        /// New width in logical pixels.
-        width: f32,
-        /// New height in logical pixels.
-        height: f32,
-    },
+    SetViewport(Size),
     /// The user activation of the tree was consumed (HTML §6.4.2).
     ConsumeUserActivation,
     /// Ask whether the Window has transient activation.
@@ -121,8 +116,6 @@ pub struct InProcessIframe {
     pub(super) pixels: bool,
     /// Independent navigation history for this iframe.
     pub nav_controller: NavigationController,
-    /// Independent scroll state for this iframe's viewport.
-    pub scroll_state: ScrollState,
 }
 
 /// Cross-origin iframe: runs in a separate thread, communicates via IPC.
@@ -131,10 +124,46 @@ pub struct OutOfProcessIframe {
     /// What the thread told last ([`IframeToBrowser::WantsAnimationFrame`]), `true`
     /// before it tells anything. `false` once the thread is gone.
     pub(crate) needs_animation_frame: bool,
+    /// The request that waits for the next opportunity ([`IframeToBrowser::RequestFrame`]).
+    pub(crate) frame_requested: Option<crate::DocumentGeneration>,
+    /// Whether the frame had its admission for the last opportunity. There is one for each,
+    /// also if two have the same time.
+    pub(crate) admitted: bool,
+    /// The size that the thread has: from the build, then [`BrowserToIframe::SetViewport`].
+    pub(crate) sent_viewport: Size,
     /// IPC channel to the iframe thread.
     pub channel: LocalChannel<BrowserToIframe, IframeToBrowser>,
     /// Handle to the iframe's content thread.
     pub thread: Option<JoinHandle<()>>,
+}
+
+impl OutOfProcessIframe {
+    /// Answer the request that waits, if the answer is due. A document that is not
+    /// `current` is refused at once. Any other one is admitted once for each opportunity of
+    /// a visible tab, and waits otherwise. An admission does not move the frame clock.
+    pub(super) fn answer_frame_request(&mut self, current: bool, system_visible: bool) {
+        let Some(generation) = self.frame_requested else {
+            return;
+        };
+        let current = current && generation == self.generation;
+        if current && (self.admitted || !system_visible) {
+            return;
+        }
+        self.frame_requested = None;
+        self.admitted |= current;
+        let _ = self.channel.send(BrowserToIframe::FrameAdmission {
+            generation,
+            admitted: current,
+        });
+    }
+
+    /// Whether the thread is gone and its last message is read.
+    pub(super) fn is_gone(&self) -> bool {
+        let mut select = Select::new();
+        self.channel.register(&mut select);
+        // In this order: what arrives in between is in the channel.
+        select.try_ready().is_ok() && self.channel.is_empty()
+    }
 }
 
 /// Iframe handle: dispatches to in-process or out-of-process implementation
@@ -201,6 +230,12 @@ pub struct IframeLoadContext<'a> {
     /// relative URL resolution. An `about:blank` or `about:srcdoc` document
     /// takes it as its about base URL.
     pub creator_base_url: url::Url,
+    /// The CSP list of the initiator, the parent document, as the navigation started.
+    /// An `about:blank` document takes it.
+    pub initiator_csp_list: elidex_plugin::CspList,
+    /// The CSP list of the parent document as the navigation params are made. An
+    /// `about:srcdoc` document takes it.
+    pub parent_csp_list: elidex_plugin::CspList,
     /// The top-level creation URL of the parent document's environment, which
     /// the frame's Document takes.
     pub top_level_creation_url: url::Url,
@@ -221,9 +256,10 @@ pub struct IframeLoadContext<'a> {
     /// The parent's current device facts (dppx / color-scheme / geometry). These are **window /
     /// display** facts (the same for every browsing context sharing the output device),
     /// not iframe-box facts, so a sub-frame inherits the parent's — unlike the iframe's
-    /// *viewport size*, which genuinely is unknown until the parent lays out the
-    /// `<iframe>` box (deferred to `#11-iframe-build-viewport`). Seeded into the iframe
+    /// [`viewport`](Self::viewport). Seeded into the iframe
     /// bridge before its initial scripts so `devicePixelRatio` / `matchMedia` are correct
     /// from birth (C3), instead of defaulting to 1×/Light on a HiDPI/dark display.
     pub device_facts: crate::ipc::DeviceFacts,
+    /// The content box of the `<iframe>`; the default size if it has no box.
+    pub(super) viewport: Size,
 }

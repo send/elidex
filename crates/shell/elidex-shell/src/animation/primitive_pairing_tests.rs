@@ -1,6 +1,5 @@
 use super::*;
-use elidex_layout::HitTestQuery;
-use elidex_plugin::{Point, Vector};
+use elidex_plugin::Point;
 use elidex_render::DisplayItem;
 
 fn check_frame(p: &mut PipelineResult, target: Entity, left: f64, right: f64, probes: [f32; 2]) {
@@ -26,12 +25,9 @@ fn check_frame(p: &mut PipelineResult, target: Entity, left: f64, right: f64, pr
         "{bounds:?} vs [{left}, {right})"
     );
     for x in probes {
-        let hit = p.hit_test(&HitTestQuery {
-            point: Point::new(x, 1.),
-            scroll: Vector::<f32>::ZERO,
-        });
+        let hit = p.hit_test(Point::new(x, 1.));
         assert_eq!(
-            hit.is_some_and(|h| h.entity == target),
+            hit.is_some_and(|h| h.target.entity() == target),
             (left..right).contains(&f64::from(x)),
             "hit at {x}, [{left},{right})"
         );

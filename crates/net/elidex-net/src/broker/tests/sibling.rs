@@ -43,7 +43,7 @@ fn siblings_of_a_mock_share_its_answers_and_logs_but_not_its_arrivals() {
     let arrived = first.drain_events();
     assert!(
         matches!(&arrived[..], [NetworkToRenderer::FetchResponse(got, Err(text))]
-            if *got == id && text == "a"),
+            if *got == id && *text == crate::broker::FetchFailure::Network("a".into())),
         "{arrived:?}"
     );
 

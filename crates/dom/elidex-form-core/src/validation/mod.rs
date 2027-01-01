@@ -2,17 +2,18 @@
 
 use std::sync::OnceLock;
 
-use elidex_ecs::{EcsDom, Entity};
+use elidex_ecs::{EcsDom, ElementNameQuery, Entity};
 
 use crate::input::{
     allowed_value_step, convert_value_to_number, is_step_aligned, maximum, minimum, step_base,
 };
+use crate::radio_group::{group_is_checked, is_radio_missing};
 use crate::{FormControlKind, FormControlState};
 
 /// HTML §4.10.21.1 makes submittable elements candidates unless barred.
 /// This predicate drives willValidate and the checks in §§4.10.21.2–3.
-/// It excludes submit buttons and misses the datalist ancestor rule
-/// (§§4.10.2, 4.10.6, 4.10.8, #11-constraint-validation-candidate-coverage).
+/// It excludes submit buttons
+/// (§§4.10.2, 4.10.6, #11-constraint-validation-candidate-coverage).
 /// A disabled control can still have a custom error. ValidityState getters
 /// therefore read the constraints independently of this predicate.
 #[must_use]
@@ -24,21 +25,25 @@ pub fn is_constraint_validation_candidate(
     if !state.kind.is_submittable() {
         return false;
     }
-    if state.disabled {
+    // No button is a candidate. HTML §§4.10.5.1.20, 4.10.5.1.21 and 4.10.6 bar the
+    // ones that do not submit; the submit buttons are left out with them
+    // (`#11-constraint-validation-candidate-coverage`).
+    if matches!(
+        state.kind,
+        FormControlKind::SubmitButton | FormControlKind::ResetButton | FormControlKind::Button
+    ) {
         return false;
     }
     if matches!(state.kind, FormControlKind::Hidden) {
         return false;
     }
-    // Readonly bars constraint validation only for kinds where the
-    // attribute applies (text-editable controls + number/date/
-    // datetime-local) — checkbox/radio/range/file/etc still validate
-    // even with `readonly` set, because the attribute has no effect
-    // on them.
-    if state.readonly && state.kind.readonly_applies() {
+    // HTML §4.10.5.3.3 bars every input with `readonly`, also of a type to
+    // which the attribute does not apply; §4.10.11 bars such a textarea.
+    let is_input = || dom.matches_element_name(entity, ElementNameQuery::Html("input"));
+    if state.readonly && (state.kind.readonly_applies() || is_input()) {
         return false;
     }
-    !crate::is_fieldset_disabled(entity, dom)
+    !crate::is_effectively_disabled(dom, entity) && !crate::has_datalist_ancestor(dom, entity)
 }
 
 /// Single-address validation regex from HTML §4.10.5.1.5, Email state.
@@ -133,6 +138,18 @@ impl ValidityState {
 /// Validate a form control and return its validity state.
 #[must_use]
 pub fn validate_control(state: &FormControlState, entity: Entity, dom: &EcsDom) -> ValidityState {
+    validate_group_member(state, entity, dom, || group_is_checked(dom, entity, state))
+}
+
+/// [`validate_control`] for a caller that knows the radio button groups. For a radio
+/// button `group_is_checked` tells whether another member of its group is checked.
+#[must_use]
+pub fn validate_group_member(
+    state: &FormControlState,
+    entity: Entity,
+    dom: &EcsDom,
+    group_is_checked: impl FnOnce() -> bool,
+) -> ValidityState {
     let mut validity = ValidityState::default();
 
     // Check kind-specific constraints before the shared custom error check.
@@ -145,7 +162,13 @@ pub fn validate_control(state: &FormControlState, entity: Entity, dom: &EcsDom) 
             check_text_constraints(&mut validity, state, entity, dom);
         }
         FormControlKind::Select => {
-            check_required_select(&mut validity, state);
+            // An `input` has this kind through `type=select-one`, and has no options.
+            validity.value_missing = state.required
+                && if dom.matches_element_name(entity, ElementNameQuery::Html("select")) {
+                    crate::select_is_missing(dom, entity)
+                } else {
+                    state.value.is_empty()
+                };
         }
         FormControlKind::Email => {
             check_text_constraints(&mut validity, state, entity, dom);
@@ -171,8 +194,10 @@ pub fn validate_control(state: &FormControlState, entity: Entity, dom: &EcsDom) 
             check_range(&mut validity, state);
             check_step(&mut validity, state);
         }
-        FormControlKind::Checkbox | FormControlKind::Radio => {
-            check_required_checked(&mut validity, state);
+        // HTML §4.10.5.1.15.
+        FormControlKind::Checkbox => validity.value_missing = state.required && !state.checked,
+        FormControlKind::Radio => {
+            validity.value_missing = is_radio_missing(state, group_is_checked);
         }
         FormControlKind::Range => {
             // Range writes attempt to correct underflow, overflow and step
@@ -232,9 +257,8 @@ fn check_required(
     // inputs and textarea. Other control kinds have their own missing rules.
     if state.required
         && state.value.is_empty()
-        && !state.disabled
         && !(state.readonly && state.kind.readonly_applies())
-        && !crate::is_fieldset_disabled(entity, dom)
+        && !crate::is_effectively_disabled(dom, entity)
     {
         tracing::debug!(kind = ?state.kind, name = ?state.name, "validation: value_missing (required)");
         validity.value_missing = true;
@@ -242,21 +266,22 @@ fn check_required(
 }
 
 fn check_length(validity: &mut ValidityState, state: &FormControlState) {
-    // HTML §§4.10.19.3–4 measure UTF-16 code units. This cache counts Unicode
-    // scalars, undercounting astral characters (#11-form-length-utf16-units).
-    let char_count = state.char_count;
+    // Both apply to a dirty value that a user edit was the last to change.
+    if !state.user_edited {
+        return;
+    }
+    if state.minlength.is_none() && state.maxlength.is_none() {
+        return;
+    }
+    let length = state.api_value_length();
     if let Some(min) = state.minlength {
-        // HTML §4.10.19.4 requires a dirty, nonempty value last edited by the user.
-        // A script assignment can also set dirty_value (#11-form-length-user-edit).
-        if state.dirty_value && !state.value.is_empty() && char_count < min {
-            tracing::debug!(kind = ?state.kind, name = ?state.name, minlength = min, char_count, "validation: too_short");
+        if length != 0 && length < min {
+            tracing::debug!(kind = ?state.kind, name = ?state.name, minlength = min, length, "validation: too_short");
             validity.too_short = true;
         }
     }
     if let Some(max) = state.maxlength {
-        // HTML §4.10.19.3 also requires a dirty value last changed by a user
-        // edit. This check uses length alone (#11-form-length-user-edit).
-        if char_count > max {
+        if length > max {
             validity.too_long = true;
         }
     }
@@ -377,32 +402,6 @@ fn check_range(validity: &mut ValidityState, state: &FormControlState) {
     }
 }
 
-/// Check whether a required select is missing a selection.
-///
-/// HTML §4.10.7: a required select is missing if no option is selected or
-/// its only selected option is the placeholder label option. That placeholder
-/// is the first option, with an empty value, at display size 1 and with no
-/// intervening optgroup. This check also flags a selected non-placeholder
-/// option when the control's value is empty.
-fn check_required_select(validity: &mut ValidityState, state: &FormControlState) {
-    if !state.required {
-        return;
-    }
-    if state.value.is_empty() {
-        validity.value_missing = true;
-        return;
-    }
-    // This first-option check omits display size, optgroup ancestry, and
-    // whether another option is also selected.
-    if state.selected_index == 0 {
-        if let Some(first) = state.options.first() {
-            if first.value.is_empty() {
-                validity.value_missing = true;
-            }
-        }
-    }
-}
-
 /// HTML §4.10.5.3.8: a step mismatch requires an allowed value step
 /// and a live value that converts to a number. A mismatch occurs if
 /// the offset from the step base is not an integral multiple of that step.
@@ -427,17 +426,6 @@ fn check_step(validity: &mut ValidityState, state: &FormControlState) {
     if !is_step_aligned(val, step_base(state), step) {
         tracing::debug!(kind = ?state.kind, name = ?state.name, "validation: step_mismatch");
         validity.step_mismatch = true;
-    }
-}
-
-/// Check required for checkbox/radio: per-control check.
-///
-/// For radio buttons, this checks the individual control. For group-level
-/// validation (any radio in the group is checked), use
-/// `is_radio_group_satisfied` (in `elidex-form`).
-fn check_required_checked(validity: &mut ValidityState, state: &FormControlState) {
-    if state.required && !state.checked {
-        validity.value_missing = true;
     }
 }
 

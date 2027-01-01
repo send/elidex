@@ -21,6 +21,8 @@ pub(crate) struct QueuedForOthers {
     pub(crate) sw_client_requests: Vec<elidex_api_sw::SwClientRequest>,
     /// The URL of the document that queued `sw_client_requests`.
     pub(crate) url: Option<url::Url>,
+    /// Whether script asked for the focus of the window.
+    pub(crate) focus: bool,
 }
 
 impl PipelineResult {
@@ -37,6 +39,7 @@ impl PipelineResult {
                 Vec::new()
             },
             url,
+            focus: self.runtime.take_pending_focus(),
         }
     }
 
@@ -144,6 +147,7 @@ impl PipelineResult {
         self.backgrounds = None;
         self.dom.mark_destroyed(self.document);
         self.teardown_document();
+        self.font_db.retire_document();
     }
 
     /// Whether this document is destroyed.

@@ -15,10 +15,12 @@ use super::*;
 use crate::display_list::DisplayItem;
 use elidex_ecs::{InlineFlow, InlineFlowLine, InlineFlowRun, InlineFragment};
 
+mod background;
 mod bidi;
 mod consume;
 mod justify;
 mod paged;
+mod positioned;
 mod relpos;
 mod vertical;
 

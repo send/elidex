@@ -5,10 +5,86 @@
 //! rules before connecting.
 
 use crate::error::{NetError, NetErrorKind};
-use crate::preflight::{requires_preflight, run_preflight_with_wire_mode, PreflightCache};
+use crate::preflight::run_preflight_timed;
 use crate::transport::HttpTransport;
 use crate::{CredentialsMode, RedirectMode, Request, RequestMode, Response};
 use bytes::Bytes;
+use elidex_plugin::SecurityOrigin;
+
+/// Fetch §§2.2.5 and 4.1. Response tainting and redirect-taint
+/// have distinct transitions. The request retains its source origin
+/// for Location checks and cookie policy.
+pub(crate) struct CorsState {
+    credentials: CredentialsMode,
+    origin: Option<SecurityOrigin>,
+    cors: bool,
+    redirect_tainted: bool,
+}
+
+impl CorsState {
+    fn new(request: &Request) -> Result<Self, NetError> {
+        let origin =
+            if request.mode == RequestMode::Cors {
+                Some(request.origin.clone().ok_or_else(|| {
+                    NetError::new(NetErrorKind::CorsBlocked, "missing CORS origin")
+                })?)
+            } else {
+                None
+            };
+        Ok(Self {
+            credentials: request.credentials,
+            cors: origin
+                .as_ref()
+                .is_some_and(|source| !source.same_origin_with_url(&request.url)),
+            origin,
+            redirect_tainted: false,
+        })
+    }
+
+    fn advance(&mut self, previous: &url::Url, crosses: bool) {
+        let Some(origin) = &self.origin else { return };
+        if crosses {
+            if !self.redirect_tainted && !origin.same_origin_with_url(previous) {
+                self.redirect_tainted = true;
+                self.origin = Some(SecurityOrigin::opaque());
+            }
+            self.cors = true;
+        }
+    }
+
+    /// Fetch §3.2, append a request Origin header after any method rewrite.
+    fn attach(&self, request: &mut Request) {
+        if let Some(origin) = &self.origin {
+            request
+                .headers
+                .retain(|(k, _)| !k.eq_ignore_ascii_case("origin"));
+            if self.cors || !matches!(request.method.as_str(), "GET" | "HEAD") {
+                request.headers.push(("Origin".into(), origin.serialize()));
+            }
+        }
+    }
+
+    pub(crate) fn finish(
+        &self,
+        response: &Response,
+    ) -> Result<Option<crate::CheckedCors>, NetError> {
+        self.check(response)?;
+        Ok(self.origin.as_ref().map(|_| crate::CheckedCors {
+            cross_origin: self.cors,
+        }))
+    }
+
+    fn check(&self, response: &Response) -> Result<(), NetError> {
+        if let Some(origin) = self.origin.as_ref().filter(|_| self.cors) {
+            crate::cors::cors_check(
+                &origin.serialize(),
+                &response.headers,
+                self.credentials == CredentialsMode::Include,
+            )?;
+        }
+        Ok(())
+    }
+}
 
 async fn send_hop(
     transport: &HttpTransport,
@@ -17,12 +93,12 @@ async fn send_hop(
     tainted: bool,
     allow_credentials: bool,
     cancel: Option<&crate::CancelHandle>,
-    image: Option<&mut crate::pool::WaitBudget>,
+    hop: crate::upload::Hop<'_>,
 ) -> Result<Response, NetError> {
     // Fetch §4.6 steps 8.3–4. Select the connection for this hop.
     let include = allow_credentials
         && crate::include_credentials(original, request.origin.as_ref(), &request.url, tainted);
-    transport.send_timed(request, cancel, include, image).await
+    transport.send_observed(request, cancel, include, hop).await
 }
 
 /// Follow redirects for a request, returning the final response.
@@ -41,8 +117,7 @@ async fn send_hop(
 ///   callers can construct an `OpaqueRedirect`-typed Response
 ///   (WHATWG Fetch §4.4).
 ///
-/// Fetch §4.5 resumes fetching at the new URL. The preflight cache
-/// is required for redirected requests that need Fetch §4.8.
+/// Fetch §4.5 resumes fetching at the new URL, including any required preflight.
 ///
 /// The second tuple element is the wire mode for cookie storage.
 /// Elidex limits Include to SameOrigin after a cross-origin CORS hop.
@@ -56,31 +131,30 @@ pub async fn follow_redirects(
     transport: &HttpTransport,
     request: Request,
     max_redirects: u32,
-    preflight_cache: Option<&PreflightCache>,
     cancel: Option<&crate::CancelHandle>,
     allow_credentials: bool,
 ) -> Result<(Response, CredentialsMode), NetError> {
-    follow_timed(
+    let (response, credentials, cors) = follow_timed(
         transport,
         request,
         max_redirects,
-        preflight_cache,
         cancel,
         allow_credentials,
-        None,
+        crate::upload::Hop::default(),
     )
-    .await
+    .await?;
+    cors.check(&response)?;
+    Ok((response, credentials))
 }
 
 pub(crate) async fn follow_timed(
     transport: &HttpTransport,
     mut request: Request,
     max_redirects: u32,
-    preflight_cache: Option<&PreflightCache>,
     cancel: Option<&crate::CancelHandle>,
     allow_credentials: bool,
-    mut image: Option<&mut crate::pool::WaitBudget>,
-) -> Result<(Response, CredentialsMode), NetError> {
+    mut hop: crate::upload::Hop<'_>,
+) -> Result<(Response, CredentialsMode, CorsState), NetError> {
     let skip_ssrf = transport.config().allow_private_ips;
     let mut redirects = 0u32;
     let redirect_mode = request.redirect;
@@ -89,43 +163,38 @@ pub(crate) async fn follow_timed(
     let mut url_list: Vec<url::Url> = vec![request.url.clone()];
     // Fetch §§4.6 and 4.10 use the original mode throughout.
     // Narrowing credentials for cookies does not change the connection key.
-    let check_credentials = request.credentials;
+    let mut state = CorsState::new(&request)?;
     let mut tainted = false;
 
     let mut response = loop {
+        state.attach(&mut request);
+        preflight_hop(
+            transport,
+            &request,
+            &state,
+            cancel,
+            hop.image.as_deref_mut(),
+        )
+        .await?;
         let response = send_hop(
             transport,
             &request,
-            check_credentials,
+            state.credentials,
             tainted,
             allow_credentials,
             cancel,
-            image.as_deref_mut(),
+            crate::upload::Hop {
+                image: hop.image.as_deref_mut(),
+                upload: hop.upload,
+            },
         )
         .await?;
 
         if !is_redirect(response.status) {
             break response;
         }
-        // Fetch §4.4 steps 4.4 and 6. Once response tainting becomes
-        // cors it persists through a return to the initiator (§4.1).
-        let cors = if request.mode == RequestMode::Cors {
-            let origin = request
-                .origin
-                .as_ref()
-                .ok_or_else(|| NetError::new(NetErrorKind::CorsBlocked, "missing CORS origin"))?;
-            let cors_tainted = tainted || !origin.same_origin_with_url(&request.url);
-            if cors_tainted {
-                crate::cors::cors_check(
-                    &origin.serialize(),
-                    &response.headers,
-                    check_credentials == CredentialsMode::Include,
-                )?;
-            }
-            Some((origin, cors_tainted))
-        } else {
-            None
-        };
+        // Fetch §4.4, check intermediate responses before following.
+        state.check(&response)?;
         match redirect_mode {
             RedirectMode::Follow => {}
             RedirectMode::Manual => break response,
@@ -140,7 +209,7 @@ pub(crate) async fn follow_timed(
             }
         }
         // Fetch §4.5 steps 3–8. Resolve and check the scheme before the limit.
-        let Some(next_url) = resolve_next_url(&request, &response, skip_ssrf)? else {
+        let Some(mut next_url) = resolve_next_url(&request, &response, skip_ssrf)? else {
             break response;
         };
         if redirects >= max_redirects {
@@ -152,22 +221,19 @@ pub(crate) async fn follow_timed(
 
         redirects += 1;
 
-        if let Some((origin, cors_tainted)) = cors {
-            check_cors_location(origin, cors_tainted, &next_url)?;
-        }
-        let crosses = !is_same_origin(&request.url, &next_url);
-        // Fetch §4.5 returns to main fetch (§4.1, same-origin mode).
-        if crosses && request.mode == RequestMode::SameOrigin {
-            return Err(NetError::new(
-                NetErrorKind::CorsBlocked,
-                "same-origin request changed origin",
-            ));
-        }
-        let (method, body, headers) = prepare_next_hop_request(&request, &response, &next_url);
+        let cors = request
+            .origin
+            .as_ref()
+            .filter(|_| state.origin.is_some())
+            .map(|source| (source, state.cors));
+        let crosses = check_next_hop(&request, cors, &mut next_url)?;
+        let (method, body, headers) =
+            prepare_next_hop_request(&request, &response, &next_url, &mut hop.upload);
         let wire_credentials = match (request.mode, crosses, request.credentials) {
             (RequestMode::Cors, true, CredentialsMode::Include) => CredentialsMode::SameOrigin,
             _ => request.credentials,
         };
+        state.advance(&request.url, crosses);
         tainted |= crosses;
         url_list.push(next_url.clone());
         request = Request {
@@ -178,44 +244,55 @@ pub(crate) async fn follow_timed(
             credentials: wire_credentials,
             ..request
         };
-        preflight_hop(
-            transport,
-            &request,
-            check_credentials,
-            preflight_cache,
-            cancel,
-            image.as_deref_mut(),
-        )
-        .await?;
     };
     response.url_list = url_list;
     response.is_redirect_tainted = tainted;
-    Ok((response, request.credentials))
+    Ok((response, request.credentials, state))
 }
 
 async fn preflight_hop(
     transport: &HttpTransport,
     request: &Request,
-    check_credentials: CredentialsMode,
-    preflight_cache: Option<&PreflightCache>,
+    state: &CorsState,
     cancel: Option<&crate::CancelHandle>,
     image: Option<&mut crate::pool::WaitBudget>,
 ) -> Result<(), NetError> {
-    if requires_preflight(request) {
-        let cache = preflight_cache.ok_or_else(|| {
-            NetError::new(
-                NetErrorKind::CorsBlocked,
-                "redirect preflight requires a cache",
-            )
-        })?;
-        let probe = Request {
-            credentials: check_credentials,
+    if !state.cors {
+        return Ok(());
+    }
+    let probe;
+    let actual = if state.redirect_tainted || state.credentials != request.credentials {
+        probe = Request {
+            origin: state.origin.clone(),
+            credentials: state.credentials,
             ..request.clone()
         };
-        run_preflight_with_wire_mode(transport, cache, &probe, request.credentials, cancel, image)
-            .await?;
+        &probe
+    } else {
+        request
+    };
+    run_preflight_timed(transport, actual, cancel, image).await
+}
+
+fn check_next_hop(
+    request: &Request,
+    cors: Option<(&elidex_plugin::SecurityOrigin, bool)>,
+    next_url: &mut url::Url,
+) -> Result<bool, NetError> {
+    if let Some((origin, cors_tainted)) = cors {
+        check_cors_location(origin, cors_tainted, next_url)?;
     }
-    Ok(())
+    // Fetch §4.5 steps 9–10 inspect the original Location before sanitizing.
+    crate::strip_url_credentials(next_url);
+    let crosses = !is_same_origin(&request.url, next_url);
+    // Fetch §4.5 returns to main fetch (§4.1, same-origin mode).
+    if crosses && request.mode == RequestMode::SameOrigin {
+        return Err(NetError::new(
+            NetErrorKind::CorsBlocked,
+            "same-origin request changed origin",
+        ));
+    }
+    Ok(crosses)
 }
 
 /// Fetch §4.5 steps 9–10 and URL Standard #include-credentials.
@@ -289,10 +366,12 @@ fn prepare_next_hop_request(
     request: &Request,
     response: &Response,
     next_url: &url::Url,
+    upload: &mut Option<&crate::upload::Observer>,
 ) -> (String, Bytes, Vec<(String, String)>) {
     let changes_method = (matches!(response.status, 301 | 302) && request.method == "POST")
         || (response.status == 303 && !matches!(request.method.as_str(), "GET" | "HEAD"));
     let (method, body) = if changes_method {
+        *upload = None;
         ("GET".to_string(), Bytes::new())
     } else {
         (request.method.clone(), request.body.clone())
@@ -313,7 +392,7 @@ fn prepare_next_hop_request(
 }
 
 /// Check if a status code is a redirect.
-fn is_redirect(status: u16) -> bool {
+pub(crate) fn is_redirect(status: u16) -> bool {
     matches!(status, 301 | 302 | 303 | 307 | 308)
 }
 
@@ -416,7 +495,7 @@ mod tests {
             ..Default::default()
         };
 
-        let (response, _) = follow_redirects(&transport, request, 20, None, None, true)
+        let (response, _) = follow_redirects(&transport, request, 20, None, true)
             .await
             .unwrap();
         assert_eq!(response.status, 200);
@@ -461,7 +540,7 @@ mod tests {
             ..Default::default()
         };
 
-        let result = follow_redirects(&transport, request, 20, None, None, true).await;
+        let result = follow_redirects(&transport, request, 20, None, true).await;
         assert!(result.is_err());
     }
 
@@ -528,7 +607,7 @@ mod tests {
             ..Default::default()
         };
 
-        let (response, _) = follow_redirects(&transport, request, 20, None, None, true)
+        let (response, _) = follow_redirects(&transport, request, 20, None, true)
             .await
             .unwrap();
         assert_eq!(response.status, 200);
@@ -627,7 +706,7 @@ mod tests {
             let reply = format!("HTTP/1.1 302 Found\r\n{fields}Content-Length: 0\r\n\r\n");
             let port = spawn_one_shot(reply.as_bytes()).await;
             let request = get_request(&format!("http://127.0.0.1:{port}/"));
-            let error = follow_redirects(&transport, request, 0, None, None, true)
+            let error = follow_redirects(&transport, request, 0, None, true)
                 .await
                 .unwrap_err();
             assert_eq!(error.kind, expected, "{fields}");
@@ -649,7 +728,7 @@ mod tests {
             let mut request = get_request(&format!("http://127.0.0.1:{port}/"));
             request.redirect = mode;
             let url = request.url.clone();
-            let result = follow_redirects(&transport, request, 0, None, None, true).await;
+            let result = follow_redirects(&transport, request, 0, None, true).await;
             if mode == RedirectMode::Error {
                 assert_eq!(result.unwrap_err().kind, NetErrorKind::BadRedirect);
             } else {
@@ -676,7 +755,7 @@ mod tests {
             let mut request = get_request(&format!("http://127.0.0.1:{port}/"));
             request.mode = RequestMode::Cors;
             request.origin = Some(elidex_plugin::SecurityOrigin::from_url(&request.url));
-            let error = follow_redirects(&transport, request, 0, None, None, true).await.unwrap_err();
+            let error = follow_redirects(&transport, request, 0, None, true).await.unwrap_err();
             assert_eq!(error.kind, expected);
         }
     }
@@ -700,7 +779,7 @@ mod tests {
             redirect: RedirectMode::Error,
             ..Default::default()
         };
-        let err = follow_redirects(&transport, request, 20, None, None, true)
+        let err = follow_redirects(&transport, request, 20, None, true)
             .await
             .unwrap_err();
         assert_eq!(err.kind, NetErrorKind::BadRedirect);
@@ -725,7 +804,7 @@ mod tests {
             redirect: RedirectMode::Manual,
             ..Default::default()
         };
-        let (response, _) = follow_redirects(&transport, request, 20, None, None, true)
+        let (response, _) = follow_redirects(&transport, request, 20, None, true)
             .await
             .unwrap();
         assert_eq!(response.status, 302);
@@ -741,7 +820,9 @@ mod tests {
             version: crate::HttpVersion::H1,
             url_list: vec![u],
             encoded_size: None,
+            status_message: std::borrow::Cow::Borrowed(&[]),
             is_redirect_tainted: false,
+            checked_cors: None,
         }
     }
 
@@ -815,7 +896,7 @@ mod tests {
             ..Default::default()
         });
         let request = get_request(&format!("http://127.0.0.1:{port}{start_path}"));
-        let (response, _) = follow_redirects(&transport, request, 20, None, None, true)
+        let (response, _) = follow_redirects(&transport, request, 20, None, true)
             .await
             .unwrap();
         let lines = recorded
@@ -830,6 +911,7 @@ mod tests {
     #[tokio::test]
     async fn redirect_inherits_fragment_in_final_url_but_not_on_the_wire() {
         let (response, lines) = follow_scripted("/old#s", &["/new"]).await;
+        assert_eq!(response.status_message.as_ref(), b"OK");
         assert_eq!(response.status, 200);
         let port = response.url.port().unwrap();
         assert_eq!(

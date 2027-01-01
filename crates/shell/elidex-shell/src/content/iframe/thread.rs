@@ -1,15 +1,17 @@
 //! Cross-origin iframe thread event loop.
 
 use std::convert::Infallible;
+use std::ops::ControlFlow;
 use std::time::{Duration, Instant};
 
-use crossbeam_channel::{Receiver, TryRecvError};
+use crossbeam_channel::{Receiver, RecvTimeoutError, TryRecvError};
 use elidex_plugin::{SecurityOrigin, Size};
-use elidex_script_session::HostDriver;
+use elidex_script_session::{HostDriver, WindowRoutes};
 
 use super::types::{BrowserToIframe, FrameAnswer, IframeToBrowser};
 
 use crate::content::user_activation::key_activates;
+use crate::content::{frame_clock, DEFAULT_POLL_INTERVAL, FRAME_INTERVAL};
 use crate::document_activation::UrlLoadTarget;
 use crate::ipc::LocalChannel;
 use crate::pipeline::error_document::{error_document, LoadFailure, NavigableFacts};
@@ -45,129 +47,205 @@ pub(in crate::content) fn click_event_types(button: u8) -> &'static [&'static st
     }
 }
 
-/// Event loop for a cross-origin iframe running in its own thread.
-///
-/// Processes `BrowserToIframe` messages and sends `IframeToBrowser` responses.
-/// The thread owns the full `PipelineResult` (DOM, JS, styles, layout).
-///
-/// `parent_origin` is the origin of the parent's document. It is a fact of the
-/// frame, not of the document in it, so it stays here while `pipeline` is replaced.
-/// A parent that navigates ends the thread.
-pub(super) fn iframe_thread_main(
-    mut pipeline: crate::PipelineResult,
-    channel: &LocalChannel<IframeToBrowser, BrowserToIframe>,
-    mut system_visible: bool,
-    routes: &elidex_script_session::WindowRoutes,
-    parent_origin: &SecurityOrigin,
-) {
-    let mut last_frame = Instant::now();
-    let mut awaiting_frame = false;
-    // What the parent holds of a new thread (`OutOfProcessIframe::needs_animation_frame`).
-    let mut told_wish = true;
-    let frame_interval = Duration::from_millis(16);
-    // Open while the parent waits for the user and reads nothing.
-    let mut parent_waits = None;
+/// How long a visible frame waits for the answer to its request before it paints without one:
+/// the longest that a visible parent with nothing to do takes. It finds the request within
+/// the poll interval, and its next opportunity is at most a frame interval later.
+pub(in crate::content) const FRAME_ANSWER_LIMIT: Duration =
+    DEFAULT_POLL_INTERVAL.saturating_add(FRAME_INTERVAL);
 
-    loop {
-        match channel.recv_timeout(message_wait(&pipeline).min(frame_interval)) {
-            Ok(msg) => match msg {
-                BrowserToIframe::BeforeUnload(answer) => {
-                    answer_before_unload(&mut pipeline, answer);
-                }
-                BrowserToIframe::Unload => {
-                    // What a frame's document queues for others has no reader.
-                    let _ = pipeline.unload();
-                    break;
-                }
-                BrowserToIframe::ParentWaits(end) => parent_waits = Some(end),
-                BrowserToIframe::Shutdown => break,
-                BrowserToIframe::Activate { .. } => {}
-                BrowserToIframe::VisibilityChanged {
-                    generation,
-                    visible,
-                } => {
-                    if generation == pipeline.generation {
-                        system_visible = visible;
-                        pipeline.set_visible(visible);
-                    }
-                }
-                BrowserToIframe::FrameAdmission {
-                    generation,
-                    admitted,
-                } => {
-                    if generation == pipeline.generation {
-                        awaiting_frame = false;
-                        if admitted {
-                            pipeline.advance_animation_frame(Instant::now());
-                        }
-                    }
-                }
-                BrowserToIframe::MouseClick(click) => {
-                    dispatch_click_in_pipeline(&mut pipeline, &click);
-                }
-                BrowserToIframe::KeyEvent {
-                    event_type,
-                    key,
-                    code,
-                    repeat,
-                    mods,
-                } => {
-                    dispatch_key_in_pipeline(&mut pipeline, &event_type, &key, &code, repeat, mods);
-                }
-                BrowserToIframe::SetViewport { width, height } => {
-                    pipeline.viewport = Size::new(width, height);
-                }
-                BrowserToIframe::ConsumeUserActivation => pipeline.consume_user_activation(),
-                #[cfg(test)]
-                BrowserToIframe::TestTransientActivation(answer) => {
-                    let _ = answer.send(pipeline.has_transient_activation());
-                }
-                #[cfg(test)]
-                BrowserToIframe::TestWindowMessage { data, origin } => {
-                    pipeline.runtime.queue_window_message(
-                        &data,
-                        &origin,
-                        elidex_script_session::TargetOrigin::Any,
-                    );
-                }
-                BrowserToIframe::Navigate { url, activation } => {
-                    let replaced = handle_navigate(
-                        &mut pipeline,
-                        &url,
-                        activation,
-                        channel,
-                        routes,
-                        parent_origin,
-                        crate::document_activation::prepare_url_for_activation,
-                    );
-                    if replaced {
-                        awaiting_frame = false;
-                        system_visible = activation.visible;
-                    }
-                }
-            },
-            Err(crossbeam_channel::RecvTimeoutError::Timeout) => {}
-            Err(crossbeam_channel::RecvTimeoutError::Disconnected) => break,
+/// A cross-origin iframe in its own thread, which owns the full `PipelineResult` (DOM, JS,
+/// styles, layout).
+pub(in crate::content) struct FrameThread {
+    pub(in crate::content) pipeline: crate::PipelineResult,
+    channel: LocalChannel<IframeToBrowser, BrowserToIframe>,
+    routes: WindowRoutes,
+    /// The origin of the parent's document. It is a fact of the frame, not of the document
+    /// in it, so it stays here while `pipeline` is replaced. A parent that navigates ends
+    /// the thread.
+    parent_origin: SecurityOrigin,
+    /// When the document was painted last.
+    last_frame: Instant,
+    /// When the request that has no answer yet went out.
+    asked: Option<Instant>,
+    /// What the parent holds of this thread (`OutOfProcessIframe::needs_animation_frame`).
+    told_wish: bool,
+    /// Open while the parent waits for the user and reads nothing.
+    parent_waits: Option<Receiver<Infallible>>,
+}
+
+impl FrameThread {
+    pub(in crate::content) fn new(
+        pipeline: crate::PipelineResult,
+        channel: LocalChannel<IframeToBrowser, BrowserToIframe>,
+        routes: WindowRoutes,
+        parent_origin: SecurityOrigin,
+    ) -> Self {
+        Self {
+            pipeline,
+            channel,
+            routes,
+            parent_origin,
+            last_frame: frame_clock::now(),
+            asked: None,
+            told_wish: true,
+            parent_waits: None,
         }
+    }
 
-        // Frame tick: one turn of the document. Whether it needs a render is not
-        // asked: the block below renders at every frame interval.
-        let now = Instant::now();
-        super::turn::run_frame_turn(&mut pipeline);
+    /// Run the event loop until the parent ends the frame.
+    pub(super) fn run(mut self) {
+        while self.turn(FRAME_INTERVAL).is_continue() {}
+        self.pipeline.destroy();
+    }
 
-        // Re-render and send updated display list.
-        if now.duration_since(last_frame) >= frame_interval {
-            last_frame = now;
-            if system_visible && !awaiting_frame && pipeline.needs_animation_frame() {
-                awaiting_frame = request_frame(&pipeline, channel);
-            }
-            render_and_send(&mut pipeline, channel, &mut parent_waits);
+    /// One turn, which waits at most `max_wait` for a message.
+    ///
+    /// The parent decides when this document has a rendering opportunity: animations are
+    /// sampled only with its admission. A change that script made waits for one too,
+    /// because a transition starts at the time of the last sample. The thread paints without
+    /// an admission, and so without a new sample, when there is nothing to wait for.
+    pub(in crate::content) fn turn(&mut self, max_wait: Duration) -> ControlFlow<()> {
+        let wait = message_wait(&self.pipeline).min(max_wait);
+        let answer = match self.channel.recv_timeout(wait) {
+            Ok(message) => self.handle_message(message)?,
+            Err(RecvTimeoutError::Timeout) => None,
+            Err(RecvTimeoutError::Disconnected) => return ControlFlow::Break(()),
+        };
+
+        super::turn::run_frame_turn(&mut self.pipeline);
+
+        let now = frame_clock::now();
+        if answer == Some(true) {
+            // The paint follows in any case.
+            let _ = self.pipeline.advance_animation_frame(now);
+            self.render_and_send(now);
+        } else if now.saturating_duration_since(self.last_frame) >= FRAME_INTERVAL
+            && (answer == Some(false) || !self.waits_for_admission(now))
+        {
+            self.render_and_send(now);
         }
 
         // After the render, whose style pass can start an animation.
-        tell_wish(&pipeline, channel, &mut told_wish);
+        let wanted = self.pipeline.needs_animation_frame() || self.pipeline.needs_update();
+        if self.pipeline.is_visible() && self.asked.is_none() && wanted {
+            let request = IframeToBrowser::RequestFrame(self.pipeline.generation);
+            self.asked = self.channel.send(request).is_ok().then(frame_clock::now);
+        }
+        self.tell_wish();
+        report_document_load(&mut self.pipeline, &self.channel);
+        ControlFlow::Continue(())
     }
-    pipeline.destroy();
+
+    /// Whether a change waits for the answer of the parent.
+    fn waits_for_admission(&self, now: Instant) -> bool {
+        self.pipeline.is_visible()
+            && self.pipeline.needs_update()
+            && self
+                .asked
+                .is_none_or(|asked| now.saturating_duration_since(asked) < FRAME_ANSWER_LIMIT)
+    }
+
+    /// Handle a message. Returns the parent's answer to the request of this document, if it
+    /// is one. `Break`: the thread ends.
+    fn handle_message(&mut self, message: BrowserToIframe) -> ControlFlow<(), Option<bool>> {
+        let pipeline = &mut self.pipeline;
+        match message {
+            BrowserToIframe::BeforeUnload(answer) => answer_before_unload(pipeline, answer),
+            BrowserToIframe::Unload => {
+                // What a frame's document queues for others has no reader.
+                let _ = pipeline.unload();
+                return ControlFlow::Break(());
+            }
+            BrowserToIframe::ParentWaits(end) => self.parent_waits = Some(end),
+            BrowserToIframe::Shutdown => return ControlFlow::Break(()),
+            BrowserToIframe::Activate { .. } => {}
+            BrowserToIframe::VisibilityChanged {
+                generation,
+                visible,
+            } => {
+                if generation == pipeline.generation {
+                    pipeline.set_visible(visible);
+                    pipeline.report_viewport();
+                }
+            }
+            BrowserToIframe::FrameAdmission {
+                generation,
+                admitted,
+            } => {
+                if generation == pipeline.generation {
+                    self.asked = None;
+                    return ControlFlow::Continue(Some(admitted));
+                }
+            }
+            BrowserToIframe::MouseClick(click) => dispatch_click_in_pipeline(pipeline, &click),
+            BrowserToIframe::KeyEvent {
+                event_type,
+                key,
+                code,
+                repeat,
+                mods,
+            } => {
+                dispatch_key_in_pipeline(pipeline, &event_type, &key, &code, repeat, mods);
+            }
+            BrowserToIframe::SetViewport(size) => {
+                pipeline.set_viewport(size);
+                pipeline.report_viewport();
+            }
+            BrowserToIframe::ConsumeUserActivation => pipeline.consume_user_activation(),
+            #[cfg(test)]
+            BrowserToIframe::TestTransientActivation(answer) => {
+                let _ = answer.send(pipeline.has_transient_activation());
+            }
+            #[cfg(test)]
+            BrowserToIframe::TestWindowMessage { data, origin } => {
+                pipeline.runtime.queue_window_message(
+                    &data,
+                    &origin,
+                    elidex_script_session::TargetOrigin::Any,
+                );
+            }
+            BrowserToIframe::Navigate { url, activation } => {
+                let replaced = handle_navigate(
+                    pipeline,
+                    &url,
+                    activation,
+                    &self.channel,
+                    &self.routes,
+                    &self.parent_origin,
+                    crate::document_activation::prepare_url_for_activation,
+                );
+                if replaced {
+                    self.asked = None;
+                }
+            }
+        }
+        ControlFlow::Continue(None)
+    }
+
+    /// Render the document as it is now and send the parent the display list, unless the
+    /// parent waits for the user. That wait has no limit, and unread lists would pile up. The
+    /// first frame after it sends the current one.
+    fn render_and_send(&mut self, now: Instant) {
+        self.last_frame = now;
+        self.pipeline.update_frame();
+        self.parent_waits
+            .take_if(|end| end.try_recv() != Err(TryRecvError::Empty));
+        if self.parent_waits.is_none() {
+            send_list(&self.pipeline, &self.channel);
+        }
+    }
+
+    /// Tell the parent whether the document needs an animation frame, if that is not what
+    /// it was told last.
+    fn tell_wish(&mut self) {
+        let wish = self.pipeline.needs_animation_frame();
+        if wish != self.told_wish {
+            self.told_wish = wish;
+            let _ = self
+                .channel
+                .send(IframeToBrowser::WantsAnimationFrame(wish));
+        }
+    }
 }
 
 /// Fire `beforeunload` and answer. A document that wants a prompt pauses its event loop
@@ -189,30 +267,6 @@ fn answer_before_unload(
     }
 }
 
-/// Ask the parent for an animation frame. Returns whether an answer can come.
-fn request_frame(
-    pipeline: &crate::PipelineResult,
-    channel: &LocalChannel<IframeToBrowser, BrowserToIframe>,
-) -> bool {
-    let request = IframeToBrowser::RequestFrame(pipeline.generation);
-    channel.send(request).is_ok()
-}
-
-/// Render what the tasks changed and send the parent the display list, unless the parent
-/// waits for the user. That wait has no limit, and unread lists would pile up. The first
-/// frame after it sends the current one.
-fn render_and_send(
-    pipeline: &mut crate::PipelineResult,
-    channel: &LocalChannel<IframeToBrowser, BrowserToIframe>,
-    parent_waits: &mut Option<Receiver<Infallible>>,
-) {
-    pipeline.update_frame();
-    parent_waits.take_if(|end| end.try_recv() != Err(TryRecvError::Empty));
-    if parent_waits.is_none() {
-        send_list(pipeline, channel);
-    }
-}
-
 /// Send the parent the document's display list.
 fn send_list(
     pipeline: &crate::PipelineResult,
@@ -224,26 +278,12 @@ fn send_list(
     }));
 }
 
-/// Tell the parent whether the document needs an animation frame, if that is not what
-/// it was told last.
-fn tell_wish(
-    pipeline: &crate::PipelineResult,
-    channel: &LocalChannel<IframeToBrowser, BrowserToIframe>,
-    told: &mut bool,
-) {
-    let wish = pipeline.needs_animation_frame();
-    if wish != *told {
-        *told = wish;
-        let _ = channel.send(IframeToBrowser::WantsAnimationFrame(wish));
-    }
-}
-
 /// How long the loop waits for a message: until the next timer is due.
 fn message_wait(pipeline: &crate::PipelineResult) -> Duration {
     pipeline
         .runtime
         .next_timer_deadline()
-        .map_or(Duration::from_millis(100), |deadline| {
+        .map_or(DEFAULT_POLL_INTERVAL, |deadline| {
             deadline
                 .saturating_duration_since(Instant::now())
                 .max(Duration::from_millis(1))
@@ -258,30 +298,30 @@ pub(in crate::content) fn dispatch_click_in_pipeline(
     pipeline: &mut crate::PipelineResult,
     click: &crate::ipc::MouseClickEvent,
 ) {
-    let query = elidex_layout::HitTestQuery {
-        point: click.point,
-        scroll: elidex_plugin::Vector::<f32>::ZERO,
-    };
-    let Some(hit) = pipeline.hit_test(&query) else {
+    let Some(hit) = pipeline.hit_test(click.point) else {
         return;
     };
+    let target = hit.target.entity();
     pipeline.notify_user_activation();
     let mouse_init = mouse_event_init_from_click(click);
     for &event_type in click_event_types(click.button) {
-        let mut event = elidex_script_session::DispatchEvent::new_composed(event_type, hit.entity);
+        let mut event = elidex_script_session::DispatchEvent::new_composed(event_type, target);
         if event_type == "auxclick" {
             event.cancelable = false;
+        }
+        if event_type == "click" {
+            elidex_form::click_dirties_checkedness(&mut pipeline.dom, target);
         }
         event.payload = elidex_plugin::EventPayload::Mouse(mouse_init.clone());
         let prevented = pipeline.dispatch_event(&mut event);
         if event_type == "mousedown"
-            && crate::content::caret::follows_mousedown(pipeline, hit.entity, prevented)
+            && crate::content::caret::follows_mousedown(pipeline, target, prevented)
         {
             crate::content::caret::place_on_mousedown(pipeline, &hit, click);
             // The frame owns its own `EcsDom`, so it moves its focus itself, in the
             // order of the parent's `handle_click` (a non-focusable target blurs the
             // current focus inside `set_focus`).
-            crate::content::focus::set_focus(pipeline, hit.entity);
+            crate::content::focus::set_focus(pipeline, target);
         }
     }
 }
@@ -322,7 +362,7 @@ pub(in crate::content) fn handle_navigate<P: FnOnce() -> crate::PipelineResult>(
     url: &url::Url,
     activation: crate::DocumentActivation,
     channel: &LocalChannel<IframeToBrowser, BrowserToIframe>,
-    routes: &elidex_script_session::WindowRoutes,
+    routes: &WindowRoutes,
     parent_origin: &SecurityOrigin,
     prepare: impl FnOnce(
         &url::Url,
@@ -419,7 +459,7 @@ pub(in crate::content) fn handle_navigate<P: FnOnce() -> crate::PipelineResult>(
                 },
                 failure.unwrap_or(LoadFailure::NoResponse),
                 url.host_str(),
-                pipeline.font_db.clone(),
+                &pipeline.font_db,
                 input,
                 pipeline.registry.clone(),
                 pipeline.cookie_jar.clone(),
@@ -438,6 +478,15 @@ pub(in crate::content) fn handle_navigate<P: FnOnce() -> crate::PipelineResult>(
     pipeline.runtime.install_window_routes(routes.clone());
     pipeline.run_initial_scripts();
     send_list(pipeline, channel);
-    let _ = channel.send(IframeToBrowser::DocumentLoaded(pipeline.generation));
+    pipeline.parent_load = Some(pipeline.generation);
     true
+}
+
+pub(in crate::content) fn report_document_load(
+    page: &mut crate::PipelineResult,
+    channel: &LocalChannel<IframeToBrowser, BrowserToIframe>,
+) {
+    if let Some(generation) = page.take_parent_load() {
+        let _ = channel.send(IframeToBrowser::DocumentLoaded(generation));
+    }
 }

@@ -40,6 +40,7 @@
 
 #![cfg(feature = "engine")]
 
+use elidex_dom_api::node_methods::NodeInput;
 use elidex_ecs::Entity;
 
 use super::super::shape;
@@ -49,60 +50,51 @@ use super::super::value::{
 use super::super::wrapper_intern::{WrapperKey, WrapperKind};
 use super::super::{NativeFn, StringId, VmInner};
 
-/// `(owner Element, qualified-name StringId, detached snapshot)`
-/// tuple identifying a single attribute.  Qualified-name storage
-/// is the caller's responsibility — `NamedNodeMap` normalises on
-/// HTML documents to lowercase via `EcsDom::get_attribute` before
-/// insertion here.
-///
-/// ## Live vs detached
-///
-/// An `AttrState` with `detached_value == None` is *live*: accessors
-/// read the current value from the owner Element's `Attributes`
-/// component on each call, and `ownerElement` returns the owner as
-/// long as the attribute is still present.
-///
-/// An `AttrState` with `detached_value == Some(sid)` is *detached*:
-/// `value` returns the snapshot `sid` and `ownerElement` returns
-/// `null`.  Detached wrappers are produced by operations that
-/// return the "previous / removed" Attr —
-/// `Element.removeAttributeNode(attr)`,
-/// `Element.setAttributeNode(new)` when replacing,
-/// `NamedNodeMap.setNamedItem(new)` when replacing,
-/// `NamedNodeMap.removeNamedItem(name)`.  Detaching captures the
-/// value at detach-time so a subsequent same-name `setAttribute` on
-/// the former owner cannot make the detached wrapper appear to
-/// "re-attach" (WHATWG §4.9.2 semantics).
+/// DOM §4.9.2. A detached attribute owns its snapshot and retains
+/// its node document independently of any former owner element.
+#[derive(Clone, Copy)]
+pub(crate) enum AttrBinding {
+    Live(Entity),
+    Detached {
+        document: Option<Entity>,
+        value: StringId,
+    },
+}
+
 pub(crate) struct AttrState {
-    /// The current owner, or the last owner while detached.  For live wrappers, `ownerElement` returns this
-    /// entity when the attribute is still present on the owner;
-    /// otherwise `null` (the attribute was removed via an API that
-    /// did not flow through this wrapper's detachment path).  For
-    /// detached wrappers, `ownerElement` unconditionally returns
-    /// `null` regardless of the owner's current attribute set.
-    pub(crate) owner: Entity,
-    /// The qualified attribute name (e.g. `"id"`, `"data-foo"`).
-    /// Pre-interned so `name` / `localName` / `NamedNodeMap`
-    /// round-trips hit the same pool entry.
+    /// DOM §4.4 `[SameObject]` childNodes, traced from this wrapper.
+    pub(crate) child_nodes: Option<ObjectId>,
+    pub(crate) binding: AttrBinding,
     pub(crate) qualified_name: StringId,
-    /// Snapshot value captured at detach time.  `None` → live
-    /// wrapper (accessors read the owner's current attribute
-    /// value).  `Some(sid)` → detached wrapper (accessors return
-    /// the snapshot; `ownerElement` returns `null`).
-    pub(crate) detached_value: Option<StringId>,
+}
+
+impl AttrState {
+    pub(crate) fn owner(&self) -> Option<Entity> {
+        match self.binding {
+            AttrBinding::Live(owner) => Some(owner),
+            AttrBinding::Detached { .. } => None,
+        }
+    }
 }
 
 impl VmInner {
-    /// Allocate `Attr.prototype` with `Object.prototype` as parent
+    /// Allocate `Attr.prototype` with `Node.prototype` as parent
     /// and install the `name` / `value` / `ownerElement` /
     /// `namespaceURI` / `prefix` / `localName` / `specified`
     /// accessor suite (WHATWG §4.9.2).
     pub(in crate::vm) fn register_attr_prototype(&mut self) {
-        let obj_proto = self.object_prototype;
+        let parent = if matches!(
+            self.global_scope_kind,
+            super::super::GlobalScopeKind::Window
+        ) {
+            self.node_prototype
+        } else {
+            self.object_prototype
+        };
         let proto_id = self.alloc_object(Object {
             kind: ObjectKind::Ordinary,
             storage: PropertyStorage::shaped(shape::ROOT_SHAPE),
-            prototype: obj_proto,
+            prototype: parent,
             extensible: true,
         });
         self.attr_prototype = Some(proto_id);
@@ -157,7 +149,7 @@ impl VmInner {
     /// caches it.  Callers must only invoke this for attributes
     /// known to be present on the owner — detached wrappers are
     /// never cached and must go through [`Self::alloc_attr`]
-    /// directly with `detached_value: Some(_)`.
+    /// directly with `AttrBinding::Detached`.
     pub(crate) fn cached_or_alloc_attr_live(
         &mut self,
         owner: Entity,
@@ -167,9 +159,9 @@ impl VmInner {
             WrapperKey::entity_named(owner, WrapperKind::Attr, qualified_name),
             |vm| {
                 vm.alloc_attr(AttrState {
-                    owner,
+                    child_nodes: None,
+                    binding: AttrBinding::Live(owner),
                     qualified_name,
-                    detached_value: None,
                 })
             },
         )
@@ -227,7 +219,7 @@ fn require_attr_receiver<'a>(
 // Accessors
 // -------------------------------------------------------------------------
 
-fn native_attr_get_name(
+pub(super) fn native_attr_get_name(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
     _args: &[JsValue],
@@ -277,6 +269,49 @@ fn native_attr_get_specified(
     Ok(JsValue::Boolean(true))
 }
 
+pub(super) fn is_attr(ctx: &NativeContext<'_>, this: JsValue) -> bool {
+    matches!(this, JsValue::Object(id) if matches!(ctx.vm.get_object(id).kind, ObjectKind::Attr))
+}
+
+pub(super) fn native_attr_get_owner_document(
+    ctx: &mut NativeContext<'_>,
+    this: JsValue,
+    _args: &[JsValue],
+) -> Result<JsValue, VmError> {
+    let binding = require_attr_receiver(ctx, this, "ownerDocument")?.1.binding;
+    let document = attr_document(ctx, binding);
+    Ok(super::dom_bridge::wrap_entity_or_null(ctx.vm, document))
+}
+
+fn attr_document(ctx: &mut NativeContext<'_>, binding: AttrBinding) -> Option<Entity> {
+    ctx.host_if_bound().and_then(|host| match binding {
+        AttrBinding::Live(owner) => host.dom().node_document(owner),
+        AttrBinding::Detached { document, .. } => {
+            document.and_then(|doc| host.dom().node_document(doc))
+        }
+    })
+}
+
+/// DOM §4.4, clone a single node, attribute branch. Read after conversion.
+pub(super) fn copy_attr(
+    ctx: &mut NativeContext<'_>,
+    source: JsValue,
+    destination: Option<Entity>,
+) -> Result<JsValue, VmError> {
+    let state = require_attr_receiver(ctx, source, "clone")?.1;
+    let qualified_name = state.qualified_name;
+    let binding = state.binding;
+    let document = destination.or_else(|| attr_document(ctx, binding));
+    let JsValue::String(value) = native_attr_get_value(ctx, source, &[])? else {
+        unreachable!()
+    };
+    Ok(JsValue::Object(ctx.vm.alloc_attr(AttrState {
+        child_nodes: None,
+        qualified_name,
+        binding: AttrBinding::Detached { document, value },
+    })))
+}
+
 fn native_attr_get_owner_element(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
@@ -286,10 +321,9 @@ fn native_attr_get_owner_element(
     // Detached wrappers always report `null` — the snapshot is
     // frozen and ignores any subsequent same-name mutations on
     // the former owner.
-    if state.detached_value.is_some() {
+    let Some(owner) = state.owner() else {
         return Ok(JsValue::Null);
-    }
-    let owner = state.owner;
+    };
     let qname = state.qualified_name;
     // Resolve the attribute name outside the ECS borrow.
     let name_str = ctx.vm.strings.dom_string(qname);
@@ -305,7 +339,7 @@ fn native_attr_get_owner_element(
     }
 }
 
-fn native_attr_get_value(
+pub(super) fn native_attr_get_value(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
     _args: &[JsValue],
@@ -314,10 +348,10 @@ fn native_attr_get_value(
     // Detached wrappers return the snapshot captured at detach
     // time, regardless of any post-detachment state on the former
     // owner.
-    if let Some(snapshot_sid) = state.detached_value {
-        return Ok(JsValue::String(snapshot_sid));
-    }
-    let owner = state.owner;
+    let owner = match state.binding {
+        AttrBinding::Live(owner) => owner,
+        AttrBinding::Detached { value, .. } => return Ok(JsValue::String(value)),
+    };
     let qname = state.qualified_name;
     let empty = ctx.vm.well_known.empty;
     // Post-unbind live Attr: report empty string rather than
@@ -338,7 +372,7 @@ fn native_attr_get_value(
     Ok(JsValue::String(sid))
 }
 
-fn native_attr_set_value(
+pub(super) fn native_attr_set_value(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
     args: &[JsValue],
@@ -360,11 +394,13 @@ fn native_attr_set_value(
     // write through to the owner's `Attributes` component (step 5).
     // Live wrappers whose attribute was already removed are ignored —
     // this avoids silently re-attaching a removed attr.
-    if state.detached_value.is_some() {
-        state.detached_value = Some(value_sid);
-        return Ok(JsValue::Undefined);
-    }
-    let owner = state.owner;
+    let owner = match &mut state.binding {
+        AttrBinding::Live(owner) => *owner,
+        AttrBinding::Detached { value, .. } => {
+            *value = value_sid;
+            return Ok(JsValue::Undefined);
+        }
+    };
     let name_str = ctx.vm.strings.dom_string(state.qualified_name);
     // Post-unbind live Attr: setter is a no-op — matches the
     // detached-Attr doc ("setter does not reach the former
@@ -386,4 +422,93 @@ fn native_attr_set_value(
         super::element_attrs::attr_set(ctx, owner, &name_str, new_value);
     }
     Ok(JsValue::Undefined)
+}
+
+/// DOM §4.4. Tree wrappers and attributes can occupy either argument.
+#[derive(Clone, Copy)]
+pub(super) enum Relation {
+    Same,
+    Equal,
+    Contains,
+    Position,
+}
+
+fn node_input(
+    ctx: &mut NativeContext<'_>,
+    value: JsValue,
+    method: &'static str,
+    relation: Relation,
+) -> Result<NodeInput, VmError> {
+    let JsValue::Object(id) = value else {
+        return Err(VmError::type_error("Expected Node"));
+    };
+    if is_attr(ctx, value) {
+        let state = require_attr_receiver(ctx, value, method)?.1;
+        let owner = state.owner();
+        let name = ctx.vm.strings.dom_string(state.qualified_name);
+        let value = if matches!(relation, Relation::Equal) {
+            let JsValue::String(text) = native_attr_get_value(ctx, value, &[])? else {
+                unreachable!()
+            };
+            Some(ctx.vm.strings.dom_string(text))
+        } else {
+            None
+        };
+        return Ok(NodeInput::Attribute {
+            key: id.0,
+            owner,
+            name,
+            value,
+        });
+    }
+    Ok(NodeInput::Tree {
+        key: id.0,
+        entity: super::node_proto::require_node_arg(ctx, value, method)?,
+    })
+}
+
+/// Web IDL overload resolution steps 4–5 require even a nullable argument.
+/// Tree-only calls continue through their existing handler.
+pub(super) fn attribute_relation(
+    ctx: &mut NativeContext<'_>,
+    this: JsValue,
+    args: &[JsValue],
+    relation: Relation,
+) -> Result<Option<JsValue>, VmError> {
+    use elidex_dom_api::node_methods::{
+        CompareDocumentPosition, Contains, IsEqualNode, IsSameNode,
+    };
+    let other = args
+        .first()
+        .copied()
+        .ok_or_else(|| VmError::type_error("Missing Node argument"))?;
+    if !is_attr(ctx, this) && !is_attr(ctx, other) {
+        return Ok(None);
+    }
+    let method = match relation {
+        Relation::Same => "isSameNode",
+        Relation::Equal => "isEqualNode",
+        Relation::Contains => "contains",
+        Relation::Position => "compareDocumentPosition",
+    };
+    let a = node_input(ctx, this, method, relation)?;
+    if matches!(relation, Relation::Position) {
+        let b = node_input(ctx, other, method, relation)?;
+        let position = CompareDocumentPosition::with_attributes(
+            ctx.host_if_bound().map(|host| &*host.dom()),
+            &a,
+            &b,
+        );
+        return Ok(Some(JsValue::Number(f64::from(position))));
+    }
+    let b = match other {
+        JsValue::Null | JsValue::Undefined => None,
+        _ => Some(node_input(ctx, other, method, relation)?),
+    };
+    Ok(Some(JsValue::Boolean(match relation {
+        Relation::Same => IsSameNode::with_attributes(&a, b.as_ref()),
+        Relation::Equal => IsEqualNode::with_attributes(&a, b.as_ref()),
+        Relation::Contains => Contains::with_attributes(&a, b.as_ref()),
+        Relation::Position => unreachable!(),
+    })))
 }

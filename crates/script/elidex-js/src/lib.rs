@@ -87,7 +87,7 @@ pub use arena::{Arena, NodeId};
 pub use ast::{Program, ProgramKind};
 pub use atom::{Atom, StringInterner};
 pub use error::{JsParseError, JsParseErrorKind, ParseOutput};
-pub use scope::{Binding, BindingKind, Scope, ScopeAnalysis, ScopeKind, ScopePart};
+pub use scope::{Binding, BindingKind, PrivateKind, Scope, ScopeAnalysis, ScopeKind, ScopePart};
 pub use span::Span;
 
 /// Parse source as a Script of a realm with `options`. Always returns a
@@ -102,14 +102,13 @@ pub(crate) fn parse_script(source: &str) -> ParseOutput {
     parse_script_with(source, vm::CompileOptions::not_installed())
 }
 
-/// Parse source as a Module, for tests: nothing loads one yet. Always returns a
-/// `Program` (possibly with Error nodes).
-#[cfg(test)]
+/// Parse source as a Module. Always returns a `Program` (possibly with Error
+/// nodes).
 pub(crate) fn parse_module(source: &str) -> ParseOutput {
     parser::Parser::new(
         source,
         ProgramKind::Module,
-        vm::CompileOptions::not_installed(),
+        vm::CompileOptions::for_module(),
     )
     .parse()
 }

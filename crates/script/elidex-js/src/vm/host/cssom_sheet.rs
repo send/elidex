@@ -380,6 +380,7 @@ fn native_sheet_css_rules_get(
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let entity = require_sheet_receiver(ctx, this, "cssRules")?;
+    check_access(ctx, entity, None)?;
     let id = ctx.vm.alloc_css_rule_list(entity, None);
     Ok(JsValue::Object(id))
 }
@@ -576,14 +577,32 @@ fn discard_unobserved(ctx: &mut NativeContext<'_>, owner: Entity, root: u64) {
 // CSSRuleList natives
 // ---------------------------------------------------------------------------
 
+pub(super) fn check_access(
+    ctx: &mut NativeContext<'_>,
+    owner: Entity,
+    target: Option<u64>,
+) -> Result<(), VmError> {
+    let Some(hd) = ctx.host_if_bound() else {
+        return Ok(());
+    };
+    hd.with_session_and_dom(|session, dom| {
+        elidex_dom_api::cssom_sheet::check_rule_access(owner, target, session, dom)
+    })
+    .map_err(|err| super::dom_bridge::dom_api_error_to_vm_error(ctx.vm, err))
+}
+
 fn read<R>(
     ctx: &mut NativeContext<'_>,
     owner: Entity,
     parent: Option<u64>,
     project: impl FnOnce(&elidex_css::Stylesheet) -> R,
-) -> Option<R> {
-    let hd = ctx.host_if_bound()?;
-    Some(hd.with_session_and_dom(|session, dom| project(rule_sheet(owner, parent, session, dom))))
+) -> Result<Option<R>, VmError> {
+    let Some(hd) = ctx.host_if_bound() else {
+        return Ok(None);
+    };
+    hd.with_session_and_dom(|session, dom| rule_sheet(owner, parent, session, dom).map(project))
+        .map(Some)
+        .map_err(|err| super::dom_bridge::dom_api_error_to_vm_error(ctx.vm, err))
 }
 
 fn list_length(len: usize) -> JsValue {
@@ -597,7 +616,7 @@ pub(super) fn native_rule_list_length_get(
 ) -> Result<JsValue, VmError> {
     let (owner, parent) = require_rule_list_receiver(ctx, this, "length")?;
     Ok(list_length(
-        read(ctx, owner, parent, |s| s.visible_rules(parent).count()).unwrap_or(0),
+        read(ctx, owner, parent, |s| s.visible_rules(parent).count())?.unwrap_or(0),
     ))
 }
 
@@ -616,7 +635,7 @@ fn native_rule_list_item(
 ) -> Result<JsValue, VmError> {
     let (owner, parent) = require_rule_list_receiver(ctx, this, "item")?;
     let index = item_index(ctx, args)?;
-    Ok(rule_at(ctx, owner, parent, index).unwrap_or(JsValue::Null))
+    Ok(rule_at(ctx, owner, parent, index)?.unwrap_or(JsValue::Null))
 }
 
 fn rule_at(
@@ -624,11 +643,14 @@ fn rule_at(
     owner: Entity,
     parent: Option<u64>,
     index: u32,
-) -> Option<JsValue> {
-    let (id, kind) = read(ctx, owner, parent, |s| {
+) -> Result<Option<JsValue>, VmError> {
+    let Some((id, kind)) = read(ctx, owner, parent, |s| {
         s.visible_rules(parent).nth(index as usize)
-    })??;
-    Some(JsValue::Object(ctx.vm.alloc_rule(owner, id, kind)))
+    })?
+    .flatten() else {
+        return Ok(None);
+    };
+    Ok(Some(JsValue::Object(ctx.vm.alloc_rule(owner, id, kind))))
 }
 
 /// Indexed-property exotic dispatch from `ops_element::get_element` — `list[i]`
@@ -671,7 +693,7 @@ pub(crate) fn try_indexed_get_rule_list(
         ObjectKind::CSSRuleList {
             sheet_entity_bits,
             parent,
-        } => rule_at(&mut ctx, Entity::from_bits(sheet_entity_bits)?, parent, idx).map(Ok),
+        } => rule_at(&mut ctx, Entity::from_bits(sheet_entity_bits)?, parent, idx).transpose(),
         ObjectKind::MediaList {
             sheet_entity_bits,
             rule_id,
@@ -681,7 +703,7 @@ pub(crate) fn try_indexed_get_rule_list(
             rule_id,
             idx,
         )
-        .map(Ok),
+        .transpose(),
         _ => None,
     }
 }
@@ -743,6 +765,7 @@ fn native_style_rule_style_get(
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let (sheet, rule_id) = require_style_rule_receiver(ctx, this, "style")?;
+    check_access(ctx, sheet, Some(rule_id))?;
     let id = ctx.vm.alloc_or_cached_rule_style(sheet, rule_id);
     Ok(JsValue::Object(id))
 }
@@ -753,6 +776,7 @@ fn native_style_rule_parent_style_sheet_get(
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let (sheet, rule_id, _) = grouping::rule(ctx, this, "parentStyleSheet")?;
+    check_access(ctx, sheet, Some(rule_id))?;
     let Some(sheet) = ctx.host_if_bound().and_then(|hd| {
         elidex_dom_api::cssom_sheet::parent_style_sheet(sheet, rule_id, hd.session())
     }) else {

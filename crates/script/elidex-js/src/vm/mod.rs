@@ -30,6 +30,7 @@ mod dispatch_helpers;
 mod dispatch_ic;
 mod dispatch_iter;
 mod dispatch_objects;
+mod dynamic_import;
 mod error;
 #[cfg(feature = "engine")]
 mod event_state;
@@ -55,6 +56,7 @@ mod interpreter_call;
 #[cfg(all(feature = "engine", feature = "compat-webapi"))]
 mod legacy;
 mod lifecycle;
+pub mod module;
 mod native_context;
 mod natives;
 mod natives_array;
@@ -88,6 +90,8 @@ mod ops;
 mod ops_element;
 mod ops_property;
 pub mod pools;
+mod private_elements;
+mod property_lookup;
 mod regexp_compile;
 pub(crate) mod resource_limit;
 mod script_table;
@@ -98,6 +102,8 @@ mod string_replace;
 pub mod sw_thread;
 mod temp_root;
 pub mod value;
+#[cfg(feature = "engine")]
+mod virtual_own;
 mod vm_api;
 #[cfg(feature = "engine")]
 mod vm_api_viewport;
@@ -230,11 +236,16 @@ pub(crate) struct VmInner {
     pub(crate) bigints: BigIntPool,
     pub(crate) objects: Vec<Option<Object>>,
     pub(crate) free_objects: Vec<u32>,
+    /// The private elements of objects, indexed like `objects`; shorter than it
+    /// until an element is added to a higher index (`private_elements.rs`).
+    pub(crate) private_elements: Vec<Option<Box<private_elements::PrivateElements>>>,
     pub(crate) compiled_functions: Vec<CompiledFunction>,
     /// One row for each registered script. Rows are never removed.
     pub(crate) scripts: Vec<script_table::ScriptRecord>,
     /// The active script that was kept for the callback of the running job.
     pub(crate) job_script: Option<script_table::ScriptId>,
+    /// The module records and what loads them.
+    pub(crate) modules: module::Modules,
     pub(crate) upvalues: Vec<frame::Upvalue>,
     pub(crate) free_upvalues: Vec<u32>,
     /// Symbol table: indexed by `SymbolId`.
@@ -354,6 +365,13 @@ pub(crate) struct VmInner {
     /// so it adds no production field.
     #[cfg(test)]
     pub(crate) force_gc_before_next_alloc: bool,
+    /// Test mode: collect before every object allocation made while
+    /// `gc_enabled` is set, never use an object id again, whatever
+    /// `gc_enabled` says, and panic where the object table has no object at an
+    /// id that was expected to have one. Tests should give the same result whenever
+    /// the collector runs.
+    #[cfg(test)]
+    pub(crate) gc_every_allocation: bool,
     /// `globalThis.HTMLElement` constructable function `ObjectId`. Populated
     /// by `register_html_element_constructor` (D-17b §4.1) at globals init,
     /// `None` until registered. Read by `native_html_element_ctor`
@@ -790,6 +808,8 @@ pub(crate) struct VmInner {
     /// `None` until `register_event_source_global()` runs.
     #[cfg(feature = "engine")]
     pub(crate) event_source_prototype: Option<ObjectId>,
+    #[cfg(all(feature = "engine", feature = "compat-webapi"))]
+    pub(crate) xhr: host::xhr::Registry,
     /// Cached `Crypto` wrapper for `window.crypto` (`[SameObject]`
     /// per WebIDL — same `ObjectId` returned across reads for the
     /// lifetime of one bind cycle).  Eager-initialised at
@@ -1110,6 +1130,9 @@ pub(crate) struct VmInner {
     /// `HTMLPictureElement.prototype` (HTML §4.8.1).  Brand-only.
     #[cfg(feature = "engine")]
     pub(crate) html_picture_prototype: Option<ObjectId>,
+    /// `HTMLUnknownElement.prototype` (HTML §3.2.2).  Brand-only.
+    #[cfg(feature = "engine")]
+    pub(crate) html_unknown_element_prototype: Option<ObjectId>,
     /// `HTMLDataElement.prototype` (HTML §4.5.13).  Carries `value`
     /// (string reflect, attr `value`).
     #[cfg(feature = "engine")]
@@ -1433,25 +1456,9 @@ pub(crate) struct VmInner {
     /// exists.
     #[cfg(feature = "engine")]
     pub(crate) abort_listener_back_refs: HashMap<elidex_script_session::ListenerId, ObjectId>,
-    /// Pending `AbortSignal.timeout(ms)` registrations — keyed by
-    /// timer id (the `u32` returned by `schedule_timer`), value is
-    /// the signal `ObjectId` to abort when the timer fires.  PR5a
-    /// C8 plumbing: the timer's callback slot carries a sentinel
-    /// no-op function, and the drain path consults this map BEFORE
-    /// invoking the callback — if an entry exists, the VM performs
-    /// an internal `abort(DOMException("TimeoutError"))` on the
-    /// signal and skips the JS callback dispatch.
-    ///
-    /// GC contract:
-    /// - Each value `ObjectId` is treated as a root (traced in
-    ///   `mark_roots`) so a `timeout(100)` signal stranded in this
-    ///   map survives until the timer fires.
-    /// - On timer fire / explicit cancel, the entry is removed (the
-    ///   signal drops back to "reachable only if some listener /
-    ///   captured variable holds it").
-    /// - GC sweep prunes entries whose signal was collected via a
-    ///   different path — a defensive cleanup that's cheap (empty
-    ///   map in the common case).
+    /// Pending `AbortSignal.timeout(ms)` registrations by timer id.
+    /// The keepalive pass roots each signal until explicit cancellation
+    /// or completion of the internal abort dispatch.
     #[cfg(feature = "engine")]
     pub(crate) pending_timeout_signals: HashMap<u32, ObjectId>,
     /// In-flight dispatch flag side table — WHATWG DOM §2.7 dispatchEvent() step 1
@@ -1947,6 +1954,10 @@ pub(crate) struct VmInner {
     /// `register_globals()`.
     #[cfg(feature = "engine")]
     pub(crate) blob_prototype: Option<ObjectId>,
+    /// `File.prototype`, which chains to `Blob.prototype`. `None` until
+    /// `register_file_global()` runs.
+    #[cfg(feature = "engine")]
+    pub(crate) file_prototype: Option<ObjectId>,
     /// Abstract `%TypedArray%.prototype` (ECMA-262 §23.2.3).  Shared
     /// parent of all 11 concrete subclass prototypes
     /// (`Uint8Array.prototype` et al., each of which chains here via
@@ -2128,12 +2139,11 @@ pub(crate) struct VmInner {
     pub(crate) form_data_prototype: Option<ObjectId>,
     /// Per-`FormData` entry list keyed by the instance's own
     /// `ObjectId` (WHATWG XHR §4 "entry list").  Each entry
-    /// carries a name + value (`String` or `Blob`-backed) +
-    /// optional filename.
+    /// carries a name and a value, a string or a `File`.
     ///
-    /// GC contract: the trace step marks every Blob `ObjectId`
-    /// referenced by [`host::form_data::FormDataValue::Blob`] so
-    /// Blobs appended to a FormData survive as long as the
+    /// GC contract: the trace step marks every `ObjectId`
+    /// referenced by [`host::form_data::FormDataValue::File`] so
+    /// files appended to a FormData survive as long as the
     /// FormData is reachable.  String entries hold only interned
     /// `StringId`s.  Sweep tail prunes entries whose key
     /// `ObjectId` was collected.
@@ -2220,6 +2230,10 @@ pub(crate) struct VmInner {
     /// which answers for an unbound VM and for a released document.
     #[cfg(feature = "engine")]
     pub(crate) live_collection_states: HashMap<ObjectId, elidex_dom_api::LiveCollection>,
+    /// Fetch, WebSocket and EventSource share a lazy disconnected client,
+    /// including in a VM with no HostData. Workers require an installed backend.
+    #[cfg(feature = "engine")]
+    pub(crate) standalone_client: Option<std::rc::Rc<elidex_net::broker::NetworkHandle>>,
     /// Content-thread `NetworkHandle` used by the `fetch()` host
     /// global.  `None` in test / standalone mode (`fetch()` then
     /// rejects with `TypeError`); the embedding harness —
@@ -2572,17 +2586,18 @@ pub(crate) struct VmInner {
     /// is *kept alive* by being a root; entries are removed
     /// explicitly on settlement / abort fan-out.
     #[cfg(feature = "engine")]
-    pub(crate) pending_fetches: HashMap<elidex_net::broker::FetchId, ObjectId>,
+    pub(crate) pending_fetches: HashMap<elidex_net::broker::FetchId, host::fetch::FetchDestination>,
     /// Per-`FetchId` CORS metadata captured at dispatch time so
     /// the `tick_network` settlement step can run the response-
-    /// type classifier ([`host::cors::classify_response_type`]).
+    /// type classifier ([`elidex_net::cors::classify_reply`]).
     /// Holds the request URL / origin / mode + redirect mode so
     /// the classifier doesn't depend on threading those values
     /// through the broker (which is intentionally CORS-blind).
-    /// Drained on settlement / abort / handle-swap reject —
+    /// Drained on settlement / abort / document teardown —
     /// same lifecycle as `pending_fetches`.
     #[cfg(feature = "engine")]
-    pub(crate) pending_fetch_cors: HashMap<elidex_net::broker::FetchId, host::cors::FetchCorsMeta>,
+    pub(crate) pending_fetch_cors:
+        HashMap<elidex_net::broker::FetchId, elidex_net::cors::FetchCorsMeta>,
     /// Reverse index for `FetchId → AbortSignal ObjectId` so the
     /// `tick_network` reply handler can prune
     /// [`Self::fetch_abort_observers`]`[signal_id]` in O(1) without
@@ -2620,6 +2635,7 @@ pub(crate) struct VmInner {
     pub(crate) current_timer: Option<natives_timer::TimerEntry>,
     /// Monotonically-increasing IDs returned by `setTimeout` / `setInterval`.
     pub(crate) next_timer_id: u32,
+    pub(crate) timer_order: u64,
     /// IDs of currently-live timers: inserted on schedule, removed on
     /// fire (for one-shot) or cancel.  Intervals stay in the set across
     /// re-arm because their id is reused.  This lets `clearTimeout` /

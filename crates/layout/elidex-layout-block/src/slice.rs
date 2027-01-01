@@ -165,6 +165,19 @@ pub fn slice_bg_offset(wm: WritingMode, cum_block: f32) -> Vector {
     }
 }
 
+/// Physical edges cut by inline fragmentation (CSS Break 3 §5.4.1).
+/// Order is top, right, bottom, left as for [`square_broken_corners`].
+#[must_use]
+pub fn inline_break_edges(index: usize, count: usize, vertical: bool, reversed: bool) -> [bool; 4] {
+    let (start, end) = (index != 0, index + 1 < count);
+    let (low, high) = if reversed { (end, start) } else { (start, end) };
+    if vertical {
+        [low, false, high, false]
+    } else {
+        [false, high, false, low]
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{

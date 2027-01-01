@@ -165,7 +165,7 @@ fn emit_borders_style_none_skipped() {
     let font_db = elidex_text::FontDatabase::new();
     let dl = build_display_list(&dom, &font_db);
     // Only 1 border (top), others skipped because style=none.
-    assert_eq!(dl.0.len(), 1);
+    assert_eq!(viewport_items(&dl).len(), 1);
 }
 
 #[test]
@@ -192,7 +192,7 @@ fn emit_borders_zero_width_skipped() {
     );
     let font_db = elidex_text::FontDatabase::new();
     let dl = build_display_list(&dom, &font_db);
-    assert!(dl.0.is_empty());
+    assert!(viewport_items(&dl).is_empty());
 }
 
 #[test]
@@ -211,9 +211,9 @@ fn background_with_border_radius_emits_rounded_rect() {
     );
     let font_db = elidex_text::FontDatabase::new();
     let dl = build_display_list(&dom, &font_db);
-    assert_eq!(dl.0.len(), 1);
+    assert_eq!(viewport_items(&dl).len(), 1);
     assert!(
-        matches!(&dl.0[0], crate::display_list::DisplayItem::RoundedRect { radii, .. } if (radii[0] - 10.0).abs() < f32::EPSILON)
+        matches!(&viewport_items(&dl)[0], crate::display_list::DisplayItem::RoundedRect { radii, .. } if (radii[0] - 10.0).abs() < f32::EPSILON)
     );
 }
 
@@ -233,9 +233,9 @@ fn background_without_border_radius_emits_solid_rect() {
     );
     let font_db = elidex_text::FontDatabase::new();
     let dl = build_display_list(&dom, &font_db);
-    assert_eq!(dl.0.len(), 1);
+    assert_eq!(viewport_items(&dl).len(), 1);
     assert!(matches!(
-        &dl.0[0],
+        &viewport_items(&dl)[0],
         crate::display_list::DisplayItem::SolidRect { .. }
     ));
 }
@@ -541,7 +541,9 @@ fn image_in_zero_opacity_group() {
         dl.0.as_slice(),
         [
             DisplayItem::PushOpacity { alpha: 0.0 },
+            DisplayItem::PushScrollOffset { owner: None, .. },
             DisplayItem::Image { .. },
+            DisplayItem::PopScrollOffset,
             DisplayItem::PopOpacity
         ]
     ));

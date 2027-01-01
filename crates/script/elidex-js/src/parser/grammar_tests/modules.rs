@@ -113,4 +113,30 @@ pub(super) const ROWS: &[Group] = &[
     invalid("16.1", Script, &[
         "import a from \"a\"", "export var a", "x = import.meta", "await 1", "yield 1",
     ]),
+    valid("16.2.1", Module, &[
+        "import {\"\\uD83D\\uDE00\" as a} from \"a\"", "x = {await: 1}",
+        "function f(a = async () => await 1){}", "var {await: a} = b", "a.await",
+        "class C { static { x = async () => await 1 } }", "export default async(...f())",
+        "export default async(...a,)", "export {eval as b} from \"a\"",
+        "function f(){ x = () => new.target }", "function f(a = new.target){}",
+        "class C { static { x = () => new.target } }",
+    ]),
+    invalid("16.2.1", Module, &[
+        "export {\"\\uD800\" as a} from \"b\"", "export * as \"\\uD800\" from \"b\"",
+        "var a; export {a as \"\\uD800\"}", "import a, from \"b\"", "import a, {if} from \"b\"",
+        "import a, * as if from \"b\"", "function f(){ await: ; }",
+        "function f(){ var {await} = a }", "function f(){ function await(){} }",
+        "x = () => await", "function f(a = await 1){}", "x = { m(a = await 1){} }",
+        "function f(a = class { b = await 1 }){}", "x = {if}", "var {if} = a", "var {eval} = a",
+        "class C { static { for await (a of b) ; } }", "() => new.target",
+        "x = { a: () => new.target }", "(a = new.target) => 1",
+    ]),
+    valid("16.2.1", Module, &[
+        "var f; { function f(){} }", "function g(){ var f; function f(){} }",
+        "export {a}; import {a} from \"b\"", "{ var a } export {a}",
+    ]),
+    invalid("16.2.1", Module, &[
+        "function f(){} var f", "{ var f } function f(){}", "export var f; function f(){}",
+        "export {a}; { let a }", "export {a}; function f(){ var a }", "export {Array}",
+    ]),
 ];

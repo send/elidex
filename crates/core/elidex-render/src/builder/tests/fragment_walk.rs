@@ -78,9 +78,13 @@ fn make_consumable_midbreak(
     let node = dom.create_text_ownerless_fixture("ab cd");
     let _ = dom.append_child(div, node);
     let line = |column, text: &str, inline_start| InlineFragment {
+        heads: std::collections::HashMap::new(),
         generation: 0,
         column: Some(column),
         lines: vec![InlineFlowLine {
+            inline_end: 0.,
+            inline_origin: 0.,
+            boxes: elidex_ecs::InlineBoxStarts::new(),
             block_start: 0.0,
             block_size: 20.0,
             justify_word_spacing: 0.0,
@@ -92,6 +96,7 @@ fn make_consumable_midbreak(
         }],
     };
     let flow = InlineFlow {
+        column_vertical: None,
         fragments: vec![line(0, "ab", 0.0), line(1, "cd", 150.0)],
     };
     let _ = dom.world_mut().insert_one(node, flow);
@@ -255,6 +260,9 @@ fn bordered_midbreak_border_rects(
     let flow = InlineFlow::single(
         0,
         vec![InlineFlowLine {
+            inline_end: 0.,
+            inline_origin: 0.,
+            boxes: elidex_ecs::InlineBoxStarts::new(),
             block_start: 0.0,
             block_size: 20.0,
             justify_word_spacing: 0.0,

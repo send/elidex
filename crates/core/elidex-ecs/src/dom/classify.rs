@@ -8,8 +8,10 @@
 //! - kind: [`EcsDom::node_kind`], [`EcsDom::is_element`],
 //!   [`EcsDom::is_document_fragment`], [`EcsDom::is_document_type`]
 //! - namespace: [`EcsDom::namespace_of`], [`EcsDom::is_html_namespace`]
+//! - exact names: [`EcsDom::matches_element_name`], [`EcsDom::html_name_among`]
 //! - HTML tag-name predicates: [`EcsDom::is_base_element`],
 //!   [`EcsDom::is_template_element`]
+//! - the `<base>` that counts: [`EcsDom::first_base_with_href`]
 //!
 //! Boundary: node factories (`create_*`), tree/attribute mutation, and
 //! queries that merely *use* a classification (e.g. `is_contenteditable`,
@@ -18,12 +20,72 @@
 //! (which `is_document_fragment` calls) and `has_tag` (a case-sensitive
 //! tag-name match, unlike the ASCII case-insensitive ones above).
 
+use elidex_plugin::DomString;
 use hecs::Entity;
 
 use super::EcsDom;
 use crate::components::{Namespace, NodeKind, TagType};
 
+/// Which parts of an element name to compare (DOM §4.9).
+/// All variants compare the local name exactly, without case folding.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ElementNameQuery<'a> {
+    /// An HTML element with this local name.
+    Html(&'a str),
+    /// An SVG element with this local name.
+    Svg(&'a str),
+    /// A MathML element with this local name.
+    MathMl(&'a str),
+    /// Exact namespace URI and local name, independent of prefix.
+    /// Borrow existing DOM strings here. For a known namespace and a
+    /// string literal, use the corresponding namespace variant directly.
+    /// None denotes the null namespace, never a wildcard.
+    Expanded(Option<&'a DomString>, &'a DomString),
+    /// The local spelling alone, in any namespace.
+    Local(&'a str),
+}
+
 impl EcsDom {
+    /// Match an element by name. Non-elements never match, even though
+    /// [`Self::namespace_of`] defaults to HTML for an absent component.
+    #[must_use]
+    pub fn matches_element_name(&self, entity: Entity, query: ElementNameQuery<'_>) -> bool {
+        // The name first: a walk asks about many nodes, and few have it.
+        let matches_local = self.with_tag_name(entity, |tag| {
+            let Some(tag) = tag else { return false };
+            match query {
+                ElementNameQuery::Html(local)
+                | ElementNameQuery::Svg(local)
+                | ElementNameQuery::MathMl(local)
+                | ElementNameQuery::Local(local) => tag == local,
+                ElementNameQuery::Expanded(_, local) => local == tag,
+            }
+        });
+        matches_local
+            && self.is_element(entity)
+            && match query {
+                ElementNameQuery::Html(_) => self.namespace_of(entity) == Namespace::Html,
+                ElementNameQuery::Svg(_) => self.namespace_of(entity) == Namespace::Svg,
+                ElementNameQuery::MathMl(_) => self.namespace_of(entity) == Namespace::MathMl,
+                ElementNameQuery::Expanded(uri, _) => {
+                    uri.is_some_and(|uri| uri == self.namespace_of(entity).uri())
+                }
+                ElementNameQuery::Local(_) => true,
+            }
+    }
+
+    /// The one of `names` that is the exact local name of `entity`, if that is an
+    /// HTML element. For a question with more than one answer. It reads the name once,
+    /// and the namespace only of an element that has one of the names.
+    #[must_use]
+    pub fn html_name_among<'a>(&self, entity: Entity, names: &[&'a str]) -> Option<&'a str> {
+        let name = {
+            let tag = self.world.get::<&TagType>(entity).ok()?;
+            names.iter().copied().find(|&name| name == tag.0)?
+        };
+        self.is_html_namespace(entity).then_some(name)
+    }
+
     /// HTML tag-name predicate: returns `true` iff `entity` is an
     /// `<base>` element (HTML §4.2.3).  Used by event consumers (e.g.
     /// `BaseUrlMaintainer` in `elidex-dom-api`) to filter
@@ -45,16 +107,27 @@ impl EcsDom {
             && self.is_html_namespace(entity)
     }
 
+    /// The first `<base>` element of `document` with an `href` attribute, in tree order
+    /// (HTML §2.4.3 *document base URL* step 1).
+    ///
+    /// The contents of a `<template>` are a tree of their own; a child of the
+    /// `<template>` element itself counts.
+    #[must_use]
+    pub fn first_base_with_href(&self, document: Entity) -> Option<Entity> {
+        let mut stack = vec![document];
+        while let Some(node) = stack.pop() {
+            if self.is_base_element(node) && self.has_attribute(node, "href") {
+                return Some(node);
+            }
+            stack.extend(self.children_iter_rev(node));
+        }
+        None
+    }
+
     /// HTML tag-name predicate: returns `true` iff `entity` is a
-    /// `<template>` element (HTML §4.12.3). Tree walkers implementing the
-    /// HTML §2.4.3 "first base element in the document" carve-out use this to
-    /// **skip recursing into a `<template>`'s light children** — a `<base>`
-    /// programmatically appended to a template element (e.g. via
-    /// `template.appendChild(base)`) must not affect the host document's base
-    /// URL. (Parsed template *content* lands in the detached
-    /// template contents fragment, which no
-    /// light-tree walk reaches anyway; this predicate covers the light-child
-    /// case the fragment model does not.)
+    /// `<template>` element (HTML §4.12.3). Its parsed content is in the template
+    /// contents fragment, which no walk of the document reaches; a node appended to
+    /// the element itself is a child of it like any other.
     ///
     /// Tag-string compare matches the [`Self::is_base_element`] precedent.
     #[must_use]

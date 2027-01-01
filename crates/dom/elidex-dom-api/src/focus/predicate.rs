@@ -121,7 +121,8 @@ pub fn tab_index_default_for(dom: &EcsDom, entity: Entity) -> i32 {
 /// `<summary>` is not the HTML disclosure widget, so neither an HTML `<summary>`
 /// under a foreign `<details>` nor a foreign `<summary>` preceding the HTML one
 /// perturbs the built-in tab default.
-fn is_first_summary_of_details(dom: &EcsDom, summary: Entity) -> bool {
+#[must_use]
+pub fn is_first_summary_of_details(dom: &EcsDom, summary: Entity) -> bool {
     if !dom.is_html_namespace(summary) {
         return false;
     }

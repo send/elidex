@@ -4,7 +4,7 @@
 //! ## Layering
 //!
 //! Per CLAUDE.md "Layering mandate".  Form association resolves
-//! through [`elidex_form::find_form_ancestor`].  The options live
+//! through [`elidex_form::resolve_form_owner`].  The options live
 //! collection is backed by
 //! [`elidex_dom_api::CollectionFilter::Options`].
 //!
@@ -18,7 +18,7 @@
 //! Read-only:
 //! - `type` returns `"select-multiple"` if `multiple` else
 //!   `"select-one"` (HTML §4.10.7).
-//! - `form` resolves via `find_form_ancestor`.
+//! - `form` resolves via `resolve_form_owner`.
 //! - `labels` returns the live NodeList of associated labels (HTML §4.10.4).
 //! - `options` returns an `HTMLCollection` filtered by
 //!   `CollectionFilter::Options` (live across DOM mutation).
@@ -396,7 +396,7 @@ fn native_select_get_form(
     let Some(entity) = require_select_receiver(ctx, this, "form")? else {
         return Ok(JsValue::Null);
     };
-    let form = elidex_form::find_form_ancestor(ctx.host().dom(), entity);
+    let form = elidex_form::resolve_form_owner(ctx.host().dom(), entity);
     Ok(super::dom_bridge::wrap_entity_or_null(ctx.vm, form))
 }
 
@@ -487,7 +487,7 @@ fn native_select_get_selected_index(
     // (slot #11-tags-T1-v2-drift-hoist D-3) — vm/host/ retains only
     // brand check + JsValue marshalling.
     let value = elidex_form::select_selected_index(ctx.host().dom(), entity);
-    Ok(JsValue::Number(value))
+    Ok(JsValue::Number(f64::from(value)))
 }
 
 fn native_select_set_selected_index(
@@ -501,13 +501,7 @@ fn native_select_set_selected_index(
     select_set_selected_index_impl(ctx, entity, args)
 }
 
-/// HTML §4.10.7 `selectedIndex` setter algorithm shared by
-/// `HTMLSelectElement.prototype.selectedIndex` and
-/// `HTMLOptionsCollection.prototype.selectedIndex`.  The setter
-/// itself is hoisted to elidex-form (drift-hoist D-4); this wrapper
-/// adds the `attr_wrapper_cache` invalidation step that elidex-form
-/// can't perform (it's a VM-bound concern — `getAttributeNode("selected")`
-/// identity semantics survive `selectedIndex = N` mutations).
+/// The `selectedIndex` setter of `HTMLSelectElement` and `HTMLOptionsCollection`.
 pub(super) fn select_set_selected_index_impl(
     ctx: &mut NativeContext<'_>,
     entity: Entity,
@@ -515,39 +509,8 @@ pub(super) fn select_set_selected_index_impl(
 ) -> Result<JsValue, VmError> {
     let val = args.first().copied().unwrap_or(JsValue::Undefined);
     let n = super::super::coerce::to_int32(ctx.vm, val)?;
-    // The form setter removes every selected attribute before adding one.
-    let snapshots = selected_snapshots(ctx, entity);
-    elidex_form::select_set_selected_index(ctx.host().dom(), entity, n);
-    for (option, snap) in snapshots {
-        super::element_attrs::freeze_detached_attr_wrapper(ctx, option, &snap);
-    }
-    Ok(JsValue::Undefined)
-}
-
-fn selected_snapshots(
-    ctx: &mut NativeContext<'_>,
-    entity: Entity,
-) -> Vec<(Entity, super::element_attrs::AttrWrapperSnapshot)> {
-    use super::super::wrapper_intern::{WrapperKey, WrapperKind};
-    let key = ctx.vm.strings.intern("selected");
-    let mut options = elidex_dom_api::LiveCollection::new(
-        entity,
-        elidex_dom_api::CollectionFilter::Options,
-        elidex_dom_api::CollectionKind::HtmlCollection,
-    );
-    options
-        .snapshot(ctx.host().dom())
-        .iter()
-        .copied()
-        .filter_map(|option| {
-            ctx.vm
-                .get_wrapper(WrapperKey::entity_named(option, WrapperKind::Attr, key))?;
-            Some((
-                option,
-                super::element_attrs::snapshot_attr_wrapper(ctx, option, "selected", key),
-            ))
-        })
-        .collect()
+    let index = JsValue::Number(f64::from(n));
+    super::dom_bridge::invoke_dom_api(ctx, "select.selectedIndex.set", entity, &[index])
 }
 
 fn native_select_get_value(
@@ -577,17 +540,8 @@ fn native_select_set_value(
         return Ok(JsValue::Undefined);
     };
     let val = args.first().copied().unwrap_or(JsValue::Undefined);
-    let target_sid = super::super::coerce::to_string(ctx.vm, val)?;
-    let target = elidex_plugin::DomString::from_units(ctx.get_u16(target_sid).to_vec());
-    // A matching option keeps its selected attribute and wrapper.
-    let snapshots = selected_snapshots(ctx, entity);
-    elidex_form::select_set_value(ctx.host().dom(), entity, &target);
-    for (option, snap) in snapshots {
-        if !ctx.host().dom().has_attribute(option, "selected") {
-            super::element_attrs::freeze_detached_attr_wrapper(ctx, option, &snap);
-        }
-    }
-    Ok(JsValue::Undefined)
+    let value = JsValue::String(super::super::coerce::to_string(ctx.vm, val)?);
+    super::dom_bridge::invoke_dom_api(ctx, "select.value.set", entity, &[value])
 }
 
 // ---------------------------------------------------------------------------

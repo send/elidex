@@ -1,6 +1,5 @@
-use super::{
-    bind_vm, build_doc_with_style, run_with_css, run_with_link, EcsDom, JsValue, SessionCore, Vm,
-};
+use super::links::run_with_link;
+use super::{bind_vm, build_doc_with_style, run_with_css, EcsDom, JsValue, SessionCore, Vm};
 use crate::vm::value::{NativeContext, VmError};
 
 #[test]
@@ -112,7 +111,7 @@ fn receiver_survives_collection_during_conversion() {
     vm.unbind();
     let (&(owner, id), _) = session.detached_rules.roots().iter().next().unwrap();
     assert_eq!(
-        session.detached_rules.get(owner, id).unwrap().rules[0].selector_text,
+        session.detached_rules.get(owner, id).unwrap().rules()[0].selector_text,
         "a"
     );
     // SAFETY: the preceding binding ended and neither input is borrowed.

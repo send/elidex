@@ -29,11 +29,9 @@ T	#11-replace-child-self-records	crates/dom/elidex-dom-api/src/element/tree.rs	/
 T	#11-blur-focus-cleared-before-blur-event	crates/dom/elidex-dom-api/src/focus/update_steps.rs	// `<body>` during `blur`/`focusout` (the pre-A2a shell + real browsers both do
 N	-	crates/dom/elidex-dom-api/src/style.rs	/// (accepted divergence: Firefox preserves existing declarations on
 N	-	crates/dom/elidex-form-core/src/input.rs	/// Blink's `Decimal`), tracked at defer slot
-T	#11-core-browser-parity-deviations	crates/dom/elidex-form/src/select/mod.rs	/// Stops at the first/last option (no wraparound, per native browser behavior).
 T	#11-core-browser-parity-deviations	crates/net/elidex-net/src/connector.rs	/// (h2c) is intentionally not supported, matching browser behavior.
 T	#11-core-browser-parity-deviations	crates/net/elidex-net/src/cookie_jar.rs	// SameSite: default to Lax per modern browser behavior
 D	#11-core-browser-parity-deviations	crates/net/elidex-net/src/cookie_jar.rs	/// Maximum cookies per domain (Chromium uses 180).
-D	#11-core-browser-parity-deviations	crates/net/elidex-net/src/preflight/mod.rs	/// (Chromium 7200s, Firefox 86400s). We pick **7200s** to match
 T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/parser/control_flow.rs	// V8: resolve Atom to string for user-facing error message
 T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/parser/expr_tests_validation.rs	// ── V8: Break/continue label display ──
 T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/coerce.rs	/// Error messages mirror V8's
@@ -64,7 +62,6 @@ T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/host/node_pr
 T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/host/observer_common.rs	/// failed the `MutationObserver` brand check — matches Chrome).
 T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/host/readable_stream/mod.rs	// semantics (matches Chromium / Firefox `new
 T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/host/readable_stream/mod.rs	/// WebIDL dict-from-null semantics (matches Chromium's
-T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/host/request_response/mod.rs	/// matches Chromium / Firefox).
 T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/host/storage.rs	// matches Chrome / Firefox when an underlying I/O fault
 T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/host/storage_event.rs	/// type as `Storage?`, but Chrome / Firefox / Safari all accept
 T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/host/text_encoding.rs	/// message prefix so JS-visible errors match Chrome's wording.

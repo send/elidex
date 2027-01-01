@@ -11,11 +11,12 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use crossbeam_channel::{Receiver, TryRecvError};
-use elidex_ecs::{EcsDom, Entity, ImageAttempt, ParsedImageBatch};
+use elidex_dom_api::ParserBases;
+use elidex_ecs::{EcsDom, Entity, ImageAttempt, ParsedImageBatch, UrlEnvironment};
 use elidex_net::broker::{FetchEvent, NetworkHandle, NetworkRetirement, RetirementRegistration};
 use url::Url;
 
-use crate::loader::{display_reference, is_ok_status};
+use crate::loader::{display_parsed, is_ok_status};
 use crate::resource::{extract_image_sources, ImageSource};
 use cpu::{Event, Input, Task};
 use transport::Transport;
@@ -38,19 +39,20 @@ enum Progress {
 }
 
 struct Parsed<'a> {
-    base: &'a Url,
+    bases: &'a ParserBases,
     sources: &'a [ImageSource],
     batch: ParsedImageBatch,
     next: usize,
-    invalid: HashSet<&'a str>,
+    /// Each reference that did not parse, with the environment it did not parse in.
+    invalid: HashSet<(*const UrlEnvironment, &'a str)>,
 }
 
 impl<'a> Parsed<'a> {
-    fn new(document: Entity, base: &'a Url, sources: &'a [ImageSource]) -> Self {
+    fn new(document: Entity, bases: &'a ParserBases, sources: &'a [ImageSource]) -> Self {
         Self {
-            base,
+            bases,
             sources,
-            batch: ParsedImageBatch::new(document, base),
+            batch: ParsedImageBatch::new(document),
             next: 0,
             invalid: HashSet::new(),
         }
@@ -59,7 +61,7 @@ impl<'a> Parsed<'a> {
 
 trait InputRows {
     fn fill(&mut self, driver: &mut Driver, dom: &mut EcsDom, main: &NetworkHandle) -> bool;
-    fn retry(&self, driver: &Driver, row: usize) -> Url;
+    fn retry(&self, driver: &Driver, dom: &EcsDom, row: usize) -> Url;
     fn settled(&mut self, _row: usize) {}
 }
 
@@ -72,10 +74,13 @@ impl InputRows for Parsed<'_> {
         true
     }
 
-    fn retry(&self, driver: &Driver, row: usize) -> Url {
-        self.base
-            .join(&self.sources[driver.rows[row].representative].src)
+    fn retry(&self, driver: &Driver, dom: &EcsDom, row: usize) -> Url {
+        let source = &self.sources[driver.rows[row].representative];
+        self.bases
+            .for_element(dom, source.entity)
+            .parse(&source.src)
             .expect("previously resolved")
+            .into_url()
     }
 }
 
@@ -99,6 +104,13 @@ struct Driver {
     events: Option<Receiver<FetchEvent>>,
 }
 
+#[cfg_attr(
+    target_pointer_width = "64",
+    expect(
+        clippy::large_enum_variant,
+        reason = "receive hands one stack value directly to apply. Boxing would allocate on every fetch notification."
+    )
+)]
 enum Notice {
     Fetch(FetchEvent),
     Disconnected,
@@ -282,11 +294,15 @@ impl Driver {
         let i = parsed.next;
         parsed.next += 1;
         let source = &parsed.sources[i];
-        let Ok(work) = dom.bind_parsed_image(&parsed.batch, source.entity, &source.src) else {
-            if parsed.invalid.insert(&source.src) {
+        let environment = parsed.bases.for_element(dom, source.entity);
+        let Ok(work) =
+            dom.bind_parsed_image(&parsed.batch, source.entity, environment, &source.src)
+        else {
+            let reference = (Arc::as_ptr(environment), source.src.as_str());
+            if parsed.invalid.insert(reference) {
                 tracing::warn!(
                     "Failed to fetch image {}: invalid reference",
-                    display_reference(parsed.base, &source.src)
+                    display_parsed(environment.parse(&source.src))
                 );
             }
             return;
@@ -367,7 +383,7 @@ impl Driver {
                 continue;
             }
             if let Some(row) = self.transport.retry() {
-                self.submit(main, row, input.retry(self, row));
+                self.submit(main, row, input.retry(self, dom, row));
                 continue;
             }
             if self.positions < WINDOW && self.transport.can_fill() && input.fill(self, dom, main) {
@@ -401,22 +417,27 @@ impl Driver {
     }
 }
 
-pub(super) fn load_images(dom: &mut EcsDom, document: Entity, base: &Url, main: &NetworkHandle) {
+pub(super) fn load_images(
+    dom: &mut EcsDom,
+    document: Entity,
+    bases: &ParserBases,
+    main: &NetworkHandle,
+) {
     let sources = extract_image_sources(dom, document);
     if sources.is_empty() {
         return;
     }
     let retirement = main.retirement();
     for row in
-        Driver::new(retirement.clone()).drive(dom, main, Parsed::new(document, base, &sources))
+        Driver::new(retirement.clone()).drive(dom, main, Parsed::new(document, bases, &sources))
     {
         if retirement.retired() {
             break;
         }
-        let failed = dom
-            .image_dimensions(sources[row.representative].entity)
-            .is_none();
-        let reference = || display_reference(base, &sources[row.representative].src);
+        let source = &sources[row.representative];
+        let failed = dom.image_dimensions(source.entity).is_none();
+        let environment = bases.for_element(dom, source.entity);
+        let reference = || display_parsed(environment.parse(&source.src));
         if let Some(status) = row.http_error {
             let outcome = if failed {
                 "Failed to decode image"

@@ -158,11 +158,12 @@ pub enum Op {
     DeleteProp,
     /// `[object key -- bool]`
     DeleteElem,
-    /// Operand: u32 (constant index for #name). `[object -- value]`
+    /// `[object name -- value]`  PrivateGet (ECMA-262 §7.3.30); `name` is the
+    /// cell of a private name.
     GetPrivate,
-    /// Operand: u32 (constant index for #name). `[object value -- value]`
+    /// `[object name value -- value]`  PrivateSet (ECMA-262 §7.3.31).
     SetPrivate,
-    /// Operand: u32 (constant index). `[object -- bool]`
+    /// `[object name -- bool]`  `#x in object` (ECMA-262 §13.10.1).
     PrivateIn,
     /// Operand: u32 (constant index for name). `[ -- value]`
     GetSuperProp,
@@ -276,11 +277,11 @@ pub enum Op {
     DefineComputedProperty,
     /// Like DefineComputedProperty but non-enumerable (for class methods). `[object key value -- object]`
     DefineComputedMethod,
-    /// Operand: u32 (constant index for name), u8 (flags: bit 0 = enumerable,
-    /// bit 1 = private name). `[object closure -- object]`
+    /// Operand: u32 (constant index for name), u8 (flags: bit 0 = enumerable).
+    /// `[object closure -- object]`
     DefineGetter,
-    /// Operand: u32 (constant index for name), u8 (flags: bit 0 = enumerable,
-    /// bit 1 = private name). `[object closure -- object]`
+    /// Operand: u32 (constant index for name), u8 (flags: bit 0 = enumerable).
+    /// `[object closure -- object]`
     DefineSetter,
     /// Computed-key getter: `[object key closure -- object]`. Operand: u8 (bit 0 = enumerable).
     DefineComputedGetter,
@@ -367,10 +368,11 @@ pub enum Op {
     /// instance fields on its constructor (ECMA-262 §15.7.14
     /// ClassDefinitionEvaluation step 30). `[ctor key1..keyN init -- ctor]`
     SetInstanceElements,
-    /// Define the active class constructor's public instance fields on its
-    /// `this` (ECMA-262 §7.3.33 InitializeInstanceElements step 4), by calling
-    /// the function `SetInstanceElements` recorded.  Does nothing for a class
-    /// without one. `[ -- undefined]`
+    /// Add the active class constructor's instance elements to its `this`
+    /// (ECMA-262 §7.3.33 InitializeInstanceElements): the brand that
+    /// `SetInstanceBrand` recorded, then the fields, by calling the function
+    /// `SetInstanceElements` recorded.  Does nothing for a class without
+    /// either. `[ -- undefined]`
     InitializeFields,
     /// Operand: u8 (argc). `[arg0..argN -- this]`
     ///
@@ -415,13 +417,18 @@ pub enum Op {
     // ── Misc ────────────────────────────────────────────────────────
     /// `[ -- new.target_or_undefined]`
     NewTarget,
-    /// `[ -- import.meta_object]`
+    /// `[ -- import.meta_object]`; the one object of the running module
+    /// (ECMA-262 §13.3.12.1).
     ImportMeta,
-    /// `[source -- promise]`
+    /// `[specifier options -- promise]`; `options` is undefined when the
+    /// call has one argument (ECMA-262 EvaluateImportCall).
     DynamicImport,
     /// No-op in production.
     Debugger,
-    /// Operand: u16 (module binding index). `[ -- value]`
+    /// Operand: u16 (position in the module's slots). `[ -- value]`
+    /// GetBindingValue of a module environment (ECMA-262 §9.1.1.5.1).  The
+    /// module is that of the frame, for the two other instructions on a slot
+    /// too; in a frame without one, each of the three is an internal error.
     GetModuleVar,
     /// Operand: u32 (jump table constant index). `[discriminant -- ]`
     SwitchJump,
@@ -448,6 +455,46 @@ pub enum Op {
     /// `EndFinally` resumes with its script. The first instruction of a `catch`
     /// target that is not a page's `catch`. `[ -- ]`
     HoldException,
+    /// Operand: u32 (constant index, the description). `[ -- name]`  A new
+    /// private name (ECMA-262 §15.7.14 step 6).
+    NewPrivateName,
+    /// `[object name value -- object]`  PrivateFieldAdd (ECMA-262 §7.3.27).
+    DefinePrivateField,
+    /// `[object name -- object name value]`  A read that keeps the reference,
+    /// for a write to it.
+    GetPrivateRef,
+    /// Operand: u8 (1 for prefix). `[object name -- numeric]`
+    IncPrivate,
+    /// Operand: u8 (1 for prefix). `[object name -- numeric]`
+    DecPrivate,
+    /// `[ctor brand -- ctor]`  Record on a class's constructor the brand that
+    /// its instances get (ECMA-262 §15.7.14 ClassDefinitionEvaluation step
+    /// 29).
+    SetInstanceBrand,
+    /// `[object brand -- object]`  PrivateMethodOrAccessorAdd (ECMA-262
+    /// §7.3.28); `brand` is the name cell of a brand, one element for all the
+    /// methods and accessors of a class and placement.
+    AddPrivateBrand,
+    /// Operand: u32 (constant index, the private name). `[object brand --
+    /// object]`  TypeError unless the object has the brand (PrivateGet,
+    /// ECMA-262 §7.3.30 steps 1-2).
+    CheckPrivateBrand,
+    /// Operand: u32 (constant index, the private name). `[object brand --
+    /// object brand object]`  The same check, for a read before a write.
+    CheckPrivateBrandRef,
+    /// Operand: u32 (constant index, the private name). `[object brand value
+    /// setter -- value]`  PrivateSet of an accessor (ECMA-262 §7.3.31).
+    SetPrivateAccessor,
+    /// Operand: u16 (position in the module's slots). `[value -- value]`
+    /// SetMutableBinding (ECMA-262 §9.1.1.1.5) of a module slot, strict.
+    SetModuleVar,
+    /// Operand: u16 (position in the module's slots). `[value -- value]`
+    /// InitializeBinding (ECMA-262 §9.1.1.1.4) of a module slot.
+    InitModuleVar,
+    /// Operands: u16 (position in the module's slots), u8 (prefix flag).
+    /// `[ -- value]`
+    IncModuleVar,
+    DecModuleVar,
     /// Operands: u32 (constant index for name), u32 (inline cache slot).
     /// `[reference value -- value]`  PutValue (ECMA-262 §6.2.5.6) through what
     /// `ResolveGlobal` answered, for a reference that is not strict. An
@@ -476,7 +523,7 @@ const _: () = assert!(Op::LegacySetGlobalRef as u8 == Op::LAST_CORE as u8 + 1);
 
 impl Op {
     /// The core instruction with the largest number, named here for every build.
-    const LAST_CORE: Self = Self::HoldException;
+    const LAST_CORE: Self = Self::DecModuleVar;
     /// The instruction with the largest number.
     #[cfg(all(feature = "engine", feature = "compat-webapi"))]
     const LAST: Self = Self::LegacySetGlobalRef;
@@ -675,7 +722,21 @@ impl Op {
             | Self::FreshLocal
             | Self::Wide
             | Self::ToNumeric
-            | Self::HoldException => ThisEnvRead::No,
+            | Self::HoldException
+            | Self::NewPrivateName
+            | Self::DefinePrivateField
+            | Self::GetPrivateRef
+            | Self::IncPrivate
+            | Self::DecPrivate
+            | Self::SetInstanceBrand
+            | Self::AddPrivateBrand
+            | Self::CheckPrivateBrand
+            | Self::CheckPrivateBrandRef
+            | Self::SetPrivateAccessor
+            | Self::SetModuleVar
+            | Self::InitModuleVar
+            | Self::IncModuleVar
+            | Self::DecModuleVar => ThisEnvRead::No,
             #[cfg(all(feature = "engine", feature = "compat-webapi"))]
             Self::LegacySetGlobalRef => ThisEnvRead::No,
         }
@@ -780,7 +841,14 @@ impl Op {
             | Self::DecrementNumeric
             | Self::Wide
             | Self::ToNumeric
-            | Self::HoldException => 0,
+            | Self::HoldException
+            | Self::GetPrivate
+            | Self::SetPrivate
+            | Self::PrivateIn
+            | Self::DefinePrivateField
+            | Self::GetPrivateRef
+            | Self::SetInstanceBrand
+            | Self::AddPrivateBrand => 0,
 
             // 1-byte operand (u8 or i8)
             Self::PushI8
@@ -791,7 +859,9 @@ impl Op {
             | Self::SuperCall
             | Self::TaggedTemplate
             | Self::IncElem
-            | Self::DecElem => 1,
+            | Self::DecElem
+            | Self::IncPrivate
+            | Self::DecPrivate => 1,
 
             // 2-byte operand (u16)
             Self::SpreadObject
@@ -802,17 +872,20 @@ impl Op {
             | Self::GetUpvalue
             | Self::SetUpvalue
             | Self::GetModuleVar
+            | Self::SetModuleVar
+            | Self::InitModuleVar
             | Self::SetInstanceElements
             | Self::CloseLocal
             | Self::FreshLocal => 2,
-            Self::IncLocal | Self::DecLocal => 3,
+            Self::IncLocal | Self::DecLocal | Self::IncModuleVar | Self::DecModuleVar => 3,
             Self::PushConst
             | Self::InitializeGlobalBinding
             | Self::GlobalDeclarationInstantiation
             | Self::DeleteProp
-            | Self::GetPrivate
-            | Self::SetPrivate
-            | Self::PrivateIn
+            | Self::NewPrivateName
+            | Self::CheckPrivateBrand
+            | Self::CheckPrivateBrandRef
+            | Self::SetPrivateAccessor
             | Self::GetSuperProp
             | Self::SetSuperProp
             | Self::TypeOfGlobal

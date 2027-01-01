@@ -637,11 +637,11 @@ it, right also when the item holds an image, a form control or an `inline-block`
 |---|---|---|
 | An orthogonal box that is, or is inside, an atomic inline which main's measure does not reach (§7.2) | PR 4 | It counts zero, as on main |
 | Floats that stand side by side in the measured box (§8, PR 3) | PR 3 | Each float counts as a block-level child, as on main |
-| The edges of an inline box (padding, border, margin of a `span`) in a run's sizes | PR-1b of the line-box memo, which owns the edge term of both sizes | Layout gives them no advance; the measure keeps main's value ((d)) |
+| The edges of an inline box (padding, border, margin of a `span`) in a run's sizes | PR-1b of the line-box memo, which owns the edge term of both sizes. It adds the edges and `text-indent` per line, so the two examples of the test `indent_current_inline_edge_floor_beside_blocks` become 40 and 0 (50 and 50 now, by the floor); no term for the indent stays when the floor goes (PM 4520) | Layout gives them no advance; the measure keeps main's value ((d)) |
 | A table box whose stated width is below its content's minimum (CSS Tables 3 §3.9.1) | PR 2 | The stated width is the contribution, as on main |
 | The flex, grid and table rules that combine content sizes with `OwnSizing` (§5.1, §8) | PR 5, PR 4, PR 2 | Probes, as on main |
 | A percentage reference that a layout caller assigns and the box's style does not state (layout takes an assigned reference first, `reference_or_else`): a stretched flex or grid item, a table cell, an absolutely positioned box with both block-axis insets (positioned/layout.rs gives it the origin `SizeOrigin::Definite`, read). Also a flex or grid item's reference where the container's style states it, since those two callers pass `None` in PR 1 (§7.1(b); §10.1 D33) | PR 5, PR 4, PR 2, PR 3, whose callers pass the reference their layout has | Indefinite in the measure, as on main |
-| `text-indent` | no unit: nothing under crates/ reads the property (searched) | No effect in layout or in the measure |
+| `text-indent` | Outside the original PR 1 scope | CSS Text 3 §8.1 now contributes the length component once per selected forced line for max-content and per selected piece for min-content. Until Layout unifies break opportunities, two 10px ideographs (日本) with a 5px indent give 25px min-content instead of 15px. |
 
 **(a) The box rule** — intrinsic/mod.rs. `explicit_intrinsic` is replaced by `OwnSizing` (§5.1) and its
 `contribution`. `OwnSizing` is read from the style; the asked axis picks `width` or `height` and their
@@ -1242,6 +1242,13 @@ Constraints for the plan:
 - Vertical writing modes with a containing block that is not square, and right-to-left.
 - Table parts inside the float, before fixup: as for PR 5 (§6.1).
 - The plan names which of L1's positioning follow-ups it expects to meet (§6.2, §10.1 D13).
+- *Two PRs.* PR 3a is the floats (`layout_float`), PR 3b the absolutely positioned boxes, after L1's OP1;
+  3b deletes `max_content_width`. No new caller of it comes in between.
+- *`text-indent`.* PR 3 keeps the tests of the indent of auto-width floats and absolutely positioned
+  boxes (`indent_auto_float_and_absolute_width` and those after it). The old walk ends a run before an
+  absolutely positioned child; the measure and layout do not. The break goes with the walk, in PR 3b:
+  with a positive indent and a decorated empty inline box before such a child, 40 becomes 50 (test
+  `indent_empty_box_before_out_of_flow_current_auto_width`, PM 4522).
 
 ## §9. Cost
 
@@ -1333,7 +1340,7 @@ The D-numbers are this memo's own; none is reused.
 
 For this revision the functions each finding rests on were read at 68d964b4c (which holds the planning
 base), and inline/measure.rs, inline/collect.rs and inline/pack/items.rs on branch
-`layout-run-end-line-feed` at 85e219f10. A search for `text_indent` under crates/ finds nothing (the
+`layout-run-end-line-feed` at 85e219f10. At that planning base a search for `text_indent` under crates/ found nothing (the
 same search finds `white_space`). CSS2 §10.3.2, §10.3.5, §10.4, §10.6.2 and CSS Sizing 3 §5.1, §5.2.1,
 §5.2.2 are from `.claude/tools/webref body`. The per-finding records, with the functions read, are
 handoff/layout/umbrella-rev-68d964b4-disposition.md and, for the review before it,

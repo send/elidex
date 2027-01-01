@@ -99,7 +99,10 @@ fn selecting_or_waiting_installs_one_private_fifo_and_retires_once() {
             .send(FetchEvent::Started(key, Instant::now()))
             .unwrap();
         events
-            .send(FetchEvent::Response(key, Err("ended".into())))
+            .send(FetchEvent::Response(
+                key,
+                Err(crate::broker::FetchFailure::Network("ended".into())),
+            ))
             .unwrap();
         assert!(matches!(sub.try_recv(), Ok(FetchEvent::Started(k, _)) if k == key));
         assert!(matches!(sub.try_recv(), Ok(FetchEvent::Response(k, Err(_))) if k == key));

@@ -24,7 +24,6 @@ const UNTRACED: &[(&str, &str, Why)] = &[
     ("VmInner", "generator_yielded", Other("held from Op::Yield to the take in resume_generator, with no allocation between")),
     ("VmInner", "outstanding_rejections", Other("weak set, filtered in collect_garbage before the sweep")),
     ("VmInner", "named_node_map_states", Pruned("key is the wrapper")),
-    ("VmInner", "attr_states", Pruned("key is the wrapper")),
     ("VmInner", "dom_exception_states", Pruned("key is the wrapper")),
     ("VmInner", "crypto_key_states", Pruned("key is the wrapper")),
     ("VmInner", "dom_rect_states", Pruned("key is the wrapper")),

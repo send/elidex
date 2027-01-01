@@ -10,6 +10,7 @@ use crate::error::JsParseErrorKind;
 use crate::span::Span;
 use crate::token::{Keyword, TokenKind};
 
+use super::expr::CoverList;
 use super::Parser;
 
 impl Parser<'_> {
@@ -32,8 +33,9 @@ impl Parser<'_> {
         // `(...rest) =>`
         if matches!(self.at(), TokenKind::Ellipsis) {
             // This must be arrow params
-            let params = self.parse_arrow_params_from_rest(start);
+            let (params, head) = self.read_arrow_head(Self::parse_arrow_params_from_rest);
             if matches!(self.at(), TokenKind::Arrow) && !self.had_newline_before {
+                self.check_arrow_head(head, false);
                 return self.parse_arrow_body(params, false, start);
             }
             self.error(
@@ -44,12 +46,14 @@ impl Parser<'_> {
         }
 
         // Parse as expression — may reinterpret as arrow params
-        let (expr, trailing_comma) = self.parse_sequence(true);
+        let ((expr, trailing_comma), head) =
+            self.read_arrow_head(|this| this.parse_sequence(CoverList::Parens));
         let end = self.span();
         let _ = self.expect(&TokenKind::RParen);
 
         // Check for arrow: `(expr) =>`
         if matches!(self.at(), TokenKind::Arrow) && !self.had_newline_before {
+            self.check_arrow_head(head, false);
             self.reject_comma_after_rest(expr, trailing_comma);
             let params = self.reinterpret_as_arrow_params(expr);
             return self.parse_arrow_body(params, false, start);
@@ -64,6 +68,8 @@ impl Parser<'_> {
             );
         }
 
+        self.reject_spread_in_parens(expr);
+
         // Regular parenthesized expression
         self.exprs.alloc(Expr {
             kind: ExprKind::Paren(expr),
@@ -71,7 +77,7 @@ impl Parser<'_> {
         })
     }
 
-    fn parse_arrow_params_from_rest(&mut self, _start: Span) -> Vec<Param> {
+    fn parse_arrow_params_from_rest(&mut self) -> Vec<Param> {
         self.advance(); // skip ...
         let rest_start = self.span();
         let rest_pattern = self.parse_binding_pattern_direct();
@@ -91,7 +97,7 @@ impl Parser<'_> {
         start: Span,
     ) -> NodeId<Expr> {
         // E4: §15.3 — arrow parameter cannot be eval/arguments/await in strict mode
-        self.check_reserved_binding(name, "a parameter name");
+        self.check_reserved_binding_at(name, start, "a parameter name");
         let pat = self.patterns.alloc(Pattern {
             kind: PatternKind::Identifier(name),
             span: start,
@@ -111,23 +117,9 @@ impl Parser<'_> {
         // R8/E9/§15.3.1: check for duplicate parameter names
         self.check_duplicate_params(&params);
 
-        // V12: Arrow functions inherit super context (in_method, in_constructor, in_static_block)
-        // from the enclosing scope, unlike regular functions. Save and restore these flags
-        // across with_function_context which would otherwise clear them.
-        let saved_in_method = self.context.in_method;
-        let saved_in_constructor = self.context.in_constructor;
-        let saved_in_static_block = self.context.in_static_block;
-        let saved_in_derived_constructor = self.context.in_derived_constructor;
         let saved_no_in = self.context.no_in;
-
-        // Use with_function_context to also reset in_loop/in_switch (arrows create a new function
-        // scope, so break/continue from an outer loop must not cross the arrow boundary).
-        let body = self.with_function_context(is_async, false, |this| {
-            // Restore super context that arrows inherit
-            this.context.in_method = saved_in_method;
-            this.context.in_constructor = saved_in_constructor;
-            this.context.in_static_block = saved_in_static_block;
-            this.context.in_derived_constructor = saved_in_derived_constructor;
+        let context = self.context.code.arrow_body(is_async);
+        let body = self.within(context, |this| {
             if matches!(this.at(), TokenKind::LBrace) {
                 ArrowBody::Block(this.parse_function_body())
             } else {
@@ -166,6 +158,26 @@ impl Parser<'_> {
         );
     }
 
+    /// Report a `...` that was read for a parameter list, where the
+    /// parentheses turned out to hold an expression.
+    fn reject_spread_in_parens(&mut self, expr: NodeId<Expr>) {
+        let ExprKind::Sequence(items) = &self.exprs.get(expr).kind else {
+            return;
+        };
+        let spread = items
+            .iter()
+            .map(|&item| self.exprs.get(item))
+            .find(|item| matches!(item.kind, ExprKind::Spread(_)))
+            .map(|item| item.span);
+        if let Some(span) = spread {
+            self.error_at(
+                JsParseErrorKind::UnexpectedToken,
+                "Unexpected '...' in a parenthesized expression".into(),
+                span,
+            );
+        }
+    }
+
     /// A rest parameter is the last thing in a parameter list: no comma follows.
     fn reject_comma_after_rest(&mut self, expr: NodeId<Expr>, trailing_comma: Option<Span>) {
         let Some(span) = trailing_comma else {
@@ -184,17 +196,47 @@ impl Parser<'_> {
         }
     }
 
+    /// The items of a comma sequence, or the one expression.
+    fn comma_items(&self, expr: NodeId<Expr>) -> Vec<NodeId<Expr>> {
+        match &self.exprs.get(expr).kind {
+            ExprKind::Sequence(items) => items.clone(),
+            _ => vec![expr],
+        }
+    }
+
     /// Reinterpret a parsed expression as arrow function parameters.
     fn reinterpret_as_arrow_params(&mut self, expr: NodeId<Expr>) -> Vec<Param> {
-        // Clone only the Vec<NodeId<Expr>> (NodeId is Copy), not the whole Expr.
-        if let ExprKind::Sequence(items) = &self.exprs.get(expr).kind {
-            let items = items.clone();
-            items
-                .into_iter()
-                .map(|item| self.expr_to_param(item))
-                .collect()
-        } else {
-            vec![self.expr_to_param(expr)]
+        let items = self.comma_items(expr);
+        self.check_rest_parameter(&items);
+        items
+            .into_iter()
+            .map(|item| self.expr_to_param(item))
+            .collect()
+    }
+
+    /// §15.1: a rest parameter is the last parameter, and a
+    /// `BindingRestElement` has no Initializer.
+    fn check_rest_parameter(&mut self, items: &[NodeId<Expr>]) {
+        for (position, &item) in items.iter().enumerate() {
+            let expr = self.exprs.get(item);
+            let ExprKind::Spread(inner) = expr.kind else {
+                continue;
+            };
+            let span = expr.span;
+            if position + 1 < items.len() {
+                self.error_at(
+                    JsParseErrorKind::UnexpectedToken,
+                    "A rest parameter must be the last parameter".into(),
+                    span,
+                );
+            }
+            if matches!(self.exprs.get(inner).kind, ExprKind::Assignment { .. }) {
+                self.error_at(
+                    JsParseErrorKind::UnexpectedToken,
+                    "A rest parameter cannot have a default value".into(),
+                    span,
+                );
+            }
         }
     }
 
@@ -222,7 +264,7 @@ impl Parser<'_> {
         let e = self.exprs.get(expr).clone();
         let result = match e.kind {
             ExprKind::Identifier(name) => {
-                self.check_reserved_binding(name, "a parameter name");
+                self.check_reserved_binding_at(name, span, "a parameter name");
                 let pat = self.patterns.alloc(Pattern {
                     kind: PatternKind::Identifier(name),
                     span,
@@ -273,15 +315,19 @@ impl Parser<'_> {
     pub(super) fn parse_async_expression_or_identifier(&mut self) -> NodeId<Expr> {
         let start = self.span();
         self.advance(); // skip 'async'
+        let raw = Self::is_raw_async(start);
 
         // `async function`
-        if matches!(self.at(), TokenKind::Keyword(Keyword::Function)) && !self.had_newline_before {
+        if raw
+            && matches!(self.at(), TokenKind::Keyword(Keyword::Function))
+            && !self.had_newline_before
+        {
             return self.parse_function_expression_inner(true, start);
         }
 
         // `async (params) =>` or `async x =>`
         if !self.had_newline_before {
-            if matches!(self.at(), TokenKind::LParen) {
+            if raw && matches!(self.at(), TokenKind::LParen) {
                 return self.parse_async_arrow_or_call(start);
             }
 
@@ -291,12 +337,14 @@ impl Parser<'_> {
             }
 
             // `async x =>`. Otherwise `async` is an identifier.
-            if let TokenKind::Identifier(name) = *self.at() {
+            if let (true, TokenKind::Identifier(name)) = (raw, *self.at()) {
                 if matches!(self.peek_kind(), TokenKind::Arrow) && !self.peek_had_newline() {
                     let param_start = self.span();
                     self.advance();
-                    // E4: §15.3 — arrow parameter cannot be eval/arguments/await
-                    self.check_reserved_binding(name, "a parameter name");
+                    let context = self.context.code.async_arrow_name();
+                    self.within(context, |this| {
+                        this.check_reserved_binding_at(name, param_start, "a parameter name");
+                    });
                     let pat = self.patterns.alloc(Pattern {
                         kind: PatternKind::Identifier(name),
                         span: param_start,
@@ -329,53 +377,28 @@ impl Parser<'_> {
             return self.make_async_call(start, Vec::new());
         }
 
-        // `async(...rest) =>` or `async(...rest)` call
-        if matches!(self.at(), TokenKind::Ellipsis) {
-            let params = self.parse_arrow_params_from_rest(start);
-            if matches!(self.at(), TokenKind::Arrow) && !self.had_newline_before {
-                return self.parse_arrow_body(params, true, start);
-            }
-            // E4: Not an arrow — construct `async(...args)` call from consumed params
-            let args: Vec<Argument> = params
-                .into_iter()
-                .map(|p| {
-                    let pat = self.patterns.get(p.pattern);
-                    let span = pat.span;
-                    let expr = if let PatternKind::Identifier(name) = pat.kind {
-                        self.exprs.alloc(Expr {
-                            kind: ExprKind::Identifier(name),
-                            span,
-                        })
-                    } else {
-                        self.error_expr(span)
-                    };
-                    if p.rest {
-                        Argument::Spread(expr)
-                    } else {
-                        Argument::Expression(expr)
-                    }
-                })
-                .collect();
-            return self.make_async_call(start, args);
-        }
-
-        // `async(expr, ...)` — parse as expression, may reinterpret as arrow params
-        let (expr, trailing_comma) = self.parse_sequence(true);
+        // The parentheses are read as Arguments, and re-read as parameters only
+        // if `=>` follows on the same line (§15.9).
+        let ((expr, trailing_comma), head) =
+            self.read_arrow_head(|this| this.parse_sequence(CoverList::Arguments));
         let _ = self.expect(&TokenKind::RParen);
 
         if matches!(self.at(), TokenKind::Arrow) && !self.had_newline_before {
+            self.check_arrow_head(head, true);
             self.reject_comma_after_rest(expr, trailing_comma);
             let params = self.reinterpret_as_arrow_params(expr);
             return self.parse_arrow_body(params, true, start);
         }
 
         // H5: It was `async(expr)` — a call to `async` as identifier.
-        let args = if let ExprKind::Sequence(items) = &self.exprs.get(expr).kind {
-            let items = items.clone(); // Vec<NodeId<Expr>>: cheap, NodeId is Copy
-            items.into_iter().map(Argument::Expression).collect()
-        } else {
-            vec![Argument::Expression(expr)]
-        };
+        let args = self
+            .comma_items(expr)
+            .into_iter()
+            .map(|item| match self.exprs.get(item).kind {
+                ExprKind::Spread(inner) => Argument::Spread(inner),
+                _ => Argument::Expression(item),
+            })
+            .collect();
         self.make_async_call(start, args)
     }
 
@@ -460,6 +483,22 @@ mod tests {
         } else {
             panic!("Expected expression statement");
         }
+    }
+
+    #[test]
+    fn async_call_keeps_a_later_spread() {
+        let out = parse_script("async(a, ...b);");
+        assert!(out.errors.is_empty(), "{:?}", out.errors);
+        let StmtKind::Expression(e) = out.program.stmts.get(out.program.body[0]).kind else {
+            panic!("Expected expression statement");
+        };
+        let ExprKind::Call { arguments, .. } = &out.program.exprs.get(e).kind else {
+            panic!("Expected call expression");
+        };
+        assert!(matches!(
+            arguments[..],
+            [Argument::Expression(_), Argument::Spread(_)]
+        ));
     }
 
     // ── E9: arrow duplicate parameters ──

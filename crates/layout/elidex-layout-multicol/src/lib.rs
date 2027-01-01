@@ -280,7 +280,10 @@ pub fn layout_multicol(
     );
     let is_cb = !input.is_probe
         && !cell
-        && (is_root || elidex_ecs::containing_box::owns_positioned_descendants(&style));
+        && (is_root
+            || elidex_layout_block::helpers::BoxTree::owns_positioned_descendants(
+                dom, entity, &style,
+            ));
     if is_cb && !limited {
         let pb = lb.padding_box();
         let pos_env = elidex_layout_block::LayoutEnv::from_input(input, dispatch);
@@ -353,6 +356,7 @@ fn commit_columns(
         .collect();
     // From the last column back: a child is in the column that begins at or before it, and the
     // last column has all that are left, also what is past the cap on the number of columns.
+    let mut owners = elidex_ecs::ColumnBoxOwners::default();
     let mut left: HashMap<Entity, Vec<Entity>> = HashMap::new();
     for &(column, snap) in snapshots.iter().rev() {
         let Some(first) = snap.first_child else {
@@ -362,11 +366,22 @@ fn commit_columns(
             .entry(snap.entity)
             .or_insert_with(|| composed_children_flat(dom, snap.entity));
         for child in children.drain(first.min(children.len())..) {
-            if !is_text_node(dom, child) {
+            let text = is_text_node(dom, child);
+            if !text {
                 dom.put_output(child, InColumn(column), Placement::Definitive);
-            } else if let Some(mut flow) =
-                dom.output_mut::<InlineFlow>(child, Placement::Definitive)
-            {
+            }
+            if let Some(mut flow) = dom.output_mut::<InlineFlow>(child, Placement::Definitive) {
+                // Only an ordinary run awaiting its first column assignment
+                // contributes here. A previous split can still be on a child.
+                if flow.column_vertical.is_some()
+                    || !matches!(flow.fragments.as_slice(), [part] if part.generation == layout_generation && part.column.is_none())
+                {
+                    continue;
+                }
+                owners.whole(&flow);
+                if !text {
+                    continue;
+                }
                 // A whole run that begins here. That of a run that breaks is written below.
                 for lines in &mut flow.fragments {
                     lines.column = Some(column);
@@ -374,7 +389,7 @@ fn commit_columns(
             }
         }
     }
-    let mut flows: HashMap<Entity, Vec<InlineFragment>> = HashMap::new();
+    let mut flows: HashMap<Entity, (bool, Vec<InlineFragment>)> = HashMap::new();
     for (column, snap) in snapshots {
         // A box that broke as a block container is painted in each of its fragments.
         dom.fragment_tree_mut().push_box(
@@ -390,16 +405,34 @@ fn commit_columns(
             dom.put_output(entity, InColumn(column), Placement::Definitive);
         }
         for (run_start, lines) in &snap.flow.flow_groups {
-            flows.entry(*run_start).or_default().push(InlineFragment {
-                generation: layout_generation,
-                column: Some(column),
-                lines: lines.clone(),
-            });
+            flows
+                .entry(*run_start)
+                .or_insert_with(|| {
+                    (
+                        dom.world()
+                            .get::<&ComputedStyle>(snap.entity)
+                            .is_ok_and(|s| !s.writing_mode.is_horizontal()),
+                        Vec::new(),
+                    )
+                })
+                .1
+                .push(InlineFragment {
+                    heads: HashMap::new(),
+                    generation: layout_generation,
+                    column: Some(column),
+                    lines: lines.clone(),
+                });
         }
     }
-    for (run_start, fragments) in flows {
-        dom.put_output(run_start, InlineFlow { fragments }, Placement::Definitive);
+    for (run_start, (vertical, fragments)) in flows {
+        let mut flow = InlineFlow {
+            fragments,
+            column_vertical: None,
+        };
+        owners.split(run_start, &mut flow, vertical);
+        dom.put_output(run_start, flow, Placement::Definitive);
     }
+    owners.register(dom);
 }
 
 /// Split children into segments around `column-span: all` elements.

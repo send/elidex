@@ -243,16 +243,15 @@ fn frame_thread_keeps_initial_storage_in_its_vm() {
     let entry = state.iframes.get(iframe_entity(state)).unwrap();
     assert!(matches!(entry.handle, IframeHandle::OutOfProcess(_)));
 
-    let mut last_frame = Instant::now();
-    let deadline = last_frame + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(5);
     while probe_attr(&state.pipeline, "log", "data-seen").as_deref() != Some("written") {
         assert!(
             Instant::now() < deadline,
             "the child did not read its write"
         );
-        assert!(event_loop::pump_turn(state, &mut last_frame).is_continue());
+        assert!(event_loop::pump_turn(state).is_continue());
     }
-    state.iframes.destroy_all();
+    state.iframes.destroy_all(&mut state.pipeline.dom);
     assert_eq!(
         state
             .web_storage
@@ -319,14 +318,13 @@ fn a_frame_in_a_thread_takes_the_secure_context_of_the_top_level() {
     let entry = state.iframes.get(iframe_entity(&state)).unwrap();
     assert!(matches!(entry.handle, IframeHandle::OutOfProcess(_)));
 
-    let mut last_frame = Instant::now();
-    let deadline = last_frame + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(5);
     let mut seen = String::new();
     while seen.is_empty() && Instant::now() < deadline {
-        assert!(event_loop::pump_turn(&mut state, &mut last_frame).is_continue());
+        assert!(event_loop::pump_turn(&mut state).is_continue());
         seen = probe_attr(&state.pipeline, "log", "data-seen").unwrap();
     }
-    state.iframes.destroy_all();
+    state.iframes.destroy_all(&mut state.pipeline.dom);
     assert_eq!(seen, "SecurityError");
 }
 
@@ -369,7 +367,7 @@ const BASES: &str = "(() => {
 /// The URL of the frame `id` is `about:srcdoc` from its first script on, and its
 /// relative URLs are parsed on the URL of [`PARENT`].
 #[track_caller]
-fn assert_reads_as_srcdoc(parent: &mut Parent, id: &str) {
+fn assert_reads_as_srcdoc(parent: &mut Parent, id: &str, network: &NetworkHandle) {
     let x = "https://parent.example/dir/x";
     let recorded = [
         "about:srcdoc",
@@ -393,11 +391,9 @@ fn assert_reads_as_srcdoc(parent: &mut Parent, id: &str) {
         [PARENT, x, x, x, x].join(" "),
         "{id}"
     );
-    assert_eq!(
-        parent.requests_of(id, FETCH_X),
-        [format!("GET {x}")],
-        "{id}"
-    );
+    let _ = sent_requests(network);
+    eval(parent.frame(id), FETCH_X);
+    assert_eq!(sent_requests(network), [format!("GET {x}")], "{id}");
 }
 
 #[test]
@@ -409,18 +405,20 @@ fn a_srcdoc_document_has_the_url_about_srcdoc_and_the_parent_base() {
         RECORD,
         "f.setAttribute('sandbox', 'allow-scripts');",
     );
+    let child = Rc::new(NetworkHandle::mock_with_responses(Vec::new()));
+    iframe::CREDENTIALLESS_NETWORK.replace(Some(child.clone()));
     parent.srcdoc(
         "credentialless",
         RECORD,
         "f.setAttribute('credentialless', '');",
     );
-    // This frame has a network of its own: its requests are recorded here instead.
-    let network = Rc::clone(&parent.network);
-    let credentialless = parent.frame("credentialless");
-    credentialless.runtime.install_network_handle(network);
-    for id in ["plain", "sandboxed", "credentialless"] {
-        assert_reads_as_srcdoc(&mut parent, id);
+    iframe::CREDENTIALLESS_NETWORK.take();
+    let network = parent.network.clone();
+    for id in ["plain", "sandboxed"] {
+        assert_reads_as_srcdoc(&mut parent, id, &network);
     }
+    assert_reads_as_srcdoc(&mut parent, "credentialless", &child);
+    assert!(sent_requests(&network).is_empty());
     for id in ["sandboxed", "credentialless"] {
         assert!(
             matches!(parent.frame(id).runtime.origin(), SecurityOrigin::Opaque(_)),
@@ -589,7 +587,12 @@ fn a_srcdoc_frame_in_a_srcdoc_document_takes_the_outer_page_facts() {
     let mut parent = Parent::new("<body></body>");
     parent.srcdoc("outer", "<body></body>", "");
     let element = super::test_support::entity(&parent.state, "outer");
-    let IframeHandle::InProcess(outer) = parent.state.iframes.remove(element).unwrap().handle
+    let IframeHandle::InProcess(outer) = parent
+        .state
+        .iframes
+        .remove(element, &mut parent.state.pipeline.dom)
+        .unwrap()
+        .handle
     else {
         panic!("expected an in-process frame")
     };

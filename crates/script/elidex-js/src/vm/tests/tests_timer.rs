@@ -38,6 +38,17 @@ fn assert_stamp_delay(t0: Instant, d: Instant, t1: Instant, delay: Duration) {
 // ─── Basic scheduling ────────────────────────────────────────────────────
 
 #[test]
+fn one_shot_self_clear_releases_id_after_checkpoint() {
+    let mut vm = installed_vm();
+    vm.eval("const id = setTimeout(() => clearTimeout(id), 0);")
+        .unwrap();
+    let deadline = stamped_deadline(&vm);
+    assert_eq!(vm.inner.drain_timers(deadline), vec![Ok(())]);
+    assert!(vm.inner.cancelled_timers.is_empty());
+    assert!(vm.inner.active_timer_ids.is_empty());
+}
+
+#[test]
 fn set_timeout_returns_numeric_id() {
     let mut vm = installed_vm();
     let r = vm.eval("setTimeout(() => {}, 100);").unwrap();

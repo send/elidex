@@ -13,15 +13,16 @@
 //! screen until something else changes. In tests, `check` runs the full pass on every
 //! reuse, whole or of the boxes alone, and compares.
 use super::{
-    screen_cascade, screen_sheets, AnimationEngine, EcsDom, EngineMode, Entity, FontDatabase,
-    PipelineResult, Size, ViewportOverflow,
+    legacy_ua_stylesheet, screen_cascade, screen_sheets, style_inputs, AnimationEngine, EcsDom,
+    EngineMode, Entity, FontDatabase, PipelineResult, Size, ViewportOverflow,
 };
 use elidex_css::media::MediaEnvironment;
 use elidex_css_anim::engine::ActiveAnimations;
+use elidex_css_anim::style::AnimStyle;
 use elidex_custom_elements::CustomElementState;
 use elidex_ecs::{ElementState, IframeData, ImageData, ImageRef, LinkStylesheet};
 use elidex_form::{FormControlKind, FormControlState};
-use elidex_plugin::CssPropertyRegistry;
+use elidex_plugin::{ComputedStyle, CssPropertyRegistry};
 use std::sync::Arc;
 
 #[derive(Clone)]
@@ -99,8 +100,10 @@ struct Inputs {
     revision: u64,
     scripting_disabled: bool,
     states: Snapshot<ElementState, ElementState>,
+    selector_state: u64,
     defined: Snapshot<CustomElementState, bool>,
-    controls: Snapshot<FormControlState, (FormControlKind, Size)>,
+    // The size of a select comes from its options: `revision` covers it.
+    controls: Snapshot<FormControlState, (FormControlKind, Option<Size>)>,
     frames: Snapshot<IframeData, (u32, u32)>,
     images: Snapshot<ImageRef, Option<(u32, u32)>>,
     canvases: Snapshot<ImageData, (u32, u32)>,
@@ -108,14 +111,17 @@ struct Inputs {
 }
 
 impl Inputs {
-    fn eligible(dom: &EcsDom, document: Entity) -> bool {
+    /// No effect lets a pass change anything when nothing was written. The last sample of
+    /// one that is paused or holds its value is in the styles of the pass that follows it:
+    /// the sampling retracts an earlier pass.
+    fn eligible(dom: &EcsDom, document: Entity, registry: &CssPropertyRegistry) -> bool {
         dom.authored_revision() != u64::MAX
             && dom.document_root() == Some(document)
             && !dom
                 .world()
-                .query::<&ActiveAnimations>()
+                .query::<(&ActiveAnimations, Option<&AnimStyle>)>()
                 .iter()
-                .any(ActiveAnimations::has_active)
+                .any(|(effects, style)| effects.next_pass_can_differ(style, registry))
     }
 
     fn scripting_disabled(dom: &EcsDom, document: Entity) -> bool {
@@ -124,13 +130,14 @@ impl Inputs {
             .is_ok()
     }
 
-    fn read(dom: &EcsDom, document: Entity) -> Option<Self> {
-        Self::eligible(dom, document).then(|| Self {
+    fn read(dom: &EcsDom, document: Entity, registry: &CssPropertyRegistry) -> Option<Self> {
+        Self::eligible(dom, document, registry).then(|| Self {
             revision: dom.authored_revision(),
             scripting_disabled: Self::scripting_disabled(dom, document),
             states: Snapshot::read(dom, |s| *s),
+            selector_state: dom.selector_state_version(document),
             defined: Snapshot::read(dom, |s| s.state.is_defined()),
-            controls: Snapshot::read(dom, |c| (c.kind, elidex_form::form_intrinsic_size(c))),
+            controls: Snapshot::read(dom, |c| (c.kind, elidex_form::intrinsic_size_of_state(c))),
             frames: Snapshot::read(dom, |f| (f.width, f.height)),
             images: Snapshot::read(dom, ImageRef::dimensions),
             canvases: Snapshot::read(dom, |i| (i.width, i.height)),
@@ -138,15 +145,25 @@ impl Inputs {
         })
     }
 
-    fn matches(&self, dom: &EcsDom, document: Entity) -> bool {
-        self.match_for_layout(dom, document) && self.states.matches(dom)
+    fn matches(&self, dom: &EcsDom, document: Entity, registry: &CssPropertyRegistry) -> bool {
+        self.match_for_layout(dom, document, registry) && self.match_for_selectors(dom, document)
     }
 
-    /// Every row but `states`, which only selector matching reads: a state that changes a
+    /// The two rows that only selector matching reads.
+    fn match_for_selectors(&self, dom: &EcsDom, document: Entity) -> bool {
+        self.selector_state == dom.selector_state_version(document) && self.states.matches(dom)
+    }
+
+    /// Every row but those of [`Self::match_for_selectors`]: a state that changes a
     /// box does so through a style.
-    fn match_for_layout(&self, dom: &EcsDom, document: Entity) -> bool {
+    fn match_for_layout(
+        &self,
+        dom: &EcsDom,
+        document: Entity,
+        registry: &CssPropertyRegistry,
+    ) -> bool {
         self.revision == dom.authored_revision()
-            && Self::eligible(dom, document)
+            && Self::eligible(dom, document, registry)
             && self.scripting_disabled == Self::scripting_disabled(dom, document)
             && self.defined.matches(dom)
             && self.controls.matches(dom)
@@ -186,18 +203,35 @@ impl Published {
     /// nodes ([`EcsDom::style_outputs_changed`]).
     /// The size of an image or a canvas is no style output: a request or the canvas writes it,
     /// and its row in [`Inputs`] compares it. Its pixels are read only by the paint.
-    fn layout_inputs_hold(&self, dom: &EcsDom, screen: &Screen) -> bool {
+    fn layout_inputs_hold(
+        &self,
+        dom: &EcsDom,
+        screen: &Screen,
+        entry: elidex_layout::LayoutEntry,
+    ) -> bool {
         dom.published_screen_generation() == Some(self.generation)
-            && !elidex_layout::can_extend_layout(dom, screen.document)
+            && !entry.can_extend(dom)
             && dom.generated_revision() == self.generated
             && screen.viewport == self.screen.viewport
             && screen.mode == self.screen.mode
             && screen.media == self.screen.media
             && Arc::ptr_eq(&screen.fonts, &self.screen.fonts)
             && Arc::ptr_eq(&screen.registry, &self.screen.registry)
-            && self.inputs.match_for_layout(dom, screen.document)
+            && self
+                .inputs
+                .match_for_layout(dom, screen.document, &screen.registry)
     }
 }
+
+/// On the document: since the last pass of a frame, a style was answered from its path
+/// ([`Screen::style_path`]). An answer that ran a pass would have renewed every style, so a
+/// published one may be older than what script was told. Then every element answers from its
+/// path. A pass for boxes leaves it: it can style an element that script then changes.
+pub(super) struct AnsweredByPath;
+
+/// On the document: a style was answered for an element that no pass has laid out, so the
+/// boxes may be older than what script was told. Any pass takes it away.
+pub(super) struct BoxesOwed;
 
 /// Whether a pass laid out, or kept the boxes of the last publication.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -208,6 +242,7 @@ pub(super) enum LayoutRun {
 }
 
 pub(super) struct Pass {
+    entry: elidex_layout::LayoutEntry,
     screen: Screen,
     /// The publication that this pass replaces.
     last: Option<Published>,
@@ -221,22 +256,57 @@ pub(super) fn same_base(a: &url::Url, b: &url::Url) -> bool {
 }
 
 impl Screen {
+    #[cfg(test)]
     pub fn current(&self, dom: &EcsDom, needs: FrameDuties) -> bool {
+        self.current_at(dom, needs, elidex_layout::LayoutEntry::capture())
+    }
+
+    pub(super) fn current_at(
+        &self,
+        dom: &EcsDom,
+        needs: FrameDuties,
+        entry: elidex_layout::LayoutEntry,
+    ) -> bool {
         let Ok(last) = dom.world().get::<&Published>(self.document) else {
             return false;
         };
         (needs == FrameDuties::Open || last.duties == FrameDuties::Done)
             && (!elidex_style::uses_document_base(dom, self.document)
                 || same_base(&self.base, &last.screen.base))
-            && last.layout_inputs_hold(dom, self)
-            && last.inputs.states.matches(dom)
+            && last.layout_inputs_hold(dom, self, entry)
+            && last.inputs.match_for_selectors(dom, self.document)
     }
 
-    pub(super) fn open_overflow(&self, dom: &EcsDom) -> Option<ViewportOverflow> {
-        if !self.current(dom, FrameDuties::Open) {
+    pub(super) fn open_overflow(
+        &self,
+        dom: &EcsDom,
+        entry: elidex_layout::LayoutEntry,
+    ) -> Option<ViewportOverflow> {
+        if !self.current_at(dom, FrameDuties::Open, entry) {
             return None;
         }
         Some(dom.world().get::<&Published>(self.document).ok()?.overflow)
+    }
+
+    /// The styles that a pass would now give to the nodes from the document down to `target`,
+    /// animations left out, `target` last. The sheets are collected as for a pass.
+    pub fn style_path(
+        &self,
+        dom: &mut EcsDom,
+        target: Entity,
+    ) -> Option<Vec<(Entity, ComputedStyle)>> {
+        let sheets = screen_sheets(dom, self.document, &self.registry);
+        let refs = elidex_style::sheets::applicable(&sheets, &self.media);
+        let legacy_ua = [legacy_ua_stylesheet()];
+        let inputs = style_inputs(
+            &refs,
+            &legacy_ua,
+            Some(&self.base),
+            self.viewport,
+            self.media,
+            self.mode,
+        );
+        elidex_style::resolve_style_path(dom, &inputs, target)
     }
 
     pub fn begin(
@@ -244,13 +314,18 @@ impl Screen {
         dom: &mut EcsDom,
         animations: &mut AnimationEngine,
         duties: FrameDuties,
+        entry: elidex_layout::LayoutEntry,
     ) -> Pass {
         #[cfg(test)]
         check::SCREEN_PASSES.set(check::SCREEN_PASSES.get() + 1);
         let last = dom.world_mut().remove_one::<Published>(self.document).ok();
-        let before = Inputs::read(dom, self.document);
+        let _ = dom.world_mut().remove_one::<BoxesOwed>(self.document);
+        if duties == FrameDuties::Done {
+            let _ = dom.world_mut().remove_one::<AnsweredByPath>(self.document);
+        }
+        let before = Inputs::read(dom, self.document, &self.registry);
         let sheets = screen_sheets(dom, self.document, &self.registry);
-        animations.sync_stylesheets(&sheets, &self.media);
+        crate::animation::sync_animation_sheets(animations, &sheets, &self.media);
         let overflow = screen_cascade(
             dom,
             &sheets,
@@ -259,8 +334,13 @@ impl Screen {
             self.media,
             self.mode,
         );
+        #[cfg(test)]
+        if check::enabled() {
+            check::compare_paths(self, dom, 64);
+        }
         Pass {
             screen: self.clone(),
+            entry,
             last,
             before,
             duties,
@@ -279,18 +359,18 @@ impl Pass {
         // layout reads.
         let held = self
             .last
-            .is_some_and(|last| last.layout_inputs_hold(dom, &screen))
+            .is_some_and(|last| last.layout_inputs_hold(dom, &screen, self.entry))
             && !dom.style_outputs_changed()
             && self
                 .before
                 .as_ref()
-                .is_some_and(|inputs| inputs.matches(dom, screen.document));
+                .is_some_and(|inputs| inputs.matches(dom, screen.document, &screen.registry));
         let run = if held {
             LayoutRun::Kept
         } else {
             #[cfg(test)]
             check::LAYOUT_RUNS.set(check::LAYOUT_RUNS.get() + 1);
-            elidex_layout::layout_tree(dom, screen.viewport, &screen.fonts);
+            self.entry.layout(dom, screen.viewport, &screen.fonts);
             LayoutRun::Ran
         };
         dom.settle_style_outputs();
@@ -301,7 +381,7 @@ impl Pass {
             return run;
         };
         // Where the boxes were kept, the inputs were compared above.
-        if held || inputs.matches(dom, screen.document) {
+        if held || inputs.matches(dom, screen.document, &screen.registry) {
             let generated = dom.generated_revision();
             let _ = dom.world_mut().insert_one(
                 screen.document,
@@ -319,7 +399,8 @@ impl Pass {
     }
 }
 
-/// Retract the published pass, for a writer of styles that are not the screen's.
+/// Retract the published pass, for a writer of styles that are not the screen's and for the
+/// sample at which an effect stops.
 pub(super) fn unpublish(dom: &mut EcsDom) {
     if let Some(document) = dom.document_root() {
         let _ = dom.world_mut().remove_one::<Published>(document);
@@ -329,10 +410,16 @@ pub(super) fn unpublish(dom: &mut EcsDom) {
 #[cfg(test)]
 pub(crate) mod check;
 #[cfg(test)]
+mod form_state_tests;
+#[cfg(test)]
 mod frame_reuse_tests;
+#[cfg(test)]
+mod held_effect_tests;
 #[cfg(test)]
 mod layout_keep_tests;
 #[cfg(test)]
 mod reuse_tests;
+#[cfg(test)]
+mod style_read_tests;
 #[cfg(test)]
 mod tests;

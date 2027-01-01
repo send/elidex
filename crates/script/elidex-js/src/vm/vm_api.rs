@@ -355,6 +355,8 @@ impl Vm {
                 );
             hd.handler_removals = removals;
             let mut dispatcher = crate::vm::consumer_dispatcher::ConsumerDispatcher::new(
+                document,
+                std::sync::Arc::clone(&hd.insertions),
                 live_range,
                 node_iter,
                 custom_elements,
@@ -363,10 +365,10 @@ impl Vm {
             // D-31 init pass: pre-bind tree state (e.g. parser-
             // created `<base href>`) never went through
             // `MutationEvent::Insert`, so the `BaseUrlMaintainer`
-            // consumer never attached `BaseFrozenUrl` to those
-            // entities and `DocumentBaseUrl` is stuck at
-            // `about_blank`.  Walk the existing tree once BEFORE
-            // installing the dispatcher so post-bind reads of
+            // consumer has not attached `BaseFrozenUrl` to those
+            // entities. The parse has frozen at most the first one
+            // (`finish_parsed_document`), which keeps its value.  Walk the
+            // existing tree BEFORE installing the dispatcher so post-bind reads of
             // `document.baseURI` / `Node.baseURI` and relative URL
             // resolution see the real `<base href>` immediately
             // (rather than waiting for the next mutation), and so
@@ -612,13 +614,17 @@ impl Vm {
     /// and dispatch them to the JS side.  For each reply, settles
     /// the associated pending Promise — fulfil with a
     /// freshly-constructed `Response` on success, reject with a
-    /// `TypeError("Failed to fetch: ...")` on broker-side failure.
+    /// `TypeError("Failed to fetch")` on broker-side failure.
     /// Late replies for fetches whose Promise was already settled by
     /// an abort fan-out (`controller.abort()` between dispatch and
     /// reply) are silently dropped because their entry in
     /// `VmInner::pending_fetches` was already removed.
     ///
-    /// Runs a microtask checkpoint after each task (a settled reply, a
+    /// While a Window is unbound, this returns without consuming any
+    /// deliveries or running a checkpoint. Buffered notifications stay in
+    /// order until the next tick after binding.
+    ///
+    /// Otherwise runs a microtask checkpoint after each task (a settled reply, a
     /// socket event), and once at the end, so `.then` reactions fire
     /// before the next task and before this call returns.
     ///
@@ -714,9 +720,8 @@ impl Vm {
     }
 
     /// Install the `NetworkHandle` used by the `fetch()` host
-    /// global.  Without a handle, every `fetch()` call rejects
-    /// with a `TypeError` (matches `NetworkHandle::disconnected()`
-    /// semantics — the embedder simply has no live broker).
+    /// global. Without a backend, the disconnected client delivers
+    /// a network failure on the next [`Self::tick_network`].
     ///
     /// Callers typically construct the handle from the Network
     /// Process broker (`NetworkProcessHandle::create_renderer_handle()`)
@@ -724,56 +729,28 @@ impl Vm {
     /// `NetworkHandle::mock_with_responses()` behind the
     /// `elidex-net/test-hooks` feature.
     ///
-    /// Replace a different handle only when every WebSocket and EventSource
-    /// is closed. Their command and event routes belong to the original handle.
-    /// Dropping the
-    /// `Vm` (or calling this with a fresh handle) releases the
-    /// previous `Rc`.  Any in-flight async fetches against the
-    /// previous handle are rejected with `TypeError("Failed to
-    /// fetch: NetworkHandle replaced while request in flight")`
-    /// before the swap, since their broker-reply channel becomes
-    /// unreachable; without this the Promises would be
-    /// permanently un-settleable (R3.3).  Reactions attached via
-    /// `.then` / `.catch` fire on the next microtask drain (next
-    /// `eval` / `tick_network` call), not synchronously here.
+    /// Install before the first request. Reinstalling the same handle is a no-op.
     ///
-    /// Re-installing the *same* `Rc<NetworkHandle>` (pointer-equal
-    /// to the one already stored) is a no-op — pending fetches
-    /// are preserved because the broker-reply channel is the same
-    /// physical handle (R6.1).  This keeps benign re-install
-    /// patterns (e.g. an embedder cloning + re-installing through
-    /// a shared accessor) from spuriously cancelling in-flight
-    /// requests.
+    /// # Panics
+    ///
+    /// Panics if a different handle is already installed or if this VM
+    /// has already submitted a request without a handle.
     #[cfg(feature = "engine")]
     pub fn install_network_handle(
         &mut self,
         handle: std::rc::Rc<elidex_net::broker::NetworkHandle>,
     ) {
-        if let Some(ref current) = self.inner.network_handle {
-            if std::rc::Rc::ptr_eq(current, &handle) {
-                return;
-            }
-            debug_assert!(
-                self.inner.host_data.as_deref().is_none_or(|host| {
-                    host.websocket_states
-                        .values()
-                        .all(|s| s.ready_state == elidex_api_ws::WsReadyState::Closed)
-                        && host
-                            .event_source_states
-                            .values()
-                            .all(|s| s.ready_state == elidex_api_ws::SseReadyState::Closed)
-                }),
-                "close WebSockets and EventSources before replacing the network handle"
+        if let Some(current) = &self.inner.network_handle {
+            assert!(
+                std::rc::Rc::ptr_eq(current, &handle),
+                "a VM can install only one network handle"
             );
+            return;
         }
-        self.inner
-            .reject_pending_fetches_with_error("NetworkHandle replaced while request in flight");
-        // Retain closed wrapper state for getters. Only the installed client
-        // owns routes, including when it takes over from standalone mode.
-        if let Some(host) = self.inner.host_data.as_deref_mut() {
-            host.ws_conn_to_object.clear();
-            host.sse_conn_to_object.clear();
-        }
+        assert!(
+            self.inner.standalone_client.is_none(),
+            "install the network handle before the first request"
+        );
         self.inner.network_handle = Some(handle);
     }
 

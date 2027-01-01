@@ -4,6 +4,7 @@ use std::fmt::{self, Write as _};
 
 use super::compiled::{CompiledFunction, CompiledScript, Constant, FunctionName};
 use super::control::{destination, handler_pc, word};
+use super::module::CompiledModule;
 use super::opcode::Op;
 
 /// Disassemble a compiled script into a human-readable string.
@@ -12,6 +13,17 @@ pub fn disassemble_script(script: &CompiledScript) -> String {
     let mut out = String::new();
     out.push_str("=== Script ===\n");
     disassemble_function(&script.top_level, "<script>", &mut out, 0);
+    out
+}
+
+/// Disassemble the two functions of a compiled module, one after the other.
+#[must_use]
+pub fn disassemble_module(module: &CompiledModule) -> String {
+    let mut out = String::new();
+    out.push_str("=== Module ===\n");
+    disassemble_function(&module.instantiation, "<instantiation>", &mut out, 0);
+    out.push('\n');
+    disassemble_function(&module.body, "<body>", &mut out, 0);
     out
 }
 
@@ -211,6 +223,7 @@ mod tests {
             upvalues: Vec::new(),
             source_map: SourceMap::new(),
             name: FunctionName::default(),
+            module: None,
             span: crate::span::Span::empty(0),
             exception_handlers: Vec::new(),
             is_async: false,

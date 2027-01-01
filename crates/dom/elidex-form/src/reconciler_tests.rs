@@ -41,6 +41,8 @@ fn with_fcs<R>(dom: &EcsDom, entity: Entity, f: impl FnOnce(&FormControlState) -
 
 #[path = "reconciler_option_tests.rs"]
 mod option;
+#[path = "reconciler_select_tests.rs"]
+mod select;
 
 #[test]
 fn e1_set_name_attribute_reflects_to_fcs() {
@@ -58,14 +60,9 @@ fn e2_set_type_attribute_full_rederives_kind() {
     });
     assert!(dom.set_attribute(e, "type", "button").did_set);
     with_fcs(&dom, e, |s| assert_eq!(s.kind, FormControlKind::Button));
-}
-
-#[test]
-fn e3_set_form_attribute_reflects_form_owner() {
-    let (mut dom, e) = setup("input", &[]);
-    assert!(dom.set_attribute(e, "form", "login").did_set);
+    dom.remove_attribute(e, "type");
     with_fcs(&dom, e, |s| {
-        assert_eq!(s.form_owner, Some("login".into()));
+        assert_eq!(s.kind, FormControlKind::SubmitButton);
     });
 }
 
@@ -184,22 +181,13 @@ fn e8_attribute_change_on_non_fcs_element_is_noop() {
 }
 
 #[test]
-fn e2b_type_change_checkable_to_text_clears_checked_via_sanitize() {
-    // <input type="checkbox" checked> → switch type to "text"
-    // should clear FCS.checked.  This is an elidex normalization
-    // (beyond the HTML §4.10.5 type-change steps, which leave
-    // checkedness inert rather than clearing it) applied by
-    // `sanitize_for_type_change`, invoked from the reconciler's
-    // type-arm.
+fn e2b_type_change_checkable_to_text_keeps_checkedness() {
+    // HTML §4.10.5: the type-change steps do not write the checkedness.
     let (mut dom, e) = setup("input", &[("type", "checkbox"), ("checked", "")]);
-    {
-        let mut state = dom.world_mut().get::<&mut FormControlState>(e).unwrap();
-        state.checked = true;
-    }
     assert!(dom.set_attribute(e, "type", "text").did_set);
     with_fcs(&dom, e, |s| {
         assert_eq!(s.kind, FormControlKind::TextInput);
-        assert!(!s.checked, "sanitize_for_type_change must clear checked");
+        assert!(s.checked);
     });
 }
 
@@ -383,7 +371,7 @@ fn e2d_type_flip_between_text_kinds_preserves_focus_snapshot() {
 #[test]
 fn e5b_non_dirty_value_write_syncs_cursor_and_default_value() {
     // Non-dirty `setAttribute("value", new)` must update FCS
-    // value + char_count + default_value, and keep `cursor_pos` a valid
+    // value + default_value, and keep `cursor_pos` a valid
     // in-bounds offset so subsequent text-editing keypresses index
     // correctly.  Per HTML §4.10.20 the cursor is CLAMPED (not collapsed
     // to the end): a freshly parsed control starts with the cursor at the
@@ -401,7 +389,6 @@ fn e5b_non_dirty_value_write_syncs_cursor_and_default_value() {
     with_fcs(&dom, e, |s| {
         assert_eq!(s.value, "short");
         assert_eq!(s.default_value, "short");
-        assert_eq!(s.char_count(), 5);
         assert_eq!(s.cursor_pos(), 0, "cursor 0 is in-bounds → clamp leaves it");
         assert!(!s.dirty_value);
     });
@@ -760,7 +747,22 @@ fn multiple_toggle_does_not_resanitize_non_email() {
     });
 }
 
-// -- Slice 0b: `checked` arm (default-checkedness only) --------------
+#[test]
+fn a_type_of_the_same_state_updates_nothing() {
+    // HTML §4.10.5 attribute change steps 3.2. An update would sanitize the value.
+    let (mut dom, e) = setup("input", &[("type", "text")]);
+    let raw = |dom: &mut EcsDom| {
+        let mut state = dom.world_mut().get::<&mut FormControlState>(e).unwrap();
+        state.value = "a\nb".into();
+    };
+    raw(&mut dom);
+    assert!(dom.set_attribute(e, "type", "TEXT").did_set);
+    with_fcs(&dom, e, |s| assert_eq!(s.value, "a\nb"));
+    assert!(dom.set_attribute(e, "type", "search").did_set);
+    with_fcs(&dom, e, |s| assert_eq!(s.value, "ab"));
+}
+
+// -- the `checked` attribute --------------
 
 #[test]
 fn checked_arm_sets_and_clears_default_checked() {
@@ -782,43 +784,29 @@ fn checked_arm_reset_restores_default_checked() {
     // fell through `_ => {}` → reset restored a stale (false) checkedness.
     let (mut dom, e) = setup("input", &[("type", "checkbox")]);
     assert!(dom.set_attribute(e, "checked", "").did_set);
-    {
-        let mut state = dom.world_mut().get::<&mut FormControlState>(e).unwrap();
-        state.reset_value();
-    }
+    elidex_form_core::set_dirty_checkedness(&mut dom, e, false);
+    elidex_form_core::reset_checkedness(&mut dom, e);
     with_fcs(&dom, e, |s| {
         assert!(s.checked, "reset restores checked from default_checked");
+        assert!(!s.dirty_checkedness);
     });
 }
 
 #[test]
-fn checked_arm_does_not_touch_live_checked() {
-    // Non-regression / Slice-4 deferral guard: arm A maintains ONLY
-    // `default_checked`.  Live checkedness (`FCS.checked`) is gated on the
-    // unmodeled dirty checkedness flag (HTML §4.10.5
-    // `#concept-input-checked-dirty-flag` → Slice 4), so the arm must NOT
-    // touch it.  Seed a user-toggled live `checked = true`, then flip the
-    // content attribute both ways: live `checked` stays `true` while
-    // `default_checked` tracks the attribute.  A future Slice-4 change that
-    // starts writing live checkedness from the arm trips the removal branch
-    // (a spurious `checked = is_some()` would clobber it to false).
+fn checked_attribute_moves_the_checkedness_until_it_is_dirty() {
+    // HTML §4.10.5 attribute change steps 2.
     let (mut dom, e) = setup("input", &[("type", "checkbox")]);
-    {
-        let mut state = dom.world_mut().get::<&mut FormControlState>(e).unwrap();
-        state.checked = true; // user-toggled live checkedness
-    }
     assert!(dom.set_attribute(e, "checked", "").did_set);
-    with_fcs(&dom, e, |s| {
-        assert!(s.default_checked, "default half tracks the attribute");
-        assert!(s.checked, "live checkedness untouched (Slice-4 deferral)");
-    });
+    with_fcs(&dom, e, |s| assert!(s.checked));
+    dom.remove_attribute(e, "checked");
+    with_fcs(&dom, e, |s| assert!(!s.checked));
+
+    elidex_form_core::set_dirty_checkedness(&mut dom, e, true);
+    assert!(dom.set_attribute(e, "checked", "").did_set);
     dom.remove_attribute(e, "checked");
     with_fcs(&dom, e, |s| {
-        assert!(!s.default_checked, "default half cleared on removal");
-        assert!(
-            s.checked,
-            "live checkedness STILL untouched by removal (would clobber to false if the arm wrote it)"
-        );
+        assert!(s.checked);
+        assert!(!s.default_checked);
     });
 }
 
@@ -854,7 +842,7 @@ fn rows_cols_reconcile_to_intrinsic_size() {
     let (mut dom, e) = setup("textarea", &[]);
     assert!(dom.set_attribute(e, "rows", "5").did_set);
     assert!(dom.set_attribute(e, "cols", "40").did_set);
-    let size = with_fcs(&dom, e, crate::form_intrinsic_size);
+    let size = with_fcs(&dom, e, |s| crate::form_intrinsic_size(&dom, e, s));
     // sizing.rs: w = cols * 8.0, h = rows * 18.0.
     assert_eq!(size.width, 40.0 * 8.0);
     assert_eq!(size.height, 5.0 * 18.0);
@@ -937,7 +925,6 @@ fn integer_prefix_survives_isolated_units_on_init_and_mutation() {
     for (tag, names) in [
         ("input", &["size", "minlength", "maxlength"][..]),
         ("textarea", &["rows", "cols", "minlength", "maxlength"][..]),
-        ("select", &["size"][..]),
     ] {
         let check = |state: &FormControlState, expected: u32| {
             if tag == "textarea" {
@@ -945,10 +932,8 @@ fn integer_prefix_survives_isolated_units_on_init_and_mutation() {
             } else {
                 assert_eq!(state.size, expected);
             }
-            if tag != "select" {
-                let limit = Some(usize::try_from(expected).unwrap());
-                assert_eq!((state.minlength, state.maxlength), (limit, limit));
-            }
+            let limit = Some(usize::try_from(expected).unwrap());
+            assert_eq!((state.minlength, state.maxlength), (limit, limit));
         };
         let mut attrs = Attributes::default();
         for &name in names {

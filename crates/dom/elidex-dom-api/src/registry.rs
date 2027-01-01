@@ -77,6 +77,7 @@ pub fn create_dom_registry_with_policy(policy: SpecLevelPolicy) -> DomHandlerReg
     reg("getElementById", Box::new(super::GetElementById));
     reg("createElement", Box::new(super::CreateElement));
     reg("createTextNode", Box::new(super::CreateTextNode));
+    reg("importNode", Box::new(super::node_methods::ImportNode));
     reg("adoptNode", Box::new(super::AdoptNode));
     reg(
         "createDocumentFragment",
@@ -185,6 +186,19 @@ pub fn create_dom_registry_with_policy(policy: SpecLevelPolicy) -> DomHandlerReg
     reg("options.remove", Box::new(super::OptionsRemove));
     reg("options.index.set", Box::new(super::OptionsSetIndex));
     reg("options.length.set", Box::new(super::OptionsSetLength));
+    reg("select.value.set", Box::new(super::SelectSetValue));
+    reg(
+        "select.selectedIndex.set",
+        Box::new(super::SelectSetSelectedIndex),
+    );
+    reg("option.selected.set", Box::new(super::OptionSetSelected));
+
+    // --- HTMLInputElement ---
+    reg("input.checked.set", Box::new(super::InputSetChecked));
+    reg(
+        "input.indeterminate.set",
+        Box::new(super::InputSetIndeterminate),
+    );
 
     // --- Dataset ---
     reg("dataset.get", Box::new(super::DatasetGet));
@@ -546,6 +560,7 @@ mod tests {
             "getElementById",
             "createElement",
             "createTextNode",
+            "importNode",
             "adoptNode",
             "createDocumentFragment",
             "createComment",

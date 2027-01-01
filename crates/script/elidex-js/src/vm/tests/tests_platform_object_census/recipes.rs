@@ -161,6 +161,9 @@ pub(super) const INTERFACES: &[(&str, Recipe)] = &[
                  return new StaticRange({ startContainer: n, startOffset: 0, endContainer: n, endOffset: 0 });
              })()"),
     ),
+    ("Node", Window("document")),
+    ("DocumentFragment", Window("new DocumentFragment()")),
+    ("ShadowRoot", Window("document.createElement('div').attachShadow({mode:'open'})")),
     ("NodeIterator", Window("document.createNodeIterator(document)")),
     ("TreeWalker", Window("document.createTreeWalker(document)")),
     ("Selection", Window("getSelection()")),
@@ -168,6 +171,7 @@ pub(super) const INTERFACES: &[(&str, Recipe)] = &[
     ("ResizeObserver", Any("new ResizeObserver(() => {})")),
     ("IntersectionObserver", Any("new IntersectionObserver(() => {})")),
     // Elements
+    ("Element", Window("document.createElement('div')")),
     ("HTMLElement", Window("document.createElement('section')")),
     ("MathMLElement", parsed!("<math id=\"m\"></math>", "m")),
     ("SVGElement", parsed!("<svg><title id=\"t\"></title></svg>", "t")),
@@ -276,6 +280,12 @@ pub(super) const INTERFACES: &[(&str, Recipe)] = &[
     ("CacheStorage", Any("caches")),
     ("WebSocket", Any("new WebSocket('wss://example.com/')")),
     ("EventSource", Any("new EventSource('https://example.com/')")),
+    #[cfg(feature = "compat-webapi")]
+    ("XMLHttpRequestEventTarget", ABSTRACT),
+    #[cfg(feature = "compat-webapi")]
+    ("XMLHttpRequest", Any("new XMLHttpRequest()")),
+    #[cfg(feature = "compat-webapi")]
+    ("XMLHttpRequestUpload", Any("new XMLHttpRequest().upload")),
     (
         "Worker",
         Later("const w = new Worker('data:text/javascript,0'); w.terminate(); done(w);"),
@@ -391,6 +401,23 @@ pub(super) fn of_interface(interface: PlatformInterface) -> (Realm, Recipe) {
         }
         I::WorkerLocation => (Realm::DedicatedWorker, Any("location")),
         I::WorkerNavigator => (Realm::DedicatedWorker, Any("navigator")),
+        I::XMLHttpRequestEventTarget => (Realm::Window, ABSTRACT),
+        #[cfg(feature = "compat-webapi")]
+        I::XMLHttpRequestUpload => listed(Realm::Window),
+        #[cfg(not(feature = "compat-webapi"))]
+        I::XMLHttpRequestUpload => (
+            Realm::Window,
+            Engine(Realm::Window, |vm| {
+                // Exercise the slots even when the constructor is not exposed.
+                use crate::vm::host::platform_object::generic_interface;
+                let id = vm.inner.alloc_platform_object(
+                    generic_interface!(XMLHttpRequestUpload),
+                    vm.inner.object_prototype,
+                );
+                vm.set_global("upload", JsValue::Object(id));
+                vm.eval("census.instance = upload").unwrap();
+            }),
+        ),
     }
 }
 

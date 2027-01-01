@@ -417,27 +417,17 @@ fn match_pseudo_class(pseudo: PseudoClass, entity: Entity, dom: &EcsDom) -> bool
                 && form_element_state(entity, dom)
                     .is_some_and(|s| s.contains(ElementState::DISABLED))
         }
-        // HTML §4.16.3 defines the checkbox, radio group and progress cases.
+        // HTML §4.16.3: a check box, and a progress element without a value.
         PseudoClass::Indeterminate => {
-            is_indeterminate_candidate(entity, dom)
-                && form_element_state(entity, dom)
-                    .is_some_and(|s| s.contains(ElementState::INDETERMINATE))
+            elidex_form_core::is_indeterminate(dom, entity)
+                || (is_html_tag(entity, "progress", dom) && !dom.has_attribute(entity, "value"))
         }
         PseudoClass::Valid => matches_validity(entity, dom, ElementState::VALID),
         PseudoClass::Invalid => matches_validity(entity, dom, ElementState::INVALID),
-        // :checked matches <input type=checkbox|radio> AND <option selected>.
+        // HTML §4.16.3: a check box or radio button by its checkedness, an option by its
+        // selectedness.
         PseudoClass::Checked => {
-            if is_checkable_element(entity, dom) {
-                form_element_state(entity, dom).is_some_and(|s| s.contains(ElementState::CHECKED))
-            } else {
-                dom.world()
-                    .get::<&TagType>(entity)
-                    .is_ok_and(|t| t.0 == "option")
-                    && dom
-                        .world()
-                        .get::<&Attributes>(entity)
-                        .is_ok_and(|a| a.contains("selected"))
-            }
+            elidex_form_core::is_checked(dom, entity) || elidex_form_core::is_selected(dom, entity)
         }
         // :required only matches input/select/textarea (HTML §4.16.3 Pseudo-classes).
         PseudoClass::Required => {
@@ -608,34 +598,9 @@ fn is_form_element(entity: Entity, dom: &EcsDom) -> bool {
     })
 }
 
-/// Check if an entity is a checkable form element (`<input type=checkbox|radio>`).
-///
-/// Per CSS Selectors L4, `:checked` only matches these input types (plus `<option>`
-/// which is handled separately).
-fn is_checkable_element(entity: Entity, dom: &EcsDom) -> bool {
-    let Ok(tag) = dom.world().get::<&TagType>(entity) else {
-        return false;
-    };
-    if tag.0 != "input" {
-        return false;
-    }
-    dom.world().get::<&Attributes>(entity).is_ok_and(|a| {
-        a.get("type")
-            .and_then(DomString::as_scalar)
-            .is_some_and(|t| t.eq_ignore_ascii_case("checkbox") || t.eq_ignore_ascii_case("radio"))
-    })
-}
-
-/// Filter by the input types and element names listed for `:indeterminate` in HTML §4.16.3.
-fn is_indeterminate_candidate(entity: Entity, dom: &EcsDom) -> bool {
-    let Ok(tag) = dom.world().get::<&TagType>(entity) else {
-        return false;
-    };
-    match tag.0.as_str() {
-        "progress" => true,
-        "input" => is_checkable_element(entity, dom),
-        _ => false,
-    }
+/// Whether `entity` is the HTML element `tag`.
+fn is_html_tag(entity: Entity, tag: &str, dom: &EcsDom) -> bool {
+    dom.has_tag(entity, tag) && dom.is_html_namespace(entity)
 }
 
 /// Element types currently checked for enabled and disabled state by this matcher.
@@ -643,6 +608,96 @@ fn is_disableable_element(entity: Entity, dom: &EcsDom) -> bool {
     dom.world()
         .get::<&TagType>(entity)
         .is_ok_and(|t| matches!(t.0.as_str(), "input" | "button" | "textarea" | "select"))
+}
+
+/// A condition on the subject itself that [`match_simple`] tests by equality.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Key<'a> {
+    Id(&'a str),
+    Class(&'a str),
+    Type(&'a str),
+}
+
+impl Selector {
+    /// A condition without which this selector does not match: an ID, else a class, else a
+    /// type that stands directly in the subject compound, whose conditions hold together
+    /// (Selectors 4 §3.1). An argument of a pseudo-class is an alternative, a negation or a
+    /// condition on another element, and gives none. The subject of a selector with `:host`
+    /// or `::slotted()` is not the element of the document loop, so it has none either.
+    pub(crate) fn key(&self) -> Option<Key<'_>> {
+        if self.has_host() || self.has_slotted() {
+            return None;
+        }
+        let strength = |key: &Key<'_>| match key {
+            Key::Id(_) => 0,
+            Key::Class(_) => 1,
+            Key::Type(_) => 2,
+        };
+        self.components
+            .iter()
+            .take_while(|component| !rank::shifts_subject(component))
+            .filter_map(|component| match component {
+                SelectorComponent::Id(id) => Some(Key::Id(id)),
+                SelectorComponent::Class(class) => Some(Key::Class(class)),
+                SelectorComponent::Tag(tag) => Some(Key::Type(tag.html_key())),
+                _ => None,
+            })
+            .min_by_key(strength)
+    }
+}
+
+/// The kinds of [`Key`] that are asked for.
+#[derive(Clone, Copy)]
+pub(crate) struct Kinds {
+    pub(crate) ids: bool,
+    pub(crate) classes: bool,
+    pub(crate) types: bool,
+}
+
+/// Every key of `kinds` that `entity` can satisfy. A word can come more than once. A type is
+/// folded as [`Selector::key`] folds it, so that names which differ in case only are asked
+/// together; which of them match is for [`match_simple`] to say.
+pub(crate) fn visit_keys(
+    entity: Entity,
+    dom: &EcsDom,
+    kinds: Kinds,
+    mut visit: impl FnMut(Key<'_>),
+) {
+    if kinds.types {
+        if let Ok(tag) = dom.world().get::<&TagType>(entity) {
+            let folded = super::types::folded(&tag.0);
+            visit(Key::Type(folded.as_deref().unwrap_or(&tag.0)));
+        }
+    }
+    if !kinds.ids && !kinds.classes {
+        return;
+    }
+    let Ok(attrs) = dom.world().get::<&Attributes>(entity) else {
+        return;
+    };
+    if kinds.ids {
+        if let Some(id) = attrs.get("id").and_then(DomString::as_scalar) {
+            visit(Key::Id(id));
+        }
+    }
+    if !kinds.classes {
+        return;
+    }
+    let Some(class) = attrs.get("class") else {
+        return;
+    };
+    if let Some(class) = class.as_scalar() {
+        class
+            .split_ascii_whitespace()
+            .for_each(|word| visit(Key::Class(word)));
+    } else {
+        // An unpaired surrogate equals no selector, but the other words can.
+        for word in class.ascii_whitespace_tokens() {
+            if let Some(word) = word.as_scalar() {
+                visit(Key::Class(word));
+            }
+        }
+    }
 }
 
 fn has_word(value: &DomString, word: &str) -> bool {
@@ -702,17 +757,6 @@ mod tests {
         let _ = dom.world_mut().insert_one(div, es);
 
         assert!(!match_pseudo_class(PseudoClass::Disabled, div, &dom));
-    }
-
-    #[test]
-    fn checked_does_not_match_non_form_element() {
-        let mut dom = EcsDom::new();
-        let div = dom.create_element_ownerless_fixture("div", Attributes::default());
-        let mut es = ElementState::default();
-        es.insert(ElementState::CHECKED);
-        let _ = dom.world_mut().insert_one(div, es);
-
-        assert!(!match_pseudo_class(PseudoClass::Checked, div, &dom));
     }
 
     #[test]
@@ -794,18 +838,6 @@ mod tests {
         // Disabled elements are :read-only and not :read-write per HTML spec.
         assert!(match_pseudo_class(PseudoClass::ReadOnly, input, &dom));
         assert!(!match_pseudo_class(PseudoClass::ReadWrite, input, &dom));
-    }
-
-    #[test]
-    fn indeterminate_matches_checkbox() {
-        let mut dom = EcsDom::new();
-        let mut attrs = Attributes::default();
-        attrs.set("type", "checkbox");
-        let input = dom.create_element_ownerless_fixture("input", attrs);
-        let mut es = ElementState::default();
-        es.insert(ElementState::INDETERMINATE);
-        let _ = dom.world_mut().insert_one(input, es);
-        assert!(match_pseudo_class(PseudoClass::Indeterminate, input, &dom));
     }
 
     #[test]

@@ -1,8 +1,8 @@
 //! Only the page's own Document is laid out, painted and hit. An element that a script removes,
 //! or moves into another Document, is not, and neither is a Document that no page shows.
 
-use elidex_ecs::Entity;
-use elidex_plugin::{LayoutBox, Point, Vector};
+use elidex_ecs::{ElementNameQuery, Entity};
+use elidex_plugin::{LayoutBox, Point};
 
 use super::{build_pipeline_interactive, re_render, PipelineResult};
 
@@ -37,11 +37,9 @@ fn tree_root(pipeline: &PipelineResult, mut entity: Entity) -> Entity {
 }
 
 fn hit(pipeline: &mut PipelineResult, x: f32, y: f32) -> Option<Entity> {
-    let query = elidex_layout::HitTestQuery {
-        point: Point::new(x, y),
-        scroll: Vector::<f32>::ZERO,
-    };
-    pipeline.hit_test(&query).map(|hit| hit.entity)
+    pipeline
+        .hit_test(Point::new(x, y))
+        .map(|hit| hit.target.entity())
 }
 
 fn layout_box(pipeline: &PipelineResult, entity: Entity) -> Option<String> {
@@ -98,7 +96,9 @@ fn an_element_in_the_body_of_a_parsed_document_is_not_rendered() {
          kept.body.appendChild(document.getElementById('moved'));",
     );
     let parent = pipeline.dom.get_parent(moved).unwrap();
-    assert!(pipeline.dom.has_tag(parent, "body"));
+    assert!(pipeline
+        .dom
+        .matches_element_name(parent, ElementNameQuery::Html("body")));
 }
 
 #[test]

@@ -1,8 +1,8 @@
 //! Mouse and keyboard event handling.
 
-use elidex_ecs::{Entity, TagType, MAX_ANCESTOR_DEPTH};
+use elidex_ecs::{ElementNameQuery, Entity, MAX_ANCESTOR_DEPTH};
 use elidex_plugin::{EventPayload, KeyboardEventInit, MouseEventInit};
-use elidex_script_session::{DispatchEvent, NavigationType};
+use elidex_script_session::DispatchEvent;
 
 use super::{winit_button_to_dom, App};
 use crate::content::user_activation::is_activation_triggering;
@@ -34,13 +34,10 @@ impl App {
             }
 
             let pipeline = &mut interactive.pipeline;
-            let Some(hit) = pipeline.hit_test(&elidex_layout::HitTestQuery {
-                point: content_pos,
-                scroll: elidex_plugin::Vector::<f32>::ZERO,
-            }) else {
+            let Some(hit) = pipeline.hit_test(content_pos) else {
                 return;
             };
-            let hit_entity = hit.entity;
+            let hit_entity = hit.target.entity();
 
             pipeline.notify_user_activation();
 
@@ -79,6 +76,9 @@ impl App {
                 // UI Events §3.5: auxclick is not cancelable.
                 if *event_type == "auxclick" {
                     event.cancelable = false;
+                }
+                if *event_type == "click" {
+                    elidex_form::click_dirties_checkedness(&mut pipeline.dom, hit_entity);
                 }
                 event.payload = EventPayload::Mouse(mouse_init.clone());
                 let prevented = pipeline.dispatch_event(&mut event);
@@ -159,11 +159,12 @@ impl App {
                 };
                 let pipeline = &interactive.pipeline;
                 find_link_ancestor(&pipeline.dom, hit_entity).and_then(|href| {
-                    super::navigation::resolve_nav_url(pipeline.url.as_ref(), &href)
+                    super::navigation::parse_nav_url(&pipeline.url_environment(), &href)
+                        .filter(super::navigation::nav_scheme_allowed)
                 })
             };
             if let Some(target_url) = nav_target {
-                self.navigate(&target_url, NavigationType::Push);
+                self.navigate_to(&target_url);
             }
         }
     }
@@ -186,7 +187,8 @@ impl App {
             pipeline.notify_user_activation();
         }
 
-        if !pipeline.dispatch_key_event(event_type, init).dispatched {
+        let key = pipeline.dispatch_key_event(event_type, init);
+        if !key.answer.dispatched() {
             return;
         }
 
@@ -207,10 +209,13 @@ pub(crate) fn find_link_ancestor(dom: &elidex_ecs::EcsDom, entity: Entity) -> Op
     find_link_ancestor_with_target(dom, entity).map(|(href, _)| href)
 }
 
-/// Find the nearest `<a href="...">` ancestor, returning both the `href` and
-/// the optional `target` attribute value.
+/// Find the nearest `<a href="...">` ancestor of HTML or SVG, returning both the
+/// `href` and the optional `target` attribute value.
 ///
 /// Returns `Some((href, target))` where `target` is `None` when not specified.
+///
+/// An empty `href` of HTML makes a hyperlink too (HTML §4.6.2), to the empty reference.
+/// An SVG `a` with one is passed over.
 pub(crate) fn find_link_ancestor_with_target(
     dom: &elidex_ecs::EcsDom,
     entity: Entity,
@@ -221,12 +226,13 @@ pub(crate) fn find_link_ancestor_with_target(
         if depth > MAX_ANCESTOR_DEPTH {
             break;
         }
-        if let Ok(tag) = dom.world().get::<&TagType>(e) {
-            if tag.0 == "a" {
-                if let Some(href) = dom.href_reference(e).filter(|href| !href.is_empty()) {
-                    let target = dom.get_attribute(e, "target");
-                    return Some((href.to_scalar().into_owned(), target));
-                }
+        let is = |query| dom.matches_element_name(e, query);
+        let html = is(ElementNameQuery::Html("a"));
+        if html || is(ElementNameQuery::Svg("a")) {
+            let href = dom.href_reference(e);
+            if let Some(href) = href.filter(|href| html || !href.is_empty()) {
+                let target = dom.get_attribute(e, "target");
+                return Some((href.to_scalar().into_owned(), target));
             }
         }
         current = dom.get_parent(e);
@@ -257,6 +263,27 @@ mod tests {
                 let found = find_link_ancestor(&dom, inner);
                 assert_eq!(found.as_deref(), expected, "{html}");
             }
+        }
+    }
+
+    #[test]
+    fn an_element_named_a_of_mathml_is_no_link() {
+        let html = "<a href=outer><math><a href=inner><mi></mi></a></math></a>";
+        let dom = elidex_html_parser::parse_progressive_str(html).dom;
+        let inner = dom.query_by_tag("mi")[0];
+        assert_eq!(find_link_ancestor(&dom, inner).as_deref(), Some("outer"));
+    }
+
+    #[test]
+    fn html_link_with_an_empty_href_is_a_link() {
+        for (html, expected) in [
+            ("<a href=''><i></i></a>", Some("")),
+            ("<a href><i></i></a>", Some("")),
+            ("<a><i></i></a>", None),
+        ] {
+            let dom = elidex_html_parser::parse_progressive_str(html).dom;
+            let found = find_link_ancestor(&dom, dom.query_by_tag("i")[0]);
+            assert_eq!(found.as_deref(), expected, "{html}");
         }
     }
 

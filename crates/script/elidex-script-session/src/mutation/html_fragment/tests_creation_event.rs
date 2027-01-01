@@ -8,6 +8,7 @@ use elidex_ecs::{Attributes, CreationCause, EcsDom, Entity, MutationDispatcher, 
 enum Seen {
     Created(Entity, CreationCause),
     Insert(Entity),
+    Finished(Entity, Vec<Entity>),
     Other,
 }
 
@@ -18,13 +19,17 @@ impl MutationDispatcher for Recorder {
         self.0.lock().unwrap().push(match *event {
             MutationEvent::SubtreeCreated { root, cause } => Seen::Created(root, cause),
             MutationEvent::Insert { node, .. } => Seen::Insert(node),
+            MutationEvent::InsertionFinished { parent, roots } => {
+                Seen::Finished(parent, roots.to_vec())
+            }
             _ => Seen::Other,
         });
     }
 }
 
 /// With no enclosing window, every root's creation event precedes the first
-/// `Insert` of the placement.
+/// `Insert` of the placement. Each root is placed by a separate
+/// `append_child`, so each insertion finishes before the next begins.
 #[test]
 fn inner_html_dispatches_creation_events_before_the_placement() {
     let mut dom = EcsDom::new();
@@ -53,7 +58,9 @@ fn inner_html_dispatches_creation_events_before_the_placement() {
             Seen::Created(p, CreationCause::FragmentParse),
             Seen::Created(i, CreationCause::FragmentParse),
             Seen::Insert(p),
+            Seen::Finished(target, vec![p]),
             Seen::Insert(i),
+            Seen::Finished(target, vec![i]),
         ]
     );
 }

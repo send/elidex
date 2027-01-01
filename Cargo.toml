@@ -33,6 +33,7 @@ members = [
     "crates/api/elidex-api-sw",
     "crates/api/elidex-api-fetch",
     "crates/api/elidex-api-ws",
+    "crates/api/elidex-api-xhr",
     "crates/api/elidex-api-canvas",
     "crates/dom/elidex-custom-elements",
     "crates/dom/elidex-indexeddb",
@@ -240,6 +241,7 @@ elidex-cache-api = { path = "crates/api/elidex-cache-api" }
 elidex-api-crypto = { path = "crates/api/elidex-api-crypto" }
 elidex-api-sw = { path = "crates/api/elidex-api-sw" }
 elidex-api-fetch = { path = "crates/api/elidex-api-fetch" }
+elidex-api-xhr = { path = "crates/api/elidex-api-xhr" }
 elidex-api-ws = { path = "crates/api/elidex-api-ws" }
 elidex-api-canvas = { path = "crates/api/elidex-api-canvas" }
 elidex-custom-elements = { path = "crates/dom/elidex-custom-elements" }

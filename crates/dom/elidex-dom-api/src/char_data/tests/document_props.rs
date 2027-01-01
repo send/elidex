@@ -12,12 +12,12 @@ fn document_url() {
 }
 
 #[test]
-fn ready_state() {
+fn a_new_document_starts_complete() {
     let (mut dom, doc, mut session) = setup_document();
     let result = GetReadyState
         .invoke(doc, &[], &mut session, &mut dom)
         .unwrap();
-    assert_eq!(result, JsValue::String("loading".into()));
+    assert_eq!(result, JsValue::String("complete".into()));
 }
 
 #[test]
@@ -32,10 +32,11 @@ fn compat_mode() {
 #[test]
 fn character_set() {
     let (mut dom, doc, mut session) = setup_document();
-    let result = GetCharacterSet
-        .invoke(doc, &[], &mut session, &mut dom)
-        .unwrap();
-    assert_eq!(result, JsValue::String("UTF-8".into()));
+    let mut get = |dom: &mut EcsDom| GetCharacterSet.invoke(doc, &[], &mut session, dom);
+    assert_eq!(get(&mut dom).unwrap(), JsValue::String("UTF-8".into()));
+    let encoding = elidex_ecs::DocumentEncoding::from_label("sjis").unwrap();
+    dom.world_mut().insert_one(doc, encoding).unwrap();
+    assert_eq!(get(&mut dom).unwrap(), JsValue::String("Shift_JIS".into()));
 }
 
 #[test]

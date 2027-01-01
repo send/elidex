@@ -226,8 +226,7 @@ fn form_check_validity_returns_false_when_a_control_is_invalid() {
 fn form_check_validity_fires_invalid_on_each_invalid_control() {
     // HTML §4.10.21.2 static steps 3 and 6 collect failures before
     // firing invalid in tree order. The shared counter checks only the
-    // total. Neither listener changes the other control, so the test
-    // misses #11-form-validation-snapshot-before-invalid-events.
+    // total.
     let out = run("var f = document.createElement('form'); \
          var i1 = document.createElement('input'); i1.required = true; \
          var i2 = document.createElement('input'); i2.required = true; \

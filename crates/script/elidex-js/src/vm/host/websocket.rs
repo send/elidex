@@ -378,14 +378,17 @@ fn native_websocket_constructor(
     // `dispatch_realtime_event` finds the wrapper.
     let (commands, port) = elidex_net::ws::ws_command_channel();
     let conn_id = {
-        let hd = ctx.vm.host_data.as_deref_mut().ok_or_else(|| {
-            VmError::type_error(
+        if ctx.vm.host_data.is_none() {
+            return Err(VmError::type_error(
                 "Failed to construct 'WebSocket': VM is not bound to a HostData session",
-            )
-        })?;
-        let conn_id = hd
-            .realtime_client(ctx.vm.network_handle.as_deref())
-            .alloc_ws_conn_id();
+            ));
+        }
+        let conn_id = ctx.vm.submission_client().alloc_ws_conn_id();
+        let hd = ctx
+            .vm
+            .host_data
+            .as_deref_mut()
+            .expect("checked before allocation");
         hd.websocket_states.insert(
             inst_id,
             WebSocketState {

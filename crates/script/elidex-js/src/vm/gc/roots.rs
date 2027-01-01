@@ -17,6 +17,7 @@ use super::super::natives_promise::Microtask;
 use super::super::value::{JsValue, Object, ObjectId};
 #[cfg(feature = "engine")]
 use super::super::wrapper_intern::{MarkAgent, WrapperOwner, WrapperSubkey};
+use super::modules::ModuleMarker;
 use super::{mark_frame, mark_object, mark_reaction_target, mark_value};
 
 /// Snapshot of all GC root sets, borrowed immutably from `VmInner`.
@@ -34,7 +35,7 @@ pub(super) struct GcRoots<'a> {
     /// moved the storage to this dedicated stack.
     pub(super) saved_completion_stack: &'a [JsValue],
     pub(super) current_exception: JsValue,
-    pub(super) proto_roots: [Option<ObjectId>; 245],
+    pub(super) proto_roots: [Option<ObjectId>; 248],
     pub(super) regexp_protocols: &'a [Option<ObjectId>],
     pub(super) regexp_flag_getters: &'a [Option<ObjectId>],
     /// The error prototypes, addressed by `super::super::value::ErrorClass`.
@@ -114,6 +115,9 @@ pub(super) struct GcRoots<'a> {
     #[cfg(feature = "engine")]
     pub(super) request_states:
         &'a std::collections::HashMap<ObjectId, super::super::host::request_response::RequestState>,
+    #[cfg(feature = "engine")]
+    pub(super) attr_states:
+        &'a std::collections::HashMap<ObjectId, super::super::host::attr_proto::AttrState>,
     #[cfg(feature = "engine")]
     pub(super) response_states: &'a std::collections::HashMap<
         ObjectId,
@@ -223,7 +227,8 @@ pub(super) struct GcRoots<'a> {
     /// fetch(url)` whose `p` is never stored elsewhere would let
     /// the Promise be collected before its settlement target lands.
     #[cfg(feature = "engine")]
-    pub(super) pending_fetches: &'a HashMap<elidex_net::broker::FetchId, ObjectId>,
+    pub(super) pending_fetches:
+        &'a HashMap<elidex_net::broker::FetchId, super::super::host::fetch::FetchDestination>,
     /// Which rows of the two tables below can be roots.
     #[cfg(feature = "engine")]
     pub(super) idb_unfinished: &'a super::super::host::indexeddb::schedule::IdbUnfinished,
@@ -282,6 +287,7 @@ pub(super) fn mark_roots(
     roots: &GcRoots<'_>,
     obj_marks: &mut [u64],
     uv_marks: &mut [u64],
+    modules: &mut ModuleMarker<'_>,
     work: &mut Vec<u32>,
 ) {
     // (a) Stack values
@@ -291,7 +297,7 @@ pub(super) fn mark_roots(
 
     // (b) Call frame roots
     for frame in roots.frames {
-        mark_frame(frame, roots.upvalues, uv_marks, obj_marks, work);
+        mark_frame(frame, roots.upvalues, uv_marks, obj_marks, modules, work);
     }
 
     // (c) Completion and exception
@@ -450,9 +456,18 @@ pub(super) fn mark_roots(
     let mark_timer_entry = |entry: &super::super::natives_timer::TimerEntry,
                             obj_marks: &mut [u64],
                             work: &mut Vec<u32>| {
-        mark_object(entry.callback, obj_marks, work);
-        for &v in &entry.args {
-            mark_value(v, obj_marks, work);
+        use super::super::natives_timer::TimerOperation;
+        match &entry.operation {
+            TimerOperation::Callback { function, args, .. } => {
+                mark_object(*function, obj_marks, work);
+                for &v in args {
+                    mark_value(v, obj_marks, work);
+                }
+            }
+            #[cfg(feature = "engine")]
+            TimerOperation::AbortSignal => {} // Rooted via keepalive (j).
+            #[cfg(all(feature = "engine", feature = "compat-webapi"))]
+            TimerOperation::Xhr(..) => {}
         }
     };
     for entry in roots.timer_queue {
@@ -483,6 +498,8 @@ pub(super) fn mark_roots(
     #[cfg(feature = "engine")]
     for task in roots.pending_tasks.iter().chain(roots.deferred_tasks) {
         match task {
+            #[cfg(feature = "compat-webapi")]
+            super::super::host::pending_tasks::PendingTask::Xhr(_) => {}
             super::super::host::pending_tasks::PendingTask::PostMessage {
                 target_window_id,
                 data,
@@ -551,7 +568,12 @@ pub(super) fn mark_roots(
             }
             // The target document entity carries no JS references.
             #[cfg(feature = "engine")]
-            super::super::host::pending_tasks::PendingTask::SelectionChange(_) => {}
+            super::super::host::pending_tasks::PendingTask::SelectionChange(_)
+            | super::super::host::pending_tasks::PendingTask::ParserResult(..)
+            | super::super::host::pending_tasks::PendingTask::ScriptError(_)
+            | super::super::host::pending_tasks::PendingTask::ContentLoaded(_)
+            | super::super::host::pending_tasks::PendingTask::FrameLoad(_)
+            | super::super::host::pending_tasks::PendingTask::LoadDocument(_) => {}
             // The enqueued hashchange (§7.4.6.2) carries only interned
             // `StringId`s (permanent StringPool entries), never a GC object —
             // nothing to trace between enqueue and drain.
@@ -599,8 +621,14 @@ pub(super) fn mark_roots(
     // its own reaction queue) could be collected mid-flight.  The
     // Fetch back-references do not root signals. See (k).
     #[cfg(feature = "engine")]
-    for &promise_id in roots.pending_fetches.values() {
-        mark_object(promise_id, obj_marks, work);
+    for destination in roots.pending_fetches.values() {
+        use super::super::host::fetch::FetchDestination;
+        match destination {
+            FetchDestination::Script(_) => {}
+            FetchDestination::Promise(id) => mark_object(*id, obj_marks, work),
+            #[cfg(feature = "compat-webapi")]
+            FetchDestination::Xhr(_) => {}
+        }
     }
 
     // (j.4) In-flight dispatched events.  Any allocation triggered
@@ -615,4 +643,7 @@ pub(super) fn mark_roots(
 
     // (k) DOM §3.2: both sets are weak. Only a live source can retain
     // a §3.2.1 candidate (gc/keepalive.rs and gc/trace/host.rs).
+
+    // (l) Module records.  `trace_work_list` follows what they lead to.
+    modules.mark_roots(obj_marks, work);
 }

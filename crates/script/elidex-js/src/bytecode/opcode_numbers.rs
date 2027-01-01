@@ -160,6 +160,20 @@ const CORE: &[(&str, u8)] = &[
     ("Wide", 150),
     ("ToNumeric", 151),
     ("HoldException", 152),
+    ("NewPrivateName", 153),
+    ("DefinePrivateField", 154),
+    ("GetPrivateRef", 155),
+    ("IncPrivate", 156),
+    ("DecPrivate", 157),
+    ("SetInstanceBrand", 158),
+    ("AddPrivateBrand", 159),
+    ("CheckPrivateBrand", 160),
+    ("CheckPrivateBrandRef", 161),
+    ("SetPrivateAccessor", 162),
+    ("SetModuleVar", 163),
+    ("InitModuleVar", 164),
+    ("IncModuleVar", 165),
+    ("DecModuleVar", 166),
 ];
 
 #[test]
@@ -179,7 +193,7 @@ fn core_instructions_keep_their_numbers() {
 /// The instructions of LegacySemantics, which follow `CORE` in a build that has
 /// them.
 #[cfg(all(feature = "engine", feature = "compat-webapi"))]
-const LEGACY: &[(&str, u8)] = &[("LegacySetGlobalRef", 153)];
+const LEGACY: &[(&str, u8)] = &[("LegacySetGlobalRef", 167)];
 #[cfg(not(all(feature = "engine", feature = "compat-webapi")))]
 const LEGACY: &[(&str, u8)] = &[];
 

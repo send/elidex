@@ -36,6 +36,8 @@ use elidex_script_session::EventHandlerAttributeConsumer;
 
 /// Typed composer of the mutation consumers.
 pub struct ConsumerDispatcher {
+    document: Entity,
+    insertions: std::sync::Arc<elidex_script_element::Insertions>,
     /// Range live-tracking — Range IDL per WHATWG DOM §5.6 Interface Range; boundary-
     /// point adjustment lives in the mutation algorithms themselves
     /// (DOM §4.2.3 remove, §4.10 CharacterData "replace data",
@@ -103,12 +105,16 @@ impl ConsumerDispatcher {
     /// node_iterator_states_shared) and passes them in.
     #[must_use]
     pub fn new(
+        document: Entity,
+        insertions: std::sync::Arc<elidex_script_element::Insertions>,
         live_range: LiveRangeBridge,
         node_iter: NodeIteratorAdjuster,
         custom_elements: CustomElementReactionConsumer,
         event_handler_attrs: EventHandlerAttributeConsumer,
     ) -> Self {
         Self {
+            document,
+            insertions,
             live_range,
             node_iter,
             base_url: BaseUrlMaintainer,
@@ -164,6 +170,8 @@ impl MutationDispatcher for ConsumerDispatcher {
         self.form_control.handle(event, dom);
         self.event_handler_attrs.handle(event, dom);
         self.canvas.handle(event, dom);
+        elidex_script_element::handle_mutation(event, dom);
+        self.insertions.collect(event, dom, self.document);
         self.custom_elements.handle(event, dom);
     }
 }

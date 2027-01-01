@@ -11,8 +11,21 @@ fn empty_shadow_skips_registry_snapshot_but_walks_children() {
     let root = setup_shadow_with_style(&mut dom, host, "  ");
     let child = dom.create_element_ownerless_fixture("span", Attributes::default());
     dom.append_child(root, child);
-    let sheet = crate::walk::host_stylesheet(&dom, host, &mut 0).unwrap();
-    assert!(sheet.grammar_registry.is_none());
+    let sheet = crate::walk::host_stylesheet(
+        &mut dom,
+        host,
+        &mut 0,
+        &elidex_css::media::MediaEnvironment::default(),
+    )
+    .unwrap();
+    assert!(sheet.is_empty());
+    let owners = crate::sheets::collect_shadow_styles(
+        &mut dom,
+        root,
+        &mut 0,
+        &elidex_css::media::MediaEnvironment::default(),
+    );
+    assert!(owners[0].grammar_registry.is_none());
     resolve_styles(&mut dom, &[], Size::new(800., 600.));
     assert!(dom.world().get::<&ComputedStyle>(child).is_ok());
 }
@@ -44,7 +57,7 @@ fn registered_sheet_preserves_builtin_admission() {
             let css = format!("body {{ {name}: initial }}");
             let registered =
                 elidex_css::parse_stylesheet_with_registry(&css, Origin::Author, registry);
-            assert!(!registered.rules[0].declarations.is_empty(), "{name}");
+            assert!(!registered.rules()[0].declarations.is_empty(), "{name}");
             continue;
         }
         let css = format!(
@@ -52,14 +65,16 @@ fn registered_sheet_preserves_builtin_admission() {
         );
         let bare = parse_stylesheet(&css, Origin::Author);
         let registered = elidex_css::parse_stylesheet_with_registry(&css, Origin::Author, registry);
-        assert!(!bare.rules[0].declarations.is_empty(), "{name}");
+        assert!(!bare.rules()[0].declarations.is_empty(), "{name}");
         assert_eq!(
-            bare.rules[0].declarations, registered.rules[0].declarations,
+            bare.rules()[0].declarations,
+            registered.rules()[0].declarations,
             "{name}"
         );
     }
 }
 
+mod alignment;
 mod background;
 mod cascade;
 mod document_root;
@@ -73,7 +88,9 @@ mod properties;
 mod recursive_slots;
 mod selectors_pseudo;
 mod shadow_compat;
+mod shadow_is_where;
 mod shorthand;
+pub(crate) mod style_path;
 mod substitution;
 
 fn build_simple_dom() -> (EcsDom, Entity, Entity, Entity) {
@@ -145,12 +162,17 @@ fn media_medium_threads_through_resolve() {
         let ss = parse_stylesheet(css, Origin::Author);
         resolve_styles_with_compat(
             &mut dom,
-            &[&ss],
-            &[],
-            &no_hints,
-            Size::new(800.0, 600.0),
-            elidex_css::media::MediaEnvironment::for_viewport(Size::new(800.0, 600.0), medium),
-            None,
+            &StyleInputs {
+                author_stylesheets: &[&ss],
+                extra_ua_sheets: &[],
+                hint_generator: &no_hints,
+                viewport: Size::new(800.0, 600.0),
+                media: elidex_css::media::MediaEnvironment::for_viewport(
+                    Size::new(800.0, 600.0),
+                    medium,
+                ),
+                base: None,
+            },
         );
         get_style(&dom, div)
     };

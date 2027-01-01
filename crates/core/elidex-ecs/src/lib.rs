@@ -8,13 +8,18 @@
 // aliasing itself (only miri does).
 #![forbid(unsafe_code)]
 
+pub mod column;
 mod components;
 pub mod containing_box;
+mod custom_element_name;
 mod dom;
 mod fragment_tree;
 mod images;
 mod script_state;
+mod scroll;
+mod url_environment;
 
+pub use custom_element_name::is_valid_custom_element_name;
 pub use elidex_plugin::NavigableId;
 pub use images::{
     BackgroundChanges, BackgroundOwner, BackgroundSource, ImageAttempt, ImageCompletions, ImageRef,
@@ -47,30 +52,39 @@ pub fn about_srcdoc_url() -> url::Url {
 pub(crate) use components::ShadowHost;
 pub use components::{
     AboutBaseUrl, AnonymousTableMarker, AttributeKey, Attributes, BaseFrozenUrl, ColumnFlowSlice,
-    CommentData, DialogReturnValue, DocTypeData, DocumentBaseUrl, ElementState, IframeData,
-    ImageData, InColumn, InlineFlow, InlineFlowLine, InlineFlowRun, InlineFragment, InlineStyle,
+    CommentData, CreatedBeforeBase, DialogReturnValue, DocTypeData, DocumentBaseUrl,
+    DocumentCspList, ElementState, IframeData, ImageData, InColumn, InlineBoxStart,
+    InlineBoxStarts, InlineFlow, InlineFlowLine, InlineFlowRun, InlineFragment, InlineStyle,
     IsModalDialog, LinkStylesheet, ListItemMarker, LoadingAttribute, Namespace, NodeKind,
     NonAtomicInlineBox, OutputDefaultValue, OutputValueOverride, PseudoElementMarker, ScrollState,
     ShadowRoot, ShadowRootMode, SlotAssignmentMode, SrcdocReferrerSource, TagType, TextContent,
     TopLevelCreationUrl,
 };
+pub use dom::document_loading::{DocumentLoading, ReadyState};
 pub use dom::equality::{
     DOCUMENT_POSITION_CONTAINED_BY, DOCUMENT_POSITION_CONTAINS, DOCUMENT_POSITION_DISCONNECTED,
     DOCUMENT_POSITION_FOLLOWING, DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC,
     DOCUMENT_POSITION_PRECEDING,
 };
 pub use dom::shadow::{ShadowAttachError, ShadowInit, SlotAssignError};
+#[cfg(any(test, feature = "fixtures"))]
+pub use dom::RecordedMutation;
 pub use dom::{
-    layout_output_types, AdoptedContents, AttributeWrite, CloneScope, CreationCause,
-    DespawnCapture, DispatcherTake, EcsDom, FragmentInsertion, FragmentView, LayoutOutput,
-    MutationDispatcher, MutationEvent, NewNodeOwner, Placement, ScreenGeometry, SinceLayout,
-    SlotExpansion, SlotOrigin, StructuralStop, StyleOutput, SummarySlots, SweepCounts,
-    TemplateContentsWalk, WorldBinding, MAX_ANCESTOR_DEPTH, TRANSIENT_ACTIVATION_DURATION,
+    layout_output_types, AdoptedContents, AttributeWrite, CloneScope, ColumnBoxOwners,
+    CreationCause, DespawnCapture, DispatcherTake, EcsDom, ElementNameQuery, FragmentInsertion,
+    FragmentView, InlineBoxPieces, InlinePieces, LayoutOutput, MutationDispatcher, MutationEvent,
+    NewNodeOwner, Placement, ScreenGeometry, SinceLayout, SlotExpansion, SlotOrigin,
+    StructuralStop, StyleOutput, SummarySlots, SweepCounts, TemplateContentsWalk, WorldBinding,
+    MAX_ANCESTOR_DEPTH, TRANSIENT_ACTIVATION_DURATION,
 };
 pub use fragment_tree::{BoxFragment, FragmentContent, FragmentId, FragmentNode, FragmentTree};
 /// The shared bytes of [`ImageData`], not the `Blob` of the File API.
 pub use linebender_resource_handle::Blob;
-pub use script_state::ScriptState;
+pub use script_state::{ParserScripts, ScriptLists, ScriptState};
+pub use scroll::{
+    commit_scroll, reconcile_scroll, scroll_offset, scroll_to, ScrollRevision, WantedScroll,
+};
 
 // Re-export hecs Entity for downstream consumers.
 pub use hecs::Entity;
+pub use url_environment::{DocumentEncoding, EncodingParsedUrl, UrlEnvironment};

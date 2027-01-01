@@ -4,7 +4,7 @@
 //! ToInt32, ToUint32, and the equality/relational/arithmetic operators.
 
 use super::coerce_format::write_number_es;
-use super::value::{JsValue, NativeContext, ObjectId, ObjectKind, PropertyKey, StringId, VmError};
+use super::value::{JsValue, NativeContext, ObjectId, ObjectKind, StringId, VmError};
 use super::VmInner;
 use num_bigint::BigInt as BigIntValue;
 use num_bigint::Sign;
@@ -362,6 +362,26 @@ pub(crate) fn f64_to_uint64_loose(n: f64) -> f64 {
     // Negative: fold into positive via mod-2^64 addition.
     // Large positive (> 2^64): wrap via rem_euclid.
     truncated.rem_euclid(modulus)
+}
+
+/// The value of a `long long` made from the Number `n` (Web IDL §3.2.4.7 and
+/// §3.2.4.9 `ConvertToInt`, without an extended attribute), as a Number.
+#[cfg(feature = "engine")]
+pub(crate) fn f64_to_int64(n: f64) -> f64 {
+    const HALF: f64 = 9_223_372_036_854_775_808.0; // 2^63
+    if !n.is_finite() {
+        return 0.0;
+    }
+    let mut integer = n.trunc();
+    if integer.abs() >= HALF {
+        // Numbers of this size are multiples of 2^11, so nothing is rounded.
+        integer = integer.rem_euclid(2.0 * HALF);
+        if integer >= HALF {
+            integer -= 2.0 * HALF;
+        }
+    }
+    // Positive zero for a zero.
+    integer + 0.0
 }
 
 /// Wraps a number to the unsigned 16-bit range for `ToUint16` (ECMA-262
@@ -848,7 +868,7 @@ pub(crate) fn typeof_str(vm: &VmInner, val: JsValue) -> StringId {
         JsValue::Symbol(_) => vm.well_known.symbol_type,
         JsValue::BigInt(_) => vm.well_known.bigint_type,
         JsValue::Object(id) => {
-            if let Some(obj) = vm.objects[id.0 as usize].as_ref() {
+            if let Some(obj) = vm.live_object(id) {
                 if obj.kind.is_callable() {
                     vm.well_known.function_type
                 } else {
@@ -859,161 +879,4 @@ pub(crate) fn typeof_str(vm: &VmInner, val: JsValue) -> StringId {
             }
         }
     }
-}
-
-// ---------------------------------------------------------------------------
-// Property lookup helper
-// ---------------------------------------------------------------------------
-
-/// Result of a prototype-chain property lookup.
-#[derive(Clone, Copy, Debug)]
-pub(crate) enum PropertyResult {
-    /// A plain data value.
-    Data(JsValue),
-    /// An accessor getter function that the caller must invoke.
-    Getter(ObjectId),
-}
-
-/// A property found on a prototype chain and where it is stored, for the
-/// inline caches.
-#[derive(Clone, Copy, Debug)]
-pub(super) struct FoundProperty {
-    pub(super) result: PropertyResult,
-    pub(super) holder: ObjectId,
-    /// Prototype links from the start of the walk to `holder`.
-    pub(super) hops: usize,
-    /// The position in the named storage of `holder`. `None` for an element or
-    /// the length of an array and for a host value.
-    pub(super) position: Option<usize>,
-}
-
-/// Maximum prototype-chain depth walked by any VM prototype traversal
-/// (property lookup, `instanceof`, iterator-protocol probing, host brand
-/// checks). The canonical VM-wide limit — a hop cap that doubles as the
-/// acyclicity guard, since prototype chains are acyclic in normal operation.
-/// All prototype walks reference this single constant so the bound stays
-/// consistent across the engine.
-///
-/// The walks of a write and of an index read throw
-/// ([`prototype_chain_too_deep`]) when the limit stops them. The others still
-/// answer as at the end of a chain: the slot `#11-vm-prototype-walk-limit`.
-pub(crate) const PROTO_CHAIN_LIMIT: usize = 10_000;
-
-/// The error of a walk that [`PROTO_CHAIN_LIMIT`] stopped while a prototype was
-/// left. The limit and the message are VM-defined; the walks without this error
-/// are the slot `#11-vm-prototype-walk-limit`.
-pub(super) fn prototype_chain_too_deep() -> VmError {
-    VmError::range_error("Prototype chain depth exceeded")
-}
-
-/// Read stored data for initialization, diagnostics and generator prototypes.
-/// Script property reads use GetV, which also sees getters and host names.
-pub(super) fn data_without_getters_or_host(
-    vm: &VmInner,
-    obj_id: ObjectId,
-    key: PropertyKey,
-) -> Option<JsValue> {
-    match locate_property(vm, obj_id, key)?.result {
-        PropertyResult::Data(value) => Some(value),
-        PropertyResult::Getter(_) => None,
-    }
-}
-
-/// Locate a stored property without consulting virtual host names.
-pub(super) fn locate_property(
-    vm: &VmInner,
-    obj_id: ObjectId,
-    key: PropertyKey,
-) -> Option<FoundProperty> {
-    let Ok(found) = super::ops_property::walk_property(vm, obj_id, key, |_, _| {
-        Ok::<_, std::convert::Infallible>(None)
-    });
-    found
-}
-
-/// Result of looking up an inherited property on the prototype chain.
-///
-/// Used by `set_property_val` to implement §10.1.9 OrdinarySet:
-/// - Setter: invoke the setter.
-/// - WritableFalse: reject the set (TypeError in strict, silent in sloppy).
-/// - AccessorNoSetter: reject the set (same as WritableFalse).
-/// - None: no inherited property found; create own property.
-pub(crate) enum InheritedProperty {
-    #[cfg(feature = "engine")]
-    InvalidTypedIndex,
-    Setter(ObjectId),
-    WritableFalse,
-    AccessorNoSetter,
-    None,
-}
-
-fn inherited_descriptor(val: &super::value::PropertyValue, writable: bool) -> InheritedProperty {
-    match val {
-        super::value::PropertyValue::Accessor {
-            setter: Some(s), ..
-        } => InheritedProperty::Setter(*s),
-        super::value::PropertyValue::Accessor { setter: None, .. } => {
-            InheritedProperty::AccessorNoSetter
-        }
-        super::value::PropertyValue::Data(_) if !writable => InheritedProperty::WritableFalse,
-        super::value::PropertyValue::Data(_) => InheritedProperty::None,
-    }
-}
-
-/// Look up an inherited property on an object's prototype chain (§10.1.9).
-///
-/// Skips the object's own properties and walks prototypes only.
-pub(crate) fn find_inherited_property(
-    vm: &mut VmInner,
-    obj_id: ObjectId,
-    key: PropertyKey,
-) -> Result<InheritedProperty, VmError> {
-    // Start from the prototype, not the object itself.
-    let start = vm.objects[obj_id.0 as usize]
-        .as_ref()
-        .and_then(|o| o.prototype);
-    if let PropertyKey::String(sid) = key {
-        if let Some(i) = super::ops::parse_array_index_u16(vm.strings.get(sid)) {
-            return Ok(match super::array_index::lookup(vm, start, i, Some(key))? {
-                super::array_index::Lookup::Found(p) => inherited_descriptor(&p.slot, p.writable),
-                super::array_index::Lookup::Missing => InheritedProperty::None,
-                #[cfg(feature = "engine")]
-                super::array_index::Lookup::InvalidTypedIndex => {
-                    InheritedProperty::InvalidTypedIndex
-                }
-            });
-        }
-    }
-    let mut current = start;
-    for _ in 0..PROTO_CHAIN_LIMIT {
-        let Some(id) = current else { break };
-        #[cfg(feature = "engine")]
-        vm.check_window_write(id)?;
-        #[cfg(feature = "engine")]
-        if vm.invalid_typed_index(id, key) == Some(true) {
-            return Ok(InheritedProperty::InvalidTypedIndex);
-        }
-        if let Some(obj) = vm.objects[id.0 as usize].as_ref() {
-            if key == PropertyKey::String(vm.well_known.length) {
-                if let Some((_, length_writable)) = vm.array_length_descriptor(id) {
-                    return Ok(if length_writable {
-                        InheritedProperty::None
-                    } else {
-                        InheritedProperty::WritableFalse
-                    });
-                }
-            }
-            if let Some((val, attrs)) = obj.storage.get(key, &vm.shapes) {
-                return Ok(inherited_descriptor(val, attrs.writable));
-            }
-            current = obj.prototype;
-        } else {
-            current = None;
-            break;
-        }
-    }
-    if current.is_some() {
-        return Err(prototype_chain_too_deep());
-    }
-    Ok(InheritedProperty::None)
 }

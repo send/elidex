@@ -1610,6 +1610,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "elidex-api-xhr"
+version = "0.1.0"
+dependencies = [
+ "elidex-api-fetch",
+ "elidex-plugin",
+ "encoding_rs",
+ "url",
+]
+
+[[package]]
 name = "elidex-bidi"
 version = "0.1.0"
 dependencies = [
@@ -1653,6 +1663,7 @@ dependencies = [
  "cssparser",
  "elidex-custom-elements",
  "elidex-ecs",
+ "elidex-form-core",
  "elidex-plugin",
  "url",
 ]
@@ -1786,11 +1797,13 @@ name = "elidex-ecs"
 version = "0.1.0"
 dependencies = [
  "elidex-plugin",
+ "encoding_rs",
  "hashbrown 0.17.2",
  "hecs",
  "indexmap",
  "linebender_resource_handle",
  "once_cell",
+ "smallvec",
  "url",
 ]
 
@@ -1876,6 +1889,7 @@ dependencies = [
  "elidex-api-sw",
  "elidex-api-workers",
  "elidex-api-ws",
+ "elidex-api-xhr",
  "elidex-cache-api",
  "elidex-css",
  "elidex-custom-elements",
@@ -1886,6 +1900,7 @@ dependencies = [
  "elidex-indexeddb",
  "elidex-net",
  "elidex-plugin",
+ "elidex-script-element",
  "elidex-script-session",
  "elidex-serialized-value",
  "elidex-stack",
@@ -1914,6 +1929,7 @@ dependencies = [
  "criterion",
  "elidex-css",
  "elidex-ecs",
+ "elidex-form",
  "elidex-layout-block",
  "elidex-layout-flex",
  "elidex-layout-grid",
@@ -1997,6 +2013,7 @@ version = "0.1.0"
 dependencies = [
  "bytes",
  "crossbeam-channel",
+ "elidex-dom-api",
  "elidex-ecs",
  "elidex-html-parser",
  "elidex-net",
@@ -2045,6 +2062,7 @@ dependencies = [
  "crossbeam-channel",
  "cssparser",
  "num-bigint",
+ "percent-encoding",
  "url",
 ]
 
@@ -2081,9 +2099,13 @@ dependencies = [
 name = "elidex-script-element"
 version = "0.1.0"
 dependencies = [
+ "elidex-api-fetch",
  "elidex-ecs",
+ "elidex-net",
  "elidex-plugin",
  "elidex-script-session",
+ "encoding_rs",
+ "url",
 ]
 
 [[package]]
@@ -2153,11 +2175,13 @@ dependencies = [
  "elidex-indexeddb",
  "elidex-js",
  "elidex-layout",
+ "elidex-layout-block",
  "elidex-navigation",
  "elidex-net",
  "elidex-plugin",
  "elidex-render",
  "elidex-sandbox",
+ "elidex-script-element",
  "elidex-script-session",
  "elidex-shaping",
  "elidex-stack",

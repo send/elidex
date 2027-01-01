@@ -33,6 +33,7 @@ mod abort;
 mod basic;
 mod cors;
 mod lifecycle;
+mod scripts;
 mod tasks;
 
 use std::rc::Rc;
@@ -52,7 +53,9 @@ pub(super) fn ok_response(url: &str, body: &'static str) -> NetResponse {
         version: HttpVersion::H1,
         url_list: vec![parsed],
         encoded_size: None,
+        status_message: std::borrow::Cow::Borrowed(&[]),
         is_redirect_tainted: false,
+        checked_cors: None,
     }
 }
 

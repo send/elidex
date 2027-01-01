@@ -70,7 +70,8 @@ fn event_target_prototype_chains_to_object_prototype() {
 fn event_target_stubs_do_not_publish_a_constructor() {
     let mut vm = Vm::new();
     assert_eq!(
-        vm.eval("'EventTarget' in globalThis").unwrap(),
+        vm.eval("'EventTarget' in globalThis || 'Node' in globalThis || 'Element' in globalThis || 'DocumentFragment' in globalThis || 'ShadowRoot' in globalThis")
+            .unwrap(),
         JsValue::Boolean(false)
     );
 }
@@ -116,7 +117,9 @@ fn event_target_keeps_listener_and_intrinsic_across_rebind() {
         held.removeEventListener('x', cb);
         held.dispatchEvent(new Event('x'));
         map.get(key).dispatchEvent(new Event('x'));
-        hits === 11 && held.constructor === document.constructor &&
+        hits === 11 && document.constructor === Node &&
+        held.constructor === Object.getPrototypeOf(document.constructor) &&
+        held.constructor === globalThis.constructor &&
         held.constructor.prototype === Object.getPrototypeOf(held) &&
         new held.constructor() instanceof held.constructor"
         )
@@ -186,6 +189,157 @@ fn callback_cycles_die_but_shared_callback_still_fires() {
     assert_eq!(vm.inner.host_data.as_ref().unwrap().listener_store.len(), 1);
     assert_eq!(
         vm.eval("held.dispatchEvent(new Event('x')); hits").unwrap(),
+        JsValue::Number(1.0)
+    );
+}
+
+/// Every kind of non-node target holds its callbacks, and a callback that
+/// captures its target does not keep the two alive.
+#[cfg(feature = "engine")]
+#[test]
+fn every_non_node_target_holds_its_callbacks_and_no_longer_than_itself() {
+    use super::super::{
+        host::platform_object::generic_interface, shape, value::Object, value::PropertyStorage,
+    };
+    macro_rules! kinds {
+        ($($kind:ident),+ $(,)?) => { vec![$((stringify!($kind), ObjectKind::$kind)),+] };
+    }
+    #[cfg_attr(not(feature = "compat-webapi"), allow(unused_mut))]
+    let mut kinds = kinds![
+        EventTarget,
+        AbortSignal,
+        IdbRequest,
+        IdbTransaction,
+        IdbDatabase,
+        WebSocket,
+        EventSource,
+        FileReader,
+        ServiceWorkerContainer,
+        ServiceWorker,
+        ServiceWorkerRegistration,
+        MediaQueryList,
+        VisualViewport,
+    ];
+    #[cfg(feature = "compat-webapi")]
+    kinds.push(("Xhr", ObjectKind::Ordinary));
+    let listed = include_str!("../object_kind/predicates.rs")
+        .split("fn is_non_node_event_target")
+        .nth(1)
+        .and_then(|rest| rest.split("\n    }").next())
+        .unwrap();
+    let mut listed: Vec<_> = listed
+        .split("Self::")
+        .skip(1)
+        .map(|name| name.split(|c: char| !c.is_alphanumeric()).next().unwrap())
+        .filter(|name| cfg!(feature = "compat-webapi") || *name != "Xhr")
+        .collect();
+    let mut covered: Vec<_> = kinds.iter().map(|(name, _)| *name).collect();
+    listed.sort_unstable();
+    covered.sort_unstable();
+    assert_eq!(covered, listed);
+
+    for (name, kind) in kinds {
+        let mut vm = super::tests_abort::new_vm();
+        #[cfg(feature = "compat-webapi")]
+        let kind = if name == "Xhr" {
+            ObjectKind::Xhr {
+                upload: vm.inner.global_object,
+                response: None,
+            }
+        } else {
+            kind
+        };
+        assert!(kind.is_non_node_event_target(), "{name}");
+        let target = vm.inner.alloc_object(Object {
+            kind,
+            storage: PropertyStorage::shaped(shape::ROOT_SHAPE),
+            prototype: None,
+            extensible: true,
+        });
+        check_lifetime(&mut vm, name, target);
+    }
+    // Generic brands inherit through the interface table. Use fresh objects
+    // so neither the global performance property nor an XHR roots the target.
+    for (name, interface) in [
+        ("Performance", generic_interface!(Performance)),
+        (
+            "XMLHttpRequestUpload",
+            generic_interface!(XMLHttpRequestUpload),
+        ),
+    ] {
+        let mut vm = super::tests_abort::new_vm();
+        let target = vm.inner.alloc_platform_object(interface, None);
+        check_lifetime(&mut vm, name, target);
+    }
+}
+
+#[cfg(feature = "engine")]
+fn check_lifetime(vm: &mut Vm, name: &str, target: super::super::value::ObjectId) {
+    vm.set_global("t", JsValue::Object(target));
+    vm.eval(
+        "globalThis.hits = 0;
+             ((held) => EventTarget.prototype.addEventListener.call(
+                 held, 'x', (e) => { if (e.target === held) hits++; }))(t);",
+    )
+    .unwrap();
+    vm.inner.collect_garbage();
+    assert_eq!(
+        vm.eval("EventTarget.prototype.dispatchEvent.call(t, new Event('x')); hits")
+            .unwrap(),
+        JsValue::Number(1.0),
+        "{name}: the callback lives with its target"
+    );
+
+    vm.eval("t = null;").unwrap();
+    vm.inner.collect_garbage();
+    assert!(vm.inner.objects[target.0 as usize].is_none(), "{name}");
+    assert!(vm.inner.vm_event_listeners.is_empty(), "{name}");
+    let host = vm.inner.host_data.as_ref().unwrap();
+    assert!(host.listener_store.is_empty(), "{name}");
+}
+
+#[cfg(feature = "engine")]
+#[test]
+fn performance_accepts_event_target_operations() {
+    check_performance(&mut super::tests_abort::new_vm());
+    super::tests_worker::with_worker_vm(
+        "test",
+        "https://example.com/w.js",
+        true,
+        check_performance,
+    );
+    super::tests_worker::with_service_worker_vm(check_performance);
+}
+
+#[cfg(feature = "engine")]
+fn check_performance(vm: &mut Vm) {
+    assert_eq!(
+        vm.eval(
+            r"
+            const p = EventTarget.prototype;
+            let hits = 0;
+            function listener(e) { if (e.target === performance) hits++; }
+            p.addEventListener.call(performance, 'x', listener);
+            p.dispatchEvent.call(performance, new Event('x'));
+            p.removeEventListener.call(performance, 'x', listener);
+            p.dispatchEvent.call(performance, new Event('x'));
+            hits
+        "
+        )
+        .unwrap(),
+        JsValue::Number(1.0)
+    );
+}
+
+#[cfg(feature = "engine")]
+#[test]
+fn performance_keeps_its_listener_alive() {
+    let mut vm = super::tests_abort::new_vm();
+    vm.eval("globalThis.hits = 0; EventTarget.prototype.addEventListener.call(performance, 'x', () => hits++);").unwrap();
+    vm.inner.collect_garbage();
+    assert_eq!(
+        vm.eval("EventTarget.prototype.dispatchEvent.call(performance, new Event('x')); hits")
+            .unwrap(),
         JsValue::Number(1.0)
     );
 }

@@ -55,7 +55,7 @@ fn printed_box(properties: &str) -> BoxPaint {
     let authored = || {
         sheets
             .iter()
-            .flat_map(|s| s.page_rules.iter().map(|leaf| &leaf.value))
+            .flat_map(|s| s.parsed.page_rules.iter().map(|leaf| &leaf.value))
             .flat_map(|rule| &rule.boxes)
             .flat_map(|(_, decls)| decls.iter().map(|d| (d.property.clone(), d.value.clone())))
             .collect::<Vec<_>>()
@@ -162,7 +162,7 @@ fn first_page_area_drives_document_units_while_print_media_keeps_the_device_shee
     ] {
         let overrides = elidex_css::parse_stylesheet(extra, elidex_css::Origin::Author);
         let mut sheets = result.print_sheets();
-        sheets.push(overrides);
+        sheets.push(overrides.into());
         let (_, pages) = build_paged_pipeline(
             &mut result.dom,
             &sheets,
@@ -195,7 +195,7 @@ fn first_page_area_drives_document_units_while_print_media_keeps_the_device_shee
         }
         let decls = &sheets
             .iter()
-            .flat_map(|s| s.page_rules.iter().map(|leaf| &leaf.value))
+            .flat_map(|s| s.parsed.page_rules.iter().map(|leaf| &leaf.value))
             .find(|r| !r.boxes.is_empty())
             .unwrap()
             .boxes[0]
@@ -225,10 +225,13 @@ fn descendant_viewport_units_follow_each_new_first_page() {
     };
     for (width, font) in [(200, 18.), (300, 28.)] {
         let mut sheets = result.print_sheets();
-        sheets.push(elidex_css::parse_stylesheet(
-            &format!("@page {{size:600px}} @page :first {{size:{width}px; margin:0 10px}}"),
-            elidex_css::Origin::Author,
-        ));
+        sheets.push(
+            elidex_css::parse_stylesheet(
+                &format!("@page {{size:600px}} @page :first {{size:{width}px; margin:0 10px}}"),
+                elidex_css::Origin::Author,
+            )
+            .into(),
+        );
         let (_, pages) = build_paged_pipeline(
             &mut result.dom,
             &sheets,
@@ -241,5 +244,33 @@ fn descendant_viewport_units_follow_each_new_first_page() {
         let published = result.dom.world().get::<&ComputedStyle>(main).unwrap();
         assert_eq!(published.color, CssColor::RED);
         assert_eq!(published.font_size, font);
+    }
+}
+
+#[test]
+fn owner_paper_query_suppresses_only_the_page_size() {
+    use elidex_plugin::Size;
+    let mut result = build_pipeline_interactive(
+        r#"<style>@page { size: 500px; margin: 20px }</style>
+           <style media="(width: 700px)">@page { size: 300px; margin: 0 }</style>
+           <main>printed</main>"#,
+        "",
+    );
+    let sheets = result.print_sheets();
+    for (width, margin) in [(700., 0.), (701., 20.)] {
+        let device = PageGeometry {
+            sheet: Size::new(width, 900.),
+            margins: EdgeSizes::uniform(10.),
+        };
+        let (_, pages) = build_paged_pipeline(
+            &mut result.dom,
+            &sheets,
+            &result.font_db,
+            device,
+            result.engine_mode,
+        );
+        let first = pages.select(1, false);
+        assert_eq!(first.geometry.sheet.width, 500.);
+        assert_eq!(first.geometry.margins.left, margin);
     }
 }

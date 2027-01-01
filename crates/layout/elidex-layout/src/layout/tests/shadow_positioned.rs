@@ -105,8 +105,9 @@ fn generated(dom: &mut EcsDom, owner: Entity, before: bool) -> Entity {
     } else {
         PseudoElementMarker::After
     };
+    dom.mark_pseudo_element(node, owner, marker);
     dom.world_mut()
-        .insert(node, (marker, style(Position::Absolute)))
+        .insert_one(node, style(Position::Absolute))
         .unwrap();
     if let Some(first) = dom.get_first_child(owner).filter(|_| before) {
         assert!(dom.insert_before(owner, node, first));
@@ -188,7 +189,7 @@ fn a_slotted_inner_host_reaches_the_outer_shadow_containing_block() {
     let absolute = add(&mut dom, nested, "div", style(Position::Absolute));
     dom.prepare_slot_projections();
     assert_eq!(
-        elidex_ecs::containing_box::containing_box_of(&dom, absolute),
+        elidex_layout_block::helpers::BoxTree::containing_box_of(&dom, absolute),
         Some(owner)
     );
     layout(&mut dom);
@@ -227,7 +228,7 @@ fn positioned_edges_round_trip_through_the_containing_box_walk() {
         assert_eq!(children, expected);
         for child in children {
             // None of these ancestors is transformed, so the first step is visible.
-            let mut ancestors = elidex_ecs::containing_box::nodes_inside_containing_box(
+            let mut ancestors = elidex_layout_block::helpers::BoxTree::nodes_inside_containing_box(
                 &dom,
                 child,
                 Position::Fixed,

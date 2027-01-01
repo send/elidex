@@ -13,8 +13,6 @@ mod wait;
 #[cfg(test)]
 mod wheel;
 
-use std::time::Instant;
-
 use elidex_plugin::{CssColor, Point, Vector};
 use elidex_render::{DisplayItem, DisplayList};
 
@@ -23,17 +21,17 @@ use super::test_support::{
     iframe_entity, in_process_entry, run_oop_and_collect_posts, synth_loaded, take_updates,
     Browser,
 };
-use super::{event_handlers, iframe, ContentState, FRAME_INTERVAL};
+use super::{event_handlers, iframe, ContentState};
 use crate::ipc::BrowserToContent;
 
 /// An `<input>` with a font that the test machines have, so that its value paints glyphs.
 const FONT: &str = "<style>* { font-family: Arial, Liberation Sans, DejaVu Sans, Noto Sans }
     </style>";
 
-/// One turn, with a frame interval gone since the last frame.
+/// One turn, with a frame interval gone since the last opportunity.
 fn turn(state: &mut ContentState) {
-    let mut last = Instant::now().checked_sub(FRAME_INTERVAL).unwrap();
-    assert!(super::event_loop::pump_turn(state, &mut last).is_continue());
+    state.frame_clock.last_opportunity = None;
+    assert!(super::event_loop::pump_turn(state).is_continue());
 }
 
 /// Run turns until the loads have ended, then forget the messages and counts.
@@ -126,9 +124,8 @@ fn frame(state: &mut ContentState) -> &mut crate::PipelineResult {
 }
 
 fn turns(state: &mut ContentState) {
-    let mut last = std::time::Instant::now();
     for _ in 0..3 {
-        assert!(super::event_loop::pump_turn(state, &mut last).is_continue());
+        assert!(super::event_loop::pump_turn(state).is_continue());
     }
 }
 
@@ -186,6 +183,7 @@ fn an_intersection_in_a_frame_with_its_own_thread_calls_the_observer_of_the_fram
             credentialless: false,
             referrer: None,
             about_base_url: None,
+            csp_list: None,
             top_level_creation_url: None,
             srcdoc_referrer_source: None,
         },

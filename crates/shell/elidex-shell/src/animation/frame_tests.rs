@@ -169,191 +169,6 @@ mod matrix_endpoint_tests;
 mod primitive_pairing_tests;
 
 #[test]
-fn integer_transport_adjacent_transitions() {
-    let mut p = build_pipeline_interactive("<div></div>", "div {order:16777216;z-index:16777216;transition:all 1s linear} .to {order:16777217;z-index:16777217}");
-    let origin = clock(&mut p);
-    let x = p.dom.query_by_tag("div")[0];
-    p.dom.set_attribute(x, "class", "to");
-    re_render(&mut p);
-    assert_eq!(
-        p.dom
-            .world()
-            .get::<&ActiveAnimations>(x)
-            .unwrap()
-            .active_transitions()
-            .len(),
-        2
-    );
-    p.advance_animation_frame(origin + Duration::from_millis(500));
-    apply_active_animations(&mut p);
-    let style = p.dom.world().get::<&ComputedStyle>(x).unwrap();
-    assert_eq!((style.order, style.z_index), (16_777_217, Some(16_777_217)));
-}
-
-#[test]
-fn integer_transport_auto_transition_eligibility() {
-    use elidex_css_anim::engine::TransitionEventKind::Cancel;
-    for (before, after, expected) in [("auto", "7", Some(7)), ("7", "auto", None)] {
-        let mut p = build_pipeline_interactive(
-            "<div></div>",
-            &format!(
-                "div {{z-index:{before};transition:z-index 1s linear}} .to {{z-index:{after}}}"
-            ),
-        );
-        let origin = clock(&mut p);
-        let x = p.dom.query_by_tag("div")[0];
-        p.dom.set_attribute(x, "class", "to");
-        re_render(&mut p);
-        assert_eq!(
-            p.dom.world().get::<&ComputedStyle>(x).unwrap().z_index,
-            expected
-        );
-        assert!(p
-            .dom
-            .world()
-            .get::<&ActiveAnimations>(x)
-            .map_or(true, |a| a.active_transitions().is_empty()));
-        p.advance_animation_frame(origin + Duration::from_millis(1));
-        assert!(frames(&p).is_empty());
-    }
-    let mut p = build_pipeline_interactive(
-        "<div></div>",
-        "div {z-index:0;transition:z-index 1s linear} .run {z-index:8} .stop {z-index:auto}",
-    );
-    let origin = clock(&mut p);
-    let x = p.dom.query_by_tag("div")[0];
-    p.dom.set_attribute(x, "class", "run");
-    re_render(&mut p);
-    p.advance_animation_frame(origin + Duration::from_millis(250));
-    p.dom.set_attribute(x, "class", "stop");
-    re_render(&mut p);
-    assert_eq!(
-        p.dom.world().get::<&ComputedStyle>(x).unwrap().z_index,
-        None
-    );
-    p.advance_animation_frame(origin + Duration::from_millis(251));
-    assert!(
-        matches!(frames(&p).as_slice(), [(_, AnimationEvent::Transition(e))] if e.kind == Cancel)
-    );
-}
-
-#[test]
-fn read_barrier_detached_child_keeps_its_transition_baseline() {
-    for read in [false, true] {
-        let mut p = build_pipeline_interactive(
-            "<div id='parentBox'><p id='target'></p></div>",
-            "div{width:200px} p{opacity:0;transition:opacity 1s linear} .end{opacity:1}",
-        );
-        let origin = clock(&mut p);
-        let target = p.dom.query_by_tag("p")[0];
-        let getter = if read {
-            "if(getComputedStyle(par).width!=='200px')throw Error('parent width');"
-        } else {
-            ""
-        };
-        eval(&mut p,&format!("var par=document.getElementById('parentBox'),kid=document.getElementById('target');par.removeChild(kid);{getter}par.appendChild(kid);kid.setAttribute('class','end')"));
-        re_render(&mut p);
-        p.advance_animation_frame(origin + Duration::from_millis(500));
-        apply_active_animations(&mut p);
-        assert!(
-            opacity_matches(
-                p.dom.world().get::<&ComputedStyle>(target).unwrap().opacity,
-                0.5
-            ),
-            "read={read}"
-        );
-    }
-}
-
-#[test]
-fn read_barrier_transient_hidden_style_does_not_retire_animation() {
-    for read in [false, true] {
-        let mut p=build_pipeline_interactive("<div id='target'></div>","@keyframes fade {from{opacity:0}to{opacity:1}} div{width:100px;height:40px;animation:fade 10s linear}");
-        let origin = clock(&mut p);
-        let target = p.dom.query_by_tag("div")[0];
-        let id = p
-            .dom
-            .world()
-            .get::<&ActiveAnimations>(target)
-            .unwrap()
-            .active_animations()[0]
-            .id;
-        let getter = if read {
-            "seen=getComputedStyle(t).width;"
-        } else {
-            "seen='100px';"
-        };
-        eval(&mut p,&format!("var t=document.getElementById('target'),seen='';new ResizeObserver(()=>{{t.style.display='none';{getter}t.style.display='block';document.body.setAttribute('seen',seen)}}).observe(t)"));
-        p.deliver_layout_observations();
-        eval(&mut p, "var seen=document.body.getAttribute('seen');if(seen!=='100px') throw Error('observer '+seen)");
-        p.advance_animation_frame(origin + Duration::from_millis(500));
-        re_render(&mut p);
-        let effects = p.dom.world().get::<&ActiveAnimations>(target).unwrap();
-        assert_eq!(effects.active_animations()[0].id, id, "read={read}");
-    }
-}
-
-#[test]
-fn layout_reads_leave_transition_start_and_baseline_to_the_frame() {
-    for reads in 0..=2 {
-        let mut p = build_pipeline_interactive(
-            "<div id='t'></div>",
-            "div {width:100px;opacity:0;transition:opacity 1s linear} .mid {width:125px;opacity:.75} .show {width:150px;opacity:1}",
-        );
-        let origin = clock(&mut p);
-        let target = p.dom.query_by_tag("div")[0];
-        eval(
-            &mut p,
-            &format!(
-                r"
-            var t=document.getElementById('t');
-            if ({reads} === 2 && getComputedStyle(t).width !== '100px') throw Error('initial width');
-            t.setAttribute('class','mid');
-            if ({reads} === 2 && getComputedStyle(t).width !== '125px') throw Error('mid width');
-            t.setAttribute('class','show');
-            if ({reads} > 0 && getComputedStyle(t).getPropertyValue('width') !== '150px') throw Error('final width');
-        "
-            ),
-        );
-        assert!(!p
-            .dom
-            .world()
-            .get::<&ActiveAnimations>(target)
-            .is_ok_and(|effects| !effects.active_transitions().is_empty()));
-        re_render(&mut p);
-        assert!(p.dom.world().get::<&BeforeChange>(target).is_err());
-        let opacity =
-            |p: &PipelineResult| p.dom.world().get::<&ComputedStyle>(target).unwrap().opacity;
-        assert!(opacity_matches(opacity(&p), 0.), "{reads} reads");
-        p.advance_animation_frame(origin + Duration::from_millis(500));
-        apply_active_animations(&mut p);
-        assert!(opacity_matches(opacity(&p), 0.5), "{reads} reads");
-    }
-}
-
-#[test]
-fn element_transition_samples_all_four_cubic_arguments() {
-    let mut p = build_pipeline_interactive(
-        "<div id='t'></div>",
-        "div {opacity:0;transition:opacity 1s cubic-bezier(.25,0,.75,0)} .show {opacity:1}",
-    );
-    let origin = clock(&mut p);
-    eval(
-        &mut p,
-        "document.getElementById('t').setAttribute('class','show')",
-    );
-    re_render(&mut p);
-    p.advance_animation_frame(origin + Duration::from_millis(500));
-    apply_active_animations(&mut p);
-    let target = p.dom.query_by_tag("div")[0];
-    let actual = p.dom.world().get::<&ComputedStyle>(target).unwrap().opacity;
-    assert!(
-        opacity_matches(actual, 0.125),
-        "midpoint opacity {actual}, expected 0.125"
-    );
-}
-
-#[test]
 fn frame_time_is_relative_to_the_existing_global_clock() {
     let mut p = build_pipeline_interactive("<body></body>", "");
     let before = p.runtime.eval_f64("performance.now()");
@@ -380,13 +195,19 @@ fn idle_time_midpoint_publication_and_reentry_share_the_document_clock() {
         "",
     );
     let origin = clock(&mut p);
-    assert!(!p.advance_animation_frame(origin + Duration::from_secs(3)));
+    assert_eq!(
+        p.advance_animation_frame(origin + Duration::from_secs(3)),
+        Some(false)
+    );
     eval(&mut p, "var t=document.getElementById('t'); t.setAttribute('class','run'); t.setAttribute('trace',''); t.addEventListener('animationstart',()=>{t.setAttribute('trace',t.getAttribute('trace')+'s')}); t.addEventListener('animationiteration',()=>{t.setAttribute('trace',t.getAttribute('trace')+'i')}); t.addEventListener('animationend',()=>{t.setAttribute('trace',t.getAttribute('trace')+'e')});");
     re_render(&mut p);
     let target = p.dom.query_by_tag("div")[0];
     let frame = origin + Duration::from_millis(4500);
-    assert!(p.advance_animation_frame(origin + Duration::from_millis(3500)));
-    assert!(p.advance_animation_frame(frame));
+    assert_eq!(
+        p.advance_animation_frame(origin + Duration::from_millis(3500)),
+        Some(true)
+    );
+    assert_eq!(p.advance_animation_frame(frame), Some(true));
     eval(&mut p, "var t=document.getElementById('t'); var trace=t.getAttribute('trace'); if(trace!=='si') throw Error(trace); new MutationObserver(records=>{document.body.setAttribute('operations',records.map(r=>r.attributeName).join(','))}).observe(t,{attributes:true,attributeFilter:['data-first','title']}); t.setAttribute('data-first','1'); t.setAttribute('title','sample'); if(t.getAttribute('title')!=='sample') throw Error('not synchronous');");
     assert_eq!(p.dom.get_attribute(target, "title"), Some("sample".into()));
     re_render(&mut p);
@@ -412,8 +233,11 @@ fn idle_time_midpoint_publication_and_reentry_share_the_document_clock() {
         p.dom.world().get::<&ComputedStyle>(target).unwrap().opacity,
         0.5
     );
-    assert!(!p.advance_animation_frame(frame));
-    assert!(p.advance_animation_frame(origin + Duration::from_secs(5)));
+    assert_eq!(p.advance_animation_frame(frame), None);
+    assert_eq!(
+        p.advance_animation_frame(origin + Duration::from_secs(5)),
+        Some(true)
+    );
     eval(&mut p, "var t=document.getElementById('t'); var trace=t.getAttribute('trace'); if(trace!=='sie') throw Error(trace);");
 }
 
@@ -452,7 +276,10 @@ fn direct_and_subtree_destruction_deliver_original_generation_once() {
         assert!(p.dom.append_child(body, replacement));
         p.dom.set_attribute(replacement, "id", "replacement");
         eval(&mut p, "var r=document.getElementById('replacement'); for(const kind of ['transitioncancel','animationcancel']) r.addEventListener(kind,()=>r.setAttribute('delivered','yes'));");
-        assert!(p.advance_animation_frame(origin + Duration::from_secs(1)));
+        assert_eq!(
+            p.advance_animation_frame(origin + Duration::from_secs(1)),
+            Some(true)
+        );
         let events = frames(&p);
         assert_eq!(events.len(), 2);
         assert!(
@@ -621,7 +448,10 @@ fn selected_document_ticks_and_publishes_only_its_own_targets() {
     capture_before_change(&mut p.dom, first);
     let before = take_before_change(&mut p.dom, first);
     sync_css_animations(&mut p, &before);
-    assert!(p.advance_animation_frame(origin + Duration::from_millis(500)));
+    assert_eq!(
+        p.advance_animation_frame(origin + Duration::from_millis(500)),
+        Some(true)
+    );
     assert!(p
         .dom
         .world()
@@ -731,7 +561,10 @@ fn rejection_at_the_frame_checkpoint_is_reported_by_the_next_task_run() {
     let origin = clock(&mut p);
     eval(&mut p, "var m=document.querySelector('main'); globalThis.setup=()=>{Promise.reject(1);queueMicrotask(()=>m.setAttribute('checkpoint','1'))}; window.addEventListener('unhandledrejection',e=>{e.preventDefault();m.setAttribute('reported','1')});");
     p.after_animation_production(call_setup_function);
-    assert!(!p.advance_animation_frame(origin + Duration::from_millis(16)));
+    assert_eq!(
+        p.advance_animation_frame(origin + Duration::from_millis(16)),
+        Some(false)
+    );
     let m = p.dom.query_by_tag("main")[0];
     assert_eq!(p.dom.get_attribute(m, "checkpoint"), Some("1".into()));
     assert_eq!(p.dom.get_attribute(m, "reported"), None, "a later task");
@@ -767,7 +600,7 @@ fn checkpoint_production_joins_snapshot_and_listener_production_waits_for_next_f
     p.dom.set_before_despawn(capture);
     p.after_animation_production(call_setup_function);
     let end = origin + Duration::from_secs(1);
-    assert!(p.advance_animation_frame(end));
+    assert_eq!(p.advance_animation_frame(end), Some(true));
     let first = frames(&p);
     assert_eq!(
         first.len(),
@@ -776,8 +609,11 @@ fn checkpoint_production_joins_snapshot_and_listener_production_waits_for_next_f
     );
     let t = p.dom.query_by_tag("main")[0];
     assert_eq!(p.dom.get_attribute(t, "ended"), Some("1".into()));
-    assert!(!p.advance_animation_frame(end));
-    assert!(p.advance_animation_frame(end + Duration::from_millis(10)));
+    assert_eq!(p.advance_animation_frame(end), None);
+    assert_eq!(
+        p.advance_animation_frame(end + Duration::from_millis(10)),
+        Some(true)
+    );
     let next = frames(&p);
     assert_eq!(
         next.len(),
@@ -1057,7 +893,10 @@ fn document_initialization_preserves_a_running_clock_and_clear_is_scoped() {
         .is_err());
     assert_eq!(identity(&pipeline), original);
     pipeline.document = first;
-    assert!(pipeline.advance_animation_frame(origin + Duration::from_secs(4)));
+    assert_eq!(
+        pipeline.advance_animation_frame(origin + Duration::from_secs(4)),
+        Some(true)
+    );
     assert_eq!(
         pipeline
             .dom
@@ -1076,59 +915,29 @@ mod previous_frame_tests;
 #[path = "event_matrix_tests.rs"]
 mod event_matrix_tests;
 
-#[test]
-fn completed_transition_stays_complete_across_publication() {
-    let mut p = build_pipeline_interactive(
-        "<div></div>",
-        "div {opacity:1;transition:opacity 1s linear} .fade {opacity:0}",
-    );
-    let origin = clock(&mut p);
-    let target = p.dom.query_by_tag("div")[0];
-    p.dom.set_attribute(target, "class", "fade");
-    re_render(&mut p);
-    p.advance_animation_frame(origin + Duration::from_millis(500));
-    re_render(&mut p);
-    assert_eq!(
-        p.dom.world().get::<&ComputedStyle>(target).unwrap().opacity,
-        0.5
-    );
-    p.advance_animation_frame(origin + Duration::from_secs(1));
-    re_render(&mut p);
-    assert!(
-        !p.has_running_animations(),
-        "the completion publication started a fresh transition"
-    );
-    assert_eq!(
-        p.dom.world().get::<&ComputedStyle>(target).unwrap().opacity,
-        0.0
-    );
-    assert!(!p.advance_animation_frame(origin + Duration::from_secs(2)));
-    p.dom.remove_attribute(target, "class");
-    re_render(&mut p);
-    assert!(p.has_running_animations());
-}
+mod transitions;
 
 #[test]
-fn new_endpoint_at_current_sample_cancels_transition() {
+fn animation_start_runs_the_job_and_leaves_the_message_for_a_task() {
     let mut p = build_pipeline_interactive(
         "<div></div>",
-        "div {opacity:1;transition:opacity 1s linear} .fade {opacity:0} .half {opacity:0.5}",
+        "@keyframes a {to {color:red}} div {animation-name:a;animation-duration:1s}",
     );
     let origin = clock(&mut p);
-    let target = p.dom.query_by_tag("div")[0];
-    p.dom.set_attribute(target, "class", "fade");
-    re_render(&mut p);
+    eval(
+        &mut p,
+        "const note = s => document.body.setAttribute('order',
+        (document.body.getAttribute('order') || '') + s);
+        window.addEventListener('message', () => note('M'));
+        document.body.addEventListener('animationstart', () => {
+            window.postMessage(1, '*');
+            Promise.resolve().then(() => note('P'));
+        });",
+    );
     p.advance_animation_frame(origin + Duration::from_millis(500));
-    re_render(&mut p);
-    p.dom.set_attribute(target, "class", "half");
-    re_render(&mut p);
-    assert!(
-        !p.has_running_animations(),
-        "the old transition still runs toward zero"
-    );
-    p.advance_animation_frame(origin + Duration::from_secs(1));
-    assert!(
-        matches!(&frames(&p)[..], [(_, AnimationEvent::Transition(event))]
-        if event.kind == elidex_css_anim::engine::TransitionEventKind::Cancel && event.elapsed_time == 0.5)
-    );
+    let order =
+        |p: &PipelineResult| crate::content::test_support::probe_body_attr(p, "order").unwrap();
+    assert_eq!(order(&p), "P");
+    assert!(p.run_queued_tasks());
+    assert_eq!(order(&p), "PM");
 }

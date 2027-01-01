@@ -35,7 +35,9 @@ fn answer(at: &str, body: &str) -> (url::Url, Result<elidex_net::Response, Strin
         version: elidex_net::HttpVersion::H1,
         url_list: vec![at.clone()],
         encoded_size: None,
+        status_message: std::borrow::Cow::Borrowed(&[]),
         is_redirect_tainted: false,
+        checked_cors: None,
     };
     (at, Ok(response))
 }
@@ -53,12 +55,15 @@ fn frame(state: &mut ContentState) -> &mut PipelineResult {
 }
 
 /// Runs turns of the loop until `done`.
-fn pump_until(state: &mut ContentState, what: &str, done: impl Fn(&ContentState) -> bool) {
+pub(super) fn pump_until(
+    state: &mut ContentState,
+    what: &str,
+    done: impl Fn(&ContentState) -> bool,
+) {
     let deadline = Instant::now() + LIMIT;
-    let mut last_frame = Instant::now();
     while !done(state) {
         assert!(Instant::now() < deadline, "{what}");
-        assert!(pump_turn(state, &mut last_frame).is_continue());
+        assert!(pump_turn(state).is_continue());
     }
 }
 
@@ -111,7 +116,7 @@ fn assert_delivered(work: &str, says: &str, at: Option<&str>, own_thread: bool) 
     let mut expected = ["timer".to_owned(), says.to_owned()];
     expected.sort();
     assert_eq!(seen(&state), expected);
-    state.iframes.destroy_all();
+    state.iframes.destroy_all(&mut state.pipeline.dom);
 }
 
 const FETCH: &str =
@@ -196,7 +201,7 @@ fn a_frame_that_the_turn_of_the_parent_removes_runs_no_script() {
                     std::thread::sleep(Duration::from_millis(1));
                 }
 
-                assert!(pump_turn(&mut state, &mut Instant::now()).is_continue());
+                assert!(pump_turn(&mut state).is_continue());
 
                 let case = format!("{by} / {waiting} / {removes}");
                 assert_eq!(state.iframes.get(element).is_none(), removes, "{case}");
@@ -219,7 +224,7 @@ const IDLE: &str = "<body><textarea></textarea>
 fn count_one_turn(state: &mut ContentState) -> (usize, usize) {
     SNAPSHOTS.with(|n| n.set(0));
     TURN_BRACKETS.with(|n| n.set(0));
-    assert!(pump_turn(state, &mut Instant::now()).is_continue());
+    assert!(pump_turn(state).is_continue());
     (
         SNAPSHOTS.with(std::cell::Cell::get),
         TURN_BRACKETS.with(std::cell::Cell::get),
@@ -235,7 +240,7 @@ fn idle_page() -> (
     let (mut state, browser) =
         build_test_content_state_with_network(IDLE, base(), &network(Vec::new()));
     for _ in 0..3 {
-        assert!(pump_turn(&mut state, &mut Instant::now()).is_continue());
+        assert!(pump_turn(&mut state).is_continue());
     }
     (state, browser)
 }
@@ -296,7 +301,7 @@ fn what_an_event_queues_runs_on_an_idle_page() {
                 pipeline.dispatch_event(&mut start);
             }
             for _ in 0..2 {
-                assert!(pump_turn(&mut state, &mut Instant::now()).is_continue());
+                assert!(pump_turn(&mut state).is_continue());
             }
             let pipeline = if in_frame {
                 frame(&mut state)
@@ -321,15 +326,26 @@ const ADD_TEXT: &str = "document.body.appendChild(document.createTextNode('paint
 /// painted.
 const FIELD: &str = "<body><input id=x \
     style='font-family:Arial,Liberation Sans,DejaVu Sans,Noto Sans'></body>";
+/// Controls whose state an arrival changes. The check box `d` differs from its default.
+const CONTROLS: &str = "<body><form id=f><input type=checkbox id=c>\
+    <input type=checkbox id=d checked></form>\
+    <select id=s style='font-family:Arial,Liberation Sans,DejaVu Sans,Noto Sans'>\
+    <option>One</option><option>Two</option></select>\
+    <script>document.getElementById('d').checked = false</script></body>";
 
 /// Runs `effect` in the callback `by` of the top document or of its frame, and says
 /// whether the display list of that document has changed by the end of the loop turn
 /// that runs it.
 fn is_painted(by: &str, effect: &str, in_frame: bool) -> bool {
+    is_painted_on(FIELD, by, effect, in_frame)
+}
+
+/// [`is_painted`] on another document than [`FIELD`].
+fn is_painted_on(html: &str, by: &str, effect: &str, in_frame: bool) -> bool {
     let page = if in_frame {
-        format!("<body><iframe srcdoc=\"{FIELD}\"></iframe></body>")
+        format!("<body><iframe srcdoc=\"{html}\"></iframe></body>")
     } else {
-        FIELD.to_owned()
+        html.to_owned()
     };
     let (mut state, _browser) =
         build_test_content_state_with_network(&page, base(), &network(Vec::new()));
@@ -345,7 +361,7 @@ fn is_painted(by: &str, effect: &str, in_frame: bool) -> bool {
         )
     };
     for _ in 0..3 {
-        assert!(pump_turn(&mut state, &mut Instant::now()).is_continue());
+        assert!(pump_turn(&mut state).is_continue());
     }
     let pipeline = if in_frame {
         frame(&mut state)
@@ -363,13 +379,13 @@ fn is_painted(by: &str, effect: &str, in_frame: bool) -> bool {
     let deadline = Instant::now() + LIMIT;
     let after = loop {
         assert!(Instant::now() < deadline, "the callback runs");
-        assert!(pump_turn(&mut state, &mut Instant::now()).is_continue());
+        assert!(pump_turn(&mut state).is_continue());
         let (now, ran) = document(&mut state);
         if ran == 1.0 {
             break now;
         }
     };
-    state.iframes.destroy_all();
+    state.iframes.destroy_all(&mut state.pipeline.dom);
     before != after
 }
 
@@ -384,6 +400,22 @@ fn what_an_arrival_changes_in_a_frame_is_painted() {
         }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[test]
+fn a_control_state_that_an_answer_sets_is_painted() {
+    for (effect, painted) in [
+        ("document.getElementById('c').checked = true;", true),
+        ("document.getElementById('f').reset();", true),
+        ("document.getElementById('s').selectedIndex = 1;", true),
+        ("document.getElementById('s').selectedIndex = 0;", false),
+        ("", false),
+    ] {
+        for in_frame in [false, true] {
+            let got = is_painted_on(CONTROLS, ON_ANSWER, effect, in_frame);
+            assert_eq!(got, painted, "{effect} in a frame: {in_frame}");
+        }
+    }
 }
 
 #[test]
@@ -430,7 +462,7 @@ fn wait_for_arrival(state: &mut ContentState, in_frame: bool) {
 }
 
 fn one_turn(state: &mut ContentState) {
-    assert!(pump_turn(state, &mut Instant::now()).is_continue());
+    assert!(pump_turn(state).is_continue());
 }
 
 /// A message that the frame sends to its parent arrives before the next generation of
@@ -519,10 +551,7 @@ fn a_message_that_a_delivered_callback_posts_runs_in_the_next_turn_and_is_painte
             wait_for_arrival(&mut state, in_frame);
             let painted =
                 |state: &mut ContentState| format!("{:?}", document(state, in_frame).display_list);
-            let wait = |state: &mut ContentState| {
-                let now = Instant::now();
-                idle_wait_timeout(state, now, now)
-            };
+            let wait = |state: &mut ContentState| idle_wait_timeout(state, Instant::now());
             let before = painted(&mut state);
 
             one_turn(&mut state);
@@ -621,7 +650,7 @@ fn defined_turn(by: &str, succeeds: bool) {
         &network(vec![answer("https://example.com/data", "x")]),
     );
     for _ in 0..3 {
-        assert!(pump_turn(&mut state, &mut Instant::now()).is_continue());
+        assert!(pump_turn(&mut state).is_continue());
     }
     let x = state.pipeline.dom.query_by_tag("x-box")[0];
     let version = |p: &PipelineResult| p.dom.inclusive_descendants_version(p.document);
@@ -639,7 +668,7 @@ fn defined_turn(by: &str, succeeds: bool) {
     let deadline = Instant::now() + LIMIT;
     while state.pipeline.runtime.eval_f64("ran") == 0.0 {
         assert!(Instant::now() < deadline, "{by}");
-        assert!(pump_turn(&mut state, &mut Instant::now()).is_continue());
+        assert!(pump_turn(&mut state).is_continue());
     }
     let expected = if succeeds {
         CEState::Custom

@@ -290,21 +290,23 @@ fn generated_before_and_after_are_never_authored_text() {
             let node = dom.create_text_ownerless_fixture(value);
             assert!(dom.append_child(root, node));
             if value != "authored" {
+                dom.mark_pseudo_element(
+                    node,
+                    root,
+                    if value == "before" {
+                        elidex_ecs::PseudoElementMarker::Before
+                    } else {
+                        elidex_ecs::PseudoElementMarker::After
+                    },
+                );
                 dom.world_mut()
-                    .insert(
+                    .insert_one(
                         node,
-                        (
-                            if value == "before" {
-                                elidex_ecs::PseudoElementMarker::Before
-                            } else {
-                                elidex_ecs::PseudoElementMarker::After
-                            },
-                            ComputedStyle {
-                                display,
-                                position,
-                                ..Default::default()
-                            },
-                        ),
+                        ComputedStyle {
+                            display,
+                            position,
+                            ..Default::default()
+                        },
                     )
                     .unwrap();
             }
@@ -428,4 +430,33 @@ fn a_partial_inline_collection_is_not_cached() {
     );
     assert!(dom.world().get::<&super::InlineText>(root).is_ok());
     assert_eq!(dom.published_screen_generation(), generation);
+}
+
+#[test]
+fn a_depth_stop_in_contents_before_inline_runs_prevents_caching() {
+    // The count limit is intentionally reached before stack space runs out.
+    std::thread::Builder::new()
+        .stack_size(16 * 1024 * 1024)
+        .spawn(|| {
+            let (mut dom, root) = fixture();
+            let child = element(&mut dom, root, "span", Display::Inline);
+            text(&mut dom, child, "visible");
+            let mut parent = root;
+            for _ in 0..crate::MAX_LAYOUT_DEPTH {
+                parent = element(&mut dom, parent, "i", Display::Contents);
+            }
+            text(&mut dom, parent, "omitted");
+            dom.screen_layout_pass(|_| ());
+            let stops = elidex_layout_block::limit::Stops::now();
+            assert_eq!(
+                rendered_text_items(&mut dom, child).unwrap(),
+                [Text("visible".into())]
+            );
+            assert!(stops.interrupted());
+            assert!(!stops.short_of_space());
+            assert!(dom.world().get::<&super::InlineText>(root).is_err());
+        })
+        .unwrap()
+        .join()
+        .unwrap();
 }

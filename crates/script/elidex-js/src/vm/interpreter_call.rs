@@ -130,7 +130,7 @@ impl VmInner {
                     self.active_bound_key = nf.bound_key;
                     self.gc_enabled = false;
                     #[cfg(feature = "engine")]
-                    let mark = self.element_queue_length();
+                    let mark = self.enter_element_queue();
                     let call_args = owned_args.as_deref().unwrap_or(args);
                     // Primary native dispatch site: bake `mode` from
                     // the outer [`Self::with_call_mode`] boundary into
@@ -308,7 +308,7 @@ impl VmInner {
                 ObjectKind::WasmExportedFunction => {
                     let saved_gc = self.gc_enabled;
                     self.gc_enabled = false;
-                    let mark = self.element_queue_length();
+                    let mark = self.enter_element_queue();
                     let call_args = owned_args.as_deref().unwrap_or(args);
                     let mut ctx = match mode {
                         super::value::CallMode::Construct { new_target } => {
@@ -346,9 +346,10 @@ impl VmInner {
     ///
     /// Entry precondition: `this`, `args` and the callee whose
     /// `upvalue_ids` these are must be rooted by the caller — reached only
-    /// from [`Self::call_dispatch`] (whose entry scope roots all three) and
+    /// from [`Self::call_dispatch`] (whose entry scope roots all three),
     /// `run_function` (no callee object, the global object — a GC root — as
-    /// `this`, no arguments).
+    /// `this`, no arguments) and [`Self::run_module_function`] (no callee
+    /// object, `undefined` as `this`, no arguments).
     /// A new caller must go through `call_dispatch` instead.
     #[allow(clippy::too_many_lines)] // generator + async + regular frame paths
     pub(super) fn call_internal(
@@ -418,6 +419,7 @@ impl VmInner {
         // rest array BEFORE the args copy below clobbers slot
         // (param_count - 1) with the first excess arg only.
         let has_rest_param = compiled.has_rest_param;
+        let module = compiled.module;
 
         let entry_frames = self.frames.len();
         let base = self.stack.len();
@@ -452,6 +454,7 @@ impl VmInner {
 
         let frame = CallFrame {
             func_id,
+            module,
             ip: 0,
             base,
             upvalue_ids,
@@ -557,6 +560,7 @@ impl VmInner {
         let is_generator = compiled.is_generator;
         let is_async = compiled.is_async;
         let has_rest_param = compiled.has_rest_param;
+        let module = compiled.module;
         // A coroutine's frame does not stay: the resume asks for it.
         if !(is_async || is_generator) {
             super::resource_limit::check_frame(self.frames.len(), self.stack.len())?;
@@ -624,6 +628,7 @@ impl VmInner {
 
         let frame = CallFrame {
             func_id: callee.func_id,
+            module,
             ip: 0,
             base,
             upvalue_ids: callee.upvalue_ids,

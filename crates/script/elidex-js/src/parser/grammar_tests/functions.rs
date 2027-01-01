@@ -1,6 +1,72 @@
 //! Rows for §15 functions and classes.
 
-use super::{invalid, valid, Goal::Script, Group};
+use super::{invalid, valid, Goal::Module, Goal::Script, Group};
+
+/// Arrow parameters with a rest that is refused, in both goals.
+const REST_PARAMETER_INVALID: &[&str] = &[
+    "x = (a, ...b, c) => 1",
+    "x = (a, ...b = 1) => 1",
+    "x = async (a, ...b, c) => 1",
+    "x = async (a, ...b = 1) => 1",
+    "x = async (...a = 1) => 1",
+    "x = async (...[...a,]) => 1",
+    "x = async (...{...a, b}) => 1",
+    "x = ([...a,]) => 1",
+    "x = ({...a, b}) => 1",
+    "x = async (...[eval]) => 1",
+    "x = async (...[...a = 1]) => 1",
+    "x = async (...[...[a] = 1]) => 1",
+    "x = async ([...a = 1]) => 1",
+    "x = ([...a = 1]) => 1",
+    "x = ({b: [...a = 1]}) => 1",
+];
+
+/// Their valid partners, in both goals.
+const REST_PARAMETER_VALID: &[&str] = &[
+    "x = async (a, ...[b]) => 1",
+    "x = async (...{a}) => 1",
+    "x = async (...[a = 1]) => 1",
+    "x = async (...[...[a = 1]]) => 1",
+];
+
+/// Calls of a function named `async`, in both goals: what is read as Arguments stays a call.
+const ASYNC_CALL_VALID: &[&str] = &[
+    "x = async(...[...a,])",
+    "x = async(...{...a, b})",
+    "x = async(...eval)",
+    "x = async(...a, b)",
+    "x = async(...[...a = 1])",
+    "x = async(...a = 1)",
+    "function* g(){ async(...yield) }",
+    "async function f(){ async(...await a) }",
+];
+
+/// What the parameters around a body set does not reach the body, in both goals.
+const BODY_IN_PARAMETERS_VALID: &[&str] = &[
+    "function f(a = class { static { class D { x = await 1 } } }){}",
+    "async function f(a = class { static { class D { x = await 1 } } }){}",
+    "async function f(a = async () => await 1){}",
+    "async function f(a = async function(){ await 1 }){}",
+    "async function f(a = { async m(){ await 1 } }){}",
+    "async function f(a = class { async m(){ await 1 } }){}",
+    "async function f(a = class { x = await 1 }){}",
+    "function* f(a = class { x = yield }){}",
+    "function* f(a = { *m(){ yield } }){}",
+];
+
+/// Their invalid neighbours, in both goals.
+const BODY_IN_PARAMETERS_INVALID: &[&str] = &[
+    "async function f(a = () => await 1){}",
+    "async function f(a = function(){ await 1 }){}",
+    "async function f(a = class { static { await 1 } }){}",
+    "async function f(a = class { [await 1] = 1 }){}",
+    "function f(a = class { static { await 1 } }){}",
+    "function f(a = class { static { class D { m(b = await 1){} } } }){}",
+    "class C { static { function f(a = class { x = await 1 }){} } }",
+    "function* f(a = () => yield){}",
+    "function* f(a = class { static { yield } }){}",
+    "function* f(a = class { static { class D { x = yield } } }){}",
+];
 
 #[rustfmt::skip]
 pub(super) const ROWS: &[Group] = &[
@@ -95,6 +161,9 @@ pub(super) const ROWS: &[Group] = &[
         "function* f(){ x = (yield) < a }", "x = { *a(){ yield 1 } }",
         "class C { *a(){ yield* this.b() } }", "function* f(){ x = function(){ var a } }",
         "function* f(a = function*(){ yield }){}",
+        "function* f(){ x = 1 + (yield) }", "function* f(){ x = !(yield) }",
+        "function* f(){ x = a || (yield) }", "function* f(){ x = -(yield) }",
+        "function* f(){ x = typeof (yield) }",
     ]),
     invalid("15.5.1", Script, &[
         "function* f(){ yield* }", "function* f(){ yield\n* a }", "function* f(){ x = 1 + yield }",
@@ -172,6 +241,7 @@ pub(super) const ROWS: &[Group] = &[
         "x = async () => async () => 1", "x = async ({a}) => a", "x = async ([a = 1]) => a",
         "x = async (a = b()) => a", "x = async a => { await a }", "async (a) => { await a }",
         "x = async(a, (b) => 1)", "x = async (a) => a, b", "x = await_ => 1",
+        "async (a = class { x = await(1); }) => 0",
     ]),
     invalid("15.9", Script, &[
         "x = async a b => 1", "x = async () => {}()", "x = async => => 1", "x = async x\n=> 1",
@@ -179,6 +249,7 @@ pub(super) const ROWS: &[Group] = &[
         "x = a || async () => 1", "x = !async () => 1", "x = new async () => 1",
         "x = async function => 1", "x = async if => 1", "x = async this => 1", "x = async a.b => 1",
         "x = async [a] => 1", "x = async {a} => 1", "x = async () => { super() }",
+        "async (a = class { x = await(); }) => 0",
     ]),
     valid("15.7", Script, &[
         "class C {}", "class C {;}", "class C {;;a(){};}", "class C extends B {}",
@@ -260,5 +331,51 @@ pub(super) const ROWS: &[Group] = &[
         "class C extends a, b {}", "class let {}", "class yield {}", "class static {}",
         "class interface {}", "class C { m(){ super() } }",
         "x = class extends B { m(){ function g(){ super.a } } }", "class C { m(){ var a; let a } }",
+    ]),
+    valid("15.9", Script, REST_PARAMETER_VALID),
+    valid("15.9", Module, REST_PARAMETER_VALID),
+    valid("13.3", Script, ASYNC_CALL_VALID),
+    valid("13.3", Module, ASYNC_CALL_VALID),
+    valid("15.7", Script, BODY_IN_PARAMETERS_VALID),
+    valid("15.7", Module, BODY_IN_PARAMETERS_VALID),
+    invalid("15.7", Script, BODY_IN_PARAMETERS_INVALID),
+    invalid("15.7", Module, BODY_IN_PARAMETERS_INVALID),
+    valid("15.7", Script, &["class C { static { class D { x = await 1 } } }"]),
+    valid("15.9", Module, &[
+        "x = async(...f())", "x = async(...a,)", "x = async (...a) => 1", "x = [...a,]",
+        "async(...await a)",
+    ]),
+    invalid("15.3", Script, REST_PARAMETER_INVALID),
+    invalid("15.3", Module, REST_PARAMETER_INVALID),
+    invalid("14.7.5.1", Script, &["for ([...a,] of b) ;", "for ([...a = 1] of b) ;"]),
+    // `for ([...a = 1] of b)` is refused by the compiler, which a module row does not reach.
+    invalid("14.7.5.1", Module, &["for ([...a,] of b) ;"]),
+    invalid("13.2.5.1", Script, &["x = async(...{a = 1})"]),
+    invalid("13.2.5.1", Module, &["x = async(...{a = 1})"]),
+    valid("5.1.6.1", Script, &[
+        "\\u0061sync(a)", "x = \\u0061sync => 1", "x = \\u0061sync\n(a)",
+        "\\u0061sync\nfunction f(){}", "x = { \\u0061sync(){} }", "x = { \\u0061sync: 1 }",
+        "class C { \\u0061sync(){} }", "class C { \\u0061sync\na(){} }",
+    ]),
+    invalid("5.1.6.1", Script, &[
+        "\\u0061sync a => 1", "x = \\u0061sync function(){}", "x = \\u0061sync (a) => 1",
+        "x = { \\u0061sync *a(){} }", "class C { \\u0061sync a(){} }",
+        "class C { static \\u0061sync *a(){} }",
+    ]),
+    valid("5.1.6.1", Module, &[
+        "export default \\u0061sync()", "export default \\u0061sync",
+        "export default \\u0061sync(a)", "export default \\u0061sync => 1",
+    ]),
+    invalid("5.1.6.1", Module, &[
+        "export default \\u0061sync () => 1", "export default \\u0061sync (a) => 1",
+        "export default \\u0061sync a => 1", "export default \\u0061sync function f(){}",
+        "export \\u0061sync function f(){}",
+    ]),
+    invalid("15.1", Module, &["x = async (...a, b) => 1", "x = async (...a,) => 1"]),
+    valid("15.3", Script, &[
+        "function f(a = new.target){}", "class C { static { x = () => new.target } }",
+    ]),
+    invalid("15.3", Script, &[
+        "x = { a: () => new.target }", "(a = new.target) => 1",
     ]),
 ];

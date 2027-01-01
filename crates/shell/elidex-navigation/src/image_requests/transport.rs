@@ -185,7 +185,7 @@ impl Transport {
             FetchEvent::NotStarted(id) => (id, Err("start timed out".into()), false),
             FetchEvent::Response(id, reply) => {
                 let refused = reply.is_err();
-                (id, reply, refused)
+                (id, reply.map_err(|failure| failure.to_string()), refused)
             }
         };
         let (row, deadline) = self.waits.remove(&id)?;

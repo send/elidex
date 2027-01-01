@@ -54,10 +54,10 @@ fn shadow_lists(
     let sr = dom.attach_shadow(host, ShadowRootMode::Open).unwrap();
     // Build both lists before enabling slot assignment. Recomputing a
     // projection for every insertion would make this fixture quadratic.
-    let root = dom.world.remove_one::<ShadowRoot>(sr).unwrap();
+    let root = dom.topology_fixture().remove_one::<ShadowRoot>(sr).unwrap();
     let shadow = populate(dom, sr, width);
     let light = populate(dom, host, width - 2);
-    dom.world.insert_one(sr, root).unwrap();
+    dom.topology_fixture().insert_one(sr, root).unwrap();
     (sr, light, shadow)
 }
 
@@ -132,14 +132,14 @@ fn c3_corrupt_sibling_cycles_stop_within_world_size() {
     let mut dom = EcsDom::new();
     let p = elem(&mut dom, "div");
     let c = populate(&mut dom, p, 3);
-    dom.world
+    dom.topology_fixture()
         .get::<&mut TreeRelation>(c[2])
         .unwrap()
-        .next_sibling = Some(c[0]);
-    dom.world
+        .set_fixture_next_sibling(Some(c[0]));
+    dom.topology_fixture()
         .get::<&mut TreeRelation>(c[0])
         .unwrap()
-        .prev_sibling = Some(c[2]);
+        .set_fixture_prev_sibling(Some(c[2]));
     let n = dom.world.len() as usize;
     // Bound the test even if a mutant drops the termination check.
     let forward = dom.children_iter(p).take(n + 1).count();

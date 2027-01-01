@@ -7,6 +7,11 @@ use elidex_plugin::{CssSize, Point};
 
 use super::InlineItem;
 
+#[cfg(test)]
+thread_local! {
+    pub(super) static ATOMIC_LAYOUTS: std::cell::Cell<usize> = const {std::cell::Cell::new(0)};
+}
+
 /// Layout all atomic inline items (`inline-block`, etc.) and fill their dimensions.
 ///
 /// Returns a per-atomic map `entity → un-offset margin-box origin`: the origin the
@@ -89,6 +94,8 @@ pub(super) fn layout_atomic_items(
                 let style = crate::get_style(dom, *entity);
                 crate::block::size_child_of_measured_cell(dom, *entity, &style, &mut input);
             }
+            #[cfg(test)]
+            ATOMIC_LAYOUTS.with(|n| n.set(n.get() + 1));
             let lb = env.dispatch.layout(dom, *entity, &input).layout_box;
             let margin_box = lb.margin_box();
             // The returned box is un-offset (dispatch returns the original box;

@@ -195,6 +195,7 @@ pub fn parse_into_inert_document(
     for entity in crate::init::collect_template_inclusive_descendants(dom, doc) {
         let _ = create_form_control_state(dom, entity);
     }
+    elidex_form_core::settle_created_selects(dom, doc);
 
     // --- BaseUrlMaintainer (base URL) ---
     // Derive the throwaway document's `DocumentBaseUrl` from any parsed
@@ -210,13 +211,15 @@ pub fn parse_into_inert_document(
     // for `DocumentBaseUrl` only — it is NOT stored as this document's URL fact.
     // This document has no `AboutBaseUrl`, so `fallback_base_url` is
     // `about:blank` for it, and that is what the other readers of the fallback
-    // take: the `<base>.href` IDL getter (`href_accessor::effective_base_url`)
+    // take: the `<base>.href` IDL getter (`href_accessor::href_environment`)
     // and any POST-return `<base>` insert/remove/attribute reconcile (the live
     // `BaseUrlMaintainer` arms). So §8.5.1 step 3 ("the new Document's URL is
     // the caller's") is applied to `baseURI` but only PARTIALLY to those derived
     // paths.
     elidex_dom_api::initialize_base_url_for_document(dom, doc, caller_base_url);
 
+    let advanced = dom.advance_document_loading(doc, elidex_ecs::DocumentLoading::Inert);
+    debug_assert!(advanced);
     window.close();
     doc
 }
@@ -225,6 +228,7 @@ pub fn parse_into_inert_document(
 mod tests {
     use super::*;
     use elidex_dom_api::element::document_base::document_base_url;
+    use elidex_ecs::ElementNameQuery;
 
     /// A `<base href>`-less inert document adopts the CALLER URL as its base
     /// (HTML §8.5.1 step 3), NOT `about:blank` — the R3-F1 fix.
@@ -238,6 +242,25 @@ mod tests {
 
         // No <base> in the markup → the document's base URL is the caller URL.
         assert_eq!(document_base_url(&dom, doc), caller);
+    }
+
+    #[test]
+    fn inert_readiness_belongs_to_the_parsed_document() {
+        use elidex_script_session::{DomApiHandler, SessionCore};
+
+        let mut dom = EcsDom::new();
+        let page = dom.create_document_root();
+        assert!(dom.advance_document_loading(page, elidex_ecs::DocumentLoading::Building));
+        let doc = parse_into_inert_document(&mut dom, "<p></p>", &elidex_ecs::about_blank_url());
+        let mut session = SessionCore::new();
+        for (receiver, expected) in [(doc, "interactive"), (page, "loading")] {
+            let state = elidex_dom_api::GetReadyState
+                .invoke(receiver, &[], &mut session, &mut dom)
+                .unwrap();
+            assert_eq!(state, elidex_plugin::JsValue::String(expected.into()));
+        }
+        assert!(!dom.is_completely_loaded(doc));
+        assert!(!dom.advance_document_loading(doc, elidex_ecs::DocumentLoading::Waiting));
     }
 
     /// A parsed `<base href>` overrides the caller-URL fallback (HTML §2.4.3
@@ -289,11 +312,7 @@ mod tests {
         // Locate the parsed <input> and confirm it carries FormControlState.
         let mut found = None;
         dom.for_each_shadow_inclusive_descendant(doc, &mut |e| {
-            if dom
-                .world()
-                .get::<&elidex_ecs::TagType>(e)
-                .is_ok_and(|t| t.0 == "input")
-            {
+            if dom.matches_element_name(e, ElementNameQuery::Html("input")) {
                 found = Some(e);
             }
         });
@@ -381,7 +400,8 @@ mod tests {
         let [head, body] = dom.children(html)[..] else {
             panic!("the build has a head and a body");
         };
-        assert!(dom.has_tag(head, "head") && dom.has_tag(body, "body"));
+        assert!(dom.matches_element_name(head, ElementNameQuery::Html("head")));
+        assert!(dom.matches_element_name(body, ElementNameQuery::Html("body")));
         let created = |root| Some((root, CreationCause::FragmentParse, Some(html)));
         assert_eq!(*log.lock().unwrap(), [created(head), created(body)]);
     }
@@ -404,7 +424,7 @@ mod tests {
         let scripts: std::collections::HashMap<String, Entity> =
             crate::init::collect_template_inclusive_descendants(&dom, doc)
                 .into_iter()
-                .filter(|&e| dom.has_tag(e, "script"))
+                .filter(|&e| dom.matches_element_name(e, ElementNameQuery::Html("script")))
                 .map(|e| (dom.get_attribute(e, "id").unwrap().to_scalar().into(), e))
                 .collect();
         assert_eq!(scripts.len(), 4);
@@ -423,10 +443,16 @@ mod tests {
         dom.set_attribute(scripts["unknown"], "type", "");
         for (id, script) in scripts {
             assert!(dom.append_child(page, script));
+            let about_blank = elidex_ecs::about_blank_url();
+            let environment = elidex_dom_api::url_environment(&dom, page, &about_blank);
+            let active = elidex_script_element::ActiveDocument {
+                document: page,
+                environment: std::sync::Arc::new(environment),
+            };
             let prepared = elidex_script_element::prepare(
                 &mut dom,
                 script,
-                Some(page),
+                Some(active),
                 elidex_plugin::SandboxingFlagSet::unsandboxed(),
             );
             assert_eq!(prepared.is_some(), id != "full", "{id}");

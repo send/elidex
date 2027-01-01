@@ -23,9 +23,11 @@ use elidex_plugin::{Position, Size, WhiteSpace, WritingMode};
 use elidex_text::{ShapeAxis, TextMeasureParams};
 use std::cell::{Cell, RefCell};
 
+mod breaks;
 mod checks;
 mod counts;
 mod grid_item;
+mod indent;
 mod no_wrap;
 mod no_wrap_ancestor;
 mod values_a;

@@ -676,3 +676,77 @@ fn proto_setter_duplicate_in_a_pattern_expression_is_still_an_error() {
         );
     }
 }
+
+/// ECMA-262 §13.5.1.1 (`delete` of a private member) and §13.2.5, §14.3.3 (no
+/// property name is a private name). Read from the parser's errors: the
+/// compiler also refuses such a `delete`.
+#[test]
+fn private_names_that_are_early_errors() {
+    let in_class = |form: &str| {
+        [
+            format!("class C {{ #a; #x; m() {{ {form}; }} }}"),
+            format!("class C {{ #a; #x; f = () => {{ {form}; }}; }}"),
+            format!("class C {{ #a; #x; static {{ {form}; }} }}"),
+        ]
+    };
+    let mut wrong = Vec::new();
+    let mut invalid = Vec::new();
+    for member in ["this.#x", "f().#x", "o?.#x", "o?.a.#x"] {
+        invalid.push(format!("delete {member}"));
+        invalid.push(format!("delete ({member})"));
+        invalid.push(format!("delete (({member}))"));
+    }
+    invalid.extend(
+        [
+            "x = {#a: 1}",
+            "x = {#a}",
+            "x = {#a(){}}",
+            "x = {get #a(){}}",
+            "let {#a: b} = c",
+            "({#a: b} = c)",
+            "({#p: a} = b)",
+            "function f({#a: b}){}",
+        ]
+        .map(String::from),
+    );
+    // §13.3: the member suffix is inside the operand of the outer `new`.
+    invalid.extend(["delete new new F()().#x", "delete new F().#x"].map(String::from));
+    for form in &invalid {
+        for source in in_class(form) {
+            if parse_script(&source).errors.is_empty() {
+                wrong.push(format!("accepted: {source}"));
+            }
+        }
+    }
+    for form in [
+        "delete (a, o.#x)",
+        "delete o.#x.y",
+        "delete o.#x()",
+        "delete o.#x[0]",
+        "delete o?.#x.y",
+        "delete (a.b)",
+        "delete new new F().#x",
+        "x = {\"#a\": 1}",
+        "({\"#a\": b} = c)",
+    ] {
+        for source in in_class(form) {
+            let errors = parse_script(&source).errors;
+            if !errors.is_empty() {
+                wrong.push(format!("refused: {source}: {errors:?}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// The error of a private `delete` points at the operand of `delete`.
+#[test]
+fn private_delete_error_spans_the_operand() {
+    let source = "class C { #x; m() { delete (this.#x) ; } }";
+    let errors = parse_script(source).errors;
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    let start = source.find("(this").unwrap();
+    let end = start + "(this.#x)".len();
+    let span = errors[0].span;
+    assert_eq!((span.start as usize, span.end as usize), (start, end));
+}

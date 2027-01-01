@@ -189,9 +189,6 @@ fn check_lengths(mut check: impl FnMut(&str, &(CssValue, CssValue), fn(&mut Comp
     check("border-bottom-left-radius", &length, |s| {
         s.border_radii[3] = 8.;
     });
-    check("border-radius", &length, |s| {
-        s.border_radii = [8.; 4];
-    });
     check("column-rule-width", &length, |s| s.column_rule_width = 8.);
     check("letter-spacing", &length, |s| s.letter_spacing = Some(8.));
     check("word-spacing", &length, |s| s.word_spacing = Some(8.));

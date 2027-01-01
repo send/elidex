@@ -8,7 +8,7 @@ use elidex_ecs::Namespace;
 use elidex_plugin::DomString;
 
 use crate::reaction::CustomElementReaction;
-use crate::validation::is_valid_custom_element_name;
+use crate::validation::is_accepted_custom_element_name;
 
 /// Custom element lifecycle state per WHATWG HTML §4.13.3.
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
@@ -173,7 +173,7 @@ impl CustomElementState {
         if namespace != Namespace::Html {
             return None;
         }
-        if is_valid_custom_element_name(local_name) {
+        if is_accepted_custom_element_name(local_name) {
             // Autonomous: the tag keys the definition; a non-null is
             // value is still retained in its own slot (DOM §4.9 sets
             // it independently; HTML §13.3 serializes it).

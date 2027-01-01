@@ -10,7 +10,7 @@ use crate::span::Span;
 
 use super::expr_assign::Store;
 use super::expr_member::peel_paren;
-use super::{CompileError, CompileErrorKind};
+use super::{check_step, CompileError, CompileErrorKind, CompileStep};
 
 /// A pattern, or an element of one, as the parser left it. A declaration has a
 /// tree of [`Pattern`]s. An assignment keeps the literal it was written as, so
@@ -181,6 +181,8 @@ fn open_object_literal<'a>(
     prog: &Program,
     literal: &'a [Property],
 ) -> Result<Opened<'a>, CompileError> {
+    // A rest target is opened here too, to refuse a pattern.
+    check_step(CompileStep::ObjectLiteral)?;
     let mut properties = Vec::with_capacity(literal.len());
     let mut rest = None;
     for property in literal {
@@ -203,9 +205,6 @@ fn open_object_literal<'a>(
         let (key, Some(value)) = (&property.key, property.value) else {
             return Err(invalid_target());
         };
-        if matches!(key, PropertyKey::PrivateIdentifier(_)) {
-            return Err(invalid_target());
-        }
         properties.push((key, PatternNode::Assign(value)));
     }
     Ok(Opened::Object { properties, rest })

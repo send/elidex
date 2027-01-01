@@ -15,8 +15,7 @@
 //!   covered through whole tokens, not one by one.
 //! - Left out: the regular expression pattern grammar of §22.2 (only a few early errors of a
 //!   literal have rows), Annex B and sloppy mode.
-//! - A script row goes through `compile_script`. There is no module compiler entry point, so a
-//!   module row goes through the parser and scope analysis only.
+//! - A script row goes through `compile_script`, a module row through `compile_module`.
 //! - Nothing is run: a form that is accepted here can still fail or misbehave at run time.
 
 mod defects;
@@ -30,9 +29,9 @@ mod statements;
 use std::collections::HashMap;
 use std::fmt::Write as _;
 
-use crate::compiler::compile_script;
+use crate::compiler::{compile_module, compile_script};
 use crate::vm::CompileOptions;
-use crate::{analyze_scopes, parse_module, parse_script};
+use crate::{parse_module, parse_script};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum Goal {
@@ -86,10 +85,9 @@ fn outcome(goal: Goal, source: &str) -> Outcome {
             }
         }
         Goal::Module => {
-            let output = parse_module(source);
-            if !output.errors.is_empty() {
+            if !parse_module(source).errors.is_empty() {
                 Outcome::ParseError
-            } else if !analyze_scopes(&output.program).errors.is_empty() {
+            } else if compile_module(source).is_err() {
                 Outcome::CompileError
             } else {
                 Outcome::Accepted

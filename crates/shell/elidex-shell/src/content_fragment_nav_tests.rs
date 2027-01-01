@@ -99,34 +99,29 @@ fn fragment_nav_no_refetch_pushes_one_entry() {
 
 /// Content mode replaces an identical URL, including the fragment, keeping
 /// `history.length` unchanged. This matches HTML §7.4.2.2 step 14.1 for an
-/// automatic, same-origin navigation to the active document's URL
+/// automatic navigation to the active document's URL by browser UI
 /// (§7.4.2.3.3 step 7 selects the entry to replace).
 #[test]
 fn fragment_nav_to_identical_url_replaces_not_pushes() {
     let (mut state, browser) = build_test_content_state_with_url("<p>doc</p>", base());
     drain_browser(&browser);
+    let navigate = |state: &mut ContentState| {
+        super::message_dispatch::handle_message_public(
+            BrowserToContent::Navigate(url("https://example.com/#sec")),
+            state,
+        );
+        state.nav_controller.len()
+    };
 
-    let target = url("https://example.com/#sec");
-    assert!(handle_navigate(
-        &mut state,
-        &target,
-        HistoryCursorOp::Push,
-        None
-    ));
-    let len_after_first = state.nav_controller.len();
+    let len_after_first = navigate(&mut state);
 
     // Navigate to the SAME URL (including the fragment) again — must REPLACE.
-    assert!(handle_navigate(
-        &mut state,
-        &target,
-        HistoryCursorOp::Push,
-        None
-    ));
     assert_eq!(
-        state.nav_controller.len(),
+        navigate(&mut state),
         len_after_first,
         "re-navigating to the identical fragment URL replaces (no history growth)"
     );
+    assert!(!saw_navigation_failed(&browser), "no document was loaded");
 }
 
 /// The scroll lands on the `#id` element AND the resolved offset reaches BOTH
@@ -139,7 +134,8 @@ fn fragment_nav_scrolls_to_id_and_echoes_offset() {
     let html = r#"<div style="height:1000px"></div><div id="sec" style="height:20px">S</div><div style="height:2000px"></div>"#;
     let (mut state, browser) = build_test_content_state_with_url(html, base());
     assert_eq!(
-        state.viewport_scroll.scroll_offset.y, 0.0,
+        state.pipeline.scroll_offset().y,
+        0.0,
         "initial scroll is at the top"
     );
     drain_browser(&browser);
@@ -158,13 +154,14 @@ fn fragment_nav_scrolls_to_id_and_echoes_offset() {
         "the target sits below the spacer (real scroll offset)"
     );
     assert!(
-        (state.viewport_scroll.scroll_offset.y - top).abs() < f32::EPSILON,
+        (state.pipeline.scroll_offset().y - top).abs() < f32::EPSILON,
         "the viewport scroll lands on the #sec element's top ({top}), got {}",
-        state.viewport_scroll.scroll_offset.y
+        state.pipeline.scroll_offset().y
     );
     assert!(
-        (state.pipeline.scroll_offset.y - top).abs() < f32::EPSILON,
-        "the resolved offset reaches the pipeline display-list scroll offset"
+        state.pipeline.display_list.iter().any(|item| matches!(item,
+            elidex_render::DisplayItem::PushScrollOffset { scroll_offset, .. } if scroll_offset.y == top)),
+        "the resolved offset reaches the display list"
     );
     #[allow(clippy::cast_possible_truncation)]
     // test compares an f32-rendered coord; the f64→f32 narrowing is intended
@@ -181,7 +178,9 @@ fn fragment_nav_empty_hash_scrolls_to_top() {
     let html = r#"<div style="height:1000px"></div><div id="sec">S</div><div style="height:2000px"></div>"#;
     let (mut state, browser) = build_test_content_state_with_url(html, base());
     // Pre-scroll away from the top so the empty-# reset is observable.
-    state.viewport_scroll.scroll_offset = elidex_plugin::Vector::new(0.0, 500.0);
+    state
+        .pipeline
+        .commit_page_scroll(Some(elidex_plugin::Vector::new(0.0, 500.0)));
     drain_browser(&browser);
 
     let target = url("https://example.com/#");
@@ -193,7 +192,8 @@ fn fragment_nav_empty_hash_scrolls_to_top() {
     ));
 
     assert_eq!(
-        state.viewport_scroll.scroll_offset.y, 0.0,
+        state.pipeline.scroll_offset().y,
+        0.0,
         "an empty fragment scrolls to the top of the document"
     );
 }

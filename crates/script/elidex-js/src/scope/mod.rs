@@ -16,7 +16,7 @@ use crate::arena::NodeId;
 #[allow(clippy::wildcard_imports)]
 // AST module exports 50+ node types used pervasively in scope analysis.
 use crate::ast::*;
-use crate::atom::Atom;
+use crate::atom::{Atom, WellKnownAtoms};
 use crate::error::{JsParseError, JsParseErrorKind, MAX_ERRORS, MAX_NESTING_DEPTH};
 use crate::span::Span;
 
@@ -114,6 +114,11 @@ pub enum ScopeKind {
     /// member's span), the instance fields one per class (keyed by the class's
     /// span).  The computed keys are the function's parameters.
     FieldInitializer,
+    /// The body of a class, keyed by the class's span: it holds the class's
+    /// private names, one new set per evaluation of the class (ECMA-262
+    /// §15.7.14 steps 4-6).  Every element is inside it and the ClassHeritage
+    /// is not.  Not a `var` boundary.
+    ClassBody,
 }
 
 impl ScopeKind {
@@ -171,6 +176,76 @@ pub enum BindingKind {
     /// Not subject to the restriction on `eval`/`arguments` as binding names,
     /// which holds in all code.
     Implicit,
+    /// A private name of a class body.  Its atom starts with `#`, so no
+    /// identifier refers to it.
+    PrivateName {
+        kind: PrivateKind,
+        is_static: bool,
+    },
+    /// The brand of a class body's methods and accessors of one placement
+    /// (ECMA-262 §7.3.28 PrivateMethodOrAccessorAdd): the key of the element
+    /// that an object with them has.
+    PrivateBrand,
+    /// The setter's function of a [`PrivateKind::Pair`].
+    PrivateSetter,
+}
+
+/// What a private name is declared as.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PrivateKind {
+    Field,
+    Method,
+    Getter,
+    Setter,
+    /// A getter and a setter of one name.  `setter` is the atom of the
+    /// [`BindingKind::PrivateSetter`], the setter's function name.
+    Pair {
+        setter: Atom,
+    },
+}
+
+// What a use of a private name loads.  The scope analysis marks captured
+// bindings and the compiler emits loads by these two.
+impl PrivateKind {
+    /// The bindings that hold the functions of the private name `name`: the one
+    /// a read calls or gives, and the one a write calls.
+    #[must_use]
+    pub(crate) fn closures(self, name: Atom) -> [Option<Atom>; 2] {
+        match self {
+            Self::Field => [None, None],
+            Self::Method | Self::Getter => [Some(name), None],
+            Self::Setter => [None, Some(name)],
+            Self::Pair { setter } => [Some(name), Some(setter)],
+        }
+    }
+}
+
+/// The binding that holds the key of the element of the private name `name`: the
+/// name's own for a field, else the brand of its placement.
+#[must_use]
+pub(crate) fn private_key(
+    atoms: &WellKnownAtoms,
+    name: Atom,
+    kind: PrivateKind,
+    is_static: bool,
+) -> Atom {
+    match (kind, is_static) {
+        (PrivateKind::Field, _) => name,
+        (
+            PrivateKind::Method
+            | PrivateKind::Getter
+            | PrivateKind::Setter
+            | PrivateKind::Pair { .. },
+            true,
+        ) => atoms.static_brand,
+        (
+            PrivateKind::Method
+            | PrivateKind::Getter
+            | PrivateKind::Setter
+            | PrivateKind::Pair { .. },
+            false,
+        ) => atoms.instance_brand,
+    }
 }
 
 impl From<VarKind> for BindingKind {
@@ -188,16 +263,21 @@ impl ScopeAnalysis {
     /// nearest one, outward, that declares it (GetIdentifierReference,
     /// ECMA-262 §9.1.2.1).  `None` if no scope does.
     pub(crate) fn binding_scope(&self, name: Atom, scope: usize) -> Option<usize> {
-        std::iter::successors(Some(scope), |&idx| self.scopes[idx].parent)
-            .find(|&idx| self.scopes[idx].binding_index.contains_key(&name))
+        binding_scope(&self.scopes, name, scope)
     }
 
-    /// Whether what `scope` declares is in the global environment: it is the
-    /// top of a script (ECMA-262 §16.1.7 GlobalDeclarationInstantiation).  Such
-    /// a binding is found by name when the code runs: it has no local slot, and
-    /// nothing captures it.
-    pub(crate) fn declares_globals(&self, scope: usize) -> bool {
-        self.scopes[scope].kind == ScopeKind::Global
+    /// Whether what `scope` declares is in an environment that is not part of a
+    /// frame: it is the top of a script, whose names are in the global
+    /// environment (ECMA-262 §16.1.7 GlobalDeclarationInstantiation), or of a
+    /// module, whose names are in the module environment (§16.2.1.7.3.1
+    /// InitializeEnvironment).  Such a binding has no local slot, and nothing
+    /// captures it: code finds it by name in the first case and by position in
+    /// the second.
+    pub(crate) fn is_environment_root(&self, scope: usize) -> bool {
+        matches!(
+            self.scopes[scope].kind,
+            ScopeKind::Global | ScopeKind::Module
+        )
     }
 
     /// Mark the bindings that the references of functions nested in the one
@@ -208,7 +288,7 @@ impl ScopeAnalysis {
                 continue;
             };
             if self.scope_to_func[found] != self.scope_to_func[from]
-                && !self.declares_globals(found)
+                && !self.is_environment_root(found)
             {
                 let scope = &mut self.scopes[found];
                 scope.bindings[scope.binding_index[&name]].captured = true;
@@ -218,6 +298,7 @@ impl ScopeAnalysis {
 
     /// For each scope with a part that the walk did not visit, mark every
     /// binding that part can see in other functions, as if it named them all.
+    /// The bindings of an environment root are not marked: nothing captures them.
     /// Returns how many scopes this looked at.
     ///
     /// This is temporary: the walk stops at `MAX_NESTING_DEPTH`, which a long
@@ -233,7 +314,7 @@ impl ScopeAnalysis {
             let mut current = self.scopes[root].parent;
             while let Some(idx) = current {
                 looked_at += 1;
-                if !done.insert(idx) {
+                if !done.insert(idx) || self.is_environment_root(idx) {
                     break;
                 }
                 let outer = &mut self.scopes[idx];
@@ -245,6 +326,13 @@ impl ScopeAnalysis {
         }
         looked_at
     }
+}
+
+/// [`ScopeAnalysis::binding_scope`], also for the walk that is still making
+/// the scopes.
+fn binding_scope(scopes: &[Scope], name: Atom, scope: usize) -> Option<usize> {
+    std::iter::successors(Some(scope), |&idx| scopes[idx].parent)
+        .find(|&idx| scopes[idx].binding_index.contains_key(&name))
 }
 
 /// Analyze scopes of a parsed program.
@@ -267,6 +355,7 @@ pub(crate) fn analyze(program: &Program) -> ScopeAnalysis {
         visitor::visit_stmt(program, &mut state, stmt_id);
     }
 
+    state.report_undeclared_exports(program);
     state.pop_scope();
 
     let mut analysis = ScopeAnalysis {
@@ -301,6 +390,9 @@ pub(super) struct ScopeState {
     pub(super) depth: u32,
     /// B8: track exported names for duplicate detection across export statements.
     pub(super) exported_names: HashSet<Atom>,
+    /// The local names of each `export { }` without `from`, which the module
+    /// has to declare, before or after.
+    pub(super) exported_locals: Vec<(Atom, Span)>,
     /// Pre-looked-up atom for the "default" export name.
     pub(super) default_atom: Atom,
 }
@@ -319,6 +411,7 @@ impl ScopeState {
             unseen: HashSet::new(),
             depth: 0,
             exported_names: HashSet::new(),
+            exported_locals: Vec::new(),
             default_atom: program.atoms.default,
         }
     }
@@ -394,6 +487,20 @@ impl ScopeState {
         }
     }
 
+    /// Note that the current scope loads the binding `atom` of the class body
+    /// scope `scope`.  All the bindings of that scope are made before any of
+    /// its elements is visited, so the binding is marked at once: a search by
+    /// name from here could find the brand of an inner class.
+    pub(super) fn mark_private_captured(&mut self, scope: usize, atom: Atom) {
+        if self.scope_to_func[scope] == self.scope_to_func[self.current_scope()] {
+            return;
+        }
+        let scope = &mut self.scopes[scope];
+        if let Some(&index) = scope.binding_index.get(&atom) {
+            scope.bindings[index].captured = true;
+        }
+    }
+
     /// Enter a recursive visit level.  Returns false at the maximum depth, in
     /// which case nothing was entered and there is no level to leave, and the
     /// current scope is noted as having an unvisited part.
@@ -441,6 +548,24 @@ impl ScopeState {
         }
     }
 
+    /// ECMA-262 §16.2.1.1: each `ExportedBinding` is declared by the module.
+    /// The root scope is the first one.
+    fn report_undeclared_exports(&mut self, prog: &Program) {
+        for (name, span) in std::mem::take(&mut self.exported_locals) {
+            if self.at_error_limit() {
+                return;
+            }
+            if !self.scopes[0].binding_index.contains_key(&name) {
+                let s = prog.interner.get_utf8(name);
+                self.errors.push(JsParseError {
+                    kind: JsParseErrorKind::UnexpectedToken,
+                    span,
+                    message: format!("Export of undeclared name '{s}'"),
+                });
+            }
+        }
+    }
+
     pub(super) fn add_binding(
         &mut self,
         prog: &Program,
@@ -484,16 +609,19 @@ impl ScopeState {
                 | BindingKind::Let
                 | BindingKind::Const
                 | BindingKind::Class => true,
-                // var conflicts with existing lexical or import
-                BindingKind::Var => matches!(
-                    existing.kind,
+                // var conflicts with existing lexical or import, and with a
+                // function at the top of a module, which is lexical there
+                BindingKind::Var => match existing.kind {
                     BindingKind::Let
-                        | BindingKind::Const
-                        | BindingKind::Class
-                        | BindingKind::Import
-                ),
-                // function conflicts with lexical/import, and with another function where it is
-                // lexical itself: in a block and at the top of a module (ECMA-262 §8.2.6, §8.2.10)
+                    | BindingKind::Const
+                    | BindingKind::Class
+                    | BindingKind::Import => true,
+                    BindingKind::Function => self.scopes[scope_idx].kind == ScopeKind::Module,
+                    _ => false,
+                },
+                // function conflicts with lexical/import, with another function where it is
+                // lexical itself: in a block and at the top of a module (ECMA-262 §8.2.6,
+                // §8.2.10), and with a var at the top of a module
                 BindingKind::Function => match existing.kind {
                     // ECMA-262 §14.15.1: direct lexical declarations of the catch block.
                     BindingKind::CatchParam
@@ -505,6 +633,7 @@ impl ScopeState {
                         let scope = self.scopes[scope_idx].kind;
                         scope == ScopeKind::Module || !scope.is_var_boundary()
                     }
+                    BindingKind::Var => self.scopes[scope_idx].kind == ScopeKind::Module,
                     _ => false,
                 },
                 // A parameter conflicts with an import, and with another parameter
@@ -514,11 +643,25 @@ impl ScopeState {
                 }
                 // CatchParam only conflicts with existing import
                 BindingKind::CatchParam => existing.kind == BindingKind::Import,
-                // Implicit (e.g. `arguments`) is silently overridden by any explicit binding
-                BindingKind::Implicit => false,
+                // Implicit (e.g. `arguments`) is silently overridden by any explicit binding.
+                // The parser has refused the duplicate private names of §15.7.1.
+                BindingKind::Implicit
+                | BindingKind::PrivateName { .. }
+                | BindingKind::PrivateBrand
+                | BindingKind::PrivateSetter => false,
             };
             if conflict {
                 self.duplicate_binding(prog, name, span);
+                return;
+            }
+            // A module makes one binding for a name that several `var`s
+            // declare (ECMA-262 §16.2.1.7.3.1 InitializeEnvironment step
+            // 21.a.i).  Its position in the list is the binding's address, so
+            // the list holds it once.
+            if kind == BindingKind::Var
+                && existing.kind == BindingKind::Var
+                && self.scopes[scope_idx].kind == ScopeKind::Module
+            {
                 return;
             }
         }
@@ -619,6 +762,8 @@ impl ScopeState {
     }
 }
 
+#[cfg(test)]
+mod private_name_tests;
 #[cfg(test)]
 mod strictness_tests;
 #[cfg(test)]

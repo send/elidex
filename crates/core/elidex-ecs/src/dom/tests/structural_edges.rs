@@ -22,19 +22,22 @@ fn ordinary_and_selected_fallback_protect_owner_at_first_and_later_edges() {
             );
             let prior = after_first.then_some(first);
             if after_first {
-                dom.world
+                dom.topology_fixture()
                     .get::<&mut TreeRelation>(first)
                     .unwrap()
-                    .next_sibling = Some(owner);
+                    .set_fixture_next_sibling(Some(owner));
             } else {
-                dom.world
+                dom.topology_fixture()
                     .get::<&mut TreeRelation>(owner)
                     .unwrap()
-                    .first_child = Some(owner);
+                    .set_fixture_first_child(Some(owner));
             }
-            let mut rel = dom.world.get::<&mut TreeRelation>(owner).unwrap();
-            rel.parent = Some(owner);
-            rel.prev_sibling = prior;
+            let mut rel = dom
+                .topology_fixture()
+                .get::<&mut TreeRelation>(owner)
+                .unwrap();
+            rel.set_fixture_parent(Some(owner));
+            rel.set_fixture_prev_sibling(prior);
             drop(rel);
             // The already-selected physical branch rejects the forged incoming
             // edge. A fresh slot lookup must first prove its ancestry.
@@ -61,7 +64,9 @@ fn missing_relations_stop_at_the_first_unverified_entity() {
         let b = append(&mut dom, p);
         append(&mut dom, p); // Keep a healthy tail beyond the missing relation.
         let missing = [p, a, b][offset];
-        dom.world.remove_one::<TreeRelation>(missing).unwrap();
+        dom.topology_fixture()
+            .remove_one::<TreeRelation>(missing)
+            .unwrap();
         let prefix = if offset == 2 { vec![a] } else { vec![] };
         assert_eq!(
             dom.checked_composed_children(p),
@@ -80,11 +85,14 @@ fn broken_backlinks_never_admit_the_candidate() {
             let b = append(&mut dom, p);
             let c = append(&mut dom, p);
             let candidate = if first { a } else { b };
-            let mut rel = dom.world.get::<&mut TreeRelation>(candidate).unwrap();
+            let mut rel = dom
+                .topology_fixture()
+                .get::<&mut TreeRelation>(candidate)
+                .unwrap();
             if parent {
-                rel.parent = Some(c);
+                rel.set_fixture_parent(Some(c));
             } else {
-                rel.prev_sibling = Some(c);
+                rel.set_fixture_prev_sibling(Some(c));
             }
             drop(rel);
             let prefix = if first { vec![] } else { vec![a] };
@@ -106,23 +114,38 @@ fn endpoints_and_repeat_preserve_precise_prefix() {
         let c = append(&mut dom, p);
         let expected = match case {
             0 => {
-                dom.world.get::<&mut TreeRelation>(p).unwrap().first_child = None;
+                dom.topology_fixture()
+                    .get::<&mut TreeRelation>(p)
+                    .unwrap()
+                    .set_fixture_first_child(None);
                 (vec![], InconsistentLink(c))
             }
             1 => {
-                dom.world.get::<&mut TreeRelation>(p).unwrap().last_child = None;
+                dom.topology_fixture()
+                    .get::<&mut TreeRelation>(p)
+                    .unwrap()
+                    .set_fixture_last_child(None);
                 (vec![], InconsistentLink(a))
             }
             2 => {
-                dom.world.get::<&mut TreeRelation>(a).unwrap().next_sibling = None;
+                dom.topology_fixture()
+                    .get::<&mut TreeRelation>(a)
+                    .unwrap()
+                    .set_fixture_next_sibling(None);
                 (vec![a], InconsistentLink(c))
             }
             3 => {
-                dom.world.get::<&mut TreeRelation>(p).unwrap().last_child = Some(a);
+                dom.topology_fixture()
+                    .get::<&mut TreeRelation>(p)
+                    .unwrap()
+                    .set_fixture_last_child(Some(a));
                 (vec![a], InconsistentLink(b))
             }
             _ => {
-                dom.world.get::<&mut TreeRelation>(b).unwrap().next_sibling = Some(a);
+                dom.topology_fixture()
+                    .get::<&mut TreeRelation>(b)
+                    .unwrap()
+                    .set_fixture_next_sibling(Some(a));
                 (vec![a, b], Repeated(a))
             }
         };
@@ -160,15 +183,21 @@ fn redirect_rejects_either_protected_identity() {
             append(&mut dom, r);
             let target = if use_host { h } else { r };
             if later {
-                dom.world.get::<&mut TreeRelation>(a).unwrap().next_sibling = Some(target);
+                dom.topology_fixture()
+                    .get::<&mut TreeRelation>(a)
+                    .unwrap()
+                    .set_fixture_next_sibling(Some(target));
             } else {
-                dom.world.get::<&mut TreeRelation>(r).unwrap().first_child = Some(target);
+                dom.topology_fixture()
+                    .get::<&mut TreeRelation>(r)
+                    .unwrap()
+                    .set_fixture_first_child(Some(target));
             }
             if use_host {
                 // Satisfy the incoming edge checks so only requester exclusion rejects H.
-                let mut incoming = dom.world.get::<&mut TreeRelation>(h).unwrap();
-                incoming.parent = Some(r);
-                incoming.prev_sibling = later.then_some(a);
+                let mut incoming = dom.topology_fixture().get::<&mut TreeRelation>(h).unwrap();
+                incoming.set_fixture_parent(Some(r));
+                incoming.set_fixture_prev_sibling(later.then_some(a));
             }
             assert_eq!(
                 dom.checked_composed_children(h),
@@ -194,7 +223,10 @@ fn malformed_redirect_rejected_before_descent() {
         (h, vec![], None),
         (other, vec![h], Some(p)),
     ] {
-        dom.world.get::<&mut ShadowHost>(h).unwrap().shadow_root = target;
+        dom.topology_fixture()
+            .get::<&mut ShadowHost>(h)
+            .unwrap()
+            .set_fixture_shadow_root(target);
         assert_eq!(dom.composed_children(h), public_children);
         assert_eq!(dom.checked_shadow_host(target), Ok(inverse));
         assert_eq!(
@@ -203,11 +235,14 @@ fn malformed_redirect_rejected_before_descent() {
         );
         assert_eq!(dom.checked_shadow_host(r), Err(InvalidRedirect(r)));
     }
-    dom.world.get::<&mut ShadowHost>(h).unwrap().shadow_root = r;
+    dom.topology_fixture()
+        .get::<&mut ShadowHost>(h)
+        .unwrap()
+        .set_fixture_shadow_root(r);
     // Reciprocal pointers and forged parent still agree; neither endpoint reaches R.
-    let mut links = dom.world.get::<&mut TreeRelation>(h).unwrap();
-    links.first_child = None;
-    links.last_child = None;
+    let mut links = dom.topology_fixture().get::<&mut TreeRelation>(h).unwrap();
+    links.set_fixture_first_child(None);
+    links.set_fixture_last_child(None);
     drop(links);
     assert_eq!(dom.checked_shadow_host(r), Err(InvalidRedirect(r)));
     assert_eq!(
@@ -224,7 +259,10 @@ fn physically_attached_root_must_name_its_requesting_host() {
     let root = dom.attach_shadow(host, ShadowRootMode::Open).unwrap();
     let child = append(&mut dom, root);
     assert_eq!(dom.checked_composed_children(host), (vec![child], Ok(())));
-    dom.world.get::<&mut ShadowRoot>(root).unwrap().host = other_host;
+    dom.topology_fixture()
+        .get::<&mut ShadowRoot>(root)
+        .unwrap()
+        .host = other_host;
     assert_eq!(dom.composed_children(host), vec![child]);
     assert_eq!(
         dom.checked_composed_children(host),
@@ -246,10 +284,10 @@ fn absent_and_present_stale_redirects() {
     let replacement = elem(&mut dom, "div");
     assert_eq!(replacement.id(), r.id());
     assert_ne!(replacement, r);
-    dom.world
-        .insert_one(h, ShadowHost { shadow_root: r })
+    dom.topology_fixture()
+        .insert_one(h, ShadowHost::fixture(r))
         .unwrap();
-    assert_eq!(dom.world.get::<&ShadowHost>(h).unwrap().shadow_root, r);
+    assert_eq!(dom.world.get::<&ShadowHost>(h).unwrap().shadow_root(), r);
     assert_eq!(dom.composed_children(h), vec![light]);
     assert_eq!(
         dom.checked_composed_children(h),
@@ -264,12 +302,14 @@ fn filtered_internal_node_is_counted_for_order_and_cycle_detection() {
     let root = dom.attach_shadow(host, ShadowRootMode::Open).unwrap();
     let light = append(&mut dom, host);
     // Exercise the physical-list projection, including its internal first entry.
-    dom.world.remove_one::<ShadowHost>(host).unwrap();
+    dom.topology_fixture()
+        .remove_one::<ShadowHost>(host)
+        .unwrap();
     assert_eq!(dom.checked_composed_children(host), (vec![light], Ok(())));
-    dom.world
+    dom.topology_fixture()
         .get::<&mut TreeRelation>(root)
         .unwrap()
-        .next_sibling = Some(root);
+        .set_fixture_next_sibling(Some(root));
     assert_eq!(
         dom.checked_composed_children(host),
         (vec![], Err(Repeated(root)))
@@ -310,7 +350,9 @@ fn wide_lists_have_one_step_per_physical_edge() {
         assert_eq!(STRUCTURAL_EDGE_STEPS.with(std::cell::Cell::get), width + 2);
         // The internal root is hidden even when its host marker is missing.
         let owner = lights[0];
-        dom.world.remove_one::<ShadowHost>(owner).unwrap();
+        dom.topology_fixture()
+            .remove_one::<ShadowHost>(owner)
+            .unwrap();
         assert_eq!(dom.get_parent(nested), Some(owner));
         let visible = wide_children(&mut dom, owner, width);
         STRUCTURAL_EDGE_STEPS.with(|count| count.set(0));

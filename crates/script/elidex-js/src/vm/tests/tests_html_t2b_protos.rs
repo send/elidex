@@ -140,10 +140,8 @@ fn br_hr_pre_p_distinct_prototypes() {
 
 #[test]
 fn p_does_not_match_picture_substring() {
-    // Sanity pin: the `tag_matches_ascii_case("p")` arm must not
-    // accidentally match `<picture>` via substring.  `eq_ignore_ascii_case`
-    // is exact match per `HostData::tag_matches_ascii_case`
-    // (`host_data/engine_feature/entity_kind.rs`).
+    // Sanity pin: the name `p` must not match `<picture>` via substring;
+    // `html_element_interface` compares the whole local name.
     let out = run("var p = document.createElement('p'); \
          var pic = document.createElement('picture'); \
          (Object.getPrototypeOf(p) !== Object.getPrototypeOf(pic)) ? 'ok' : 'fail';");

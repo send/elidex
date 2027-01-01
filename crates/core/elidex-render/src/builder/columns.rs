@@ -233,11 +233,12 @@ impl PaintContext<'_> {
             return paint(self, perspective, in_columns);
         };
         self.open_exactly(&part);
+        let perspective = part.child_perspective(perspective);
         if part.is_open {
-            return paint(self, &part.perspective, in_columns);
+            return paint(self, &perspective, in_columns);
         }
         let around = std::mem::take(&mut self.columns);
-        paint(self, &part.perspective, in_columns);
+        paint(self, &perspective, in_columns);
         self.columns = around;
     }
 

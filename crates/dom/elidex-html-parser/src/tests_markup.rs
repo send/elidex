@@ -390,7 +390,7 @@ fn completed_tree_is_independent_of_backend_feed_boundaries() {
                     &mut dom,
                     ParseFragmentOptions::default(),
                     mode,
-                    &mut ConvertedScripts::default(),
+                    &mut Converted::default(),
                 );
                 let (whole, roots) = fragment(fixture);
                 let children = dom.children(root);

@@ -155,9 +155,9 @@ fn check_foreign_slot_unlink(removal: ForeignSlotRemoval) {
     let point_at_slot = |dom: &mut EcsDom, node| {
         dom.edit_slot_topology_fixture(node, |world| {
             let mut links = world.get::<&mut TreeRelation>(node).unwrap();
-            links.first_child = Some(first);
-            links.last_child = Some(first);
-            links.exposed_child_count = 1;
+            links.set_fixture_first_child(Some(first));
+            links.set_fixture_last_child(Some(first));
+            links.set_fixture_count(1);
             links.child_element_count = 1;
         });
     };
@@ -211,17 +211,17 @@ fn teardown_does_not_splice_an_unrelated_hosts_light_children() {
         assert!(dom.append_child(wrapper, first));
         dom.edit_slot_topology_fixture(alias, |w| {
             let mut links = w.get::<&mut TreeRelation>(alias).unwrap();
-            links.first_child = Some(first);
-            links.last_child = Some(first);
-            links.exposed_child_count = 1;
+            links.set_fixture_first_child(Some(first));
+            links.set_fixture_last_child(Some(first));
+            links.set_fixture_count(1);
             links.child_element_count = 1;
         });
         dom.edit_slot_topology_fixture(first, |w| {
             let mut links = w.get::<&mut TreeRelation>(first).unwrap();
             if foreign_next {
-                links.next_sibling = Some(light[1]);
+                links.set_fixture_next_sibling(Some(light[1]));
             } else {
-                links.prev_sibling = Some(light[0]);
+                links.set_fixture_prev_sibling(Some(light[0]));
             }
         });
         dom.prepare_slot_projections();
@@ -237,13 +237,16 @@ fn teardown_does_not_splice_an_unrelated_hosts_light_children() {
             dom.destroy_entity(alias)
         });
         assert_eq!(dom.children(host), light);
-        assert_eq!(dom.read_rel(light[1], |r| r.prev_sibling), Some(light[0]));
+        assert_eq!(
+            dom.read_rel(light[1], TreeRelation::prev_sibling),
+            Some(light[0])
+        );
         assert_eq!(
             dom.checked_composed_children(slot),
             (light.to_vec(), Ok(()))
         );
         assert_eq!(dom.children(wrapper), wrapper_before);
-        assert_eq!(dom.read_rel(wrapper, |r| r.last_child), Some(first));
+        assert_eq!(dom.read_rel(wrapper, TreeRelation::last_child), Some(first));
     }
 }
 
@@ -273,9 +276,9 @@ fn teardown_advances_a_surviving_projection_subscribers_document() {
         // projection without changing manual intent or touching the host tree.
         dom.edit_slot_topology_fixture(foreign, |world| {
             let mut links = world.get::<&mut TreeRelation>(foreign).unwrap();
-            links.first_child = None;
-            links.last_child = None;
-            links.exposed_child_count = 0;
+            links.set_fixture_first_child(None);
+            links.set_fixture_last_child(None);
+            links.set_fixture_count(0);
             links.child_element_count = 0;
         });
         dom.prepare_slot_projections();
@@ -367,12 +370,14 @@ fn observe_parent_teardown(hidden: bool) {
     dom.edit_slot_topology_fixture(parent, |w| {
         if hidden {
             let mut rel = w.get::<&mut TreeRelation>(parent).unwrap();
-            rel.first_child = None;
-            rel.last_child = None;
-            rel.exposed_child_count = 0;
+            rel.set_fixture_first_child(None);
+            rel.set_fixture_last_child(None);
+            rel.set_fixture_count(0);
             rel.child_element_count = 0;
         } else {
-            w.get::<&mut TreeRelation>(first).unwrap().prev_sibling = Some(first);
+            w.get::<&mut TreeRelation>(first)
+                .unwrap()
+                .set_fixture_prev_sibling(Some(first));
         }
     });
     dom.prepare_slot_projections();
@@ -564,9 +569,9 @@ fn recovery_stamps_remote_subscriber_until_full_exclusive_preparation() {
         dom.slot_assign(slot, vec![candidate]).unwrap();
         dom.edit_slot_topology_fixture(foreign, |world| {
             let mut rel = world.get::<&mut TreeRelation>(foreign).unwrap();
-            rel.first_child = None;
-            rel.last_child = None;
-            rel.exposed_child_count = 0;
+            rel.set_fixture_first_child(None);
+            rel.set_fixture_last_child(None);
+            rel.set_fixture_count(0);
             rel.child_element_count = 0;
         });
         let peer = elem(&mut dom, "section");
@@ -624,8 +629,12 @@ fn reciprocal_sibling_cycle_rejects_the_prospective_self_gap() {
     assert!(dom.append_child(p, a));
     assert!(dom.append_child(p, b));
     dom.edit_slot_topology_fixture(a, |w| {
-        w.get::<&mut TreeRelation>(a).unwrap().prev_sibling = Some(b);
-        w.get::<&mut TreeRelation>(b).unwrap().next_sibling = Some(a);
+        w.get::<&mut TreeRelation>(a)
+            .unwrap()
+            .set_fixture_prev_sibling(Some(b));
+        w.get::<&mut TreeRelation>(b)
+            .unwrap()
+            .set_fixture_next_sibling(Some(a));
     });
     let before = dom.inclusive_descendants_version(p);
     assert!(!dom.remove_child(p, a));
@@ -646,9 +655,9 @@ fn fragment_finish_rejects_a_foreign_child_before_reclamation() {
     let build = window.dom();
     build.edit_slot_topology_fixture(root, |world| {
         let mut rel = world.get::<&mut TreeRelation>(root).unwrap();
-        rel.first_child = Some(x);
-        rel.last_child = Some(x);
-        rel.exposed_child_count = 1;
+        rel.set_fixture_first_child(Some(x));
+        rel.set_fixture_last_child(Some(x));
+        rel.set_fixture_count(1);
         rel.child_element_count = 1;
     });
     assert!(build.finish_detached_fragment(root, document).is_none());

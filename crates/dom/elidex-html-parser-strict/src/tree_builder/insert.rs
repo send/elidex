@@ -47,6 +47,12 @@ impl TreeBuilder<'_> {
         }
     }
 
+    /// Record the new element `element`.
+    pub(super) fn element_created(&mut self, element: Entity) {
+        self.scripts.element_created(self.dom, element);
+        self.created.push(element);
+    }
+
     /// Create an HTML-namespace element named `tag` with `attrs` (in source
     /// order), append it at the appropriate place, and push it onto the stack
     /// of open elements (§13.2.6.1 "insert an HTML element"). Used for both
@@ -63,7 +69,8 @@ impl TreeBuilder<'_> {
         // redirects to the context's).
         let owner = self.dom.node_document_for_new_nodes(parent);
         let element = self.dom.create_element_with_owner(tag, attributes, owner);
-        self.scripts.element_created(self.dom, element);
+        self.has_base |= tag == "base";
+        self.element_created(element);
         self.append(parent, element);
         self.state.open_elements.push(element);
         element
@@ -115,7 +122,7 @@ impl TreeBuilder<'_> {
         let element = self
             .dom
             .create_element_ns(tag, namespace, attributes, owner);
-        self.scripts.element_created(self.dom, element);
+        self.element_created(element);
         self.append(parent, element);
         self.state.open_elements.push(element);
         element

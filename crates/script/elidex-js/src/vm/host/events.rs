@@ -43,19 +43,27 @@ fn event_kind(
 }
 
 impl VmInner {
-    /// DOM §2.2 composedPath() starts at the dispatch target. The plan
-    /// stores entities in capture order, so reverse them at the JS boundary.
-    /// Closed-tree filtering (steps 7–16) still needs per-listener visibility
-    /// (#11-shadow-slot-assignment-flat-tree).
-    pub(super) fn seed_composed_path(&mut self, event_id: ObjectId, path: &[elidex_ecs::Entity]) {
-        let elements = path
+    /// Freeze both arrays in target-first order before any listener runs.
+    pub(super) fn seed_composed_path(&mut self, event_id: ObjectId, event: &DispatchEvent) {
+        let (elements, boundaries) = event
+            .composed_path
             .iter()
-            .rev()
-            .map(|&entity| JsValue::Object(self.create_element_wrapper(entity)))
-            .collect();
+            .map(|&(entity, boundary)| {
+                (
+                    JsValue::Object(self.create_element_wrapper(entity)),
+                    boundary,
+                )
+            })
+            .unzip();
         let arr_id = self.create_array_object(elements);
-        if let ObjectKind::Event { composed_path, .. } = &mut self.get_object_mut(event_id).kind {
+        if let ObjectKind::Event {
+            composed_path,
+            state,
+            ..
+        } = &mut self.get_object_mut(event_id).kind
+        {
             *composed_path = Some(arr_id);
+            state.boundaries = boundaries;
         }
     }
 
@@ -207,7 +215,7 @@ impl VmInner {
         let id = g.publish_event(prototype, kind);
         if !event.composed_path.is_empty() {
             g.stack.push(JsValue::Object(id));
-            g.seed_composed_path(id, &event.composed_path);
+            g.seed_composed_path(id, event);
         }
         id
     }
@@ -429,6 +437,7 @@ impl VmInner {
         };
         state.current = None;
         state.phase = elidex_plugin::EventPhase::None;
+        state.boundaries = Vec::new();
         *composed_path = None;
         *propagation_stopped = false;
         *immediate_propagation_stopped = false;

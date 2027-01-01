@@ -181,6 +181,66 @@ fn clear_timeout_immediately_drops_pending_timeout_signals_entry() {
 }
 
 #[test]
+fn timer_wrap_skips_cancelled_active_and_firing_registrations() {
+    let mut vm = new_vm();
+    vm.inner.next_timer_id = u32::MAX;
+    vm.eval(
+        "AbortSignal.timeout(60000); clearTimeout(4294967295);
+             globalThis.live = setTimeout(() => {}, 60000);",
+    )
+    .unwrap();
+    assert!(eval_bool(&mut vm, "live === 1;"));
+    vm.inner.next_timer_id = u32::MAX;
+    vm.eval(
+        "globalThis.s = AbortSignal.timeout(0);
+             s.addEventListener('abort', () => {
+                 globalThis.nested = setTimeout(() => {}, 60000);
+             });",
+    )
+    .unwrap();
+    assert!(vm.inner.pending_timeout_signals.contains_key(&2));
+    vm.inner.next_timer_id = 2;
+    let now = vm.inner.next_timer_deadline().unwrap();
+    assert!(vm.inner.drain_timers(now).is_empty());
+    assert!(eval_bool(&mut vm, "s.aborted && nested === 3;"));
+    assert!(vm.inner.pending_timeout_signals.is_empty());
+    assert!(vm.inner.cancelled_timers.contains(&u32::MAX));
+}
+
+#[test]
+fn cancelled_timeout_releases_signal_before_heap_drain() {
+    let mut vm = new_vm();
+    vm.eval("AbortSignal.timeout(60000); undefined;").unwrap();
+    let (&id, &signal) = vm.inner.pending_timeout_signals.iter().next().unwrap();
+    vm.eval(&format!("clearInterval({id});")).unwrap();
+    vm.inner.collect_garbage();
+    assert!(vm.inner.timer_queue.iter().any(|entry| entry.id == id));
+    assert!(vm
+        .inner
+        .objects
+        .get(signal.0 as usize)
+        .is_none_or(Option::is_none));
+}
+
+#[test]
+fn timeout_and_callback_share_fifo_but_only_callback_returns_a_result() {
+    let mut vm = new_vm();
+    vm.eval(
+        "globalThis.s = AbortSignal.timeout(0); globalThis.seen = false;
+             setTimeout((arg) => { seen = arg.aborted; }, 0, s);",
+    )
+    .unwrap();
+    let now = std::time::Instant::now();
+    let mut entries = std::mem::take(&mut vm.inner.timer_queue).into_vec();
+    for entry in &mut entries {
+        entry.deadline = now;
+    }
+    vm.inner.timer_queue = entries.into();
+    assert_eq!(vm.inner.drain_timers(now), vec![Ok(())]);
+    assert!(eval_bool(&mut vm, "seen;"));
+}
+
+#[test]
 fn abort_signal_timeout_canceled_signal_state_cleaned() {
     // When the signal's pending_timeout_signals entry fires,
     // the map entry is removed.  Drain twice — second drain

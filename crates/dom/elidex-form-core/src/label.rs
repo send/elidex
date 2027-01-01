@@ -1,6 +1,6 @@
 //! Label association for form controls.
 
-use elidex_ecs::{Attributes, EcsDom, Entity, TagType};
+use elidex_ecs::{Attributes, EcsDom, ElementNameQuery, Entity};
 
 use crate::FormControlState;
 
@@ -13,22 +13,18 @@ pub use index::{ensure_label_index, labels_for_control};
 /// (`#11-element-internals`).
 #[must_use]
 pub fn is_labelable_element(dom: &EcsDom, entity: Entity) -> bool {
-    if !dom.is_html_namespace(entity) {
-        return false;
-    }
-    let Ok(tag) = dom.world().get::<&TagType>(entity) else {
-        return false;
-    };
-    match tag.0.as_str() {
-        "button" | "meter" | "output" | "progress" | "select" | "textarea" => return true,
-        "input" => {}
-        _ => return false,
+    let names = [
+        "input", "button", "meter", "output", "progress", "select", "textarea",
+    ];
+    match dom.html_name_among(entity, &names) {
+        None => return false,
+        Some("input") => {}
+        Some(_) => return true,
     }
     // `<input type=hidden>` is explicitly NOT labelable.  Prefer
     // `FormControlState.kind` (already ASCII-lowered at attach
     // time); fall back to the raw content attribute for
     // JS-created inputs without state.
-    drop(tag);
     if let Ok(state) = dom.world().get::<&FormControlState>(entity) {
         return state.kind != crate::FormControlKind::Hidden;
     }
@@ -132,14 +128,23 @@ fn find_label_target_with(
     }
 }
 
+/// The `form` getter of a label (HTML §4.10.4): the form owner of its labeled
+/// control. `<meter>` and `<progress>` are labelable but not form-associated
+/// (§4.10.2), so a label of one has no form.
+#[must_use]
+pub fn label_form_owner(dom: &EcsDom, label: Entity) -> Option<Entity> {
+    find_label_target(dom, label)
+        .filter(|&control| {
+            let is = |name| dom.matches_element_name(control, ElementNameQuery::Html(name));
+            !is("meter") && !is("progress")
+        })
+        .and_then(|control| crate::resolve_form_owner(dom, control))
+}
+
 /// Check if an entity is a `<label>` element.
 #[must_use]
 pub fn is_label(dom: &EcsDom, entity: Entity) -> bool {
-    dom.is_html_namespace(entity)
-        && dom
-            .world()
-            .get::<&TagType>(entity)
-            .is_ok_and(|t| t.0 == "label")
+    dom.matches_element_name(entity, ElementNameQuery::Html("label"))
 }
 
 #[cfg(test)]
@@ -373,14 +378,14 @@ mod tests {
     }
 
     #[test]
-    fn is_labelable_element_accepts_button_select_textarea() {
+    fn is_labelable_element_accepts_the_other_labelable_tags() {
         let mut dom = EcsDom::new();
-        let button = dom.create_element_ownerless_fixture("button", Attributes::default());
-        let select = dom.create_element_ownerless_fixture("select", Attributes::default());
-        let textarea = dom.create_element_ownerless_fixture("textarea", Attributes::default());
-        assert!(is_labelable_element(&dom, button));
-        assert!(is_labelable_element(&dom, select));
-        assert!(is_labelable_element(&dom, textarea));
+        for tag in [
+            "button", "meter", "output", "progress", "select", "textarea",
+        ] {
+            let element = dom.create_element_ownerless_fixture(tag, Attributes::default());
+            assert!(is_labelable_element(&dom, element), "{tag}");
+        }
     }
 
     #[test]

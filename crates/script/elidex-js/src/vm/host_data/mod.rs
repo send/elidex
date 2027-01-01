@@ -406,11 +406,6 @@ mod engine_feature {
         // -------------------------------------------------------------
         // D-12 #11-net-ws-sse: WebSocket / EventSource side-tables
         // -------------------------------------------------------------
-        /// Standalone constructors share a disconnected client without installing
-        /// a network backend for fetch or workers.
-        pub(crate) standalone_realtime:
-            std::cell::OnceCell<std::rc::Rc<elidex_net::broker::NetworkHandle>>,
-        /// Wrapper state remains available to getters after client replacement.
         pub(crate) websocket_states: HashMap<ObjectId, WebSocketState>,
         /// WebSocket routes for the current client.
         pub(crate) ws_conn_to_object: HashMap<u64, ObjectId>,
@@ -446,6 +441,7 @@ mod engine_feature {
         /// shared with the `CustomElementReactionConsumer`. The reactions
         /// themselves are in each element's `CustomElementState`.
         pub(crate) ce_element_queues: std::sync::Arc<elidex_custom_elements::ElementQueues>,
+        pub(crate) insertions: std::sync::Arc<elidex_script_element::Insertions>,
         /// VM-monotonic constructor ID counter — assigned in `define()`
         /// and stored on the `CustomElementDefinition::constructor_id`.
         /// **Document-lifetime**: reset to 0 ONLY at `Vm::teardown_document`,
@@ -510,6 +506,11 @@ mod engine_feature {
             // the dispatcher's live-range consumer.
             let (live_range_registry, _initial_bridge_unused) =
                 elidex_dom_api::LiveRangeRegistry::new_pair();
+            let ce_element_queues =
+                std::sync::Arc::new(elidex_custom_elements::ElementQueues::default());
+            let insertions = std::sync::Arc::new(elidex_script_element::Insertions::new(
+                std::sync::Arc::clone(ce_element_queues.sequence()),
+            ));
             Self {
                 session_ptr: std::ptr::null_mut(),
                 dom_ptr: std::ptr::null_mut(),
@@ -558,13 +559,13 @@ mod engine_feature {
                 selectionchange_pending: None,
                 websocket_states: HashMap::new(),
                 ws_conn_to_object: HashMap::new(),
-                standalone_realtime: std::cell::OnceCell::new(),
                 event_source_states: HashMap::new(),
                 sse_conn_to_object: HashMap::new(),
                 ce_registry: std::sync::Arc::new(std::sync::Mutex::new(
                     elidex_custom_elements::CustomElementRegistry::new(),
                 )),
-                ce_element_queues: std::sync::Arc::default(),
+                ce_element_queues,
+                insertions,
                 ce_next_constructor_id: 0,
                 ce_definition_is_running: false,
                 ce_constructors: HashMap::new(),

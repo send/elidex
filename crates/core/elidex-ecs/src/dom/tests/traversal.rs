@@ -443,14 +443,14 @@ fn w4_uncapped_walk_terminates_on_cyclic_links() {
     assert!(dom.append_child(root, b));
     // Corrupt: a cyclic sibling chain (b → a) and a child link back to an
     // ancestor (a's first child is root).
-    dom.world_mut()
+    dom.topology_fixture()
         .get::<&mut TreeRelation>(b)
         .expect("relation")
-        .next_sibling = Some(a);
-    dom.world_mut()
+        .set_fixture_next_sibling(Some(a));
+    dom.topology_fixture()
         .get::<&mut TreeRelation>(a)
         .expect("relation")
-        .first_child = Some(root);
+        .set_fixture_first_child(Some(root));
 
     let visited = uncapped_walk(&dom, root, TemplateContentsWalk::Include);
     assert_eq!(visited.len(), 3, "each entity is visited once: {visited:?}");
@@ -676,7 +676,9 @@ fn children_lists_each_child_once() {
             if let Some(&to) = children.get(back) {
                 let last = children[len - 1];
                 dom.edit_slot_topology_fixture(last, |w| {
-                    w.get::<&mut TreeRelation>(last).unwrap().next_sibling = Some(to);
+                    w.get::<&mut TreeRelation>(last)
+                        .unwrap()
+                        .set_fixture_next_sibling(Some(to));
                 });
             }
             assert_eq!(dom.children(parent), children, "{len} back to {back}");

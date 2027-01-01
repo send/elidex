@@ -3,6 +3,9 @@
 //! Strict mode syntax only (see crate-level docs).
 
 mod arrow;
+mod context;
+#[cfg(test)]
+mod context_tests;
 mod control_flow;
 mod expr;
 mod function;
@@ -14,6 +17,7 @@ mod pattern;
 mod primary;
 mod stmt;
 
+use self::context::{ArrowHead, CodeContext, Region};
 use crate::arena::{Arena, NodeId};
 #[allow(clippy::wildcard_imports)]
 // AST module exports 50+ node types used pervasively in parser.
@@ -33,39 +37,18 @@ pub(crate) const MAX_LIST_ITEMS: usize = 65536;
 #[allow(clippy::struct_excessive_bools)] // Parser context tracks independent boolean flags per spec grammar.
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct ParseContext {
-    pub(crate) in_function: bool,
-    pub(crate) in_async: bool,
-    pub(crate) in_generator: bool,
+    /// What the innermost function, parameters or static block decides.
+    pub(crate) code: CodeContext,
+    /// What was read here that an arrow's parameters must not have.
+    pub(crate) arrow_head: ArrowHead,
     pub(crate) in_loop: bool,
     pub(crate) in_switch: bool,
     pub(crate) is_module: bool,
     /// The grammar's `[~In]`: `in` is not an operator here. Only the start of a
     /// `for` head sets it.
     pub(crate) no_in: bool,
-    /// A7: true when inside a class constructor (allows `super()` calls).
-    pub(crate) in_constructor: bool,
     /// A5: true when at the top level of a module (import/export allowed).
     pub(crate) at_top_level: bool,
-    /// P3: true when inside a class static block (allows `super.prop` but not `super()` or `arguments`).
-    pub(crate) in_static_block: bool,
-    /// T1: true when parsing formal parameters of an async function.
-    /// `await` is a keyword but cannot be used as an expression in this context.
-    pub(crate) in_async_params: bool,
-    /// E3: true when parsing formal parameters of a generator function.
-    /// `yield` is a keyword but cannot be used as an expression in this context.
-    pub(crate) in_generator_params: bool,
-    /// S4: true when inside a method (class or object literal) — allows `super.prop`.
-    pub(crate) in_method: bool,
-    /// V11: true when inside a constructor of a class with `extends`.
-    pub(crate) in_derived_constructor: bool,
-}
-
-impl ParseContext {
-    /// B21: `await` is a keyword (not an identifier) in async contexts
-    /// and at the top level of modules.
-    pub(crate) fn await_is_keyword(&self) -> bool {
-        self.in_async || self.in_async_params || (self.is_module && !self.in_function)
-    }
 }
 
 /// Consecutive labels share the first non-labelled item's target.
@@ -104,6 +87,16 @@ pub(crate) struct Parser<'a> {
     /// whether each literal covers a pattern. Keyed by the literal's node;
     /// only literals with an error occupy space.
     cover_errors: std::collections::BTreeMap<u32, CoverErrors>,
+    /// The first comma after a spread of each literal that has one, keyed by
+    /// the literal's node. A literal may have it, a pattern may not (§14.3.3,
+    /// §13.15.5).
+    spread_commas: std::collections::BTreeMap<u32, Span>,
+    /// Private names read as references that no class body read so far
+    /// declares.
+    private_references: Vec<(Atom, Span)>,
+    /// Whether an `await` or `for await` is at the top level of the module
+    /// (`HasTLA`, §16.2.1.7.1).
+    has_top_level_await: bool,
     aborted: bool,
     /// Recursion depth counter for stack overflow prevention.
     depth: u32,
@@ -125,6 +118,7 @@ impl<'a> Parser<'a> {
             peeked: None,
             atoms,
             context: ParseContext {
+                code: CodeContext::top_level(kind == ProgramKind::Module),
                 is_module: kind == ProgramKind::Module,
                 at_top_level: kind == ProgramKind::Module,
                 ..Default::default()
@@ -135,6 +129,9 @@ impl<'a> Parser<'a> {
             patterns: Arena::new(),
             labels: Vec::new(),
             cover_errors: std::collections::BTreeMap::new(),
+            spread_commas: std::collections::BTreeMap::new(),
+            private_references: Vec::new(),
+            has_top_level_await: false,
             aborted: false,
             depth: 0,
         };
@@ -199,6 +196,19 @@ impl<'a> Parser<'a> {
             }
         }
 
+        // ECMA-262 §16.1.1, §16.2.1.1: what no enclosing class declared.
+        for (name, span) in std::mem::take(&mut self.private_references) {
+            if self.aborted {
+                break;
+            }
+            let name = self.resolve(name);
+            self.error_at(
+                JsParseErrorKind::UnexpectedToken,
+                format!("Private name '{name}' is not declared in an enclosing class"),
+                span,
+            );
+        }
+
         // Move lexer errors into parser errors
         let mut all_errors = std::mem::take(&mut self.lexer.errors);
         all_errors.append(&mut self.errors);
@@ -212,6 +222,7 @@ impl<'a> Parser<'a> {
             patterns: self.patterns,
             interner: self.lexer.interner,
             atoms: self.atoms,
+            has_top_level_await: self.has_top_level_await,
         };
 
         ParseOutput {
@@ -423,6 +434,7 @@ impl<'a> Parser<'a> {
         if class_mode {
             // Class: async first
             if self.at_contextual_atom(self.atoms.r#async)
+                && Self::is_raw_async(self.span())
                 && self.peek_is_property_name()
                 && self.peek_no_newline()
             {
@@ -463,6 +475,7 @@ impl<'a> Parser<'a> {
                 p.method_kind = MethodKind::Set;
                 self.advance();
             } else if self.at_contextual_atom(self.atoms.r#async)
+                && Self::is_raw_async(self.span())
                 && self.peek_is_property_name()
                 && self.peek_no_newline()
             {
@@ -493,32 +506,6 @@ impl<'a> Parser<'a> {
         let body = self.parse_sub_statement();
         self.context = saved;
         body
-    }
-
-    /// Run a closure with function context flags, restoring context after.
-    pub(crate) fn with_function_context<R>(
-        &mut self,
-        is_async: bool,
-        is_generator: bool,
-        f: impl FnOnce(&mut Self) -> R,
-    ) -> R {
-        let saved = self.context;
-        // M1: labels from enclosing scopes must not leak into nested functions
-        let saved_labels = std::mem::take(&mut self.labels);
-        self.context.in_function = true;
-        self.context.in_async = is_async;
-        self.context.in_generator = is_generator;
-        self.context.in_loop = false;
-        self.context.in_switch = false;
-        self.context.no_in = false;
-        self.context.in_constructor = false;
-        self.context.in_static_block = false;
-        self.context.in_method = false;
-        self.context.in_derived_constructor = false;
-        let result = f(self);
-        self.context = saved;
-        self.labels = saved_labels;
-        result
     }
 
     // ── Recursion depth tracking ──────────────────────────────────────
@@ -589,20 +576,82 @@ impl<'a> Parser<'a> {
     }
 
     /// R1: Check if a name is `eval` or `arguments` (forbidden as binding in strict mode)
-    /// or `await` (forbidden when it's a keyword).
+    /// or `await` (forbidden in a module and where it is a keyword).
+    /// The name is the current token.
     pub(crate) fn check_reserved_binding(&mut self, name: Atom, context: &str) {
+        self.check_reserved_binding_at(name, self.span(), context);
+    }
+
+    /// The same for a name at `span`.
+    pub(crate) fn check_reserved_binding_at(&mut self, name: Atom, span: Span, context: &str) {
         if name == self.atoms.eval || name == self.atoms.arguments {
-            self.error(
+            self.error_at(
                 JsParseErrorKind::StrictModeViolation,
                 format!("Cannot use 'eval' or 'arguments' as {context} in strict mode"),
+                span,
             );
         }
-        if name == self.atoms.r#await && self.context.await_is_keyword() {
-            self.error(
+        if self.is_reserved_await(name) {
+            self.error_at(
                 JsParseErrorKind::UnexpectedToken,
                 format!("'await' cannot be used as {context} in this context"),
+                span,
             );
         }
+        self.note_await_name(name, span);
+    }
+
+    /// §13.1.1: whether `name` is `await` where it is no identifier: in a
+    /// module, and where the grammar has `[Await]`.
+    pub(crate) fn is_reserved_await(&self, name: Atom) -> bool {
+        name == self.atoms.r#await && (self.context.is_module || self.context.code.grammar.awaits)
+    }
+
+    /// Keep an `await` that is read as a name, for an async arrow around it.
+    pub(crate) fn note_await_name(&mut self, name: Atom, span: Span) {
+        if name == self.atoms.r#await {
+            self.context.arrow_head.note_await_name(span);
+        }
+    }
+
+    /// Whether `name` is a `ReservedWord`, or a word that strict code reserves
+    /// (§12.7.2, §13.1.1).
+    pub(crate) fn is_reserved_word(&self, name: Atom) -> bool {
+        Keyword::from_reserved(&self.resolve(name)).is_some() || self.is_reserved_await(name)
+    }
+
+    /// The name of a shorthand, which is an `IdentifierReference` or a
+    /// `BindingIdentifier` too: report a reserved word at `span`. Returns
+    /// whether the name passed.
+    pub(crate) fn check_shorthand_name(&mut self, name: Atom, span: Span) -> bool {
+        let reserved = self.is_reserved_word(name);
+        if reserved {
+            let message = format!("'{}' is a reserved word", self.resolve(name));
+            self.error_at(JsParseErrorKind::UnexpectedToken, message, span);
+        }
+        self.note_await_name(name, span);
+        !reserved
+    }
+
+    /// Note an `await` or `for await` at `span`: an early error in parameters
+    /// (§15.8.1) and in a class static block (§15.7.1). At the top level the
+    /// module has one.
+    pub(crate) fn note_await(&mut self, span: Span) {
+        self.context.arrow_head.note_await_expression(span);
+        let place = match self.context.code.region {
+            Region::Body => return,
+            Region::TopLevel => {
+                self.has_top_level_await = true;
+                return;
+            }
+            Region::Parameters => "async function parameters",
+            Region::StaticBlock => "a class static block",
+        };
+        self.error_at(
+            JsParseErrorKind::UnexpectedToken,
+            format!("'await' expression is not allowed in {place}"),
+            span,
+        );
     }
 
     /// R2: Check if a list has reached the max item limit; emit error and return true to break.
@@ -751,9 +800,17 @@ impl<'a> Parser<'a> {
         }
     }
 
+    /// Whether the `async` at `span` is written without an escape, as the
+    /// contextual keyword is (§5.1.6.1). An escape is longer than its letter.
+    pub(crate) fn is_raw_async(span: Span) -> bool {
+        span.len() as usize == "async".len()
+    }
+
     /// The caller has already recognized the contextual identifier async.
-    fn async_function_follows(&mut self) -> bool {
-        matches!(self.peek_kind(), TokenKind::Keyword(Keyword::Function)) && self.peek_no_newline()
+    pub(crate) fn async_function_follows(&mut self) -> bool {
+        Self::is_raw_async(self.span())
+            && matches!(self.peek_kind(), TokenKind::Keyword(Keyword::Function))
+            && self.peek_no_newline()
     }
 
     fn parse_async_or_expression(&mut self) -> NodeId<Stmt> {

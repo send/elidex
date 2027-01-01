@@ -46,6 +46,12 @@ pub struct NetworkProcessHandle {
 }
 
 impl NetworkProcessHandle {
+    /// Issue a navigation authority for a standalone top-level window.
+    #[must_use]
+    pub fn standalone_navigation(&self, handle: &NetworkHandle) -> Option<super::RootNavigation> {
+        handle.scope.standalone_navigation(&self.lifetime.scope())
+    }
+
     /// Create a renderer whose branch lasts until its last handle is dropped.
     /// The standalone window moves to [`Self::create_root`] in preparation for
     /// stage 4 and the service worker in stage 7. Remove this entry then.
@@ -468,11 +474,24 @@ impl NetworkHandle {
     /// registration ends, the registry settles outstanding fetches,
     /// including requests the broker has not read yet.
     pub fn fetch_async(&self, request: Request) -> FetchId {
+        self.start_fetch(request, false)
+    }
+
+    /// Observe consumption of an explicit HTTP body via [`Self::visit_fetch_updates`].
+    /// An empty body completes at handoff. This does not imply peer acceptance.
+    #[must_use]
+    pub fn fetch_async_with_upload(&self, request: Request) -> FetchId {
+        self.start_fetch(request, true)
+    }
+
+    fn start_fetch(&self, request: Request, observe: bool) -> FetchId {
         let fetch_id = FetchId::next();
 
         #[cfg(feature = "test-hooks")]
         if self.mock_responses.is_some() {
-            let result = self.fetch_blocking(request);
+            let result = self
+                .fetch_blocking(request)
+                .map_err(super::FetchFailure::Network);
             let batch = self
                 .scope
                 .registry()
@@ -481,7 +500,10 @@ impl NetworkHandle {
                 Some(batch) => {
                     let _ = super::outbox::flush(batch);
                 }
-                None => self.local_reply(fetch_id, Err("renderer unregistered".into())),
+                None => self.local_reply(
+                    fetch_id,
+                    Err(super::FetchFailure::Network("renderer unregistered".into())),
+                ),
             }
             return fetch_id;
         }
@@ -489,29 +511,46 @@ impl NetworkHandle {
         // Slot #10.6b layer 1: handles whose drain has already
         // observed `RendererUnregistered` short-circuit here.
         if self.check_unregistered() {
-            self.local_reply(fetch_id, Err("renderer unregistered".into()));
+            self.local_reply(
+                fetch_id,
+                Err(super::FetchFailure::Network("renderer unregistered".into())),
+            );
             return fetch_id;
         }
 
-        self.submit_async(fetch_id, request);
+        self.submit_async(fetch_id, request, observe);
         fetch_id
     }
 
-    fn submit_async(&self, fetch_id: FetchId, request: Request) {
+    fn submit_async(&self, fetch_id: FetchId, request: Request, observe: bool) {
         let submit = || {
-            self.pending.reserve(fetch_id);
+            if observe {
+                self.pending.reserve_upload(fetch_id, request.body.len());
+            } else {
+                self.pending.reserve(fetch_id);
+            }
             self.request_tx
                 .send(BrokerRequest::Fetch(fetch_id, request))
         };
         if self.client_id == 0 {
             if submit().is_err() {
-                self.local_reply(fetch_id, Err("network process disconnected".into()));
+                self.local_reply(
+                    fetch_id,
+                    Err(super::FetchFailure::Network(
+                        "network process disconnected".into(),
+                    )),
+                );
             }
         } else {
             let batch = self.scope.registry().with_client(self.client_id, |_| {
                 let rejected = submit().err();
                 let batch = rejected.as_ref().and_then(|_| {
-                    self.stage_local(fetch_id, Err("network process disconnected".into()))
+                    self.stage_local(
+                        fetch_id,
+                        Err(super::FetchFailure::Network(
+                            "network process disconnected".into(),
+                        )),
+                    )
                 });
                 (batch, rejected)
             });
@@ -519,7 +558,10 @@ impl NetworkHandle {
                 Some((batch, _rejected)) => {
                     let _ = super::outbox::flush(batch);
                 }
-                None => self.local_reply(fetch_id, Err("renderer unregistered".into())),
+                None => self.local_reply(
+                    fetch_id,
+                    Err(super::FetchFailure::Network("renderer unregistered".into())),
+                ),
             }
         }
     }
@@ -537,6 +579,26 @@ impl NetworkHandle {
     /// and realtime events stay in their original queue during the wait.
     /// Retirement drops unread requests and aborts admitted ones.
     pub fn fetch_blocking(&self, request: Request) -> Result<Response, String> {
+        self.fetch_document_or_resource(request, None)
+    }
+
+    /// Fetch a document on behalf of the browser's top-level window.
+    ///
+    /// # Errors
+    /// Returns the same transport and retirement errors as [`Self::fetch_blocking`].
+    pub fn fetch_root_document(
+        &self,
+        request: Request,
+        navigation: super::RootNavigation,
+    ) -> Result<Response, String> {
+        self.fetch_document_or_resource(request, Some(navigation))
+    }
+
+    fn fetch_document_or_resource(
+        &self,
+        request: Request,
+        navigation: Option<super::RootNavigation>,
+    ) -> Result<Response, String> {
         // Test-hooks mock short-circuit: when populated, the map
         // answers directly and the broker is never contacted.  Keeps
         // the blocking-path semantics (sync return) identical to the
@@ -566,7 +628,7 @@ impl NetworkHandle {
         }
 
         let fetch_id = FetchId::next();
-        self.submit_blocking(fetch_id, request, Duration::from_secs(30))
+        self.submit_blocking(fetch_id, request, Duration::from_secs(30), navigation)
     }
 
     pub(super) fn submit_blocking(
@@ -574,6 +636,7 @@ impl NetworkHandle {
         fetch_id: FetchId,
         request: Request,
         timeout: Duration,
+        navigation: Option<super::RootNavigation>,
     ) -> Result<Response, String> {
         if crate::runtime::on_worker() {
             return Err("blocking fetch from network worker".into());
@@ -587,6 +650,7 @@ impl NetworkHandle {
                 Some(deadline),
                 Some(tx.clone()),
                 None,
+                navigation,
             ))
         };
         let accepted = if self.client_id == 0 {
@@ -798,161 +862,7 @@ pub(crate) fn spawn_network_process_with_limit(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn queued_completion_cannot_settle_a_timed_out_call_again() {
-        let handle = NetworkHandle::disconnected();
-        let (tx, rx) = crossbeam_channel::bounded(1);
-        tx.try_send(Err("completed".into())).unwrap();
-        assert!(handle
-            .wait_for_fetch(FetchId::next(), std::time::Instant::now(), rx)
-            .unwrap_err()
-            .contains("timeout"));
-        assert!(tx
-            .try_send(Err("late".into()))
-            .unwrap_err()
-            .is_disconnected());
-        assert!(handle.drain_events().is_empty());
-    }
-
-    #[test]
-    fn unregister_between_check_and_send_settles_each_fetch_once() {
-        for blocking in [false, true] {
-            let broker = spawn_network_process(NetClient::default());
-            let (owner, handle) = broker.create_root();
-            let first = FetchId::next();
-            handle.pending.reserve(first);
-            assert!(!handle.check_unregistered());
-            owner.end();
-            let last = FetchId::next();
-            let mut expected = vec![first];
-            if blocking {
-                assert_eq!(
-                    handle
-                        .submit_blocking(last, Request::default(), Duration::from_secs(30))
-                        .unwrap_err(),
-                    "renderer unregistered"
-                );
-            } else {
-                handle.submit_async(last, Request::default());
-                expected.push(last);
-            }
-            // The unregister marker's sender may still be flushing the local reply.
-            broker.shutdown();
-            let actual: Vec<_> = handle
-                .drain_events()
-                .into_iter()
-                .map(|event| {
-                    let NetworkToRenderer::FetchResponse(id, Err(error)) = event else {
-                        panic!("expected a terminal error");
-                    };
-                    assert_eq!(
-                        error,
-                        if id == first {
-                            "aborted"
-                        } else {
-                            "renderer unregistered"
-                        }
-                    );
-                    id
-                })
-                .collect();
-            assert_eq!(actual, expected);
-            assert!(handle.drain_events().is_empty());
-            assert!(handle.pending.is_empty());
-        }
-    }
-
-    #[test]
-    fn a_frame_network_requires_the_first_registration_to_finish() {
-        let process = spawn_network_process(NetClient::default());
-        let root = process.create_renderer_handle();
-        let (tx, rx) = crossbeam_channel::unbounded();
-        let client = Arc::new(NetClient::new_credentialless());
-        let (done, finished) = crossbeam_channel::bounded(1);
-        let thread = std::thread::spawn(move || {
-            let receive = || rx.recv_timeout(Duration::from_secs(3)).unwrap();
-            let NetworkProcessControl::RegisterRenderer {
-                client_id, ack_tx, ..
-            } = receive()
-            else {
-                panic!("expected registration");
-            };
-            // The withdrawal proves the deadline passed without a scheduling assumption.
-            assert!(
-                matches!(receive(), NetworkProcessControl::UnregisterRenderer { client_id: withdrawn } if withdrawn == client_id)
-            );
-            assert!(matches!(receive(), NetworkProcessControl::Shutdown));
-            let mut requests = crate::broker::requests::Requests::new();
-            assert!(ack_tx.send(requests.register(client_id)).is_err());
-            done.send(()).unwrap();
-        });
-        let result = root.create_frame_network(|| {
-            Ok(NetworkProcessHandle {
-                lifetime: BrokerLifetime::default(),
-                control_tx: Arc::new(tx),
-                cookie_jar: client.cookie_jar_arc(),
-                thread: Some(thread),
-            })
-        });
-        assert!(result.is_err());
-        finished.try_recv().unwrap();
-        assert!(!root.retirement().retired());
-    }
-
-    #[test]
-    fn retired_frame_broker_exits_while_the_parent_keeps_its_handle() {
-        let process = spawn_network_process(NetClient::default());
-        let root = process.create_renderer_handle();
-        let (_frame, mut dedicated) = root
-            .create_frame_network(|| Ok(spawn_network_process(NetClient::default())))
-            .unwrap()
-            .unwrap();
-        let thread = dedicated.thread.take().unwrap();
-        let (done, rx) = crossbeam_channel::bounded(1);
-        std::thread::spawn(move || {
-            let _ = done.send(thread.join().is_ok());
-        });
-        root.scope.end();
-        assert_eq!(rx.recv_timeout(Duration::from_secs(3)), Ok(true));
-        assert_ne!(process.create_renderer_handle().client_id(), 0);
-    }
-
-    #[test]
-    fn offline_and_retired_sources_have_distinct_registration_results() {
-        assert!(matches!(
-            NetworkHandle::disconnected().try_create_sibling_handle(),
-            Ok(None)
-        ));
-        let process = spawn_network_process(NetClient::default());
-        let (owner, source) = process.create_root();
-        let child = source.try_create_sibling_handle().unwrap().unwrap();
-        assert_ne!(child.client_id(), source.client_id());
-        let retirement = child.retirement();
-        drop(child);
-        assert!(retirement.retired());
-        assert!(!source.retirement().retired());
-        owner.end();
-        assert!(matches!(
-            source.try_create_sibling_handle(),
-            Err(super::super::RegistrationError::Disconnected)
-        ));
-    }
-
-    #[cfg(feature = "test-hooks")]
-    #[test]
-    fn retired_mock_refuses_registration() {
-        let root = NetworkHandle::mock_with_responses(Vec::new());
-        root.scope.end();
-        assert!(root.create_sibling_handle().mock_responses.is_none());
-        assert!(matches!(
-            root.subscribe_fetches(Duration::from_secs(1)),
-            Err(super::super::RegistrationError::Disconnected)
-        ));
-    }
-}
+mod tests;
 
 #[cfg(test)]
 mod ordering_tests {
@@ -967,7 +877,7 @@ mod ordering_tests {
         assert!(!handle.check_unregistered());
         root.end();
         let second = FetchId::next();
-        handle.submit_async(second, Request::default());
+        handle.submit_async(second, Request::default(), false);
         // Join the broker in case it claimed the outbox while sending the marker.
         broker.shutdown();
         let replies = handle.drain_fetch_responses_only();

@@ -40,52 +40,7 @@ use crate::util::require_string_arg;
 // Cache plumbing
 // ---------------------------------------------------------------------------
 
-/// Divergence-version of a stylesheet owner's source. `<link>` (with a
-/// `LinkStylesheet` component) uses the component's monotonic counter;
-/// `<style>` uses its subtree `EcsDom::inclusive_descendants_version`.
-/// Cascade invalidation includes attributes. CSSOM tracks child edits separately.
-pub(crate) fn sheet_version(sheet_entity: Entity, dom: &EcsDom) -> u64 {
-    dom.world()
-        .get::<&LinkStylesheet>(sheet_entity)
-        .map_or_else(
-            |_| dom.inclusive_descendants_version(sheet_entity),
-            |link| link.version,
-        )
-}
-
-/// A link can start at the same version after component replacement.
-/// Style owners use their caller-specific version and have no link source.
-pub(crate) fn same_source(
-    old_version: u64,
-    old: Option<&Arc<str>>,
-    version: u64,
-    source: Option<&Arc<str>>,
-) -> bool {
-    old_version == version && old.map(Arc::as_ptr) == source.map(Arc::as_ptr)
-}
-
-/// Apply `parse` to `owner`'s raw stylesheet source: `<link>` lends its
-/// `LinkStylesheet` component text in place (no clone — the component can be a
-/// large external sheet); `<style>` collects its child text content (CSSOM §6.3
-/// associated style sheet vs `<style>` text node). The single owner-source
-/// branch, shared by the CSSOM session cache ([`sync_and_get_state`]) and the cascade re-collection
-/// ([`collect_document_stylesheets`](crate::collect_document_stylesheets)).
-///
-/// The re-collection injects the shell's compat/registry parser through this
-/// seam (S5-6 §4.2 dependency-injection ruling) so vendor-prefix normalisation
-/// and the `transition-*`/`animation-*` handler dispatch are not dropped on a
-/// script CSSOM re-parse — `elidex-dom-api` stays engine/compat-agnostic (no
-/// `elidex-dom-compat` dependency); the parser is a caller-supplied closure.
-pub(crate) fn with_owner_source<R>(
-    owner: Entity,
-    dom: &EcsDom,
-    parse: impl FnOnce(&str) -> R,
-) -> R {
-    match dom.world().get::<&LinkStylesheet>(owner) {
-        Ok(link) => parse(&link.source),
-        Err(_) => parse(&dom.child_text_content(owner).to_scalar()),
-    }
-}
+use elidex_style::sheets::{same_source, with_owner_source};
 
 /// Sync the cached `Stylesheet` against the current owner source and
 /// return a mutable reference. HTML #the-style-element updates a style block on child
@@ -239,16 +194,16 @@ fn with_rule<R>(
     dom: &mut EcsDom,
     default: R,
     project: impl FnOnce(&elidex_css::CssRule, Option<&elidex_plugin::CssPropertyRegistry>) -> R,
-) -> R {
+) -> Result<R, DomApiError> {
     let Some(rule_id) = rule_id_arg(args) else {
-        return default;
+        return Ok(default);
     };
-    let parsed = rule_sheet(sheet, Some(rule_id), session, dom);
-    parsed
-        .rules
+    let parsed = rule_sheet(sheet, Some(rule_id), session, dom)?;
+    Ok(parsed
+        .rules()
         .iter()
         .find(|r| r.rule_id == rule_id)
-        .map_or(default, |r| project(r, parsed.grammar_registry.as_deref()))
+        .map_or(default, |r| project(r, parsed.grammar_registry.as_deref())))
 }
 
 fn syntax_error(message: impl Into<String>) -> DomApiError {
@@ -266,20 +221,52 @@ fn index_size_error(message: impl Into<String>) -> DomApiError {
 }
 
 // ---------------------------------------------------------------------------
+/// CSSOM §6.1.2, step 1 of cssRules, insertRule and deleteRule.
+/// A removed rule belongs to an independent tree. A live wrapper must
+/// check the current sheet even when the parsed source is cached.
+///
+/// # Errors
+/// Returns SecurityError if the associated sheet is not origin-clean.
+pub fn check_rule_access(
+    owner: Entity,
+    target: Option<u64>,
+    session: &SessionCore,
+    dom: &EcsDom,
+) -> Result<(), DomApiError> {
+    if target.is_some_and(|id| session.detached_rules.get(owner, id).is_some()) {
+        return Ok(());
+    }
+    if dom
+        .world()
+        .get::<&LinkStylesheet>(owner)
+        .is_ok_and(|sheet| !sheet.origin_clean)
+    {
+        return Err(DomApiError {
+            kind: DomApiErrorKind::SecurityError,
+            message: "Cannot access stylesheet rules".into(),
+        });
+    }
+    Ok(())
+}
+
 /// CSSOM §6.4. All reads follow the original rule ID after removal.
+///
+/// # Errors
+/// See [`check_rule_access`].
 pub fn rule_sheet<'a>(
     owner: Entity,
     parent: Option<u64>,
     session: &'a mut SessionCore,
     dom: &mut EcsDom,
-) -> &'a Stylesheet {
+) -> Result<&'a Stylesheet, DomApiError> {
+    check_rule_access(owner, parent, session, dom)?;
     if let Some(id) = parent.filter(|&id| session.detached_rules.get(owner, id).is_some()) {
-        return session
+        return Ok(session
             .detached_rules
             .get(owner, id)
-            .expect("membership checked");
+            .expect("membership checked"));
     }
-    &sync_and_get_state(owner, session, dom).parsed
+    Ok(&sync_and_get_state(owner, session, dom).parsed)
 }
 
 /// CSSOM §6.4.2. Deletion severs the parent sheet connection even
@@ -295,6 +282,9 @@ pub fn parent_style_sheet(owner: Entity, id: u64, session: &SessionCore) -> Opti
 
 /// CSS Conditional 3 §7.3. Only an attached rule can match the given
 /// document's Window. A matching query alone is insufficient.
+///
+/// # Errors
+/// See [`check_rule_access`].
 pub fn media_rule_matches(
     document: Entity,
     owner: Entity,
@@ -302,13 +292,14 @@ pub fn media_rule_matches(
     environment: &elidex_css::media::MediaEnvironment,
     session: &mut SessionCore,
     dom: &mut EcsDom,
-) -> bool {
-    dom.is_connected(owner)
+) -> Result<bool, DomApiError> {
+    check_rule_access(owner, Some(id), session, dom)?;
+    Ok(dom.is_connected(owner)
         && dom.owner_document(owner) == Some(document)
         && parent_style_sheet(owner, id, session).is_some()
         && sync_and_get_state(owner, session, dom)
             .parsed
-            .condition_matches(id, Some(environment))
+            .condition_matches(id, Some(environment)))
 }
 
 enum Edit<R> {
@@ -323,6 +314,7 @@ fn edit_sheet<R>(
     dom: &mut EcsDom,
     edit: impl FnOnce(&mut Stylesheet, &mut u64) -> Result<Edit<R>, DomApiError>,
 ) -> Result<R, DomApiError> {
+    check_rule_access(owner, target, session, dom)?;
     let detached = target.filter(|&id| session.detached_rules.get(owner, id).is_some());
     let result = if let Some(id) = detached {
         let ids = &mut session.cssom_next_rule_id;
@@ -377,10 +369,10 @@ impl DomApiHandler for MediaEdit {
             return Ok(JsValue::Undefined);
         };
         let text = require_string_arg(args, 1)?;
-        let mut list = elidex_css::media::parse_media_query_list(&text);
-        let Some(current) = rule_sheet(this, Some(id), session, dom).media_list(id) else {
+        let Some(current) = rule_sheet(this, Some(id), session, dom)?.media_list(id) else {
             return Ok(JsValue::Undefined);
         };
+        let mut list = elidex_css::media::parse_media_query_list(&text);
         if !matches!(self, Self::Set) {
             if list.0.len() != 1 {
                 return Ok(JsValue::Undefined);
@@ -577,25 +569,26 @@ impl DomApiHandler for RuleCssText {
         session: &mut SessionCore,
         dom: &mut EcsDom,
     ) -> Result<JsValue, DomApiError> {
-        let text = rule_id_arg(args)
-            .and_then(|id| {
-                let sheet = rule_sheet(this, Some(id), session, dom);
-                if let Some(rule) = sheet.rules.iter().find(|r| r.rule_id == id) {
-                    return rule.standalone_css_text();
-                }
-                sheet.rule_css_text(id, |rule| {
-                    let mut out = String::new();
-                    for declaration in unique_properties(&rule.declarations) {
-                        if !out.is_empty() {
-                            out.push(' ');
-                        }
-                        push_declaration(&mut out, declaration);
-                        out.push(';');
+        let Some(id) = rule_id_arg(args) else {
+            return Ok(JsValue::String(String::new().into()));
+        };
+        let sheet = rule_sheet(this, Some(id), session, dom)?;
+        let text = if let Some(rule) = sheet.rules().iter().find(|r| r.rule_id == id) {
+            rule.standalone_css_text()
+        } else {
+            sheet.rule_css_text(id, |rule| {
+                let mut out = String::new();
+                for declaration in unique_properties(&rule.declarations) {
+                    if !out.is_empty() {
+                        out.push(' ');
                     }
-                    out
-                })
+                    push_declaration(&mut out, declaration);
+                    out.push(';');
+                }
+                out
             })
-            .unwrap_or_default();
+        }
+        .unwrap_or_default();
         Ok(JsValue::String(text.into()))
     }
 }
@@ -624,12 +617,7 @@ impl DomApiHandler for SetRuleSelectorText {
             return Ok(JsValue::Undefined);
         }
         edit_sheet(this, Some(id), session, dom, |sheet, _| {
-            let changed = sheet
-                .rules
-                .iter_mut()
-                .find(|rule| rule.rule_id == id)
-                .is_some_and(|rule| rule.set_selector_text(&text));
-            Ok(if changed {
+            Ok(if sheet.set_selector_text(id, &text) {
                 Edit::Changed(JsValue::Undefined)
             } else {
                 Edit::Unchanged(JsValue::Undefined)
@@ -655,7 +643,7 @@ impl DomApiHandler for RuleSelectorText {
     ) -> Result<JsValue, DomApiError> {
         let text = with_rule(this, args, session, dom, String::new(), |r, _| {
             r.serialized_selector().unwrap_or_default()
-        });
+        })?;
         Ok(JsValue::String(text.into()))
     }
 }
@@ -695,7 +683,7 @@ impl DomApiHandler for RuleStyleGetPropertyValue {
             )
             .or_else(|| value_of(&normalized).map(|(value, _)| value))
             .unwrap_or_default()
-        });
+        })?;
         Ok(JsValue::String(value.into()))
     }
 }
@@ -735,7 +723,7 @@ impl DomApiHandler for RuleStyleGetPropertyPriority {
             } else {
                 longhands.iter().all(|name| is_important(name))
             }
-        });
+        })?;
         Ok(JsValue::String(
             if important { "important" } else { "" }.to_string().into(),
         ))
@@ -761,7 +749,7 @@ impl DomApiHandler for RuleStyleLength {
         #[allow(clippy::cast_precision_loss)]
         let len = with_rule(this, args, session, dom, 0.0, |r, _| {
             unique_properties(&r.declarations).len() as f64
-        });
+        })?;
         Ok(JsValue::Number(len))
     }
 }
@@ -792,7 +780,7 @@ impl DomApiHandler for RuleStyleItem {
             unique_properties(&r.declarations)
                 .get(idx)
                 .map_or_else(String::new, |d| d.property.clone())
-        });
+        })?;
         Ok(JsValue::String(name.into()))
     }
 }
@@ -824,7 +812,7 @@ impl DomApiHandler for RuleStyleCssText {
                 push_declaration(&mut out, d);
             }
             out
-        });
+        })?;
         Ok(JsValue::String(text.into()))
     }
 }
@@ -845,8 +833,8 @@ pub fn collect_stylesheet_owners(document: Entity, dom: &EcsDom) -> Vec<Entity> 
 }
 
 /// Count stylesheet-owning entities under `document` without
-/// materialising the entity list. Backs `document.styleSheets.length` so
-/// the common length-only read path avoids a per-access `Vec` allocation.
+/// materialising the entity list. Backs `document.styleSheets.length`,
+/// which walks the document at each access.
 #[must_use]
 pub fn count_stylesheet_owners(document: Entity, dom: &EcsDom) -> usize {
     let mut n: usize = 0;
@@ -874,29 +862,35 @@ pub fn link_sheet_href(entity: Entity, dom: &EcsDom) -> Option<String> {
         .map(|link| link.href.clone())
 }
 
-fn walk_styles(entity: Entity, dom: &EcsDom, mut visit: impl FnMut(Entity)) {
-    walk_styles_inner(entity, dom, &mut visit);
+fn walk_styles(document: Entity, dom: &EcsDom, mut visit: impl FnMut(Entity)) {
+    dom.traverse_descendants(document, |entity| {
+        if owns_sheet(entity, dom) {
+            visit(entity);
+        }
+        true
+    });
 }
 
-fn walk_styles_inner(entity: Entity, dom: &EcsDom, visit: &mut impl FnMut(Entity)) {
-    // ASCII case-insensitive tag match per WHATWG DOM §4.2.6.2 — `<STYLE>`
-    // (mixed-case via raw `create_element_with_owner`) is a valid HTML style element
-    // and must surface in `document.styleSheets`.
-    let is_style = dom.with_tag_name(entity, |t| {
-        t.is_some_and(|t| t.eq_ignore_ascii_case("style"))
-    });
-    // CSSOM §§6.2 and 6.2.3 include document-associated sheets in tree order.
-    // A `<link rel="stylesheet">`
-    // gains one once its resource loads (CSSOM §6.3) — signalled by the
-    // `LinkStylesheet` component attached by the resource loader. The
-    // component lookup short-circuits behind the tag match — a `<style>`
-    // never carries one.
-    if is_style || dom.world().get::<&LinkStylesheet>(entity).is_ok() {
-        visit(entity);
-    }
-    for child in dom.children_iter(entity) {
-        walk_styles_inner(child, dom, visit);
-    }
+/// CSSOM §§6.2 and 6.2.3 include document-associated sheets in tree order: that of a `<style>`,
+/// and that of a `<link rel="stylesheet">` once its resource has loaded (CSSOM §6.3), which the
+/// `LinkStylesheet` component attached by the resource loader says.
+pub(crate) fn owns_sheet(entity: Entity, dom: &EcsDom) -> bool {
+    has_name(entity, dom, "style") || dom.world().get::<&LinkStylesheet>(entity).is_ok()
+}
+
+/// An element that has a sheet, or gets one when its resource has loaded. Its name says it, so
+/// the answer changes for no element.
+pub(crate) fn can_own_sheet(entity: Entity, dom: &EcsDom) -> bool {
+    has_name(entity, dom, "style") || has_name(entity, dom, "link")
+}
+
+/// `createElement()` lowercases the name in an HTML document (WHATWG DOM
+/// #dom-document-createelement step 2). The raw constructors of the DOM do not, and an element
+/// that they made as `STYLE` counts too.
+fn has_name(entity: Entity, dom: &EcsDom, name: &str) -> bool {
+    dom.with_tag_name(entity, |tag| {
+        tag.is_some_and(|tag| tag.eq_ignore_ascii_case(name))
+    })
 }
 
 #[cfg(test)]
@@ -924,7 +918,7 @@ mod tests {
                 &mut dom,
             )
             .unwrap();
-        let id = session.cssom_sheets[&sheet].parsed.rules[0].rule_id;
+        let id = session.cssom_sheets[&sheet].parsed.rules()[0].rule_id;
         #[allow(clippy::cast_precision_loss)]
         let args = [
             JsValue::Number(id as f64),
@@ -960,7 +954,7 @@ mod tests {
             )
             .unwrap();
         #[allow(clippy::cast_precision_loss)]
-        let id = session.cssom_sheets[&sheet].parsed.rules[0].rule_id as f64;
+        let id = session.cssom_sheets[&sheet].parsed.rules()[0].rule_id as f64;
         for (name, value) in [
             ("flex-grow", "2"),
             ("flex-shrink", "3"),

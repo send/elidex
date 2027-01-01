@@ -28,17 +28,20 @@ fn piece(item: &PackItem, index: usize) -> Option<(&str, bool)> {
 
 /// Estimate with adjacent pairs, then check the actual line and one extra cut.
 /// Ligatures spanning three or more pieces can leave a longer fitting cut undiscovered.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn fit(
     items: &[PackItem],
     index: usize,
     available: f32,
     joined: Option<f32>,
     budget: &mut usize,
+    first_widths: (f32, f32),
+    mut end_available: impl FnMut() -> f32,
     measure: impl Fn(&str) -> (f32, f32),
 ) -> Fit {
     let (first, mut forced) = piece(&items[0], index).expect("text dispatch");
     let mut text = first.to_owned();
-    let (full, trimmed) = measure(first);
+    let (full, trimmed) = first_widths;
     let mut estimate = full;
     let mut previous = first;
     let mut previous_width = full;
@@ -78,7 +81,12 @@ pub(super) fn fit(
         .take(4)
         .find_map(|n| {
             let exact = measure(&text[..ends[n - 1]]);
-            (needed(n, exact) <= available).then_some((n, exact))
+            let width = needed(n, exact);
+            if width > available {
+                return None;
+            }
+            let at_end = items.get(n).is_none_or(|item| item.source().0 != index);
+            (!at_end || width <= end_available()).then_some((n, exact))
         })
         .unwrap_or((1, (full, trimmed)));
     text.truncate(ends[count - 1]);

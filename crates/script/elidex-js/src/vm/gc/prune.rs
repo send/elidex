@@ -14,6 +14,17 @@ use super::bit_get;
 impl VmInner {
     #[allow(clippy::too_many_lines)]
     pub(super) fn prune_side_stores(&mut self) {
+        #[cfg(feature = "compat-webapi")]
+        {
+            let dead: Vec<_> = self
+                .xhr
+                .keys()
+                .filter(|id| !bit_get(&self.gc_object_marks, id.0))
+                .collect();
+            for id in dead {
+                self.retire_xhr(id);
+            }
+        }
         // 4. AbortSignal out-of-band state cleanup.  Drop entries
         // whose key `ObjectId` was collected — otherwise a recycled
         // slot allocated for a different `ObjectKind` would inherit
@@ -206,12 +217,12 @@ impl VmInner {
         // marked together while either side is reachable).
         self.usp_parent_url
             .retain(|sp_id, url_id| bit_get(marks, sp_id.0) && bit_get(marks, url_id.0));
-        // `form_data_states` — payload includes Blob ObjectIds
-        // for `FormDataValue::Blob` entries; those are marked
+        // `form_data_states` — payload includes the ObjectIds
+        // of `FormDataValue::File` entries; those are marked
         // through the `trace_work_list` arm so by sweep time the
-        // Blobs are alive whenever the FormData is alive.  Drop
+        // files are alive whenever the FormData is alive.  Drop
         // entries whose key `FormData` instance was collected
-        // (the entry's Blob references are no longer reachable
+        // (the entry's file references are no longer reachable
         // through the FormData wrapper anyway).
         self.form_data_states.retain(|id, _| bit_get(marks, id.0));
         // `#11-wrapper-identity-seam` — ONE sweep-retain over the
@@ -607,7 +618,7 @@ impl VmInner {
                 if let Some(handle) = self
                     .network_handle
                     .as_ref()
-                    .or_else(|| hd.standalone_realtime.get())
+                    .or(self.standalone_client.as_ref())
                 {
                     for conn_id in dead_ws_conns {
                         let _ = handle.send(

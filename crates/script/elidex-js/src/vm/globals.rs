@@ -297,8 +297,7 @@ impl VmInner {
             // T2a per-tag prototypes (slot `#11-tags-T2a-url-bearing`).
             // Each chains to `HTMLElement.prototype` (same pattern as
             // iframe and the T1-v2 form-control protos above).
-            // Registration order matches `tag_specific_html_prototype`
-            // dispatch chain extension.  Each `register_html_*` body
+            // Each `register_html_*` body
             // allocates the prototype, installs its accessors / methods,
             // and (for hyperlink-bearing protos) installs the
             // HTMLHyperlinkElementUtils mixin.
@@ -323,7 +322,7 @@ impl VmInner {
 
             // T2b passive head + grouping prototypes (slot
             // `#11-tags-T2b-passive`).  Brand-only bundle first so
-            // the 14 shared-pattern prototypes land before the 10
+            // the 15 shared-pattern prototypes land before the 10
             // accessor-bearing ones — no ordering dependency between
             // them (each chains to `HTMLElement.prototype` via the
             // existing parent), but grouping the brand-only install
@@ -357,9 +356,7 @@ impl VmInner {
             // T2d interactive prototypes (slot
             // `#11-tags-T2d-interactive`).  7 prototypes routed across
             // 7 dispatch arms (no shared prototypes).  Each chains to
-            // `HTMLElement.prototype` via the existing parent.  Order
-            // matches the dispatch chain extension in
-            // `tag_specific_t2d_prototype`.
+            // `HTMLElement.prototype` via the existing parent.
             self.register_html_dialog_prototype();
             self.register_html_details_prototype();
             self.register_html_template_prototype();
@@ -508,6 +505,13 @@ impl VmInner {
             // whole install so worker VMs skip the registry allocation
             // and prototype methods too.
             if matches!(self.global_scope_kind, super::GlobalScopeKind::Window) {
+                // DOM §4.9 and Web IDL §3.7.1. Only Window exposes Element.
+                let node = self.node_prototype.expect("Node registered");
+                let element = self
+                    .element_prototype
+                    .expect("Element prototype registered");
+                let ctor = self.create_illegal_interface("Element", node);
+                self.wire_constructor_global("Element", ctor, element);
                 self.register_custom_element_registry_global();
                 // D-17b `#11-html-element-constructor-base-vm`
                 // (HTML §3.2.3). MUST run after the CE registry is
@@ -515,7 +519,7 @@ impl VmInner {
                 // before any user-defined subclass invokes
                 // `new HTMLElement()` via super()). Window scope
                 // only — Worker scope has no HTMLElement.
-                self.register_html_element_constructor();
+                self.register_html_element_constructor(ctor);
                 self.register_foreign_element_prototypes();
             }
             // D-12 `#11-net-ws-sse` — realtime constructors
@@ -526,6 +530,15 @@ impl VmInner {
             // matter relative to each other or to crypto.
             self.register_websocket_global();
             self.register_event_source_global();
+            #[cfg(feature = "compat-webapi")]
+            if self.installs(elidex_plugin::WebApiSpecLevel::Legacy)
+                && !matches!(
+                    self.global_scope_kind,
+                    GlobalScopeKind::ServiceWorker { .. }
+                )
+            {
+                self.register_xhr();
+            }
         }
 
         // Window.prototype — prototype for the `globalThis` `HostObject`

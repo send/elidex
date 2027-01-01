@@ -449,15 +449,3 @@ fn a_key_path_reads_the_fields_of_a_serialized_blob() {
         }
     });
 }
-
-/// A File has no record yet (`#11-file-filelist-serializable`), so `put` throws.
-#[test]
-fn a_file_is_refused_by_the_serializer() {
-    let log = in_transaction(
-        "{}",
-        "",
-        "try { s.put(new File(['ab'], 'f.txt'), 1); __log.push('stored'); }
-         catch (err) { __log.push(err.name); }",
-    );
-    assert_eq!(log, "DataCloneError; complete");
-}

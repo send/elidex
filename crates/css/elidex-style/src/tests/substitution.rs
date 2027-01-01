@@ -347,7 +347,7 @@ fn producing_rules_keep_their_admitting_registry() {
                 Origin::Author,
                 if supported { &registered } else { &empty },
             );
-            let count = second.rules[0]
+            let count = second.rules()[0]
                 .declarations
                 .iter()
                 .filter(|d| d.property == "transform")
@@ -641,7 +641,7 @@ fn external_shorthand_is_admitted_only_by_its_producer() {
                 if supported { &registered } else { &empty },
             );
             assert_eq!(
-                sheet.rules[0].declarations.len(),
+                sheet.rules()[0].declarations.len(),
                 1 + usize::from(supported)
             );
             let (mut dom, _, _, body) = build_simple_dom();

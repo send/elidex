@@ -69,14 +69,13 @@ pub(super) fn key_on_prototype_chain(
     while let Some(id) = current {
         let proto = vm.get_object(id);
         current = proto.prototype;
-        let legacy = super::legacy_own::supports(&proto.kind);
         if (sid == vm.well_known.length
             && matches!(
                 proto.kind,
                 ObjectKind::Array { .. } | ObjectKind::StringWrapper(_)
             ))
             || super::super::array_index::own_property(vm, id, key).is_some()
-            || (legacy && super::legacy_own::supports_key(vm, id, sid)?)
+            || super::super::virtual_own::owns_name(vm, id, sid)?
         {
             return Ok(true);
         }

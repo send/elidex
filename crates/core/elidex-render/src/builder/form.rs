@@ -146,7 +146,11 @@ pub(crate) fn emit_form_control(
             }
         }
         FormControlKind::Select => {
-            emit_select(lb, fcs, style, font_db, dl);
+            let label = elidex_form::selected_option(ctx.dom, entity)
+                .map_or_else(String::new, |o| {
+                    elidex_form::with_option_label(ctx.dom, o, str::to_owned)
+                });
+            emit_select(lb, &label, style, font_db, dl);
         }
         // Hidden/Output/Meter/Progress: no visual representation yet.
         FormControlKind::Hidden
@@ -195,7 +199,7 @@ impl<'a> FieldText<'a> {
         let painted_caret = painted(caret).start;
         if composition.is_none() {
             text = PASSWORD_MASK_STR
-                .repeat(fcs.char_count().min(MAX_MASK_RENDER_CHARS))
+                .repeat(text.chars().take(MAX_MASK_RENDER_CHARS).count())
                 .into();
         } else if !ime.is_empty() {
             text.to_mut().insert_str(caret, ime);
@@ -641,10 +645,10 @@ fn emit_button(
     );
 }
 
-/// Emit a select element: selected option text + dropdown arrow.
+/// Emit a select element: the label of the selected option + dropdown arrow.
 fn emit_select(
     lb: &LayoutBox,
-    fcs: &FormControlState,
+    selected_text: &str,
     style: &ComputedStyle,
     font_db: &FontDatabase,
     dl: &mut DisplayList,
@@ -655,15 +659,6 @@ fn emit_select(
     // optgroup with a nearest ancestor select and without base appearance
     // displays its group name and children. This path draws no headings
     // (#11-optgroup-display-label).
-    #[allow(clippy::cast_sign_loss)]
-    let selected_text = if fcs.selected_index >= 0 {
-        fcs.options
-            .get(fcs.selected_index as usize)
-            .map_or("", |o| o.text.as_str())
-    } else {
-        ""
-    };
-
     for (text, x) in [
         (selected_text, content.origin.x),
         (DROPDOWN_ARROW, content.right() - DROPDOWN_ARROW_OFFSET),

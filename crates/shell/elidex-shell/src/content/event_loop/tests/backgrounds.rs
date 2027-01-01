@@ -1,7 +1,9 @@
 use super::super::{idle_wait_timeout, pump_turn_within, wait_for_browser, ContentState};
+use crate::content::frame_clock::test_clock::TestClock;
 use crate::content::test_support::{
     build_test_content_state, drain_browser, forget_sends, take_sends,
 };
+use crate::content::FRAME_INTERVAL;
 use crate::ipc::BrowserToContent;
 use crate::screen::check::{check_off, SCREEN_PASSES};
 use crate::task_turn::SNAPSHOTS;
@@ -22,13 +24,13 @@ fn start(state: &mut ContentState) {
 }
 
 fn finish(state: &mut ContentState) {
-    let frame = Instant::now();
-    let mut last = frame;
+    let start = Instant::now();
+    let opportunity = state.frame_clock.last_opportunity;
     while state.pipeline.backgrounds.as_ref().unwrap().busy() {
-        assert!(frame.elapsed() < Duration::from_secs(10));
-        assert!(pump_turn_within(state, &mut last, Duration::from_millis(100)).is_continue());
+        assert!(start.elapsed() < Duration::from_secs(10));
+        assert!(pump_turn_within(state, Duration::from_millis(100)).is_continue());
     }
-    assert_eq!(last, frame);
+    assert_eq!(state.frame_clock.last_opportunity, opportunity);
 }
 
 #[test]
@@ -39,8 +41,7 @@ fn background_turn_only_paints_new_pixels() {
         &format!("#x{{height:20px;background:url({RED})}}"),
     );
     start(&mut state);
-    let now = Instant::now();
-    assert!(idle_wait_timeout(&mut state, now, now).is_zero());
+    assert!(idle_wait_timeout(&mut state, Instant::now()).is_zero());
     forget_sends(&mut state);
     drain_browser(&browser);
     let before = (SCREEN_PASSES.get(), SNAPSHOTS.get());
@@ -130,7 +131,7 @@ fn first_wheel_observes_a_new_extent_and_an_open_read_is_enough() {
         assert!(state.pipeline.eval_script(script).outcome.is_ok());
         let before = SCREEN_PASSES.get();
         crate::content::scroll::handle_wheel(&mut state, Vector::new(0., 100.), Point::new(1., 1.));
-        assert!(state.viewport_scroll.scroll_offset.y > 0.);
+        assert!(state.pipeline.scroll_offset().y > 0.);
         assert_eq!(SCREEN_PASSES.get() - before, u32::from(!read));
         assert!(state.pipeline.background_current());
     }
@@ -229,7 +230,8 @@ fn live_background_focus_from_resize_changes_selection() {
         Some(x)
     );
     assert!(state.pipeline.update_due);
-    assert!(state.update_documents());
+    state.update_documents();
+    assert!(!state.pipeline.update_due);
     assert!(state.pipeline.backgrounds.as_ref().unwrap().busy());
 }
 
@@ -248,15 +250,12 @@ fn live_background_wakes_after_deadline_leave_idle_timeline_alone() {
             .current_time()
     };
     let before = clock(&state.pipeline);
-    let mut last = Instant::now().checked_sub(Duration::from_secs(1)).unwrap();
     for _ in 0..3 {
         start(&mut state);
         let deadline = Instant::now() + Duration::from_secs(10);
         while state.pipeline.backgrounds.as_ref().unwrap().busy() {
             assert!(Instant::now() < deadline);
-            assert!(
-                pump_turn_within(&mut state, &mut last, Duration::from_millis(100)).is_continue()
-            );
+            assert!(pump_turn_within(&mut state, Duration::from_millis(100)).is_continue());
             assert_eq!(clock(&state.pipeline), before);
         }
         let p = &mut state.pipeline;
@@ -274,17 +273,19 @@ fn live_background_reuses_selection_until_a_release() {
     state.pipeline.backgrounds = Some(Box::default());
     state.page_changed();
     let p = &mut state.pipeline;
-    assert!(p.background_frame.as_ref().unwrap().selected);
+    let generation = p.dom.published_screen_generation().unwrap();
+    let selected =
+        |p: &crate::PipelineResult| p.background_frame.as_ref().unwrap().selected_generation;
+    assert_eq!(selected(p), Some(generation));
     p.rebuild_screen_list();
-    assert!(p.background_frame.as_ref().unwrap().selected);
+    assert_eq!(selected(p), Some(generation));
     let x = p.dom.find_by_id(p.document, "x").unwrap();
     assert!(p.dom.despawn_subtree(x));
     assert!(p.dom.has_background_releases(p.document));
-    state.page_changed();
-    assert!(!state
-        .pipeline
-        .dom
-        .has_background_releases(state.pipeline.document));
+    assert_eq!(p.dom.published_screen_generation(), Some(generation));
+    assert_eq!(selected(p), Some(generation));
+    p.select_backgrounds();
+    assert!(!p.dom.has_background_releases(p.document));
 }
 
 fn live_child_page() -> (ContentState, crate::content::test_support::Browser) {
@@ -325,14 +326,16 @@ fn live_child_background_wakes_and_ships_only_child_pixels() {
     };
     assert!(busy(&state));
     let start = Instant::now();
-    let mut last = start;
-    assert!(idle_wait_timeout(&mut state, last, start).is_zero());
+    let clock = TestClock::start();
+    clock.advance(Duration::from_secs(1));
+    let opportunity = state.frame_clock.last_opportunity;
+    assert!(idle_wait_timeout(&mut state, start).is_zero());
     let before = (SCREEN_PASSES.get(), SNAPSHOTS.get());
     while busy(&state) {
         assert!(start.elapsed() < Duration::from_secs(10));
-        assert!(pump_turn_within(&mut state, &mut last, Duration::from_millis(100)).is_continue());
+        assert!(pump_turn_within(&mut state, Duration::from_millis(100)).is_continue());
     }
-    assert_eq!(last, start);
+    assert_eq!(state.frame_clock.last_opportunity, opportunity);
     assert_eq!(before, (SCREEN_PASSES.get(), SNAPSHOTS.get()));
     let pictures = sent(&browser);
     assert_eq!(pictures.len(), 1);
@@ -359,7 +362,7 @@ fn live_child_background_disconnect_excludes_pending_work_before_rescan() {
     assert_ne!(state.pipeline.dom.iframe_navigable(frame).unwrap(), old);
     assert_eq!(super::super::image_work(&state).count(), 0);
     iframe::run_frame_turns(&mut state);
-    assert!(!iframe::render_frames(&mut state));
+    iframe::render_frames(&mut state);
     state.send_picture();
     assert!(sent(&browser).is_empty());
     let child = &in_process_entry(&state).pipeline;
@@ -426,13 +429,14 @@ fn live_child_background_offscreen_in_a_hidden_tab_wakes_among_idle_siblings() {
     drain_browser(&browser);
     assert_eq!(super::super::image_work(&state).count(), 1);
     let start = Instant::now();
-    let before = start.checked_sub(Duration::from_secs(1)).unwrap();
-    let mut last = before;
+    let clock = TestClock::start();
+    clock.advance(Duration::from_secs(1));
+    let opportunity = state.frame_clock.last_opportunity;
     while super::super::image_work(&state).next().is_some() {
         assert!(start.elapsed() < Duration::from_secs(10));
-        assert!(pump_turn_within(&mut state, &mut last, Duration::from_millis(100)).is_continue());
+        assert!(pump_turn_within(&mut state, Duration::from_millis(100)).is_continue());
     }
-    assert_eq!(last, before);
+    assert_eq!(state.frame_clock.last_opportunity, opportunity);
     let pictures = sent(&browser);
     assert_eq!(pictures.len(), 1);
     assert!(pictures[0].page.is_none());
@@ -480,16 +484,24 @@ fn live_child_background_does_not_move_the_animation_deadline_on_a_timer_paint()
     let (mut state, _browser) = live_frames(
         r#"<style>@keyframes a {from {opacity:0} to {opacity:1}} #x {animation:a 4s linear infinite}</style><div id=x>x</div><iframe srcdoc="<div style='height:20px;background:url(data:,bad)'></div>"></iframe>"#,
     );
+    let clock = TestClock::start();
+    clock.advance(FRAME_INTERVAL);
+    state.page_changed();
+    let opportunity = state.frame_clock.last_opportunity;
+    assert_eq!(
+        opportunity,
+        Some(crate::content::frame_clock::now()),
+        "the deadline is an interval from here"
+    );
     assert!(state.pipeline.needs_animation_frame());
     assert_eq!(super::super::image_work(&state).count(), 1);
     eval(
         &mut state.pipeline,
         "setTimeout(() => document.getElementById('x').setAttribute('tick','yes'), 0)",
     );
-    // Keep this turn before the deadline even on a slow test host.
-    let before = Instant::now() + Duration::from_secs(10);
-    let mut last = before;
-    assert!(pump_turn_within(&mut state, &mut last, Duration::ZERO).is_continue());
+    // This turn is before the deadline.
+    clock.advance(Duration::from_millis(5));
+    assert!(pump_turn_within(&mut state, Duration::ZERO).is_continue());
     assert_eq!(
         state
             .pipeline
@@ -497,7 +509,7 @@ fn live_child_background_does_not_move_the_animation_deadline_on_a_timer_paint()
             .get_attribute(entity(&state, "x"), "tick"),
         Some("yes".into())
     );
-    assert_eq!(last, before);
+    assert_eq!(state.frame_clock.last_opportunity, opportunity);
 }
 
 #[test]
@@ -555,6 +567,40 @@ fn live_child_background_reply_is_in_the_browser_wait_set() {
 }
 
 #[test]
+fn a_background_reply_repaints_at_both_committed_offsets() {
+    use crate::content::{scroll::handle_wheel, test_support::entity};
+    use elidex_plugin::{Point, Vector};
+
+    let _off = check_off();
+    let (mut state, _browser) = build_test_content_state(
+        "<div id=port><div id=x></div></div><div id=tail></div>",
+        &format!("body{{margin:0}} #port{{overflow:auto;height:100px}} #x{{height:300px;background:url({RED})}} #tail{{height:1200px}}"),
+    );
+    let port = entity(&state, "port");
+    let check = |page: &crate::PipelineResult| {
+        assert_eq!(
+            format!("{:?}", page.display_list),
+            format!("{:?}", page.paint_screen_list())
+        );
+    };
+    check(&state.pipeline);
+    for y in [5., 110.] {
+        handle_wheel(&mut state, Vector::new(0., 50.), Point::new(5., y));
+        check(&state.pipeline);
+    }
+    start(&mut state);
+    finish(&mut state);
+    let page = &state.pipeline;
+    assert_eq!(page.scroll_offset().y, 50.);
+    assert_eq!(elidex_ecs::scroll_offset(&page.dom, port).y, 50.);
+    assert!(page
+        .display_list
+        .iter()
+        .any(|item| matches!(item, elidex_render::DisplayItem::Image { .. })));
+    check(page);
+}
+
+#[test]
 fn incomplete_list_reselects_backgrounds_on_the_same_publication() {
     use elidex_render::DisplayItem;
     use elidex_stack::test_seam::with_rendering_space;
@@ -573,7 +619,10 @@ fn incomplete_list_reselects_backgrounds_on_the_same_publication() {
     let mut saw_first_sibling = false;
     // Try each check in turn, including those inside an open group.
     for skip in 0..128 {
-        assert!(p.background_frame.as_ref().unwrap().selected);
+        assert_eq!(
+            p.background_frame.as_ref().unwrap().selected_generation,
+            Some(p.dom.published_screen_generation().unwrap())
+        );
         with_rendering_space(skip, 0, || p.rebuild_screen_list());
         let mut groups = Vec::new();
         let mut painted = false;
@@ -594,13 +643,19 @@ fn incomplete_list_reselects_backgrounds_on_the_same_publication() {
         }
         saw_first_sibling |= painted;
         p.select_backgrounds();
-        assert!(p.background_frame.as_ref().unwrap().selected);
+        assert_eq!(
+            p.background_frame.as_ref().unwrap().selected_generation,
+            Some(p.dom.published_screen_generation().unwrap())
+        );
         assert!(!p.background_current());
         assert!(p.dom.background_source(x).image(0).is_some());
         p.rebuild_screen_list();
         assert_eq!(p.dom.published_screen_generation(), Some(generation));
         assert!(p.background_current());
-        assert!(!p.background_frame.as_ref().unwrap().selected);
+        assert_eq!(
+            p.background_frame.as_ref().unwrap().selected_generation,
+            None
+        );
         p.select_backgrounds();
         assert!(p
             .display_list
@@ -627,7 +682,10 @@ fn select_first_image(p: &mut crate::PipelineResult) {
 
 fn assert_both_images(p: &crate::PipelineResult) {
     assert!(p.background_current());
-    assert!(p.background_frame.as_ref().unwrap().selected);
+    assert_eq!(
+        p.background_frame.as_ref().unwrap().selected_generation,
+        Some(p.dom.published_screen_generation().unwrap())
+    );
     for id in ["x", "y"] {
         let node = p.dom.find_by_id(p.document, id).unwrap();
         assert!(p.dom.background_source(node).image(0).is_some(), "{id}");
@@ -668,7 +726,6 @@ fn child_pixel_turn_selects_the_second_image() {
     select_first_image(&mut ip.pipeline);
     let before = SCREEN_PASSES.get();
     let start = Instant::now();
-    let mut last = start;
     while in_process_entry(&state)
         .pipeline
         .backgrounds
@@ -677,7 +734,7 @@ fn child_pixel_turn_selects_the_second_image() {
         .busy()
     {
         assert!(start.elapsed() < Duration::from_secs(10));
-        assert!(pump_turn_within(&mut state, &mut last, Duration::from_millis(100)).is_continue());
+        assert!(pump_turn_within(&mut state, Duration::from_millis(100)).is_continue());
     }
     assert_eq!(before, SCREEN_PASSES.get());
     assert_both_images(&in_process_entry(&state).pipeline);
@@ -701,7 +758,7 @@ fn requests_after_image_changes(values: &[&str]) -> Vec<usize> {
             ))
             .outcome
             .is_ok());
-        p.refresh_background_layout();
+        p.refresh_layout(elidex_layout::LayoutEntry::capture());
         for skip in 0..64 {
             with_rendering_space(skip, 0, || p.rebuild_screen_list());
             if p.display_list.iter().any(|item| matches!(item, DisplayItem::SolidRect { color, .. } if *color == elidex_plugin::CssColor::RED)) {

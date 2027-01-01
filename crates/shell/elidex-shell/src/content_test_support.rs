@@ -6,6 +6,7 @@
 
 use elidex_script_session::HostDriver;
 
+use super::frame_clock::test_clock::TestClock;
 use super::iframe::{BrowserToIframe, IframeEntry, IframeHandle, IframeToBrowser, InProcessIframe};
 use super::{spawn_content_thread, ContentState};
 use crate::ipc::{BrowserToContent, ContentToBrowser, LocalChannel};
@@ -74,7 +75,7 @@ pub(super) fn spawn_test_content_sized(
     let viewport_cell = crate::ipc::ViewportCell::new(viewport);
     spawn_content_thread(
         content,
-        nh,
+        (nh, None),
         jar,
         test_web_storage(),
         html,
@@ -181,7 +182,7 @@ pub(super) fn build_test_content_state_with_storage(
     let pipeline = crate::build_pipeline_interactive_shared(
         html,
         Some(url),
-        std::sync::Arc::clone(elidex_text::FontDatabase::system()),
+        elidex_text::FontDatabase::system(),
         crate::DocumentInput::for_test(nh),
         std::sync::Arc::new(crate::create_css_property_registry()),
         None,
@@ -222,10 +223,21 @@ fn finalize_test_content_state(
         0,
         0,
     );
-    super::scroll::update_viewport_scroll_dimensions(&mut state);
     super::iframe::scan_initial_iframes(&mut state);
+    // The first opportunity is left for the test, whose listeners are not there yet.
+    let clock = TestClock::start();
+    state.frame_clock.last_opportunity = Some(super::frame_clock::now());
     state.page_changed();
+    state.frame_clock.last_opportunity = None;
+    drop(clock);
     state
+}
+
+/// The wait of a loop that took an opportunity just now.
+pub(super) fn wait_after_opportunity(state: &mut ContentState) -> std::time::Duration {
+    let _clock = TestClock::start();
+    state.frame_clock.last_opportunity = Some(super::frame_clock::now());
+    super::event_loop::idle_wait_timeout(state, std::time::Instant::now())
 }
 
 /// Serve one HTML response and record requests issued by this content state.
@@ -234,9 +246,11 @@ pub(super) fn serve_page(state: &mut ContentState, url: &url::Url, html: &'stati
         crate::net_test_support::redirected_page_handle(std::slice::from_ref(url), html);
 }
 
-/// Fire the `load` events that wait for the next turn, without a turn.
+/// Deliver queued child events and notify the parent without advancing
+/// image requests, timers or rendering in the fixture.
 pub(super) fn fire_frame_loads(state: &mut ContentState) {
-    super::iframe::fire_finished_frame_loads(state, &mut crate::task_turn::TurnRender::default());
+    super::iframe::run_frame_tasks(state);
+    super::iframe::deliver_frame_tasks(state, &mut crate::task_turn::TurnRender::default());
 }
 
 /// Serve one HTML response whose **final** URL (`landed`) differs from the requested
@@ -429,17 +443,20 @@ pub(super) fn in_process_entry(state: &ContentState) -> &InProcessIframe {
 /// parses a fetched document.
 pub(super) fn synth_loaded(html: &str, url: &str) -> elidex_navigation::LoadedDocument {
     let mut parsed = elidex_html_parser::parse_progressive_str(html);
-    let scripts = elidex_navigation::prepare_inline_scripts(
+    let document_url = url::Url::parse(url).expect("test URL should parse");
+    elidex_dom_api::finish_parsed_document(&mut parsed.dom, parsed.document, None, &document_url);
+    elidex_navigation::prepare_inline_scripts(
         &mut parsed.dom,
         parsed.document,
         &parsed.scripts,
         elidex_plugin::SandboxingFlagSet::unsandboxed(),
+        &document_url,
     );
     elidex_navigation::LoadedDocument {
         dom: parsed.dom,
         document: parsed.document,
-        scripts,
-        url: url::Url::parse(url).expect("test URL should parse"),
+        stylesheet_completions: Vec::new(),
+        url: document_url,
         redirected: false,
         manifest_url: None,
     }
@@ -529,7 +546,7 @@ pub(super) fn build_main_document(
     let pipeline = crate::build_pipeline_from_loaded(
         synth_loaded(html, "https://example.com/"),
         std::rc::Rc::new(nh),
-        std::sync::Arc::clone(elidex_text::FontDatabase::system()),
+        elidex_text::FontDatabase::system(),
         Some(jar),
         None,
         elidex_plugin::Size::new(
@@ -547,7 +564,7 @@ pub(super) fn build_main_document(
 /// Read attribute `attr` of the document's `<body>` element — a Rust-side
 /// read of `pipeline.dom`, opening no script bracket. Test support: no spec
 /// step.
-pub(super) fn probe_body_attr(pipeline: &crate::PipelineResult, attr: &str) -> Option<String> {
+pub(crate) fn probe_body_attr(pipeline: &crate::PipelineResult, attr: &str) -> Option<String> {
     let body = pipeline.dom.query_by_tag("body").into_iter().next()?;
     read_attr(pipeline, body, attr)
 }
