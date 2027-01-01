@@ -150,9 +150,21 @@ fn handle_insert(node: Entity, dom: &mut EcsDom) {
     // Two-phase: collect the subtree under the read-only walker, then
     // mutate (the walker borrows `&self`; FCS attach needs `&mut`).
     let mut subtree = Vec::new();
-    dom.for_each_uncapped_shadow_inclusive(node, TemplateContentsWalk::Exclude, &mut |e| {
-        subtree.push(e);
-    });
+    dom.for_each_shadow_inclusive_descendant(node, &mut |e| subtree.push(e));
+    // Every marked control under `node` is placed.
+    let waits = dom
+        .world()
+        .query::<&AwaitsPlacement>()
+        .iter()
+        .next()
+        .is_some();
+    if waits {
+        dom.for_each_uncapped_shadow_inclusive(node, TemplateContentsWalk::Exclude, &mut |e| {
+            if dom.world().satisfies::<&AwaitsPlacement>(e) {
+                subtree.push(e);
+            }
+        });
+    }
     for entity in subtree {
         if dom.world().get::<&FormControlState>(entity).is_err() {
             let _ = create_form_control_state(dom, entity);
