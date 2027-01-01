@@ -82,11 +82,11 @@ fn keys_of(graph: &mut Graph, id: ObjectId) -> String {
 #[test]
 fn the_names_are_in_code_unit_order() {
     check_of(
-        "export let b = 1, a = 2; const x = 0; \
+        "export let b = 1, a = 2, $ = 3; const x = 0; \
          export { x as '10', x as '2', x as 'é', x as '\u{1f600}', x as '\u{ffff}' }",
         &[(
             "Object.getOwnPropertyNames(ns).join(' ')",
-            "10 2 a b é \u{1f600} \u{ffff}",
+            "$ 10 2 a b é \u{1f600} \u{ffff}",
         )],
     );
 }
