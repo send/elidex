@@ -197,7 +197,7 @@ fn is_script(dom: &EcsDom, element: Entity) -> bool {
 ///
 /// The compat crate (`elidex-html-parser`) re-exports this type via the
 /// facade, so caller import paths stay compatible.
-#[derive(Default, Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug)]
 pub struct ParseFragmentOptions {
     /// When true, `<template shadowrootmode="open|closed">` children
     /// are interpreted as declarative shadow root markup. A nested
@@ -216,9 +216,7 @@ pub struct ParseFragmentOptions {
     pub allow_declarative_shadow: bool,
     /// When true, parse with the §13.2.4.5 scripting flag DISABLED — so
     /// `<noscript>` content is parsed as ordinary elements (the strict "in
-    /// head noscript" mode becomes reachable) rather than as raw text. The
-    /// default (`false`) models a scripting-enabled document, matching live
-    /// `innerHTML`. The provisional XML path sets this flag.
+    /// head noscript" mode becomes reachable) rather than as raw text.
     pub scripting_disabled: bool,
     /// When true, the fragment is the whole content of the context's node
     /// document, so its scripts get that document's marks (§13.2.6.4.4, a
@@ -229,14 +227,30 @@ pub struct ParseFragmentOptions {
     pub whole_document: bool,
 }
 
+impl ParseFragmentOptions {
+    /// HTML §13.4 uses the scripting setting of the context element.
+    #[must_use]
+    pub const fn new(scripting_disabled: bool) -> Self {
+        Self {
+            scripting_disabled,
+            allow_declarative_shadow: false,
+            whole_document: false,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn parse_fragment_options_default() {
-        let opts = ParseFragmentOptions::default();
-        assert!(!opts.allow_declarative_shadow);
+    fn parse_fragment_options_keep_the_context_setting() {
+        for disabled in [false, true] {
+            let opts = ParseFragmentOptions::new(disabled);
+            assert_eq!(opts.scripting_disabled, disabled);
+            assert!(!opts.allow_declarative_shadow);
+            assert!(!opts.whole_document);
+        }
     }
 
     #[test]

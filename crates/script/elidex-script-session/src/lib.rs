@@ -74,7 +74,7 @@ pub use navigation::{
     SerializedState, WindowOpenDisposition, WindowOpenIntent,
 };
 pub use outcome::ScriptFailure;
-pub use scripting::scripting_disabled_for_platform_object;
+pub use scripting::{scripting_disabled_for_platform_object, ScriptingContext};
 pub use session::{CssomSheetState, DetachedRules, DomOperationEffects, LayoutReader, SessionCore};
 pub use types::{
     ComponentKind, DocumentGeneration, DomApiError, DomApiErrorKind, JsObjectRef, ScopedEntity,

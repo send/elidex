@@ -1,23 +1,23 @@
-//! Handler-direct tests for the HTML §8.5 parsing and serialization surface
-//! (`GetInnerHtml` and the `serialize_*` functions in `markup.rs`). Split out
-//! of `tests_tree.rs` together with the code they test (`element/markup.rs`).
+//! HTML §8.5 parsing and serialization.
 
 use super::*;
 use elidex_ecs::{Attributes, EcsDom, Namespace, NewNodeOwner, ShadowRootMode};
 use elidex_plugin::JsValue;
-use elidex_script_session::{DomApiHandler, SessionCore};
+use elidex_script_session::{
+    apply_insert_adjacent_html, apply_set_inner_html, DomApiHandler, ScriptingContext,
+    SetInnerHtmlOptions,
+};
 
 use crate::test_util::setup;
 
 #[test]
 fn inner_html_serialization() {
-    let (mut dom, parent, _, mut session) = setup();
+    let (mut dom, parent, _, _) = setup();
     let text = dom.create_text_ownerless_fixture("hello <world>");
     dom.append_child(parent, text);
 
-    let handler = GetInnerHtml;
-    let result = handler.invoke(parent, &[], &mut session, &mut dom).unwrap();
-    assert_eq!(result, JsValue::String("hello &lt;world&gt;".into()));
+    let result = serialize_inner_html(parent, &dom, ScriptingContext::Inert);
+    assert_eq!(result, "hello &lt;world&gt;");
 }
 
 #[test]
@@ -31,10 +31,8 @@ fn inner_html_void_elements() {
     dom.append_child(div, br);
     dom.append_child(div, img);
 
-    let mut session = SessionCore::new();
-    let handler = GetInnerHtml;
-    let result = handler.invoke(div, &[], &mut session, &mut dom).unwrap();
-    assert_eq!(result, JsValue::String("<br><img src=\"test.png\">".into()));
+    let result = serialize_inner_html(div, &dom, ScriptingContext::Inert);
+    assert_eq!(result, "<br><img src=\"test.png\">");
 }
 
 #[test]
@@ -56,13 +54,9 @@ fn inner_html_preserves_inter_element_whitespace() {
     dom.append_child(div, ws);
     dom.append_child(div, p2);
 
-    let mut session = SessionCore::new();
-    let result = GetInnerHtml
-        .invoke(div, &[], &mut session, &mut dom)
-        .unwrap();
+    let result = serialize_inner_html(div, &dom, ScriptingContext::Inert);
     assert_eq!(
-        result,
-        JsValue::String("<p>A</p>\n  <p>B</p>".into()),
+        result, "<p>A</p>\n  <p>B</p>",
         "inter-element whitespace must round-trip through innerHTML serialization"
     );
 }
@@ -78,10 +72,8 @@ fn inner_html_nested() {
     dom.append_child(div, p);
     dom.append_child(p, text);
 
-    let mut session = SessionCore::new();
-    let handler = GetInnerHtml;
-    let result = handler.invoke(div, &[], &mut session, &mut dom).unwrap();
-    assert_eq!(result, JsValue::String("<p class=\"intro\">hi</p>".into()));
+    let result = serialize_inner_html(div, &dom, ScriptingContext::Inert);
+    assert_eq!(result, "<p class=\"intro\">hi</p>");
 }
 
 #[test]
@@ -104,7 +96,7 @@ fn serialize_inner_html_excludes_shadow_root_subtree() {
     let shadow_child = dom.create_element_ownerless_fixture("b", Attributes::default());
     assert!(dom.append_child(shadow, shadow_child));
 
-    let html = serialize_inner_html(host, &dom);
+    let html = serialize_inner_html(host, &dom, ScriptingContext::Inert);
     let html = html.to_scalar();
     assert!(
         html.contains("<span>"),
@@ -140,7 +132,7 @@ fn serialize_emits_is_for_customized_builtin_without_attr() {
             .unwrap(),
         )
         .unwrap();
-    let html = serialize_outer_html(button, &dom);
+    let html = serialize_outer_html(button, &dom, ScriptingContext::Inert);
     let html = html.to_scalar();
     assert_eq!(html, r#"<button is="my-btn"></button>"#);
 }
@@ -159,7 +151,7 @@ fn serialize_no_double_is_when_attr_present() {
             elidex_custom_elements::CustomElementState::undefined("my-btn"),
         )
         .unwrap();
-    let html = serialize_outer_html(button, &dom);
+    let html = serialize_outer_html(button, &dom, ScriptingContext::Inert);
     let html = html.to_scalar();
     assert_eq!(html.matches("is=").count(), 1);
 }
@@ -176,7 +168,7 @@ fn serialize_no_is_for_autonomous_custom_element() {
             elidex_custom_elements::CustomElementState::undefined("my-widget"),
         )
         .unwrap();
-    let html = serialize_outer_html(el, &dom);
+    let html = serialize_outer_html(el, &dom, ScriptingContext::Inert);
     let html = html.to_scalar();
     assert_eq!(html, "<my-widget></my-widget>");
 }
@@ -198,7 +190,7 @@ fn serialize_escapes_synthetic_is_value() {
             .unwrap(),
         )
         .unwrap();
-    let html = serialize_outer_html(button, &dom);
+    let html = serialize_outer_html(button, &dom, ScriptingContext::Inert);
     let html = html.to_scalar();
     assert!(
         html.contains("is=\"x&quot; onclick=&quot;evil\""),
@@ -225,7 +217,7 @@ fn serialize_emits_is_for_autonomous_element_with_is_value() {
             .unwrap(),
         )
         .unwrap();
-    let html = serialize_outer_html(el, &dom);
+    let html = serialize_outer_html(el, &dom, ScriptingContext::Inert);
     let html = html.to_scalar();
     assert_eq!(html, r#"<my-el is="my-other"></my-el>"#);
 }
@@ -247,19 +239,22 @@ fn serialize_emits_is_equal_to_local_name() {
             .unwrap(),
         )
         .unwrap();
-    let html = serialize_outer_html(el, &dom);
+    let html = serialize_outer_html(el, &dom, ScriptingContext::Inert);
     let html = html.to_scalar();
     assert_eq!(html, r#"<button is="button"></button>"#);
 }
 
 #[test]
 fn markup_ingress_preserves_isolated_unit() {
-    let (mut dom, parent, _, mut session) = setup();
+    let (mut dom, parent, _, _) = setup();
     let input = elidex_plugin::DomString::from_units(vec![0xd800, 0xd83d, 0xde00]);
-    SetInnerHtml
-        .invoke(parent, &[JsValue::String(input)], &mut session, &mut dom)
-        .unwrap();
-    session.flush(&mut dom);
+    apply_set_inner_html(
+        &mut dom,
+        parent,
+        &input,
+        SetInnerHtmlOptions::new(ScriptingContext::Inert),
+    )
+    .unwrap();
     let text = collect_text_content(parent, &dom);
     assert_eq!(text.units().collect::<Vec<_>>(), [0xd800, 0xd83d, 0xde00]);
 }
@@ -309,23 +304,37 @@ fn styled_insertion(position: &str, with_child: bool, text: bool) -> String {
             )
             .unwrap();
     } else {
-        let handler: &dyn DomApiHandler = if text {
-            &InsertAdjacentText
+        let target = if matches!(position, "beforebegin" | "afterend") {
+            old
         } else {
-            &InsertAdjacentHtml
+            host
         };
-        let outer = matches!(position, "beforebegin" | "afterend");
-        handler
-            .invoke(
-                if outer { old } else { host },
-                &[
-                    JsValue::String(position.into()),
-                    JsValue::String("x".into()),
-                ],
-                &mut session,
+        if text {
+            InsertAdjacentText
+                .invoke(
+                    target,
+                    &[
+                        JsValue::String(position.into()),
+                        JsValue::String("x".into()),
+                    ],
+                    &mut session,
+                    &mut dom,
+                )
+                .unwrap();
+        } else {
+            apply_insert_adjacent_html(
                 &mut dom,
+                target,
+                position,
+                &"x".into(),
+                ScriptingContext::Bound {
+                    document: doc,
+                    flags: elidex_plugin::SandboxingFlagSet::unsandboxed(),
+                },
             )
+            .unwrap()
             .unwrap();
+        }
     }
     let immediate = order(&dom);
     resolve(&mut dom);
@@ -357,29 +366,24 @@ fn adjacent_positions_after_style_resolution() {
 #[test]
 fn adjacent_markup_inserts_synchronously_at_requested_position() {
     for (unit, reference) in [(0xd800, "&#xD800;"), (0xdc00, "&#xDC00;")] {
-        let (mut dom, parent, old, mut session) = setup();
+        let (mut dom, parent, old, _) = setup();
         assert!(dom.append_child(parent, old));
         let input = format!("<b>ok</b>@�{reference}<!--@{reference}-->")
             .encode_utf16()
             .map(|u| if u == 64 { unit } else { u })
             .collect();
-        InsertAdjacentHtml
-            .invoke(
-                parent,
-                &[
-                    JsValue::String("afterbegin".into()),
-                    JsValue::String(elidex_plugin::DomString::from_units(input)),
-                ],
-                &mut session,
-                &mut dom,
-            )
-            .unwrap();
-        let records = session.take_notify_records();
-        assert!(session.take_notify_records().is_empty());
-        assert_eq!(records.len(), 1);
+        let record = apply_insert_adjacent_html(
+            &mut dom,
+            parent,
+            "afterbegin",
+            &elidex_plugin::DomString::from_units(input),
+            ScriptingContext::Inert,
+        )
+        .unwrap()
+        .unwrap();
         let children = dom.children(parent);
         assert_eq!(children.len(), 4);
-        assert_eq!(records[0].added_nodes, children[..3]);
+        assert_eq!(record.added_nodes, children[..3]);
         assert!(dom.has_tag(children[0], "b"));
         assert_eq!(children[3], old);
         assert_eq!(
@@ -402,7 +406,6 @@ fn adjacent_markup_inserts_synchronously_at_requested_position() {
                 .chain(reference.encode_utf16())
                 .collect::<Vec<_>>()
         );
-        assert!(session.flush(&mut dom).is_empty());
     }
 }
 
@@ -430,7 +433,9 @@ fn attribute_key_serialization_uses_code_point_order() {
             dom.set_attribute(el, &name, value);
         }
         assert_eq!(
-            serialize_outer_html(el, &dom).units().collect::<Vec<_>>(),
+            serialize_outer_html(el, &dom, ScriptingContext::Inert)
+                .units()
+                .collect::<Vec<_>>(),
             expected
         );
     }
@@ -448,7 +453,7 @@ fn xml_serialization_uses_attribute_rules_for_synthetic_is() {
     .unwrap();
     dom.world_mut().insert_one(button, state).unwrap();
     assert_eq!(
-        serialize_node_to_string(button, &dom),
+        serialize_node_to_string(button, &dom, ScriptingContext::Inert),
         "<button is=\"x-&#9;>\u{a0}\"></button>"
     );
 }
@@ -476,7 +481,10 @@ fn u1_html_text_replacements() {
         ("\"", "\""),
     ] {
         let (dom, node) = text_parent("p", Namespace::Html, input);
-        assert_eq!(serialize_inner_html(node, &dom), expected);
+        assert_eq!(
+            serialize_inner_html(node, &dom, ScriptingContext::Inert),
+            expected
+        );
     }
 }
 
@@ -500,7 +508,7 @@ fn u2_html_attribute_replacements() {
         dom.world_mut().insert_one(node, state).unwrap();
         dom.set_attribute(node, "title", input);
         assert_eq!(
-            serialize_outer_html(node, &dom),
+            serialize_outer_html(node, &dom, ScriptingContext::Inert),
             format!("<button is=\"x-{expected}\" title=\"{expected}\"></button>").as_str()
         );
     }
@@ -510,7 +518,10 @@ fn u2_html_attribute_replacements() {
 fn u3_html_adjacent_replacements_preserve_units() {
     use elidex_plugin::DomString;
     let (dom, node) = text_parent("p", Namespace::Html, "a\u{a0}<&b");
-    assert_eq!(serialize_inner_html(node, &dom), "a&nbsp;&lt;&amp;b");
+    assert_eq!(
+        serialize_inner_html(node, &dom, ScriptingContext::Inert),
+        "a&nbsp;&lt;&amp;b"
+    );
     let mut dom = EcsDom::new();
     let node = dom.create_element_ownerless_fixture("p", Attributes::default());
     let input = DomString::from_units(vec![0xd800, 34, 38, 160, 60, 62, 0xdc00]);
@@ -529,7 +540,9 @@ fn u3_html_adjacent_replacements_preserve_units() {
         .chain("</p>".encode_utf16())
         .collect();
     assert_eq!(
-        serialize_outer_html(node, &dom).units().collect::<Vec<_>>(),
+        serialize_outer_html(node, &dom, ScriptingContext::Inert)
+            .units()
+            .collect::<Vec<_>>(),
         expected
     );
 }
@@ -548,7 +561,11 @@ const RAW_PARENTS: [&str; 7] = [
 fn u4_literal_entry() {
     for name in RAW_PARENTS {
         let (dom, node) = text_parent(name, Namespace::Html, "<&>");
-        assert_eq!(serialize_inner_html(node, &dom), "<&>", "{name}");
+        assert_eq!(
+            serialize_inner_html(node, &dom, ScriptingContext::Inert),
+            "<&>",
+            "{name}"
+        );
     }
 }
 
@@ -557,7 +574,7 @@ fn u4_literal_recursion() {
     for name in RAW_PARENTS {
         let (dom, node) = text_parent(name, Namespace::Html, "<&>");
         assert_eq!(
-            serialize_outer_html(node, &dom),
+            serialize_outer_html(node, &dom, ScriptingContext::Inert),
             format!("<{name}><&></{name}>").as_str()
         );
     }
@@ -567,7 +584,10 @@ fn u4_literal_recursion() {
 fn u5_svg_entry() {
     for name in ["style", "script"] {
         let (dom, node) = text_parent(name, Namespace::Svg, "<&>");
-        assert_eq!(serialize_inner_html(node, &dom), "&lt;&amp;&gt;");
+        assert_eq!(
+            serialize_inner_html(node, &dom, ScriptingContext::Inert),
+            "&lt;&amp;&gt;"
+        );
     }
 }
 
@@ -583,7 +603,7 @@ fn u5_svg_recursion() {
         );
         assert!(dom.append_child(root, node));
         assert_eq!(
-            serialize_outer_html(root, &dom),
+            serialize_outer_html(root, &dom, ScriptingContext::Inert),
             format!("<svg><{name}>&lt;&amp;&gt;</{name}></svg>").as_str()
         );
     }
@@ -605,35 +625,51 @@ fn noscript_document(
 }
 
 #[test]
-fn u6_noscript_escaped_bound_like_entry() {
-    // #11-scripting-disabled-predicate-no-document (1): neither fixture has a null browsing context marker.
+fn u6_noscript_literal_bound_like_entry() {
     let (dom, _, ns) = noscript_document(EcsDom::create_document_root);
-    assert_eq!(serialize_inner_html(ns, &dom), "&lt;p&gt;&amp;");
+    assert_eq!(
+        serialize_inner_html(
+            ns,
+            &dom,
+            ScriptingContext::Bound {
+                document: dom.document_root().unwrap(),
+                flags: elidex_plugin::SandboxingFlagSet::unsandboxed()
+            }
+        ),
+        "<p>&"
+    );
 }
 
 #[test]
-fn u6_noscript_escaped_bound_like_recursion() {
-    // #11-scripting-disabled-predicate-no-document (1): both fixtures will use literal text.
+fn u6_noscript_literal_bound_like_recursion() {
     let (dom, parent, _) = noscript_document(EcsDom::create_document_root);
     assert_eq!(
-        serialize_outer_html(parent, &dom),
-        "<div><noscript>&lt;p&gt;&amp;</noscript></div>"
+        serialize_outer_html(
+            parent,
+            &dom,
+            ScriptingContext::Bound {
+                document: dom.document_root().unwrap(),
+                flags: elidex_plugin::SandboxingFlagSet::unsandboxed()
+            }
+        ),
+        "<div><noscript><p>&</noscript></div>"
     );
 }
 
 #[test]
 fn u6_noscript_escaped_plain_document_entry() {
-    // #11-scripting-disabled-predicate-no-document (1): neither fixture has a null browsing context marker.
     let (dom, _, ns) = noscript_document(EcsDom::create_document_node);
-    assert_eq!(serialize_inner_html(ns, &dom), "&lt;p&gt;&amp;");
+    assert_eq!(
+        serialize_inner_html(ns, &dom, ScriptingContext::Inert),
+        "&lt;p&gt;&amp;"
+    );
 }
 
 #[test]
 fn u6_noscript_escaped_plain_document_recursion() {
-    // #11-scripting-disabled-predicate-no-document (1): both fixtures will use literal text.
     let (dom, parent, _) = noscript_document(EcsDom::create_document_node);
     assert_eq!(
-        serialize_outer_html(parent, &dom),
+        serialize_outer_html(parent, &dom, ScriptingContext::Inert),
         "<div><noscript>&lt;p&gt;&amp;</noscript></div>"
     );
 }
@@ -645,16 +681,23 @@ fn html_void_entries_skip_children_only_in_html_namespace() {
         "track", "wbr", "basefont", "bgsound", "frame", "keygen", "param",
     ] {
         let (dom, node) = text_parent(name, Namespace::Html, "x");
-        assert_eq!(serialize_inner_html(node, &dom), "", "{name}");
         assert_eq!(
-            serialize_outer_html(node, &dom),
+            serialize_inner_html(node, &dom, ScriptingContext::Inert),
+            "",
+            "{name}"
+        );
+        assert_eq!(
+            serialize_outer_html(node, &dom, ScriptingContext::Inert),
             format!("<{name}>").as_str()
         );
         assert_eq!(dom.children_iter(node).count(), 1);
         let (dom, node) = text_parent(name, Namespace::Svg, "x");
-        assert_eq!(serialize_inner_html(node, &dom), "x");
         assert_eq!(
-            serialize_outer_html(node, &dom),
+            serialize_inner_html(node, &dom, ScriptingContext::Inert),
+            "x"
+        );
+        assert_eq!(
+            serialize_outer_html(node, &dom, ScriptingContext::Inert),
             format!("<{name}>x</{name}>").as_str()
         );
     }
@@ -683,10 +726,13 @@ fn html_shadow_template_order_and_selection() {
     assert!(dom.append_child(inner, child));
     let start = r#"<template shadowrootmode="closed" shadowrootdelegatesfocus="" shadowrootserializable="" shadowrootslotassignment="manual" shadowrootclonable=""><span>"#;
     let end = "</span></template>light";
-    assert_eq!(serialize_inner_html(host, &dom), "light");
+    assert_eq!(
+        serialize_inner_html(host, &dom, ScriptingContext::Inert),
+        "light"
+    );
     let mut opts = SerializeOptions {
         serializable_shadow_roots: true,
-        ..Default::default()
+        ..SerializeOptions::new(ScriptingContext::Inert)
     };
     assert_eq!(
         serialize_inner_html_with_options(host, &dom, &opts),

@@ -6,6 +6,9 @@
 //! in `install_element_matches` reaches these natives via their
 //! `pub(super)` re-export.
 //!
+//! HTML §8.5.7 insertAdjacentHTML passes the realm settings directly to
+//! the shared session algorithm, like the innerHTML and outerHTML setters.
+//!
 //! # Convergence (B1.2b-2)
 //!
 //! These natives are **thin dispatchers**: they brand-check the receiver and
@@ -222,10 +225,21 @@ fn insert_adjacent_html(
     let position = ctx.to_string_val(*position)?;
     // The DOMString branch until #11-trusted-types adds TrustedHTML.
     let html = ctx.to_string_val(*html)?;
-    super::dom_bridge::invoke_dom_api(
-        ctx,
-        "insertAdjacentHTML",
-        target,
-        &[JsValue::String(position), JsValue::String(html)],
-    )
+    let position = ctx.get_utf8(position);
+    let html = elidex_plugin::DomString::from_units(ctx.get_u16(html).to_vec());
+    let host = ctx
+        .host_if_bound()
+        .expect("bound by require_element_receiver");
+    let scripting = host.scripting_context();
+    let record = host
+        .with_session_and_dom(|_, dom| {
+            elidex_script_session::apply_insert_adjacent_html(
+                dom, target, &position, &html, scripting,
+            )
+        })
+        .map_err(|err| super::dom_bridge::dom_api_error_to_vm_error(ctx.vm, err))?;
+    if let Some(record) = record {
+        ctx.vm.queue_mutation_record(record);
+    }
+    Ok(JsValue::Undefined)
 }

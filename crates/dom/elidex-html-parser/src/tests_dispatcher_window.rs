@@ -57,7 +57,7 @@ fn tolerant_fragment_build_suppresses_mutation_dispatch() {
         "<section><p>a</p></section>",
         context,
         &mut dom,
-        ParseFragmentOptions::default(),
+        ParseFragmentOptions::new(false),
     );
     assert_eq!(roots.len(), 1);
     assert_silent_until_an_append(&mut dom, context, &count);
@@ -73,7 +73,7 @@ fn tolerant_fragment_parse_restores_dispatcher_on_unwind() {
             "<p></p>",
             context,
             &mut dom,
-            ParseFragmentOptions::default(),
+            ParseFragmentOptions::new(false),
         )
     }))
     .expect_err("the armed append panics inside the build");
@@ -125,7 +125,7 @@ fn check_creation_events(markup: &str, enclosed: bool) {
     let (mut dom, context, _) = setup();
     let log = Arc::new(Mutex::new(Vec::new()));
     dom.set_mutation_dispatcher(Box::new(Recorder(log.clone())));
-    let opts = ParseFragmentOptions::default();
+    let opts = ParseFragmentOptions::new(false);
     let roots = if enclosed {
         let mut window = DispatcherTake::open(&mut dom);
         let roots = parse_fragment_progressive_checked(markup, context, window.dom(), opts);
@@ -153,7 +153,7 @@ fn strict_accepts(markup: &str) -> bool {
         markup,
         context,
         &mut dom,
-        ParseFragmentOptions::default(),
+        ParseFragmentOptions::new(false),
     )
     .is_ok()
 }
