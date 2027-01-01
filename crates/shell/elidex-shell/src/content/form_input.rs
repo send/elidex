@@ -1,11 +1,13 @@
 //! Form control interaction: checkbox toggle, label click, and event dispatch.
 
 use elidex_ecs::{DocumentEncoding, ElementNameQuery, Entity};
+use elidex_form::{FormControlKind, FormControlState, ImplicitSubmission};
 use elidex_navigation::DrainCoordinator;
 use elidex_plugin::{EventPayload, MouseEventInit};
 use elidex_script_session::{DispatchEvent, HostDriver, NavigationType};
 
 use crate::app::navigation::{nav_scheme_allowed, parse_nav_url};
+use crate::ipc::ModifierState;
 
 use super::focus::set_focus;
 use super::ContentState;
@@ -95,15 +97,58 @@ pub(super) fn dispatch_input_event_typed(
     state.pipeline.dispatch_during_turn(&mut event);
 }
 
-/// Handle implicit form submission (Enter on text input/password).
+/// Enter in the text control `control`: implicitly submit its form (HTML §4.10.22.2).
 ///
-/// Per HTML §4.10.22.3 (form submission algorithm; the implicit-Enter
-/// trigger is §4.10.22.2): finds the form owner, dispatches a "submit"
-/// event, and if not prevented, runs the method-dispatched submission.
+/// The default button is the activation target of its own click (DOM §2.9 *dispatch*), so
+/// a label or a link around it does nothing. The submission can replace the document, so
+/// the caller reads no entity afterwards.
+pub(super) fn submit_implicitly(state: &mut ContentState, control: Entity, mods: ModifierState) {
+    match elidex_form::implicit_submission(&state.pipeline.dom, control) {
+        Some(ImplicitSubmission::ClickDefaultButton(button)) => {
+            let mut click = DispatchEvent::new_composed("click", button);
+            click.payload = EventPayload::Mouse(MouseEventInit {
+                alt_key: mods.alt,
+                ctrl_key: mods.ctrl,
+                meta_key: mods.meta,
+                shift_key: mods.shift,
+                ..Default::default()
+            });
+            if !state.pipeline.dispatch_during_turn(&mut click) {
+                activate_button(state, button);
+            }
+        }
+        Some(ImplicitSubmission::SubmitFromForm) => handle_form_submit(state, control),
+        None => {}
+    }
+}
+
+/// The activation behavior of a submit, image or reset button (HTML §4.10.6, §4.10.5.1.18,
+/// §4.10.5.1.19, §4.10.5.1.20). Nothing for another element. An image button submits the
+/// form without a submitter and a coordinate (`#11-input-image-state`).
+///
+/// It reads what the button is now: a listener of the click can have changed it.
+pub(super) fn activate_button(state: &mut ContentState, button: Entity) {
+    let dom = &state.pipeline.dom;
+    if elidex_form::is_effectively_disabled(dom, button) {
+        return;
+    }
+    let is_reset = dom
+        .world()
+        .get::<&FormControlState>(button)
+        .is_ok_and(|control| control.kind == FormControlKind::ResetButton);
+    if elidex_form::is_submit_button(dom, button) || elidex_form::is_image_button(dom, button) {
+        handle_form_submit(state, button);
+    } else if is_reset {
+        handle_form_reset(state, button);
+    }
+}
+
+/// Submit the form owner of `target` (HTML §4.10.22.3): dispatch a "submit" event, and if
+/// it is not prevented, run the method-dispatched submission.
 ///
 /// `target` is the pressed submit button, or the text control of an implicit
 /// submission. That one is no submitter: the form is submitted from itself (HTML
-/// §4.10.22.2 step 3).
+/// §4.10.22.2 step 3). So it is for an image button.
 ///
 /// Sandbox `allow-forms` enforcement: if this document is inside a sandboxed
 /// iframe without `allow-forms`, form submission is silently blocked

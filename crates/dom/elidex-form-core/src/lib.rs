@@ -43,7 +43,7 @@ pub mod util;
 mod validation;
 mod value_mode;
 
-pub use button::{button_type_keyword, is_submit_button};
+pub use button::{button_type_keyword, is_image_button, is_submit_button};
 pub use checkedness::{
     checked_attribute_changed, click_dirties_checkedness, reset_checkedness, set_dirty_checkedness,
     set_indeterminateness, toggle_checkbox, uncheck_other_members, undo_checkbox_toggle,
