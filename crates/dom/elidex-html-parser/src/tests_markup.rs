@@ -63,7 +63,10 @@ fn strict_reports_source_offsets_and_discards_prefix() {
 
 #[test]
 fn document_decodes_completed_fields_independently() {
-    let result = parse_progressive_dom(&markup("<!DOCTYPE html PUBLIC 'a@' 'b~'><body>@<!--~-->"));
+    let result = parse_progressive_dom(
+        crate::ParseDocumentOptions::PAGE,
+        &markup("<!DOCTYPE html PUBLIC 'a@' 'b~'><body>@<!--~-->"),
+    );
     assert_eq!(result.tier, ParseTier::Recovered);
     assert!(result
         .errors
@@ -115,7 +118,7 @@ fn escaped_and_scalar_text_survive_preprocessing() {
         let (dom, roots) = fragment(source);
         assert_eq!(roots.len(), 1);
         assert_eq!(data(&dom, roots[0]), expected);
-        let result = parse_progressive_dom(&markup(source));
+        let result = parse_progressive_dom(crate::ParseDocumentOptions::PAGE, &markup(source));
         let body = find_tag(&result.dom, result.document, "body").unwrap();
         let children = result.dom.children(body);
         assert_eq!(children.len(), 1);
@@ -148,7 +151,7 @@ fn recovered_attribute_names_preserve_distinct_spellings() {
         };
         let (dom, roots) = fragment(&source);
         check(&dom, roots[0]);
-        let result = parse_progressive_dom(&markup(&source));
+        let result = parse_progressive_dom(crate::ParseDocumentOptions::PAGE, &markup(&source));
         assert_eq!(result.tier, ParseTier::Recovered);
         check(
             &result.dom,
@@ -191,7 +194,7 @@ fn tag_names_and_foreign_adjustments_keep_existing_behavior() {
         "<svg><a xlink:href='2' href='1'>@</a></svg>",
     ] {
         let (dom, roots) = fragment(source);
-        let result = parse_progressive_dom(&markup(source));
+        let result = parse_progressive_dom(crate::ParseDocumentOptions::PAGE, &markup(source));
         let a = find_tag(&result.dom, result.document, "a").unwrap();
         assert_eq!(result.dom.get_attribute(a, "href"), Some("1".into()));
         assert_eq!(result.dom.get_attribute(a, "xlink:href"), Some("2".into()));
@@ -222,7 +225,7 @@ fn foreign_attributes_keep_their_qualified_names() {
         (strict.as_str(), ParseTier::Clean),
         (markup, ParseTier::Recovered),
     ] {
-        let result = crate::parse_progressive_str(source);
+        let result = crate::parse_progressive_str(crate::ParseDocumentOptions::PAGE, source);
         assert_eq!(result.tier, tier);
         let svg = find_tag(&result.dom, result.document, "svg").unwrap();
         for (name, value) in [
@@ -409,8 +412,8 @@ fn completed_tree_is_independent_of_backend_feed_boundaries() {
                     assert_subtree_eq(&whole, one, &dom, chunked, fixture);
                 }
             } else {
-                let result = convert_document(rc, mode);
-                let whole = parse_progressive_dom(&input);
+                let result = convert_document(crate::ParseDocumentOptions::PAGE, rc, mode);
+                let whole = parse_progressive_dom(crate::ParseDocumentOptions::PAGE, &input);
                 if fixture == ATTRIBUTE_FEED {
                     for parsed in [&whole, &result] {
                         let i = find_tag(&parsed.dom, parsed.document, "i").unwrap();
@@ -432,7 +435,11 @@ fn completed_tree_is_independent_of_backend_feed_boundaries() {
 #[test]
 fn scalar_network_and_frameset_controls() {
     let source = "<!DOCTYPE html><html><head><title>x</title></head><body>😀</body></html>";
-    let result = parse_progressive(source.as_bytes(), Some("UTF-8"));
+    let result = parse_progressive(
+        crate::ParseDocumentOptions::PAGE,
+        source.as_bytes(),
+        Some("UTF-8"),
+    );
     assert_eq!(result.tier, ParseTier::Clean);
     let body = find_tag(&result.dom, result.document, "body").unwrap();
     assert_eq!(
@@ -440,7 +447,10 @@ fn scalar_network_and_frameset_controls() {
         [0xd83d, 0xde00]
     );
 
-    let result = parse_progressive_dom(&markup("<frameset>@<frame></frameset>"));
+    let result = parse_progressive_dom(
+        crate::ParseDocumentOptions::PAGE,
+        &markup("<frameset>@<frame></frameset>"),
+    );
     let frameset = find_tag(&result.dom, result.document, "frameset").unwrap();
     let children = result.dom.children(frameset);
     assert_eq!(children.len(), 1);
@@ -575,7 +585,7 @@ fn recovered_attribute_value_states_and_references() {
         };
         let (dom, nodes) = fragment(&source);
         check(&dom, nodes[0]);
-        let parsed = parse_progressive_dom(&markup(&source));
+        let parsed = parse_progressive_dom(crate::ParseDocumentOptions::PAGE, &markup(&source));
         check(
             &parsed.dom,
             find_tag(&parsed.dom, parsed.document, "i").unwrap(),

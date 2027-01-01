@@ -237,7 +237,11 @@ fn parse_body(
     charset_hint: Option<&str>,
     url: &url::Url,
 ) -> elidex_html_parser::ParseResult {
-    let parse_result = elidex_html_parser::parse_progressive(body, charset_hint);
+    let parse_result = elidex_html_parser::parse_progressive(
+        elidex_html_parser::ParseDocumentOptions::PAGE,
+        body,
+        charset_hint,
+    );
     tracing::debug!(
         tier = ?parse_result.tier,
         encoding = ?parse_result.encoding,

@@ -125,9 +125,7 @@ pub(crate) fn find_inherited_property(
     key: PropertyKey,
 ) -> Result<InheritedProperty, VmError> {
     // Start from the prototype, not the object itself.
-    let start = vm.objects[obj_id.0 as usize]
-        .as_ref()
-        .and_then(|o| o.prototype);
+    let start = vm.live_object(obj_id).and_then(|o| o.prototype);
     if let PropertyKey::String(sid) = key {
         if let Some(i) = super::ops::parse_array_index_u16(vm.strings.get(sid)) {
             return Ok(match super::array_index::lookup(vm, start, i, Some(key))? {
@@ -155,7 +153,7 @@ pub(crate) fn find_inherited_property(
         if vm.invalid_typed_index(id, key) == Some(true) {
             return Ok(InheritedProperty::InvalidTypedIndex);
         }
-        if let Some(obj) = vm.objects[id.0 as usize].as_ref() {
+        if let Some(obj) = vm.live_object(id) {
             if key == PropertyKey::String(vm.well_known.length) {
                 if let Some((_, length_writable)) = vm.array_length_descriptor(id) {
                     return Ok(if length_writable {

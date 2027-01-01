@@ -371,7 +371,7 @@ fn e2d_type_flip_between_text_kinds_preserves_focus_snapshot() {
 #[test]
 fn e5b_non_dirty_value_write_syncs_cursor_and_default_value() {
     // Non-dirty `setAttribute("value", new)` must update FCS
-    // value + char_count + default_value, and keep `cursor_pos` a valid
+    // value + default_value, and keep `cursor_pos` a valid
     // in-bounds offset so subsequent text-editing keypresses index
     // correctly.  Per HTML §4.10.20 the cursor is CLAMPED (not collapsed
     // to the end): a freshly parsed control starts with the cursor at the
@@ -389,7 +389,6 @@ fn e5b_non_dirty_value_write_syncs_cursor_and_default_value() {
     with_fcs(&dom, e, |s| {
         assert_eq!(s.value, "short");
         assert_eq!(s.default_value, "short");
-        assert_eq!(s.char_count(), 5);
         assert_eq!(s.cursor_pos(), 0, "cursor 0 is in-bounds → clamp leaves it");
         assert!(!s.dirty_value);
     });

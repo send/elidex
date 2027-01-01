@@ -46,9 +46,9 @@ fn all_nodes(dom: &EcsDom, root: Entity) -> Vec<Entity> {
 
 fn parse_document(strict: bool, html: &str) -> crate::ParseResult {
     if strict {
-        crate::parse_strict(html).expect("conforming markup")
+        crate::parse_strict(crate::ParseDocumentOptions::PAGE, html).expect("conforming markup")
     } else {
-        crate::parse_html(html)
+        crate::parse_html(crate::ParseDocumentOptions::PAGE, html)
     }
 }
 

@@ -35,7 +35,7 @@ pub struct WptTestResult {
 /// Run a single test case and return the result.
 #[must_use]
 pub fn run_test_case(test: &WptTestCase) -> WptTestResult {
-    let mut parsed = parse_html(&test.html);
+    let mut parsed = parse_html(elidex_html_parser::ParseDocumentOptions::PAGE, &test.html);
     run_on_document(test, &mut parsed.dom, parsed.document)
 }
 
@@ -312,7 +312,7 @@ mod tests {
             "",
             &[("div", "transform-origin", "25px, 20px")],
         );
-        let mut parsed = parse_html(&test.html);
+        let mut parsed = parse_html(elidex_html_parser::ParseDocumentOptions::PAGE, &test.html);
         let target = find_element_by_selector(&parsed.dom, parsed.document, "div").unwrap();
         for (x, y) in [(11., 13.), (31., 7.)] {
             test.css = format!("div{{position:absolute;left:{x}px;top:{y}px;width:100px;height:40px;transform-origin:25% 50%;transform:scale(2)}}");
@@ -337,7 +337,10 @@ mod tests {
 
     #[test]
     fn pseudo_class_admission_rejects_invalid_target_lists() {
-        let doc = parse_html("<div><span>text</span></div>");
+        let doc = parse_html(
+            elidex_html_parser::ParseDocumentOptions::PAGE,
+            "<div><span>text</span></div>",
+        );
         for selector in [
             "span:first-child, :x-unknown",
             "span:first-child:not(:x-unknown)",

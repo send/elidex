@@ -195,7 +195,7 @@ impl VmInner {
     /// inherited name and an absent one; runs no script.
     #[inline]
     pub(super) fn own_data(&self, id: ObjectId, name: StringId) -> Option<JsValue> {
-        let object = self.objects[id.0 as usize].as_ref()?;
+        let object = self.live_object(id)?;
         match object
             .storage
             .get(PropertyKey::String(name), &self.shapes)?

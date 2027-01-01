@@ -202,7 +202,7 @@ impl<'a> FieldText<'a> {
         let painted_caret = painted(caret).start;
         if composition.is_none() {
             text = PASSWORD_MASK_STR
-                .repeat(fcs.char_count().min(MAX_MASK_RENDER_CHARS))
+                .repeat(text.chars().take(MAX_MASK_RENDER_CHARS).count())
                 .into();
         } else if !ime.is_empty() {
             text.to_mut().insert_str(caret, ime);

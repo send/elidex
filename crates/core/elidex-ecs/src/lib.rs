@@ -12,6 +12,7 @@ pub mod column;
 mod components;
 pub mod containing_box;
 mod custom_element_name;
+mod document_kind;
 mod dom;
 mod fragment_tree;
 mod images;
@@ -20,6 +21,7 @@ mod scroll;
 mod url_environment;
 
 pub use custom_element_name::is_valid_custom_element_name;
+pub use document_kind::{DocumentContentType, DocumentKind};
 pub use elidex_plugin::NavigableId;
 pub use images::{
     BackgroundChanges, BackgroundOwner, BackgroundSource, ImageAttempt, ImageCompletions, ImageRef,
@@ -69,6 +71,8 @@ pub use dom::equality::{
     DOCUMENT_POSITION_PRECEDING,
 };
 pub use dom::shadow::{ShadowAttachError, ShadowInit, SlotAssignError};
+#[cfg(any(test, feature = "fixtures"))]
+pub use dom::RecordedMutation;
 pub use dom::{
     layout_output_types, AdoptedContents, AttributeWrite, CloneScope, ColumnBoxOwners,
     CreationCause, DespawnCapture, DispatcherTake, EcsDom, ElementNameCounts, ElementNameQuery,

@@ -25,8 +25,9 @@ elidex-plugin.workspace = true
 [features]
 # The argumentless (ownerless) node creators, the adopt-walk counter
 # (`adopt_walks`), the append-panic countdown
-# (`EcsDom::arm_append_panic_fixture`) and the list of the changed style
-# outputs (`EcsDom::changed_style_outputs`). Test-only: declared in
+# (`EcsDom::arm_append_panic_fixture`), the list of the changed style
+# outputs (`EcsDom::changed_style_outputs`) and the mutation recorder
+# (`EcsDom::record_mutations`). Test-only: declared in
 # `[package.metadata.elidex.feature-profiles]` below.
 fixtures = []
 

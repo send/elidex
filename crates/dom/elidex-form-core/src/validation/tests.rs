@@ -192,6 +192,11 @@ fn a_length_limit_checks_the_value_of_a_user_edit() {
     assert!(!edited("minlength", "3", "abc").too_short);
     assert!(edited("maxlength", "3", "hello").too_long);
     assert!(!edited("maxlength", "5", "hello").too_long);
+    // The length is in UTF-16 code units (HTML §4.10.19.3).
+    assert!(edited("maxlength", "3", "a😀b").too_long);
+    assert!(!edited("maxlength", "4", "a😀b").too_long);
+    assert!(edited("minlength", "3", "😀").too_short);
+    assert!(!edited("minlength", "2", "😀").too_short);
     // An empty value is not too short: `required` asks for one.
     assert!(!edited("minlength", "5", "").too_short);
 }
@@ -362,14 +367,12 @@ fn email_type_mismatch() {
     let mut state = FormControlState {
         kind: FormControlKind::Email,
         value: "notanemail".into(),
-        char_count: 10,
         ..FormControlState::default()
     };
     let v = validate_detached(&state);
     assert!(v.type_mismatch);
 
     state.value = "user@example.com".into();
-    state.char_count = state.value().chars().count();
     let v = validate_detached(&state);
     assert!(!v.type_mismatch);
 }
@@ -379,7 +382,6 @@ fn email_rejects_multiple_at() {
     let state = FormControlState {
         kind: FormControlKind::Email,
         value: "a@b@c".into(),
-        char_count: 5,
         ..FormControlState::default()
     };
     assert!(validate_detached(&state).type_mismatch);
@@ -391,7 +393,6 @@ fn email_allows_dotless_domain() {
     let state = FormControlState {
         kind: FormControlKind::Email,
         value: "user@localhost".into(),
-        char_count: 14,
         ..FormControlState::default()
     };
     assert!(!validate_detached(&state).type_mismatch);
@@ -402,14 +403,12 @@ fn url_type_mismatch() {
     let mut state = FormControlState {
         kind: FormControlKind::Url,
         value: "notaurl".into(),
-        char_count: 7,
         ..FormControlState::default()
     };
     let v = validate_detached(&state);
     assert!(v.type_mismatch);
 
     state.value = "https://example.com".into();
-    state.char_count = state.value().chars().count();
     let v = validate_detached(&state);
     assert!(!v.type_mismatch);
 }
@@ -421,7 +420,6 @@ fn url_requires_valid_absolute_url() {
     let state = FormControlState {
         kind: FormControlKind::Url,
         value: "not-a-url".into(),
-        char_count: 9,
         ..FormControlState::default()
     };
     assert!(validate_detached(&state).type_mismatch);
@@ -433,7 +431,6 @@ fn url_accepts_mailto() {
     let state = FormControlState {
         kind: FormControlKind::Url,
         value: "mailto:foo@bar".into(),
-        char_count: 14,
         ..FormControlState::default()
     };
     assert!(!validate_detached(&state).type_mismatch);
@@ -483,7 +480,6 @@ fn textarea_ignores_pattern() {
     let mut state = FormControlState {
         kind: FormControlKind::TextArea,
         value: "wrong".into(),
-        char_count: 5,
         pattern: Some("expected".to_string()),
         cached_pattern_regex: Some(crate::compile_pattern_regex("expected")),
         ..FormControlState::default()
@@ -500,7 +496,6 @@ fn url_too_long_is_type_mismatch() {
     let state = FormControlState {
         kind: FormControlKind::Url,
         value: long_url.into(),
-        char_count: 2050,
         ..FormControlState::default()
     };
     let v = validate_detached(&state);
@@ -611,7 +606,6 @@ fn email_state(value: &str) -> FormControlState {
     FormControlState {
         kind: FormControlKind::Email,
         value: value.to_string().into(),
-        char_count: value.chars().count(),
         ..FormControlState::default()
     }
 }

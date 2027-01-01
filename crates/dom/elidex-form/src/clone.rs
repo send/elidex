@@ -149,7 +149,6 @@ fn copy_form_state(dom: &mut EcsDom, source: Entity, dst: Entity) {
         if kind != FormControlKind::TextArea {
             d.indeterminate = indeterminate;
         }
-        d.update_char_count();
     }
 
     // The clone joins no radio button group yet, so this unchecks no other
@@ -203,7 +202,6 @@ mod tests {
             let mut st = dom.world_mut().get::<&mut FormControlState>(e).unwrap();
             st.value = v.to_string().into();
             st.dirty_value = true;
-            st.update_char_count();
         }
         let host = dom.create_element_ownerless_fixture("section", Attributes::default());
         let dst_light = cloned_from(&mut dom, src_light, "input", &[]);
@@ -242,7 +240,6 @@ mod tests {
             let mut s = dom.world_mut().get::<&mut FormControlState>(src).unwrap();
             s.value = "deep".into();
             s.dirty_value = true;
-            s.update_char_count();
         }
         let dst_input = cloned_from(&mut dom, src, "input", &[]);
         // Chain built bottom-up (O(1) appends) ending in the input.
@@ -273,7 +270,6 @@ mod tests {
             let mut s = dom.world_mut().get::<&mut FormControlState>(src).unwrap();
             s.value = "typed".into();
             s.dirty_value = true;
-            s.update_char_count();
         }
         let dst = cloned_from(&mut dom, src, "input", &[]);
         apply_clone_form_state(&mut dom, dst, CloneScope::Subtree);
@@ -338,7 +334,6 @@ mod tests {
             let mut s = dom.world_mut().get::<&mut FormControlState>(src).unwrap();
             s.value = "edited raw".into();
             s.dirty_value = true;
-            s.update_char_count();
         }
         let dst = cloned_from(&mut dom, src, "textarea", &[]);
         apply_clone_form_state(&mut dom, dst, CloneScope::Subtree);
