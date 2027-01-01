@@ -275,3 +275,42 @@ fn declarative_reuse_during_a_backup_reaction_drains_the_new_batch() {
     ]);
     assert_eq!(out, "new,in,attribute,set,returned,nested,out,promise");
 }
+
+#[test]
+fn named_insert_does_not_publish_through_a_detached_shadow_link() {
+    let mut dom = EcsDom::new();
+    let doc = build_doc(&mut dom);
+    let ((), changes) = dom.with_slot_changes(|tree| {
+        let mut vm = Vm::new();
+        let mut session = SessionCore::new();
+        #[allow(unsafe_code)]
+        unsafe {
+            bind_vm(&mut vm, &mut session, tree, doc);
+        }
+        vm.eval(PRELUDE).unwrap();
+        vm.eval(
+            "globalThis.s = document.createElement('slot');
+             sr.appendChild(s);
+             globalThis.fired = 0;
+             s.addEventListener('slotchange', () => fired++);",
+        )
+        .unwrap();
+        // When ta lands (#11-shadow-root-accepted-as-ref-or-old-child),
+        // expect NotFoundError here and keep the low-level detached-link test.
+        vm.eval(
+            "host.removeChild(host.shadowRoot);
+             globalThis.x = document.createElement('span');
+             x.id = 'inserted';
+             host.appendChild(x);",
+        )
+        .unwrap();
+        let observed = vm
+            .eval("fired === 0 && x.assignedSlot === null && s.assignedNodes().length === 0")
+            .unwrap();
+        vm.unbind();
+        assert!(matches!(observed, JsValue::Boolean(true)));
+    });
+    assert!(changes.is_empty());
+    let child = dom.find_by_id(doc, "inserted").unwrap();
+    assert_eq!(dom.historical_assigned_slot(child), None);
+}

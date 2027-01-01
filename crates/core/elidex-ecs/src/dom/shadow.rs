@@ -215,6 +215,7 @@ impl EcsDom {
             guard.registered = true;
         }
 
+        self.initialize_named_slots(shadow_root_entity);
         self.mark_projection_dirty(shadow_root_entity);
         Ok(shadow_root_entity)
     }

@@ -270,15 +270,20 @@ impl EcsDom {
         edit: impl FnOnce(&mut hecs::World),
     ) {
         self.invalidate_fixture_input(node);
-        edit(self.topology_fixture());
+        self.topology_fixture(edit);
         self.invalidate_fixture_input(node);
     }
 
     #[cfg(any(test, feature = "fixtures"))]
-    pub(in crate::dom) fn topology_fixture(&mut self) -> &mut hecs::World {
+    pub(in crate::dom) fn topology_fixture<T>(
+        &mut self,
+        edit: impl FnOnce(&mut hecs::World) -> T,
+    ) -> T {
         self.sibling_index = SiblingIndex::WalkOnly;
         self.advance_link_revision();
-        &mut self.world
+        let result = edit(&mut self.world);
+        self.refresh_fixture_slots();
+        result
     }
 
     #[cfg(any(test, feature = "fixtures"))]

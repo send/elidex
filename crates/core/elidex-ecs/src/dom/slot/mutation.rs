@@ -76,7 +76,7 @@ impl EcsDom {
     // Discover inclusive slots with empty buckets, without assigning host children.
     fn subtree_slot_projection(&self, root: Entity) -> SlotProjection {
         let mut projection = SlotProjection::default();
-        self.discover_slots(root, root, true, &mut projection);
+        self.discover_slots(root, root, false).seed(&mut projection);
         projection
     }
 
@@ -134,6 +134,9 @@ impl EcsDom {
         // DOM §§4.2.2.1–2. Attribute names at this chokepoint have null namespace.
         // The non-null writer belongs to #11-attribute-namespace-model.
         if name == "name" && self.is_slot_element(node) {
+            if let Ok(Some(root)) = self.slot_tree_root(node) {
+                self.refresh_named_slots(root);
+            }
             let changes = self.publish_slot_tree(node);
             self.note_slot_changes(changes);
         } else if name == "slot" && self.is_slottable(node) {
@@ -148,7 +151,7 @@ impl EcsDom {
         }
     }
 
-    fn uses_named_assignment(&self, root: Entity) -> bool {
+    pub(super) fn uses_named_assignment(&self, root: Entity) -> bool {
         self.world
             .get::<&ShadowRoot>(root)
             .is_ok_and(|r| r.slot_assignment == SlotAssignmentMode::Named)
@@ -161,15 +164,45 @@ impl EcsDom {
         insert: bool,
     ) {
         if self.world.get::<&PseudoElementMarker>(child).is_ok() || self.is_shadow_root(child) {
+            if self.is_shadow_root(child) {
+                self.refresh_named_slots(child);
+            }
+            #[cfg(any(test, feature = "fixtures"))]
+            self.observe_slot_unlink(child, insert);
             return;
         }
+        let has_roots = self.world.query::<&ShadowRoot>().iter().next().is_some();
+        // Earlier steps (including the historical slot) can already read
+        // the new tree. Discover before publishing, without reordering signals.
+        let enclosing = if has_roots && insert {
+            self.slot_tree_root(parent).ok().flatten()
+        } else {
+            None
+        };
+        let mut publish_tree = enclosing.is_some();
+        let mut detached = None;
+        if has_roots && (!insert || enclosing.is_some_and(|r| self.uses_named_assignment(r))) {
+            let slots = self.subtree_slot_projection(child);
+            publish_tree = !slots.buckets.is_empty() || slots.discovery_stop.is_some();
+            if publish_tree {
+                if let Some(root) = enclosing.or_else(|| self.slot_tree_root(parent).ok().flatten())
+                {
+                    self.refresh_named_slots(root);
+                }
+            }
+            if !insert && !slots.buckets.is_empty() {
+                detached = Some(slots);
+            }
+        }
+        #[cfg(any(test, feature = "fixtures"))]
+        self.observe_slot_unlink(child, insert);
         if !insert {
             if let Some(slot) = self.historical_assigned_slot(child) {
                 let changes = self.publish_one_slot(slot);
                 self.note_slot_changes(changes);
             }
         }
-        if self.world.query::<&ShadowRoot>().iter().next().is_none() {
+        if !has_roots {
             return;
         }
         if insert {
@@ -191,29 +224,26 @@ impl EcsDom {
             self.note_slot_changes(vec![parent]);
         }
         if insert {
-            if let Ok(Some(root)) = self.slot_tree_root(parent) {
-                // DOM §4.2.3 insert 7.6 / move 24. Without a new slot,
-                // named assignment in this tree cannot change. Manual
-                // assignments can still have newly eligible host children.
-                if self.uses_named_assignment(root) {
-                    let inserted = self.subtree_slot_projection(child);
-                    if inserted.buckets.is_empty() && inserted.discovery_stop.is_none() {
-                        return;
-                    }
-                }
+            // DOM §4.2.3 insert 7.6. Manual assignment can change even
+            // without a newly introduced slot.
+            if publish_tree {
                 let changes = self.publish_slot_tree(parent);
                 self.note_slot_changes(changes);
             }
-        } else {
-            // DOM remove step 10 / move step 16: only an inclusive slot
-            // descendant triggers tree assignment. Reuse the discovered
-            // slots when publishing the detached tree after the old tree.
-            let detached = self.subtree_slot_projection(child);
-            if !detached.buckets.is_empty() {
-                let changes = self.publish_slot_tree(parent);
-                self.note_slot_changes(changes);
-                let changes = self.publish_projection(detached);
-                self.note_slot_changes(changes);
+        } else if let Some(detached) = detached {
+            // DOM remove step 10 / move step 16. Publish the old tree first.
+            let changes = self.publish_slot_tree(parent);
+            self.note_slot_changes(changes);
+            let changes = self.publish_projection(detached);
+            self.note_slot_changes(changes);
+        }
+    }
+
+    #[cfg(any(test, feature = "fixtures"))]
+    fn observe_slot_unlink(&mut self, child: Entity, insert: bool) {
+        if !insert {
+            if let Some(observe) = self.after_physical_unlink.take() {
+                observe(self, child);
             }
         }
     }
@@ -245,11 +275,10 @@ impl EcsDom {
         {
             return None;
         }
-        let mut discovered = SlotProjection::default();
-        self.discover_slots(host, root, true, &mut discovered);
+        let discovered = self.discover_slots(host, root, false);
         [slots.primary, slots.secondary]
             .into_iter()
-            .all(|s| discovered.buckets.contains_key(&s))
+            .all(|s| discovered.order.contains(&s))
             .then_some(root)
     }
 
