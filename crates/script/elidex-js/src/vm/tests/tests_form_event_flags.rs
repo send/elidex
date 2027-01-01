@@ -248,7 +248,8 @@ fn a_wrong_submitter_throws_inside_the_events() {
     }
 }
 
-/// A collection in a listener keeps what the construction uses after the event.
+/// A collection in a listener keeps what the construction uses after the event. `collect`
+/// gets a new object, so a collection that ran takes the allocated bytes from nonzero to zero.
 #[test]
 fn a_collection_in_a_listener_keeps_the_list_and_the_result() {
     let prepare = |vm: &mut Vm| {
@@ -269,8 +270,8 @@ fn a_collection_in_a_listener_keeps_the_list_and_the_result() {
                 COUNT,
                 "var inside; on(f, 'formdata', function(e) { \
                      e.formData.append('k', new File(['abc'], 'made' + n.formdata)); \
-                     inside = collect(); }); \
-                 var made = new FormData(f), after = collect(), file = made.get('k'); \
+                     inside = collect({}); }); \
+                 var made = new FormData(f), after = collect({}), file = made.get('k'); \
                  [inside, after, made instanceof FormData, made.get('a'), \
                   made.get('file') instanceof File, file.name, file.size, n.formdata].join()"
             ],
