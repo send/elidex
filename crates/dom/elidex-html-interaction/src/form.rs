@@ -74,7 +74,8 @@ pub fn submit_form(host: &mut dyn ActivationHost, form: Entity, submitter: Optio
         }) => request_navigation(host, &action, &method, &data),
         // Step 11.6. `close` fires if the dialog was open (*close the dialog* step 13).
         Some(FormSubmission::Dialog { subject, result }) => {
-            if elidex_dom_api::close_the_dialog(host.dom(), subject, result.as_ref()) {
+            let was_open = elidex_dom_api::close_the_dialog(host.dom(), subject, result.as_ref());
+            if was_open {
                 let mut close = DispatchEvent::new("close", subject);
                 close.bubbles = false;
                 close.cancelable = false;
