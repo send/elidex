@@ -1,6 +1,7 @@
 //! Form control initialization: bulk DOM walk and dynamic single-entity attach.
 
-use elidex_ecs::{Attributes, EcsDom, ElementState, Entity};
+use elidex_ecs::{Attributes, EcsDom, ElementState, Entity, TemplateContentsWalk};
+use elidex_form_core::{AwaitsPlacement, CreationFlags};
 
 use crate::{fieldset, FormControlKind, FormControlState};
 
@@ -14,12 +15,21 @@ pub fn find_autofocus_target(dom: &EcsDom) -> Option<Entity> {
         .map(|(e, _)| e)
 }
 
-/// The state that an HTML form control with these attributes starts with.
-fn initial_state(dom: &EcsDom, entity: Entity, attrs: &Attributes) -> Option<FormControlState> {
+/// The tag of `entity`, if it is an HTML form control.
+fn control_tag(dom: &EcsDom, entity: Entity) -> Option<&'static str> {
     let names = [
         "input", "button", "textarea", "select", "output", "meter", "progress",
     ];
-    FormControlState::from_element(dom.html_name_among(entity, &names)?, attrs)
+    dom.html_name_among(entity, &names)
+}
+
+/// The state that `entity` starts with, if it is an HTML form control.
+fn initial_state(dom: &EcsDom, entity: Entity, attrs: &Attributes) -> Option<FormControlState> {
+    let mut state = FormControlState::from_element(control_tag(dom, entity)?, attrs)?;
+    if state.kind == FormControlKind::TextArea {
+        state.set_dom_value_initial(elidex_dom_api::char_data::child_text_content(entity, dom));
+    }
+    Some(state)
 }
 
 /// Walk the DOM tree and attach `FormControlState` to form control elements.
@@ -35,9 +45,10 @@ pub fn init_form_controls(dom: &mut EcsDom) {
         .filter_map(|(entity, attrs)| Some((entity, initial_state(dom, entity, attrs)?)))
         .collect();
 
-    for (entity, mut state) in created {
-        finalize_control(dom, entity, &mut state);
+    for (entity, state) in created {
+        apply_element_state_flags(dom, entity, flags_of(&state));
         let _ = dom.world_mut().insert_one(entity, state);
+        let _ = dom.world_mut().remove_one::<AwaitsPlacement>(entity);
     }
 
     if let Some(document) = dom.document_root() {
@@ -53,24 +64,80 @@ pub fn init_form_controls(dom: &mut EcsDom) {
 /// Returns `true` if a form control state was created and attached.
 /// This is the single-entity equivalent of `init_form_controls()`.
 pub fn create_form_control_state(dom: &mut EcsDom, entity: Entity) -> bool {
-    let created = match dom.world().get::<&Attributes>(entity) {
-        Ok(attrs) => initial_state(dom, entity, &attrs),
-        Err(_) => initial_state(dom, entity, &Attributes::default()),
-    };
-    let Some(mut state) = created else {
+    let Some(flags) = create_unplaced_state(dom, entity) else {
         return false;
     };
+    write_place(dom, entity, flags);
+    true
+}
 
-    finalize_control(dom, entity, &mut state);
-    // Check ancestor fieldset disabled state and propagate to this control.
-    if !state.disabled && crate::is_fieldset_disabled(entity, dom) {
-        state.disabled = true;
-        if let Ok(mut es) = dom.world_mut().get::<&mut ElementState>(entity) {
-            es.insert(ElementState::DISABLED);
+/// Attach to `entity`, if it is a form control, a `FormControlState` without what its place
+/// decides ([`AwaitsPlacement`]), and return the flags of its attributes.
+pub(crate) fn create_unplaced_state(dom: &mut EcsDom, entity: Entity) -> Option<CreationFlags> {
+    let state = match dom.world().get::<&Attributes>(entity) {
+        Ok(attrs) => initial_state(dom, entity, &attrs),
+        Err(_) => initial_state(dom, entity, &Attributes::default()),
+    }?;
+    let flags = flags_of(&state);
+    let _ = dom.world_mut().insert_one(entity, state);
+    Some(flags)
+}
+
+/// An insertion places the marked control `entity`: write what its place decides, with the
+/// attributes that it has now.
+pub(crate) fn place_control(dom: &mut EcsDom, entity: Entity) {
+    let _ = dom.world_mut().remove_one::<AwaitsPlacement>(entity);
+    let Some(tag) = control_tag(dom, entity) else {
+        return;
+    };
+    let flags = match dom.world().get::<&Attributes>(entity) {
+        Ok(attrs) => CreationFlags::of_element(tag, &attrs),
+        Err(_) => CreationFlags::of_element(tag, &Attributes::default()),
+    };
+    write_place(dom, entity, flags);
+}
+
+/// Write the disabled state of a control, which an ancestor `fieldset` can cause, and its
+/// `ElementState`.
+fn write_place(dom: &mut EcsDom, entity: Entity, mut flags: CreationFlags) {
+    flags.disabled = flags.disabled || crate::is_fieldset_disabled(entity, dom);
+    if let Ok(mut state) = dom.world_mut().get::<&mut FormControlState>(entity) {
+        state.disabled = flags.disabled;
+    }
+    apply_element_state_flags(dom, entity, flags);
+}
+
+/// Give a state to each control of the template contents under `root` that has none: the
+/// parser created it, and no insertion places it yet.
+pub(crate) fn create_states_in_template_contents(dom: &mut EcsDom, root: Entity) {
+    let mut contents = Vec::new();
+    dom.for_each_uncapped_shadow_inclusive(root, TemplateContentsWalk::Exclude, &mut |e| {
+        contents.extend(dom.template_contents_fragment(e));
+    });
+    let mut created = Vec::new();
+    for fragment in contents {
+        dom.for_each_uncapped_shadow_inclusive(fragment, TemplateContentsWalk::Include, &mut |e| {
+            if dom.world().get::<&FormControlState>(e).is_err() {
+                created.push(e);
+            }
+        });
+    }
+    for entity in created {
+        if create_unplaced_state(dom, entity).is_some() {
+            let _ = dom.world_mut().insert_one(entity, AwaitsPlacement);
+            // In tree order, so that of a radio button group the last one stays checked
+            // (HTML §4.10.5.1.16).
+            elidex_form_core::uncheck_other_members(dom, entity);
         }
     }
-    let _ = dom.world_mut().insert_one(entity, state);
-    true
+}
+
+fn flags_of(state: &FormControlState) -> CreationFlags {
+    CreationFlags {
+        disabled: state.disabled,
+        readonly: state.readonly,
+        required: state.required,
+    }
 }
 
 /// Collect `root`'s shadow-inclusive descendants **plus** the shadow-inclusive
@@ -101,29 +168,20 @@ pub(crate) fn collect_template_inclusive_descendants(dom: &EcsDom, root: Entity)
     out
 }
 
-/// Apply post-creation initialization: textarea text content, element state.
-fn finalize_control(dom: &mut EcsDom, entity: Entity, state: &mut FormControlState) {
-    if state.kind == FormControlKind::TextArea {
-        state.set_dom_value_initial(elidex_dom_api::char_data::child_text_content(entity, dom));
-    }
-    // Set ElementState flags for CSS pseudo-class matching.
-    apply_element_state_flags(dom, entity, state);
-}
-
-/// Set `ElementState` flags on the entity based on form control state.
-fn apply_element_state_flags(dom: &mut EcsDom, entity: Entity, state: &FormControlState) {
+/// Set `ElementState` flags on the entity, which the pseudo-classes read.
+fn apply_element_state_flags(dom: &mut EcsDom, entity: Entity, flags: CreationFlags) {
     let mut elem_state = dom
         .world()
         .get::<&ElementState>(entity)
         .ok()
         .map_or(ElementState::default(), |s| *s);
-    if state.disabled {
+    if flags.disabled {
         elem_state.insert(ElementState::DISABLED);
     }
-    if state.required {
+    if flags.required {
         elem_state.insert(ElementState::REQUIRED);
     }
-    if state.readonly {
+    if flags.readonly {
         elem_state.insert(ElementState::READ_ONLY);
     }
     // All form controls start valid (validation runs later).
@@ -243,5 +301,78 @@ mod tests {
             dom.world().get::<&FormControlState>(html_input).is_ok(),
             "HTML input must still receive FormControlState"
         );
+    }
+
+    /// A template with an `input` for each of `attrs` in its contents, and these inputs.
+    fn contents_with(dom: &mut EcsDom, attrs: &[&[(&str, &str)]]) -> (Entity, Vec<Entity>) {
+        let template = dom.create_element_ownerless_fixture("template", Attributes::default());
+        let fragment =
+            dom.attach_template_contents(template, elidex_ecs::NewNodeOwner::ownerless_fixture());
+        let controls = attrs
+            .iter()
+            .map(|attrs| {
+                let mut map = Attributes::default();
+                for (name, value) in *attrs {
+                    map.set(*name, *value);
+                }
+                let control = dom.create_element_ownerless_fixture("input", map);
+                assert!(dom.append_child(fragment, control));
+                control
+            })
+            .collect();
+        (template, controls)
+    }
+
+    fn awaits(dom: &EcsDom, entity: Entity) -> bool {
+        dom.world().get::<&AwaitsPlacement>(entity).is_ok()
+    }
+
+    #[test]
+    fn a_control_of_template_contents_awaits_its_place_until_an_insertion() {
+        let mut dom = EcsDom::new();
+        let (template, controls) = contents_with(&mut dom, &[&[("value", "v")], &[]]);
+        create_states_in_template_contents(&mut dom, template);
+        for &control in &controls {
+            assert!(awaits(&dom, control));
+            assert!(dom.world().get::<&ElementState>(control).is_err());
+        }
+        place_control(&mut dom, controls[0]);
+        assert!(!awaits(&dom, controls[0]) && awaits(&dom, controls[1]));
+        assert!(dom.world().get::<&ElementState>(controls[0]).is_ok());
+        // The walk of a whole page writes the state of each control of the world.
+        init_form_controls(&mut dom);
+        assert!(!awaits(&dom, controls[1]));
+    }
+
+    #[test]
+    fn a_control_of_template_contents_that_has_a_state_keeps_it() {
+        let mut dom = EcsDom::new();
+        let (template, controls) = contents_with(&mut dom, &[&[("value", "v")]]);
+        assert!(create_form_control_state(&mut dom, controls[0]));
+        let edit = |state: &mut FormControlState| state.value = "typed".into();
+        edit(
+            &mut dom
+                .world_mut()
+                .get::<&mut FormControlState>(controls[0])
+                .unwrap(),
+        );
+        create_states_in_template_contents(&mut dom, template);
+        let state = dom.world().get::<&FormControlState>(controls[0]).unwrap();
+        assert_eq!(state.value, "typed");
+        assert!(!awaits(&dom, controls[0]));
+    }
+
+    /// Of a radio button group the last checked one stays checked (HTML §4.10.5.1.16).
+    #[test]
+    fn one_radio_button_of_a_group_in_template_contents_is_checked() {
+        let mut dom = EcsDom::new();
+        let radio: &[(&str, &str)] = &[("type", "radio"), ("name", "g"), ("checked", "")];
+        let (template, controls) = contents_with(&mut dom, &[radio, radio, radio]);
+        create_states_in_template_contents(&mut dom, template);
+        let checked: Vec<bool> = controls
+            .iter()
+            .map(|&e| dom.world().get::<&FormControlState>(e).unwrap().checked)
+            .collect();
+        assert_eq!(checked, [false, false, true]);
     }
 }

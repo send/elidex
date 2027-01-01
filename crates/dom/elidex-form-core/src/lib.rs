@@ -30,6 +30,7 @@ mod form_owner;
 mod input;
 mod label;
 mod option_text;
+mod placement;
 mod pseudo_class;
 mod radio_group;
 mod reflect;
@@ -63,6 +64,7 @@ pub use label::{
 pub use option_text::{
     option_text, option_value_string, refresh_option_label, with_option_label, OptionLabel,
 };
+pub use placement::{AwaitsPlacement, CreationFlags};
 pub use pseudo_class::{is_checked, is_indeterminate};
 pub use radio_group::{checked_radio_group_members, find_radio_group_scoped};
 pub use reflect::{
@@ -809,26 +811,37 @@ impl FormControlState {
     /// Returns `None` if the element is not a recognized form control.
     #[must_use]
     pub fn from_element(tag: &str, attrs: &Attributes) -> Option<Self> {
-        match tag {
-            "input" => Some(Self::from_input_element(attrs)),
-            "button" => Some(Self::from_button_element(attrs)),
-            "textarea" => Some(Self::from_textarea_element(attrs)),
-            "select" => Some(Self::from_select_element(attrs)),
-            "output" => Some(Self {
+        let state = match tag {
+            "input" => Self::from_input_element(attrs),
+            "button" => Self::from_button_element(attrs),
+            "textarea" => Self::from_textarea_element(attrs),
+            "select" => Self::from_select_element(attrs),
+            "output" => Self {
                 kind: FormControlKind::Output,
                 name: attrs.get("name").cloned().unwrap_or_default(),
                 ..Self::default()
-            }),
-            "meter" => Some(Self {
+            },
+            "meter" => Self {
                 kind: FormControlKind::Meter,
                 ..Self::default()
-            }),
-            "progress" => Some(Self {
+            },
+            "progress" => Self {
                 kind: FormControlKind::Progress,
                 ..Self::default()
-            }),
-            _ => None,
-        }
+            },
+            _ => return None,
+        };
+        let CreationFlags {
+            disabled,
+            readonly,
+            required,
+        } = CreationFlags::of_element(tag, attrs);
+        Some(Self {
+            disabled,
+            readonly,
+            required,
+            ..state
+        })
     }
 
     /// Parse `<input>` element attributes into form control state.
@@ -851,14 +864,11 @@ impl FormControlState {
             checked,
             default_checked: checked,
             size: input_visible_size(integer_input(attrs, "size").as_deref()),
-            disabled: attrs.contains("disabled"),
-            readonly: attrs.contains("readonly"),
             placeholder: attrs
                 .get("placeholder")
                 .map(|v| v.to_scalar().into_owned())
                 .unwrap_or_default(),
             name: attrs.get("name").cloned().unwrap_or_default(),
-            required: attrs.contains("required"),
             minlength: parse_nonnegative_integer(integer_input(attrs, "minlength").as_deref()),
             maxlength: parse_nonnegative_integer(integer_input(attrs, "maxlength").as_deref()),
             cached_pattern_regex: pattern.as_deref().map(compile_pattern_regex),
@@ -896,12 +906,10 @@ impl FormControlState {
     /// HTML §4.10.22.4 skips disabled buttons, buttons other than the submitter,
     /// and buttons with an absent or empty name when constructing the entry list.
     fn from_button_element(attrs: &Attributes) -> Self {
-        let disabled = attrs.contains("disabled");
         let kind = FormControlKind::of_button(attrs.get("type").and_then(DomString::as_scalar));
         Self {
             kind,
             value: attrs.get("value").cloned().unwrap_or_default(),
-            disabled,
             name: attrs.get("name").cloned().unwrap_or_default(),
             autofocus: attrs.contains("autofocus"),
             ..Self::default()
@@ -912,8 +920,6 @@ impl FormControlState {
     fn from_textarea_element(attrs: &Attributes) -> Self {
         Self {
             kind: FormControlKind::TextArea,
-            disabled: attrs.contains("disabled"),
-            readonly: attrs.contains("readonly"),
             placeholder: attrs
                 .get("placeholder")
                 .map(|v| v.to_scalar().into_owned())
@@ -921,7 +927,6 @@ impl FormControlState {
             rows: parse_positive_with_fallback(integer_input(attrs, "rows").as_deref(), 2),
             cols: parse_positive_with_fallback(integer_input(attrs, "cols").as_deref(), 20),
             name: attrs.get("name").cloned().unwrap_or_default(),
-            required: attrs.contains("required"),
             minlength: parse_nonnegative_integer(integer_input(attrs, "minlength").as_deref()),
             maxlength: parse_nonnegative_integer(integer_input(attrs, "maxlength").as_deref()),
             ..Self::default()
@@ -932,9 +937,7 @@ impl FormControlState {
     fn from_select_element(attrs: &Attributes) -> Self {
         Self {
             kind: FormControlKind::Select,
-            disabled: attrs.contains("disabled"),
             name: attrs.get("name").cloned().unwrap_or_default(),
-            required: attrs.contains("required"),
             multiple: attrs.contains("multiple"),
             ..Self::default()
         }

@@ -21,8 +21,9 @@
 use elidex_dom_api::ClonedFrom;
 use elidex_ecs::{CloneScope, EcsDom, Entity, TemplateContentsWalk};
 
+use crate::init::create_unplaced_state;
 use crate::{create_form_control_state, FormControlKind, FormControlState};
-use elidex_form_core::write_checkedness;
+use elidex_form_core::{write_checkedness, AwaitsPlacement};
 
 /// Run the form-control cloning steps over the fresh clone rooted at
 /// `clone_root` (WHATWG HTML §4.10.5 / §4.10.11). Called from the
@@ -133,8 +134,19 @@ fn copy_form_state(dom: &mut EcsDom, source: Entity, dst: Entity) {
     // `e8b`), not one this slice introduces: it aligns the clone path with those.
     // The proper fix — dynamic fieldset-disabled propagation on insert/move —
     // is deferred (`#11-fieldset-disabled-dynamic-insert`).
-    if !create_form_control_state(dom, dst) {
-        return;
+    // A descendant of the clone root has its state already: its insertion into the clone
+    // created it. The clone root of a control that no insertion placed waits for one too.
+    let world = dom.world();
+    if world.get::<&FormControlState>(dst).is_err() {
+        let awaits = world.get::<&AwaitsPlacement>(source).is_ok() && dom.get_parent(dst).is_none();
+        if awaits {
+            if create_unplaced_state(dom, dst).is_none() {
+                return;
+            }
+            let _ = dom.world_mut().insert_one(dst, AwaitsPlacement);
+        } else if !create_form_control_state(dom, dst) {
+            return;
+        }
     }
 
     {
