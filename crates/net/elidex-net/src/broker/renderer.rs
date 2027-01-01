@@ -165,7 +165,7 @@ impl Pending {
             .is_some_and(|r| r.result.is_some())
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-hooks"))]
     pub(super) fn is_empty(&self) -> bool {
         self.lock().rows.fetch.is_empty()
     }

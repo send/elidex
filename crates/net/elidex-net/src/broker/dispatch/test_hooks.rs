@@ -99,3 +99,11 @@ impl NetworkHandle {
         crate::runtime::budget::PROCESS.client_usage(self.client_id)
     }
 }
+
+impl NetworkHandle {
+    /// Whether the renderer still holds any pending fetch rows.
+    #[must_use]
+    pub fn test_has_fetch_rows(&self) -> bool {
+        !self.pending.is_empty()
+    }
+}

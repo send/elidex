@@ -550,3 +550,40 @@ fn local_tree_pressure_delivers_script_errors_and_releases_results() {
     });
     broker.shutdown();
 }
+
+#[test]
+fn local_tree_pressure_document_end_discards_unread_data() {
+    with_page(|vm| {
+        let handle = mock();
+        vm.install_network_handle(handle.clone());
+        vm.eval(&TWO.replace("https://example.test/", "data:text/javascript,//"))
+            .unwrap();
+        check_waiting(vm, 2);
+        assert!(handle.test_has_fetch_rows());
+        vm.release_document_state();
+        assert!(!handle.test_has_fetch_rows());
+        check_waiting(vm, 0);
+        vm.tick_network();
+        assert_eq!(eval_str_on(vm, "log"), "");
+    });
+}
+
+#[test]
+fn local_tree_pressure_document_end_discards_ordered_result() {
+    with_page(|vm| {
+        let (_handle, _first) = answer_second_first(vm);
+        {
+            let dom = vm.inner.host_data.as_deref_mut().unwrap().dom();
+            assert_eq!(
+                dom.world()
+                    .query::<&elidex_script_element::ReadyScript>()
+                    .iter()
+                    .count(),
+                1
+            );
+        }
+        vm.release_document_state();
+        check_waiting(vm, 0);
+        assert_eq!(eval_str_on(vm, "log"), "");
+    });
+}
