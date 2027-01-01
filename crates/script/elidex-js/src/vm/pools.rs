@@ -11,6 +11,11 @@ use crate::wtf16::Wtf16Interner;
 // StringPool
 // ---------------------------------------------------------------------------
 
+/// The string pool has no room for a string that it does not have.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[must_use]
+pub(crate) struct PoolFull;
+
 /// Interned string pool backed by a WTF-16 contiguous buffer. All runtime
 /// strings are stored here and referenced by `StringId`. Deduplication
 /// ensures that property-name comparisons are O(1) integer equality.
@@ -19,21 +24,27 @@ pub struct StringPool(Wtf16Interner);
 impl StringPool {
     #[cfg(all(test, feature = "engine"))]
     pub(crate) fn simulate_full_pool(&mut self) {
-        self.0.full_for_test = true;
+        self.0.set_limits(0, 0);
     }
 
     #[cfg(all(test, feature = "engine"))]
     pub(crate) fn end_full_pool_simulation(&mut self) {
-        self.0.full_for_test = false;
+        self.0.reset_limits();
     }
 
     pub(crate) fn new() -> Self {
         Self(Wtf16Interner::new())
     }
 
-    /// Intern a string from UTF-8, returning its `StringId`.
+    /// Intern a string from UTF-8, returning its `StringId`.  A caller that must
+    /// know whether there is room uses `try_intern`.
     pub fn intern(&mut self, s: &str) -> StringId {
         StringId(self.0.intern(s))
+    }
+
+    /// Intern a string from UTF-8, or report that the pool has no room for it.
+    pub(crate) fn try_intern(&mut self, s: &str) -> Result<StringId, PoolFull> {
+        self.0.try_intern(s).map(StringId).ok_or(PoolFull)
     }
 
     pub(crate) fn is_well_formed(&self, id: StringId) -> bool {
@@ -77,9 +88,16 @@ impl StringPool {
         }
     }
 
-    /// Intern a string from raw WTF-16 code units.
+    /// Intern a string from raw WTF-16 code units.  A caller that must know
+    /// whether there is room uses `try_intern_utf16`.
     pub fn intern_utf16(&mut self, units: &[u16]) -> StringId {
         StringId(self.0.intern_wtf16(units))
+    }
+
+    /// Intern a string from raw WTF-16 code units, or report that the pool has
+    /// no room for it.
+    pub(crate) fn try_intern_utf16(&mut self, units: &[u16]) -> Result<StringId, PoolFull> {
+        self.0.try_intern_wtf16(units).map(StringId).ok_or(PoolFull)
     }
 
     /// Look up a string by its ID, returning WTF-16 code units.

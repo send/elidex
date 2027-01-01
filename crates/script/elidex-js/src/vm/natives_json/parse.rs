@@ -5,6 +5,7 @@ use std::fmt::Write;
 use super::super::coerce_format::collect_own_keys_es_order;
 use super::super::natives_array::create_array;
 use super::super::ops::DENSE_ARRAY_LEN_LIMIT;
+use super::super::pools::PoolFull;
 use super::super::shape::{PropertyAttrs, ROOT_SHAPE};
 use super::super::value::{
     JsValue, NativeContext, Object, ObjectId, ObjectKind, PropertyKey, PropertyStorage,
@@ -216,11 +217,10 @@ impl<'a> JsonParser<'a> {
         ctx: &mut NativeContext<'_>,
     ) -> Result<super::super::value::StringId, VmError> {
         let units = self.parse_string_u16()?;
-        let id = ctx.intern_utf16(&units);
-        if !units.is_empty() && id == ctx.vm.well_known.empty {
-            return Err(VmError::range_error("JSON string exceeds capacity"));
-        }
-        Ok(id)
+        ctx.vm
+            .strings
+            .try_intern_utf16(&units)
+            .map_err(|PoolFull| VmError::range_error("JSON string exceeds capacity"))
     }
 
     fn parse_string(&mut self, ctx: &mut NativeContext<'_>) -> Result<JsValue, VmError> {
