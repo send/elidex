@@ -2,7 +2,7 @@
 
 use std::cell::{Cell, RefCell};
 
-use elidex_ecs::{DocumentLoading, EcsDom};
+use elidex_ecs::{DialogReturnValue, DocumentLoading, DomString, EcsDom};
 use elidex_html_parser::{parse_html, ParseDocumentOptions};
 use elidex_plugin::{parse_sandboxing_directive, SandboxingFlagSet};
 use elidex_script_session::{has_outbound_requests, take_form_request, MutationRecord};
@@ -233,13 +233,17 @@ fn the_method_dialog_closes_the_dialog() {
         ("", vec!["submit f"]),
     ] {
         let mut page = Page::new(&format!(
-            "<dialog id=d {open}><form id=f method=dialog><button id=b>B</button></form></dialog>"
+            "<dialog id=d {open}><form id=f method=dialog><button id=b value=ok>B</button></form></dialog>"
         ));
         let dialog = page.by_id("d");
         assert_eq!(page.dom.has_attribute(dialog, "open"), !open.is_empty());
         page.press();
         assert_eq!(page.fired, fired);
         assert!(!page.dom.has_attribute(dialog, "open"));
+        let result = page.dom.world().get::<&DialogReturnValue>(dialog);
+        let result = result.ok().map(|value| value.0.clone());
+        let expected = (!open.is_empty()).then(|| DomString::from("ok"));
+        assert_eq!(result, expected, "the value of the button");
         assert_eq!(page.request(), None);
     }
 
