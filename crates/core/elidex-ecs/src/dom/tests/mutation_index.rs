@@ -352,7 +352,10 @@ fn a_long_walk_remembers_only_the_next_light_child() {
         let host = elem(&mut dom, "div");
         let nodes: Vec<_> = (0..20).map(|_| elem(&mut dom, "b")).collect();
         assert!(dom.insert_children_before(host, &nodes, None));
+        use crate::dom::tree::position::LOOKUPS;
+        LOOKUPS.set([0, 0]);
         assert_eq!(dom.index_in_parent(nodes[i]), Some(i));
+        assert_eq!(LOOKUPS.get(), [0, 0]);
         assert!(!dom.has_bookmark(host));
         assert!(dom.remove_child(host, nodes[i]));
         assert_eq!(dom.has_bookmark(host), i >= 16);

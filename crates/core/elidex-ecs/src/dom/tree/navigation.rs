@@ -278,21 +278,25 @@ impl EcsDom {
     /// between its physical attachment and registration on the host.
     #[must_use]
     pub fn index_in_parent(&self, entity: Entity) -> Option<usize> {
-        self.measured_position(entity).map(|p| p.index)
+        self.position::<false>(entity).map(|p| p.index)
     }
 
     pub(super) fn measured_position(&self, entity: Entity) -> Option<Position> {
+        self.position::<true>(entity)
+    }
+
+    fn position<const EDIT: bool>(&self, entity: Entity) -> Option<Position> {
         // Count actual relation reads, including validation, instead of
         // charging get_prev_sibling again for the same reads.
         #[cfg(test)]
         let before = (super::RELATION_READS.get(), SIBLING_VISITS.get());
-        let index = self.exposed_index(entity);
+        let index = self.exposed_index::<EDIT>(entity);
         #[cfg(test)]
         SIBLING_VISITS.set(before.1 + (super::RELATION_READS.get() - before.0));
         index
     }
 
-    fn exposed_index(&self, entity: Entity) -> Option<Position> {
+    fn exposed_index<const EDIT: bool>(&self, entity: Entity) -> Option<Position> {
         let (parent, prev, next) =
             self.read_rel(entity, |r| (r.parent(), r.prev_sibling(), r.next_sibling()));
         let parent = parent?;
@@ -320,7 +324,7 @@ impl EcsDom {
                 return Some(Position::known(count - 1));
             }
         }
-        let bookmark = if next.is_some() && next != shadow_root {
+        let bookmark = if EDIT && next.is_some() && next != shadow_root {
             self.bookmark(parent)
         } else {
             None
