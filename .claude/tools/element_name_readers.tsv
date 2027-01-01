@@ -53,7 +53,7 @@ crates/dom/elidex-dom-api/src/class_list.rs	rel_supported_tokens	classify_known_
 crates/dom/elidex-dom-api/src/computed_style/foreign_display.rs	check	classify_known_element	1
 crates/dom/elidex-dom-api/src/element/layout_query.rs	offset_parent_of_box	classify_known_element	1
 crates/dom/elidex-dom-api/src/element/markup.rs	emit_node	with_expanded_name	1
-crates/dom/elidex-dom-api/src/element/markup.rs	serialize	with_expanded_name	2
+crates/dom/elidex-dom-api/src/element/markup.rs	walk_into	with_expanded_name	2
 crates/dom/elidex-dom-api/src/focus/predicate.rs	is_actually_disabled	classify_known_element	1
 crates/dom/elidex-dom-api/src/focus/predicate.rs	tab_index_default_for	classify_known_element	1
 crates/dom/elidex-dom-api/src/live_collection/mod.rs	matches_filter	classify_known_element	1
