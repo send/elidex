@@ -6,7 +6,7 @@
 //! fragment-parse + placement slice as a focused, cohesive submodule rather
 //! than growing the general mutation module (One-issue-one-way; addresses the
 //! elidex-review Axis 5 1000-line-file concern). All of these parse via the
-//! §11.3 strict-first dispatcher `elidex_html_parser::parse_fragment_progressive`
+//! §11.3 strict-first dispatcher `elidex_html_parser::parse_fragment_progressive_checked`
 //! and place the returned detached nodes.
 
 use elidex_ecs::{EcsDom, Entity};
@@ -43,7 +43,7 @@ pub struct SetInnerHtmlOptions {
 }
 
 impl SetInnerHtmlOptions {
-    /// HTML §8.5.6. Parse an ordinary innerHTML fragment.
+    /// HTML §8.5.5. Parse an ordinary innerHTML fragment.
     #[must_use]
     pub fn new(scripting: crate::ScriptingContext) -> Self {
         Self {
@@ -160,10 +160,7 @@ fn parse_in_context<'a>(
         html,
         context,
         dom,
-        elidex_html_parser::ParseFragmentOptions {
-            scripting_disabled,
-            ..Default::default()
-        },
+        elidex_html_parser::ParseFragmentOptions::new(scripting_disabled),
     );
     if context != parent {
         let _ = dom.destroy_entity(context);

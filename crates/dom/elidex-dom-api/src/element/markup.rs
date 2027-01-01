@@ -1,11 +1,8 @@
-//! DOM parsing and serialization handlers: innerHTML (getter and setter),
-//! insertAdjacentHTML, and the HTML fragment serializer behind innerHTML,
-//! outerHTML, getHTML and XMLSerializer.
+//! Serialization for innerHTML, outerHTML, getHTML and XMLSerializer.
 //!
 //! WHATWG HTML §8.5.4 HTML serialization methods
 //! §8.5.5 The innerHTML property
 //! §8.5.6 The outerHTML property
-//! §8.5.7 The insertAdjacentHTML() method
 //! §8.5.9 The XMLSerializer interface
 //! §13.3 Serializing HTML fragments
 

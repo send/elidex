@@ -1,5 +1,5 @@
 //! Element-level DOM API handlers: appendChild, insertBefore, removeChild,
-//! getAttribute/setAttribute/removeAttribute, textContent, innerHTML.
+//! getAttribute/setAttribute/removeAttribute, textContent, and HTML serialization.
 
 mod attrs;
 pub mod details_exclusion;
