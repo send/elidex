@@ -7,7 +7,7 @@ use std::collections::HashMap;
 
 use super::super::mutation_event::MutationEvent;
 use super::super::{DispatcherSlot, EcsDom};
-use crate::components::ChildCountChange;
+use crate::components::TreeRelation;
 use crate::ElementState;
 use hecs::Entity;
 
@@ -191,6 +191,10 @@ impl EcsDom {
     }
 
     fn finish_insertion(&mut self, parent: Entity, roots: &[Entity]) {
+        #[cfg(any(test, feature = "fixtures"))]
+        if !roots.is_empty() && !matches!(self.dispatcher, DispatcherSlot::Installed(_)) {
+            self.record_mutation("InsertionFinished", None, Some(parent));
+        }
         if !roots.is_empty() && matches!(self.dispatcher, DispatcherSlot::Installed(_)) {
             self.dispatch_event(&MutationEvent::InsertionFinished { parent, roots });
         }
@@ -228,8 +232,8 @@ impl EcsDom {
                 return i;
             }
             let previous = match reference {
-                Some(r) => self.read_rel(r, |rel| rel.prev_sibling),
-                None => self.read_rel(parent, |rel| rel.last_child),
+                Some(r) => self.read_rel(r, TreeRelation::prev_sibling),
+                None => self.read_rel(parent, TreeRelation::last_child),
             };
             self.link_node(parent, child, previous, reference);
             self.update_iframe_connections(child, true);
@@ -238,6 +242,10 @@ impl EcsDom {
                     next_index = Some(index + usize::from(!self.is_shadow_root(child)));
                     self.fire_after_insert(child, parent, index, was_connected);
                 }
+            }
+            #[cfg(any(test, feature = "fixtures"))]
+            if !fire_insert && !self.is_shadow_root(child) {
+                self.record_mutation("Insert", Some(child), Some(parent));
             }
             if self
                 .world
@@ -457,7 +465,7 @@ impl EcsDom {
         // Re-read old_child's siblings AFTER detach (they may have changed
         // if new_child was an adjacent sibling).
         let (old_prev, old_next) =
-            self.read_rel(old_child, |rel| (rel.prev_sibling, rel.next_sibling));
+            self.read_rel(old_child, |rel| (rel.prev_sibling(), rel.next_sibling()));
 
         // Copilot R20: fully detach `old_child` from parent's sibling chain
         // BEFORE firing the after_remove hook + linking the replacement.
@@ -508,12 +516,20 @@ impl EcsDom {
         next: Option<Entity>,
     ) -> bool {
         let forward = prev.map_or_else(
-            || self.read_rel(parent, |r| r.first_child == next),
-            |p| self.read_rel(p, |r| r.parent == Some(parent) && r.next_sibling == next),
+            || self.read_rel(parent, |r| r.first_child() == next),
+            |p| {
+                self.read_rel(p, |r| {
+                    r.parent() == Some(parent) && r.next_sibling() == next
+                })
+            },
         );
         let backward = next.map_or_else(
-            || self.read_rel(parent, |r| r.last_child == prev),
-            |n| self.read_rel(n, |r| r.parent == Some(parent) && r.prev_sibling == prev),
+            || self.read_rel(parent, |r| r.last_child() == prev),
+            |n| {
+                self.read_rel(n, |r| {
+                    r.parent() == Some(parent) && r.prev_sibling() == prev
+                })
+            },
         );
         forward && backward && (prev.is_none() || prev != next)
     }
@@ -552,34 +568,7 @@ impl EcsDom {
         );
         let pseudo = self.can_preserve_pseudo_projection(node, parent)
             && self.verified_gap(parent, prev, next);
-        self.update_rel(node, |rel| {
-            rel.parent = Some(parent);
-            rel.prev_sibling = prev;
-            rel.next_sibling = next;
-        });
-
-        if let Some(prev_entity) = prev {
-            self.update_rel(prev_entity, |rel| rel.next_sibling = Some(node));
-        }
-        if let Some(next_entity) = next {
-            self.update_rel(next_entity, |rel| rel.prev_sibling = Some(node));
-        }
-        // A shadow root is a DocumentFragment. Elements need only one kind check.
-        let element = self.is_element(node);
-        let exposed = element || !self.is_shadow_root(node);
-        self.update_rel(parent, |rel| {
-            if prev.is_none() {
-                rel.first_child = Some(node);
-            }
-            if next.is_none() {
-                rel.last_child = Some(node);
-            }
-            if element {
-                rel.child_element_count += 1;
-                rel.update_element_ends(None);
-            }
-        });
-        self.change_child_count(parent, ChildCountChange::Link { exposed });
+        self.connect_links(parent, node, prev, next);
         self.publish_link_version(
             parent,
             node,
@@ -593,41 +582,13 @@ impl EcsDom {
     /// Detach an entity from its parent and siblings.
     pub(super) fn detach(&mut self, entity: Entity) {
         let (parent, prev, next) = self.read_rel(entity, |rel| {
-            (rel.parent, rel.prev_sibling, rel.next_sibling)
+            (rel.parent(), rel.prev_sibling(), rel.next_sibling())
         });
         let Some(parent) = parent else { return };
         let incoming = self.verified_gap(parent, prev, Some(entity));
         let outgoing = self.verified_gap(parent, Some(entity), next);
         let pseudo = incoming && outgoing && self.can_preserve_pseudo_projection(entity, parent);
-        if let Some(prev_entity) = prev {
-            self.update_rel(prev_entity, |rel| rel.next_sibling = next);
-        }
-
-        if let Some(next_entity) = next {
-            self.update_rel(next_entity, |rel| rel.prev_sibling = prev);
-        }
-
-        let element = self.is_element(entity);
-        let shadow_root = !element && self.is_shadow_root(entity);
-        self.update_rel(parent, |rel| {
-            if !shadow_root {
-                rel.child_element_count -= u32::from(element);
-            }
-            rel.update_element_ends(Some((entity, prev, next)));
-            if rel.first_child == Some(entity) {
-                rel.first_child = next;
-            }
-            if rel.last_child == Some(entity) {
-                rel.last_child = prev;
-            }
-        });
-        self.change_child_count(
-            parent,
-            ChildCountChange::Detach {
-                exposed: !shadow_root,
-            },
-        );
-        self.clear_rel(entity);
+        let shadow_root = self.disconnect_links(parent, entity, prev, next);
         if shadow_root {
             // Its children's flat parent changed at this physical boundary.
             self.rev_version(entity);

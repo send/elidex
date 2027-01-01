@@ -91,7 +91,7 @@ pub(super) fn walk_property<V: std::ops::Deref<Target = VmInner>, T, E>(
     let mut current = Some(id);
     for hops in 0..super::property_lookup::PROTO_CHAIN_LIMIT {
         let Some(holder) = current else { break };
-        let Some(obj) = vm.objects[holder.0 as usize].as_ref() else {
+        let Some(obj) = vm.live_object(holder) else {
             break;
         };
         let indexed = if matches!(obj.kind, ObjectKind::Array { .. }) {
@@ -427,7 +427,7 @@ impl VmInner {
 
     /// Collect Call IC info from a callee ObjectId.
     pub(crate) fn collect_call_ic(&self, callee_id: ObjectId) -> Option<super::ic::CallIC> {
-        let obj = self.objects[callee_id.0 as usize].as_ref()?;
+        let obj = self.live_object(callee_id)?;
         if let ObjectKind::Function(fo) = &obj.kind {
             Some(super::ic::CallIC {
                 callee: callee_id,

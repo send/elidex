@@ -18,6 +18,7 @@ mod clone;
 mod entry_list;
 mod fieldset;
 pub mod focus_snapshot;
+mod implicit_submission;
 mod inert_document;
 mod init;
 mod key_click;
@@ -43,7 +44,7 @@ pub use elidex_form_core::{
     clipboard_paste, delete_selection, extend_selection, find_radio_group_scoped,
     first_legend_child, form_control_key_input_action, form_owned_controls, has_datalist_ancestor,
     is_checked, is_constraint_validation_candidate, is_effectively_disabled, is_fieldset_disabled,
-    is_indeterminate, is_resettable, is_submit_button, parse_nonnegative_integer,
+    is_image_button, is_indeterminate, is_resettable, is_submit_button, parse_nonnegative_integer,
     parse_positive_with_fallback, reflected_nonnegative, resolve_form_owner, resolve_input_list,
     sanitize_for_type_change, select_all, validate_control, BoxTree, FormControlKind,
     FormControlState, KeyAction, SelectionDirection, SetRangeTextError, StepError, ValidityState,
@@ -61,9 +62,10 @@ pub use elidex_form_core::{
     find_option_select, is_selected, option_text, option_value_string, selected_option,
     with_option_label, OptionLabel,
 };
-pub use entry_list::{collect_entry_list, EntryValue, FormDataEntry};
+pub use entry_list::{collect_entry_list, with_crlf_newlines, EntryValue, FormDataEntry};
 pub use fieldset::propagate_fieldset_disabled;
 pub use focus_snapshot::{record_focus_snapshot, take_change_on_blur, FocusValueSnapshot};
+pub use implicit_submission::{implicit_submission, ImplicitSubmission};
 pub use inert_document::parse_into_inert_document;
 pub use init::{create_form_control_state, find_autofocus_target, init_form_controls};
 pub use key_click::key_fires_click;

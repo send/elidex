@@ -368,6 +368,13 @@ pub(crate) struct VmInner {
     /// the question about virtual names.
     #[cfg(test)]
     pub(in crate::vm) ic_get_prop_cache_paths: usize,
+    /// Test mode: collect before every object allocation made while
+    /// `gc_enabled` is set, never use an object id again, whatever
+    /// `gc_enabled` says, and panic where the object table has no object at an
+    /// id that was expected to have one. Tests should give the same result whenever
+    /// the collector runs.
+    #[cfg(test)]
+    pub(crate) gc_every_allocation: bool,
     /// `globalThis.HTMLElement` constructable function `ObjectId`. Populated
     /// by `register_html_element_constructor` (D-17b §4.1) at globals init,
     /// `None` until registered. Read by `native_html_element_ctor`
@@ -2135,12 +2142,11 @@ pub(crate) struct VmInner {
     pub(crate) form_data_prototype: Option<ObjectId>,
     /// Per-`FormData` entry list keyed by the instance's own
     /// `ObjectId` (WHATWG XHR §4 "entry list").  Each entry
-    /// carries a name + value (`String` or `Blob`-backed) +
-    /// optional filename.
+    /// carries a name and a value, a string or a `File`.
     ///
-    /// GC contract: the trace step marks every Blob `ObjectId`
-    /// referenced by [`host::form_data::FormDataValue::Blob`] so
-    /// Blobs appended to a FormData survive as long as the
+    /// GC contract: the trace step marks every `ObjectId`
+    /// referenced by [`host::form_data::FormDataValue::File`] so
+    /// files appended to a FormData survive as long as the
     /// FormData is reachable.  String entries hold only interned
     /// `StringId`s.  Sweep tail prunes entries whose key
     /// `ObjectId` was collected.

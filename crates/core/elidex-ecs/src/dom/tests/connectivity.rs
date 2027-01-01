@@ -32,7 +32,7 @@ fn connectivity_and_composed_root_stop_on_a_parent_cycle() {
     dom.topology_fixture()
         .get::<&mut TreeRelation>(a)
         .unwrap()
-        .parent = Some(b);
+        .set_fixture_parent(Some(b));
     assert!(!dom.is_connected(b));
     assert!([a, b].contains(&dom.find_tree_root_composed(b)));
 }

@@ -585,7 +585,7 @@ impl VmInner {
             byte_length,
             element_kind,
             ..
-        } = self.objects.get(id.0 as usize)?.as_ref()?.kind
+        } = self.find_live_object(id)?.kind
         else {
             return None;
         };

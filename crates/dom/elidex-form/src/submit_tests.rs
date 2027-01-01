@@ -2,6 +2,8 @@
 //! Split out to keep `submit.rs`
 //! under the 1000-line review threshold (sibling-module pattern, cf. `lib_tests.rs`).
 
+use std::sync::Arc;
+
 use super::*;
 use crate::resolve_form_owner;
 use crate::test_support::submission;
@@ -264,6 +266,31 @@ fn encode_form_urlencoded_special_chars() {
         value: EntryValue::String("a=b&c".into()),
     }];
     assert_eq!(encode_form_urlencoded(&data), "key=a%3Db%26c");
+}
+
+/// HTML §4.10.22.6 steps 2.1 to 2.3: the name, a string value and the name of a file
+/// have CRLF newlines.
+#[test]
+fn encode_form_urlencoded_newlines() {
+    let entry = |name: &str, value| FormDataEntry {
+        name: name.into(),
+        value,
+    };
+    let data = [
+        entry("a\nb", EntryValue::String("c\rd\r\ne\n\rf".into())),
+        entry(
+            "\r\r\n\n",
+            EntryValue::File {
+                name: "g\nh".into(),
+                mime_type: String::new(),
+                bytes: Arc::from([]),
+            },
+        ),
+    ];
+    assert_eq!(
+        encode_form_urlencoded(&data),
+        "a%0D%0Ab=c%0D%0Ad%0D%0Ae%0D%0A%0D%0Af&%0D%0A%0D%0A%0D%0A=g%0D%0Ah"
+    );
 }
 
 #[test]

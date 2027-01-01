@@ -16,8 +16,8 @@ use elidex_dom_api::focus::current_focus;
 use super::caret;
 use super::focus::set_focus;
 use super::form_input::{
-    dispatch_input_event, dispatch_input_event_typed, dispatch_state_change_events,
-    handle_form_reset, handle_form_submit, handle_label_click, pressed_control,
+    activate_button, dispatch_input_event, dispatch_input_event_typed,
+    dispatch_state_change_events, handle_label_click, pressed_control, submit_implicitly,
 };
 use super::scroll::handle_scroll_key;
 use super::user_activation::{key_activates, InputDocument};
@@ -178,13 +178,8 @@ fn click_defaults(
                     fcs.dropdown_open = !fcs.dropdown_open;
                 }
             }
-            Some(_) if elidex_form::is_submit_button(&state.pipeline.dom, control) => {
-                handle_form_submit(state, control);
-            }
-            Some(FormControlKind::ResetButton) => {
-                handle_form_reset(state, control);
-            }
-            _ => {}
+            Some(_) => activate_button(state, control),
+            None => {}
         }
     }
 
@@ -377,9 +372,9 @@ pub(super) fn handle_key(
         scrolls &= !control_info.is_some_and(|kind| control_uses_scroll_key(kind, key));
 
         if control_info.is_some_and(FormControlKind::is_text_control) {
-            handle_key_text(state, target, key, code, mods);
             let world = state.pipeline.dom.world_mut();
             let _ = world.insert_one(target, ShowCursor);
+            handle_key_text(state, target, key, code, mods);
         } else {
             handle_key_widget(state, target, key, control_info);
         }
@@ -571,10 +566,7 @@ fn handle_key_text(
                 }
                 state.reset_caret_blink();
             }
-            KeyAction::Submit => {
-                // Implicit form submission.
-                handle_form_submit(state, target);
-            }
+            KeyAction::Submit => submit_implicitly(state, target, mods),
             KeyAction::None => {}
         }
     }

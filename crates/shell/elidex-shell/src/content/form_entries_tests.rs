@@ -80,6 +80,46 @@ fn a_button_that_a_submit_listener_moves_has_no_entry() {
     );
 }
 
+/// Press Enter in `#q` of `html` and give the requests that are sent.
+fn sent_by_enter(html: &str, script: &str) -> Vec<String> {
+    let (mut state, _browser) =
+        build_test_content_state_with_url(html, url("https://example.com/p"));
+    let network = Rc::new(NetworkHandle::mock_with_responses(Vec::new()));
+    state.pipeline.network_handle = Rc::clone(&network);
+    settle(&mut state);
+    eval(&mut state.pipeline, script);
+    let field = by_id(&state.pipeline, "q");
+    set_focus(&mut state.pipeline, field);
+    user_key(&mut state, "Enter");
+    settle(&mut state);
+    sent_requests(&network)
+}
+
+/// HTML §4.10.22.2 step 1.2: the default button that Enter clicks is the submitter, with
+/// its entry and its `formaction`.
+#[test]
+fn enter_submits_with_the_default_button() {
+    let field = "<input id=q name=q value=x>";
+    let button = "<button name=s value=1 formaction=/b>B</button>";
+    let other = "<button name=s value=2 formaction=/c>C</button>";
+    let image = "<input type=image>";
+    for (form, expected) in [
+        (format!("{field}{button}{other}"), "b?q=x&s=1"),
+        (
+            format!("{field}<button type=button>P</button>{other}"),
+            "c?q=x&s=2",
+        ),
+        // An image button before it is the default button.
+        (format!("{field}{image}{button}"), "a?q=x"),
+    ] {
+        assert_eq!(
+            sent_by_enter(&format!("<body><form action=/a>{form}</form></body>"), ""),
+            [format!("GET https://example.com/{expected}")],
+            "{form}"
+        );
+    }
+}
+
 /// HTML §4.10.22.2 step 3: a form without a submit button is submitted from itself. The
 /// text control in which Enter is pressed is no submitter, also if it is a button when
 /// the entry list is made.
@@ -90,25 +130,25 @@ fn an_implicit_submission_has_no_submitter() {
         ("document.getElementById('q').type = 'reset'", ""),
     ] {
         let html = "<body><form id=f action=/go><input id=q name=q value=x></form></body>";
-        let (mut state, _browser) =
-            build_test_content_state_with_url(html, url("https://example.com/p"));
-        let network = Rc::new(NetworkHandle::mock_with_responses(Vec::new()));
-        state.pipeline.network_handle = Rc::clone(&network);
-        settle(&mut state);
-        eval(
-            &mut state.pipeline,
-            &format!(
-                "document.getElementById('f').addEventListener('submit', function() {{ {on_submit} }})"
-            ),
+        let script = format!(
+            "document.getElementById('f').addEventListener('submit', function() {{ {on_submit} }})"
         );
-        let field = by_id(&state.pipeline, "q");
-        set_focus(&mut state.pipeline, field);
-        user_key(&mut state, "Enter");
-        settle(&mut state);
         assert_eq!(
-            sent_requests(&network),
+            sent_by_enter(html, &script),
             [format!("GET https://example.com/go?{expected}")],
             "{on_submit}"
         );
     }
+}
+
+/// HTML §4.10.22.6: a textarea and the name of a field have CRLF newlines in the URL.
+#[test]
+fn a_submission_has_crlf_newlines() {
+    let html = "<body><form id=f action=/go><textarea name=t>1\n2</textarea>\
+         <input type=hidden id=h value=v>\
+         <button id=go style='display:block;height:20px'>Go</button></form></body>";
+    assert_eq!(
+        sent_by_a_click(html, "document.getElementById('h').name = 'a\\nb';"),
+        ["GET https://example.com/go?t=1%0D%0A2&a%0D%0Ab=v"]
+    );
 }

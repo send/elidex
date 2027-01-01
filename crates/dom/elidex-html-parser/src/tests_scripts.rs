@@ -242,6 +242,9 @@ fn both_backends_keep_declarative_shadow_template_under_svg_host() {
         assert!(dom.get_shadow_root(host).is_none());
         let template = find_tag(dom, host, "template").expect("template");
         assert_eq!(dom.children(host), [template]);
+        let circle = find_tag(dom, template, "circle").expect("circle");
+        assert_eq!(dom.children(template), [circle]);
+        assert_eq!(dom.namespace_of(circle), elidex_ecs::Namespace::Svg);
     }
 }
 

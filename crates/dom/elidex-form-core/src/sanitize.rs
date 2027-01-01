@@ -198,9 +198,8 @@ fn sanitize_color(value: &str) -> String {
 /// → `value`; it never touches `dirty_value`, and it is a **pure value
 /// transform**: it imposes no cursor-collapse / selection-direction POLICY
 /// (that is the value-mutation algorithm's job and differs per call site) and
-/// does not itself re-sync `char_count` or clamp the cursor / selection.  The
-/// "selection is within the value" invariant and the `char_count` re-sync are
-/// owned by [`FormControlState::settle_value`], the single establishment
+/// does not itself clamp the cursor / selection.  The "selection is within the
+/// value" invariant is owned by [`FormControlState::settle_value`], the single establishment
 /// primitive every caller routes through.
 pub(crate) fn sanitize_value(state: &mut FormControlState) {
     let sanitized: Option<String> = match state.kind {

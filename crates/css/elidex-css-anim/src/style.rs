@@ -6,7 +6,7 @@ use crate::timing::TimingFunction;
 ///
 /// This component is only inserted on elements that have explicit
 /// `transition-*` or `animation-*` properties set.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct AnimStyle {
     // --- Transition properties ---
     /// `transition-property` — list of animatable property names.
@@ -35,6 +35,27 @@ pub struct AnimStyle {
     pub animation_fill_mode: Vec<AnimationFillMode>,
     /// `animation-play-state` — list of play states.
     pub animation_play_state: Vec<PlayState>,
+}
+
+impl Default for AnimStyle {
+    fn default() -> Self {
+        // CSS Transitions 1 §2.1. Omitting the property still matches
+        // every longhand, including one with an existing endpoint.
+        Self {
+            transition_property: vec![TransitionProperty::All],
+            transition_duration: Vec::new(),
+            transition_timing_function: Vec::new(),
+            transition_delay: Vec::new(),
+            animation_name: Vec::new(),
+            animation_duration: Vec::new(),
+            animation_timing_function: Vec::new(),
+            animation_delay: Vec::new(),
+            animation_iteration_count: Vec::new(),
+            animation_direction: Vec::new(),
+            animation_fill_mode: Vec::new(),
+            animation_play_state: Vec::new(),
+        }
+    }
 }
 
 impl AnimStyle {
@@ -149,7 +170,7 @@ mod tests {
     #[test]
     fn anim_style_default() {
         let style = AnimStyle::default();
-        assert!(style.transition_property.is_empty());
+        assert_eq!(style.transition_property, [TransitionProperty::All]);
         assert!(style.animation_name.is_empty());
     }
 

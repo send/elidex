@@ -38,6 +38,7 @@ use super::{mark_frame, mark_object, mark_reaction_target, mark_upvalue, mark_va
 #[allow(clippy::too_many_lines, clippy::too_many_arguments)]
 pub(super) fn trace_work_list(
     objects: &[Option<Object>],
+    #[cfg(test)] gc_every_allocation: bool,
     upvalues: &[Upvalue],
     private_elements: &[Option<Box<PrivateElements>>],
     #[cfg(feature = "engine")] abort_signal_states: &std::collections::HashMap<
@@ -260,6 +261,9 @@ pub(super) fn trace_work_list(
             cssom.trace(ObjectId(obj_idx), obj_marks, work);
         }
         let Some(obj) = &objects[obj_idx as usize] else {
+            // A root or a traced object still holds the id of a collected one.
+            #[cfg(test)]
+            assert!(!gc_every_allocation, "a marked id has no object: {obj_idx}");
             continue;
         };
 

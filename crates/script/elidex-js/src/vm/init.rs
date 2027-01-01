@@ -308,6 +308,8 @@ impl Vm {
                 force_gc_before_next_alloc: false,
                 #[cfg(test)]
                 ic_get_prop_cache_paths: 0,
+                #[cfg(test)]
+                gc_every_allocation: false,
                 html_element_constructor: None,
                 object_constructor: None,
                 active_bound_key: None,
@@ -982,6 +984,10 @@ impl Vm {
         vm.inner.register_globals();
         vm.inner.shape_transition_limit = Some(shape::TRANSITION_LIMIT);
         vm.inner.gc_enabled = true;
+        #[cfg(test)]
+        {
+            vm.inner.gc_every_allocation = super::inner::gc_every_allocation_by_default();
+        }
         vm
     }
 }
