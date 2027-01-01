@@ -3,6 +3,8 @@ mod evidence;
 mod flatten;
 mod mutation;
 mod named;
+#[cfg(test)]
+pub(in crate::dom) use named::DIRECT_LOOKUPS;
 mod projection;
 mod route;
 
@@ -35,7 +37,8 @@ thread_local! {
 }
 
 impl EcsDom {
-    /// Fixture counters for physical edges, slot-name lookups, and stored-list writes.
+    /// Fixture counters for physical edges, name lookups during discovery and projection
+    /// construction (excluding direct inverse reads), and stored-list writes.
     #[cfg(any(test, feature = "fixtures"))]
     pub fn slot_work_fixture(&self) -> [usize; 3] {
         [

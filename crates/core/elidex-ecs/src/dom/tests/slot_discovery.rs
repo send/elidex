@@ -230,35 +230,51 @@ fn unmatched_named_child_still_publishes_its_historical_manual_slot() {
     }
 }
 
+// Main baseline: stored lists need no light walk on reads. Inserting a
+// fallback still verifies the host attachment once, including the light list.
 #[test]
 fn fallback_edits_and_small_reads_do_not_rediscover_the_shadow_tree() {
-    for exclusive in [false, true] {
-        let mut dom = EcsDom::new();
-        let host = elem(&mut dom, "div");
-        let root = dom.attach_shadow(host, ShadowRootMode::Open).unwrap();
-        let slot = named(&mut dom, root, "match");
-        let empty = named(&mut dom, root, "missing");
-        for _ in 0..32 {
-            member(&mut dom, host, "other");
-        }
-        let last = member(&mut dom, host, "match");
-        dom.retire_root_projection(root);
-        let before = dom.slot_work_fixture()[1];
-        for _ in 0..32 {
-            let fallback = elem(&mut dom, "i");
-            assert!(dom.append_child(slot, fallback));
-            let work = dom.slot_work_fixture();
-            for (target, expected) in [(slot, vec![last]), (empty, vec![])] {
-                let nodes = if exclusive {
-                    dom.assigned_nodes_exclusive(target, false)
-                } else {
-                    dom.assigned_nodes(target, false)
-                };
-                assert_eq!(nodes, expected);
+    for (exclusive, warm) in [(false, false), (false, true), (true, false), (true, true)] {
+        for edit in [false, true] {
+            let mut dom = EcsDom::new();
+            let host = elem(&mut dom, "div");
+            let root = dom.attach_shadow(host, ShadowRootMode::Open).unwrap();
+            let slot = named(&mut dom, root, "match");
+            let empty: Vec<_> = (0..32)
+                .map(|i| named(&mut dom, root, &i.to_string()))
+                .collect();
+            for _ in 0..32 {
+                member(&mut dom, host, "other");
             }
-            assert_eq!(dom.slot_work_fixture(), work);
+            let last = member(&mut dom, host, "match");
+            dom.retire_root_projection(root);
+            if warm {
+                dom.prepare_slot_projections();
+            }
+            let before = dom.slot_work_fixture();
+            for target in empty {
+                if edit {
+                    let fallback = elem(&mut dom, "i");
+                    assert!(dom.append_child(slot, fallback));
+                }
+                let work = dom.slot_work_fixture();
+                for (query, expected) in [(slot, vec![last]), (target, vec![])] {
+                    let nodes = if exclusive {
+                        dom.assigned_nodes_exclusive(query, false)
+                    } else {
+                        dom.assigned_nodes(query, false)
+                    };
+                    assert_eq!(nodes, expected);
+                }
+                assert_eq!(dom.slot_work_fixture(), work);
+            }
+            let after = dom.slot_work_fixture();
+            assert_eq!(after[1], before[1]);
+            assert_eq!(
+                after[0] - before[0],
+                if edit { 32 * (1 + 32 + 1) } else { 0 }
+            );
         }
-        assert_eq!(dom.slot_work_fixture()[1], before);
     }
 }
 
@@ -277,4 +293,96 @@ fn unscoped_edit_retires_the_previous_projection_before_reading() {
     dom.assert_named_slots(root, &[slot]);
     assert_eq!(dom.current_assigned_slot(child, true), None);
     assert_eq!(dom.historical_assigned_slot(child), Some(slot));
+}
+
+#[test]
+fn prepared_inverse_skips_hashing_long_names() {
+    use crate::dom::slot::DIRECT_LOOKUPS;
+    let mut dom = EcsDom::new();
+    let host = elem(&mut dom, "div");
+    let root = dom.attach_shadow(host, ShadowRootMode::Open).unwrap();
+    let name = "n".repeat(65536);
+    let slot = named(&mut dom, root, &name);
+    let child = member(&mut dom, host, &name);
+    let lookups = || DIRECT_LOOKUPS.with(std::cell::Cell::get);
+    let start = lookups();
+    for _ in 0..32 {
+        assert_eq!(dom.current_assigned_slot(child, true), Some(slot));
+        assert_eq!(dom.prepare_assigned_slot(child, true), Some(slot));
+    }
+    assert_eq!(lookups(), start);
+    dom.retire_root_projection(root);
+    let before = dom.slot_reader_work_fixture();
+    assert_eq!(dom.current_assigned_slot(child, true), Some(slot));
+    assert_eq!(lookups(), start + 1);
+    assert_eq!(dom.prepare_assigned_slot(child, true), Some(slot));
+    assert_eq!(lookups(), start + 2);
+    assert_eq!(dom.slot_reader_work_fixture(), before);
+}
+
+#[test]
+fn marked_wrapper_still_contributes_its_slot_descendants() {
+    let mut dom = EcsDom::new();
+    let host = elem(&mut dom, "div");
+    let root = dom.attach_shadow(host, ShadowRootMode::Open).unwrap();
+    let wrapper = elem(&mut dom, "div");
+    let slot = named(&mut dom, wrapper, "");
+    dom.mark_pseudo_element(wrapper, host, crate::PseudoElementMarker::Before);
+    assert!(dom.append_child(root, wrapper));
+    dom.assert_named_slots(root, &[slot]);
+    let child = member(&mut dom, host, "");
+    assert_eq!(dom.current_assigned_slot(child, true), Some(slot));
+    assert_eq!(dom.assigned_nodes(slot, false), [child]);
+    assert!(dom.remove_child(root, wrapper));
+    dom.assert_named_slots(root, &[]);
+    assert_eq!(dom.current_assigned_slot(child, true), None);
+}
+
+#[test]
+fn nested_fallback_signals_parent_before_matching_slot_in_both_phases() {
+    let mut dom = EcsDom::new();
+    let host = elem(&mut dom, "div");
+    let root = dom.attach_shadow(host, ShadowRootMode::Open).unwrap();
+    let parent = named(&mut dom, root, "a");
+    let child = member(&mut dom, host, "b");
+    let slot = elem(&mut dom, "slot");
+    dom.set_attribute(slot, "name", "b");
+    assert_eq!(
+        dom.with_slot_changes(|dom| dom.append_child(parent, slot)),
+        (true, vec![parent, slot])
+    );
+    assert_eq!(dom.assigned_nodes(slot, false), [child]);
+    assert_eq!(
+        dom.with_slot_changes(|dom| dom.remove_child(parent, slot)),
+        (true, vec![parent, slot])
+    );
+}
+
+#[test]
+fn named_slot_takes_manual_intent_without_changing_distribution() {
+    let mut dom = EcsDom::new();
+    let host = elem(&mut dom, "div");
+    let root = dom
+        .attach_shadow_with_init(
+            host,
+            ShadowInit {
+                slot_assignment: SlotAssignmentMode::Manual,
+                ..ShadowInit::default()
+            },
+        )
+        .unwrap();
+    let manual = named(&mut dom, root, "");
+    let child = member(&mut dom, host, "");
+    dom.slot_assign(manual, vec![child]).unwrap();
+    assert_eq!(dom.assigned_nodes(manual, false), [child]);
+    let other = elem(&mut dom, "div");
+    let other_root = dom.attach_shadow(other, ShadowRootMode::Open).unwrap();
+    let automatic = named(&mut dom, other_root, "");
+    let current = member(&mut dom, other, "");
+    dom.slot_assign(automatic, vec![child]).unwrap();
+    assert_eq!(dom.assigned_nodes(automatic, false), [current]);
+    let sibling = elem(&mut dom, "span");
+    assert!(dom.append_child(root, sibling));
+    assert!(dom.assigned_nodes(manual, false).is_empty());
+    assert_eq!(dom.current_assigned_slot(child, false), None);
 }

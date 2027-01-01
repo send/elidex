@@ -166,6 +166,11 @@ impl EcsDom {
         if self.world.get::<&PseudoElementMarker>(child).is_ok() || self.is_shadow_root(child) {
             if self.is_shadow_root(child) {
                 self.refresh_named_slots(child);
+            } else if !self.is_leaf_text(child) {
+                // A marked fixture subtree can still contain real slots.
+                if let Ok(Some(root)) = self.slot_tree_root(parent) {
+                    self.refresh_named_slots(root);
+                }
             }
             #[cfg(any(test, feature = "fixtures"))]
             self.observe_slot_unlink(child, insert);

@@ -2,6 +2,11 @@
 use super::{projection::SlotDiscovery, EcsDom};
 use crate::{dom::tree::SiblingIndex, Entity};
 
+#[cfg(test)]
+thread_local! {
+    pub(in crate::dom) static DIRECT_LOOKUPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 pub(super) enum AssignmentLookup {
     Named(Option<Entity>),
     Projection,
@@ -59,6 +64,11 @@ impl EcsDom {
         if !self.is_slottable(node) {
             return AssignmentLookup::Named(None);
         }
+        if let Some(answer) = self.prepared_inverse(host, root, node) {
+            return answer;
+        }
+        #[cfg(test)]
+        DIRECT_LOOKUPS.with(|n| n.set(n.get() + 1));
         AssignmentLookup::Named(table.first_for(self, node))
     }
 

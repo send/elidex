@@ -97,22 +97,34 @@ fn bulk_teardown_reuses_unchanged_historical_slot_owners() {
 
 #[test]
 fn bulk_removal_updates_slot_discovery_in_the_enclosing_shadow_tree() {
-    let mut dom = EcsDom::new();
-    let host = elem(&mut dom, "section");
-    let root = dom.attach_shadow(host, ShadowRootMode::Open).unwrap();
-    let wrapper = elem(&mut dom, "div");
-    let first = elem(&mut dom, "slot");
-    let next = elem(&mut dom, "slot");
-    let member = elem(&mut dom, "span");
-    assert!(dom.append_child(root, wrapper));
-    assert!(dom.append_child(wrapper, first));
-    assert!(dom.append_child(root, next));
-    assert!(dom.append_child(host, member));
-    dom.prepare_slot_projections();
-    assert_eq!(dom.current_assigned_slot(member, false), Some(first));
-    assert!(dom.despawn_subtree(wrapper));
-    assert_eq!(dom.assigned_nodes(next, false), [member]);
-    assert_eq!(dom.current_assigned_slot(member, false), Some(next));
+    for warm in [false, true] {
+        let mut dom = EcsDom::new();
+        let host = elem(&mut dom, "section");
+        let root = dom.attach_shadow(host, ShadowRootMode::Open).unwrap();
+        let wrapper = elem(&mut dom, "div");
+        let first = elem(&mut dom, "slot");
+        let next = elem(&mut dom, "slot");
+        let member = elem(&mut dom, "span");
+        assert!(dom.append_child(root, wrapper));
+        assert!(dom.append_child(wrapper, first));
+        assert!(dom.append_child(root, next));
+        assert!(dom.append_child(host, member));
+        dom.assert_named_slots(root, &[first, next]);
+        if warm {
+            dom.prepare_slot_projections();
+        } else {
+            dom.retire_root_projection(root);
+        }
+        assert_eq!(dom.current_assigned_slot(member, false), Some(first));
+        assert_eq!(
+            dom.with_slot_changes(|dom| dom.despawn_subtree(wrapper)),
+            (true, vec![next, first])
+        );
+        dom.assert_named_slots(root, &[next]);
+        assert_eq!(dom.historical_assigned_slot(member), Some(next));
+        assert_eq!(dom.assigned_nodes(next, false), [member]);
+        assert_eq!(dom.current_assigned_slot(member, false), Some(next));
+    }
 }
 
 #[test]
