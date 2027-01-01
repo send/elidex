@@ -269,21 +269,24 @@ mod tests {
             engine.dom.world().satisfies::<&LockedForReset>(form)
         }
         /// A locked form fires no second `reset`: the error of this event would be seen.
-        fn nested(engine: &mut Engine, form: Entity) -> Result<(), &'static str> {
+        fn nested(engine: &mut Engine, form: Entity) {
             assert!(locked(engine, form));
             engine.on_event = |_, _| Err("fired");
             assert!(form_reset_method(engine, form).unwrap().is_empty());
             assert!(locked(engine, form));
             assert!(run_form_reset(engine, form).is_err());
             assert!(locked(engine, form));
-            Ok(())
         }
-        let (mut engine, form) = engine(nested);
+        let in_event: fn(&mut Engine, Entity) -> Result<(), &'static str> = |engine, form| {
+            nested(engine, form);
+            Ok(())
+        };
+        let (mut engine, form) = engine(in_event);
         assert!(form_reset_method(&mut engine, form).is_ok());
         assert!(!locked(&engine, form));
         assert!(form_reset_method(&mut engine, form).is_err());
         assert!(!locked(&engine, form));
-        engine.on_event = nested;
+        engine.on_event = in_event;
         assert!(form_reset_method(&mut engine, form).is_ok());
     }
 
