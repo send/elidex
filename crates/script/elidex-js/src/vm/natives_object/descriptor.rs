@@ -148,7 +148,7 @@ fn to_property_descriptor(
 }
 
 /// DefinePropertyOrThrow merges absent fields against the target at write time.
-fn define_property_or_throw(
+pub(super) fn define_property_or_throw(
     ctx: &mut NativeContext<'_>,
     obj_id: ObjectId,
     key: PropertyKey,

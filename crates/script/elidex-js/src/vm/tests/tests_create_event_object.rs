@@ -10,7 +10,7 @@
 #![cfg(feature = "engine")]
 
 use elidex_ecs::{Attributes, EcsDom};
-use elidex_plugin::{EventPayload, FocusEventInit, KeyboardEventInit, MouseEventInit};
+use elidex_plugin::{EventPayload, KeyboardEventInit, MouseEventInit};
 use elidex_script_session::SessionCore;
 
 use super::super::test_helpers::{bind_vm, make_event};
@@ -275,7 +275,6 @@ fn focus_payload_resolves_related_target_to_wrapper() {
     let doc = dom.create_document_root();
     let el = dom.create_element_ownerless_fixture("input", Attributes::default());
     let related = dom.create_element_ownerless_fixture("button", Attributes::default());
-    let related_bits = related.to_bits().get();
 
     #[allow(unsafe_code)]
     unsafe {
@@ -283,10 +282,9 @@ fn focus_payload_resolves_related_target_to_wrapper() {
     }
 
     let target = vm.inner.create_element_wrapper(el);
-    let payload = EventPayload::Focus(FocusEventInit {
-        related_target: Some(related_bits),
-    });
-    let ev = make_event("focus", false, payload, el);
+    let payload = EventPayload::Focus;
+    let mut ev = make_event("focus", false, payload, el);
+    ev.related_target = Some(related);
     let obj = vm.inner.create_event_object(&ev, target, target, false);
 
     let related_val = attribute(&mut vm, obj, "relatedTarget");
@@ -302,12 +300,7 @@ fn focus_payload_resolves_related_target_to_wrapper() {
     );
 
     // Absent relatedTarget → null.
-    let ev2 = make_event(
-        "focus",
-        false,
-        EventPayload::Focus(FocusEventInit::default()),
-        el,
-    );
+    let ev2 = make_event("focus", false, EventPayload::Focus, el);
     let obj2 = vm.inner.create_event_object(&ev2, target, target, false);
     assert_eq!(attribute(&mut vm, obj2, "relatedTarget"), JsValue::Null);
 

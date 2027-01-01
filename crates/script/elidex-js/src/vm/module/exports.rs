@@ -1,5 +1,6 @@
 //! Which binding an export name of a module means (ECMA-262 §16.2.1.7.2.2
-//! ResolveExport).
+//! ResolveExport), for the imports and re-exports of Link and for each name
+//! of a module namespace (`namespace.rs`).
 
 use std::collections::HashSet;
 

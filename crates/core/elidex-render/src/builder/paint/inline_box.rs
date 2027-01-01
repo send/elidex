@@ -125,7 +125,20 @@ impl InlineBackgrounds {
         style.display == Display::Inline
             && style.position == Position::Static
             && style.visibility == Visibility::Visible
-            && (style.background_color.a != 0 || style.background_lists.is_some())
+    }
+
+    /// A transparent box can have lost its last image since the previous walk.
+    pub(in crate::builder) fn layers<'a>(
+        &mut self,
+        element: Entity,
+        output: &'a mut Output<'_>,
+    ) -> Layers<'a> {
+        if output.sites.is_none() || !self.recorded.insert(element) {
+            return Layers::default();
+        }
+        let mut layers = output.layers(BackgroundSite::Fragment(0), element);
+        layers.checked_all();
+        layers
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -140,6 +153,7 @@ impl InlineBackgrounds {
         output: &mut Output<'_>,
         dl: &mut DisplayList,
     ) {
+        let mut layers = self.layers(element, output);
         // CSS Break 3 §5.4.1 orders the joined image by the inline itself.
         let (vertical, image_reversed) = inline_axes(writing_mode, style.direction);
         let boxes = self
@@ -189,11 +203,6 @@ impl InlineBackgrounds {
                 .or_insert_with(|| Joined::new(lines, vertical))
                 .part(content, index, vertical, image_reversed)
         });
-        let mut layers = if self.recorded.insert(element) {
-            output.layers(BackgroundSite::Fragment(0), element)
-        } else {
-            Layers::default()
-        };
         let images = dom.background_source(element);
         for (i, layer) in lists.layers().enumerate().rev() {
             layers.record(i, &layer);
