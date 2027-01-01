@@ -2,10 +2,10 @@
 
 use super::super::test_support::{
     base, build_test_content_state_with_url, drain_browser, entity, eval, event_log, forget_sends,
-    log_listener_js, take_sends, take_updates, user_key, Browser,
+    log_listener_js, serve_page, take_sends, take_updates, user_key, Browser,
 };
 use super::super::{iframe, ContentState};
-use super::{handle_key, set_focus};
+use super::{handle_key, set_focus, ShowCursor};
 use crate::ipc::ModifierState;
 
 /// Logs each event that reaches `document`, and cancels submissions and resets.
@@ -257,4 +257,71 @@ fn an_implicit_submission_ships_one_picture() {
     forget_sends(&mut state);
     user_key(&mut state, "Enter");
     assert_eq!(take_sends(&mut state), 1);
+}
+
+/// The default button is the activation target of its own click (DOM §2.9): a label or a
+/// link around it does nothing, also if the submission is canceled.
+#[test]
+fn only_the_default_button_acts_on_its_implicit_click() {
+    let script = "document.addEventListener('focusin', (e) => __log.push('focus')); \
+        document.addEventListener('click', (e) => __log.push(e.target.id));";
+    for (open, close) in [("<label>", "</label>"), ("<a href='#other'>", "</a>")] {
+        let body = format!("<form><input id=t>{open}<button id=b>x</button>{close}</form>");
+        for cancel in [
+            "",
+            " document.getElementById('b').addEventListener('click', (e) => e.preventDefault());",
+        ] {
+            let (mut state, _browser) = setup(&body, &format!("{script}{cancel}"));
+            user_key(&mut state, "Enter");
+            let expected = if cancel.is_empty() {
+                "click,b,submit"
+            } else {
+                "click,b"
+            };
+            assert_eq!(event_log(&state.pipeline), expected, "{open}{cancel}");
+            assert_eq!(state.pipeline.url, Some(base()), "{open}{cancel}");
+        }
+    }
+}
+
+/// The submission of an implicit click replaces the document. Nothing of the old one is
+/// looked up in the new one, whose elements can have the same entities.
+#[test]
+fn nothing_of_the_old_document_acts_after_an_implicit_submission() {
+    let field = "<input id=t>";
+    for form in [
+        format!("<form action=/next>{field}</form>"),
+        format!("<form action=/next>{field}<label><button id=b>x</button></label></form>"),
+    ] {
+        let html = format!("<!DOCTYPE html><html><body>{form}</body></html>");
+        let (mut state, _browser) = build_test_content_state_with_url(&html, base());
+        let next = base().join("/next?").unwrap();
+        serve_page(
+            &mut state,
+            &next,
+            "<!DOCTYPE html><html><body><form id=f><input id=t><label><button id=b>x</button>\
+             </label></form><script>document.addEventListener('click', () => \
+             document.body.setAttribute('data-log', 'click'));</script></body></html>",
+        );
+        let target = entity(&state, "t");
+        set_focus(&mut state.pipeline, target);
+        // A listener, so that the key is dispatched.
+        eval(
+            &mut state.pipeline,
+            "document.addEventListener('keydown', () => {});",
+        );
+        user_key(&mut state, "Enter");
+        assert_eq!(state.pipeline.url, Some(next), "{form}");
+        assert_eq!(event_log(&state.pipeline), "", "{form}");
+        let dom = &state.pipeline.dom;
+        assert_eq!(
+            elidex_dom_api::focus::current_focus(dom, state.pipeline.document),
+            None
+        );
+        assert_eq!(
+            dom.world().query::<&ShowCursor>().iter().count(),
+            0,
+            "{form}"
+        );
+    }
 }

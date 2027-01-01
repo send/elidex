@@ -22,24 +22,32 @@ pub enum ImplicitSubmission {
 #[must_use]
 pub fn implicit_submission(dom: &EcsDom, control: Entity) -> Option<ImplicitSubmission> {
     let form = resolve_form_owner(dom, control)?;
+    // An image button is a submit button too. Until a click on it submits
+    // (`#11-input-image-state`), the form is submitted from itself in its place, also for
+    // a key on the image button, which takes keys as a text control.
+    if is_image(dom, control) {
+        return Some(ImplicitSubmission::SubmitFromForm);
+    }
     let controls = form_owned_controls(dom, form);
-    if let Some(&button) = controls.iter().find(|&&c| is_submit_button(dom, c)) {
-        return (!is_effectively_disabled(dom, button))
-            .then_some(ImplicitSubmission::ClickDefaultButton(button));
+    let is_default = |&&c: &&Entity| is_submit_button(dom, c) || is_image(dom, c);
+    if let Some(&button) = controls.iter().find(is_default) {
+        return if is_effectively_disabled(dom, button) {
+            None
+        } else if is_image(dom, button) {
+            Some(ImplicitSubmission::SubmitFromForm)
+        } else {
+            Some(ImplicitSubmission::ClickDefaultButton(button))
+        };
     }
     let mut fields = controls.iter().filter(|&&c| counts_as_field(dom, c));
     let only_field = fields.next().filter(|_| fields.next().is_none());
-    // An image button, which takes keys as a text control, submits for itself until it is
-    // a submit button (`#11-input-image-state`).
-    (only_field == Some(&control) || is_image(dom, control))
-        .then_some(ImplicitSubmission::SubmitFromForm)
+    (only_field == Some(&control)).then_some(ImplicitSubmission::SubmitFromForm)
 }
 
 /// Whether `control` is an `input` in one of the states that an *implicit submission form*
 /// has exactly one of.
 fn counts_as_field(dom: &EcsDom, control: Entity) -> bool {
-    if !dom.matches_element_name(control, ElementNameQuery::Html("input")) || is_image(dom, control)
-    {
+    if !dom.matches_element_name(control, ElementNameQuery::Html("input")) {
         return false;
     }
     let kind = dom.with_attribute(control, "type", |value| {
@@ -129,6 +137,20 @@ mod tests {
     }
 
     #[test]
+    fn an_image_button_is_a_default_button() {
+        let image = ("input", &[("type", "IMAGE"), ("id", "i")] as &[_]);
+        let off = ("input", &[("type", "image"), ("disabled", "")] as &[_]);
+        for (controls, from, expected) in [
+            (vec![FIELD, SECOND, image, BUTTON], "t", Some("form")),
+            (vec![FIELD, off, BUTTON], "t", None),
+            (vec![FIELD, BUTTON, image], "t", Some("b")),
+            (vec![FIELD, SECOND, BUTTON, image], "i", Some("form")),
+        ] {
+            assert_eq!(answer(&controls, from).as_deref(), expected);
+        }
+    }
+
+    #[test]
     fn without_a_button_the_only_field_submits() {
         assert_eq!(answer(&[FIELD], "t").as_deref(), Some("form"));
         assert_eq!(answer(&[FIELD, SECOND], "t"), None);
@@ -166,7 +188,6 @@ mod tests {
             ("hidden", false),
             ("reset", false),
             ("button", false),
-            ("image", false),
         ] {
             let attrs = [("type", kind), ("id", "u")];
             let answer = answer(&[FIELD, ("input", &attrs)], "t");

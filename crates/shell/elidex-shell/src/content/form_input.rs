@@ -1,7 +1,7 @@
 //! Form control interaction: checkbox toggle, label click, and event dispatch.
 
 use elidex_ecs::{DocumentEncoding, ElementNameQuery, Entity};
-use elidex_form::ImplicitSubmission;
+use elidex_form::{FormControlKind, FormControlState, ImplicitSubmission};
 use elidex_navigation::DrainCoordinator;
 use elidex_plugin::{EventPayload, MouseEventInit};
 use elidex_script_session::{DispatchEvent, HostDriver, NavigationType};
@@ -9,7 +9,6 @@ use elidex_script_session::{DispatchEvent, HostDriver, NavigationType};
 use crate::app::navigation::{nav_scheme_allowed, parse_nav_url};
 use crate::ipc::ModifierState;
 
-use super::event_handlers::click_defaults;
 use super::focus::set_focus;
 use super::ContentState;
 
@@ -100,12 +99,10 @@ pub(super) fn dispatch_input_event_typed(
 
 /// Enter in the text control `control`: implicitly submit its form (HTML §4.10.22.2).
 ///
-/// Whether a button was clicked. Its default actions have then ended the turn.
-pub(super) fn submit_implicitly(
-    state: &mut ContentState,
-    control: Entity,
-    mods: ModifierState,
-) -> bool {
+/// The default button is the activation target of its own click (DOM §2.9 *dispatch*), so
+/// a label or a link around it does nothing. The submission can replace the document, so
+/// the caller reads no entity afterwards.
+pub(super) fn submit_implicitly(state: &mut ContentState, control: Entity, mods: ModifierState) {
     match elidex_form::implicit_submission(&state.pipeline.dom, control) {
         Some(ImplicitSubmission::ClickDefaultButton(button)) => {
             let mut click = DispatchEvent::new_composed("click", button);
@@ -116,15 +113,32 @@ pub(super) fn submit_implicitly(
                 shift_key: mods.shift,
                 ..Default::default()
             });
-            let prevented = state.pipeline.dispatch_during_turn(&mut click);
-            click_defaults(state, button, button, !prevented);
-            true
+            if !state.pipeline.dispatch_during_turn(&mut click) {
+                activate_button(state, button);
+            }
         }
-        Some(ImplicitSubmission::SubmitFromForm) => {
-            handle_form_submit(state, control);
-            false
-        }
-        None => false,
+        Some(ImplicitSubmission::SubmitFromForm) => handle_form_submit(state, control),
+        None => {}
+    }
+}
+
+/// The activation behavior of a submit or reset button (HTML §4.10.6, §4.10.5.1.18,
+/// §4.10.5.1.20). Nothing for another element.
+///
+/// It reads what the button is now: a listener of the click can have changed it.
+pub(super) fn activate_button(state: &mut ContentState, button: Entity) {
+    let dom = &state.pipeline.dom;
+    if elidex_form::is_effectively_disabled(dom, button) {
+        return;
+    }
+    let is_reset = dom
+        .world()
+        .get::<&FormControlState>(button)
+        .is_ok_and(|control| control.kind == FormControlKind::ResetButton);
+    if elidex_form::is_submit_button(dom, button) {
+        handle_form_submit(state, button);
+    } else if is_reset {
+        handle_form_reset(state, button);
     }
 }
 

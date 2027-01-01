@@ -16,8 +16,8 @@ use elidex_dom_api::focus::current_focus;
 use super::caret;
 use super::focus::set_focus;
 use super::form_input::{
-    dispatch_input_event, dispatch_input_event_typed, dispatch_state_change_events,
-    handle_form_reset, handle_form_submit, handle_label_click, pressed_control, submit_implicitly,
+    activate_button, dispatch_input_event, dispatch_input_event_typed,
+    dispatch_state_change_events, handle_label_click, pressed_control, submit_implicitly,
 };
 use super::scroll::handle_scroll_key;
 use super::user_activation::{key_activates, InputDocument};
@@ -138,7 +138,7 @@ pub(super) fn handle_click(state: &mut ContentState, click: &crate::ipc::MouseCl
 /// The default actions of a click at `hit_entity`, whose activation target is `control`,
 /// and the end of its turn: the navigations it staged and the picture. No action is taken
 /// unless `performs`, which is false for a canceled click and for another button.
-pub(super) fn click_defaults(
+fn click_defaults(
     state: &mut ContentState,
     hit_entity: elidex_ecs::Entity,
     control: elidex_ecs::Entity,
@@ -178,13 +178,8 @@ pub(super) fn click_defaults(
                     fcs.dropdown_open = !fcs.dropdown_open;
                 }
             }
-            Some(_) if elidex_form::is_submit_button(&state.pipeline.dom, control) => {
-                handle_form_submit(state, control);
-            }
-            Some(FormControlKind::ResetButton) => {
-                handle_form_reset(state, control);
-            }
-            _ => {}
+            Some(_) => activate_button(state, control),
+            None => {}
         }
     }
 
@@ -379,9 +374,7 @@ pub(super) fn handle_key(
         if control_info.is_some_and(FormControlKind::is_text_control) {
             let world = state.pipeline.dom.world_mut();
             let _ = world.insert_one(target, ShowCursor);
-            if handle_key_text(state, target, key, code, mods) {
-                return;
-            }
+            handle_key_text(state, target, key, code, mods);
         } else {
             handle_key_widget(state, target, key, control_info);
         }
@@ -508,15 +501,13 @@ fn collect_focusable_entities(
 }
 
 /// Handle keyboard input for text-like controls (text, password, textarea, email, etc.).
-///
-/// Whether the key clicked a button, which has ended the turn ([`click_defaults`]).
 fn handle_key_text(
     state: &mut ContentState,
     target: elidex_ecs::Entity,
     key: &str,
     code: &str,
     mods: ModifierState,
-) -> bool {
+) {
     // Check for Ctrl/Cmd+A (select all).
     let is_select_all = (mods.ctrl || mods.meta) && matches!(key, "a" | "A");
 
@@ -575,11 +566,10 @@ fn handle_key_text(
                 }
                 state.reset_caret_blink();
             }
-            KeyAction::Submit => return submit_implicitly(state, target, mods),
+            KeyAction::Submit => submit_implicitly(state, target, mods),
             KeyAction::None => {}
         }
     }
-    false
 }
 
 /// Handle keyboard input for non-text widget controls (checkbox, radio, select).
