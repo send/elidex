@@ -382,7 +382,10 @@ mod tests {
     #[test]
     fn a_fragment_names_an_html_anchor() {
         let html = "<svg><a name=x></a></svg><a name=x></a>";
-        let parsed = elidex_html_parser::parse_progressive_str(html);
+        let parsed = elidex_html_parser::parse_progressive_str(
+            elidex_html_parser::ParseDocumentOptions::PAGE,
+            html,
+        );
         let found = find_indicated_element(&parsed.dom, parsed.document, "x").unwrap();
         let is_html = parsed
             .dom

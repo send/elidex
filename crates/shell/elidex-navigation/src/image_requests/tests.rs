@@ -869,7 +869,8 @@ fn staged_image_precedes_expiry_and_is_released_on_root_end() {
 fn a_retry_keeps_the_base_of_its_row() {
     let _serial = cpu::serial();
     let html = "<!doctype html><img src=i><base href=b/><img src=i>";
-    let mut parsed_page = elidex_html_parser::parse_html(html);
+    let mut parsed_page =
+        elidex_html_parser::parse_html(elidex_html_parser::ParseDocumentOptions::PAGE, html);
     let (dom, document) = (&mut parsed_page.dom, parsed_page.document);
     elidex_dom_api::finish_parsed_document(dom, document, None, &page());
     let bases = ParserBases::new(dom, document, &page());
@@ -890,7 +891,8 @@ fn a_retry_keeps_the_base_of_its_row() {
 fn a_retry_keeps_the_encoding_of_its_document() {
     let _serial = cpu::serial();
     let html = "<!doctype html><img src='/a?あ'><img src='/b?あ'>";
-    let mut parsed_page = elidex_html_parser::parse_html(html);
+    let mut parsed_page =
+        elidex_html_parser::parse_html(elidex_html_parser::ParseDocumentOptions::PAGE, html);
     let (dom, document) = (&mut parsed_page.dom, parsed_page.document);
     let encoding = DocumentEncoding::from_label("shift_jis").unwrap();
     dom.world_mut().insert_one(document, encoding).unwrap();

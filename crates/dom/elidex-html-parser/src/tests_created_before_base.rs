@@ -22,7 +22,10 @@ fn marked(parsed: &ParseResult) -> Vec<String> {
 fn both(head: &str) -> [ParseResult; 2] {
     let html =
         format!("<!DOCTYPE html><html><head>{head}</head><body><i id=body></i></body></html>");
-    [parse_strict(&html).expect("conforming"), parse_html(&html)]
+    [
+        parse_strict(crate::ParseDocumentOptions::PAGE, &html).expect("conforming"),
+        parse_html(crate::ParseDocumentOptions::PAGE, &html),
+    ]
 }
 
 #[test]
@@ -53,7 +56,10 @@ fn an_element_in_a_shadow_tree_is_marked_by_its_own_creation() {
         shadow("a"),
         shadow("b")
     );
-    for parsed in [parse_strict(&html).expect("conforming"), parse_html(&html)] {
+    for parsed in [
+        parse_strict(crate::ParseDocumentOptions::PAGE, &html).expect("conforming"),
+        parse_html(crate::ParseDocumentOptions::PAGE, &html),
+    ] {
         assert_eq!(marked(&parsed), ["a"], "{:?}", parsed.tier);
     }
 }
@@ -62,6 +68,7 @@ fn an_element_in_a_shadow_tree_is_marked_by_its_own_creation() {
 #[test]
 fn the_order_of_creation_decides() {
     let parsed = parse_html(
+        crate::ParseDocumentOptions::PAGE,
         "<table><tr><td><img id=a></td></tr><div><base href=b/></div><tr><td><img id=b></table>",
     );
     assert_eq!(marked(&parsed), ["a"]);
@@ -70,7 +77,7 @@ fn the_order_of_creation_decides() {
 /// No element takes the value of a `<base>` that came after it.
 #[test]
 fn the_base_is_the_one_that_counts_after_the_parse() {
-    let parsed = parse_html(
+    let parsed = parse_html(crate::ParseDocumentOptions::PAGE,
         "<table><tr><td><base href=b/><img id=a></td></tr><div><base href=c/></div><tr><td><img id=b></table>",
     );
     assert_eq!(marked(&parsed), ["a"]);
@@ -78,7 +85,10 @@ fn the_base_is_the_one_that_counts_after_the_parse() {
 
 #[test]
 fn a_clone_is_not_marked() {
-    let mut parsed = parse_html("<i id=a></i><base href=b/>");
+    let mut parsed = parse_html(
+        crate::ParseDocumentOptions::PAGE,
+        "<i id=a></i><base href=b/>",
+    );
     assert_eq!(marked(&parsed), ["a"]);
     let dom = &mut parsed.dom;
     let source = dom.find_by_id(parsed.document, "a").unwrap();
