@@ -65,9 +65,9 @@ fn rendered(p: &mut PipelineResult, passes: usize) -> Vec<RecordedMutation> {
     p.dom.take_recorded_mutations()
 }
 
-/// The writer as far as the platform tells it. A test build has no debug information, and
-/// without it a backtrace on Windows gives a private function the name of a public one
-/// beside it. So there the kinds of the writes are compared, without their writers.
+/// The writer, except on Windows. A backtrace there gave the private `create_wrapper` the
+/// name of the function `sources_of` beside it, so the kinds are compared without their
+/// writers. The likely reason, not verified, is that a test build has no debug information.
 fn comparable(writer: &str) -> &str {
     if cfg!(windows) {
         ""

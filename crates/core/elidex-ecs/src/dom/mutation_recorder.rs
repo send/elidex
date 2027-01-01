@@ -17,8 +17,8 @@ pub struct RecordedMutation {
     /// The parent that the mutation names, if it names one.
     pub parent: Option<Entity>,
     /// The path of the innermost function outside `elidex_ecs` and the Rust
-    /// libraries that was on the call stack. On Windows without debug information it can
-    /// be the name of a public function beside it.
+    /// libraries that was on the call stack. On Windows it can be the name of a
+    /// function beside it.
     pub writer: String,
     /// Whether a dispatcher was installed for it.
     pub dispatched: bool,
