@@ -28,7 +28,8 @@ use super::value::{StringId, SymbolId, SymbolRecord};
 
 /// Declarative macro that emits both the `WellKnownStrings` struct
 /// and its `intern_all` initialiser from a single ordered list of
-/// `field => "literal"` pairs.  See module docs for the rationale.
+/// `field => "literal"` pairs (a constant can stand for the literal).  See
+/// module docs for the rationale.
 ///
 /// The `"section name" { ... }` blocks act as navigation markers
 /// in the source — the macro consumes the literal but doesn't emit
@@ -46,7 +47,7 @@ macro_rules! define_well_known_strings {
             $_section:literal {
                 $(
                     $(#[$attr:meta])*
-                    $field:ident => $literal:literal
+                    $field:ident => $literal:expr
                 ),* $(,)?
             }
         )*
@@ -94,6 +95,7 @@ define_well_known_strings! {
         neg_infinity => "-Infinity",
         zero => "0",
         empty => "",
+        concatenation_limit => super::error::CONCATENATION_LIMIT_MSG,
         prototype => "prototype",
         constructor => "constructor",
         length => "length",
@@ -777,6 +779,13 @@ define_well_known_strings! {
         // code → not added to `legacy_code_for_name`).
         dom_exc_data_error => "DataError",
         dom_exc_operation_error => "OperationError",
+        // Names of WebIDL §2.8.1 that only IndexedDB gives.
+        dom_exc_constraint_error => "ConstraintError",
+        dom_exc_not_readable_error => "NotReadableError",
+        dom_exc_read_only_error => "ReadOnlyError",
+        dom_exc_transaction_inactive_error => "TransactionInactiveError",
+        dom_exc_version_error => "VersionError",
+        dom_exc_unknown_error => "UnknownError",
     }
 
     "Headers (WHATWG Fetch §5.2)" {

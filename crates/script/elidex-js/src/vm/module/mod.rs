@@ -45,6 +45,7 @@ use exports::{ExportTarget, Resolution};
 use graph::Status;
 use loader::{GraphLoad, LoadId, PendingRequest};
 
+use super::pools::PoolFull;
 use super::script_table::ScriptId;
 use super::value::{FuncId, ObjectId, StringId, VmError, VmErrorKind};
 use super::VmInner;
@@ -244,16 +245,14 @@ impl VmInner {
         names.iter().map(|name| self.intern_name(name)).collect()
     }
 
-    /// One name of a module as a string of the VM.  A full pool gives the empty
-    /// string for a name that it does not have, and two names would then be one.
+    /// One name of a module as a string of the VM.
     fn intern_name(&mut self, name: &[u16]) -> Result<StringId, VmError> {
-        match self.strings.intern_utf16(name) {
-            id if id == self.well_known.empty && !name.is_empty() => Err(VmError::new(
+        self.strings.try_intern_utf16(name).map_err(|PoolFull| {
+            VmError::new(
                 VmErrorKind::ResourceLimit,
                 "there is no room for the names of the module",
-            )),
-            id => Ok(id),
-        }
+            )
+        })
     }
 
     /// End the ownership of a record.

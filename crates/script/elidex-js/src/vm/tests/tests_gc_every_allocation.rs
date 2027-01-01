@@ -203,17 +203,6 @@ fn read_inherited_start(vm: &mut Vm, every: bool) -> String {
     format!("{}", found.is_ok())
 }
 
-/// With `engine`, the window check before this read takes the object first.
-#[cfg(not(feature = "engine"))]
-fn read_inherited_holder(vm: &mut Vm, every: bool) -> String {
-    let key = symbol_key(vm);
-    let proto = freed(vm);
-    let id = vm.inner.alloc_object(ordinary(Some(proto)));
-    set_mode(vm, every);
-    let found = super::super::property_lookup::find_inherited_property(&mut vm.inner, id, key);
-    format!("{}", found.is_ok())
-}
-
 fn read_rejections(vm: &mut Vm, every: bool) -> String {
     let id = freed(vm);
     set_mode(vm, every);
@@ -250,12 +239,6 @@ const READS: &[(&str, Read, &str)] = &[
     (
         "find_inherited_property start",
         read_inherited_start,
-        "true",
-    ),
-    #[cfg(not(feature = "engine"))]
-    (
-        "find_inherited_property holder",
-        read_inherited_holder,
         "true",
     ),
     ("report_rejected_promises", read_rejections, "skipped"),

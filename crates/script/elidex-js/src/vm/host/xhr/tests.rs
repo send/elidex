@@ -330,6 +330,22 @@ fn response_pool_exhaustion_distinguishes_empty() {
 }
 
 #[test]
+fn a_response_string_without_room_is_a_range_error() {
+    let mut vm = Vm::new();
+    vm.inner.strings.simulate_full_pool();
+    let intern = super::super::request_response::intern_response_string;
+    let error = intern(&mut vm.inner, &[1234, 2345, 3456], "capacity").unwrap_err();
+    assert!(
+        matches!(error.kind, crate::vm::value::VmErrorKind::RangeError),
+        "{error:?}"
+    );
+    assert_eq!(&*error.message, "capacity");
+    let known = vm.inner.well_known.length;
+    let units = vm.inner.strings.get(known).to_vec();
+    assert_eq!(intern(&mut vm.inner, &units, "capacity").unwrap(), known);
+}
+
+#[test]
 fn xhr_json_getter_rejects_exhausted_keys_and_values() {
     for body in [r#""unseen-content-91234""#, r#"{"unseen-key-91234":42}"#] {
         let (mut vm, route) = started("GET");
