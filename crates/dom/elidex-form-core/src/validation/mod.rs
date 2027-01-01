@@ -266,21 +266,22 @@ fn check_required(
 }
 
 fn check_length(validity: &mut ValidityState, state: &FormControlState) {
-    // HTML §§4.10.19.3–4 measure UTF-16 code units. This cache counts Unicode
-    // scalars, undercounting astral characters (#11-form-length-utf16-units).
-    let char_count = state.char_count;
     // Both apply to a dirty value that a user edit was the last to change.
     if !state.user_edited {
         return;
     }
+    if state.minlength.is_none() && state.maxlength.is_none() {
+        return;
+    }
+    let length = state.api_value_length();
     if let Some(min) = state.minlength {
-        if !state.value.is_empty() && char_count < min {
-            tracing::debug!(kind = ?state.kind, name = ?state.name, minlength = min, char_count, "validation: too_short");
+        if length != 0 && length < min {
+            tracing::debug!(kind = ?state.kind, name = ?state.name, minlength = min, length, "validation: too_short");
             validity.too_short = true;
         }
     }
     if let Some(max) = state.maxlength {
-        if char_count > max {
+        if length > max {
             validity.too_long = true;
         }
     }

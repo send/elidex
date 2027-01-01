@@ -103,7 +103,7 @@ N=8; S=$(python3 -c 'import sys, datetime as d; print(d.datetime.now(d.timezone.
 |---|---|---|
 | 1 | origin/main の先頭、前 pass 以降の着地 | 台帳に未記載の merge → §5 |
 | 2 | budget | §6。値は `state / used_today / 自己 cap / next_reset` (`next_reset` は `status` が出す JST の ISO をそのまま) |
-| 3 | disk | `df -h` の 4 列目 (Avail) を比べる: 空き 30G 未満 → lane に新しい測定 batch を止めさせる、50G 未満 → 表に警告 (PM 468)。削除は user item |
+| 3 | disk | `df -h` の 4 列目 (Avail) を比べる: 空き 30G 未満 → lane に新しい測定 batch を止めさせる、50G 未満 → 表に警告 (PM 468)。worktree の削除は行 14、ほかの削除は user item |
 | 4 | security | code-scanning / Dependabot alert の open 件数 (`--paginate` は page ごとに 1 行出すので awk で合計。`ERROR` の行は件数でない — 0 と読まない)。0 でなければ CI/tools に triage を依頼 |
 | 5 | inbox | lane message を 1 件ずつ §3 で裁く。設計の問い (基準は `/architect` §2「architect に回る問い」) が PM に届いたら、答えずに architect に回す。Codex の lane の問いと答えは PM が中継する (`/architect` §2)。architect の返事は §3.1 の「architect の出力の扱い」の項で扱う |
 | 6 | 自分で poll する verdict | 自分で wake できない lane (prompting mode。MEMORY Active state に書かれる) と Codex driver の lane の single-pass Codex を PM が読む (PM 361)。lane から trigger の head と時刻を受けたら、pass を待たず同じ turn で `/drive` §5 の見張りを PM が張り、その task を lane に返す (user 12-05) |
@@ -114,13 +114,14 @@ N=8; S=$(python3 -c 'import sys, datetime as d; print(d.datetime.now(d.timezone.
 | 11 | **githooks の到達** (常設、D33) | A1 (shim の install) 以降: `cd /Users/kazuaki/repos/send.sh/elidex && mise run install-githooks -- --check`。exit 0 → 値 `githooks: installed in every worktree`。exit 1 → 出力が名指す worktree を表に写し、その worktree の lane に理由 (hooks path の迂回か shim の書き換え、`docs/plans/2026-11-agent-neutral-git-guards-p1a.md` §4.1 の `installed(wt)`) を聞く。worktree を名指さない失敗は `githooks: ERROR` (0 と読まない)。A1 より前は値 `githooks: not installed yet (A1 前)` |
 | 12 | **main の失敗** (常設、PM 869) | 上の `main-runs` の行。main の run (push の CI、schedule、Dependabot) を、UTC の日付で `N` 日前から数える。`N` (行頭、今は 8) は workflow の schedule の最長の周期 (今は週 1 回) より長くし、前 pass がそれより前なら、前 pass からの日数を切り上げて 1 足した数にする。数えないもの: cancelled (main では後の push に置き換えられた run) と `pull_request` の run (fork の `main` という名前の branch の PR も `--branch main` に入る)。`red now` = 最新の完了 run が success / skipped / neutral でない workflow の数 (Dependabot は更新ごとに別に数える: ecosystem と対象 crate)、`non-success` = 窓の中のそうした run すべて (各 run を 1 行、`red now` に当たるものは `RED NOW` と付く)。式の中の対照 (赤 → 緑でない順の 2 run と PR の run 1 つで `red now` = 1) が外れたら `ERROR (control failed)`。`red now` が 1 以上 → CI/tools (owner) に triage を依頼。`red now` が 0 でも、前 pass の値に無い `non-success` の行があれば CI/tools に原因 (flaky か、どの commit で直ったか) を聞く。`ERROR` の行は件数でない — 0 と読まない |
 | 13 | **architect への定期通知** (常設) | architect に送る (`/architect` §3.3、PM 1355): 載せる中身と同じ head の再実行の扱いは `/architect` §3.3 が正 (ここに書き写さない)。値 `architect: notified (<処理済みの sha 起点>, gate <N> 件), 待ち <M> 件, 最古 <受けた日時>`。**詰まりの見張り** (user 2026-12-29、PM 4386): 待ちの値は `$AD/STATE.md` の先頭の項目 (`/architect` §9)。4 件以上か、最古が 1 日を超えたら user に知らせ、architect を増やす相談をする |
+| 14 | **worktree の掃除** (常設、その日の最初の pass) | `python3 -I /Users/kazuaki/repos/send.sh/elidex-pm-trial/tools/worktree_list.py` の一覧を §5 の 6 の基準で見て、使わない物を消す。Claude の lane の物は、その lane に名指しで頼む。値 `worktrees: 消した <N> 本, 依頼中 <M> 本, 今 <K> 本`。同じ日の 2 回目からの pass は、最初の pass の値を写す (skip に数えない)。消した数と今の数は、その日の user への報告にも 1 行で書く |
 
 - review の段: `/pre-push` Stage 4 の表が正 (PM 373 が PM 360 を訂正)。表から外れる段を使う時だけ、lane が理由を
   添えて **先に** PM に言う。
 - pass も loop: 冒頭に「前 pass から変わったもの / 待ちの一覧」を 1 行。待ち以外が残れば同じ turn で続ける。
 - **pmo の起こし方** (PM 1434、§1 の 5):
   - (a) **検査の pmo** — 行 8 で起こし、定期チェックの件数と control だけを返させる (書かせない)。値は PM が pass の表に写す。
-  - (b) **記録の pmo** — 行 1〜13 の値がそろい、行 9 の triage を PM が決めた後に起こす。**foreground (同期の Agent 呼び出し) で起こし**、返るまで PM は何も決めず queue にも触らない (§7)。1 つの依頼で、pass の表、queue (§7) の全行、triage と landing リストの適用、移送 (§7.2) の要否を渡す。着地 (§5) を含む pass では、§5 の手順 4 の stale-claim の grep と control も同じ依頼に入れる (記録の後に走らせ、hit と control を報告で返させる)。queue の項目で「PM 判断待ち」で止まって返ったら、PM が決めて、止まった先頭の項目を直接書き直し (§7)、次の記録の pmo に渡す (急ぐ時は同じ pass でもう 1 体)。
+  - (b) **記録の pmo** — 行 1〜14 の値がそろい、行 9 の triage を PM が決めた後に起こす。**foreground (同期の Agent 呼び出し) で起こし**、返るまで PM は何も決めず queue にも触らない (§7)。1 つの依頼で、pass の表、queue (§7) の全行、triage と landing リストの適用、移送 (§7.2) の要否を渡す。着地 (§5) を含む pass では、§5 の手順 4 の stale-claim の grep と control も同じ依頼に入れる (記録の後に走らせ、hit と control を報告で返させる)。queue の項目で「PM 判断待ち」で止まって返ったら、PM が決めて、止まった先頭の項目を直接書き直し (§7)、次の記録の pmo に渡す (急ぐ時は同じ pass でもう 1 体)。
   - (c) **照合の pmo** — 日の区切りと、番号の道具 (§7.4) が拒んだ時に起こす。`$PF`・台帳・MEMORY Active state・queue を突き合わせて食い違いを報告させる (書き換えはさせない)。直し方は PM が決め、次の記録の pmo に渡す。
   - pass の間の決定 (lane への答え、merge の go 等) は queue に足すだけで、次の記録の pmo がまとめて書く。
 - **PM が Codex session を起こす場面** (Codex driver の gate 依頼 (PM 994)、Claude の budget で plan-review の gate が翌日に延びる時の下見 (PM 948)、architect の second opinion (PM 1355)): 読む時 = そのどれかが来たら、session を起こす前に `.claude/skills/pm/lanes.md` の「PM が Codex session を起こす場面」を読む。

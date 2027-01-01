@@ -105,6 +105,8 @@ impl EcsDom {
     /// builds when this is violated; release builds silently no-op
     /// (nested dispatch sees an empty dispatcher slot and skips).
     pub(in crate::dom) fn dispatch_event(&mut self, event: &MutationEvent<'_>) {
+        #[cfg(any(test, feature = "fixtures"))]
+        self.record_event(event);
         if self.versions.tracks_children {
             self.record_text_change(event);
         }
