@@ -486,6 +486,16 @@ impl VmInner {
 
     /// `DeleteElem` — `delete obj[key]`.
     pub(super) fn op_delete_elem(&mut self, obj_val: JsValue, key: JsValue) -> Result<(), VmError> {
+        if matches!(key, JsValue::Object(_)) {
+            // §13.5.1.2 step 4.e deletes from the object of step 4.c.
+            let mut scope = self.push_stack_scope();
+            scope.stack.push(key);
+            let id = resolve_delete_base(&mut scope, obj_val)?;
+            scope.stack.push(JsValue::Object(id));
+            let pk = scope.to_property_key(key)?;
+            drop(scope);
+            return self.finish_delete(id, pk);
+        }
         let id = resolve_delete_base(self, obj_val)?;
         // Resolve array index from Number or String key.
         let arr_idx = match key {
