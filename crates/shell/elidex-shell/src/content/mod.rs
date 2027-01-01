@@ -3,6 +3,7 @@
 //! The content thread runs a message loop, processing events from the browser
 //! thread and sending back display list updates.
 
+mod activation_host;
 mod browser_channel;
 pub(crate) use browser_channel::BrowserChannel;
 mod caret;

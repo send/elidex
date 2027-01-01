@@ -6,9 +6,9 @@ use elidex_net::broker::NetworkHandle;
 
 use super::error_document_tests::click;
 use super::focus::set_focus;
-use super::form_input::handle_form_submit;
 use super::test_support::{
-    build_test_content_state_with_url, by_id, eval, probe_body_attr, settle, url, user_key,
+    build_test_content_state_with_url, by_id, eval, press_button, probe_body_attr, settle, url,
+    user_key,
 };
 use super::ContentState;
 use crate::net_test_support::sent_requests;
@@ -190,7 +190,7 @@ impl elidex_form::FormEventSink for PressInFormdata<'_> {
         _form: elidex_ecs::Entity,
         _entries: Vec<elidex_form::FormDataEntry>,
     ) -> Result<(), Self::Error> {
-        handle_form_submit(self.state, self.button);
+        press_button(self.state, self.button);
         Ok(())
     }
 
@@ -220,7 +220,7 @@ fn a_press_reads_the_two_flags_of_the_form() {
         &mut state,
         |state| &mut state.pipeline.dom,
         form,
-        |state| handle_form_submit(state, button),
+        |state| press_button(state, button),
     );
     assert_eq!(fired, Some(()));
     let mut sink = PressInFormdata {
@@ -234,7 +234,7 @@ fn a_press_reads_the_two_flags_of_the_form() {
     assert!(sent_requests(&network).is_empty());
 
     // The same press without a flag. Its `submit` event is the first one.
-    handle_form_submit(&mut state, button);
+    press_button(&mut state, button);
     assert_eq!(
         sent_requests(&network),
         ["GET https://example.com/go?a=1%21&s=go&b=2"]

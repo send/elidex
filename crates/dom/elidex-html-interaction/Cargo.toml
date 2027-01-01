@@ -1,0 +1,22 @@
+[package]
+name = "elidex-html-interaction"
+description = "Activation behavior of HTML elements for elidex (engine-independent)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish.workspace = true
+keywords = ["browser-engine", "html", "forms"]
+categories = ["web-programming"]
+
+[dependencies]
+elidex-dom-api.workspace = true
+elidex-ecs.workspace = true
+elidex-form.workspace = true
+elidex-plugin.workspace = true
+elidex-script-session.workspace = true
+url.workspace = true
+
+[lints]
+workspace = true

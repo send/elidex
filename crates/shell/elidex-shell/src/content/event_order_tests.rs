@@ -1,6 +1,6 @@
 //! Compare the listener's promise and self-post at the next observable step.
 use super::test_support::{
-    base, build_test_content_state_with_url, entity, eval, probe_body_attr, user_key,
+    base, build_test_content_state_with_url, entity, eval, press_button, probe_body_attr, user_key,
 };
 use super::{focus, form_input, iframe, ime, ContentState};
 use crate::ipc::{BrowserToContent, ImeKind, MouseClickEvent};
@@ -10,7 +10,7 @@ use std::cell::Cell;
 const HTML: &str = r"<body style='margin:0'><div id=hit style='height:60px'>press</div>
     <dialog open id=d><form id=f method=dialog>
     <input id=t><label id=l for=c>check</label><input type=checkbox id=c>
-    <button id=b type=submit>ok</button></form></dialog>";
+    <button id=b type=submit>ok</button><button id=r type=reset>no</button></form></dialog>";
 
 fn page() -> ContentState {
     let (mut state, _browser) = build_test_content_state_with_url(HTML, base());
@@ -61,6 +61,7 @@ fn focus_and_form_actions_leave_posts_for_the_outer_turn() {
         let c = entity(&state, "c");
         let l = entity(&state, "l");
         let b = entity(&state, "b");
+        let r = entity(&state, "r");
         if (id, name) == ("t", "change") {
             focus::set_focus(&mut state.pipeline, t);
             user_key(&mut state, "x");
@@ -76,8 +77,8 @@ fn focus_and_form_actions_leave_posts_for_the_outer_turn() {
             (_, "click") => form_input::handle_label_click(&mut state, l, false),
             (_, "change") => form_input::dispatch_state_change_events(&mut state, c),
             (_, "input") => form_input::dispatch_input_event(&mut state, t),
-            (_, "submit" | "close") => form_input::handle_form_submit(&mut state, b),
-            (_, "reset") => form_input::handle_form_reset(&mut state, b),
+            (_, "submit" | "close") => press_button(&mut state, b),
+            (_, "reset") => press_button(&mut state, r),
             _ => unreachable!(),
         }
         verify(&mut state.pipeline, name, false);

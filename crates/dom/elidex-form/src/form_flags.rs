@@ -27,14 +27,14 @@ pub(crate) struct LockedForReset;
 
 /// A flag `M` that is set on `form` until this value is dropped. It holds the host of the
 /// DOM, which the steps under the flag use through it.
-struct Raised<'a, H, M: Default + Send + Sync + 'static> {
+struct Raised<'a, H: ?Sized, M: Default + Send + Sync + 'static> {
     host: &'a mut H,
     dom: fn(&mut H) -> &mut EcsDom,
     form: Entity,
     flag: PhantomData<M>,
 }
 
-impl<'a, H, M: Default + Send + Sync + 'static> Raised<'a, H, M> {
+impl<'a, H: ?Sized, M: Default + Send + Sync + 'static> Raised<'a, H, M> {
     fn on(host: &'a mut H, dom: fn(&mut H) -> &mut EcsDom, form: Entity) -> Self {
         let _ = dom(host).world_mut().insert_one(form, M::default());
         Self {
@@ -46,7 +46,7 @@ impl<'a, H, M: Default + Send + Sync + 'static> Raised<'a, H, M> {
     }
 }
 
-impl<H, M: Default + Send + Sync + 'static> Drop for Raised<'_, H, M> {
+impl<H: ?Sized, M: Default + Send + Sync + 'static> Drop for Raised<'_, H, M> {
     fn drop(&mut self) {
         // A listener can have destroyed the form.
         let world = (self.dom)(self.host).world_mut();
@@ -59,7 +59,7 @@ impl<H, M: Default + Send + Sync + 'static> Drop for Raised<'_, H, M> {
 ///
 /// `None`, without `steps`, if `form` is constructing its entry list or is firing
 /// submission events: the submission returns.
-pub fn during_submission_events<H, R>(
+pub fn during_submission_events<H: ?Sized, R>(
     host: &mut H,
     dom: fn(&mut H) -> &mut EcsDom,
     form: Entity,
