@@ -988,7 +988,10 @@ fn parser_tiers_preserve_text_and_comment_units() {
 fn both_backends_keep_svg_homonyms_foreign() {
     use elidex_ecs::{ElementNameQuery, Namespace};
     let source = "<!DOCTYPE html><html><head></head><body><svg><input/><form/><a/><fieldset/><details/><template><g/></template></svg></body></html>";
-    for result in [parse_strict(source).unwrap(), parse_html(source)] {
+    for result in [
+        parse_strict(crate::ParseDocumentOptions::PAGE, source).unwrap(),
+        parse_html(crate::ParseDocumentOptions::PAGE, source),
+    ] {
         let dom = &result.dom;
         let svg = find_tag(dom, result.document, "svg").unwrap();
         for tag in ["input", "form", "a", "fieldset", "details", "template"] {
