@@ -12,10 +12,7 @@ use crate::test_util::setup;
 #[test]
 fn has_attribute_true() {
     let (mut dom, parent, _, mut session) = setup();
-    {
-        let mut attrs = dom.world_mut().get::<&mut Attributes>(parent).unwrap();
-        attrs.set("id", "test");
-    }
+    let _ = dom.set_attribute(parent, "id", "test");
     let result = HasAttribute
         .invoke(
             parent,
@@ -138,11 +135,8 @@ fn toggle_attribute_rejects_invalid_name() {
 #[test]
 fn get_attribute_names() {
     let (mut dom, parent, _, mut session) = setup();
-    {
-        let mut attrs = dom.world_mut().get::<&mut Attributes>(parent).unwrap();
-        attrs.set("id", "x");
-        attrs.set("class", "y");
-    }
+    let _ = dom.set_attribute(parent, "id", "x");
+    let _ = dom.set_attribute(parent, "class", "y");
     let result = GetAttributeNames
         .invoke(parent, &[], &mut session, &mut dom)
         .unwrap();
