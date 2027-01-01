@@ -2139,12 +2139,11 @@ pub(crate) struct VmInner {
     pub(crate) form_data_prototype: Option<ObjectId>,
     /// Per-`FormData` entry list keyed by the instance's own
     /// `ObjectId` (WHATWG XHR §4 "entry list").  Each entry
-    /// carries a name + value (`String` or `Blob`-backed) +
-    /// optional filename.
+    /// carries a name and a value, a string or a `File`.
     ///
-    /// GC contract: the trace step marks every Blob `ObjectId`
-    /// referenced by [`host::form_data::FormDataValue::Blob`] so
-    /// Blobs appended to a FormData survive as long as the
+    /// GC contract: the trace step marks every `ObjectId`
+    /// referenced by [`host::form_data::FormDataValue::File`] so
+    /// files appended to a FormData survive as long as the
     /// FormData is reachable.  String entries hold only interned
     /// `StringId`s.  Sweep tail prunes entries whose key
     /// `ObjectId` was collected.

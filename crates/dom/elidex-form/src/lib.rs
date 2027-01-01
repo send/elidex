@@ -61,7 +61,7 @@ pub use elidex_form_core::{
     find_option_select, is_selected, option_text, option_value_string, selected_option,
     with_option_label, OptionLabel,
 };
-pub use entry_list::{collect_entry_list, EntryValue, FormDataEntry};
+pub use entry_list::{collect_entry_list, with_crlf_newlines, EntryValue, FormDataEntry};
 pub use fieldset::propagate_fieldset_disabled;
 pub use focus_snapshot::{record_focus_snapshot, take_change_on_blur, FocusValueSnapshot};
 pub use inert_document::parse_into_inert_document;
