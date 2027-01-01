@@ -289,7 +289,7 @@ impl Budget {
             false,
             false,
         )
-        .expect("empty sibling")
+        .expect("empty account")
     }
 }
 

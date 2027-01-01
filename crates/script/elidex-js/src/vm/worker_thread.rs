@@ -65,7 +65,7 @@ impl WorkerSettings {
 /// `spawn_worker` closure body: obtains the script source, then hands off to
 /// [`run_worker_with_source`].
 ///
-/// `data:` URLs use the sibling account and decode inline, even offline.
+/// `data:` URLs use the worker account and decode inline, even offline.
 /// Every other scheme fetches through
 /// the `Send` sibling `NetworkHandle` minted on the main thread by the `Worker`
 /// constructor (`NetworkHandle::create_sibling_handle()`, WHATWG HTML §10.2.6.3)
@@ -407,7 +407,7 @@ fn fetch_redirect_steps_worker_status() {
 }
 
 #[test]
-fn local_tree_pressure_precedes_worker_source_decode() {
+fn local_request_limit_precedes_worker_source_decode() {
     let broker = elidex_net::broker::spawn_network_process(elidex_net::NetClient::default());
     let (_root, main) = broker.create_root();
     let handle = main.create_sibling_handle();
@@ -421,10 +421,14 @@ fn local_tree_pressure_precedes_worker_source_decode() {
             Some(&handle),
         )
     };
-    let full = main.test_fill_sibling_metadata();
+    let full = main.test_hold_tree_metadata();
+    let calls = elidex_net::data_url::test_decode_calls;
+    let before = calls();
     assert!(load().is_err());
+    assert_eq!(calls(), before);
     drop(full);
     assert_eq!(load().unwrap().0, "42");
+    assert_eq!(calls(), before + 1);
     assert_eq!(handle.test_request_usage(), (0, 0, 0));
     broker.shutdown();
 }

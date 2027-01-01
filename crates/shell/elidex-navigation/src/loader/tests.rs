@@ -462,11 +462,11 @@ fn a_link_in_an_svg_names_no_manifest() {
 }
 
 #[test]
-fn local_tree_pressure_precedes_document_resource_decode() {
+fn local_request_limit_precedes_document_resource_decode() {
     let process = elidex_net::broker::spawn_network_process(elidex_net::NetClient::new());
     let (_root, main) = process.create_root();
     let request = || elidex_net::make_get_request("data:text/plain,ok".parse().unwrap());
-    let full = main.test_fill_sibling_metadata();
+    let full = main.test_hold_tree_metadata();
     assert!(fetch_url(request(), &main).is_err());
     drop(full);
     assert_eq!(&fetch_url(request(), &main).unwrap().0.body[..], b"ok");

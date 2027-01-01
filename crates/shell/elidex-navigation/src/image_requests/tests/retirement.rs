@@ -172,16 +172,20 @@ fn ending_many_documents_releases_all_queued_inputs() {
 }
 
 #[test]
-fn local_tree_pressure_prevents_cpu_submission() {
+fn local_request_limit_prevents_cpu_submission() {
+    let _serial = cpu::serial();
+    let calls = elidex_net::data_url::test_decode_calls;
+    let before = calls();
     let process = elidex_net::broker::spawn_network_process(elidex_net::NetClient::new());
     let (_root, main) = process.create_root();
     let mut driver = Driver::new(main.retirement());
     driver.manual = true;
-    let full = main.test_fill_sibling_metadata();
+    let full = main.test_hold_tree_metadata();
     let url = Url::parse("data:image/png,invalid").unwrap();
     driver.submit(&main, 0, url.clone());
     assert!(driver.tasks.is_empty());
     assert_eq!(driver.failures.len(), 1);
+    assert_eq!(calls(), before);
     drop(full);
     driver.submit(&main, 1, url.clone());
     assert_eq!(driver.tasks.len(), 1);
@@ -189,7 +193,17 @@ fn local_tree_pressure_prevents_cpu_submission() {
         main.test_request_usage(),
         (1, 0, url.as_str().len() as u64 + 3)
     );
+    assert_eq!(calls(), before);
+    cpu::available()
+        .recv_timeout(Duration::from_secs(60))
+        .unwrap();
+    driver.tasks.pop().unwrap().run(cpu::Permit);
+    assert_eq!(calls(), before + 1);
+    assert_eq!(main.test_request_usage(), (0, 0, 0));
+    driver.submit(&main, 2, url);
+    assert_eq!(main.test_request_usage().0, 1);
     drop(driver);
+    assert_eq!(calls(), before + 1);
     assert_eq!(main.test_request_usage(), (0, 0, 0));
     process.shutdown();
 }

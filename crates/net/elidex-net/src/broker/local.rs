@@ -126,6 +126,12 @@ mod tests {
         assert!(main
             .admit_data(make_get_request("data:,ok".parse().unwrap()))
             .is_err());
+        let failed = main.create_sibling_handle();
+        for client in [&failed, &failed.create_sibling_handle()] {
+            assert!(client
+                .admit_data(make_get_request("data:,ok".parse().unwrap()))
+                .is_err());
+        }
         broker.shutdown();
     }
 

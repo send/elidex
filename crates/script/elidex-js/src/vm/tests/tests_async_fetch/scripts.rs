@@ -527,14 +527,14 @@ fn retirement_after_the_ordered_head_is_destroyed_discards_the_buffered_answer()
 }
 
 #[test]
-fn local_tree_pressure_delivers_script_errors_and_releases_results() {
+fn local_request_limit_delivers_script_errors_and_releases_results() {
     let broker = elidex_net::broker::spawn_network_process(elidex_net::NetClient::default());
     let (_root, main) = broker.create_root();
     let handle = Rc::new(main);
     with_page(|vm| {
         vm.install_network_handle(handle.clone());
         let source = TWO.replace("https://example.test/", "data:text/javascript,//");
-        let full = handle.test_fill_sibling_metadata();
+        let full = handle.test_hold_tree_metadata();
         vm.eval(&source).unwrap();
         check_waiting(vm, 2);
         drop(full);
@@ -552,7 +552,7 @@ fn local_tree_pressure_delivers_script_errors_and_releases_results() {
 }
 
 #[test]
-fn local_tree_pressure_document_end_discards_unread_data() {
+fn local_request_limit_document_end_discards_unread_data() {
     with_page(|vm| {
         let handle = mock();
         vm.install_network_handle(handle.clone());
@@ -569,7 +569,7 @@ fn local_tree_pressure_document_end_discards_unread_data() {
 }
 
 #[test]
-fn local_tree_pressure_document_end_discards_ordered_result() {
+fn local_request_limit_document_end_discards_ordered_result() {
     with_page(|vm| {
         let (_handle, _first) = answer_second_first(vm);
         {

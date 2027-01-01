@@ -638,3 +638,53 @@ fn clone_reentry_getter_terminates_worker() {
         ));
     });
 }
+
+#[test]
+fn local_worker_load_error_reaches_parent() {
+    let broker = elidex_net::broker::spawn_network_process(elidex_net::NetClient::default());
+    let (root, main) = broker.create_root();
+    let handle = std::rc::Rc::new(main);
+    let full = handle.test_hold_tree_metadata();
+    let check = || {
+        with_main_vm(|vm| {
+            vm.install_network_handle(handle.clone());
+            vm.eval(
+                r#"globalThis.msg = null; globalThis.value = null;
+            const w = new Worker("data:text/javascript,42");
+            w.onerror = e => { globalThis.msg = e.message; globalThis.value = e.error; };"#,
+            )
+            .unwrap();
+            assert!(pump_until(
+                vm,
+                "globalThis.msg !== null",
+                Duration::from_secs(5)
+            ));
+            for field in ["globalThis.msg", "globalThis.value"] {
+                assert_eq!(
+                    eval_str_on(vm, field),
+                    "NetworkError: failed to fetch worker script"
+                );
+            }
+        })
+    };
+    check();
+    drop(full);
+    root.end();
+    check();
+    broker.shutdown();
+}
+
+#[test]
+fn local_worker_preserves_offline_import_scripts() {
+    with_main_vm(|vm| {
+        vm.eval(r#"globalThis.got = null;
+            const w = new Worker("data:text/javascript,try{importScripts();postMessage('ok')}catch(e){postMessage(e.name)}");
+            w.onmessage = e => { globalThis.got = e.data; };"#).unwrap();
+        assert!(pump_until(
+            vm,
+            "globalThis.got !== null",
+            Duration::from_secs(5)
+        ));
+        assert_eq!(eval_str_on(vm, "globalThis.got"), "NetworkError");
+    });
+}

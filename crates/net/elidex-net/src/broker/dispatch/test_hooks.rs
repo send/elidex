@@ -70,9 +70,9 @@ impl NetworkHandle {
 }
 
 impl NetworkHandle {
-    /// Hold the metadata limit on three siblings without allocating their payloads.
+    /// Hold the tree metadata limit without allocating payloads.
     #[must_use]
-    pub fn test_fill_sibling_metadata(&self) -> impl Sized {
+    pub fn test_hold_tree_metadata(&self) -> impl Sized {
         static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
         let serial = SERIAL
             .lock()
