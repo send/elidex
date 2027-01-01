@@ -998,6 +998,55 @@ fn rows_on_either_side_of_omitted_contents_stay_in_order() {
 }
 
 #[test]
+fn a_row_spanning_two_parents_stays_after_the_first_row() {
+    use elidex_layout_block::{composed_children_flat, MAX_LAYOUT_DEPTH};
+    // table[contents[A, chain[X], B], C]. B and C need a row under the table.
+    let (mut dom, table, [a, x, b]) = contents_table(MAX_LAYOUT_DEPTH - 1);
+    let chain = dom.composed_children(table)[1];
+    let wrapper = dom.create_element_ownerless_fixture("div", Attributes::default());
+    let c = dom.create_element_ownerless_fixture("td", Attributes::default());
+    for (node, display) in [(wrapper, Display::Contents), (c, Display::TableCell)] {
+        dom.world_mut()
+            .insert_one(
+                node,
+                ComputedStyle {
+                    display,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+    }
+    assert!(dom.append_child(table, wrapper));
+    assert!(dom.insert_children_before(wrapper, &[a, chain, b], None));
+    assert!(dom.append_child(table, c));
+    assert_eq!(composed_children_flat(&dom, table), [a, b, c]);
+
+    let fonts = FontDatabase::new();
+    let check = |dom: &mut EcsDom, expected: &[elidex_ecs::Entity]| {
+        assert_eq!(crate::fixup_table(dom, table).unwrap().parts, expected);
+        let _mark = crate::LayoutAfterWalk::begin(std::collections::BTreeSet::new());
+        do_layout_table(dom, table, 400., None, Point::ZERO, &fonts, 0, BLOCK_ONLY);
+        let grid = crate::structure::table_structure(dom, table, false);
+        assert_eq!(
+            grid.cells
+                .iter()
+                .map(|cell| cell.entity)
+                .collect::<Vec<_>>(),
+            expected
+        );
+        for &cell in expected {
+            assert!(dom.world().satisfies::<&LayoutBox>(cell));
+        }
+    };
+    check(&mut dom, &[a, b, c]);
+    check(&mut dom, &[a, b, c]);
+    let nested = dom.get_first_child(chain).unwrap();
+    assert!(dom.remove_child(chain, nested));
+    assert!(dom.append_child(chain, x));
+    check(&mut dom, &[a, x, b, c]);
+}
+
+#[test]
 fn anonymous_cell_refreshes_text_indent_on_reuse() {
     use crate::fixup::{fixup, Container};
     use elidex_plugin::TextIndent;

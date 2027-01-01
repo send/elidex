@@ -149,7 +149,7 @@ struct Run {
     left: Option<usize>,
     /// The wrapper directly after it.
     right: Option<usize>,
-    /// The last box before it.
+    /// The last box or contents boundary before it.
     previous: Option<usize>,
 }
 
@@ -412,7 +412,7 @@ fn runs(container: Container, sources: &[Source], boxes: &[Option<Display>]) -> 
             open = false;
             left = (source.kind == Kind::Wrapper).then_some(index);
         }
-        if display.is_some() {
+        if display.is_some() || source.kind == Kind::Boundary {
             previous = Some(index);
         }
     }
@@ -420,7 +420,7 @@ fn runs(container: Container, sources: &[Source], boxes: &[Option<Display>]) -> 
 }
 
 /// Before which child of `home` a foreign run that starts with `first` goes: the one that
-/// `first` is in or, if the box `previous` before the run is in the same one, the next.
+/// `first` is in or, if the preceding box or boundary is in the same one, the next.
 /// `None` is the end.
 fn place_in(
     dom: &EcsDom,
