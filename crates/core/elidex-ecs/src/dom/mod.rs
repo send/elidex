@@ -62,7 +62,7 @@ pub use mutation_event::{
 pub use mutation_recorder::RecordedMutation;
 pub use node_document::NewNodeOwner;
 pub use style_output::{SinceLayout, StyleOutput};
-pub use tree::{FragmentInsertion, TemplateContentsWalk};
+pub use tree::{FragmentInsertion, LightTreeStep, TemplateContentsWalk};
 pub use world_binding::WorldBinding;
 
 use dispatcher_slot::DispatcherSlot;
@@ -120,6 +120,7 @@ pub struct EcsDom {
     /// The entity that carries this World's identity (see `world_binding`).
     world_identity: Entity,
     link_revision: u64,
+    last_slot_snapshot: u64,
     /// DOM §4.2.2.5: one ordered set of signal slots for the agent.
     signal_slots: indexmap::IndexSet<Entity>,
     #[cfg(any(test, feature = "fixtures"))]
@@ -203,6 +204,7 @@ impl EcsDom {
             world,
             world_identity,
             link_revision: 0,
+            last_slot_snapshot: 0,
             signal_slots: indexmap::IndexSet::new(),
             #[cfg(any(test, feature = "fixtures"))]
             slot_change_trace: None,
@@ -690,7 +692,7 @@ impl EcsDom {
             self.versions.authored = self.versions.authored.saturating_add(1);
         }
         if self.projection_recovery_pending && change != ProjectionChange::Unchanged {
-            self.invalidate_world_projections();
+            self.invalidate_recovery_reads();
             return None;
         }
         // Suppressed during a complete-subtree teardown (`despawn_subtree`),

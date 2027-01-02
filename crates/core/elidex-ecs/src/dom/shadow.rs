@@ -246,11 +246,9 @@ impl EcsDom {
     /// Install an intentionally invalid host redirect for structural-integrity fixtures.
     #[cfg(any(test, feature = "fixtures"))]
     pub fn set_shadow_redirect_fixture(&mut self, host: Entity, root: Entity) {
-        self.edit_slot_topology_fixture(host, |world| {
-            world
-                .insert_one(host, ShadowHost::fixture(root))
-                .expect("fixture host exists");
-        });
+        self.invalidate_fixture_input(host);
+        assert!(self.set_shadow_link(host, Some(root)));
+        self.edit_slot_topology_fixture(host, |_| {});
     }
 
     /// Returns the host element of a `ShadowRoot` entity (WHATWG DOM

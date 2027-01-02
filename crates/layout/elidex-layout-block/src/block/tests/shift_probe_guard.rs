@@ -1,4 +1,4 @@
-//! Z-1b-0.5 (P1 completion): the `is_probe` guard on the canonical subtree shifter
+//! Z-1b-0.5 (P1 completion): the probe guard on the canonical subtree shifter
 //! must leave a persisted `InlineFlow` (render-consumed, *visible* — this is the
 //! R3d/R4 half) untouched during a throwaway probe, while still moving it on a
 //! definitive shift. Self-contained: an `InlineFlow` is inserted directly (no IFC
@@ -25,6 +25,7 @@ fn flow_at(block_start: f32, inline_start: f32, text_entity: elidex_ecs::Entity)
                 entity: text_entity,
                 text: "x".to_string(),
                 inline_start,
+                baseline: 0.0,
             }],
             justify_word_spacing: 0.0,
         }],

@@ -189,6 +189,7 @@ mod tests {
                 entity: owner,
                 text: "a".into(),
                 inline_start: x,
+                baseline: 0.,
             }],
             boxes: vec![InlineBoxStart {
                 element: owner,

@@ -92,6 +92,7 @@ fn make_consumable_midbreak(
                 entity: div,
                 text: text.to_string(),
                 inline_start,
+                baseline: run_ascent(),
             }],
         }],
     };
@@ -270,6 +271,7 @@ fn bordered_midbreak_border_rects(
                 entity: div,
                 text: "ab".to_string(),
                 inline_start: 0.0,
+                baseline: run_ascent(),
             }],
         }],
     );

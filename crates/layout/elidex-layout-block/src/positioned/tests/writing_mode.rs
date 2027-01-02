@@ -685,7 +685,7 @@ fn vertical_rl_fixed_positioning() {
         break_token: None,
         subgrid: None,
         layout_generation: 0,
-        is_probe: false,
+        probe: crate::Probe::No,
     };
     crate::block::layout_block_inner(&mut dom, root, &input, crate::BLOCK_ONLY);
 

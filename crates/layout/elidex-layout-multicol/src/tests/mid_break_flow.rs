@@ -262,7 +262,7 @@ fn multicol_whole_in_column_ifc_still_single_fragment() {
 fn multicol_balanced_midbreak_ifc_one_fragment_per_column_no_probe_leftover() {
     // Balanced fill re-lays via ≤12 probe passes (probe_total_height + binary
     // search). The run-start `InlineFlow` build in `commit_columns` is
-    // `is_probe`-guarded (the box-push analogue) AND uses `insert_one` (replace), so
+    // `probe`-guarded (the box-push analogue) AND uses `insert_one` (replace), so
     // a mid-break IFC ends with EXACTLY ONE fragment per column, with that column's lines — no
     // probe-pass garbage accumulated, no duplicate lines. This is the InlineFlow
     // analogue of `box_fragment::multicol_balanced_midbreak_no_probe_leftover` (which
@@ -297,7 +297,7 @@ fn multicol_balanced_midbreak_ifc_one_fragment_per_column_no_probe_leftover() {
         columns,
         [Some(0), Some(1)],
         "exactly one fragment per column — no probe-pass leftover, no duplicate accumulation \
-         (is_probe-guarded build + insert_one replace)"
+         (probe-guarded build + insert_one replace)"
     );
     // Each fragment holds the lines of its own column at their baked offsets.
     for (part, in_column) in flow.fragments.iter().zip([0.0..100.0, 300.0..400.0]) {
@@ -316,13 +316,13 @@ fn multicol_balanced_midbreak_ifc_one_fragment_per_column_no_probe_leftover() {
 #[test]
 fn multicol_midbreak_flow_survives_a_throwaway_probe() {
     // Codex PR#316 R3 (P2) + R4 (Z-1b-0.5 prereq #318): the run-start `InlineFlow` is
-    // built by `commit_columns` (is_probe-guarded → not rebuilt during a
+    // built by `commit_columns` (probe-guarded → not rebuilt during a
     // probe). A throwaway probe running AFTER a definitive layout must leave that live
     // flow BIT-FOR-BIT intact — neither erased (R3d: the do_carrier path preserves it
-    // under is_probe instead of clearing) NOR shifted (R4: the is_probe-aware
+    // under probe instead of clearing) NOR shifted (R4: the probe-aware
     // `shift_descendants` skips the persisted-`InlineFlow` arm during a probe). Pin:
     // lay definitively (flow built at per-column coords), snapshot the coords, re-lay
-    // with is_probe=true (an ancestor/intrinsic probe) — the flow survives at the SAME
+    // with probe=Layout (an ancestor/intrinsic probe) — the flow survives at the SAME
     // coordinates (presence alone is too weak; a probe-shift would pass it).
     let font_db = make_font_db();
     if !fonts_available(&font_db) {
@@ -377,7 +377,7 @@ fn multicol_midbreak_flow_survives_a_throwaway_probe() {
     // A throwaway probe over the same subtree (e.g. an ancestor's balanced search /
     // intrinsic re-measure) must NOT erase OR shift the live flow.
     let probe_input = LayoutInput {
-        is_probe: true,
+        probe: elidex_layout_block::Probe::Layout,
         ..make_input(&font_db)
     };
     layout_multicol(&mut dom, container, &probe_input, BLOCK_ONLY);
@@ -419,10 +419,10 @@ fn multicol_midbreak_flow_survives_a_throwaway_probe() {
 fn multicol_midbreak_multigroup_probe_preserves_all_subflows() {
     // Codex PR#316 R3 post-rebase (P2): a mid-break IFC is laid PER-COLUMN, so a
     // probe of column 0 sees only column-0 run groups in `persisted_keys`. The
-    // `clear_inline_flows` call (now `is_probe`-gated) must NOT erase a run group
+    // `clear_inline_flows` call (now `probe`-gated) must NOT erase a run group
     // whose lines fall in a LATER column — a `position:relative` inline sub-flow is a
     // separate group keyed on the span's first child, and the probe deliberately does
-    // not rebuild it (`commit_columns` is `is_probe`-guarded). The earlier
+    // not rebuild it (`commit_columns` is `probe`-guarded). The earlier
     // single-group `multicol_midbreak_flow_survives_a_throwaway_probe` cannot catch
     // this: it needs ≥2 groups in one IFC, with one group absent from column 0's
     // slice. Pin: lay definitively (both the top-level text AND the relpos sub-flow
@@ -495,7 +495,7 @@ fn multicol_midbreak_multigroup_probe_preserves_all_subflows() {
     // A throwaway probe must preserve ALL existing mid-break sub-flows, not just the
     // groups present in the first column's slice.
     let probe_input = LayoutInput {
-        is_probe: true,
+        probe: elidex_layout_block::Probe::Layout,
         ..make_input(&font_db)
     };
     layout_multicol(&mut dom, container, &probe_input, BLOCK_ONLY);
@@ -511,7 +511,7 @@ fn multicol_midbreak_multigroup_probe_preserves_all_subflows() {
 #[test]
 fn multicol_balanced_midbreak_flow_survives_probe_total_height() {
     // Codex PR#316 R2 (P2): `fill_columns_balanced` Step 1 (`probe_total_height`) lays
-    // the IFC with NO fragmentainer (`is_probe=true`), so a mid-break IFC reaches the
+    // the IFC with NO fragmentainer (`probe=Layout`), so a mid-break IFC reaches the
     // `persist_flow` arm and (pre-fix) overwrote the live all-column mid-break flow
     // with single-column col-0 probe geometry; the probe-guarded `commit_columns`
     // does not rebuild it, so the corruption survives to render. The earlier
@@ -566,7 +566,7 @@ fn multicol_balanced_midbreak_flow_survives_probe_total_height() {
     );
 
     let probe_input = LayoutInput {
-        is_probe: true,
+        probe: elidex_layout_block::Probe::Layout,
         ..make_input(&font_db)
     };
     layout_multicol(&mut dom, container, &probe_input, BLOCK_ONLY);

@@ -39,7 +39,8 @@ pub fn compute_multicol_intrinsic(
             Segment::Spanner(child) => (&mut spanners, std::slice::from_ref(child)),
         };
         let sizes =
-            compute_block_intrinsic(dom, &question.for_children(children, beside_blocks), env);
+            compute_block_intrinsic(dom, &question.for_children(children, beside_blocks), env)
+                .both();
         largest.min_content = largest.min_content.max(sizes.min_content);
         largest.max_content = largest.max_content.max(sizes.max_content);
     }

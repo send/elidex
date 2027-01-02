@@ -36,6 +36,7 @@ mod destroy;
 mod dispatch_guard;
 mod equality;
 mod id_lookup;
+mod light_tree_steps;
 mod mutation_hook;
 mod mutation_hook_batch;
 mod mutation_hook_fire_helpers;

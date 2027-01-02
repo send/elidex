@@ -614,6 +614,7 @@ impl Vm {
     /// `release_document_state`, then
     /// [`unbind`](Self::unbind): for a caller that has no bracket of its own
     /// to close (the backstop in `ElidexJsEngine`'s `Drop`).
+    /// While unbound, ordered script state remains in the DOM (#11-document-teardown-without-dom-access).
     #[cfg(feature = "engine")]
     pub fn teardown_document(&mut self) {
         self.release_document_state();

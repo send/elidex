@@ -106,7 +106,7 @@ fn geometry_with_root(
         break_token: None,
         subgrid: None,
         layout_generation: 0,
-        is_probe: false,
+        probe: elidex_layout_block::Probe::No,
     };
     let computed_height = elidex_layout_block::get_style(&dom, item).height;
     dispatch(&mut dom, grid, item, &input);

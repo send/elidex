@@ -54,10 +54,10 @@ pub(super) fn text(dom: &mut EcsDom, parent: Entity, content: &str) -> Entity {
 
 /// Lay out in a 4px inline size: with zero gap, each column fits one 2px letter.
 pub(super) fn lay_out(dom: &mut EcsDom, owner: Entity) {
-    lay_out_as(dom, owner, false);
+    lay_out_as(dom, owner, elidex_layout_block::Probe::No);
 }
 
-pub(super) fn lay_out_as(dom: &mut EcsDom, owner: Entity, is_probe: bool) {
+pub(super) fn lay_out_as(dom: &mut EcsDom, owner: Entity, probe: elidex_layout_block::Probe) {
     let fonts = font_db();
     let flow = {
         let style = dom.world().get::<&ComputedStyle>(owner).unwrap();
@@ -71,7 +71,7 @@ pub(super) fn lay_out_as(dom: &mut EcsDom, owner: Entity, is_probe: bool) {
     let input = LayoutInput {
         containing: size,
         basis: elidex_layout_block::PercentageBasis::new(size.width.into(), size.height, flow),
-        is_probe,
+        probe,
         ..make_input(&fonts)
     };
     layout_multicol(dom, owner, &input, BLOCK_ONLY);

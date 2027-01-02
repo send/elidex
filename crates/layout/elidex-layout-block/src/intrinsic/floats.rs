@@ -64,6 +64,14 @@ impl Floats {
         self.widest = self.widest.max(both[0] + both[1]);
     }
 
+    /// `place` for a float of no height: the floats before it are beside it (CSS 2 §9.5.1, rules 2
+    /// and 3), and it takes nothing from what follows.
+    pub(super) fn place_flat(&mut self, side: usize, outer: f32) {
+        let before = self.held;
+        self.place(side, outer);
+        self.held = before;
+    }
+
     /// The same floats in a child that shares them, `own` its sizing on the inline axis of
     /// `flow`.
     ///

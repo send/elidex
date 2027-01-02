@@ -132,7 +132,7 @@ fn vertical_rl_padding_percent_resolves_against_inline_size() {
         break_token: None,
         subgrid: None,
         layout_generation: 0,
-        is_probe: false,
+        probe: elidex_layout_block::Probe::No,
     };
     let outcome = crate::layout_grid(&mut dom, grid, &input, BLOCK_ONLY);
 
@@ -303,7 +303,7 @@ fn vertical_rl_margin_pct_resolves_against_inline_size() {
         break_token: None,
         subgrid: None,
         layout_generation: 0,
-        is_probe: false,
+        probe: elidex_layout_block::Probe::No,
     };
     let _outcome = crate::layout_grid(&mut dom, grid, &input, BLOCK_ONLY);
 
@@ -366,7 +366,7 @@ fn vertical_lr_padding_percent_resolves_against_inline_size() {
         break_token: None,
         subgrid: None,
         layout_generation: 0,
-        is_probe: false,
+        probe: elidex_layout_block::Probe::No,
     };
     let outcome = crate::layout_grid(&mut dom, grid, &input, BLOCK_ONLY);
 
@@ -419,14 +419,17 @@ fn vertical_grid_distinguishes_area_from_used_height_on_both_passes() {
                 if matches!(
                     input.item_context,
                     elidex_layout_block::ItemContext::GridArea(_)
-                ) || !input.is_probe
+                ) || !input.probe.is_probe()
                 {
                     assert_eq!(input.basis.inline(), Some(200.));
                     assert_eq!(input.basis.flow.writing_mode, WritingMode::VerticalRl);
                     assert_eq!(outcome.layout_box.padding.top, 20.);
                     assert_eq!(outcome.layout_box.content.size.height, 80.);
                     let (probe, final_pass) = SEEN.get();
-                    SEEN.set((probe || input.is_probe, final_pass || !input.is_probe));
+                    SEEN.set((
+                        probe || input.probe.is_probe(),
+                        final_pass || !input.probe.is_probe(),
+                    ));
                 }
                 outcome
             },

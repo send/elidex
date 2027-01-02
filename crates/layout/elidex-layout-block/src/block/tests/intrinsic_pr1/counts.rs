@@ -174,6 +174,46 @@ fn case31a_measure_of_the_alternating_chain() {
     case.done();
 }
 
+/// A float whose only child is a block in the other writing mode, which holds such a float, and
+/// so on for 12 levels. Each float asks for its content sizes, which lay the block out. If the
+/// layouts inside that one did so too, there would be 2¹² of the innermost box. They ask, but
+/// lay nothing out for it, so the layouts grow as the cube of the levels.
+#[test]
+fn floats_in_alternating_writing_modes_do_not_double_the_layouts() {
+    const N: usize = 12;
+    let mut fx = Fx::new();
+    let d = fx.d();
+    let mut parent = d;
+    let mut mode = WritingMode::HorizontalTb;
+    for _ in 0..N {
+        let float = fx.block(parent, |s| {
+            s.writing_mode = mode;
+            s.float = Float::Left;
+        });
+        mode = if mode == WritingMode::HorizontalTb {
+            WritingMode::VerticalRl
+        } else {
+            WritingMode::HorizontalTb
+        };
+        parent = fx.block(float, |s| s.writing_mode = mode);
+    }
+    fx.block(parent, |s| {
+        s.writing_mode = mode;
+        s.width = px(10.0);
+        s.height = px(10.0);
+    });
+    reset_counts(&[]);
+    fx.layout(d, 400.0);
+    let layouts = DISPATCHES.get();
+    let mut case = Case::new("alternating floats");
+    case.holds(
+        &format!("layouts at {N} levels"),
+        layouts,
+        layouts <= N * N * N,
+    );
+    case.done();
+}
+
 /// The block walk tells a direct atomic from a nested one with a bounded number of checks per
 /// atomic: an empty block followed by N `inline-block`s with no white space between them
 /// (a box with a block-level child, so every atomic is a direct one) takes at most 2·N
@@ -201,8 +241,8 @@ fn block_walk_checks_each_direct_atomic_a_bounded_number_of_times() {
 }
 
 /// A caller that reads only max-content measures no word for min-content: the max-content of
-/// `a b c` for a float (`max_content_width`) measures 0 words, where the block measure, which
-/// reads both sizes, measures the 3. The max-content is the same in both.
+/// `a b c` for an absolutely positioned box (`max_content_width`) or a float measures 0 words,
+/// where the block measure, which reads both sizes, measures the 3. The max-content is the same.
 #[test]
 fn max_content_only_measures_no_word_for_min_content() {
     let mut fx = Fx::new();
@@ -216,6 +256,13 @@ fn max_content_only_measures_no_word_for_min_content() {
     let (_, both_max) = fx.measure(d);
     case.count("words measured, both", WORD_MEASURES.replace(0), 3);
     case.eq1("max-content, max only ≡ both", max, both_max);
+    let container = fx.d();
+    let float = fx.block(container, |s| s.float = Float::Left);
+    fx.text(float, "a b c");
+    WORD_MEASURES.set(0);
+    fx.layout(container, 1000.0);
+    case.count("words measured, float", WORD_MEASURES.replace(0), 0);
+    case.eq1("width of the float", fx.width_of(float), both_max);
     case.done();
 }
 
@@ -243,8 +290,8 @@ fn a_measure_asks_each_wrapper_once() {
 }
 
 /// Blocks and floats nested by turns, `depth` of each, in an auto-width `inline-block`: a
-/// measure asks the innermost box once, and so does a layout, which measures only the
-/// `inline-block`.
+/// measure asks the innermost box once. A layout measures the `inline-block` and then each
+/// float for its own width.
 #[test]
 fn nested_wrappers_and_floats_are_asked_once() {
     let mut case = Case::new("wrappers and floats");
@@ -260,7 +307,7 @@ fn nested_wrappers_and_floats_are_asked_once() {
         let (_, measures) = measures_of(inner, || fx.measure(d));
         case.count(&format!("measure, depth {depth}"), measures, 1);
         let (_, measures) = measures_of(inner, || fx.layout(d, 500.0));
-        case.count(&format!("layout, depth {depth}"), measures, 1);
+        case.count(&format!("layout, depth {depth}"), measures, 1 + depth);
     }
     case.done();
 }

@@ -124,7 +124,7 @@ pub fn layout_multicol(
 
     // Before the first segment, not in each: every segment counts its columns from 0, and the
     // nodes of the ones before it must stay.
-    if !input.is_probe {
+    if !input.probe.is_probe() {
         dom.fragment_tree_mut().remove_made_by(entity);
     }
 
@@ -220,7 +220,7 @@ pub fn layout_multicol(
                     break_token: None,
                     subgrid: None,
                     layout_generation: input.layout_generation,
-                    is_probe: input.is_probe,
+                    probe: input.probe,
                 };
                 if input.measures_cell() {
                     let style = elidex_layout_block::get_style(dom, *spanner_entity);
@@ -278,7 +278,7 @@ pub fn layout_multicol(
         input.item_context,
         elidex_layout_block::ItemContext::TableCell
     );
-    let is_cb = !input.is_probe
+    let is_cb = !input.probe.is_probe()
         && !cell
         && (is_root
             || elidex_layout_block::helpers::BoxTree::owns_positioned_descendants(
@@ -335,7 +335,7 @@ fn layout_normal_segment(
     };
     // Not in a probe of a box around this container: the next layout that is not a probe has
     // the last word. The probes of the balanced fill do not come here.
-    if !env.input.is_probe {
+    if !env.input.probe.is_probe() {
         commit_columns(dom, env.parent_entity, &frags, env.input.layout_generation);
     }
     (frags, height)

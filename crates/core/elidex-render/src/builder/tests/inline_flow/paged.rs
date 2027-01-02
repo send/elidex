@@ -45,6 +45,7 @@ fn paged_consume_paints_only_matching_generation() {
                             entity: div,
                             text: "PageOne".to_string(),
                             inline_start: 0.0,
+                            baseline: run_ascent(),
                         }],
                     }],
                 },
@@ -63,6 +64,7 @@ fn paged_consume_paints_only_matching_generation() {
                             entity: div,
                             text: "PageTwo".to_string(),
                             inline_start: 0.0,
+                            baseline: run_ascent(),
                         }],
                     }],
                 },
@@ -140,6 +142,7 @@ fn a_flow_of_another_page_is_not_a_missing_flow() {
                     entity: div,
                     text: "one".to_string(),
                     inline_start: 0.0,
+                    baseline: run_ascent(),
                 }],
             };
             let fragments = vec![InlineFragment {

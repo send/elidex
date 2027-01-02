@@ -303,14 +303,14 @@ impl EcsDom {
     /// `<template>` element itself counts.
     #[must_use]
     pub fn first_base_with_href(&self, document: Entity) -> Option<Entity> {
-        let mut stack = vec![document];
-        while let Some(node) = stack.pop() {
-            if self.is_base_element(node) && self.has_attribute(node, "href") {
-                return Some(node);
+        self.light_tree_steps(document).find_map(|step| match step {
+            super::LightTreeStep::Enter(node)
+                if self.is_base_element(node) && self.has_attribute(node, "href") =>
+            {
+                Some(node)
             }
-            stack.extend(self.children_iter_rev(node));
-        }
-        None
+            _ => None,
+        })
     }
 
     /// HTML tag-name predicate: returns `true` iff `entity` is a

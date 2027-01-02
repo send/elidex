@@ -4,11 +4,11 @@ use elidex_ecs::Entity;
 use elidex_plugin::WhiteSpace;
 use elidex_text::{
     measure_on_axis, trim_mandatory_break, BreakOpportunity, FontDatabase, ShapeAxis,
-    TextMeasureParams,
+    TextMeasureParams, TextMetrics,
 };
 
 use super::{indent::Indents, IndentLine, InlineItem};
-use crate::IntrinsicSizes;
+use crate::intrinsic::ContentSizes;
 
 /// A min-content piece or a max-content forced line. Accumulate signed
 /// contributions before applying the indent and flooring the result at zero.
@@ -78,7 +78,8 @@ impl MeasureLine {
 /// A run ends a line. Only the collected line-making items decide whether
 /// that line exists (CSS 2 §9.4.2), including a decorated empty inline.
 /// Forced breaks close lines within a run. A soft break closes only a piece.
-/// [`Wanted::Max`] measures the pieces of text only where one can be wider than its forced line.
+///
+/// `wanted` is what [`wanted_of_run`] gives. [`Wanted::Max`] measures no pieces of text.
 pub(crate) fn inline_content_sizes(
     items: &[InlineItem],
     font_db: &FontDatabase,
@@ -86,8 +87,8 @@ pub(crate) fn inline_content_sizes(
     wanted: Wanted,
     indent: &elidex_plugin::TextIndent,
     start: &mut IndentLine,
-    atomic: &mut dyn FnMut(Entity) -> IntrinsicSizes,
-) -> IntrinsicSizes {
+    atomic: &mut dyn FnMut(Entity) -> ContentSizes,
+) -> ContentSizes {
     #[cfg(test)]
     MEASURE_CALLS.set(MEASURE_CALLS.get() + 1);
     // CSS Text 3 §8.1: percentage indentation contributes zero to intrinsic
@@ -96,15 +97,7 @@ pub(crate) fn inline_content_sizes(
     let first = values.for_line(IndentLine::First);
     let continuation = values.for_line(IndentLine::Continuation);
     let indents = (first != 0. || continuation != 0.).then_some(values);
-    // Even a max-only request needs the min-content floor (CSS Sizing 3 §2.1) where a line can be
-    // narrower than a piece of it: a soft wrap can increase the indent, and negative spacing (CSS
-    // Text 3 §7) takes from the line between two pieces.
-    let negative_spacing = |item: &InlineItem| match item {
-        InlineItem::Text(run) => run.letter_spacing < 0. || run.word_spacing < 0.,
-        _ => false,
-    };
-    let want_min =
-        wanted == Wanted::Both || continuation > first || items.iter().any(negative_spacing);
+    let want_min = wanted == Wanted::Both;
     let mut piece = MeasureLine::new(*start);
     let mut line = MeasureLine::new(*start);
     // A decorated empty box alone counts in both measures, but never
@@ -147,7 +140,8 @@ pub(crate) fn inline_content_sizes(
                         let kept = shown.trim_end_matches(super::is_collapsible_space);
                         // Nothing follows on a piece that ends here: the rest has no use.
                         let used = if soft && !pre { kept } else { shown };
-                        let (full, trimmed) = measure_segment_widths(font_db, &params, used, axis);
+                        let ((full, trimmed), _) =
+                            measure_segment_widths(font_db, &params, used, axis);
                         let at_end = if pre {
                             Some(full)
                         } else {
@@ -176,9 +170,10 @@ pub(crate) fn inline_content_sizes(
             InlineItem::Atomic { entity, .. } => {
                 let sizes = atomic(*entity);
                 if want_min {
-                    piece.add(sizes.min_content, Some(sizes.min_content), true);
+                    let min = sizes.both().min_content;
+                    piece.add(min, Some(min), true);
                 }
-                line.add(sizes.max_content, Some(sizes.max_content), true);
+                line.add(sizes.max, Some(sizes.max), true);
             }
             InlineItem::Placeholder(_) => {}
         }
@@ -186,13 +181,42 @@ pub(crate) fn inline_content_sizes(
     // The end of content ends the last forced line.
     finish_line(&mut line, &mut piece, empty_box, false);
     *start = line.kind;
-    IntrinsicSizes {
-        min_content: piece.widest,
-        max_content: line.widest.max(piece.widest),
+    ContentSizes {
+        min: want_min.then_some(piece.widest),
+        max: line.widest.max(piece.widest),
     }
 }
 
-/// Which content sizes a caller of [`inline_content_sizes`] reads.
+/// The sizes to measure of the run `items` for a question for `wanted`: both where a piece can be
+/// wider than its forced line, which is then not the whole max-content (CSS Sizing 3 §2.1). That
+/// takes a larger indent after a soft wrap (CSS Text 3 §8.1), or something negative in the line:
+/// spacing (CSS Text 3 §7), or the margins of an atomic, which `negative_margins` tells.
+pub(crate) fn wanted_of_run(
+    items: &[InlineItem],
+    wanted: Wanted,
+    indent: &elidex_plugin::TextIndent,
+    negative_margins: impl Fn(Entity) -> bool,
+) -> Wanted {
+    let indents = Indents::resolve(indent, 0.);
+    let negative = |item: &InlineItem| match item {
+        InlineItem::Text(run) => run.letter_spacing < 0. || run.word_spacing < 0.,
+        InlineItem::Atomic { entity, .. } => negative_margins(*entity),
+        InlineItem::Placeholder(_) => false,
+    };
+    if indents.for_line(IndentLine::Continuation) > indents.for_line(IndentLine::First)
+        || items.iter().any(negative)
+    {
+        Wanted::Both
+    } else {
+        wanted
+    }
+}
+
+/// Which content sizes the asker of a measure reads.
+///
+/// An answer does not depend on what else was asked: the max-content for [`Self::Max`] is that
+/// for [`Self::Both`]. No max-content is less than the min-content, so a measure whose max-content
+/// can need that floor measures both. A box asks the boxes in it for what it reads of them.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Wanted {
     /// Min-content and max-content.
@@ -203,7 +227,7 @@ pub(crate) enum Wanted {
 
 /// Measure a segment's full and trimmed widths.
 ///
-/// Returns `(full_width, trimmed_width)` where `trimmed_width` excludes trailing
+/// Returns `((full_width, trimmed_width), metrics)` where `trimmed_width` excludes trailing
 /// *collapsible* white space per CSS Text Level 3 §4.1.2 (trailing spaces/tabs
 /// "hang" and don't trigger line overflow). Only collapsible white space
 /// (ASCII space/tab, via [`super::is_collapsible_space`]) hangs — non-collapsible
@@ -214,10 +238,11 @@ pub(super) fn measure_segment_widths(
     params: &TextMeasureParams<'_>,
     segment: &str,
     axis: ShapeAxis,
-) -> (f32, f32) {
+) -> ((f32, f32), Option<TextMetrics>) {
     #[cfg(test)]
     PACK_BYTES.with(|n| n.set(n.get() + segment.len()));
-    let seg_width = measure_on_axis(font_db, params, segment, axis).map_or(0.0, |m| m.width);
+    let measured = measure_on_axis(font_db, params, segment, axis);
+    let seg_width = measured.map_or(0.0, |m| m.width);
     let trimmed = segment.trim_end_matches(super::is_collapsible_space);
     let trimmed_width = if trimmed.len() == segment.len() {
         seg_width
@@ -228,7 +253,7 @@ pub(super) fn measure_segment_widths(
         PACK_BYTES.with(|n| n.set(n.get() + trimmed.len()));
         measure_on_axis(font_db, params, trimmed, axis).map_or(0.0, |m| m.width)
     };
-    (seg_width, trimmed_width)
+    ((seg_width, trimmed_width), measured)
 }
 
 #[cfg(test)]

@@ -559,14 +559,14 @@ fn fetch_url(
     network_handle: &NetworkHandle,
 ) -> Result<(elidex_net::Response, url::Url, elidex_net::RequestMode), LoadError> {
     let resolved = request.url.clone();
+    let mode = request.mode;
     if resolved.scheme() == "data" {
         return Ok((
-            elidex_net::data_url::response(&resolved)?,
+            network_handle.admit_data(request)?.response()?,
             resolved,
-            request.mode,
+            mode,
         ));
     }
-    let mode = request.mode;
     network_handle
         .fetch_blocking(request)
         .map(|response| (response, resolved, mode))

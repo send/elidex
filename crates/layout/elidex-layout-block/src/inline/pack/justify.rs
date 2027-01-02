@@ -124,6 +124,7 @@ mod justify_opportunity_tests {
             entity: entity(),
             text: s.to_string(),
             inline_start: 0.0,
+            baseline: 0.0,
         }
     }
 

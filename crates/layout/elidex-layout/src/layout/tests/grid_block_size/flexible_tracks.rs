@@ -200,7 +200,7 @@ fn a_huge_flex_factor_gives_finite_boxes() {
 
 /// The width of these grids is their max-content width, where the flexible tracks are sized in an
 /// indefinite space (CSS Grid 2 §12.7).
-/// Floats and absolutely positioned boxes do not ask for it yet: row 9 of the plan of
+/// Absolutely positioned boxes do not ask for it yet: row 9 of the plan of
 /// `#11-intrinsic-contribution-producer`.
 #[test]
 fn columns_of_a_shrink_to_fit_grid() {
@@ -209,18 +209,18 @@ fn columns_of_a_shrink_to_fit_grid() {
         = C-float-1fr
         ~position:relative;width:300px{display:grid;float:left;grid-template-columns:1fr{{~width:50px;height:10px}}}
         0 0 50 10 | 0 0 50 10
-        = C-float-1fr-1fr: #11-intrinsic-contribution-producer
+        = C-float-1fr-1fr
         ~position:relative;width:300px{display:grid;float:left;grid-template-columns:1fr 1fr{{~width:20px;height:10px}}{{~width:50px;height:10px}}}
-        0 0 50 10 | 0 0 25 10 | 25 0 25 10
-        = C-float-auto-1fr: #11-intrinsic-contribution-producer
+        0 0 100 10 | 0 0 50 10 | 50 0 50 10
+        = C-float-auto-1fr: S4
         ~position:relative;width:300px{display:grid;float:left;grid-template-columns:auto 1fr{{~width:20px;height:10px}}{{~width:50px;height:10px}}}
-        0 0 50 10 | 0 0 50 10 | 50 0 0 10
+        0 0 70 10 | 0 0 70 10 | 70 0 0 10
         = C-float-minmax0
         ~position:relative;width:300px{display:grid;float:left;grid-template-columns:minmax(0,1fr){{~width:50px;height:10px}}}
         0 0 50 10 | 0 0 50 10
-        = C-float-1fr-2fr: #11-intrinsic-contribution-producer
+        = C-float-1fr-2fr
         ~position:relative;width:300px{display:grid;float:left;grid-template-columns:1fr 2fr{{~width:20px;height:10px}}{{~width:50px;height:10px}}}
-        0 0 50 10 | 0 0 16.67 10 | 16.67 0 33.33 10
+        0 0 75 10 | 0 0 25 10 | 25 0 50 10
         = C-inline-grid-1fr
         ~position:relative;width:300px{display:inline-grid;grid-template-columns:1fr{{~width:50px;height:10px}}}
         0 0 50 10 | 0 0 50 10

@@ -460,10 +460,41 @@ fn case15_inline_image() {
     case.done();
 }
 
-/// Case 16 (guard): a float and an absolutely positioned box are still measured by
-/// `max_content_width`, which counts atomics as zero until PR 3; their used content width is 0.
+/// CSS 2 §10.3.5: the edges of a float are taken from the available width, and not from its
+/// content too. A text with edges is as wide as without them where there is room, and fills
+/// what they leave where there is not.
 #[test]
-fn case16_float_and_positioned_box_stay_zero() {
+fn text_of_a_float_with_edges() {
+    let mut case = Case::new("float edges");
+    let mut fx = Fx::new();
+    let text = "aaaa bbbb cccc dddd";
+    let whole = fx.w(text);
+    for edges in [0.0, 10.0] {
+        for room in [whole + 100.0, whole - 5.0] {
+            let d = fx.d();
+            let float = fx.block(d, |s| {
+                s.float = Float::Left;
+                s.padding.left = px(edges);
+                s.margin_right = px(edges);
+            });
+            fx.text(float, text);
+            fx.layout(d, room);
+            // The border box: the content and the padding.
+            let want = whole.min(room - 2.0 * edges) + edges;
+            case.eq1(
+                &format!("edges {edges} in {room}"),
+                fx.width_of(float),
+                want,
+            );
+        }
+    }
+    case.done();
+}
+
+/// Case 16: a float is as wide as the atomic in it. An absolutely positioned box is still
+/// measured by `max_content_width`, which counts atomics as zero (guard).
+#[test]
+fn case16_float_and_positioned_box() {
     let mut case = Case::new("case 16");
     for float in [true, false] {
         for image in [false, true] {
@@ -492,7 +523,12 @@ fn case16_float_and_positioned_box_stay_zero() {
                 if float { "float" } else { "absolute" },
                 if image { "img" } else { "ib(40)" }
             );
-            case.eq1(&what, width, 0.0);
+            let want = match (float, image) {
+                (false, _) => 0.0,
+                (true, false) => 40.0,
+                (true, true) => 60.0,
+            };
+            case.eq1(&what, width, want);
         }
     }
     case.done();

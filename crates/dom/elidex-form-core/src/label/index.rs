@@ -2,6 +2,8 @@
 
 use std::collections::HashMap;
 
+use elidex_ecs::LightTreeStep;
+
 use super::{find_label_target_with, is_label, is_labelable_element, EcsDom, Entity};
 
 #[cfg(test)]
@@ -23,13 +25,16 @@ impl LabelIndex {
         // Open labels still waiting for their first labelable descendant.
         // Each enters and leaves this stack once, even for nested labels.
         let mut pending: Vec<usize> = Vec::new();
-        for (node, leaving) in super::tree_steps(dom, root) {
-            if leaving {
-                if pending.last().is_some_and(|&i| labels[i].0 == node) {
-                    pending.pop();
+        for step in dom.light_tree_steps(root) {
+            let node = match step {
+                LightTreeStep::Enter(node) => node,
+                LightTreeStep::Leave(node) => {
+                    if pending.last().is_some_and(|&i| labels[i].0 == node) {
+                        pending.pop();
+                    }
+                    continue;
                 }
-                continue;
-            }
+            };
             if let Some(id) = dom.get_attribute(node, "id").filter(|id| !id.is_empty()) {
                 ids.entry(id).or_insert(node);
             }
@@ -118,6 +123,131 @@ mod tests {
         dom.create_element_ownerless_fixture(tag, Attributes::default())
     }
 
+    fn check_associations(
+        dom: &mut EcsDom,
+        labels: &[(Entity, Option<Entity>)],
+        controls: &[Entity],
+    ) {
+        for prepare in [false, true] {
+            if prepare {
+                for &control in controls {
+                    ensure_label_index(dom, control);
+                }
+            }
+            for &(label, expected) in labels {
+                assert_eq!(super::super::find_label_target(dom, label), expected);
+                let explicit = dom
+                    .has_attribute(label, "for")
+                    .then_some(expected)
+                    .flatten();
+                assert_eq!(super::super::resolve_label_for(dom, label), explicit);
+            }
+            for &control in controls {
+                let mut actual = Vec::new();
+                labels_for_control(dom, control, &mut actual);
+                let expected: Vec<_> = labels
+                    .iter()
+                    .filter_map(|&(label, target)| (target == Some(control)).then_some(label))
+                    .collect();
+                assert_eq!(actual, expected);
+            }
+        }
+    }
+
+    #[test]
+    fn explicit_labels_consider_the_detached_root_before_its_descendants() {
+        for tag in ["div", "button"] {
+            let mut dom = EcsDom::new();
+            let root = element(&mut dom, tag);
+            let label = element(&mut dom, "label");
+            let other = element(&mut dom, "label");
+            let first = element(&mut dom, "input");
+            let last = element(&mut dom, "input");
+            assert!(dom.insert_children_before(root, &[label, first, last, other], None));
+            for node in [root, first, last] {
+                let _ = dom.set_attribute(node, "id", "x");
+            }
+            for node in [label, other] {
+                let _ = dom.set_attribute(node, "for", "x");
+            }
+            let check = |dom: &mut EcsDom, target| {
+                check_associations(
+                    dom,
+                    &[(label, target), (other, target)],
+                    &[root, first, last],
+                );
+            };
+            check(&mut dom, (tag == "button").then_some(root));
+            let _ = dom.remove_attribute(root, "id");
+            check(&mut dom, Some(first));
+            assert!(dom.insert_before(root, last, first));
+            check(&mut dom, Some(last));
+            let _ = dom.set_attribute(last, "id", "X");
+            check(&mut dom, Some(first));
+            let _ = dom.set_attribute(first, "type", "hidden");
+            check(&mut dom, None);
+        }
+    }
+
+    #[test]
+    fn labels_keep_code_units_and_stay_in_their_tree() {
+        use elidex_ecs::ShadowRootMode;
+        use elidex_plugin::DomString;
+        let mut dom = EcsDom::new();
+        let doc = dom.create_document_root();
+        let host = element(&mut dom, "div");
+        assert!(dom.append_child(doc, host));
+        let shadow = dom.attach_shadow(host, ShadowRootMode::Closed).unwrap();
+        let fragment = dom.create_document_fragment_ownerless_fixture();
+        let id = DomString::from_units(vec![0xd800]);
+        let mut labels = Vec::new();
+        let mut controls = Vec::new();
+        for parent in [shadow, fragment, host] {
+            let label = element(&mut dom, "label");
+            let replacement = element(&mut dom, "input");
+            let exact = element(&mut dom, "button");
+            let _ = dom.set_attribute(label, "for", id.clone());
+            let _ = dom.set_attribute(replacement, "id", "\u{fffd}");
+            let _ = dom.set_attribute(exact, "id", id.clone());
+            assert!(dom.insert_children_before(parent, &[label, replacement, exact], None));
+            labels.push((label, Some(exact)));
+            controls.extend([replacement, exact]);
+        }
+        check_associations(&mut dom, &labels, &controls);
+        let _ = dom.remove_attribute(controls[5], "id");
+        labels[2].1 = None;
+        check_associations(&mut dom, &labels, &controls);
+        let _ = dom.set_attribute(labels[2].0, "for", "\u{fffd}");
+        labels[2].1 = Some(controls[4]);
+        check_associations(&mut dom, &labels, &controls);
+    }
+
+    #[test]
+    fn implicit_labels_stop_at_their_own_exit_and_require_absent_for() {
+        let mut dom = EcsDom::new();
+        let outer = element(&mut dom, "label");
+        let inner = element(&mut dom, "label");
+        let hidden = element(&mut dom, "input");
+        let input = element(&mut dom, "input");
+        let _ = dom.set_attribute(hidden, "type", "hidden");
+        assert!(dom.append_child(inner, hidden));
+        assert!(dom.insert_children_before(outer, &[inner, input], None));
+        let check = |dom: &mut EcsDom, target| {
+            check_associations(
+                dom,
+                &[(outer, Some(input)), (inner, target)],
+                &[hidden, input],
+            );
+        };
+        check(&mut dom, None);
+        assert!(dom.append_child(inner, input));
+        check(&mut dom, Some(input));
+        let _ = dom.set_attribute(inner, "for", "");
+        check(&mut dom, None);
+        let _ = dom.remove_attribute(inner, "for");
+        check(&mut dom, Some(input));
+    }
+
     fn wrap_deeply(dom: &mut EcsDom, mut node: Entity) -> Entity {
         for _ in 0..10_001 {
             let parent = element(dom, "div");
@@ -168,6 +298,41 @@ mod tests {
         }
         assert_eq!(dom.world().query::<&LabelIndex>().iter().count(), 1);
         assert!(dom.world().get::<&LabelIndex>(root).is_ok());
+    }
+
+    #[test]
+    fn explicit_labels_find_an_early_match_in_wide_detached_trees() {
+        for width in [1000, 2000, 10_002] {
+            for wrapped in [false, true] {
+                let mut dom = EcsDom::new();
+                let root = element(&mut dom, "div");
+                let parent = if wrapped {
+                    let wrapper = element(&mut dom, "div");
+                    assert!(dom.append_child(root, wrapper));
+                    wrapper
+                } else {
+                    root
+                };
+                let first = element(&mut dom, "input");
+                let last = element(&mut dom, "input");
+                let label = element(&mut dom, "label");
+                let _ = dom.set_attribute(first, "id", "x");
+                let _ = dom.set_attribute(label, "for", "x");
+                let mut children = vec![first];
+                children.extend((0..width).map(|_| element(&mut dom, "span")));
+                children.extend([last, label]);
+                assert!(dom.insert_children_before(parent, &children, None));
+                for duplicate in [false, true] {
+                    if duplicate {
+                        let _ = dom.set_attribute(last, "id", "x");
+                    }
+                    for _ in 0..width {
+                        assert_eq!(super::super::find_label_target(&dom, label), Some(first));
+                    }
+                    check_associations(&mut dom, &[(label, Some(first))], &[first, last]);
+                }
+            }
+        }
     }
 
     #[test]

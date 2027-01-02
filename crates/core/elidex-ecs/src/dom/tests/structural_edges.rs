@@ -237,12 +237,7 @@ fn malformed_redirect_rejected_before_descent() {
         (h, vec![], None),
         (other, vec![h], Some(p)),
     ] {
-        dom.topology_fixture(|world| {
-            world
-                .get::<&mut ShadowHost>(h)
-                .unwrap()
-                .set_fixture_shadow_root(target);
-        });
+        dom.set_shadow_redirect_fixture(h, target);
         assert_eq!(dom.composed_children(h), public_children);
         assert_eq!(dom.checked_shadow_host(target), Ok(inverse));
         assert_eq!(
@@ -251,12 +246,7 @@ fn malformed_redirect_rejected_before_descent() {
         );
         assert_eq!(dom.checked_shadow_host(r), Err(InvalidRedirect(r)));
     }
-    dom.topology_fixture(|world| {
-        world
-            .get::<&mut ShadowHost>(h)
-            .unwrap()
-            .set_fixture_shadow_root(r);
-    });
+    dom.set_shadow_redirect_fixture(h, r);
     // Reciprocal pointers and forged parent still agree; neither endpoint reaches R.
     dom.topology_fixture(|world| {
         let mut links = world.get::<&mut TreeRelation>(h).unwrap();
@@ -300,7 +290,7 @@ fn absent_and_present_stale_redirects() {
     let replacement = elem(&mut dom, "div");
     assert_eq!(replacement.id(), r.id());
     assert_ne!(replacement, r);
-    dom.topology_fixture(|world| world.insert_one(h, ShadowHost::fixture(r)).unwrap());
+    dom.set_shadow_redirect_fixture(h, r);
     assert_eq!(dom.world.get::<&ShadowHost>(h).unwrap().shadow_root(), r);
     assert_eq!(dom.composed_children(h), vec![light]);
     assert_eq!(
