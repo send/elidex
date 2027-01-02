@@ -112,7 +112,8 @@ struct Inputs {
 
 impl Inputs {
     /// Why this pass cannot be kept for the next, for measurement.
-    fn why_not_kept(before: Option<&Self>, dom: &EcsDom, document: Entity) -> String {
+    fn why_not_kept(before: Option<&Self>, dom: &EcsDom, screen: &Screen) -> String {
+        let document = screen.document;
         let root = dom.document_root() == Some(document);
         let differ = before.map_or_else(Vec::new, |before| before.differing(dom, document));
         let at_begin = before.is_some();
@@ -123,7 +124,7 @@ impl Inputs {
             dom.world()
                 .query::<(&ActiveAnimations, Option<&AnimStyle>)>()
                 .iter()
-                .filter(|(effects, style)| effects.next_pass_can_differ(*style))
+                .filter(|(effects, style)| effects.next_pass_can_differ(*style, &screen.registry))
                 .count(),
             dom.world()
                 .query::<&ActiveAnimations>()
@@ -394,7 +395,7 @@ impl Screen {
             sheets.len(),
             sheets
                 .iter()
-                .map(|sheet| sheet.rules().len())
+                .map(|sheet| sheet.parsed.rules().len())
                 .sum::<usize>(),
             dom.elements(),
             dom.world().query::<&elidex_ecs::NodeKind>().iter().count(),
@@ -465,7 +466,7 @@ impl Pass {
                 .as_ref()
                 .is_some_and(|inputs| inputs.matches(dom, screen.document, &screen.registry))
         {
-            let why = Inputs::why_not_kept(self.before.as_ref(), dom, screen.document);
+            let why = Inputs::why_not_kept(self.before.as_ref(), dom, &screen);
             elidex_plugin::tally::stage(&format!("not kept: {why}"));
         }
         let Some(inputs) = self.before else {
