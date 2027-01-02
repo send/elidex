@@ -127,8 +127,8 @@ fn layouts(depth: usize, align: &str, sizes: &str, inner: &str) -> usize {
 /// | Sizes | `flex-start` | `baseline` |
 /// |---|---|---|
 /// | all heights stated | 1 | 7 |
-/// | only the height of the inner box stated | 32 | 33 |
-/// | the same, and no widths of the containers | 243 | 244 |
+/// | only the height of the inner box stated | 32 | 7 |
+/// | the same, and no widths of the containers | 243 | 64 |
 #[test]
 fn number_of_layouts_in_nested_baseline_containers() {
     let stated = format!("{STATED};height:50px");
@@ -141,7 +141,7 @@ fn number_of_layouts_in_nested_baseline_containers() {
         });
         println!("COUNTS depth {depth}, inner {inner}: {counts:?}");
         if (depth, inner) == (6, stated.as_str()) {
-            assert_eq!(counts, [[1, 32, 243], [7, 33, 244]]);
+            assert_eq!(counts, [[1, 32, 243], [7, 7, 64]]);
         }
     }
 }

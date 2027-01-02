@@ -183,7 +183,12 @@ thread_local! {
 
 /// How often the innermost of `depth` nested items is laid out. All but the innermost are
 /// column containers; with `blocks` each of them has a block of a fixed width around it.
-fn innermost_layouts(depth: usize, item: &ComputedStyle, blocks: bool) -> usize {
+fn innermost_layouts(
+    depth: usize,
+    container: &ComputedStyle,
+    item: &ComputedStyle,
+    blocks: bool,
+) -> usize {
     fn dispatch(
         dom: &mut EcsDom,
         entity: Entity,
@@ -213,11 +218,12 @@ fn innermost_layouts(depth: usize, item: &ComputedStyle, blocks: bool) -> usize 
 
     let mut dom = EcsDom::new();
     let root = dom.create_element_ownerless_fixture("div", Attributes::default());
-    dom.world_mut().insert_one(root, column()).unwrap();
+    dom.world_mut().insert_one(root, container.clone()).unwrap();
     let mut parent = root;
     for level in 1..=depth {
         let mut style = ComputedStyle {
-            flex_direction: FlexDirection::Column,
+            flex_direction: container.flex_direction,
+            align_items: container.align_items,
             ..item.clone()
         };
         if blocks {
@@ -228,7 +234,7 @@ fn innermost_layouts(depth: usize, item: &ComputedStyle, blocks: bool) -> usize 
         }
         parent = add(&mut dom, parent, &style);
         if blocks && level < depth {
-            parent = add(&mut dom, parent, &column());
+            parent = add(&mut dom, parent, container);
         }
     }
     INNERMOST.set(Some(parent));
@@ -266,9 +272,34 @@ fn nested_columns_are_laid_out_this_often() {
         };
         for (between, want) in [(false, nested), (true, blocks)] {
             let got: Vec<_> = (1..=8)
-                .map(|depth| innermost_layouts(depth, &item, between))
+                .map(|depth| innermost_layouts(depth, &column(), &item, between))
                 .collect();
             assert_eq!(got, want, "{basis:?} {grow} {min:?} {between}");
         }
+    }
+}
+
+/// Each shared row needs just its measurements in a probe. Stretch still
+/// needs the first candidate at its final size to answer the baseline.
+#[test]
+fn nested_rows_count_measurements_and_baseline_sources() {
+    let fixed = FlexBasis::Length(50.);
+    for (basis, align_items, expected) in [
+        (&fixed, AlignItems::Baseline, [2, 3, 5, 9]),
+        (&FlexBasis::Content, AlignItems::Baseline, [3, 7, 31, 511]),
+        (&fixed, AlignItems::Stretch, [2, 4, 16, 256]),
+    ] {
+        let container = ComputedStyle {
+            align_items,
+            ..flex_container()
+        };
+        let item = ComputedStyle {
+            display: Display::Block,
+            min_width: Dimension::ZERO,
+            flex_basis: basis.clone(),
+            ..Default::default()
+        };
+        let got = [1, 2, 4, 8].map(|depth| innermost_layouts(depth, &container, &item, false));
+        assert_eq!(got, expected, "{basis:?} {align_items:?}");
     }
 }
