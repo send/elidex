@@ -677,7 +677,7 @@ fn columns_sized_by_their_items() {
     let mut differences = Differences::default();
     for (css, count) in [
         ("float:left", 2),
-        ("position:absolute", 4),
+        ("position:absolute", 3),
         ("display:inline-flex", 2),
     ] {
         let mut page = Page::new();

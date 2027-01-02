@@ -203,6 +203,12 @@ impl LinePacker {
                 if runs.is_empty() && boxes.is_empty() {
                     continue;
                 }
+                // The glyph column is in the middle of the line, whose size is known now.
+                for run in runs.iter_mut().filter(|_| fa.is_vertical) {
+                    if let InlineFlowRun::Text { baseline, .. } = run {
+                        *baseline = line_height / 2.0;
+                    }
+                }
                 let justify_word_spacing =
                     if let (true, Some(e)) = (Some(group_key) == fa.top_level_key, extra) {
                         // Top-level distributing group: line offset + `bake_justify`'s

@@ -522,7 +522,7 @@ fn native_form_request_submit(
     );
     // HTML §4.10.22.3 step 5.9 would return here if a submit listener disconnected the
     // form (#11-form-navigation).
-    if goes_on.transpose()? == Some(true) {
+    if goes_on == Some(true) {
         super::form_data::construct_entry_list(ctx, form_entity, submitter_entity)?;
     }
     Ok(JsValue::Undefined)
@@ -534,7 +534,7 @@ fn fire_submission_events(
     ctx: &mut NativeContext<'_>,
     form_entity: Entity,
     submitter_entity: Option<Entity>,
-) -> Result<bool, VmError> {
+) -> bool {
     // Step 5.4: even if listeners cancel every invalid
     // event, a negative result still aborts submission (§4.10.21.2).
     // See run_form_check_validity for the control set and dispatch order.
@@ -543,8 +543,8 @@ fn fire_submission_events(
         dom.has_attribute(form_entity, "novalidate")
             || submitter_entity.is_some_and(|e| dom.has_attribute(e, "formnovalidate"))
     };
-    if !skip_validation && !run_form_check_validity(ctx, form_entity)? {
-        return Ok(false);
+    if !skip_validation && !run_form_check_validity(ctx, form_entity) {
+        return false;
     }
 
     // Steps 5.5–5.6 expose null on the
@@ -552,9 +552,8 @@ fn fire_submission_events(
     let submitter_value = submitter_entity.map_or(JsValue::Null, |e| {
         JsValue::Object(ctx.vm.create_element_wrapper(e))
     });
-    let cancelled =
-        super::event_target_dispatch::dispatch_submit_event(ctx, form_entity, submitter_value)?;
-    Ok(!cancelled)
+    super::event_target_dispatch::dispatch_submit_event(ctx, form_entity, submitter_value)
+        .is_not_canceled()
 }
 
 /// `reset()` (HTML §4.10.3): [`elidex_form::form_reset_method`]. The records of the reset
@@ -582,7 +581,7 @@ fn native_form_reset(
 ///
 /// The result of each event is dropped. The list of the controls whose event was not
 /// canceled is only needed to report them to the user (`#11-validation-ui`).
-fn run_form_check_validity(ctx: &mut NativeContext<'_>, entity: Entity) -> Result<bool, VmError> {
+fn run_form_check_validity(ctx: &mut NativeContext<'_>, entity: Entity) -> bool {
     let failures = elidex_form::static_validation_failures(ctx.host().dom(), entity);
     let invalid_sid = ctx.vm.well_known.invalid_event;
     for &control in &failures {
@@ -592,9 +591,9 @@ fn run_form_check_validity(ctx: &mut NativeContext<'_>, entity: Entity) -> Resul
             invalid_sid,
             /*bubbles=*/ false,
             /*cancelable=*/ true,
-        )?;
+        );
     }
-    Ok(failures.is_empty())
+    failures.is_empty()
 }
 
 fn native_form_check_validity(
@@ -605,7 +604,7 @@ fn native_form_check_validity(
     let Some(entity) = require_form_receiver(ctx, this, "checkValidity")? else {
         return Ok(JsValue::Boolean(true));
     };
-    let valid = run_form_check_validity(ctx, entity)?;
+    let valid = run_form_check_validity(ctx, entity);
     Ok(JsValue::Boolean(valid))
 }
 
@@ -620,6 +619,6 @@ fn native_form_report_validity(
     let Some(entity) = require_form_receiver(ctx, this, "reportValidity")? else {
         return Ok(JsValue::Boolean(true));
     };
-    let valid = run_form_check_validity(ctx, entity)?;
+    let valid = run_form_check_validity(ctx, entity);
     Ok(JsValue::Boolean(valid))
 }

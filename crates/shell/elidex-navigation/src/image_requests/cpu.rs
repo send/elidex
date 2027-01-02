@@ -11,12 +11,11 @@ use std::sync::{Arc, LazyLock, Mutex};
 use crossbeam_channel::{Receiver, Sender};
 use elidex_ecs::ImageData;
 use elidex_net::broker::{NetworkRetirement, RetirementTable};
-use url::Url;
 
 use crate::image_decode::decode_image;
 
 pub(super) enum Input {
-    Local(Url),
+    Local(elidex_net::broker::LocalData),
     Body(bytes::Bytes),
     #[cfg(test)]
     Panic,
@@ -28,21 +27,21 @@ pub(super) enum Input {
 
 impl Input {
     fn decode(self) -> Option<ImageData> {
-        let bytes = match self {
-            Self::Local(url) => elidex_net::data_url::parse_data_url(&url).ok()?.body,
-            Self::Body(body) => body,
+        let pixels = |body: bytes::Bytes| decode_image(&mut Vec::from(body)).ok();
+        match self {
+            Self::Local(data) => data.decode(|parsed| pixels(parsed.body)).ok().flatten(),
+            Self::Body(body) => pixels(body),
             #[cfg(test)]
-            Self::Pixels(image) => return Some(image),
+            Self::Pixels(image) => Some(image),
             #[cfg(test)]
             Self::Block(release) => {
                 // Test owners close the channel even on panic.
                 let _ = release.recv();
-                return None;
+                None
             }
             #[cfg(test)]
             Self::Panic => panic!("injected failure"),
-        };
-        decode_image(&mut Vec::from(bytes)).ok()
+        }
     }
 }
 

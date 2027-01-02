@@ -1308,8 +1308,6 @@ impl VmInner {
             idb_transaction_states: &self.idb_transaction_states,
             #[cfg(feature = "engine")]
             idb_request_states: &self.idb_request_states,
-            #[cfg(feature = "engine")]
-            dispatched_events: &self.dispatched_events,
         };
 
         self.gc_work_list.clear();
@@ -1333,8 +1331,7 @@ impl VmInner {
         // back — so a GC mid-listener would otherwise sweep a promise still
         // owed to the loop.  A no-op (empty maps) outside that window.  The
         // event objects themselves are `ObjectKind::Event`, rooted via the
-        // operand stack + `dispatched_events`; only their side-store promises
-        // need this explicit root.
+        // value stack; only their side-store promises need this explicit root.
         #[cfg(feature = "engine")]
         {
             let marks = &mut self.gc_object_marks;

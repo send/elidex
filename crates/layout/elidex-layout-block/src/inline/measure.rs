@@ -4,7 +4,7 @@ use elidex_ecs::Entity;
 use elidex_plugin::WhiteSpace;
 use elidex_text::{
     measure_on_axis, trim_mandatory_break, BreakOpportunity, FontDatabase, ShapeAxis,
-    TextMeasureParams,
+    TextMeasureParams, TextMetrics,
 };
 
 use super::{indent::Indents, IndentLine, InlineItem};
@@ -140,7 +140,8 @@ pub(crate) fn inline_content_sizes(
                         let kept = shown.trim_end_matches(super::is_collapsible_space);
                         // Nothing follows on a piece that ends here: the rest has no use.
                         let used = if soft && !pre { kept } else { shown };
-                        let (full, trimmed) = measure_segment_widths(font_db, &params, used, axis);
+                        let ((full, trimmed), _) =
+                            measure_segment_widths(font_db, &params, used, axis);
                         let at_end = if pre {
                             Some(full)
                         } else {
@@ -226,7 +227,7 @@ pub(crate) enum Wanted {
 
 /// Measure a segment's full and trimmed widths.
 ///
-/// Returns `(full_width, trimmed_width)` where `trimmed_width` excludes trailing
+/// Returns `((full_width, trimmed_width), metrics)` where `trimmed_width` excludes trailing
 /// *collapsible* white space per CSS Text Level 3 §4.1.2 (trailing spaces/tabs
 /// "hang" and don't trigger line overflow). Only collapsible white space
 /// (ASCII space/tab, via [`super::is_collapsible_space`]) hangs — non-collapsible
@@ -237,10 +238,11 @@ pub(super) fn measure_segment_widths(
     params: &TextMeasureParams<'_>,
     segment: &str,
     axis: ShapeAxis,
-) -> (f32, f32) {
+) -> ((f32, f32), Option<TextMetrics>) {
     #[cfg(test)]
     PACK_BYTES.with(|n| n.set(n.get() + segment.len()));
-    let seg_width = measure_on_axis(font_db, params, segment, axis).map_or(0.0, |m| m.width);
+    let measured = measure_on_axis(font_db, params, segment, axis);
+    let seg_width = measured.map_or(0.0, |m| m.width);
     let trimmed = segment.trim_end_matches(super::is_collapsible_space);
     let trimmed_width = if trimmed.len() == segment.len() {
         seg_width
@@ -251,7 +253,7 @@ pub(super) fn measure_segment_widths(
         PACK_BYTES.with(|n| n.set(n.get() + trimmed.len()));
         measure_on_axis(font_db, params, trimmed, axis).map_or(0.0, |m| m.width)
     };
-    (seg_width, trimmed_width)
+    ((seg_width, trimmed_width), measured)
 }
 
 #[cfg(test)]

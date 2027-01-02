@@ -33,6 +33,8 @@ mod dispatch_objects;
 mod dynamic_import;
 mod error;
 #[cfg(feature = "engine")]
+pub(crate) mod event_dispatch_scope;
+#[cfg(feature = "engine")]
 mod event_state;
 mod exotic_define;
 pub mod frame;
@@ -1465,17 +1467,6 @@ pub(crate) struct VmInner {
     /// or completion of the internal abort dispatch.
     #[cfg(feature = "engine")]
     pub(crate) pending_timeout_signals: HashMap<u32, ObjectId>,
-    /// In-flight dispatch flag side table — WHATWG DOM §2.7 dispatchEvent() step 1
-    /// rejects re-entrant `dispatchEvent()` on an event that is
-    /// already propagating.  Kept out-of-band so `ObjectKind::Event`
-    /// stays payload-free.  Membership is cleared at dispatch
-    /// completion (happy path or throw), so a later sequential
-    /// re-dispatch of the same instance succeeds.
-    ///
-    /// GC contract: sweep prunes entries whose key was collected,
-    /// matching [`Self::abort_signal_states`].
-    #[cfg(feature = "engine")]
-    pub(crate) dispatched_events: HashSet<ObjectId>,
     /// Listener home for non-Node `EventTarget`s (WHATWG DOM §2.7) —
     /// `AbortSignal` / `IDBRequest` / `IDBTransaction` / `IDBDatabase`,
     /// keyed by the target's own `ObjectId`.  The polymorphic sibling of

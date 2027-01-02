@@ -114,7 +114,7 @@ pub(in crate::inline) fn joined_widths(
                 let families = run.family_refs();
                 let params = run.measure_params(&families);
                 (
-                    measure_segment_widths(font_db, &params, trim_mandatory_break(text), axis),
+                    measure_segment_widths(font_db, &params, trim_mandatory_break(text), axis).0,
                     if super::super::collapses_away(text, run.white_space)
                         && joined[index].and_then(|j| j.width).is_none()
                     {
@@ -162,8 +162,8 @@ pub(in crate::inline) fn joined_widths(
 /// [`InlineFlowRun::AtomicBox`]: elidex_ecs::InlineFlowRun
 #[derive(Clone, Copy)]
 pub(super) enum FlowMember<'a> {
-    /// A text segment that contributes its `&str` to a text run.
-    Text(&'a str),
+    /// A text segment that contributes its `&str` to a text run, with the ascent of its font.
+    Text(&'a str, f32),
     /// A static atomic inline-level box (no text; carries its own box geometry).
     Atomic,
     /// A `position:relative`/`sticky` atomic inline-level box: in-flow (advances the

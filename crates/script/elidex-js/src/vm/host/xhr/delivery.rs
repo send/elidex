@@ -449,9 +449,9 @@ fn fire(vm: &mut VmInner, id: ObjectId, event: Event, p: Progress) -> Result<(),
     let sid = vm.strings.intern(name);
     let mut ctx = NativeContext::new_call(vm);
     if event == Event::ReadyStateChange {
-        dispatch_vm_simple_event(&mut ctx, id, sid, false, false)?;
+        let _ = dispatch_vm_simple_event(&mut ctx, id, sid, false, false)?;
     } else {
-        fire_vm_progress_event(
+        let _ = fire_vm_progress_event(
             &mut ctx,
             id,
             sid,

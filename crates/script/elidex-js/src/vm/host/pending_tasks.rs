@@ -16,7 +16,7 @@
 //! object (isTrusted getter + `data` / `origin` / `lastEventId` /
 //! `source` / `ports` slots) and routes it through
 //! [`super::event_target_dispatch::dispatch_script_event`].  That helper
-//! freezes only the path via the session crate's `build_propagation_path`.
+//! freezes only the path via the session crate's `dispatch_node_event`.
 //! Each invocation reads its listeners in registration order. Dispatch
 //! preserves shared Event identity across
 //! handlers (WHATWG DOM §2.9 "same Event object"),
@@ -541,7 +541,7 @@ impl VmInner {
                 super::history_events::dispatch_hashchange_task(self, old_url_sid, new_url_sid);
             }
             PendingTask::RejectionHandled { promise } => {
-                self.fire_rejection_event(promise, false);
+                let _ = self.fire_rejection_event(promise, false);
             }
             PendingTask::NotifyRejectedPromises { promises } => {
                 super::super::natives_promise::report_rejected_promises(self, &promises);
@@ -636,17 +636,8 @@ fn dispatch_post_message(
         },
     );
 
-    // Bracket `dispatched_events` membership around the dispatch.
-    // `dispatch_script_event`'s doc contract requires the event to
-    // already be present; the outer `native_event_target_dispatch_event`
-    // does the same insert/remove dance.
-    g.dispatched_events.insert(event_id);
     let mut ctx = NativeContext::new_call(&mut g);
-    let dispatch_result = dispatch_script_event(&mut ctx, event_id, target_entity);
-    g.dispatched_events.remove(&event_id);
-    // Delivery runs in the task queued by HTML §9.3.3 step 8. This helper
-    // discards VM dispatch errors after removing the temporary GC root.
-    let _ = dispatch_result;
+    let _ = dispatch_script_event(&mut ctx, event_id, target_entity);
 }
 
 // ---------------------------------------------------------------------------

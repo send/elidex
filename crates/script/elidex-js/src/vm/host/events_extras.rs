@@ -7,8 +7,10 @@ use super::super::value::{
     VmError,
 };
 use super::super::{NativeFn, VmInner};
+use super::event_target_dispatch::dispatch_script_event;
 use super::events::{install_ctor, parse_event_init, type_arg, EventInit};
 use crate::vm::event_state::EventData;
+use elidex_script_session::event_dispatch::DispatchOutcome;
 
 // ---------------------------------------------------------------------------
 // Shared helpers
@@ -125,9 +127,9 @@ impl VmInner {
         &mut self,
         promise: ObjectId,
         unhandled: bool,
-    ) -> bool {
+    ) -> DispatchOutcome {
         let Some(host) = self.host_data.as_deref().filter(|host| host.is_bound()) else {
-            return false;
+            return DispatchOutcome::NotCanceled;
         };
         let Some(target) =
             host.window_entity()
@@ -138,10 +140,10 @@ impl VmInner {
                     _ => None,
                 })
         else {
-            return false;
+            return DispatchOutcome::NotCanceled;
         };
         let ObjectKind::Promise(state) = &self.get_object(promise).kind else {
-            return false;
+            return DispatchOutcome::NotCanceled;
         };
         let reason = state.result;
         let ty = if unhandled {
@@ -164,10 +166,10 @@ impl VmInner {
                 reason,
             },
         );
-        self.dispatch_global_event(target, event)
+        dispatch_script_event(&mut NativeContext::new_call(self), event, target)
     }
 
-    /// Dispatch a trusted event at the global and return whether it was canceled.
+    /// Dispatch a trusted event at the global.
     pub(super) fn fire_global_event(
         &mut self,
         target: elidex_ecs::Entity,
@@ -175,20 +177,9 @@ impl VmInner {
         init: EventInit,
         interface: crate::vm::event_state::EventInterface,
         payload: crate::vm::event_state::EventData,
-    ) -> bool {
+    ) -> DispatchOutcome {
         let event_id = self.ua_event(type_sid, init, interface, payload);
-        self.dispatch_global_event(target, event_id)
-    }
-
-    fn dispatch_global_event(&mut self, target: elidex_ecs::Entity, event_id: ObjectId) -> bool {
-        self.dispatched_events.insert(event_id);
-        let mut ctx = NativeContext::new_call(self);
-        let canceled = matches!(
-            super::event_target_dispatch::dispatch_script_event(&mut ctx, event_id, target),
-            Ok(false)
-        );
-        self.dispatched_events.remove(&event_id);
-        canceled
+        dispatch_script_event(&mut NativeContext::new_call(self), event_id, target)
     }
 }
 

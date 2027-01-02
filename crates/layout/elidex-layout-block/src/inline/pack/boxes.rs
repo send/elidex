@@ -42,7 +42,7 @@ impl EntityBounds {
 
     /// CSS 2 §10.6.1: size the content area from the box owner's font.
     /// Horizontal glyphs start at line top + ascent, vertical glyphs use
-    /// the column center (render's emit_text_segment and emit_vertical_text_segment).
+    /// the column center (the baseline that the packer records for a run).
     fn fit_content(&mut self, style: &ComputedStyle, db: &FontDatabase, vertical: bool) {
         let size = if vertical {
             style.font_size

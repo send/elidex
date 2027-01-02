@@ -482,10 +482,34 @@ pub fn layout_flex(
     // Stretch items using effective line sizes (includes align-content stretch extra).
     algo::stretch_items(&mut items, &lines.line_ranges, &lines.line_cross_sizes);
     let placements = algo::item_placements(&items, lines, &ctx);
-    let outcomes = algo::place_items(dom, &items, &placements, &ctx, &env);
-    if !collapsed.is_empty() {
-        rounds::place_collapsed(dom, &mut collapsed, &round, &ctx, &env);
-    }
+    // A probe owes the container's baseline, but no descendant positions.
+    // Collapsed items supply struts only and cannot be baseline sources.
+    let skip_placement = env.probe.is_probe();
+    #[cfg(test)]
+    let skip_placement = skip_placement && !tests::probe::PLACE_ALL.get();
+    let mut first_baseline = if skip_placement {
+        baseline::container_baseline(&items, &placements, lines, &ctx, |i, top| {
+            debug_assert!(items[i].asked_main.is_none());
+            let outcome = algo::layout_at_position(
+                dom,
+                &items[i],
+                &placements[i],
+                &ctx,
+                &env,
+                #[cfg(test)]
+                tests::probe::Purpose::Source,
+            );
+            baseline::answered_baseline(top, &outcome)
+        })
+    } else {
+        let outcomes = algo::place_items(dom, &items, &placements, &ctx, &env);
+        if !collapsed.is_empty() {
+            rounds::place_collapsed(dom, &mut collapsed, &round, &ctx, &env);
+        }
+        baseline::container_baseline(&items, &placements, lines, &ctx, |i, top| {
+            baseline::answered_baseline(top, &outcomes[i])
+        })
+    };
 
     // --- Fragmentation (CSS Flexbox L1 §12) ---
     // If inside a fragmentainer, check whether flex lines overflow the available
@@ -522,8 +546,6 @@ pub fn layout_flex(
         content_height
     };
 
-    let mut first_baseline =
-        baseline::container_baseline(&items, &placements, &outcomes, lines, &ctx);
     if style.overflow_x.is_scroll_container() || style.overflow_y.is_scroll_container() {
         // CSS Align 3 §9.1: that of a scroll container is not outside its border edges.
         first_baseline = first_baseline.map(|baseline| {

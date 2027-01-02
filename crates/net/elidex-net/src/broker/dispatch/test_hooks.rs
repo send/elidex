@@ -68,3 +68,42 @@ impl NetworkHandle {
         })
     }
 }
+
+impl NetworkHandle {
+    /// Hold the tree metadata limit without allocating payloads.
+    #[must_use]
+    pub fn test_hold_tree_metadata(&self) -> impl Sized {
+        static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let serial = SERIAL
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let work = self.scope.registry().client_work(self.client_id).unwrap();
+        let held = [(); 3].map(|()| {
+            let child = self.create_sibling_handle();
+            let tree = child
+                .scope
+                .registry()
+                .client_work(child.client_id)
+                .unwrap()
+                .tree;
+            assert_eq!(tree, work.tree);
+            let charge = crate::runtime::budget::PROCESS.fill_metadata(child.client_id, tree);
+            (charge, child)
+        });
+        (held, serial)
+    }
+
+    /// Current request count, body and metadata bytes.
+    #[must_use]
+    pub fn test_request_usage(&self) -> (usize, u64, u64) {
+        crate::runtime::budget::PROCESS.client_usage(self.client_id)
+    }
+}
+
+impl NetworkHandle {
+    /// Whether the renderer still holds any pending fetch rows.
+    #[must_use]
+    pub fn test_has_fetch_rows(&self) -> bool {
+        !self.pending.is_empty()
+    }
+}

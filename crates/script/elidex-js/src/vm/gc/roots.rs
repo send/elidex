@@ -248,34 +248,6 @@ pub(super) struct GcRoots<'a> {
     #[cfg(feature = "engine")]
     pub(super) idb_request_states:
         &'a HashMap<ObjectId, super::super::host::indexeddb::IdbRequestState>,
-    /// `dispatched_events` — Event `ObjectId`s whose dispatch is
-    /// currently in flight.  Rooting these keeps freshly-allocated
-    /// synthetic events (e.g. `dispatch_simple_event` for `reset` /
-    /// `invalid`) reachable across any GC triggered by transitive
-    /// allocations inside `dispatch_script_event` (composedPath
-    /// wrapper alloc, listener-fired user-code wrappers, etc.) —
-    /// `dispatch_script_event` cannot push the event onto the JS
-    /// stack until after it has set up the dispatch plan, leaving
-    /// a window where a sweep-prune-only design would collect the
-    /// event mid-setup.
-    ///
-    /// **Panic-leak caveat** — earlier comments (R22/R24) framed the
-    /// `gc/prune.rs` sweep tail (`dispatched_events.retain(|id|
-    /// bit_get(marks, id.0))`) as defensive cleanup if a Rust panic
-    /// skipped the matching `.remove`.  That's not actually
-    /// achievable now: rooting the entry here means the underlying
-    /// `Event` object IS marked, so its mark bit IS set, so the
-    /// `retain` call keeps the leaked id forever.  In practice the
-    /// leak is unreachable on the listener-exception path. The walker records
-    /// whether a listener threw, discards the exception, and continues without
-    /// unwinding. DOM §2.9 inner invoke step 2.13.1 also requires reporting the
-    /// exception to the callback's associated global (#11-html-report-an-exception). A real
-    /// panic-safe shape would need either `unsafe` (`*mut VmInner`
-    /// in a Drop guard) or a `RefCell<HashSet>` refactor; both are
-    /// out of scope for this PR (`-D unsafe-code` workspace + the
-    /// dispatch borrow-graph make in-place RAII non-trivial).
-    #[cfg(feature = "engine")]
-    pub(super) dispatched_events: &'a std::collections::HashSet<ObjectId>,
     // The DOM §3.2 dependent-signal sets (`AbortSignalState::links`) are
     // weak by spec — no GC roots live there.  The sweep tail prunes dead
     // `ObjectId`s from them (see `mark_roots` step (k) for the rationale).
@@ -629,16 +601,6 @@ pub(super) fn mark_roots(
             #[cfg(feature = "compat-webapi")]
             FetchDestination::Xhr(_) => {}
         }
-    }
-
-    // (j.4) In-flight dispatched events.  Any allocation triggered
-    // mid-dispatch (`composedPath` Array, target wrappers,
-    // listener-fired user code) could otherwise collect the event
-    // before its own slots are read by `dispatch_script_event`'s
-    // setup phase.
-    #[cfg(feature = "engine")]
-    for &event_id in roots.dispatched_events {
-        mark_object(event_id, obj_marks, work);
     }
 
     // (k) DOM §3.2: both sets are weak. Only a live source can retain

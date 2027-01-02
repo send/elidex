@@ -41,6 +41,7 @@ fn shift_block_children_moves_inner_inline_flow() {
                     entity: block,
                     text: "x".to_string(),
                     inline_start: 0.0,
+                    baseline: 0.0,
                 }],
             }],
         ),

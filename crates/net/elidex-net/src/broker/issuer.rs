@@ -115,7 +115,7 @@ impl Drop for NetworkRoot {
 
 #[derive(Debug)]
 struct Branch {
-    offline: bool,
+    local: Option<super::LocalOwner>,
     registry: ClientRegistry,
     id: u64,
     // A dedicated broker may outlive its first document.
@@ -147,7 +147,7 @@ impl NetworkHandle {
 impl Scope {
     pub(super) fn unavailable(offline: bool) -> Self {
         Self(Arc::new(Branch {
-            offline,
+            local: offline.then(super::LocalOwner::new),
             registry: ClientRegistry::default(),
             id: 0,
             parent: None,
@@ -157,7 +157,7 @@ impl Scope {
     pub(super) fn new(registry: ClientRegistry) -> Self {
         let id = registry.root().unwrap_or(0);
         Self(Arc::new(Branch {
-            offline: false,
+            local: None,
             registry,
             id,
             parent: None,
@@ -174,7 +174,11 @@ impl Scope {
     }
 
     pub(super) fn offline(&self) -> bool {
-        self.0.offline
+        self.0.local.is_some()
+    }
+
+    pub(super) fn local_owner(&self) -> Option<&super::LocalOwner> {
+        self.0.local.as_ref()
     }
 
     pub(super) fn live(&self) -> bool {
@@ -215,7 +219,7 @@ impl Scope {
             return Self::unavailable(false);
         };
         Self(Arc::new(Branch {
-            offline: false,
+            local: None,
             registry: self.0.registry.clone(),
             id,
             parent: Some(self.clone()),
@@ -247,7 +251,7 @@ impl Scope {
             return rejected(RegistrationError::Disconnected);
         };
         let child = Self(Arc::new(Branch {
-            offline: false,
+            local: None,
             registry: self.0.registry.clone(),
             id,
             parent: Some(self.clone()),

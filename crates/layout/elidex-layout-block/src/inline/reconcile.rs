@@ -119,7 +119,7 @@ use super::{
 ///   **horizontal** path only — not the line box's own placement, which is
 ///   leading-derived because `seg_line_advance` is `line_height` there. Two
 ///   other crates record it: `elidex_ecs::InlineFlowLine`'s `block_size` field
-///   doc (horizontal render places each baseline at `block_start + ascent`, and
+///   doc (horizontal layout places each baseline at `block_start + ascent`, and
 ///   contrasts vertical, which **does** consume the line box) and
 ///   `elidex-render`'s `builder/inline.rs` for its horizontal
 ///   `emit_text_segment`. Vertical distributes no leading either, but for a

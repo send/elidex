@@ -246,7 +246,7 @@ fn termination_during_script_fetch_precedes_first_evaluation() {
                 String::new(),
                 true,
                 CredentialsMode::SameOrigin,
-                Some(network),
+                Some(crate::vm::worker_thread::WorkerClient::Network(network)),
                 EngineMode::BrowserCompat,
                 &ch,
                 closing,

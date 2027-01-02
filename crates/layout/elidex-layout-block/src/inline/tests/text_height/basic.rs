@@ -314,7 +314,7 @@ fn trailing_nbsp_does_not_hang_for_overflow() {
         letter_spacing: 0.0,
         word_spacing: 0.0,
     };
-    let (full_space, trimmed_space) = super::super::measure::measure_segment_widths(
+    let ((full_space, trimmed_space), _) = super::super::measure::measure_segment_widths(
         &font_db,
         &params,
         "a ",
@@ -324,7 +324,7 @@ fn trailing_nbsp_does_not_hang_for_overflow() {
         trimmed_space < full_space,
         "trailing ASCII space should hang (trimmed {trimmed_space} < full {full_space})",
     );
-    let (full_nbsp, trimmed_nbsp) = super::super::measure::measure_segment_widths(
+    let ((full_nbsp, trimmed_nbsp), _) = super::super::measure::measure_segment_widths(
         &font_db,
         &params,
         "a\u{00A0}",
