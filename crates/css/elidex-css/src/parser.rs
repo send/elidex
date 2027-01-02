@@ -347,9 +347,10 @@ impl<'i> AtRuleParser<'i> for RuleListParser<'_> {
                 let rule_id = Stylesheet::allocate_rule_id(self.next_rule_id);
                 let id = self.sheet.tree.create(parent, condition, header, rule_id);
                 self.stack.push(id);
+                let css = self.css;
                 for item in StyleSheetParser::new(input, &mut *self) {
                     if let Err((_, source)) = item {
-                        crate::dropped::rule(source, self.css);
+                        crate::dropped::rule(source, css);
                     }
                 }
                 self.stack.pop();
