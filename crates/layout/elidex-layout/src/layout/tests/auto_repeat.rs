@@ -147,13 +147,12 @@ fn the_shrunk_width_is_not_a_stated_size() {
             &[[0., 130.], [30., 100.]],
         ),
         // Two columns count 110 with their maximum. The minimum makes the grid 100 wide, and
-        // two columns of 50 do not fit that. By §12.6 each column would be 45 wide
-        // (#11-grid-maximize-tracks-takes-the-growth-limit).
+        // §12.6 gives each column (100 - 10) / 2 = 45.
         (
             "a minimum above the width of the container",
             "width:70px{*display:inline-grid;column-gap:10px;min-width:100px;\
              grid-template-columns:repeat(auto-fill,minmax(20px,50px)){*grid-column:-2}}",
-            &[[0., 100.], [60., 50.]],
+            &[[0., 100.], [55., 45.]],
         ),
     ]);
 }

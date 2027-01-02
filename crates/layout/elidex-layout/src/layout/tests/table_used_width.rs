@@ -405,18 +405,28 @@ fn a_fixed_table_with_a_percentage_width() {
         "display:inline-grid;grid-template-columns:max-content",
         "display:inline-grid;justify-items:start",
     ];
-    let shrinks = shrinks.map(|css| (css.to_owned(), 100., [50., 50.], 110., [40., 70.]));
+    let shrinks = shrinks.map(|css| (css.to_owned(), None, 100., [50., 50.], 110., [40., 70.]));
     let wide = ["block", "flex", "grid"].map(|display| {
         let css = format!("display:{display};width:300px");
-        (css, 300., [150., 150.], 300., [40., 260.])
+        (css, Some(300.), 300., [150., 150.], 300., [40., 260.])
     });
-    let narrow = ["block", "flex", "grid"].map(|display| {
+    let narrow = ["block", "flex"].map(|display| {
         let css = format!("display:{display};width:90px");
-        (css, 90., [45., 45.], 90., [40., 50.])
+        (css, Some(90.), 90., [45., 45.], 90., [40., 50.])
     });
+    // CSS Grid 2 §§6.6, 12.5: the auto track needs 30 + 70 even inside 90.
+    // Fixed layout then shares 100 equally or leaves 100 - 40 for the second cell.
+    let grid = (
+        "display:grid;width:90px".to_owned(),
+        Some(90.),
+        100.,
+        [50., 50.],
+        100.,
+        [40., 60.],
+    );
     let mut wrong = String::new();
-    for (holder_css, width, columns, stated_width, stated_columns) in
-        shrinks.into_iter().chain(wide).chain(narrow)
+    for (holder_css, parent, width, columns, stated_width, stated_columns) in
+        shrinks.into_iter().chain(wide).chain(narrow).chain([grid])
     {
         for (row, width, columns) in [
             (content, width, columns),
@@ -431,7 +441,7 @@ fn a_fixed_table_with_a_percentage_width() {
                 page.layout();
                 let got = [holder, table, rows[0][0], rows[0][1]]
                     .map(|node| get_layout(&page.dom, node).border_box().size.width);
-                let want = [width, width, columns[0], columns[1]];
+                let want = [parent.unwrap_or(width), width, columns[0], columns[1]];
                 if !got.iter().zip(want).all(|(&got, want)| near(got, want)) {
                     write!(
                         wrong,

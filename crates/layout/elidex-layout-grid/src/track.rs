@@ -5,6 +5,8 @@
 //! Implements the track sizing algorithm of CSS Grid 2 §12.3 with multi-span item support;
 //! the steps that hand out free space are in `expand`.
 
+mod columns;
+
 use crate::expand::{
     expand_flexible_tracks, fit_flexible_tracks, grow_bases, maximize_tracks, stretch_auto_tracks,
 };
@@ -111,9 +113,9 @@ pub(crate) struct TrackContribution {
     pub(crate) start: usize,
     /// Number of tracks spanned.
     pub(crate) span: usize,
-    /// Min-content contribution (narrow-probe layout).
+    /// Outer min-content contribution.
     pub(crate) min_content: f32,
-    /// Max-content contribution (full-width layout).
+    /// Outer max-content contribution.
     pub(crate) max_content: f32,
     /// The minimum contribution (CSS Grid 2 §12.5 step 2) where the caller knows it. `None`: the
     /// min-content contribution stands in for it, and for the limited min-content contribution
@@ -133,6 +135,16 @@ impl TrackContribution {
 // Track resolution
 // ---------------------------------------------------------------------------
 
+/// CSS Grid 2 §12.2. A min-content constraint has zero free space, but
+/// unlike a grid laid out at zero width it supplies no percentage basis.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Constraint {
+    Rows,
+    Columns,
+    MinContent,
+    MaxContent,
+}
+
 /// What the track sizing algorithm reads, for the columns or the rows of a grid.
 pub(crate) struct TrackInput<'a> {
     pub(crate) definitions: &'a [TrackSize],
@@ -144,10 +156,7 @@ pub(crate) struct TrackInput<'a> {
     /// The available grid space (CSS Grid 2 §12.2); `None` where it is indefinite.
     pub(crate) available: Option<f32>,
     pub(crate) gap: f32,
-    /// Whether tracks that are not flexible grow in a definite `available` as CSS Grid 2 §12.6
-    /// says. `false`, for the columns: each has its growth limit as its size
-    /// (#11-grid-maximize-tracks-takes-the-growth-limit).
-    pub(crate) equal_shares: bool,
+    pub(crate) constraint: Constraint,
     /// Whether the content distribution of the axis is `normal` or `stretch`: `auto` tracks then
     /// take the space that is left of a definite `available` (CSS Grid 2 §12.8).
     pub(crate) stretch: bool,
@@ -162,7 +171,7 @@ pub(crate) fn resolve_tracks(input: &TrackInput<'_>) -> Vec<ResolvedTrack> {
         collapsed,
         available,
         gap,
-        equal_shares,
+        constraint,
         stretch,
     } = input;
     debug_assert_eq!(definitions.len(), collapsed.len());
@@ -190,31 +199,38 @@ pub(crate) fn resolve_tracks(input: &TrackInput<'_>) -> Vec<ResolvedTrack> {
     // §12.5 steps 2 and 3. In a definite space an item that crosses a flexible track without a
     // known minimum contribution is counted here, for the other tracks that it crosses
     // (#11-grid-track-ignores-minimum-contribution).
-    let (crossing, others): (Vec<_>, Vec<_>) = contributions.iter().partition(|item| {
-        (available.is_none() || item.minimum.is_some())
+    let (crossing, mut others): (Vec<_>, Vec<_>) = contributions.iter().partition(|item| {
+        (constraint != Constraint::Rows || available.is_none() || item.minimum.is_some())
             && item.spanned(&tracks).iter().any(ResolvedTrack::is_flexible)
     });
-    resolve_intrinsic_sizes(&mut tracks, &others, available.is_some());
-
-    // The growth limit of a fit-content() track is at most its argument.
-    for (track, def) in tracks.iter_mut().zip(definitions) {
-        if let TrackSize::FitContent(cap) = def {
-            if let Some(limit) = cap.used_value(input.available) {
-                track.limit = track.limit.min(limit).max(track.base);
+    if constraint == Constraint::Rows {
+        resolve_intrinsic_sizes(&mut tracks, &others, available.is_some());
+        for (track, def) in tracks.iter_mut().zip(definitions) {
+            if let TrackSize::FitContent(cap) = def {
+                if let Some(limit) = cap.used_value(input.available) {
+                    track.limit = track.limit.min(limit).max(track.base);
+                }
             }
         }
-    }
-
-    if equal_shares {
         complete_spanned_bases(&mut tracks, &others);
+    } else {
+        columns::resolve(&mut tracks, &mut others, constraint, gap);
     }
 
     // §12.5 step 4. Step 5 is not done for the flexible tracks: nothing reads their growth limits
     // after this.
-    fit_flexible_tracks(&mut tracks, &crossing, gap, available.is_some());
+    fit_flexible_tracks(&mut tracks, &crossing, gap, constraint, available);
+
+    // CSS Grid 2 §12.6–7. No free space and a zero flex fraction.
+    if constraint == Constraint::MinContent {
+        for track in &mut tracks {
+            track.size = track.base;
+        }
+        return tracks;
+    }
 
     // §12.6. In an indefinite space the free space is infinite.
-    let shared_space = available.filter(|_| equal_shares);
+    let shared_space = available;
     if let Some(space) = shared_space {
         maximize_tracks(&mut tracks, space, gap);
     }
@@ -227,7 +243,7 @@ pub(crate) fn resolve_tracks(input: &TrackInput<'_>) -> Vec<ResolvedTrack> {
         .max(0.0);
     }
 
-    expand_flexible_tracks(&mut tracks, &crossing, available, gap);
+    expand_flexible_tracks(&mut tracks, &crossing, available, gap, constraint);
 
     if let (true, Some(space)) = (stretch, available) {
         stretch_auto_tracks(&mut tracks, space, gap);
@@ -656,7 +672,7 @@ mod tests {
             collapsed: &vec![false; definitions.len()],
             available: Some(available),
             gap: 0.0,
-            equal_shares: false,
+            constraint: Constraint::Columns,
             stretch,
         })
     }
@@ -809,10 +825,9 @@ mod tests {
         let defs = vec![TrackSize::Auto, TrackSize::Auto];
         let contribs = vec![contrib(0, 1, 300.0, 400.0), contrib(1, 1, 300.0, 400.0)];
         let tracks = sized(&defs, 500.0, &contribs, false);
-        // Both tracks want 400, available is 500. Maximize grows to limit (400 each).
-        // effective size = max(400, 400) = 400 each. Total = 800 > 500 but that's OK.
-        assert_eq!(tracks[0].size, 400.0);
-        assert_eq!(tracks[1].size, 400.0);
+        // CSS Grid 2 §12.6. The bases already overflow, so neither grows.
+        assert_eq!(tracks[0].size, 300.0);
+        assert_eq!(tracks[1].size, 300.0);
     }
 
     #[test]

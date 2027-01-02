@@ -66,7 +66,7 @@ fn ib(dom: &mut EcsDom, parent: Entity, w: f32) -> Entity {
     )
 }
 
-fn env(fonts: &FontDatabase) -> elidex_layout_block::LayoutEnv<'_> {
+pub(super) fn env(fonts: &FontDatabase) -> elidex_layout_block::LayoutEnv<'_> {
     elidex_layout_block::LayoutEnv {
         font_db: fonts,
         dispatch: DISPATCH,
@@ -899,5 +899,52 @@ fn direct_text_projected_slot_pair_separates_items_before_filtering() {
             let large = compute_intrinsic_sizes(&mut dom, host, &env(&fonts));
             assert!((large.max_content - small.max_content - 10. * gaps).abs() < 0.01);
         }
+    }
+}
+
+/// CSS Grid 2 §9: only the 40px descendant contributes on the inherited axis.
+/// Query both ancestors by entity, including after the subgrid has been placed.
+#[test]
+fn inherited_column_ignores_the_items_width_and_limits_on_each_measurement() {
+    use elidex_plugin::{GridTrackList, JustifyContent};
+    let fonts = FontDatabase::new();
+    for (width, min, max) in [(90., 70., 110.), (15., 10., 20.)] {
+        let mut dom = EcsDom::new();
+        let container = || {
+            with(Display::Grid, |s| {
+                s.justify_content = JustifyContent::FlexStart;
+            })
+        };
+        let outer = el(&mut dom, None, "div", container());
+        let parent = el(&mut dom, Some(outer), "div", container());
+        let mut stated = container();
+        stated.grid_template_columns = GridTrackList::Subgrid { line_names: vec![] };
+        stated.width = px(width);
+        stated.min_width = px(min);
+        stated.max_width = px(max);
+        let item = el(&mut dom, Some(parent), "div", stated.clone());
+        el(
+            &mut dom,
+            Some(item),
+            "div",
+            with(Display::Block, |s| {
+                s.width = px(40.);
+                s.height = px(10.);
+            }),
+        );
+        let measure = |dom: &mut EcsDom| {
+            for ancestor in [parent, outer] {
+                let sizes = compute_intrinsic_sizes(dom, ancestor, &env(&fonts));
+                assert_eq!((sizes.min_content, sizes.max_content), (40., 40.));
+            }
+        };
+        measure(&mut dom);
+        layout_tree(&mut dom, Size::new(300., 200.), &fonts);
+        assert_eq!(
+            (border_width(&dom, parent), border_width(&dom, item)),
+            (40., 40.)
+        );
+        measure(&mut dom);
+        assert_eq!(*dom.world().get::<&ComputedStyle>(item).unwrap(), stated);
     }
 }

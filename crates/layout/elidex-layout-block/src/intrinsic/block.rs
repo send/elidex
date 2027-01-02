@@ -240,9 +240,9 @@ impl BlockWalk<'_, '_> {
     fn block(&self, dom: &mut EcsDom, child: Entity, floats: &mut Floats) -> ContentSizes {
         let (flow, room) = (self.flow, floats.room);
         let input = SizingInput {
-            reference: self.reference,
             room,
             wanted: self.wanted,
+            ..SizingInput::new(self.reference)
         };
         // A child without a style is in a run (`flow_child`).
         let Ok((clear, float, establishes_bfc)) =

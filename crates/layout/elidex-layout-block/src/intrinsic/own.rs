@@ -1,9 +1,10 @@
 //! A box's own sizing on one axis and the box rule over it (CSS Sizing 3 §5.2, §5.2.1).
 
 use elidex_ecs::{EcsDom, Entity};
-use elidex_plugin::{BoxSizing, ComputedStyle, Dimension, Display};
+use elidex_plugin::{BoxSizing, ComputedStyle, Dimension, Display, Size};
 
 use super::ContentSizes;
+use crate::block::AxisSizing;
 use crate::{get_style, resolve_margins, resolve_padding, sanitize, sanitize_border};
 
 /// A preferred or maximum size as the contribution reads it.
@@ -157,6 +158,28 @@ pub(super) fn own_sizing_of(
     horizontal: bool,
     reference: Option<f32>,
 ) -> OwnSizing {
+    sizing_and_ratio(
+        dom,
+        entity,
+        style,
+        horizontal,
+        reference,
+        Size {
+            width: false,
+            height: false,
+        },
+    )
+    .0
+}
+
+pub(super) fn sizing_and_ratio(
+    dom: &EcsDom,
+    entity: Entity,
+    style: &ComputedStyle,
+    horizontal: bool,
+    reference: Option<f32>,
+    subgridded: Size<bool>,
+) -> (OwnSizing, Option<f32>) {
     let basis = reference.unwrap_or(0.0);
     let padding = resolve_padding(style, basis);
     let border = sanitize_border(style);
@@ -174,21 +197,8 @@ pub(super) fn own_sizing_of(
             padding.horizontal() + border.horizontal(),
         )
     };
-    let (preferred, min, max, other_min) = if horizontal {
-        (
-            &style.width,
-            &style.min_width,
-            &style.max_width,
-            &style.min_height,
-        )
-    } else {
-        (
-            &style.height,
-            &style.min_height,
-            &style.max_height,
-            &style.min_width,
-        )
-    };
+    let [preferred, min, max] = AxisSizing::dimensions(style, subgridded, horizontal);
+    let [_, other_min, _] = AxisSizing::dimensions(style, subgridded, !horizontal);
     let border_box = style.box_sizing == BoxSizing::BorderBox;
     let content_box = |size: f32, pb: f32| {
         if border_box {
@@ -220,17 +230,21 @@ pub(super) fn own_sizing_of(
             }
         })
     });
-    OwnSizing {
-        preferred: stated(preferred),
-        min,
-        max: stated(max),
-        replaced: natural.is_some(),
-        compressible: crate::helpers::is_compressible_replaced(dom, entity),
-        table: natural.is_none() && matches!(style.display, Display::Table | Display::InlineTable),
-        transferred_min,
-        edges,
-        margins,
-    }
+    (
+        OwnSizing {
+            preferred: stated(preferred),
+            min,
+            max: stated(max),
+            replaced: natural.is_some(),
+            compressible: crate::helpers::is_compressible_replaced(dom, entity),
+            table: natural.is_none()
+                && matches!(style.display, Display::Table | Display::InlineTable),
+            transferred_min,
+            edges,
+            margins,
+        },
+        natural.and_then(|n| n.ratio),
+    )
 }
 
 #[cfg(test)]

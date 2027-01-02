@@ -3,7 +3,8 @@
 //! stretch `auto` tracks (§12.6 to §12.8).
 
 use crate::track::{
-    is_intrinsic_breadth, total_gutters, total_track_size, ResolvedTrack, TrackContribution,
+    is_intrinsic_breadth, total_gutters, total_track_size, Constraint, ResolvedTrack,
+    TrackContribution,
 };
 use elidex_plugin::TrackBreadth;
 
@@ -68,20 +69,24 @@ pub(crate) fn stretch_auto_tracks(tracks: &mut [ResolvedTrack], available: f32, 
 /// Grow the base sizes of the flexible tracks to hold the `items` that cross them (§12.5 step 4),
 /// in the order of the sub-steps of step 3.
 ///
-/// Under the constraint of an indefinite space the min-content contribution takes the place of
-/// the minimum contribution, and an `auto` minimum also takes the max-content contribution.
+/// Both intrinsic constraints use min-content in place of the minimum. Only
+/// max-content also grows an auto minimum by the max-content contribution.
 pub(crate) fn fit_flexible_tracks(
     tracks: &mut [ResolvedTrack],
     items: &[&TrackContribution],
     gap: f32,
-    definite: bool,
+    constraint: Constraint,
+    available: Option<f32>,
 ) {
     if items.is_empty() {
         return;
     }
+    let definite = available.is_some();
     grow_by_factors(tracks, items, gap, is_intrinsic_breadth, |item| {
         item.minimum
-            .filter(|_| definite)
+            .filter(|_| {
+                constraint == Constraint::Columns || (constraint == Constraint::Rows && definite)
+            })
             .unwrap_or(item.min_content)
     });
     grow_by_factors(
@@ -97,7 +102,10 @@ pub(crate) fn fit_flexible_tracks(
         gap,
         |min| match min {
             TrackBreadth::MaxContent => true,
-            TrackBreadth::Auto => !definite,
+            TrackBreadth::Auto => {
+                constraint == Constraint::MaxContent
+                    || (constraint == Constraint::Rows && !definite)
+            }
             _ => false,
         },
         |item| item.max_content,
@@ -159,12 +167,13 @@ pub(crate) fn expand_flexible_tracks(
     items: &[&TrackContribution],
     available: Option<f32>,
     gap: f32,
+    constraint: Constraint,
 ) {
     let fr_in = |tracks: &[ResolvedTrack], space| {
         fr_size(
             tracks,
             space - total_gutters(tracks, gap),
-            available.is_some(),
+            constraint == Constraint::Rows && available.is_some(),
         )
     };
     let fraction = if let Some(space) = available {
@@ -194,10 +203,10 @@ pub(crate) fn expand_flexible_tracks(
 /// Find the size of an fr (§12.7.1): the largest size with which `tracks` do not exceed `space`,
 /// which is without gutters. Not below 0.
 ///
-/// Step 2 raises the sum of the flex factors to 1. In a `definite` space this is done once and
+/// Step 2 raises the sum of the flex factors to 1. For definite rows this is done once and
 /// not in every restart: the base size of a track that is still flexible can lack the content of
 /// its items (#11-grid-track-ignores-minimum-contribution), which the full rule would cut.
-fn fr_size(tracks: &[ResolvedTrack], space: f32, definite: bool) -> f32 {
+fn fr_size(tracks: &[ResolvedTrack], space: f32, definite_rows: bool) -> f32 {
     let all_factors: f32 = tracks.iter().filter_map(ResolvedTrack::flex_factor).sum();
     let raised_once = (1.0 - all_factors).max(0.0);
     let mut inflexible = vec![false; tracks.len()];
@@ -212,7 +221,7 @@ fn fr_size(tracks: &[ResolvedTrack], space: f32, definite: bool) -> f32 {
                 None => leftover -= track.size,
             }
         }
-        let sum = if definite {
+        let sum = if definite_rows {
             factors + raised_once
         } else {
             factors.max(1.0)

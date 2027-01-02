@@ -49,7 +49,7 @@ impl Page {
         button
     }
 
-    fn add_tag(&mut self, tag: &str, parent: Entity, css: &str) -> Entity {
+    pub(super) fn add_tag(&mut self, tag: &str, parent: Entity, css: &str) -> Entity {
         self.count += 1;
         let mut attributes = Attributes::default();
         attributes.set("class", format!("e{}", self.count));

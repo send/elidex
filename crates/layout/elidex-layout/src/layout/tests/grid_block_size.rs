@@ -21,6 +21,7 @@ use std::fmt::Write as _;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
 mod baseline;
+mod column_distribution;
 mod content_alignment;
 mod flexible_tracks;
 mod free_space;
@@ -196,19 +197,19 @@ fn layouts(source: &str) -> Vec<(usize, usize)> {
         .collect()
 }
 
-/// Two layouts measure the columns, one the row, and one places the item.
+/// CSS Grid 2 §12.1: columns ask for contributions, leaving one row measurement and one placement.
 #[test]
-fn a_grid_lays_each_item_out_four_times() {
+fn a_grid_measures_the_row_then_places_each_item() {
     for grid in [
         "~G;grid-template-rows:auto 1fr auto{20}{100}{30}",
         "~G;height:300px;grid-template-rows:auto 1fr auto{20}{100}{30}",
     ] {
-        assert_eq!(layouts(grid), [(4, 1); 3], "{grid}");
+        assert_eq!(layouts(grid), [(2, 1); 3], "{grid}");
     }
 }
 
-/// #11-nested-flex-grid-items-laid-out-twice: the count grows with the depth.
+/// #11-nested-flex-grid-items-laid-out-twice: two layouts per level give 2³ at depth three.
 #[test]
 fn a_grid_in_a_grid_in_a_grid_multiplies_the_layouts() {
-    assert_eq!(layouts("~G;{~G;{~G;{20}}}"), [(64, 1)]);
+    assert_eq!(layouts("~G;{~G;{~G;{20}}}"), [(8, 1)]);
 }

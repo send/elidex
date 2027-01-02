@@ -54,6 +54,8 @@ pub struct ContentQuestion<'a> {
     style: &'a ComputedStyle,
     children: ChildList<'a>,
     beside_blocks: bool,
+    subgrid: Option<&'a crate::SubgridContext>,
+    subgridded: Size<bool>,
     reference: Size<Option<f32>>,
     wanted: Wanted,
 }
@@ -61,7 +63,12 @@ pub struct ContentQuestion<'a> {
 /// What the asker of a contribution or of content sizes gives with the question. It holds for the
 /// box asked about; what goes on to the boxes in it is given again.
 #[derive(Clone, Copy)]
-struct SizingInput {
+pub struct SizingInput<'a> {
+    /// In horizontal grids, available_block controls wrapping. Only if absent, use available_height_if_indefinite from Set.
+    pub available_block: Option<f32>,
+    pub available_height_if_indefinite: Option<(f32, crate::SizeOrigin)>,
+    pub subgridded: Size<bool>,
+    pub subgrid: Option<&'a crate::SubgridContext>,
     /// The percentage reference of the box, as for [`content_sizes`].
     reference: Size<Option<f32>>,
     /// The room in the container of the box.
@@ -70,11 +77,19 @@ struct SizingInput {
     wanted: Wanted,
 }
 
-impl SizingInput {
+impl SizingInput<'_> {
     /// A question for both sizes, in a container of which nothing else is known.
-    fn new(reference: Size<Option<f32>>) -> Self {
+    #[must_use]
+    pub fn new(reference: Size<Option<f32>>) -> Self {
         Self {
             reference,
+            available_block: None,
+            available_height_if_indefinite: None,
+            subgridded: Size {
+                width: false,
+                height: false,
+            },
+            subgrid: None,
             room: Room::default(),
             wanted: Wanted::Both,
         }
@@ -135,9 +150,25 @@ impl<'a> ContentQuestion<'a> {
         ContentQuestion {
             children: ChildList::Participating(children),
             beside_blocks,
+            subgrid: None,
+            subgridded: Size {
+                width: false,
+                height: false,
+            },
             wanted: Wanted::Both,
             ..*self
         }
+    }
+
+    /// Physical sizing of the box being measured, including inherited axes.
+    pub fn axis(&self, width: bool) -> crate::block::AxisSizing<'a> {
+        crate::block::AxisSizing::for_grid(self.style, self.subgridded, width)
+    }
+
+    /// The parent tracks sliced to this box, in its own axes (CSS Grid 2 §9).
+    #[must_use]
+    pub fn subgrid(&self) -> Option<&'a crate::SubgridContext> {
+        self.subgrid
     }
 
     /// The box's percentage reference, the asked axis already `None`.
@@ -208,7 +239,7 @@ pub fn max_content_size(
 fn sizes_for(
     dom: &mut EcsDom,
     entity: Entity,
-    input: SizingInput,
+    input: SizingInput<'_>,
     env: &LayoutEnv<'_>,
 ) -> ContentSizes {
     if crate::limit::reached(env.depth) {
@@ -234,63 +265,129 @@ pub fn intrinsic_contribution(
     contribution(dom, child, container_flow, input, env, None).both()
 }
 
-/// [`intrinsic_contribution`] in a container that gives `input`. `floats` are those
-/// that the child shares with its container, if it does; it leaves them as they are after it.
+/// Both outer sizes and the box rule for the grid minimum (CSS Grid 2 §6.6).
+/// The caller supplies the parent's environment. Either the content question
+/// or the orthogonal layout enters the child, never both.
+pub fn grid_contribution(
+    dom: &mut EcsDom,
+    child: Entity,
+    style: &ComputedStyle,
+    flow: WritingModeContext,
+    input: SizingInput<'_>,
+    env: &LayoutEnv<'_>,
+) -> (IntrinsicSizes, OwnSizing, Option<f32>) {
+    let (sizes, own, ratio) =
+        outer_contribution(dom, child, style, flow, input, env, Context::Grid);
+    (sizes.both(), own, ratio)
+}
+
+enum Context<'a> {
+    // The caller already entered the child. It may share its floats.
+    Flow(Option<&'a mut Floats>),
+    // Enter once, using the row estimate for an orthogonal probe (§12.1).
+    Grid,
+}
+
 fn contribution(
     dom: &mut EcsDom,
     child: Entity,
-    container_flow: WritingModeContext,
-    input: SizingInput,
+    flow: WritingModeContext,
+    input: SizingInput<'_>,
     env: &LayoutEnv<'_>,
     floats: Option<&mut Floats>,
 ) -> ContentSizes {
-    let room = input.room;
     if crate::limit::reached(env.depth) {
         return ContentSizes::ZERO;
     }
+    let style = get_style(dom, child);
+    outer_contribution(dom, child, &style, flow, input, env, Context::Flow(floats)).0
+}
+
+fn outer_contribution(
+    dom: &mut EcsDom,
+    child: Entity,
+    style: &ComputedStyle,
+    container_flow: WritingModeContext,
+    input: SizingInput<'_>,
+    env: &LayoutEnv<'_>,
+    caller: Context<'_>,
+) -> (ContentSizes, OwnSizing, Option<f32>) {
+    let room = input.room;
+    let horizontal = container_flow.is_horizontal();
+    let (mut own, ratio) =
+        own::sizing_and_ratio(dom, child, style, horizontal, room.size, input.subgridded);
+    let deeper;
+    let (content_env, probe, floats) = match caller {
+        Context::Flow(floats) => (env, None, floats),
+        Context::Grid => {
+            deeper = env.deeper();
+            if crate::limit::reached(deeper.depth) {
+                return (ContentSizes::ZERO, own, None);
+            }
+            (&deeper, Some(input), None)
+        }
+    };
     #[cfg(test)]
     count_measure(child);
-    let style = get_style(dom, child);
-    let horizontal = container_flow.is_horizontal();
-    let mut own = own::own_sizing_of(dom, child, &style, horizontal, room.size);
     if env.in_cell_question && matches!(own.preferred, Stated::Cyclic(_)) {
         own.preferred = Stated::Auto;
     }
-    if style.writing_mode.is_horizontal() != horizontal {
+    let sizes = if style.writing_mode.is_horizontal() != horizontal {
         // The child's block size: a length, or else that of a probe layout at its max-content
         // inline size. The rows of a table can make it larger than its length (CSS Tables 3
         // §3.10.1), so a table is probed too; without probes its length can be too little.
-        let table = matches!(style.display, Display::Table | Display::InlineTable);
-        if matches!(own.preferred, own::Stated::Length(_)) && (!table || env.no_probe.is_set()) {
-            return own.contribution(|| ContentSizes::ZERO);
+        if matches!(own.preferred, own::Stated::Length(_)) && (!own.table || env.no_probe.is_set())
+        {
+            own.contribution(|| ContentSizes::ZERO)
+        } else {
+            let [border, content] = orthogonal_extents(dom, child, container_flow, env, probe);
+            // The grid probe gives a single used size. For a compressible
+            // image the cyclic percentage can give a different minimum
+            // (CSS Sizing 3 §5.2.1 rules 2–3). Use the same box rule as
+            // for a parallel child, with the probe's content before edges.
+            if probe.is_some()
+                && !env.no_probe.is_set()
+                && own.compressible
+                && matches!(
+                    (own.preferred, own.max),
+                    (Stated::Cyclic(_), _) | (_, Stated::Cyclic(_))
+                )
+            {
+                own.contribution(|| ContentSizes {
+                    min: Some(content),
+                    max: content,
+                })
+            } else {
+                let extent = border + own.margins;
+                ContentSizes {
+                    min: Some(extent),
+                    max: extent,
+                }
+            }
         }
-        let extent = orthogonal_extents(dom, child, container_flow, env)[0] + own.margins;
-        return ContentSizes {
-            min: Some(extent),
-            max: extent,
-        };
-    }
-    if let Some(floats) = floats {
+    } else if let Some(floats) = floats {
         // Asked also where the child's size is a length: its floats can count outside it.
-        let mut inside = floats.inside(&style, &own, container_flow);
-        let content = content_sizes_of(dom, child, &style, input, env, Some(&mut inside));
+        let mut inside = floats.inside(style, &own, container_flow);
+        let content = content_sizes_of(dom, child, style, input, content_env, Some(&mut inside));
         floats.leave(&inside);
-        return own.contribution(|| content);
-    }
-    own.contribution(|| {
-        let mut input = input;
-        if room.limit.is_some() || own.table {
-            // The limit below and the box rule of a table read both.
-            input.wanted = Wanted::Both;
-        }
-        let mut content = content_sizes_of(dom, child, &style, input, env, None);
-        // An automatic size is at most what the container leaves (CSS 2 §10.3.5).
-        if let Some(limit) = room.limit {
-            let available = limit - own.margins - own.edges;
-            content.max = content.max.min(available.max(content.both().min_content));
-        }
-        content
-    })
+        own.contribution(|| content)
+    } else {
+        own.contribution(|| {
+            let mut input = input;
+            if room.limit.is_some() || own.table {
+                // The limit below and the box rule of a table read both.
+                input.wanted = Wanted::Both;
+            }
+            let mut content = content_sizes_of(dom, child, style, input, content_env, None);
+            // An automatic size is at most what the container leaves (CSS 2 §10.3.5).
+            if let Some(limit) = room.limit {
+                let available = limit - own.margins - own.edges;
+                content.max = content.max.min(available.max(content.both().min_content));
+            }
+            content
+        })
+    };
+    (sizes, own, ratio)
 }
 
 /// The content measure of `entity`, with `style` its style, on its own inline axis: a replaced
@@ -300,7 +397,7 @@ fn content_sizes_of(
     dom: &mut EcsDom,
     entity: Entity,
     style: &ComputedStyle,
-    input: SizingInput,
+    input: SizingInput<'_>,
     env: &LayoutEnv<'_>,
     floats: Option<&mut Floats>,
 ) -> ContentSizes {
@@ -324,7 +421,10 @@ fn content_sizes_of(
         let size = crate::block::used_replaced_size(
             style,
             natural,
-            crate::UsedAssignment::default(),
+            crate::UsedAssignment {
+                subgridded: input.subgridded,
+                ..Default::default()
+            },
             reference,
             &crate::sanitize_padding(style),
             &crate::sanitize_border(style),
@@ -352,6 +452,8 @@ fn content_sizes_of(
             ChildList::Participating(&children)
         },
         beside_blocks: false,
+        subgrid: input.subgrid,
+        subgridded: input.subgridded,
         reference,
         wanted: input.wanted,
     };
@@ -400,7 +502,7 @@ pub fn cell_content_sizes(
             content_sizes_of(dom, entity, &style, SizingInput::new(indefinite), env, None);
         return (content.both(), own);
     }
-    let [_, extent] = orthogonal_extents(dom, entity, parent_flow, env);
+    let [_, extent] = orthogonal_extents(dom, entity, parent_flow, env, None);
     let content = IntrinsicSizes {
         min_content: extent,
         max_content: extent,
@@ -416,6 +518,7 @@ fn orthogonal_extents(
     entity: Entity,
     parent_flow: WritingModeContext,
     env: &LayoutEnv<'_>,
+    grid: Option<SizingInput<'_>>,
 ) -> [f32; 2] {
     // Under the "no probe" mark the atomic term of a run reached this box: it counts zero,
     // as main's measure counted the whole atomic (plan §7.2; lifted by the block-extent
@@ -424,18 +527,41 @@ fn orthogonal_extents(
         return [0.0; 2];
     }
     let horizontal = parent_flow.is_horizontal();
-    let inline = compute_intrinsic_sizes(dom, entity, env).max_content;
-    let basis = crate::PercentageBasis::new(
-        (!horizontal).then_some(inline),
-        horizontal.then_some(inline),
-        parent_flow,
-    );
-    let mut input = crate::LayoutInput::probe(env, basis, inline);
+    let mut input = if let Some(grid) = grid {
+        // CSS Grid 2 §12.1 step 1. Only a definite row span is a percentage
+        // basis. A fallback for wrapping (Writing Modes 4 §7.3.1) is not.
+        let basis =
+            crate::PercentageBasis::new(grid.reference.width, grid.reference.height, parent_flow);
+        let width = if horizontal {
+            0.
+        } else {
+            grid.available_block
+                .or_else(|| env.viewport.map(|v| v.width))
+                .unwrap_or(0.)
+        };
+        let mut probe = crate::LayoutInput::probe(env, basis, width);
+        if horizontal {
+            probe.containing.height = grid.available_block;
+            probe.available_height_if_indefinite = grid.available_height_if_indefinite;
+        }
+        probe.assigned.subgridded = grid.subgridded;
+        probe.subgrid = grid.subgrid;
+        probe
+    } else {
+        let inline = compute_intrinsic_sizes(dom, entity, env).max_content;
+        let basis = crate::PercentageBasis::new(
+            (!horizontal).then_some(inline),
+            horizontal.then_some(inline),
+            parent_flow,
+        );
+        let mut probe = crate::LayoutInput::probe(env, basis, inline);
+        if horizontal {
+            probe.containing = elidex_plugin::CssSize::definite(0., inline);
+        }
+        probe
+    };
     input.item_context = crate::ItemContext::Independent;
     input.probe = crate::Probe::ForMeasure;
-    if horizontal {
-        input.containing = elidex_plugin::CssSize::definite(0., inline);
-    }
     let outcome = env.dispatch.layout(dom, entity, &input);
     let extent = |size: Size| if horizontal { size.width } else { size.height };
     let boxed = outcome.layout_box;
