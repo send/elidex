@@ -7,7 +7,7 @@ pub use list::RuleKind;
 mod tests;
 pub use edit::RuleEditError;
 
-use crate::media::{evaluate, MediaEnvironment, MediaQueryList};
+use crate::media::{evaluate, MediaEnvironment, MediaQueryList, MediaType, Qualifier};
 
 #[derive(Clone, Debug)]
 pub(crate) enum Condition {
@@ -117,6 +117,33 @@ impl RuleTree {
             parent = group.parent;
         }
         true
+    }
+
+    /// The media types that the enclosing `@media` rules name, for measurement:
+    /// `all`, `screen`, `print` or `other` (also any query with `not`).
+    #[must_use]
+    pub fn media_named(&self, mut parent: Option<GroupId>) -> Vec<&'static str> {
+        let mut named = Vec::new();
+        while let Some(id) = parent {
+            let group = self.group(id);
+            if let Condition::Media(list) = &group.condition {
+                named.extend(list.0.iter().map(|query| {
+                    if matches!(query.qualifier, Some(Qualifier::Not)) {
+                        return "other";
+                    }
+                    match query.media_type {
+                        None | Some(MediaType::All) => "all",
+                        Some(MediaType::Screen) => "screen",
+                        Some(MediaType::Print) => "print",
+                        Some(MediaType::Other(_)) => "other",
+                    }
+                }));
+            }
+            parent = group.parent;
+        }
+        named.sort_unstable();
+        named.dedup();
+        named
     }
 
     pub(crate) fn depth(&self, mut parent: Option<GroupId>) -> usize {

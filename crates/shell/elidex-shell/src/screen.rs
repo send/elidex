@@ -444,6 +444,9 @@ impl Pass {
             LayoutRun::Ran
         };
         dom.settle_style_outputs();
+        if run == LayoutRun::Ran {
+            boxes_said::say(dom, &screen);
+        }
         elidex_plugin::tally::stage(match run {
             LayoutRun::Kept => "layout kept",
             LayoutRun::Ran => "pass end",
@@ -490,6 +493,7 @@ pub(super) fn unpublish(dom: &mut EcsDom) {
     }
 }
 
+pub(crate) mod boxes_said;
 #[cfg(test)]
 pub(crate) mod check;
 #[cfg(test)]

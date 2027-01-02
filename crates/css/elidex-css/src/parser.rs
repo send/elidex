@@ -126,6 +126,7 @@ pub(crate) fn parse_one(
         nesting: depth,
         overflow: false,
         source_len: css.len(),
+        css,
         sheet: &mut sheet,
         registry,
         stack: Vec::new(),
@@ -202,13 +203,14 @@ fn parse_with_grammar(
         nesting: 0,
         overflow: false,
         source_len: css.len(),
+        css,
         sheet: &mut sheet,
         registry,
         stack: Vec::new(),
     };
     for item in StyleSheetParser::new(&mut input, &mut parser) {
         if let (Err((_, source)), Origin::Author) = (item, origin) {
-            crate::dropped::rule(source);
+            crate::dropped::rule(source, css);
         }
     }
     sheet
@@ -219,6 +221,8 @@ struct RuleListParser<'a> {
     nesting: usize,
     overflow: bool,
     source_len: usize,
+    /// The text being parsed.
+    css: &'a str,
     sheet: &'a mut Stylesheet,
     stack: Vec<GroupId>,
     registry: Option<&'a CssPropertyRegistry>,
@@ -320,7 +324,7 @@ impl<'i> AtRuleParser<'i> for RuleListParser<'_> {
                 self.stack.push(id);
                 for item in StyleSheetParser::new(input, &mut *self) {
                     if let Err((_, source)) = item {
-                        crate::dropped::rule(source);
+                        crate::dropped::rule(source, self.css);
                     }
                 }
                 self.stack.pop();

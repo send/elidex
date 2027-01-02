@@ -9,6 +9,7 @@ mod font_family;
 pub use font_family::read_font_family_item;
 mod declaration;
 mod dropped;
+pub use dropped::{dropped_rules, lost_names, quietly, DroppedRule};
 pub mod escape;
 mod groups;
 mod linked;
