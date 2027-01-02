@@ -236,18 +236,30 @@ impl_layout_handler!(GetScrollLeft, "scrollLeft.get", |dom, entity| {
 // scrollIntoView
 // ---------------------------------------------------------------------------
 
-/// `element.scrollIntoView(arg?)` — scroll the nearest scrollable ancestor so the
-/// element is visible.
-///
-/// Accepts an optional `args[0]` string specifying the block alignment:
-/// - `"start"` (default): element top aligns with container top
-/// - `"end"`: element bottom aligns with container bottom
-/// - `"center"`: element centered vertically in container
-/// - `"nearest"`: minimal scroll (treated as `"start"` for simplicity)
-///
-/// Scroll offsets are clamped to `[0, max_scroll]` where
-/// `max_scroll = scroll_size - client_size`.
+/// Scroll the nearest scrollable ancestor. The optional string selects
+/// block start (default), end, center or nearest. Inline defaults to nearest.
+/// The ancestor's committed range bounds both displacements.
 pub struct ScrollIntoView;
+
+impl ScrollIntoView {
+    /// CSSOM View §6, determine the scroll-into-view position, steps 10.4 and 10.8.
+    /// Compare the offsets that would align the two physical edges with the
+    /// current offset. The nearest choice is symmetric under axis reversal.
+    #[must_use]
+    pub fn nearest(low: f32, extent: f32, port: f32, current: f32) -> f32 {
+        let right = low + extent;
+        let past_end = right > current + port;
+        if low < current && past_end {
+            current
+        } else if (low < current && extent < port) || (past_end && extent > port) {
+            low
+        } else if (low < current && extent > port) || (past_end && extent < port) {
+            right - port
+        } else {
+            current
+        }
+    }
+}
 
 impl DomApiHandler for ScrollIntoView {
     fn method_name(&self) -> &str {
@@ -267,11 +279,6 @@ impl DomApiHandler for ScrollIntoView {
             _ => "start".into(),
         };
 
-        let bb = get_border_box(dom, this);
-        let elem_x = bb.0;
-        let elem_y = bb.1;
-        let elem_h = bb.3;
-
         // Walk up ancestors to find the nearest scroll container.
         let mut current = dom.get_parent(this);
         let mut depth = 0;
@@ -279,20 +286,49 @@ impl DomApiHandler for ScrollIntoView {
             if depth > elidex_ecs::MAX_ANCESTOR_DEPTH {
                 break;
             }
-            if dom
+            let offset = dom
                 .world()
                 .get::<&elidex_ecs::ScrollState>(ancestor)
-                .is_ok()
-            {
-                let container_bb = get_border_box(dom, ancestor);
-                let container_h = container_bb.3;
-
-                let target_x = elem_x - container_bb.0;
-                let target_y = match block.as_ref() {
-                    "end" => elem_y + elem_h - container_bb.1 - container_h,
-                    "center" => elem_y - container_bb.1 - (container_h - elem_h) / 2.0,
-                    // "start" | "nearest" | _
-                    _ => elem_y - container_bb.1,
+                .ok()
+                .map(|state| (state.scroll_offset, state.client_size));
+            if let Some((current, client)) = offset {
+                let target = match rects::scroll_target(dom, this, ancestor, &block) {
+                    Some(rects::ScrollTarget::Bounds(bounds)) => bounds,
+                    Some(rects::ScrollTarget::Skipped(wanted)) => {
+                        elidex_ecs::scroll_to(dom, ancestor, wanted);
+                        break;
+                    }
+                    None => break,
+                };
+                let (x, y) = (target.origin.x, target.origin.y);
+                let (width, height) = (target.size.width, target.size.height);
+                let (port_width, port_height) = (client.width, client.height);
+                let axes = if dom.is_document_root(ancestor) {
+                    elidex_ecs::principal_flow(dom)
+                } else {
+                    dom.world().get::<&ComputedStyle>(ancestor).map_or_else(
+                        |_| elidex_plugin::WritingModeContext::default(),
+                        |s| elidex_plugin::WritingModeContext::new(s.writing_mode, s.direction),
+                    )
+                };
+                let align_block = |low: f32, extent: f32, port: f32, offset: f32| match block
+                    .as_ref()
+                {
+                    "nearest" => Self::nearest(low, extent, port, offset),
+                    "center" => low + (extent - port) / 2.,
+                    edge if (edge == "end") != axes.is_block_reversed() => low + (extent - port),
+                    _ => low,
+                };
+                let (target_x, target_y) = if axes.is_horizontal() {
+                    (
+                        Self::nearest(x, width, port_width, current.x),
+                        align_block(y, height, port_height, current.y),
+                    )
+                } else {
+                    (
+                        align_block(x, width, port_width, current.x),
+                        Self::nearest(y, height, port_height, current.y),
+                    )
                 };
 
                 elidex_ecs::scroll_to(
@@ -313,22 +349,6 @@ impl DomApiHandler for ScrollIntoView {
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
-
-/// Get border box as (x, y, width, height).
-fn get_border_box(dom: &EcsDom, entity: Entity) -> (f32, f32, f32, f32) {
-    border_box(dom, entity).unwrap_or_default()
-}
-
-/// The border box as (x, y, width, height); `None` for a node without a box.
-fn border_box(dom: &EcsDom, entity: Entity) -> Option<(f32, f32, f32, f32)> {
-    dom.world()
-        .get::<&LayoutBox>(entity)
-        .map(|lb| {
-            let bb = lb.border_box();
-            (bb.origin.x, bb.origin.y, bb.size.width, bb.size.height)
-        })
-        .ok()
-}
 
 /// Get padding box as (x, y, width, height).
 fn get_padding_box(dom: &EcsDom, entity: Entity) -> (f32, f32, f32, f32) {

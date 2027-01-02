@@ -631,18 +631,59 @@ pub(crate) struct FragmentParseRoot {
     pub(crate) redirect_document: Option<Entity>,
 }
 
+/// Physical displacements from the initial scroll position, including zero.
+/// Keep both endpoints exact: subtracting a fractional client size from a
+/// rounded total can turn a wheel at the edge into a small movement.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct ScrollRange {
+    min: Vector,
+    max: Vector,
+}
+
+impl ScrollRange {
+    /// Each edge must include the initial position. An invalid or non-finite
+    /// edge contributes no travel on its side.
+    #[must_use]
+    pub fn new(min: Vector, max: Vector) -> Self {
+        let finite = |edge: f32| if edge.is_finite() { edge } else { 0. };
+        Self {
+            min: Vector::new(finite(min.x).min(0.), finite(min.y).min(0.)),
+            max: Vector::new(finite(max.x).max(0.), finite(max.y).max(0.)),
+        }
+    }
+
+    /// Leftmost and topmost offsets.
+    #[must_use]
+    pub fn min(self) -> Vector {
+        self.min
+    }
+
+    /// Rightmost and bottommost offsets.
+    #[must_use]
+    pub fn max(self) -> Vector {
+        self.max
+    }
+
+    /// A range starting at zero, as for the viewport.
+    #[must_use]
+    pub fn from_sizes(content: Size, client: Size) -> Self {
+        Self::new(
+            Vector::<f32>::ZERO,
+            Vector::new(content.width - client.width, content.height - client.height),
+        )
+    }
+}
+
 /// Scroll state for elements with `overflow: scroll | auto | hidden`.
 ///
 /// Tracks the current scroll position and content/client dimensions
 /// for scroll containers (CSS Overflow L3 §3).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ScrollState {
-    /// Lower bounds of the scroll range, currently the physical origin.
-    pub min: Vector,
+    /// Bounds of the committed displacement.
+    pub range: ScrollRange,
     /// Current scroll offset in CSS pixels (displacement from origin).
     pub scroll_offset: Vector,
-    /// Total scrollable content size.
-    pub scroll_size: Size,
     /// Visible client area size (padding box minus scrollbar).
     pub client_size: Size,
 }
@@ -656,36 +697,30 @@ impl ScrollState {
         client_width: f32,
         client_height: f32,
     ) -> Self {
+        let client_size = Size::new(client_width, client_height);
         Self {
-            min: Vector::<f32>::ZERO,
+            range: ScrollRange::from_sizes(Size::new(scroll_width, scroll_height), client_size),
             scroll_offset: Vector::<f32>::ZERO,
-            scroll_size: Size {
-                width: scroll_width,
-                height: scroll_height,
-            },
-            client_size: Size {
-                width: client_width,
-                height: client_height,
-            },
+            client_size,
         }
     }
 
-    /// Maximum horizontal scroll offset (clamped to 0).
+    /// Scrollable extent, including the visible part.
     #[must_use]
-    pub fn max_scroll_x(&self) -> f32 {
-        self.min.x + (self.scroll_size.width - self.client_size.width).max(0.0)
+    pub fn scroll_size(&self) -> Size {
+        let span = self.range.max - self.range.min;
+        Size::new(
+            self.client_size.width + span.x,
+            self.client_size.height + span.y,
+        )
     }
 
-    /// Maximum vertical scroll offset (clamped to 0).
-    #[must_use]
-    pub fn max_scroll_y(&self) -> f32 {
-        self.min.y + (self.scroll_size.height - self.client_size.height).max(0.0)
-    }
-
-    /// Clamp scroll offsets to valid range.
+    /// Clamp requests to the range. NaN means zero and infinities
+    /// select the corresponding finite endpoint.
     pub fn clamp_scroll(&mut self) {
-        self.scroll_offset.x = self.scroll_offset.x.clamp(self.min.x, self.max_scroll_x());
-        self.scroll_offset.y = self.scroll_offset.y.clamp(self.min.y, self.max_scroll_y());
+        let clamp = |x: f32, min, max| if x.is_nan() { 0. } else { x.clamp(min, max) };
+        self.scroll_offset.x = clamp(self.scroll_offset.x, self.range.min.x, self.range.max.x);
+        self.scroll_offset.y = clamp(self.scroll_offset.y, self.range.min.y, self.range.max.y);
     }
 }
 
@@ -815,14 +850,14 @@ mod tests {
     fn scroll_state_new_and_defaults() {
         let s = ScrollState::new(500.0, 1000.0, 300.0, 400.0);
         assert_eq!(s.scroll_offset, Vector::<f32>::ZERO);
-        assert_eq!(s.scroll_size.width, 500.0);
-        assert_eq!(s.scroll_size.height, 1000.0);
+        assert_eq!(s.scroll_size().width, 500.0);
+        assert_eq!(s.scroll_size().height, 1000.0);
         assert_eq!(s.client_size.width, 300.0);
         assert_eq!(s.client_size.height, 400.0);
 
         let d = ScrollState::default();
         assert_eq!(d.scroll_offset, Vector::<f32>::ZERO);
-        assert_eq!(d.scroll_size.width, 0.0);
+        assert_eq!(d.scroll_size().width, 0.0);
     }
 
     #[test]
@@ -837,7 +872,7 @@ mod tests {
     #[test]
     fn scroll_state_max_scroll_zero_content() {
         let s = ScrollState::new(100.0, 50.0, 200.0, 100.0);
-        assert_eq!(s.max_scroll_x(), 0.0);
-        assert_eq!(s.max_scroll_y(), 0.0);
+        assert_eq!(s.range.max.x, 0.0);
+        assert_eq!(s.range.max.y, 0.0);
     }
 }

@@ -44,7 +44,7 @@ fn only_direct_flow_gets_end_padding() {
         }
         p.layout();
         let range = state(&p, area);
-        assert_eq!(range.scroll_size.height, expected, "{css}");
+        assert_eq!(range.scroll_size().height, expected, "{css}");
         assert_eq!(range.client_size.height, 110.);
         assert_eq!(screen_content_extent(&p.dom).height, 110.);
     }
@@ -72,7 +72,7 @@ fn only_the_containing_scrollport_gets_positioned_overflow() {
             page,
             "{position} {owner}"
         );
-        assert_eq!(state(&p, outer).scroll_size.height, area);
+        assert_eq!(state(&p, outer).scroll_size().height, area);
     }
 }
 
@@ -135,7 +135,7 @@ fn a_direct_line_contributes_after_alignment_and_translation() {
             "/../../core/elidex-render/tests/fixtures/digits.ttf"
         )));
         layout_tree(&mut p.dom, Size::new(800., 600.), &fonts);
-        let width = state(&p, area).scroll_size.width;
+        let width = state(&p, area).scroll_size().width;
         assert!(width > 10.);
         widths.push(width);
     }
@@ -199,7 +199,7 @@ fn wheel_availability_depends_on_visibility_and_axis() {
             expected,
             "{css}"
         );
-        assert_eq!(state(&p, area).scroll_size, Size::new(400., 500.));
+        assert_eq!(state(&p, area).scroll_size(), Size::new(400., 500.));
     }
 }
 
@@ -249,7 +249,7 @@ fn unassigning_a_slot_retires_the_scrollport() {
         .create_element_ownerless_fixture("slot", Attributes::default());
     assert!(p.dom.append_child(root, slot));
     p.layout();
-    assert_eq!(state(&p, area).scroll_size.height, 500.);
+    assert_eq!(state(&p, area).scroll_size().height, 500.);
     p.dom.set_attribute(area, "slot", "other");
     p.layout();
     assert!(!p.dom.world().satisfies::<&ScrollState>(area));
@@ -290,12 +290,12 @@ fn only_visible_axes_propagate_through_a_child() {
         p.add(inner, "width:400px;height:500px");
         p.layout();
         assert_eq!(
-            state(&p, area).scroll_size,
+            state(&p, area).scroll_size(),
             Size::new(width, height),
             "{overflow}"
         );
         if overflow == "auto" {
-            assert_eq!(state(&p, inner).scroll_size, Size::new(400., 500.));
+            assert_eq!(state(&p, inner).scroll_size(), Size::new(400., 500.));
         } else {
             assert!(!p.dom.world().satisfies::<&ScrollState>(inner));
         }
@@ -394,7 +394,7 @@ fn direct_floats_and_grid_item_margins_reach_the_end_padding() {
         );
         p.add(area, css);
         p.layout();
-        assert_eq!(state(&p, area).scroll_size.height, 310., "{display}");
+        assert_eq!(state(&p, area).scroll_size().height, 310., "{display}");
     }
 }
 
@@ -430,7 +430,7 @@ fn a_line_counts_preserved_spaces_along_its_inline_axis() {
         assert!(p.dom.append_child(area, text));
         p.resolve_styles();
         layout_tree(&mut p.dom, Size::new(800., 600.), &fonts);
-        let size = state(&p, area).scroll_size;
+        let size = state(&p, area).scroll_size();
         let inline = if mode == "horizontal-tb" {
             size.width
         } else {
@@ -452,7 +452,7 @@ fn a_clipped_axis_has_no_range_or_offset() {
         p.add(area, "width:400px;height:500px");
         p.layout();
         assert_eq!(
-            state(&p, area).scroll_size,
+            state(&p, area).scroll_size(),
             Size::new(width, height),
             "{overflow}"
         );
@@ -491,7 +491,7 @@ fn a_transform_on_the_scroll_container_does_not_move_its_contents_relative_to_it
             );
             p.layout();
             assert_eq!(
-                state(&p, area).scroll_size.height,
+                state(&p, area).scroll_size().height,
                 height,
                 "{nested} {child}"
             );
@@ -523,7 +523,7 @@ fn a_span_still_extends_past_the_trimmed_line() {
         .unwrap();
     assert_eq!(flow.fragments[0].lines[0].inline_end - start, 40.);
     assert_eq!(get_layout(&p.dom, span).border_box().right() - start, 50.);
-    assert_eq!(state(&p, area).scroll_size.width, 50.);
+    assert_eq!(state(&p, area).scroll_size().width, 50.);
 }
 
 #[test]
@@ -548,6 +548,6 @@ fn an_unreachable_line_does_not_extend_the_other_axis() {
         assert!(p.dom.append_child(child, text));
         p.resolve_styles();
         layout_tree(&mut p.dom, Size::new(800., 600.), &fonts);
-        assert_eq!(state(&p, area).scroll_size, expected, "{left} {top}");
+        assert_eq!(state(&p, area).scroll_size(), expected, "{left} {top}");
     }
 }

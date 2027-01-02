@@ -875,7 +875,7 @@ fn the_first_retained_link_line_changes_after_a_script_edit() {
 /// layout_tree for each height would sweep the very key under test.
 #[test]
 fn same_pass_link_reflows_from_split_to_whole_and_back() {
-    use elidex_layout::{dispatch_layout_child, hit_test, principal_flow, LayoutInput};
+    use elidex_layout::{dispatch_layout_child, hit_test, LayoutInput};
     use elidex_layout_block::{ItemContext, PercentageBasis, Probe, ScrollLimits, UsedAssignment};
     use elidex_plugin::{ComputedStyle, CssSize, Dimension, JsValue};
     use elidex_script_session::{DomApiHandler, SessionCore};
@@ -892,7 +892,7 @@ fn same_pass_link_reflows_from_split_to_whole_and_back() {
     let fonts = p.font_db.clone();
     let input = LayoutInput {
         available_height_if_indefinite: None,
-        basis: PercentageBasis::from_size(containing, principal_flow(&p.dom)),
+        basis: PercentageBasis::from_size(containing, elidex_ecs::principal_flow(&p.dom)),
         item_context: ItemContext::default(),
         assigned: UsedAssignment::default(),
         containing,

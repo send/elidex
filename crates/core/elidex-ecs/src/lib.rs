@@ -16,6 +16,10 @@ mod document_kind;
 mod dom;
 mod fragment_tree;
 mod images;
+mod principal_flow;
+pub use principal_flow::principal_flow;
+#[cfg(feature = "fixtures")]
+pub use principal_flow::PRINCIPAL_SCANS;
 mod script_state;
 mod scroll;
 mod url_environment;
@@ -57,8 +61,8 @@ pub use components::{
     DocumentCspList, ElementState, IframeData, ImageData, InColumn, InlineBoxStart,
     InlineBoxStarts, InlineFlow, InlineFlowLine, InlineFlowRun, InlineFragment, InlineStyle,
     IsModalDialog, LinkStylesheet, ListItemMarker, LoadingAttribute, Namespace, NodeKind,
-    NonAtomicInlineBox, OutputDefaultValue, OutputValueOverride, PseudoElementMarker, ScrollState,
-    ShadowRoot, ShadowRootMode, SlotAssignmentMode, SrcdocReferrerSource, TextContent,
+    NonAtomicInlineBox, OutputDefaultValue, OutputValueOverride, PseudoElementMarker, ScrollRange,
+    ScrollState, ShadowRoot, ShadowRootMode, SlotAssignmentMode, SrcdocReferrerSource, TextContent,
     TopLevelCreationUrl,
 };
 pub(crate) use components::{ShadowHost, TagType};

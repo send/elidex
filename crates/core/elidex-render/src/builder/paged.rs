@@ -145,7 +145,7 @@ pub fn build_paged_display_lists_interleaved(
         };
     };
 
-    let flow = elidex_layout::principal_flow(dom);
+    let flow = elidex_ecs::principal_flow(dom);
     let (phase1_fragments, tokens) =
         elidex_layout::layout_pages_with_tokens(dom, document, page_ctx, font_db, flow);
     let total_pages = phase1_fragments.len();

@@ -125,7 +125,7 @@ fn the_first_list_has_the_committed_offset() {
         let world = p.dom.world();
         let sizes = world.get::<&ScrollState>(p.document).unwrap();
         assert_eq!(
-            (sizes.scroll_size.height, sizes.client_size.height),
+            (sizes.scroll_size().height, sizes.client_size.height),
             (868., 768.)
         );
     }
@@ -403,4 +403,45 @@ fn the_scroll_translation_is_inside_the_transform() {
     assert_eq!(hit.box_entity, target);
     assert_eq!(hit.point, Point::new(5., 55.));
     assert_repaint_matches(&state.pipeline);
+}
+
+#[test]
+fn a_signed_range_keeps_its_zero_edge_and_chains_the_first_wheel() {
+    let (mut state, _browser) = build_test_content_state_with_url(
+        "<body style='margin:0'><div id=port style='overflow:auto;height:100px;padding-bottom:0.2px'>\
+        <div id=target style='height:300px;background:red'></div></div><div style='height:1300px'></div>",
+        base(),
+    );
+    let port = entity(&state, "port");
+    let target = entity(&state, "target");
+    let page = &mut state.pipeline;
+    let client = page
+        .dom
+        .world()
+        .get::<&ScrollState>(port)
+        .unwrap()
+        .client_size;
+    let range = elidex_ecs::ScrollRange::new(Vector::new(0., -200.), Vector::new(0., 0.));
+    assert!(!elidex_ecs::commit_scroll(
+        &mut page.dom,
+        port,
+        range,
+        client,
+        None
+    ));
+    let before = page.scroll_revision();
+    let point = Point::new(5., 50.);
+    scroll::handle_wheel(&mut state, Vector::new(0., 10.), point);
+    let page = &mut state.pipeline;
+    assert_eq!(elidex_ecs::scroll_offset(&page.dom, port).y, 0.);
+    assert_eq!(offset(page), 10.);
+    assert_eq!(page.scroll_revision(), before + 1);
+    scroll::handle_wheel(&mut state, Vector::new(0., -20.), point);
+    let page = &mut state.pipeline;
+    assert_eq!(elidex_ecs::scroll_offset(&page.dom, port).y, -20.);
+    assert_eq!(top_of(page, "target"), 10.);
+    let hit = page.hit_test(point).unwrap();
+    assert_eq!(hit.box_entity, target);
+    assert_eq!(hit.point.y, 40.);
+    assert_repaint_matches(page);
 }

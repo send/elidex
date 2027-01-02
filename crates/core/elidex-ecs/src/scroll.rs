@@ -3,7 +3,7 @@
 use elidex_plugin::{Size, Vector};
 use hecs::Entity;
 
-use crate::{EcsDom, ScrollState};
+use crate::{EcsDom, ScrollRange, ScrollState};
 
 /// Where history, a fragment or a restore wants a Document to be scrolled to. It waits here
 /// for the next layout, which gives the range that it is clamped to.
@@ -25,21 +25,20 @@ fn stored_offset(dom: &EcsDom, target: Entity) -> Vector {
         .map_or(Vector::<f32>::ZERO, |state| state.scroll_offset)
 }
 
-/// Commit the [`ScrollState`] of `target` after a layout: the sizes that the layout gave,
+/// Commit the [`ScrollState`] of `target` after a layout: the range and client size,
 /// and `wanted`, or else the offset that it has, clamped to them. Returns whether the
 /// offset differs from the one committed before.
 pub fn commit_scroll(
     dom: &mut EcsDom,
     target: Entity,
-    scroll_size: Size,
+    range: ScrollRange,
     client_size: Size,
     wanted: Option<Vector>,
 ) -> bool {
     let before = stored_offset(dom, target);
     let mut state = ScrollState {
-        min: Vector::<f32>::ZERO,
+        range,
         scroll_offset: wanted.unwrap_or(before),
-        scroll_size,
         client_size,
     };
     state.clamp_scroll();
@@ -65,29 +64,32 @@ pub fn scroll_to(dom: &mut EcsDom, target: Entity, wanted: Vector) -> bool {
     if !dom.is_connected(target) {
         return false;
     }
-    let Some((content, client)) = dom
+    let Some((range, client)) = dom
         .world()
         .get::<&ScrollState>(target)
         .ok()
-        .map(|s| (s.scroll_size, s.client_size))
+        .map(|s| (s.range, s.client_size))
     else {
         return false;
     };
-    commit_scroll(dom, target, content, client, Some(wanted))
+    commit_scroll(dom, target, range, client, Some(wanted))
 }
 
 /// Reconcile only after screen layout. Detaching and reattaching in the
 /// same document between two layouts preserves the offset.
-pub fn reconcile_scroll(dom: &mut EcsDom, areas: impl Iterator<Item = (Entity, Size, Size)>) {
+pub fn reconcile_scroll(
+    dom: &mut EcsDom,
+    areas: impl Iterator<Item = (Entity, ScrollRange, Size)>,
+) {
     let mut stale: std::collections::HashSet<_> = dom
         .world()
         .query::<(Entity, &ScrollState)>()
         .iter()
         .filter_map(|(e, _)| (!dom.is_document_root(e)).then_some(e))
         .collect();
-    for (node, content, client) in areas {
+    for (node, range, client) in areas {
         stale.remove(&node);
-        commit_scroll(dom, node, content, client, None);
+        commit_scroll(dom, node, range, client, None);
     }
     for node in stale {
         let _ = dom.world_mut().remove_one::<ScrollState>(node);
@@ -116,17 +118,69 @@ mod tests {
             (50., None, 0., true),
             (50., Some(-10.), 0., false),
         ] {
-            let content = Size::new(100., height);
+            let range = ScrollRange::from_sizes(Size::new(100., height), client);
             let wanted = wanted.map(|y| Vector::new(0., y));
             assert_eq!(
-                commit_scroll(&mut dom, target, content, client, wanted),
+                commit_scroll(&mut dom, target, range, client, wanted),
                 moved,
                 "{height} {wanted:?}"
             );
             let state = (*dom.world().get::<&ScrollState>(target).unwrap()).clone();
             assert_eq!(state.scroll_offset, Vector::new(0., committed));
-            assert_eq!((state.scroll_size, state.client_size), (content, client));
+            assert_eq!((state.range, state.client_size), (range, client));
         }
+    }
+
+    #[test]
+    fn malformed_edges_and_requests_cannot_displace_the_origin() {
+        let mut dom = EcsDom::new();
+        let doc = dom.create_document_root();
+        let client = Size::new(100., 100.);
+        let range = ScrollRange::new(Vector::new(1., f32::NAN), Vector::new(-1., 2.));
+        assert_eq!(range.min(), Vector::<f32>::ZERO);
+        assert_eq!(range.max(), Vector::new(0., 2.));
+        assert!(!commit_scroll(
+            &mut dom,
+            doc,
+            range,
+            client,
+            Some(Vector::new(1., f32::NAN))
+        ));
+        assert!(commit_scroll(
+            &mut dom,
+            doc,
+            range,
+            client,
+            Some(Vector::new(f32::NEG_INFINITY, f32::INFINITY))
+        ));
+        assert_eq!(scroll_offset(&dom, doc), range.max());
+        assert_eq!(
+            ScrollRange::from_sizes(Size::new(f32::NAN, f32::INFINITY), client),
+            ScrollRange::default()
+        );
+    }
+
+    #[test]
+    fn signed_scroll_survives_requests_until_layout_shrinks_or_removes_the_range() {
+        let mut dom = EcsDom::new();
+        let doc = dom.create_document_root();
+        let node = dom.create_element_ownerless_fixture("div", crate::Attributes::default());
+        assert!(dom.append_child(doc, node));
+        let client = Size::new(100., 100.2);
+        let mut range = ScrollRange::new(Vector::new(-100., -200.), Vector::new(100., 0.));
+        reconcile_scroll(&mut dom, [(node, range, client)].into_iter());
+        assert!(!scroll_to(&mut dom, node, Vector::new(0., 1.)));
+        assert!(dom.world().get::<&ScrollRevision>(doc).is_err());
+        assert!(scroll_to(&mut dom, node, Vector::new(-300., -201.)));
+        assert_eq!(scroll_offset(&dom, node), range.min());
+        assert!(scroll_to(&mut dom, node, Vector::new(120., -150.)));
+        assert_eq!(scroll_offset(&dom, node), Vector::new(100., -150.));
+        range = ScrollRange::new(Vector::new(-100., -50.), range.max());
+        reconcile_scroll(&mut dom, [(node, range, client)].into_iter());
+        assert_eq!(scroll_offset(&dom, node), Vector::new(100., -50.));
+        assert_eq!(dom.world().get::<&ScrollRevision>(doc).unwrap().0, 3);
+        reconcile_scroll(&mut dom, std::iter::empty());
+        assert!(dom.world().get::<&ScrollState>(node).is_err());
     }
 
     #[test]
@@ -134,8 +188,9 @@ mod tests {
         let mut dom = EcsDom::new();
         let target = dom.create_document_root();
         dom.world_mut().despawn(target).unwrap();
-        let (content, client) = (Size::new(100., 200.), Size::new(100., 100.));
+        let client = Size::new(100., 100.);
+        let range = ScrollRange::from_sizes(Size::new(100., 200.), client);
         let wanted = Some(Vector::new(0., 50.));
-        assert!(!commit_scroll(&mut dom, target, content, client, wanted));
+        assert!(!commit_scroll(&mut dom, target, range, client, wanted));
     }
 }

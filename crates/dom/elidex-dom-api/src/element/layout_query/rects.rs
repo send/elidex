@@ -36,35 +36,86 @@ fn project(matrix: &[f64; 6], rect: Rect) -> Fragment {
     ([left, top, width, height], [tx, ty])
 }
 
-fn client_rects(
-    session: &mut SessionCore,
-    dom: &mut EcsDom,
-    entity: Entity,
-) -> Result<Vec<Fragment>, DomApiError> {
-    session.refresh_boxes(dom, entity)?;
+fn client_rects(dom: &EcsDom, entity: Entity, stop: Option<Entity>) -> Vec<Fragment> {
     let Some(screen) = dom.screen_geometry() else {
-        return Ok(Vec::new());
+        return Vec::new();
     };
     let map = |rect, column| {
         project(
-            &BoxTree::viewport_transform(&screen, entity, rect, column),
+            &BoxTree::part_transform(
+                &screen,
+                entity,
+                rect,
+                column,
+                elidex_ecs::column::ColumnPart::Node(entity),
+                stop,
+            ),
             rect,
         )
     };
     let mut pieces = Vec::new();
     if dom.visit_inline_pieces(entity, None, |rect, part| {
-        let matrix = BoxTree::part_transform(&screen, entity, rect, None, part);
+        let matrix = BoxTree::part_transform(&screen, entity, rect, None, part, stop);
         pieces.push(project(&matrix, rect));
     }) {
-        return Ok(pieces);
+        return pieces;
     }
     if let Some(lines) = dom.output::<InlineClientRects>(entity) {
-        return Ok(lines.0.iter().map(|&line| map(line, None)).collect());
+        return lines.0.iter().map(|&line| map(line, None)).collect();
     }
-    Ok(screen
+    screen
         .box_fragments(entity)
         .map(|f| map(f.box_model.border_box(), f.fragmentainer))
-        .collect())
+        .collect()
+}
+
+pub(super) enum ScrollTarget {
+    Bounds(Rect),
+    Skipped(elidex_plugin::Vector),
+}
+
+/// CSSOM View §6 step 1, before applying the scrollport's own displacement.
+pub(super) fn scroll_target(
+    dom: &EcsDom,
+    entity: Entity,
+    port: Entity,
+    block: &str,
+) -> Option<ScrollTarget> {
+    let screen = dom.screen_geometry()?;
+    let container = screen.principal_fragment(port);
+    if !BoxTree::containing_nodes(dom, entity).any(|node| node == port) {
+        // A positioned descendant may skip the DOM scroller. Preserve the
+        // original border alignment here. Remove this branch when
+        // #11-scroll-into-view-viewport-effect-lost selects scroll ancestors
+        // along the containing box chain.
+        // The legacy layout output was overwritten by the last column.
+        let target = screen.box_fragments(entity).last()?.box_model.border_box();
+        let outer = container.map(|b| b.border_box()).unwrap_or_default();
+        let y = match block {
+            "end" => target.origin.y + target.size.height - outer.origin.y - outer.size.height,
+            "center" => {
+                target.origin.y - outer.origin.y - (outer.size.height - target.size.height) / 2.
+            }
+            _ => target.origin.y - outer.origin.y,
+        };
+        return Some(ScrollTarget::Skipped(elidex_plugin::Vector::new(
+            target.origin.x - outer.origin.x,
+            y,
+        )));
+    }
+    let origin = container
+        .map(|b| b.padding_box().origin)
+        .unwrap_or_default();
+    let pieces = client_rects(dom, entity, Some(port));
+    if pieces.is_empty() {
+        return None;
+    }
+    let [x, y, w, h] = union(&pieces);
+    let pos = Point::new(x - f64::from(origin.x), y - f64::from(origin.y)).to_f32();
+    let size = elidex_plugin::Vector::new(w, h).to_f32();
+    Some(ScrollTarget::Bounds(Rect::new(
+        pos.x, pos.y, size.x, size.y,
+    )))
 }
 
 /// CSSOM View §6, get the bounding box. If every rectangle is degenerate,
@@ -77,7 +128,8 @@ pub fn bounding_client_rect(
     dom: &mut EcsDom,
     entity: Entity,
 ) -> Result<[f64; 4], DomApiError> {
-    Ok(union(&client_rects(session, dom, entity)?))
+    session.refresh_boxes(dom, entity)?;
+    Ok(union(&client_rects(dom, entity, None)))
 }
 
 pub(super) fn union(rects: &[Fragment]) -> ClientRect {
@@ -153,7 +205,8 @@ impl DomApiHandler for GetClientRects {
         session: &mut SessionCore,
         dom: &mut EcsDom,
     ) -> Result<JsValue, DomApiError> {
-        let entries: Vec<_> = client_rects(session, dom, this)?
+        session.refresh_boxes(dom, this)?;
+        let entries: Vec<_> = client_rects(dom, this, None)
             .into_iter()
             .map(translate)
             .map(encode)
