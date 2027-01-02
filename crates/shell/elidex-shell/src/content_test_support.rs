@@ -246,9 +246,11 @@ pub(super) fn serve_page(state: &mut ContentState, url: &url::Url, html: &'stati
         crate::net_test_support::redirected_page_handle(std::slice::from_ref(url), html);
 }
 
-/// Fire the `load` events that wait for the next turn, without a turn.
+/// Deliver queued child events and notify the parent without advancing
+/// image requests, timers or rendering in the fixture.
 pub(super) fn fire_frame_loads(state: &mut ContentState) {
-    super::iframe::fire_finished_frame_loads(state, &mut crate::task_turn::TurnRender::default());
+    super::iframe::run_frame_tasks(state);
+    super::iframe::deliver_frame_tasks(state, &mut crate::task_turn::TurnRender::default());
 }
 
 /// Serve one HTML response whose **final** URL (`landed`) differs from the requested
@@ -440,7 +442,10 @@ pub(super) fn in_process_entry(state: &ContentState) -> &InProcessIframe {
 /// `parse_progressive_str` (strict first, tolerant fallback), as the loader
 /// parses a fetched document.
 pub(super) fn synth_loaded(html: &str, url: &str) -> elidex_navigation::LoadedDocument {
-    let mut parsed = elidex_html_parser::parse_progressive_str(html);
+    let mut parsed = elidex_html_parser::parse_progressive_str(
+        elidex_html_parser::ParseDocumentOptions::PAGE,
+        html,
+    );
     let document_url = url::Url::parse(url).expect("test URL should parse");
     elidex_dom_api::finish_parsed_document(&mut parsed.dom, parsed.document, None, &document_url);
     elidex_navigation::prepare_inline_scripts(
@@ -605,9 +610,28 @@ pub(super) fn entity(state: &ContentState, id: &str) -> elidex_ecs::Entity {
 }
 
 /// `eval_script`, asserting the script completed.
-pub(super) fn eval(p: &mut crate::PipelineResult, src: &str) {
+pub(crate) fn eval(p: &mut crate::PipelineResult, src: &str) {
     let r = p.eval_script(src);
     assert!(r.outcome.is_ok(), "eval failed: {src}: {:?}", r.error);
+}
+
+/// [`eval`] of a script that asks for a navigation or a window. What it asked waits on
+/// the document.
+pub(crate) fn eval_request(p: &mut crate::PipelineResult, src: &str) {
+    eval(p, src);
+    assert!(requests_wait(p), "nothing was requested: {src}");
+}
+
+/// Whether a request of script waits on the document.
+pub(crate) fn requests_wait(p: &crate::PipelineResult) -> bool {
+    elidex_script_session::has_outbound_requests(&p.dom, p.document)
+}
+
+/// Run the load of the document to its end. A navigation by script pushes an entry from
+/// then on; before, it replaces one (HTML §7.2.4 *Location-object navigate* step 3).
+pub(crate) fn finish_loading(p: &mut crate::PipelineResult) {
+    let _ = p.pump_host_turn();
+    assert!(p.dom.is_completely_loaded(p.document));
 }
 
 /// A user key press (`keydown`, no modifiers) at the focused element.
@@ -620,6 +644,12 @@ pub(super) fn user_key(state: &mut ContentState, k: &str) {
         false,
         crate::ipc::ModifierState::default(),
     );
+}
+
+/// What a press on `button` does after its `click`.
+pub(super) fn press_button(state: &mut ContentState, button: elidex_ecs::Entity) {
+    elidex_html_interaction::activate_button(state, button);
+    super::activation_host::perform_form_request(state);
 }
 
 /// The logged events so far, comma-joined (`""` when none fired).

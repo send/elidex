@@ -5,7 +5,7 @@ use elidex_form::{control_uses_scroll_key, FormControlKind, FormControlState, Ke
 use elidex_layout::HitTestResult;
 use elidex_navigation::DrainCoordinator;
 use elidex_plugin::{EventPayload, KeyboardEventInit, MouseEventInit, Point};
-use elidex_script_session::DispatchEvent;
+use elidex_script_session::{DispatchEvent, ScopedEntity};
 
 use crate::app::hover::{apply_hover_diff, collect_hover_chain, update_element_state};
 use crate::ipc::ModifierState;
@@ -13,11 +13,12 @@ use crate::screen_list::ShowCursor;
 
 use elidex_dom_api::focus::current_focus;
 
+use super::activation_host::perform_form_request;
 use super::caret;
 use super::focus::set_focus;
 use super::form_input::{
     dispatch_input_event, dispatch_input_event_typed, dispatch_state_change_events,
-    handle_form_reset, handle_form_submit, handle_label_click, pressed_control,
+    handle_label_click, pressed_control, submit_implicitly,
 };
 use super::scroll::handle_scroll_key;
 use super::user_activation::{key_activates, InputDocument};
@@ -144,6 +145,7 @@ fn click_defaults(
     control: elidex_ecs::Entity,
     performs: bool,
 ) {
+    let hit = state.pipeline.scoped(hit_entity);
     // Checkbox toggle on click (if not prevented).
     let checkbox_toggled =
         performs && elidex_form::toggle_checkbox(&mut state.pipeline.dom, hit_entity).is_some();
@@ -178,21 +180,33 @@ fn click_defaults(
                     fcs.dropdown_open = !fcs.dropdown_open;
                 }
             }
-            Some(_) if elidex_form::is_submit_button(&state.pipeline.dom, control) => {
-                handle_form_submit(state, control);
+            Some(_) => {
+                elidex_html_interaction::activate_button(state, control);
+                perform_form_request(state);
             }
-            Some(FormControlKind::ResetButton) => {
-                handle_form_reset(state, control);
-            }
-            _ => {}
+            None => {}
         }
     }
 
+    finish_click(state, hit, performs, checkbox_toggled);
+}
+
+/// The part of [`click_defaults`] after the activation of the control, which can have
+/// replaced the document by a submission. A label or a link around `hit` acts only while
+/// the document of `hit` is there.
+fn finish_click(
+    state: &mut ContentState,
+    hit: ScopedEntity,
+    performs: bool,
+    checkbox_toggled: bool,
+) {
     // Label click → focus associated control.
     // Skip label-triggered toggle if the hit entity itself was already toggled
     // (prevents double-toggle when clicking a checkbox inside a <label>).
     if performs {
-        handle_label_click(state, hit_entity, checkbox_toggled);
+        if let Some(hit) = state.pipeline.resolve(hit) {
+            handle_label_click(state, hit, checkbox_toggled);
+        }
     }
 
     state.page_changed();
@@ -224,7 +238,10 @@ fn click_defaults(
     // `_top` / `_parent` / named-frame sandbox gates + navigate) is a cohesive
     // unit carved into `link_nav` (touch-time split). It owns the click turn's
     // remaining frame shipping, so this handler does NOT ship again.
-    super::link_nav::perform_link_default_navigation(state, hit_entity, performs);
+    match state.pipeline.resolve(hit) {
+        Some(hit) => super::link_nav::perform_link_default_navigation(state, hit, performs),
+        None => state.send_picture(),
+    }
 }
 
 /// Handle mouse button release — clear `:active` state.
@@ -377,9 +394,9 @@ pub(super) fn handle_key(
         scrolls &= !control_info.is_some_and(|kind| control_uses_scroll_key(kind, key));
 
         if control_info.is_some_and(FormControlKind::is_text_control) {
-            handle_key_text(state, target, key, code, mods);
             let world = state.pipeline.dom.world_mut();
             let _ = world.insert_one(target, ShowCursor);
+            handle_key_text(state, target, key, code, mods);
         } else {
             handle_key_widget(state, target, key, control_info);
         }
@@ -571,10 +588,7 @@ fn handle_key_text(
                 }
                 state.reset_caret_blink();
             }
-            KeyAction::Submit => {
-                // Implicit form submission.
-                handle_form_submit(state, target);
-            }
+            KeyAction::Submit => submit_implicitly(state, target, mods),
             KeyAction::None => {}
         }
     }
@@ -596,7 +610,7 @@ fn handle_key_widget(
             // S15: Checkbox Space fires a synthetic click event.
             let mut click_event = DispatchEvent::new_composed("click", target);
             click_event.payload = EventPayload::Mouse(MouseEventInit::default());
-            if state.pipeline.dispatch_event(&mut click_event) {
+            if state.pipeline.dispatch_during_turn(&mut click_event) {
                 elidex_form::undo_checkbox_toggle(&mut state.pipeline.dom, target, replaced);
             } else {
                 dispatch_state_change_events(state, target);
@@ -615,15 +629,8 @@ fn handle_key_widget(
         }
         Some(FormControlKind::Select) => {
             if key == "ArrowDown" || key == "ArrowUp" {
-                let changed = state
-                    .pipeline
-                    .dom
-                    .world_mut()
-                    .get::<&mut FormControlState>(target)
-                    .is_ok_and(|mut fcs| {
-                        elidex_form::navigate_select(&mut fcs, key == "ArrowDown")
-                    });
-                if changed {
+                let down = key == "ArrowDown";
+                if elidex_form::navigate_select(&mut state.pipeline.dom, target, down) {
                     dispatch_input_event(state, target);
                 }
             } else if key == "Enter" || key == "Escape" || key == " " {

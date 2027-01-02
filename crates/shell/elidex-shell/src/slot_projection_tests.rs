@@ -56,11 +56,7 @@ fn script_appends_share_assignment_work_across_query_and_paint() {
                         &format!("window.testHost.appendChild(window.testMembers[{i}])"),
                     );
                     let [builds, installs, temporary] = before;
-                    let writer = usize::from(!manual);
-                    assert_eq!(
-                        work(&pipeline),
-                        [builds + writer, installs + writer, temporary]
-                    );
+                    assert_eq!(work(&pipeline), before);
                     if flush_each || i + 1 == count || (midpoint_query && i + 1 == count / 2) {
                         if flush_each || i + 1 == count {
                             re_render(&mut pipeline);
@@ -70,6 +66,8 @@ fn script_appends_share_assignment_work_across_query_and_paint() {
                         eval(&mut pipeline, &query);
                         assert_eq!(work(&pipeline), [builds + 1, installs + 1, temporary]);
                         eval(&mut pipeline, &query);
+                        assert_eq!(work(&pipeline), [builds + 1, installs + 1, temporary]);
+                        re_render(&mut pipeline);
                         assert_eq!(work(&pipeline), [builds + 1, installs + 1, temporary]);
                     }
                 }

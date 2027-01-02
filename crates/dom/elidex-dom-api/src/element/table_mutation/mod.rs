@@ -20,7 +20,7 @@
 //! and are re-exported here; this file holds the algorithms.
 
 use crate::live_collection::collect_table_rows;
-use elidex_ecs::{Attributes, EcsDom, Entity, TagType};
+use elidex_ecs::{Attributes, EcsDom, ElementNameQuery, Entity};
 use elidex_script_session::{DomApiError, DomApiErrorKind};
 
 /// Section discriminator for the shared
@@ -36,23 +36,6 @@ pub enum SectionKind {
     THead,
     /// `<tfoot>` — at the end of the table (HTML5 modern position).
     TFoot,
-}
-
-// ---------------------------------------------------------------------------
-// ASCII-CI tag matching helpers
-// ---------------------------------------------------------------------------
-
-fn tag_eq_ci(dom: &EcsDom, entity: Entity, tag: &str) -> bool {
-    dom.world()
-        .get::<&TagType>(entity)
-        .is_ok_and(|tt| tt.0.eq_ignore_ascii_case(tag))
-}
-
-fn tag_is_any_of(dom: &EcsDom, entity: Entity, tags: &[&str]) -> bool {
-    dom.world().get::<&TagType>(entity).is_ok_and(|tt| {
-        let s = tt.0.as_str();
-        tags.iter().any(|t| s.eq_ignore_ascii_case(t))
-    })
 }
 
 // ---------------------------------------------------------------------------
@@ -82,7 +65,10 @@ pub fn find_table_section_insert_position(
             // Skip leading <caption> / <colgroup> children; insert
             // before the first child that is neither.
             for child in dom.children_iter(table) {
-                if !tag_is_any_of(dom, child, &["caption", "colgroup"]) {
+                if !["caption", "colgroup"]
+                    .iter()
+                    .any(|tag| dom.matches_element_name(child, ElementNameQuery::Html(tag)))
+                {
                     return Some(child);
                 }
             }
@@ -97,13 +83,13 @@ pub fn find_table_section_insert_position(
 // createTBody / delete{THead,TFoot,Caption}
 // ---------------------------------------------------------------------------
 
-/// Find the first direct child of `table` whose tag (ASCII-CI)
+/// Find the first direct child of `table` whose HTML local name
 /// equals `tag`.  Public so VM-side `<table>.{caption,tHead,tFoot}`
 /// getters can reuse the same walk algorithm as `create_*` and
 /// `delete_*` (avoids the inlined-walk drift the review flagged).
 #[must_use]
 pub fn first_section_child(table: Entity, dom: &EcsDom, tag: &str) -> Option<Entity> {
-    dom.children_iter(table).find(|c| tag_eq_ci(dom, *c, tag))
+    dom.first_child_with_tag(table, tag)
 }
 
 /// HTML §4.9.1 *create a table element* (`#create-a-table-element`): "the
@@ -158,7 +144,7 @@ pub fn create_tbody(table: Entity, dom: &mut EcsDom) -> Entity {
     // before the next sibling, or append if it's the last child).
     let last_tbody = dom
         .children_iter(table)
-        .filter(|c| tag_eq_ci(dom, *c, "tbody"))
+        .filter(|c| dom.matches_element_name(*c, ElementNameQuery::Html("tbody")))
         .last();
     if let Some(last) = last_tbody {
         if let Some(after) = dom.next_exposed_sibling(last) {
@@ -252,7 +238,7 @@ fn set_section_impl(
         SectionKind::TFoot => "tfoot",
     };
     if let Some(new_node) = new {
-        if !tag_eq_ci(dom, new_node, expected_tag) {
+        if !dom.matches_element_name(new_node, ElementNameQuery::Html(expected_tag)) {
             return Err(DomApiError {
                 kind: DomApiErrorKind::HierarchyRequestError,
                 message: format!(
@@ -283,22 +269,22 @@ fn set_section_impl(
 // Row collection (`<table>.rows` per HTML §4.9.1)
 // ---------------------------------------------------------------------------
 
-fn is_html_tag(dom: &EcsDom, element: Entity, tag: &str) -> bool {
-    dom.is_html_namespace(element) && dom.has_tag(element, tag)
-}
-
 /// Direct-child `<tr>` of a `<thead>` / `<tbody>` / `<tfoot>`
 /// section, materialised for index lookup.
 fn collect_section_rows(section: Entity, dom: &EcsDom) -> Vec<Entity> {
     dom.children_iter(section)
-        .filter(|c| tag_eq_ci(dom, *c, "tr"))
+        .filter(|c| dom.matches_element_name(*c, ElementNameQuery::Html("tr")))
         .collect()
 }
 
 /// Direct-child `<td>`/`<th>` of a `<tr>`.
 fn collect_row_cells(row: Entity, dom: &EcsDom) -> Vec<Entity> {
     dom.children_iter(row)
-        .filter(|c| tag_is_any_of(dom, *c, &["td", "th"]))
+        .filter(|c| {
+            ["td", "th"]
+                .iter()
+                .any(|tag| dom.matches_element_name(*c, ElementNameQuery::Html(tag)))
+        })
         .collect()
 }
 
@@ -337,7 +323,7 @@ pub fn insert_row_into_table(
             .children(table)
             .into_iter()
             .rev()
-            .find(|&child| is_html_tag(dom, child, "tbody"));
+            .find(|&child| dom.matches_element_name(child, ElementNameQuery::Html("tbody")));
         if let Some(body) = body {
             let _ = dom.append_child(body, new_tr);
         } else {
@@ -557,7 +543,10 @@ pub fn section_row_index(row: Entity, dom: &EcsDom) -> i32 {
     let Some(parent) = dom.get_parent(row) else {
         return -1;
     };
-    if !tag_is_any_of(dom, parent, &["thead", "tbody", "tfoot"]) {
+    if !["thead", "tbody", "tfoot"]
+        .iter()
+        .any(|tag| dom.matches_element_name(parent, ElementNameQuery::Html(tag)))
+    {
         return -1;
     }
     let rows = collect_section_rows(parent, dom);
@@ -574,7 +563,7 @@ pub fn cell_index(cell: Entity, dom: &EcsDom) -> i32 {
     let Some(parent) = dom.get_parent(cell) else {
         return -1;
     };
-    if !tag_eq_ci(dom, parent, "tr") {
+    if !dom.matches_element_name(parent, ElementNameQuery::Html("tr")) {
         return -1;
     }
     let cells = collect_row_cells(parent, dom);
@@ -589,15 +578,15 @@ fn ancestor_table(row: Entity, dom: &EcsDom) -> Option<Entity> {
     // Walk: row's parent (might be table directly, or thead/tbody/tfoot).
     // If it's a section, walk up once more to reach the table.
     let parent = dom.get_parent(row)?;
-    if is_html_tag(dom, parent, "table") {
+    if dom.matches_element_name(parent, ElementNameQuery::Html("table")) {
         return Some(parent);
     }
     if ["thead", "tbody", "tfoot"]
         .iter()
-        .any(|tag| is_html_tag(dom, parent, tag))
+        .any(|tag| dom.matches_element_name(parent, ElementNameQuery::Html(tag)))
     {
         let grand = dom.get_parent(parent)?;
-        if is_html_tag(dom, grand, "table") {
+        if dom.matches_element_name(grand, ElementNameQuery::Html("table")) {
             return Some(grand);
         }
     }

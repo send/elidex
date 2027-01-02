@@ -590,10 +590,16 @@ pub fn resolve_style_path(
     Some(styles)
 }
 
+fn ua_sheets<'a>(
+    dom: &EcsDom,
+    extra: &'a [&'a Stylesheet],
+) -> impl Iterator<Item = &'a Stylesheet> {
+    std::iter::once(ua::for_document(dom)).chain(extra.iter().copied())
+}
+
 impl<'a> StyleInputs<'a> {
     fn sheets(&self, dom: &EcsDom) -> Vec<&'a Stylesheet> {
-        std::iter::once(ua::for_document(dom))
-            .chain(self.extra_ua_sheets.iter().copied())
+        ua_sheets(dom, self.extra_ua_sheets)
             .chain(self.author_stylesheets.iter().copied())
             .collect()
     }

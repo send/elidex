@@ -84,7 +84,7 @@ fn k1_clone_node_copies_light_shadow_and_template_tails(tag: &str) {
     assert_eq!(dom.children(target).len(), expected, "{tag}");
     assert_eq!(nodes.len(), expected, "{tag}");
     let last = *nodes.last().unwrap();
-    assert!(dom.has_tag(last, "input"));
+    assert!(dom.matches_element_name(last, elidex_ecs::ElementNameQuery::Html("input")));
     assert_ne!(last, input);
 }
 

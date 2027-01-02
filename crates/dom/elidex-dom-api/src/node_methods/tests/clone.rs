@@ -23,7 +23,7 @@ fn clone_node_shallow() {
             .get(JsObjectRef::from_raw(ref_id))
             .unwrap();
         // Tag preserved.
-        assert_eq!(dom.world().get::<&TagType>(cloned).unwrap().0, "div");
+        assert!(dom.matches_element_name(cloned, elidex_ecs::ElementNameQuery::Html("div")));
         // Attributes preserved.
         assert_eq!(
             dom.world().get::<&Attributes>(cloned).unwrap().get("class"),
@@ -93,6 +93,24 @@ fn clone_textarea_attaches_cloned_from_marker() {
         .unwrap();
     let cloned = cloned_entity(&r, &session);
     assert_eq!(dom.world().get::<&ClonedFrom>(cloned).unwrap().source, ta);
+}
+
+#[test]
+fn foreign_input_clone_has_no_cloning_steps() {
+    let (mut dom, mut session) = setup();
+    let src = dom.create_element_ns(
+        "input",
+        elidex_ecs::Namespace::Svg,
+        Attributes::default(),
+        elidex_ecs::NewNodeOwner::ownerless_fixture(),
+    );
+    wrap(src, &mut session);
+    let r = CloneNode
+        .invoke(src, &[JsValue::Bool(false)], &mut session, &mut dom)
+        .unwrap();
+    let clone = cloned_entity(&r, &session);
+    assert!(dom.matches_element_name(clone, elidex_ecs::ElementNameQuery::Svg("input")));
+    assert!(dom.world().get::<&ClonedFrom>(clone).is_err());
 }
 
 #[test]
@@ -166,7 +184,7 @@ fn clone_node_template_deep_clones_content_into_fresh_fragment() {
     );
     let kids = dom.children(cloned_fragment);
     assert_eq!(kids.len(), 1);
-    assert!(dom.has_tag(kids[0], "span"));
+    assert!(dom.matches_element_name(kids[0], elidex_ecs::ElementNameQuery::Html("span")));
     assert_ne!(kids[0], span, "content deep-cloned to fresh entities");
     let cloned_text = dom.children(kids[0]);
     assert_eq!(cloned_text.len(), 1);
@@ -750,7 +768,7 @@ fn clone_node_of_kindless_entity_is_not_found() {
     // A source without a `NodeKind` is not a live node: `cloneNode` maps the
     // ECS cloner's `None` to NotFoundError.
     let (mut dom, mut session) = setup();
-    let src = dom.world_mut().spawn((TagType("div".to_string()),));
+    let src = dom.create_kindless_tag_fixture();
     wrap(src, &mut session);
     let err = CloneNode
         .invoke(src, &[JsValue::Bool(true)], &mut session, &mut dom)

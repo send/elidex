@@ -202,16 +202,24 @@ fn element_walkers_agree_with_is_element_on_node_kind_only_entity() {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn first_child_with_tag_case_insensitive() {
+fn first_child_with_tag_requires_exact_html_name() {
     let mut dom = EcsDom::new();
     let root = elem(&mut dom, "div");
+    let foreign = dom.create_element_ns(
+        "a",
+        Namespace::Svg,
+        Attributes::default(),
+        NewNodeOwner::NONE,
+    );
+    assert!(dom.append_child(root, foreign));
+    assert_eq!(dom.namespace_of(foreign).uri(), Namespace::Svg.uri());
     let a = elem(&mut dom, "a");
     let b = elem(&mut dom, "b");
     assert!(dom.append_child(root, a));
     assert!(dom.append_child(root, b));
 
     assert_eq!(dom.first_child_with_tag(root, "a"), Some(a));
-    assert_eq!(dom.first_child_with_tag(root, "A"), Some(a));
+    assert_eq!(dom.first_child_with_tag(root, "A"), None);
     assert_eq!(dom.first_child_with_tag(root, "b"), Some(b));
 }
 
@@ -443,14 +451,18 @@ fn w4_uncapped_walk_terminates_on_cyclic_links() {
     assert!(dom.append_child(root, b));
     // Corrupt: a cyclic sibling chain (b → a) and a child link back to an
     // ancestor (a's first child is root).
-    dom.world_mut()
-        .get::<&mut TreeRelation>(b)
-        .expect("relation")
-        .next_sibling = Some(a);
-    dom.world_mut()
-        .get::<&mut TreeRelation>(a)
-        .expect("relation")
-        .first_child = Some(root);
+    dom.topology_fixture(|world| {
+        world
+            .get::<&mut TreeRelation>(b)
+            .expect("relation")
+            .set_fixture_next_sibling(Some(a));
+    });
+    dom.topology_fixture(|world| {
+        world
+            .get::<&mut TreeRelation>(a)
+            .expect("relation")
+            .set_fixture_first_child(Some(root));
+    });
 
     let visited = uncapped_walk(&dom, root, TemplateContentsWalk::Include);
     assert_eq!(visited.len(), 3, "each entity is visited once: {visited:?}");
@@ -676,7 +688,9 @@ fn children_lists_each_child_once() {
             if let Some(&to) = children.get(back) {
                 let last = children[len - 1];
                 dom.edit_slot_topology_fixture(last, |w| {
-                    w.get::<&mut TreeRelation>(last).unwrap().next_sibling = Some(to);
+                    w.get::<&mut TreeRelation>(last)
+                        .unwrap()
+                        .set_fixture_next_sibling(Some(to));
                 });
             }
             assert_eq!(dom.children(parent), children, "{len} back to {back}");

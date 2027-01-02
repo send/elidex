@@ -111,7 +111,7 @@ pub(in crate::content) fn rescan_iframes_by_diff(state: &mut crate::content::Con
 /// navigable*). Its document gets no event: HTML §4.8.5 "destroyed, not unloaded".
 fn retire_iframe_connection(state: &mut crate::content::ContentState, entity: Entity) {
     state.iframes.remove_lazy_pending(entity);
-    if let Some(entry) = state.iframes.remove(entity) {
+    if let Some(entry) = state.iframes.remove(entity, &mut state.pipeline.dom) {
         destroy_iframe_handle(entry.handle);
         release_frame_focus(state, entity);
     }
@@ -199,9 +199,9 @@ fn ask_frames_to_unload(
 /// without an event.
 pub(in crate::content) fn unload_frames(
     iframes: &mut IframeRegistry,
-    parent: &crate::PipelineResult,
+    parent: &mut crate::PipelineResult,
 ) {
-    let mut entries = iframes.take_all();
+    let mut entries = iframes.take_all(&mut parent.dom);
     let connected: Vec<_> = connected_iframes(parent)
         .into_iter()
         .filter_map(|entity| {
@@ -297,7 +297,8 @@ fn try_load_iframe_entity(
     let Some(data) = iframe_data else { return };
     // What this document hands to the navigation, read once as it starts: the
     // unload of the frame's old document comes later, when there is a new one.
-    let creator_base_url = state.pipeline.api_base_url();
+    let creator = state.pipeline.url_environment();
+    let creator_base_url = creator.base().clone();
     let initiator_csp_list = csp_list(&state.pipeline);
 
     // A target can be selected before the turn's reconciliation pass.
@@ -310,9 +311,7 @@ fn try_load_iframe_entity(
     }
     let source = match request {
         FrameLoad::Navigate(url) => IframeSource::from_url(url.clone()),
-        FrameLoad::Attributes | FrameLoad::Resume => {
-            IframeSource::from_attributes(&data, &creator_base_url)
-        }
+        FrameLoad::Attributes | FrameLoad::Resume => IframeSource::from_attributes(&data, &creator),
     };
     let parent_origin = state.pipeline.runtime.origin();
     if state.iframes.get(entity).is_none() {
@@ -394,7 +393,7 @@ pub(super) fn finish_load(
         return;
     };
     // Keep the navigable while this connection changes documents.
-    if let Some(previous) = state.iframes.remove(entity) {
+    if let Some(previous) = state.iframes.remove(entity, &mut state.pipeline.dom) {
         unload_entries(vec![previous]);
         release_frame_focus(state, entity);
     }
@@ -679,7 +678,6 @@ fn register_iframe_entry(
         .get_mut(entity)
         .expect("newly registered iframe");
     let mut first_list = None;
-    let mut finished = None;
     if let IframeHandle::InProcess(ref mut ip) = entry.handle {
         ip.pipeline.transition_generation = state.pipeline.transition_generation.clone();
         if state.pipeline.backgrounds.is_some() {
@@ -694,14 +692,11 @@ fn register_iframe_entry(
         first_list = Some(std::sync::Arc::clone(&ip.pipeline.display_list));
         // A frame thread reports this itself (`IframeToBrowser::DocumentLoaded`).
         if matches!(load_event, FrameLoadEvent::AfterLoading) {
-            finished = Some(ip.pipeline.generation);
+            ip.pipeline.parent_load = Some(ip.pipeline.generation);
         }
     }
     if let Some(list) = first_list {
         state.iframes.show(&state.pipeline.dom, entity, list);
-    }
-    if let Some(generation) = finished {
-        state.iframes.finished_documents.push((entity, generation));
     }
     if matches!(load_event, FrameLoadEvent::Now) {
         // Outside a turn, or in an update of the page after its settling.
@@ -711,25 +706,29 @@ fn register_iframe_entry(
     }
 }
 
-/// Fire `load` at the elements of the frames whose documents have finished
-/// loading (HTML §7.5.8 step 4).
-///
-/// A document that is no longer the one its connected element shows gets no
-/// event. A document that a listener here adds to the queue waits for the next
-/// call.
-pub(in crate::content) fn fire_finished_frame_loads(
+/// HTML §7.5.8. Enqueue the element tasks after accepting the child
+/// messages, then drain one generation of the parent's tasks.
+pub(in crate::content) fn deliver_frame_tasks(
     state: &mut crate::content::ContentState,
     render: &mut crate::task_turn::TurnRender,
 ) {
+    let page = &mut state.pipeline;
+    let mut queued = state.iframes.inbox.enqueue(page);
+    if queued {
+        render.before_tasks(page);
+    }
     for (entity, generation) in std::mem::take(&mut state.iframes.finished_documents) {
-        let shown = state.iframes.get(entity).is_some_and(|entry| {
-            entry.is_current(&state.pipeline.dom, entity)
-                && entry.document_generation() == generation
-        });
-        if shown {
-            render.before_script(&state.pipeline);
-            dispatch_iframe_load_event(&mut state.pipeline, entity);
+        let Some(entry) = state.iframes.get(entity) else {
+            continue;
+        };
+        if entry.is_current(&page.dom, entity) && entry.document_generation() == generation {
+            render.before_script(page);
+            page.runtime.queue_frame_load(&page.dom, entity);
+            queued = true;
         }
+    }
+    if queued {
+        page.run_queued_tasks();
     }
 }
 
@@ -738,7 +737,7 @@ fn dispatch_iframe_load_event(page: &mut crate::PipelineResult, iframe_entity: E
     let mut event = elidex_script_session::DispatchEvent::new("load", iframe_entity);
     event.bubbles = false;
     event.cancelable = false;
-    page.dispatch_event(&mut event);
+    page.dispatch_during_turn(&mut event);
 }
 
 /// Walk connected iframe containers, including those in shadow trees.

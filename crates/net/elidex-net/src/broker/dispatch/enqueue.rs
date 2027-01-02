@@ -34,12 +34,13 @@ impl NetworkProcessState {
         }
         let id = item.client;
         let tree = self.clients[&id].work.tree;
+        let root = navigation.is_some_and(|key| key.permits(tree));
         item.charge = crate::runtime::budget::PROCESS.admit_request(
             id,
             tree,
             &item.request,
             self.waiting.full(id),
-            navigation.is_some_and(|key| key.permits(tree)),
+            root,
         );
         if item.charge.is_none() {
             self.fail_fetch(
@@ -50,7 +51,7 @@ impl NetworkProcessState {
             );
             return;
         }
-        self.waiting.push(item);
+        self.waiting.enqueue(tree, root, item);
         if self.clients[&id].started >= self.max_concurrent_fetches {
             self.waiting.pause(id);
         }
@@ -72,6 +73,7 @@ impl NetworkProcessState {
     pub(super) fn expire_waiting(&mut self, now: Instant) {
         while let Some(item) = self.waiting.expired(now) {
             self.not_started(&item);
+            self.withdraw_ineligible();
         }
     }
 }

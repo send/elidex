@@ -12,6 +12,7 @@ use std::time::Duration;
 use std::time::Instant;
 mod enqueue;
 mod events;
+mod start;
 #[cfg(feature = "test-hooks")]
 mod test_hooks;
 mod waiting;
@@ -24,6 +25,7 @@ use super::requests::{Requests, Turn};
 #[cfg(test)]
 use crossbeam_channel::TryRecvError;
 
+use crate::runtime::starts::{Class, Starts};
 #[cfg(test)]
 use crate::sse::SseEvent;
 use crate::sse::{SseCommand, SseHandle};
@@ -32,17 +34,23 @@ use crate::ws::WsEvent;
 use crate::ws::{WsCommand, WsHandle};
 use crate::NetClient;
 
-use super::cancel::{Blocking, CancelMap, CancelMapEntryGuard, Reply, Running};
+use super::cancel::{Blocking, CancelMap};
 use super::{
     BrokerRequest, FetchId, NetworkProcessControl, NetworkToRenderer, RendererToNetwork, Request,
 };
 
 #[cfg(test)]
+mod handoff_tests;
+#[cfg(test)]
 pub(crate) mod realtime_tests;
 #[cfg(test)]
 mod request_tests;
 #[cfg(test)]
+mod rotation_tests;
+#[cfg(test)]
 mod sse_tests;
+#[cfg(test)]
+mod start_tests;
 mod teardown;
 #[cfg(test)]
 mod turn_tests;
@@ -80,22 +88,11 @@ fn run_broker(
         // Uses crossbeam's dynamic `Select` to multiplex control, request,
         // and all WS/SSE event channels. Wakes on any event with near-zero
         // latency; 1-second timeout ensures periodic cleanup when idle.
-        if !state.requests.has_backlog() && state.scan_left == 0 {
-            let mut sel = crossbeam_channel::Select::new();
-            sel.recv(&state.worker_done_rx);
-            sel.recv(&state.released_rx);
-            sel.recv(control_rx);
-            state.requests.listen(&mut sel);
-            for handle in state.ws_handles.values() {
-                sel.recv(&handle.event_rx);
-            }
-            for handle in state.sse_handles.values() {
-                sel.recv(&handle.event_rx);
-            }
-            // Block until at least one channel is ready, or timeout for
-            // periodic cleanup of finished I/O threads.
-            // `ready_timeout` returns the index of a ready channel without
-            // consuming the operation (unlike `select_timeout`).
+        if !state.requests.has_backlog()
+            && state.scan_left == 0
+            && state.starts_left != 0
+            && !state.starts.has_grant()
+        {
             let delay = state.waiting.delay(Instant::now());
             #[cfg(test)]
             let delay = if let Some(probe) = &state.probe {
@@ -109,7 +106,18 @@ fn run_broker(
             } else {
                 delay
             };
-            let _ = sel.ready_timeout(delay);
+            #[cfg(test)]
+            let delay = if let Some(idle) = &state.idle {
+                let _ = idle.send((
+                    state.parents,
+                    state.active_workers,
+                    state.starts.registrations(),
+                ));
+                Duration::from_secs(60)
+            } else {
+                delay
+            };
+            let _ = state.wait_for_work(control_rx, delay);
         }
 
         if !state.turn(control_rx, client) {
@@ -122,7 +130,8 @@ fn run_broker(
 // Internal state
 // ---------------------------------------------------------------------------
 
-/// Maximum concurrent fetch reservations per registered client.
+/// Maximum concurrent ordinary fetch reservations per registered client.
+/// A root navigation can also use the separate navigation slot.
 pub(super) const MAX_CONCURRENT_FETCHES: usize = 64;
 
 /// A registered renderer.
@@ -146,14 +155,18 @@ struct NetworkProcessState {
     // One entry per live source, including when WS and SSE use the same ID.
     sources: VecDeque<Source>,
     scan_left: usize,
-    runtime: &'static tokio::runtime::Handle,
+    runtime: tokio::runtime::Handle,
     parents: usize,
     #[cfg(test)]
     probe: Option<crossbeam_channel::Sender<crate::runtime::Probe>>,
-    released_tx: crossbeam_channel::Sender<u64>,
-    released_rx: crossbeam_channel::Receiver<u64>,
+    #[cfg(test)]
+    idle: Option<crossbeam_channel::Sender<(usize, usize, usize)>>,
+    starts: Starts,
+    starts_left: usize,
+    released_tx: crossbeam_channel::Sender<(u64, Class)>,
+    released_rx: crossbeam_channel::Receiver<(u64, Class)>,
     broker_limit: usize,
-    /// Upper bound on active reservations per client.
+    /// Upper bound on ordinary starts per client.
     max_concurrent_fetches: usize,
     active_workers: usize,
     worker_done_tx: crossbeam_channel::Sender<()>,
@@ -165,7 +178,7 @@ struct NetworkProcessState {
     /// composite key is required for cross-client cancel
     /// isolation).  `Fetch` inserts before spawning the worker;
     /// the worker removes on completion via
-    /// [`CancelMapEntryGuard`]; `CancelFetch` looks up the key
+    /// [`super::cancel::CancelMapEntryGuard`]; `CancelFetch` looks up the key
     /// pair + triggers + removes (so the worker's later guard
     /// drop is a no-op).
     cancel_tokens: CancelMap,
@@ -200,17 +213,18 @@ impl NetworkProcessState {
         state
     }
 
-    fn with_runtime(
-        max_concurrent_fetches: usize,
-        runtime: &'static tokio::runtime::Handle,
-    ) -> Self {
+    fn with_runtime(max_concurrent_fetches: usize, runtime: &tokio::runtime::Handle) -> Self {
         let (worker_done_tx, worker_done_rx) = crossbeam_channel::unbounded();
         let (released_tx, released_rx) = crossbeam_channel::unbounded();
         Self {
-            runtime,
+            runtime: runtime.clone(),
             parents: 0,
             #[cfg(test)]
             probe: None,
+            #[cfg(test)]
+            idle: None,
+            starts: Starts::default(),
+            starts_left: usize::MAX,
             released_tx,
             released_rx,
             worker_done_tx,
@@ -231,6 +245,30 @@ impl NetworkProcessState {
         }
     }
 
+    fn wait_for_work(
+        &self,
+        control_rx: &crossbeam_channel::Receiver<NetworkProcessControl>,
+        delay: std::time::Duration,
+    ) -> Result<usize, crossbeam_channel::ReadyTimeoutError> {
+        let mut sel = crossbeam_channel::Select::new();
+        sel.recv(&self.worker_done_rx);
+        sel.recv(&self.released_rx);
+        sel.recv(&self.starts.wake);
+        sel.recv(control_rx);
+        self.requests.listen(&mut sel);
+        for handle in self.ws_handles.values() {
+            sel.recv(&handle.event_rx);
+        }
+        for handle in self.sse_handles.values() {
+            sel.recv(&handle.event_rx);
+        }
+        // Block until at least one channel is ready, or timeout for
+        // periodic cleanup of finished I/O threads.
+        // `ready_timeout` returns the index of a ready channel without
+        // consuming the operation (unlike `select_timeout`).
+        sel.ready_timeout(delay)
+    }
+
     fn turn(
         &mut self,
         control_rx: &crossbeam_channel::Receiver<NetworkProcessControl>,
@@ -248,13 +286,25 @@ impl NetworkProcessState {
         }
 
         // 2. Renderer requests (up to 64 per iteration).
+        // A full slice interrupted a start scan. Finish it before even
+        // reading another request: admission observes the waiting bytes.
+        let resume = self.starts_left == 0;
+        self.starts_left = TURN_LIMIT;
+        let _ = self.starts.wake.try_recv();
+        if resume {
+            self.start_waiting_fetches(client);
+        }
         self.drain_requests(client);
 
         self.parents -= self.worker_done_rx.try_iter().count();
-        while let Ok(id) = self.released_rx.try_recv() {
-            self.release_start(id);
+        while let Ok((id, class)) = self.released_rx.try_recv() {
+            if class == Class::Ordinary {
+                self.release_start(id);
+            }
         }
-        self.start_waiting_fetches(client);
+        if self.starts_left != 0 {
+            self.start_waiting_fetches(client);
+        }
 
         // 3. Forward WS/SSE events from I/O threads to renderers.
         self.forward_events();
@@ -266,6 +316,9 @@ impl NetworkProcessState {
 
     fn drain_requests(&mut self, client: &Arc<NetClient>) {
         for _ in 0..TURN_LIMIT {
+            if self.starts_left == 0 {
+                break;
+            }
             match self.requests.next() {
                 Some(Turn::Ready(inbox)) => {
                     let (cid, msg) = inbox.receive();
@@ -432,6 +485,7 @@ impl NetworkProcessState {
         // permanent fetch-cancel breakage.  Match
         // `CancelMapEntryGuard`'s recovery strategy (Copilot R5).
         let blocking = if let Some(item) = self.waiting.remove(cid, fetch_id) {
+            self.withdraw_ineligible();
             item.blocking
         } else {
             let mut tokens = self
@@ -500,130 +554,6 @@ impl NetworkProcessState {
         );
     }
 
-    fn release_start(&mut self, id: u64) {
-        self.active_workers -= 1;
-        if let Some(client) = self.clients.get_mut(&id) {
-            let was_full = client.started == self.max_concurrent_fetches;
-            client.started -= 1;
-            if was_full {
-                self.waiting.resume(id);
-            }
-        }
-    }
-
-    fn start_waiting_fetches(&mut self, client: &Arc<NetClient>) {
-        self.expire_waiting(Instant::now());
-        while self.active_workers < self.broker_limit {
-            let Some(mut item) = self.waiting.pop() else {
-                break;
-            };
-            let at = Instant::now();
-            if item.deadline.is_some_and(|deadline| at >= deadline)
-                || item
-                    .image
-                    .as_ref()
-                    .is_some_and(super::admission::ImageStart::expired)
-            {
-                self.not_started(&item);
-                continue;
-            }
-            let Some((cancel, batch)) = self.clients.get(&item.client).and_then(|c| {
-                c.work.start_with(Operation::Fetch(item.id), || {
-                    self.subscribers
-                        .get(&item.client)?
-                        .stage(FetchEvent::Started(item.id, at))
-                        .ok()
-                        .flatten()
-                })
-            }) else {
-                self.fail_fetch(
-                    item.client,
-                    item.id,
-                    super::FetchFailure::Retired,
-                    item.blocking.as_ref(),
-                );
-                continue;
-            };
-            let registered = self.clients.get_mut(&item.client).expect("live client");
-            registered.started += 1;
-            if registered.started == self.max_concurrent_fetches {
-                self.waiting.pause(item.client);
-            }
-            self.active_workers += 1;
-            self.parents += 1;
-            let _ = super::outbox::flush(batch);
-            self.cancel_tokens
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .insert(
-                    (item.client, item.id),
-                    Running {
-                        token: cancel.clone(),
-                        blocking: item.blocking.take(),
-                    },
-                );
-            self.spawn_fetch_worker(item, at, cancel, Arc::clone(client));
-        }
-    }
-
-    fn spawn_fetch_worker(
-        &self,
-        item: Pending,
-        at: Instant,
-        cancel: crate::CancelHandle,
-        client: Arc<NetClient>,
-    ) {
-        let Pending {
-            client: cid,
-            id: fetch_id,
-            request,
-            image,
-            charge,
-            ..
-        } = item;
-        let (count, body) = charge.expect("admitted request");
-        let reply = match self.subscribers.get(&cid) {
-            Some(events) => Reply::Subscriber(Arc::downgrade(events)),
-            None => Reply::Renderer(self.clients[&cid].response_tx.clone()),
-        };
-        let upload = match &reply {
-            Reply::Renderer(output) => output.observe(fetch_id, &cancel),
-            Reply::Subscriber(_) => None,
-        };
-        let guard = CancelMapEntryGuard {
-            work: self.clients[&cid].work.clone(),
-            token: cancel,
-            map: Arc::clone(&self.cancel_tokens),
-            key: (cid, fetch_id),
-            body: Some(body),
-            slot: Some(Arc::new(crate::runtime::Reservation {
-                count: Some(count),
-                released: self.released_tx.clone(),
-                #[cfg(test)]
-                probe: self.probe.clone(),
-            })),
-            done: self.worker_done_tx.clone(),
-            reply,
-            result: None,
-        };
-        self.runtime.spawn(async move {
-            let mut worker = guard;
-            worker.result = Some(
-                crate::runtime::scoped(
-                    worker.slot.clone(),
-                    client.send_assigned(
-                        request,
-                        Some(&worker.token),
-                        image.is_some().then_some(at),
-                        upload.as_ref(),
-                    ),
-                )
-                .await
-                .map_err(|error| format!("{error:#}")),
-            );
-        });
-    }
-
     fn handle_control(&mut self, ctrl: NetworkProcessControl) -> bool {
         match ctrl {
             NetworkProcessControl::RegisterRenderer {
@@ -660,6 +590,7 @@ impl NetworkProcessState {
                 true
             }
             NetworkProcessControl::Shutdown => {
+                self.starts.retain(|_| false);
                 // Cancel each renderer before waiting for its tasks.
                 let client_ids: Vec<u64> = self.clients.keys().copied().collect();
                 for cid in client_ids {

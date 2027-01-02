@@ -4,7 +4,7 @@ description: >-
   rustup home of its own, so it is the only toolchain the job sees.
 
 # One place for every job that needs Rust (ci.yml check / feature-profiles / deny,
-# audit.yml).
+# audit.yml, workspace-union.yml).
 #
 # `rustup toolchain install` with no toolchain argument installs the active
 # toolchain, which is the one the toolchain file names (rustup 1.28.0 and later;

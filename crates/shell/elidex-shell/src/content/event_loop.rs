@@ -41,7 +41,7 @@ pub(super) fn run_event_loop(state: &mut ContentState) {
     // document then ends without events, by HTML §7.3.1.6 *Navigable destruction*:
     // the user agent may destroy a top-level traversable at any time.
     if !state.pipeline.is_destroyed() {
-        state.iframes.destroy_all();
+        state.iframes.destroy_all(&mut state.pipeline.dom);
         state.pipeline.destroy();
     }
 }
@@ -281,11 +281,11 @@ pub(super) fn pump_turn_within(state: &mut ContentState, max_wait: Duration) -> 
         // enqueue; only the drains do, all at/after this point). A same-document
         // traversal fires `popstate` SYNCHRONOUSLY here, whose handler may stage a
         // same-document `pushState`/`replaceState` (`pending_history`) AND/OR a
-        // CROSS-document `location.*` (`pending_navigation`).
+        // CROSS-document `location.*` (a `Script` request of the document).
         //
         // The top drain is `drain_synchronous_updates` — Phase 1a (window-opens) +
         // Phase 1b (same-document `pending_history`), but NOT Phase 1c
-        // (`handle_navigation`, the cross-document `pending_navigation` apply). This
+        // (`handle_navigation`, the cross-document navigation). This
         // settles the popstate-staged SAME-document `pushState` into the
         // NavigationController BEFORE step 4's held message (the :73 property — the
         // committed entry survives a held-Navigate rebuild), while a popstate-staged
@@ -360,7 +360,7 @@ pub(super) fn pump_turn_within(state: &mut ContentState, max_wait: Duration) -> 
         // === Step 5: tasks, then the updates (timers / network / iframe / render) ===
         // Every JS phase that may STAGE a nav intent (drained by the step-6 bottom
         // drain): `run_turn` (tasks, timers, network events, worker messages) and
-        // `WindowInbox::deliver`, plus the updates of the documents, whose head runs the
+        // `iframe::deliver_frame_tasks`, plus the updates of the documents, whose head runs the
         // animation events of a rendering opportunity.
         let mut render = crate::task_turn::TurnRender::default();
         state.pipeline.run_turn(&mut render);
@@ -368,13 +368,7 @@ pub(super) fn pump_turn_within(state: &mut ContentState, max_wait: Duration) -> 
         state
             .iframes
             .drain_frames(&state.pipeline.dom, state.system_visible);
-        state
-            .iframes
-            .inbox
-            .deliver(&mut state.pipeline, &mut render);
-        // After the delivery: what a frame posted in its initial scripts arrives
-        // before its element's `load`.
-        iframe::fire_finished_frame_loads(state, &mut render);
+        iframe::deliver_frame_tasks(state, &mut render);
 
         state.collect_for_others();
 
@@ -399,6 +393,7 @@ pub(super) fn pump_turn_within(state: &mut ContentState, max_wait: Duration) -> 
         if pixels && !state.pipeline.needs_update() {
             // Only pixels of the page changed: its boxes stay.
             state.pipeline.rebuild_screen_list();
+            state.pipeline.select_backgrounds();
         }
         state.update_documents();
         // Also without an update: a frame that ended is a change of the picture.
@@ -412,18 +407,18 @@ pub(super) fn pump_turn_within(state: &mut ContentState, max_wait: Duration) -> 
         // updates) — the R9 BOTTOM drain, the FULL `drain_synchronous_phase` (1a
         // window-opens + 1b same-document sync + 1c CROSS-document nav), run AFTER
         // every frame-tick JS phase above: `run_turn` (timers, fetch callbacks,
-        // worker messages), `WindowInbox::deliver` (postMessage),
+        // worker messages), `iframe::deliver_frame_tasks` (postMessage),
         // and any non-input step-4 held message handler (e.g. a
         // `resize`/`visibilitychange` listener). Any of those callbacks may call
         // `location.assign()` / `history.pushState()` / `history.back()`, staging
-        // intents in the VM `pending_navigation` / `pending_history` buffers.
+        // intents in the document's requests / the VM's `pending_history` buffer.
         //
         // The drain partition (top `drain_synchronous_updates` vs bottom
         // `drain_synchronous_phase`) is ASYMMETRIC, not just temporal:
         //   · top (step 3) = 1a + 1b only — same-document `pushState`/`replaceState`
         //     (the popstate intent the :73 property protects) + window-opens.
         //   · bottom (step 6) = 1a + 1b + 1c — runs Phase 1c (`handle_navigation`), the
-        //     CROSS-document `pending_navigation` drain.
+        //     CROSS-document navigation drain.
         // A popstate-staged cross-document `location.assign` is NEVER drained at the
         // top (step 3): it is drained at step 4's input handler (in-task Phase 1c, AFTER
         // the event dispatched) or here at step 6 — both AFTER the step-4 held input
@@ -442,7 +437,7 @@ pub(super) fn pump_turn_within(state: &mut ContentState, max_wait: Duration) -> 
         // 3 of a later turn), preserving the §4.5 I1 task boundary.
         //
         // Window-open routing stays EXACTLY-ONCE across the drain points of this turn,
-        // each consuming via `take_pending_window_opens` (a take, not a peek), so an
+        // each consuming via `take_window_opens` (a take, not a peek), so an
         // open is routed by whichever point first observes it and never twice: (1) the
         // step-3 TOP `drain_synchronous_updates` Phase-1a seam (opens staged by the
         // Phase-2 popstate apply); (2) the two calls of `collect_for_others` above and

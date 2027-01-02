@@ -7,7 +7,7 @@ use super::pending_tasks::PendingTask;
 
 impl ScriptHost for VmInner {
     fn dom(&mut self) -> &mut EcsDom {
-        // Binding check: git grep -A10 "pub fn run_parser_scripts" -- crates/script/elidex-js/src/engine.rs
+        // Binding check: git grep -A3 "fn live(" -- crates/dom/elidex-script-element/src/loading.rs
         self.host_data
             .as_deref_mut()
             .expect("bound script host")
@@ -29,8 +29,8 @@ impl ScriptHost for VmInner {
         self.document_origin()
     }
 
-    fn base_url(&self) -> url::Url {
-        self.api_base_url()
+    fn url_environment(&self) -> elidex_ecs::UrlEnvironment {
+        self.url_environment()
     }
 
     fn fetch_script(&mut self, element: Entity, request: elidex_net::Request) {
@@ -48,6 +48,70 @@ impl ScriptHost for VmInner {
         let mut ctx = NativeContext::new_call(self);
         let _ = super::event_target_dispatch::dispatch_simple_event(
             &mut ctx, element, name, false, false,
+        );
+    }
+}
+
+impl VmInner {
+    pub(crate) fn queue_frame_load(&mut self, task: elidex_script_element::loading::FrameLoad) {
+        self.queue_task(PendingTask::FrameLoad(task));
+    }
+
+    pub(crate) fn script_checkpoint(&mut self) {
+        if self.execution_context_stack_is_empty() {
+            self.drain_microtasks();
+            self.flush_ce_reactions();
+        }
+    }
+}
+
+impl elidex_script_element::loading::DocumentHost for VmInner {
+    fn bound_document(&self) -> Option<Entity> {
+        self.host_data.as_deref()?.document_entity_opt()
+    }
+
+    fn window(&self) -> Option<Entity> {
+        self.host_data.as_deref()?.window_entity()
+    }
+
+    fn allows_scripts(&self) -> bool {
+        self.host_data
+            .as_deref()
+            .is_some_and(super::super::host_data::HostData::scripts_allowed)
+    }
+
+    fn checkpoint(&mut self) {
+        self.script_checkpoint();
+    }
+
+    fn queue_content_loaded(&mut self, doc: Entity) {
+        self.queue_task(PendingTask::ContentLoaded(doc));
+    }
+
+    fn queue_parser_result(&mut self, doc: Entity, element: Entity) {
+        self.queue_task(PendingTask::ParserResult(doc, element));
+    }
+
+    fn queue_load(&mut self, doc: Entity) {
+        self.queue_task(PendingTask::LoadDocument(doc));
+    }
+
+    fn fire_content_loaded(&mut self, doc: Entity) {
+        let sid = self.strings.intern("DOMContentLoaded");
+        let _ = super::event_target_dispatch::dispatch_simple_event(
+            &mut NativeContext::new_call(self),
+            doc,
+            sid,
+            true,
+            false,
+        );
+    }
+
+    fn fire_window_load(&mut self, window: Entity, pageshow: bool) {
+        super::event_target_dispatch::dispatch_window_load_event(
+            &mut NativeContext::new_call(self),
+            window,
+            pageshow,
         );
     }
 }

@@ -1,7 +1,7 @@
 //! Element selector methods: matches, closest.
 
 use elidex_css::parse_selector_from_str;
-use elidex_ecs::{EcsDom, Entity, TagType};
+use elidex_ecs::{EcsDom, Entity};
 use elidex_plugin::JsValue;
 use elidex_script_session::{
     ComponentKind, DomApiError, DomApiErrorKind, DomApiHandler, SessionCore,
@@ -72,25 +72,19 @@ impl DomApiHandler for Closest {
         // Walk self → parent ancestors, returning the first matching
         // Element.  WHATWG §4.9 closest() is inclusive and stops at
         // the first non-Element parent — this is also how the walk
-        // honours the shadow boundary, since `ShadowRoot` carries no
-        // `TagType` (only `Element`s have it) so a walk from inside a
-        // shadow tree does not climb to the host.  The Document root
-        // also has no `TagType`, so the walk stops there in the
-        // normal case too.
+        // honours the shadow boundary. Neither a shadow root nor a document is an element.
         let mut current = Some(this);
         while let Some(entity) = current {
-            let is_element = dom.world().get::<&TagType>(entity).is_ok();
+            let is_element = dom.is_element(entity);
             if is_element && selectors.iter().any(|sel| sel.matches(entity, dom)) {
                 let obj_ref = session.get_or_create_wrapper(entity, ComponentKind::Element);
                 return Ok(JsValue::ObjectRef(obj_ref.to_raw()));
             }
             // Stop the walk at the first non-Element parent so the
-            // shadow boundary (ShadowRoot has no TagType) is not
+            // shadow boundary is not
             // crossed.  Without this filter, closest() inside a shadow
             // tree would silently match elements in the light tree.
-            current = dom
-                .get_parent(entity)
-                .filter(|p| dom.world().get::<&TagType>(*p).is_ok());
+            current = dom.get_parent(entity).filter(|p| dom.is_element(*p));
         }
 
         Ok(JsValue::Null)

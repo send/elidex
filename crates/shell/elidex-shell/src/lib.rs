@@ -17,8 +17,9 @@ mod app;
 pub(crate) mod chrome;
 mod content;
 mod document_activation;
+#[cfg(test)]
+use document_activation::build_pipeline_from_loaded;
 pub(crate) use document_activation::PreEvalFrameInputs;
-pub use document_activation::{build_pipeline_from_loaded, build_pipeline_from_url};
 use document_activation::{DocumentActivation, DocumentGeneration, DocumentInput};
 mod gpu;
 pub mod ipc;
@@ -28,7 +29,8 @@ mod layout_reader;
 mod pipeline;
 mod shortcuts;
 mod task_turn;
-pub use pipeline::{build_pipeline_interactive, PreEvalFrameState};
+use pipeline::build_pipeline_interactive;
+pub use pipeline::PreEvalFrameState;
 // `pub(crate)` builders keep their crate-only visibility across the move — the
 // re-export mirrors the original in-`lib.rs` `pub(crate) fn` reach so every
 // `crate::build_pipeline_*` call site stays identical.
@@ -217,7 +219,7 @@ pub fn run(html: &str, css: &str) -> Result<(), Box<dyn std::error::Error>> {
 /// Includes script execution phase: `<script>` tags are evaluated after
 /// initial style resolution, followed by re-resolution and layout.
 ///
-/// Delegates to [`build_pipeline_interactive`] and returns only the display list.
+/// Run the initial scripts and bounded host turns, returning the display list.
 #[must_use]
 pub fn build_pipeline(html: &str, css: &str) -> Arc<DisplayList> {
     let mut result = build_pipeline_interactive(html, css);
@@ -236,9 +238,6 @@ fn finish_static_tasks(result: &mut PipelineResult) {
             break;
         };
         changed |= dirty;
-        if !result.runtime.has_queued_tasks() {
-            break;
-        }
     }
     if changed {
         result.render_after_tasks();
@@ -257,6 +256,8 @@ fn finish_static_tasks(result: &mut PipelineResult) {
 pub struct PipelineResult {
     stylesheet_completions: Vec<elidex_navigation::loader::StylesheetCompletion>,
     generation: DocumentGeneration,
+    /// Parent notification for this frame document, taken at a turn boundary.
+    parent_load: Option<DocumentGeneration>,
     /// The display list of the page. A build makes a new one.
     pub display_list: Arc<DisplayList>,
     // Retire before the document and its network handle, including on unwind.
@@ -342,6 +343,7 @@ pub struct PipelineResult {
     /// The version of the tree in the list of the last update. `None`: no update has built
     /// a list yet. A paint without the settling before it is no update.
     listed_version: Option<u64>,
+    listed_scroll: u64,
     /// An update is due for a reason that the version does not show. An update clears it
     /// before it settles, so a reason that is raised later stays for the next one.
     update_due: bool,
@@ -358,8 +360,8 @@ fn screen_sheets(
     dom: &mut EcsDom,
     document: Entity,
     registry: &Arc<elidex_plugin::CssPropertyRegistry>,
-) -> Vec<Arc<Stylesheet>> {
-    elidex_dom_api::collect_with_registry(document, dom, Some(registry), |css| {
+) -> Vec<elidex_style::sheets::OwnerSheet> {
+    elidex_dom_api::collect_document_stylesheets(document, dom, Some(registry), |css| {
         Arc::new(parse_compat_stylesheet_with_registry(
             css,
             elidex_css::Origin::Author,
@@ -370,13 +372,13 @@ fn screen_sheets(
 
 fn screen_cascade(
     dom: &mut EcsDom,
-    sheets: &[Arc<Stylesheet>],
+    sheets: &[elidex_style::sheets::OwnerSheet],
     base: Option<&url::Url>,
     viewport: Size,
     media: elidex_css::media::MediaEnvironment,
     mode: EngineMode,
 ) -> ViewportOverflow {
-    let refs: Vec<&Stylesheet> = sheets.iter().map(AsRef::as_ref).collect();
+    let refs = elidex_style::sheets::applicable(sheets, &media);
     resolve_with_mode(dom, &refs, base, viewport, media, mode)
 }
 
@@ -672,7 +674,7 @@ impl PipelineResult {
             let mut resize = elidex_script_session::DispatchEvent::new_composed("resize", window);
             resize.bubbles = false;
             resize.cancelable = false;
-            self.dispatch_event(&mut resize);
+            self.dispatch_during_turn(&mut resize);
         }
         told.is_ok()
     }

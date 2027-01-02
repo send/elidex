@@ -834,3 +834,38 @@ fn a_fragment_navigation_during_a_reload_does_not_stop_it() {
         Some(&fragment)
     );
 }
+
+#[test]
+fn a_controlled_reload_issues_one_document_request_after_the_worker_reply() {
+    for supplied in [false, true] {
+        let (mut state, browser) = controlled_after(&base());
+        serve_page(&mut state, &controlled(), STATE_PAGE);
+        let network = std::rc::Rc::clone(&state.pipeline.network_handle);
+        let answer = std::thread::spawn(move || {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            loop {
+                let message = browser
+                    .recv_timeout(deadline.saturating_duration_since(std::time::Instant::now()))
+                    .unwrap();
+                if let ContentToBrowser::SwFetchRequest { fetch_id, .. } = message {
+                    let response = supplied.then(|| {
+                        Box::new(elidex_api_sw::SwResponse {
+                            status: 200,
+                            status_text: "OK".into(),
+                            headers: vec![],
+                            body: vec![],
+                            url: controlled(),
+                        })
+                    });
+                    browser
+                        .send(BrowserToContent::SwFetchResponse { fetch_id, response })
+                        .unwrap();
+                    return browser;
+                }
+            }
+        });
+        super::message_dispatch::handle_message_public(BrowserToContent::Reload, &mut state);
+        let _browser = answer.join().unwrap();
+        assert_eq!(sent_requests(&network), [format!("GET {}", controlled())]);
+    }
+}

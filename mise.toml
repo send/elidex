@@ -27,10 +27,11 @@ description = "Run default-features clippy -D warnings (lib + bin, no dev-only f
 # normal-dependency features, not each member's own minimal configuration.
 # Feature unification under `--all-features` turns dev-only features on, which
 # hides a production site that only compiles with one (and a warning, e.g. an
-# import left unused, that only appears with them off); this task does not. CI
-# does not run this union: the `feature-profiles` job lints each member's own
-# rows (its `default` row and declared profiles; `mise run check-profiles` runs
-# them here), which is not the same set of configurations.
+# import left unused, that only appears with them off); this task does not. No
+# pull request's CI runs this union: the `feature-profiles` job lints each
+# member's own rows (its `default` row and declared profiles; `mise run
+# check-profiles` runs them here), which is not the same set of configurations.
+# `.github/workflows/workspace-union.yml` runs it once a day on main.
 run = "cargo clippy --workspace -- -D warnings"
 
 [tasks.test]
@@ -100,6 +101,7 @@ run = "bash scripts/doc-changed.sh"
 
 [tasks.doc-full]
 description = "Build documentation for ALL workspace crates (slow; --all-features)."
+# Once a day on main in GitHub Actions as well (`.github/workflows/workspace-union.yml`).
 env = { RUSTDOCFLAGS = "-D warnings" }
 run = "cargo doc --workspace --no-deps --document-private-items --all-features"
 
@@ -242,8 +244,9 @@ hide = true
 # What each member is on GitHub (the `rust` output gates both jobs there):
 #   lint (lint-fmt + lint-clippy), test-all    `check`: fmt, clippy all-targets, nextest, doc-tests
 #   fixture-boundary                           `check`: the Fixture boundary step
-#   check-default, doc                         local only (the default-features clippy, and rustdoc
-#                                              of the changed crates)
+#   check-default, doc                         no job of ci.yml (the default-features clippy, and rustdoc
+#                                              of the changed crates); once a day on main, for the whole
+#                                              workspace: workspace-union.yml
 #   (none)                                     `feature-profiles`: `mise run check-profiles` by hand
 # `deny` (the `config` output) is started beside this task by `ci-gated`. The members are not pinned
 # (a member removed only makes the local net coarser; GitHub's gate does not move).

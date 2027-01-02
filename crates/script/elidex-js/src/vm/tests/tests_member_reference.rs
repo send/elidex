@@ -216,10 +216,6 @@ fn private_member_forms() {
         ("(o.#m)()", "threw TypeError"),
         ("o.#m?.()", "threw TypeError"),
         ("o?.#m?.()", "threw TypeError"),
-        // A defect: §13.5.1.1 makes these early errors, the parser accepts them.
-        ("delete o.#x", "true"),
-        ("delete o?.#x", "true"),
-        ("delete (o?.#x)", "true"),
     ] {
         assert_values(&[(&in_class(expr), expected)]);
     }
@@ -371,10 +367,6 @@ fn every_form_leaves_one_value() {
         (NONE, "new this().#m?.()", "undefined"),
         (NONE, "new this()?.#m?.()", "undefined"),
         (NO_O, "o?.#m?.()", "undefined"),
-        // Early errors by §13.5.1.1 that the parser accepts.
-        (NONE, "delete o.#x", "true"),
-        (NONE, "delete o?.#x", "true"),
-        (NO_O, "delete o?.#x", "true"),
     ] {
         assert_balanced(&mut wrong, setup, expr, value);
     }
@@ -511,15 +503,3 @@ const BYTECODE: &[(&str, &str)] = &[
 "#,
     ),
 ];
-
-/// An early error by §13.5.1.1 that the parser accepts: `delete` of a private
-/// member drops the object and the name and gives `true`.
-#[test]
-fn delete_of_a_private_member_keeps_its_lowering() {
-    let source = "class C { #x; m() { delete this.#x; } }";
-    let actual =
-        disassemble_script(&compile_script(source, CompileOptions::not_installed()).unwrap());
-    let body = "0000: PushThis\n    0001: GetUpvalue 0\n    0004: Pop\n    0005: Pop\n    \
-                0006: PushTrue\n    0007: PopCompletion\n";
-    assert!(actual.contains(body), "{actual}");
-}

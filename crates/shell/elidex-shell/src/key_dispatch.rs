@@ -98,7 +98,7 @@ impl PipelineResult {
                 click.payload = EventPayload::Mouse(mouse);
                 KeyClick {
                     target,
-                    default_prevented: self.dispatch_event(&mut click),
+                    default_prevented: self.dispatch_during_turn(&mut click),
                 }
             });
         KeyDispatch {

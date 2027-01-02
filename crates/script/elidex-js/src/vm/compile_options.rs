@@ -44,9 +44,9 @@ impl CompileOptions {
         }
     }
 
-    /// Options with nothing installed, for tests that compile without a VM.
-    #[cfg(test)]
-    pub(crate) fn not_installed() -> Self {
+    /// The options of module code. No policy applies to it: it is strict
+    /// (ECMA-262 §11.2.2) and has no HTML-like comments (§B.1.1).
+    pub(crate) fn for_module() -> Self {
         Self {
             #[cfg(all(feature = "engine", feature = "compat-webapi"))]
             legacy_semantics: false,
@@ -54,6 +54,12 @@ impl CompileOptions {
             annex_b: false,
             _private: (),
         }
+    }
+
+    /// Options with nothing installed, for tests that compile without a VM.
+    #[cfg(test)]
+    pub(crate) fn not_installed() -> Self {
+        Self::for_module()
     }
 
     /// Options with LegacySemantics and AnnexB installed, for tests that compile

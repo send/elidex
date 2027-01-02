@@ -1,6 +1,6 @@
 use super::*;
 use elidex_ecs::{Attributes, EcsDom};
-use elidex_form::{SelectOption, SelectionDirection};
+use elidex_form::SelectionDirection;
 use elidex_plugin::ListStyleType;
 
 const LATIN: &[u8] = include_bytes!("../../../../../text/elidex-shaping/tests/fixtures/latin.ttf");
@@ -66,19 +66,8 @@ fn fallback_button() {
 #[test]
 fn fallback_select() {
     let (db, style, lb) = fixture();
-    let mut state = FormControlState::from_element("select", &Attributes::default()).unwrap();
-    let mut dom = EcsDom::new();
-    state.options.push(SelectOption {
-        entity: dom.create_element_ownerless_fixture("option", Attributes::default()),
-        text: "あ".into(),
-        value: "a".into(),
-        disabled: false,
-        group: None,
-        selected: true,
-    });
-    state.selected_index = 0;
     let mut dl = DisplayList::default();
-    emit_select(&lb, &state, &style, &db, &mut dl);
+    emit_select(&lb, "あ", &style, &db, &mut dl);
     assert_eq!(kana_x(&dl), 0.);
 }
 

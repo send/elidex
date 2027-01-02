@@ -102,6 +102,10 @@ pub struct WellKnownAtoms {
     /// space, so no source name is either of them.
     pub instance_brand: Atom,
     pub static_brand: Atom,
+    /// The binding of an `export default` that has no name of its own
+    /// (ECMA-262 §8.2.1 BoundNames).  No identifier has a `*`, so no source
+    /// name is it.
+    pub default_binding: Atom,
     pub proto: Atom,
     pub prototype: Atom,
     pub default: Atom,
@@ -127,6 +131,7 @@ impl WellKnownAtoms {
             private_constructor: interner.intern("#constructor"),
             instance_brand: interner.intern("instance brand"),
             static_brand: interner.intern("static brand"),
+            default_binding: interner.intern("*default*"),
             proto: interner.intern("__proto__"),
             prototype: interner.intern("prototype"),
             default: interner.intern("default"),

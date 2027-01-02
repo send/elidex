@@ -88,6 +88,8 @@ impl HostData {
         self.session_ptr = session;
         self.dom_ptr = dom;
         self.document_entity = Some(document);
+        let sequence = std::sync::Arc::clone(self.ce_element_queues.sequence());
+        self.session().set_operation_sequence(Some(sequence));
         let identity = self.session().cssom_identity();
         // Different documents can reuse entity IDs but must never share sheet wrappers.
         if !self.cssom_identity.ptr_eq(&identity) {
@@ -103,6 +105,9 @@ impl HostData {
     }
 
     pub fn unbind(&mut self) {
+        if self.is_bound() {
+            self.session().set_operation_sequence(None);
+        }
         self.session_ptr = std::ptr::null_mut();
         self.dom_ptr = std::ptr::null_mut();
         self.document_entity = None;

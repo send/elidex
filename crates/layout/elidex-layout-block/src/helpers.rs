@@ -6,7 +6,6 @@ use elidex_plugin::{
     Size, WritingMode, WritingModeContext,
 };
 
-use super::MAX_LAYOUT_DEPTH;
 use crate::formatting::{formatting_context, FormattingContext};
 
 /// CSS Display 3 §1 (anonymous boxes) and CSS 2 §17.2.1. Anonymous
@@ -392,7 +391,7 @@ pub fn box_children(dom: &EcsDom, entity: Entity) -> Vec<Entity> {
 ///
 /// This function replaces each `display: contents` child with its own
 /// `composed_children`, recursively expanding nested `display: contents`.
-/// Recursion is capped at `MAX_LAYOUT_DEPTH` to prevent stack overflow.
+/// Expansion stops at [`crate::MAX_LAYOUT_DEPTH`].
 #[must_use]
 pub fn flatten_contents(dom: &EcsDom, children: &[Entity]) -> Vec<Entity> {
     flatten_with(dom, children, 0, EcsDom::composed_children)
@@ -408,24 +407,52 @@ pub(crate) fn flatten_with(
     dom: &EcsDom,
     children: &[Entity],
     depth: u32,
-    children_of: impl Fn(&EcsDom, Entity) -> Vec<Entity> + Copy,
+    children_of: impl Fn(&EcsDom, Entity) -> Vec<Entity>,
 ) -> Vec<Entity> {
     let mut result = Vec::with_capacity(children.len());
-    if depth >= MAX_LAYOUT_DEPTH {
-        if !children.is_empty() {
-            crate::limit::record_stop(false);
-        }
-        return result;
-    }
-    for &child in children {
-        if try_get_style(dom, child).is_some_and(|s| s.display == Display::Contents) {
-            let grandchildren = children_of(dom, child);
-            result.extend(flatten_with(dom, &grandchildren, depth + 1, children_of));
-        } else {
+    let _ = visit_contents(dom, children, depth, children_of, |child| {
+        let expand = try_get_style(dom, child).is_some_and(|s| s.display == Display::Contents);
+        if !expand {
             result.push(child);
         }
-    }
+        expand
+    });
     result
+}
+
+/// Visit children in tree order, expanding the ones for which `visit` returns
+/// true (CSS Display 3 §2.5). Return the nodes whose nonempty child lists
+/// were skipped, in visit order. Fixup must not join runs across them.
+#[must_use]
+pub fn visit_contents(
+    dom: &EcsDom,
+    children: &[Entity],
+    depth: u32,
+    children_of: impl Fn(&EcsDom, Entity) -> Vec<Entity>,
+    mut visit: impl FnMut(Entity) -> bool,
+) -> Vec<Entity> {
+    let mut skipped = Vec::new();
+    if children.is_empty() || crate::limit::depth_reached(depth) {
+        return skipped;
+    }
+    // The common case of direct children needs no extra allocation.
+    let mut pending = Vec::new();
+    let mut roots = children.iter().map(|&node| (node, depth));
+    while let Some((node, level)) = pending.pop().or_else(|| roots.next()) {
+        if !visit(node) {
+            continue;
+        }
+        let nested = children_of(dom, node);
+        if nested.is_empty() {
+            continue;
+        }
+        if crate::limit::depth_reached(level + 1) {
+            skipped.push(node);
+            continue;
+        }
+        pending.extend(nested.into_iter().rev().map(|child| (child, level + 1)));
+    }
+    skipped
 }
 
 /// Whether this is a text node. It has no style and no box; its text is in the lines of the box
@@ -514,7 +541,9 @@ fn control_box(
     use elidex_form::FormControlKind as Kind;
     match control.kind {
         Kind::Output | Kind::Meter | Kind::Progress => ControlBox::Ordinary,
-        Kind::SubmitButton | Kind::ResetButton | Kind::Button if dom.has_tag(entity, "button") => {
+        Kind::SubmitButton | Kind::ResetButton | Kind::Button
+            if dom.matches_element_name(entity, elidex_ecs::ElementNameQuery::Html("button")) =>
+        {
             ControlBox::Button
         }
         _ => ControlBox::Drawn,
@@ -722,7 +751,7 @@ pub(crate) fn replaced_size(
             ReplacedContent::Image((width, height)) => Size::new(width as f32, height as f32),
             ReplacedContent::Iframe(frame) => Size::new(frame.width as f32, frame.height as f32),
             ReplacedContent::Control { control, .. } => {
-                let size = elidex_form::form_intrinsic_size(control);
+                let size = elidex_form::form_intrinsic_size(dom, entity, control);
                 Size::new(size.width.max(0.0), size.height.max(0.0))
             }
         });

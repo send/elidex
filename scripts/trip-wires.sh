@@ -84,6 +84,7 @@ fi
 #     in the commit that adds it, is what closes it.
 REQUIRED_WIRES="
 array-access-trip-wire.sh
+element-name-trip-wire.sh
 layout-box-reader-trip-wire.sh
 manifest-dir-runtime-trip-wire.sh
 network-client-trip-wire.sh

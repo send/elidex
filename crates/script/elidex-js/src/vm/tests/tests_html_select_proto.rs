@@ -261,8 +261,7 @@ fn select_selected_options_is_live_across_mutation() {
     // Neither option is dirty, so removing the selected attribute clears
     // o1's selectedness (§4.10.10, attribute change steps 4–7). With
     // multiple, the retained collection's length falls from one to zero.
-    // This exercises attribute removal, without calling the option.selected
-    // setter whose aliasing is tracked by #11-select-value-split-sot.
+    // This exercises attribute removal, without calling the option.selected setter.
     let out = run("var s = document.createElement('select'); \
          s.setAttribute('multiple', ''); \
          var o1 = document.createElement('option'); \
@@ -395,14 +394,14 @@ fn select_selected_index_minus_one_when_multiple() {
 }
 
 #[test]
-fn select_selected_index_setter_marks_option_selected() {
+fn select_selected_index_setter_selects_the_option_and_writes_no_attribute() {
     let out = run("var s = document.createElement('select'); \
          var o1 = document.createElement('option'); \
          var o2 = document.createElement('option'); \
          s.add(o1); s.add(o2); \
          s.selectedIndex = 1; \
-         '' + o2.hasAttribute('selected') + '/' + s.selectedIndex;");
-    assert_eq!(out, "true/1");
+         [o2.selected, o1.selected, o2.hasAttribute('selected'), s.selectedIndex].join();");
+    assert_eq!(out, "true,false,false,1");
 }
 
 #[test]
@@ -431,9 +430,10 @@ fn selected_index_uses_first_html_optgroup_for_disabledness() {
         var o = document.createElement('option'); \
         s.appendChild(wrapper); wrapper.appendChild(o); var foreignOnly = s.selectedIndex; \
         wrapper.appendChild(group); group.appendChild(o); \
-        var enabled = s.selectedIndex; group.disabled = true; \
-        '' + foreignOnly + '/' + enabled + '/' + s.selectedIndex + '/' + o.disabled;");
-    assert_eq!(out, "0/0/-1/false");
+        var enabled = s.selectedIndex; group.disabled = true; var kept = s.selectedIndex; \
+        o.remove(); group.appendChild(document.createElement('option')); \
+        [foreignOnly, enabled, kept, s.selectedIndex, o.disabled].join('/');");
+    assert_eq!(out, "0/0/0/-1/false");
 }
 
 #[test]
@@ -463,24 +463,22 @@ fn select_selected_index_setter_negative_one_deselects() {
          o1.setAttribute('selected', ''); \
          s.add(o1); \
          s.selectedIndex = -1; \
-         '' + o1.hasAttribute('selected') + '/' + s.selectedIndex;");
-    assert_eq!(out, "false/-1");
+         [o1.selected, o1.hasAttribute('selected'), s.selectedIndex].join();");
+    assert_eq!(out, "false,true,-1");
 }
 
 #[test]
 fn select_selected_index_setter_out_of_range_clears() {
-    // n >= options.length must clear without panicking and leave
-    // selectedIndex at -1 (with `multiple` so the size=1 default-first
-    // fallback doesn't kick back in).
+    // The setter does not run the selectedness setting algorithm, so no option is
+    // selected in its place (HTML §4.10.7).
     let out = run("var s = document.createElement('select'); \
-         s.setAttribute('multiple', ''); \
          var o1 = document.createElement('option'); \
          var o2 = document.createElement('option'); \
          o2.setAttribute('selected', ''); \
          s.add(o1); s.add(o2); \
          s.selectedIndex = 999; \
-         '' + o2.hasAttribute('selected') + '/' + s.selectedIndex;");
-    assert_eq!(out, "false/-1");
+         [o2.selected, s.selectedIndex, s.value, s.selectedOptions.length].join();");
+    assert_eq!(out, "false,-1,,0");
 }
 
 #[test]
@@ -491,8 +489,8 @@ fn select_selected_index_setter_large_negative_clears() {
          o.setAttribute('selected', ''); \
          s.add(o); \
          s.selectedIndex = -2147483648; \
-         '' + o.hasAttribute('selected') + '/' + s.selectedIndex;");
-    assert_eq!(out, "false/-1");
+         [o.selected, s.selectedIndex].join();");
+    assert_eq!(out, "false,-1");
 }
 
 #[test]
@@ -513,77 +511,134 @@ fn select_value_setter_selects_matching_option() {
          var o2 = document.createElement('option'); o2.value = 'b'; \
          s.add(o1); s.add(o2); \
          s.value = 'b'; \
-         s.value + '/' + o2.hasAttribute('selected');");
-    assert_eq!(out, "b/true");
+         [s.value, o2.selected, o2.hasAttribute('selected')].join();");
+    assert_eq!(out, "b,true,false");
 }
 
 #[test]
-fn select_selected_index_setter_invalidates_attr_wrapper_cache() {
-    // PR #164 R1 regression — `selectedIndex = N` must invalidate the
-    // `(option, "selected")` `attr_wrapper_cache` entries, otherwise
-    // a `getAttributeNode("selected")` cached pre-mutation returns a
-    // stale wrapper after the attribute is removed and re-added.
-    // R4 strengthening: probe wrapper IDENTITY across remove → re-add
-    // (not just `null` post-removal, which passes regardless of cache
-    // state because `getAttributeNode` checks `has_attribute` first).
-    // Pre-PR behaviour partial-invalidated via `attr_remove`; the D-4
-    // hoist replicates that side effect at the binding boundary.
+fn the_setters_leave_the_selected_attribute_as_it_is() {
+    for set in [
+        "s.selectedIndex = 1",
+        "s.value = 'b'",
+        "s.options[1].selected = true",
+    ] {
+        let out = run(&format!(
+            "var s = document.createElement('select'); \
+             s.innerHTML = '<option value=a selected>A</option><option value=b>B</option>'; \
+             var before = s.options[0].getAttributeNode('selected'); \
+             {set}; \
+             [s.selectedIndex, s.options[0].getAttributeNode('selected') === before, \
+              s.options[0].defaultSelected, s.options[1].defaultSelected].join();"
+        ));
+        assert_eq!(out, "1,true,true,false", "{set}");
+    }
+}
+
+/// The collection that a script keeps follows a write that changes no node.
+#[test]
+fn a_kept_collection_of_the_selected_options_follows_the_setters() {
     let out = run("var s = document.createElement('select'); \
-         var o1 = document.createElement('option'); o1.setAttribute('selected', ''); \
-         var o2 = document.createElement('option'); \
-         s.add(o1); s.add(o2); \
-         var attrBefore = o1.getAttributeNode('selected'); \
-         s.selectedIndex = 1; \
-         var attrCleared = o1.getAttributeNode('selected'); \
-         s.selectedIndex = 0; \
-         var attrAfter = o1.getAttributeNode('selected'); \
-         '' + (attrBefore !== null) + '/' + (attrCleared === null) + '/' \
-              + (attrAfter !== null) + '/' + (attrAfter !== attrBefore);");
-    assert_eq!(out, "true/true/true/true");
+         s.innerHTML = '<option>A</option><option>B</option><option>C</option>'; \
+         var chosen = s.selectedOptions, seen = []; \
+         function see() { seen.push(chosen.length ? chosen[0].text : '-'); } \
+         see(); s.selectedIndex = 2; see(); s.value = 'B'; see(); \
+         s.options[0].selected = true; see(); s.selectedIndex = -1; see(); \
+         seen.join('');");
+    assert_eq!(out, "ACBA-");
+}
+
+/// The same where only the first of several was read.
+#[test]
+fn a_collection_of_selected_options_read_in_part_follows_the_setters() {
+    let out = run(
+        "var s = document.createElement('select'); s.multiple = true; \
+         s.innerHTML = '<option selected>A</option><option selected>B</option><option>C</option>'; \
+         var chosen = s.selectedOptions, seen = []; \
+         function see() { seen.push(chosen.item(0) ? chosen.item(0).text : '-'); } \
+         see(); s.options[0].selected = false; see(); s.value = 'C'; see(); \
+         s.selectedIndex = 0; see(); s.selectedIndex = -1; see(); \
+         seen.join('');",
+    );
+    assert_eq!(out, "ABCA-");
 }
 
 #[test]
-fn select_value_setter_invalidates_attr_wrapper_cache() {
-    // PR #164 R1 regression — same shape as the selectedIndex setter
-    // case but via the `value` setter path.  R4 strengthening: probe
-    // wrapper IDENTITY across remove → re-add via `s.value = ...`,
-    // matching the selectedIndex regression test's assertion shape.
-    let out = run(
-        "var s = document.createElement('select'); \
-         var o1 = document.createElement('option'); o1.value = 'a'; o1.setAttribute('selected', ''); \
-         var o2 = document.createElement('option'); o2.value = 'b'; \
-         s.add(o1); s.add(o2); \
-         var attrBefore = o1.getAttributeNode('selected'); \
-         s.value = 'b'; \
-         var attrCleared = o1.getAttributeNode('selected'); \
-         s.value = 'a'; \
-         var attrAfter = o1.getAttributeNode('selected'); \
-         '' + (attrBefore !== null) + '/' + (attrCleared === null) + '/' \
-              + (attrAfter !== null) + '/' + (attrAfter !== attrBefore);",
-    );
-    assert_eq!(out, "true/true/true/true");
+fn a_kept_collection_follows_a_choice_made_in_another_document() {
+    for read in ["c.length", "c.item(0)"] {
+        for multiple in ["", "s.multiple = true;"] {
+            let out = run(&format!(
+                "var s = document.createElement('select'), \
+                     d = new DOMParser().parseFromString('<body></body>', 'text/html'); {multiple} \
+                 s.innerHTML = '<option selected>A</option><option>B</option>'; \
+                 var c = s.selectedOptions; {read}; \
+                 d.adoptNode(s); s.selectedIndex = 1; document.adoptNode(s); \
+                 s.value + c.item(0).text;"
+            ));
+            assert_eq!(out, "BB", "{read} {multiple}");
+        }
+    }
 }
 
 #[test]
-fn select_value_setter_preserves_attr_identity_when_value_unchanged() {
-    // PR #164 R2 regression — when `select.value = X` is set to a
-    // value that's already selected, the matching option's `selected`
-    // attribute is NOT touched, so the cached `Attr` wrapper identity
-    // must be preserved.  Pre-PR `attr_remove`-only invalidation
-    // skipped the matching option intentionally; the binding-layer
-    // invalidation must mirror that semantics rather than blanket-
-    // invalidate every option.
-    let out = run(
-        "var s = document.createElement('select'); \
-         var o1 = document.createElement('option'); o1.value = 'a'; o1.setAttribute('selected', ''); \
-         var o2 = document.createElement('option'); o2.value = 'b'; \
-         s.add(o1); s.add(o2); \
-         var attrBefore = o1.getAttributeNode('selected'); \
-         s.value = 'a'; \
-         var attrAfter = o1.getAttributeNode('selected'); \
-         '' + (attrBefore !== null) + '/' + (attrBefore === attrAfter);",
-    );
-    assert_eq!(out, "true/true");
+fn the_setters_write_no_attribute() {
+    let out = run("var s = document.createElement('select'); \
+         s.innerHTML = '<option selected>A</option><option>B</option>'; \
+         var observer = new MutationObserver(function() {}), seen = []; \
+         observer.observe(s, { attributes: true, subtree: true }); \
+         function see() { seen.push(observer.takeRecords().length); } \
+         s.selectedIndex = 1; see(); s.value = 'A'; see(); \
+         s.options[1].selected = true; see(); s.options[1].selected = false; see(); \
+         s.options[0].setAttribute('selected', 'x'); see(); \
+         seen.join('');");
+    assert_eq!(out, "00001");
+}
+
+#[test]
+fn a_select_is_settled_however_its_options_were_made() {
+    let options = "<option>A</option><option>B</option>";
+    for (make, expected) in [
+        (format!("s.innerHTML = '{options}'"), "0"),
+        (
+            format!(
+                "var d = document.createElement('div'); d.innerHTML = '<select>{options}</select>'; \
+                 s = d.firstChild"
+            ),
+            "0",
+        ),
+        (
+            format!(
+                "s = new DOMParser().parseFromString('<select>{options}</select>', 'text/html') \
+                 .querySelector('select')"
+            ),
+            "0",
+        ),
+        (
+            format!(
+                "var t = document.createElement('template'); \
+                 t.innerHTML = '<select>{options}</select>'; s = t.content.firstChild"
+            ),
+            "0",
+        ),
+        (
+            format!("s.innerHTML = '{options}'; s.selectedIndex = 1; s = s.cloneNode(true)"),
+            "0",
+        ),
+        (
+            "s.innerHTML = '<optgroup><option>A</option></optgroup><option>B</option>'; \
+             s = document.importNode(s, true)"
+                .to_owned(),
+            "0",
+        ),
+        (
+            "s.innerHTML = '<option selected>A</option><option selected>B</option>'".to_owned(),
+            "1",
+        ),
+    ] {
+        let out = run(&format!(
+            "var s = document.createElement('select'); {make}; '' + s.selectedIndex;"
+        ));
+        assert_eq!(out, expected, "{make}");
+    }
 }
 
 #[test]

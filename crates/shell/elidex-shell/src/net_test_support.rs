@@ -138,6 +138,30 @@ pub(crate) fn pages_handle(chains: &[&[url::Url]], html: &'static str) -> Rc<Net
     Rc::new(NetworkHandle::mock_with_responses(responses))
 }
 
+/// A label, the bytes of `あ` in that encoding, and their percent-encoded form.
+pub(crate) const LEGACY_ENCODINGS: [(&str, &[u8], &str); 2] = [
+    ("Shift_JIS", b"\x82\xa0", "%82%A0"),
+    ("EUC-JP", b"\xa4\xa2", "%A4%A2"),
+];
+
+/// `html` as bytes, with `kana` for each `あ`. The rest of it is ASCII.
+pub(crate) fn with_kana(html: &str, kana: &[u8]) -> Vec<u8> {
+    let parts: Vec<&[u8]> = html.split('あ').map(str::as_bytes).collect();
+    parts.join(kana)
+}
+
+/// A mock handle that answers `url` once with `body` and this `Content-Type`, and every
+/// other request with an error.
+pub(crate) fn bytes_handle(url: &url::Url, content_type: &str, body: Vec<u8>) -> Rc<NetworkHandle> {
+    let mut response = html_response(std::slice::from_ref(url), "");
+    response.headers[0].1 = content_type.into();
+    response.body = body.into();
+    Rc::new(NetworkHandle::mock_with_responses(vec![(
+        url.clone(),
+        Ok(response),
+    )]))
+}
+
 /// A client for a real network process, which may reach local addresses or not.
 pub(crate) fn client(allow_private_ips: bool) -> NetClient {
     NetClient::with_config(NetClientConfig {

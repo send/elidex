@@ -52,7 +52,7 @@ fn log(state: &mut ContentState, of: Of) -> Option<String> {
     probe_body_attr(document(state, of), "data-log")
 }
 
-fn text_response(at: &url::Url, body: &'static str) -> elidex_net::Response {
+pub(super) fn text_response(at: &url::Url, body: &'static str) -> elidex_net::Response {
     elidex_net::Response {
         status: 200,
         headers: vec![("content-type".into(), "text/html".into())],
@@ -367,6 +367,11 @@ fn parser_script_events_distinguish_a_throw_from_a_failed_fetch() {
     send(&mut state, BrowserToContent::Navigate(page));
     assert_eq!(
         log(&mut state, Of::Parent).as_deref(),
+        Some("ran;okload:true;baderror:true;end;")
+    );
+    run_turn(&mut state, Of::Parent);
+    assert_eq!(
+        log(&mut state, Of::Parent).as_deref(),
         Some("ran;okload:true;baderror:true;end;emptyerror:true;invaliderror:true;")
     );
 }
@@ -426,23 +431,29 @@ fn parser_results_are_consumed_once_even_when_the_node_document_changes() {
     state.pipeline.run_initial_scripts();
     assert_eq!(
         super::test_support::probe_attr(&state.pipeline, "original", "data-log").as_deref(),
-        Some("X;asyncL;end;D;detachedL;B;backL;")
+        Some("end;D;detachedL;B;backL;")
+    );
+    run_turn(&mut state, Of::Parent);
+    assert_eq!(
+        super::test_support::probe_attr(&state.pipeline, "original", "data-log").as_deref(),
+        Some("end;D;detachedL;B;backL;X;asyncL;")
     );
 }
 
 #[test]
 fn parser_scripts_continue_after_a_navigation_request() {
-    use elidex_script_session::HostDriver;
     let html = r"<!doctype html><body>
         <script>location.assign('/next')</script>
         <script>document.body.setAttribute('data-log', 'ran')</script>";
     let (mut state, _browser) = build_test_content_state_with_network(html, base(), &mock(&[]));
-    assert!(state.pipeline.runtime.take_pending_navigation().is_some());
+    let page = &mut state.pipeline;
+    let asked = elidex_script_session::take_script_request(&mut page.dom, page.document);
+    assert_eq!(asked.unwrap().url, "https://example.com/next");
     assert_eq!(log(&mut state, Of::Parent).as_deref(), Some("ran"));
 }
 
 #[test]
-fn parser_script_srcdoc_preparation_errors_follow_scripts_but_messages_still_settle() {
+fn parser_script_srcdoc_errors_wait_until_after_listener_removal() {
     let html = r#"<!doctype html><iframe srcdoc="<!doctype html><body>
         <script>
           const note = x => document.body.setAttribute('data-log',
@@ -461,9 +472,11 @@ fn parser_script_srcdoc_preparation_errors_follow_scripts_but_messages_still_set
         <script>window.removeEventListener('message', listen); note('last;')</script>
         "></iframe>"#;
     let (mut state, _browser) = build_test_content_state_with_network(html, base(), &mock(&[]));
+    assert_eq!(log(&mut state, Of::Frame).as_deref(), Some("last;"));
+    run_turn(&mut state, Of::Frame);
     assert_eq!(
         log(&mut state, Of::Frame).as_deref(),
-        Some("message;last;bad;empty;")
+        Some("last;bad;empty;")
     );
 }
 
@@ -493,10 +506,7 @@ fn parser_script_fetch_failure_fires_error_without_an_extra_message_turn() {
         (bad, Ok(response)),
     ]));
     send(&mut state, BrowserToContent::Navigate(page));
-    assert_eq!(
-        log(&mut state, Of::Parent).as_deref(),
-        Some("1;error;last;")
-    );
+    assert_eq!(log(&mut state, Of::Parent).as_deref(), Some("error;last;"));
 }
 
 // HTML §4.12.1.1. The parser script records the value before it returns,

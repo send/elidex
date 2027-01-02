@@ -150,6 +150,31 @@ pub fn parse_stylesheet_with_registry(
     Stylesheet::parse_with_ids(css, origin, registry, &mut 0)
 }
 
+/// Parse built-in HTML UA rules consisting of simple compounds joined
+/// only by child combinators. HTML §15.3 defaults exclude foreign names.
+#[must_use]
+pub fn parse_html_ua_stylesheet(css: &str, registry: &CssPropertyRegistry) -> Stylesheet {
+    let mut next_rule_id = 0;
+    let mut sheet = Stylesheet::empty(Origin::UserAgent);
+    let html = parse_stylesheet_with_registry(css, Origin::UserAgent, registry);
+    for mut rule in html.rules().iter().cloned() {
+        rule.source_order = u32::try_from(sheet.rules().len()).expect("bounded UA sheet");
+        for selector in &mut rule.selectors {
+            use crate::SelectorComponent::{Child, HtmlNamespace};
+            // Each compound in these HTML rules is joined by a child combinator.
+            let parts = &mut selector.components;
+            for i in (0..parts.len()).rev() {
+                if parts[i] == Child {
+                    parts.insert(i, HtmlNamespace);
+                }
+            }
+            parts.push(HtmlNamespace);
+        }
+        sheet.insert_style(sheet.rules().len(), rule, &mut next_rule_id);
+    }
+    sheet
+}
+
 impl Stylesheet {
     /// Parse an independent sheet using an immutable grammar shared by its peers.
     #[must_use]

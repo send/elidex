@@ -17,7 +17,7 @@
 #![cfg(feature = "engine")]
 
 use elidex_dom_api::{CollectionFilter, CollectionKind, LiveCollection};
-use elidex_ecs::{Entity, NodeKind};
+use elidex_ecs::Entity;
 
 use super::super::shape;
 use super::super::value::{JsValue, NativeContext, ObjectId, VmError};
@@ -64,19 +64,7 @@ fn require_datalist_receiver(
     this: JsValue,
     method: &str,
 ) -> Result<Option<Entity>, VmError> {
-    let Some(entity) =
-        super::event_target::require_receiver(ctx, this, "HTMLDataListElement", method, |k| {
-            k == NodeKind::Element
-        })?
-    else {
-        return Ok(None);
-    };
-    if !ctx.host().tag_matches_ascii_case(entity, "datalist") {
-        return Err(VmError::type_error(format!(
-            "Failed to execute '{method}' on 'HTMLDataListElement': Illegal invocation"
-        )));
-    }
-    Ok(Some(entity))
+    super::event_target::require_html_receiver(ctx, this, "HTMLDataListElement", method, "datalist")
 }
 
 fn datalist_get_options(

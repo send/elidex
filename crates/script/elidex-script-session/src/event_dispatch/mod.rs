@@ -5,6 +5,7 @@
 //! invokes listeners through a `ScriptEngine`, keeping the implementation
 //! engine-independent.
 
+pub mod activation;
 pub mod phases;
 
 use elidex_ecs::{EcsDom, Entity, NodeKind, ShadowRoot, MAX_ANCESTOR_DEPTH};
@@ -43,6 +44,8 @@ pub struct DispatchEvent {
     /// Outside a dispatch, the routing entity: the one the event is dispatched
     /// at. During a dispatch, the adjusted target of the current path item.
     pub target: Entity,
+    /// DOM §2.2 related target, adjusted per invocation for UA dispatch.
+    pub related_target: Option<Entity>,
     /// The entity whose listeners are currently being invoked.
     pub current_target: Option<Entity>,
     /// Mutable dispatch state flags (preventDefault, stopPropagation, etc.).
@@ -99,6 +102,7 @@ impl DispatchEvent {
             payload: EventPayload::None,
             phase: EventPhase::None,
             target,
+            related_target: None,
             current_target: None,
             flags: DispatchFlags::default(),
             composed: false,
@@ -133,6 +137,7 @@ impl DispatchEvent {
             payload: EventPayload::None,
             phase: EventPhase::None,
             target,
+            related_target: None,
             current_target: None,
             flags: DispatchFlags::default(),
             composed: false,
@@ -252,11 +257,8 @@ impl EventPathItem {
     pub fn apply(self, event: &mut DispatchEvent) {
         event.current_target = Some(self.invocation);
         event.target = self.target;
-        if let EventPayload::Focus(focus) = &mut event.payload {
-            focus.related_target = self
-                .related_target
-                .and_then(RelatedEndpoint::node)
-                .map(|e| e.to_bits().get());
+        if let Some(RelatedEndpoint::Node(node)) = self.related_target {
+            event.related_target = Some(node);
         }
     }
 }
@@ -279,7 +281,7 @@ pub struct FinalTargets {
 pub fn final_targets(dom: &EcsDom, path: &[EventPathItem], bubbles: bool) -> Option<FinalTargets> {
     let first = path.first()?;
     // Steps 6.10–11 use the last non-null shadow-adjusted target,
-    // even when the last invoke (steps 7–8) sees another related target.
+    // even when the last invoke (steps 6.13–14) sees another related target.
     let marked = path.iter().find(|item| item.at_target).unwrap_or(first);
     let last = if bubbles { first } else { marked };
     let in_shadow = |node| dom.is_shadow_root(dom.find_tree_root(node));
@@ -436,6 +438,20 @@ pub fn build_propagation_path(
     path
 }
 
+// The listener probe and actual UA dispatch must trim the same path (DOM §2.9).
+fn ua_path(
+    dom: &EcsDom,
+    event: &DispatchEvent,
+    active: Option<ActiveDocument>,
+) -> Vec<EventPathItem> {
+    build_propagation_path(
+        dom,
+        event,
+        active,
+        event.related_target.map(RelatedEndpoint::Node),
+    )
+}
+
 /// Whether any entry on the event's path (DOM §2.9 *dispatch*) has a listener
 /// for the event's type, in either phase. Event handlers count: each is an
 /// entry in the listener list (HTML §8.1.8.1).
@@ -445,13 +461,11 @@ pub fn has_listener_on_path(
     event: &DispatchEvent,
     active: Option<ActiveDocument>,
 ) -> bool {
-    build_propagation_path(dom, event, active, None)
-        .iter()
-        .any(|item| {
-            dom.world()
-                .get::<&EventListeners>(item.invocation)
-                .is_ok_and(|listeners| listeners.iter_matching(&event.event_type).next().is_some())
-        })
+    ua_path(dom, event, active).iter().any(|item| {
+        dom.world()
+            .get::<&EventListeners>(item.invocation)
+            .is_ok_and(|listeners| listeners.iter_matching(&event.event_type).next().is_some())
+    })
 }
 
 /// Registration metadata captured at the start of one invocation.
@@ -505,10 +519,6 @@ pub fn script_dispatch_event_core(
     ctx: &mut crate::engine::ScriptContext<'_>,
     active: Option<ActiveDocument>,
 ) -> bool {
-    let saved_related = match &event.payload {
-        EventPayload::Focus(focus) => focus.related_target,
-        _ => None,
-    };
     // Resolve every dom-touch site through the engine's bound dom when a
     // batch bracket is active — the SINGLE derivation chain
     // (slot `#11-bound-safe-dispatch-dom-aliasing`). When the engine is bound,
@@ -525,14 +535,7 @@ pub fn script_dispatch_event_core(
             Some(d) => d,
             None => ctx.dom,
         };
-        let path = build_propagation_path(
-            dom,
-            event,
-            active,
-            saved_related
-                .and_then(Entity::from_bits)
-                .map(RelatedEndpoint::Node),
-        );
+        let path = ua_path(dom, event, active);
         let targets = final_targets(dom, &path, event.bubbles);
         (path, targets)
     };
@@ -545,11 +548,8 @@ pub fn script_dispatch_event_core(
         });
         // The caller needs its routing entity even if the JS target is null.
         event.target = saved_target;
-        if let EventPayload::Focus(focus) = &mut event.payload {
-            focus.related_target = targets
-                .related_target
-                .and_then(RelatedEndpoint::node)
-                .map(|e| e.to_bits().get());
+        if event.related_target.is_some() {
+            event.related_target = targets.related_target.and_then(RelatedEndpoint::node);
         }
     }
     event.phase = EventPhase::None;

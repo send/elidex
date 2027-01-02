@@ -1,6 +1,8 @@
 //! *Prepare the script element* (WHATWG HTML §4.12.1.1).
 
-use elidex_ecs::{Attributes, EcsDom, Entity, Namespace, ScriptState};
+use std::sync::Arc;
+
+use elidex_ecs::{Attributes, EcsDom, Entity, Namespace, ScriptState, UrlEnvironment};
 use elidex_plugin::{DomString, SandboxingFlagSet};
 use elidex_script_session::scripting_disabled_for_platform_object;
 
@@ -38,13 +40,20 @@ pub struct PreparedScript {
     pub schedule: ScriptSchedule,
 }
 
+/// The Document of the browsing context that would run a script.
+pub struct ActiveDocument {
+    pub document: Entity,
+    /// What the URL of an external script is parsed in.
+    pub environment: Arc<UrlEnvironment>,
+}
+
 /// *Prepare the script element* `element`. `None` means it does not run now;
 /// unless it counts as started, a later call may still find that it does.
 ///
-/// `active_document` and `sandbox_flags` are the Document of the browsing
-/// context that would run the script and its active sandboxing flag set; they
+/// `active` and `sandbox_flags` are the Document of the browsing context that
+/// would run the script and its active sandboxing flag set; they
 /// decide whether scripting is disabled for the element (step 20). Without a
-/// browsing context there is no `active_document`, and scripting is disabled.
+/// browsing context there is no `active`, and scripting is disabled.
 ///
 /// Steps 21 to 23 (`nomodule`, the inline check of Content
 /// Security Policy) are not implemented. Module scripts,
@@ -52,7 +61,7 @@ pub struct PreparedScript {
 pub fn prepare(
     dom: &mut EcsDom,
     element: Entity,
-    active_document: Option<Entity>,
+    active: Option<ActiveDocument>,
     sandbox_flags: SandboxingFlagSet,
 ) -> Option<PreparedScript> {
     let mut state = dom
@@ -63,7 +72,7 @@ pub fn prepare(
     if state.already_started {
         return None;
     }
-    let prepared = prepare_state(dom, element, &mut state, active_document, sandbox_flags);
+    let prepared = prepare_state(dom, element, &mut state, active, sandbox_flags);
     let _ = dom.world_mut().insert_one(element, state);
     prepared
 }
@@ -73,7 +82,7 @@ fn prepare_state(
     dom: &EcsDom,
     element: Entity,
     state: &mut ScriptState,
-    active_document: Option<Entity>,
+    active: Option<ActiveDocument>,
     sandbox_flags: SandboxingFlagSet,
 ) -> Option<PreparedScript> {
     let attributes = dom.world().get::<&Attributes>(element).ok();
@@ -118,7 +127,10 @@ fn prepare_state(
     if intended_document.is_some() && intended_document != state.preparation_document {
         return None;
     }
-    let document = active_document?;
+    let ActiveDocument {
+        document,
+        environment,
+    } = active?;
     if scripting_disabled_for_platform_object(dom, element, document, sandbox_flags) {
         return None;
     }
@@ -164,7 +176,7 @@ fn prepare_state(
             src,
             Box::new(crate::ScriptOptions::capture(
                 dom,
-                document,
+                environment,
                 element,
                 parser_document.is_some(),
             )),

@@ -46,12 +46,14 @@ pub struct Selector {
 
 impl Selector {
     /// Check if this selector matches the given entity in the DOM.
+    #[inline]
     pub fn matches(&self, entity: Entity, dom: &EcsDom) -> bool {
         self.matches_in_context(entity, dom, None)
     }
 
     /// Match in a stylesheet's tree context (CSS Shadow 1 §3.2.3).
     /// A shadow stylesheet supplies its own host; document queries have none.
+    #[inline]
     pub fn matches_in_context(&self, entity: Entity, dom: &EcsDom, host: Option<Entity>) -> bool {
         if self.components.is_empty() {
             // Empty components with a pseudo-element (e.g., `::before` alone)

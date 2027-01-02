@@ -7,7 +7,10 @@ use elidex_script_session::ScriptEngine;
 fn same_thread_initial_script_is_released_by_registration() {
     let (mut state, _browser) = build_test_content_state("<iframe></iframe>", "");
     let entity = single_iframe_entity(&state);
-    state.iframes.remove(entity).unwrap();
+    state
+        .iframes
+        .remove(entity, &mut state.pipeline.dom)
+        .unwrap();
     let origin = state.pipeline.runtime.origin();
     let ctx = build_load_context(
         &state,
@@ -20,7 +23,7 @@ fn same_thread_initial_script_is_released_by_registration() {
         srcdoc: Some("<div id='x'></div><script>document.getElementById('x').setAttribute('ran','yes')</script>".into()),
         ..elidex_ecs::IframeData::default()
     };
-    let source = IframeSource::from_attributes(&data, &ctx.creator_base_url);
+    let source = IframeSource::from_attributes(&data, &state.pipeline.url_environment());
     let entry = load_iframe(source, &data, &ctx).expect("a document")().unwrap();
     let observed = |entry: &IframeEntry| {
         let IframeHandle::InProcess(child) = &entry.handle else {
@@ -60,7 +63,10 @@ fn a_child_document_has_its_own_global_properties() {
         Some("false")
     );
     let entity = single_iframe_entity(&state);
-    state.iframes.remove(entity).unwrap();
+    state
+        .iframes
+        .remove(entity, &mut state.pipeline.dom)
+        .unwrap();
     let origin = state.pipeline.runtime.origin();
     let ctx = build_load_context(
         &state,
@@ -80,7 +86,7 @@ fn a_child_document_has_its_own_global_properties() {
         ),
         ..elidex_ecs::IframeData::default()
     };
-    let source = IframeSource::from_attributes(&data, &ctx.creator_base_url);
+    let source = IframeSource::from_attributes(&data, &state.pipeline.url_environment());
     let entry = load_iframe(source, &data, &ctx).expect("a document")().unwrap();
     register_iframe_entry(
         &mut state,
@@ -531,7 +537,10 @@ fn a_lost_receiver_cannot_install_a_document_in_a_removed_frame() {
     let (mut state, _browser) =
         build_test_content_state_with_network("<iframe id=f></iframe>", base(), &network);
     let entity = single_iframe_entity(&state);
-    let old = state.iframes.remove(entity).unwrap();
+    let old = state
+        .iframes
+        .remove(entity, &mut state.pipeline.dom)
+        .unwrap();
     destroy_iframe_handle(old.handle);
     let _ = state.iframes.take_changes();
     let parent = state.pipeline.runtime.origin();
@@ -583,7 +592,10 @@ fn accepting_a_frame_response_does_not_request_its_stylesheet() {
         let data = elidex_ecs::IframeData::default();
         let publish = load_iframe(IframeSource::Url(target.clone()), &data, &ctx).unwrap();
         assert_eq!(sent_requests(&network), [format!("GET {target}")]);
-        unload_entries(vec![state.iframes.remove(entity).unwrap()]);
+        unload_entries(vec![state
+            .iframes
+            .remove(entity, &mut state.pipeline.dom)
+            .unwrap()]);
         assert!(sent_requests(&network).is_empty());
         let entry = publish().unwrap();
         assert_eq!(

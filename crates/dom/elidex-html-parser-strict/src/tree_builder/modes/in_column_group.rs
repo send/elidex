@@ -28,7 +28,7 @@ pub(crate) fn in_column_group(
         Token::StartTag(tag) if tag.name == "template" => super::in_head::in_head(tb, token),
         Token::EndTag(tag) if tag.name == "template" => super::in_head::in_head(tb, token),
         Token::EndTag(tag) if tag.name == "colgroup" => {
-            if !tb.current_node_has_tag("colgroup") {
+            if !tb.current_node_is_html("colgroup") {
                 return Err(parse_error("unexpected-end-colgroup"));
             }
             tb.pop();
@@ -39,7 +39,7 @@ pub(crate) fn in_column_group(
         Token::EndOfFile => super::in_body::in_body(tb, token),
         // Anything else: a `colgroup` can only contain `col`, so leave it.
         _ => {
-            if !tb.current_node_has_tag("colgroup") {
+            if !tb.current_node_is_html("colgroup") {
                 return Err(parse_error("unexpected-token-in-column-group"));
             }
             tb.pop();

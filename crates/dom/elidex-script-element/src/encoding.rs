@@ -1,31 +1,17 @@
 //! HTML §4.12.1.1 prepare step 25 and §8.1.4.2 fetch a classic script.
 
-use elidex_ecs::{EcsDom, Entity};
-use encoding_rs::{Encoding, UTF_8};
+use elidex_ecs::DocumentEncoding;
+use encoding_rs::Encoding;
 
-/// A classic script's fallback encoding. Documents parsed from strings default to UTF-8.
+/// The encoding that a classic script falls back to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ScriptEncoding(pub(crate) &'static Encoding);
 
 impl ScriptEncoding {
-    /// Preserve the parser's choice for scripts prepared later in this document.
-    pub fn set_document(dom: &mut EcsDom, document: Entity, label: &'static str) {
-        if let Some(encoding) = Encoding::for_label(label.as_bytes()) {
-            let _ = dom.world_mut().insert_one(document, Self(encoding));
-        }
-    }
-
-    pub(crate) fn prepare(dom: &EcsDom, document: Entity, charset: Option<&str>) -> Self {
-        charset
-            .and_then(|label| Encoding::for_label(label.as_bytes()))
-            .map_or_else(
-                || {
-                    dom.world()
-                        .get::<&Self>(document)
-                        .map_or_else(|_| Self::default(), |encoding| *encoding)
-                },
-                Self,
-            )
+    /// The encoding that the `charset` attribute names, or else that of the document.
+    pub(crate) fn prepare(document: DocumentEncoding, charset: Option<&str>) -> Self {
+        let named = charset.and_then(|label| Encoding::for_label(label.as_bytes()));
+        Self(named.unwrap_or(document.encoding()))
     }
 
     /// Fetch a classic script 5.3–5.5. Encoding Standard #decode sniffs
@@ -36,12 +22,6 @@ impl ScriptEncoding {
             .and_then(|label| Encoding::for_label(label.as_bytes()))
             .unwrap_or(self.0);
         encoding.decode(bytes).0.into_owned()
-    }
-}
-
-impl Default for ScriptEncoding {
-    fn default() -> Self {
-        Self(UTF_8)
     }
 }
 

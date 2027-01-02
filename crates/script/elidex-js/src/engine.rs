@@ -13,8 +13,8 @@ use elidex_css::media::{ColorScheme, ReducedMotion};
 use elidex_ecs::Entity;
 use elidex_script_session::{
     DispatchEvent, EvalResult, HistoryAction, HistoryStepEvents, HostDriver,
-    IdbVersionChangeRequest, ListenerId, MutationRecord, NavigationRequest, ScriptContext,
-    ScriptEngine, ScriptFailure, StorageChange, WindowOpenIntent,
+    IdbVersionChangeRequest, ListenerId, MutationRecord, ScriptContext, ScriptEngine,
+    ScriptFailure, StorageChange,
 };
 
 use crate::vm::host_data::HostData;
@@ -45,15 +45,17 @@ impl ElidexJsEngine {
         document: elidex_ecs::Entity,
         scripts: elidex_ecs::ParserScripts,
     ) {
-        for entity in scripts.into_order() {
-            let host = self.vm.inner.host_data.as_deref();
-            if self.scripts_allowed()
-                && host.and_then(HostData::document_entity_opt) == Some(document)
-                && elidex_script_element::execute_ready(&mut self.vm.inner, document, entity)
-            {
-                self.settle_tasks_and_reactions();
-            }
-        }
+        elidex_script_element::loading::run_parser_scripts(&mut self.vm.inner, document, scripts);
+    }
+
+    /// HTML §13.2.7 step 8, after the initial stylesheet notifications.
+    pub fn finish_parsing(&mut self, document: elidex_ecs::Entity) {
+        elidex_script_element::loading::finish_parsing(&mut self.vm.inner, document);
+    }
+
+    /// Run reactions without starting another task during parsing or unload.
+    pub fn script_checkpoint(&mut self) {
+        self.vm.inner.script_checkpoint();
     }
 
     /// Create a new engine with a fresh VM under [`EngineMode::BrowserCompat`]
@@ -124,6 +126,12 @@ impl ElidexJsEngine {
         if let Some(host) = self.vm.host_data() {
             host.window_inbox = Some(Box::new(take));
         }
+    }
+
+    /// Queue the element task on the same VM that receives child messages.
+    pub fn queue_frame_load(&mut self, dom: &elidex_ecs::EcsDom, element: Entity) {
+        let task = elidex_script_element::loading::FrameLoad::new(dom, element);
+        self.vm.inner.queue_frame_load(task);
     }
 
     /// Enqueue a child message for the next bound turn (HTML §9.3.3).
@@ -688,29 +696,12 @@ impl HostDriver for ElidexJsEngine {
         Some(self.vm.inner.navigation.current_url.clone())
     }
 
-    fn take_pending_navigation(&mut self) -> Option<NavigationRequest> {
-        self.vm.inner.navigation.pending_navigation.take()
-    }
-
     fn take_pending_history(&mut self) -> Vec<HistoryAction> {
         std::mem::take(&mut self.vm.inner.navigation.pending_history).into()
     }
 
-    fn take_pending_window_opens(&mut self) -> Vec<WindowOpenIntent> {
-        std::mem::take(&mut self.vm.inner.navigation.pending_window_open).into()
-    }
-
-    fn has_pending_session_history_work(&self) -> bool {
-        // Peek exactly the three channels the three drains above consume, and
-        // only those — the trait's predicate invariant (predicate set ≡ the
-        // drain loop's Phase-1 consumed set). Adding a channel to this
-        // expression without a Phase-1 drain behind it makes a turn-completion
-        // loop spin to its round cap; dropping one lets the loop exit
-        // "quiescent" with residue still staged.
-        let nav = &self.vm.inner.navigation;
-        !nav.pending_history.is_empty()
-            || nav.pending_navigation.is_some()
-            || !nav.pending_window_open.is_empty()
+    fn has_pending_history(&self) -> bool {
+        !self.vm.inner.navigation.pending_history.is_empty()
     }
 
     fn set_session_history(&mut self, index: usize, length: usize) {

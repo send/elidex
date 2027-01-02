@@ -25,6 +25,10 @@
 
 - `prepare()` is HTML §4.12.1.1 *prepare the script element*: whether a script runs, from what source, and when. It writes `ScriptState` and neither fetches nor runs anything. The loader (`elidex-navigation`) prepares the parser's scripts; `elidex-form` prepares those of a `DOMParser` document, none of which run.
 
+## elidex-html-interaction
+
+- What an HTML element does when it is activated, over the `ActivationHost` of `elidex-script-session`: `activate_button()` (HTML §4.10.6) and `submit_form()` (§4.10.22.3, up to the request on the Document entity that the shell performs).
+
 ## elidex-a11y
 
 - **build_tree_update()**: Walks ECS DOM pre-order → AccessKit `TreeUpdate`. `TREE_ROOT_ID = 0` sentinel for document root (safe because hecs entities are `NonZeroU64`). Skips `aria-hidden="true"` elements.

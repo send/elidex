@@ -90,7 +90,7 @@ pub(super) fn handle_ime(state: &mut ContentState, kind: ImeKind) {
                     start_event.payload = EventPayload::Composition(CompositionEventInit {
                         data: selected_text,
                     });
-                    state.pipeline.dispatch_event(&mut start_event);
+                    state.pipeline.dispatch_during_turn(&mut start_event);
                 }
 
                 // Dispatch compositionupdate event.
@@ -98,7 +98,7 @@ pub(super) fn handle_ime(state: &mut ContentState, kind: ImeKind) {
                 event.cancelable = false;
                 event.payload =
                     EventPayload::Composition(CompositionEventInit { data: capped_text });
-                state.pipeline.dispatch_event(&mut event);
+                state.pipeline.dispatch_during_turn(&mut event);
 
                 // Re-render to show preedit text visually (P12).
                 state.page_changed();
@@ -113,25 +113,14 @@ pub(super) fn handle_ime(state: &mut ContentState, kind: ImeKind) {
             {
                 // Clear composition and insert the committed text, through the
                 // user-edit funnel (`input` iff the value changed).
-                // If there is an active selection, delete it first (F-09).
+                // The text takes the place of the selection, as far as it has room. The
+                // commit of no text deletes the selection.
                 let edit = elidex_form::apply_user_edit(&mut state.pipeline.dom, target, |fcs| {
                     fcs.composition_text = None;
-                    if fcs.selection_start() != fcs.selection_end() {
+                    if !text.is_empty() {
+                        fcs.insert_user_text(&text);
+                    } else if fcs.selection_start() != fcs.selection_end() {
                         elidex_form::delete_selection(fcs);
-                    }
-                    // Enforce maxlength on committed text (P13).
-                    let insert_text = if let Some(max) = fcs.maxlength {
-                        let available = max.saturating_sub(fcs.char_count());
-                        if available == 0 {
-                            String::new()
-                        } else {
-                            text.chars().take(available).collect()
-                        }
-                    } else {
-                        text.clone()
-                    };
-                    if !insert_text.is_empty() {
-                        fcs.insert_at_cursor(&insert_text);
                     }
                 });
 
@@ -144,7 +133,7 @@ pub(super) fn handle_ime(state: &mut ContentState, kind: ImeKind) {
                 end_event.cancelable = false;
                 end_event.payload =
                     EventPayload::Composition(CompositionEventInit { data: text.clone() });
-                state.pipeline.dispatch_event(&mut end_event);
+                state.pipeline.dispatch_during_turn(&mut end_event);
 
                 // Dispatch input event — only for a value change (a full
                 // `maxlength` with no selection inserts nothing).

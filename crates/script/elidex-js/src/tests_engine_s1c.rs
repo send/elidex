@@ -1,7 +1,7 @@
 //! S1c (boa→VM cutover): the navigation back-channel — the shell-facing
 //! inherent methods on [`ElidexJsEngine`] (`set_current_url` / `current_url` /
-//! `take_pending_navigation` / `take_pending_history` / `set_session_history` /
-//! `history_length`), driven through the engine's PUBLIC API (not the internal
+//! `take_pending_history` / `has_pending_history` / `set_session_history` /
+//! `history_length`) and the requests of the document, driven through the engine's PUBLIC API (not the internal
 //! `vm.inner.navigation` the `vm/host` unit tests poke).
 //!
 //! See `memory/boa-vm-cutover-s1c-plan.md` §6. Like S1a/S1b these exercise the
@@ -12,7 +12,8 @@
 
 use elidex_ecs::{EcsDom, Entity};
 use elidex_script_session::{
-    HistoryAction, HostDriver, NavigationType, ScriptContext, ScriptEngine, SessionCore,
+    take_script_request, HistoryAction, HostDriver, NavigationType, ScriptContext, ScriptEngine,
+    SessionCore,
 };
 use url::Url;
 
@@ -78,14 +79,14 @@ fn history_length_round_trips_with_default_one() {
 }
 
 // ---------------------------------------------------------------------------
-// take_pending_navigation — drained after the location setters enqueue
+// take_script_request — after the location setters
 // ---------------------------------------------------------------------------
 
 #[test]
-fn eval_location_assign_then_take_pending_navigation() {
+fn eval_location_assign_then_take_the_request() {
     let (mut engine, mut session, mut dom, doc) = fresh_unbound();
     // Until then the request is a replacement (HTML §7.2.4).
-    dom.mark_completely_loaded(doc);
+    dom.finish_loading_fixture(doc);
     let mut ctx = ScriptContext::new(&mut session, &mut dom, doc);
     bind_engine(&mut engine, &mut ctx);
     let r = ScriptEngine::eval(
@@ -96,19 +97,15 @@ fn eval_location_assign_then_take_pending_navigation() {
     assert!(r.outcome.is_ok());
     engine.unbind();
 
-    let nav = engine
-        .take_pending_navigation()
-        .expect("assign enqueued a navigation");
+    let nav = take_script_request(&mut dom, doc).expect("assign requested a navigation");
     assert_eq!(nav.url, "https://a.example/b");
     assert_eq!(nav.nav_type, NavigationType::Push);
     // Drain-once: a second take is empty.
-    assert!(engine.take_pending_navigation().is_none());
+    assert!(take_script_request(&mut dom, doc).is_none());
 }
 
 #[test]
-fn eval_location_assign_last_wins_single_slot() {
-    // The pending slot is single-Option last-wins (boa parity) — a second
-    // un-drained enqueue overwrites the first.
+fn eval_location_assign_last_wins() {
     let (mut engine, mut session, mut dom, doc) = fresh_unbound();
     let mut ctx = ScriptContext::new(&mut session, &mut dom, doc);
     bind_engine(&mut engine, &mut ctx);
@@ -120,7 +117,7 @@ fn eval_location_assign_last_wins_single_slot() {
     assert!(r.outcome.is_ok());
     engine.unbind();
 
-    let nav = engine.take_pending_navigation().expect("a navigation");
+    let nav = take_script_request(&mut dom, doc).expect("a navigation");
     assert_eq!(nav.url, "https://second.example/");
 }
 
@@ -265,16 +262,8 @@ fn eval_push_state_gate_uses_document_url_not_inherited_origin() {
 }
 
 // ---------------------------------------------------------------------------
-// has_pending_session_history_work — the non-consuming quiescence peek
+// has_pending_history — the non-consuming peek at the history FIFO
 // ---------------------------------------------------------------------------
-//
-// The predicate invariant on the trait contract is *predicate set ≡ the channel
-// set the drain loop's Phase 1 consumes*, and its consumer (the app-mode
-// turn-completion loop, `elidex-shell` `app/drain_host/mod.rs`) cannot pin either
-// direction from the shell: the peek is also how a shell test would ASK whether
-// work is staged, so a predicate that wrongly omits a channel reads "quiescent"
-// to the assertion as well as to the loop. These tests pin the membership
-// directly, per channel, where the answer is not circular.
 
 #[test]
 fn peek_reports_and_does_not_consume_the_history_fifo() {
@@ -284,77 +273,26 @@ fn peek_reports_and_does_not_consume_the_history_fifo() {
     engine.set_current_url(Some(url("https://example.com/")));
     let mut ctx = ScriptContext::new(&mut session, &mut dom, doc);
     bind_engine(&mut engine, &mut ctx);
-    assert!(
-        !engine.has_pending_session_history_work(),
-        "nothing staged yet"
-    );
+    assert!(!engine.has_pending_history(), "nothing staged yet");
     let r = ScriptEngine::eval(&mut engine, "history.pushState(null, '', '/a');", &mut ctx);
     assert!(r.outcome.is_ok());
     engine.unbind();
 
     assert!(
-        engine.has_pending_session_history_work(),
+        engine.has_pending_history(),
         "a staged pushState is session-history work"
     );
     assert!(
-        engine.has_pending_session_history_work(),
+        engine.has_pending_history(),
         "PEEK, DON'T CONSUME — the drain remains the single drain point, so asking \
          never answers destructively: two reads in a row agree, and the staged work \
          survives both"
     );
     assert_eq!(engine.take_pending_history().len(), 1);
     assert!(
-        !engine.has_pending_session_history_work(),
+        !engine.has_pending_history(),
         "and the real drain clears it"
     );
-}
-
-#[test]
-fn peek_reports_and_does_not_consume_the_navigation_slot() {
-    let (mut engine, mut session, mut dom, doc) = fresh_unbound();
-    let mut ctx = ScriptContext::new(&mut session, &mut dom, doc);
-    bind_engine(&mut engine, &mut ctx);
-    let r = ScriptEngine::eval(
-        &mut engine,
-        "location.assign('https://a.example/b');",
-        &mut ctx,
-    );
-    assert!(r.outcome.is_ok());
-    engine.unbind();
-
-    assert!(engine.has_pending_session_history_work());
-    assert!(engine.take_pending_navigation().is_some());
-    assert!(!engine.has_pending_session_history_work());
-}
-
-#[test]
-fn peek_includes_window_opens() {
-    // The membership a shell test CANNOT pin: `window.open` intents are
-    // drained-and-DROPPED in app-mode (Phase 1a), so their consumption has no
-    // observable except this peek. Excluding them would make the loop exit
-    // "quiescent" with opens still staged on a runtime the next navigation
-    // replaces — and `own_context_action` cannot stand in, because the
-    // coordinator deliberately excludes window-opens from it (they act on OTHER
-    // browsing contexts).
-    let (mut engine, mut session, mut dom, doc) = fresh_unbound();
-    engine.set_current_url(Some(url("https://example.com/")));
-    let mut ctx = ScriptContext::new(&mut session, &mut dom, doc);
-    bind_engine(&mut engine, &mut ctx);
-    let r = ScriptEngine::eval(
-        &mut engine,
-        "window.open('https://example.com/opened', '_blank');",
-        &mut ctx,
-    );
-    assert!(r.outcome.is_ok());
-    engine.unbind();
-
-    assert!(
-        engine.has_pending_session_history_work(),
-        "a staged window.open counts — Phase 1a consumes it, so the predicate must \
-         see it (predicate set ≡ Phase-1 consumed set)"
-    );
-    assert!(!engine.take_pending_window_opens().is_empty());
-    assert!(!engine.has_pending_session_history_work());
 }
 
 #[test]
@@ -389,7 +327,7 @@ fn peek_excludes_channels_phase_one_does_not_consume() {
         "precondition: the scroll really is staged"
     );
     assert!(
-        !engine.has_pending_session_history_work(),
+        !engine.has_pending_history(),
         "a staged scroll is NOT session-history work — no Phase 1 of the drain loop \
          consumes it, so counting it would be an un-drainable cap-loop"
     );
@@ -398,7 +336,7 @@ fn peek_excludes_channels_phase_one_does_not_consume() {
     //
     // The forbidden five split on WHERE they live, and that split is what actually
     // bounds the risk. `pending_scroll` lives on `vm.inner` (`vm_api_viewport.rs`),
-    // which `has_pending_session_history_work(&self)` can reach — so it is the one
+    // which `has_pending_history(&self)` can reach — so it is the one
     // channel a careless `||` really could add, and it is pinned above. The other
     // four (`take_pending_storage_changes`, `take_pending_focus`,
     // `take_pending_idb_versionchange_requests`)
@@ -409,7 +347,7 @@ fn peek_excludes_channels_phase_one_does_not_consume() {
     // stronger than any assertion here.
     //
     // The storage leg below is kept anyway because it is the one of the four with a
-    // script trigger this harness can reach, and it exercises the composed predicate
+    // script trigger this harness can reach, and it exercises the peek
     // end-to-end against a channel that a real page fills on ordinary input. It also
     // guards the `&self`/`HostData` argument itself: that argument holds only while
     // those four channels stay `HostData`-homed, so if a future consolidation moves
@@ -424,7 +362,7 @@ fn peek_excludes_channels_phase_one_does_not_consume() {
         // is consuming, so asserting the peek after it would pass whether or not the
         // predicate wrongly ORs the storage channel in — vacuous.
         assert!(
-            !engine.has_pending_session_history_work(),
+            !engine.has_pending_history(),
             "a staged storage change is NOT session-history work — this is the \
              channel whose accidental inclusion would cap-loop every input on any \
              page that writes localStorage"

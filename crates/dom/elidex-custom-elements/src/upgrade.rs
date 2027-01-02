@@ -16,7 +16,7 @@
 //!    construction).
 //! 4. Ends with [`finalize_success`] / [`finalize_failure`].
 
-use elidex_ecs::{Attributes, CloneScope, EcsDom, Entity, TagType};
+use elidex_ecs::{Attributes, CloneScope, EcsDom, Entity};
 use elidex_plugin::DomString;
 
 use crate::reaction::{enqueue_reaction, CustomElementReaction, ElementQueues};
@@ -77,15 +77,10 @@ pub fn prepare_upgrade(
     // (e.g. `<div is="plastic-button">` under `{ extends: "button" }`, or a
     // `<div is="my-el">` under an autonomous `define("my-el", …)`). The
     // local-name match rule lives on the definition
-    // (`CustomElementDefinition::upgrade_matches_local_name`) so this VM gate
+    // (`CustomElementDefinition::matches_element`) so this VM gate
     // and the boa shell's upgrade walks share one implementation. The parser
     // cannot pre-filter it: `extends` is unknown until `define()` runs.
-    let local_name = dom
-        .world()
-        .get::<&TagType>(entity)
-        .map(|t| t.0.clone())
-        .unwrap_or_default();
-    if !def.upgrade_matches_local_name(&local_name) {
+    if !def.matches_element(dom, entity) {
         return UpgradeResolution::Skip;
     }
     UpgradeResolution::Proceed {
@@ -141,12 +136,9 @@ pub(crate) fn apply_clone_creation_ce_semantics(
             let Ok(state) = dom.world().get::<&CustomElementState>(entity) else {
                 continue;
             };
-            let Ok(tag) = dom.world().get::<&TagType>(entity) else {
-                continue;
-            };
-            state
-                .registry_key()
-                .is_some_and(|key| crate::sync_autonomous_definition_matches(registry, key, &tag.0))
+            state.registry_key().is_some_and(|key| {
+                dom.matches_element_name(entity, elidex_ecs::ElementNameQuery::Html(key))
+            })
         };
         if autonomous {
             if let Ok(mut state) = dom.world_mut().get::<&mut CustomElementState>(entity) {

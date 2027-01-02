@@ -102,7 +102,8 @@ struct Inputs {
     states: Snapshot<ElementState, ElementState>,
     selector_state: u64,
     defined: Snapshot<CustomElementState, bool>,
-    controls: Snapshot<FormControlState, (FormControlKind, Size)>,
+    // The size of a select comes from its options: `revision` covers it.
+    controls: Snapshot<FormControlState, (FormControlKind, Option<Size>)>,
     frames: Snapshot<IframeData, (u32, u32)>,
     images: Snapshot<ImageRef, Option<(u32, u32)>>,
     canvases: Snapshot<ImageData, (u32, u32)>,
@@ -113,14 +114,14 @@ impl Inputs {
     /// No effect lets a pass change anything when nothing was written. The last sample of
     /// one that is paused or holds its value is in the styles of the pass that follows it:
     /// the sampling retracts an earlier pass.
-    fn eligible(dom: &EcsDom, document: Entity) -> bool {
+    fn eligible(dom: &EcsDom, document: Entity, registry: &CssPropertyRegistry) -> bool {
         dom.authored_revision() != u64::MAX
             && dom.document_root() == Some(document)
             && !dom
                 .world()
                 .query::<(&ActiveAnimations, Option<&AnimStyle>)>()
                 .iter()
-                .any(|(effects, style)| effects.next_pass_can_differ(style))
+                .any(|(effects, style)| effects.next_pass_can_differ(style, registry))
     }
 
     fn scripting_disabled(dom: &EcsDom, document: Entity) -> bool {
@@ -129,14 +130,14 @@ impl Inputs {
             .is_ok()
     }
 
-    fn read(dom: &EcsDom, document: Entity) -> Option<Self> {
-        Self::eligible(dom, document).then(|| Self {
+    fn read(dom: &EcsDom, document: Entity, registry: &CssPropertyRegistry) -> Option<Self> {
+        Self::eligible(dom, document, registry).then(|| Self {
             revision: dom.authored_revision(),
             scripting_disabled: Self::scripting_disabled(dom, document),
             states: Snapshot::read(dom, |s| *s),
             selector_state: dom.selector_state_version(document),
             defined: Snapshot::read(dom, |s| s.state.is_defined()),
-            controls: Snapshot::read(dom, |c| (c.kind, elidex_form::form_intrinsic_size(c))),
+            controls: Snapshot::read(dom, |c| (c.kind, elidex_form::intrinsic_size_of_state(c))),
             frames: Snapshot::read(dom, |f| (f.width, f.height)),
             images: Snapshot::read(dom, ImageRef::dimensions),
             canvases: Snapshot::read(dom, |i| (i.width, i.height)),
@@ -144,8 +145,8 @@ impl Inputs {
         })
     }
 
-    fn matches(&self, dom: &EcsDom, document: Entity) -> bool {
-        self.match_for_layout(dom, document) && self.match_for_selectors(dom, document)
+    fn matches(&self, dom: &EcsDom, document: Entity, registry: &CssPropertyRegistry) -> bool {
+        self.match_for_layout(dom, document, registry) && self.match_for_selectors(dom, document)
     }
 
     /// The two rows that only selector matching reads.
@@ -155,9 +156,14 @@ impl Inputs {
 
     /// Every row but those of [`Self::match_for_selectors`]: a state that changes a
     /// box does so through a style.
-    fn match_for_layout(&self, dom: &EcsDom, document: Entity) -> bool {
+    fn match_for_layout(
+        &self,
+        dom: &EcsDom,
+        document: Entity,
+        registry: &CssPropertyRegistry,
+    ) -> bool {
         self.revision == dom.authored_revision()
-            && Self::eligible(dom, document)
+            && Self::eligible(dom, document, registry)
             && self.scripting_disabled == Self::scripting_disabled(dom, document)
             && self.defined.matches(dom)
             && self.controls.matches(dom)
@@ -211,7 +217,9 @@ impl Published {
             && screen.media == self.screen.media
             && Arc::ptr_eq(&screen.fonts, &self.screen.fonts)
             && Arc::ptr_eq(&screen.registry, &self.screen.registry)
-            && self.inputs.match_for_layout(dom, screen.document)
+            && self
+                .inputs
+                .match_for_layout(dom, screen.document, &screen.registry)
     }
 }
 
@@ -288,7 +296,7 @@ impl Screen {
         target: Entity,
     ) -> Option<Vec<(Entity, ComputedStyle)>> {
         let sheets = screen_sheets(dom, self.document, &self.registry);
-        let refs: Vec<_> = sheets.iter().map(AsRef::as_ref).collect();
+        let refs = elidex_style::sheets::applicable(&sheets, &self.media);
         let legacy_ua = [legacy_ua_stylesheet()];
         let inputs = style_inputs(
             &refs,
@@ -315,9 +323,9 @@ impl Screen {
         if duties == FrameDuties::Done {
             let _ = dom.world_mut().remove_one::<AnsweredByPath>(self.document);
         }
-        let before = Inputs::read(dom, self.document);
+        let before = Inputs::read(dom, self.document, &self.registry);
         let sheets = screen_sheets(dom, self.document, &self.registry);
-        animations.sync_stylesheets(&sheets, &self.media);
+        crate::animation::sync_animation_sheets(animations, &sheets, &self.media);
         let overflow = screen_cascade(
             dom,
             &sheets,
@@ -356,7 +364,7 @@ impl Pass {
             && self
                 .before
                 .as_ref()
-                .is_some_and(|inputs| inputs.matches(dom, screen.document));
+                .is_some_and(|inputs| inputs.matches(dom, screen.document, &screen.registry));
         let run = if held {
             LayoutRun::Kept
         } else {
@@ -373,7 +381,7 @@ impl Pass {
             return run;
         };
         // Where the boxes were kept, the inputs were compared above.
-        if held || inputs.matches(dom, screen.document) {
+        if held || inputs.matches(dom, screen.document, &screen.registry) {
             let generated = dom.generated_revision();
             let _ = dom.world_mut().insert_one(
                 screen.document,

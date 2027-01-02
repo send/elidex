@@ -46,7 +46,7 @@ pub(super) fn perform_link_default_navigation(
                 .and_then(elidex_plugin::DomString::as_scalar);
             // HTML §4.6.5 parses the URL (step 4) before it chooses the navigable
             // (step 7). The `_blank` arm tests the scheme after that choice.
-            let resolved = parse_nav_url(&state.pipeline.api_base_url(), &href)
+            let resolved = parse_nav_url(&state.pipeline.url_environment(), &href)
                 .filter(|url| target == Some("_blank") || nav_scheme_allowed(url));
             if let Some(target_url) = resolved {
                 match target {

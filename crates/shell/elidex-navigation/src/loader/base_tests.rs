@@ -28,6 +28,7 @@ fn publish_on(network: &NetworkHandle, policy: &str, html: &'static [u8]) -> Loa
         network,
         SandboxingFlagSet::unsandboxed(),
         &origin,
+        crate::AsyncScriptFetch::BeforePublication,
     )
 }
 
@@ -193,5 +194,25 @@ fn images_on_two_bases_with_one_url_share_the_request() {
         let image = page.dom.find_by_id(page.document, id).unwrap();
         assert!(page.dom.world().get::<&elidex_ecs::ImageRef>(image).is_ok());
         assert!(page.dom.image_dimensions(image).is_none());
+    }
+}
+
+#[test]
+fn the_manifest_url_takes_the_encoding_of_the_document() {
+    for (html, expected) in [
+        (
+            &b"<!doctype html><meta charset=shift_jis><link rel=manifest href='m?\x82\xa0'><base href=/b/>"[..],
+            "https://example.test/b/m?%82%A0",
+        ),
+        (
+            b"<!doctype html><meta charset=shift_jis><base href=/b/><link rel=manifest href='m?\x82\xa0'>",
+            "https://example.test/b/m?%82%A0",
+        ),
+        (
+            b"<!doctype html><meta charset=euc-jp><base href=/b/><link rel=manifest href='m?\xa4\xa2'>",
+            "https://example.test/b/m?%A4%A2",
+        ),
+    ] {
+        assert_eq!(requests(html).1.as_deref(), Some(expected));
     }
 }

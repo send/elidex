@@ -31,6 +31,7 @@ pub mod dialog;
 pub mod document;
 pub mod document_environment;
 pub mod element;
+pub mod element_interface;
 pub mod focus;
 pub mod live_collection;
 pub mod location_url;
@@ -38,6 +39,7 @@ pub mod node_methods;
 pub mod range;
 pub mod registry;
 pub mod selection;
+mod serialization_sink;
 pub mod shadow;
 pub mod style;
 pub(crate) mod subtree_walk;
@@ -73,7 +75,7 @@ pub use class_list::{
 };
 pub use computed_style::GetComputedStyle;
 pub use css_namespace::{CssEscape, CssSupports};
-pub use cssom_collect::{collect_document_stylesheets, collect_with_registry, CollectedStylesheet};
+pub use cssom_collect::{collect_document_stylesheets, CollectedStylesheet};
 pub use cssom_sheet::{
     collect_stylesheet_owners, count_stylesheet_owners, link_has_loaded_sheet, link_sheet_href,
     DeleteRule, InsertRule, RuleCssText, RuleSelectorText, RuleStyleCssText,
@@ -88,7 +90,8 @@ pub use document_environment::{
     top_level_creation_url, url_is_potentially_trustworthy,
 };
 pub use element::document_base::{
-    api_base_url, finish_parsed_document, initialize_base_url_for_document, BaseUrlMaintainer,
+    api_base_url, finish_parsed_document, initialize_base_url_for_document, url_environment,
+    BaseUrlMaintainer,
 };
 pub use element::href_accessor::{
     HyperlinkHashGet, HyperlinkHashSet, HyperlinkHostGet, HyperlinkHostSet, HyperlinkHostnameGet,
@@ -101,17 +104,19 @@ pub use element::href_accessor::{
 pub use element::parser_bases::ParserBases;
 pub use element::{
     camel_to_data_attr, collect_text_content, data_attr_to_camel, decode_dataset_keys,
-    serialize_inner_html, serialize_inner_html_with_options, serialize_node_to_string,
-    serialize_outer_html, validate_attribute_name, AppendChild, DatasetDelete, DatasetGet,
-    DatasetKeys, DatasetSet, GetAttribute, GetAttributeNames, GetBoundingClientRect, GetClassName,
-    GetClientHeight, GetClientLeft, GetClientRects, GetClientTop, GetClientWidth, GetId,
-    GetInnerHtml, GetOffsetHeight, GetOffsetLeft, GetOffsetParent, GetOffsetTop, GetOffsetWidth,
-    GetScrollHeight, GetScrollLeft, GetScrollTop, GetScrollWidth, HasAttribute, HasAttributes,
-    InsertAdjacentElement, InsertAdjacentHtml, InsertAdjacentText, InsertBefore, OptionsAdd,
-    OptionsRemove, OptionsSetIndex, OptionsSetLength, RemoveAttribute, RemoveChild, ReplaceChild,
-    ScrollIntoView, SerializeOptions, SetAttribute, SetClassName, SetId, SetInnerHtml,
-    ToggleAttribute,
+    serialize_html_utf8, serialize_inner_html, serialize_inner_html_with_options,
+    serialize_node_to_string, serialize_outer_html, serialize_outer_html_with_options,
+    validate_attribute_name, AppendChild, DatasetDelete, DatasetGet, DatasetKeys, DatasetSet,
+    GetAttribute, GetAttributeNames, GetBoundingClientRect, GetClassName, GetClientHeight,
+    GetClientLeft, GetClientRects, GetClientTop, GetClientWidth, GetId, GetOffsetHeight,
+    GetOffsetLeft, GetOffsetParent, GetOffsetTop, GetOffsetWidth, GetScrollHeight, GetScrollLeft,
+    GetScrollTop, GetScrollWidth, HasAttribute, HasAttributes, InputSetChecked,
+    InputSetIndeterminate, InsertAdjacentElement, InsertAdjacentText, InsertBefore,
+    OptionSetSelected, OptionsAdd, OptionsRemove, OptionsSetIndex, OptionsSetLength,
+    RemoveAttribute, RemoveChild, ReplaceChild, ScrollIntoView, SelectSetSelectedIndex,
+    SelectSetValue, SerializeOptions, SetAttribute, SetClassName, SetId, ToggleAttribute,
 };
+pub use element_interface::{html_element_interface, HtmlElementInterface};
 pub use live_collection::{CollectionFilter, CollectionKind, LiveCollection};
 pub use node_methods::{
     CloneNode, ClonedFrom, CompareDocumentPosition, Contains, GetRootNode, GetTextContentNodeKind,

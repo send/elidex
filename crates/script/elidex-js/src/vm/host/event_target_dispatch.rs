@@ -42,6 +42,15 @@ pub(super) fn dispatch_script_event(
     event_id: ObjectId,
     target_entity: elidex_ecs::Entity,
 ) -> Result<bool, VmError> {
+    dispatch_node_event(ctx, event_id, target_entity, false)
+}
+
+fn dispatch_node_event(
+    ctx: &mut NativeContext<'_>,
+    event_id: ObjectId,
+    target_entity: elidex_ecs::Entity,
+    legacy_target_override: bool,
+) -> Result<bool, VmError> {
     // ---- A. Extract the event's invariant attributes ----
     // DOM §2.9 reads the internal attributes even under page shadows.
     let ObjectKind::Event {
@@ -93,6 +102,7 @@ pub(super) fn dispatch_script_event(
         RelatedTarget::Other(_) => Some(RelatedEndpoint::Opaque),
     };
     let mut local = DispatchEvent::new_untrusted(event_type_str, target_entity);
+    local.legacy_target_override = legacy_target_override;
     local.bubbles = bubbles;
     local.cancelable = cancelable;
     local.composed = composed;
@@ -179,11 +189,8 @@ impl super::super::VmInner {
     ) {
         self.set_dispatch_target(id, Some(target));
         self.enter_invocation(id, current, event.phase);
-        if let elidex_plugin::EventPayload::Focus(focus) = &event.payload {
-            self.set_event_related_target(
-                id,
-                focus.related_target.and_then(elidex_ecs::Entity::from_bits),
-            );
+        if let Some(node) = event.related_target {
+            self.set_event_related_target(id, Some(node));
         }
         set_event_passive(self, id, passive);
     }
@@ -406,8 +413,48 @@ fn dispatch_ua_event(
     event_id: ObjectId,
     target_entity: elidex_ecs::Entity,
 ) -> Result<bool, VmError> {
+    dispatch_trusted(ctx, event_id, target_entity, false)
+}
+
+/// HTML §13.2.7 step 11. Both events target Window with legacy target
+/// override. Only pageshow is a bubbling, cancelable PageTransitionEvent.
+pub(super) fn dispatch_window_load_event(
+    ctx: &mut NativeContext<'_>,
+    window: elidex_ecs::Entity,
+    pageshow: bool,
+) {
+    use crate::vm::event_state::EventData;
+    let (name, interface, data) = if pageshow {
+        (
+            "pageshow",
+            EventInterface::PageTransition,
+            EventData::PageTransition(elidex_plugin::PageTransitionEventInit { persisted: false }),
+        )
+    } else {
+        ("load", EventInterface::Event, EventData::None)
+    };
+    let sid = ctx.vm.strings.intern(name);
+    let id = ctx.vm.ua_event(
+        sid,
+        EventInit {
+            bubbles: pageshow,
+            cancelable: pageshow,
+            composed: false,
+        },
+        interface,
+        data,
+    );
+    let _ = dispatch_trusted(ctx, id, window, true);
+}
+
+fn dispatch_trusted(
+    ctx: &mut NativeContext<'_>,
+    event_id: ObjectId,
+    target_entity: elidex_ecs::Entity,
+    legacy: bool,
+) -> Result<bool, VmError> {
     ctx.vm.dispatched_events.insert(event_id);
-    let result = dispatch_script_event(ctx, event_id, target_entity);
+    let result = dispatch_node_event(ctx, event_id, target_entity, legacy);
     ctx.vm.dispatched_events.remove(&event_id);
     result.map(|not_prevented| !not_prevented)
 }

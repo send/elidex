@@ -136,7 +136,7 @@ const PINNED_TEMPLATE: &str = "\
     getElementsByName,createElement,createTextNode,createComment,createDocumentFragment,\
     hasFocus,getSelection,importNode,adoptNode,createRange,createTreeWalker,createNodeIterator,\
     documentElement,head,body,firstElementChild,lastElementChild,children,childElementCount,\
-    URL,documentURI,baseURI,readyState,compatMode,defaultView,doctype,currentScript,referrer,forms,images,\
+    URL,documentURI,baseURI,readyState,compatMode,characterSet,charset,inputEncoding,defaultView,doctype,currentScript,referrer,forms,images,\
     links,activeElement,hidden,visibilityState,styleSheets,title,@COOKIE@prepend,append,\
     replaceChildren,onabort,onauxclick,onbeforeinput,onbeforematch,onbeforetoggle,onblur,\
     oncancel,oncanplay,oncanplaythrough,onchange,onclick,onclose,oncontextlost,oncontextmenu,\
@@ -296,30 +296,24 @@ fn w10_ready_state_getter_brand_check() {
     });
 }
 
-/// W23 (D-8 (b), PM 548): a genuine Document that is not the bound one answers
-/// its current document readiness, the initial `"complete"`, never `""` or
-/// `undefined`. The DOMParser document's spec value is `"interactive"` (HTML
-/// §13.2.7 step 4): R-4's missing per-Document fact, so `dp.readyState` is
-/// recorded but not asserted.
+/// HTML §13.2.7 step 4. Parsing stops at interactive for the DOMParser
+/// document. Other documents and clones have their own readiness.
 #[test]
 fn w23_non_bound_document_ready_state_is_its_readiness() {
     with_second_document(false, |vm| {
         vm.eval(DP).unwrap();
         let got = eval_str(
             vm,
-            "var d = p.ownerDocument; \
-             L(function () { return d.readyState; });",
-        );
-        assert_eq!(got, "\"complete\"");
-        // Control (same value at 43e350c7, bd89a35f and after, so it cannot fail the cell).
-        let control = eval_str(
-            vm,
-            "L(function () { return document.readyState; }, \
+            "L(function () { return p.ownerDocument.readyState; }, \
+               function () { return dp.readyState; }, \
+               function () { return dp.cloneNode().readyState; }, \
+               function () { return document.readyState; }, \
                function () { return document.cloneNode().readyState; });",
         );
-        assert_eq!(control, "\"complete\"|\"complete\"");
-        // A DOMParser document's spec value ("interactive") has no assertion
-        // here: the VM has no per-Document readiness store (memo R-4 / §7).
+        assert_eq!(
+            got,
+            "\"complete\"|\"interactive\"|\"complete\"|\"complete\"|\"complete\""
+        );
     });
 }
 

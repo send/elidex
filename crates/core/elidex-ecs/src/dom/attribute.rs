@@ -297,7 +297,6 @@ impl EcsDom {
             }
             None
         };
-        self.reconcile_attribute_derived_components(entity, name);
         self.advance_attribute_version(entity, name, old_value.as_ref(), Some(value));
         self.slot_attribute_changed(entity, name, old_value.as_ref(), Some(value));
         (true, old_value)
@@ -310,6 +309,16 @@ impl EcsDom {
         old: Option<&DomString>,
         new: Option<&DomString>,
     ) {
+        if name.as_scalar() == Some("id") && old != new {
+            if let Some(root) =
+                self.advance_descendants_version(entity, super::ProjectionChange::Unchanged)
+            {
+                self.update_id(root, entity, old, new);
+            }
+            self.reconcile_attribute_derived_components(entity, name);
+            return;
+        }
+        self.reconcile_attribute_derived_components(entity, name);
         if matches!(name.as_scalar(), Some("slot" | "name"))
             && old.filter(|v| !v.is_empty()) != new.filter(|v| !v.is_empty())
         {
@@ -374,7 +383,6 @@ impl EcsDom {
             .get::<&mut Attributes>(entity)
             .ok()
             .and_then(|mut attrs| attrs.remove(name));
-        self.reconcile_attribute_derived_components(entity, name);
         self.advance_attribute_version(entity, name, old_value.as_ref(), None);
         // Fire `MutationEvent::AttributeChange` ONLY when an attribute was
         // actually removed. DOM "remove an attribute by name" (§"remove an

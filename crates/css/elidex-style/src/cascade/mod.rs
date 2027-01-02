@@ -138,8 +138,7 @@ pub(crate) fn collect_th_alignment(
         )]
     });
     if parent.text_align != elidex_plugin::TextAlign::Start
-        || !dom.has_tag(entity, "th")
-        || !dom.is_html_namespace(entity)
+        || !dom.matches_element_name(entity, elidex_ecs::ElementNameQuery::Html("th"))
     {
         return;
     }

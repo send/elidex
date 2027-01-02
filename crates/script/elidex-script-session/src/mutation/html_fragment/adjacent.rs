@@ -1,5 +1,5 @@
 //! DOM §4.9 adjacent insertion positions and HTML §8.5.7 fragment insertion.
-use super::{empty_record, MutationKind, MutationRecord};
+use super::super::{child_record, MutationRecord};
 use crate::{DomApiError, DomApiErrorKind};
 use elidex_ecs::{EcsDom, Entity};
 
@@ -72,11 +72,9 @@ pub fn resolve_adjacent_site(
 /// insertion parent and its public siblings remain the original ones.
 fn adjacent_context(dom: &mut EcsDom, parent: Entity) -> Entity {
     if !dom.is_element(parent)
-        || (dom.namespace_of(parent) == elidex_ecs::Namespace::Html && dom.has_tag(parent, "html"))
+        || dom.matches_element_name(parent, elidex_ecs::ElementNameQuery::Html("html"))
     {
-        // Documents use the HTML parser until #11-domparser-xml-real-parsing.
-        let owner = dom.node_document_for_new_nodes(parent);
-        dom.create_element_with_owner("body", elidex_ecs::Attributes::default(), owner)
+        super::body_context(dom, parent)
     } else {
         parent
     }
@@ -88,6 +86,7 @@ pub fn apply_insert_adjacent_html(
     entity: Entity,
     position: &str,
     html: &elidex_plugin::DomString,
+    scripting: crate::ScriptingContext,
 ) -> Result<Option<MutationRecord>, DomApiError> {
     let (parent, before) = match resolve_adjacent_site(entity, position, dom)? {
         AdjacentSite::Into { parent, before }
@@ -104,15 +103,7 @@ pub fn apply_insert_adjacent_html(
         }
     };
     let context = adjacent_context(dom, parent);
-    let parsed = elidex_html_parser::parse_fragment_progressive_checked(
-        html,
-        context,
-        dom,
-        elidex_html_parser::ParseFragmentOptions::default(),
-    );
-    if context != parent {
-        let _ = dom.destroy_entity(context);
-    }
+    let parsed = super::parse_in_context(dom, parent, context, html, scripting);
     let added_nodes = parsed.ok_or_else(|| DomApiError::syntax_error("Fragment parsing failed"))?;
     if added_nodes.is_empty() {
         return Ok(None);
@@ -131,7 +122,7 @@ pub fn apply_insert_adjacent_html(
         previous_sibling,
         next_sibling: before,
         parent_was_connected,
-        ..empty_record(MutationKind::ChildList, parent)
+        ..child_record(parent)
     }))
 }
 
@@ -151,13 +142,23 @@ mod tests {
             Attributes::default(),
             owner,
         );
-        let record =
-            apply_insert_adjacent_html(&mut dom, svg, "beforeend", &"<linearGradient/>".into())
-                .unwrap()
-                .unwrap();
+        let record = apply_insert_adjacent_html(
+            &mut dom,
+            svg,
+            "beforeend",
+            &"<linearGradient/>".into(),
+            crate::ScriptingContext::Bound {
+                document,
+                flags: elidex_plugin::SandboxingFlagSet::unsandboxed(),
+            },
+        )
+        .unwrap()
+        .unwrap();
         let child = record.added_nodes[0];
         assert_eq!(dom.namespace_of(child), elidex_ecs::Namespace::Svg);
-        assert!(dom.has_tag(child, "linearGradient"));
+        assert!(
+            dom.matches_element_name(child, elidex_ecs::ElementNameQuery::Svg("linearGradient"))
+        );
         assert_eq!(dom.owner_document(child), Some(document));
     }
 
@@ -170,7 +171,7 @@ mod tests {
         let html = dom.create_element_with_owner("html", Attributes::default(), owner);
         for parent in [fragment, html] {
             let context = adjacent_context(&mut dom, parent);
-            assert!(dom.has_tag(context, "body"));
+            assert!(dom.matches_element_name(context, elidex_ecs::ElementNameQuery::Html("body")));
             assert_eq!(dom.owner_document(context), Some(document));
             assert_eq!(dom.get_parent(context), None);
         }

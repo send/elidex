@@ -1,5 +1,6 @@
 //! CSS Transitions 1 §3 #starting, steps 2 and 4.2.
 use super::*;
+use crate::detection::TransitionList;
 use crate::style::{AnimStyle, TransitionProperty};
 
 fn opacity(duration: f32, delay: f32) -> AnimStyle {
@@ -38,13 +39,27 @@ fn changed_endpoint_without_positive_duration_cancels_once() {
         let end = CssValue::Number(0.0);
         // Merely changing the timing does not interrupt an unchanged endpoint.
         assert!(target
-            .transition_before_change(1, "opacity", end.clone(), &end, &style, &mut events)
+            .transition_before_change(
+                1,
+                "opacity",
+                end.clone(),
+                &end,
+                &TransitionList::new(&style, None),
+                &mut events
+            )
             .is_none());
         assert_eq!(target.active_transitions().len(), 1);
         assert!(events.is_empty());
         let after = CssValue::Number(0.75);
         assert!(target
-            .transition_before_change(1, "opacity", end, &after, &style, &mut events)
+            .transition_before_change(
+                1,
+                "opacity",
+                end,
+                &after,
+                &TransitionList::new(&style, None),
+                &mut events
+            )
             .is_none());
         assert!(matches!(&events[..],
             [(_, AnimationEvent::Transition(TransitionEventData {kind: TransitionEventKind::Cancel, property, ..}))] if property == "opacity"
@@ -67,7 +82,7 @@ fn changed_completed_endpoint_without_positive_duration_clears_history() {
             "opacity",
             CssValue::Number(0.0),
             &CssValue::Number(0.75),
-            &opacity(1.0, -1.0),
+            &TransitionList::new(&opacity(1.0, -1.0), None),
             &mut events
         )
         .is_none());
@@ -131,7 +146,14 @@ fn background_change_to_current_mixed_value_only_cancels() {
             let after = layer(CssValue::Calc(Box::new(midpoint)));
             let mut events = Vec::new();
             assert!(target
-                .transition_before_change(1, name, end.clone(), &after, &style, &mut events)
+                .transition_before_change(
+                    1,
+                    name,
+                    end.clone(),
+                    &after,
+                    &TransitionList::new(&style, None),
+                    &mut events
+                )
                 .is_none());
             assert!(target.active_transitions().is_empty());
             assert!(matches!(

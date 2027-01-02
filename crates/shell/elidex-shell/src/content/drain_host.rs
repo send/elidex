@@ -16,7 +16,7 @@
 use elidex_navigation::{
     DrainHost, PendingTraversal, TraversalDelta, TraversalQueue, UserInvolvement,
 };
-use elidex_script_session::{HistoryAction, HostDriver};
+use elidex_script_session::{take_script_request, take_window_opens, HistoryAction, HostDriver};
 
 use crate::app::navigation::resolve_nav_url;
 use crate::ipc::BrowserToContent;
@@ -174,7 +174,7 @@ impl DrainHost for ContentState {
     /// that do NOT replace our pipeline and must NOT report an own-context action;
     /// they ship their own display list when they have a real effect. Drained
     /// FIRST so an own-context navigation/traversal cannot strand queued opens
-    /// (they live on the old pipeline's runtime). Same ordered routing as the
+    /// (they live on the old pipeline's Document). Same ordered routing as the
     /// async pump (edge E4).
     fn route_window_opens(&mut self) {
         // A `Shutdown` handled mid-drain (`dispatch_or_buffer_reentrant`) already ran
@@ -185,7 +185,7 @@ impl DrainHost for ContentState {
         if self.pipeline.is_destroyed() {
             return;
         }
-        let window_opens = self.pipeline.runtime.take_pending_window_opens();
+        let window_opens = take_window_opens(&mut self.pipeline.dom, self.pipeline.document);
         if window_opens.is_empty() {
             return;
         }
@@ -251,7 +251,7 @@ impl DrainHost for ContentState {
 
     /// **Phase 1c** — the last-wins own-context navigation (`location.*`, §7.4.2).
     /// On `suppress` (a pending in-range traversal), drain-and-DISCARD: the slot IS
-    /// drained (its only drain, `take_pending_navigation`) so it cannot re-fire a
+    /// drained (its only drain, `take_script_request`) so it cannot re-fire a
     /// turn late, but the request is dropped without applying — a queued traversal
     /// supersedes it (plan §1 A / F1).
     ///
@@ -266,7 +266,8 @@ impl DrainHost for ContentState {
     /// Phase 2 is a genuinely later task; the full statement lives on the shared
     /// [`DrainHost::handle_navigation`] contract in `elidex-navigation`.
     fn handle_navigation(&mut self, suppress: bool) -> bool {
-        let Some(nav_req) = self.pipeline.runtime.take_pending_navigation() else {
+        let request = take_script_request(&mut self.pipeline.dom, self.pipeline.document);
+        let Some(nav_req) = request else {
             return false;
         };
         if suppress {

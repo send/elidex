@@ -191,13 +191,6 @@ pub struct TouchModifiers {
     pub shift_key: bool,
 }
 
-/// Initialization data for focus events (UI Events §5.2).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct FocusEventInit {
-    /// The entity that is losing/gaining focus (the "other" target).
-    pub related_target: Option<u64>,
-}
-
 /// Initialization data for wheel events (UI Events §5.4).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct WheelEventInit {
@@ -229,8 +222,8 @@ pub enum EventPayload {
     Clipboard(ClipboardEventInit),
     /// Composition event data (IME).
     Composition(CompositionEventInit),
-    /// Focus event data (focus/blur/focusin/focusout).
-    Focus(FocusEventInit),
+    /// Focus event (focus/blur/focusin/focusout).
+    Focus,
     /// Wheel event data.
     Wheel(WheelEventInit),
     /// HTML §7.4.2.4 fires a BeforeUnloadEvent at Window.

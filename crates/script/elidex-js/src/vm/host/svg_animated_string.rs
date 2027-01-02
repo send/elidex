@@ -33,9 +33,8 @@ impl VmInner {
         self.install_accessor_pair(proto, anim, get_value, None, attrs);
         self.install_accessor_pair(svg, self.well_known.class_name, get_class, None, attrs);
         self.install_accessor_pair(anchor, self.well_known.target, get_target, None, attrs);
-        for owner in [anchor, script] {
-            self.install_accessor_pair(owner, self.well_known.href, get_href, None, attrs);
-        }
+        self.install_accessor_pair(anchor, self.well_known.href, get_href::<false>, None, attrs);
+        self.install_accessor_pair(script, self.well_known.href, get_href::<true>, None, attrs);
     }
 }
 
@@ -44,7 +43,7 @@ fn get_class(
     this: JsValue,
     _: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    reflection(ctx, this, SvgString::Class)
+    reflection(ctx, this, SvgString::Class, None)
 }
 
 fn get_target(
@@ -52,11 +51,20 @@ fn get_target(
     this: JsValue,
     _: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    reflection(ctx, this, SvgString::Target)
+    reflection(ctx, this, SvgString::Target, Some("a"))
 }
 
-fn get_href(ctx: &mut NativeContext<'_>, this: JsValue, _: &[JsValue]) -> Result<JsValue, VmError> {
-    reflection(ctx, this, SvgString::Href)
+fn get_href<const SCRIPT: bool>(
+    ctx: &mut NativeContext<'_>,
+    this: JsValue,
+    _: &[JsValue],
+) -> Result<JsValue, VmError> {
+    reflection(
+        ctx,
+        this,
+        SvgString::Href,
+        Some(if SCRIPT { "script" } else { "a" }),
+    )
 }
 
 fn illegal() -> VmError {
@@ -67,6 +75,7 @@ fn reflection(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
     source: SvgString,
+    local: Option<&str>,
 ) -> Result<JsValue, VmError> {
     let owner =
         super::event_target::require_receiver(ctx, this, "SVGElement", source.name(), |kind| {
@@ -74,12 +83,11 @@ fn reflection(
         })?
         .ok_or_else(illegal)?;
     let dom = ctx.host().dom_shared();
-    let matches = match source {
-        SvgString::Class => true,
-        SvgString::Target => dom.has_tag(owner, "a"),
-        SvgString::Href => dom.has_tag(owner, "a") || dom.has_tag(owner, "script"),
-    };
-    if dom.namespace_of(owner) != Namespace::Svg || !matches {
+    let matches = local.map_or_else(
+        || dom.namespace_of(owner) == Namespace::Svg,
+        |tag| dom.matches_element_name(owner, elidex_ecs::ElementNameQuery::Svg(tag)),
+    );
+    if !matches {
         return Err(illegal());
     }
     let name = ctx.vm.strings.intern(source.name());

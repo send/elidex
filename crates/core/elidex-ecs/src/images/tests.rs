@@ -15,8 +15,16 @@ fn add(dom: &mut EcsDom, parent: Entity, tag: &str) -> Entity {
     child
 }
 
-fn base() -> Arc<Url> {
-    Arc::new(Url::parse("https://example.test/a/").unwrap())
+fn environment(base: &str) -> Arc<UrlEnvironment> {
+    let base = Url::parse(base).unwrap();
+    Arc::new(UrlEnvironment::new(
+        base,
+        crate::DocumentEncoding::default(),
+    ))
+}
+
+fn base() -> Arc<UrlEnvironment> {
+    environment("https://example.test/a/")
 }
 
 #[test]
@@ -36,9 +44,9 @@ fn collision_does_not_alias_distinct_urls() {
             dom.create_element_ownerless_fixture("img", Attributes::default()),
             None,
         );
-        let url = base.join(src).unwrap();
-        let source = Some((&cohort, src));
-        assert_eq!(table.bind(document, user, &base, source, &url, 0).1, new);
+        let url = base.parse(src).unwrap().into_url();
+        let source = NewSource::Parsed(&cohort, &base, src);
+        assert_eq!(table.bind(document, user, source, &url, 0).1, new);
     }
     assert_eq!(table.buckets[&0][0].users.len(), 2);
 }
@@ -153,11 +161,21 @@ fn only_canvas_uses_direct_bitmaps() {
     let doc = dom.create_document_root();
     let img = add(&mut dom, doc, "img");
     let canvas = add(&mut dom, img, "canvas");
-    for node in [canvas, img] {
+    let foreign = dom.create_element_ns(
+        "canvas",
+        crate::Namespace::Svg,
+        Attributes::default(),
+        crate::NewNodeOwner::NONE,
+    );
+    assert!(dom.append_child(doc, foreign));
+    assert_eq!(dom.namespace_of(foreign).uri(), crate::Namespace::Svg.uri());
+    for node in [canvas, img, foreign] {
         dom.world_mut().insert_one(node, picture(1)).unwrap();
     }
     assert!(dom.image_dimensions(img).is_none());
     assert!(dom.image_for_paint(img).is_none());
+    assert!(dom.image_dimensions(foreign).is_none());
+    assert!(dom.image_for_paint(foreign).is_none());
     assert_eq!(dom.image_dimensions(canvas), Some((1, 1)));
     assert!(dom.image_for_paint(canvas).is_some());
 }
@@ -189,7 +207,7 @@ fn a_new_batch_may_retry_without_reviving_failed_uses() {
         .unwrap()
         .unwrap();
     let other = ParsedImageBatch::new(doc);
-    let other_base = Arc::new(base().join("../b/").unwrap());
+    let other_base = environment("https://example.test/b/");
     let (separate, _) = dom
         .bind_parsed_image(&other, distinct, &other_base, "tile")
         .unwrap()
@@ -594,12 +612,13 @@ thread_local! {
 fn live_background_failed_generations_have_linear_paint_cost() {
     let mut dom = EcsDom::new();
     let doc = dom.create_document_root();
-    let url = base();
+    let url = base().base().clone();
     let mut nodes = Vec::new();
     for _ in 0..1000 {
         let node = add(&mut dom, doc, "div");
-        let (binding, new) =
-            dom.bind_image(doc, (node, None), &Arc::new((*url).clone()), None, &url);
+        let computed = Arc::new(url.clone());
+        let source = NewSource::Computed(&computed);
+        let (binding, new) = dom.bind_image(doc, (node, None), source, &url);
         assert!(new);
         dom.complete_image(&binding.attempt, None);
         nodes.push((node, binding.attempt));
@@ -618,7 +637,7 @@ fn a_failure_is_shared_by_the_batch_whatever_the_base() {
     let doc = dom.create_document_root();
     let [first, other_base, next_batch] = std::array::from_fn(|_| add(&mut dom, doc, "img"));
     let base = base();
-    let parent = Arc::new(Url::parse("https://example.test/").unwrap());
+    let parent = environment("https://example.test/");
     let failed_rows = |dom: &EcsDom| {
         let table = dom.world().get::<&DocumentImages>(doc).unwrap();
         (table.failed.len(), table.cohorts.len())
@@ -639,4 +658,85 @@ fn a_failure_is_shared_by_the_batch_whatever_the_base() {
     assert_eq!(failed_rows(&dom), (1, 1));
     dom.release_parsed(other_base);
     assert_eq!(failed_rows(&dom), (0, 0));
+}
+
+#[test]
+fn only_html_img_registers_a_parsed_image() {
+    use crate::{Namespace, NewNodeOwner};
+    let mut dom = EcsDom::new();
+    let doc = dom.create_document_root();
+    let batch = ParsedImageBatch::new(doc);
+    let base = base();
+    for ns in [Namespace::Svg, Namespace::MathMl] {
+        let foreign = dom.create_element_ns("img", ns, Attributes::default(), NewNodeOwner::NONE);
+        assert!(dom.append_child(doc, foreign));
+        assert_eq!(dom.node_document(foreign), Some(doc));
+        assert_eq!(dom.namespace_of(foreign).uri(), ns.uri());
+        assert!(dom
+            .bind_parsed_image(&batch, foreign, &base, "tile")
+            .unwrap()
+            .is_none());
+        assert!(dom.world().get::<&ImageRef>(foreign).is_err());
+    }
+    let img = add(&mut dom, doc, "img");
+    assert!(dom
+        .bind_parsed_image(&batch, img, &base, "tile")
+        .unwrap()
+        .is_some());
+    assert!(dom.world().get::<&ImageRef>(img).is_ok());
+}
+
+/// A document with two images, a batch for it, and an environment in Shift_JIS.
+fn shift_jis_images() -> (EcsDom, [Entity; 2], ParsedImageBatch, Arc<UrlEnvironment>) {
+    let mut dom = EcsDom::new();
+    let doc = dom.create_document_root();
+    let images = std::array::from_fn(|_| add(&mut dom, doc, "img"));
+    let base = Url::parse("https://example.test/").unwrap();
+    let encoding = crate::DocumentEncoding::from_label("shift_jis").unwrap();
+    let environment = Arc::new(UrlEnvironment::new(base, encoding));
+    (dom, images, ParsedImageBatch::new(doc), environment)
+}
+
+#[test]
+fn one_reference_twice_is_one_request_in_the_encoding_of_the_document() {
+    let (mut dom, [first, second], batch, environment) = shift_jis_images();
+    let mut bind = |node| {
+        dom.bind_parsed_image(&batch, node, &environment, "/p?あ")
+            .unwrap()
+    };
+    let (_, url) = bind(first).unwrap();
+    assert_eq!(url.as_str(), "https://example.test/p?%82%A0");
+    assert!(bind(second).is_none());
+}
+
+#[test]
+fn one_reference_again_after_its_failure_is_no_request_in_the_encoding_of_the_document() {
+    let (mut dom, [first, second], batch, environment) = shift_jis_images();
+    let work = dom.bind_parsed_image(&batch, first, &environment, "/p?あ");
+    dom.complete_image(&work.unwrap().unwrap().0, None);
+    let again = dom.bind_parsed_image(&batch, second, &environment, "/p?あ");
+    assert!(again.unwrap().is_none());
+}
+
+#[test]
+fn visited_slots_replace_pixels_without_releasing_absent_slots() {
+    let mut dom = EcsDom::new();
+    let doc = dom.create_document_root();
+    let row = add(&mut dom, doc, "div");
+    let a = "https://example.test/a";
+    let b = "https://example.test/b";
+    background(&mut dom, row, &[a, b]);
+    let first = dom.reconcile_visited_backgrounds(doc, [(row, 0), (row, 1)], &[row]);
+    assert_eq!(first.pending.len(), 2);
+    dom.complete_image(&first.pending[0].0, Some(picture(1)));
+    assert!(dom.background_source(row).image(0).is_some());
+    background(&mut dom, row, &["https://example.test/c", b]);
+    let changed = dom.reconcile_visited_backgrounds(doc, [(row, 0)], &[]);
+    assert!(changed.repaint && changed.released.is_empty());
+    assert_eq!(changed.pending.len(), 1);
+    assert!(dom.background_source(row).image(0).is_none());
+    let full = dom.reconcile_backgrounds(doc, [(row, 0)]);
+    assert!(full.pending.is_empty());
+    assert_eq!(full.released.len(), 1);
+    assert!(full.released[0].matches(&first.pending[1].0));
 }

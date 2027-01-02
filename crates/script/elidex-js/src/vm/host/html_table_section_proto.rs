@@ -18,7 +18,7 @@
 #![cfg(feature = "engine")]
 
 use elidex_dom_api::{CollectionFilter, CollectionKind, LiveCollection};
-use elidex_ecs::{Entity, NodeKind};
+use elidex_ecs::Entity;
 
 use super::super::shape;
 use super::super::value::{JsValue, NativeContext, ObjectId, VmError};
@@ -72,23 +72,13 @@ fn require_section_receiver(
     this: JsValue,
     method: &str,
 ) -> Result<Option<Entity>, VmError> {
-    let Some(entity) =
-        super::event_target::require_receiver(ctx, this, "HTMLTableSectionElement", method, |k| {
-            k == NodeKind::Element
-        })?
-    else {
-        return Ok(None);
-    };
-    let host = ctx.host();
-    if !host.tag_matches_ascii_case(entity, "thead")
-        && !host.tag_matches_ascii_case(entity, "tbody")
-        && !host.tag_matches_ascii_case(entity, "tfoot")
-    {
-        return Err(VmError::type_error(format!(
-            "Failed to execute '{method}' on 'HTMLTableSectionElement': Illegal invocation"
-        )));
-    }
-    Ok(Some(entity))
+    super::event_target::require_html_receiver_one_of(
+        ctx,
+        this,
+        "HTMLTableSectionElement",
+        method,
+        &["thead", "tbody", "tfoot"],
+    )
 }
 
 fn section_get_rows(

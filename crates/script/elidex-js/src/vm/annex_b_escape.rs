@@ -4,6 +4,7 @@ use elidex_plugin::EsSpecLevel;
 
 use super::natives::decode_hex_u16;
 use super::natives_string::append_units;
+use super::pools::PoolFull;
 use super::shape::PropertyAttrs;
 use super::value::{JsValue, NativeContext, PropertyValue, VmError};
 use super::{NativeFn, VmInner};
@@ -32,11 +33,9 @@ fn transform(
 ) -> Result<JsValue, VmError> {
     let input = ctx.to_string_val(args.first().copied().unwrap_or(JsValue::Undefined))?;
     let output = convert(ctx.get_u16(input))?;
-    let id = ctx.intern_utf16(&output);
-    if !output.is_empty() && ctx.get_u16(id).is_empty() {
-        return Err(VmError::range_error("String allocation failed"));
-    }
-    Ok(JsValue::String(id))
+    let id = ctx.vm.strings.try_intern_utf16(&output);
+    id.map(JsValue::String)
+        .map_err(|PoolFull| VmError::range_error("String allocation failed"))
 }
 
 fn escape(ctx: &mut NativeContext<'_>, _: JsValue, args: &[JsValue]) -> Result<JsValue, VmError> {

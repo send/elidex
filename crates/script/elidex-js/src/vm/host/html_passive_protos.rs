@@ -1,10 +1,10 @@
 //! Brand-only `HTMLElement` per-tag prototype family for the T2b
 //! passive grouping bundle (slot `#11-tags-T2b-passive`).
 //!
-//! Houses the 14 prototypes that surface no IDL attributes beyond the
+//! Houses the 15 prototypes that surface no IDL attributes beyond the
 //! inherited `HTMLElement` / `Element` / `Node` / `EventTarget`
 //! members: html / head / body / div / span / br / hr / pre / p /
-//! heading (shared h1-h6) / ul / dl / menu / picture.  Each is a fresh `Ordinary` object chained to
+//! heading (shared h1-h6) / ul / dl / menu / picture / unknown.  Each is a fresh `Ordinary` object chained to
 //! `HTMLElement.prototype`; the only observable difference from
 //! `HTMLElement.prototype` itself is identity (so brand checks like
 //! `Object.getPrototypeOf(div) === HTMLDivElement.prototype` hold).
@@ -31,7 +31,7 @@ use super::super::value::{Object, ObjectId, ObjectKind, PropertyStorage};
 use super::super::VmInner;
 
 impl VmInner {
-    /// Install all 14 brand-only T2b passive prototypes in one pass.
+    /// Install all 15 brand-only passive prototypes in one pass.
     /// Each chains to `HTMLElement.prototype`; the call MUST happen
     /// after `register_html_element_prototype` so the parent slot is
     /// populated.
@@ -53,6 +53,11 @@ impl VmInner {
         self.html_dlist_prototype = Some(self.alloc_html_subclass_prototype(parent));
         self.html_menu_prototype = Some(self.alloc_html_subclass_prototype(parent));
         self.html_picture_prototype = Some(self.alloc_html_subclass_prototype(parent));
+        // HTML §3.2.2, the element interface of a name: step 1 (`applet`
+        // and seven more) and step 7 (a name that no step before it takes; a
+        // valid custom element name is taken by step 6).  It has no members
+        // either.
+        self.html_unknown_element_prototype = Some(self.alloc_html_subclass_prototype(parent));
 
         // WHATWG HTML §8.1.8.2: `<body>` delegates the WindowEventHandlers
         // attributes (`onbeforeunload`, `onhashchange`, ...) to the Window

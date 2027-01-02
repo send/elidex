@@ -9,15 +9,19 @@ mod consumer;
 mod encoding;
 mod execute;
 mod external;
-pub use external::{response_mime, retire_scripts, settle, CrossOrigin, ScriptOptions};
+pub mod loading;
+pub use external::{
+    response_mime, retire_scripts, script_text, settle, CrossOrigin, ParserAsync, ScriptOptions,
+};
 mod prepare;
 mod script_type;
 
 pub use consumer::{handle_mutation, is_async, run_insertions, Insertions};
 pub use execute::{
-    current_script, execute_ready, ClassicScript, ReadyScript, ScriptHost, ScriptResult,
+    current_script, execute_ready, queue_load_if_ready, ClassicScript, ReadyScript, ScriptHost,
+    ScriptResult,
 };
-pub use prepare::{prepare, PreparedScript, ScriptSchedule, ScriptSource};
+pub use prepare::{prepare, ActiveDocument, PreparedScript, ScriptSchedule, ScriptSource};
 
 /// The encoding captured during preparation for use by the script loader.
 pub use encoding::ScriptEncoding;

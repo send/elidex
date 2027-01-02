@@ -49,6 +49,23 @@ pub use result::{
 };
 pub use shadow_attrs::shadow_init_from_attrs;
 
+/// HTML §13.2.4.5. The two parser flags are independent.
+#[derive(Clone, Copy, Debug)]
+pub struct ParseDocumentOptions {
+    /// Parse noscript contents as raw text when enabled.
+    pub scripting_enabled: bool,
+    /// HTML §13.2.6.4.4, allow a declarative shadow template to attach a root.
+    pub allow_declarative_shadow: bool,
+}
+
+impl ParseDocumentOptions {
+    /// A scripting-enabled navigation.
+    pub const PAGE: Self = Self {
+        scripting_enabled: true,
+        allow_declarative_shadow: true,
+    };
+}
+
 /// Borrow decoded markup without replacing isolated UTF-16 units.
 #[derive(Clone, Copy)]
 pub enum Markup<'a> {
@@ -92,8 +109,11 @@ impl<'a> From<&'a elidex_plugin::DomString> for Markup<'a> {
 /// WHATWG HTML §13.2 "Parsing HTML documents": §13.2.5 tokenization →
 /// §13.2.6 tree construction → §13.2.7 "The end" (stop parsing). See the
 /// crate-level docstring for the full per-section coverage map.
-pub fn parse_strict<'a>(html: impl Into<Markup<'a>>) -> Result<ParseResult, StrictParseError> {
-    tree_builder::TreeBuilder::build(html)
+pub fn parse_strict<'a>(
+    options: ParseDocumentOptions,
+    html: impl Into<Markup<'a>>,
+) -> Result<ParseResult, StrictParseError> {
+    tree_builder::TreeBuilder::build(options, html)
 }
 
 /// Parse `html` as an HTML fragment in strict mode (WHATWG HTML §13.4
@@ -130,8 +150,8 @@ pub fn parse_fragment_strict<'a>(
     opts: ParseFragmentOptions,
 ) -> Result<Vec<elidex_ecs::Entity>, StrictParseError> {
     parse_fragment_strict_checked(html, context, dom, opts).map_err(|error| match error {
-        FragmentBuildError::Markup(error) => error,
-        FragmentBuildError::DamagedTree => StrictParseError {
+        TreeBuildError::Markup(error) => error,
+        TreeBuildError::DamagedTree => StrictParseError {
             errors: vec!["fragment teardown rejected".into()],
         },
     })
@@ -139,9 +159,28 @@ pub fn parse_fragment_strict<'a>(
 
 /// Only a markup error permits retry with the tolerant parser.
 #[derive(Debug)]
-pub enum FragmentBuildError {
+pub enum TreeBuildError {
     Markup(StrictParseError),
     DamagedTree,
+}
+
+/// HTML §13.2.6 in a new HTML Document in the caller's world. The
+/// caller owns finalization and publishes the creation event on success.
+///
+/// # Errors
+/// A markup error permits retry. A failed teardown does not.
+pub fn parse_detached_document(
+    options: ParseDocumentOptions,
+    html: Markup<'_>,
+    window: &mut elidex_ecs::DispatcherTake<'_>,
+) -> Result<elidex_ecs::Entity, TreeBuildError> {
+    let dom = window.dom();
+    let document = dom.create_document_node();
+    let mut parser = tree_builder::TreeBuilder::document_parser(options, html, dom, document);
+    match parser.drive_document() {
+        Ok(()) => Ok(document),
+        Err(error) => Err(parser.rollback(error)),
+    }
 }
 
 /// Parse a fragment, preserving whether the throwaway tree could be retired.
@@ -154,7 +193,7 @@ pub fn parse_fragment_strict_checked<'a>(
     context: elidex_ecs::Entity,
     dom: &mut elidex_ecs::EcsDom,
     opts: ParseFragmentOptions,
-) -> Result<Vec<elidex_ecs::Entity>, FragmentBuildError> {
+) -> Result<Vec<elidex_ecs::Entity>, TreeBuildError> {
     tree_builder::TreeBuilder::build_fragment(html.into(), dom, context, opts)
 }
 
@@ -169,7 +208,7 @@ pub fn fragment_form_ancestor(
         if dom.is_shadow_root(entity) {
             break;
         }
-        if dom.namespace_of(entity) == elidex_ecs::Namespace::Html && dom.has_tag(entity, "form") {
+        if dom.matches_element_name(entity, elidex_ecs::ElementNameQuery::Html("form")) {
             return Some(entity);
         }
         node = dom.get_parent(entity);
@@ -182,10 +221,48 @@ mod tests {
     use super::*;
     use elidex_ecs::{EcsDom, Entity, TextContent};
 
+    #[test]
+    fn detached_document_rollback_reclaims_template_owner() {
+        use elidex_ecs::DispatcherTake;
+        use std::collections::HashSet;
+        let entities = |dom: &EcsDom| dom.world().query::<Entity>().iter().collect::<HashSet<_>>();
+        let mut dom = EcsDom::new();
+        let page = dom.create_document_root();
+        let owner = dom.appropriate_template_contents_owner_document(page);
+        let before = entities(&dom);
+        let options = ParseDocumentOptions {
+            scripting_enabled: false,
+            allow_declarative_shadow: false,
+        };
+        let source =
+            "<!doctype html><html><head></head><body><template><p>x</p></template></body></html>";
+        let mut window = DispatcherTake::open(&mut dom);
+        // The complete prefix reaches the template and creates its own owner.
+        let doc = parse_detached_document(options, source.into(), &mut window).unwrap();
+        let template = find_tag(window.dom(), doc, "template").unwrap();
+        let contents = window.dom().template_contents_fragment(template).unwrap();
+        let built_owner = window.dom().node_document(contents).unwrap();
+        assert_ne!(built_owner, owner);
+        assert!(window.dom().is_inert_template_document(built_owner));
+        assert!(window.dom().despawn_subtree(doc));
+        assert_eq!(entities(window.dom()), before);
+
+        let broken = format!("{source}</bad>");
+        let result = parse_detached_document(options, broken.as_str().into(), &mut window);
+        assert!(matches!(result, Err(TreeBuildError::Markup(_))));
+        assert_eq!(
+            entities(window.dom()),
+            before,
+            "strict rollback before recovery"
+        );
+        window.close();
+        assert_eq!(entities(&dom), before);
+    }
+
     /// Recursively find the first element with the given tag.
     fn find_tag(dom: &EcsDom, parent: Entity, tag: &str) -> Option<Entity> {
         for child in dom.children_iter(parent) {
-            if dom.has_tag(child, tag) {
+            if dom.matches_element_name(child, elidex_ecs::ElementNameQuery::Local(tag)) {
                 return Some(child);
             }
             if let Some(found) = find_tag(dom, child, tag) {
@@ -214,7 +291,7 @@ mod tests {
         // is golden-tested in `tree_builder/tests.rs`; here we only need
         // one walk to prove the public seam delivers a real DOM.
         let html = "<!DOCTYPE html><html><head></head><body><p>Hello</p></body></html>";
-        let result = parse_strict(html).expect("valid HTML5");
+        let result = parse_strict(crate::ParseDocumentOptions::PAGE, html).expect("valid HTML5");
         let p = find_tag(&result.dom, result.document, "p").expect("p in tree");
         assert_eq!(child_text(&result.dom, p), "Hello");
     }
@@ -226,7 +303,7 @@ mod tests {
         // rejects (no recovery). `unwrap_err` proves rejection; the loop
         // checks every reported message is non-empty.
         let html = "<!DOCTYPE html><html><head></head><body><div><span></div></body></html>";
-        let err = parse_strict(html).unwrap_err();
+        let err = parse_strict(crate::ParseDocumentOptions::PAGE, html).unwrap_err();
         assert!(!err.errors.is_empty());
         for msg in &err.errors {
             assert!(!msg.is_empty());
@@ -239,8 +316,8 @@ mod tests {
         // (§13.2.6.4.1): EOF or any tag before a DOCTYPE is the
         // "missing-doctype" parse error — empty input and a bare
         // `<html>` are both rejected, not coerced into quirks mode.
-        assert!(parse_strict("").is_err());
-        assert!(parse_strict("<html></html>").is_err());
+        assert!(parse_strict(crate::ParseDocumentOptions::PAGE, "").is_err());
+        assert!(parse_strict(crate::ParseDocumentOptions::PAGE, "<html></html>").is_err());
     }
 
     #[test]
@@ -248,7 +325,7 @@ mod tests {
         // The `ParseResult` Ok-path contract: an empty `errors` list and
         // no detected encoding (`&str` input — no charset detection).
         let html = "<!DOCTYPE html><html><head></head><body></body></html>";
-        let result = parse_strict(html).expect("valid HTML5");
+        let result = parse_strict(crate::ParseDocumentOptions::PAGE, html).expect("valid HTML5");
         assert!(
             result.errors.is_empty(),
             "Ok path reports an empty error list"
