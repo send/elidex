@@ -563,3 +563,188 @@ fn shadow_owner_media_agrees_on_new_paths_and_frames() {
         eval(&mut p, &read);
     }
 }
+
+#[test]
+fn element_scroll_offsets_refresh_before_clamping() {
+    let _off = check_off();
+    let mut p = page_of("<div id=x style='width:100px;height:80px;overflow:auto'><div style='width:300px;height:100px'></div></div>");
+    eval(
+        &mut p,
+        r"
+        var box = document.getElementById('x');
+        var prop = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop');
+        if (!prop.enumerable || !prop.configurable || box.scrollTop !== 0) throw 'accessor';
+        var hit = 0;
+        try { prop.set.call({}, {valueOf(){hit++;return 10}}); throw 'accepted'; }
+        catch(e) { if (!(e instanceof TypeError) || hit) throw e; }
+        box.scrollLeft = 12.5;
+        box.scrollTop = 1e100;
+        if (box.scrollLeft !== 12.5 || box.scrollTop !== 20 || box.hasOwnProperty('scrollTop')) throw 'clamp';
+    ",
+    );
+    runs(
+        &mut p,
+        [1, 1],
+        r"
+        box.scrollTop = {valueOf() {
+            box.firstElementChild.style.height = '240px';
+            return 240;
+        }};
+        if (box.scrollTop !== 160 || box.scrollLeft !== 12.5 || window.scrollY !== 0) throw 'stale';
+    ",
+    );
+    assert_eq!(elidex_ecs::scroll_offset(&p.dom, x_of(&p)).y, 160.);
+    runs(
+        &mut p,
+        [0, 0],
+        r"
+        for (var i=0; i<100; i++) {
+            box.scrollTop = i;
+            if (box.scrollTop !== i || box.scrollLeft !== 12.5) throw 'offset';
+        }
+        var marker = {};
+        try { box.scrollTop = {valueOf(){throw marker}}; throw 'accepted'; }
+        catch(e) { if (e !== marker) throw e; }
+        box.scrollLeft = Infinity;
+        if (box.scrollLeft !== 0 || box.scrollTop !== 99) throw 'nonfinite';
+    ",
+    );
+}
+
+#[test]
+fn element_scroll_offsets_share_the_viewport_only_for_the_active_root() {
+    let _off = check_off();
+    let mut p = page_of("<div id=x style='width:100px;height:80px;overflow:hidden'><div style='height:240px'></div></div>");
+    eval(
+        &mut p,
+        r"
+        var box = document.getElementById('x');
+        box.scrollTop = 140;
+        if (box.scrollTop !== 140) throw 'hidden';
+        box.style.overflow = 'clip';
+        box.scrollTop = 100;
+        if (box.scrollTop !== 0) throw 'clip';
+        box.style.overflow = 'auto';
+        box.scrollTop = { valueOf() { box.remove(); return 55; } };
+        if (box.scrollTop !== 0) throw 'detached';
+        var root = document.documentElement;
+        window.scrollTo(7, 9);
+        root.scrollTop = 24;
+        if (root.scrollLeft !== 7 || window.scrollY !== 24) throw 'root y';
+        root.scrollLeft = 33;
+        if (root.scrollTop !== 24 || window.scrollX !== 33) throw 'root x';
+    ",
+    );
+}
+
+#[test]
+fn element_scroll_offsets_posted_change_repaints_the_second_row() {
+    use elidex_plugin::{CssColor, Point};
+    use elidex_render::DisplayItem;
+
+    let mut p = page_of(
+        "<body style='margin:0'><div id=x style='height:80px;overflow:auto'>\
+        <div id=first style='height:80px;background:red'></div>\
+        <div id=second style='height:80px;background:blue'></div></div>",
+    );
+    let port = x_of(&p);
+    let check = |page: &mut PipelineResult, id: &str, expected| {
+        let point = Point::new(5., 5.);
+        let row = page.dom.find_by_id(page.document, id).unwrap();
+        assert_eq!(page.hit_test(point).unwrap().box_entity, row);
+        // The two solid rows have no other transforms or nested scrollers.
+        let mut offset = None;
+        let mut painted = None;
+        for item in page.display_list.iter() {
+            match item {
+                DisplayItem::PushScrollOffset {
+                    owner: Some(node),
+                    scroll_offset,
+                } if *node == port => {
+                    offset = Some(scroll_offset.y);
+                }
+                DisplayItem::PopScrollOffset => offset = None,
+                DisplayItem::SolidRect { rect, color, .. }
+                    if offset.is_some_and(|y| rect.contains(Point::new(point.x, point.y + y))) =>
+                {
+                    painted = Some(*color);
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(painted, Some(expected));
+    };
+    check(&mut p, "first", CssColor::RED);
+    for changed in [true, false] {
+        eval(&mut p, "onmessage=e=>{if(e.data===0)postMessage(1,'*');else document.getElementById('x').scrollTop=80};postMessage(0,'*')");
+        let render = p.pump_host_turn();
+        assert_eq!(elidex_ecs::scroll_offset(&p.dom, port).y, 80.);
+        assert_eq!(render, Some(changed));
+        if changed {
+            p.render_after_tasks();
+        }
+        check(&mut p, "second", CssColor::BLUE);
+    }
+}
+
+#[test]
+fn reading_another_documents_text_or_width_keeps_the_current_pages_color_fresh() {
+    let _off = check_off();
+    for read in [
+        "if (getComputedStyle(other.documentElement).width !== '') throw 'width';",
+        "if (other.documentElement.innerText !== 'kept') throw 'text';",
+    ] {
+        let mut p = page_of("<div id=x>kept</div>");
+        eval(
+            &mut p,
+            &format!(
+                "const x = document.getElementById('x');
+                 const other = document.cloneNode(true);
+                 x.style.color = 'blue';
+                 {read}
+                 if (getComputedStyle(x).color !== 'rgb(0, 0, 255)') throw 'stale color';"
+            ),
+        );
+    }
+}
+
+#[test]
+fn element_scroll_offsets_inactive_document_does_not_commit_a_temporary_shrink() {
+    let _off = check_off();
+    // Known gap (#11-forced-style-layout-flush-on-script-read): a parent
+    // reading a same-origin frame needs the frame's own up-to-date layout.
+    // This reader can only leave its last published boxes in place. The VM
+    // still exposes null for contentDocument, so use a clone for isolation.
+    for read in [
+        "if (other.documentElement.scrollTop !== 0) throw 'clone';",
+        "other.documentElement.scrollLeft = 3;",
+        "node.scrollTop = {valueOf(){other.adoptNode(node);return 1}};",
+    ] {
+        let mut p = page_of("<div id=x style='height:80px;overflow:auto'><div style='height:240px'></div></div><div id=node>kept</div>");
+        eval(&mut p, "var box=document.getElementById('x'), other=document.cloneNode(true), node=document.getElementById('node');box.scrollTop=140;if(box.scrollTop!==140)throw 'setup';");
+        runs(&mut p, [0,0], &format!("box.firstElementChild.style.height='80px';{read}box.firstElementChild.style.height='240px';"));
+        assert_eq!(elidex_ecs::scroll_offset(&p.dom, x_of(&p)).y, 140.);
+        eval(&mut p, "if(box.scrollTop!==140)throw 'lost';");
+    }
+}
+
+#[test]
+fn element_scroll_offsets_recheck_the_other_axis_and_current_box() {
+    let _off = check_off();
+    let mut p = page_of("<div id=x style='height:80px;width:100px;overflow:auto'><div style='height:240px;width:300px'></div></div>");
+    eval(&mut p, "var box=document.getElementById('x');box.scrollTop={valueOf(){box.scrollLeft=55;return 140}};");
+    runs(
+        &mut p,
+        [0, 0],
+        "for(var i=0;i<100;i++)if(box.scrollTop!==140||box.scrollLeft!==55)throw 'axes';",
+    );
+    eval(
+        &mut p,
+        r"
+        box.firstElementChild.style.height='90px';
+        if(box.scrollTop!==10)throw 'shrink';
+        box.style.display='none';
+        if(box.scrollTop!==0||box.scrollLeft!==0)throw 'no box';
+    ",
+    );
+}

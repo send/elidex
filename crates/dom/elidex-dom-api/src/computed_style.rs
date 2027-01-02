@@ -390,6 +390,10 @@ mod tests {
                 Ok(elidex_style::resolve_style_path(dom, &inputs, target))
             }
 
+            fn ensure_layout(&mut self, _: &mut EcsDom, _: Entity) -> Result<(), DomApiError> {
+                unreachable!()
+            }
+
             fn refresh_boxes(&mut self, _: &mut EcsDom, _: Entity) -> Result<(), DomApiError> {
                 unreachable!()
             }

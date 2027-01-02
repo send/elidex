@@ -97,14 +97,19 @@ impl PipelineResult {
         self.dom.inclusive_descendants_version(self.document)
     }
 
+    // Both the frame clock and a standalone host turn must see element
+    // movement, even when neither the tree nor the viewport changed.
+    fn scroll_needs_paint(&self) -> bool {
+        self.listed_scroll != self.scroll_revision() || self.runtime.has_pending_scroll()
+    }
+
     /// Whether this document needs an update: the one question for the page, for a frame in
     /// its thread and for a frame in a thread of its own. If the answer is no, an update
     /// would have no visible effect (HTML §8.1.7.3 "update the rendering" step 4).
     pub(crate) fn needs_update(&self) -> bool {
         self.update_due
             || self.listed_version != Some(self.tree_version())
-            || self.listed_scroll != self.scroll_revision()
-            || self.runtime.has_pending_scroll()
+            || self.scroll_needs_paint()
             || self.has_dirty_canvas()
             // Only a visible document delivers, so only there does an update end this.
             || (self.is_visible() && elidex_api_observers::has_unreported_target(&self.dom))
@@ -162,7 +167,7 @@ impl PipelineResult {
     }
 
     pub(super) fn render_changed(&self, before: &RenderInputs) -> bool {
-        self.runtime.has_pending_scroll()
+        self.scroll_needs_paint()
             || self.has_dirty_canvas()
             || self.tree_version() != before.version
             || self.dom.selector_state_version(self.document) != before.selector_state

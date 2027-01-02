@@ -218,19 +218,8 @@ impl_layout_handler!(GetScrollHeight, "scrollHeight.get", |dom, entity| {
     JsValue::Number(f64::from(pb.3))
 });
 
-/// `element.scrollTop` — vertical scroll position.
-pub struct GetScrollTop;
-impl_layout_handler!(GetScrollTop, "scrollTop.get", |dom, entity| {
-    let offset = elidex_ecs::scroll_offset(dom, entity).y;
-    JsValue::Number(f64::from(offset))
-});
-
-/// `element.scrollLeft` — horizontal scroll position.
-pub struct GetScrollLeft;
-impl_layout_handler!(GetScrollLeft, "scrollLeft.get", |dom, entity| {
-    let offset = elidex_ecs::scroll_offset(dom, entity).x;
-    JsValue::Number(f64::from(offset))
-});
+mod offset;
+pub use offset::{element_scroll_offset, GetScrollLeft, GetScrollTop, ScrollAxis};
 
 // ---------------------------------------------------------------------------
 // scrollIntoView

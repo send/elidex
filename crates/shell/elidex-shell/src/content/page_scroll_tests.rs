@@ -83,6 +83,15 @@ fn the_offset_is_clamped_to_the_layout_that_follows_the_script() {
         state.page_changed();
         assert_eq!(offset(&mut state.pipeline), expected, "{script}");
     }
+    eval(
+        &mut state.pipeline,
+        "document.documentElement.scrollTop = 99999",
+    );
+    state.page_changed();
+    assert_eq!(offset(&mut state.pipeline), 300.);
+    eval(&mut state.pipeline, "if (document.documentElement.scrollTop !== 300) throw 'root clamp'; document.documentElement.scrollTop = 0");
+    state.page_changed();
+    assert_eq!(offset(&mut state.pipeline), 0.);
     for (delta, expected) in [(30., 30.), (999., 300.), (999., 300.), (-50., 250.)] {
         scroll::handle_wheel(&mut state, Vector::new(0., delta), Point::new(5., 5.));
         assert_eq!(offset(&mut state.pipeline), expected, "wheel {delta}");
@@ -275,10 +284,24 @@ fn wheel_moves_content_then_chains_at_the_edge() {
     let port = entity(&state, "port");
     let target = entity(&state, "target");
     let point = Point::new(5., 5.);
-    for (delta, inner, outer) in [(50., 50., 0.), (300., 200., 0.), (50., 200., 50.)] {
+    eval(
+        &mut state.pipeline,
+        "document.getElementById('port').scrollTop = 60",
+    );
+    state.page_changed();
+    assert_eq!(state.pipeline.hit_test(point).unwrap().box_entity, target);
+    assert_eq!(top_of(&mut state.pipeline, "target"), -10.);
+    assert_repaint_matches(&state.pipeline);
+    for (delta, inner, outer) in [(-10., 50., 0.), (300., 200., 0.), (50., 200., 50.)] {
         scroll::handle_wheel(&mut state, Vector::new(0., delta), point);
         let page = &mut state.pipeline;
         assert_eq!(elidex_ecs::scroll_offset(&page.dom, port).y, inner);
+        eval(
+            page,
+            &format!(
+                "if (document.getElementById('port').scrollTop !== {inner}) throw 'wheel offset';"
+            ),
+        );
         assert_eq!(offset(page), outer);
         let hit = page.hit_test(point).unwrap();
         assert_eq!(hit.box_entity, target);
