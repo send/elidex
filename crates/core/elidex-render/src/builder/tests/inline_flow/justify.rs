@@ -37,6 +37,7 @@ fn paint_justified_line(text: &str, jws: f32) -> Vec<f32> {
                 entity: div,
                 text: text.to_string(),
                 inline_start: 0.0,
+                baseline: run_ascent(),
             }],
         }],
     );
@@ -130,11 +131,13 @@ fn bidi_reorder_branch_applies_within_run_justify() {
                         entity: div,
                         text: "אא".to_string(),
                         inline_start: 0.0,
+                        baseline: run_ascent(),
                     },
                     InlineFlowRun::Text {
                         entity: div,
                         text: "בב גג".to_string(),
                         inline_start: 20.0,
+                        baseline: run_ascent(),
                     },
                 ],
             }],
