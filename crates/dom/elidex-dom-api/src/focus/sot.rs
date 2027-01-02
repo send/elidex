@@ -8,7 +8,6 @@
 #[allow(clippy::wildcard_imports)]
 use super::*;
 use crate::char_data::first_body_or_frameset_child;
-use elidex_ecs::TagType;
 
 /// The raw [`ElementState::FOCUS`]-bit holder, with NO connectedness or
 /// focusability filtering — the single canonical bit query shared by
@@ -67,10 +66,7 @@ pub fn key_event_target(dom: &EcsDom, document: Entity) -> Entity {
     if let Some(focused) = current_focus(dom, document) {
         return focused;
     }
-    let Some(root) = dom
-        .children_iter(document)
-        .find(|child| dom.world().get::<&TagType>(*child).is_ok())
-    else {
+    let Some(root) = dom.first_element_child(document) else {
         return document;
     };
     first_body_or_frameset_child(dom, root).unwrap_or(root)

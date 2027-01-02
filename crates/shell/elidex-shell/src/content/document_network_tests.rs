@@ -442,12 +442,13 @@ fn parser_results_are_consumed_once_even_when_the_node_document_changes() {
 
 #[test]
 fn parser_scripts_continue_after_a_navigation_request() {
-    use elidex_script_session::HostDriver;
     let html = r"<!doctype html><body>
         <script>location.assign('/next')</script>
         <script>document.body.setAttribute('data-log', 'ran')</script>";
     let (mut state, _browser) = build_test_content_state_with_network(html, base(), &mock(&[]));
-    assert!(state.pipeline.runtime.take_pending_navigation().is_some());
+    let page = &mut state.pipeline;
+    let asked = elidex_script_session::take_script_request(&mut page.dom, page.document);
+    assert_eq!(asked.unwrap().url, "https://example.com/next");
     assert_eq!(log(&mut state, Of::Parent).as_deref(), Some("ran"));
 }
 

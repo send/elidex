@@ -35,11 +35,13 @@ pub fn principal_flow(dom: &EcsDom) -> WritingModeContext {
         return WritingModeContext::default();
     };
     let style = elidex_layout_block::get_style(dom, root);
-    if !style.contain_stacking && dom.is_html_namespace(root) && dom.has_tag(root, "html") {
+    if !style.contain_stacking
+        && dom.matches_element_name(root, elidex_ecs::ElementNameQuery::Html("html"))
+    {
         let body = std::iter::successors(dom.first_element_child(root), |&node| {
             dom.next_element_sibling(node)
         })
-        .filter(|&node| dom.is_html_namespace(node) && dom.has_tag(node, "body"))
+        .filter(|&node| dom.matches_element_name(node, elidex_ecs::ElementNameQuery::Html("body")))
         .map(|node| elidex_layout_block::get_style(dom, node))
         .find(|body| body.display != Display::None);
         if let Some(body) = body.filter(|body| !body.contain_stacking) {
@@ -106,7 +108,7 @@ pub fn dispatch_layout_child(
         // Establish the scroll origin from this pass, before descendants are placed.
         let mut probe = input;
         probe.scroll_limits.measuring = true;
-        probe.is_probe = true;
+        probe.probe = input.probe.start();
         probe.layout_generation = 0;
         let frame = dispatch_inner(dom, entity, &probe, &style)
             .layout_box
@@ -115,7 +117,7 @@ pub fn dispatch_layout_child(
     }
     let mut outcome = dispatch_inner(dom, entity, &input, &style);
     // Paged layout dispatches the document directly, including token replay.
-    if !input.is_probe
+    if !input.probe.is_probe()
         && input.depth == 0
         && input.viewport.is_some()
         && dom.is_document_root(entity)
@@ -220,7 +222,7 @@ fn dispatch_inner(
     #[cfg(test)]
     if tests::TRACK_CHILD.get() == Some(entity) {
         tests::TRACK_TOTAL.set(tests::TRACK_TOTAL.get() + 1);
-        if !input.is_probe {
+        if !input.probe.is_probe() {
             tests::TRACK_DISPATCHES.set(tests::TRACK_DISPATCHES.get() + 1);
             tests::TRACK_WIDTH.set(Some(input.containing.width));
         }
@@ -298,10 +300,15 @@ fn publish_relative_offset(
     dom.put_output(entity, offset_lb, input.placement());
     if delta.x.abs() > f32::EPSILON || delta.y.abs() > f32::EPSILON {
         let children: Vec<_> = positioned::positioned_children(dom, entity).collect();
-        if !input.is_probe {
+        if !input.probe.is_probe() {
             elidex_layout_block::block::shift_column_slice(dom, entity, delta);
         }
-        elidex_layout_block::block::shift_descendants(dom, &children, delta, input.is_probe);
+        elidex_layout_block::block::shift_descendants(
+            dom,
+            &children,
+            delta,
+            input.probe.is_probe(),
+        );
     }
 }
 
@@ -506,7 +513,7 @@ pub fn layout_page_entry(
         break_token: token,
         subgrid: None,
         layout_generation: generation,
-        is_probe: false,
+        probe: elidex_layout_block::Probe::No,
     };
 
     Some(dispatch_layout_child(dom, root, &input))
@@ -554,6 +561,19 @@ fn fragment_chain(
 mod scroll;
 
 struct ScreenContentExtent(Size, [bool; 2]);
+
+/// Axes on which the last screen layout found a user-scrollable element with range.
+#[must_use]
+pub fn element_scroll_axes(dom: &EcsDom) -> [bool; 2] {
+    dom.document_root()
+        .and_then(|doc| {
+            dom.world()
+                .get::<&ScreenContentExtent>(doc)
+                .ok()
+                .map(|extent| extent.1)
+        })
+        .unwrap_or_default()
+}
 
 /// Far edges measured by the last screen layout, before viewport clamping.
 /// The shell and scrolling canvas layers use the same document bounds.
@@ -694,12 +714,14 @@ fn layout_document(
         break_token: None,
         subgrid: None,
         layout_generation: 0,
-        is_probe: false,
+        probe: elidex_layout_block::Probe::No,
     };
 
     let children = elidex_layout_block::composed_children_flat(dom, document);
     let stack = stack_block_children(dom, &children, &root_input, None, DISPATCH, true, document);
     finish_initial_positions(dom, document, &root_input, &stack.static_positions);
+    #[cfg(test)]
+    tests::check_max_content(dom, document, &root_input);
 }
 
 // CSS Position 3 §2.1 and CSS Display 3 #initial-containing-block.

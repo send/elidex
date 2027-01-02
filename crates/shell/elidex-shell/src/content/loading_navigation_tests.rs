@@ -4,9 +4,9 @@
 
 use elidex_navigation::DrainCoordinator;
 
-use super::form_input::handle_form_submit;
 use super::test_support::{
-    base, build_test_content_state_with_url, entity, eval, serve_page, test_web_storage, url,
+    base, build_test_content_state_with_url, entity, eval, press_button, serve_page,
+    test_web_storage, url,
 };
 use super::ContentState;
 
@@ -140,7 +140,7 @@ fn a_form_submission_while_loading_replaces_the_entry() {
             serve_page(&mut state, &url(target), "<p>next</p>");
 
             let button = entity(&state, "b");
-            handle_form_submit(&mut state, button);
+            press_button(&mut state, button);
 
             let expected = if loaded {
                 [FIRST, base().as_str(), target].map(String::from)

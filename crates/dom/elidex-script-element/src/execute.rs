@@ -54,7 +54,8 @@ pub trait ScriptHost {
     fn dom(&mut self) -> &mut EcsDom;
     fn run_classic(&mut self, script: ClassicScript<'_>);
     fn script_origin(&self) -> elidex_plugin::SecurityOrigin;
-    fn base_url(&self) -> url::Url;
+    /// What a script that is prepared now parses its URL in.
+    fn url_environment(&self) -> elidex_ecs::UrlEnvironment;
     fn fetch_script(&mut self, element: Entity, request: elidex_net::Request);
     fn queue_error(&mut self, element: Entity);
     fn fire(&mut self, element: Entity, event: &'static str);

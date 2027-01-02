@@ -1,6 +1,6 @@
 //! Authored lists through stylesheet registration, style resolution and effect selection.
 use crate::build_pipeline_interactive;
-use elidex_css_anim::detection::detect_transitions;
+use elidex_css_anim::detection::{detect_transitions, TransitionList};
 use elidex_css_anim::style::{AnimStyle, TransitionProperty};
 use elidex_css_anim::timing::{StepPosition, TimingFunction};
 use elidex_plugin::CssValue;
@@ -81,7 +81,7 @@ fn element_easing_selection_uses_the_base_property_length() {
         let animations: Vec<_> = (0..style.animation_name.len())
             .map(|i| style.animation_spec(i).unwrap().timing_function)
             .collect();
-        let transitions: Vec<_> = detect_transitions(&style, &changed)
+        let transitions: Vec<_> = detect_transitions(&TransitionList::new(&style, None), &changed)
             .into_iter()
             .map(|t| t.timing_function)
             .collect();
@@ -124,7 +124,7 @@ fn escaped_identifiers_keep_the_following_transition_index() {
             assert_eq!(style.animation_name, [decoded, "b"].map(|s|Some(s.to_owned())), "{css}");
             assert_eq!(style.transition_property, [decoded, "opacity"].map(|s| TransitionProperty::Property(s.to_owned())));
             let changed = [("opacity".to_owned(), CssValue::Number(0.0), CssValue::Number(1.0))];
-            let transitions = detect_transitions(&style, &changed);
+            let transitions = detect_transitions(&TransitionList::new(&style,None), &changed);
             assert_eq!(transitions.len(), 1);
             assert_eq!(transitions[0].property, "opacity");
             assert_eq!(transitions[0].duration, 2.0);
@@ -204,4 +204,69 @@ fn quoted_names_keep_reserved_words_and_slots_through_resolution() {
             TransitionProperty::Property("--Mixed".into())
         ]
     );
+}
+
+#[test]
+fn shorthand_matching_preserves_the_original_timing_indices() {
+    use elidex_plugin::{CssColor, LengthUnit};
+    let mut changes: Vec<_> = ["top", "right", "bottom", "left"]
+        .map(|side| {
+            (
+                format!("border-{side}-color"),
+                CssValue::Color(CssColor::BLACK),
+                CssValue::Color(CssColor::WHITE),
+            )
+        })
+        .into();
+    for name in ["width", "margin-left", "margin-right"] {
+        changes.push((
+            name.into(),
+            CssValue::Length(1., LengthUnit::Px),
+            CssValue::Length(2., LengthUnit::Px),
+        ));
+    }
+    for (names, indices) in [
+        ("border-color", vec![0, 0, 0, 0]),
+        ("border-color,border-left-color", vec![0, 0, 0, 1]),
+        ("border-left-color,border-color", vec![1, 1, 1, 1]),
+        (
+            "all,border-color,unknown,border-left-color",
+            vec![1, 1, 1, 3, 0, 0, 0],
+        ),
+        ("border-left-color,border-color,all", vec![2; 7]),
+        (
+            "all,border-color,border-left-color",
+            vec![1, 1, 1, 2, 0, 0, 0],
+        ),
+        ("border,border-top-color", vec![1, 0, 0, 0]),
+        ("margin,margin-left", vec![1, 0]),
+    ] {
+        let style=resolve(&format!("transition-property:{names}; transition-duration:1s,2s; transition-delay:0s,.1s,.2s; transition-timing-function:linear,ease-in"));
+        let actual = detect_transitions(&TransitionList::new(&style, None), &changes);
+        let expected: Vec<_> = changes
+            .iter()
+            .skip(if names.starts_with("margin") { 5 } else { 0 })
+            .zip(indices)
+            .map(|((name, _, _), i): (_, usize)| {
+                (
+                    name.as_str(),
+                    [1., 2.][i % 2],
+                    [0., 0.1, 0.2][i % 3],
+                    style.transition_timing_function[i % 2].clone(),
+                )
+            })
+            .collect();
+        let actual: Vec<_> = actual
+            .iter()
+            .map(|t| {
+                (
+                    t.property.as_str(),
+                    t.duration,
+                    t.delay,
+                    t.timing_function.clone(),
+                )
+            })
+            .collect();
+        assert_eq!(actual, expected, "{names}");
+    }
 }

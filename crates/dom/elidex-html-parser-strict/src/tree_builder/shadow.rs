@@ -157,7 +157,7 @@ impl TreeBuilder<'_> {
         // "Generate all implied end tags thoroughly."
         self.generate_all_implied_end_tags_thoroughly();
         // "If the current node is not a template element": a misnested close.
-        if !self.current_node_has_tag("template") {
+        if !self.current_node_is_html("template") {
             return Err(parse_error("unexpected-end-tag-template-misnested"));
         }
         // "Pop elements … until a template element has been popped". The current

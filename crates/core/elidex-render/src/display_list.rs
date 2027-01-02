@@ -191,17 +191,19 @@ pub enum DisplayItem {
     },
     /// End a transform region.
     PopTransform,
-    /// Begin viewport scroll translation.
+    /// Begin scroll translation.
     ///
     /// Translates all subsequent items by `(-offset.0, -offset.1)` until
     /// the matching `PopScrollOffset`. Fixed-position elements emit a
     /// `PopScrollOffset`/`PushScrollOffset` pair around themselves to
     /// cancel the scroll translation.
     PushScrollOffset {
+        /// The container entity, or None for the viewport.
+        owner: Option<elidex_ecs::Entity>,
         /// Scroll offset `(x, y)` in pixels (displacement).
         scroll_offset: Vector,
     },
-    /// End viewport scroll translation.
+    /// End scroll translation.
     PopScrollOffset,
     /// The box of an `<iframe>`, which shows its content navigable.
     ///
@@ -303,16 +305,26 @@ impl DisplayList {
         self.0.is_empty()
     }
 
-    /// Patch all `PushScrollOffset` items with new scroll values.
+    /// Patch every occurrence of one scroll container, including those reopened after fixed boxes.
     ///
     /// This is the fast path for scroll-only updates: the display list
     /// structure (including fixed-element exclusion pairs) is preserved,
     /// and only the scroll offset values are updated in place.
-    pub fn update_scroll_offset(&mut self, scroll_offset: Vector) {
+    pub fn update_scroll_offset(
+        &mut self,
+        target: Option<elidex_ecs::Entity>,
+        scroll_offset: Vector,
+    ) {
         debug_assert!(scroll_offset.is_finite(), "scroll offset must be finite");
         for item in &mut self.0 {
-            if let DisplayItem::PushScrollOffset { scroll_offset: so } = item {
-                *so = scroll_offset;
+            if let DisplayItem::PushScrollOffset {
+                owner,
+                scroll_offset: so,
+            } = item
+            {
+                if *owner == target {
+                    *so = scroll_offset;
+                }
             }
         }
     }
@@ -346,6 +358,20 @@ impl PagedDisplayList {
 }
 
 #[cfg(test)]
+/// Contents of a simple page with no propagated canvas paint.
+pub(crate) fn viewport_items(list: &DisplayList) -> &[DisplayItem] {
+    let [DisplayItem::PushScrollOffset {
+        owner: None,
+        scroll_offset,
+    }, items @ .., DisplayItem::PopScrollOffset] = list.0.as_slice()
+    else {
+        panic!("missing viewport translation: {list:?}");
+    };
+    assert_eq!(*scroll_offset, Vector::<f32>::ZERO);
+    items
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -369,13 +395,14 @@ mod tests {
     fn push_scroll_offset() {
         let mut dl = DisplayList::default();
         dl.push(DisplayItem::PushScrollOffset {
+            owner: None,
             scroll_offset: Vector::new(10.0, 20.0),
         });
         assert_eq!(dl.len(), 1);
         assert!(matches!(
             dl.iter().next(),
             Some(DisplayItem::PushScrollOffset {
-                scroll_offset,
+                scroll_offset, ..
             }) if (scroll_offset.x - 10.0).abs() < f32::EPSILON && (scroll_offset.y - 20.0).abs() < f32::EPSILON
         ));
     }
@@ -384,6 +411,7 @@ mod tests {
     fn update_scroll_offset_patches() {
         let mut dl = DisplayList::default();
         dl.push(DisplayItem::PushScrollOffset {
+            owner: None,
             scroll_offset: Vector::<f32>::ZERO,
         });
         dl.push(DisplayItem::SolidRect {
@@ -393,16 +421,17 @@ mod tests {
         dl.push(DisplayItem::PopScrollOffset);
         // A second PushScrollOffset (e.g. from fixed re-push).
         dl.push(DisplayItem::PushScrollOffset {
+            owner: None,
             scroll_offset: Vector::<f32>::ZERO,
         });
         dl.push(DisplayItem::PopScrollOffset);
 
-        dl.update_scroll_offset(Vector::new(50.0, 100.0));
+        dl.update_scroll_offset(None, Vector::new(50.0, 100.0));
 
         let pushes: Vec<_> = dl
             .iter()
             .filter_map(|item| match item {
-                DisplayItem::PushScrollOffset { scroll_offset } => Some(*scroll_offset),
+                DisplayItem::PushScrollOffset { scroll_offset, .. } => Some(*scroll_offset),
                 _ => None,
             })
             .collect();
@@ -421,7 +450,7 @@ mod tests {
             color: CssColor::RED,
         });
         // No PushScrollOffset items — should not panic.
-        dl.update_scroll_offset(Vector::new(10.0, 20.0));
+        dl.update_scroll_offset(None, Vector::new(10.0, 20.0));
         assert_eq!(dl.len(), 1);
     }
 }

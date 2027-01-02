@@ -6,6 +6,7 @@ use super::frame_reuse_tests::{assert_full_pass, assert_opacity, effects, see, t
 use super::reuse_tests::{eval, x as x_of};
 use super::*;
 use crate::{build_pipeline_interactive, re_render};
+use elidex_ecs::ElementNameQuery;
 use elidex_plugin::LayoutBox;
 use std::time::Duration;
 
@@ -141,7 +142,7 @@ fn the_read_publishes_nothing() {
             );
         }
         let (before, shown) = (published(&p), see(&mut p));
-        let inputs = Inputs::read(&p.dom, p.document).unwrap();
+        let inputs = Inputs::read(&p.dom, p.document, &p.registry).unwrap();
         runs(
             &mut p,
             [0, 0],
@@ -156,7 +157,7 @@ fn the_read_publishes_nothing() {
             "{sheets}: a read changed something"
         );
         assert_eq!(compare(&shown, &see(&mut p)), None, "{sheets}");
-        assert!(inputs.matches(&p.dom, p.document), "{sheets}");
+        assert!(inputs.matches(&p.dom, p.document, &p.registry), "{sheets}");
     }
 }
 
@@ -355,7 +356,9 @@ fn a_read_costs_no_pass_later() {
     let lime = {
         let world = p.dom.world();
         let mut styles = world.query::<(Entity, &ComputedStyle)>();
-        let mut found = styles.iter().filter(|(e, _)| p.dom.has_tag(*e, "p"));
+        let mut found = styles
+            .iter()
+            .filter(|(e, _)| p.dom.matches_element_name(*e, ElementNameQuery::Html("p")));
         found.next().expect("the paragraph").1.color
     };
     assert_eq!(lime.to_resolved_value_string(), "rgb(0, 255, 0)");

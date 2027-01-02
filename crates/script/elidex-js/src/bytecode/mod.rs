@@ -7,11 +7,13 @@
 pub mod compiled;
 pub(crate) mod control;
 pub mod disasm;
+pub mod module;
 pub mod opcode;
 #[cfg(test)]
 mod opcode_numbers;
 pub mod source_map;
 
 pub use compiled::{CompiledFunction, CompiledScript, Constant, ExceptionHandler, UpvalueDesc};
+pub use module::{CompiledModule, ModuleDeclarations};
 pub use opcode::Op;
 pub use source_map::SourceMap;

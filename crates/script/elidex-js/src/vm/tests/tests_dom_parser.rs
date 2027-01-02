@@ -16,6 +16,7 @@ use super::super::value::JsValue;
 use super::super::Vm;
 
 mod attribute_units;
+mod document_lifetime;
 mod tests_html_serialize_escape;
 
 /// Build a bound VM over a minimal page document (so the DOMParser /
@@ -114,6 +115,32 @@ fn dom_parser_unsupported_mime_throws_type_error() {
 }
 
 #[test]
+fn dom_parser_records_the_requested_mime_and_kind_independently_of_the_tree() {
+    use elidex_ecs::{DocumentContentType, DocumentKind, Entity};
+
+    for (mime, kind) in [
+        ("text/html", DocumentKind::Html),
+        ("text/xml", DocumentKind::Xml),
+        ("application/xml", DocumentKind::Xml),
+        ("application/xhtml+xml", DocumentKind::Xml),
+        ("image/svg+xml", DocumentKind::Xml),
+    ] {
+        let (mut vm, _session, dom) = bound_vm();
+        vm.eval(&format!(
+            "globalThis.parsed = new DOMParser().parseFromString('<html></html>', '{mime}')"
+        ))
+        .unwrap();
+        vm.unbind();
+        let mut docs = dom.world().query::<(Entity, &DocumentContentType)>();
+        let mut parsed = docs.iter().filter(|(node, _)| !dom.is_document_root(*node));
+        let (node, content_type) = parsed.next().expect("parsed Document");
+        assert_eq!(content_type.0.as_ref(), mime);
+        assert_eq!(dom.document_kind(node), Some(kind));
+        assert!(parsed.next().is_none());
+    }
+}
+
+#[test]
 fn dom_parser_xml_family_mime_accepted() {
     let (mut vm, _s, _d) = bound_vm();
     // `application/xml` is in the accepted set; all accepted types are
@@ -168,7 +195,7 @@ fn dom_parser_body_synthesized_from_markup() {
 fn dom_parser_returns_distinct_document_not_page_document() {
     let (mut vm, _s, _d) = bound_vm();
     // The throwaway Document must NOT be the page's `document` (D1 —
-    // `create_document_node` does not clobber `document_root`).
+    // `create_document_with_type` does not clobber `document_root`).
     assert_true(
         &mut vm,
         r"
@@ -298,23 +325,8 @@ fn dom_parser_inert_document_no_custom_element_upgrade() {
     // §13.2.4.5 scripting flag disabled), so a custom element in the parsed
     // markup must NOT be upgraded and must NOT fire `connectedCallback`.
     //
-    // Mechanism the suppression defeats: `apply_set_inner_html` appends the
-    // parsed `<x-test>` under an `<html>` rooted at a `NodeKind::Document`,
-    // so `dom.is_connected(node)` is TRUE. With the page dispatcher live,
-    // the `CustomElementReactionConsumer`'s Insert handler would
-    // `try-to-upgrade` the element (its name matches the registered
-    // definition) → the constructor runs, with a Connected
-    // reaction queued → `connectedCallback` fires at the eval-tail CE
-    // drain. The dispatcher suppression scoped to the throwaway build is the
-    // ONLY thing preventing that.
-    //
-    // This test PINS the fix: empirically verified that REMOVING the
-    // `DispatcherTake` window of `parse_into_inert_document`
-    // flips both counters to 1 (constructor + connectedCallback fire), so a
-    // regression would fail this assertion — unlike the prior page-element
-    // MutationObserver test, which passed identically with the fix reverted
-    // because the parsed nodes live in a disjoint tree the observer never
-    // saw (tree disjointness, not suppression, made that one pass).
+    // The parser inserts into a Document in the bound world. Suppress
+    // connected insertions until that inert document is complete.
     let out = eval_then_read(
         &mut vm,
         r"
@@ -325,7 +337,9 @@ fn dom_parser_inert_document_no_custom_element_upgrade() {
             connectedCallback() { globalThis.__connected += 1; }
         });
         var parser = new DOMParser();
-        parser.parseFromString('<x-test></x-test>', 'text/html');
+        for (const tail of ['', '</bad>']) {
+            parser.parseFromString('<!DOCTYPE html><html><head></head><body><x-test></x-test></body></html>' + tail, 'text/html');
+        }
     ",
         "'' + globalThis.__ctor + ':' + globalThis.__connected;",
     );

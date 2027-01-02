@@ -39,7 +39,7 @@
 
 #![cfg(feature = "engine")]
 
-use elidex_ecs::{Entity, NodeKind, OutputDefaultValue, OutputValueOverride};
+use elidex_ecs::{Entity, OutputDefaultValue, OutputValueOverride};
 
 use super::super::shape;
 use super::super::value::{JsValue, NativeContext, VmError};
@@ -110,19 +110,7 @@ fn require_output_receiver(
     this: JsValue,
     method: &str,
 ) -> Result<Option<Entity>, VmError> {
-    let Some(entity) =
-        super::event_target::require_receiver(ctx, this, "HTMLOutputElement", method, |k| {
-            k == NodeKind::Element
-        })?
-    else {
-        return Ok(None);
-    };
-    if !ctx.host().tag_matches_ascii_case(entity, "output") {
-        return Err(VmError::type_error(format!(
-            "Failed to execute '{method}' on 'HTMLOutputElement': Illegal invocation"
-        )));
-    }
-    Ok(Some(entity))
+    super::event_target::require_html_receiver(ctx, this, "HTMLOutputElement", method, "output")
 }
 
 // ---------------------------------------------------------------------------

@@ -565,3 +565,297 @@ fn live_child_background_reply_is_in_the_browser_wait_set() {
     }
     process.shutdown();
 }
+
+#[test]
+fn a_background_reply_repaints_at_both_committed_offsets() {
+    use crate::content::{scroll::handle_wheel, test_support::entity};
+    use elidex_plugin::{Point, Vector};
+
+    let _off = check_off();
+    let (mut state, _browser) = build_test_content_state(
+        "<div id=port><div id=x></div></div><div id=tail></div>",
+        &format!("body{{margin:0}} #port{{overflow:auto;height:100px}} #x{{height:300px;background:url({RED})}} #tail{{height:1200px}}"),
+    );
+    let port = entity(&state, "port");
+    let check = |page: &crate::PipelineResult| {
+        assert_eq!(
+            format!("{:?}", page.display_list),
+            format!("{:?}", page.paint_screen_list())
+        );
+    };
+    check(&state.pipeline);
+    for y in [5., 110.] {
+        handle_wheel(&mut state, Vector::new(0., 50.), Point::new(5., y));
+        check(&state.pipeline);
+    }
+    start(&mut state);
+    finish(&mut state);
+    let page = &state.pipeline;
+    assert_eq!(page.scroll_offset().y, 50.);
+    assert_eq!(elidex_ecs::scroll_offset(&page.dom, port).y, 50.);
+    assert!(page
+        .display_list
+        .iter()
+        .any(|item| matches!(item, elidex_render::DisplayItem::Image { .. })));
+    check(page);
+}
+
+#[test]
+fn incomplete_list_reselects_backgrounds_on_the_same_publication() {
+    use elidex_render::DisplayItem;
+    use elidex_stack::test_seam::with_rendering_space;
+
+    let _off = check_off();
+    let (mut state, _browser) = build_test_content_state(
+        "<div id=x></div><div><span><b>text</b></span></div>",
+        &format!("#x{{height:20px;background:url({RED})}} div{{opacity:.5;overflow:hidden}} span{{display:inline-block}}"),
+    );
+    state.pipeline.backgrounds = Some(Box::default());
+    state.page_changed();
+    finish(&mut state);
+    let p = &mut state.pipeline;
+    let generation = p.dom.published_screen_generation().unwrap();
+    let x = p.dom.find_by_id(p.document, "x").unwrap();
+    let mut saw_first_sibling = false;
+    // Try each check in turn, including those inside an open group.
+    for skip in 0..128 {
+        assert_eq!(
+            p.background_frame.as_ref().unwrap().selected_generation,
+            Some(p.dom.published_screen_generation().unwrap())
+        );
+        with_rendering_space(skip, 0, || p.rebuild_screen_list());
+        let mut groups = Vec::new();
+        let mut painted = false;
+        for item in p.display_list.iter() {
+            match item {
+                DisplayItem::PushOpacity { .. } => groups.push("opacity"),
+                DisplayItem::PopOpacity => assert_eq!(groups.pop(), Some("opacity")),
+                DisplayItem::PushClip { .. } => groups.push("clip"),
+                DisplayItem::PopClip => assert_eq!(groups.pop(), Some("clip")),
+                DisplayItem::Image { .. } => painted = true,
+                _ => {}
+            }
+        }
+        assert!(groups.is_empty());
+        if p.background_current() {
+            assert!(skip > 0 && saw_first_sibling && painted);
+            return;
+        }
+        saw_first_sibling |= painted;
+        p.select_backgrounds();
+        assert_eq!(
+            p.background_frame.as_ref().unwrap().selected_generation,
+            Some(p.dom.published_screen_generation().unwrap())
+        );
+        assert!(!p.background_current());
+        assert!(p.dom.background_source(x).image(0).is_some());
+        p.rebuild_screen_list();
+        assert_eq!(p.dom.published_screen_generation(), Some(generation));
+        assert!(p.background_current());
+        assert_eq!(
+            p.background_frame.as_ref().unwrap().selected_generation,
+            None
+        );
+        p.select_backgrounds();
+        assert!(p
+            .display_list
+            .iter()
+            .any(|item| matches!(item, DisplayItem::Image { .. })));
+    }
+    panic!("no complete list");
+}
+
+fn select_first_image(p: &mut crate::PipelineResult) {
+    use elidex_stack::test_seam::with_rendering_space;
+    let _ = p.dom.reconcile_backgrounds(p.document, []);
+    p.backgrounds = Some(Box::default());
+    for skip in 0..64 {
+        with_rendering_space(skip, 0, || p.rebuild_screen_list());
+        assert!(!p.background_current());
+        p.select_backgrounds();
+        if p.backgrounds.as_ref().unwrap().busy() {
+            return;
+        }
+    }
+    panic!("first image was not selected");
+}
+
+fn assert_both_images(p: &crate::PipelineResult) {
+    assert!(p.background_current());
+    assert_eq!(
+        p.background_frame.as_ref().unwrap().selected_generation,
+        Some(p.dom.published_screen_generation().unwrap())
+    );
+    for id in ["x", "y"] {
+        let node = p.dom.find_by_id(p.document, id).unwrap();
+        assert!(p.dom.background_source(node).image(0).is_some(), "{id}");
+    }
+}
+
+fn two_images() -> String {
+    let other = RED.replace("image/png", "image/png;charset=utf-8");
+    format!("<div id=x style='height:20px;background:url({RED})'></div><div id=y style='height:20px;background:url({other})'></div>")
+}
+
+#[test]
+fn page_pixel_turn_selects_the_second_image() {
+    let _off = check_off();
+    let (mut state, _browser) = build_test_content_state(&two_images(), "");
+    select_first_image(&mut state.pipeline);
+    let before = SCREEN_PASSES.get();
+    finish(&mut state);
+    assert_eq!(before, SCREEN_PASSES.get());
+    assert_both_images(&state.pipeline);
+}
+
+#[test]
+fn child_pixel_turn_selects_the_second_image() {
+    use crate::content::{
+        iframe::IframeHandle,
+        test_support::{entity, in_process_entry},
+    };
+    static PAGE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    let _off = check_off();
+    let page =
+        PAGE.get_or_init(|| format!(r#"<iframe id="frame" srcdoc="{}"></iframe>"#, two_images()));
+    let (mut state, _browser) = live_frames(page);
+    let frame = entity(&state, "frame");
+    let IframeHandle::InProcess(ip) = &mut state.iframes.get_mut(frame).unwrap().handle else {
+        panic!("expected same-thread frame");
+    };
+    select_first_image(&mut ip.pipeline);
+    let before = SCREEN_PASSES.get();
+    let start = Instant::now();
+    while in_process_entry(&state)
+        .pipeline
+        .backgrounds
+        .as_ref()
+        .unwrap()
+        .busy()
+    {
+        assert!(start.elapsed() < Duration::from_secs(10));
+        assert!(pump_turn_within(&mut state, Duration::from_millis(100)).is_continue());
+    }
+    assert_eq!(before, SCREEN_PASSES.get());
+    assert_both_images(&in_process_entry(&state).pipeline);
+}
+
+const BLOCK: &str = "<div id=x></div><div>next</div>";
+const INLINE: &str = "<p><span id=x>text</span></p><div>next</div>";
+
+fn requests_after_image_changes(html: &str, values: &[&str]) -> Vec<usize> {
+    use elidex_render::DisplayItem;
+    use elidex_stack::test_seam::with_rendering_space;
+    let _off = check_off();
+    let (mut state, _browser) =
+        build_test_content_state(html, "div#x { height:20px; background-color:red }");
+    let p = &mut state.pipeline;
+    p.backgrounds = Some(Box::default());
+    let mut counts = Vec::new();
+    for value in values {
+        assert!(p
+            .eval_script(&format!(
+                "document.getElementById('x').style.setProperty('background-image','{value}')"
+            ))
+            .outcome
+            .is_ok());
+        p.refresh_layout(elidex_layout::LayoutEntry::capture());
+        for skip in 0..64 {
+            with_rendering_space(skip, 0, || p.rebuild_screen_list());
+            // Stop just after the target, even when the inline is transparent.
+            if p.display_list.iter().any(|item| match item {
+                DisplayItem::SolidRect { color, .. } => *color == elidex_plugin::CssColor::RED,
+                DisplayItem::Text { .. } => html == INLINE,
+                _ => false,
+            }) {
+                break;
+            }
+        }
+        assert!(!p.background_current());
+        p.select_backgrounds();
+        let requests = p.backgrounds.as_mut().unwrap();
+        counts.push(usize::from(requests.busy()));
+        requests.step(&mut p.dom, &p.network_handle);
+        assert!(!requests.busy());
+    }
+    counts
+}
+
+#[test]
+fn restoring_a_removed_background_retries_it() {
+    let image = "url(https://example.test/a)";
+    assert_eq!(
+        requests_after_image_changes(BLOCK, &[image, "none", image]),
+        [1, 0, 1]
+    );
+}
+
+#[test]
+fn moving_a_background_keeps_its_attempt() {
+    let image = "url(https://example.test/a)";
+    assert_eq!(
+        requests_after_image_changes(BLOCK, &[image, &format!("none,{image}")]),
+        [1, 0]
+    );
+}
+
+#[test]
+fn restoring_a_removed_inline_background_retries_it() {
+    let image = "url(https://example.test/a)";
+    assert_eq!(
+        requests_after_image_changes(INLINE, &[image, "none", image]),
+        [1, 0, 1]
+    );
+}
+
+#[test]
+fn moving_an_inline_background_keeps_its_attempt() {
+    let image = "url(https://example.test/a)";
+    assert_eq!(
+        requests_after_image_changes(INLINE, &[image, &format!("none,{image}")]),
+        [1, 0]
+    );
+}
+
+#[test]
+fn repeated_background_checks_keep_a_settled_selection() {
+    use elidex_ecs::Attributes;
+    use elidex_plugin::{ComputedStyle, Display};
+    use std::sync::Arc;
+    let _off = check_off();
+    let (mut state, _browser) = build_test_content_state("<div id=x></div>", "#x{height:20px}");
+    let p = &mut state.pipeline;
+    let mut parent = p.dom.find_by_id(p.document, "x").unwrap();
+    for _ in 0..elidex_layout::MAX_LAYOUT_DEPTH {
+        let node = p
+            .dom
+            .create_element_ownerless_fixture("span", Attributes::default());
+        assert!(p.dom.append_child(parent, node));
+        p.dom
+            .world_mut()
+            .insert_one(
+                node,
+                ComputedStyle {
+                    display: Display::Contents,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        parent = node;
+    }
+    let text = p.dom.create_text_ownerless_fixture("end");
+    assert!(p.dom.append_child(parent, text));
+    p.backgrounds = Some(Box::default());
+    p.rebuild_screen_list();
+    assert!(!p.background_settled());
+    p.select_backgrounds();
+    assert!(!p.background_current());
+    let list = Arc::clone(&p.display_list);
+    for _ in 0..2 {
+        assert!(!state.refresh_backgrounds());
+        state.pipeline.settle_backgrounds();
+        assert!(Arc::ptr_eq(&list, &state.pipeline.display_list));
+    }
+    assert!(state.pipeline.dom.remove_child(parent, text));
+    assert!(!state.pipeline.background_settled());
+}

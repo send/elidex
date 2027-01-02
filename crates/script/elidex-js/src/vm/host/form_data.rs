@@ -20,11 +20,11 @@
 //!
 //! ## GC contract
 //!
-//! Each entry's value is either a `StringId` (pool-permanent) or a
-//! `Blob` `ObjectId` (GC-managed).  The trace step in
+//! Each entry's value is either a `StringId` (pool-permanent) or the
+//! `ObjectId` of a `File` (GC-managed).  The trace step in
 //! `gc::trace::trace_work_list` (private to the [`super::super::gc`] module) walks the
 //! `form_data_states` entry whose key is a marked FormData wrapper
-//! and re-marks every `FormDataValue::Blob(id)` so the Blobs
+//! and re-marks every `FormDataValue::File(id)` so the files
 //! survive as long as the FormData itself is reachable.  The sweep
 //! tail prunes dead-key entries from `form_data_states`.
 //!
@@ -32,12 +32,8 @@
 //!
 //! - The XHR §4 constructor accepts an optional HTMLFormElement and an
 //!   optional nullable submitter. With no form it creates an empty list.
-//!   For a form wrapper, this VM collects entries via
-//!   [`elidex_form::collect_form_data`]. Spec defect: the constructor omits
-//!   the `formdata` event required by HTML §4.10.22.4 step 7.
-//!   `#11-formdata-constructor-formdata-event`
-//!   VM-defined deviations: explicit null and non-form objects produce an
-//!   empty list, and the VM ignores the second argument.
+//!   For a form it takes the entry list of [`elidex_form::construct_entry_list`],
+//!   which fires `formdata`.
 //! - `.append(name, value, filename?)` /
 //!   `.delete(name)` / `.get(name)` / `.getAll(name)` /
 //!   `.has(name)` / `.set(name, value, filename?)`.
@@ -45,6 +41,9 @@
 //!   `.entries()` / `[@@iterator]` (aliased to `.entries()`).
 
 #![cfg(feature = "engine")]
+
+use elidex_ecs::{DocumentEncoding, ElementNameQuery};
+use elidex_form::{EntryValue, SubmitterError};
 
 use super::super::shape::{self, PropertyAttrs};
 use super::super::value::{
@@ -59,26 +58,19 @@ use super::pair_iterator::{Kind, Source};
 // State
 // ---------------------------------------------------------------------------
 
-/// Entry value kind.  `String` carries a `StringId`; `Blob` carries
-/// the backing Blob's `ObjectId` so the multipart encoder can read
-/// its bytes + MIME type via [`super::blob::blob_bytes`] /
-/// [`super::blob::blob_type`].
+/// The value of an entry: a string or a `File` (XHR §4 `FormDataEntryValue`).
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum FormDataValue {
     String(StringId),
-    Blob(ObjectId),
+    /// An object of the kind [`ObjectKind::File`].
+    File(ObjectId),
 }
 
 /// One row in [`super::super::VmInner::form_data_states`].
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct FormDataEntry {
+pub struct FormDataEntry {
     pub(crate) name: StringId,
     pub(crate) value: FormDataValue,
-    /// Optional filename — only meaningful for [`FormDataValue::Blob`]
-    /// entries.  When `None` for a Blob entry, the multipart encoder
-    /// supplies `"blob"`. HTML §4.10.22.4 (`#create-an-entry`) gives a
-    /// non-File Blob that name when wrapping it in a File.
-    pub(crate) filename: Option<StringId>,
 }
 
 // ---------------------------------------------------------------------------
@@ -176,14 +168,9 @@ impl VmInner {
 // Constructor
 // ---------------------------------------------------------------------------
 
-/// The XHR §4 FormData constructor calls HTML §4.10.22.4 entry-list
-/// construction when given a form. This binding populates the entries but
-/// omits the required bubbling `formdata` event at the form (step 7).
-///
-/// The optional first parameter has non-nullable HTMLFormElement type.
-/// Web IDL §3.2.15 rejects values that do not implement that interface.
-/// Accepting explicit null or other objects as empty, and ignoring the
-/// optional submitter, are VM-defined deviations.
+const CONSTRUCTOR: &str = "Failed to construct 'FormData'";
+
+/// `new FormData(form, submitter)` (XHR §4). The entry list is that of HTML §4.10.22.4.
 fn native_form_data_constructor(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
@@ -193,84 +180,156 @@ fn native_form_data_constructor(
         unreachable!("constructor `this` is always an Object after `do_new`");
     };
 
-    // A missing or undefined first argument leaves the entry list empty.
-    // The VM also accepts null and non-form objects here.
-    let arg = args.first().copied().unwrap_or(JsValue::Undefined);
-    let source_form_entity = match arg {
+    // Web IDL converts both arguments before the steps run.
+    let form = match args.first().copied().unwrap_or(JsValue::Undefined) {
+        JsValue::Undefined => None,
+        value => Some(
+            html_element_argument(ctx, value)
+                .filter(|&e| {
+                    ctx.host()
+                        .dom()
+                        .matches_element_name(e, ElementNameQuery::Html("form"))
+                })
+                .ok_or_else(|| {
+                    VmError::type_error(format!(
+                        "{CONSTRUCTOR}: parameter 1 is not of type 'HTMLFormElement'."
+                    ))
+                })?,
+        ),
+    };
+    let submitter = match args.get(1).copied().unwrap_or(JsValue::Undefined) {
         JsValue::Undefined | JsValue::Null => None,
-        JsValue::Object(_) => super::event_target::entity_from_this(ctx, arg)
-            .filter(|&e| ctx.host().tag_matches_ascii_case(e, "form")),
-        _ => {
-            return Err(VmError::type_error(
-                "Failed to construct 'FormData': parameter 1 is not of type 'HTMLFormElement'",
-            ));
-        }
+        value => Some(html_element_argument(ctx, value).ok_or_else(|| {
+            VmError::type_error(format!(
+                "{CONSTRUCTOR}: parameter 2 is not of type 'HTMLElement'."
+            ))
+        })?),
     };
 
-    ctx.vm.get_object_mut(id).kind = ObjectKind::FormData;
-    match source_form_entity {
-        Some(form_entity) => populate_form_data_from_form(ctx, id, form_entity),
-        None => {
-            ctx.vm.form_data_states.insert(id, Vec::new());
-        }
+    // Step 1.1.
+    if let (Some(form), Some(submitter)) = (form, submitter) {
+        check_submitter(ctx, form, submitter, CONSTRUCTOR)?;
     }
+    let entries = match form {
+        // Steps 1.2 to 1.4. The object of the `formdata` event is another one, with
+        // another list.
+        Some(form) => construct_entry_list(ctx, form, submitter)?.ok_or_else(|| {
+            VmError::dom_exception(
+                ctx.vm.well_known.dom_exc_invalid_state_error,
+                format!("{CONSTRUCTOR}: The form is constructing its entry list."),
+            )
+        })?,
+        None => Vec::new(),
+    };
+    ctx.vm.get_object_mut(id).kind = ObjectKind::FormData;
+    ctx.vm.form_data_states.insert(id, entries);
     Ok(JsValue::Object(id))
 }
 
-/// Populate the `FormData` instance at `id` by walking `form_entity`'s
-/// submittable controls per WHATWG HTML §4.10.22.4.
-///
-/// Both callers use [`elidex_form::collect_form_data`], which currently
-/// includes otherwise eligible fields under a datalist despite step 5.1
-/// (`#11-form-entry-datalist-ancestor`). The VM interns each returned
-/// name and value in its string pool. All entries
-/// are installed as [`FormDataValue::String`] — file inputs would
-/// produce `Blob` entries, but elidex's File-input → Blob bridge is
-/// part of slot `#11-form-navigation` (D-33 paired sweep).
-///
-/// Shared by [`native_form_data_constructor`] (when called with a
-/// form-element argument) and by `form.requestSubmit()` so the
-/// "form → FormData" construction has a single source of truth.
-pub(super) fn populate_form_data_from_form(
+/// The element of an `HTMLElement` argument, or `None` for every other value.
+pub(super) fn html_element_argument(
     ctx: &mut NativeContext<'_>,
-    id: ObjectId,
-    form_entity: elidex_ecs::Entity,
-) {
-    // Two-step borrow split: collect from DOM (immutable host borrow)
-    // into the owned `elidex_form::FormDataEntry` Vec first, then
-    // intern its `name` / `value` strings under a mutable vm borrow.
-    let raw_entries = {
-        let dom = ctx.host().dom();
-        elidex_form::collect_form_data(dom, form_entity)
-    };
-    let fd_entries: Vec<FormDataEntry> = raw_entries
-        .into_iter()
-        .map(|e| FormDataEntry {
-            name: ctx.vm.strings.intern(&e.name.to_scalar()),
-            value: FormDataValue::String(ctx.vm.strings.intern(&e.value.to_scalar())),
-            filename: None,
-        })
-        .collect();
-    ctx.vm.form_data_states.insert(id, fd_entries);
+    value: JsValue,
+) -> Option<elidex_ecs::Entity> {
+    let entity = super::event_target::entity_from_this(ctx, value)?;
+    ctx.host().dom().is_html_namespace(entity).then_some(entity)
 }
 
-/// Allocate a fresh `FormData` instance backed by the entry list
-/// constructed from `form_entity` per WHATWG HTML §4.10.22.4.
-///
-/// Used by `form.requestSubmit()` (vm/host/html_form_proto.rs) to
-/// build the `FormDataEvent.formData` payload BEFORE the formdata
-/// event dispatches — listeners observe the populated entry list and
-/// can mutate it via the FormData prototype methods.
-///
-/// Differs from [`native_form_data_constructor`] only in the allocation
-/// path: the constructor reuses the pre-allocated `this` from `do_new`,
-/// while this helper allocates a fresh `Object` with `FormData.prototype`
-/// from scratch.  Both then funnel through
-/// [`populate_form_data_from_form`].
-pub(super) fn build_form_data_from_form(
+/// [`elidex_form::check_submitter`] with the exceptions of the method `failed` names.
+pub(super) fn check_submitter(
     ctx: &mut NativeContext<'_>,
-    form_entity: elidex_ecs::Entity,
+    form: elidex_ecs::Entity,
+    submitter: elidex_ecs::Entity,
+    failed: &str,
+) -> Result<(), VmError> {
+    elidex_form::check_submitter(ctx.host().dom(), form, submitter).map_err(|error| match error {
+        SubmitterError::NotSubmitButton => VmError::type_error(format!(
+            "{failed}: The specified element is not a submit button."
+        )),
+        SubmitterError::NotOwnedByForm => VmError::dom_exception(
+            ctx.vm.well_known.dom_exc_not_found_error,
+            format!("{failed}: The specified element is not owned by this form element."),
+        ),
+    })
+}
+
+/// *Constructing the entry list* (HTML §4.10.22.4) of `form` and `submitter`. `None` if the
+/// form is constructing its entry list.
+pub(super) fn construct_entry_list(
+    ctx: &mut NativeContext<'_>,
+    form: elidex_ecs::Entity,
+    submitter: Option<elidex_ecs::Entity>,
+) -> Result<Option<Vec<FormDataEntry>>, VmError> {
+    elidex_form::construct_entry_list(ctx, form, submitter, DocumentEncoding::default())
+}
+
+impl elidex_form::FormEventSink for NativeContext<'_> {
+    type EntryList = Vec<FormDataEntry>;
+    type Error = VmError;
+
+    fn dom(&mut self) -> &mut elidex_ecs::EcsDom {
+        self.host().dom()
+    }
+
+    fn fire_formdata(
+        &mut self,
+        form: elidex_ecs::Entity,
+        entries: Vec<elidex_form::FormDataEntry>,
+    ) -> Result<Self::EntryList, VmError> {
+        let id = alloc_form_data(self, entries);
+        // The event holds the object during the walk.
+        super::event_target_dispatch::dispatch_formdata_event(self, form, id)?;
+        // No collection runs inside a native call, so the files of the copy live until
+        // the caller stores it.
+        let list = self.vm.form_data_states.get(&id);
+        Ok(list.cloned().unwrap_or_default())
+    }
+
+    fn fire_reset(&mut self, form: elidex_ecs::Entity) -> Result<bool, VmError> {
+        let reset = self.vm.well_known.reset_event;
+        let canceled = super::event_target_dispatch::dispatch_simple_event(
+            self, form, reset, /*bubbles=*/ true, /*cancelable=*/ true,
+        )?;
+        Ok(!canceled)
+    }
+}
+
+/// A new `FormData` object of `entries`. A file of the list becomes a `File`.
+fn alloc_form_data(
+    ctx: &mut NativeContext<'_>,
+    entries: Vec<elidex_form::FormDataEntry>,
 ) -> ObjectId {
+    // No collection runs inside a native call, so each new `File` lives until the
+    // list below holds it.
+    let entries: Vec<FormDataEntry> = entries
+        .into_iter()
+        .map(|entry| {
+            let value = match entry.value {
+                EntryValue::String(value) => {
+                    FormDataValue::String(ctx.vm.strings.intern(&value.to_scalar()))
+                }
+                EntryValue::File {
+                    name,
+                    mime_type,
+                    bytes,
+                } => {
+                    let name = ctx.vm.strings.intern(&name);
+                    let mime_type = ctx.vm.strings.intern(&mime_type);
+                    FormDataValue::File(super::file::create_file_from_bytes(
+                        ctx.vm,
+                        name,
+                        mime_type,
+                        bytes,
+                        super::super::natives_date::now_epoch_ms(),
+                    ))
+                }
+            };
+            FormDataEntry {
+                name: ctx.vm.strings.intern(&entry.name.to_scalar()),
+                value,
+            }
+        })
+        .collect();
     let proto = ctx.vm.form_data_prototype;
     let id = ctx.vm.alloc_object(Object {
         kind: ObjectKind::FormData,
@@ -278,7 +337,7 @@ pub(super) fn build_form_data_from_form(
         prototype: proto,
         extensible: true,
     });
-    populate_form_data_from_form(ctx, id, form_entity);
+    ctx.vm.form_data_states.insert(id, entries);
     id
 }
 
@@ -327,11 +386,7 @@ fn native_fd_get(
         .form_data_states
         .get(&id)
         .and_then(|s| s.iter().find(|e| e.name == name_sid).map(|e| e.value));
-    Ok(match found {
-        Some(FormDataValue::String(sid)) => JsValue::String(sid),
-        Some(FormDataValue::Blob(blob_id)) => JsValue::Object(blob_id),
-        None => JsValue::Null,
-    })
+    Ok(found.map_or(JsValue::Null, value_to_js))
 }
 
 fn native_fd_get_all(
@@ -371,7 +426,7 @@ fn native_fd_has(
 }
 
 /// `set(name, value, filename?)` — WHATWG XHR §4 step "set":
-/// replace the *first* matching entry's value (and filename), drop
+/// replace the *first* matching entry's value, drop
 /// every subsequent matching entry, append if none matched.
 fn native_fd_set(
     ctx: &mut NativeContext<'_>,
@@ -390,7 +445,6 @@ fn native_fd_set(
                 false
             } else {
                 e.value = new_entry.value;
-                e.filename = new_entry.filename;
                 replaced = true;
                 true
             }
@@ -474,16 +528,12 @@ fn take_name_arg(
     to_usv_string(ctx, args[0])
 }
 
-/// Build a `FormDataEntry` from an `(name, value, filename?)`
-/// argument tuple. This representation differs from HTML §4.10.22.4
-/// (`#create-an-entry`) in how it stores Blob values:
-/// - XHR §4 converts names, string values and supplied filenames to USVString.
-/// - A value with VM brand `ObjectKind::Blob` is kept as `FormDataValue::Blob`,
-///   and `filename` (when supplied) uses the same conversion.  The
-///   default filename `"blob"` is supplied lazily by the multipart
-///   encoder when no explicit filename was set.
-/// - All other values, including those with VM brand `ObjectKind::File`,
-///   are string-coerced. This branch ignores `filename`.
+/// The entry of `append(name, value)` and `append(name, blobValue, filename)`, and of
+/// `set` (XHR §4): the arguments are converted, then *create an entry* runs (HTML
+/// §4.10.22.4).
+///
+/// Three arguments select the overload that takes a `Blob` (Web IDL §3.6 step 4), also
+/// if the third is `undefined`. With two, a value that is no `Blob` is a string.
 fn build_entry(
     ctx: &mut NativeContext<'_>,
     args: &[JsValue],
@@ -495,34 +545,56 @@ fn build_entry(
             args.len()
         )));
     }
-    let name_sid = to_usv_string(ctx, args[0])?;
-    let value_arg = args[1];
-
-    let (value, filename) = match value_arg {
-        JsValue::Object(obj_id) if matches!(ctx.vm.get_object(obj_id).kind, ObjectKind::Blob) => {
-            let filename = match args.get(2).copied() {
-                Some(JsValue::Undefined) | None => None,
-                Some(v) => Some(to_usv_string(ctx, v)?),
-            };
-            (FormDataValue::Blob(obj_id), filename)
+    let name = to_usv_string(ctx, args[0])?;
+    let blob = match args[1] {
+        JsValue::Object(id)
+            if matches!(
+                ctx.vm.get_object(id).kind,
+                ObjectKind::Blob | ObjectKind::File
+            ) =>
+        {
+            Some(id)
         }
-        _ => {
-            let sid = to_usv_string(ctx, value_arg)?;
-            (FormDataValue::String(sid), None)
+        _ => None,
+    };
+    let value = match (blob, args.get(2).copied()) {
+        (Some(blob), filename) => {
+            let filename = match filename {
+                None | Some(JsValue::Undefined) => None,
+                Some(value) => Some(to_usv_string(ctx, value)?),
+            };
+            FormDataValue::File(file_of_entry(ctx.vm, blob, filename))
+        }
+        (None, None) => FormDataValue::String(to_usv_string(ctx, args[1])?),
+        (None, Some(_)) => {
+            return Err(VmError::type_error(format!(
+                "Failed to execute '{method}' on 'FormData': parameter 2 is not of type 'Blob'."
+            )));
         }
     };
-    Ok(FormDataEntry {
-        name: name_sid,
-        value,
-        filename,
-    })
+    Ok(FormDataEntry { name, value })
+}
+
+/// HTML §4.10.22.4 *create an entry* step 3: `blob` itself, if it is a `File` and no
+/// filename is given, else a new `File` with the same bytes and type. A new one keeps
+/// the date of a `File`; that of a `Blob` is not known (File API §4.2).
+fn file_of_entry(vm: &mut VmInner, blob: ObjectId, filename: Option<StringId>) -> ObjectId {
+    let last_modified = vm.file_data.get(&blob).map(|file| file.last_modified_ms);
+    if last_modified.is_some() && filename.is_none() {
+        return blob;
+    }
+    let name = filename.unwrap_or(vm.well_known.blob_default_filename);
+    let type_sid = super::blob::blob_type(vm, blob);
+    let bytes = super::blob::blob_bytes(vm, blob);
+    let last_modified = last_modified.unwrap_or_else(super::super::natives_date::now_epoch_ms);
+    super::file::create_file_from_bytes(vm, name, type_sid, bytes, last_modified)
 }
 
 #[inline]
 fn value_to_js(v: FormDataValue) -> JsValue {
     match v {
         FormDataValue::String(sid) => JsValue::String(sid),
-        FormDataValue::Blob(id) => JsValue::Object(id),
+        FormDataValue::File(id) => JsValue::Object(id),
     }
 }
 

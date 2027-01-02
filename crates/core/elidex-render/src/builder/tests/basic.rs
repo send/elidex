@@ -93,8 +93,9 @@ fn background_color_emits_solid_rect() {
     );
     let font_db = elidex_text::FontDatabase::new();
     let dl = build_display_list(&dom, &font_db);
-    assert_eq!(dl.0.len(), 1);
-    let crate::display_list::DisplayItem::SolidRect { rect, color } = &dl.0[0] else {
+    assert_eq!(viewport_items(&dl).len(), 1);
+    let crate::display_list::DisplayItem::SolidRect { rect, color } = &viewport_items(&dl)[0]
+    else {
         panic!("expected SolidRect");
     };
     assert_eq!(*color, elidex_plugin::CssColor::RED);
@@ -116,7 +117,7 @@ fn transparent_background_no_item() {
     );
     let font_db = elidex_text::FontDatabase::new();
     let dl = build_display_list(&dom, &font_db);
-    assert!(dl.0.is_empty());
+    assert!(viewport_items(&dl).is_empty());
 }
 
 #[test]
@@ -200,8 +201,8 @@ fn nested_elements_painter_order() {
     let dl = build_display_list(&dom, &font_db);
 
     // Painter's order: outer first, inner second.
-    assert_eq!(dl.0.len(), 2);
-    match (&dl.0[0], &dl.0[1]) {
+    assert_eq!(viewport_items(&dl).len(), 2);
+    match (&viewport_items(&dl)[0], &viewport_items(&dl)[1]) {
         (
             crate::display_list::DisplayItem::SolidRect {
                 color: c1,
@@ -265,8 +266,8 @@ fn display_none_skipped() {
 
     let font_db = elidex_text::FontDatabase::new();
     let dl = build_display_list(&dom, &font_db);
-    assert_eq!(dl.0.len(), 1);
-    let crate::display_list::DisplayItem::SolidRect { color, .. } = &dl.0[0] else {
+    assert_eq!(viewport_items(&dl).len(), 1);
+    let crate::display_list::DisplayItem::SolidRect { color, .. } = &viewport_items(&dl)[0] else {
         panic!("expected SolidRect");
     };
     assert_eq!(*color, elidex_plugin::CssColor::RED);
@@ -299,8 +300,8 @@ fn background_uses_border_box() {
     );
     let font_db = elidex_text::FontDatabase::new();
     let dl = build_display_list(&dom, &font_db);
-    assert_eq!(dl.0.len(), 1);
-    let crate::display_list::DisplayItem::SolidRect { rect, .. } = &dl.0[0] else {
+    assert_eq!(viewport_items(&dl).len(), 1);
+    let crate::display_list::DisplayItem::SolidRect { rect, .. } = &viewport_items(&dl)[0] else {
         panic!("expected SolidRect");
     };
     // border box: x = 20 - 5 - 2 = 13, width = 100 + 10 + 4 = 114
@@ -329,7 +330,7 @@ fn whitespace_only_text_node_skipped() {
     let font_db = elidex_text::FontDatabase::new();
     let dl = build_display_list(&dom, &font_db);
     // Whitespace-only text should produce no display items.
-    assert!(dl.0.is_empty());
+    assert!(viewport_items(&dl).is_empty());
 }
 
 /// Each block slot remains a separate node in the composed walk. Only assigned
@@ -593,4 +594,52 @@ fn forwarded_slot_pseudos_paint_once_around_leaf_content() {
             assert_eq!(ids, [3]);
         }
     }
+}
+
+#[test]
+fn following_box_is_painted() {
+    use elidex_plugin::{ComputedStyle, CssColor, Display, LayoutBox};
+    const CHILD: &str = "ELIDEX_BOX_TEST_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["following_box_is_painted", "--nocapture"])
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert!(String::from_utf8_lossy(&output.stdout).contains("box checks complete"));
+        return;
+    }
+    std::thread::Builder::new()
+        .stack_size(2 * 1024 * 1024)
+        .spawn(|| {
+            let mut dom = elidex_ecs::EcsDom::new();
+            let document = dom.create_document_root();
+            let mut add = |parent, background_color| {
+                let node = dom.create_element_ownerless_fixture("div", Attributes::default());
+                assert!(dom.append_child(parent, node));
+                let style = ComputedStyle { display: Display::Block, background_color, ..Default::default() };
+                let layout = LayoutBox { content: Rect::new(0., 0., 20., 20.), ..Default::default() };
+                dom.world_mut().insert(node, (style, layout)).unwrap();
+                node
+            };
+            let root = add(document, CssColor::WHITE);
+            let mut parent = root;
+            for _ in 0..2000 {
+                parent = add(parent, CssColor::WHITE);
+            }
+            add(parent, CssColor::BLUE);
+            add(root, CssColor::RED);
+            let fonts = elidex_text::FontDatabase::new();
+            let stops = elidex_layout_block::limit::Stops::now();
+            let list = build_display_list(&dom, &fonts);
+            assert!(stops.short_of_space());
+            let painted = |wanted| list.iter().any(|item| matches!(item, crate::display_list::DisplayItem::SolidRect { color, .. } if *color == wanted));
+            assert!(!painted(CssColor::BLUE));
+            assert!(painted(CssColor::RED));
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+    println!("box checks complete");
 }

@@ -38,13 +38,13 @@ fn l2_l3_l5_resources_after_wide_prefix() {
             assert!(dom.append_child(p, img));
         }
     }
-    let base = "https://example.org/".parse().unwrap();
+    let environment = super::tests::utf_8("https://example.org/");
     assert_eq!(
         (
             extract_style_sources(&dom, doc).len(),
             extract_image_sources(&dom, doc).len(),
-            extract_manifest_url(&dom, doc, &base)
+            extract_manifest_url(&dom, doc, &environment)
         ),
-        (1, 1, Some(base.join("file").unwrap()))
+        (1, 1, Some(environment.base().join("file").unwrap()))
     );
 }

@@ -1,7 +1,7 @@
 //! Shared test helpers: DOM tree inspection, and the tolerant fragment backend on
 //! its own.
 
-use elidex_ecs::{EcsDom, Entity, TagType, TextContent};
+use elidex_ecs::{EcsDom, Entity, TextContent};
 
 use crate::{parse_html_fragment_checked, ParseFragmentOptions};
 
@@ -19,8 +19,8 @@ pub fn parse_html_fragment(
 /// Walk children recursively and find the first element with the given tag.
 pub fn find_tag(dom: &EcsDom, parent: Entity, tag: &str) -> Option<Entity> {
     for child in dom.children_iter(parent) {
-        if let Ok(t) = dom.world().get::<&TagType>(child) {
-            if t.0 == tag {
+        if dom.is_element(child) {
+            if dom.matches_element_name(child, elidex_ecs::ElementNameQuery::Local(tag)) {
                 return Some(child);
             }
             if let Some(found) = find_tag(dom, child, tag) {

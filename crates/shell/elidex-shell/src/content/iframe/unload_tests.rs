@@ -741,12 +741,20 @@ fn a_frame_thread_sends_no_list_while_the_parent_waits() {
         origin: "https://example.com".to_owned(),
     };
     frame.channel.send(change).unwrap();
+    // The thread tells of the animation after the frame that starts it. A list of that frame
+    // would come before.
+    loop {
+        match frame.channel.recv_timeout(Duration::from_secs(20)).unwrap() {
+            IframeToBrowser::WantsAnimationFrame(true) => break,
+            IframeToBrowser::Picture(_) => panic!("a list during the wait"),
+            _ => {}
+        }
+    }
+    // Nor does a later frame send one.
     std::thread::sleep(Duration::from_millis(300));
-    let unread: Vec<_> = std::iter::from_fn(|| frame.channel.try_recv().ok()).collect();
     let is_list = |message: &IframeToBrowser| matches!(message, IframeToBrowser::Picture(_));
-    assert!(!unread.iter().any(is_list));
-    let is_wish = |m: &IframeToBrowser| matches!(m, IframeToBrowser::WantsAnimationFrame(true));
-    assert!(unread.iter().any(is_wish));
+    let mut unread = std::iter::from_fn(|| frame.channel.try_recv().ok());
+    assert!(!unread.any(|message| is_list(&message)));
 
     drop(end);
     assert!(next_list(), "the change comes after the wait");

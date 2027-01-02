@@ -7,8 +7,9 @@ use hashbrown::HashTable;
 /// WTF-16 string interner with contiguous buffer and span-based indexing.
 #[derive(Debug)]
 pub struct Wtf16Interner {
-    #[cfg(all(test, feature = "engine"))]
-    pub(crate) full_for_test: bool,
+    /// The limits of this table, where a test lowers them.
+    #[cfg(test)]
+    limits: (usize, usize),
     buffer: Vec<u16>,
     spans: Vec<(u32, u32)>, // (offset, length) in u16 units
     table: HashTable<u32>,
@@ -27,8 +28,8 @@ impl Wtf16Interner {
 
     pub fn new() -> Self {
         let mut si = Self {
-            #[cfg(all(test, feature = "engine"))]
-            full_for_test: false,
+            #[cfg(test)]
+            limits: (Self::MAX_STRINGS, Self::MAX_BUFFER_UNITS),
             buffer: Vec::with_capacity(4096),
             spans: Vec::with_capacity(256),
             table: HashTable::with_capacity(256),
@@ -43,13 +44,43 @@ impl Wtf16Interner {
         si
     }
 
+    /// Lower the limits to `strings` entries and `units` code units in all.
+    #[cfg(test)]
+    pub(crate) fn set_limits(&mut self, strings: usize, units: usize) {
+        self.limits = (strings, units);
+    }
+
+    #[cfg(all(test, feature = "engine"))]
+    pub(crate) fn reset_limits(&mut self) {
+        self.limits = (Self::MAX_STRINGS, Self::MAX_BUFFER_UNITS);
+    }
+
+    /// The limits on the number of entries and on their code units in all.
+    #[cfg(not(test))]
+    #[allow(clippy::unused_self)] // a test reads them from the table
+    fn limits(&self) -> (usize, usize) {
+        (Self::MAX_STRINGS, Self::MAX_BUFFER_UNITS)
+    }
+
+    #[cfg(test)]
+    fn limits(&self) -> (usize, usize) {
+        self.limits
+    }
+
     fn slice(&self, idx: u32) -> &[u16] {
         let (off, len) = self.spans[idx as usize];
         &self.buffer[off as usize..(off + len) as usize]
     }
 
-    /// Intern from raw WTF-16 slice.
+    /// Intern from raw WTF-16 slice.  A caller that must know whether there is room
+    /// uses [`Self::try_intern_wtf16`].
     pub fn intern_wtf16(&mut self, units: &[u16]) -> u32 {
+        self.try_intern_wtf16(units).unwrap_or(0)
+    }
+
+    /// Intern from raw WTF-16 slice.  `None`: `units` is not in the table, and
+    /// the table has no room for it.
+    pub fn try_intern_wtf16(&mut self, units: &[u16]) -> Option<u32> {
         let h = hash_u16(units, &self.hash_builder);
         let spans = &self.spans;
         let buffer: &[u16] = &self.buffer;
@@ -57,28 +88,17 @@ impl Wtf16Interner {
             let (off, len) = spans[idx as usize];
             &buffer[off as usize..(off + len) as usize] == units
         }) {
-            return idx;
+            return Some(idx);
         }
 
-        #[cfg(all(test, feature = "engine"))]
-        if self.full_for_test {
-            return 0;
-        }
-        if self.spans.len() >= Self::MAX_STRINGS
-            || self.buffer.len() + units.len() > Self::MAX_BUFFER_UNITS
-        {
-            return 0; // empty string fallback
+        let (max_strings, max_units) = self.limits();
+        if self.spans.len() >= max_strings || self.buffer.len() + units.len() > max_units {
+            return None;
         }
 
-        let idx = self.spans.len() as u32;
-        let offset = u32::try_from(self.buffer.len()).unwrap_or(u32::MAX);
-        if offset == u32::MAX {
-            return 0;
-        }
-        let slen = u32::try_from(units.len()).unwrap_or(u32::MAX);
-        if slen == u32::MAX {
-            return 0;
-        }
+        let idx = u32::try_from(self.spans.len()).ok()?;
+        let offset = u32::try_from(self.buffer.len()).ok()?;
+        let slen = u32::try_from(units.len()).ok()?;
         self.buffer.extend_from_slice(units);
         self.spans.push((offset, slen));
 
@@ -92,12 +112,19 @@ impl Wtf16Interner {
             )
         });
 
-        idx
+        Some(idx)
+    }
+
+    /// Intern from UTF-8 &str.  A caller that must know whether there is room uses
+    /// [`Self::try_intern`].
+    pub fn intern(&mut self, s: &str) -> u32 {
+        self.try_intern(s).unwrap_or(0)
     }
 
     /// Intern from UTF-8 &str (convenience — converts to WTF-16 internally).
     /// Uses a stack buffer for short strings (≤64 code units) to avoid heap allocation.
-    pub fn intern(&mut self, s: &str) -> u32 {
+    /// `None`: `s` is not in the table, and the table has no room for it.
+    pub fn try_intern(&mut self, s: &str) -> Option<u32> {
         // Most interned strings (property names, keywords) are short ASCII.
         // Stack buffer avoids heap allocation for the common case.
         let mut stack_buf = [0u16; 64];
@@ -113,9 +140,9 @@ impl Wtf16Interner {
         }
         if needs_heap {
             let units: Vec<u16> = s.encode_utf16().collect();
-            self.intern_wtf16(&units)
+            self.try_intern_wtf16(&units)
         } else {
-            self.intern_wtf16(&stack_buf[..i])
+            self.try_intern_wtf16(&stack_buf[..i])
         }
     }
 
@@ -282,4 +309,42 @@ pub fn to_lower_u16(units: &[u16]) -> Vec<u16> {
 /// toUpperCase on WTF-16. Surrogate pairs/lone surrogates are preserved.
 pub fn to_upper_u16(units: &[u16]) -> Vec<u16> {
     case_map_u16(units, char::to_uppercase)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Wtf16Interner;
+
+    #[test]
+    fn a_table_without_a_free_entry_still_finds_what_it_has() {
+        let mut table = Wtf16Interner::new();
+        let a = table.try_intern("a").unwrap();
+        table.set_limits(3, usize::MAX);
+        let b = table.try_intern("b").unwrap();
+        assert_eq!(table.len(), 3);
+        assert_eq!(table.try_intern("c"), None);
+        assert_eq!(table.try_intern_wtf16(&[0xD800]), None);
+        assert_eq!(table.len(), 3);
+        assert_eq!(table.try_intern("a"), Some(a));
+        assert_eq!(table.try_intern("b"), Some(b));
+        assert_eq!(table.try_intern(""), Some(0));
+        assert_eq!(table.intern("c"), 0);
+        assert_eq!(table.intern("b"), b);
+    }
+
+    #[test]
+    fn a_table_without_free_units_still_finds_what_it_has() {
+        let mut table = Wtf16Interner::new();
+        table.set_limits(usize::MAX, 4);
+        let long = "x".repeat(65);
+        assert_eq!(table.try_intern(&long), None);
+        let abc = table.try_intern("abc").unwrap();
+        assert_eq!(table.try_intern("de"), None);
+        let d = table.try_intern("d").unwrap();
+        assert_eq!(table.try_intern("e"), None);
+        assert_eq!(table.try_intern("abc"), Some(abc));
+        assert_eq!(table.try_intern("d"), Some(d));
+        assert_eq!(table.try_intern(""), Some(0));
+        assert_eq!(table.get_utf8(abc), "abc");
+    }
 }

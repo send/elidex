@@ -577,7 +577,7 @@ pub fn layout_grid(
     // children. When placement properties specify grid lines, the grid area
     // is the CB; otherwise, the container padding-box is used.
     let is_root = dom.get_parent(entity).is_none();
-    let is_cb = !input.is_probe
+    let is_cb = !input.probe.is_probe()
         && (is_root
             || elidex_layout_block::helpers::BoxTree::owns_positioned_descendants(
                 dom, entity, &style,

@@ -146,9 +146,6 @@ pub fn create_dom_registry_with_policy(policy: SpecLevelPolicy) -> DomHandlerReg
     ] {
         reg(handler.name(), Box::new(handler));
     }
-    reg("innerHTML.get", Box::new(super::GetInnerHtml));
-    reg("innerHTML.set", Box::new(super::SetInnerHtml));
-    reg("insertAdjacentHTML", Box::new(super::InsertAdjacentHtml));
 
     // --- Layout query ---
     reg(
@@ -186,6 +183,19 @@ pub fn create_dom_registry_with_policy(policy: SpecLevelPolicy) -> DomHandlerReg
     reg("options.remove", Box::new(super::OptionsRemove));
     reg("options.index.set", Box::new(super::OptionsSetIndex));
     reg("options.length.set", Box::new(super::OptionsSetLength));
+    reg("select.value.set", Box::new(super::SelectSetValue));
+    reg(
+        "select.selectedIndex.set",
+        Box::new(super::SelectSetSelectedIndex),
+    );
+    reg("option.selected.set", Box::new(super::OptionSetSelected));
+
+    // --- HTMLInputElement ---
+    reg("input.checked.set", Box::new(super::InputSetChecked));
+    reg(
+        "input.indeterminate.set",
+        Box::new(super::InputSetIndeterminate),
+    );
 
     // --- Dataset ---
     reg("dataset.get", Box::new(super::DatasetGet));
@@ -568,7 +578,6 @@ mod tests {
             "id.set",
             "textContent.get",
             "textContent.set",
-            "innerHTML.get",
             "insertAdjacentElement",
             "insertAdjacentText",
             "options.add",

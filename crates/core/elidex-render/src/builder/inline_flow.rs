@@ -202,12 +202,17 @@ impl FlowStyle {
                 let Some((_, style)) = &cached_style else {
                     return;
                 };
-                if matches!(item, LineItem::Background(_))
-                    && (canvas_source == Some(entity)
+                if matches!(item, LineItem::Background(_)) {
+                    if canvas_source == Some(entity)
                         || !super::paint::InlineBackgrounds::eligible(style)
-                        || !super::paint::InlineBackgrounds::in_run(dom, parent, entity))
-                {
-                    return;
+                        || !super::paint::InlineBackgrounds::in_run(dom, parent, entity)
+                    {
+                        return;
+                    }
+                    if style.background_color.a == 0 && style.background_lists.is_none() {
+                        let _ = backgrounds.layers(entity, &mut ctx.output);
+                        return;
+                    }
                 }
                 groups.path_to(dom, parent, Some(entity));
                 let buffered = if let Some(tree) = tree.as_deref_mut() {

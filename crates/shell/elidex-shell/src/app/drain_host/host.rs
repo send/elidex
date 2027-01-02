@@ -16,7 +16,7 @@
 use elidex_navigation::{
     DrainHost, PendingTraversal, TraversalDelta, TraversalQueue, UserInvolvement,
 };
-use elidex_script_session::{HistoryAction, HostDriver};
+use elidex_script_session::{take_script_request, take_window_opens, HistoryAction, HostDriver};
 
 use crate::app::navigation::{handle_history_action, resolve_nav_url};
 use crate::app::App;
@@ -80,15 +80,12 @@ impl DrainHost for App {
     /// (`InteractiveState` carries no iframes — iframes are a content-thread
     /// facility), so the whole ordered queue is drained-and-dropped. Drained FIRST
     /// (unconditionally) so an own-context navigation/traversal later in the drain
-    /// cannot strand queued opens on the old pipeline's runtime. These are effects
+    /// cannot strand queued opens on the old pipeline's Document. These are effects
     /// on OTHER browsing contexts, so they report no own-context action — matching
     /// the seam contract.
     fn route_window_opens(&mut self) {
-        let _ = self
-            .inline_state_mut()
-            .pipeline
-            .runtime
-            .take_pending_window_opens();
+        let pipeline = &mut self.inline_state_mut().pipeline;
+        let _ = take_window_opens(&mut pipeline.dom, pipeline.document);
     }
 
     fn take_pending_history(&mut self) -> Vec<HistoryAction> {
@@ -208,7 +205,8 @@ impl DrainHost for App {
     /// by the dispatch layer — see [`ship_frame`](Self::ship_frame).
     fn handle_navigation(&mut self, suppress: bool) -> bool {
         let interactive = self.inline_state_mut();
-        let Some(nav_req) = interactive.pipeline.runtime.take_pending_navigation() else {
+        let pipeline = &mut interactive.pipeline;
+        let Some(nav_req) = take_script_request(&mut pipeline.dom, pipeline.document) else {
             return false;
         };
         // Resolve BEFORE branching on `suppress`, so both legs drop an unresolvable /

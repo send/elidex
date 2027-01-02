@@ -27,7 +27,7 @@ use crate::{parse_fragment_strict, ParseFragmentOptions};
 fn frag(context_tag: &str, html: &str) -> (EcsDom, Vec<Entity>) {
     let mut dom = EcsDom::new();
     let ctx = dom.create_element_ownerless_fixture(context_tag, Attributes::default());
-    let roots = parse_fragment_strict(html, ctx, &mut dom, ParseFragmentOptions::default())
+    let roots = parse_fragment_strict(html, ctx, &mut dom, ParseFragmentOptions::new(false))
         .expect("valid fragment should parse");
     (dom, roots)
 }
@@ -107,7 +107,7 @@ fn select_context_rejects_input() {
         "<input><option>",
         ctx,
         &mut dom,
-        ParseFragmentOptions::default(),
+        ParseFragmentOptions::new(false),
     );
     assert!(
         result.is_err(),
@@ -167,7 +167,7 @@ fn noscript_context_scripting_disabled_leaves_data_state() {
     };
     let roots = parse_fragment_strict("<p>x</p>", ctx, &mut dom, opts).unwrap();
     assert_eq!(roots.len(), 1);
-    assert!(dom.has_tag(roots[0], "p"));
+    assert!(dom.matches_element_name(roots[0], elidex_ecs::ElementNameQuery::Html("p")));
 }
 
 // ----- detached-return contract (§13.4: return fragment) -----
@@ -199,7 +199,8 @@ fn detached_return_does_not_coalesce_with_context_text() {
     let ctx = dom.create_element_ownerless_fixture("div", Attributes::default());
     let pre = dom.create_text_ownerless_fixture("pre");
     assert!(dom.append_child(ctx, pre));
-    let roots = parse_fragment_strict("x", ctx, &mut dom, ParseFragmentOptions::default()).unwrap();
+    let roots =
+        parse_fragment_strict("x", ctx, &mut dom, ParseFragmentOptions::new(false)).unwrap();
     assert_eq!(roots.len(), 1);
     assert_ne!(roots[0], pre, "fragment text is a distinct node");
     assert_eq!(dom.get_parent(roots[0]), None, "fragment root is detached");
@@ -226,7 +227,7 @@ fn parse_error_rolls_back_with_no_leak_and_pristine_context() {
         "<div><span></div>",
         ctx,
         &mut dom,
-        ParseFragmentOptions::default(),
+        ParseFragmentOptions::new(false),
     );
 
     assert!(result.is_err(), "strict rejects the misnested end tag");
@@ -257,7 +258,7 @@ fn form_pointer_from_ancestor_rejects_nested_form() {
         "<form></form>",
         ctx,
         &mut dom,
-        ParseFragmentOptions::default(),
+        ParseFragmentOptions::new(false),
     );
     assert!(
         result.is_err(),
@@ -271,7 +272,7 @@ fn no_form_ancestor_allows_form() {
     // is accepted — proves the rejection above is the pointer, not the markup.
     let (dom, roots) = frag("div", "<form></form>");
     assert_eq!(roots.len(), 1);
-    assert!(dom.has_tag(roots[0], "form"));
+    assert!(dom.matches_element_name(roots[0], elidex_ecs::ElementNameQuery::Html("form")));
 }
 
 // ----- non-element context guard -----
@@ -284,9 +285,9 @@ fn non_element_context_falls_back_to_in_body() {
     let mut dom = EcsDom::new();
     let ctx = dom.create_text_ownerless_fixture("not an element");
     let roots =
-        parse_fragment_strict("<p>x</p>", ctx, &mut dom, ParseFragmentOptions::default()).unwrap();
+        parse_fragment_strict("<p>x</p>", ctx, &mut dom, ParseFragmentOptions::new(false)).unwrap();
     assert_eq!(roots.len(), 1);
-    assert!(dom.has_tag(roots[0], "p"));
+    assert!(dom.matches_element_name(roots[0], elidex_ecs::ElementNameQuery::Html("p")));
 }
 
 // ----- declarative shadow opt threading (§13.4: allowDeclarativeShadowRoots) -----
@@ -309,7 +310,7 @@ fn declarative_shadow_opt_off_keeps_template_element() {
     let kids = dom.children(roots[0]);
     assert_eq!(kids.len(), 1);
     assert!(
-        dom.has_tag(kids[0], "template"),
+        dom.matches_element_name(kids[0], elidex_ecs::ElementNameQuery::Html("template")),
         "flag off ⇒ template is a plain element"
     );
 }
@@ -337,7 +338,7 @@ fn declarative_shadow_opt_on_attaches_shadow_root() {
     .unwrap();
     assert_eq!(roots.len(), 1);
     let section = roots[0];
-    assert!(dom.has_tag(section, "section"));
+    assert!(dom.matches_element_name(section, elidex_ecs::ElementNameQuery::Html("section")));
     assert!(
         dom.get_shadow_root(section).is_some(),
         "flag on ⇒ declarative shadow attached to the host element"
@@ -369,7 +370,7 @@ fn foreign_element_owner_survives_fragment_teardown() {
         "<svg></svg>",
         ctx,
         &mut dom,
-        ParseFragmentOptions::default(),
+        ParseFragmentOptions::new(false),
     )
     .unwrap();
     assert_eq!(roots.len(), 1);
@@ -408,7 +409,7 @@ fn all_fragment_node_types_are_created_in_the_context_document() {
         "<p>x</p><!--c-->",
         ctx,
         &mut dom,
-        ParseFragmentOptions::default(),
+        ParseFragmentOptions::new(false),
     )
     .unwrap();
     for &r in &roots {
@@ -421,7 +422,7 @@ fn all_fragment_node_types_are_created_in_the_context_document() {
     let p = roots
         .iter()
         .copied()
-        .find(|&r| dom.has_tag(r, "p"))
+        .find(|&r| dom.matches_element_name(r, elidex_ecs::ElementNameQuery::Html("p")))
         .expect("a <p> root");
     for child in dom.children(p) {
         assert_eq!(
@@ -454,7 +455,7 @@ fn form_pointer_walk_stops_at_shadow_boundary() {
         "<form></form>",
         ctx,
         &mut dom,
-        ParseFragmentOptions::default(),
+        ParseFragmentOptions::new(false),
     );
     assert!(
         result.is_ok(),
@@ -476,7 +477,7 @@ fn fragment_parse_preserves_caller_document_root() {
     assert!(dom.append_child(real_doc, ctx));
 
     let _roots =
-        parse_fragment_strict("<p>x</p>", ctx, &mut dom, ParseFragmentOptions::default()).unwrap();
+        parse_fragment_strict("<p>x</p>", ctx, &mut dom, ParseFragmentOptions::new(false)).unwrap();
 
     assert_eq!(
         dom.document_root(),
@@ -544,11 +545,11 @@ fn svg_context_parses_children_as_svg() {
         "<circle></circle><rect></rect>",
         svg_ctx,
         &mut dom,
-        ParseFragmentOptions::default(),
+        ParseFragmentOptions::new(false),
     )
     .expect("a conforming SVG-context fragment parses");
     assert_eq!(roots.len(), 2);
-    assert!(dom.has_tag(roots[0], "circle"));
+    assert!(dom.matches_element_name(roots[0], elidex_ecs::ElementNameQuery::Svg("circle")));
     assert_eq!(
         dom.namespace_of(roots[0]),
         Namespace::Svg,
@@ -571,7 +572,7 @@ fn mathml_context_parses_children_as_mathml() {
         "<mi></mi>",
         math_ctx,
         &mut dom,
-        ParseFragmentOptions::default(),
+        ParseFragmentOptions::new(false),
     )
     .expect("a conforming MathML-context fragment parses");
     assert_eq!(roots.len(), 1);
@@ -601,12 +602,12 @@ fn foreign_context_with_raw_text_local_name_does_not_switch_to_raw_text() {
         "<circle></circle>",
         svg_style,
         &mut dom,
-        ParseFragmentOptions::default(),
+        ParseFragmentOptions::new(false),
     )
     .expect("an SVG-style-context fragment parses");
     assert_eq!(roots.len(), 1);
     assert!(
-        dom.has_tag(roots[0], "circle"),
+        dom.matches_element_name(roots[0], elidex_ecs::ElementNameQuery::Svg("circle")),
         "the child is an SVG element, not RAWTEXT text"
     );
     assert_eq!(dom.namespace_of(roots[0]), Namespace::Svg);
@@ -628,11 +629,11 @@ fn foreign_template_context_does_not_seed_template_mode() {
         "<circle></circle>",
         svg_template,
         &mut dom,
-        ParseFragmentOptions::default(),
+        ParseFragmentOptions::new(false),
     )
     .expect("an SVG-template-context fragment parses");
     assert_eq!(roots.len(), 1);
-    assert!(dom.has_tag(roots[0], "circle"));
+    assert!(dom.matches_element_name(roots[0], elidex_ecs::ElementNameQuery::Svg("circle")));
     assert_eq!(dom.namespace_of(roots[0]), Namespace::Svg);
 }
 
@@ -656,7 +657,7 @@ fn foreign_form_ancestor_does_not_seed_form_pointer() {
         "<form></form>",
         ctx,
         &mut dom,
-        ParseFragmentOptions::default(),
+        ParseFragmentOptions::new(false),
     );
     assert!(
         result.is_ok(),
@@ -695,13 +696,19 @@ fn top_level_declarative_shadow_is_plain_template() {
         "the context element is never given a shadow root"
     );
     assert_eq!(roots.len(), 1);
-    assert!(dom.has_tag(roots[0], "template"), "plain template element");
+    assert!(
+        dom.matches_element_name(roots[0], elidex_ecs::ElementNameQuery::Html("template")),
+        "plain template element"
+    );
     let content = dom
         .template_contents_fragment(roots[0])
         .expect("a plain template carries a content fragment");
     let inner = dom.children(content);
     assert_eq!(inner.len(), 1);
-    assert!(dom.has_tag(inner[0], "p"), "content holds the <p>");
+    assert!(
+        dom.matches_element_name(inner[0], elidex_ecs::ElementNameQuery::Html("p")),
+        "content holds the <p>"
+    );
 }
 
 /// A mutation dispatcher that only counts the events it receives.
@@ -735,7 +742,7 @@ fn fragment_build_suppresses_mutation_dispatch() {
         "<section><p>a</p></section>",
         ctx,
         &mut dom,
-        ParseFragmentOptions::default(),
+        ParseFragmentOptions::new(false),
     )
     .expect("valid fragment parses");
     assert!(!roots.is_empty(), "the fragment produced nodes");
@@ -753,7 +760,7 @@ fn fragment_build_suppresses_mutation_dispatch() {
 fn unwind_inside_the_build(dom: &mut EcsDom, ctx: Entity) {
     dom.arm_append_panic_fixture(2);
     let outcome = catch_unwind(AssertUnwindSafe(|| {
-        parse_fragment_strict("<p></p>", ctx, dom, ParseFragmentOptions::default())
+        parse_fragment_strict("<p></p>", ctx, dom, ParseFragmentOptions::new(false))
     }));
     let payload = outcome.expect_err("the armed append panics inside the build");
     let message = payload
@@ -838,7 +845,7 @@ fn fragment_build_restores_dispatcher_on_return() {
     }));
 
     for (html, expect_ok) in [("<p>a</p>", true), ("<div><span></div>", false)] {
-        let result = parse_fragment_strict(html, ctx, &mut dom, ParseFragmentOptions::default());
+        let result = parse_fragment_strict(html, ctx, &mut dom, ParseFragmentOptions::new(false));
         assert_eq!(result.is_ok(), expect_ok, "{html}");
         assert_eq!(
             count.load(Ordering::SeqCst),

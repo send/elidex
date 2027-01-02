@@ -907,8 +907,10 @@ fn attribute_key_observed_names_are_exact_during_upgrade_and_mutation() {
 
 #[test]
 fn derived_binding_custom_element_creation_paths() {
-    let mut parsed =
-        elidex_html_parser::parse_html("<!doctype html><body><x-cell></x-cell></body>");
+    let mut parsed = elidex_html_parser::parse_html(
+        elidex_html_parser::ParseDocumentOptions::PAGE,
+        "<!doctype html><body><x-cell></x-cell></body>",
+    );
     let mut session = SessionCore::new();
     let mut vm = Vm::new();
     #[allow(unsafe_code)]

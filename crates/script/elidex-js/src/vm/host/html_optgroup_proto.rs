@@ -23,7 +23,7 @@ use super::super::shape;
 use super::super::value::{JsValue, NativeContext, Object, ObjectKind, PropertyStorage, VmError};
 use super::super::VmInner;
 
-use elidex_ecs::{Entity, NodeKind};
+use elidex_ecs::Entity;
 
 impl VmInner {
     /// Allocate `HTMLOptGroupElement.prototype` chained to
@@ -67,19 +67,7 @@ fn require_optgroup_receiver(
     this: JsValue,
     method: &str,
 ) -> Result<Option<Entity>, VmError> {
-    let Some(entity) =
-        super::event_target::require_receiver(ctx, this, "HTMLOptGroupElement", method, |k| {
-            k == NodeKind::Element
-        })?
-    else {
-        return Ok(None);
-    };
-    if !ctx.host().tag_matches_ascii_case(entity, "optgroup") {
-        return Err(VmError::type_error(format!(
-            "Failed to execute '{method}' on 'HTMLOptGroupElement': Illegal invocation"
-        )));
-    }
-    Ok(Some(entity))
+    super::event_target::require_html_receiver(ctx, this, "HTMLOptGroupElement", method, "optgroup")
 }
 
 fn native_optgroup_get_disabled(

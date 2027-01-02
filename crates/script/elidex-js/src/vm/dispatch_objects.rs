@@ -416,7 +416,7 @@ impl VmInner {
                 ));
             };
             let mut current = self.get_object(obj).prototype;
-            for _ in 0..coerce::PROTO_CHAIN_LIMIT {
+            for _ in 0..super::property_lookup::PROTO_CHAIN_LIMIT {
                 let Some(id) = current else { break };
                 if id == prototype {
                     return Ok(true);
@@ -437,7 +437,7 @@ impl VmInner {
     ) -> Result<JsValue, VmError> {
         match self.lookup_property(target, key)? {
             None => Ok(JsValue::Undefined),
-            Some(coerce::PropertyResult::Data(value)) => Ok(value),
+            Some(super::property_lookup::PropertyResult::Data(value)) => Ok(value),
             Some(getter) => {
                 let mut roots = self.push_stack_scope();
                 roots.stack.extend([lhs, JsValue::Object(target)]);
@@ -470,7 +470,7 @@ impl VmInner {
                 return Ok(true);
             }
         }
-        Ok(self.lookup_property(obj_id, pk)?.is_some())
+        self.property_exists(obj_id, pk)
     }
 
     /// `DeleteProp` — `delete obj.name`.
@@ -486,6 +486,16 @@ impl VmInner {
 
     /// `DeleteElem` — `delete obj[key]`.
     pub(super) fn op_delete_elem(&mut self, obj_val: JsValue, key: JsValue) -> Result<(), VmError> {
+        if matches!(key, JsValue::Object(_)) {
+            // §13.5.1.2 step 4.e deletes from the object of step 4.c.
+            let mut scope = self.push_stack_scope();
+            scope.stack.push(key);
+            let id = resolve_delete_base(&mut scope, obj_val)?;
+            scope.stack.push(JsValue::Object(id));
+            let pk = scope.to_property_key(key)?;
+            drop(scope);
+            return self.finish_delete(id, pk);
+        }
         let id = resolve_delete_base(self, obj_val)?;
         // Resolve array index from Number or String key.
         let arr_idx = match key {

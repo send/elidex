@@ -214,10 +214,6 @@ impl Parser<'_> {
                 self.advance();
                 (PropertyKey::Literal(Literal::BigInt(n)), false)
             }
-            TokenKind::PrivateIdentifier(name) => {
-                self.advance();
-                (PropertyKey::PrivateIdentifier(name), false)
-            }
             TokenKind::Keyword(kw) => {
                 let name = self.intern(kw.as_str());
                 self.advance();

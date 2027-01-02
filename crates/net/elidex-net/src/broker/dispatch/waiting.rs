@@ -1,6 +1,8 @@
 //! Broker-local scheduling. Ingress remains FIFO across all clients.
-//! Worker turns rotate between clients, with FIFO order within a client.
+//! Worker turns rotate between trees and then clients, with FIFO order for ordinary starts.
+//! A navigation slot selects the first root in the client’s separate root index.
 use super::{FetchId, Request};
+use crate::runtime::starts::{Candidate, Class, Permit, Starts};
 use std::collections::{BTreeMap, HashMap};
 use std::time::{Duration, Instant};
 
@@ -27,21 +29,72 @@ impl Pending {
 
 #[derive(Default)]
 struct ClientQueue {
+    tree: u64,
     turn: Option<u64>,
+    root_turn: Option<u64>,
+    roots: BTreeMap<u64, FetchId>,
     body_bytes: u64,
     ordinary: usize,
     order: BTreeMap<u64, Pending>,
     by_id: HashMap<FetchId, u64>,
 }
 
+#[derive(Default)]
+struct Rotation {
+    order: BTreeMap<u64, u64>,
+    trees: HashMap<u64, Tree>,
+}
+
+struct Tree {
+    turn: u64,
+    clients: BTreeMap<u64, u64>,
+}
+
+impl Rotation {
+    fn add(&mut self, tree: u64, cid: u64, seq: u64) {
+        let group = self.trees.entry(tree).or_insert_with(|| {
+            self.order.insert(seq, tree);
+            Tree {
+                turn: seq,
+                clients: BTreeMap::new(),
+            }
+        });
+        group.clients.insert(seq, cid);
+    }
+
+    fn remove(&mut self, tree: u64, turn: Option<u64>) {
+        let Some(turn) = turn else { return };
+        let group = self.trees.get_mut(&tree).expect("scheduled tree");
+        group.clients.remove(&turn);
+        if group.clients.is_empty() {
+            self.order.remove(&group.turn);
+            self.trees.remove(&tree);
+        }
+    }
+
+    fn advance(&mut self, tree: u64, seq: u64) {
+        if let Some(group) = self.trees.get_mut(&tree) {
+            self.order.remove(&group.turn);
+            group.turn = seq;
+            self.order.insert(seq, tree);
+            let (turn, cid) = group.clients.pop_first().expect("scheduled client");
+            group.clients.insert(seq, cid);
+            debug_assert!(turn < seq);
+        }
+    }
+}
+
 /// Sequence numbers break ties without depending on client or fetch IDs.
-/// Only the front request consumes a turn. Expiry and cancellation can
+/// Only the front of the chosen index consumes a turn. Expiry and cancellation can
 /// remove a request from anywhere without scanning the other clients.
 #[derive(Default)]
 pub(super) struct Waiting {
+    #[cfg(test)]
+    pub before_root: Option<(Permit, Permit)>,
     next: u64,
     clients: HashMap<u64, ClientQueue>,
-    turns: BTreeMap<u64, u64>,
+    ordinary: Rotation,
+    navigation: Rotation,
     deadlines: BTreeMap<(Instant, u64), (u64, FetchId)>,
 }
 
@@ -62,13 +115,26 @@ impl Waiting {
             .is_some_and(|q| q.ordinary >= REQUESTS || q.body_bytes >= BODY_BYTES)
     }
 
+    #[cfg(test)]
     pub fn push(&mut self, item: Pending) {
+        self.enqueue(item.client, false, item);
+    }
+
+    pub fn enqueue(&mut self, tree: u64, root: bool, item: Pending) {
         let seq = self.next;
         self.next += 1;
         let q = self.clients.entry(item.client).or_default();
         if q.order.is_empty() {
+            q.tree = tree;
             q.turn = Some(seq);
-            self.turns.insert(seq, item.client);
+            self.ordinary.add(tree, item.client, seq);
+        }
+        if root {
+            if q.roots.is_empty() {
+                q.root_turn = Some(seq);
+                self.navigation.add(tree, item.client, seq);
+            }
+            q.roots.insert(seq, item.id);
         }
         if let Some(at) = item.deadline {
             self.deadlines.insert((at, seq), (item.client, item.id));
@@ -92,38 +158,96 @@ impl Waiting {
         if let Some(at) = item.deadline {
             self.deadlines.remove(&(at, seq));
         }
+        if q.roots.remove(&seq).is_some() && q.roots.is_empty() {
+            self.navigation.remove(q.tree, q.root_turn.take());
+        }
         if q.order.is_empty() {
-            if let Some(turn) = q.turn {
-                self.turns.remove(&turn);
-            }
+            self.ordinary.remove(q.tree, q.turn);
             self.clients.remove(&cid);
         }
         Some(item)
     }
 
-    pub fn pop(&mut self) -> Option<Pending> {
-        let (&turn, &cid) = self.turns.first_key_value()?;
-        let id = self.clients[&cid].order.first_key_value()?.1.id;
-        let item = self.remove(cid, id)?;
-        if let Some(q) = self.clients.get_mut(&cid) {
-            self.turns.remove(&turn);
-            q.turn = Some(self.next);
-            self.turns.insert(self.next, cid);
-            self.next += 1;
+    fn rotation(&self, class: Class) -> &Rotation {
+        match class {
+            Class::Ordinary => &self.ordinary,
+            Class::Navigation => &self.navigation,
         }
-        Some(item)
+    }
+
+    pub fn eligible(&self, key: Candidate) -> bool {
+        self.rotation(key.class).trees.contains_key(&key.tree)
+    }
+
+    #[cfg(test)]
+    pub fn take_ready(
+        &mut self,
+        starts: &mut Starts,
+        available: bool,
+    ) -> Option<(Pending, Permit)> {
+        self.scan(starts, available, &mut std::collections::HashSet::new())
+    }
+
+    pub fn scan(
+        &mut self,
+        starts: &mut Starts,
+        available: bool,
+        blocked: &mut std::collections::HashSet<Candidate>,
+    ) -> Option<(Pending, Permit)> {
+        #[cfg(test)]
+        if !self.navigation.order.is_empty() {
+            drop(self.before_root.take());
+        }
+        let permit = starts.choose(
+            available.then_some(&self.ordinary.order),
+            &self.navigation.order,
+            blocked,
+        )?;
+        Some((self.take_turn(permit.candidate()), permit))
+    }
+
+    // Taking a candidate consumes both turns even if the subsequent
+    // deadline, image lifetime or registration check fails.
+    fn take_turn(&mut self, key: Candidate) -> Pending {
+        let group = &self.rotation(key.class).trees[&key.tree];
+        let cid = *group.clients.first_key_value().unwrap().1;
+        let q = self.clients.get_mut(&cid).unwrap();
+        let seq = self.next;
+        self.next += 1;
+        let id = match key.class {
+            Class::Ordinary => {
+                self.ordinary.advance(key.tree, seq);
+                q.turn = Some(seq);
+                q.order.first_key_value().unwrap().1.id
+            }
+            Class::Navigation => {
+                self.navigation.advance(key.tree, seq);
+                q.root_turn = Some(seq);
+                *q.roots.first_key_value().unwrap().1
+            }
+        };
+        self.remove(cid, id).expect("scheduled request")
+    }
+
+    #[cfg(test)]
+    pub fn pop(&mut self) -> Option<Pending> {
+        let tree = *self.ordinary.order.first_key_value()?.1;
+        Some(self.take_turn(Candidate {
+            tree,
+            class: Class::Ordinary,
+        }))
     }
 
     pub fn pause(&mut self, cid: u64) {
-        if let Some(turn) = self.clients.get_mut(&cid).and_then(|q| q.turn.take()) {
-            self.turns.remove(&turn);
+        if let Some(q) = self.clients.get_mut(&cid) {
+            self.ordinary.remove(q.tree, q.turn.take());
         }
     }
 
     pub fn resume(&mut self, cid: u64) {
         if let Some(q) = self.clients.get_mut(&cid).filter(|q| q.turn.is_none()) {
             q.turn = Some(self.next);
-            self.turns.insert(self.next, cid);
+            self.ordinary.add(q.tree, cid, self.next);
             self.next += 1;
         }
     }
@@ -131,9 +255,8 @@ impl Waiting {
     pub fn discard(&mut self, cid: u64) -> Vec<FetchId> {
         let mut ids = Vec::new();
         if let Some(q) = self.clients.remove(&cid) {
-            if let Some(turn) = q.turn {
-                self.turns.remove(&turn);
-            }
+            self.ordinary.remove(q.tree, q.turn);
+            self.navigation.remove(q.tree, q.root_turn);
             for (seq, item) in q.order {
                 if let Some(tx) = item.blocking {
                     let _ = tx.try_send(Err("aborted".into()));

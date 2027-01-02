@@ -79,6 +79,7 @@ fn inserted(vm: &mut Vm, name: &str) -> MutationRecord {
         next_sibling: None,
         attribute_name: None,
         old_value: None,
+        after_insertion: false,
         parent_was_connected: true,
     }
 }

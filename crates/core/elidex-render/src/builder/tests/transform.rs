@@ -5,7 +5,7 @@ use elidex_plugin::{BackfaceVisibility, Dimension, TransformFunction};
 /// Helper: build display list and return the items.
 fn build_dl(dom: &elidex_ecs::EcsDom) -> Vec<DisplayItem> {
     let font_db = elidex_text::FontDatabase::new();
-    build_display_list(dom, &font_db).0
+    viewport_items(&build_display_list(dom, &font_db)).to_vec()
 }
 
 #[test]

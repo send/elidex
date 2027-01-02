@@ -120,7 +120,10 @@ fn turns_advance_fetch_with_ready_sockets() {
             cancel,
         )))
         .unwrap();
-    state.released_tx.send(test_client_id()).unwrap();
+    state
+        .released_tx
+        .send((test_client_id(), Class::Ordinary))
+        .unwrap();
     for _ in 0..65 {
         tx.send(NetworkProcessControl::UnregisterRenderer {
             client_id: test_client_id(),
@@ -237,4 +240,141 @@ fn retirement_counts_branch_replies_map_scans_and_queue_filtering_separately() {
         assert_eq!(root.drain_fetch_responses_only().len(), target);
         assert_eq!(take(), Visits::default());
     }
+}
+
+#[test]
+fn replenished_vetoes_return_to_control_and_socket_events_each_turn() {
+    use crate::broker::admission::ImageStart;
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let mut state = NetworkProcessState::with_runtime(1, runtime.handle());
+    state.broker_limit = 1;
+    let client = Arc::new(NetClient::default());
+    let (renderer, _control) = request_tests::registered_renderer(&mut state);
+    sockets(&mut state, &renderer, 0, 512);
+    let source = test_client_id();
+    let other = test_client_id();
+    let (sender, _replies) = register(&mut state, source);
+    let _other = register(&mut state, other);
+    let (publisher, events) = crate::broker::delivery::channel();
+    state.subscribers.insert(source, Arc::new(publisher));
+    let image = || {
+        let id = FetchId::next();
+        events.reserve(id);
+        BrokerRequest::Scheduled(
+            id,
+            Request::default(),
+            None,
+            None,
+            Some(ImageStart::expired_fixture()),
+            None,
+        )
+    };
+    state.starts_left = 0;
+    for _ in 0..128 {
+        state.handle_request(source, image(), &client);
+    }
+    state.handle_fetch(other, FetchId::next(), Request::default(), &client);
+    state.starts_left = TURN_LIMIT;
+    state.start_waiting_fetches(&client);
+    assert_eq!(state.starts_left, TURN_LIMIT - 2);
+    assert!(matches!(events.try_recv(), Ok(FetchEvent::NotStarted(_))));
+    assert!(events.try_recv().is_err());
+    assert_eq!(state.clients[&other].started, 1);
+    drop(runtime);
+    let (tx, control) = crossbeam_channel::unbounded();
+    for _ in 0..4 {
+        for _ in 0..TURN_LIMIT {
+            sender.send(image()).unwrap();
+        }
+        let retiring = test_client_id();
+        let _registered = register(&mut state, retiring);
+        tx.send(NetworkProcessControl::UnregisterRenderer {
+            client_id: retiring,
+        })
+        .unwrap();
+        assert!(state.turn(&control, &client));
+        assert!(!state.clients.contains_key(&retiring));
+        assert!(!renderer.drain_events().is_empty());
+        assert_eq!(state.starts_left, 0);
+        for _ in 0..TURN_LIMIT {
+            assert!(matches!(events.try_recv(), Ok(FetchEvent::NotStarted(_))));
+        }
+        assert!(events.try_recv().is_err());
+    }
+}
+
+#[test]
+fn a_root_starts_before_new_input_after_two_full_slices() {
+    use crate::broker::{admission::ImageStart, issuer::Scope, registry::ClientRegistry};
+    use crate::runtime::starts::{Candidate, Pool};
+    let owner = Scope::new(ClientRegistry::default());
+    let root = owner.child().standalone_navigation(&owner).unwrap();
+    let tree = root.tree_for_test();
+    let pool = Pool::new(1);
+    let mut holder = Starts::new(pool.clone());
+    let _occupied = holder
+        .acquire(Candidate {
+            tree,
+            class: Class::Ordinary,
+        })
+        .unwrap();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let mut state = NetworkProcessState::with_runtime(1, runtime.handle());
+    state.starts = Starts::new(pool.clone());
+    state.broker_limit = 1;
+    let client = Arc::new(NetClient::default());
+    let source = test_client_id();
+    let document = test_client_id();
+    let (sender, _replies) = register(&mut state, source);
+    let (document_tx, _document_replies) =
+        request_tests::register_with_work(&mut state, document, Arc::new(ClientWork::new(tree)));
+    let image = || {
+        BrokerRequest::Scheduled(
+            FetchId::next(),
+            Request::default(),
+            None,
+            None,
+            Some(ImageStart::expired_fixture()),
+            None,
+        )
+    };
+    state.starts_left = 0;
+    for _ in 0..2 * TURN_LIMIT {
+        state.handle_request(source, image(), &client);
+    }
+    let reload = FetchId::next();
+    state.handle_request(
+        document,
+        BrokerRequest::Scheduled(reload, Request::default(), None, None, None, Some(root)),
+        &client,
+    );
+    let (_tx, control) = crossbeam_channel::unbounded();
+    // Reading this before the resumed start would remove the waiting root.
+    document_tx
+        .send(BrokerRequest::Message(RendererToNetwork::CancelFetch(
+            reload,
+        )))
+        .unwrap();
+    for remaining in [TURN_LIMIT + 1, 1] {
+        for _ in 0..TURN_LIMIT {
+            sender.send(image()).unwrap();
+        }
+        assert!(state.turn(&control, &client));
+        assert_eq!(state.waiting.len(), remaining);
+        assert!(state.waiting.contains(document, reload));
+        assert_eq!(state.parents, 0);
+    }
+    assert!(state.turn(&control, &client));
+    assert!(!state.waiting.contains(document, reload));
+    assert_eq!(pool.counts(None), (1, 0, 0));
+    assert_eq!(state.active_workers, 0);
+    drop(runtime);
+    assert_eq!(
+        state.released_rx.try_recv().unwrap(),
+        (document, Class::Navigation)
+    );
 }

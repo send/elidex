@@ -2,33 +2,32 @@
 //!
 //! Two invariants under test:
 //!
-//! - **Drain wiring (edge E4)**: both pumps drain the ordered `window.open`
-//!   intent queue through the engine-agnostic session trait surface
-//!   (`JsRuntime::take_pending_window_opens`), not the boa bridge, and route it
+//! - **Drain wiring (edge E4)**: both pumps take the `window.open` requests of the
+//!   Document (`take_window_opens`) and route them
 //!   via `route_window_opens` (one home, call order preserved). A gate-passed
 //!   `_blank` open surfaces as `ContentToBrowser::OpenNewTab`; a sandbox-blocked
-//!   open (boa's entry gate at `globals/window/mod.rs:359` blocks ALL of
-//!   `window.open` without `allow-popups`) surfaces nothing — pinning the boa
-//!   path end-to-end until the S5-6 flip.
+//!   open (no `allow-popups`) writes no request and surfaces nothing.
 //! - **Named-target MISS gating (edge E3)**: `route_window_opens` promotes
 //!   a named-target MISS to a new tab **only** when the payload's call-time
 //!   `aux_nav_allowed` snapshot permits (HTML §7.3.1.7 step 3 / step 8
 //!   sandboxed auxiliary navigation); a HIT navigates the found iframe ungated
 //!   (§7.4.2.4 step 2 — the descendant-only lookup makes the source an ancestor
-//!   of the target). Since the boa path can only ever produce
-//!   `aux_nav_allowed: true` (its entry gate blocks the sandboxed case
-//!   upstream), the gate is exercised directly on synthesized payloads.
+//!   of the target). The gate is exercised directly on synthesized payloads.
 //!
-//! Boa is the live shell engine until the S5-6 flip, so the oracle is the
-//! `ContentToBrowser` channel (drain wiring) + the child document URL
-//! (HIT navigate) — the same seams the S5-4b ordering tests observe.
+//! The oracle is the `ContentToBrowser` channel (drain wiring) + the child document URL
+//! (HIT navigate).
 
-use elidex_script_session::{HostDriver, NamedFrameNavigation, OpenTabRequest, WindowOpenIntent};
+use elidex_script_session::{
+    take_window_opens, HostDriver, NamedFrameNavigation, OpenTabRequest, WindowOpenIntent,
+};
 
 use elidex_navigation::DrainCoordinator;
 
 use super::navigation::route_window_opens;
-use super::test_support::{build_test_content_state, build_test_content_state_with_url};
+use super::test_support::{
+    build_test_content_state, build_test_content_state_with_url, eval, eval_request,
+    probe_body_attr, requests_wait,
+};
 use super::ContentState;
 use crate::ipc::{BrowserToContent, ContentToBrowser, LocalChannel};
 
@@ -39,7 +38,7 @@ fn named(navs: Vec<NamedFrameNavigation>) -> Vec<WindowOpenIntent> {
 }
 
 /// Collect every `OpenNewTab` URL currently queued on the browser channel end.
-fn drain_open_new_tabs(
+pub(super) fn drain_open_new_tabs(
     browser: &LocalChannel<BrowserToContent, ContentToBrowser>,
 ) -> Vec<url::Url> {
     let mut urls = Vec::new();
@@ -74,8 +73,7 @@ fn iframe_src(state: &ContentState) -> Option<String> {
 }
 
 /// UNsandboxed `window.open(url, "_blank")` in an initial script → the drain
-/// surfaces a `ContentToBrowser::OpenNewTab` (through the engine-agnostic
-/// trait surface, not the boa bridge).
+/// surfaces a `ContentToBrowser::OpenNewTab`.
 #[test]
 fn window_open_blank_drains_to_open_new_tab() {
     let (mut state, browser) = build_test_content_state(
@@ -99,32 +97,34 @@ fn window_open_blank_drains_to_open_new_tab() {
     );
 }
 
-/// A sandboxed (`allow-scripts`, NO `allow-popups`) document's
-/// `window.open(url, "_blank")` is blocked by boa's entry gate → nothing is
-/// queued, so the drain surfaces no `OpenNewTab`. Pins the boa path end-to-end:
-/// the sandbox verdict is enforced at the enqueue chokepoint, not the drain.
+/// A sandboxed document's `window.open(url, "_blank")` opens a tab with
+/// `allow-popups`. Without it the call writes no request — the sandbox verdict is
+/// enforced there, not at the drain — and the drain surfaces no `OpenNewTab`.
 #[test]
-fn sandboxed_window_open_blank_surfaces_no_open_new_tab() {
-    let (mut state, browser) = build_test_content_state("", "");
-    // Install allow-scripts (so the script runs) WITHOUT allow-popups.
-    state
-        .pipeline
-        .runtime
-        .set_sandbox_flags(elidex_plugin::parse_sandboxing_directive("allow-scripts"));
-    let _ = state
-        .pipeline
-        .runtime
-        .vm()
-        .eval("window.open('https://example.com/', '_blank');");
-    let outcome = DrainCoordinator::drain_synchronous_phase(&mut state);
-    assert!(
-        !outcome.own_context_action,
-        "a sandbox-blocked open queues nothing, so the drain reports no own-context action"
-    );
-    assert!(
-        drain_open_new_tabs(&browser).is_empty(),
-        "a sandboxed no-allow-popups open must not surface an OpenNewTab"
-    );
+fn sandboxed_window_open_blank_needs_allow_popups() {
+    for (directive, opens) in [
+        ("allow-scripts allow-popups", true),
+        ("allow-scripts", false),
+    ] {
+        let (mut state, browser) = build_test_content_state("", "");
+        let flags = elidex_plugin::parse_sandboxing_directive(directive);
+        state.pipeline.runtime.set_sandbox_flags(flags);
+        // The script runs and the call returns in both cases.
+        eval(
+            &mut state.pipeline,
+            "if (window.open('https://example.com/', '_blank') !== null) throw 1; \
+             document.body.setAttribute('ran', 'yes');",
+        );
+        let ran = probe_body_attr(&state.pipeline, "ran");
+        assert_eq!(ran.as_deref(), Some("yes"), "{directive}");
+        assert_eq!(requests_wait(&state.pipeline), opens, "{directive}");
+        let outcome = DrainCoordinator::drain_synchronous_phase(&mut state);
+        assert!(
+            !outcome.own_context_action,
+            "{directive}: a popup is no own-context action, and neither is a blocked one"
+        );
+        assert_eq!(drain_open_new_tabs(&browser).len(), usize::from(opens));
+    }
 }
 
 /// Named-target MISS with `aux_nav_allowed: false` → dropped silently (HTML
@@ -211,7 +211,8 @@ fn check_named_frame_connection(reconnect: bool, cleanup: bool) {
         .pipeline
         .eval_script(&format!("window.open('{target}', 'child')"));
     assert!(result.error.is_none());
-    let intents = state.pipeline.runtime.take_pending_window_opens();
+    let intents = take_window_opens(&mut state.pipeline.dom, state.pipeline.document);
+    assert_eq!(intents.len(), 1);
     let outcome = route_window_opens(&mut state, intents);
     assert_eq!(outcome.navigated_iframe, reconnect);
     let tabs = drain_open_new_tabs(&browser);
@@ -248,6 +249,33 @@ fn check_named_frame_connection(reconnect: bool, cleanup: bool) {
     );
 }
 
+/// The frame of a named target is looked up when the request is performed. It is connected
+/// at the call and not any more at the drain, so the open makes a tab.
+#[test]
+fn a_named_frame_removed_after_the_call_gives_a_tab() {
+    let base = super::test_support::base();
+    let target = base.join("destination").unwrap();
+    let (mut state, browser) = build_test_content_state_with_url(
+        "<iframe name='child' loading='lazy' src='/pending'></iframe>",
+        base,
+    );
+    super::test_support::serve_page(&mut state, &target, "<p>destination</p>");
+    let frame = state.pipeline.dom.query_by_tag("iframe")[0];
+    assert!(state.pipeline.dom.is_connected(frame));
+    eval_request(
+        &mut state.pipeline,
+        &format!(
+            "const f = document.querySelector('iframe'); \
+             window.open('{target}', 'child'); f.parentNode.removeChild(f);"
+        ),
+    );
+    assert!(!state.pipeline.dom.is_connected(frame));
+    let _ = DrainCoordinator::drain_synchronous_phase(&mut state);
+    assert_eq!(drain_open_new_tabs(&browser), [target]);
+    let sent = crate::net_test_support::sent_requests(&state.pipeline.network_handle);
+    assert!(sent.is_empty(), "{sent:?}");
+}
+
 #[test]
 fn reinserting_named_child_loads_the_authored_src_again() {
     let base = super::test_support::base();
@@ -264,7 +292,8 @@ fn reinserting_named_child_loads_the_authored_src_again() {
     super::test_support::serve_page(&mut state, &explicit, "<div>next</div>");
     let result = state.pipeline.eval_script("window.open('/next','child')");
     assert!(result.error.is_none());
-    let intents = state.pipeline.runtime.take_pending_window_opens();
+    let intents = take_window_opens(&mut state.pipeline.dom, state.pipeline.document);
+    assert_eq!(intents.len(), 1);
     assert!(route_window_opens(&mut state, intents).navigated_iframe);
     assert_eq!(
         super::test_support::in_process_entry(&state)
@@ -334,26 +363,23 @@ fn named_hit_navigates_iframe_ungated() {
 /// pump must drain the NAMED `window.open` intents too, not only `_blank`.
 /// A named-target open queued outside an input turn (timer / postMessage)
 /// would otherwise stall forever. Drive the async pump's drain — take the
-/// runtime's ordered window.open queue and route it — with a named nav
-/// enqueued on the runtime back-channel → the matching iframe is navigated
-/// (HIT), and `route_window_opens` reports `true` (re-render needed). Before
-/// the R1 fix the async pump never drained this channel, so the enqueued nav
-/// was silently stranded.
+/// document's opens in order and route them — with a named open requested by
+/// script → the matching iframe is navigated
+/// (HIT), and `route_window_opens` reports `true` (re-render needed).
 #[test]
 fn async_pump_drains_named_window_open_channel() {
     let (mut state, browser) = build_test_content_state_with_url(
         r#"<iframe name="child" srcdoc="<p>child</p>"></iframe>"#,
         url::Url::parse("https://parent.example/").unwrap(),
     );
-    // Enqueue a named open on the runtime back-channel (what a timer-driven
-    // `window.open('/x', 'child')` produces), then run ONLY the async pump's
-    // drain — no `process_pending_actions` (the input-driven path).
-    let _ = state
-        .pipeline
-        .runtime
-        .vm()
-        .eval("window.open('about:blank#next', 'child');");
-    let intents = state.pipeline.runtime.take_pending_window_opens();
+    // Request a named open (what a timer-driven `window.open('/x', 'child')`
+    // writes), then run ONLY the async pump's drain.
+    eval_request(
+        &mut state.pipeline,
+        "window.open('about:blank#next', 'child');",
+    );
+    let intents = take_window_opens(&mut state.pipeline.dom, state.pipeline.document);
+    assert_eq!(intents.len(), 1);
     let outcome = route_window_opens(&mut state, intents);
     assert!(
         outcome.navigated_iframe,
@@ -424,16 +450,19 @@ fn route_window_opens_blocks_javascript_scheme_popup() {
 /// Codex R5-F2: a same-turn `_blank` popup + own-context (`_self` / `location`)
 /// navigation must BOTH surface. Phase 1a drains the (non-destructive) window.open
 /// queue BEFORE the Phase-1c pipeline-replacing navigation, so the popup is not
-/// stranded on the old pipeline's runtime. Drives the back-channels directly (a
-/// `_blank` open + a `_self`-style pending navigation to a `data:` URL — inline,
-/// no network) and asserts the popup's `OpenNewTab` still fires. Before the fix,
-/// the navigation was drained first and replaced the pipeline, losing the popup.
+/// stranded on the old document. One script requests both (a
+/// `_blank` open + a navigation of the own context); the popup's `OpenNewTab` fires and the document is replaced.
 #[test]
 fn window_open_popup_survives_same_turn_self_navigation() {
     let (mut state, browser) = build_test_content_state("<div>doc</div>", "");
-    let _ = state.pipeline.runtime.vm().eval(
+    let next = super::test_support::url("https://example.com/next");
+    super::test_support::serve_page(&mut state, &next, "<p>next</p>");
+    let network = std::rc::Rc::clone(&state.pipeline.network_handle);
+    let old = state.pipeline.generation;
+    eval_request(
+        &mut state.pipeline,
         "window.open('https://popup.example/', '_blank'); \
-         location.assign('data:text/html,<p>next</p>');",
+         location.assign('https://example.com/next');",
     );
     let outcome = DrainCoordinator::drain_synchronous_phase(&mut state);
     assert!(
@@ -445,6 +474,11 @@ fn window_open_popup_survives_same_turn_self_navigation() {
         vec![url::Url::parse("https://popup.example/").unwrap()],
         "the _blank popup must open even though a same-turn _self navigation ran"
     );
+    assert_eq!(
+        crate::net_test_support::sent_requests(&network),
+        ["GET https://example.com/next"]
+    );
+    assert_ne!(state.pipeline.generation, old, "the document is replaced");
 }
 
 /// Global ordering (Codex R2): a named-MISS and a `_blank` popup interleaved

@@ -79,7 +79,7 @@ impl VmInner {
 
     /// Read the shared sequence at entry and exit. Only a changed sequence
     /// requires resolving the two queues' individual boundaries.
-    pub(crate) fn native_mark(&self) -> u64 {
+    fn native_mark(&self) -> u64 {
         self.host_data.as_deref().map_or(0, |h| {
             #[cfg(test)]
             MARK_READS.with(|n| n.set(n.get() + 1));
@@ -89,23 +89,42 @@ impl VmInner {
         })
     }
 
+    /// A nested native entered after a replacement has a newer sequence
+    /// mark. Keep its records separate even before inserted scripts run.
+    pub(crate) fn enter_element_queue(&mut self) -> (u64, u64) {
+        let mark = self.native_mark();
+        let outer = self
+            .host_data
+            .as_deref_mut()
+            .filter(|h| h.is_bound())
+            .map_or(0, |host| host.session().replace_operation_mark(mark));
+        (mark, outer)
+    }
+
     pub(crate) fn run_pending_scripts(&mut self, start: u64) {
-        let Some(host) = self.host_data.as_deref() else {
+        let Some(host) = self.host_data.as_deref_mut().filter(|host| host.is_bound()) else {
             return;
         };
+        // A nested operation must not publish the outer replacement.
+        let replacement = host.session().take_replacement(start);
         #[cfg(test)]
         QUEUE_READS.with(|n| n.set(n.get() + 1));
-        if !host.insertions.pending_since(start) {
-            return;
+        if host.insertions.pending_since(start) {
+            if let Some(document) = host.document_entity_opt() {
+                #[cfg(test)]
+                INSERTION_READS.with(|n| n.set(n.get() + 1));
+                let changes = host.insertions.take(host.dom_shared(), document, start);
+                let flags = host.sandbox_flags();
+                elidex_script_element::run_insertions(self, document, flags, changes);
+            }
         }
-        let Some(document) = host.document_entity_opt() else {
-            return;
-        };
-        #[cfg(test)]
-        INSERTION_READS.with(|n| n.set(n.get() + 1));
-        let changes = host.insertions.take(host.dom_shared(), document, start);
-        let flags = host.sandbox_flags();
-        elidex_script_element::run_insertions(self, document, flags, changes);
+        if let Some(record) = replacement {
+            if let Some(host) = self.host_data.as_deref_mut().filter(|host| host.is_bound()) {
+                let (dom, observers) = host.split_dom_mut_and_observers();
+                observers.notify(dom, &record);
+                self.schedule_pending_notifications();
+            }
+        }
     }
 
     /// The end of an operation with `[CEReactions]` (HTML §4.13.7): run the
@@ -122,7 +141,10 @@ impl VmInner {
     /// in its IDL (such as `attachShadow()`) transfers its entries to the backup
     /// queue before reaching this point.
     /// Also schedule pending observer and slot notifications here, even without reactions.
-    pub(crate) fn leave_element_queue(&mut self, mark: u64, kept: &[JsValue]) {
+    pub(crate) fn leave_element_queue(&mut self, (mark, outer): (u64, u64), kept: &[JsValue]) {
+        if let Some(host) = self.host_data.as_deref_mut().filter(|h| h.is_bound()) {
+            host.session().replace_operation_mark(outer);
+        }
         self.schedule_pending_notifications();
         if self.native_mark() == mark {
             return;

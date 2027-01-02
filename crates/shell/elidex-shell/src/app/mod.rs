@@ -75,6 +75,10 @@ mod error_document_tests;
 mod unload_tests;
 
 #[cfg(test)]
+#[path = "../app_document_encoding_tests.rs"]
+mod document_encoding_tests;
+
+#[cfg(test)]
 #[path = "../app_framing_header_tests.rs"]
 mod framing_header_tests;
 

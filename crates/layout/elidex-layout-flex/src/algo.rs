@@ -136,7 +136,7 @@ pub(crate) fn layout_items_cross(
             // In the second round only another main size makes another request.
             if read_at_measuring(item, ctx) && item.asked_main != Some(item.final_main) {
                 let probe = LayoutEnv {
-                    is_probe: true,
+                    probe: env.probe.start(),
                     ..*env
                 };
                 let placement = ItemPlacement::new(item, ctx, Point::ZERO, EdgeSizes::default());
@@ -397,7 +397,7 @@ fn placing_input<'a>(
         break_token: None,
         subgrid: None,
         layout_generation: env.layout_generation,
-        is_probe: env.is_probe,
+        probe: env.probe,
     }
 }
 
@@ -415,7 +415,7 @@ pub(crate) fn place_items(
         .iter()
         .zip(placements)
         .map(|(item, placement)| {
-            (!env.is_probe || item.asked_main.is_none()).then(|| {
+            (!env.probe.is_probe() || item.asked_main.is_none()).then(|| {
                 let input = placing_input(item, placement, ctx, env);
                 elidex_layout_block::items::layout_item(
                     dom,

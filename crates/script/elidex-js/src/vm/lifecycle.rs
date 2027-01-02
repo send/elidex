@@ -394,6 +394,10 @@ impl Vm {
             //       which is sound because a `Vm` has one document.
             //     - An IndexedDB connection is closed when its execution context
             //       is destroyed (Indexed Database API 3.0 §2.1.1).
+            //     The two tables of `VmInner::modules` with the loads of module
+            //     graphs and the requests to the module loader are here too. A
+            //     bracket can end while an answer is on its way.
+            //     `drop_pending_module_loads` empties them.
             //     A new document has a new `Vm`, which is what keeps key material
             //     from it. A change that adds a way to replace the document adds
             //     the test that pins this for that way, in the same PR.
@@ -441,6 +445,7 @@ impl Vm {
     pub(crate) fn release_document_state(&mut self) {
         self.inner.discard_document_notifications();
         self.retire_document_requests();
+        self.drop_pending_module_loads();
 
         // D-12 `#11-net-ws-sse` (CRIT-A): snapshot the active
         // realtime conn_ids BEFORE clearing HostData side-tables

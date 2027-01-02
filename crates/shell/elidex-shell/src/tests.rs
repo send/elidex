@@ -52,7 +52,7 @@ fn build_pipeline_interactive_returns_all_fields() {
         "<div id=\"test\">Hello</div>",
         "div { display: block; background-color: red; }",
     );
-    assert!(!result.display_list.is_empty());
+    assert!(result.display_list.iter().any(|item| matches!(item, DisplayItem::SolidRect { color, .. } if *color == elidex_plugin::CssColor::RED)));
     // Document entity should be valid.
     assert!(result.dom.contains(result.document));
 }
@@ -130,7 +130,7 @@ fn event_listener_with_pipeline_interactive() {
         "div { display: block; }",
     );
     // The pipeline should complete without panic.
-    assert!(!result.display_list.is_empty());
+    assert!(result.display_list.iter().any(|item| matches!(item, DisplayItem::SolidRect { color, .. } if *color == elidex_plugin::CssColor::BLUE)));
     assert!(result.dom.contains(result.document));
 
     // Simulate a click dispatch and re-render.
@@ -384,7 +384,7 @@ fn pipeline_interactive_event_with_promise() {
          </script>",
         "div { display: block; }",
     );
-    assert!(!result.display_list.is_empty());
+    assert!(result.display_list.iter().any(|item| matches!(item, DisplayItem::SolidRect { color, .. } if *color == elidex_plugin::CssColor::BLUE)));
 
     // Simulate click dispatch.
     if let Some(btn_entity) = find_by_id(&result, "div", "btn") {
@@ -792,7 +792,7 @@ fn pseudo_class_admission_on_initial_style_resolution() {
 
 #[test]
 fn typed_endpoints_keep_parser_local_names_and_namespaces() {
-    use elidex_ecs::Namespace;
+    use elidex_ecs::ElementNameQuery;
     use elidex_html_parser::{parse_html, parse_strict};
     let input = "<!doctype html><html><head><title>types</title></head><body><a id='html'></a><section><DIV></DIV><div></div></section><svg><x:a/><a/><x:a/></svg></body></html>";
     let selectors = [":first-of-type", ":last-of-type", ":only-of-type"]
@@ -803,18 +803,20 @@ fn typed_endpoints_keep_parser_local_names_and_namespaces() {
         ":nth-of-type(1):nth-last-of-type(1)",
     ]
     .map(|s| elidex_css::parse_selector_from_str(s).unwrap().remove(0));
-    for parsed in [parse_strict(input).unwrap(), parse_html(input)] {
+    for parsed in [
+        parse_strict(elidex_html_parser::ParseDocumentOptions::PAGE, input).unwrap(),
+        parse_html(elidex_html_parser::ParseDocumentOptions::PAGE, input),
+    ] {
         let dom = &parsed.dom;
         let html = dom.find_by_id(parsed.document, "html").unwrap();
-        assert_eq!(dom.namespace_of(html), Namespace::Html);
-        assert!(dom.has_tag(html, "a"));
+        assert!(dom.matches_element_name(html, ElementNameQuery::Html("a")));
         let pair = dom.children(dom.query_by_tag("section")[0]);
         assert_eq!(pair.len(), 2);
         for (node, expected) in pair
             .into_iter()
             .zip([[true, false, false], [false, true, false]])
         {
-            assert!(dom.has_tag(node, "div"));
+            assert!(dom.matches_element_name(node, ElementNameQuery::Html("div")));
             assert_eq!(selectors.each_ref().map(|s| s.matches(node, dom)), expected);
             assert_eq!(positions.each_ref().map(|s| s.matches(node, dom)), expected);
         }
@@ -826,8 +828,7 @@ fn typed_endpoints_keep_parser_local_names_and_namespaces() {
             ("a", [true, true, true]),
             ("x:a", [false, true, false]),
         ]) {
-            assert_eq!(dom.namespace_of(node), Namespace::Svg);
-            assert!(dom.has_tag(node, name));
+            assert!(dom.matches_element_name(node, ElementNameQuery::Svg(name)));
             assert_eq!(selectors.each_ref().map(|s| s.matches(node, dom)), expected);
             assert_eq!(positions.each_ref().map(|s| s.matches(node, dom)), expected);
         }

@@ -168,6 +168,17 @@ impl StartVeto {
 pub(super) struct ImageStart(Option<StartVeto>);
 
 impl ImageStart {
+    #[cfg(test)]
+    pub(super) fn live_fixture() -> Self {
+        Self(None)
+    }
+
+    #[cfg(test)]
+    pub(super) fn expired_fixture() -> Self {
+        let owner: std::sync::Arc<dyn Send + Sync> = std::sync::Arc::new(());
+        Self(Some(StartVeto::new(std::sync::Arc::downgrade(&owner))))
+    }
+
     pub(super) fn expired(&self) -> bool {
         self.0.as_ref().is_some_and(StartVeto::expired)
     }

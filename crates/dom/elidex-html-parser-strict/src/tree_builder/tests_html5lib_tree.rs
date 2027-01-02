@@ -176,12 +176,13 @@ fn run_suite(name: &str, raw: &str) -> (usize, usize, usize, Vec<String>) {
         // serialized; normalize both to `Ok(serialized tree)` / `Err(reject)`
         // so the has-errors split below is shared.
         let parsed: Result<String, crate::StrictParseError> = match &case.context {
-            None => TreeBuilder::build(&case.input).map(|tree| serialize_document(&tree)),
+            None => TreeBuilder::build(crate::ParseDocumentOptions::PAGE, &case.input)
+                .map(|tree| serialize_document(&tree)),
             Some(ctx_tag) => {
                 let mut dom = EcsDom::new();
                 let ctx =
                     dom.create_element_ownerless_fixture(ctx_tag.as_str(), Attributes::default());
-                parse_fragment_strict(&case.input, ctx, &mut dom, ParseFragmentOptions::default())
+                parse_fragment_strict(&case.input, ctx, &mut dom, ParseFragmentOptions::new(false))
                     .map(|roots| serialize_fragment(&dom, &roots))
             }
         };

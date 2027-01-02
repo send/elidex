@@ -367,6 +367,7 @@ impl FunctionCompiler {
                 .collect(),
             source_map: self.source_map,
             name: self.name,
+            module: None,         // set by `register_module_code`
             span: Span::empty(0), // set by caller
             exception_handlers: self.exception_handlers,
             is_async: self.is_async,

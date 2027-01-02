@@ -137,9 +137,8 @@ pub fn build_display_list_with_caret(
 
 /// Build a display list with viewport scroll offset.
 ///
-/// Wraps the content in `PushScrollOffset`/`PopScrollOffset` when the scroll
-/// offset is non-zero. `position: fixed` elements are excluded from the scroll
-/// translation (they remain viewport-attached).
+/// Wraps the content in `PushScrollOffset`/`PopScrollOffset` even at zero offset.
+/// Viewport-fixed elements are outside the translation.
 #[must_use]
 pub fn build_display_list_with_scroll(
     dom: &EcsDom,
@@ -167,6 +166,7 @@ pub fn build_screen_list(
     caret_visible: bool,
     scroll_offset: Vector,
 ) -> (DisplayList, BackgroundUses) {
+    let stops = elidex_layout_block::limit::Stops::now();
     let mut uses = BackgroundUses::default();
     let generation = dom.published_screen_generation();
     let list = walk_output(
@@ -174,38 +174,40 @@ pub fn build_screen_list(
         Output {
             font_db,
             caret_visible,
-            sites: generation.map(|_| &mut uses.sites),
+            sites: generation.map(|_| &mut uses),
         },
         scroll_offset,
     );
+    // Missing sites cannot be interpreted as removed backgrounds.
     uses.generation = generation;
+    uses.incomplete = stops.interrupted();
+    uses.short_of_space = stops.short_of_space();
+    if !uses.incomplete {
+        uses.checked = Vec::new();
+    }
     (list, uses)
 }
 
 fn walk_output(dom: &EcsDom, mut output: Output, scroll_offset: Vector) -> DisplayList {
     let mut dl = DisplayList::default();
-    let has_scroll = scroll_offset.x.abs() > f32::EPSILON || scroll_offset.y.abs() > f32::EPSILON;
+    let Some(document) = dom.document_root() else {
+        return dl;
+    };
 
     // Compositing 1 §8.3: the propagated canvas background and the
     // document are one group, even if the body supplied the background.
-    let screen_root = dom
-        .document_root()
-        .and_then(|doc| dom.first_element_child(doc));
+    let screen_root = dom.first_element_child(document);
     let root_alpha = screen_root
         .and_then(|root| dom.world().get::<&elidex_plugin::ComputedStyle>(root).ok())
         .and_then(|style| group_alpha(&style));
     if let Some(alpha) = root_alpha {
         dl.push(DisplayItem::PushOpacity { alpha });
     }
-    let canvas_source = canvas::paint(
-        dom,
-        has_scroll.then_some(scroll_offset),
-        &mut dl,
-        &mut output,
-    );
-    if has_scroll {
-        dl.push(DisplayItem::PushScrollOffset { scroll_offset });
-    }
+    let canvas_source = canvas::paint(dom, scroll_offset, &mut dl, &mut output);
+    dl.push(DisplayItem::PushScrollOffset {
+        owner: None,
+        scroll_offset,
+    });
 
     let mut ctx = PaintContext {
         dom,
@@ -222,20 +224,16 @@ fn walk_output(dom: &EcsDom, mut output: Output, scroll_offset: Vector) -> Displ
         open: Vec::new(),
         clipped_groups: Vec::new(),
     };
-    if let Some(document) = dom.document_root() {
-        walk(
-            &mut ctx,
-            document,
-            0,
-            &elidex_plugin::transform_math::Perspective::default(),
-            false,
-            None,
-        );
-    }
+    walk(
+        &mut ctx,
+        document,
+        0,
+        &elidex_plugin::transform_math::Perspective::default(),
+        false,
+        None,
+    );
 
-    if has_scroll {
-        dl.push(DisplayItem::PopScrollOffset);
-    }
+    dl.push(DisplayItem::PopScrollOffset);
 
     if root_alpha.is_some() {
         dl.push(DisplayItem::PopOpacity);

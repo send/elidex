@@ -10,7 +10,7 @@ use std::fmt::Write as _;
 use super::super::value::{JsValue, ObjectKind, UpvalueId};
 use super::super::Vm;
 use super::tests_scope_entry::{check_bodies, check_scripts};
-use crate::vm::CompileOptions;
+use super::{assert_eval_string, evaluate_module};
 
 /// `[setup, later steps, expected]`: run `setup`, then `later`, each with its
 /// microtasks, then compare the global `out` as a string. All cases are
@@ -460,22 +460,9 @@ fn top_level_loops_of_a_module() {
     let source =
         "const r = []; for (let i = 0; i < 2; i++) { let y = i * 10; r.push(() => i, () => y); } \
                   globalThis.out = '' + r.map(f => f());";
-    let parsed = crate::parse_module(source);
-    assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
-    let analysis = crate::scope::analyze(&parsed.program);
-    let script = crate::compiler::compile(
-        &parsed.program,
-        &analysis,
-        source,
-        CompileOptions::not_installed(),
-    )
-    .unwrap();
     let mut vm = Vm::new();
-    vm.run_script(script).unwrap();
-    let JsValue::String(id) = vm.get_global("out").unwrap() else {
-        panic!("`out` is not a string")
-    };
-    assert_eq!(vm.get_string(id), "0,0,1,10");
+    evaluate_module(&mut vm, source).unwrap();
+    assert_eval_string(&mut vm, "out", "0,0,1,10");
 }
 
 /// Captured by a grandchild only, by sibling blocks of one name, or by static

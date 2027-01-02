@@ -17,7 +17,7 @@ use elidex_dom_api::focus::{
 };
 use elidex_ecs::Entity;
 use elidex_form::{record_focus_snapshot, take_change_on_blur, FormControlState};
-use elidex_plugin::{EventPayload, FocusEventInit};
+use elidex_plugin::EventPayload;
 use elidex_script_session::DispatchEvent;
 
 use crate::PipelineResult;
@@ -179,9 +179,8 @@ fn dispatch_focus_event_with_related(
     let mut event = DispatchEvent::new_composed(event_type, target);
     event.cancelable = false;
     event.bubbles = bubbles;
-    event.payload = EventPayload::Focus(FocusEventInit {
-        related_target: related_target.map(|e| e.to_bits().get()),
-    });
+    event.payload = EventPayload::Focus;
+    event.related_target = related_target;
     pipeline.dispatch_during_turn(&mut event);
 }
 

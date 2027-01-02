@@ -134,7 +134,11 @@ fn a_flex_button_in_a_grid_area() {
 /// The box around it is as wide as the button, so the measure has the size of the layout.
 #[test]
 fn a_box_around_a_flex_button_is_as_wide_as_the_button() {
-    for around in ["display:table;border-spacing:0", "display:inline-block"] {
+    for around in [
+        "display:table;border-spacing:0",
+        "display:inline-block",
+        "float:left",
+    ] {
         let mut fixture = Fixture::new("button", around, "display:flex", &[ITEM, SMALL]);
         fixture.page.layout();
         assert_eq!(fixture.size(fixture.holder), [160., 30.], "{around}");
@@ -170,6 +174,12 @@ fn the_size_of_a_button_is_that_of_its_formatter() {
             (
                 "width:150px",
                 "display:flex;flex-wrap:wrap",
+                &[half, half],
+                [150., 20.],
+            ),
+            (
+                "width:150px",
+                "display:flex;flex-wrap:wrap;float:left",
                 &[half, half],
                 [150., 20.],
             ),

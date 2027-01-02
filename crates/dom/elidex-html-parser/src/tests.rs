@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::test_helpers::{child_text, find_tag, parse_html_fragment};
-use elidex_ecs::{Attributes, CommentData, DocTypeData, EcsDom, Entity, TagType, TextContent};
+use elidex_ecs::{Attributes, CommentData, DocTypeData, EcsDom, Entity, TextContent};
 use elidex_html_parser_strict::parse_fragment_strict;
 use std::collections::BTreeMap;
 
@@ -34,7 +34,7 @@ type NodeSig = (
 fn node_sig(dom: &EcsDom, e: Entity) -> NodeSig {
     let w = dom.world();
     (
-        w.get::<&TagType>(e).ok().map(|t| t.0.clone()),
+        dom.classify_known_element(e, |_, local| local.to_owned()),
         w.get::<&TextContent>(e).ok().map(|t| t.0.units().collect()),
         w.get::<&CommentData>(e).ok().map(|c| c.0.units().collect()),
         w.get::<&DocTypeData>(e).ok().map(|d| (*d).clone()),
@@ -72,7 +72,7 @@ pub(super) fn assert_subtree_eq(a: &EcsDom, an: Entity, b: &EcsDom, bn: Entity, 
 fn progressive_charset_utf8_bytes() {
     // No DOCTYPE ⇒ strict rejects ⇒ Tier-2 tolerant fallback.
     let html = b"<html><body><p>Hello</p></body></html>";
-    let result = parse_progressive(html, None);
+    let result = parse_progressive(crate::ParseDocumentOptions::PAGE, html, None);
     assert_eq!(result.encoding, Some("UTF-8"));
     assert_eq!(result.tier, ParseTier::Recovered);
     let p = find_tag(&result.dom, result.document, "p").expect("p");
@@ -86,7 +86,7 @@ fn progressive_charset_shift_jis() {
     bytes.extend_from_slice(b"<html><body><p>");
     bytes.extend_from_slice(&[0x93, 0xFA, 0x96, 0x7B, 0x8C, 0xEA]);
     bytes.extend_from_slice(b"</p></body></html>");
-    let result = parse_progressive(&bytes, Some("Shift_JIS"));
+    let result = parse_progressive(crate::ParseDocumentOptions::PAGE, &bytes, Some("Shift_JIS"));
     assert_eq!(result.encoding, Some("Shift_JIS"));
     let p = find_tag(&result.dom, result.document, "p").expect("p");
     assert_eq!(child_text(&result.dom, p), "日本語");
@@ -95,7 +95,7 @@ fn progressive_charset_shift_jis() {
 #[test]
 fn progressive_charset_with_hint() {
     let html = b"<html><body>OK</body></html>";
-    let result = parse_progressive(html, Some("UTF-8"));
+    let result = parse_progressive(crate::ParseDocumentOptions::PAGE, html, Some("UTF-8"));
     assert_eq!(result.encoding, Some("UTF-8"));
     let body = find_tag(&result.dom, result.document, "body").expect("body");
     assert_eq!(child_text(&result.dom, body), "OK");
@@ -106,7 +106,7 @@ fn progressive_clean_tier_for_conforming_html5() {
     // Conforming HTML5 (leading DOCTYPE, explicit head/body) takes the
     // strict Tier-1 fast path.
     let html = b"<!DOCTYPE html><html><head></head><body><p>Hi</p></body></html>";
-    let result = parse_progressive(html, None);
+    let result = parse_progressive(crate::ParseDocumentOptions::PAGE, html, None);
     assert_eq!(result.tier, ParseTier::Clean);
     assert_eq!(result.encoding, Some("UTF-8"));
     assert!(result.errors.is_empty());
@@ -117,7 +117,7 @@ fn progressive_clean_tier_for_conforming_html5() {
 #[test]
 fn progressive_broken_html_falls_back_to_recovered() {
     let html = b"<div><span></div>";
-    let result = parse_progressive(html, None);
+    let result = parse_progressive(crate::ParseDocumentOptions::PAGE, html, None);
     assert_eq!(result.tier, ParseTier::Recovered);
     // html5ever recovered and still built a tree.
     assert!(!result.errors.is_empty());
@@ -129,9 +129,9 @@ fn progressive_fallback_matches_direct_tolerant() {
     // On the fallback path, parse_progressive must equal a direct
     // parse_html over the same decoded text (errors + tree).
     let bytes = b"<div><span></div>";
-    let prog = parse_progressive(bytes, None);
+    let prog = parse_progressive(crate::ParseDocumentOptions::PAGE, bytes, None);
     let decoded = detect_and_decode(bytes, None);
-    let direct = parse_html(&decoded.text);
+    let direct = parse_html(crate::ParseDocumentOptions::PAGE, &decoded.text);
     assert_eq!(prog.tier, ParseTier::Recovered);
     assert_eq!(prog.errors, direct.errors);
     assert_subtree_eq(
@@ -150,7 +150,7 @@ fn progressive_str_clean_tier_for_conforming_html5() {
     // Conforming HTML5 takes the strict Tier-1 path; encoding stays None
     // on the bare-&str entry (no charset step runs).
     let html = "<!DOCTYPE html><html><head></head><body><p>Hi</p></body></html>";
-    let result = parse_progressive_str(html);
+    let result = parse_progressive_str(crate::ParseDocumentOptions::PAGE, html);
     assert_eq!(result.tier, ParseTier::Clean);
     assert_eq!(result.encoding, None);
     assert!(result.errors.is_empty());
@@ -160,7 +160,7 @@ fn progressive_str_clean_tier_for_conforming_html5() {
 
 #[test]
 fn progressive_str_broken_html_falls_back_to_recovered() {
-    let result = parse_progressive_str("<div><span></div>");
+    let result = parse_progressive_str(crate::ParseDocumentOptions::PAGE, "<div><span></div>");
     assert_eq!(result.tier, ParseTier::Recovered);
     assert!(!result.errors.is_empty());
     assert!(find_tag(&result.dom, result.document, "html").is_some());
@@ -176,9 +176,9 @@ fn parse_progressive_wraps_str_core_and_stamps_encoding() {
     // strict-vs-tolerant tree equivalence itself is pinned by the separate
     // `strict_and_tolerant_agree_*` differential tests, not here.
     let bytes = b"<!DOCTYPE html><html><head></head><body><p>x</p></body></html>";
-    let prog = parse_progressive(bytes, None);
+    let prog = parse_progressive(crate::ParseDocumentOptions::PAGE, bytes, None);
     let decoded = detect_and_decode(bytes, None);
-    let core = parse_progressive_str(&decoded.text);
+    let core = parse_progressive_str(crate::ParseDocumentOptions::PAGE, &decoded.text);
     assert_eq!(prog.tier, core.tier);
     assert_eq!(prog.errors, core.errors);
     assert_eq!(prog.encoding, Some("UTF-8"));
@@ -191,11 +191,19 @@ fn parse_progressive_wraps_str_core_and_stamps_encoding() {
 #[test]
 fn tier_is_clean_from_strict_and_recovered_from_tolerant() {
     let valid = "<!DOCTYPE html><html><head></head><body><p>x</p></body></html>";
-    assert_eq!(parse_strict(valid).expect("valid").tier, ParseTier::Clean);
+    assert_eq!(
+        parse_strict(crate::ParseDocumentOptions::PAGE, valid)
+            .expect("valid")
+            .tier,
+        ParseTier::Clean
+    );
     // parse_html (the tolerant backend) always reports Recovered, even on
     // already-valid markup — the label names the producing tier, not
     // whether recovery rules fired.
-    assert_eq!(parse_html(valid).tier, ParseTier::Recovered);
+    assert_eq!(
+        parse_html(crate::ParseDocumentOptions::PAGE, valid).tier,
+        ParseTier::Recovered
+    );
 }
 
 // --- differential correctness: strict tree ≅ tolerant tree on valid HTML5 ---
@@ -230,10 +238,10 @@ fn strict_and_tolerant_agree_on_conforming_html5() {
         "<!DOCTYPE html>\n<html>\n<head>\n<title>T</title>\n</head>\n<body><p>x</p></body>\n</html>",
     ];
     for (i, &html) in cases.iter().enumerate() {
-        let strict =
-            parse_strict(html).unwrap_or_else(|e| panic!("case {i} should be valid HTML5: {e}"));
+        let strict = parse_strict(crate::ParseDocumentOptions::PAGE, html)
+            .unwrap_or_else(|e| panic!("case {i} should be valid HTML5: {e}"));
         assert_eq!(strict.tier, ParseTier::Clean, "case {i}");
-        let tolerant = parse_html(html);
+        let tolerant = parse_html(crate::ParseDocumentOptions::PAGE, html);
         assert_subtree_eq(
             &strict.dom,
             strict.document,
@@ -255,8 +263,8 @@ fn tolerant_preserves_inter_element_whitespace_matching_strict() {
     // innerHTML(tolerant) DOM consistency the unify program targets.
     let html =
         "<!DOCTYPE html><html><head></head><body>\n  <p>Hi</p>\n  <p>Bye</p>\n</body></html>";
-    let strict = parse_strict(html).expect("valid HTML5");
-    let tolerant = parse_html(html);
+    let strict = parse_strict(crate::ParseDocumentOptions::PAGE, html).expect("valid HTML5");
+    let tolerant = parse_html(crate::ParseDocumentOptions::PAGE, html);
     let sbody = find_tag(&strict.dom, strict.document, "body").expect("strict body");
     let tbody = find_tag(&tolerant.dom, tolerant.document, "body").expect("tolerant body");
     let s_kids = strict.dom.children_iter(sbody).count();
@@ -282,7 +290,7 @@ fn tolerant_preserves_inter_element_whitespace_matching_strict() {
 
 #[test]
 fn parse_html_encoding_is_none() {
-    let result = parse_html("<p>Hello</p>");
+    let result = parse_html(crate::ParseDocumentOptions::PAGE, "<p>Hello</p>");
     assert!(result.encoding.is_none());
 }
 
@@ -384,14 +392,14 @@ fn fragment_top_level_declarative_shadow_is_plain_template() {
     assert!(dom.children(context).is_empty());
     assert_eq!(added.len(), 1, "one plain template is returned");
     let template = added[0];
-    assert!(dom.has_tag(template, "template"));
+    assert!(dom.matches_element_name(template, elidex_ecs::ElementNameQuery::Html("template")));
     let tpl_content = dom
         .template_contents_fragment(template)
         .expect("a plain template has a content fragment");
     assert!(
         dom.children(tpl_content)
             .iter()
-            .any(|c| dom.world().get::<&TagType>(*c).is_ok_and(|t| t.0 == "p")),
+            .any(|c| dom.matches_element_name(*c, elidex_ecs::ElementNameQuery::Html("p"))),
         "the template content holds the parsed <p>"
     );
 }
@@ -413,16 +421,15 @@ fn fragment_nested_declarative_shadow_attaches_to_inner_host() {
     );
     let outer_div = *added
         .iter()
-        .find(|&&e| dom.world().get::<&TagType>(e).is_ok_and(|t| t.0 == "div"))
+        .find(|&&e| dom.matches_element_name(e, elidex_ecs::ElementNameQuery::Html("div")))
         .expect("the outer <div> is returned");
     let sr = dom
         .get_shadow_root(outer_div)
         .expect("shadow root must attach to the inner div host");
-    let p_present = dom.children(sr).iter().any(|c| {
-        dom.world()
-            .get::<&elidex_ecs::TagType>(*c)
-            .is_ok_and(|t| t.0 == "p")
-    });
+    let p_present = dom
+        .children(sr)
+        .iter()
+        .any(|c| dom.matches_element_name(*c, elidex_ecs::ElementNameQuery::Html("p")));
     assert!(p_present, "the inner div's shadow tree holds the <p>");
 }
 
@@ -520,8 +527,14 @@ fn template_content_custom_element_derived_strict_and_tolerant() {
     // later breaks clone/upgrade for those nodes).
     let html = "<!DOCTYPE html><template><my-widget></my-widget></template>";
     for (tier, result) in [
-        ("tolerant", parse_html(html)),
-        ("strict", parse_strict(html).expect("strict parse")),
+        (
+            "tolerant",
+            parse_html(crate::ParseDocumentOptions::PAGE, html),
+        ),
+        (
+            "strict",
+            parse_strict(crate::ParseDocumentOptions::PAGE, html).expect("strict parse"),
+        ),
     ] {
         let dom = &result.dom;
         let template = find_tag(dom, result.document, "template").expect("template");
@@ -531,11 +544,7 @@ fn template_content_custom_element_derived_strict_and_tolerant() {
         let widget = dom
             .children(fragment)
             .into_iter()
-            .find(|&e| {
-                dom.world()
-                    .get::<&TagType>(e)
-                    .is_ok_and(|t| t.0 == "my-widget")
-            })
+            .find(|&e| dom.matches_element_name(e, elidex_ecs::ElementNameQuery::Html("my-widget")))
             .unwrap_or_else(|| panic!("{tier}: <my-widget> present in template content"));
         assert!(
             dom.world()
@@ -554,7 +563,10 @@ fn template_content_descendant_owner_document() {
     // `content.ownerDocument` — not null. Since C1 both are the document's
     // inert template document (HTML §4.12.3 *appropriate template contents
     // owner document*), not the document.
-    let mut result = parse_html("<template><p>x</p></template>");
+    let mut result = parse_html(
+        crate::ParseDocumentOptions::PAGE,
+        "<template><p>x</p></template>",
+    );
     let inert = result
         .dom
         .appropriate_template_contents_owner_document(result.document);
@@ -567,7 +579,7 @@ fn template_content_descendant_owner_document() {
     let p = dom
         .children(fragment)
         .into_iter()
-        .find(|&e| dom.world().get::<&TagType>(e).is_ok_and(|t| t.0 == "p"))
+        .find(|&e| dom.matches_element_name(e, elidex_ecs::ElementNameQuery::Html("p")))
         .expect("<p> present in template content");
     assert_eq!(
         dom.owner_document(p),
@@ -603,15 +615,11 @@ fn fragment_parsed_template_content_owner_is_context_documents_inert_template_do
         "<template><p>x</p></template>",
         context,
         &mut dom,
-        ParseFragmentOptions::default(),
+        ParseFragmentOptions::new(false),
     );
     let template = *added
         .iter()
-        .find(|&&e| {
-            dom.world()
-                .get::<&TagType>(e)
-                .is_ok_and(|t| t.0 == "template")
-        })
+        .find(|&&e| dom.matches_element_name(e, elidex_ecs::ElementNameQuery::Html("template")))
         .expect("the <template> is returned");
     let fragment = dom
         .template_contents_fragment(template)
@@ -625,7 +633,7 @@ fn fragment_parsed_template_content_owner_is_context_documents_inert_template_do
     let p = dom
         .children(fragment)
         .into_iter()
-        .find(|&e| dom.world().get::<&TagType>(e).is_ok_and(|t| t.0 == "p"))
+        .find(|&e| dom.matches_element_name(e, elidex_ecs::ElementNameQuery::Html("p")))
         .expect("<p> in content");
     assert_eq!(
         dom.owner_document(p),
@@ -645,14 +653,14 @@ fn fragment_template_content_documentless_context_is_unstamped_in_both_backends(
         let context = dom.create_element_ownerless_fixture("div", Attributes::default());
         let html = "<template><p>x</p></template>";
         let roots = if strict {
-            parse_fragment_strict(html, context, &mut dom, ParseFragmentOptions::default())
+            parse_fragment_strict(html, context, &mut dom, ParseFragmentOptions::new(false))
                 .expect("strict parses")
         } else {
-            parse_html_fragment(html, context, &mut dom, ParseFragmentOptions::default())
+            parse_html_fragment(html, context, &mut dom, ParseFragmentOptions::new(false))
         };
         let template = *roots
             .iter()
-            .find(|&&e| dom.has_tag(e, "template"))
+            .find(|&&e| dom.matches_element_name(e, elidex_ecs::ElementNameQuery::Html("template")))
             .expect("the <template> is returned");
         let fragment = dom
             .template_contents_fragment(template)
@@ -685,15 +693,11 @@ fn fragment_returned_custom_element_carries_ce_state() {
         "<my-widget></my-widget>",
         context,
         &mut dom,
-        ParseFragmentOptions::default(),
+        ParseFragmentOptions::new(false),
     );
     let widget = *added
         .iter()
-        .find(|&&e| {
-            dom.world()
-                .get::<&TagType>(e)
-                .is_ok_and(|t| t.0 == "my-widget")
-        })
+        .find(|&&e| dom.matches_element_name(e, elidex_ecs::ElementNameQuery::Html("my-widget")))
         .expect("the <my-widget> custom element is returned");
     assert!(
         dom.world()
@@ -715,7 +719,7 @@ fn fragment_declarative_shadow_content_gets_derived_components() {
     // so the shadow lives on the inner `<div>`. `InlineStyle` is no longer
     // parser-derived — it materializes lazily on CSSOM access; the `style`
     // attribute is preserved here.
-    use elidex_ecs::{Attributes, EcsDom, InlineStyle, TagType};
+    use elidex_ecs::{Attributes, EcsDom, InlineStyle};
 
     let mut dom = EcsDom::new();
     let _ = dom.create_document_root();
@@ -728,7 +732,7 @@ fn fragment_declarative_shadow_content_gets_derived_components() {
     );
     let outer_div = *added
         .iter()
-        .find(|&&e| dom.world().get::<&TagType>(e).is_ok_and(|t| t.0 == "div"))
+        .find(|&&e| dom.matches_element_name(e, elidex_ecs::ElementNameQuery::Html("div")))
         .expect("outer <div> returned");
     let sr = dom
         .get_shadow_root(outer_div)
@@ -736,11 +740,7 @@ fn fragment_declarative_shadow_content_gets_derived_components() {
     let my_el = dom
         .children(sr)
         .into_iter()
-        .find(|c| {
-            dom.world()
-                .get::<&TagType>(*c)
-                .is_ok_and(|t| t.0 == "my-el")
-        })
+        .find(|c| dom.matches_element_name(*c, elidex_ecs::ElementNameQuery::Html("my-el")))
         .expect("<my-el> present in shadow tree");
     assert!(
         dom.world()
@@ -771,7 +771,7 @@ fn fragment_progressive_strict_first_then_tolerant_fallback() {
         "<p>ok</p>",
         context,
         &mut dom,
-        ParseFragmentOptions::default(),
+        ParseFragmentOptions::new(false),
     );
     assert_eq!(clean.len(), 1, "strict path returns the <p>");
 
@@ -779,7 +779,7 @@ fn fragment_progressive_strict_first_then_tolerant_fallback() {
         "<div><span></div>",
         context,
         &mut dom,
-        ParseFragmentOptions::default(),
+        ParseFragmentOptions::new(false),
     );
     assert!(
         !recovered.is_empty(),
@@ -808,7 +808,7 @@ fn fragment_progressive_returns_detached_nodes_owned_by_context_document() {
         "<p>x</p><span>y</span>",
         context,
         &mut dom,
-        ParseFragmentOptions::default(),
+        ParseFragmentOptions::new(false),
     );
     assert_eq!(nodes.len(), 2);
     for &n in &nodes {
@@ -842,12 +842,12 @@ fn fragment_tolerant_derives_foreign_context_namespace() {
         "<rect></rect>",
         context,
         &mut dom,
-        ParseFragmentOptions::default(),
+        ParseFragmentOptions::new(false),
     );
     let rect = nodes
         .iter()
         .copied()
-        .find(|&e| dom.world().get::<&TagType>(e).is_ok_and(|t| t.0 == "rect"));
+        .find(|&e| dom.matches_element_name(e, elidex_ecs::ElementNameQuery::Svg("rect")));
     assert!(rect.is_some(), "svg-context fragment produces a <rect>");
     assert_eq!(
         dom.namespace_of(rect.unwrap()),
@@ -862,6 +862,7 @@ fn parse_strict_public_entry_derives_components() {
     // derive components on its own (no caller-side derive), so a direct
     // strict parse of a custom element carries CustomElementState.
     let result = parse_strict(
+        crate::ParseDocumentOptions::PAGE,
         "<!DOCTYPE html><html><head></head><body><my-widget></my-widget></body></html>",
     )
     .expect("conforming HTML5");
@@ -883,7 +884,10 @@ fn tolerant_foreign_content_not_marked_custom() {
     // <my-foo> parsed via `parse_html` must NOT receive CustomElementState
     // (custom element names are HTML-namespace-scoped, HTML §4.13.3).
     use elidex_ecs::Namespace;
-    let result = parse_html("<svg><my-foo></my-foo></svg>");
+    let result = parse_html(
+        crate::ParseDocumentOptions::PAGE,
+        "<svg><my-foo></my-foo></svg>",
+    );
     let my_foo = find_tag(&result.dom, result.document, "my-foo").expect("my-foo in svg");
     assert_eq!(
         result.dom.namespace_of(my_foo),
@@ -928,7 +932,7 @@ fn tolerant_parser_insertion_updates_declared_summary_slots() {
         &container,
         host,
         &mut dom,
-        ParseFragmentOptions::default(),
+        ParseFragmentOptions::new(false),
         Transport::Scalar,
         &mut Converted::default(),
     );
@@ -950,10 +954,20 @@ fn parser_tiers_preserve_text_and_comment_units() {
     let body = "<html><head></head><body><p>A😀<!--B😀--></p></body></html>";
     let valid = format!("<!DOCTYPE html>{body}");
     for (result, tier) in [
-        (parse_progressive_str(&valid), ParseTier::Clean),
-        (parse_progressive_str(body), ParseTier::Recovered),
         (
-            parse_progressive(valid.as_bytes(), Some("UTF-8")),
+            parse_progressive_str(crate::ParseDocumentOptions::PAGE, &valid),
+            ParseTier::Clean,
+        ),
+        (
+            parse_progressive_str(crate::ParseDocumentOptions::PAGE, body),
+            ParseTier::Recovered,
+        ),
+        (
+            parse_progressive(
+                crate::ParseDocumentOptions::PAGE,
+                valid.as_bytes(),
+                Some("UTF-8"),
+            ),
             ParseTier::Clean,
         ),
     ] {
@@ -967,5 +981,30 @@ fn parser_tiers_preserve_text_and_comment_units() {
             .query::<&CommentData>()
             .iter()
             .any(|c| c.0.units().eq("B😀".encode_utf16())));
+    }
+}
+
+#[test]
+fn both_backends_keep_svg_homonyms_foreign() {
+    use elidex_ecs::{ElementNameQuery, Namespace};
+    let source = "<!DOCTYPE html><html><head></head><body><svg><input/><form/><a/><fieldset/><details/><template><g/></template></svg></body></html>";
+    for result in [
+        parse_strict(crate::ParseDocumentOptions::PAGE, source).unwrap(),
+        parse_html(crate::ParseDocumentOptions::PAGE, source),
+    ] {
+        let dom = &result.dom;
+        let svg = find_tag(dom, result.document, "svg").unwrap();
+        for tag in ["input", "form", "a", "fieldset", "details", "template"] {
+            let node = find_tag(dom, svg, tag).unwrap();
+            assert_eq!(dom.namespace_of(node).uri(), Namespace::Svg.uri());
+            assert!(!dom.matches_element_name(node, ElementNameQuery::Html(tag)));
+            assert!(dom.matches_element_name(node, ElementNameQuery::Svg(tag)));
+        }
+        let template = find_tag(dom, svg, "template").unwrap();
+        assert!(!dom.is_template_element(template));
+        assert_eq!(
+            dom.get_parent(find_tag(dom, svg, "g").unwrap()),
+            Some(template)
+        );
     }
 }
