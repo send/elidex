@@ -210,9 +210,8 @@ impl VmInner {
 
 /// Allocate the event lazily
 /// — only when a node on the propagation path actually has a listener /
-/// handler (a fire at an unobserved target allocates nothing) — brackets it
-/// in `dispatched_events` (the §2.9 dispatch flag + GC root) for the walk,
-/// and routes through the shared [`dispatch_vm_event`].
+/// handler (a fire at an unobserved target allocates nothing) — and routes
+/// it through the shared [`dispatch_vm_event`].
 fn fire_idb_event_with_data(
     ctx: &mut NativeContext<'_>,
     target: ObjectId,
@@ -239,22 +238,9 @@ fn fire_idb_event_with_data(
         composed: false,
     };
     let event_id = ctx.vm.ua_event(event_type, init, interface, data);
-
-    // §2.9 step 1 dispatch flag + GC root for the walk window.
-    ctx.vm.dispatched_events.insert(event_id);
-    let outcome = dispatch_vm_event(ctx, event_id, target);
-    ctx.vm.dispatched_events.remove(&event_id);
-
-    match outcome {
-        Ok(o) => FireResult {
-            threw: o.threw,
-            canceled: !o.not_prevented,
-        },
-        // A listener exception sets o.threw (#11-html-report-an-exception). Treat a VM
-        // dispatch failure as a throw too, so the transaction aborts.
-        Err(_) => FireResult {
-            threw: true,
-            canceled: false,
-        },
+    let fired = dispatch_vm_event(ctx, event_id, target);
+    FireResult {
+        threw: fired.threw,
+        canceled: fired.outcome.is_canceled(),
     }
 }

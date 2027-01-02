@@ -8,7 +8,7 @@ use std::time::Instant;
 use elidex_css::media::{ColorScheme, ReducedMotion};
 use elidex_ecs::{EcsDom, Entity};
 
-use crate::event_dispatch::DispatchEvent;
+use crate::event_dispatch::{DispatchEvent, FinalTargets};
 use crate::event_listener::ListenerId;
 use crate::host_effects::{IdbVersionChangeRequest, StorageChange};
 use crate::mutation::MutationRecord;
@@ -64,16 +64,18 @@ pub trait ScriptEngine {
     /// `EvalResult::error` is for a caller that needs the outcome.
     fn eval(&mut self, source: &str, ctx: &mut ScriptContext<'_>) -> EvalResult;
 
-    /// Scope a single, lazily materialized Event across all listeners.
-    fn with_event_dispatch(
-        &mut self,
-        _targets: crate::event_dispatch::FinalTargets,
-        invoke: impl FnOnce(&mut Self),
-    ) where
+    /// Bracket one dispatch. The engine keeps the event object that it makes at the
+    /// first listener with a callable until `invoke` has returned or panicked.
+    fn with_event_dispatch<R>(&mut self, invoke: impl FnOnce(&mut Self) -> R) -> R
+    where
         Self: Sized,
     {
-        invoke(self);
+        invoke(self)
     }
+
+    /// DOM §2.9 steps 7–11 on the event object of the innermost
+    /// [`Self::with_event_dispatch`], if it was made. `None`: the path was empty.
+    fn finish_event_dispatch(&mut self, _targets: Option<FinalTargets>) {}
 
     /// DOM §2.9 inner invoke 2.14. Clear the passive flag of the engine's event
     /// and copy its flags to `event`. The dispatch loop calls this after each

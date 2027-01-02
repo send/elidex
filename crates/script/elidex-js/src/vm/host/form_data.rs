@@ -278,7 +278,7 @@ impl elidex_form::FormEventSink for NativeContext<'_> {
     ) -> Result<Self::EntryList, VmError> {
         let id = alloc_form_data(self, entries);
         // The event holds the object during the walk.
-        super::event_target_dispatch::dispatch_formdata_event(self, form, id)?;
+        let _ = super::event_target_dispatch::dispatch_formdata_event(self, form, id);
         // No collection runs inside a native call, so the files of the copy live until
         // the caller stores it.
         let list = self.vm.form_data_states.get(&id);
@@ -287,10 +287,10 @@ impl elidex_form::FormEventSink for NativeContext<'_> {
 
     fn fire_reset(&mut self, form: elidex_ecs::Entity) -> Result<bool, VmError> {
         let reset = self.vm.well_known.reset_event;
-        let canceled = super::event_target_dispatch::dispatch_simple_event(
+        let outcome = super::event_target_dispatch::dispatch_simple_event(
             self, form, reset, /*bubbles=*/ true, /*cancelable=*/ true,
-        )?;
-        Ok(!canceled)
+        );
+        Ok(outcome.is_not_canceled())
     }
 }
 

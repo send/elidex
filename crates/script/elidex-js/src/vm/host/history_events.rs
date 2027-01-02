@@ -121,7 +121,7 @@ impl VmInner {
         // `&mut self` fire borrow does not overlap the field reads.
         let type_sid = self.well_known.popstate_event_type;
         let interface = EventInterface::PopState;
-        self.fire_global_event(
+        let _ = self.fire_global_event(
             window_entity,
             type_sid,
             HISTORY_EVENT_INIT,
@@ -157,7 +157,7 @@ pub(super) fn dispatch_hashchange_task(
             old_url: old_url_sid,
             new_url: new_url_sid,
         });
-    vm.fire_global_event(
+    let _ = vm.fire_global_event(
         window_entity,
         type_sid,
         HISTORY_EVENT_INIT,

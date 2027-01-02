@@ -548,7 +548,7 @@ pub(super) fn report_rejected_promises(vm: &mut VmInner, promises: &[ObjectId]) 
         // Try host-side dispatch first; only fall back to stderr if
         // no listener prevented the default.
         #[cfg(feature = "engine")]
-        let suppressed = vm.fire_rejection_event(id, true);
+        let suppressed = vm.fire_rejection_event(id, true).is_canceled();
         #[cfg(not(feature = "engine"))]
         let suppressed = false;
         if !suppressed {

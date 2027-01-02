@@ -559,7 +559,7 @@ fn native_abort_signal_throw_if_aborted(
 /// would be swept and its `ObjectId` recycled, and its abort steps would
 /// run against the new occupant.  The listener callbacks themselves live in
 /// `HostData::listener_store` (traced from the planned signals) and the
-/// event object is rooted via `dispatched_events` for the dispatch window.
+/// event object is rooted on the value stack for the dispatch window.
 ///
 /// # Errors
 ///

@@ -160,11 +160,10 @@ impl DispatchTarget {
 
     /// Remove a listener entry from this target's home (the §2.9 inner invoke step 2.5
     /// `once` remove-before-call write, home-dispatched so the shared inner
-    /// invoke carries no `match target kind`).
-    pub(crate) fn remove_listener_entry(self, ctx: &mut NativeContext<'_>, id: ListenerId) {
-        self.with_listeners_mut(ctx, |listeners| {
-            listeners.remove(id);
-        });
+    /// invoke carries no `match target kind`). Returns whether it was there.
+    pub(crate) fn remove_listener_entry(self, ctx: &mut NativeContext<'_>, id: ListenerId) -> bool {
+        self.with_listeners_mut(ctx, |listeners| listeners.remove(id))
+            .unwrap_or(false)
     }
 
     /// Bring an event-handler IDL attribute backing up to date before its
