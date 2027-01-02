@@ -11,7 +11,7 @@
 use elidex_ecs::{EcsDom, NodeKind};
 use elidex_script_session::SessionCore;
 
-use super::super::test_helpers::bind_vm;
+use super::super::test_helpers::{bind_vm, take_navigation, take_requests};
 use super::super::value::{JsValue, ObjectKind};
 use super::super::Vm;
 
@@ -542,12 +542,7 @@ fn assigning_location_forwards_to_href() {
                 vm,
                 &format!("(() => {{ const before = location; {assignment}; return location === before; }})()"),
             );
-            let nav = vm
-                .inner
-                .navigation
-                .pending_navigation
-                .take()
-                .expect("a navigation was enqueued");
+            let nav = take_navigation(vm).expect("a navigation was enqueued");
             assert_eq!(nav.url, expected, "{assignment}");
         }
     });
@@ -565,7 +560,7 @@ fn location_setter_checks_its_receiver() {
              try { set.call(other, 'https://other.example/'); false }
              catch (e) { e instanceof TypeError && other.location.href === undefined }",
         );
-        assert!(vm.inner.navigation.pending_navigation.is_none());
+        assert!(take_requests(vm).is_empty());
     });
 }
 

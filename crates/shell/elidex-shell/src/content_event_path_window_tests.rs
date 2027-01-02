@@ -147,9 +147,8 @@ fn focus_transition(kind: &str, from: &str, to: &str, mutation: &str) -> String 
             .unwrap()
     };
     let mut event = DispatchEvent::new_composed(kind, get(from));
-    event.payload = elidex_plugin::EventPayload::Focus(elidex_plugin::FocusEventInit {
-        related_target: Some(get(to).to_bits().get()),
-    });
+    event.payload = elidex_plugin::EventPayload::Focus;
+    event.related_target = Some(get(to));
     p.dispatch_event(&mut event);
     probe_body_attr(&p, "data-log").unwrap()
 }

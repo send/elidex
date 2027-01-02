@@ -57,7 +57,7 @@ fn text_children(dom: &EcsDom, node: Entity) -> Vec<Entity> {
 }
 
 fn html(dom: &EcsDom, node: Entity, tag: &str) -> bool {
-    dom.has_tag(node, tag) && dom.is_html_namespace(node)
+    dom.matches_element_name(node, elidex_ecs::ElementNameQuery::Html(tag))
 }
 
 // After table fixup, residual text outside cells and captions has no CSS text box.

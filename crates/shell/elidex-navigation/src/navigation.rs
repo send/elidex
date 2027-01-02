@@ -605,7 +605,7 @@ pub fn history_handling(
 }
 
 /// [`history_handling`] of a request that a script made with `location` or
-/// `window.open`, for the drain that runs it. `target` is its URL, and `now` the URL that
+/// `window.open`, or of a form, when it runs. `target` is its URL, and `now` the URL that
 /// the document has at the drain.
 ///
 /// The request keeps the URL of its moment, which step 14 compares with. A fragment

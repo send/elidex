@@ -9,8 +9,8 @@
 //!
 //! # Not covered
 //!
-//! - `#11-file-filelist-serializable`: File and `FileList` are serializable (File
-//!   API §4, §5) and are refused (defect).
+//! - `#11-file-filelist-serializable`: `FileList` is serializable (File API §5) and
+//!   is refused (defect).
 //! - `#11-messageport-transfer`: `MessagePort` is not transferred. The VM
 //!   transfers nothing (VM-defined), so every nonempty list is refused, where HTML
 //!   §2.7.8 step 2 admits one.
@@ -33,6 +33,7 @@ use std::cell::Cell;
 use elidex_serialized_value::{BigInt, BuildError, Invalid, SerializedValue, StringHandle};
 use num_bigint::Sign;
 
+use super::super::pools::PoolFull;
 use super::super::value::{BigIntId, JsValue, ObjectId, StringId, VmError};
 use super::super::VmInner;
 
@@ -98,28 +99,18 @@ fn into_table(vm: &VmInner, record: Record) -> Result<SerializedValue, Invalid> 
     )
 }
 
-/// The string pool has no room for a string of the record.
-#[derive(Debug)]
-struct PoolFull;
-
 /// The handle form of `record`, its strings and BigInts entered in the pools.
 fn into_handles(vm: &mut VmInner, record: SerializedValue) -> Result<Record, PoolFull> {
-    let empty = vm.well_known.empty;
     let VmInner {
         strings, bigints, ..
     } = vm;
     record.into_handles(
         |units| {
-            let id = strings.intern_utf16(units);
             #[cfg(test)]
             if REPORT_POOL_FULL.replace(false) {
                 return Err(PoolFull);
             }
-            // A full pool answers with the empty string's handle.
-            if id == empty && !units.is_empty() {
-                return Err(PoolFull);
-            }
-            Ok(id)
+            strings.try_intern_utf16(units)
         },
         |n| {
             let sign = if n.is_negative() {

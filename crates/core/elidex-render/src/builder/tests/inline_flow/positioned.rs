@@ -2,7 +2,7 @@
 //! inline backgrounds are enabled. Compare the text commands independently.
 use super::*;
 use elidex_ecs::{EcsDom, Entity, Placement, PseudoElementMarker, TextContent};
-use elidex_layout_block::{inline::layout_inline_context, LayoutEnv, NoProbe, BLOCK_ONLY};
+use elidex_layout_block::{inline::layout_inline_context, LayoutEnv, NoProbe, Probe, BLOCK_ONLY};
 use elidex_plugin::{ComputedStyle, CssColor, Display, LayoutBox, Point, Position};
 
 #[derive(Clone, Copy, Debug)]
@@ -179,7 +179,7 @@ fn layout_env(fonts: &elidex_text::FontDatabase) -> LayoutEnv<'_> {
         scroll_limits: elidex_layout_block::ScrollLimits::default(),
         viewport: None,
         layout_generation: 0,
-        is_probe: false,
+        probe: Probe::No,
         no_probe: NoProbe::Off,
         in_cell_question: false,
         measures_cell: false,

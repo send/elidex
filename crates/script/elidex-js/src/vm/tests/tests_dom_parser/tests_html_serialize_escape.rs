@@ -105,15 +105,61 @@ fn xc2_html_fragment_attr_tab_raw() {
 }
 
 #[test]
-fn v1_page_noscript_escaped() {
-    // #11-scripting-disabled-predicate-no-document (1): page text will become literal.
+fn noscript_serialization_uses_each_parents_document() {
     check(
         r"
-        var d=document.createElement('div');
-        d.innerHTML='<noscript><p id=x></p></noscript>';
-        d.innerHTML==='<noscript>&lt;p id=x&gt;&lt;/p&gt;</noscript>';
+        var host=document.createElement('div');
+        host.innerHTML='<noscript></noscript><template><noscript></noscript></template>';
+        var page=host.firstChild;
+        var inert=host.lastChild.content.firstChild;
+        var parsed=new DOMParser().parseFromString('<body><noscript></noscript>', 'text/html').querySelector('noscript');
+        page.textContent=inert.textContent=parsed.textContent='<b>&';
+        var raw='<noscript><b>&</noscript>';
+        var escaped='<noscript>&lt;b&gt;&amp;</noscript>';
+        page.innerHTML==='<b>&' && page.outerHTML===raw &&
+        inert.innerHTML==='&lt;b&gt;&amp;' && inert.outerHTML===escaped &&
+        parsed.innerHTML==='&lt;b&gt;&amp;' && parsed.outerHTML===escaped &&
+        host.innerHTML===raw+'<template>'+escaped+'</template>' &&
+        host.getHTML()===host.innerHTML &&
+        new XMLSerializer().serializeToString(page)===escaped;
     ",
     );
+}
+
+#[test]
+fn noscript_fragment_context_selects_tokenizer() {
+    for (sandboxed, target, expected_type) in [
+        (false, "document.createElement('noscript')", 3),
+        (false, "new DOMParser().parseFromString('<body><noscript></noscript>', 'text/html').querySelector('noscript')", 1),
+        (true, "document.createElement('noscript')", 1),
+    ] {
+        let (mut vm, _session, _dom) = bound_vm();
+        if sandboxed {
+            // Exercise the DOM bindings directly with the frame settings.
+            vm.host_data().unwrap().set_sandbox_flags(
+                elidex_plugin::parse_sandboxing_directive("allow-same-origin"),
+            );
+        }
+        vm.eval(&format!("globalThis.ns = {target};")).unwrap();
+        for op in [
+            "ns.innerHTML='<b>x</b>';",
+            "ns.innerHTML=ns.innerHTML;",
+            "ns.textContent=''; ns.insertAdjacentHTML('beforeend','<b>x</b>');",
+            "ns.textContent=''; ns.appendChild(document.createElement('i')); ns.firstChild.outerHTML='<b>x</b>';",
+        ] {
+            assert_true(&mut vm, &format!(
+                "{op} ns.firstChild.nodeType==={expected_type} && ns.innerHTML==='<b>x</b>' &&
+                 ({expected_type}===3 ? ns.firstChild.data==='<b>x</b>' : ns.firstChild.tagName==='B')"
+            ));
+        }
+        if sandboxed {
+            assert_true(&mut vm, "ns.textContent='<b>&';
+                ns.innerHTML==='&lt;b&gt;&amp;' &&
+                ns.outerHTML==='<noscript>&lt;b&gt;&amp;</noscript>' &&
+                ns.getHTML()===ns.innerHTML");
+        }
+        vm.unbind();
+    }
 }
 
 #[test]
@@ -197,8 +243,8 @@ fn inner_round_trip(host: &str) {
         d.innerHTML='<noscript><p></p></noscript>';
         var first=d.innerHTML;
         d.innerHTML=first;
-        first==='<noscript>&lt;p&gt;&lt;/p&gt;</noscript>' &&
-        d.innerHTML==='<noscript>&amp;lt;p&amp;gt;&amp;lt;/p&amp;gt;</noscript>';
+        first==='<noscript><p></p></noscript>' &&
+        d.innerHTML==='<noscript><p></p></noscript>';
     "
     ));
 }
@@ -210,32 +256,28 @@ fn outer_round_trip(host: &str) {
         d.innerHTML='<section><noscript><p></p></noscript></section>';
         var first=d.innerHTML;
         d.firstChild.outerHTML=d.firstChild.outerHTML;
-        first==='<section><noscript>&lt;p&gt;&lt;/p&gt;</noscript></section>' &&
-        d.innerHTML==='<section><noscript>&amp;lt;p&amp;gt;&amp;lt;/p&amp;gt;</noscript></section>';
+        first==='<section><noscript><p></p></noscript></section>' &&
+        d.innerHTML==='<section><noscript><p></p></noscript></section>';
     "
     ));
 }
 
 #[test]
 fn v10_inner_html_round_trip_scripting_enabled() {
-    // #11-scripting-disabled-predicate-no-document (1): page serialization.
     inner_round_trip(PAGE);
 }
 
 #[test]
 fn v11_inner_html_round_trip_scripting_disabled() {
-    // #11-scripting-disabled-predicate-no-document (2): parsed document fragment parsing.
     inner_round_trip(PARSED);
 }
 
 #[test]
 fn v12_outer_html_round_trip_scripting_enabled() {
-    // #11-scripting-disabled-predicate-no-document (1): page serialization.
     outer_round_trip(PAGE);
 }
 
 #[test]
 fn v13_outer_html_round_trip_scripting_disabled() {
-    // #11-scripting-disabled-predicate-no-document (2): parsed document fragment parsing.
     outer_round_trip(PARSED);
 }

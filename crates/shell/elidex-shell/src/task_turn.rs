@@ -2,7 +2,7 @@
 //! whether the display list changed.
 use crate::PipelineResult;
 use elidex_ecs::Entity;
-use elidex_form::FormControlState;
+use elidex_form::{AwaitsPlacement, FormControlState};
 use elidex_plugin::{DomString, Size};
 use elidex_script_session::{HostDriver, ScriptContext};
 
@@ -18,6 +18,7 @@ thread_local! {
 pub(super) struct RenderInputs {
     base: Option<url::Url>,
     version: u64,
+    selector_state: u64,
     images: u64,
     viewport: Size,
     focus: Option<Entity>,
@@ -25,15 +26,14 @@ pub(super) struct RenderInputs {
 }
 
 // Live values and selection can change without an attribute write.
-// Query just the control archetypes, never walk the document.
+// Query just the control archetypes, never walk the document. A control of template
+// contents that no insertion placed is not painted.
 struct Control {
     entity: Entity,
     value: DomString,
     checked: bool,
     indeterminate: bool,
     selection: (usize, usize, usize),
-    selected: i32,
-    options: Vec<bool>,
 }
 
 /// Whether one turn of one document needs a paint.
@@ -135,6 +135,7 @@ impl PipelineResult {
             .dom
             .world()
             .query::<(Entity, &FormControlState)>()
+            .without::<&AwaitsPlacement>()
             .iter()
             .map(|(entity, state)| Control {
                 entity,
@@ -146,8 +147,6 @@ impl PipelineResult {
                     state.selection_start(),
                     state.selection_end(),
                 ),
-                selected: state.selected_index,
-                options: state.options.iter().map(|o| o.selected).collect(),
             })
             .collect();
         RenderInputs {
@@ -155,6 +154,7 @@ impl PipelineResult {
                 .then(|| self.api_base_url()),
             images: self.dom.image_paint_revision(self.document),
             version: self.tree_version(),
+            selector_state: self.dom.selector_state_version(self.document),
             viewport: self.viewport,
             focus: elidex_dom_api::focus::current_focus(&self.dom, self.document),
             controls,
@@ -165,6 +165,7 @@ impl PipelineResult {
         self.runtime.has_pending_scroll()
             || self.has_dirty_canvas()
             || self.tree_version() != before.version
+            || self.dom.selector_state_version(self.document) != before.selector_state
             || before
                 .base
                 .as_ref()
@@ -177,7 +178,9 @@ impl PipelineResult {
 
     fn controls_unchanged(&self, before: &[Control]) -> bool {
         let mut saved = before.iter();
-        for (entity, state) in &mut self.dom.world().query::<(Entity, &FormControlState)>() {
+        let world = self.dom.world();
+        let controls = world.query::<(Entity, &FormControlState)>();
+        for (entity, state) in &mut controls.without::<&AwaitsPlacement>() {
             let Some(old) = saved.next() else {
                 return false;
             };
@@ -190,12 +193,6 @@ impl PipelineResult {
                     state.selection_start(),
                     state.selection_end(),
                 ) != old.selection
-                || state.selected_index != old.selected
-                || !state
-                    .options
-                    .iter()
-                    .map(|o| o.selected)
-                    .eq(old.options.iter().copied())
             {
                 return false;
             }

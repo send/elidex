@@ -238,7 +238,9 @@ impl Converted {
 
     /// Record that `handle` became the element `entity`.
     pub(crate) fn converted(&mut self, dom: &EcsDom, handle: &Handle, entity: Entity) {
-        if dom.has_tag(entity, "script") {
+        if dom.matches_element_name(entity, elidex_ecs::ElementNameQuery::Html("script"))
+            || dom.matches_element_name(entity, elidex_ecs::ElementNameQuery::Svg("script"))
+        {
             self.scripts.insert(Rc::as_ptr(handle), entity);
         }
         if let Some(created) = &self.created {

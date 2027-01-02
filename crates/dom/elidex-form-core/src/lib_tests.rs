@@ -399,21 +399,6 @@ fn from_type_str_round_trip() {
 }
 
 #[test]
-fn char_count_tracks_value() {
-    let mut attrs = Attributes::default();
-    attrs.set("value", "hello");
-    let state = FormControlState::from_element("input", &attrs).unwrap();
-    assert_eq!(state.char_count, 5);
-
-    let mut state = FormControlState {
-        value: "あいう".into(),
-        ..FormControlState::default()
-    };
-    state.update_char_count();
-    assert_eq!(state.char_count, 3);
-}
-
-#[test]
 fn update_pattern_rebuilds_cache() {
     let mut attrs = Attributes::default();
     attrs.set("pattern", "[0-9]+");
@@ -433,16 +418,38 @@ fn update_pattern_rebuilds_cache() {
 
 #[test]
 fn is_submittable_kinds() {
-    assert!(FormControlKind::TextInput.is_submittable());
-    assert!(FormControlKind::Hidden.is_submittable());
-    assert!(FormControlKind::Select.is_submittable());
-    // These three exclusions record the current filter. HTML §4.10.2
-    // includes buttons (#11-constraint-validation-candidate-coverage).
-    assert!(!FormControlKind::SubmitButton.is_submittable());
-    assert!(!FormControlKind::ResetButton.is_submittable());
-    assert!(!FormControlKind::Button.is_submittable());
-    assert!(!FormControlKind::Output.is_submittable());
-    assert!(!FormControlKind::Meter.is_submittable());
+    use FormControlKind as Kind;
+    // The kinds of `input`, `button`, `select` and `textarea` (HTML §4.10.2).
+    for kind in [
+        Kind::TextInput,
+        Kind::Password,
+        Kind::Checkbox,
+        Kind::Radio,
+        Kind::SubmitButton,
+        Kind::ResetButton,
+        Kind::Button,
+        Kind::TextArea,
+        Kind::Select,
+        Kind::Email,
+        Kind::Url,
+        Kind::Tel,
+        Kind::Search,
+        Kind::Number,
+        Kind::Range,
+        Kind::Color,
+        Kind::Date,
+        Kind::DatetimeLocal,
+        Kind::Time,
+        Kind::Week,
+        Kind::Month,
+        Kind::File,
+        Kind::Hidden,
+    ] {
+        assert!(kind.is_submittable(), "{kind:?}");
+    }
+    for kind in [Kind::Output, Kind::Meter, Kind::Progress] {
+        assert!(!kind.is_submittable(), "{kind:?}");
+    }
 }
 
 #[test]
@@ -514,7 +521,6 @@ fn set_value_moves_cursor_to_end() {
     assert_eq!(state.selection_start(), 5);
     assert_eq!(state.selection_end(), 5);
     assert!(state.is_dirty());
-    assert_eq!(state.char_count(), 5);
 }
 
 #[test]
@@ -763,7 +769,6 @@ fn insert_at_cursor_basic() {
     state.insert_at_cursor("b");
     assert_eq!(state.value(), "abc");
     assert_eq!(state.cursor_pos(), 2);
-    assert_eq!(state.char_count(), 3);
 }
 
 #[test]
@@ -773,7 +778,6 @@ fn insert_at_cursor_multibyte() {
     state.set_cursor(3); // after 'あ'
     state.insert_at_cursor("い");
     assert_eq!(state.value(), "あいう");
-    assert_eq!(state.char_count(), 3);
 }
 
 #[test]
@@ -822,7 +826,6 @@ fn replace_selection_with_text() {
     state.replace_selection("!");
     assert_eq!(state.value(), "hello!");
     assert_eq!(state.cursor_pos(), 6);
-    assert_eq!(state.char_count(), 6);
 }
 
 #[test]

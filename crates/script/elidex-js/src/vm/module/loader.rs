@@ -1,5 +1,6 @@
 //! How core asks the host for a module (ECMA-262 §16.2.1.10
-//! HostLoadImportedModule), and the tables of what it still waits for.
+//! HostLoadImportedModule) and for the properties of an `import.meta`
+//! (§13.3.12.1.1), and the tables of what it still waits for.
 
 use std::collections::HashSet;
 
@@ -31,6 +32,31 @@ pub trait ModuleLoader {
         load_state: Option<LoadState>,
         token: LoadToken,
     ) -> LoadAnswer;
+
+    /// ECMA-262 §13.3.12.1.1 HostGetImportMetaProperties.  Asked at the first
+    /// evaluation of `import.meta` in a module, and not again once the module
+    /// has its object.  The default names no property.
+    fn import_meta_properties(&self, module: ModuleId) -> Vec<ImportMetaProperty> {
+        let _ = module;
+        Vec::new()
+    }
+}
+
+/// A property of an `import.meta`.
+#[derive(Clone, Debug)]
+pub struct ImportMetaProperty {
+    pub key: String,
+    pub value: ImportMetaValue,
+}
+
+/// The value of a property of an `import.meta`.
+#[derive(Clone, Debug)]
+#[non_exhaustive]
+pub enum ImportMetaValue {
+    String(String),
+    /// A value that the loader keeps as a root until the call of the VM that
+    /// asked has ended.
+    Value(JsValue),
 }
 
 /// What asks for a module.

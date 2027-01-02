@@ -20,7 +20,7 @@ use elidex_dom_api::element::enumerated_reflect::{
     CROSS_ORIGIN_INVALID_DEFAULT, CROSS_ORIGIN_VALUES, FETCH_PRIORITY_INVALID_DEFAULT,
     FETCH_PRIORITY_MISSING_DEFAULT, FETCH_PRIORITY_VALUES,
 };
-use elidex_ecs::{Entity, NodeKind};
+use elidex_ecs::Entity;
 
 use super::super::shape;
 use super::super::value::{JsValue, NativeContext, Object, ObjectId, ObjectKind, PropertyStorage};
@@ -39,7 +39,7 @@ impl VmInner {
             extensible: true,
         });
         self.html_link_prototype = Some(proto_id);
-        self.install_rel(proto_id);
+        self.install_rel::<super::html_hyperlink_mixin::Link>(proto_id);
 
         self.install_html_link_string_reflect(proto_id);
         self.install_html_link_enumerated_reflect(proto_id);
@@ -157,19 +157,7 @@ fn require_link_receiver(
     this: JsValue,
     method: &str,
 ) -> Result<Option<Entity>, super::super::value::VmError> {
-    let Some(entity) =
-        super::event_target::require_receiver(ctx, this, "HTMLLinkElement", method, |k| {
-            k == NodeKind::Element
-        })?
-    else {
-        return Ok(None);
-    };
-    if !ctx.host().tag_matches_ascii_case(entity, "link") {
-        return Err(super::super::value::VmError::type_error(format!(
-            "Failed to execute '{method}' on 'HTMLLinkElement': Illegal invocation"
-        )));
-    }
-    Ok(Some(entity))
+    super::event_target::require_html_receiver(ctx, this, "HTMLLinkElement", method, "link")
 }
 
 // ---------------------------------------------------------------------------

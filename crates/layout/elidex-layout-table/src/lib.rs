@@ -373,7 +373,7 @@ pub fn layout_table(
                 ),
             );
             let mut outcome = elidex_layout_block::LayoutOutcome::from(lb);
-            if !input.is_probe
+            if !input.probe.is_probe()
                 && (dom.get_parent(entity).is_none()
                     || elidex_layout_block::helpers::BoxTree::owns_positioned_descendants(
                         dom, entity, &style,
@@ -562,7 +562,7 @@ pub fn layout_table(
             // this cell must NOT write the fragment-tree store here (P1); else it
             // would append duplicate per-column box fragments alongside the final
             // pass's. Same posture as flex's measure pass (`..LayoutInput::probe`).
-            is_probe: true,
+            probe: input.probe.start(),
         };
         let measured = dispatch.layout(dom, cell.entity, &cell_input);
         let mut cell_lb = measured.layout_box;
@@ -759,7 +759,7 @@ pub fn layout_table(
             break_token: None,
             subgrid: None,
             layout_generation: input.layout_generation,
-            is_probe: input.is_probe,
+            probe: input.probe,
         };
         let outcome = dispatch.layout(dom, cell.entity, &cell_relayout_input);
         let mut cell_lb = outcome.layout_box;
@@ -794,11 +794,11 @@ pub fn layout_table(
                 free,
                 offset: va_offset,
             },
-            input.is_probe,
+            input.probe.is_probe(),
         );
         let padding_box = cell_lb.padding_box();
         dom.put_output(cell.entity, cell_lb, input.placement());
-        if !input.is_probe {
+        if !input.probe.is_probe() {
             // CSS Position 3 §2.1. The padding box is final now. Only the
             // hypothetical in-flow positions move with vertical alignment.
             let mut positions = outcome.static_positions;
@@ -840,7 +840,7 @@ pub fn layout_table(
 
     // Rows and row groups are sized here, without child dispatch. Finish
     // their positioned descendants once the cell coordinates are final.
-    if !input.is_probe {
+    if !input.probe.is_probe() {
         let env = elidex_layout_block::LayoutEnv::from_input(input, dispatch);
         let owners = structure::positioned_row_owners(dom, &all_rows, num_rows);
         for structure::RowOwner {

@@ -1,33 +1,52 @@
 use super::*;
-use crate::FormControlKind;
-use elidex_ecs::{EcsDom, Namespace, NewNodeOwner};
+use crate::{option_text, with_option_label, FormControlKind};
+use elidex_ecs::{Attributes, Namespace, NewNodeOwner};
+use elidex_form_core::{set_select_value, set_selected_index, settle_created_selects};
 
-fn make_select_dom() -> (EcsDom, Entity) {
-    let mut dom = EcsDom::new();
-    let sel = dom.create_element_ownerless_fixture("select", Attributes::default());
-
-    for (text, val) in [("Red", "r"), ("Green", "g"), ("Blue", "b")] {
-        let opt = dom.create_element_ownerless_fixture("option", {
-            let mut a = Attributes::default();
-            a.set("value", val);
-            a
-        });
-        let tn = dom.create_text_ownerless_fixture(text);
-        let _ = dom.append_child(opt, tn);
-        let _ = dom.append_child(sel, opt);
+fn attributes(pairs: &[(&str, &str)]) -> Attributes {
+    let mut attrs = Attributes::default();
+    for &(name, value) in pairs {
+        attrs.set(name, value);
     }
-    (dom, sel)
+    attrs
 }
+
+/// A select with an option for each text, made as a parser makes it.
+fn make_select(
+    attrs: &[(&str, &str)],
+    options: &[(&[(&str, &str)], &str)],
+) -> (EcsDom, Entity, Vec<Entity>) {
+    let mut dom = EcsDom::new();
+    let select = dom.create_element_ownerless_fixture("select", attributes(attrs));
+    let nodes = options
+        .iter()
+        .map(|&(attrs, text)| {
+            let option = dom.create_element_ownerless_fixture("option", attributes(attrs));
+            let text = dom.create_text_ownerless_fixture(text);
+            assert!(dom.append_child(option, text) && dom.append_child(select, option));
+            option
+        })
+        .collect();
+    settle_created_selects(&mut dom, select);
+    (dom, select, nodes)
+}
+
+fn label(dom: &EcsDom, option: Entity) -> String {
+    with_option_label(dom, option, str::to_owned)
+}
+
+const COLORS: &[(&[(&str, &str)], &str)] = &[
+    (&[("value", "r")], "Red"),
+    (&[("value", "g")], "Green"),
+    (&[("value", "b")], "Blue"),
+];
 
 #[test]
 fn option_generated_text_and_display_label_are_separate_from_value() {
-    let (mut dom, select) = make_select_dom();
+    let (mut dom, select, options) = make_select(&[], &[(&[("label", "Display")], "Red")]);
+    let option = options[0];
     let doc = dom.create_document_root();
     assert!(dom.append_child(doc, select));
-    let option = dom.first_child_with_tag(select, "option").unwrap();
-    dom.remove_attribute(option, "value");
-    dom.set_attribute(option, "label", "Display");
-    assert_eq!(option_text(&dom, option), "Red");
     let css = elidex_css::parse_stylesheet(
         "option::before { content: 'generated' }",
         elidex_css::Origin::Author,
@@ -39,312 +58,188 @@ fn option_generated_text_and_display_label_are_separate_from_value() {
         .is_ok()));
     assert_eq!(option_text(&dom, option), "Red");
     assert_eq!(option_value_string(&dom, option), "Red");
-    let mut state = FormControlState::from_element("select", &Attributes::default()).unwrap();
-    init_select_options(&dom, select, &mut state);
-    assert_eq!(state.options[0].text, "Display");
-    assert_eq!(state.value, "Red");
+    assert_eq!(label(&dom, option), "Display");
+    assert_eq!(select_get_value(&dom, select), "Red");
 }
 
 #[test]
 fn display_fallback_includes_image_alt_only_for_rendering() {
-    let (mut dom, select) = make_select_dom();
-    let option = dom.first_child_with_tag(select, "option").unwrap();
-    dom.remove_attribute(option, "value");
-    let img = dom.create_element_ownerless_fixture("img", Attributes::default());
-    dom.set_attribute(img, "alt", " image ");
+    let (mut dom, select, options) = make_select(&[], &[(&[], "Red")]);
+    let option = options[0];
+    let img = dom.create_element_ownerless_fixture("img", attributes(&[("alt", " image ")]));
     assert!(dom.append_child(option, img));
-    let mut state = FormControlState::from_element("select", &Attributes::default()).unwrap();
-    init_select_options(&dom, select, &mut state);
+    refresh_option_label(&mut dom, option);
     // The display label includes the image alternative (§15.5.16).
     // HTML §4.10.10 uses includeAltText = false for text and fallback value.
-    assert_eq!(state.options[0].text, "Red image");
+    assert_eq!(label(&dom, option), "Red image");
     assert_eq!(option_text(&dom, option), "Red");
-    assert_eq!(option_value_string(&dom, option), "Red");
-    assert_eq!(state.value, "Red");
+    assert_eq!(select_get_value(&dom, select), "Red");
 }
 
 #[test]
-fn init_select_collects_options() {
-    let (dom, sel) = make_select_dom();
-    let mut state = FormControlState::from_element("select", &Attributes::default()).unwrap();
-    init_select_options(&dom, sel, &mut state);
-    assert_eq!(state.options.len(), 3);
-    assert_eq!(state.options[0].text, "Red");
-    assert_eq!(state.options[0].value, "r");
-    assert_eq!(state.selected_index, 0);
-    assert_eq!(state.value, "r");
-}
-
-#[test]
-fn init_select_ignores_inter_option_whitespace() {
-    // §11.3 whitespace unify: a parsed indented <select> carries whitespace
-    // text nodes between its <option>s. Option collection is element-filtered
-    // (`has_tag(c, "option")`), so those whitespace nodes are correctly skipped
-    // — the option set is unchanged from the whitespace-free tree.
+fn a_label_is_read_before_anything_wrote_it() {
     let mut dom = EcsDom::new();
-    let sel = dom.create_element_ownerless_fixture("select", Attributes::default());
-    let lead = dom.create_text_ownerless_fixture("\n  ");
-    let _ = dom.append_child(sel, lead);
-    for (text, val) in [("Red", "r"), ("Green", "g")] {
-        let mut a = Attributes::default();
-        a.set("value", val);
-        let opt = dom.create_element_ownerless_fixture("option", a);
-        let tn = dom.create_text_ownerless_fixture(text);
-        let _ = dom.append_child(opt, tn);
-        let _ = dom.append_child(sel, opt);
-        let ws = dom.create_text_ownerless_fixture("\n  ");
-        let _ = dom.append_child(sel, ws);
-    }
-    let mut state = FormControlState::from_element("select", &Attributes::default()).unwrap();
-    init_select_options(&dom, sel, &mut state);
-    assert_eq!(
-        state.options.len(),
-        2,
-        "whitespace text nodes between options must not be collected as options"
+    let option =
+        dom.create_element_ownerless_fixture("option", attributes(&[("label", "Display")]));
+    assert_eq!(label(&dom, option), "Display");
+}
+
+#[test]
+fn text_between_the_options_is_no_option() {
+    let (mut dom, select, options) = make_select(&[], COLORS);
+    let space = dom.create_text_ownerless_fixture("\n  ");
+    assert!(dom.insert_before(select, space, options[0]));
+    assert_eq!(select_selected_index(&dom, select), 0);
+    assert_eq!(find_option_index_in_tree(&dom, options[2]), Some(2));
+}
+
+#[test]
+fn navigate_select_steps_over_disabled_options_and_stops_at_the_ends() {
+    let (mut dom, select, _) = make_select(
+        &[],
+        &[
+            (&[("disabled", "")], "A"),
+            (&[], "B"),
+            (&[("disabled", "")], "C"),
+            (&[], "D"),
+            (&[("disabled", "")], "E"),
+        ],
     );
-    assert_eq!(state.options[0].text, "Red");
-    assert_eq!(state.options[1].text, "Green");
-    assert_eq!(state.selected_index, 0);
+    let mut step = |forward| {
+        let changed = navigate_select(&mut dom, select, forward);
+        (changed, select_selected_index(&dom, select))
+    };
+    assert_eq!(step(false), (false, 1));
+    assert_eq!(step(true), (true, 3));
+    assert_eq!(step(true), (false, 3));
+    assert_eq!(step(false), (true, 1));
 }
 
 #[test]
-fn select_option_changes_value() {
-    let (dom, sel) = make_select_dom();
-    let mut state = FormControlState::from_element("select", &Attributes::default()).unwrap();
-    init_select_options(&dom, sel, &mut state);
-    select_option(&mut state, 2);
-    assert_eq!(state.selected_index, 2);
-    assert_eq!(state.value, "b");
+fn navigate_select_without_a_selected_option() {
+    let (mut dom, select, _) = make_select(&[], COLORS);
+    set_selected_index(&mut dom, select, -1);
+    assert!(!navigate_select(&mut dom, select, false));
+    assert!(navigate_select(&mut dom, select, true));
+    assert_eq!(select_selected_index(&dom, select), 0);
 }
 
 #[test]
-fn navigate_select_stops_at_end() {
-    let (dom, sel) = make_select_dom();
-    let mut state = FormControlState::from_element("select", &Attributes::default()).unwrap();
-    init_select_options(&dom, sel, &mut state);
-    select_option(&mut state, 2);
-    // At the last option, forward navigation should not wrap.
-    assert!(!navigate_select(&mut state, true));
-    assert_eq!(state.selected_index, 2);
-}
-
-#[test]
-fn navigate_select_stops_at_start() {
-    let (dom, sel) = make_select_dom();
-    let mut state = FormControlState::from_element("select", &Attributes::default()).unwrap();
-    init_select_options(&dom, sel, &mut state);
-    select_option(&mut state, 0);
-    // At the first option, backward navigation should not wrap.
-    assert!(!navigate_select(&mut state, false));
-    assert_eq!(state.selected_index, 0);
-}
-
-#[test]
-fn selected_attribute_respected() {
-    let mut dom = EcsDom::new();
-    let sel = dom.create_element_ownerless_fixture("select", Attributes::default());
-    for (text, selected) in [("A", false), ("B", true), ("C", false)] {
-        let mut a = Attributes::default();
-        if selected {
-            a.set("selected", "");
-        }
-        let opt = dom.create_element_ownerless_fixture("option", a);
-        let tn = dom.create_text_ownerless_fixture(text);
-        let _ = dom.append_child(opt, tn);
-        let _ = dom.append_child(sel, opt);
+fn navigate_select_leaves_a_disabled_or_multiple_or_empty_select_alone() {
+    for name in ["disabled", "multiple"] {
+        let (mut dom, select, _) = make_select(&[(name, "")], COLORS);
+        let before = select_selected_index(&dom, select);
+        assert!(!navigate_select(&mut dom, select, true), "{name}");
+        assert_eq!(select_selected_index(&dom, select), before, "{name}");
     }
-    let mut state = FormControlState::from_element("select", &Attributes::default()).unwrap();
-    init_select_options(&dom, sel, &mut state);
-    assert_eq!(state.selected_index, 1);
+    let (mut dom, select, _) = make_select(&[], COLORS);
+    let fieldset =
+        dom.create_element_ownerless_fixture("fieldset", attributes(&[("disabled", "")]));
+    assert!(dom.append_child(fieldset, select));
+    assert!(!navigate_select(&mut dom, select, true));
+    let (mut dom, select, _) = make_select(&[], &[]);
+    assert!(!navigate_select(&mut dom, select, true));
 }
 
 #[test]
-fn optgroup_options() {
-    let mut dom = EcsDom::new();
-    let sel = dom.create_element_ownerless_fixture("select", Attributes::default());
-    let mut g_attrs = Attributes::default();
-    g_attrs.set("label", "Fruits");
-    let grp = dom.create_element_ownerless_fixture("optgroup", g_attrs);
-    let opt = dom.create_element_ownerless_fixture("option", Attributes::default());
-    let tn = dom.create_text_ownerless_fixture("Apple");
-    let _ = dom.append_child(opt, tn);
-    let _ = dom.append_child(grp, opt);
-    let _ = dom.append_child(sel, grp);
+fn the_getters_give_the_first_selected_option_or_nothing() {
+    type Case<'a> = (
+        &'a [(&'a str, &'a str)],
+        &'a [(&'a [(&'a str, &'a str)], &'a str)],
+        i32,
+        &'a str,
+    );
+    const ON: (&str, &str) = ("selected", "");
+    const OFF: (&str, &str) = ("disabled", "");
+    let cases: [Case<'_>; 8] = [
+        (&[], &[], -1, ""),
+        (&[], &[(&[], "a"), (&[ON], "b")], 1, "b"),
+        (&[], &[(&[OFF], "a"), (&[], "b")], 1, "b"),
+        (&[], &[(&[OFF], "a"), (&[OFF], "b")], -1, ""),
+        (&[], &[(&[ON], "a"), (&[ON], "b")], 1, "b"),
+        (&[("size", "5")], &[(&[], "a"), (&[ON], "b")], 1, "b"),
+        (&[("size", "5")], &[(&[], "a")], -1, ""),
+        (
+            &[("multiple", "")],
+            &[(&[], "a"), (&[ON], "b"), (&[ON], "c")],
+            1,
+            "b",
+        ),
+    ];
+    for (attrs, options, index, value) in cases {
+        let (dom, select, _) = make_select(attrs, options);
+        assert_eq!(select_selected_index(&dom, select), index, "{options:?}");
+        assert_eq!(select_get_value(&dom, select), value, "{options:?}");
+    }
+}
 
-    let mut state = FormControlState::from_element("select", &Attributes::default()).unwrap();
-    init_select_options(&dom, sel, &mut state);
-    assert_eq!(state.options.len(), 1);
-    // The first element child is an option, so the label attribute
-    // supplies the group name (HTML §4.10.9, step 2).
-    assert_eq!(state.options[0].group.as_deref(), Some("Fruits"));
+/// A size of 0 is a display size of 0, which has no default option, and the select
+/// is not a list box either (HTML §4.10.7, §15.5.16).
+#[test]
+fn a_size_of_zero_selects_no_option_by_default() {
+    let (mut dom, select, _) = make_select(&[("size", "0")], COLORS);
+    assert_eq!(select_selected_index(&dom, select), -1);
+    assert_eq!(select_get_value(&dom, select), "");
+    assert!(crate::create_form_control_state(&mut dom, select));
+    let kind = dom.world().get::<&FormControlState>(select).unwrap().kind;
+    assert_eq!(kind, FormControlKind::Select);
+    assert!(is_drop_down_select(&dom, select));
 }
 
 #[test]
-fn disabled_option_skipped_in_navigation() {
-    let mut dom = EcsDom::new();
-    let sel = dom.create_element_ownerless_fixture("select", Attributes::default());
-    let opt1 = dom.create_element_ownerless_fixture("option", Attributes::default());
-    let tn1 = dom.create_text_ownerless_fixture("A");
-    let _ = dom.append_child(opt1, tn1);
-    let _ = dom.append_child(sel, opt1);
-
-    let mut da = Attributes::default();
-    da.set("disabled", "");
-    let opt2 = dom.create_element_ownerless_fixture("option", da);
-    let tn2 = dom.create_text_ownerless_fixture("B");
-    let _ = dom.append_child(opt2, tn2);
-    let _ = dom.append_child(sel, opt2);
-
-    let opt3 = dom.create_element_ownerless_fixture("option", Attributes::default());
-    let tn3 = dom.create_text_ownerless_fixture("C");
-    let _ = dom.append_child(opt3, tn3);
-    let _ = dom.append_child(sel, opt3);
-
-    let mut state = FormControlState::from_element("select", &Attributes::default()).unwrap();
-    init_select_options(&dom, sel, &mut state);
-    assert!(navigate_select(&mut state, true));
-    // Should skip disabled "B" and go to "C"
-    assert_eq!(state.selected_index, 2);
+fn the_value_of_an_option_is_its_attribute_or_its_text() {
+    let (dom, _, options) = make_select(
+        &[],
+        &[(&[("value", "blue")], "Blue"), (&[], "Red"), (&[], "")],
+    );
+    let values: Vec<_> = options
+        .iter()
+        .map(|&option| option_value_string(&dom, option))
+        .collect();
+    assert_eq!(values, ["blue", "Red", ""].map(DomString::from));
 }
 
 #[test]
-fn option_value_defaults_to_text() {
-    let mut dom = EcsDom::new();
-    let sel = dom.create_element_ownerless_fixture("select", Attributes::default());
-    let opt = dom.create_element_ownerless_fixture("option", Attributes::default());
-    let tn = dom.create_text_ownerless_fixture("Hello");
-    let _ = dom.append_child(opt, tn);
-    let _ = dom.append_child(sel, opt);
-
-    let mut state = FormControlState::from_element("select", &Attributes::default()).unwrap();
-    init_select_options(&dom, sel, &mut state);
-    assert_eq!(state.options[0].value, "Hello");
+fn the_setters_choose_one_option_or_none_and_write_no_attribute() {
+    type Set = fn(&mut EcsDom, Entity);
+    let cases: [(Set, i32); 6] = [
+        (|dom, select| set_select_value(dom, select, &"b".into()), 2),
+        (
+            |dom, select| set_select_value(dom, select, &"missing".into()),
+            -1,
+        ),
+        (|dom, select| set_selected_index(dom, select, 0), 0),
+        (|dom, select| set_selected_index(dom, select, 1), 1),
+        (|dom, select| set_selected_index(dom, select, -1), -1),
+        (|dom, select| set_selected_index(dom, select, 99), -1),
+    ];
+    for attrs in [&[][..], &[("multiple", "")][..]] {
+        for (case, (set, expected)) in cases.into_iter().enumerate() {
+            let (mut dom, select, options) = make_select(attrs, COLORS);
+            dom.set_attribute(options[1], "selected", "");
+            settle_created_selects(&mut dom, select);
+            set(&mut dom, select);
+            let selected: Vec<i32> = (0..3)
+                .filter(|&i| crate::is_selected(&dom, options[usize::try_from(i).unwrap()]))
+                .collect();
+            let wanted: Vec<i32> = (expected >= 0).then_some(expected).into_iter().collect();
+            assert_eq!(selected, wanted, "{case} {attrs:?}");
+            assert_eq!(select_selected_index(&dom, select), expected, "{case}");
+            assert!(dom.has_attribute(options[1], "selected"), "{case}");
+            assert!(!dom.has_attribute(options[0], "selected"), "{case}");
+        }
+    }
 }
 
 #[test]
-fn empty_select() {
-    let mut dom = EcsDom::new();
-    let sel = dom.create_element_ownerless_fixture("select", Attributes::default());
-    let mut state = FormControlState::from_element("select", &Attributes::default()).unwrap();
-    init_select_options(&dom, sel, &mut state);
-    assert!(state.options.is_empty());
-    assert_eq!(state.selected_index, -1);
+fn the_first_option_with_the_value_is_chosen() {
+    let same: &[(&str, &str)] = &[("value", "same")];
+    let (mut dom, select, _) = make_select(&[], &[(&[], "a"), (same, "b"), (same, "c")]);
+    set_select_value(&mut dom, select, &"same".into());
+    assert_eq!(select_selected_index(&dom, select), 1);
 }
 
-#[test]
-fn navigate_empty_select() {
-    let mut state = FormControlState::from_element("select", &Attributes::default()).unwrap();
-    assert!(!navigate_select(&mut state, true));
-}
-
-#[test]
-fn select_negative_index() {
-    let (dom, sel) = make_select_dom();
-    let mut state = FormControlState::from_element("select", &Attributes::default()).unwrap();
-    init_select_options(&dom, sel, &mut state);
-    select_option(&mut state, -1);
-    assert_eq!(state.selected_index, -1);
-    assert!(state.value.is_empty());
-}
-
-#[test]
-fn multiple_select_no_auto_select() {
-    let mut dom = EcsDom::new();
-    let sel = dom.create_element_ownerless_fixture("select", {
-        let mut a = Attributes::default();
-        a.set("multiple", "");
-        a
-    });
-    let opt = dom.create_element_ownerless_fixture("option", Attributes::default());
-    let tn = dom.create_text_ownerless_fixture("A");
-    let _ = dom.append_child(opt, tn);
-    let _ = dom.append_child(sel, opt);
-
-    let mut state = FormControlState::default();
-    state.kind = FormControlKind::Select;
-    state.multiple = true;
-    init_select_options(&dom, sel, &mut state);
-    // Multiple select should not auto-select.
-    assert_eq!(state.selected_index, -1);
-}
-
-#[test]
-fn disabled_optgroup_disables_children() {
-    let mut dom = EcsDom::new();
-    let sel = dom.create_element_ownerless_fixture("select", Attributes::default());
-    let mut g_attrs = Attributes::default();
-    g_attrs.set("label", "G");
-    g_attrs.set("disabled", "");
-    let grp = dom.create_element_ownerless_fixture("optgroup", g_attrs);
-    let opt = dom.create_element_ownerless_fixture("option", Attributes::default());
-    let tn = dom.create_text_ownerless_fixture("X");
-    let _ = dom.append_child(opt, tn);
-    let _ = dom.append_child(grp, opt);
-    let _ = dom.append_child(sel, grp);
-
-    let mut state = FormControlState::from_element("select", &Attributes::default()).unwrap();
-    init_select_options(&dom, sel, &mut state);
-    // This snapshot includes the group's disabledness (HTML §4.10.10,
-    // step 2.2). The option itself still lacks a disabled attribute.
-    assert!(state.options[0].disabled);
-}
-
-#[test]
-fn is_option_disabled_via_own_attribute() {
-    let mut dom = EcsDom::new();
-    let mut attrs = Attributes::default();
-    attrs.set("disabled", "");
-    let opt = dom.create_element_ownerless_fixture("option", attrs);
-    assert!(is_option_disabled(&dom, opt));
-}
-
-#[test]
-fn is_option_disabled_via_optgroup_ancestor() {
-    let mut dom = EcsDom::new();
-    let mut grp_attrs = Attributes::default();
-    grp_attrs.set("disabled", "");
-    let grp = dom.create_element_ownerless_fixture("optgroup", grp_attrs);
-    let opt = dom.create_element_ownerless_fixture("option", Attributes::default());
-    let _ = dom.append_child(grp, opt);
-    assert!(is_option_disabled(&dom, opt));
-}
-
-#[test]
-fn is_option_disabled_returns_false_when_neither_set() {
-    let mut dom = EcsDom::new();
-    let grp = dom.create_element_ownerless_fixture("optgroup", Attributes::default());
-    let opt = dom.create_element_ownerless_fixture("option", Attributes::default());
-    let _ = dom.append_child(grp, opt);
-    assert!(!is_option_disabled(&dom, opt));
-}
-
-#[test]
-fn is_option_disabled_returns_false_for_non_option_tag() {
-    // R9 M2 regression — defensive tag gate: a `<div disabled>`
-    // (or any non-option) must not be reported as
-    // option-disabled even though the attribute matches.
-    let mut dom = EcsDom::new();
-    let mut attrs = Attributes::default();
-    attrs.set("disabled", "");
-    let div = dom.create_element_ownerless_fixture("div", attrs);
-    assert!(!is_option_disabled(&dom, div));
-}
-
-#[test]
-fn is_option_disabled_stops_at_select() {
-    // HTML §4.10.10, disabledness step 2.1: a select ancestor ends
-    // the search with false, as do hr, datalist and option. Whether
-    // the select itself is disabled does not affect that decision.
-    let mut dom = EcsDom::new();
-    let mut sel_attrs = Attributes::default();
-    sel_attrs.set("disabled", "");
-    let sel = dom.create_element_ownerless_fixture("select", sel_attrs);
-    let opt = dom.create_element_ownerless_fixture("option", Attributes::default());
-    let _ = dom.append_child(sel, opt);
-    assert!(!is_option_disabled(&dom, opt));
-}
-
-// -- find_option_select tests (D-1 hoist target) ---------------
+// -- find_option_select ------------------------------------------
 
 #[test]
 fn find_option_select_direct_parent() {
@@ -462,8 +357,8 @@ fn a_foreign_select_has_no_options() {
     assert_eq!(find_option_select(&dom, opt), None);
 }
 
-/// The options of the control are those of HTML. An element of another namespace between
-/// them and the control is no group.
+/// The options of a select are those of HTML. An element of another namespace between
+/// them and the select is no group.
 #[test]
 fn foreign_options_are_no_choices_and_foreign_groups_no_groups() {
     for foreign in [None, Some("option"), Some("optgroup")] {
@@ -472,378 +367,19 @@ fn foreign_options_are_no_choices_and_foreign_groups_no_groups() {
             .map(|tag| dom.create_element_ownerless_fixture(tag, Attributes::default()));
         assert!(dom.append_child(select, group) && dom.append_child(group, grouped));
         assert!(dom.append_child(select, option));
-        for (name, value) in [("label", "g"), ("disabled", "")] {
-            assert!(dom.set_attribute(group, name, value).did_set);
-        }
-        let grouped_as = |label: Option<&str>| (grouped, label.map(str::to_owned), label.is_some());
-        let alone = (option, None, false);
+        assert!(dom.set_attribute(group, "disabled", "").did_set);
         let (element, expected) = match foreign {
-            None => (None, vec![grouped_as(Some("g")), alone]),
-            Some("option") => (Some(grouped), vec![alone]),
-            Some(_) => (Some(group), vec![grouped_as(None), alone]),
+            None => (None, vec![(grouped, true), (option, false)]),
+            Some("option") => (Some(grouped), vec![(option, false)]),
+            Some(_) => (Some(group), vec![(grouped, false), (option, false)]),
         };
         if let Some(element) = element {
             dom.world_mut().insert_one(element, Namespace::Svg).unwrap();
         }
-        let mut state = FormControlState::from_element("select", &Attributes::default()).unwrap();
-        init_select_options(&dom, select, &mut state);
-        let found: Vec<_> = state
-            .options
-            .into_iter()
-            .map(|option| (option.entity, option.group, option.disabled))
+        let found: Vec<_> = options_of(&dom, select)
+            .map(|step| (step.node, step.is_disabled(&dom)))
             .collect();
         assert_eq!(found, expected, "{foreign:?}");
-    }
-}
-
-// -- shared test fixture (used across D-3 and D-4 hoist tests) -
-
-/// Per-option spec for [`build_select`].  All fields default to
-/// the absent / unset state; tests opt in to the aspects they
-/// need (`marked`, `valued`, free-form struct literal).
-#[derive(Default)]
-struct TestOpt {
-    selected: bool,
-    disabled: bool,
-    value_attr: Option<&'static str>,
-    text: Option<&'static str>,
-}
-
-impl TestOpt {
-    fn marked(selected: bool, disabled: bool) -> Self {
-        Self {
-            selected,
-            disabled,
-            ..Default::default()
-        }
-    }
-    fn valued(value_attr: &'static str) -> Self {
-        Self {
-            value_attr: Some(value_attr),
-            ..Default::default()
-        }
-    }
-}
-
-fn build_select(sel_attrs: Attributes, opts: &[TestOpt]) -> (EcsDom, Entity) {
-    let mut dom = EcsDom::new();
-    let sel = dom.create_element_ownerless_fixture("select", sel_attrs);
-    for o in opts {
-        let mut attrs = Attributes::default();
-        if o.selected {
-            attrs.set("selected", "");
-        }
-        if o.disabled {
-            attrs.set("disabled", "");
-        }
-        if let Some(v) = o.value_attr {
-            attrs.set("value", v);
-        }
-        let opt = dom.create_element_ownerless_fixture("option", attrs);
-        assert!(dom.append_child(sel, opt));
-        if let Some(t) = o.text {
-            let tn = dom.create_text_ownerless_fixture(t);
-            assert!(dom.append_child(opt, tn));
-        }
-    }
-    (dom, sel)
-}
-
-// -- select_selected_index tests (D-3 hoist target) ------------
-
-#[test]
-fn selected_index_explicit_selection_wins() {
-    let (dom, sel) = build_select(
-        Attributes::default(),
-        &[TestOpt::marked(false, false), TestOpt::marked(true, false)],
-    );
-    assert_eq!(select_selected_index(&dom, sel), 1);
-}
-
-#[test]
-fn selected_index_implicit_default_first_non_disabled() {
-    let (dom, sel) = build_select(
-        Attributes::default(),
-        &[
-            TestOpt::marked(false, true),
-            TestOpt::marked(false, true),
-            TestOpt::marked(false, false),
-        ],
-    );
-    assert_eq!(select_selected_index(&dom, sel), 2);
-}
-
-#[test]
-fn selected_index_returns_neg1_when_all_disabled_and_none_selected() {
-    let (dom, sel) = build_select(
-        Attributes::default(),
-        &[TestOpt::marked(false, true), TestOpt::marked(false, true)],
-    );
-    assert_eq!(select_selected_index(&dom, sel), -1);
-}
-
-#[test]
-fn selected_index_returns_neg1_for_listbox_with_no_selection() {
-    let mut attrs = Attributes::default();
-    attrs.set("size", "5");
-    let (dom, sel) = build_select(attrs, &[TestOpt::default(), TestOpt::default()]);
-    assert_eq!(select_selected_index(&dom, sel), -1);
-}
-
-#[test]
-fn a_position_above_the_range_of_long_gives_its_greatest_value() {
-    assert_eq!(idl_index(7), 7);
-    assert_eq!(idl_index(usize::MAX), i32::MAX);
-}
-
-#[test]
-fn selected_index_returns_neg1_for_multiple_with_no_selection() {
-    let mut attrs = Attributes::default();
-    attrs.set("multiple", "");
-    let (dom, sel) = build_select(attrs, &[TestOpt::default(), TestOpt::default()]);
-    assert_eq!(select_selected_index(&dom, sel), -1);
-}
-
-#[test]
-fn selected_index_explicit_overrides_disabled_and_listbox() {
-    // Even on a listbox `<select size=5>`, an explicit `selected`
-    // attr wins.
-    let mut attrs = Attributes::default();
-    attrs.set("size", "5");
-    let (dom, sel) = build_select(
-        attrs,
-        &[
-            TestOpt::default(),
-            TestOpt::marked(true, false),
-            TestOpt::default(),
-        ],
-    );
-    assert_eq!(select_selected_index(&dom, sel), 1);
-}
-
-#[test]
-fn selected_index_first_explicit_wins_over_later_explicit() {
-    let (dom, sel) = build_select(
-        Attributes::default(),
-        &[TestOpt::marked(true, false), TestOpt::marked(true, false)],
-    );
-    assert_eq!(select_selected_index(&dom, sel), 0);
-}
-
-// -- option_value_string / select_get_value tests (D-4 hoist) --
-
-#[test]
-fn option_value_string_uses_value_attr_when_present() {
-    let (dom, sel) = build_select(
-        Attributes::default(),
-        &[TestOpt {
-            value_attr: Some("blue"),
-            text: Some("Blue"),
-            ..Default::default()
-        }],
-    );
-    let opt = dom.children(sel)[0];
-    assert_eq!(option_value_string(&dom, opt), "blue");
-}
-
-#[test]
-fn option_value_string_falls_back_to_text_content() {
-    let (dom, sel) = build_select(
-        Attributes::default(),
-        &[TestOpt {
-            text: Some("Red"),
-            ..Default::default()
-        }],
-    );
-    let opt = dom.children(sel)[0];
-    assert_eq!(option_value_string(&dom, opt), "Red");
-}
-
-#[test]
-fn option_value_string_empty_when_neither_present() {
-    let (dom, sel) = build_select(Attributes::default(), &[TestOpt::default()]);
-    let opt = dom.children(sel)[0];
-    assert_eq!(option_value_string(&dom, opt), "");
-}
-
-#[test]
-fn select_get_value_returns_first_selected_option_value() {
-    let (mut dom, sel) = build_select(
-        Attributes::default(),
-        &[
-            TestOpt::valued("a"),
-            TestOpt::valued("b"),
-            TestOpt::valued("c"),
-        ],
-    );
-    let opts: Vec<Entity> = dom.children(sel);
-    dom.set_attribute(opts[1], "selected", "");
-    assert_eq!(select_get_value(&dom, sel), "b");
-}
-
-#[test]
-fn select_get_value_implicit_default_first_non_disabled() {
-    let (mut dom, sel) = build_select(
-        Attributes::default(),
-        &[
-            TestOpt::valued("a"),
-            TestOpt::valued("b"),
-            TestOpt::valued("c"),
-        ],
-    );
-    let opts: Vec<Entity> = dom.children(sel);
-    dom.set_attribute(opts[0], "disabled", "");
-    assert_eq!(select_get_value(&dom, sel), "b");
-}
-
-#[test]
-fn select_get_value_returns_empty_string_when_listbox_with_no_selection() {
-    // Size 5 avoids automatic selection of the first enabled option
-    // (HTML §4.10.7, selectedness setting algorithm step 6). This checks
-    // the empty getter result only. With no selection, §4.10.22.4 step 5.6
-    // requires zero entries (#11-select-single-entry-list).
-    let mut attrs = Attributes::default();
-    attrs.set("size", "5");
-    let (dom, sel) = build_select(attrs, &[TestOpt::valued("a")]);
-    assert_eq!(select_get_value(&dom, sel), "");
-}
-
-// -- select_set_value tests (D-4 hoist) ------------------------
-
-#[test]
-fn select_set_value_marks_first_matching_option() {
-    let (mut dom, sel) = build_select(
-        Attributes::default(),
-        &[
-            TestOpt::valued("a"),
-            TestOpt::valued("b"),
-            TestOpt::valued("c"),
-        ],
-    );
-    select_set_value(&mut dom, sel, &"b".into());
-    assert_eq!(select_selected_index(&dom, sel), 1);
-    assert_eq!(select_get_value(&dom, sel), "b");
-}
-
-#[test]
-fn select_set_value_clears_other_selections() {
-    let (mut dom, sel) = build_select(
-        Attributes::default(),
-        &[TestOpt::valued("a"), TestOpt::valued("b")],
-    );
-    let opts: Vec<Entity> = dom.children(sel);
-    dom.set_attribute(opts[0], "selected", "");
-    select_set_value(&mut dom, sel, &"b".into());
-    // First option's `selected` attribute was cleared.
-    assert!(!dom
-        .world()
-        .get::<&Attributes>(opts[0])
-        .unwrap()
-        .contains("selected"));
-    assert!(dom
-        .world()
-        .get::<&Attributes>(opts[1])
-        .unwrap()
-        .contains("selected"));
-}
-
-#[test]
-fn select_set_value_no_match_leaves_no_selection() {
-    let (mut dom, sel) = build_select(
-        Attributes::default(),
-        &[TestOpt::valued("a"), TestOpt::valued("b")],
-    );
-    let opts: Vec<Entity> = dom.children(sel);
-    dom.set_attribute(opts[0], "selected", "");
-    select_set_value(&mut dom, sel, &"missing".into());
-    // All options' `selected` attribute is cleared.
-    assert!(!dom
-        .world()
-        .get::<&Attributes>(opts[0])
-        .unwrap()
-        .contains("selected"));
-}
-
-#[test]
-fn select_set_value_first_match_wins() {
-    let (mut dom, sel) = build_select(
-        Attributes::default(),
-        &[
-            TestOpt::valued("dup"),
-            TestOpt::valued("dup"),
-            TestOpt::valued("other"),
-        ],
-    );
-    select_set_value(&mut dom, sel, &"dup".into());
-    assert_eq!(select_selected_index(&dom, sel), 0);
-}
-
-// -- select_set_selected_index tests (D-4 hoist) ---------------
-
-#[test]
-fn select_set_selected_index_in_range() {
-    let (mut dom, sel) = build_select(
-        Attributes::default(),
-        &[TestOpt::valued("a"), TestOpt::valued("b")],
-    );
-    select_set_selected_index(&mut dom, sel, 1);
-    assert_eq!(select_selected_index(&dom, sel), 1);
-}
-
-#[test]
-fn select_set_selected_index_clears_existing_then_sets() {
-    let (mut dom, sel) = build_select(
-        Attributes::default(),
-        &[TestOpt::valued("a"), TestOpt::valued("b")],
-    );
-    let opts: Vec<Entity> = dom.children(sel);
-    dom.set_attribute(opts[0], "selected", "");
-    select_set_selected_index(&mut dom, sel, 1);
-    assert!(!dom
-        .world()
-        .get::<&Attributes>(opts[0])
-        .unwrap()
-        .contains("selected"));
-    assert!(dom
-        .world()
-        .get::<&Attributes>(opts[1])
-        .unwrap()
-        .contains("selected"));
-}
-
-#[test]
-fn select_set_selected_index_negative_clears_all() {
-    let (mut dom, sel) = build_select(
-        Attributes::default(),
-        &[TestOpt::valued("a"), TestOpt::valued("b")],
-    );
-    let opts: Vec<Entity> = dom.children(sel);
-    dom.set_attribute(opts[0], "selected", "");
-    select_set_selected_index(&mut dom, sel, -1);
-    for opt in &opts {
-        assert!(!dom
-            .world()
-            .get::<&Attributes>(*opt)
-            .unwrap()
-            .contains("selected"));
-    }
-}
-
-#[test]
-fn select_set_selected_index_out_of_range_clears_all() {
-    let (mut dom, sel) = build_select(
-        Attributes::default(),
-        &[TestOpt::valued("a"), TestOpt::valued("b")],
-    );
-    let opts: Vec<Entity> = dom.children(sel);
-    dom.set_attribute(opts[0], "selected", "");
-    select_set_selected_index(&mut dom, sel, 99);
-    for opt in &opts {
-        assert!(!dom
-            .world()
-            .get::<&Attributes>(*opt)
-            .unwrap()
-            .contains("selected"));
     }
 }
 
@@ -865,4 +401,10 @@ fn a_drop_down_box_has_no_multiple_and_a_small_display_size() {
         assert!(crate::create_form_control_state(&mut dom, select));
         assert_eq!(is_drop_down_select(&dom, select), expected, "{attrs:?}");
     }
+}
+
+#[test]
+fn a_position_above_the_range_of_long_gives_its_greatest_value() {
+    assert_eq!(idl_index(7), 7);
+    assert_eq!(idl_index(usize::MAX), i32::MAX);
 }

@@ -48,32 +48,32 @@ impl TreeBuilder<'_> {
             }
 
             // Steps 4-9: table-context elements.
-            if !last && self.entity_has_any_tag(node, &["td", "th"]) {
+            if !last && self.entity_is_any_html(node, &["td", "th"]) {
                 self.state.mode = InsertionMode::InCell;
                 return;
             }
-            if self.entity_has_tag(node, "tr") {
+            if self.entity_is_html(node, "tr") {
                 self.state.mode = InsertionMode::InRow;
                 return;
             }
-            if self.entity_has_any_tag(node, &["tbody", "thead", "tfoot"]) {
+            if self.entity_is_any_html(node, &["tbody", "thead", "tfoot"]) {
                 self.state.mode = InsertionMode::InTableBody;
                 return;
             }
-            if self.entity_has_tag(node, "caption") {
+            if self.entity_is_html(node, "caption") {
                 self.state.mode = InsertionMode::InCaption;
                 return;
             }
-            if self.entity_has_tag(node, "colgroup") {
+            if self.entity_is_html(node, "colgroup") {
                 self.state.mode = InsertionMode::InColumnGroup;
                 return;
             }
-            if self.entity_has_tag(node, "table") {
+            if self.entity_is_html(node, "table") {
                 self.state.mode = InsertionMode::InTable;
                 return;
             }
             // Step 10: a template resets to the current template insertion mode.
-            if self.entity_has_tag(node, "template") {
+            if self.entity_is_html(node, "template") {
                 let mode = *self.state.template_modes.last().expect(
                     "a template on the stack of open elements has a template insertion mode",
                 );
@@ -81,19 +81,19 @@ impl TreeBuilder<'_> {
                 return;
             }
             // Steps 11-14: head / body / frameset / html.
-            if !last && self.entity_has_tag(node, "head") {
+            if !last && self.entity_is_html(node, "head") {
                 self.state.mode = InsertionMode::InHead;
                 return;
             }
-            if self.entity_has_tag(node, "body") {
+            if self.entity_is_html(node, "body") {
                 self.state.mode = InsertionMode::InBody;
                 return;
             }
-            if self.entity_has_tag(node, "frameset") {
+            if self.entity_is_html(node, "frameset") {
                 self.state.mode = InsertionMode::InFrameset;
                 return;
             }
-            if self.entity_has_tag(node, "html") {
+            if self.entity_is_html(node, "html") {
                 // Step 14: before head if the head pointer is null, else after
                 // head.
                 self.state.mode = if self.state.head_pointer.is_none() {

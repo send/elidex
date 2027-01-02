@@ -1,7 +1,7 @@
 //! Iterator-protocol opcode handlers extracted from the main dispatch loop.
 
 use super::array_index::{OwnKey, OwnSnapshot};
-use super::coerce::PROTO_CHAIN_LIMIT;
+use super::property_lookup::PROTO_CHAIN_LIMIT;
 use super::value::{
     ForInCursor, ForInState, FrameCompletion, JsValue, Object, ObjectId, ObjectKind, PropertyKey,
     PropertyStorage, StringId, VmError, VmErrorKind,

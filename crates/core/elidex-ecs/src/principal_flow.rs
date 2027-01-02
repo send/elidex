@@ -1,4 +1,4 @@
-use crate::EcsDom;
+use crate::{EcsDom, ElementNameQuery};
 use elidex_plugin::{ComputedStyle, Display, WritingModeContext};
 
 #[cfg(feature = "fixtures")]
@@ -27,11 +27,11 @@ pub fn principal_flow(dom: &EcsDom) -> WritingModeContext {
             .unwrap_or_default()
     };
     let style = style_of(root);
-    if !style.contain_stacking && dom.is_html_namespace(root) && dom.has_tag(root, "html") {
+    if !style.contain_stacking && dom.matches_element_name(root, ElementNameQuery::Html("html")) {
         let body = std::iter::successors(dom.first_element_child(root), |&node| {
             dom.next_element_sibling(node)
         })
-        .filter(|&node| dom.is_html_namespace(node) && dom.has_tag(node, "body"))
+        .filter(|&node| dom.matches_element_name(node, ElementNameQuery::Html("body")))
         .map(style_of)
         .find(|body| body.display != Display::None);
         if let Some(body) = body.filter(|body| !body.contain_stacking) {

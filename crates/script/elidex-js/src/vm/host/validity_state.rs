@@ -8,9 +8,8 @@
 //! the `elidex_form` facade, which still depends on the higher form
 //! systems — `elidex-dom-api` / `elidex-script-session`; host code calls
 //! it as `elidex_form::validate_control`); this module exposes the result
-//! to JS via 11 boolean accessors.  Custom validity is stored on
-//! [`elidex_form::FormControlState::custom_validity_message`] —
-//! no standalone HashMap.
+//! to JS via 11 boolean accessors.  The custom validity message is a
+//! component of the element, set through `elidex_form::set_custom_validity`.
 //!
 //! The `[SameObject]` wrapper is interned in the unified wrapper
 //! store under `WrapperKind::ValidityState`; sweep-pruned
@@ -151,20 +150,16 @@ fn require_validity_receiver(
 /// HTML §§4.10.21.1 and 4.10.21.3 require live flags even when the owner
 /// is barred from validation. A disabled input with a nonempty custom
 /// message has customError=true and valid=false even though checkValidity()
-/// returns true. Only a missing control state uses the defaults.
+/// returns true. So has a fieldset.
 fn with_validity<F: FnOnce(&elidex_form::ValidityState) -> bool>(
     ctx: &mut NativeContext<'_>,
     method: &str,
     this: JsValue,
-    default_when_no_state: bool,
     f: F,
 ) -> Result<JsValue, VmError> {
     let entity = require_validity_receiver(ctx, this, method)?;
     let dom = ctx.host().dom();
-    let Ok(state) = dom.world().get::<&FormControlState>(entity) else {
-        return Ok(JsValue::Boolean(default_when_no_state));
-    };
-    let validity = elidex_form::validate_control(&state, entity, dom);
+    let validity = elidex_form::validity(dom, entity);
     Ok(JsValue::Boolean(f(&validity)))
 }
 
@@ -178,7 +173,7 @@ fn native_validity_value_missing(
     this: JsValue,
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    with_validity(ctx, "valueMissing", this, false, |v| v.value_missing)
+    with_validity(ctx, "valueMissing", this, |v| v.value_missing)
 }
 
 fn native_validity_type_mismatch(
@@ -186,7 +181,7 @@ fn native_validity_type_mismatch(
     this: JsValue,
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    with_validity(ctx, "typeMismatch", this, false, |v| v.type_mismatch)
+    with_validity(ctx, "typeMismatch", this, |v| v.type_mismatch)
 }
 
 fn native_validity_pattern_mismatch(
@@ -194,7 +189,7 @@ fn native_validity_pattern_mismatch(
     this: JsValue,
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    with_validity(ctx, "patternMismatch", this, false, |v| v.pattern_mismatch)
+    with_validity(ctx, "patternMismatch", this, |v| v.pattern_mismatch)
 }
 
 fn native_validity_too_short(
@@ -202,7 +197,7 @@ fn native_validity_too_short(
     this: JsValue,
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    with_validity(ctx, "tooShort", this, false, |v| v.too_short)
+    with_validity(ctx, "tooShort", this, |v| v.too_short)
 }
 
 fn native_validity_too_long(
@@ -210,7 +205,7 @@ fn native_validity_too_long(
     this: JsValue,
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    with_validity(ctx, "tooLong", this, false, |v| v.too_long)
+    with_validity(ctx, "tooLong", this, |v| v.too_long)
 }
 
 fn native_validity_range_underflow(
@@ -218,7 +213,7 @@ fn native_validity_range_underflow(
     this: JsValue,
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    with_validity(ctx, "rangeUnderflow", this, false, |v| v.range_underflow)
+    with_validity(ctx, "rangeUnderflow", this, |v| v.range_underflow)
 }
 
 fn native_validity_range_overflow(
@@ -226,7 +221,7 @@ fn native_validity_range_overflow(
     this: JsValue,
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    with_validity(ctx, "rangeOverflow", this, false, |v| v.range_overflow)
+    with_validity(ctx, "rangeOverflow", this, |v| v.range_overflow)
 }
 
 fn native_validity_step_mismatch(
@@ -234,7 +229,7 @@ fn native_validity_step_mismatch(
     this: JsValue,
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    with_validity(ctx, "stepMismatch", this, false, |v| v.step_mismatch)
+    with_validity(ctx, "stepMismatch", this, |v| v.step_mismatch)
 }
 
 fn native_validity_bad_input(
@@ -242,7 +237,7 @@ fn native_validity_bad_input(
     this: JsValue,
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    with_validity(ctx, "badInput", this, false, |v| v.bad_input)
+    with_validity(ctx, "badInput", this, |v| v.bad_input)
 }
 
 fn native_validity_custom_error(
@@ -250,7 +245,7 @@ fn native_validity_custom_error(
     this: JsValue,
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    with_validity(ctx, "customError", this, false, |v| v.custom_error)
+    with_validity(ctx, "customError", this, |v| v.custom_error)
 }
 
 fn native_validity_valid(
@@ -258,15 +253,7 @@ fn native_validity_valid(
     this: JsValue,
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    // HTML §4.10.21.3 lets checkValidity() succeed for non-candidates.
-    // The fallback here also assumes they satisfy all constraints.
-    with_validity(
-        ctx,
-        "valid",
-        this,
-        true,
-        elidex_form::ValidityState::is_valid,
-    )
+    with_validity(ctx, "valid", this, elidex_form::ValidityState::is_valid)
 }
 
 // ---------------------------------------------------------------------------
@@ -292,15 +279,14 @@ fn native_validity_valid(
 /// on `HTMLFormElement.prototype` (R2) that use `require_form_receiver`,
 /// so it does not flow through this brand check either.
 fn is_constraint_validation_host_tag(dom: &elidex_ecs::EcsDom, entity: Entity) -> bool {
-    let Ok(tag) = dom.world().get::<&elidex_ecs::TagType>(entity) else {
-        return false;
-    };
-    let s = tag.0.as_str();
-    [
-        "input", "select", "textarea", "button", "fieldset", "output",
-    ]
-    .iter()
-    .any(|t| s.eq_ignore_ascii_case(t))
+    dom.classify_known_element(entity, |ns, tag| {
+        ns == elidex_ecs::Namespace::Html
+            && matches!(
+                tag,
+                "input" | "select" | "textarea" | "button" | "fieldset" | "output"
+            )
+    })
+    .unwrap_or(false)
 }
 
 /// Resolve the form-control entity the ConstraintValidation mixin
@@ -385,24 +371,13 @@ fn native_get_validation_message(
     let Some(entity) = require_form_control_receiver(ctx, this, "validationMessage")? else {
         return Ok(JsValue::String(empty));
     };
-    let dom = ctx.host().dom();
-    let msg = dom
-        .world()
-        .get::<&FormControlState>(entity)
-        .ok()
-        .filter(|state| elidex_form::is_constraint_validation_candidate(state, entity, dom))
-        .map_or_else(String::new, |state| {
-            // HTML §4.10.21.3 step 1 excludes non-candidates above.
-            elidex_form::validate_control(&state, entity, dom)
-                .message(state.kind)
-                .to_owned()
-        });
+    let msg = elidex_form::validation_message(ctx.host().dom(), entity);
     // Skip interning when empty — `well_known.empty` is the canonical
     // empty StringId; otherwise re-interning pollutes the table.
     let sid = if msg.is_empty() {
         empty
     } else {
-        ctx.vm.strings.intern(&msg)
+        ctx.vm.strings.intern_dom(&msg)
     };
     Ok(JsValue::String(sid))
 }
@@ -486,13 +461,7 @@ fn native_set_custom_validity(
     };
     let val = args.first().copied().unwrap_or(JsValue::Undefined);
     let sid = super::super::coerce::to_string(ctx.vm, val)?;
-    let s = ctx.vm.strings.get_utf8(sid);
-    let dom = ctx.host().dom();
-    // HTML §4.10.21.3, setCustomValidity step 2 also applies to fieldset
-    // (§4.10.15). Without FormControlState its message is lost here
-    // (#11-fieldset-custom-validity-message).
-    if let Ok(mut state) = dom.world_mut().get::<&mut FormControlState>(entity) {
-        state.custom_validity_message = if s.is_empty() { None } else { Some(s) };
-    }
+    let error = ctx.vm.strings.dom_string(sid);
+    elidex_form::set_custom_validity(ctx.host().dom(), entity, &error);
     Ok(JsValue::Undefined)
 }

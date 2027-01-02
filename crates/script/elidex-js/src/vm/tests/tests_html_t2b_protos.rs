@@ -558,10 +558,30 @@ fn map_areas_is_live_after_descendant_mutation() {
 }
 
 #[test]
+fn map_areas_tracks_only_html_area_descendants() {
+    // HTML §4.8.12. Keep the same live collection across foreign and HTML edits.
+    let out = run(r"
+        var m = document.createElement('map');
+        m.innerHTML = '<svg><area/></svg><area>';
+        var svg = m.firstChild;
+        var area = m.lastChild;
+        var areas = m.areas;
+        var initial = areas.length + '|' + (areas.item(0) === area);
+        m.removeChild(svg);
+        var removed = areas.length;
+        m.appendChild(svg);
+        var restored = areas.length;
+        m.removeChild(area);
+        initial + '|' + removed + '|' + restored + '|' + areas.length;
+    ");
+    assert_eq!(out, "1|true|1|1|0");
+}
+
+#[test]
 fn map_areas_walks_nested_descendants() {
-    // `<area>` can be nested under wrappers (per HTML §4.8.13 the
+    // `<area>` can be nested under wrappers (per HTML §4.8.12 the
     // map's `areas` reads ALL `<area>` descendants).  Confirm the
-    // ByTagName filter walks the full subtree.
+    // Areas filter walks the full subtree.
     let out = run("var m = document.createElement('map'); \
          var div = document.createElement('div'); \
          div.appendChild(document.createElement('area')); \
@@ -573,7 +593,7 @@ fn map_areas_walks_nested_descendants() {
 
 #[test]
 fn map_areas_is_same_object_per_map() {
-    // `[SameObject]` per HTML §4.8.13 — backed by
+    // `[SameObject]` per HTML §4.8.12 — backed by
     // `map_areas_wrappers` cache.
     let out = run("var m = document.createElement('map'); \
          (m.areas === m.areas) ? 'same' : 'different';");

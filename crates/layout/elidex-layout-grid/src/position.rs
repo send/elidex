@@ -509,7 +509,7 @@ fn start_input<'a>(
     Some(LayoutInput {
         viewport: None,
         layout_generation: env.layout_generation,
-        is_probe: env.is_probe,
+        probe: env.probe,
         ..input
     })
 }
@@ -697,7 +697,7 @@ pub(crate) fn position_items(
             offset: Point::new(rect.origin.x + x_offset, rect.origin.y + y_offset),
             viewport: None,
             layout_generation: env.layout_generation,
-            is_probe: env.is_probe,
+            probe: env.probe,
             subgrid: subgrid.as_ref(),
             ..measured
         };

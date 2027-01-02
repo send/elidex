@@ -419,11 +419,7 @@ fn assigned_nodes_named_mode_matches_slot_attribute() {
 }
 
 #[test]
-fn slot_assign_accepts_uppercase_slot_tag() {
-    // R1 finding #6: `slot_assign` tag check is case-insensitive,
-    // matching sibling HTML tag lookups (e.g. `first_child_with_tag`).
-    // Tags inserted via APIs that preserve case (custom parsers,
-    // SVG-style attribute sets) must still validate as `<slot>`.
+fn slot_assign_requires_the_exact_html_slot_name() {
     let mut dom = elidex_ecs::EcsDom::new();
     let doc = dom.create_document_root();
     let host = dom.create_element_ownerless_fixture("div", elidex_ecs::Attributes::default());
@@ -441,15 +437,13 @@ fn slot_assign_accepts_uppercase_slot_tag() {
     let upper_slot =
         dom.create_element_ownerless_fixture("SLOT", elidex_ecs::Attributes::default());
     assert!(dom.append_child(sr, upper_slot));
-    // Should NOT return NotASlot — the case-insensitive match
-    // accepts "SLOT" as a slot tag.  Validation may still fail
-    // for other reasons (no light-DOM children to assign here), so
-    // an empty-nodes assign exercises the tag check alone.
-    let result = dom.slot_assign(upper_slot, Vec::new());
-    assert!(
-        result.is_ok(),
-        "case-insensitive slot tag check should accept SLOT; got {result:?}"
-    );
+    assert!(matches!(
+        dom.slot_assign(upper_slot, Vec::new()),
+        Err(elidex_ecs::SlotAssignError::NotASlot)
+    ));
+    let slot = dom.create_element_ownerless_fixture("slot", elidex_ecs::Attributes::default());
+    assert!(dom.append_child(sr, slot));
+    dom.slot_assign(slot, Vec::new()).unwrap();
 }
 
 #[test]

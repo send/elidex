@@ -48,7 +48,6 @@ enum Holder {
     /// An item of a 1px wide row flex container, at its automatic minimum size: its
     /// min-content size.
     FlexItem,
-    /// Its width comes from `max_content_width`, which does not count the floats in it.
     Float,
 }
 
@@ -703,7 +702,10 @@ fn orthogonal_floats_in_definite_blocks_are_laid_out_once() {
             assert_eq!(TRACK_TOTAL.get(), 1, "{size:?}, depth {depth}");
         }
     }
-    // With a table cell around each block: the two layouts of a cell, and no more.
+    // With a table cell around each block: the two layouts of a cell, and no more. In each of the
+    // two, a float of an automatic size asks for its own width too, which lays out the box across
+    // its writing mode; in a layout for that question the floats ask nothing. So of the layouts at
+    // a depth `2^depth` are for no question, and `2^depth` for that of the float at each level.
     for size in ["width:100px;height:100px", ""] {
         for depth in 1..=4 {
             let mut page = Page::new();
@@ -723,11 +725,9 @@ fn orthogonal_floats_in_definite_blocks_are_laid_out_once() {
             TRACK_CHILD.set(Some(parent));
             TRACK_TOTAL.set(0);
             page.layout();
-            assert_eq!(
-                TRACK_TOTAL.get(),
-                1 << depth,
-                "{size:?}, cells, depth {depth}"
-            );
+            let layouts = TRACK_TOTAL.get();
+            let questions = if size.is_empty() { depth } else { 0 };
+            assert_eq!(layouts, (1 + questions) << depth, "cells, depth {depth}");
         }
     }
     // A table neither: it counts by its stated size.
@@ -890,13 +890,12 @@ fn a_vertical_container_counts_its_floats_down_the_page() {
     differences.done();
 }
 
-/// A float takes its own size from `max_content_width`.
 #[test]
-fn a_float_holder_keeps_the_largest_child() {
+fn a_float_counts_the_floats_in_it() {
     let mut differences = Differences::default();
     for (what, children, want) in [
-        ("left, right", vec![left(40), right(60)], 60.),
-        ("float, context", vec![left(40), context(100)], 100.),
+        ("left, right", vec![left(40), right(60)], 100.),
+        ("float, context", vec![left(40), context(100)], 140.),
     ] {
         let got = Holder::Float.lay_out("", &children).size().width;
         differences.check(what, got, want);

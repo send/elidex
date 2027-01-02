@@ -10,7 +10,7 @@ use std::collections::{HashMap, HashSet};
 /// The `latin` fixture: its `A` and space advance 0.5em.
 const FONT: &str = "font-family:serif;font-size:20px;line-height:20px";
 
-fn fonts() -> FontDatabase {
+pub(super) fn fonts() -> FontDatabase {
     FontDatabase::from_fixtures(
         &[include_bytes!(concat!(
             env!("CARGO_MANIFEST_DIR"),

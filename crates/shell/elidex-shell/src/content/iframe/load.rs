@@ -100,10 +100,11 @@ pub(super) enum IframeSource<'a> {
 }
 
 impl<'a> IframeSource<'a> {
-    /// HTML §4.8.5 shared attribute processing and §2.4.1 matches about:blank.
+    /// HTML §4.8.5 shared attribute processing and §2.4.1 matches about:blank. The `src`
+    /// is encoding-parsed in the environment of the `<iframe>`'s document.
     pub(super) fn from_attributes(
         data: &'a elidex_ecs::IframeData,
-        creator_base_url: &url::Url,
+        creator: &elidex_ecs::UrlEnvironment,
     ) -> Self {
         if let Some(html) = data.srcdoc.as_ref() {
             return Self::Srcdoc(html);
@@ -113,8 +114,8 @@ impl<'a> IframeSource<'a> {
             .src
             .as_ref()
             .filter(|s| !s.is_empty())
-            .and_then(|s| creator_base_url.join(&s.to_scalar()).ok())
-            .unwrap_or(blank);
+            .and_then(|s| creator.parse(&s.to_scalar()).ok())
+            .map_or(blank, elidex_ecs::EncodingParsedUrl::into_url);
         Self::from_url(url)
     }
 

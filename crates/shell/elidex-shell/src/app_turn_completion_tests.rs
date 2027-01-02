@@ -36,13 +36,17 @@
 //! module is `staged_session_history_work` (the §4.4 peek — the ONLY honest way to
 //! assert "work is still staged", since no residue flag exists).
 
-use elidex_navigation::DrainHost;
+use elidex_navigation::{DrainCoordinator, DrainHost};
+use elidex_script_session::{
+    take_script_request, take_window_opens, NavigationRequest, WindowOpenIntent,
+};
 
 use super::drain_host::MAX_TURN_COMPLETION_ROUNDS;
 use super::test_support::{
-    app_at, base, current_url, cursor_over_content, document_marker, entry_url, eval, history_len,
-    pipeline_url, popstate_every, popstate_fires, popstate_once, seed_back_target_without_document,
-    seed_same_document_pair, seed_same_document_triple, staged_session_history_work, stamped,
+    app_at, base, current_url, cursor_over_content, document_marker, entry_url, eval, eval_request,
+    finish_loading, history_len, pipeline_url, popstate_every, popstate_fires, popstate_once,
+    requests_wait, seed_back_target_without_document, seed_same_document_pair,
+    seed_same_document_triple, staged_session_history_work, stamped,
 };
 
 /// The adversarial re-stager body: ping-pong `forward()`/`back()` between two
@@ -54,6 +58,22 @@ use super::test_support::{
 /// `assert_eq!` is a valid iteration count, and it belongs next to the script it
 /// is an argument about.
 const PING_PONG: &str = "if (window.__n % 2 === 1) { history.forward(); } else { history.back(); }";
+
+/// What a `popstate` listener with the body `script` asks for: the requests that wait on
+/// the document after the one iteration whose `back()` fires the event.
+fn requests_of_a_popstate_listener(
+    script: &str,
+) -> (Option<NavigationRequest>, Vec<WindowOpenIntent>) {
+    let mut app = app_at(&popstate_once(script), base());
+    seed_same_document_pair(&mut app);
+    eval(&mut app, "history.back();");
+    let _ = DrainCoordinator::drain_same_turn(&mut app);
+    let pipeline = &mut app.inline_state_mut().pipeline;
+    (
+        take_script_request(&mut pipeline.dom, pipeline.document),
+        take_window_opens(&mut pipeline.dom, pipeline.document),
+    )
+}
 
 // ---------------------------------------------------------------------------
 // The two flipped slot pins
@@ -89,6 +109,7 @@ fn app_popstate_staged_pushstate_settles_within_the_same_turn() {
         "the drive ran the turn to QUIESCENCE — the popstate-staged pushState was \
          consumed by a later iteration of the same drive, not left on the VM FIFO"
     );
+    assert!(!requests_wait(&app), "no request is left on the document");
     assert!(
         app.traversal_queue().is_empty(),
         "every iteration's Phase 2 emptied the queue — the exit assert's invariant \
@@ -245,6 +266,7 @@ fn app_popstate_staged_traversal_applies_within_the_same_turn() {
         "both traversals applied in the one turn: /b → /a (the eval) → base (the \
          popstate-staged one)"
     );
+    assert!(!requests_wait(&app), "no request is left on the document");
 
     // The surviving-latch probe: a fresh click must fire its `<a href>` default.
     cursor_over_content(&mut app, 50.0, 50.0);
@@ -274,9 +296,18 @@ fn app_popstate_staged_traversal_applies_within_the_same_turn() {
 /// `suppress_default` iteration 1 latched for the in-range `back()`, firing an
 /// `<a href>` default that must stay dropped. It is also why the quiescence
 /// predicate must INCLUDE window-opens: excluding them would exit "quiescent" with
-/// the open still staged on a runtime the next navigation replaces.
+/// the open still waiting on a document that the next navigation replaces.
 #[test]
 fn app_turn_outcome_or_latches_suppress_default_across_iterations() {
+    const OPEN: &str = "window.open('/opened');";
+    let (navigation, opens) = requests_of_a_popstate_listener(OPEN);
+    assert!(navigation.is_none());
+    assert!(
+        matches!(&opens[..], [WindowOpenIntent::Popup(tab)]
+            if tab.url == "https://example.com/opened"),
+        "the listener asks for one tab, after the iteration's Phase 1a: {opens:?}"
+    );
+
     let mut app = app_at(
         &format!(
             "<a href=\"#frag\" style=\"display:block;width:200px;height:100px\">link</a>\
@@ -288,7 +319,7 @@ fn app_turn_outcome_or_latches_suppress_default_across_iterations() {
                }});\
              </script>\
              {}",
-            popstate_once("window.open('/opened');")
+            popstate_once(OPEN)
         ),
         base(),
     );
@@ -306,6 +337,7 @@ fn app_turn_outcome_or_latches_suppress_default_across_iterations() {
         "iteration 2 RAN and drained the popstate-staged window.open (drain-and-drop \
          in Phase 1a); a single-iteration drive would have left it staged"
     );
+    assert!(!requests_wait(&app), "no request is left on the document");
     assert_eq!(
         pipeline_url(&app).as_deref(),
         Some("https://example.com/"),
@@ -352,8 +384,8 @@ fn app_turn_completion_terminates_at_the_cap_and_leaves_the_residue_staged() {
     );
     assert!(
         staged_session_history_work(&app),
-        "the cap exit records NO state: the re-staged traversal simply stays on the \
-         current runtime's channels for the next drive that is reached"
+        "the cap exit records NO state: the re-staged traversal simply stays with the \
+         current pipeline for the next drive that is reached"
     );
 }
 
@@ -388,7 +420,7 @@ fn app_turn_completion_terminates_at_the_cap_and_leaves_the_residue_staged() {
 /// 3. That handler stages a `pushState` — which only a LATER iteration can apply.
 ///
 /// Hoist the tail and step 2 happens after the loop has already exited (Phase 1c
-/// drained the nav slot, so the peek reads false and iteration 1 is the last one):
+/// took the navigation, so the peek reads false and iteration 1 is the last one):
 /// the `hashchange`-staged `pushState` is then stranded, and both assertions below
 /// fail.
 #[test]
@@ -402,11 +434,12 @@ fn app_reinstated_navigation_runs_in_iteration_so_its_own_staging_settles() {
          </script>",
         base(),
     );
+    finish_loading(&mut app);
     // Cursor on /a: `back()` classifies Rebuild and gets no document, leaving the
     // cursor unmoved.
     seed_back_target_without_document(&mut app);
 
-    eval(&mut app, "history.back(); location.href = '#one';");
+    eval_request(&mut app, "history.back(); location.href = '#one';");
     let _ = app.process_pending_navigation();
 
     assert!(
@@ -416,6 +449,7 @@ fn app_reinstated_navigation_runs_in_iteration_so_its_own_staging_settles() {
          drive's business and iteration 2 applied it. A tail hoisted out of the loop \
          runs after the last iteration and strands it here"
     );
+    assert!(!requests_wait(&app), "no request is left on the document");
     assert_eq!(
         current_url(&app).as_deref(),
         Some("https://example.com/from-hash"),
@@ -520,10 +554,12 @@ fn app_mover_does_not_drain_staged_work_and_the_next_drive_applies_it_at_the_mov
 #[test]
 fn app_only_a_document_moves_the_document_marker_mid_loop() {
     for (target, commits) in [("mailto:x", false), ("https://example.com/gone", true)] {
-        let mut app = app_at(
-            &popstate_once(&format!("location.href = '{target}';")),
-            base(),
-        );
+        let go = format!("location.href = '{target}';");
+        let (navigation, opens) = requests_of_a_popstate_listener(&go);
+        assert_eq!(navigation.map(|asked| asked.url).as_deref(), Some(target));
+        assert!(opens.is_empty());
+
+        let mut app = app_at(&popstate_once(&go), base());
         seed_same_document_pair(&mut app); // [base, /a], cursor on /a
         let marker_before = document_marker(&app);
 
@@ -535,6 +571,7 @@ fn app_only_a_document_moves_the_document_marker_mid_loop() {
             !staged_session_history_work(&app),
             "the drive reached quiescence: {target}"
         );
+        assert!(!requests_wait(&app), "{target}");
         assert_eq!(
             pipeline_url(&app).as_deref(),
             (!commits).then_some("https://example.com/"),
@@ -620,6 +657,7 @@ fn app_same_document_navigate_mid_loop_does_not_end_the_turn() {
         "so the loop ran the third iteration and consumed what the hashchange \
          handler staged. A break-on-navigate-attempt implementation leaves it here"
     );
+    assert!(!requests_wait(&app), "no request is left on the document");
     assert_eq!(
         current_url(&app).as_deref(),
         Some("https://example.com/after-hash"),
@@ -676,4 +714,23 @@ fn inline_turn_runs_its_due_timer() {
             .to_scalar(),
         "OK"
     );
+}
+
+/// The navigation that a listener of a link asks for is the one of the turn. The link does
+/// not navigate the document that came.
+#[test]
+fn app_turn_listener_navigation_wins_over_the_link() {
+    let mut app = app_at(
+        "<a href=\"/other\" style=\"display:block;width:200px;height:100px\">link</a>\
+         <script>document.querySelector('a').addEventListener('click', function () {\
+             location.href = '/mine'; });</script>",
+        base(),
+    );
+    cursor_over_content(&mut app, 50.0, 50.0);
+    app.handle_click(winit::event::MouseButton::Left);
+    assert_eq!(
+        current_url(&app).as_deref(),
+        Some("https://example.com/mine")
+    );
+    assert_eq!(history_len(&app), 2);
 }

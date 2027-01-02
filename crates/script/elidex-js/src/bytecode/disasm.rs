@@ -223,6 +223,7 @@ mod tests {
             upvalues: Vec::new(),
             source_map: SourceMap::new(),
             name: FunctionName::default(),
+            module: None,
             span: crate::span::Span::empty(0),
             exception_handlers: Vec::new(),
             is_async: false,

@@ -96,15 +96,6 @@ fn dense_property(vm: &mut VmInner, id: ObjectId, index: usize) -> Option<Proper
 }
 
 pub(super) fn own_property(vm: &mut VmInner, id: ObjectId, key: PropertyKey) -> Option<Property> {
-    #[cfg(feature = "engine")]
-    if vm.remote_window(id).is_some() {
-        // Snapshot keys are drawn from window_keys, all non-enumerable.
-        let value = vm.window_property(id, key).ok()??;
-        return Some(Property {
-            configurable: true,
-            ..Property::builtin(value)
-        });
-    }
     if let Some((slot, attrs)) = vm.get_object(id).storage.get(key, &vm.shapes) {
         return Some(Property::from_attrs(*slot, attrs));
     }
@@ -119,6 +110,11 @@ pub(super) fn own_property(vm: &mut VmInner, id: ObjectId, key: PropertyKey) -> 
 
 pub(super) enum Lookup {
     Found(Property),
+    /// A data property that is not in a storage, and whose value was not
+    /// asked for.
+    Virtual {
+        writable: bool,
+    },
     Missing,
     #[cfg(feature = "engine")]
     InvalidTypedIndex,
@@ -143,11 +139,11 @@ pub(super) fn lookup(
     key: Option<PropertyKey>,
 ) -> Result<Lookup, VmError> {
     // Set must never invoke an indexed getter.
-    #[cfg(feature = "engine")]
-    let host = |vm: &mut VmInner, id| super::host::legacy_own::index_for_set(vm, id, index);
-    #[cfg(not(feature = "engine"))]
-    let host = |_: &mut VmInner, _| Ok(None);
-    walk(vm, current, index, key, host)
+    let virtual_own = |vm: &mut VmInner, id| {
+        let writable = super::virtual_own::index_for_set(vm, id, index)?;
+        Ok(writable.map(|writable| Lookup::Virtual { writable }))
+    };
+    walk(vm, current, index, key, virtual_own)
 }
 
 pub(super) fn lookup_for_get(
@@ -156,8 +152,7 @@ pub(super) fn lookup_for_get(
     index: usize,
     key: Option<PropertyKey>,
 ) -> Result<Option<Property>, VmError> {
-    #[cfg(feature = "engine")]
-    let host = |vm: &mut VmInner, id| {
+    let virtual_own = |vm: &mut VmInner, id| {
         // lookup_element already checked the receiver itself.
         if id == receiver {
             return Ok(None);
@@ -166,13 +161,10 @@ pub(super) fn lookup_for_get(
             Some(PropertyKey::String(s)) => JsValue::String(s),
             _ => super::natives_array::index_to_number(index),
         };
-        vm.try_host_property(id, raw)
-            .transpose()
-            .map(|v| v.map(Property::data))
+        let value = super::virtual_own::get_element(vm, id, raw).transpose()?;
+        Ok(value.map(|value| Lookup::Found(Property::data(value))))
     };
-    #[cfg(not(feature = "engine"))]
-    let host = |_: &mut VmInner, _| Ok::<_, VmError>(None);
-    Ok(walk(vm, Some(receiver), index, key, host)?.property())
+    Ok(walk(vm, Some(receiver), index, key, virtual_own)?.property())
 }
 
 fn walk(
@@ -180,17 +172,17 @@ fn walk(
     mut current: Option<ObjectId>,
     index: usize,
     key: Option<PropertyKey>,
-    mut host: impl FnMut(&mut VmInner, ObjectId) -> Result<Option<Property>, VmError>,
+    mut virtual_own: impl FnMut(&mut VmInner, ObjectId) -> Result<Option<Lookup>, VmError>,
 ) -> Result<Lookup, VmError> {
-    for _ in 0..super::coerce::PROTO_CHAIN_LIMIT {
+    for _ in 0..super::property_lookup::PROTO_CHAIN_LIMIT {
         let Some(id) = current else { break };
         // HTML §7.2.3. Restricted windows expose no indexed keys.
         #[cfg(feature = "engine")]
         if vm.remote_window(id).is_some() {
             return Err(vm.deny_window_access());
         }
-        if let Some(property) = host(vm, id)? {
-            return Ok(Lookup::Found(property));
+        if let Some(found) = virtual_own(vm, id)? {
+            return Ok(found);
         }
         let own = match key {
             Some(k) => own_property(vm, id, k),
@@ -206,7 +198,7 @@ fn walk(
         current = vm.get_object(id).prototype;
     }
     if current.is_some() {
-        return Err(super::coerce::prototype_chain_too_deep());
+        return Err(super::property_lookup::prototype_chain_too_deep());
     }
     Ok(Lookup::Missing)
 }
@@ -244,11 +236,8 @@ impl OwnKey {
         vm: &mut VmInner,
         id: ObjectId,
     ) -> Result<Option<Property>, VmError> {
-        #[cfg(feature = "engine")]
-        if super::host::legacy_own::supports(&vm.get_object(id).kind) {
-            if let Some(prop) = super::host::legacy_own::descriptor(vm, id, self)? {
-                return Ok(Some(prop));
-            }
+        if let Some(prop) = super::virtual_own::own_property(vm, id, self)? {
+            return Ok(Some(prop));
         }
         Ok(self.ordinary(vm, id))
     }
@@ -310,8 +299,7 @@ impl OwnKey {
 #[derive(Clone, Copy)]
 enum KeySource {
     Ordinary,
-    #[cfg(feature = "engine")]
-    Legacy,
+    Virtual,
     Exotic,
 }
 impl KeySource {
@@ -324,8 +312,7 @@ impl KeySource {
         pos: usize,
     ) -> Result<Option<Property>, VmError> {
         match self {
-            #[cfg(feature = "engine")]
-            Self::Legacy => key.current(vm, id),
+            Self::Virtual => key.current(vm, id),
             _ => Ok(key.shaped_at(vm, id, pos).or_else(|| key.ordinary(vm, id))),
         }
     }
@@ -379,13 +366,12 @@ impl OwnSnapshot {
     /// Web IDL §3.9.6 and ECMA-262 §10.1.11.1. Retain keys across
     /// callbacks, never a borrowed collection or a stale descriptor.
     pub(super) fn capture(vm: &mut VmInner, source: ObjectId) -> Result<Self, VmError> {
-        #[cfg(feature = "engine")]
-        if super::host::legacy_own::supports(&vm.get_object(source).kind) {
+        if let Some(keys) = super::virtual_own::keys(vm, source)? {
             return Ok(Self {
                 source,
-                strategy: KeySource::Legacy,
+                strategy: KeySource::Virtual,
                 position: 0,
-                remaining: super::host::legacy_own::keys(vm, source)?.into_iter(),
+                remaining: keys.into_iter(),
             });
         }
         let (slots, virtual_len) = match &vm.get_object(source).kind {
@@ -414,20 +400,6 @@ impl OwnSnapshot {
             } else {
                 KeySource::Exotic
             };
-        #[cfg(feature = "engine")]
-        if vm.remote_window(source).is_some() {
-            return Self {
-                source,
-                strategy,
-                position: 0,
-                remaining: vm
-                    .window_keys()
-                    .into_iter()
-                    .map(OwnKey::Named)
-                    .collect::<Vec<_>>()
-                    .into_iter(),
-            };
-        }
         let mut indices = Vec::new();
         let keys = vm.get_object(source).storage.iter_keys(&vm.shapes);
         let mut names = Vec::with_capacity(keys.size_hint().0);

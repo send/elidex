@@ -4,6 +4,7 @@
 use super::super::super::coroutine_types::{GeneratorState, SuspendedFrame};
 use super::super::super::frame::{ThisEnvironment, Upvalue};
 use super::super::super::value::{FunctionObject, ObjectId};
+use super::super::modules::ModuleMarker;
 use super::{mark_frame, mark_object, mark_upvalue, mark_value};
 
 pub(super) fn function(
@@ -11,8 +12,10 @@ pub(super) fn function(
     upvalues: &[Upvalue],
     uv_marks: &mut [u64],
     obj_marks: &mut [u64],
+    modules: &mut ModuleMarker<'_>,
     work: &mut Vec<u32>,
 ) {
+    modules.mark_function(fo.func_id);
     for &uv_id in fo.upvalue_ids.iter() {
         mark_upvalue(uv_id, upvalues, uv_marks, obj_marks, work);
     }
@@ -46,6 +49,7 @@ pub(super) fn generator(
     upvalues: &[Upvalue],
     uv_marks: &mut [u64],
     obj_marks: &mut [u64],
+    modules: &mut ModuleMarker<'_>,
     work: &mut Vec<u32>,
 ) {
     if let Some(wrapper) = state.wrapper {
@@ -61,7 +65,7 @@ pub(super) fn generator(
             stack_slice,
             upvalue_slots,
         } = susp;
-        mark_frame(frame, upvalues, uv_marks, obj_marks, work);
+        mark_frame(frame, upvalues, uv_marks, obj_marks, modules, work);
         for &v in stack_slice {
             mark_value(v, obj_marks, work);
         }

@@ -443,13 +443,13 @@ impl VmInner {
             if record.kind == MutationKind::Attribute {
                 // DOM §4.9 *handle attribute changes*: step 1 queues the
                 // record, step 2 the reaction.
-                self.queue_mutation_record(record);
+                self.queue_mutation_record(record.clone());
                 self.enqueue_ce_reactions_from_records(record);
             } else {
                 // DOM §4.2.3 *insert* and *remove*: the reactions, then the
                 // record.
                 self.enqueue_ce_reactions_from_records(record);
-                self.queue_mutation_record(record);
+                self.queue_mutation_record(record.clone());
             }
         }
         self.run_pending_scripts(0);
@@ -460,7 +460,7 @@ impl VmInner {
     /// [`Self::deliver_mutation_records`], and the microtask that delivers it.
     /// DOM §4.3 add transient registered observers step 1.8 and §4.3.2
     /// queue a mutation record step 6 share the agent flag with slotchange.
-    pub(crate) fn queue_mutation_record(&mut self, record: &elidex_script_session::MutationRecord) {
+    pub(crate) fn queue_mutation_record(&mut self, record: elidex_script_session::MutationRecord) {
         // Silent no-op post-unbind so a stray late record does not panic via
         // `host_data` access.
         if !self.is_bound() {
@@ -568,14 +568,13 @@ impl VmInner {
 
     /// Whether the record needs the microtask of DOM §4.3: an observer is
     /// interested, or a transient observer has to be removed.
-    fn notify_one(&mut self, record: &elidex_script_session::MutationRecord) -> bool {
-        use elidex_script_session::DomOperationEffects;
-        let host = self
-            .host_data
+    fn notify_one(&mut self, record: elidex_script_session::MutationRecord) -> bool {
+        self.host_data
             .as_deref_mut()
-            .expect("HostData required when bound");
-        let (dom, observers) = host.split_dom_mut_and_observers();
-        observers.match_record(dom, record)
+            .expect("bound host")
+            .with_session_dom_and_observers(|session, dom, observers| {
+                session.commit_record(dom, observers, record, None)
+            })
     }
 }
 

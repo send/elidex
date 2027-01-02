@@ -5,8 +5,7 @@
 mod sibling;
 use super::matching::{member, Host};
 use super::{AnPlusB, NthDirection, PseudoClass, Selector, SelectorComponent as C};
-use elidex_ecs::{EcsDom, Entity, Namespace};
-use std::collections::HashMap;
+use elidex_ecs::{EcsDom, ElementNameCounts as Names, Entity};
 
 pub(super) enum Mode<'a, 's> {
     Direct,
@@ -61,31 +60,6 @@ struct Cursor {
     last: Option<Entity>,
     count: usize,
     matched: bool,
-}
-
-#[derive(Default)]
-struct Names(HashMap<Namespace, HashMap<String, usize>>);
-
-impl Names {
-    fn advance(&mut self, dom: &EcsDom, node: Entity) -> Option<usize> {
-        dom.with_tag_name(node, |name| {
-            let name = name?;
-            let names = self.0.entry(dom.namespace_of(node)).or_default();
-            if let Some(n) = names.get_mut(name) {
-                *n += 1;
-                Some(*n)
-            } else {
-                names.insert(name.to_owned(), 1);
-                Some(1)
-            }
-        })
-    }
-
-    fn count(&self, dom: &EcsDom, node: Entity) -> Option<usize> {
-        dom.with_tag_name(node, |name| {
-            self.0.get(&dom.namespace_of(node))?.get(name?).copied()
-        })
-    }
 }
 
 #[derive(Default)]
@@ -355,7 +329,9 @@ impl Mode<'_, '_> {
         if matches!(self, Self::Direct | Self::Ancestor) {
             return Some(direct());
         }
-        if !dom.is_element(node) || !dom.with_tag_name(node, |name| name.is_some()) {
+        // Stream positions come from the element-only sibling iterator.
+        // Probe mode can start at an arbitrary subject.
+        if matches!(self, Self::Probe) && !dom.is_element(node) {
             return Some(false);
         }
         if matches!(

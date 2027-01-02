@@ -9,7 +9,7 @@
 //! Red-first base formulation of U8 (§6.5): the counter does not exist on the
 //! base; the HEAD proxy was that non-foreign parser nodes read `None` (H-4).
 
-use elidex_ecs::{Attributes, EcsDom, Entity, TagType};
+use elidex_ecs::{Attributes, EcsDom, Entity};
 use elidex_html_parser_strict::parse_fragment_strict;
 
 use crate::test_helpers::parse_html_fragment;
@@ -51,7 +51,7 @@ fn all_nodes(dom: &EcsDom, document: Entity) -> Vec<Entity> {
 }
 
 fn tag_of(dom: &EcsDom, n: Entity) -> Option<String> {
-    dom.world().get::<&TagType>(n).ok().map(|t| t.0.clone())
+    dom.classify_known_element(n, |_, local| local.to_owned())
 }
 
 /// The nodes of `parsed` not stamped with their expected document (`D`, or
@@ -71,21 +71,23 @@ fn unstamped(dom: &mut EcsDom, document: Entity) -> (usize, Vec<Option<String>>)
 // The parse builds into a fresh `EcsDom` (counter 0 before the parse).
 #[test]
 fn u8_strict_document_parse_creates_every_node_in_the_document() {
-    let mut parsed = crate::parse_strict(MARKUP).expect("conforming markup");
+    let mut parsed =
+        crate::parse_strict(crate::ParseDocumentOptions::PAGE, MARKUP).expect("conforming markup");
     assert_eq!(parsed.dom.adopt_walk_count(), 0, "no link walked");
     assert_eq!(unstamped(&mut parsed.dom, parsed.document), (0, vec![]));
 }
 
 #[test]
 fn u8_tolerant_document_parse_creates_every_node_in_the_document() {
-    let mut parsed = crate::parse_html(MARKUP);
+    let mut parsed = crate::parse_html(crate::ParseDocumentOptions::PAGE, MARKUP);
     assert_eq!(parsed.dom.adopt_walk_count(), 0, "no link walked");
     assert_eq!(unstamped(&mut parsed.dom, parsed.document), (0, vec![]));
 }
 
 #[test]
 fn u8_control_strict_foreign_elements_read_the_document() {
-    let parsed = crate::parse_strict(MARKUP).expect("conforming markup");
+    let parsed =
+        crate::parse_strict(crate::ParseDocumentOptions::PAGE, MARKUP).expect("conforming markup");
     let svg = all_nodes(&parsed.dom, parsed.document)
         .into_iter()
         .find(|&n| tag_of(&parsed.dom, n).as_deref() == Some("svg"))
@@ -95,7 +97,7 @@ fn u8_control_strict_foreign_elements_read_the_document() {
 
 #[test]
 fn u8_control_tolerant_template_contents_read_the_inert_template_document() {
-    let mut parsed = crate::parse_html(MARKUP);
+    let mut parsed = crate::parse_html(crate::ParseDocumentOptions::PAGE, MARKUP);
     let dom = &mut parsed.dom;
     let template = all_nodes(dom, parsed.document)
         .into_iter()

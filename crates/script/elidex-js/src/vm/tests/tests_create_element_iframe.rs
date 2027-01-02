@@ -7,7 +7,7 @@
 
 #![cfg(feature = "engine")]
 
-use elidex_ecs::{EcsDom, Entity, IframeData, TagType};
+use elidex_ecs::{EcsDom, Entity, IframeData};
 use elidex_script_session::SessionCore;
 
 use super::super::test_helpers::bind_vm;
@@ -21,12 +21,11 @@ fn setup() -> (Vm, SessionCore, EcsDom, Entity) {
     (vm, session, dom, doc)
 }
 
-/// Find the single entity whose `TagType` equals `tag` (test DOMs are tiny).
+/// Find the HTML element with this local name in a small fixture.
 fn find_by_tag(dom: &EcsDom, tag: &str) -> Option<Entity> {
-    dom.world()
-        .query::<(Entity, &TagType)>()
-        .iter()
-        .find_map(|(e, t)| (t.0 == tag).then_some(e))
+    dom.query_by_tag(tag)
+        .into_iter()
+        .find(|&e| dom.matches_element_name(e, elidex_ecs::ElementNameQuery::Html(tag)))
 }
 
 #[test]

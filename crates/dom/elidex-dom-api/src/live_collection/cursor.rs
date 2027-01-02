@@ -1,8 +1,8 @@
 //! A resumable walk over the light tree. No DOM borrow survives a read.
 
-use elidex_form_core::{select_uses_implicit_default, OptionStep, OptionWalk};
+use elidex_form_core::{is_selected, OptionWalk};
 
-use super::{matches_filter, Attributes, CollectionFilter, EcsDom, Entity};
+use super::{matches_filter, CollectionFilter, EcsDom, Entity};
 
 #[derive(Debug, Clone, Copy)]
 enum Rows {
@@ -18,8 +18,6 @@ pub(super) struct Cursor {
     rows: Rows,
     /// The walk of the filters for options, which takes the place of `next`.
     options: Option<OptionWalk>,
-    fallback: Option<Entity>,
-    seek_fallback: bool,
     #[cfg(test)]
     pub(super) visits: usize,
 }
@@ -45,9 +43,6 @@ impl Cursor {
             remaining: u64::from(dom.world().len()) * 2 * passes,
             rows: Rows::Head,
             options,
-            fallback: None,
-            seek_fallback: matches!(filter, CollectionFilter::SelectedOptions)
-                && select_uses_implicit_default(dom, root),
             #[cfg(test)]
             visits: 0,
         }
@@ -84,10 +79,8 @@ impl Cursor {
                     F::ChildNodes => (true, false),
                     F::ElementChildren => (dom.is_element(node), false),
                     F::DirectChildrenByTagName(tags) => (
-                        dom.with_tag_name(node, |tag| {
-                            tag.is_some_and(|name| {
-                                tags.iter().any(|t| name.eq_ignore_ascii_case(t))
-                            })
+                        tags.iter().any(|tag| {
+                            dom.matches_element_name(node, elidex_ecs::ElementNameQuery::Html(tag))
                         }),
                         false,
                     ),
@@ -122,11 +115,11 @@ impl Cursor {
             {
                 self.visits += 1;
             }
-            if step.is_option && (!selected_only || self.selected(step, dom)) {
+            if step.is_option && (!selected_only || is_selected(dom, step.node)) {
                 return Some(step.node);
             }
         }
-        self.fallback.take()
+        None
     }
 
     fn successor(
@@ -163,35 +156,9 @@ impl Cursor {
             Rows::Foot => "tfoot",
         };
         (
-            dom.has_tag(node, "tr") && (!direct || matches!(self.rows, Rows::Body)),
-            direct && dom.has_tag(node, section),
+            dom.matches_element_name(node, elidex_ecs::ElementNameQuery::Html("tr"))
+                && (!direct || matches!(self.rows, Rows::Body)),
+            direct && dom.matches_element_name(node, elidex_ecs::ElementNameQuery::Html(section)),
         )
-    }
-
-    // Preserve the current attribute-based approximation (#11-select-value-split-sot).
-    // Only the end of the walk proves there is no explicit selection.
-    fn selected(&mut self, step: OptionStep, dom: &EcsDom) -> bool {
-        let node = step.node;
-        if dom
-            .world()
-            .get::<&Attributes>(node)
-            .is_ok_and(|a| a.contains("selected"))
-        {
-            self.seek_fallback = false;
-            self.fallback = None;
-            return true;
-        }
-        // HTML §4.10.10. Nested optgroups are pruned, so the current
-        // group is the only ancestor that can disable this option.
-        if self.seek_fallback
-            && !dom.has_attribute(node, "disabled")
-            && !step
-                .group
-                .is_some_and(|group| dom.has_attribute(group, "disabled"))
-        {
-            self.seek_fallback = false;
-            self.fallback = Some(node);
-        }
-        false
     }
 }

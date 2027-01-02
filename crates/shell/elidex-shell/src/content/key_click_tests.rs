@@ -2,11 +2,12 @@
 
 use super::super::test_support::{
     base, build_test_content_state_with_url, drain_browser, entity, eval, event_log, forget_sends,
-    log_listener_js, take_sends, take_updates, user_key, Browser,
+    log_listener_js, serve_page, take_sends, take_updates, user_key, Browser,
 };
-use super::super::{iframe, ContentState};
+use super::super::{error_document_tests::click, iframe, ContentState};
 use super::{handle_key, set_focus};
 use crate::ipc::ModifierState;
+use elidex_form::FormControlState;
 
 /// Logs each event that reaches `document`, and cancels submissions and resets.
 const LOGGER: &str = concat!(
@@ -199,4 +200,160 @@ fn a_key_clicks_in_a_frame_thread() {
     let mods = ModifierState::default();
     iframe::dispatch_key_in_pipeline(&mut state.pipeline, "keydown", " ", "", false, mods);
     assert_eq!(event_log(&state.pipeline), "click");
+}
+
+/// HTML §4.10.22.2: Enter in a text control clicks the default button of its form, or
+/// without one submits the form from itself if the control is its only such field.
+#[test]
+fn enter_in_a_text_control_submits_implicitly() {
+    let form = |inner: &str| format!("<form id=f>{inner}</form>");
+    let field = "<input id=t>";
+    for (body, expected) in [
+        (form(field), "submit"),
+        (form("<input id=t><input>"), ""),
+        (form("<input id=t><input type=checkbox>"), "submit"),
+        (form("<input id=t><button id=b>x</button>"), "click,submit"),
+        (
+            form("<input id=t><input><button id=b>x</button>"),
+            "click,submit",
+        ),
+        (
+            form("<input id=t><button disabled>x</button><button>y</button>"),
+            "",
+        ),
+        (form("<input id=t><button type=button>x</button>"), "submit"),
+        (
+            form("<input id=t>") + "<button form=f>x</button>",
+            "click,submit",
+        ),
+        (field.to_owned(), ""),
+    ] {
+        assert_eq!(events(&body, "", "Enter"), expected, "{body}");
+    }
+}
+
+#[test]
+fn the_default_button_is_the_submitter_and_its_click_can_be_canceled() {
+    let body = "<form><input id=t><button id=b>x</button><button id=c>y</button></form>";
+    let script = "listen(document, 'click', (t, e) => e.target.id); \
+        document.getElementById('b').addEventListener('click', (e) => { CHANGE });";
+    for (change, expected) in [
+        ("", "click,b,submit"),
+        ("e.preventDefault();", "click,b"),
+        // What the button is after the listeners decides, as for a pressed one.
+        ("e.target.type = 'button';", "click,b"),
+        ("e.target.type = 'reset';", "click,b,reset"),
+    ] {
+        let script = script.replace("CHANGE", change);
+        assert_eq!(events(body, &script, "Enter"), expected, "{change}");
+    }
+}
+
+/// An image button submits (HTML §4.10.5.1.19 step 4), also if a listener of the click
+/// made the button one.
+#[test]
+fn a_button_that_is_an_image_button_after_the_click_submits() {
+    let script = "document.getElementById('b').addEventListener('click', \
+        (e) => e.target.setAttribute('type', 'image'));";
+    for kind in ["submit", "reset", "button"] {
+        let body = format!("<form><input id=t><input type={kind} id=b></form>");
+        if kind == "submit" {
+            assert_eq!(events(&body, script, "Enter"), "click,submit");
+        }
+        let (mut state, _browser) = setup(&body, script);
+        click(&mut state, "b");
+        assert_eq!(event_log(&state.pipeline), "click,submit", "{kind}");
+    }
+    for (attrs, submits) in [("", true), ("disabled", false)] {
+        let body = format!("<form><input id=t><input type=image {attrs} id=b></form>");
+        let (mut state, _browser) = setup(&body, "");
+        click(&mut state, "b");
+        assert_eq!(
+            event_log(&state.pipeline).contains("submit"),
+            submits,
+            "{attrs}"
+        );
+    }
+}
+
+#[test]
+fn an_implicit_submission_ships_one_picture() {
+    let script = "document.addEventListener('click', () => { t.value = 'pressed'; });";
+    let body = "<form><input id=t><button>x</button></form>";
+    let (mut state, _browser) = setup(body, script);
+    take_updates(&mut state);
+    forget_sends(&mut state);
+    user_key(&mut state, "Enter");
+    assert_eq!(take_sends(&mut state), 1);
+}
+
+/// The default button is the activation target of its own click (DOM §2.9): a label or a
+/// link around it does nothing, also if the submission is canceled.
+#[test]
+fn only_the_default_button_acts_on_its_implicit_click() {
+    let script = "listen(document, 'focusin'); listen(document, 'click', (t, e) => e.target.id);";
+    for (open, close) in [("<label>", "</label>"), ("<a href='#other'>", "</a>")] {
+        let body = format!("<form><input id=t>{open}<button id=b>x</button>{close}</form>");
+        for cancel in [
+            "",
+            " document.getElementById('b').addEventListener('click', (e) => e.preventDefault());",
+        ] {
+            let (mut state, _browser) = setup(&body, &format!("{script}{cancel}"));
+            user_key(&mut state, "Enter");
+            let expected = if cancel.is_empty() {
+                "focusin,click,b,submit"
+            } else {
+                "focusin,click,b"
+            };
+            assert_eq!(event_log(&state.pipeline), expected, "{open}{cancel}");
+            assert_eq!(state.pipeline.url, Some(base()), "{open}{cancel}");
+        }
+    }
+}
+
+/// The submission of an implicit click replaces the document. Nothing of the old one is
+/// looked up in the new one, whose elements can have the same entities.
+#[test]
+fn nothing_of_the_old_document_acts_after_an_implicit_submission() {
+    let field = "<input id=t>";
+    for form in [
+        format!("<form action=/next>{field}</form>"),
+        format!("<form action=/next>{field}<label><button id=b>x</button></label></form>"),
+    ] {
+        let html = format!("<!DOCTYPE html><html><body>{form}</body></html>");
+        let (mut state, _browser) = build_test_content_state_with_url(&html, base());
+        let next = base().join("/next?").unwrap();
+        serve_page(
+            &mut state,
+            &next,
+            "<!DOCTYPE html><html><body><form id=f><input id=t><label><button id=b>x</button>\
+             </label></form><script>document.addEventListener('click', () => \
+             document.body.setAttribute('data-log', 'click')); \
+             const t = document.getElementById('t'); t.value = 'i'.repeat(200); \
+             t.setSelectionRange(200, 200);</script></body></html>",
+        );
+        let target = entity(&state, "t");
+        set_focus(&mut state.pipeline, target);
+        // A listener, so that the key is dispatched.
+        eval(
+            &mut state.pipeline,
+            "document.addEventListener('keydown', () => {});",
+        );
+        user_key(&mut state, "Enter");
+        assert_eq!(state.pipeline.url, Some(next), "{form}");
+        assert_eq!(event_log(&state.pipeline), "", "{form}");
+        // The key scrolls only the control of the old document to its cursor.
+        let field = entity(&state, "t");
+        assert_eq!(field, target, "{form}");
+        let world = state.pipeline.dom.world();
+        let control = world.get::<&FormControlState>(field).unwrap();
+        assert_eq!(control.cursor_pos(), 200, "{form}");
+        assert_eq!(control.scroll_offset_x, 0., "{form}");
+        drop(control);
+        let dom = &state.pipeline.dom;
+        assert_eq!(
+            elidex_dom_api::focus::current_focus(dom, state.pipeline.document),
+            None
+        );
+    }
 }

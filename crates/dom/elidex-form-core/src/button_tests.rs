@@ -15,10 +15,7 @@ fn auto_button_type_and_kind_diverge_only_for_suppressed_auto() {
         ("bogus", FormControlKind::SubmitButton, "button"),
     ] {
         let _ = dom.set_attribute(b, "type", raw);
-        assert_eq!(
-            FormControlKind::from_tag_and_type_attr("button", Some(raw)),
-            Some(kind)
-        );
+        assert_eq!(FormControlKind::of_button(Some(raw)), kind);
         assert_eq!(button_type_keyword(&dom, b), keyword);
         assert_eq!(is_submit_button(&dom, b), keyword == "submit");
     }

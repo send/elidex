@@ -105,7 +105,7 @@ pub(crate) fn walk(
     in_transform: bool,
     in_columns: Option<InColumns>,
 ) {
-    if depth > MAX_ANCESTOR_DEPTH {
+    if elidex_layout_block::limit::stop_if(depth > MAX_ANCESTOR_DEPTH) {
         return;
     }
     // `<template>` content is inert by construction: it lives in a *detached*
@@ -810,7 +810,7 @@ pub(crate) fn is_block_child(dom: &EcsDom, entity: Entity) -> bool {
 ///
 /// The `PopScrollOffset`/`PushScrollOffset` pair must always be balanced:
 /// both are emitted unconditionally when `is_fixed_vp` is true,
-/// and `walk()` never early-returns after the Pop has been emitted.
+/// even when the child walk returns immediately.
 fn walk_child_with_fixed_check(
     ctx: &mut PaintContext,
     source: Entity,

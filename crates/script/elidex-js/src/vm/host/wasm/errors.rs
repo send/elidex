@@ -110,7 +110,7 @@ pub(crate) fn wasm_error_to_js_value(ctx: &mut NativeContext<'_>, err: &WasmErro
     };
     let prototype = ctx.vm.error_prototype_of(class);
     let instance = ctx.vm.create_error_object(prototype);
-    let message_sid = ctx.intern(err.message());
+    let message_sid = ctx.vm.error_message(err.message());
     let message_key = PropertyKey::String(ctx.vm.well_known.message);
     ctx.vm.define_shaped_property(
         instance,

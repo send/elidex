@@ -35,7 +35,7 @@ use elidex_api_workers::{
     resolve_worker_script_url, spawn_worker, validate_credentials, validate_worker_type, WorkerId,
     WorkerScriptError, WorkerToParent,
 };
-use elidex_ecs::{Entity, NodeKind};
+use elidex_ecs::{EncodingParsedUrl, Entity, NodeKind};
 
 use super::super::shape;
 use super::super::value::{
@@ -305,7 +305,7 @@ fn require_worker(
 }
 
 /// `new Worker(scriptURL, options)` (WHATWG HTML §10.2.6.3). Parses the
-/// script URL against the API base URL, refuses one that is not same origin
+/// script URL ([`parse_worker_script_url`]), refuses one that is not same origin
 /// with the document's origin, validates the `type` / `credentials` options,
 /// mints a `Send` sibling `NetworkHandle` on this (main) thread, spawns the
 /// worker thread, registers its transport handle, and returns a `Worker`
@@ -326,11 +326,10 @@ fn native_worker_constructor(
 
     let options = parse_worker_options(ctx, args.get(1).copied())?;
 
-    // HTML §10.2.6.3, `Worker` constructor steps 3 and 4: parse against the
-    // API base URL. The same-origin check takes the document's origin.
-    let base = ctx.vm.api_base_url();
+    // The same-origin check takes the document's origin.
     let origin = ctx.vm.document_origin();
-    let resolved = resolve_worker_script_url(&base, &origin, &url_str)
+    let url = parse_worker_script_url(ctx.vm, &url_str)?;
+    let resolved = resolve_worker_script_url(url, &origin)
         .map_err(|e| marshal_worker_script_error(ctx.vm, &e))?;
     validate_worker_type(options.type_opt.as_deref())
         .map_err(|e| marshal_worker_script_error(ctx.vm, &e))?;
@@ -394,6 +393,19 @@ fn native_worker_constructor(
     };
     ctx.host().cache_wrapper(entity, inst_id);
     Ok(JsValue::Object(inst_id))
+}
+
+/// The URL of a worker script (HTML §10.2.6.3, `Worker` constructor steps 3 and 4).
+///
+/// An empty string throws a `TypeError`: a VM-defined rule, checked before the parse,
+/// which would give the base URL.
+fn parse_worker_script_url(vm: &VmInner, input: &str) -> Result<url::Url, VmError> {
+    if input.is_empty() {
+        return Err(VmError::type_error("Worker: script URL is required"));
+    }
+    vm.encoding_parse_url(input)
+        .map(EncodingParsedUrl::into_url)
+        .map_err(|e| VmError::syntax_error(format!("Worker: invalid URL: {e}")))
 }
 
 /// Map a validated `WorkerOptions.credentials` value (WHATWG HTML §10.2.6.3 /
@@ -475,7 +487,6 @@ fn marshal_worker_script_error(vm: &VmInner, err: &WorkerScriptError) -> VmError
         WorkerScriptError::NotSameOrigin { .. } => {
             VmError::dom_exception(vm.well_known.dom_exc_security_error, err.to_string())
         }
-        WorkerScriptError::InvalidUrl(_) => VmError::syntax_error(err.to_string()),
         _ => VmError::type_error(err.to_string()),
     }
 }

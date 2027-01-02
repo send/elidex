@@ -8,7 +8,7 @@
 //! lives in `elidex-js` `vm::tests::tests_mutation_observer::select_options`.
 
 use super::*;
-use elidex_ecs::{Attributes, EcsDom, Entity, TagType};
+use elidex_ecs::{Attributes, EcsDom, Entity};
 use elidex_plugin::JsValue;
 use elidex_script_session::{ComponentKind, DomApiErrorKind, DomApiHandler, SessionCore};
 
@@ -364,10 +364,9 @@ fn options_set_length_grow_appends_bare_options() {
         .unwrap();
     let children = dom.children(select);
     assert_eq!(children.len(), 3);
-    assert!(children.iter().all(|&c| dom
-        .world()
-        .get::<&TagType>(c)
-        .is_ok_and(|t| t.0.eq_ignore_ascii_case("option"))));
+    assert!(children
+        .iter()
+        .all(|&c| dom.matches_element_name(c, elidex_ecs::ElementNameQuery::Html("option"))));
 }
 
 #[test]

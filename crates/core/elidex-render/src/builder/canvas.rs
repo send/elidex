@@ -26,13 +26,12 @@ pub(super) fn paint(
     }
     let source = if root_style.background_color.a == 0
         && !has_image(&root_style)
-        && dom.is_html_namespace(root)
-        && dom.has_tag(root, "html")
+        && dom.matches_element_name(root, elidex_ecs::ElementNameQuery::Html("html"))
     {
         std::iter::successors(dom.first_element_child(root), |&node| {
             dom.next_element_sibling(node)
         })
-        .find(|&node| dom.is_html_namespace(node) && dom.has_tag(node, "body"))?
+        .find(|&node| dom.matches_element_name(node, elidex_ecs::ElementNameQuery::Html("body")))?
     } else {
         root
     };
@@ -55,6 +54,7 @@ pub(super) fn paint(
             color,
         });
     }
+    let mut checked_all = true;
     if images {
         // §2.11.1–2: keep the source's layer indices and resources, but
         // position on the root and paint across the entire visible canvas.
@@ -85,6 +85,7 @@ pub(super) fn paint(
             } else if let Some(area) = &root_box {
                 (area, canvas, Some(scroll))
             } else {
+                checked_all = false;
                 continue;
             };
             layers.record(i, &layer);
@@ -111,6 +112,9 @@ pub(super) fn paint(
                 dl.push(DisplayItem::PopScrollOffset);
             }
         }
+    }
+    if checked_all {
+        layers.checked_all();
     }
     Some(source)
 }

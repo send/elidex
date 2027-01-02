@@ -807,9 +807,9 @@ fn multicol_in_table_cell_writes_no_duplicate_box_fragments() {
     // P1 (Z-1b-0): a table cell is laid out TWICE per layout pass — a height-probe
     // at a temporary position (`elidex-layout-table` `cell_input`) + a final
     // relayout at the resolved position. The height-probe is a throwaway
-    // measurement, so it is marked `is_probe: true`; otherwise a multicol inside
+    // measurement, so it is marked `Probe::Layout`; otherwise a multicol inside
     // the cell would run `commit_columns` on BOTH passes with
-    // `is_probe == false` and APPEND duplicate per-column box fragments to the
+    // `Probe::No` and APPEND duplicate per-column box fragments to the
     // append-only standalone store (which has no per-(entity, fragmentainer)
     // dedup). With the probe mark, the spanning div gets exactly its 2 real
     // fragments (one per column), not 4. (Flex's measure pass already uses
@@ -913,7 +913,7 @@ fn first_child_dispatch_uses_published_display_through_contents() {
         break_token: None,
         subgrid: None,
         layout_generation: 0,
-        is_probe: false,
+        probe: elidex_layout_block::Probe::No,
     };
     for (inner, display, width) in [
         ("contents", Display::Flex, 200.),

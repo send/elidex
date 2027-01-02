@@ -1,10 +1,10 @@
 //! The error classes: one prototype and one constructor each (ECMA-262 §20.5;
 //! WebAssembly JavaScript Interface §5.10).
 
-use super::coerce::data_without_getters_or_host;
 use super::natives::{
     native_aggregate_error_constructor, native_error_constructor, native_error_is_error,
 };
+use super::property_lookup::data_without_getters_or_host;
 use super::shape::{self, PropertyAttrs};
 use super::value::{
     ErrorClass, JsValue, Object, ObjectId, ObjectKind, PropertyKey, PropertyStorage, PropertyValue,

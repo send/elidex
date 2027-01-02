@@ -298,7 +298,10 @@ const E7: &str = concat!(
 // E7's red vacuous — plan §8 Q-S1).
 #[test]
 fn e7_control_markup_attaches_declarative_shadow_root_pre_bind() {
-    let parsed = elidex_html_parser::parse_progressive_str(E7);
+    let parsed = elidex_html_parser::parse_progressive_str(
+        elidex_html_parser::ParseDocumentOptions::PAGE,
+        E7,
+    );
     let h = parsed.dom.find_by_id(parsed.document, "h").expect("#h");
     let sr = parsed
         .dom

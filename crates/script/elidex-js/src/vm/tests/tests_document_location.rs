@@ -6,7 +6,9 @@
 use elidex_ecs::EcsDom;
 use elidex_script_session::{NavigationType, SessionCore};
 
-use super::super::test_helpers::{bind_vm, eval_str, with_bound_vm};
+use super::super::test_helpers::{
+    bind_vm, eval_str, take_navigation, take_requests, with_bound_vm,
+};
 use super::super::value::JsValue;
 use super::super::Vm;
 
@@ -76,7 +78,7 @@ fn a_document_that_is_no_longer_bound_has_no_location() {
 fn setter_forwards_to_href() {
     with_page(|vm| {
         vm.eval("document.location = 'b?q'").unwrap();
-        let request = vm.inner.navigation.pending_navigation.take().unwrap();
+        let request = take_navigation(vm).unwrap();
         assert_eq!(request.url, "https://x.test/b?q");
         assert_eq!(request.nav_type, NavigationType::Push);
         // The property is still the accessor.
@@ -96,7 +98,7 @@ fn setter_throws_without_a_location() {
             ),
         );
         assert_eq!(caught, "TypeError,TypeError");
-        assert!(vm.inner.navigation.pending_navigation.is_none());
+        assert!(take_requests(vm).is_empty());
     });
 }
 
@@ -115,7 +117,7 @@ fn accessors_check_their_receiver() {
                  .filter(name => name !== 'TypeError').length + '|' + converted",
         );
         assert_eq!(caught, "0|0");
-        assert!(vm.inner.navigation.pending_navigation.is_none());
+        assert!(take_requests(vm).is_empty());
     });
 }
 

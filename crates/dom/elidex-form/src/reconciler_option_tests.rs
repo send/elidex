@@ -1,5 +1,16 @@
 use super::*;
 
+fn shown(dom: &EcsDom, option: Entity) -> String {
+    crate::with_option_label(dom, option, str::to_owned)
+}
+
+fn chosen(dom: &EcsDom, select: Entity) -> (i32, elidex_plugin::DomString) {
+    (
+        crate::select_selected_index(dom, select),
+        crate::select_get_value(dom, select),
+    )
+}
+
 #[test]
 fn option_label_after_split_and_replace_data() {
     let (mut dom, select) = setup("select", &[]);
@@ -10,12 +21,8 @@ fn option_label_after_split_and_replace_data() {
     assert!(dom.append_child(select, option));
     crate::init_form_controls(&mut dom);
     let check = |dom: &EcsDom, label: &str| {
-        with_fcs(dom, select, |state| {
-            assert_eq!(state.options[0].text, label);
-            assert!(state.options[0].selected);
-            assert_eq!(state.selected_index, 0);
-            assert_eq!(state.value, "submitted");
-        });
+        assert_eq!(shown(dom, option), label);
+        assert_eq!(chosen(dom, select), (0, "submitted".into()));
     };
     check(&dom, "ab");
     let (tail, _) =
@@ -39,20 +46,10 @@ fn moving_a_subtree_refreshes_both_option_labels() {
     dom.set_attribute(img, "alt", "picture");
     assert!(dom.append_child(wrapper, img));
     crate::init_form_controls(&mut dom);
-    crate::select_option(
-        &mut dom.world().get::<&mut FormControlState>(select).unwrap(),
-        1,
-    );
+    elidex_form_core::set_selected_index(&mut dom, select, 1);
     let check = |dom: &EcsDom, labels: [&str; 2]| {
-        with_fcs(dom, select, |s| {
-            assert_eq!(
-                [s.options[0].text.as_str(), s.options[1].text.as_str()],
-                labels
-            );
-            assert_eq!(s.selected_index, 1);
-            assert!(s.options[1].selected);
-            assert_eq!(s.value, "second");
-        });
+        assert_eq!(options.map(|option| shown(dom, option)), labels);
+        assert_eq!(chosen(dom, select), (1, "second".into()));
     };
     assert!(dom.append_child(options[1], wrapper));
     check(&dom, ["", "picture"]);
@@ -75,11 +72,8 @@ fn nested_image_alt_changes_refresh_the_selected_option_label() {
     assert!(dom.append_child(select, option));
     crate::init_form_controls(&mut dom);
     let check = |dom: &EcsDom, label: &str| {
-        with_fcs(dom, select, |state| {
-            assert_eq!(state.options[0].text, label);
-            assert_eq!(state.selected_index, 0);
-            assert_eq!(state.value, "submitted");
-        });
+        assert_eq!(shown(dom, option), label);
+        assert_eq!(chosen(dom, select), (0, "submitted".into()));
     };
     check(&dom, "before");
     dom.set_attribute(img, "alt", "after");
@@ -107,10 +101,7 @@ fn option_label_changes_update_only_the_rendered_label() {
         assert!(dom.append_child(select, option));
     }
     crate::init_form_controls(&mut dom);
-    crate::select_option(
-        &mut dom.world().get::<&mut FormControlState>(select).unwrap(),
-        1,
-    );
+    elidex_form_core::set_selected_index(&mut dom, select, 1);
     let option = dom.children(select)[1];
     // This checks the display label (HTML §§15.5.16 and 4.10.10).
     // Both an empty and a missing attribute reveal "second" here.
@@ -126,11 +117,31 @@ fn option_label_changes_update_only_the_rendered_label() {
         } else {
             dom.remove_attribute(option, "label");
         }
-        with_fcs(&dom, select, |s| {
-            assert_eq!(s.options[1].text, expected);
-            assert_eq!(s.selected_index, 1);
-            assert!(s.options[1].selected);
-            assert_eq!(s.value, "second");
-        });
+        assert_eq!(shown(&dom, option), expected);
+        assert_eq!(chosen(&dom, select), (1, "second".into()));
     }
+}
+
+#[test]
+fn an_option_keeps_a_label_only_in_a_list_of_options() {
+    let (mut dom, select) = setup("select", &[]);
+    crate::init_form_controls(&mut dom);
+    let kept = |dom: &EcsDom, option| dom.world().get::<&crate::OptionLabel>(option).is_ok();
+    let option = dom.create_element_ownerless_fixture("option", Attributes::default());
+    let nested = dom.create_element_ownerless_fixture("option", Attributes::default());
+    let text = dom.create_text_ownerless_fixture("a");
+    assert!(dom.append_child(nested, text));
+    assert!(dom.append_child(option, nested));
+    assert!(!kept(&dom, option) && !kept(&dom, nested));
+
+    assert!(dom.append_child(select, option));
+    assert!(kept(&dom, option) && !kept(&dom, nested));
+    assert_eq!(shown(&dom, option), "a");
+    assert_eq!(dom.replace_text_data(text, 1, 0, &"b".into()), Some(2));
+    assert_eq!(shown(&dom, option), "ab");
+
+    assert!(dom.remove_child(select, option));
+    assert!(!kept(&dom, option));
+    assert_eq!(dom.replace_text_data(text, 0, 1, &"".into()), Some(1));
+    assert_eq!(shown(&dom, option), "b");
 }

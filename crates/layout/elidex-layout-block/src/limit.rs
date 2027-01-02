@@ -41,12 +41,29 @@ pub fn available() -> usize {
 #[inline]
 #[must_use]
 pub fn reached(depth: u32) -> bool {
+    stop_if(depth >= crate::MAX_LAYOUT_DEPTH)
+}
+
+/// Check remaining space and record either reason for stopping. Each walk
+/// keeps its own depth convention.
+#[inline]
+#[must_use]
+pub fn stop_if(by_depth: bool) -> bool {
     const RESERVE: usize = 256 * 1024;
-    let by_depth = depth >= crate::MAX_LAYOUT_DEPTH;
     if !by_depth && elidex_stack::rendering_space() >= RESERVE {
         return false;
     }
     record_stop(!by_depth);
+    true
+}
+
+/// Iterative walks have a fixed depth budget independent of stack space.
+#[must_use]
+pub fn depth_reached(depth: u32) -> bool {
+    if depth < crate::MAX_LAYOUT_DEPTH {
+        return false;
+    }
+    record_stop(false);
     true
 }
 

@@ -192,6 +192,11 @@ fn a_length_limit_checks_the_value_of_a_user_edit() {
     assert!(!edited("minlength", "3", "abc").too_short);
     assert!(edited("maxlength", "3", "hello").too_long);
     assert!(!edited("maxlength", "5", "hello").too_long);
+    // The length is in UTF-16 code units (HTML §4.10.19.3).
+    assert!(edited("maxlength", "3", "a😀b").too_long);
+    assert!(!edited("maxlength", "4", "a😀b").too_long);
+    assert!(edited("minlength", "3", "😀").too_short);
+    assert!(!edited("minlength", "2", "😀").too_short);
     // An empty value is not too short: `required` asks for one.
     assert!(!edited("minlength", "5", "").too_short);
 }
@@ -282,7 +287,6 @@ fn pattern_invalid_regex_ignored() {
 fn custom_error() {
     let v = ValidityState {
         custom_error: true,
-        custom_error_message: "bad".to_string(),
         ..Default::default()
     };
     assert!(!v.is_valid());
@@ -362,14 +366,12 @@ fn email_type_mismatch() {
     let mut state = FormControlState {
         kind: FormControlKind::Email,
         value: "notanemail".into(),
-        char_count: 10,
         ..FormControlState::default()
     };
     let v = validate_detached(&state);
     assert!(v.type_mismatch);
 
     state.value = "user@example.com".into();
-    state.char_count = state.value().chars().count();
     let v = validate_detached(&state);
     assert!(!v.type_mismatch);
 }
@@ -379,7 +381,6 @@ fn email_rejects_multiple_at() {
     let state = FormControlState {
         kind: FormControlKind::Email,
         value: "a@b@c".into(),
-        char_count: 5,
         ..FormControlState::default()
     };
     assert!(validate_detached(&state).type_mismatch);
@@ -391,7 +392,6 @@ fn email_allows_dotless_domain() {
     let state = FormControlState {
         kind: FormControlKind::Email,
         value: "user@localhost".into(),
-        char_count: 14,
         ..FormControlState::default()
     };
     assert!(!validate_detached(&state).type_mismatch);
@@ -402,14 +402,12 @@ fn url_type_mismatch() {
     let mut state = FormControlState {
         kind: FormControlKind::Url,
         value: "notaurl".into(),
-        char_count: 7,
         ..FormControlState::default()
     };
     let v = validate_detached(&state);
     assert!(v.type_mismatch);
 
     state.value = "https://example.com".into();
-    state.char_count = state.value().chars().count();
     let v = validate_detached(&state);
     assert!(!v.type_mismatch);
 }
@@ -421,7 +419,6 @@ fn url_requires_valid_absolute_url() {
     let state = FormControlState {
         kind: FormControlKind::Url,
         value: "not-a-url".into(),
-        char_count: 9,
         ..FormControlState::default()
     };
     assert!(validate_detached(&state).type_mismatch);
@@ -433,7 +430,6 @@ fn url_accepts_mailto() {
     let state = FormControlState {
         kind: FormControlKind::Url,
         value: "mailto:foo@bar".into(),
-        char_count: 14,
         ..FormControlState::default()
     };
     assert!(!validate_detached(&state).type_mismatch);
@@ -478,42 +474,11 @@ fn number_infinity_is_bad_input() {
 }
 
 #[test]
-fn select_required_placeholder() {
-    let mut state = FormControlState {
-        kind: FormControlKind::Select,
-        required: true,
-        selected_index: 0,
-        value: String::new().into(),
-        options: vec![crate::SelectOption {
-            entity: elidex_ecs::EcsDom::new()
-                .create_element_ownerless_fixture("option", Attributes::default()),
-            text: "-- Select --".into(),
-            value: String::new().into(),
-            disabled: false,
-            group: None,
-            selected: true,
-        }],
-        ..FormControlState::default()
-    };
-    let v = validate_detached(&state);
-    assert!(
-        v.value_missing,
-        "placeholder option with empty value should be value_missing"
-    );
-
-    state.options[0].value = "real_value".into();
-    state.value = "real_value".into();
-    let v = validate_detached(&state);
-    assert!(!v.value_missing);
-}
-
-#[test]
 fn textarea_ignores_pattern() {
     // HTML §4.10.11: `pattern` is absent from the textarea content attributes.
     let mut state = FormControlState {
         kind: FormControlKind::TextArea,
         value: "wrong".into(),
-        char_count: 5,
         pattern: Some("expected".to_string()),
         cached_pattern_regex: Some(crate::compile_pattern_regex("expected")),
         ..FormControlState::default()
@@ -530,7 +495,6 @@ fn url_too_long_is_type_mismatch() {
     let state = FormControlState {
         kind: FormControlKind::Url,
         value: long_url.into(),
-        char_count: 2050,
         ..FormControlState::default()
     };
     let v = validate_detached(&state);
@@ -641,7 +605,6 @@ fn email_state(value: &str) -> FormControlState {
     FormControlState {
         kind: FormControlKind::Email,
         value: value.to_string().into(),
-        char_count: value.chars().count(),
         ..FormControlState::default()
     }
 }
@@ -773,15 +736,14 @@ fn candidate_readonly_range_barred() {
 }
 
 #[test]
-fn candidate_button_not_submittable() {
+fn candidate_auto_button_submits() {
     // This parentless Auto button has neither command nor commandfor,
     // so it is a submit button (HTML §4.10.6) and a candidate (§4.10.21.1).
-    // The assertion records #11-constraint-validation-candidate-coverage.
     let mut dom = elidex_ecs::EcsDom::new();
     let entity = dom.create_element_ownerless_fixture("button", Attributes::default());
     let attrs = Attributes::default();
     let state = FormControlState::from_element("button", &attrs).unwrap();
-    assert!(!is_constraint_validation_candidate(&state, entity, &dom));
+    assert!(is_constraint_validation_candidate(&state, entity, &dom));
 }
 
 #[test]
@@ -804,11 +766,86 @@ fn validity_message_distinguishes_the_failure_flags() {
         set_flag(&mut validity);
         assert!(!validity.message(FormControlKind::Email).is_empty());
         assert!(seen.insert(validity.message(FormControlKind::Email).to_owned()));
-        validity.custom_error_message = "Check this value.".into();
-        validity.custom_error = true;
-        assert_eq!(
-            validity.message(FormControlKind::Email),
-            "Check this value."
+    }
+}
+
+#[test]
+fn the_custom_message_comes_before_the_built_in_ones() {
+    let mut dom = EcsDom::new();
+    let entity = dom.create_element_ownerless_fixture("input", Attributes::default());
+    let mut state = text_input("", true);
+    state.kind = FormControlKind::Email;
+    assert!(dom.world_mut().insert_one(entity, state).is_ok());
+    assert_eq!(
+        validation_message(&dom, entity),
+        "Fill in this field or make a selection."
+    );
+    set_custom_validity(&mut dom, entity, &"Check this value.".into());
+    assert_eq!(validation_message(&dom, entity), "Check this value.");
+}
+
+/// A message does not need a form state.
+#[test]
+fn custom_message_of_an_element_without_a_form_state() {
+    let mut dom = EcsDom::new();
+    let element = dom.create_element_ownerless_fixture("div", Attributes::default());
+    assert!(validity(&dom, element).is_valid());
+
+    set_custom_validity(&mut dom, element, &"no".into());
+    let flags = validity(&dom, element);
+    assert!(flags.custom_error && !flags.is_valid());
+    assert_eq!(validation_message(&dom, element), "");
+
+    // A form state that is made later finds the message.
+    let state = text_input("", false);
+    assert!(dom.world_mut().insert_one(element, state).is_ok());
+    assert!(validity(&dom, element).custom_error);
+    assert_eq!(validation_message(&dom, element), "no");
+}
+
+#[test]
+fn custom_message_roundtrip_by_code_unit() {
+    let mut dom = EcsDom::new();
+    let element = dom.create_element_ownerless_fixture("div", Attributes::default());
+    let given = DomString::from_units(vec![0x61, 13, 10, 0xD800, 13, 0x62, 10, 13]);
+    set_custom_validity(&mut dom, element, &given);
+    assert_eq!(
+        custom_message(&dom, element),
+        Some(DomString::from_units(vec![
+            0x61, 10, 0xD800, 10, 0x62, 10, 10
+        ]))
+    );
+}
+
+#[test]
+fn clear_removes_component() {
+    let mut dom = EcsDom::new();
+    let element = dom.create_element_ownerless_fixture("div", Attributes::default());
+    let present = |dom: &EcsDom| dom.world().get::<&CustomValidityMessage>(element).is_ok();
+    set_custom_validity(&mut dom, element, &"no".into());
+    assert!(present(&dom));
+    set_custom_validity(&mut dom, element, &DomString::default());
+    assert!(!present(&dom));
+}
+
+/// A button that does not submit is no candidate (HTML §§4.10.5.1.20, 4.10.5.1.21 and
+/// 4.10.6).
+#[test]
+fn candidate_buttons_barred() {
+    let mut dom = elidex_ecs::EcsDom::new();
+    for (tag, kind) in [
+        ("button", "reset"),
+        ("button", "button"),
+        ("input", "reset"),
+        ("input", "button"),
+    ] {
+        let mut attrs = Attributes::default();
+        attrs.set("type", kind);
+        let entity = dom.create_element_ownerless_fixture(tag, attrs.clone());
+        let state = FormControlState::from_element(tag, &attrs).unwrap();
+        assert!(
+            !is_constraint_validation_candidate(&state, entity, &dom),
+            "{tag} {kind}"
         );
     }
 }

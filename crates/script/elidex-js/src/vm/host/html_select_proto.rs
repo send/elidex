@@ -50,7 +50,7 @@ use super::super::shape;
 use super::super::value::{JsValue, NativeContext, Object, ObjectKind, PropertyStorage, VmError};
 use super::super::{NativeFn, VmInner};
 
-use elidex_ecs::{Entity, NodeKind};
+use elidex_ecs::Entity;
 
 impl VmInner {
     #[allow(clippy::too_many_lines)] // Phase 7 install — 5 read-only + 4 mutable accessors + 4 methods, single-purpose.
@@ -202,19 +202,7 @@ fn require_select_receiver(
     this: JsValue,
     method: &str,
 ) -> Result<Option<Entity>, VmError> {
-    let Some(entity) =
-        super::event_target::require_receiver(ctx, this, "HTMLSelectElement", method, |k| {
-            k == NodeKind::Element
-        })?
-    else {
-        return Ok(None);
-    };
-    if !ctx.host().tag_matches_ascii_case(entity, "select") {
-        return Err(VmError::type_error(format!(
-            "Failed to execute '{method}' on 'HTMLSelectElement': Illegal invocation"
-        )));
-    }
-    Ok(Some(entity))
+    super::event_target::require_html_receiver(ctx, this, "HTMLSelectElement", method, "select")
 }
 
 // ---------------------------------------------------------------------------
@@ -501,13 +489,7 @@ fn native_select_set_selected_index(
     select_set_selected_index_impl(ctx, entity, args)
 }
 
-/// HTML §4.10.7 `selectedIndex` setter algorithm shared by
-/// `HTMLSelectElement.prototype.selectedIndex` and
-/// `HTMLOptionsCollection.prototype.selectedIndex`.  The setter
-/// itself is hoisted to elidex-form (drift-hoist D-4); this wrapper
-/// adds the `attr_wrapper_cache` invalidation step that elidex-form
-/// can't perform (it's a VM-bound concern — `getAttributeNode("selected")`
-/// identity semantics survive `selectedIndex = N` mutations).
+/// The `selectedIndex` setter of `HTMLSelectElement` and `HTMLOptionsCollection`.
 pub(super) fn select_set_selected_index_impl(
     ctx: &mut NativeContext<'_>,
     entity: Entity,
@@ -515,39 +497,8 @@ pub(super) fn select_set_selected_index_impl(
 ) -> Result<JsValue, VmError> {
     let val = args.first().copied().unwrap_or(JsValue::Undefined);
     let n = super::super::coerce::to_int32(ctx.vm, val)?;
-    // The form setter removes every selected attribute before adding one.
-    let snapshots = selected_snapshots(ctx, entity);
-    elidex_form::select_set_selected_index(ctx.host().dom(), entity, n);
-    for (option, snap) in snapshots {
-        super::element_attrs::freeze_detached_attr_wrapper(ctx, option, &snap);
-    }
-    Ok(JsValue::Undefined)
-}
-
-fn selected_snapshots(
-    ctx: &mut NativeContext<'_>,
-    entity: Entity,
-) -> Vec<(Entity, super::element_attrs::AttrWrapperSnapshot)> {
-    use super::super::wrapper_intern::{WrapperKey, WrapperKind};
-    let key = ctx.vm.strings.intern("selected");
-    let mut options = elidex_dom_api::LiveCollection::new(
-        entity,
-        elidex_dom_api::CollectionFilter::Options,
-        elidex_dom_api::CollectionKind::HtmlCollection,
-    );
-    options
-        .snapshot(ctx.host().dom())
-        .iter()
-        .copied()
-        .filter_map(|option| {
-            ctx.vm
-                .get_wrapper(WrapperKey::entity_named(option, WrapperKind::Attr, key))?;
-            Some((
-                option,
-                super::element_attrs::snapshot_attr_wrapper(ctx, option, "selected", key),
-            ))
-        })
-        .collect()
+    let index = JsValue::Number(f64::from(n));
+    super::dom_bridge::invoke_dom_api(ctx, "select.selectedIndex.set", entity, &[index])
 }
 
 fn native_select_get_value(
@@ -577,17 +528,8 @@ fn native_select_set_value(
         return Ok(JsValue::Undefined);
     };
     let val = args.first().copied().unwrap_or(JsValue::Undefined);
-    let target_sid = super::super::coerce::to_string(ctx.vm, val)?;
-    let target = elidex_plugin::DomString::from_units(ctx.get_u16(target_sid).to_vec());
-    // A matching option keeps its selected attribute and wrapper.
-    let snapshots = selected_snapshots(ctx, entity);
-    elidex_form::select_set_value(ctx.host().dom(), entity, &target);
-    for (option, snap) in snapshots {
-        if !ctx.host().dom().has_attribute(option, "selected") {
-            super::element_attrs::freeze_detached_attr_wrapper(ctx, option, &snap);
-        }
-    }
-    Ok(JsValue::Undefined)
+    let value = JsValue::String(super::super::coerce::to_string(ctx.vm, val)?);
+    super::dom_bridge::invoke_dom_api(ctx, "select.value.set", entity, &[value])
 }
 
 // ---------------------------------------------------------------------------
@@ -732,8 +674,14 @@ fn require_option_or_optgroup_arg(
     if !ctx.host().dom().contains(entity) {
         return Err(option_arg_detached_error());
     }
-    let is_member = ctx.host().tag_matches_ascii_case(entity, "option")
-        || ctx.host().tag_matches_ascii_case(entity, "optgroup");
+    let is_member = ctx
+        .host()
+        .dom_shared()
+        .matches_element_name(entity, elidex_ecs::ElementNameQuery::Html("option"))
+        || ctx
+            .host()
+            .dom_shared()
+            .matches_element_name(entity, elidex_ecs::ElementNameQuery::Html("optgroup"));
     if is_member {
         Ok(())
     } else {

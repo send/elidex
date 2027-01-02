@@ -347,7 +347,7 @@ fn cache_preserved_different_subtree() {
     // The version on `div` should not have changed.
     assert_eq!(
         Some((div, dom.inclusive_descendants_version(div))),
-        version_after_first
+        version_after_first.map(|(scope, version, _)| (scope, version))
     );
     assert_eq!(coll.length(&dom), 0);
 }
@@ -497,75 +497,42 @@ fn snapshot_kind_is_node_list_per_spec() {
     assert!(matches!(coll.filter(), CollectionFilter::Snapshot));
 }
 
-// -- Case-insensitive Forms / Images / Links ------------------------------
-
 #[test]
-fn forms_case_insensitive() {
-    let (mut dom, doc) = setup_dom();
-    let body = dom.children(dom.children(doc)[0])[0];
-    let upper = dom.create_element_ownerless_fixture("FORM", Attributes::default());
-    let lower = dom.create_element_ownerless_fixture("form", Attributes::default());
-    dom.append_child(body, upper);
-    dom.append_child(body, lower);
-
-    let mut coll =
-        LiveCollection::new(doc, CollectionFilter::Forms, CollectionKind::HtmlCollection);
-    assert_eq!(coll.length(&dom), 2);
-}
-
-#[test]
-fn images_case_insensitive() {
-    let (mut dom, doc) = setup_dom();
-    let body = dom.children(dom.children(doc)[0])[0];
-    let upper = dom.create_element_ownerless_fixture("IMG", Attributes::default());
-    let mixed = dom.create_element_ownerless_fixture("Img", Attributes::default());
-    dom.append_child(body, upper);
-    dom.append_child(body, mixed);
-
-    let mut coll = LiveCollection::new(
-        doc,
-        CollectionFilter::Images,
-        CollectionKind::HtmlCollection,
-    );
-    assert_eq!(coll.length(&dom), 2);
-}
-
-#[test]
-fn links_case_insensitive_a_and_area() {
-    let (mut dom, doc) = setup_dom();
-    let body = dom.children(dom.children(doc)[0])[0];
-    let mut href_attrs = Attributes::default();
-    href_attrs.set("href", "https://example.com");
-    let a_upper = dom.create_element_ownerless_fixture("A", href_attrs.clone());
-    let area_upper = dom.create_element_ownerless_fixture("AREA", href_attrs);
-    // Without href — must NOT match even with case match.
-    let a_no_href = dom.create_element_ownerless_fixture("A", Attributes::default());
-    dom.append_child(body, a_upper);
-    dom.append_child(body, area_upper);
-    dom.append_child(body, a_no_href);
-
-    let mut coll =
-        LiveCollection::new(doc, CollectionFilter::Links, CollectionKind::HtmlCollection);
-    assert_eq!(coll.length(&dom), 2);
-}
-
-#[test]
-fn forms_mixed_case_siblings() {
-    let (mut dom, doc) = setup_dom();
-    let body = dom.children(dom.children(doc)[0])[0];
-    let f1 = dom.create_element_ownerless_fixture("form", Attributes::default());
-    let f2 = dom.create_element_ownerless_fixture("FORM", Attributes::default());
-    let f3 = dom.create_element_ownerless_fixture("Form", Attributes::default());
-    let div = dom.create_element_ownerless_fixture("div", Attributes::default());
-    dom.append_child(body, f1);
-    dom.append_child(body, f2);
-    dom.append_child(body, f3);
-    dom.append_child(body, div);
-
-    let mut coll =
-        LiveCollection::new(doc, CollectionFilter::Forms, CollectionKind::HtmlCollection);
-    assert_eq!(coll.length(&dom), 3);
-    assert_eq!(coll.item(3, &dom), None);
+fn html_collections_require_exact_html_names() {
+    use elidex_ecs::{Namespace, NewNodeOwner};
+    for (tag, filter) in [
+        ("form", CollectionFilter::Forms),
+        ("img", CollectionFilter::Images),
+        ("a", CollectionFilter::Links),
+        ("area", CollectionFilter::Links),
+        ("input", CollectionFilter::FormControls),
+    ] {
+        let mut dom = EcsDom::new();
+        let root = dom.create_element_ownerless_fixture("div", Attributes::default());
+        let mut coll = LiveCollection::new(root, filter, CollectionKind::HtmlCollection);
+        for (ns, local) in [
+            (Namespace::Svg, tag.to_owned()),
+            (Namespace::Html, tag.to_ascii_uppercase()),
+            (Namespace::Html, tag.to_owned()),
+        ] {
+            let child = dom.create_element_ns(
+                local,
+                ns,
+                Attributes::default(),
+                NewNodeOwner::ownerless_fixture(),
+            );
+            assert_eq!(dom.namespace_of(child).uri(), ns.uri());
+            dom.set_attribute(child, "href", "https://example.com");
+            assert!(dom.append_child(root, child));
+        }
+        assert_eq!(coll.length(&dom), 1, "{tag}");
+        assert_eq!(coll.item(0, &dom), Some(dom.children(root)[2]));
+        if matches!(tag, "a" | "area") {
+            let link = dom.children(root)[2];
+            dom.remove_attribute(link, "href");
+            assert_eq!(coll.length(&dom), 0);
+        }
+    }
 }
 
 // -- cloneNode rev_version invalidation regression ------------------------
@@ -682,227 +649,6 @@ fn refresh_reuses_cache_buffer_capacity() {
     assert_eq!(coll.cached_snapshot.as_ptr(), ptr_after_first);
 }
 
-// -- SelectedOptions implicit-default rule (HTML §4.10.7) ---------------
-
-fn make_select(dom: &mut EcsDom, multiple: bool) -> Entity {
-    let mut attrs = Attributes::default();
-    if multiple {
-        attrs.set("multiple", "");
-    }
-    dom.create_element_ownerless_fixture("select", attrs)
-}
-
-fn make_option(dom: &mut EcsDom, selected: bool, disabled: bool) -> Entity {
-    let mut attrs = Attributes::default();
-    if selected {
-        attrs.set("selected", "");
-    }
-    if disabled {
-        attrs.set("disabled", "");
-    }
-    dom.create_element_ownerless_fixture("option", attrs)
-}
-
-#[test]
-fn selected_options_explicit_attribute_only() {
-    let mut dom = EcsDom::new();
-    let s = make_select(&mut dom, /*multiple=*/ false);
-    let o1 = make_option(&mut dom, /*selected=*/ false, /*disabled=*/ false);
-    let o2 = make_option(&mut dom, /*selected=*/ true, /*disabled=*/ false);
-    dom.append_child(s, o1);
-    dom.append_child(s, o2);
-    let mut coll = LiveCollection::new(
-        s,
-        CollectionFilter::SelectedOptions,
-        CollectionKind::HtmlCollection,
-    );
-    assert_eq!(coll.length(&dom), 1);
-    assert_eq!(coll.item(0, &dom), Some(o2));
-}
-
-#[test]
-fn selected_options_implicit_default_for_size_one_select() {
-    let mut dom = EcsDom::new();
-    let s = make_select(&mut dom, /*multiple=*/ false);
-    let o1 = make_option(&mut dom, /*selected=*/ false, /*disabled=*/ false);
-    dom.append_child(s, o1);
-    let mut coll = LiveCollection::new(
-        s,
-        CollectionFilter::SelectedOptions,
-        CollectionKind::HtmlCollection,
-    );
-    // Implicit default: with no `selected` attribute and a
-    // non-multiple select, the first non-disabled option is the
-    // implicit selection.
-    assert_eq!(coll.length(&dom), 1);
-    assert_eq!(coll.item(0, &dom), Some(o1));
-}
-
-#[test]
-fn selected_options_implicit_default_skips_disabled() {
-    let mut dom = EcsDom::new();
-    let s = make_select(&mut dom, /*multiple=*/ false);
-    let o1 = make_option(&mut dom, /*selected=*/ false, /*disabled=*/ true);
-    let o2 = make_option(&mut dom, /*selected=*/ false, /*disabled=*/ false);
-    dom.append_child(s, o1);
-    dom.append_child(s, o2);
-    let mut coll = LiveCollection::new(
-        s,
-        CollectionFilter::SelectedOptions,
-        CollectionKind::HtmlCollection,
-    );
-    assert_eq!(coll.length(&dom), 1);
-    assert_eq!(coll.item(0, &dom), Some(o2));
-}
-
-#[test]
-fn selected_options_implicit_default_skips_optgroup_disabled() {
-    let mut dom = EcsDom::new();
-    let s = make_select(&mut dom, /*multiple=*/ false);
-    let mut og_attrs = Attributes::default();
-    og_attrs.set("disabled", "");
-    let og = dom.create_element_ownerless_fixture("optgroup", og_attrs);
-    let o1 = make_option(&mut dom, /*selected=*/ false, /*disabled=*/ false);
-    let o2 = make_option(&mut dom, /*selected=*/ false, /*disabled=*/ false);
-    dom.append_child(s, og);
-    dom.append_child(og, o1);
-    dom.append_child(s, o2);
-    let mut coll = LiveCollection::new(
-        s,
-        CollectionFilter::SelectedOptions,
-        CollectionKind::HtmlCollection,
-    );
-    // o1 is disabled-via-optgroup; the implicit default falls
-    // through to o2.
-    assert_eq!(coll.length(&dom), 1);
-    assert_eq!(coll.item(0, &dom), Some(o2));
-}
-
-#[test]
-fn selected_options_multiple_no_implicit_default() {
-    let mut dom = EcsDom::new();
-    let s = make_select(&mut dom, /*multiple=*/ true);
-    let o1 = make_option(&mut dom, /*selected=*/ false, /*disabled=*/ false);
-    dom.append_child(s, o1);
-    let mut coll = LiveCollection::new(
-        s,
-        CollectionFilter::SelectedOptions,
-        CollectionKind::HtmlCollection,
-    );
-    // Multi-select with no explicit selectedness yields an empty
-    // collection — there's no implicit default in this case.
-    assert_eq!(coll.length(&dom), 0);
-}
-
-#[test]
-fn selected_options_explicit_overrides_implicit() {
-    let mut dom = EcsDom::new();
-    let s = make_select(&mut dom, /*multiple=*/ false);
-    let o1 = make_option(&mut dom, /*selected=*/ false, /*disabled=*/ false);
-    let o2 = make_option(&mut dom, /*selected=*/ true, /*disabled=*/ false);
-    dom.append_child(s, o1);
-    dom.append_child(s, o2);
-    let mut coll = LiveCollection::new(
-        s,
-        CollectionFilter::SelectedOptions,
-        CollectionKind::HtmlCollection,
-    );
-    // Explicit selectedness on o2 short-circuits the implicit
-    // default — only o2 is in the collection, even though o1
-    // would be the implicit default if no option had `selected`.
-    assert_eq!(coll.length(&dom), 1);
-    assert_eq!(coll.item(0, &dom), Some(o2));
-}
-
-#[test]
-fn selected_options_listbox_size_gt_one_no_implicit_default() {
-    // R28 regression — `<select size="3">` is a listbox-style
-    // select. HTML §4.10.7, selectedness setting algorithm step 6, requires
-    // display size 1 for the fallback. Here selectedOptions stays empty.
-    let mut dom = EcsDom::new();
-    let mut s_attrs = Attributes::default();
-    s_attrs.set("size", "3");
-    let s = dom.create_element_ownerless_fixture("select", s_attrs);
-    let o1 = make_option(&mut dom, /*selected=*/ false, /*disabled=*/ false);
-    dom.append_child(s, o1);
-    let mut coll = LiveCollection::new(
-        s,
-        CollectionFilter::SelectedOptions,
-        CollectionKind::HtmlCollection,
-    );
-    assert_eq!(coll.length(&dom), 0);
-}
-
-#[test]
-fn selected_options_size_zero_falls_to_implicit_default() {
-    // HTML §4.10.7 parses size="0" as display size 0, so the display-size-1
-    // fallback does not apply. This test records the collection's current
-    // fallback to 1 (#11-form-numeric-attr-html-integer-parsing).
-    let mut dom = EcsDom::new();
-    let mut s_attrs = Attributes::default();
-    s_attrs.set("size", "0");
-    let s = dom.create_element_ownerless_fixture("select", s_attrs);
-    let o1 = make_option(&mut dom, /*selected=*/ false, /*disabled=*/ false);
-    dom.append_child(s, o1);
-    let mut coll = LiveCollection::new(
-        s,
-        CollectionFilter::SelectedOptions,
-        CollectionKind::HtmlCollection,
-    );
-    assert_eq!(coll.length(&dom), 1);
-    assert_eq!(coll.item(0, &dom), Some(o1));
-}
-
-#[test]
-fn selected_options_size_one_implicit_default() {
-    // Explicit `size="1"` is the default for non-multiple
-    // selects — implicit default applies.
-    let mut dom = EcsDom::new();
-    let mut s_attrs = Attributes::default();
-    s_attrs.set("size", "1");
-    let s = dom.create_element_ownerless_fixture("select", s_attrs);
-    let o1 = make_option(&mut dom, /*selected=*/ false, /*disabled=*/ false);
-    dom.append_child(s, o1);
-    let mut coll = LiveCollection::new(
-        s,
-        CollectionFilter::SelectedOptions,
-        CollectionKind::HtmlCollection,
-    );
-    assert_eq!(coll.length(&dom), 1);
-    assert_eq!(coll.item(0, &dom), Some(o1));
-}
-
-#[test]
-fn selected_options_implicit_default_skips_nested_optgroup_disabled() {
-    // R27 regression — `is_option_disabled_local` must walk the
-    // full ancestor chain, not just the direct parent, so that
-    // malformed trees with a wrapper between option and optgroup
-    // (constructible via JS `appendChild`) still observe the
-    // disabled propagation.  Tree: select > optgroup[disabled] >
-    // div > o1  /  select > o2.
-    let mut dom = EcsDom::new();
-    let s = make_select(&mut dom, /*multiple=*/ false);
-    let mut og_attrs = Attributes::default();
-    og_attrs.set("disabled", "");
-    let og = dom.create_element_ownerless_fixture("optgroup", og_attrs);
-    let wrapper = dom.create_element_ownerless_fixture("div", Attributes::default());
-    let o1 = make_option(&mut dom, /*selected=*/ false, /*disabled=*/ false);
-    let o2 = make_option(&mut dom, /*selected=*/ false, /*disabled=*/ false);
-    dom.append_child(s, og);
-    dom.append_child(og, wrapper);
-    dom.append_child(wrapper, o1);
-    dom.append_child(s, o2);
-    let mut coll = LiveCollection::new(
-        s,
-        CollectionFilter::SelectedOptions,
-        CollectionKind::HtmlCollection,
-    );
-    // o1 is disabled-via-ancestor-optgroup (with a div wrapper);
-    // implicit default falls through to o2.
-    assert_eq!(coll.length(&dom), 1);
-    assert_eq!(coll.item(0, &dom), Some(o2));
-}
-
 // ---------------------------------------------------------------------------
 // T2c: DirectChildrenByTagName + TableRows walkers
 // ---------------------------------------------------------------------------
@@ -950,9 +696,9 @@ fn direct_children_by_tag_name_multi() {
 }
 
 #[test]
-fn direct_children_by_tag_name_ascii_ci() {
+fn direct_children_require_exact_html_names() {
     let mut dom = EcsDom::new();
-    let tr = dom.create_element_ownerless_fixture("TR", Attributes::default());
+    let tr = dom.create_element_ownerless_fixture("tr", Attributes::default());
     let td = dom.create_element_ownerless_fixture("TD", Attributes::default());
     dom.append_child(tr, td);
     let mut coll = LiveCollection::new(
@@ -960,6 +706,17 @@ fn direct_children_by_tag_name_ascii_ci() {
         CollectionFilter::DirectChildrenByTagName(vec!["td".into()]),
         CollectionKind::HtmlCollection,
     );
+    assert_eq!(coll.length(&dom), 0);
+    let foreign = dom.create_element_ns(
+        "td",
+        elidex_ecs::Namespace::Svg,
+        Attributes::default(),
+        elidex_ecs::NewNodeOwner::ownerless_fixture(),
+    );
+    assert!(dom.append_child(tr, foreign));
+    assert_eq!(coll.length(&dom), 0);
+    let html_cell = dom.create_element_ownerless_fixture("td", Attributes::default());
+    assert!(dom.append_child(tr, html_cell));
     assert_eq!(coll.length(&dom), 1);
 }
 

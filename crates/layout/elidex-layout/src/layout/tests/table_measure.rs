@@ -285,15 +285,14 @@ fn a_percentage_column_width_does_not_count_in_the_measure() {
     measures(NO_SPACING, 0., &[Col("width:50%", 1), TWO], 80.);
 }
 
-/// Control: a float takes its `auto` width from `max_content_width`, a walk of its own that
-/// does not ask for the content sizes (`#11-intrinsic-contribution-producer`).
+/// A float is as wide as the table in it: two columns and three spaces.
 #[test]
-fn a_float_does_not_read_the_measure() {
+fn a_float_reads_the_measure() {
     let mut page = Page::new();
     let float = page.add(page.body, "float:left");
     table(&mut page, float, "border-spacing:2px", &[TWO]);
     page.layout();
-    assert_eq!(get_layout(&page.dom, float).content.size.width, 40.);
+    assert_eq!(get_layout(&page.dom, float).content.size.width, 86.);
 }
 
 /// The widths of the cells of the last row in a table with the declarations `css`.

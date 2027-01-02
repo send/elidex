@@ -231,38 +231,35 @@ fn compile_identifier_update(
             fc.emit_u32_u32_u8(update_op, name_idx, ic, u8::from(prefix));
         }
         VarLocation::Upvalue(idx) => {
-            emit_slot_update(fc, (Op::GetUpvalue, Op::SetUpvalue), idx, op, prefix);
+            emit_upvalue_update(fc, idx, op, prefix);
         }
         VarLocation::Module(idx) => {
-            emit_slot_update(fc, (Op::GetModuleVar, Op::SetModuleVar), idx, op, prefix);
+            let update_op = match op {
+                UpdateOp::Increment => Op::IncModuleVar,
+                UpdateOp::Decrement => Op::DecModuleVar,
+            };
+            fc.emit_u16_u8(update_op, idx, u8::from(prefix));
         }
     }
     Ok(())
 }
 
-/// The update of a binding that one instruction reads and another writes, both
-/// with the operand `idx`.
-fn emit_slot_update(
-    fc: &mut FunctionCompiler,
-    (get, set): (Op, Op),
-    idx: u16,
-    op: UpdateOp,
-    prefix: bool,
-) {
+/// The update of an upvalue, which has no instruction of its own.
+fn emit_upvalue_update(fc: &mut FunctionCompiler, idx: u16, op: UpdateOp, prefix: bool) {
     let step = match op {
         UpdateOp::Increment => Op::IncrementNumeric,
         UpdateOp::Decrement => Op::DecrementNumeric,
     };
-    fc.emit_u16(get, idx);
+    fc.emit_u16(Op::GetUpvalue, idx);
     if prefix {
         fc.emit(step);
-        fc.emit_u16(set, idx);
+        fc.emit_u16(Op::SetUpvalue, idx);
     } else {
         // The converted old value stays under the new one.
         fc.emit(Op::ToNumeric);
         fc.emit(Op::Dup);
         fc.emit(step);
-        fc.emit_u16(set, idx);
+        fc.emit_u16(Op::SetUpvalue, idx);
         fc.emit(Op::Pop);
     }
 }

@@ -131,10 +131,9 @@ impl DomApiHandler for GetOffsetParent {
 // which `SessionCore::refresh_boxes` renews only after a style read of a new element.
 // elidex paints no scrollbars, so the scrollbar contribution on every edge is zero.
 fn is_document_body(dom: &EcsDom, entity: Entity) -> bool {
-    dom.has_tag(entity, "body")
-        && dom.is_html_namespace(entity)
+    dom.matches_element_name(entity, elidex_ecs::ElementNameQuery::Html("body"))
         && dom.get_parent(entity).is_some_and(|html| {
-            dom.has_tag(html, "html")
+            dom.matches_element_name(html, elidex_ecs::ElementNameQuery::Html("html"))
                 && dom
                     .get_parent(html)
                     .is_some_and(|p| dom.is_document_root(p))
@@ -431,7 +430,9 @@ fn offset_parent_of_box(dom: &mut EcsDom, entity: Entity) -> Option<Entity> {
             });
         let table = position == Position::Static
             && dom.is_html_namespace(current)
-            && dom.with_tag_name(current, |tag| matches!(tag, Some("td" | "th" | "table")));
+            && dom
+                .classify_known_element(current, |_, tag| matches!(tag, "td" | "th" | "table"))
+                .unwrap_or(false);
         let normal = position != Position::Fixed;
         let containing =
             (transformed || (normal && positioned)) && first_border_box(dom, current).is_some();

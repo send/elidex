@@ -5,7 +5,10 @@
 //! (§13.4), which those declarations now are.
 
 use super::super::Vm;
-use super::{arm_gc_at_alloc, armed_gc_fired, assert_eval_number, assert_eval_string};
+use super::{
+    arm_gc_at_alloc, armed_gc_fired, assert_eval_bool, assert_eval_number, assert_eval_string,
+    evaluate_module,
+};
 use crate::bytecode::disasm::{disassemble_module, disassemble_script};
 use crate::vm::CompileOptions;
 
@@ -300,6 +303,10 @@ fn only_a_script_root_instantiates_globals() {
     let source = "export function m() {} var v; { function b() {} }";
     let module = crate::compiler::compile_module(source).expect("compiles");
     assert!(!disassemble_module(&module).contains(OP));
+    let mut vm = Vm::new();
+    evaluate_module(&mut vm, source).unwrap();
+    let found = "['m', 'v', 'b'].some(name => name in globalThis)";
+    assert_eval_bool(&mut vm, found, false);
 
     let script = crate::compiler::compile_script(
         "function m() { function n() {} { function o() {} } }",
@@ -407,7 +414,7 @@ fn update_of_a_local_stays_a_local_op() {
 
 #[cfg(feature = "engine")]
 mod scopes {
-    use super::super::super::test_helpers::with_page;
+    use super::super::super::test_helpers::{take_navigation, take_requests, with_page};
     use super::super::super::value::JsValue;
     use super::super::tests_worker::{with_worker_vm, WORKER_URL};
     use super::{assert_refused, assert_true, run, ATTRS};
@@ -499,13 +506,13 @@ mod scopes {
                     "var location = '/a'",
                 ],
             );
-            let request = vm.inner.navigation.pending_navigation.take();
+            let request = take_navigation(vm);
             assert_eq!(request.expect("a navigation").url, "https://example.com/a");
             assert_true(
                 vm,
                 "location === place && describe().every((v, i) => v === before[i])",
             );
-            assert!(vm.inner.navigation.pending_navigation.is_none());
+            assert!(take_requests(vm).is_empty());
         });
     }
 

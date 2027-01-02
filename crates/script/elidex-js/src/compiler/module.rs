@@ -50,6 +50,7 @@ pub fn compile_module(source: &str) -> Result<CompiledModule, CompileError> {
     Ok(CompiledModule {
         body,
         instantiation,
+        source: source.into(),
         declarations,
     })
 }
