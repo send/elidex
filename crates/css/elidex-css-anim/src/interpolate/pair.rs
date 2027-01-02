@@ -69,8 +69,7 @@ pub(super) fn classify<'a>(property: &str, from: &'a CssValue, to: &'a CssValue)
         | (_, CssValue::List(_) | CssValue::SpaceList(_))
             if matches!(
                 property,
-                "border-radius"
-                    | "border-top-left-radius"
+                "border-top-left-radius"
                     | "border-top-right-radius"
                     | "border-bottom-left-radius"
                     | "border-bottom-right-radius"

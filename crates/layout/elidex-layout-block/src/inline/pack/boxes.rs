@@ -42,7 +42,7 @@ impl EntityBounds {
 
     /// CSS 2 §10.6.1: size the content area from the box owner's font.
     /// Horizontal glyphs start at line top + ascent, vertical glyphs use
-    /// the column center (render's emit_text_segment and emit_vertical_text_segment).
+    /// the column center (the baseline that the packer records for a run).
     fn fit_content(&mut self, style: &ComputedStyle, db: &FontDatabase, vertical: bool) {
         let size = if vertical {
             style.font_size
@@ -185,6 +185,142 @@ pub(in crate::inline) fn assign_inline_layout_boxes(
             dom.put_output(*entity, elidex_plugin::InlineClientRects(rects), placement);
         } else {
             dom.take_output::<elidex_plugin::InlineClientRects>(*entity, placement);
+        }
+    }
+}
+
+impl super::LinePacker {
+    /// Earlier fragments retain their published boxes. Fit the new fragment's
+    /// temporary line data for paint where box assignment will skip the element.
+    pub(in crate::inline) fn fit_continuations(
+        &mut self,
+        dom: &EcsDom,
+        begun: &HashSet<Entity>,
+        fonts: &FontDatabase,
+        vertical: bool,
+    ) {
+        for element in begun {
+            let Some(bounds) = self.entity_bounds.get_mut(element) else {
+                continue;
+            };
+            if dom.output::<LayoutBox>(*element).is_none() {
+                continue;
+            }
+            if let Ok(style) = dom.world().get::<&ComputedStyle>(*element) {
+                bounds.fit_content(&style, fonts, vertical);
+            }
+        }
+    }
+
+    /// After line fitting, take a copy in the fragment's own coordinates.
+    /// Keep the fitted range local to its own line member. Subtracting a
+    /// distant indented run and adding it back loses low bits on other lines.
+    pub(in crate::inline) fn attach_flow_rects(&mut self) {
+        for lines in self.flow_lines.values_mut() {
+            let mut starts = HashMap::<Entity, usize>::new();
+            for (_, line) in lines {
+                for start in &mut line.boxes {
+                    let rect = &self.entity_bounds[&start.element].line_rects[start.fragment];
+                    let anchor = line
+                        .runs
+                        .get(start.before_run)
+                        .map_or(0., elidex_ecs::InlineFlowRun::inline_start);
+                    start.rect = Rect::new(
+                        rect.inline_start - anchor,
+                        rect.block_start - line.block_start,
+                        rect.inline_end - rect.inline_start,
+                        rect.block_size,
+                    );
+                    // A forced empty line can have a client rect without a
+                    // paint start. Count only starts in this flow fragment.
+                    if start.geometry_only {
+                        continue;
+                    }
+                    let next = starts.entry(start.element).or_default();
+                    start.fragment = *next;
+                    *next += 1;
+                }
+            }
+        }
+    }
+
+    /// Commit this line's inline-element rectangles into `entity_bounds` in PAINTED
+    /// coordinates, merged to one box fragment per line per element.
+    ///
+    /// `getClientRects()` (CSSOM VIEW 1 §6 Extensions to the Element Interface) returns
+    /// one border-box fragment per line per inline element, in painted coordinates. The
+    /// per-break-segment rects `place_item` collected at the natural cursor are folded
+    /// per entity into a single `[min start, max end]` line rect, then mapped
+    /// natural→painted by the SAME per-line transform the persisted runs / positioned
+    /// atomics use: `offset` (the line-level `text-align` shift) plus `cum_at` (CSS Text 3
+    /// §6.4.1 Expanding and Compressing Text — the cumulative inter-word justify expansion
+    /// to the left of a position; the trailing collapsible-space hang is already excluded
+    /// from `cum_at`, §4.1.2). This is
+    /// the 4th consumer of that one transform — runs (via [`super::justify::bake_justify`]), sub-flow
+    /// runs, and positioned atomics being the other three (one-issue-one-way: a single
+    /// natural→painted map, not a 4th ad-hoc shift). For non-justify lines `cum_at ≡ 0`,
+    /// so the rect is a uniform per-line translation by `offset` (correct for
+    /// center/right); for start-aligned lines it is the identity.
+    ///
+    /// Folding *before* the transform makes it exact at element granularity:
+    /// `cum_at(max_end)` counts the element's own interior separators (the element's run
+    /// start `< max_end`), so the rect widens by its internal justify expansion, while
+    /// `cum_at(min_start)` counts only separators to the element's left. The union into
+    /// `entity_bounds` therefore runs over merged rects only (one per line) — a
+    /// multi-segment line contributes exactly one `line_rects` entry, matching the CSSOM
+    /// one-fragment-per-line shape and keeping the single-line fallback (`len() == 1` →
+    /// `LayoutBox` border box in `getClientRects`).
+    pub(super) fn commit_aligned_entity_rects(
+        &mut self,
+        line_height: f32,
+        offset: f32,
+        cum_at: impl Fn(f32) -> f32,
+    ) {
+        // Fold this line's per-break-segment rects into one (min_start, max_end,
+        // block_start) per entity. All segments on a line share `block_start` (the
+        // `current_block_offset` snapshot at place time), so any segment's is the line's.
+        // A small Vec (not a HashMap) keeps deterministic order and is cheap — at most a
+        // handful of distinct inline elements per line.
+        let mut merged: Vec<(Entity, InlineLineRect, Option<super::MemberPosition>)> = Vec::new();
+        for (entity, rect, position) in self.current_line_entity_rects.drain(..) {
+            if let Some(m) = merged.iter_mut().find(|(e, ..)| *e == entity) {
+                m.2 = m.2.filter(|p| !p.geometry_only).or(position).or(m.2);
+                m.1.inline_start = m.1.inline_start.min(rect.inline_start);
+                m.1.inline_end = m.1.inline_end.max(rect.inline_end);
+            } else {
+                merged.push((entity, rect, position));
+            }
+        }
+        for (entity, rect, position) in merged {
+            let InlineLineRect {
+                inline_start: min_start,
+                inline_end: max_end,
+                block_start,
+                ..
+            } = rect;
+            let painted = InlineLineRect {
+                ordinal: self.line_boxes.len() - 1,
+                inline_start: min_start + offset + cum_at(min_start),
+                inline_end: max_end + offset + cum_at(max_end),
+                block_start,
+                block_size: line_height,
+            };
+            let lines = &mut self.entity_bounds.entry(entity).or_default().line_rects;
+            if let Some(position) = position {
+                self.current_line_runs
+                    .entry(position.group)
+                    .or_default()
+                    .boxes
+                    .push(elidex_ecs::InlineBoxStart {
+                        next: None,
+                        geometry_only: position.geometry_only,
+                        element: entity,
+                        rect: Rect::default(),
+                        before_run: position.before_run,
+                        fragment: lines.len(),
+                    });
+            }
+            lines.push(painted);
         }
     }
 }

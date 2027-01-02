@@ -53,7 +53,7 @@ fn close_caption(tb: &mut TreeBuilder) -> Result<(), StrictParseError> {
         return Err(parse_error("no-caption-in-table-scope"));
     }
     tb.generate_implied_end_tags();
-    if !tb.current_node_has_tag("caption") {
+    if !tb.current_node_is_html("caption") {
         return Err(parse_error("misnested-caption"));
     }
     tb.pop_until_tag("caption");

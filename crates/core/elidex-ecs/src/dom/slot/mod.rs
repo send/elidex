@@ -1,7 +1,11 @@
 //! Direct slot membership and its DOM publication (DOM §§4.2.2.3–4).
+mod direct;
 mod evidence;
 mod flatten;
 mod mutation;
+mod named;
+#[cfg(test)]
+pub(in crate::dom) use named::DIRECT_LOOKUPS;
 mod projection;
 mod route;
 
@@ -34,7 +38,15 @@ thread_local! {
 }
 
 impl EcsDom {
-    /// Fixture counters for physical edges, slot-name lookups, and stored-list writes.
+    #[cfg(all(test, not(debug_assertions)))]
+    pub(in crate::dom) fn assert_redirect_rejected(&self, root: Entity) {
+        assert!(
+            matches!(self.shared_root_projection(root), Err(StructuralStop::InvalidRedirect(node)) if node == root)
+        );
+    }
+
+    /// Fixture counters for physical edges, name lookups during discovery and projection
+    /// construction (excluding direct inverse reads), and stored-list writes.
     #[cfg(any(test, feature = "fixtures"))]
     pub fn slot_work_fixture(&self) -> [usize; 3] {
         [
@@ -47,10 +59,7 @@ impl EcsDom {
     /// Whether this element implements the HTML slot interface.
     #[must_use]
     pub fn is_slot_element(&self, node: Entity) -> bool {
-        self.is_html_namespace(node)
-            && self.with_tag_name(node, |tag| {
-                tag.is_some_and(|tag| tag.eq_ignore_ascii_case("slot"))
-            })
+        self.matches_element_name(node, crate::ElementNameQuery::Html("slot"))
     }
 
     fn is_slottable(&self, node: Entity) -> bool {
@@ -80,7 +89,7 @@ impl EcsDom {
             self.set_manual_input(slot, nodes, &mut changed_slots);
         }
         if self.projection_recovery_pending && !changed_slots.is_empty() {
-            self.invalidate_world_projections();
+            self.invalidate_recovery_reads();
             return;
         }
         let roots: HashSet<_> = changed_slots
@@ -177,10 +186,13 @@ impl EcsDom {
             .filter(|&s| self.contains(s))
     }
 
-    /// Retain the host's projection for subsequent DOM §4.2.9 reads.
+    /// DOM §4.2.2.3. Retain a projection only when direct lookup is unavailable.
     #[must_use]
     pub fn prepare_assigned_slot(&mut self, node: Entity, open: bool) -> Option<Entity> {
         let root = self.assignment_root(node, open)?;
+        if let named::AssignmentLookup::Named(answer) = self.named_assignment(root, node) {
+            return answer;
+        }
         self.writer_projection(root).ok()?.slot_for(node)
     }
 
@@ -189,6 +201,9 @@ impl EcsDom {
     #[must_use]
     pub fn current_assigned_slot(&self, node: Entity, open: bool) -> Option<Entity> {
         let root = self.assignment_root(node, open)?;
+        if let named::AssignmentLookup::Named(answer) = self.named_assignment(root, node) {
+            return answer;
+        }
         self.read_direct_projection(root, |projection| projection.slot_for(node))
             .ok()
             .flatten()
@@ -223,10 +238,18 @@ impl EcsDom {
         .unwrap_or_else(|stop| (vec![], Err(stop)))
     }
 
-    /// HTML §4.12.4 assignedNodes (stored or recursively flattened).
+    /// HTML §4.12.4 assignedNodes (direct or recursively flattened).
     #[must_use]
     pub fn assigned_nodes(&self, slot: Entity, flatten: bool) -> Vec<Entity> {
         if !flatten {
+            if let Some(nodes) = self.with_prepared_members(slot, <[Entity]>::to_vec) {
+                return nodes;
+            }
+            if let Ok(Some(root)) = self.slot_tree_root(slot) {
+                if self.uses_named_assignment(root) {
+                    return self.named_members(slot, root);
+                }
+            }
             return self
                 .world
                 .get::<&SlotAssignment>(slot)

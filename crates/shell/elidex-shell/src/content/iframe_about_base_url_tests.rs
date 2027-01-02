@@ -318,6 +318,7 @@ fn a_script_of_a_srcdoc_frame_takes_the_base_of_its_time() {
              {scripts}"
         );
         parent.append(id, &format!("f.srcdoc = '{html}';"));
+        let _ = parent.frame(id).pump_host_turn();
         assert_eq!(parent.read(id, "n"), expected, "{id}");
     }
 }

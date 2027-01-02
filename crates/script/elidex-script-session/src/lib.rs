@@ -23,6 +23,7 @@ mod host_effects;
 mod identity_map;
 mod mutation;
 mod navigation;
+mod outbound;
 mod outcome;
 pub mod scripting;
 mod session;
@@ -32,9 +33,11 @@ mod window_message;
 
 pub use cssom_api::CssomApiHandler;
 pub use dom_api::DomApiHandler;
+pub use elidex_ecs::ReadyState;
 pub use engine::{EvalResult, HostDriver, ScriptContext, ScriptEngine};
+pub use event_dispatch::activation::ActivationHost;
 pub use event_dispatch::{
-    build_propagation_path, get_the_parent, has_listener_on_path, retarget, script_dispatch_event,
+    get_the_parent, has_listener_on_path, retarget, script_dispatch_event,
     script_dispatch_event_core, DispatchEvent, DispatchFlags, ListenerPlanEntry,
 };
 pub use event_handler_consumer::{
@@ -72,11 +75,15 @@ pub use navigation::{
     HistoryStepEvents, NamedFrameNavigation, NavigationRequest, NavigationType, OpenTabRequest,
     SerializedState, WindowOpenDisposition, WindowOpenIntent,
 };
+pub use outbound::{
+    append_request, has_outbound_requests, take_form_request, take_script_request,
+    take_window_opens, FormNavigation, OutboundRequest, OutboundRequests, PostBody,
+};
 pub use outcome::ScriptFailure;
-pub use scripting::scripting_disabled_for_platform_object;
+pub use scripting::{scripting_disabled_for_platform_object, ScriptingContext};
 pub use session::{CssomSheetState, DetachedRules, DomOperationEffects, LayoutReader, SessionCore};
 pub use types::{
-    ComponentKind, DocumentGeneration, DomApiError, DomApiErrorKind, JsObjectRef, ReadyState,
+    ComponentKind, DocumentGeneration, DomApiError, DomApiErrorKind, JsObjectRef, ScopedEntity,
 };
 pub use window_geometry::WindowGeometry;
 pub use window_message::{DocumentTarget, NavigableId, TargetOrigin, WindowMessage, WindowRoutes};

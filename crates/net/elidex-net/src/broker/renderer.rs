@@ -165,7 +165,7 @@ impl Pending {
             .is_some_and(|r| r.result.is_some())
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-hooks"))]
     pub(super) fn is_empty(&self) -> bool {
         self.lock().rows.fetch.is_empty()
     }
@@ -222,35 +222,21 @@ impl NetworkHandle {
             return self.fetch_async(request);
         }
         let id = FetchId::next();
-        let result = crate::data_url::response(&request.url)
+        let result = self
+            .admit_data(request)
+            .and_then(super::LocalData::response)
             .map_err(|e| super::FetchFailure::Network(e.to_string()));
         self.local_reply(id, result);
         id
     }
 
-    /// Replace an outstanding delivery without retrying its request.
-    /// Preserve retirement across successive client replacements.
-    #[must_use]
-    pub fn replace_delivery(&self, old: FetchId, next: &Self) -> FetchId {
-        let retired = self.retirement().retired()
-            || matches!(
-                self.pending
-                    .lock()
-                    .rows
-                    .fetch
-                    .get(&old.0)
-                    .and_then(|r| r.result.as_ref()),
-                Some(Err(super::FetchFailure::Retired))
-            );
-        let _ = self.cancel_fetch(old);
-        let failure = if retired {
-            super::FetchFailure::Retired
-        } else {
-            super::FetchFailure::Network("network client replaced".into())
-        };
-        let id = FetchId::next();
-        next.local_reply(id, Err(failure));
-        id
+    /// Cancel a script whose document has lost its delivery route.
+    /// A queued notice carries only the ID. A later reply cannot refill
+    /// the removed slot, even if it raced cancellation.
+    pub fn discard_script(&self, id: FetchId) {
+        let row = self.pending.lock().rows.fetch.remove(&id.0);
+        drop(row);
+        let _ = self.cancel_fetch(id);
     }
 
     pub(super) fn stage_local(&self, id: FetchId, value: Value) -> Option<Batch> {

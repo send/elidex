@@ -15,6 +15,48 @@ use elidex_plugin::{CalcExpr, LengthUnit};
 #[derive(Clone, Debug, PartialEq)]
 pub struct MediaQueryList(pub Vec<MediaQuery>);
 
+impl MediaQueryList {
+    /// CSS Page 3 §7.1: even a branch that did not decide the match can
+    /// qualify a size declaration with a condition on the paper dimensions.
+    #[must_use]
+    pub fn depends_on_paper_size(&self) -> bool {
+        fn depends(condition: &MediaCondition) -> bool {
+            match condition {
+                MediaCondition::Not(inner) => depends(inner),
+                MediaCondition::And(parts) | MediaCondition::Or(parts) => parts.iter().any(depends),
+                MediaCondition::GeneralEnclosed(_) => false,
+                MediaCondition::Feature(feature) => match feature {
+                    MediaFeature::Range { name, .. } => match name {
+                        RangeFeature::Width | RangeFeature::Height | RangeFeature::AspectRatio => {
+                            true
+                        }
+                        RangeFeature::Resolution | RangeFeature::Color => false,
+                    },
+                    MediaFeature::Discrete { name, .. } => match name {
+                        DiscreteFeature::Orientation => true,
+                        DiscreteFeature::PrefersColorScheme
+                        | DiscreteFeature::PrefersReducedMotion => false,
+                    },
+                    MediaFeature::Boolean(name) => match name {
+                        BooleanFeature::Width
+                        | BooleanFeature::Height
+                        | BooleanFeature::AspectRatio
+                        | BooleanFeature::Orientation => true,
+                        BooleanFeature::Resolution
+                        | BooleanFeature::Color
+                        | BooleanFeature::PrefersColorScheme
+                        | BooleanFeature::PrefersReducedMotion => false,
+                    },
+                },
+            }
+        }
+        self.0
+            .iter()
+            .filter_map(|query| query.condition.as_ref())
+            .any(depends)
+    }
+}
+
 /// A single `<media-query>` — mediaqueries-4 §3 (`#typedef-media-query`):
 /// `<media-condition> | [ not | only ]? <media-type> [ and <media-condition-without-or> ]?`.
 #[derive(Clone, Debug, PartialEq)]

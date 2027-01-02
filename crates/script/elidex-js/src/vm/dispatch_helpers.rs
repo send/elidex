@@ -73,13 +73,13 @@ impl VmInner {
         let start = self.stack.len() - count;
         let parts: Vec<super::value::JsValue> = self.stack[start..].to_vec();
         self.stack.truncate(start);
-        let mut result: Vec<u16> = Vec::new();
+        let room = parts.iter().map(|&part| self.text_length(part)).sum();
+        let mut result = Vec::with_capacity(room);
         for val in parts {
-            let sid = super::coerce::to_string(self, val)?;
-            result.extend_from_slice(self.strings.get(sid));
+            super::coerce::append_to_string(self, val, &mut result)?;
         }
-        let id = self.strings.intern_utf16(&result);
-        self.stack.push(super::value::JsValue::String(id));
+        let value = self.concatenated(&result)?;
+        self.stack.push(value);
         Ok(())
     }
 

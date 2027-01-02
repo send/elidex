@@ -1,5 +1,5 @@
 //! Document accessor natives — `documentElement` / `head` / `body` /
-//! `title` / `URL` / `readyState` / `compatMode` / `defaultView` /
+//! `title` / `URL` / `readyState` / `compatMode` / `characterSet` / `defaultView` /
 //! `doctype` / `cookie` / `referrer` / `forms` / `images` /
 //! `activeElement` / `hasFocus` / `hidden` / `visibilityState` /
 //! `links` / `baseURI` / `documentURI`.  Pure-move split from
@@ -17,9 +17,8 @@
 //!   `EcsDom::node_kind`.
 //! - `URL` / `documentURI` — `VmInner::navigation.current_url`
 //!   (navigation state, not DOM).
-//! - `readyState` — brand-checked, answers `"complete"` for every Document
-//!   (slot proposal `#11-document-readiness-one-source`: the bound
-//!   document's readiness has a second, unused source).
+//! - `readyState` — the receiver's ECS document state. A parsed inert
+//!   document is interactive. A new document without a parser is complete.
 //! - Browsing-context facts (`defaultView`, `location`, `cookie`, `referrer`, `hidden`,
 //!   `visibilityState`, `hasFocus`, `getSelection`) consult
 //!   [`document_has_browsing_context`].
@@ -193,16 +192,11 @@ pub(super) fn native_document_get_ready_state(
     this: JsValue,
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    // Web IDL *attribute getter* brand check (no `[LegacyLenientThis]` on
-    // `readyState`): `document_receiver` throws `TypeError` for a receiver
-    // that is not a Document platform object.  A Document answers its current
-    // document readiness (HTML §3.1.5): HEAD's constant for the bound one (its
-    // readiness has a second source, slot `#11-document-readiness-one-source`),
-    // the initial value `"complete"` for any other (no per-Document store; a
-    // DOMParser document's spec value is "interactive", the same slot).  The
-    // native never returns `""`.
-    document_receiver(ctx, this, "readyState")?;
-    Ok(JsValue::String(ctx.vm.well_known.complete))
+    let Some(document) = document_receiver(ctx, this, "readyState")? else {
+        return Ok(JsValue::String(ctx.vm.well_known.complete));
+    };
+    let readiness = ctx.host().dom().document_ready_state(document);
+    Ok(JsValue::String(ctx.vm.strings.intern(readiness.as_str())))
 }
 
 // ---------------------------------------------------------------------------
@@ -248,6 +242,26 @@ pub(super) fn native_document_get_compat_mode(
     let empty = JsValue::String(ctx.vm.well_known.empty);
     invoke_document_accessor(ctx, this, "compatMode", "document.compatMode.get", empty)
 }
+
+/// Define the getter `$name` of one of the three names of the document's encoding (WHATWG
+/// DOM §4.5), routed to the engine-independent `GetCharacterSet` handler. An unbound
+/// receiver answers the empty string, as for `compatMode`.
+macro_rules! character_set_getter {
+    ($name:ident, $member:literal) => {
+        pub(super) fn $name(
+            ctx: &mut NativeContext<'_>,
+            this: JsValue,
+            _args: &[JsValue],
+        ) -> Result<JsValue, VmError> {
+            let empty = JsValue::String(ctx.vm.well_known.empty);
+            invoke_document_accessor(ctx, this, $member, "document.characterSet.get", empty)
+        }
+    };
+}
+
+character_set_getter!(native_document_get_character_set, "characterSet");
+character_set_getter!(native_document_get_charset, "charset");
+character_set_getter!(native_document_get_input_encoding, "inputEncoding");
 
 /// `document.defaultView` — WHATWG HTML §7.2.2 The Window object.  Returns the Window
 /// (`globalThis`) wrapper for the bound VM; a Document that is not

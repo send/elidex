@@ -114,7 +114,7 @@ pub(super) fn child_reference(
 ///
 /// It is an estimate from above: a measure knows no heights but a stated one, so a float counts
 /// as beside everything up to the next `clear` of its side, and one of no height (`is_flat`) as
-/// beside nothing. The min-content stays the largest child.
+/// beside the floats before it only. The min-content stays the largest child.
 ///
 /// The children get the percentage reference the box gives them (`child_reference`).
 pub fn compute_block_intrinsic(
@@ -172,8 +172,8 @@ pub(super) fn block_sizes(
     total
 }
 
-/// Whether the outer block size of a float is zero or less by its style alone. Such a float has no
-/// line box and no float next to it (CSS 2 §9.5). A percentage that is not known here, or a table,
+/// Whether the outer block size of a float is zero or less by its style alone. Nothing that
+/// follows such a float is next to it (CSS 2 §9.5). A percentage that is not known here, or a table,
 /// which can be larger than its stated size, answers no.
 fn is_flat(dom: &EcsDom, float: Entity, flow: WritingModeContext) -> bool {
     let style = crate::get_style(dom, float);

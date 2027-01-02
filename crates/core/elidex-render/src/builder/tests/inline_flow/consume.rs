@@ -29,6 +29,9 @@ fn consumes_inline_flow_per_line() {
         0,
         vec![
             InlineFlowLine {
+                inline_end: 0.,
+                inline_origin: 0.,
+                boxes: elidex_ecs::InlineBoxStarts::new(),
                 block_start: 0.0,
                 block_size: 20.0,
                 justify_word_spacing: 0.0,
@@ -36,9 +39,13 @@ fn consumes_inline_flow_per_line() {
                     entity: div,
                     text: "Hello".to_string(),
                     inline_start: 5.0,
+                    baseline: run_ascent(),
                 }],
             },
             InlineFlowLine {
+                inline_end: 0.,
+                inline_origin: 0.,
+                boxes: elidex_ecs::InlineBoxStarts::new(),
                 block_start: 20.0,
                 block_size: 20.0,
                 justify_word_spacing: 0.0,
@@ -46,6 +53,7 @@ fn consumes_inline_flow_per_line() {
                     entity: div,
                     text: "World".to_string(),
                     inline_start: 0.0,
+                    baseline: run_ascent(),
                 }],
             },
         ],
@@ -121,6 +129,9 @@ fn consumes_atomic_box_member_paints_box() {
     let flow = InlineFlow::single(
         0,
         vec![InlineFlowLine {
+            inline_end: 0.,
+            inline_origin: 0.,
+            boxes: elidex_ecs::InlineBoxStarts::new(),
             block_start: 0.0,
             block_size: 20.0,
             justify_word_spacing: 0.0,
@@ -129,6 +140,7 @@ fn consumes_atomic_box_member_paints_box() {
                     entity: div,
                     text: "x".to_string(),
                     inline_start: 0.0,
+                    baseline: run_ascent(),
                 },
                 InlineFlowRun::AtomicBox {
                     entity: ib,
@@ -227,6 +239,9 @@ fn converged_path_does_not_re_transform() {
         let flow = InlineFlow::single(
             0,
             vec![InlineFlowLine {
+                inline_end: 0.,
+                inline_origin: 0.,
+                boxes: elidex_ecs::InlineBoxStarts::new(),
                 block_start: 0.0,
                 block_size: 20.0,
                 justify_word_spacing: 0.0,
@@ -234,6 +249,7 @@ fn converged_path_does_not_re_transform() {
                     entity: div,
                     text: "abc".to_string(),
                     inline_start: 0.0,
+                    baseline: run_ascent(),
                 }],
             }],
         );
@@ -303,6 +319,9 @@ fn interspersed_abspos_does_not_double_paint() {
     let flow = InlineFlow::single(
         0,
         vec![InlineFlowLine {
+            inline_end: 0.,
+            inline_origin: 0.,
+            boxes: elidex_ecs::InlineBoxStarts::new(),
             block_start: 0.0,
             block_size: 20.0,
             justify_word_spacing: 0.0,
@@ -311,11 +330,13 @@ fn interspersed_abspos_does_not_double_paint() {
                     entity: root,
                     text: "AAA".to_string(),
                     inline_start: 0.0,
+                    baseline: run_ascent(),
                 },
                 InlineFlowRun::Text {
                     entity: root,
                     text: "BBB".to_string(),
                     inline_start: 40.0,
+                    baseline: run_ascent(),
                 },
             ],
         }],

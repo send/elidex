@@ -17,7 +17,7 @@ pub(crate) use helpers::max_content_width;
 pub(crate) use runs::run_key;
 pub use runs::{FlowPiece, FlowPieces, InlineRun};
 pub(in crate::block) use shift::shift_block_children;
-pub use shift::shift_descendants;
+pub use shift::{shift_column_slice, shift_descendants};
 pub use stack::{flow_child, stack_block_children, FlowChild};
 
 /// Result of stacking block children, including margin info for parent-child collapse.

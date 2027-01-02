@@ -27,6 +27,7 @@ members = [
     "crates/dom/elidex-form",
     "crates/dom/elidex-form-core",
     "crates/dom/elidex-script-element",
+    "crates/dom/elidex-html-interaction",
     "crates/api/elidex-api-observers",
     "crates/api/elidex-cache-api",
     "crates/api/elidex-api-crypto",
@@ -235,6 +236,7 @@ elidex-a11y = { path = "crates/dom/elidex-a11y" }
 elidex-form = { path = "crates/dom/elidex-form" }
 elidex-form-core = { path = "crates/dom/elidex-form-core" }
 elidex-script-element = { path = "crates/dom/elidex-script-element" }
+elidex-html-interaction = { path = "crates/dom/elidex-html-interaction" }
 elidex-api-observers = { path = "crates/api/elidex-api-observers" }
 elidex-storage-core = { path = "crates/storage/elidex-storage-core" }
 elidex-cache-api = { path = "crates/api/elidex-cache-api" }

@@ -327,13 +327,16 @@ pub fn compile_expr(
             // runtime read of `CallFrame::new_target`.
             fc.emit(Op::NewTarget);
         }
-        ExprKind::Super | ExprKind::MetaProperty(_) => {
-            // Stubs. `Super` alone (without a call wrapper) is a syntax
+        ExprKind::MetaProperty(MetaPropertyKind::ImportMeta) => {
+            // ECMA-262 §13.3.12.1; only module code parses it.
+            fc.emit(Op::ImportMeta);
+        }
+        ExprKind::Super => {
+            // Stub. `Super` alone (without a call wrapper) is a syntax
             // error in ECMA-262 but the parser may surface it for
             // `super.method()` (Step-9 deferred, slot
             // `#11-step9-class-extras`); leave as Undefined so the
             // GetSuperProp stub still observes the existing shape.
-            // `import.meta` is the meta property that reaches here.
             fc.emit(Op::PushUndefined);
         }
 
@@ -404,9 +407,7 @@ pub fn compile_expr(
 /// [`compile_property_key`] returns as a constant.
 pub(super) fn constant_key(key: &PropertyKey) -> Option<Atom> {
     match key {
-        PropertyKey::Identifier(name)
-        | PropertyKey::PrivateIdentifier(name)
-        | PropertyKey::Literal(Literal::String(name)) => Some(*name),
+        PropertyKey::Identifier(name) | PropertyKey::Literal(Literal::String(name)) => Some(*name),
         _ => None,
     }
 }

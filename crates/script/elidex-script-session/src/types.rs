@@ -3,10 +3,11 @@
 use std::fmt;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use elidex_ecs::NodeKind;
+use elidex_ecs::{Entity, NodeKind};
 
 /// Identity of one live document, including a document rebuilt from history.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Generations compare in allocation order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct DocumentGeneration(u64);
 
 impl DocumentGeneration {
@@ -15,6 +16,30 @@ impl DocumentGeneration {
     pub fn fresh() -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         Self(NEXT.fetch_add(1, Ordering::Relaxed))
+    }
+}
+
+/// An entity and the document that it belongs to.
+///
+/// Each document has its own ECS world, and two worlds can give out the same [`Entity`].
+/// So code that can go on after its document was replaced keeps this, not an `Entity`.
+#[derive(Clone, Copy, Debug)]
+pub struct ScopedEntity {
+    entity: Entity,
+    document: DocumentGeneration,
+}
+
+impl ScopedEntity {
+    /// The `entity` of `document`.
+    #[must_use]
+    pub fn new(entity: Entity, document: DocumentGeneration) -> Self {
+        Self { entity, document }
+    }
+
+    /// The entity, if its document is still the `current` one.
+    #[must_use]
+    pub fn resolve(self, current: DocumentGeneration) -> Option<Entity> {
+        (self.document == current).then_some(self.entity)
     }
 }
 
@@ -130,30 +155,6 @@ impl ComponentKind {
             | Self::Window
             | Self::Worker
             | Self::OffscreenCanvas => None,
-        }
-    }
-}
-
-/// Document ready state (WHATWG HTML §3.1.5).
-#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-pub enum ReadyState {
-    /// The document is still loading.
-    #[default]
-    Loading,
-    /// The document has been parsed; sub-resources still loading.
-    Interactive,
-    /// The document and all sub-resources have finished loading.
-    Complete,
-}
-
-impl ReadyState {
-    /// Returns the string representation per WHATWG HTML spec.
-    #[must_use]
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Loading => "loading",
-            Self::Interactive => "interactive",
-            Self::Complete => "complete",
         }
     }
 }
@@ -343,14 +344,11 @@ mod tests {
     }
 
     #[test]
-    fn ready_state_as_str() {
-        assert_eq!(ReadyState::Loading.as_str(), "loading");
-        assert_eq!(ReadyState::Interactive.as_str(), "interactive");
-        assert_eq!(ReadyState::Complete.as_str(), "complete");
-    }
-
-    #[test]
-    fn ready_state_default() {
-        assert_eq!(ReadyState::default(), ReadyState::Loading);
+    fn an_entity_is_of_one_document() {
+        let entity = elidex_ecs::EcsDom::new().create_document_root();
+        let (first, second) = (DocumentGeneration::fresh(), DocumentGeneration::fresh());
+        let scoped = ScopedEntity::new(entity, first);
+        assert_eq!(scoped.resolve(first), Some(entity));
+        assert_eq!(scoped.resolve(second), None);
     }
 }

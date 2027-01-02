@@ -62,14 +62,21 @@ impl WorkerSettings {
 
 /// Worker thread entry (WHATWG HTML §10.2.4 "run a worker", from the "fetch a
 /// classic worker script" step). Runs **on the worker thread** as the
+/// A local source account does not give the worker a network connection.
+pub(crate) enum WorkerClient {
+    Network(NetworkHandle),
+    SourceOnly(NetworkHandle),
+}
+
 /// `spawn_worker` closure body: obtains the script source, then hands off to
 /// [`run_worker_with_source`].
 ///
-/// `data:` URLs decode inline (no network); every other scheme fetches through
+/// `data:` URLs use the worker account and decode inline, even offline.
+/// Every other scheme fetches through
 /// the `Send` sibling `NetworkHandle` minted on the main thread by the `Worker`
 /// constructor (`NetworkHandle::create_sibling_handle()`, WHATWG HTML §10.2.6.3)
 /// and validates the response per §10.2.4 ("fetch a classic worker script").
-/// A missing handle for a non-`data:` URL, a fetch failure, or a validation
+/// A missing handle, a fetch failure, or a validation
 /// failure reports an `error` to the parent and ends the worker.
 ///
 /// This is the production consumer of [`run_worker_with_source`] +
@@ -81,7 +88,7 @@ pub(crate) fn run_worker(
     name: String,
     is_secure_context: bool,
     credentials: elidex_net::CredentialsMode,
-    network_handle: Option<NetworkHandle>,
+    client: Option<WorkerClient>,
     engine_mode: elidex_plugin::EngineMode,
     channel: &WorkerChannel,
     closing: ClosingFlag,
@@ -91,7 +98,9 @@ pub(crate) fn run_worker(
         &settings.script_url,
         outside,
         credentials,
-        network_handle.as_ref(),
+        client.as_ref().map(|client| match client {
+            WorkerClient::Network(handle) | WorkerClient::SourceOnly(handle) => handle,
+        }),
     ) {
         Ok(source) => source,
         Err(message) => {
@@ -109,7 +118,10 @@ pub(crate) fn run_worker(
         name,
         is_secure_context,
         credentials,
-        network_handle,
+        match client {
+            Some(WorkerClient::Network(handle)) => Some(handle),
+            _ => None,
+        },
         engine_mode,
         channel,
         closing,
@@ -128,8 +140,22 @@ fn obtain_worker_source(
     credentials: elidex_net::CredentialsMode,
     network_handle: Option<&NetworkHandle>,
 ) -> Result<(String, bool), String> {
+    let handle = network_handle.ok_or_else(|| {
+        "NetworkError: no network handle available to fetch the worker script".to_string()
+    })?;
+    let request = elidex_net::Request {
+        method: "GET".to_string(),
+        url: script_url.clone(),
+        origin: Some(outside.clone()),
+        credentials,
+        mode: elidex_net::RequestMode::SameOrigin,
+        ..Default::default()
+    };
     if script_url.scheme() == "data" {
-        let data = elidex_net::data_url::parse_data_url(script_url)
+        let data = handle
+            .admit_data(request)
+            .map_err(|_| "NetworkError: failed to fetch worker script".to_string())?
+            .decode(std::convert::identity)
             .map_err(|e| format!("NetworkError: invalid worker data: URL: {e}"))?;
         // HTML, fetch a classic worker script, response step 3 exempts data URLs.
         return elidex_api_workers::validate_worker_script_response(
@@ -142,17 +168,6 @@ fn obtain_worker_source(
         .map_err(|e| format!("NetworkError: {e}"));
     }
 
-    let handle = network_handle.ok_or_else(|| {
-        "NetworkError: no network handle available to fetch the worker script".to_string()
-    })?;
-    let request = elidex_net::Request {
-        method: "GET".to_string(),
-        url: script_url.clone(),
-        origin: Some(outside.clone()),
-        credentials,
-        mode: elidex_net::RequestMode::SameOrigin,
-        ..Default::default()
-    };
     let mode = request.mode;
     let response = handle
         .fetch_blocking(request)
@@ -400,4 +415,31 @@ fn fetch_redirect_steps_worker_status() {
     )
     .is_err());
     assert_eq!(handle.drain_recorded_requests().len(), 1);
+}
+
+#[test]
+fn local_request_limit_precedes_worker_source_decode() {
+    let broker = elidex_net::broker::spawn_network_process(elidex_net::NetClient::default());
+    let (_root, main) = broker.create_root();
+    let handle = main.create_sibling_handle();
+    let url = url::Url::parse("data:text/javascript,42").unwrap();
+    let outside = SecurityOrigin::from_url(&url::Url::parse("https://outside.test/").unwrap());
+    let load = || {
+        obtain_worker_source(
+            &url,
+            &outside,
+            elidex_net::CredentialsMode::SameOrigin,
+            Some(&handle),
+        )
+    };
+    let full = main.test_hold_tree_metadata();
+    let calls = elidex_net::data_url::test_decode_calls;
+    let before = calls();
+    assert!(load().is_err());
+    assert_eq!(calls(), before);
+    drop(full);
+    assert_eq!(load().unwrap().0, "42");
+    assert_eq!(calls(), before + 1);
+    assert_eq!(handle.test_request_usage(), (0, 0, 0));
+    broker.shutdown();
 }

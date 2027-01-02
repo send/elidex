@@ -8,6 +8,7 @@
 //! - [`relpos`] — `position:relative` inline sub-flow with in-flow gap.
 //! - [`paged`] — per-page fragment consume (`expected_generation`).
 //! - [`bidi`] — UAX #9 L2 paint-time visual reorder.
+//! - [`run_baseline`] — where the glyphs of a run and the box around them are.
 //!
 //! Shared helpers live here; submodules `use super::*`.
 
@@ -15,11 +16,14 @@ use super::*;
 use crate::display_list::DisplayItem;
 use elidex_ecs::{InlineFlow, InlineFlowLine, InlineFlowRun, InlineFragment};
 
+mod background;
 mod bidi;
 mod consume;
 mod justify;
 mod paged;
+mod positioned;
 mod relpos;
+mod run_baseline;
 mod vertical;
 
 /// Collect the glyph vectors of every `Text` display item, in order.

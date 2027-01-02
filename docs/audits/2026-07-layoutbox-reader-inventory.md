@@ -175,7 +175,7 @@ are in the **`elidex-js` host closures** — this is the current live observer-g
 |---|---|---|---|---|---|
 | `elidex-js/.../host/intersection_observer.rs:489` (`rect_fn`) | get<&LayoutBox> → `.border_box()` | IO target rect (doc-space) | screen-post-layout | pending-migration | C-3d |
 | `elidex-js/.../host/resize_observer.rs:405` (`size_fn`) | get<&LayoutBox> → `.content_rect_local()`, `.border_box().size` | RO contentRect + borderBoxSize | screen-post-layout | pending-migration | C-3d |
-| `elidex-layout/src/layout/mod.rs` `content_extent` | **walk of the document root's flat tree**, `get::<&LayoutBox>` → `.border_box()` | scroll-extent (max far edge, skip display:none) | screen-post-layout | pending-migration | C-3d |
+| `elidex-layout/src/layout/scroll.rs` `measure` | **walk of the document root's flat tree**, `output::<LayoutBox>` and `InlineFlow` | scroll extent per containing scrollport | screen-post-layout | pending-migration | C-3d |
 | `elidex-shell/.../content/scroll.rs:236` `scroll_offset_for_fragment` | get<&LayoutBox> → `.border_box()` | URL-fragment nav scroll target | screen-post-layout | pending-migration | C-3d |
 | `elidex-shell/src/screen_list.rs` `scroll_to_cursors` | get<&LayoutBox> → `.content.size.width` | single-line text caret tracking | screen-post-layout | pending-migration | C-3d |
 | `elidex-shell/.../content/event_handlers.rs` `try_route_click_to_iframe` | get<&LayoutBox> → `.content.origin` | iframe click-routing offset (hit point → point in the viewport of the frame) | screen-post-layout | pending-migration | C-3d |
@@ -206,6 +206,7 @@ the per-page `LayoutBox` path "until paged×multicol store unification" — so C
 | `builder/walk.rs` list marker | get<&LayoutBox> → `.content` | the item without fragments to paint; a broken item has its marker beside its first fragment | N=1 only | pending-migration | C-3e |
 | `builder/paint/mod.rs:789-792` `find_nearest_layout_box` | fn→`Option<LayoutBox>`, get<&LayoutBox> | inline-text anchor (seed 5) | **selection problem, no store signal** — `box_fragments(ancestor)` yields N; nothing maps an inline run to its column (I-lines) | pending-migration | C-3e |
 | `builder/transform.rs:19` `element_transform` | helper-param `&LayoutBox` → `.border_box()` | computes the PushTransform basis | render is the transform *producer*; reads pre-transform (correct) | pending-migration | C-3e |
+| `builder/paint/inline_box.rs` `paint` | imports and constructs a local `LayoutBox` | passes the current inline content rect to background painting | one rect from the current flow fragment and line, no ECS box lookup | pending-migration | C-3e |
 | `builder/paint/mod.rs` `emit_background` | helper-param `&dyn BoxModel` | forwards to color clip and layers | | pending-migration | C-3e |
 | `builder/paint/mod.rs` `clip_box` | helper-param `&dyn BoxModel` | border, padding and content boxes and insets | | pending-migration | C-3e |
 | `builder/paint/mod.rs` `emit_bg_layer` | helper-param `&dyn BoxModel` | forwards to layer geometry | | pending-migration | C-3e |
@@ -223,17 +224,24 @@ the per-page `LayoutBox` path "until paged×multicol store unification" — so C
 | `builder/form.rs:93,208,314,367,385,425,502,528` (×8) | helper-param `&LayoutBox` | form-control chrome paint: `emit_form_control`, `emit_text_input`, `emit_password`, `emit_check_indicator`, `emit_button`, `emit_select`, `emit_caret`, `emit_selection_highlight` | shared profile (see 8-axis §C-3e) | pending-migration | C-3e |
 | `builder/form.rs` `with_field_layout` | get<&LayoutBox> → `.content` | text field layout for the caret position at a point and the caret x | screen-post-layout | pending-migration | C-3e |
 
-### `elidex-ecs` — the seam (single site)
+### `elidex-ecs` — geometry and output lifetime
 
 | file:line | reader-kind | CLASS |
 |---|---|---|
 | `dom/geometry.rs` (N=1 fallback, inside `ScreenGeometry::collect`) + `BoxFragment::from(&*lb)` | get<&LayoutBox> + From<&LayoutBox> | **seam** |
+| `dom/inline_pieces.rs` (`EcsDom::inline_rects`) | output reference, field read of `layout_generation` | **seam** |
+| `dom/layout_output.rs` (`EcsDom::put_output`) | output type bit at definitive placement | **seam** |
 
-This is the **only** consumer-path `LayoutBox` read that is not a producer: the router's N=1
-fallback (memo §1 req 2). Every migrated consumer reads through `screen_geometry().box_fragments()`,
-which routes here. The trip-wire allowlists this **one** site as `seam` — NOT a blanket `elidex-ecs`
-exclusion — so a future low-level reader still trips (impl §3 hole 2). (`geometry.rs` `use` import
-and the `#[cfg(test)] mod tests` are infrastructure/test, not readers.)
+The principal box fallback remains in `ScreenGeometry`. Inline diagnostics
+read the current pass stamp and check the owner's generation only when
+the column index cannot answer. Screen reads require publication and
+generation zero. Page reads require the requested generation. Missing
+or mismatched owners yield no list. This check reads no coordinates,
+applies no transforms and returns the existing document-space line list
+in source order. The output type bit clears the old run key on definitive
+replacement without reading the box. Moves and probes preserve the key.
+The direct writes and move in the inline test module are fixtures. The
+hit-test import adds `Rect` without changing its box read.
 
 ### `elidex-plugin` + `elidex-ecs` + `elidex-render` — type-defs (grouped)
 
@@ -265,6 +273,7 @@ writes; see plan §2 for what it does and does not bound.
 |---|---|---|
 | `&mut LayoutBox` read-modify-write (**via `EcsDom::output_mut`**) | `block/children/shift.rs:164` (probe-lag shift, I-phase fact 1), `inline/mod.rs:705` (atomic reposition), `layout/mod.rs:157` (layout_generation stamp), `positioned/mod.rs:101` (`apply_relative_offset` param) | producer |
 | multicol committer read (feeds store) | `multicol/fill.rs:76` (`snapshot_box` get<&LayoutBox>) + `:77` `BoxFragment::from`, `multicol/fill.rs:421` (monolithic block extent) | producer |
+| in-layout presence check | `inline/pack/boxes.rs` `fit_continuations` checks `output::<LayoutBox>` for a box begun in an earlier fragment before fitting the continuation to the owner font | producer |
 | in-layout presence check | `inline/pack/boxes.rs:62` (`get<&LayoutBox>.is_ok()` — "skip if already laid"; since the table track boxes PR only for an element with content in an earlier fragment) | producer |
 | table tracks and cells | `elidex-layout-table/src/tracks.rs` (construction + `EcsDom::put_output` / `take_output`), `src/cell_box.rs` (extends the box a cell was given) | producer |
 | in-layout derived-value helper (LOCAL box) | `table/helpers.rs` `layout_caption` (the margin box of the caption), `table/lib.rs` `cell_baseline` and `cell_edges`, `table/cell_box.rs` `block_extent` and `block_edges` (local cell returned by child layout, before row fill) | producer |
@@ -394,17 +403,16 @@ the contentRect padding-offset composition needs **no dom-api**, so it belongs e
 none. 8 **transform-basis** **pre-transform** — RO §3.3.1 *"observations will not be triggered by CSS
 transforms"* → `box_fragments` correct.
 
-### C-3d — shell and canvas scroll extent (`elidex-layout/src/layout/mod.rs`, `content_extent`)
+### C-3d — shell and canvas scroll extent (`elidex-layout/src/layout/scroll.rs`, `measure`)
 
-1 **frame** doc-space (far edges of border boxes → content extent). 2 **phase** screen-post-layout
-(after positioning and before the screen pass publishes its geometry. The production `ScrollState` makes `accumulated_scroll_offset` non-zero). 3
-**boxless** skips `display:none` via the co-read `ComputedStyle` — box-absent contributes nothing.
-4 **source-vs-routing** source-change at N>1. 5 **reduction** — a **CROSS-ENTITY AGGREGATE** (max over
-the far edges of the entities in the document root's flat tree), **not a per-entity projection**: `box_fragments(entity)` cannot express it
-(seed 7). 6 **home+shape** `elidex-layout` (shared by shell scroll limits and canvas image clipping); **cross-entity aggregate with a `display!=None` co-read** —
-needs a walk from the document root, not `box_fragments(entity)` (the axis-6 poster child). 7 **identity/lifetime** screen pass
-(the document stores the two maximum edges until the next screen layout). 8 **transform-basis** scroll extent is layout-based → pre-transform
-(uncited; do not assert painted).
+1 **frame** document coordinates reduced relative to each padding box.
+2 **phase** after the screen pass sweeps unplaced boxes, before viewport clamping.
+3 **boxless** skip hidden subtrees with `display:none`, visit text carrying lines and flatten `contents`.
+4 **source-vs-routing** pass the containing scrollport down the flat tree for flow, absolute and fixed descendants.
+5 **reduction** aggregate far edges of boxes and lines across entities (CSS Overflow 3 §3.3).
+6 **home+shape** the layout walk consumes composed children and the same positioned owner predicates as `BoxTree`.
+7 **identity/lifetime** screen layout renews ranges and reconciles element offsets. The Document keeps its extent and wheel availability by axis.
+8 **transform-basis** pre-transform layout coordinates.
 
 ### C-3d — shell URL-fragment nav (`scroll.rs:236`, `scroll_offset_for_fragment`)
 
@@ -608,6 +616,12 @@ Their paths are scanned, so the allowlist records two imports and four test read
 `render_constructs_effects/hypotheses.rs` checks the generated cell and inner box
 geometry and the presence of a child box. These assertions examine layout output
 directly and introduce no production consumer.
+
+The shell's `content/mod.rs` also gates `render_constructs_effects/content.rs` with
+`#[cfg(test)]`. Its single test query reads the generated box's content rectangle
+after screen layout to choose the center for input and hit testing. The mixed table
+fixture has one unfragmented pseudo-element. The test reuses the same viewport
+point after moving the origin to another document, before the next layout.
 
 ---
 

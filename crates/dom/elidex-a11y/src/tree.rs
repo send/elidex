@@ -102,15 +102,19 @@ fn walk_dom(
         return;
     }
 
-    // Element node — keep the Ref alive to avoid allocating a String.
-    let tag_component = world.get::<&elidex_ecs::TagType>(entity).ok();
-    let tag = tag_component.as_ref().map_or("", |t| t.0.as_str());
-
-    let role = determine_role(dom, entity, tag);
+    // HTML-AAM implicit roles and levels apply to HTML names. SVG links
+    // retain their href handling. Explicit ARIA roles apply in all namespaces.
+    let (role, level) = dom
+        .classify_known_element(entity, |ns, tag| {
+            let native = match (ns, tag) {
+                (elidex_ecs::Namespace::Html, _) | (elidex_ecs::Namespace::Svg, "a") => tag,
+                _ => "",
+            };
+            (determine_role(dom, entity, native), heading_level(native))
+        })
+        .unwrap_or((Role::GenericContainer, None));
     let mut node = Node::new(role);
-
-    // Set heading level if applicable.
-    if let Some(level) = heading_level(tag) {
+    if let Some(level) = level {
         node.set_level(level);
     }
 
@@ -240,9 +244,13 @@ fn is_sectioning_content_descendant(dom: &EcsDom, entity: Entity) -> bool {
             depth += 1;
             continue;
         }
-        let tag = dom.world().get::<&elidex_ecs::TagType>(p).ok();
-        let tag_str = tag.as_ref().map_or("", |t| t.0.as_str());
-        if matches!(tag_str, "article" | "aside" | "main" | "nav" | "section") {
+        if dom
+            .classify_known_element(p, |ns, tag| {
+                ns == elidex_ecs::Namespace::Html
+                    && matches!(tag, "article" | "aside" | "main" | "nav" | "section")
+            })
+            .unwrap_or(false)
+        {
             return true;
         }
         parent = dom.get_parent(p);
@@ -364,6 +372,31 @@ mod tests {
         let update = build_tree_update(&dom, root, None);
         let h2_node = find_node(&update, h2);
         assert_eq!(h2_node.1.role(), Role::Heading);
+    }
+
+    #[test]
+    fn foreign_names_keep_explicit_roles_without_html_defaults() {
+        let (mut dom, root) = setup_simple_dom();
+        for (tag, explicit, role) in [
+            ("h2", false, Role::GenericContainer),
+            ("img", true, Role::Button),
+        ] {
+            let mut attrs = Attributes::default();
+            attrs.set("alt", "HTML alternative");
+            if explicit {
+                attrs.set("role", "button");
+            }
+            let item = dom.create_element_ns(
+                tag,
+                elidex_ecs::Namespace::Svg,
+                attrs,
+                elidex_ecs::NewNodeOwner::ownerless_fixture(),
+            );
+            assert!(dom.append_child(root, item));
+            let update = build_tree_update(&dom, root, None);
+            assert_eq!(find_node(&update, item).1.role(), role);
+            assert_eq!(compute_accessible_name(&dom, item), None);
+        }
     }
 
     #[test]

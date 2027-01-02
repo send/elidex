@@ -11,6 +11,8 @@ use elidex_css_anim::engine::{ActiveAnimations, AnimationEngine};
 use elidex_ecs::{EcsDom, Entity, LinkStylesheet, PseudoElementMarker, TagType, TextContent};
 use elidex_plugin::{ComputedStyle, CssColor, Display, LayoutBox, Overflow, Position, Rect};
 
+use elidex_style::sheets::OwnerSheet;
+
 use super::{screen_sheets, Screen};
 
 const FLOOR: usize = 300;
@@ -56,7 +58,9 @@ pub(crate) fn due(elements: usize, said: (u32, Option<Instant>), now: Instant) -
 }
 
 pub(crate) fn lines(dom: &mut EcsDom, screen: &Screen) -> Vec<String> {
-    let sheets = screen_sheets(dom, screen.document, &screen.registry);
+    let owned = screen_sheets(dom, screen.document, &screen.registry);
+    let applied = (0..owned.len()).filter(|&at| owned[at].applies(&screen.media));
+    let places: Vec<usize> = applied.collect();
     let mut elements = Vec::new();
     dom.traverse_descendants(screen.document, |entity| {
         if dom.is_element(entity) {
@@ -74,22 +78,36 @@ pub(crate) fn lines(dom: &mut EcsDom, screen: &Screen) -> Vec<String> {
     let mut page = Page {
         dom,
         screen,
-        sheets: &sheets,
+        sheets: places.iter().map(|&at| owned[at].parsed.clone()).collect(),
+        places,
         dropped,
         lost: HashMap::new(),
     };
     let mut out = Vec::new();
     page.top_boxes(&elements, &mut out);
-    page.colours(&elements, &mut out);
+    page.colours(&elements, owned.len(), "colour", &mut out);
     page.nesting(&elements, &mut out);
-    page.moving(&elements, &mut out);
+    page.moving(&elements, &owned, &mut out);
+    if page.sheets.len() < owned.len() {
+        page.places = (0..owned.len()).collect();
+        page.sheets = owned.iter().map(|sheet| sheet.parsed.clone()).collect();
+        page.lost.clear();
+        page.colours(
+            &elements,
+            owned.len(),
+            "colour if every sheet applied",
+            &mut out,
+        );
+    }
     out
 }
 
 struct Page<'a> {
     dom: &'a EcsDom,
     screen: &'a Screen,
-    sheets: &'a [Arc<Stylesheet>],
+    sheets: Vec<Arc<Stylesheet>>,
+    /// Which of all sheets of the document each of them is.
+    places: Vec<usize>,
     /// Selectors, kind and names of the rules dropped whole.
     dropped: Vec<(Vec<Selector>, String, Vec<String>)>,
     /// The lost names of a rule, by sheet and rule.
@@ -252,7 +270,7 @@ impl Page<'_> {
     }
 
     fn lost_in(&mut self, sheet: usize, rule: usize) -> &[String] {
-        let sheets = self.sheets;
+        let sheets = &self.sheets;
         self.lost.entry((sheet, rule)).or_insert_with(|| {
             let found = &sheets[sheet].rules()[rule];
             let body = found
@@ -402,9 +420,9 @@ impl Page<'_> {
         }
     }
 
-    fn colours(&mut self, elements: &[Entity], out: &mut Vec<String>) {
+    fn colours(&mut self, elements: &[Entity], all: usize, label: &str, out: &mut Vec<String>) {
         let owners = self.owners();
-        let mapped = owners.len() == self.sheets.len();
+        let mapped = owners.len() == all;
         let mut winners: HashMap<Entity, Option<Winner>> = HashMap::new();
         let mut dropped: HashMap<Entity, (bool, BTreeSet<String>)> = HashMap::new();
         let mut groups: BTreeMap<String, usize> = BTreeMap::new();
@@ -460,14 +478,14 @@ impl Page<'_> {
                                 named.join("+")
                             };
                             let media = if mapped {
-                                self.media_attribute(owners[sheet])
+                                self.media_attribute(owners[self.places[sheet]])
                             } else {
                                 "unknown"
                             };
                             format!(
                                 "text {text}, from {own}, sheet {} of {}, link media {media}, in @media {named}, important {important}, selector {}",
-                                sheet + 1,
-                                self.sheets.len(),
+                                self.places[sheet] + 1,
+                                all,
                                 winner.selector,
                             )
                         }
@@ -479,7 +497,7 @@ impl Page<'_> {
         let mut groups: Vec<_> = groups.into_iter().collect();
         groups.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
         for (group, count) in groups.into_iter().take(MOST_GROUPS) {
-            out.push(format!("colour: {count} elements, {group}"));
+            out.push(format!("{label}: {count} elements, {group}"));
         }
         if !mapped {
             let mut attributes: BTreeMap<&str, usize> = BTreeMap::new();
@@ -488,19 +506,21 @@ impl Page<'_> {
                     *attributes.entry(self.media_attribute(owner)).or_default() += 1;
                 }
             }
-            out.push(format!("colour: stylesheet links by media {attributes:?}"));
+            out.push(format!("{label}: stylesheet links by media {attributes:?}"));
         }
         let kinds: Vec<_> = kinds.iter().map(|(k, n)| format!("{k} {n}")).collect();
         out.push(format!(
-            "colour lost: {lost} elements with a dropped color declaration nearer than or equal to the winner ({whole} of them in a rule dropped whole, by kind {})",
+            "{label} lost: {lost} elements with a dropped color declaration nearer than or equal to the winner ({whole} of them in a rule dropped whole, by kind {})",
             if kinds.is_empty() { "none".to_owned() } else { kinds.join(", ") }
         ));
     }
 
     /// The elements of which an animation or a transition of `transform` runs.
-    fn moving(&self, elements: &[Entity], out: &mut Vec<String>) {
+    fn moving(&self, elements: &[Entity], owned: &[OwnerSheet], out: &mut Vec<String>) {
         let mut keyframes = AnimationEngine::new();
-        elidex_css::quietly(|| keyframes.sync_stylesheets(self.sheets, &self.screen.media));
+        elidex_css::quietly(|| {
+            crate::animation::sync_animation_sheets(&mut keyframes, owned, &self.screen.media);
+        });
         let moves = |entity: Entity| {
             let Ok(effects) = self.dom.world().get::<&ActiveAnimations>(entity) else {
                 return false;

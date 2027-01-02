@@ -970,7 +970,7 @@ fn attribute_key_argument_order_precedes_validation() {
 
 #[test]
 fn removed_selected_attribute_can_move_to_another_option() {
-    for remove in ["s.value = 'missing'", "s.selectedIndex = -1"] {
+    for remove in ["o.removeAttribute('selected')", "o.defaultSelected = false"] {
         assert_eq!(
             run(&format!(
                 r"

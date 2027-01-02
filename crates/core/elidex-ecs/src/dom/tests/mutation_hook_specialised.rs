@@ -179,12 +179,25 @@ fn remove_absent_attribute_fires_no_mutation_record() {
 }
 
 struct BatchHook {
+    root: Entity,
+    phases: Arc<Mutex<Vec<(Entity, bool)>>>,
     log: Arc<Mutex<DescendantSnapshotLog>>,
     invalidate: Option<Entity>,
 }
 
 impl MutationDispatcher for BatchHook {
     fn dispatch(&mut self, event: &MutationEvent<'_>, dom: &mut EcsDom) {
+        let phase = match *event {
+            MutationEvent::Insert { node, .. } => Some((node, true)),
+            MutationEvent::Remove { node, .. } => Some((node, false)),
+            _ => None,
+        };
+        if let Some(phase) = phase {
+            self.phases.lock().unwrap().push(phase);
+            for id in ["duplicate", "interrupted", "replacement"] {
+                super::id_lookup::checked_first(dom, self.root, id);
+            }
+        }
         match *event {
             MutationEvent::Insert { .. } => {
                 if let Some(next) = self.invalidate.take() {
@@ -201,12 +214,33 @@ impl MutationDispatcher for BatchHook {
 
 #[test]
 fn insertion_finished_reports_the_linked_prefix_once_and_includes_replacement() {
-    for interrupt in [false, true] {
+    for (connected, interrupt) in [(false, false), (false, true), (true, false), (true, true)] {
         let mut dom = EcsDom::new();
         let parent = elem(&mut dom, "div");
         let [a, b, c] = ["a", "b", "c"].map(|name| elem(&mut dom, name));
+        let doc = dom.create_document_root();
+        let root = if connected {
+            assert!(dom.append_child(doc, parent));
+            doc
+        } else {
+            parent
+        };
+        dom.set_attribute(a, "id", "duplicate");
+        dom.set_attribute(
+            b,
+            "id",
+            if interrupt {
+                "interrupted"
+            } else {
+                "duplicate"
+            },
+        );
+        dom.set_attribute(c, "id", "replacement");
+        let phases = Arc::new(Mutex::new(Vec::new()));
         let log = Arc::new(Mutex::new(Vec::new()));
         dom.set_mutation_dispatcher(Box::new(BatchHook {
+            root,
+            phases: Arc::clone(&phases),
             log: Arc::clone(&log),
             invalidate: interrupt.then_some(b),
         }));
@@ -214,7 +248,25 @@ fn insertion_finished_reports_the_linked_prefix_once_and_includes_replacement() 
             dom.insert_children_before(parent, &[a, b], None),
             !interrupt
         );
+        assert_eq!(
+            super::id_lookup::checked_first(&dom, root, "duplicate"),
+            Some(a)
+        );
+        assert_eq!(
+            super::id_lookup::checked_first(&dom, root, "interrupted"),
+            None
+        );
+        phases.lock().unwrap().clear();
         assert!(dom.replace_child(parent, c, a));
+        assert_eq!(*phases.lock().unwrap(), [(a, false), (c, true)]);
+        assert_eq!(
+            super::id_lookup::checked_first(&dom, root, "replacement"),
+            Some(c)
+        );
+        assert_eq!(
+            super::id_lookup::checked_first(&dom, root, "duplicate"),
+            (!interrupt).then_some(b)
+        );
         let linked = if interrupt { vec![a] } else { vec![a, b] };
         assert_eq!(*log.lock().unwrap(), [(parent, linked), (parent, vec![c])]);
     }

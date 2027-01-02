@@ -13,7 +13,7 @@ use elidex_plugin::SecurityOrigin;
 use elidex_script_session::SessionCore;
 use url::Url;
 
-use super::super::test_helpers::bind_vm;
+use super::super::test_helpers::{bind_vm, take_navigation};
 use super::super::value::JsValue;
 use super::super::Vm;
 use super::tests_worker::with_worker_vm;
@@ -197,7 +197,7 @@ fn a_loaded_document_with_a_relative_base_uses_its_url() {
     Page::loaded("/b/").run(|vm, network| {
         assert_eq!(fetched(vm, network, "x"), ["https://parent.example/dir/x"]);
         vm.eval("location.href = 'x';").unwrap();
-        let navigation = vm.inner.navigation.pending_navigation.as_ref().unwrap();
+        let navigation = take_navigation(vm).unwrap();
         assert_eq!(navigation.url, "https://parent.example/dir/x");
     });
 }
@@ -378,4 +378,49 @@ fn a_parsed_document_takes_no_base_from_a_srcdoc_document() {
             "x"
         );
     });
+}
+
+#[test]
+fn websocket_reads_the_window_base_after_protocol_conversion() {
+    Page::loaded("https://other.example/a/b/").run(|vm, _| {
+        assert_eq!(
+            eval_string(vm, "new WebSocket('../next').url"),
+            "wss://other.example/a/next"
+        );
+        assert_eq!(
+            eval_string(vm, "new WebSocket('next', [{toString() {
+                document.querySelector('base').setAttribute('href', 'https://parent.example/after/');
+                return 'chat';
+            }}]).url"),
+            "wss://parent.example/after/next"
+        );
+    });
+}
+
+#[test]
+fn websocket_in_blank_documents_requires_a_usable_base_for_paths() {
+    Page::about_blank().run(|vm, _| {
+        assert_eq!(
+            eval_string(vm, "new WebSocket('next').url"),
+            "wss://parent.example/dir/next"
+        );
+    });
+    Page {
+        about_base: None,
+        origin: None,
+        ..Page::about_blank()
+    }
+    .run(|vm, _| {
+        assert_eq!(thrown(vm, "new WebSocket('next')"), "SyntaxError");
+        assert!(vm.host_data().unwrap().websocket_states.is_empty());
+    });
+}
+
+#[test]
+fn worker_websockets_still_require_absolute_urls() {
+    let check = |vm: &mut Vm| {
+        assert_eq!(thrown(vm, "new WebSocket('next')"), "SyntaxError");
+    };
+    with_worker_vm("", "https://parent.example/dir/w.js", true, check);
+    super::tests_worker::with_service_worker_vm(check);
 }

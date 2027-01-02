@@ -36,7 +36,8 @@ use elidex_script_session::HistoryAction;
 use super::drain_host::apply_traversal_delta;
 use super::navigation::{handle_history_action, handle_navigate, HistoryCursorOp};
 use super::test_support::{
-    base, build_test_content_state_with_url, count_pictures, drain_browser, take_send_calls,
+    base, build_test_content_state_with_url, count_pictures, drain_browser, eval, eval_request,
+    finish_loading, take_send_calls,
 };
 use super::ContentState;
 use crate::ipc::ContentToBrowser;
@@ -63,11 +64,11 @@ fn entry_urls(state: &ContentState) -> Vec<&str> {
 #[test]
 fn history_drains_before_navigation() {
     let (mut state, _browser) = build_test_content_state_with_url("<p>doc</p>", base());
-    let _ = state
-        .pipeline
-        .runtime
-        .vm()
-        .eval("history.pushState(null, '', '/a'); location.assign('/b');");
+    finish_loading(&mut state.pipeline);
+    eval_request(
+        &mut state.pipeline,
+        "history.pushState(null, '', '/a'); location.assign('/b');",
+    );
     take_send_calls(&mut state);
 
     let outcome = DrainCoordinator::drain_synchronous_phase(&mut state);
@@ -125,16 +126,16 @@ fn multiple_pushstates_commit_in_fifo_order() {
 #[test]
 fn replacestate_then_navigation_ordering() {
     let (mut state, browser) = build_test_content_state_with_url("<p>doc</p>", base());
+    finish_loading(&mut state.pipeline);
     // Seed the initial document's session-history entry (the real load pushes
     // it; the harness builds the pipeline directly) so replaceState replaces IN
     // PLACE rather than acting as a push.
     state.nav_controller.push(base());
 
-    let _ = state
-        .pipeline
-        .runtime
-        .vm()
-        .eval("history.replaceState(null, '', '/a'); location.assign('/b');");
+    eval_request(
+        &mut state.pipeline,
+        "history.replaceState(null, '', '/a'); location.assign('/b');",
+    );
     drain_browser(&browser);
 
     let outcome = DrainCoordinator::drain_synchronous_phase(&mut state);
@@ -153,11 +154,8 @@ fn replacestate_then_navigation_ordering() {
 #[test]
 fn pure_navigation_turn_ships_both_documents() {
     let (mut state, browser) = build_test_content_state_with_url("<p>doc</p>", base());
-    let _ = state
-        .pipeline
-        .runtime
-        .vm()
-        .eval("location.assign('/next');");
+    finish_loading(&mut state.pipeline);
+    eval_request(&mut state.pipeline, "location.assign('/next');");
     drain_browser(&browser);
 
     let outcome = DrainCoordinator::drain_synchronous_phase(&mut state);
@@ -179,11 +177,7 @@ fn pure_navigation_turn_ships_both_documents() {
 #[test]
 fn pure_pushstate_turn_unchanged() {
     let (mut state, _browser) = build_test_content_state_with_url("<p>doc</p>", base());
-    let _ = state
-        .pipeline
-        .runtime
-        .vm()
-        .eval("history.pushState(null, '', '/a');");
+    eval(&mut state.pipeline, "history.pushState(null, '', '/a');");
     take_send_calls(&mut state);
 
     let outcome = DrainCoordinator::drain_synchronous_phase(&mut state);
@@ -373,16 +367,16 @@ fn a_traversal_moves_the_cursor_only_with_a_document() {
 #[test]
 fn same_turn_traversal_supersedes_and_discards_navigation() {
     let (mut state, browser) = build_test_content_state_with_url("<p>doc</p>", base());
+    finish_loading(&mut state.pipeline);
     state.nav_controller.push(base());
     state
         .nav_controller
         .push(url::Url::parse("https://example.com/a").unwrap());
     // index=1 on /a; a same-turn in-range Back + a location nav.
-    let _ = state
-        .pipeline
-        .runtime
-        .vm()
-        .eval("history.back(); location.assign('/b');");
+    eval_request(
+        &mut state.pipeline,
+        "history.back(); location.assign('/b');",
+    );
     drain_browser(&browser);
 
     let outcome = DrainCoordinator::drain_synchronous_phase(&mut state);

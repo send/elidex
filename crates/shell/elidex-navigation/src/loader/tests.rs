@@ -1,6 +1,31 @@
 use super::*;
 use elidex_ecs::{Attributes, ScriptState};
 
+pub(super) fn take_scripts(
+    dom: &mut EcsDom,
+    document: Entity,
+) -> Vec<(Entity, elidex_script_element::ReadyScript)> {
+    let parser = dom
+        .world()
+        .get::<&mut ScriptLists>(document)
+        .unwrap()
+        .parser
+        .take()
+        .unwrap();
+    parser
+        .ordinary
+        .into_iter()
+        .chain(parser.deferred)
+        .map(|entity| {
+            let ready = dom
+                .world_mut()
+                .remove_one::<elidex_script_element::ReadyScript>(entity)
+                .unwrap();
+            (entity, ready)
+        })
+        .collect()
+}
+
 // HTML §7.4.5, attempt to populate the history entry's document.
 #[test]
 fn fetch_redirect_steps_document_status() {
@@ -23,15 +48,25 @@ fn fetch_redirect_steps_document_status() {
         .accept(Embedding::TopLevel)
         .unwrap()
         .unwrap();
-    let doc = publish_document(
+    let mut doc = publish_document(
         accepted,
         &handle,
         SandboxingFlagSet::unsandboxed(),
         &SecurityOrigin::from_url(&url),
+        crate::AsyncScriptFetch::BeforePublication,
     );
     assert!(!doc.redirected);
     assert_eq!(doc.url, url);
-    assert_eq!(doc.scripts[0].result, ScriptResult::Inline("42".into()));
+    assert_eq!(
+        take_scripts(&mut doc.dom, doc.document)[0].1.result(),
+        &ScriptResult::Inline("42".into())
+    );
+}
+
+/// The environment of a UTF-8 document at `base`.
+pub(super) fn utf_8(base: &str) -> Arc<UrlEnvironment> {
+    let base = url::Url::parse(base).unwrap();
+    Arc::new(UrlEnvironment::new(base, DocumentEncoding::default()))
 }
 
 /// The base URLs of a parsed document at `https://example.test/`.
@@ -42,7 +77,10 @@ fn bases(parsed: &elidex_html_parser::ParseResult) -> ParserBases {
 
 /// Parse `html` and resolve its scripts; `src` values stand for their text.
 fn resolved(html: &str, sandbox_flags: SandboxingFlagSet) -> Vec<DomString> {
-    let parsed = elidex_html_parser::parse_progressive_str(html);
+    let parsed = elidex_html_parser::parse_progressive_str(
+        elidex_html_parser::ParseDocumentOptions::PAGE,
+        html,
+    );
     let bases = bases(&parsed);
     let mut dom = parsed.dom;
     resolve_scripts(
@@ -51,7 +89,8 @@ fn resolved(html: &str, sandbox_flags: SandboxingFlagSet) -> Vec<DomString> {
         &parsed.scripts,
         sandbox_flags,
         &bases,
-        |_, src, _| {
+        AsyncScriptFetch::BeforePublication,
+        |src, _| {
             Some((
                 if src == "missing" {
                     ScriptResult::FetchError
@@ -61,13 +100,14 @@ fn resolved(html: &str, sandbox_flags: SandboxingFlagSet) -> Vec<DomString> {
                 false,
             ))
         },
-    )
-    .into_iter()
-    .filter_map(|script| match script.result {
-        ScriptResult::Inline(text) | ScriptResult::External(text) => Some(text),
-        ScriptResult::FetchError | ScriptResult::PreparationError => None,
-    })
-    .collect()
+    );
+    take_scripts(&mut dom, parsed.document)
+        .into_iter()
+        .filter_map(|(_, script)| match script.result() {
+            ScriptResult::Inline(text) | ScriptResult::External(text) => Some(text.clone()),
+            ScriptResult::FetchError | ScriptResult::PreparationError => None,
+        })
+        .collect()
 }
 
 /// The same body for the strict and the tolerant parser.
@@ -93,8 +133,8 @@ fn deferred_scripts_run_last() {
 
 #[test]
 fn a_logged_reference_has_no_username_or_password() {
-    let base = url::Url::parse("https://user:pw@example.com/a/").unwrap();
-    let shown = |reference: &str| display_reference(&base, reference);
+    let environment = utf_8("https://user:pw@example.com/a/");
+    let shown = |reference: &str| display_parsed(environment.parse(reference));
     assert_eq!(shown("b.css?q"), "https://example.com/a/b.css?q");
     assert_eq!(shown("//u:p@cdn.example/c.js"), "https://cdn.example/c.js");
     assert_eq!(shown("https://u:secret@[/x"), "an invalid URL");
@@ -102,12 +142,12 @@ fn a_logged_reference_has_no_username_or_password() {
 
 #[test]
 fn the_error_for_a_reference_that_does_not_parse_does_not_repeat_it() {
-    let base = url::Url::parse("https://example.com/").unwrap();
+    let environment = utf_8("https://example.com/");
     let error = link::request(
-        &base,
+        &environment,
         "https://u:secret@[/x",
         CrossOrigin::Missing,
-        &SecurityOrigin::from_url(&base),
+        &SecurityOrigin::from_url(environment.base()),
     )
     .unwrap_err();
     assert!(!error.to_string().contains("secret"), "{error}");
@@ -145,6 +185,7 @@ fn svg_script_is_fetched_by_href_and_its_text_ignored() {
 fn adjacent_html_prepares_only_the_document_script() {
     for markup in ["<script>b</script>", "<script>b</script></stray>"] {
         let parsed = elidex_html_parser::parse_progressive_str(
+            elidex_html_parser::ParseDocumentOptions::PAGE,
             "<!DOCTYPE html><html><head></head><body><script>a</script></body></html>",
         );
         let (mut dom, document) = (parsed.dom, parsed.document);
@@ -155,6 +196,10 @@ fn adjacent_html_prepares_only_the_document_script() {
             body,
             "beforeend",
             &markup.into(),
+            elidex_script_session::ScriptingContext::Bound {
+                document,
+                flags: elidex_plugin::SandboxingFlagSet::unsandboxed(),
+            },
         )
         .unwrap()
         .unwrap();
@@ -166,15 +211,16 @@ fn adjacent_html_prepares_only_the_document_script() {
             *dom.world().get::<&ScriptState>(inserted).unwrap(),
             ScriptState::parsed_in_fragment()
         );
-        let scripts = prepare_inline_scripts(
+        prepare_inline_scripts(
             &mut dom,
             document,
             &[original, inserted],
             SandboxingFlagSet::unsandboxed(),
             &elidex_ecs::about_blank_url(),
         );
+        let scripts = take_scripts(&mut dom, document);
         assert_eq!(scripts.len(), 1);
-        assert_eq!(scripts[0].entity, original);
+        assert_eq!(scripts[0].0, original);
     }
 }
 
@@ -183,7 +229,10 @@ fn adjacent_html_prepares_only_the_document_script() {
 #[test]
 fn template_script_runs_once_for_each_clone_and_once_itself() {
     for html in both_tiers("<template><script>a</script></template>") {
-        let parsed = elidex_html_parser::parse_progressive_str(&html);
+        let parsed = elidex_html_parser::parse_progressive_str(
+            elidex_html_parser::ParseDocumentOptions::PAGE,
+            &html,
+        );
         let (mut dom, document) = (parsed.dom, parsed.document);
         let run = |dom: &mut EcsDom, script| {
             let flags = SandboxingFlagSet::unsandboxed();
@@ -193,8 +242,8 @@ fn template_script_runs_once_for_each_clone_and_once_itself() {
                 &[script],
                 flags,
                 &elidex_ecs::about_blank_url(),
-            )
-            .len()
+            );
+            take_scripts(dom, document).len()
         };
         let [script] = parsed.scripts[..] else {
             panic!("one script")
@@ -235,21 +284,24 @@ fn scripts_of_declarative_shadow_trees_run_in_markup_order() {
 #[test]
 fn parser_script_fetch_failure_keeps_its_place() {
     let parsed = elidex_html_parser::parse_progressive_str(
+        elidex_html_parser::ParseDocumentOptions::PAGE,
         "<script>a</script><script src=missing></script><script>b</script>",
     );
     let bases = bases(&parsed);
     let mut dom = parsed.dom;
-    let scripts = resolve_scripts(
+    resolve_scripts(
         &mut dom,
         parsed.document,
         &parsed.scripts,
         SandboxingFlagSet::unsandboxed(),
         &bases,
-        |_, _, _| Some((ScriptResult::FetchError, false)),
+        AsyncScriptFetch::BeforePublication,
+        |_, _| Some((ScriptResult::FetchError, false)),
     );
+    let scripts = take_scripts(&mut dom, parsed.document);
     assert_eq!(scripts.len(), 3);
-    assert_eq!(scripts[1].entity, parsed.scripts[1]);
-    assert_eq!(scripts[1].result, ScriptResult::FetchError);
+    assert_eq!(scripts[1].0, parsed.scripts[1]);
+    assert_eq!(scripts[1].1.result(), &ScriptResult::FetchError);
 }
 
 #[test]
@@ -274,20 +326,23 @@ fn script_without_end_tag_neither_runs_nor_is_fetched() {
 
 #[test]
 fn sandboxed_document_runs_and_fetches_nothing() {
-    let parsed =
-        elidex_html_parser::parse_progressive_str("<script src=a></script><script>b</script>");
+    let parsed = elidex_html_parser::parse_progressive_str(
+        elidex_html_parser::ParseDocumentOptions::PAGE,
+        "<script src=a></script><script>b</script>",
+    );
     let bases = bases(&parsed);
     let mut dom = parsed.dom;
     let flags = elidex_plugin::parse_sandboxing_directive("");
-    let scripts = resolve_scripts(
+    resolve_scripts(
         &mut dom,
         parsed.document,
         &parsed.scripts,
         flags,
         &bases,
-        |_, src, _| panic!("fetched {src}"),
+        AsyncScriptFetch::BeforePublication,
+        |src, _| panic!("fetched {src}"),
     );
-    assert!(scripts.is_empty());
+    assert!(take_scripts(&mut dom, parsed.document).is_empty());
 }
 
 #[test]
@@ -300,14 +355,15 @@ fn inline_source_keeps_dom_units_until_vm_input() {
         let text = dom.create_text_ownerless_fixture(DomString::from_units(units));
         assert!(dom.append_child(script, text));
     }
-    let scripts = prepare_inline_scripts(
+    prepare_inline_scripts(
         &mut dom,
         doc,
         &[script],
         SandboxingFlagSet::unsandboxed(),
         &elidex_ecs::about_blank_url(),
     );
-    let ScriptResult::Inline(text) = &scripts[0].result else {
+    let scripts = take_scripts(&mut dom, doc);
+    let ScriptResult::Inline(text) = scripts[0].1.result() else {
         panic!()
     };
     assert_eq!(
@@ -337,15 +393,16 @@ fn mime_record_document(content_type: &str, body: &'static [u8]) {
         .accept(Embedding::TopLevel)
         .unwrap()
         .unwrap();
-    let doc = publish_document(
+    let mut doc = publish_document(
         accepted,
         &handle,
         SandboxingFlagSet::unsandboxed(),
         &SecurityOrigin::from_url(&url),
+        crate::AsyncScriptFetch::BeforePublication,
     );
     assert_eq!(
-        doc.scripts[0].result,
-        ScriptResult::Inline("あ".into()),
+        take_scripts(&mut doc.dom, doc.document)[0].1.result(),
+        &ScriptResult::Inline("あ".into()),
         "{content_type}"
     );
 }
@@ -395,8 +452,28 @@ fn a_link_in_an_svg_names_no_manifest() {
     // The search is breadth first, so the link of the document is the deeper one.
     let html = "<svg><link rel=manifest href=/a></link></svg>\
                 <div><p><link rel=manifest href=/b></p></div>";
-    let parsed = elidex_html_parser::parse_progressive_str(html);
-    let base = url::Url::parse("https://example.test/").unwrap();
-    let found = extract_manifest_url(&parsed.dom, parsed.document, &base);
-    assert_eq!(found, base.join("/b").ok());
+    let parsed = elidex_html_parser::parse_progressive_str(
+        elidex_html_parser::ParseDocumentOptions::PAGE,
+        html,
+    );
+    let environment = utf_8("https://example.test/");
+    let found = extract_manifest_url(&parsed.dom, parsed.document, &environment);
+    assert_eq!(found, environment.base().join("/b").ok());
+}
+
+#[test]
+fn local_request_limit_precedes_document_resource_decode() {
+    let process = elidex_net::broker::spawn_network_process(elidex_net::NetClient::new());
+    let (_root, main) = process.create_root();
+    let request = || elidex_net::make_get_request("data:text/plain,ok".parse().unwrap());
+    let full = main.test_hold_tree_metadata();
+    let calls = elidex_net::data_url::test_decode_calls;
+    let before = calls();
+    assert!(fetch_url(request(), &main).is_err());
+    assert_eq!(calls(), before);
+    drop(full);
+    assert_eq!(&fetch_url(request(), &main).unwrap().0.body[..], b"ok");
+    assert_eq!(calls(), before + 1);
+    assert_eq!(main.test_request_usage(), (0, 0, 0));
+    process.shutdown();
 }

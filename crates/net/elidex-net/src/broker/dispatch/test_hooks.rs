@@ -5,6 +5,27 @@ use crate::broker::NetworkHandle;
 use std::time::Duration;
 
 impl NetworkHandle {
+    /// Hold this registration's ordinary slots and report waiting brokers.
+    pub fn test_hold_tree(&self) -> impl Fn() -> usize {
+        let work = self
+            .scope
+            .registry()
+            .client_work(self.client_id)
+            .expect("registered renderer");
+        super::Starts::hold_tree(work.tree)
+    }
+
+    /// Wait for one response on an otherwise idle renderer.
+    pub fn test_fetch_reply(&self, id: crate::broker::FetchId) {
+        let notice = self
+            .response_rx
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap();
+        assert!(
+            matches!(self.consume(notice), Some(super::NetworkToRenderer::FetchResponse(key,_)) if key == id)
+        );
+    }
+
     /// Advance the upgrade after construction, then observe the peer after teardown.
     pub fn test_close_peer() -> (Self, impl FnOnce() -> Box<dyn FnOnce() -> Option<u16>>) {
         let mut state = NetworkProcessState::with_runtime(1, crate::runtime::broker().unwrap());
@@ -45,5 +66,44 @@ impl NetworkHandle {
                 })
             }) as Box<dyn FnOnce() -> Option<u16>>
         })
+    }
+}
+
+impl NetworkHandle {
+    /// Hold the tree metadata limit without allocating payloads.
+    #[must_use]
+    pub fn test_hold_tree_metadata(&self) -> impl Sized {
+        static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let serial = SERIAL
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let work = self.scope.registry().client_work(self.client_id).unwrap();
+        let held = [(); 3].map(|()| {
+            let child = self.create_sibling_handle();
+            let tree = child
+                .scope
+                .registry()
+                .client_work(child.client_id)
+                .unwrap()
+                .tree;
+            assert_eq!(tree, work.tree);
+            let charge = crate::runtime::budget::PROCESS.fill_metadata(child.client_id, tree);
+            (charge, child)
+        });
+        (held, serial)
+    }
+
+    /// Current request count, body and metadata bytes.
+    #[must_use]
+    pub fn test_request_usage(&self) -> (usize, u64, u64) {
+        crate::runtime::budget::PROCESS.client_usage(self.client_id)
+    }
+}
+
+impl NetworkHandle {
+    /// Whether the renderer still holds any pending fetch rows.
+    #[must_use]
+    pub fn test_has_fetch_rows(&self) -> bool {
+        !self.pending.is_empty()
     }
 }

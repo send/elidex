@@ -8,7 +8,10 @@ pub(crate) struct DocumentActivation {
     pub defer_until_registered: bool,
 }
 
+use elidex_script_session::ScopedEntity;
+
 use crate::{PipelineResult, PreEvalFrameState};
+#[cfg(test)]
 use elidex_navigation::Embedding;
 use elidex_net::broker::NetworkHandle;
 use elidex_plugin::{SandboxingFlagSet, Size};
@@ -19,6 +22,7 @@ use std::{rc::Rc, sync::Arc};
 pub(crate) struct DocumentInput {
     generation: DocumentGeneration,
     handle: NetworkHandle,
+    pub(crate) async_fetch: elidex_navigation::AsyncScriptFetch,
 }
 
 #[cfg(test)]
@@ -35,6 +39,7 @@ impl DocumentInput {
         Self {
             generation: DocumentGeneration::fresh(),
             handle: NetworkHandle::disconnected(),
+            async_fetch: elidex_navigation::AsyncScriptFetch::BeforePublication,
         }
     }
 
@@ -52,6 +57,7 @@ impl DocumentInput {
                 Self {
                     generation: DocumentGeneration::fresh(),
                     handle,
+                    async_fetch: elidex_navigation::AsyncScriptFetch::AfterPublication,
                 },
                 Ok(candidate),
             ),
@@ -113,6 +119,7 @@ pub(crate) fn publish_top_level(
             source,
             SandboxingFlagSet::unsandboxed(),
             &origin,
+            input.async_fetch,
         )
     });
     (!retirement.retired()).then_some(PublishedDocument {
@@ -132,6 +139,16 @@ fn retain_source(source: Rc<NetworkHandle>) -> Rc<NetworkHandle> {
 impl PipelineResult {
     pub(crate) fn navigation_source(&self) -> &Rc<NetworkHandle> {
         self.retry_source.as_ref().unwrap_or(&self.network_handle)
+    }
+
+    /// The `entity` of this document, for use after a step that can replace it.
+    pub(crate) fn scoped(&self, entity: elidex_ecs::Entity) -> ScopedEntity {
+        ScopedEntity::new(entity, self.generation)
+    }
+
+    /// The entity of `scoped`, if it is one of this document.
+    pub(crate) fn resolve(&self, scoped: ScopedEntity) -> Option<elidex_ecs::Entity> {
+        scoped.resolve(self.generation)
     }
 }
 
@@ -206,6 +223,7 @@ pub(crate) struct PreEvalFrameInputs {
 /// What a URL is loaded into.
 pub(crate) enum UrlLoadTarget {
     /// A top-level document: URL-derived origin, unsandboxed, no framing check.
+    #[cfg(test)]
     TopLevel(Option<elidex_net::broker::RootNavigation>),
     /// The document of a frame with these facts.
     Framed(Box<PreEvalFrameInputs>),
@@ -213,7 +231,8 @@ pub(crate) enum UrlLoadTarget {
 
 /// Activate a loaded top-level document in a visible window.
 #[allow(clippy::too_many_arguments)]
-pub fn build_pipeline_from_loaded(
+#[cfg(test)]
+pub(crate) fn build_pipeline_from_loaded(
     loaded: elidex_navigation::LoadedDocument,
     network_handle: Rc<elidex_net::broker::NetworkHandle>,
     font_db: impl AsRef<elidex_text::FontDatabase>,
@@ -252,33 +271,6 @@ pub fn build_pipeline_from_loaded(
     )
 }
 
-/// Load a URL in a visible standalone window. `None` if the answer makes no document
-/// ([`DocumentResponse::accept`](elidex_navigation::DocumentResponse::accept)).
-pub fn build_pipeline_from_url(
-    url: &url::Url,
-    viewport: elidex_plugin::Size,
-) -> Result<Option<PipelineResult>, elidex_navigation::LoadError> {
-    // A standalone load owns a profile for the lifetime of its storage handle.
-    let web_storage = match elidex_storage_core::ProfileRoot::resolve() {
-        Ok(profile) => {
-            let storage = elidex_storage_core::OriginStorageManager::new(profile);
-            Some(Arc::clone(storage.web_storage()))
-        }
-        Err(error) => {
-            tracing::warn!(%error, "Cannot create a temporary profile, using in-memory storage");
-            None
-        }
-    };
-    prepare_url_for_activation(
-        url,
-        viewport,
-        DocumentActivation::new(true),
-        UrlLoadTarget::TopLevel(None),
-        web_storage,
-    )
-    .map(|candidate| candidate.map(|publish| publish()))
-}
-
 /// Accept a response without starting any subresource requests. The returned
 /// operation owns the response and the resources needed to publish it.
 pub(crate) fn prepare_url_with_handle(
@@ -291,6 +283,7 @@ pub(crate) fn prepare_url_with_handle(
     web_storage: Option<Arc<elidex_storage_core::WebStorageManager>>,
 ) -> Result<Option<impl FnOnce() -> PipelineResult>, elidex_navigation::LoadError> {
     let (embedding, sandbox_flags, navigation) = match &target {
+        #[cfg(test)]
         UrlLoadTarget::TopLevel(key) => {
             (Embedding::TopLevel, SandboxingFlagSet::unsandboxed(), *key)
         }
@@ -304,6 +297,7 @@ pub(crate) fn prepare_url_with_handle(
     };
     Ok(Some(move || {
         let pre_eval_state = match target {
+            #[cfg(test)]
             UrlLoadTarget::TopLevel(_) => None,
             UrlLoadTarget::Framed(inputs) => Some(inputs.into_pre_eval_state(accepted.url())),
         };
@@ -324,8 +318,13 @@ pub(crate) fn prepare_url_with_handle(
             || elidex_plugin::SecurityOrigin::from_url(accepted.url()),
             |state| state.origin.clone(),
         );
-        let loaded =
-            elidex_navigation::publish_document(accepted, &network_handle, sandbox_flags, &origin);
+        let loaded = elidex_navigation::publish_document(
+            accepted,
+            &network_handle,
+            sandbox_flags,
+            &origin,
+            input.async_fetch,
+        );
         let font_db = elidex_text::FontDatabase::system();
         crate::pipeline::build_pipeline_from_loaded_for_activation(
             loaded,
@@ -347,7 +346,6 @@ pub(crate) fn prepare_url_with_handle(
 /// Build a pipeline from a URL.
 ///
 /// Spawns a temporary Network Process broker to load the document (standalone mode).
-/// Content threads should use `build_pipeline_from_loaded` with a proper `NetworkHandle`.
 ///
 /// `target` is [`UrlLoadTarget::Framed`] on the OOP iframe thread's `Navigate` re-build
 /// (`content/iframe/thread.rs`). It carries [`PreEvalFrameInputs`] rather than
@@ -356,8 +354,7 @@ pub(crate) fn prepare_url_with_handle(
 /// the fetch (following redirects) and only then computes
 /// `PreEvalFrameState.origin = apply_sandbox_origin(from_url(loaded.url), flags,
 /// credentialless)` — the same derivation the initial OOP load performs — before
-/// installing it at the pre-eval chokepoint (see [`PreEvalFrameState`]). Standalone
-/// top-level callers pass [`UrlLoadTarget::TopLevel`].
+/// installing it at the pre-eval chokepoint (see [`PreEvalFrameState`]).
 pub(crate) fn prepare_url_for_activation(
     url: &url::Url,
     viewport: Size,
@@ -371,6 +368,7 @@ pub(crate) fn prepare_url_for_activation(
     // we create a temporary broker for standalone URL loading.
     let np = elidex_net::broker::spawn_network_process(elidex_net::NetClient::new());
     let network_handle = Rc::new(np.create_renderer_handle());
+    #[cfg(test)]
     let target = match target {
         UrlLoadTarget::TopLevel(_) => {
             UrlLoadTarget::TopLevel(np.standalone_navigation(&network_handle))

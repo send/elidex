@@ -45,19 +45,6 @@ fn setup_document() -> (EcsDom, Entity, SessionCore) {
     (dom, doc, session)
 }
 
-/// Find the first child element of `parent` with tag matching `tag_name`.
-fn find_child_element(dom: &EcsDom, parent: Entity, tag_name: &str) -> Option<Entity> {
-    use elidex_ecs::TagType;
-    for child in dom.children_iter(parent) {
-        if let Ok(tag) = dom.world().get::<&TagType>(child) {
-            if tag.0 == tag_name {
-                return Some(child);
-            }
-        }
-    }
-    None
-}
-
 /// Walk document children to find the first entity with `NodeKind::DocumentType`.
 fn find_doctype(dom: &EcsDom, doc: Entity) -> Option<Entity> {
     for child in dom.children_iter(doc) {

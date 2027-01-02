@@ -413,9 +413,7 @@ fn generated_cell_without_text_is_a_cell() {
             let before = page.text(parent, content);
             page.style(before, Display::TableCell);
             page.dom
-                .world_mut()
-                .insert_one(before, elidex_ecs::PseudoElementMarker::Before)
-                .unwrap();
+                .mark_pseudo_element(before, parent, elidex_ecs::PseudoElementMarker::Before);
             let cell = page.add(parent, Display::TableCell);
             page.layout();
             page.assert_one_row(&[before, cell]);

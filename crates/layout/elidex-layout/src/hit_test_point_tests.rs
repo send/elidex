@@ -25,7 +25,7 @@ fn hit(parent: ComputedStyle, child: ComputedStyle, point: Point, scroll: Vector
     }
     let query = HitTestQuery { point, scroll };
     let result = hit_test_with_scroll(&dom, &query)?;
-    (result.entity == last).then_some(result.point)
+    (result.box_entity == last).then_some(result.point)
 }
 
 fn block() -> ComputedStyle {

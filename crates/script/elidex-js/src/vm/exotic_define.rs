@@ -63,15 +63,10 @@ impl VmInner {
             if let Some(index) = self.typed_index(id, key) {
                 return self.define_typed_index(id, index, desc);
             }
-            if super::host::legacy_own::supports(&self.get_object(id).kind) {
-                let data = desc.value.is_some() || desc.writable.is_some();
-                return super::host::legacy_own::try_define(
-                    self,
-                    id,
-                    key,
-                    data.then_some(desc.value.unwrap_or(JsValue::Undefined)),
-                );
-            }
+        }
+        match super::virtual_own::define(self, id, key, desc)? {
+            Definition::Ordinary => {}
+            answered => return Ok(answered),
         }
         // §10.4.3.2 steps 1–3. A virtual UTF-16 index is enumerable,
         // non-configurable and non-writable. Compatible changes are no-ops.

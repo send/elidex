@@ -5,6 +5,8 @@
 //! invokes listeners through a `ScriptEngine`, keeping the implementation
 //! engine-independent.
 
+pub mod activation;
+mod node;
 pub mod phases;
 
 use elidex_ecs::{EcsDom, Entity, NodeKind, ShadowRoot, MAX_ANCESTOR_DEPTH};
@@ -12,7 +14,8 @@ use elidex_plugin::{EventPayload, EventPhase};
 
 use crate::event_listener::{EventListeners, ListenerId};
 use crate::ActiveDocument;
-use phases::{run_phases, ShellDriver};
+pub use node::{dispatch_node_event, DispatchOutcome, NodeDispatchDriver};
+use phases::ShellDriver;
 
 /// Mutable dispatch state flags, set by event handler methods
 /// (`preventDefault`, `stopPropagation`, `stopImmediatePropagation`).
@@ -43,6 +46,8 @@ pub struct DispatchEvent {
     /// Outside a dispatch, the routing entity: the one the event is dispatched
     /// at. During a dispatch, the adjusted target of the current path item.
     pub target: Entity,
+    /// DOM §2.2 related target, adjusted per invocation for UA dispatch.
+    pub related_target: Option<Entity>,
     /// The entity whose listeners are currently being invoked.
     pub current_target: Option<Entity>,
     /// Mutable dispatch state flags (preventDefault, stopPropagation, etc.).
@@ -79,12 +84,36 @@ pub enum ClosedBoundary {
 
 impl DispatchEvent {
     /// Project the capture-order plan into the order of DOM §2.2.
-    pub fn set_path(&mut self, path: &[EventPathItem]) {
+    pub(crate) fn set_path(&mut self, path: &[EventPathItem]) {
         self.composed_path = path
             .iter()
             .rev()
             .map(|item| (item.invocation, item.boundary))
             .collect();
+    }
+
+    /// The related target as the input of path construction.
+    fn related_endpoint(&self) -> Option<RelatedEndpoint> {
+        self.related_target.map(RelatedEndpoint::Node)
+    }
+
+    /// DOM §2.9 steps 7–11. The caller needs its routing entity even if the
+    /// target that script sees is null.
+    fn finish(&mut self, routing: Entity, targets: Option<FinalTargets>) {
+        self.target = routing;
+        if let Some(targets) = targets.filter(|_| self.related_target.is_some()) {
+            self.related_target = targets.related_target.and_then(RelatedEndpoint::node);
+        }
+        self.phase = EventPhase::None;
+        self.current_target = None;
+        self.composed_path.clear();
+        self.flags.propagation_stopped = false;
+        self.flags.immediate_propagation_stopped = false;
+    }
+
+    /// DOM §2.9 step 13.
+    fn outcome(&self) -> DispatchOutcome {
+        DispatchOutcome::from_canceled_flag(self.flags.default_prevented)
     }
 
     /// Creates a custom event with `composed: false` (WHATWG default for custom events).
@@ -99,6 +128,7 @@ impl DispatchEvent {
             payload: EventPayload::None,
             phase: EventPhase::None,
             target,
+            related_target: None,
             current_target: None,
             flags: DispatchFlags::default(),
             composed: false,
@@ -133,6 +163,7 @@ impl DispatchEvent {
             payload: EventPayload::None,
             phase: EventPhase::None,
             target,
+            related_target: None,
             current_target: None,
             flags: DispatchFlags::default(),
             composed: false,
@@ -252,11 +283,8 @@ impl EventPathItem {
     pub fn apply(self, event: &mut DispatchEvent) {
         event.current_target = Some(self.invocation);
         event.target = self.target;
-        if let EventPayload::Focus(focus) = &mut event.payload {
-            focus.related_target = self
-                .related_target
-                .and_then(RelatedEndpoint::node)
-                .map(|e| e.to_bits().get());
+        if let Some(RelatedEndpoint::Node(node)) = self.related_target {
+            event.related_target = Some(node);
         }
     }
 }
@@ -276,10 +304,14 @@ pub struct FinalTargets {
 /// Even when stopped, invoke updates endpoints before checking the stop
 /// flag. Empty paths have no invocation and leave the old values alone.
 #[must_use]
-pub fn final_targets(dom: &EcsDom, path: &[EventPathItem], bubbles: bool) -> Option<FinalTargets> {
+pub(crate) fn final_targets(
+    dom: &EcsDom,
+    path: &[EventPathItem],
+    bubbles: bool,
+) -> Option<FinalTargets> {
     let first = path.first()?;
     // Steps 6.10–11 use the last non-null shadow-adjusted target,
-    // even when the last invoke (steps 7–8) sees another related target.
+    // even when the last invoke (steps 6.13–14) sees another related target.
     let marked = path.iter().find(|item| item.at_target).unwrap_or(first);
     let last = if bubbles { first } else { marked };
     let in_shadow = |node| dom.is_shadow_root(dom.find_tree_root(node));
@@ -324,7 +356,7 @@ fn path_boundary(
 /// DOM §2.9 dispatch steps 2 and 4–6.9, stored in capture order. The tree
 /// cannot change until all target adjustments have been computed.
 #[must_use]
-pub fn build_propagation_path(
+pub(crate) fn build_propagation_path(
     dom: &EcsDom,
     event: &DispatchEvent,
     active: Option<ActiveDocument>,
@@ -445,13 +477,13 @@ pub fn has_listener_on_path(
     event: &DispatchEvent,
     active: Option<ActiveDocument>,
 ) -> bool {
-    build_propagation_path(dom, event, active, None)
-        .iter()
-        .any(|item| {
-            dom.world()
-                .get::<&EventListeners>(item.invocation)
-                .is_ok_and(|listeners| listeners.iter_matching(&event.event_type).next().is_some())
-        })
+    // The dispatch trims the same path.
+    let path = build_propagation_path(dom, event, active, event.related_endpoint());
+    path.iter().any(|item| {
+        dom.world()
+            .get::<&EventListeners>(item.invocation)
+            .is_ok_and(|listeners| listeners.iter_matching(&event.event_type).next().is_some())
+    })
 }
 
 /// Registration metadata captured at the start of one invocation.
@@ -491,7 +523,7 @@ impl EventListeners {
     }
 }
 
-/// Core 3-phase dispatch loop without post-dispatch drains.
+/// Dispatch without post-dispatch drains.
 ///
 /// Used by both `script_dispatch_event` (public, with drain_reactions) and
 /// internally by `drain_queued_events` (which must NOT drain recursively).
@@ -505,59 +537,11 @@ pub fn script_dispatch_event_core(
     ctx: &mut crate::engine::ScriptContext<'_>,
     active: Option<ActiveDocument>,
 ) -> bool {
-    let saved_related = match &event.payload {
-        EventPayload::Focus(focus) => focus.related_target,
-        _ => None,
-    };
-    // Resolve every dom-touch site through the engine's bound dom when a
-    // batch bracket is active — the SINGLE derivation chain
-    // (slot `#11-bound-safe-dispatch-dom-aliasing`). When the engine is bound,
-    // it holds a raw `*mut EcsDom` (see `Vm::bind`); a fresh `ctx.dom` reborrow
-    // aliasing the SAME `EcsDom` would invalidate that raw pointer under
-    // Stacked Borrows, and the engine's later `call_listener` would then use an
-    // invalidated pointer (UB). So all dom access below flows through
-    // `engine.bound_dom_mut()` (bound path) and only falls back to `ctx.dom`
-    // when the engine is unbound (`None` — boa's self-binding shell path). Each
-    // resolved dom borrow is DROPPED before the next `engine.call_listener`
-    // so it never coexists with an engine-method call.
-    let (path, targets) = {
-        let dom: &mut EcsDom = match engine.bound_dom_mut() {
-            Some(d) => d,
-            None => ctx.dom,
-        };
-        let path = build_propagation_path(
-            dom,
-            event,
-            active,
-            saved_related
-                .and_then(Entity::from_bits)
-                .map(RelatedEndpoint::Node),
-        );
-        let targets = final_targets(dom, &path, event.bubbles);
-        (path, targets)
-    };
-    if let Some(targets) = targets {
-        event.set_path(&path);
-        let saved_target = event.target;
-        let bubbles = event.bubbles;
-        engine.with_event_dispatch(targets, |engine| {
-            run_phases(&mut ShellDriver { engine, event, ctx }, &path, bubbles);
-        });
-        // The caller needs its routing entity even if the JS target is null.
-        event.target = saved_target;
-        if let EventPayload::Focus(focus) = &mut event.payload {
-            focus.related_target = targets
-                .related_target
-                .and_then(RelatedEndpoint::node)
-                .map(|e| e.to_bits().get());
-        }
-    }
-    event.phase = EventPhase::None;
-    event.current_target = None;
-    event.composed_path.clear();
-    event.flags.propagation_stopped = false;
-    event.flags.immediate_propagation_stopped = false;
-    event.flags.default_prevented
+    let related = event.related_endpoint();
+    let outcome = engine.with_event_dispatch(|engine| {
+        dispatch_node_event(&mut ShellDriver { engine, event, ctx }, active, related)
+    });
+    outcome.is_canceled()
 }
 
 /// Dispatch an event through the propagation path using a `ScriptEngine`.
@@ -637,3 +621,5 @@ mod tests;
 mod tests_get_the_parent;
 #[cfg(test)]
 mod tests_listener_path;
+#[cfg(test)]
+mod tests_node;

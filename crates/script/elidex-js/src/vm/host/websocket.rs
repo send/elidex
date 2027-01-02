@@ -314,13 +314,23 @@ fn native_websocket_constructor(
         None | Some(JsValue::Undefined) => Vec::new(),
         Some(input) => super::super::webidl_sequence::dom_string_or_sequence(ctx, input)?,
     };
-    let mut url = url::Url::parse(&url_str).map_err(|e| {
-        VmError::syntax_error(format!(
-            "Failed to construct 'WebSocket': The URL '{url_str}' is invalid: {e}"
-        ))
-    })?;
+    // WebSockets §3.1 steps 1–3: read the Window API base URL after
+    // converting both arguments, since conversion can change <base>.
+    let base = matches!(
+        ctx.vm.global_scope_kind,
+        super::super::GlobalScopeKind::Window
+    )
+    .then(|| ctx.vm.api_base_url());
+    let mut url = url::Url::options()
+        .base_url(base.as_ref())
+        .parse(&url_str)
+        .map_err(|e| {
+            VmError::syntax_error(format!(
+                "Failed to construct 'WebSocket': The URL '{url_str}' is invalid: {e}"
+            ))
+        })?;
 
-    // Steps 2-3: scheme normalize → validate (scheme/fragment/SSRF).
+    // WebSockets §3.1 steps 4–7: scheme normalize → validate (scheme/fragment/SSRF).
     elidex_api_ws::normalize_ws_url(&mut url)
         .map_err(|e| VmError::syntax_error(format!("Failed to construct 'WebSocket': {e}")))?;
     elidex_api_ws::validate_ws_url(&url)
@@ -378,12 +388,17 @@ fn native_websocket_constructor(
     // `dispatch_realtime_event` finds the wrapper.
     let (commands, port) = elidex_net::ws::ws_command_channel();
     let conn_id = {
-        let conn_id = ctx.vm.submission_client().alloc_ws_conn_id();
-        let hd = ctx.vm.host_data.as_deref_mut().ok_or_else(|| {
-            VmError::type_error(
+        if ctx.vm.host_data.is_none() {
+            return Err(VmError::type_error(
                 "Failed to construct 'WebSocket': VM is not bound to a HostData session",
-            )
-        })?;
+            ));
+        }
+        let conn_id = ctx.vm.submission_client().alloc_ws_conn_id();
+        let hd = ctx
+            .vm
+            .host_data
+            .as_deref_mut()
+            .expect("checked before allocation");
         hd.websocket_states.insert(
             inst_id,
             WebSocketState {

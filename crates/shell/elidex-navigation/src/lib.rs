@@ -24,8 +24,8 @@ pub mod traversal_queue;
 pub use document_scheme::{document_scheme, DocumentScheme};
 pub use loader::{
     prepare_inline_scripts, publish_document, receive_document, receive_navigation,
-    AcceptedResponse, DocumentResponse, Embedding, FramingCheck, LoadError, LoadedDocument,
-    ResolvedScript,
+    AcceptedResponse, AsyncScriptFetch, DocumentResponse, Embedding, FramingCheck, LoadError,
+    LoadedDocument,
 };
 pub use navigation::{
     classify_navigation, history_handling, script_history_handling, HistoryEntry, NavClass,

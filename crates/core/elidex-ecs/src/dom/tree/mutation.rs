@@ -7,6 +7,8 @@ use std::collections::HashMap;
 
 use super::super::mutation_event::MutationEvent;
 use super::super::{DispatcherSlot, EcsDom};
+use super::position::Position;
+use crate::components::TreeRelation;
 use crate::ElementState;
 use hecs::Entity;
 
@@ -103,7 +105,7 @@ impl EcsDom {
         reference: Option<Entity>,
     ) -> FragmentInsertion {
         let mut batch = FragmentInsertion::default();
-        if !self.is_document_fragment(fragment) || !self.admit_hierarchy(fragment, parent) {
+        if !self.is_document_fragment(fragment) || !self.admit_ancestry(fragment, parent) {
             return batch;
         }
         let Some(children) = self.admit_child_list(fragment) else {
@@ -190,6 +192,10 @@ impl EcsDom {
     }
 
     fn finish_insertion(&mut self, parent: Entity, roots: &[Entity]) {
+        #[cfg(any(test, feature = "fixtures"))]
+        if !roots.is_empty() && !matches!(self.dispatcher, DispatcherSlot::Installed(_)) {
+            self.record_mutation("InsertionFinished", None, Some(parent));
+        }
         if !roots.is_empty() && matches!(self.dispatcher, DispatcherSlot::Installed(_)) {
             self.dispatch_event(&MutationEvent::InsertionFinished { parent, roots });
         }
@@ -207,6 +213,7 @@ impl EcsDom {
         let fire_insert =
             matches!(self.dispatcher, DispatcherSlot::Installed(_)) || self.dispatch_depth != 0;
         let mut next_index = None;
+        let mut dispatch = self.last_dispatch_edit();
         for (i, &child) in children.iter().enumerate() {
             if detached && self.get_parent(child).is_some() {
                 self.invalidate_world_projections();
@@ -227,16 +234,40 @@ impl EcsDom {
                 return i;
             }
             let previous = match reference {
-                Some(r) => self.read_rel(r, |rel| rel.prev_sibling),
-                None => self.read_rel(parent, |rel| rel.last_child),
+                Some(r) => self.read_rel(r, TreeRelation::prev_sibling),
+                None => self.read_rel(parent, TreeRelation::last_child),
             };
-            self.link_node(parent, child, previous, reference);
+            if dispatch != self.last_dispatch_edit() {
+                next_index = None;
+                dispatch = self.last_dispatch_edit();
+            }
+            // A light child takes the reference's old position (DOM §4.2.3).
+            let position = next_index.map(Position::known).or_else(|| {
+                let r = reference?;
+                if fire_insert
+                    && self.positions_trusted()
+                    && !self.is_shadow_root(r)
+                    && !self.is_shadow_root(child)
+                {
+                    self.measured_position(r)
+                } else {
+                    None
+                }
+            });
+            self.link_node(parent, child, previous, reference, position);
             self.update_iframe_connections(child, true);
             if fire_insert {
-                if let Some(index) = next_index.or_else(|| self.index_in_parent(child)) {
+                if let Some(index) = position
+                    .map(|p| p.index)
+                    .or_else(|| self.index_in_parent(child))
+                {
                     next_index = Some(index + usize::from(!self.is_shadow_root(child)));
                     self.fire_after_insert(child, parent, index, was_connected);
                 }
+            }
+            #[cfg(any(test, feature = "fixtures"))]
+            if !fire_insert && !self.is_shadow_root(child) {
+                self.record_mutation("Insert", Some(child), Some(parent));
             }
             if self
                 .world
@@ -283,14 +314,14 @@ impl EcsDom {
         if !self.admit_move_source(node) || !self.admit_gap(parent, reference) {
             return false;
         }
-        self.detach(node);
+        self.detach(node, None);
         self.slot_children_changed(old_parent, node);
         observe(self);
         let previous = match reference {
             Some(next) => self.get_prev_sibling(next),
             None => self.get_last_child(parent),
         };
-        self.link_node(parent, node, previous, reference);
+        self.link_node(parent, node, previous, reference, None);
         self.slot_children_changed(parent, node);
         observe(self);
         true
@@ -314,16 +345,21 @@ impl EcsDom {
                 .remove(&parent)
                 .and_then(|(previous, following_index)| {
                     self.index_walking_back(previous, following_index, node)
+                        .map(Position::known)
                 })
-                .or_else(|| self.index_in_parent(node));
+                .or_else(|| self.measured_position(node));
             if let Some(i) = index {
-                cursors.insert(parent, (self.get_prev_sibling(node), i));
+                cursors.insert(parent, (self.get_prev_sibling(node), i.index));
             }
             if !self.admit_move_source(node) {
                 return;
             }
             observe(self, node);
+            let dispatch = self.last_dispatch_edit();
             self.remove_child_at(parent, node, index);
+            if dispatch != self.last_dispatch_edit() {
+                cursors.clear();
+            }
         }
     }
 
@@ -360,18 +396,18 @@ impl EcsDom {
         if !self.admit_move_source(child) {
             return false;
         }
-        self.remove_child_at(parent, child, self.index_in_parent(child));
+        self.remove_child_at(parent, child, self.measured_position(child));
         true
     }
 
-    fn remove_child_at(&mut self, parent: Entity, child: Entity, removed_index: Option<usize>) {
+    fn remove_child_at(&mut self, parent: Entity, child: Entity, removed_index: Option<Position>) {
         // Capture connectedness before detach for `MutationEvent::Remove`.
         // DOM §4.2.3 “remove” steps 11–12 and 14.1 use `isParentConnected`.
         let was_connected = self.is_connected(child);
-        self.detach(child);
+        self.detach(child, removed_index);
         self.update_iframe_connections(child, false);
         if let Some(idx) = removed_index {
-            self.fire_after_remove(child, parent, idx, was_connected);
+            self.fire_after_remove(child, parent, idx.index, was_connected);
         } else if was_connected {
             // A corrupt sibling chain has no index, but focus still needs resetting.
             self.clear_focus_if_disconnected();
@@ -451,12 +487,13 @@ impl EcsDom {
         // reflects old_child's actual position at the moment of removal
         // (the WHATWG DOM *remove* algorithm's live-range pre-remove steps, which
         // use node's index).
-        let old_index = self.index_in_parent(old_child);
+        let old_index = self.measured_position(old_child);
+        let dispatch = self.last_dispatch_edit();
 
         // Re-read old_child's siblings AFTER detach (they may have changed
         // if new_child was an adjacent sibling).
         let (old_prev, old_next) =
-            self.read_rel(old_child, |rel| (rel.prev_sibling, rel.next_sibling));
+            self.read_rel(old_child, |rel| (rel.prev_sibling(), rel.next_sibling()));
 
         // Copilot R20: fully detach `old_child` from parent's sibling chain
         // BEFORE firing the after_remove hook + linking the replacement.
@@ -467,11 +504,11 @@ impl EcsDom {
         // (NodeIterator pre-remove steps especially) would pick the
         // replacement as the follower instead of `old_child`'s real next
         // sibling.
-        self.detach(old_child);
+        self.detach(old_child, old_index);
         self.update_iframe_connections(old_child, false);
 
         if let Some(idx) = old_index {
-            self.fire_after_remove(old_child, parent, idx, old_child_was_connected);
+            self.fire_after_remove(old_child, parent, idx.index, old_child_was_connected);
         } else if old_child_was_connected {
             // cyclic sibling chain → fire_after_remove skipped;
             // run the §2.1.4 focused-area reset directly (see `remove_child`).
@@ -487,10 +524,18 @@ impl EcsDom {
         if !self.admit_hierarchy(new_child, parent) {
             return (true, false);
         }
-        self.link_node(parent, new_child, old_prev, old_next);
+        let position = if dispatch == self.last_dispatch_edit() {
+            old_index
+        } else {
+            None
+        };
+        self.link_node(parent, new_child, old_prev, old_next, position);
         self.update_iframe_connections(new_child, true);
 
-        if let Some(idx) = old_index {
+        if let Some(idx) = position
+            .map(|p| p.index)
+            .or_else(|| self.index_in_parent(new_child))
+        {
             self.fire_after_insert(new_child, parent, idx, new_child_was_connected);
         }
 
@@ -507,17 +552,30 @@ impl EcsDom {
         next: Option<Entity>,
     ) -> bool {
         let forward = prev.map_or_else(
-            || self.read_rel(parent, |r| r.first_child == next),
-            |p| self.read_rel(p, |r| r.parent == Some(parent) && r.next_sibling == next),
+            || self.read_rel(parent, |r| r.first_child() == next),
+            |p| {
+                self.read_rel(p, |r| {
+                    r.parent() == Some(parent) && r.next_sibling() == next
+                })
+            },
         );
         let backward = next.map_or_else(
-            || self.read_rel(parent, |r| r.last_child == prev),
-            |n| self.read_rel(n, |r| r.parent == Some(parent) && r.prev_sibling == prev),
+            || self.read_rel(parent, |r| r.last_child() == prev),
+            |n| {
+                self.read_rel(n, |r| {
+                    r.parent() == Some(parent) && r.prev_sibling() == prev
+                })
+            },
         );
         forward && backward && (prev.is_none() || prev != next)
     }
 
-    fn publish_link_version(&mut self, parent: Entity, node: Entity, verified_pseudo: bool) {
+    fn publish_link_version(
+        &mut self,
+        parent: Entity,
+        node: Entity,
+        verified_pseudo: bool,
+    ) -> Option<Entity> {
         self.invalidate_slot_routes(node);
         // Batch insertion skips dispatch when no dispatcher is installed.
         if self.versions.tracks_children && !verified_pseudo && !self.is_shadow_root(node) {
@@ -527,11 +585,13 @@ impl EcsDom {
             self.advance_descendants_version(
                 parent,
                 crate::dom::ProjectionChange::VerifiedPseudoEdit,
-            );
+            )
         } else {
-            self.rev_version(parent);
+            let root =
+                self.advance_descendants_version(parent, crate::dom::ProjectionChange::Invalidate);
             self.invalidate_projection_source(parent);
             self.invalidate_projection_source(node);
+            root
         }
     }
 
@@ -544,6 +604,7 @@ impl EcsDom {
         node: Entity,
         prev: Option<Entity>,
         next: Option<Entity>,
+        position: Option<Position>,
     ) {
         debug_assert!(
             self.node_kind(node).is_some(),
@@ -551,91 +612,53 @@ impl EcsDom {
         );
         let pseudo = self.can_preserve_pseudo_projection(node, parent)
             && self.verified_gap(parent, prev, next);
-        self.update_rel(node, |rel| {
-            rel.parent = Some(parent);
-            rel.prev_sibling = prev;
-            rel.next_sibling = next;
-        });
-
-        if let Some(prev_entity) = prev {
-            self.update_rel(prev_entity, |rel| rel.next_sibling = Some(node));
-        }
-        if let Some(next_entity) = next {
-            self.update_rel(next_entity, |rel| rel.prev_sibling = Some(node));
-        }
-        // A shadow root is a DocumentFragment. Elements need only one kind check.
-        let element = self.is_element(node);
-        let exposed = element || !self.is_shadow_root(node);
-        self.update_rel(parent, |rel| {
-            if prev.is_none() {
-                rel.first_child = Some(node);
-            }
-            if next.is_none() {
-                rel.last_child = Some(node);
-            }
-            rel.exposed_child_count += u32::from(exposed);
-            if element {
-                rel.child_element_count += 1;
-                rel.update_element_ends(None);
-            }
-        });
-        self.publish_link_version(
+        let slots = self.before_slot_link(parent, node, true);
+        self.connect_links(parent, node, prev, next, position);
+        let root = self.publish_link_version(
             parent,
             node,
             pseudo
                 && self.verified_gap(parent, prev, Some(node))
                 && self.verified_gap(parent, Some(node), next),
         );
-        self.slot_link_changed(parent, node, true);
+        if let Some(root) = root {
+            self.update_subtree_ids(root, node, true);
+        }
+        self.slot_link_changed(parent, node, true, slots);
     }
 
     /// Detach an entity from its parent and siblings.
-    pub(super) fn detach(&mut self, entity: Entity) {
+    pub(super) fn detach(&mut self, entity: Entity, position: Option<Position>) {
+        self.detach_from_tree(entity, position, None);
+    }
+    pub(super) fn detach_from_tree(
+        &mut self,
+        entity: Entity,
+        position: Option<Position>,
+        teardown_root: Option<Entity>,
+    ) {
         let (parent, prev, next) = self.read_rel(entity, |rel| {
-            (rel.parent, rel.prev_sibling, rel.next_sibling)
+            (rel.parent(), rel.prev_sibling(), rel.next_sibling())
         });
         let Some(parent) = parent else { return };
         let incoming = self.verified_gap(parent, prev, Some(entity));
         let outgoing = self.verified_gap(parent, Some(entity), next);
         let pseudo = incoming && outgoing && self.can_preserve_pseudo_projection(entity, parent);
-        if let Some(prev_entity) = prev {
-            self.update_rel(prev_entity, |rel| rel.next_sibling = next);
-        }
-
-        if let Some(next_entity) = next {
-            self.update_rel(next_entity, |rel| rel.prev_sibling = prev);
-        }
-
-        let element = self.is_element(entity);
-        let shadow_root = !element && self.is_shadow_root(entity);
-        self.update_rel(parent, |rel| {
-            if !shadow_root {
-                rel.exposed_child_count -= 1;
-                rel.child_element_count -= u32::from(element);
-            }
-            rel.update_element_ends(Some((entity, prev, next)));
-            if rel.first_child == Some(entity) {
-                rel.first_child = next;
-            }
-            if rel.last_child == Some(entity) {
-                rel.last_child = prev;
-            }
-        });
-        self.clear_rel(entity);
+        let slots = self.before_slot_link(parent, entity, false);
+        let shadow_root = self.disconnect_links(parent, entity, prev, next, position);
         if shadow_root {
             // Its children's flat parent changed at this physical boundary.
             self.rev_version(entity);
         }
-        self.publish_link_version(
+        let root = self.publish_link_version(
             parent,
             entity,
             pseudo && self.verified_gap(parent, prev, next),
         );
-        #[cfg(any(test, feature = "fixtures"))]
-        if let Some(observe) = self.after_physical_unlink.take() {
-            observe(self, entity);
+        if let Some(root) = root.or(teardown_root) {
+            self.update_subtree_ids(root, entity, false);
         }
-        self.slot_link_changed(parent, entity, false);
+        self.slot_link_changed(parent, entity, false, slots);
     }
 
     /// Centralized `MutationEvent::Insert` fire site for tree mutations.

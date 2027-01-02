@@ -88,11 +88,36 @@ fn ctor_rejects_fragment() {
 }
 
 #[test]
-fn ctor_rejects_garbage_url() {
+fn ctor_resolves_window_paths_before_scheme_normalization() {
     with_ws_vm(false, |vm| {
-        let err = vm.eval("new WebSocket('not a url at all');").unwrap_err();
-        let msg = format!("{err:?}");
-        assert!(msg.contains("Syntax"), "expected SyntaxError, got: {msg}");
+        assert_eval_string(
+            vm,
+            "new WebSocket('not a url at all').url",
+            "ws://example.com/not%20a%20url%20at%20all",
+        );
+    });
+    with_ws_vm(true, |vm| {
+        for (input, expected) in [
+            ("", "wss://example.com/page"),
+            ("?x", "wss://example.com/page?x"),
+            ("//other.example/path", "wss://other.example/path"),
+            (r"\uD800", "wss://example.com/%EF%BF%BD"),
+            ("wss://other.example/ws", "wss://other.example/ws"),
+        ] {
+            assert_eval_string(vm, &format!("new WebSocket('{input}').url"), expected);
+        }
+    });
+}
+
+#[test]
+fn ctor_rejects_invalid_host_and_relative_fragment() {
+    with_ws_vm(false, |vm| {
+        for input in ["http://[", "#fragment"] {
+            let err = vm.eval(&format!("new WebSocket('{input}')")).unwrap_err();
+            let msg = format!("{err:?}");
+            assert!(msg.contains("Syntax"), "expected SyntaxError, got: {msg}");
+            assert!(vm.host_data().unwrap().websocket_states.is_empty());
+        }
     });
 }
 
@@ -237,6 +262,8 @@ fn ctor_protocol_validation_order() {
 
 #[test]
 fn sequence_binding_protocols_convert_before_validation() {
+    // Web IDL §3.7.1 steps 1.7–9: conversion throws before the invalid
+    // host could fail URL parsing (WebSockets §3.1 steps 2–3).
     with_ws_vm(false, |vm| {
         let result = vm
             .eval(
@@ -246,7 +273,7 @@ fn sequence_binding_protocols_convert_before_validation() {
                  reads++;
                  return function(){return ['bad token',{toString(){throw 7}}].values();};
              }});
-             try { new WebSocket('not a url', protocols); } catch(e) { err=e; }
+             try { new WebSocket('http://[', protocols); } catch(e) { err=e; }
              reads===1 && err===7;",
             )
             .unwrap();

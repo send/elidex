@@ -465,6 +465,7 @@ fn scroll_into_view_adjusts_scroll_state() {
             scroll_offset: elidex_plugin::Vector::new(0.0, 0.0),
             scroll_size: elidex_plugin::Size::new(800.0, 600.0),
             client_size: elidex_plugin::Size::new(400.0, 300.0),
+            ..Default::default()
         },
     );
 
@@ -511,6 +512,7 @@ fn scroll_into_view_block_end() {
             scroll_offset: elidex_plugin::Vector::new(0.0, 0.0),
             scroll_size: elidex_plugin::Size::new(400.0, 800.0),
             client_size: elidex_plugin::Size::new(400.0, 300.0),
+            ..Default::default()
         },
     );
 
@@ -564,6 +566,7 @@ fn scroll_into_view_clamped_to_max() {
             scroll_offset: elidex_plugin::Vector::new(0.0, 0.0),
             scroll_size: elidex_plugin::Size::new(400.0, 700.0),
             client_size: elidex_plugin::Size::new(400.0, 300.0),
+            ..Default::default()
         },
     );
 

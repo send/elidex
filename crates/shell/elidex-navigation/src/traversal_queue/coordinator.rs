@@ -91,7 +91,7 @@ impl DrainCoordinator {
     /// - [`Self::drain_synchronous_updates`] ships this body as-is → the **top-drain seam**
     ///   that MUST settle only the same-document sync intent (`pending_history`) and
     ///   window-opens, and MUST NOT apply a same-turn cross-document
-    ///   `pending_navigation` (that defers to the bottom full drain, so a held input
+    ///   navigation (that defers to the bottom full drain, so a held input
     ///   dispatched between the two drains hits the pre-navigation document — see
     ///   [`Self::drain_synchronous_updates`]).
     ///
@@ -214,7 +214,7 @@ impl DrainCoordinator {
         // is pending (this turn, still-queued cross-turn) OR a traversal apply is
         // IN FLIGHT (`is_applying()` — a reentrant Phase 1 nested inside Phase 2,
         // F1) the navigation is SUPPRESSED: drain-and-DISCARD the
-        // `pending_navigation` slot so it cannot re-fire a turn late (plan §1 A /
+        // script navigation so it cannot re-fire a turn late (plan §1 A /
         // F1). Suppressing on a *queued* traversal is a deliberate DIVERGENCE from
         // §7.4.2.2 step 20 — whose gate is *ongoing navigation* == "traversal", set
         // only by the §7.4.6.1 step-8.4 APPLY — not an application of it; the full
@@ -291,14 +291,14 @@ impl DrainCoordinator {
     /// same-document history *updates* (§7.4.4 `pushState`/`replaceState`, applied
     /// in-task; §7.4.3 traversals enqueued, not applied) — then ship Phase 1's own
     /// frame. Deliberately **omits Phase 1c** (§7.4.2 last-wins own-context
-    /// `pending_navigation`), unlike the full [`drain_synchronous_phase`].
+    /// navigation), unlike the full [`drain_synchronous_phase`].
     ///
     /// **Why the asymmetry (the top-drain seam).** Content-mode's event loop runs
     /// this at the TOP of a pump turn, immediately after `run_deferred_traversals`
     /// applies a deferred traversal — a same-document traversal fires `popstate`
     /// **synchronously**, whose handler may stage a `pushState` (same-document,
     /// `pending_history`) AND/OR a `location.assign` (CROSS-document,
-    /// `pending_navigation`). The same-document `pushState` MUST settle here so it is
+    /// a request of the document). The same-document `pushState` MUST settle here so it is
     /// committed to the entry list before a held nav-mutating message is dispatched
     /// (the :73 property). But a **cross-document** navigation MUST NOT be applied at
     /// the top: `handle_navigation` → a blocking document load rebuilds the pipeline,

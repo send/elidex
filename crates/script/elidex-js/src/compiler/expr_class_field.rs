@@ -190,7 +190,7 @@ fn define_field(
 ) -> Result<(), CompileError> {
     push_key(fc, prog, analysis, func_scopes, field)?; //  [obj key]
     if let Some(value) = value {
-        compile_field_value(fc, prog, analysis, func_scopes, value)?;
+        compile_value_named_by_key(fc, prog, analysis, func_scopes, value)?;
     } else {
         // Step 4.a: no initializer, the value is undefined.
         fc.emit(Op::PushUndefined);
@@ -236,18 +236,21 @@ fn emit_definition(fc: &mut FunctionCompiler, field: &Field<'_>) {
     });
 }
 
-/// Compile a field's initializer.  Stack: `[key]` → `[key value]`.  The key of
-/// a private field is the name's cell, where `Op::SetFunctionName` finds the
-/// description that names an anonymous function (ECMA-262 §10.2.9 step 3).
-fn compile_field_value(
+/// Compile a value that names an anonymous function after the key below it:
+/// a field's initializer or the expression of an `export default`.  Stack:
+/// `[key]` → `[key value]`.  The key of a private field is the name's cell,
+/// where `Op::SetFunctionName` finds the description that names an anonymous
+/// function (ECMA-262 §10.2.9 step 3).
+pub(super) fn compile_value_named_by_key(
     fc: &mut FunctionCompiler,
     prog: &Program,
     analysis: &ScopeAnalysis,
     func_scopes: &mut [FunctionScope],
     value: NodeId<Expr>,
 ) -> Result<(), CompileError> {
-    // §10.2.1.3 EvaluateBody of an Initializer, step 3.a: NamedEvaluation
-    // (§8.4.5) of an anonymous function definition.
+    // NamedEvaluation (§8.4.5) of an anonymous function definition:
+    // §10.2.1.3 EvaluateBody of an Initializer, step 3.a, and the
+    // AssignmentExpression form of `export default` (§16.2.3.7).
     match anonymous_definition(prog, value) {
         Some(AnonymousDefinition::Class(class)) => {
             compile_class(fc, prog, analysis, func_scopes, class, true)?;
@@ -324,6 +327,12 @@ fn anonymous_definition(prog: &Program, expr: NodeId<Expr>) -> Option<AnonymousD
         ExprKind::Arrow(_) => Some(AnonymousDefinition::Function),
         _ => None,
     }
+}
+
+/// Whether `expr` is an anonymous function or class definition (ECMA-262
+/// §8.4), which NamedEvaluation names.
+pub(super) fn is_anonymous_definition(prog: &Program, expr: NodeId<Expr>) -> bool {
+    anonymous_definition(prog, expr).is_some()
 }
 
 /// Whether `fc` compiles a field initializer's own function.

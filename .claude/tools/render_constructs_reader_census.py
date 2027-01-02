@@ -53,6 +53,7 @@ READER_ACCESSORS = {
     "is_connected": PARENT, "is_light_tree_ancestor_or_self": PARENT, "is_host_including_ancestor_or_self": PARENT,
     "shadow_host": PARENT, "current_assigned_slot": PARENT, "slot_for": PARENT, "prepare_flat_tree_parent": PARENT,
     "in_document_flat_tree": PARENT, "box_parent_of_reached_child": PARENT,
+    "containing_nodes": PARENT, "nodes_inside_containing_box": PARENT,
     "tree_order_cmp": ORDER,
 }
 CHECKED_CHILDREN_DIRECTION = CHILD  # `checked_[a-z_]*children`
@@ -91,7 +92,7 @@ KNOWN_MEMBERS = (
     ("accessibility", "crates/dom/elidex-a11y/src/tree.rs", "for c in dom.composed_children(entity) {"),
     ("accessibility", "crates/dom/elidex-a11y/src/names.rs", "let composed = dom.composed_children(entity);"),
     ("hit-result-consumer", "crates/shell/elidex-shell/src/app/hover.rs", "current = dom.get_parent(e);"),
-    ("hit-result-consumer", "crates/shell/elidex-shell/src/content/scroll.rs", "current = dom.get_parent(entity);"),
+    ("hit-result-consumer", "crates/shell/elidex-shell/src/content/scroll.rs", "std::iter::once(start).chain(elidex_form::BoxTree::containing_nodes(&page.dom, start))"),
     ("hit-result-consumer", "crates/shell/elidex-shell/src/app/events.rs", "current = dom.get_parent(e);"),
     ("hit-result-consumer", "crates/shell/elidex-shell/src/content/form_input.rs", "let mut current = dom.get_parent(entity);"),
     ("hit-result-consumer", "crates/shell/elidex-shell/src/content/form_input.rs", "current = dom.get_parent(e);"),

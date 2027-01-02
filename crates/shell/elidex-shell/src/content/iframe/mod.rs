@@ -32,12 +32,12 @@ use std::convert::Infallible;
 use std::sync::Arc;
 
 use crossbeam_channel::Sender;
-use elidex_ecs::{Entity, NavigableId};
+use elidex_ecs::{EcsDom, Entity, NavigableId};
 use elidex_render::{DisplayList, FrameChange};
 use elidex_script_session::{HostDriver, WindowRoutes};
 
 pub(super) use lifecycle::{
-    ask_documents_to_unload, check_lazy_iframes, find_iframe_by_name, fire_finished_frame_loads,
+    ask_documents_to_unload, check_lazy_iframes, deliver_frame_tasks, find_iframe_by_name,
     navigate_iframe, rescan_iframes_by_diff, scan_initial_iframes, unload_frames, FramesAsked,
 };
 // Exposed within `content` for the OOP-path ordering tests
@@ -54,9 +54,9 @@ pub(super) use thread::{click_event_types, mouse_event_init_from_click};
 pub(super) use thread::{
     dispatch_click_in_pipeline, dispatch_key_in_pipeline, FrameThread, FRAME_ANSWER_LIMIT,
 };
-#[cfg(test)]
-pub(super) use turn::run_frame_turn;
 pub(super) use turn::run_frame_turns;
+#[cfg(test)]
+pub(super) use turn::{run_frame_tasks, run_frame_turn};
 pub use types::*;
 
 use lifecycle::destroy_iframe_handle;
@@ -67,6 +67,10 @@ use lifecycle::destroy_iframe_handle;
 
 #[cfg(test)]
 thread_local! {
+    /// One recorder for the initial blank document and the following navigation.
+    pub(super) static CREDENTIALLESS_NETWORK: std::cell::RefCell<Option<std::rc::Rc<elidex_net::broker::NetworkHandle>>> =
+        const { std::cell::RefCell::new(None) };
+
     /// Runs after each message that [`IframeRegistry::drain_frames`] read.
     pub(super) static AFTER_READ: std::cell::RefCell<Option<Box<dyn FnMut()>>> =
         const { std::cell::RefCell::new(None) };
@@ -83,7 +87,7 @@ pub struct IframeRegistry {
     /// Entities awaiting lazy load (`loading="lazy"` iframes not yet in viewport).
     lazy_pending: Vec<(Entity, NavigableId)>,
     /// Frame documents that finished loading, oldest first.
-    /// `fire_finished_frame_loads` takes them, and skips one that its element no
+    /// `deliver_frame_tasks` takes them, and skips one that its element no
     /// longer shows.
     finished_documents: Vec<(Entity, crate::DocumentGeneration)>,
     /// What changed in what the frames show since [`Self::take_changes`], oldest first.
@@ -106,7 +110,7 @@ impl IframeRegistry {
         parent: &mut crate::PipelineResult,
     ) -> bool {
         let routes = self.inbox.register(entity, parent);
-        self.activate(entity, entry, visible, routes)
+        self.activate(entity, entry, visible, routes, &mut parent.dom)
     }
 
     fn activate(
@@ -115,8 +119,10 @@ impl IframeRegistry {
         entry: IframeEntry,
         visible: bool,
         routes: WindowRoutes,
+        dom: &mut EcsDom,
     ) -> bool {
-        drop(self.remove(entity));
+        drop(self.remove(entity, dom));
+        dom.register_iframe_document(entity);
         let entry = self.entries.entry(entity).insert_entry(entry).into_mut();
         match &mut entry.handle {
             IframeHandle::OutOfProcess(oop) => {
@@ -125,7 +131,7 @@ impl IframeRegistry {
                     .send(BrowserToIframe::Activate { visible, routes })
                     .is_err()
                 {
-                    let failed = self.remove(entity).expect("registered frame");
+                    let failed = self.remove(entity, dom).expect("registered frame");
                     destroy_iframe_handle(failed.handle);
                     return false;
                 }
@@ -148,15 +154,16 @@ impl IframeRegistry {
     }
 
     /// Remove an iframe entry, returning it if present.
-    pub fn remove(&mut self, entity: Entity) -> Option<IframeEntry> {
+    pub fn remove(&mut self, entity: Entity, dom: &mut EcsDom) -> Option<IframeEntry> {
         let entry = self.entries.remove(&entity)?;
-        self.record_end(&entry);
+        self.record_end(entity, &entry, dom);
         Some(entry)
     }
 
     /// Record that the document of `entry` is shown no more, under the id that the entry
     /// was registered with. Its element can have another one by now, or none.
-    fn record_end(&mut self, entry: &IframeEntry) {
+    fn record_end(&mut self, entity: Entity, entry: &IframeEntry, dom: &mut EcsDom) {
+        dom.unregister_iframe_document(entity);
         if let Some(navigable) = &entry.navigable {
             self.changes.push((navigable.clone(), FrameChange::Ended));
         }
@@ -165,8 +172,7 @@ impl IframeRegistry {
     /// Record that the frame at `entity` shows `list`.
     fn show(&mut self, dom: &elidex_ecs::EcsDom, entity: Entity, list: Arc<DisplayList>) {
         let entry = self
-            .entries
-            .get(&entity)
+            .get(entity)
             .filter(|entry| entry.is_current(dom, entity));
         if let Some(navigable) = entry.and_then(|entry| entry.navigable.clone()) {
             self.changes.push((navigable, FrameChange::Shows(list)));
@@ -266,20 +272,20 @@ impl IframeRegistry {
 
     /// Take every entry out. The parent document accepts no more messages from the frames,
     /// and nothing of theirs waits.
-    fn take_all(&mut self) -> HashMap<Entity, IframeEntry> {
+    fn take_all(&mut self, dom: &mut EcsDom) -> HashMap<Entity, IframeEntry> {
         self.inbox.disconnect_all();
         self.lazy_pending.clear();
         self.finished_documents.clear();
         let entries = std::mem::take(&mut self.entries);
-        for entry in entries.values() {
-            self.record_end(entry);
+        for (&entity, entry) in &entries {
+            self.record_end(entity, entry, dom);
         }
         entries
     }
 
     /// Destroy all iframes without any event.
-    pub(in crate::content) fn destroy_all(&mut self) {
-        for entry in self.take_all().into_values() {
+    pub(in crate::content) fn destroy_all(&mut self, dom: &mut EcsDom) {
+        for entry in self.take_all(dom).into_values() {
             destroy_iframe_handle(entry.handle);
         }
     }
@@ -290,8 +296,7 @@ impl IframeRegistry {
         dom: &elidex_ecs::EcsDom,
         entity: Entity,
     ) -> Option<&mut IframeEntry> {
-        self.entries
-            .get_mut(&entity)
+        self.get_mut(entity)
             .filter(|entry| entry.is_current(dom, entity))
     }
 
@@ -341,6 +346,43 @@ mod unload_prompt_tests;
 mod unload_tests;
 
 #[cfg(test)]
+#[test]
+fn replacing_a_registration_invalidates_a_queued_load_on_the_same_connection() {
+    use super::test_support::{
+        base, build_test_content_state_with_url, entity, eval, probe_body_attr,
+    };
+    for change in ["src", "srcdoc", "target"] {
+        let (mut state, _browser) = build_test_content_state_with_url(
+            "<body><iframe id=f name=child></iframe><a id=link href=next target=child>go</a>",
+            base(),
+        );
+        let frame = entity(&state, "f");
+        let page = &mut state.pipeline;
+        let connection = page.dom.iframe_navigable(frame).unwrap();
+        let old = page.dom.iframe_registration_lifetime(frame);
+        assert_eq!(old.strong_count(), 1);
+        eval(page,"document.getElementById('f').addEventListener('load', () => document.body.setAttribute('late','yes'))");
+        page.runtime.queue_frame_load(&page.dom, frame);
+        if change == "target" {
+            let link = entity(&state, "link");
+            super::link_nav::perform_link_default_navigation(&mut state, link, true);
+        } else {
+            page.dom.set_attribute(frame, change, "next");
+            assert!(rescan_iframes_by_diff(&mut state));
+        }
+        let page = &mut state.pipeline;
+        assert_eq!(page.dom.iframe_navigable(frame), Some(connection));
+        assert_eq!(old.strong_count(), 0, "{change}");
+        assert_eq!(
+            page.dom.iframe_registration_lifetime(frame).strong_count(),
+            1
+        );
+        assert!(page.run_queued_tasks());
+        assert_eq!(probe_body_attr(page, "late"), None, "{change}");
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use elidex_navigation::NavigationController;
@@ -369,18 +411,22 @@ mod tests {
         let mut registry = IframeRegistry::new();
         assert!(registry.is_empty());
 
-        let (entity, entry) = make_test_entry();
+        let (_, entry) = make_test_entry();
+        let mut dom = EcsDom::new();
+        let entity =
+            dom.create_element_ownerless_fixture("iframe", elidex_ecs::Attributes::default());
         registry.activate(
             entity,
             entry,
             true,
             crate::content::test_support::capture_routes().0,
+            &mut dom,
         );
 
         assert_eq!(registry.len(), 1);
         assert!(registry.get(entity).is_some());
 
-        let removed = registry.remove(entity);
+        let removed = registry.remove(entity, &mut dom);
         assert!(removed.is_some());
         assert!(registry.is_empty());
     }
@@ -395,18 +441,22 @@ mod tests {
     #[test]
     fn iframe_registry_destroy_empty() {
         let mut registry = IframeRegistry::new();
-        registry.destroy_all();
+        registry.destroy_all(&mut EcsDom::new());
     }
 
     #[test]
     fn iframe_registry_iter() {
         let mut registry = IframeRegistry::new();
-        let (entity, entry) = make_test_entry();
+        let (_, entry) = make_test_entry();
+        let mut dom = EcsDom::new();
+        let entity =
+            dom.create_element_ownerless_fixture("iframe", elidex_ecs::Attributes::default());
         registry.activate(
             entity,
             entry,
             true,
             crate::content::test_support::capture_routes().0,
+            &mut dom,
         );
 
         let count = registry.iter().count();

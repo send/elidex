@@ -1349,6 +1349,9 @@ HTMLTitleElement.prototype 2 class string absent
 HTMLUListElement.prototype 0 parent HTMLElement.prototype
 HTMLUListElement.prototype 1 length absent
 HTMLUListElement.prototype 2 class string absent
+HTMLUnknownElement.prototype 0 parent HTMLElement.prototype
+HTMLUnknownElement.prototype 1 length absent
+HTMLUnknownElement.prototype 2 class string absent
 HashChangeEvent .name --C string "HashChangeEvent"
 HashChangeEvent .prototype --- HashChangeEvent.prototype
 HashChangeEvent 0 parent Function.prototype
@@ -2523,6 +2526,7 @@ XMLHttpRequest.prototype .setRequestHeader WEC function "setRequestHeader" 2
 XMLHttpRequest.prototype .status aEC get "get status" 0
 XMLHttpRequest.prototype .statusText aEC get "get statusText" 0
 XMLHttpRequest.prototype .timeout aEC get "get timeout" 0, set "set timeout" 1
+XMLHttpRequest.prototype .upload aEC get "get upload" 0
 XMLHttpRequest.prototype .withCredentials aEC get "get withCredentials" 0, set "set withCredentials" 1
 XMLHttpRequest.prototype 0 parent XMLHttpRequestEventTarget.prototype
 XMLHttpRequest.prototype 1 length absent
@@ -2545,6 +2549,18 @@ XMLHttpRequestEventTarget.prototype .ontimeout aEC get "get ontimeout" 0, set "s
 XMLHttpRequestEventTarget.prototype 0 parent EventTarget.prototype
 XMLHttpRequestEventTarget.prototype 1 length absent
 XMLHttpRequestEventTarget.prototype 2 class string absent
+XMLHttpRequestUpload .length --C number 0
+XMLHttpRequestUpload .name --C string "XMLHttpRequestUpload"
+XMLHttpRequestUpload .prototype --- XMLHttpRequestUpload.prototype
+XMLHttpRequestUpload 0 parent XMLHttpRequestEventTarget
+XMLHttpRequestUpload 1 length 0
+XMLHttpRequestUpload 2 class string absent
+XMLHttpRequestUpload 3 shape IllegalConstructor
+XMLHttpRequestUpload.prototype .@@toStringTag --C string "XMLHttpRequestUpload"
+XMLHttpRequestUpload.prototype .constructor W-C XMLHttpRequestUpload
+XMLHttpRequestUpload.prototype 0 parent XMLHttpRequestEventTarget.prototype
+XMLHttpRequestUpload.prototype 1 length absent
+XMLHttpRequestUpload.prototype 2 class string "XMLHttpRequestUpload"
 globalThis .AbortController W-C AbortController
 globalThis .AbortSignal W-C AbortSignal
 globalThis .AggregateError W-C AggregateError
@@ -2677,6 +2693,7 @@ globalThis .WebSocket W-C WebSocket
 globalThis .WheelEvent W-C WheelEvent
 globalThis .XMLHttpRequest W-C XMLHttpRequest
 globalThis .XMLHttpRequestEventTarget W-C XMLHttpRequestEventTarget
+globalThis .XMLHttpRequestUpload W-C XMLHttpRequestUpload
 globalThis .__a1LegacyAccessorProbe aEC get "get __a1LegacyAccessorProbe" absent
 globalThis .__a1LegacyProbe WEC boolean true
 globalThis .console W-C object

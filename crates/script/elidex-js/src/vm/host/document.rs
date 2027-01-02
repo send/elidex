@@ -532,6 +532,18 @@ const DOCUMENT_RO_ACCESSORS: &[(&str, super::super::NativeFn)] = &[
     ("baseURI", native_document_get_base_uri),
     ("readyState", native_document_get_ready_state),
     ("compatMode", native_document_get_compat_mode),
+    (
+        "characterSet",
+        super::document_accessors::native_document_get_character_set,
+    ),
+    (
+        "charset",
+        super::document_accessors::native_document_get_charset,
+    ),
+    (
+        "inputEncoding",
+        super::document_accessors::native_document_get_input_encoding,
+    ),
     ("defaultView", native_document_get_default_view),
     ("doctype", native_document_get_doctype),
     (

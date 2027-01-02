@@ -351,6 +351,8 @@ pub(crate) fn layout_styled_context(
 
     // Greedy line packing.
     let mut packer = pack::LinePacker::new(parent_entity, flow_align);
+    packer.column =
+        frag_constraint.is_some_and(|c| c.fragmentation_type == crate::FragmentationType::Column);
     packer.indent_line = *line;
     let mut placements = Vec::new();
     // Record elements that already contributed text in a previous fragment.
@@ -502,6 +504,9 @@ pub(crate) fn layout_styled_context(
 
     // Only a run that breaks between columns needs the names (`ColumnFlowSlice`).
     let mut laid_out = (do_carrier && !env.probe.is_probe()).then(Vec::new);
+    if !env.probe.is_probe() && !begun.is_empty() {
+        packer.fit_continuations(dom, &begun, font_db, is_vertical);
+    }
     pack::assign_inline_layout_boxes(
         dom,
         &mut packer.entity_bounds,
@@ -514,6 +519,10 @@ pub(crate) fn layout_styled_context(
         env.placement(),
         laid_out.as_mut(),
     );
+
+    if !env.probe.is_probe() {
+        packer.attach_flow_rects();
+    }
 
     // Convert static positions from packer-relative to layout coordinates.
     let static_positions: HashMap<Entity, Point> = packer

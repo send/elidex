@@ -19,7 +19,7 @@ fn create_thead_idempotent() {
     // Single <thead> direct child.
     let count = dom
         .children_iter(table)
-        .filter(|c| tag_eq_ci(&dom, *c, "thead"))
+        .filter(|c| dom.matches_element_name(*c, ElementNameQuery::Html("thead")))
         .count();
     assert_eq!(count, 1);
 }
@@ -33,7 +33,7 @@ fn create_tbody_not_idempotent() {
     assert_ne!(b1, b2);
     let count = dom
         .children_iter(table)
-        .filter(|c| tag_eq_ci(&dom, *c, "tbody"))
+        .filter(|c| dom.matches_element_name(*c, ElementNameQuery::Html("tbody")))
         .count();
     assert_eq!(count, 2);
 }
@@ -90,7 +90,7 @@ fn set_thead_replaces_existing() {
     set_thead(table, &mut dom, Some(new)).unwrap();
     let theads: Vec<Entity> = dom
         .children_iter(table)
-        .filter(|c| tag_eq_ci(&dom, *c, "thead"))
+        .filter(|c| dom.matches_element_name(*c, ElementNameQuery::Html("thead")))
         .collect();
     assert_eq!(theads, vec![new]);
     assert_ne!(theads[0], old);
@@ -113,7 +113,7 @@ fn insert_row_implicit_tbody() {
     // Implicit tbody created.
     let tbodies: Vec<Entity> = dom
         .children_iter(table)
-        .filter(|c| tag_eq_ci(&dom, *c, "tbody"))
+        .filter(|c| dom.matches_element_name(*c, ElementNameQuery::Html("tbody")))
         .collect();
     assert_eq!(tbodies.len(), 1);
     assert_eq!(dom.get_parent(tr), Some(tbodies[0]));
@@ -176,7 +176,7 @@ fn table_rows_insert_attaches_populated_implicit_tbody() {
     impl MutationDispatcher for CheckInsertion {
         fn dispatch(&mut self, event: &MutationEvent<'_>, dom: &mut EcsDom) {
             if let MutationEvent::Insert { node, .. } = *event {
-                if dom.has_tag(node, "tbody") {
+                if dom.matches_element_name(node, elidex_ecs::ElementNameQuery::Html("tbody")) {
                     assert!(dom.first_child_with_tag(node, "tr").is_some());
                 }
             }
@@ -187,7 +187,10 @@ fn table_rows_insert_attaches_populated_implicit_tbody() {
     let table = make_table(&mut dom);
     dom.set_mutation_dispatcher(Box::new(CheckInsertion));
     let row = insert_row_into_table(table, &mut dom, -1).unwrap();
-    assert!(dom.has_tag(dom.get_parent(row).unwrap(), "tbody"));
+    assert!(dom.matches_element_name(
+        dom.get_parent(row).unwrap(),
+        elidex_ecs::ElementNameQuery::Html("tbody")
+    ));
 }
 
 #[test]
@@ -317,4 +320,28 @@ fn delete_cell_oob() {
             ..
         })
     ));
+}
+
+#[test]
+fn foreign_sections_and_cells_do_not_count_as_html() {
+    use elidex_ecs::{Namespace, NewNodeOwner};
+    let mut dom = EcsDom::new();
+    let table = make_table(&mut dom);
+    let row = dom.create_element_ownerless_fixture("tr", Attributes::default());
+    for (parent, name) in [(table, "thead"), (row, "td")] {
+        let other = dom.create_element_ns(
+            name,
+            Namespace::Svg,
+            Attributes::default(),
+            NewNodeOwner::ownerless_fixture(),
+        );
+        assert_eq!(dom.namespace_of(other).uri(), Namespace::Svg.uri());
+        assert!(dom.append_child(parent, other));
+    }
+    let head = create_thead(table, &mut dom);
+    assert!(dom.matches_element_name(head, ElementNameQuery::Html("thead")));
+    assert!(collect_row_cells(row, &dom).is_empty());
+    let cell = dom.create_element_ownerless_fixture("th", Attributes::default());
+    assert!(dom.append_child(row, cell));
+    assert_eq!(collect_row_cells(row, &dom), vec![cell]);
 }

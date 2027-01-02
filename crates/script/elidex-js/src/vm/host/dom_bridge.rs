@@ -34,7 +34,7 @@ impl VmInner {
             return;
         };
         let notify_records = host_data.session().take_notify_records();
-        for record in &notify_records {
+        for record in notify_records {
             self.queue_mutation_record(record);
         }
     }

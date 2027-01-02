@@ -5,20 +5,20 @@
 //! confirm → false / prompt → null on BOTH gate branches — the permanent
 //! §8.9.1 step-4 opt-in makes the gate behaviorally invisible, memo E12) plus
 //! WebIDL argument-conversion observability.  The `window.open` oracle is the
-//! back-channel **queue structure**: whether a call reaches the single-slot
-//! `pending_navigation` (own-context) or the ordered `pending_window_open`
-//! queue (as a `Popup` or `NamedFrame` intent), or is blocked (a blocked
-//! request never enters a queue), per target × sandbox-flag row — and the
-//! call ORDER preserved across popup / named intents on that one queue.
+//! **requests of the document**: whether a call asks for a navigation (own
+//! context) or an open (a `Popup` or a `NamedFrame`), or is blocked (a blocked
+//! call requests nothing), per target × sandbox-flag row — and the call ORDER
+//! preserved across popup / named opens.
 
 #![cfg(feature = "engine")]
 
 use elidex_plugin::{parse_sandboxing_directive, SandboxingFlagSet};
 use elidex_script_session::{
-    NamedFrameNavigation, NavigationRequest, NavigationType, OpenTabRequest, WindowOpenIntent,
+    NamedFrameNavigation, NavigationType, OpenTabRequest, SessionCore, WindowOpenIntent,
 };
 
 use super::super::host_data::HostData;
+use super::super::test_helpers::{bind_vm, take_requests, with_loaded_document_at, TakenRequests};
 use super::super::value::JsValue;
 use super::super::Vm;
 
@@ -52,53 +52,54 @@ fn eval_string(vm: &mut Vm, src: &str) -> String {
     }
 }
 
-/// Drain the whole ordered `window.open` intent queue (popups + named
-/// interleaved in call order) — the destructive primitive, for order pins.
-fn window_opens(vm: &mut Vm) -> Vec<WindowOpenIntent> {
-    vm.inner.navigation.pending_window_open.drain(..).collect()
+/// Run `f` in a VM whose bound document is completely loaded and has `flags`.
+fn with_flags<R>(flags: SandboxingFlagSet, f: impl FnOnce(&mut Vm) -> R) -> R {
+    with_loaded_document_at("https://example.com/", |vm| {
+        vm.host_data().unwrap().set_sandbox_flags(flags);
+        f(vm)
+    })
 }
 
-/// The popup (`_blank`) intents on the queue, in call order — a
-/// **non-destructive** partition (clones), so a test can also read
-/// [`frame_navs`] and see the full queue partitioned.
-fn open_tabs(vm: &mut Vm) -> Vec<OpenTabRequest> {
-    vm.inner
-        .navigation
-        .pending_window_open
-        .iter()
-        .filter_map(|i| match i {
-            WindowOpenIntent::Popup(req) => Some(req.clone()),
-            WindowOpenIntent::NamedFrame(_) => None,
-        })
-        .collect()
+/// What `call`, a `window.open` that returns null, requests of a document with `flags`.
+fn requested(flags: SandboxingFlagSet, call: &str) -> TakenRequests {
+    with_flags(flags, |vm| {
+        assert!(eval_bool(vm, &format!("{call} === null;")), "{call}");
+        take_requests(vm)
+    })
 }
 
-/// The named-target intents on the queue, in call order — a
-/// **non-destructive** partition (clones), sibling of [`open_tabs`].
-fn frame_navs(vm: &mut Vm) -> Vec<NamedFrameNavigation> {
-    vm.inner
-        .navigation
-        .pending_window_open
-        .iter()
-        .filter_map(|i| match i {
-            WindowOpenIntent::NamedFrame(nav) => Some(nav.clone()),
-            WindowOpenIntent::Popup(_) => None,
-        })
-        .collect()
+/// The one navigation that `call` requests, which opens nothing.
+fn requested_navigation(flags: SandboxingFlagSet, call: &str) -> (String, NavigationType) {
+    let requests = requested(flags, call);
+    assert!(requests.opens.is_empty(), "{call}: {:?}", requests.opens);
+    let navigation = requests.navigation.expect("a navigation was requested");
+    (navigation.url, navigation.nav_type)
 }
 
-/// Take the (single-slot) own-context navigation intent, if any.
-fn take_nav(vm: &mut Vm) -> Option<NavigationRequest> {
-    vm.inner.navigation.pending_navigation.take()
+/// The one open that `call` requests, which navigates nothing.
+fn requested_open(flags: SandboxingFlagSet, call: &str) -> WindowOpenIntent {
+    let mut requests = requested(flags, call);
+    assert!(requests.navigation.is_none(), "{call}");
+    let open = requests.opens.pop().expect("an open was requested");
+    assert!(requests.opens.is_empty(), "{call}: {:?}", requests.opens);
+    open
 }
 
-/// Assert every `window.open` back-channel is empty (the blocked-path
-/// oracle: a gated-off request never enters ANY queue).
-fn assert_no_intents(vm: &mut Vm) {
-    assert!(take_nav(vm).is_none());
-    assert!(open_tabs(vm).is_empty());
-    assert!(frame_navs(vm).is_empty());
+fn popup(url: &str) -> WindowOpenIntent {
+    WindowOpenIntent::Popup(OpenTabRequest {
+        url: url.to_string(),
+    })
 }
+
+fn named(name: &str, url: Option<&str>, aux_nav_allowed: bool) -> WindowOpenIntent {
+    WindowOpenIntent::NamedFrame(NamedFrameNavigation {
+        name: name.to_string(),
+        url: url.map(str::to_string),
+        aux_nav_allowed,
+    })
+}
+
+const UNSANDBOXED: SandboxingFlagSet = SandboxingFlagSet::unsandboxed();
 
 // ---------------------------------------------------------------------------
 // Simple dialogs — the §8.9.1 return-shape triple on both gate branches
@@ -165,166 +166,149 @@ fn modal_arg_coercion_runs_even_when_sandboxed() {
 }
 
 // ---------------------------------------------------------------------------
-// window.open — target × flag dispatch onto the back-channels
+// window.open — target × flag dispatch onto the requests of the document
 // ---------------------------------------------------------------------------
 
-/// C10g: an unbound read (no `HostData` installed) yields `unsandboxed()`,
-/// the allow-form type's permissive default
-/// (`docs/plans/2026-09-ibp-sandbox.md` J2 makes it fail closed at N4):
-/// `_blank` takes the unsandboxed (open-tab) disposition.
+/// Without a bound document there is no owner of a request: the calls return as they do
+/// with one, and a document that is bound later has none of them.
 #[test]
-fn open_blank_without_host_data_takes_the_unsandboxed_disposition() {
+#[allow(unsafe_code)]
+fn calls_without_a_bound_document_request_nothing() {
     let mut vm = Vm::new();
+    let mut session = SessionCore::new();
+    let mut dom = elidex_ecs::EcsDom::new();
+    let document = dom.create_document_root();
+    let base = url::Url::parse("https://example.com/").unwrap();
+    vm.inner.navigation.set_current_url(Some(base));
+    let calls = "window.open('/x', '_blank') === null \
+                 && window.open('/x', 'frameA') === null \
+                 && window.open('/x', '_self') === null \
+                 && location.assign('/x') === undefined \
+                 && location.reload() === undefined;";
+    // Neither without `HostData` nor with one that is not bound.
     assert!(vm.host_data().is_none());
-    vm.inner
-        .navigation
-        .set_current_url(Some(url::Url::parse("https://example.com/").unwrap()));
-    assert!(eval_bool(&mut vm, "window.open('/x', '_blank') === null;"));
-    assert_eq!(
-        open_tabs(&mut vm),
-        vec![OpenTabRequest {
-            url: "https://example.com/x".to_string()
-        }]
-    );
+    assert!(eval_bool(&mut vm, calls));
+    vm.install_host_data(HostData::new());
+    assert!(eval_bool(&mut vm, calls));
+
+    // SAFETY: `session` and `dom` outlive the bracket, and nothing else touches them in it.
+    unsafe { bind_vm(&mut vm, &mut session, &mut dom, document) };
+    assert!(take_requests(&mut vm).is_empty());
+    // The same calls with the document bound.
+    assert!(eval_bool(&mut vm, calls));
+    let requests = take_requests(&mut vm);
+    assert!(requests.navigation.is_some());
+    assert_eq!(requests.opens.len(), 2);
+    vm.unbind();
 }
 
 #[test]
-fn open_blank_unsandboxed_queues_open_tab_and_returns_null() {
-    let mut vm = vm_with_flags(SandboxingFlagSet::unsandboxed());
+fn open_blank_unsandboxed_requests_a_tab_and_returns_null() {
     // Returns null on the gate-passed path too (WindowProxy = S5-8).
-    assert!(eval_bool(
-        &mut vm,
-        "window.open('https://other.example/p', '_blank') === null;",
-    ));
     assert_eq!(
-        open_tabs(&mut vm),
-        vec![OpenTabRequest {
-            url: "https://other.example/p".to_string()
-        }]
+        requested_open(
+            UNSANDBOXED,
+            "window.open('https://other.example/p', '_blank')"
+        ),
+        popup("https://other.example/p")
     );
-    // Only the open-tab channel was touched.
-    assert!(take_nav(&mut vm).is_none());
-    assert!(frame_navs(&mut vm).is_empty());
 }
 
 #[test]
-fn open_blank_sandboxed_is_a_silent_null_and_never_enqueues() {
-    // §7.3.1.7 step 8 sandboxed-auxiliary-navigation case: blocked popup =
-    // silent null; the request never enters the queue (enqueue-time gating).
-    let mut vm = vm_with_flags(SandboxingFlagSet::all_represented());
-    assert!(eval_bool(
-        &mut vm,
-        "window.open('https://other.example/', '_blank') === null;",
-    ));
-    assert_no_intents(&mut vm);
+fn open_blank_is_popup_gated() {
+    // §7.3.1.7 step 8 sandboxed-auxiliary-navigation case: a blocked popup is a silent
+    // null, and no request is written. An empty target is `_blank` (§7.2.2.1 step 5).
+    for target in ["_blank", ""] {
+        let call = format!("window.open('https://other.example/', '{target}')");
+        assert!(requested(SandboxingFlagSet::all_represented(), &call).is_empty());
+        assert_eq!(
+            requested_open(parse_sandboxing_directive("allow-popups"), &call),
+            popup("https://other.example/"),
+            "{target:?}"
+        );
+    }
 }
 
 #[test]
-fn open_blank_allow_popups_queues() {
-    let mut vm = vm_with_flags(parse_sandboxing_directive("allow-popups"));
-    vm.eval("window.open('https://other.example/', '_blank');")
-        .unwrap();
-    assert_eq!(open_tabs(&mut vm).len(), 1);
-}
-
-#[test]
-fn open_top_sandboxed_blocked() {
-    let mut vm = vm_with_flags(SandboxingFlagSet::all_represented());
-    assert!(eval_bool(&mut vm, "window.open('/x', '_top') === null;"));
-    assert_no_intents(&mut vm);
-}
-
-#[test]
-fn open_top_allow_top_navigation_enqueues_navigation() {
-    // Gate passed → the own-context NavigationRequest channel (single-
-    // navigable model routing), with the RESOLVED absolute URL — the same
-    // shape `location.assign` enqueues.
-    let mut vm = vm_with_flags(parse_sandboxing_directive("allow-top-navigation"));
-    assert!(eval_bool(&mut vm, "window.open('/x', '_top') === null;"));
-    let nav = take_nav(&mut vm).expect("a navigation request was enqueued");
-    assert_eq!(nav.url, "https://example.com/x");
-    assert_eq!(nav.nav_type, NavigationType::Push);
-    assert!(open_tabs(&mut vm).is_empty());
+fn open_top_is_gated_by_top_navigation() {
+    // Gate passed → a navigation of the own context (single-navigable model routing),
+    // with the RESOLVED absolute URL — the same shape `location.assign` requests.
+    let call = "window.open('/x', '_top')";
+    assert!(requested(SandboxingFlagSet::all_represented(), call).is_empty());
+    assert_eq!(
+        requested_navigation(parse_sandboxing_directive("allow-top-navigation"), call),
+        ("https://example.com/x".to_string(), NavigationType::Push)
+    );
 }
 
 #[test]
 fn open_self_is_never_popup_gated() {
     // §7.3.1.7 resolves `_self` to the current navigable before any flag
     // check — maximum restriction still navigates the own context.
-    let mut vm = vm_with_flags(SandboxingFlagSet::all_represented());
-    assert!(eval_bool(&mut vm, "window.open('/y', '_self') === null;"));
-    let nav = take_nav(&mut vm).expect("a navigation request was enqueued");
-    assert_eq!(nav.url, "https://example.com/y");
-    assert_eq!(nav.nav_type, NavigationType::Push);
-}
-
-#[test]
-fn open_named_sandboxed_snapshots_negative_aux_verdict() {
-    // A named target is never blocked at enqueue — the §7.3.1.7 step-3
-    // flag-set snapshot rides the payload for the shell's MISS branch.
-    let mut vm = vm_with_flags(SandboxingFlagSet::all_represented());
-    assert!(eval_bool(&mut vm, "window.open('/f', 'frameA') === null;"));
     assert_eq!(
-        frame_navs(&mut vm),
-        vec![NamedFrameNavigation {
-            name: "frameA".to_string(),
-            url: Some("https://example.com/f".to_string()),
-            aux_nav_allowed: false,
-        }]
+        requested_navigation(
+            SandboxingFlagSet::all_represented(),
+            "window.open('/y', '_self')"
+        ),
+        ("https://example.com/y".to_string(), NavigationType::Push)
     );
-    assert!(open_tabs(&mut vm).is_empty());
-    assert!(take_nav(&mut vm).is_none());
 }
 
 #[test]
-fn open_named_allow_popups_snapshots_positive_aux_verdict() {
-    let mut vm = vm_with_flags(parse_sandboxing_directive("allow-popups"));
-    vm.eval("window.open('/f', 'frameA');").unwrap();
-    let navs = frame_navs(&mut vm);
-    assert_eq!(navs.len(), 1);
-    assert!(navs[0].aux_nav_allowed);
+fn open_named_snapshots_the_aux_verdict() {
+    // A named target is never blocked at the call — the §7.3.1.7 step-3
+    // flag-set snapshot rides the payload for the shell's MISS branch.
+    for (flags, aux_nav_allowed) in [
+        (SandboxingFlagSet::all_represented(), false),
+        (parse_sandboxing_directive("allow-popups"), true),
+    ] {
+        assert_eq!(
+            requested_open(flags, "window.open('/f', 'frameA')"),
+            named("frameA", Some("https://example.com/f"), aux_nav_allowed)
+        );
+    }
 }
 
 #[test]
 fn open_keyword_detection_is_ascii_case_insensitive() {
     // "_BLANK" is the `_blank` keyword (§7.3.1.7), not a frame name.
-    let mut vm = vm_with_flags(SandboxingFlagSet::unsandboxed());
-    vm.eval("window.open('https://other.example/', '_BLANK');")
-        .unwrap();
-    assert_eq!(open_tabs(&mut vm).len(), 1);
-    assert!(frame_navs(&mut vm).is_empty());
+    assert_eq!(
+        requested_open(
+            UNSANDBOXED,
+            "window.open('https://other.example/', '_BLANK')"
+        ),
+        popup("https://other.example/")
+    );
 }
 
 #[test]
 fn open_invalid_url_throws_syntax_error_dom_exception() {
     // §7.2.2.1 step 4.2: "If urlRecord is failure, then throw a
     // \"SyntaxError\" DOMException" — thrown at the boundary, BEFORE any
-    // dispatch/enqueue (nothing reaches a queue).
-    let mut vm = vm_with_flags(SandboxingFlagSet::unsandboxed());
-    let check = vm
-        .eval(
+    // dispatch (no request is written).
+    with_flags(UNSANDBOXED, |vm| {
+        assert!(eval_bool(
+            vm,
             "var thrown = null;\
              try { window.open('http://[invalid', '_blank'); } \
              catch (e) { thrown = e; }\
              thrown && thrown.name === 'SyntaxError' \
              && thrown instanceof DOMException;",
-        )
-        .unwrap();
-    assert!(matches!(check, JsValue::Boolean(true)));
-    assert_no_intents(&mut vm);
+        ));
+        assert!(take_requests(vm).is_empty());
+        vm.eval("window.open('http://valid.example/', '_blank');")
+            .unwrap();
+        assert_eq!(take_requests(vm).opens, [popup("http://valid.example/")]);
+    });
 }
 
 #[test]
 fn open_no_args_opens_about_blank_tab() {
     // WebIDL defaults: url = "" (→ about:blank, §7.2.2.1 step 15.3),
     // target = "_blank".
-    let mut vm = vm_with_flags(SandboxingFlagSet::unsandboxed());
-    assert!(eval_bool(&mut vm, "window.open() === null;"));
     assert_eq!(
-        open_tabs(&mut vm),
-        vec![OpenTabRequest {
-            url: "about:blank".to_string()
-        }]
+        requested_open(UNSANDBOXED, "window.open()"),
+        popup("about:blank")
     );
 }
 
@@ -335,34 +319,33 @@ fn open_empty_url_to_existing_navigable_is_a_noop() {
     // non-null urlRecord — so `window.open("", "_self")` (and `_top` /
     // `_parent`, all the own-context targets in the single-navigable model)
     // is a NO-OP that preserves the current document, NOT a navigation to
-    // about:blank. Regression pin: an earlier draft materialized about:blank
-    // for every empty-url path and would have destroyed the page here.
-    let mut vm = vm_with_flags(SandboxingFlagSet::unsandboxed());
-    assert!(eval_bool(&mut vm, "window.open('', '_self') === null;"));
-    assert!(eval_bool(&mut vm, "window.open('', '_top') === null;"));
-    assert!(eval_bool(&mut vm, "window.open('', '_parent') === null;"));
-    assert!(eval_bool(
-        &mut vm,
-        "window.open(undefined, '_self') === null;"
-    ));
-    assert_no_intents(&mut vm);
+    // about:blank.
+    for target in ["_self", "_top", "_parent"] {
+        for empty in ["''", "undefined"] {
+            let call = format!("window.open({empty}, '{target}')");
+            assert!(requested(UNSANDBOXED, &call).is_empty(), "{call}");
+        }
+        // The same call with a URL.
+        let call = format!("window.open('/x', '{target}')");
+        assert_eq!(
+            requested_navigation(UNSANDBOXED, &call).0,
+            "https://example.com/x"
+        );
+    }
 }
 
 #[test]
 fn open_empty_url_named_target_carries_none_urlrecord() {
-    // §7.2.2.1: an empty-url named open snapshots a NULL urlRecord onto the
-    // channel (`url: None`), leaving the existing-vs-new navigable choice —
+    // §7.2.2.1: an empty-url named open snapshots a NULL urlRecord into the
+    // request (`url: None`), leaving the existing-vs-new navigable choice —
     // step 16.1 no-op on HIT vs step 15.3 about:blank on MISS — to the
     // shell's frame-tree lookup at drain time.
-    let mut vm = vm_with_flags(parse_sandboxing_directive("allow-popups"));
-    vm.eval("window.open('', 'frameA');").unwrap();
     assert_eq!(
-        frame_navs(&mut vm),
-        vec![NamedFrameNavigation {
-            name: "frameA".to_string(),
-            url: None,
-            aux_nav_allowed: true,
-        }]
+        requested_open(
+            parse_sandboxing_directive("allow-popups"),
+            "window.open('', 'frameA')"
+        ),
+        named("frameA", None, true)
     );
 }
 
@@ -372,105 +355,54 @@ fn open_whitespace_only_url_is_not_the_empty_string() {
     // url is NOT empty and IS encoding-parsed: the WHATWG URL parser strips
     // the leading/trailing spaces and resolves the empty relative reference
     // to the document URL → a NON-null urlRecord → step 16.1 navigates the
-    // existing navigable to the current URL (reload-equivalent). This pins
-    // the intended divergence from boa's non-spec `trim().is_empty()` guard:
-    // a future regression to a trim-based empty check would wrongly make this
-    // a no-op and fail here.
-    let mut vm = vm_with_flags(SandboxingFlagSet::unsandboxed());
-    assert!(eval_bool(&mut vm, "window.open('   ', '_self') === null;"));
-    let nav = take_nav(&mut vm).expect("whitespace url resolves to a non-null urlRecord");
-    assert_eq!(nav.url, "https://example.com/");
-}
-
-#[test]
-fn open_empty_target_string_is_blank() {
-    // §7.2.2.1 step 5: an empty target is `_blank` — popup-gated.
-    let mut vm = vm_with_flags(SandboxingFlagSet::all_represented());
-    assert!(eval_bool(&mut vm, "window.open('/z', '') === null;"));
-    assert_no_intents(&mut vm);
-    let mut vm = vm_with_flags(parse_sandboxing_directive("allow-popups"));
-    vm.eval("window.open('/z', '');").unwrap();
-    assert_eq!(open_tabs(&mut vm).len(), 1);
-}
-
-#[test]
-fn open_mixed_named_and_blank_preserve_global_call_order() {
-    // Codex R2 regression: a `_blank` popup and a named-target open in one
-    // task must surface on ONE ordered queue in CALL order — `window.open('/
-    // first', 'missing'); window.open('/second', '_blank')` must route /first
-    // (named) BEFORE /second (_blank). Two separate queues (drained
-    // popups-then-named) would reverse this, opening /second's tab first.
-    let mut vm = vm_with_flags(SandboxingFlagSet::unsandboxed());
-    vm.eval(
-        "window.open('/first', 'missing'); \
-         window.open('/second', '_blank'); \
-         window.open('/third', 'other');",
-    )
-    .unwrap();
-    let intents = window_opens(&mut vm);
-    // Exactly the call order, interleaved across the two intent kinds.
-    assert_eq!(intents.len(), 3);
-    assert!(matches!(
-        &intents[0],
-        WindowOpenIntent::NamedFrame(n)
-            if n.name == "missing" && n.url.as_deref() == Some("https://example.com/first")
-    ));
-    assert!(matches!(
-        &intents[1],
-        WindowOpenIntent::Popup(p) if p.url == "https://example.com/second"
-    ));
-    assert!(matches!(
-        &intents[2],
-        WindowOpenIntent::NamedFrame(n)
-            if n.name == "other" && n.url.as_deref() == Some("https://example.com/third")
-    ));
-}
-
-#[test]
-fn open_multiple_calls_preserve_fifo_order() {
-    // Several `window.open` calls in one turn must ALL surface, in call
-    // order (the FIFO queue contract — a last-wins slot would drop work).
-    let mut vm = vm_with_flags(SandboxingFlagSet::unsandboxed());
-    vm.eval(
-        "window.open('https://a.example/', '_blank'); \
-         window.open('https://b.example/', '_blank'); \
-         window.open('/c', 'frameA'); \
-         window.open('/d', 'frameB');",
-    )
-    .unwrap();
-    let tabs = open_tabs(&mut vm);
-    assert_eq!(tabs[0].url, "https://a.example/");
-    assert_eq!(tabs[1].url, "https://b.example/");
-    let navs = frame_navs(&mut vm);
-    assert_eq!(navs[0].name, "frameA");
-    assert_eq!(navs[1].name, "frameB");
-}
-
-#[test]
-fn open_queue_clamps_at_max_dropping_new_intents() {
-    // `MAX_PENDING_WINDOW_OPENS` (1024) spam clamp: past the bound the NEW
-    // intent is dropped, NOT the oldest — a runaway `while (true)
-    // window.open(...)` loop stops adding work instead of rotating which
-    // opens survive (contrast `pending_history`, which evicts the oldest).
-    // So the retained intents are the EARLIEST calls, in call order.
-    let mut vm = vm_with_flags(SandboxingFlagSet::unsandboxed());
-    vm.eval("for (let i = 0; i < 1100; i++) { window.open('/p' + i, '_blank'); }")
-        .unwrap();
-    let intents = window_opens(&mut vm);
+    // existing navigable to the current URL. A trim-based empty check would
+    // make this a no-op and fail here.
     assert_eq!(
-        intents.len(),
-        1024,
-        "the queue clamps at MAX_PENDING_WINDOW_OPENS"
+        requested_navigation(UNSANDBOXED, "window.open('   ', '_self')").0,
+        "https://example.com/"
     );
-    // First and last survivors are calls 0 and 1023 (the drop is at the tail).
-    assert!(matches!(
-        &intents[0],
-        WindowOpenIntent::Popup(p) if p.url == "https://example.com/p0"
-    ));
-    assert!(matches!(
-        &intents[1023],
-        WindowOpenIntent::Popup(p) if p.url == "https://example.com/p1023"
-    ));
+}
+
+#[test]
+fn opens_of_both_kinds_keep_the_call_order() {
+    // Popups and named targets both become user-visible browser actions, so they are
+    // requested in the order of the calls, also around a navigation between them.
+    with_flags(UNSANDBOXED, |vm| {
+        vm.eval(
+            "window.open('/first', 'missing'); \
+             window.open('/second', '_blank'); \
+             location.assign('/own'); \
+             window.open('/third', 'other'); \
+             window.open('/fourth', '_blank');",
+        )
+        .unwrap();
+        let requests = take_requests(vm);
+        assert_eq!(
+            requests.opens,
+            [
+                named("missing", Some("https://example.com/first"), true),
+                popup("https://example.com/second"),
+                named("other", Some("https://example.com/third"), true),
+                popup("https://example.com/fourth"),
+            ]
+        );
+        assert_eq!(requests.navigation.unwrap().url, "https://example.com/own");
+    });
+}
+
+#[test]
+fn opens_over_the_bound_are_dropped() {
+    // A runaway `while (true) window.open(...)` loop stops adding work instead of rotating
+    // which opens survive (contrast `pending_history`, which evicts the oldest), so the
+    // EARLIEST calls are left, in call order.
+    with_flags(UNSANDBOXED, |vm| {
+        vm.eval("for (let i = 0; i < 1100; i++) { window.open('/p' + i, '_blank'); }")
+            .unwrap();
+        let opens = take_requests(vm).opens;
+        assert_eq!(opens.len(), 1024);
+        assert_eq!(opens[0], popup("https://example.com/p0"));
+        assert_eq!(opens[1023], popup("https://example.com/p1023"));
+    });
 }
 
 #[test]
@@ -478,14 +410,18 @@ fn open_features_string_is_converted_then_ignored() {
     // `features` is WebIDL-converted (side effects observable) then ignored
     // (tokenization = S5-8); junk and `null` (`[LegacyNullToEmptyString]`)
     // both leave the call functional.
-    let mut vm = vm_with_flags(SandboxingFlagSet::unsandboxed());
-    vm.eval(
-        "globalThis.fRan = false; \
-         window.open('https://a.example/', '_blank', \
-                     { toString: function () { globalThis.fRan = true; return 'x=1,junk'; } }); \
-         window.open('https://b.example/', '_blank', null);",
-    )
-    .unwrap();
-    assert!(eval_bool(&mut vm, "globalThis.fRan;"));
-    assert_eq!(open_tabs(&mut vm).len(), 2);
+    with_flags(UNSANDBOXED, |vm| {
+        vm.eval(
+            "globalThis.fRan = false; \
+             window.open('https://a.example/', '_blank', \
+                         { toString: function () { globalThis.fRan = true; return 'x=1,junk'; } }); \
+             window.open('https://b.example/', '_blank', null);",
+        )
+        .unwrap();
+        assert!(eval_bool(vm, "globalThis.fRan;"));
+        assert_eq!(
+            take_requests(vm).opens,
+            [popup("https://a.example/"), popup("https://b.example/")]
+        );
+    });
 }

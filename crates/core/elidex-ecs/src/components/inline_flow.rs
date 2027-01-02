@@ -56,6 +56,8 @@ pub struct NonAtomicInlineBox;
 /// entity→fragments relation is 1:N (still one component on the run-start entity).
 #[derive(Debug, Clone, PartialEq)]
 pub struct InlineFlow {
+    /// Writing axis of a finalized column group, absent for ordinary runs.
+    pub column_vertical: Option<bool>,
     /// One entry per fragmentainer this IFC-run spans (a single entry for the
     /// non-fragmented common case). Render paints the fragment(s) whose
     /// [`generation`](InlineFragment::generation) matches the page being walked
@@ -71,7 +73,9 @@ impl InlineFlow {
     #[must_use]
     pub fn single(generation: u32, lines: Vec<InlineFlowLine>) -> Self {
         Self {
+            column_vertical: None,
             fragments: vec![InlineFragment {
+                heads: std::collections::HashMap::new(),
                 generation,
                 column: None,
                 lines,
@@ -87,6 +91,8 @@ impl InlineFlow {
 /// ECS component).
 #[derive(Debug, Clone, PartialEq)]
 pub struct InlineFragment {
+    /// First (line, box) per owner, only for finalized column groups.
+    pub heads: std::collections::HashMap<Entity, (usize, usize)>,
     /// Fragmentainer discriminator, consumed exactly like render's per-page
     /// `expected_generation` gate: the paged-media page number, or `0` for
     /// non-paged content (a non-fragmented run, or — once I-multicol lands —
@@ -105,21 +111,65 @@ pub struct InlineFragment {
     pub lines: Vec<InlineFlowLine>,
 }
 
+/// An inline box starts painting just before its first member on this line
+/// (CSS 2 Appendix E.2, step 7.2.1). The rectangle travels with its fragment.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct InlineBoxStart {
+    /// Element that owns the box, independent of the text style owner.
+    pub element: Entity,
+    /// Logical rectangle. The inline offset is relative to the addressed member (or
+    /// the line origin without one), and the block offset to this line's block start.
+    pub rect: elidex_plugin::Rect,
+    /// Index among the element's lines in this fragment.
+    pub fragment: usize,
+    /// Index in logical run order, or the run count for a trailing box.
+    pub before_run: usize,
+    /// The next address for this element within the same fragment.
+    pub next: Option<(usize, usize)>,
+    /// A forced blank line has geometry but no background event.
+    pub geometry_only: bool,
+}
+
+impl InlineBoxStart {
+    /// Resolve the logical rectangle against the current positioned line.
+    #[must_use]
+    pub fn physical_rect(&self, line: &InlineFlowLine, vertical: bool) -> elidex_plugin::Rect {
+        let anchor = line
+            .runs
+            .get(self.before_run)
+            .map_or(line.inline_origin, InlineFlowRun::inline_start);
+        let inline = anchor + self.rect.origin.x;
+        let block = line.block_start + self.rect.origin.y;
+        let size = self.rect.size;
+        if vertical {
+            elidex_plugin::Rect::new(block, inline, size.height, size.width)
+        } else {
+            elidex_plugin::Rect::new(inline, block, size.width, size.height)
+        }
+    }
+}
+
 /// One positioned line box within an [`InlineFragment`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct InlineFlowLine {
+    /// Aligned end of the line on the physical inline axis, for scrollable overflow.
+    pub inline_end: f32,
+    /// Positioned inline origin for ranges without a paint member.
+    pub inline_origin: f32,
     /// Absolute block-axis offset of this line box's block-start edge — physical y
     /// (line top) for horizontal, physical x (column block-start edge) for vertical.
     pub block_start: f32,
-    /// Line box block size (CSS 2 §10.8 line height calculations). Horizontal render
+    /// Line box block size (CSS 2 §10.8 line height calculations). Horizontal layout
     /// places each run's baseline at `block_start + ascent` (the leading-naive
     /// legacy behaviour) and does not yet read this (a later slice distributes
-    /// half-leading, CSS 2 §10.8.1). Vertical render **does** consume it: the glyph
+    /// half-leading, CSS 2 §10.8.1). Vertical layout **does** consume it: the glyph
     /// column center is `block_start + block_size / 2`.
     pub block_size: f32,
     /// Logical-order paintable members on this line ([`InlineFlowRun::Text`] runs
     /// and [`InlineFlowRun::AtomicBox`] inline-level boxes, interleaved in order).
     pub runs: Vec<InlineFlowRun>,
+    /// Box starts in logical order, including boxes without a glyph run.
+    pub boxes: InlineBoxStarts,
     /// `text-align: justify` within-run extra advance: render's `place_glyphs` adds
     /// this once per within-run `is_word_separator` cluster (CSS Text 3 §6.4). `0.0`
     /// for every non-justified line (the common case). Layout bakes the *between-run*
@@ -154,6 +204,8 @@ pub enum InlineFlowRun {
         /// Absolute inline-axis start, `text-align` already applied — physical x
         /// for horizontal, physical y (pen top) for vertical.
         inline_start: f32,
+        /// From the line's `block_start` to the baseline; in a vertical line, to the column center.
+        baseline: f32,
     },
     /// A static (non-positioned) atomic inline-level box (CSS Display 3 §A
     /// `#atomic-inline`: `inline-block`/`-flex`/`-grid`/`-table` — an inline-level
@@ -233,3 +285,6 @@ pub struct ColumnFlowSlice {
     /// the next one names some of them again; the last to name one wrote its box.
     pub laid_out: Vec<Entity>,
 }
+
+/// Logical starts on one line. One wrapped span needs no allocation here.
+pub type InlineBoxStarts = smallvec::SmallVec<[InlineBoxStart; 1]>;

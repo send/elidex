@@ -20,16 +20,38 @@ fn classic_script_decode_uses_response_element_then_document_encoding() {
         ),
     };
     let origin = SecurityOrigin::from_url(&response.url);
-    let page = publish_document(
+    let mut page = publish_document(
         response.accept(Embedding::TopLevel).unwrap().unwrap(),
         &NetworkHandle::disconnected(),
         SandboxingFlagSet::unsandboxed(),
         &origin,
+        crate::AsyncScriptFetch::BeforePublication,
     );
-    assert_eq!(page.scripts.len(), 4);
-    for (script, expected) in page.scripts.iter().zip(["é", "あ", "é", "é"]) {
-        assert!(!script.muted_errors);
-        assert_eq!(script.result, ScriptResult::External(expected.into()));
+    let scripts = tests::take_scripts(&mut page.dom, page.document);
+    assert_eq!(scripts.len(), 4);
+    for ((_, script), expected) in scripts.iter().zip(["é", "あ", "é", "é"]) {
+        assert!(!script.muted_errors());
+        assert_eq!(script.result(), &ScriptResult::External(expected.into()));
+    }
+}
+
+/// The options of a script without further attributes, prepared in `environment`.
+fn options_in(environment: &Arc<UrlEnvironment>) -> ScriptOptions {
+    let parsed = elidex_html_parser::parse_html(
+        elidex_html_parser::ParseDocumentOptions::PAGE,
+        "<script src=s></script>",
+    );
+    let mut dom = parsed.dom;
+    let active = ActiveDocument {
+        document: parsed.document,
+        environment: Arc::clone(environment),
+    };
+    let flags = SandboxingFlagSet::unsandboxed();
+    let script =
+        elidex_script_element::prepare(&mut dom, parsed.scripts[0], Some(active), flags).unwrap();
+    match script.source {
+        ScriptSource::External(_, options) => *options,
+        ScriptSource::Inline(_) => panic!("the script has a src"),
     }
 }
 
@@ -38,19 +60,16 @@ fn classic_script_response_filters_preserve_permissive_and_data_cases() {
     let url = url::Url::parse("https://example.test/").unwrap();
     let handle = NetworkHandle::disconnected();
     let origin = SecurityOrigin::from_url(&url);
+    let environment = tests::utf_8(url.as_str());
+    let options = options_in(&environment);
     let fetch = |src| {
-        resolve_and_fetch_text(
-            &url,
-            src,
-            &handle,
-            TextDestination::Script(&ScriptOptions::default(), &origin),
-        )
+        let destination = TextDestination::Script(&options, &origin);
+        resolve_and_fetch_text(src, &handle, destination)
     };
     let style = resolve_and_fetch_text(
-        &url,
         "data:text/css;charset=windows-1252,%E9",
         &handle,
-        TextDestination::Style(CrossOrigin::Missing, &origin),
+        TextDestination::Style(&environment, CrossOrigin::Missing, &origin),
     )
     .unwrap();
     assert_eq!(style.text, "�");
@@ -84,7 +103,7 @@ fn classic_script_response_filters_preserve_permissive_and_data_cases() {
                 .push(("X-Content-Type-Options".into(), "NoSnIfF, other".into()));
         }
         assert_eq!(
-            ScriptOptions::default().decode(&response).is_some(),
+            script_text(options.encoding, &response).is_some(),
             allowed,
             "{status} {mime} {nosniff}"
         );
@@ -134,16 +153,17 @@ fn classic_script_muted_errors() {
                 })
                 .collect(),
         );
-        let doc = publish_document(
+        let mut doc = publish_document(
             page.accept(Embedding::TopLevel).unwrap().unwrap(),
             &handle,
             flags,
             &origin,
+            crate::AsyncScriptFetch::BeforePublication,
         );
         assert_eq!(
-            doc.scripts
+            tests::take_scripts(&mut doc.dom, doc.document)
                 .iter()
-                .map(|s| s.muted_errors)
+                .map(|(_, s)| s.muted_errors())
                 .collect::<Vec<_>>(),
             expected
         );

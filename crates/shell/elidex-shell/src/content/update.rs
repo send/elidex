@@ -54,6 +54,8 @@ impl ContentState {
     /// Observer callbacks run in this order: `MutationObserver` before the paint, then
     /// `ResizeObserver` and `IntersectionObserver` after the list.
     fn re_render(&mut self) {
+        #[cfg(test)]
+        super::event_order_tests::before_paint(&self.pipeline);
         self.pipeline.sync_dirty_canvases();
 
         crate::settle_before_paint(&mut self.pipeline);
@@ -93,7 +95,7 @@ impl ContentState {
 
     /// Lay out the page as script left it, build the list again and choose its background
     /// images, for a caller outside an update that needs the new boxes at once. Returns
-    /// whether the list was not current.
+    /// whether this call rebuilt the list.
     pub(super) fn refresh_backgrounds(&mut self) -> bool {
         if self.pipeline.backgrounds.is_none() {
             return false;
@@ -134,7 +136,7 @@ impl crate::PipelineResult {
         }
         if self.background_inputs_changed() {
             self.update_due = true;
-        } else if !self.background_current() {
+        } else if !self.background_settled() {
             self.rebuild_screen_list();
         }
         self.select_backgrounds();

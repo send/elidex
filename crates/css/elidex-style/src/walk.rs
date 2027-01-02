@@ -44,21 +44,15 @@ mod source_tests;
 fn build_anim_style_from_winners(
     winners: &std::collections::HashMap<&str, &CssValue>,
 ) -> Option<AnimStyle> {
-    let mut style = AnimStyle::default();
-    let mut found = false;
+    let mut style = None;
 
     for &name in ANIM_LONGHAND_NAMES {
         if let Some(&value) = winners.get(name) {
-            resolve_anim_property(name, value, &mut style);
-            found = true;
+            resolve_anim_property(name, value, style.get_or_insert_with(AnimStyle::default));
         }
     }
 
-    if found {
-        Some(style)
-    } else {
-        None
-    }
+    style
 }
 
 /// Returns whether the entity is a generated pseudo-element. The style walk
@@ -74,32 +68,30 @@ fn element_subject(dom: &EcsDom, entity: Entity, document_element: Option<Entity
     if Some(entity) == document_element {
         return StyleSubject::DocumentElement;
     }
-    let suppress = match dom.namespace_of(entity) {
-        Namespace::Html => dom.with_tag_name(entity, |tag| {
-            matches!(
+    let suppress = dom
+        .classify_known_element(entity, |ns, tag| match ns {
+            Namespace::Html => matches!(
                 tag,
-                Some(
-                    "br" | "wbr"
-                        | "meter"
-                        | "progress"
-                        | "canvas"
-                        | "embed"
-                        | "object"
-                        | "audio"
-                        | "iframe"
-                        | "img"
-                        | "video"
-                        | "frame"
-                        | "frameset"
-                        | "input"
-                        | "textarea"
-                        | "select"
-                )
-            )
-        }),
-        Namespace::MathMl => true,
-        Namespace::Svg => !svg_keeps_contents(dom, entity),
-    };
+                "br" | "wbr"
+                    | "meter"
+                    | "progress"
+                    | "canvas"
+                    | "embed"
+                    | "object"
+                    | "audio"
+                    | "iframe"
+                    | "img"
+                    | "video"
+                    | "frame"
+                    | "frameset"
+                    | "input"
+                    | "textarea"
+                    | "select"
+            ),
+            Namespace::MathMl => true,
+            Namespace::Svg => !svg_keeps_contents(dom, entity, tag),
+        })
+        .unwrap_or(false);
     if suppress {
         StyleSubject::SuppressedContents
     } else {
@@ -111,18 +103,17 @@ fn element_subject(dom: &EcsDom, entity: Entity, document_element: Option<Entity
 /// intersect container and renderable elements. A symbol would require
 /// a use-instance root, which this engine does not construct. SVG 2
 /// §11.1.1 defines the two text content child elements.
-fn svg_keeps_contents(dom: &EcsDom, entity: Entity) -> bool {
-    dom.with_tag_name(entity, |tag| match tag {
-        Some("a" | "g" | "switch" | "textPath" | "tspan" | "use") => true,
-        // Recheck CSS box layout after reparenting on every style pass.
-        Some("svg") => dom.get_parent(entity).is_some_and(|parent| {
-            dom.namespace_of(parent) == Namespace::Svg
-                && dom.with_tag_name(parent, |name| {
-                    name.is_some_and(|tag| tag != "foreignObject")
-                })
+fn svg_keeps_contents(dom: &EcsDom, entity: Entity, tag: &str) -> bool {
+    match tag {
+        "a" | "g" | "switch" | "textPath" | "tspan" | "use" => true,
+        "svg" => dom.get_parent(entity).is_some_and(|parent| {
+            dom.classify_known_element(parent, |ns, tag| {
+                ns == Namespace::Svg && tag != "foreignObject"
+            })
+            .unwrap_or(false)
         }),
         _ => false,
-    })
+    }
 }
 
 /// Resolve the style of one node without writing it: the style, the animation declarations
@@ -311,7 +302,7 @@ pub(crate) fn preliminary_root(
         return parent;
     };
     remove_pseudo_entities(dom, root);
-    let sheet = host_stylesheet(dom, root, &mut 0);
+    let sheet = host_stylesheet(dom, root, &mut 0, media);
     let shadow = ShadowCascade {
         host: sheet.as_deref(),
         slots: &[],
@@ -343,11 +334,12 @@ pub(super) fn host_stylesheet(
     dom: &mut EcsDom,
     host: Entity,
     total_css: &mut usize,
+    media: &MediaEnvironment,
 ) -> Option<Vec<Arc<Stylesheet>>> {
     let root = dom.checked_shadow_root(host).ok()??;
     // Count and cache every owner, but skip ruleless sheets once per root
     // instead of visiting them again for every subject and pseudo-element.
-    let mut sheets = crate::sheets::collect_shadow_styles(dom, root, total_css);
+    let mut sheets = crate::sheets::collect_shadow_styles(dom, root, total_css, media);
     sheets.retain(|sheet| !sheet.rules().is_empty());
     // Even an empty list establishes a new tree scope.
     Some(sheets)
@@ -361,14 +353,14 @@ pub(super) fn host_stylesheet(
 fn find_html_child(dom: &EcsDom, document: Entity) -> Option<Entity> {
     dom.children(document)
         .into_iter()
-        .find(|&child| dom.has_tag(child, "html"))
+        .find(|&child| dom.matches_element_name(child, elidex_ecs::ElementNameQuery::Html("html")))
 }
 
 /// Find the first `<body>` child of `html`.
 fn find_body_child(dom: &EcsDom, html: Entity) -> Option<Entity> {
     dom.children(html)
         .into_iter()
-        .find(|&child| dom.has_tag(child, "body"))
+        .find(|&child| dom.matches_element_name(child, elidex_ecs::ElementNameQuery::Html("body")))
 }
 
 /// The element whose overflow the viewport takes (CSS Overflow L3 §3.1), with that overflow:

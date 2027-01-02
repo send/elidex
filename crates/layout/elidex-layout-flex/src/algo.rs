@@ -140,13 +140,14 @@ pub(crate) fn layout_items_cross(
                     ..*env
                 };
                 let placement = ItemPlacement::new(item, ctx, Point::ZERO, EdgeSizes::default());
-                let input = placing_input(item, &placement, ctx, &probe);
-                let outcome = elidex_layout_block::items::layout_item(
+                let outcome = layout_at_position(
                     dom,
-                    item.entity,
-                    item.text.as_deref(),
-                    &input,
-                    probe.dispatch,
+                    item,
+                    &placement,
+                    ctx,
+                    &probe,
+                    #[cfg(test)]
+                    crate::tests::probe::Purpose::Measure,
                 );
                 item.first_baseline =
                     baseline::answered_baseline(item.margin_cross_start, &outcome);
@@ -401,30 +402,49 @@ fn placing_input<'a>(
     }
 }
 
-/// Lay out each item at its final place, so that its descendants get their coordinates. Under a
-/// probe nothing reads those, and an item that was asked for its baseline with these sizes is not
-/// asked again: it has no outcome.
+/// A baseline source needs the same assignment and position as a placed item,
+/// including the line's stretch and the origin of both sizes.
+pub(crate) fn layout_at_position(
+    dom: &mut EcsDom,
+    item: &FlexItem,
+    placement: &ItemPlacement,
+    ctx: &FlexContext,
+    env: &LayoutEnv<'_>,
+    #[cfg(test)] purpose: crate::tests::probe::Purpose,
+) -> LayoutOutcome {
+    let input = placing_input(item, placement, ctx, env);
+    #[cfg(test)]
+    crate::tests::probe::record(item, &input, purpose);
+    elidex_layout_block::items::layout_item(
+        dom,
+        item.entity,
+        item.text.as_deref(),
+        &input,
+        env.dispatch,
+    )
+}
+
+/// Place every item in order, including those whose baseline was measured.
 pub(crate) fn place_items(
     dom: &mut EcsDom,
     items: &[FlexItem],
     placements: &[ItemPlacement],
     ctx: &FlexContext,
     env: &LayoutEnv<'_>,
-) -> Vec<Option<LayoutOutcome>> {
+) -> Vec<LayoutOutcome> {
     items
         .iter()
         .zip(placements)
         .map(|(item, placement)| {
-            (!env.probe.is_probe() || item.asked_main.is_none()).then(|| {
-                let input = placing_input(item, placement, ctx, env);
-                elidex_layout_block::items::layout_item(
-                    dom,
-                    item.entity,
-                    item.text.as_deref(),
-                    &input,
-                    env.dispatch,
-                )
-            })
+            layout_at_position(
+                dom,
+                item,
+                placement,
+                ctx,
+                env,
+                #[cfg(test)]
+                crate::tests::probe::Purpose::Place,
+            )
         })
         .collect()
 }

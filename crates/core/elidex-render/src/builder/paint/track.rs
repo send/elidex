@@ -23,6 +23,7 @@ pub(crate) fn emit_track_background(
     if color.a > 0 {
         dl.push(DisplayItem::SolidRect { rect: part, color });
     }
+    layers.checked_all();
     let Some(lists) = &style.background_lists else {
         return;
     };
@@ -33,7 +34,7 @@ pub(crate) fn emit_track_background(
             i,
             track,
             [0.; 4],
-            Some(part),
+            Some(super::LayerPart::Destination(part)),
             style.color,
             bg_images,
             Vector::<f32>::ZERO,

@@ -165,7 +165,7 @@ fn build_aggregate_error(vm: &mut VmInner, errors: Vec<JsValue>) -> JsValue {
     // Both zero-count branches of PerformPromiseAny (§27.5.4.3.1) create an
     // AggregateError and define its own `errors`.
     // The diagnostic text is VM-defined.
-    let message_val = JsValue::String(vm.strings.intern("All promises were rejected"));
+    let message_val = JsValue::String(vm.error_message("All promises were rejected"));
     vm.define_shaped_property(
         obj,
         PropertyKey::String(vm.well_known.message),

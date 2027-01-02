@@ -50,18 +50,28 @@ impl EcsDom {
     // and shallow clones) and both destruction paths pass these boundaries.
     pub(in crate::dom) fn spawn_with_link_revision(
         &mut self,
+        kind: crate::NodeKind,
         bundle: impl hecs::DynamicBundle,
     ) -> Entity {
         if bundle.has::<crate::components::TreeRelation>() {
             self.advance_link_revision();
         }
-        self.world.spawn(bundle)
+        let node = self.world.spawn(bundle);
+        if matches!(
+            kind,
+            crate::NodeKind::Document | crate::NodeKind::DocumentFragment
+        ) {
+            self.world
+                .insert_one(node, crate::dom::id_index::IdIndex::default())
+                .expect("new root");
+        }
+        node
     }
 
     pub(in crate::dom) fn despawn_with_link_revision(&mut self, entity: Entity) {
         self.advance_link_revision();
         self.release_images(entity);
-        let _ = self.world.despawn(entity);
+        self.despawn_indexed_entity(entity);
     }
 
     pub(in crate::dom) fn advance_link_revision(&mut self) {

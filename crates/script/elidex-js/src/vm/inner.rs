@@ -19,7 +19,7 @@
 //!   [`super::VmInner::ensure_instance_or_alloc`] /
 //!   [`super::VmInner::promote_to_string_wrapper`]
 //! - **Object access**: [`super::VmInner::get_object`] /
-//!   [`super::VmInner::get_object_mut`]
+//!   [`super::VmInner::get_object_mut`] / [`super::VmInner::live_object`]
 
 use super::shape;
 use super::value::{self, JsValue, Object, ObjectId, ObjectKind, StringId, SymbolId, SymbolRecord};
@@ -120,6 +120,10 @@ impl VmInner {
             self.force_gc_before_next_alloc = false;
             self.collect_garbage();
         }
+        #[cfg(test)]
+        if self.gc_enabled && self.gc_every_allocation {
+            self.collect_garbage();
+        }
         self.collect_if_over_threshold(Self::OBJECT_ALLOC_ESTIMATE);
         // Increment AFTER potential GC so the current allocation is still
         // counted towards the next cycle's threshold.
@@ -128,14 +132,24 @@ impl VmInner {
             .gc_bytes_since_last
             .saturating_add(Self::OBJECT_ALLOC_ESTIMATE);
 
+        // In the test mode an id is never used again.
+        #[cfg(test)]
+        if self.gc_every_allocation {
+            return self.append_object(obj);
+        }
         if let Some(idx) = self.free_objects.pop() {
             self.objects[idx as usize] = Some(obj);
             ObjectId(idx)
         } else {
-            let id = ObjectId(self.objects.len() as u32);
-            self.objects.push(Some(obj));
-            id
+            self.append_object(obj)
         }
+    }
+
+    /// Put `obj` at a new place at the end of the object table.
+    fn append_object(&mut self, obj: Object) -> ObjectId {
+        let id = ObjectId(self.objects.len() as u32);
+        self.objects.push(Some(obj));
+        id
     }
 
     /// VM-defined receiver selection for native constructors. Construct
@@ -288,6 +302,50 @@ impl VmInner {
         );
     }
 
+    /// The object at `id`, or `None` if its place in the object table is
+    /// empty, for a caller that has an answer for an empty place. Such a read
+    /// goes through here or through [`Self::find_live_object`];
+    /// [`Self::get_object`] is for one that has none.
+    ///
+    /// # Panics
+    /// If the table has no place for `id`. In the test mode
+    /// `gc_every_allocation`, also if the place is empty.
+    #[inline]
+    #[cfg_attr(test, track_caller)]
+    pub(crate) fn live_object(&self, id: ObjectId) -> Option<&Object> {
+        live_place(
+            self.objects[id.0 as usize].as_ref(),
+            #[cfg(test)]
+            self.gc_every_allocation,
+            #[cfg(test)]
+            id,
+        )
+    }
+
+    /// [`Self::live_object`] for a caller that has an answer also for an id
+    /// that the table has no place for.
+    ///
+    /// # Panics
+    /// In the test mode `gc_every_allocation`, if it gives `None`.
+    #[inline]
+    #[cfg_attr(test, track_caller)]
+    pub(crate) fn find_live_object(&self, id: ObjectId) -> Option<&Object> {
+        live_place(
+            self.objects.get(id.0 as usize).and_then(Option::as_ref),
+            #[cfg(test)]
+            self.gc_every_allocation,
+            #[cfg(test)]
+            id,
+        )
+    }
+
+    /// Whether there is an object at `id`, for a read for which a collected
+    /// object is a correct answer. Never panics in the test mode.
+    #[cfg(test)]
+    pub(crate) fn is_live(&self, id: ObjectId) -> bool {
+        self.objects.get(id.0 as usize).is_some_and(Option::is_some)
+    }
+
     /// Get a reference to an object.
     ///
     /// # Panics
@@ -309,4 +367,41 @@ impl VmInner {
             .as_mut()
             .expect("object already freed")
     }
+}
+
+/// [`VmInner::live_object`] for a caller that holds another field of the VM
+/// borrowed, and so reads the object table itself: the place it has found.
+#[inline]
+#[cfg_attr(test, track_caller)]
+pub(super) fn live_place<T>(
+    found: Option<T>,
+    #[cfg(test)] gc_every_allocation: bool,
+    #[cfg(test)] id: ObjectId,
+) -> Option<T> {
+    #[cfg(test)]
+    assert!(
+        found.is_some() || !gc_every_allocation,
+        "read of an empty place in the object table: {id:?}"
+    );
+    found
+}
+
+/// The variable whose presence puts every VM of a test run in the mode
+/// `gc_every_allocation`.
+#[cfg(test)]
+pub(super) const GC_EVERY_ALLOCATION_VAR: &str = "ELIDEX_GC_EVERY_ALLOCATION";
+
+/// Whether the value of [`GC_EVERY_ALLOCATION_VAR`] asks for the mode.
+#[cfg(test)]
+pub(super) fn gc_every_allocation_from(value: Option<&std::ffi::OsStr>) -> bool {
+    value.is_some()
+}
+
+/// The mode a new VM starts in, from the environment, which is read once.
+#[cfg(test)]
+pub(super) fn gc_every_allocation_by_default() -> bool {
+    static FROM_ENVIRONMENT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *FROM_ENVIRONMENT.get_or_init(|| {
+        gc_every_allocation_from(std::env::var_os(GC_EVERY_ALLOCATION_VAR).as_deref())
+    })
 }

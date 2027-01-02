@@ -8,9 +8,7 @@ mod normalize_text;
 mod text_content;
 
 use super::*;
-use elidex_ecs::{
-    Attributes, CommentData, DocTypeData, EcsDom, Entity, InlineStyle, TagType, TextContent,
-};
+use elidex_ecs::{Attributes, CommentData, DocTypeData, EcsDom, Entity, InlineStyle, TextContent};
 use elidex_plugin::JsValue;
 use elidex_script_session::{
     ComponentKind, DomApiErrorKind, DomApiHandler, JsObjectRef, SessionCore,

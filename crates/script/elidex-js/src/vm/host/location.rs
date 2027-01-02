@@ -40,6 +40,7 @@ use std::time::Instant;
 
 use elidex_dom_api::element::url_components;
 use elidex_dom_api::location_url;
+use elidex_ecs::EncodingParsedUrl;
 use elidex_script_session::{location_navigation_type, NavigationType};
 use url::Url;
 
@@ -49,28 +50,18 @@ use super::super::value::{JsValue, NativeContext, ObjectId, PropertyKey, Propert
 use super::super::VmInner;
 use super::platform_object::generic_interface;
 
-/// Resolve `input` against the API base URL (HTML §7.2.4, the `href` setter
-/// step 2).  `Url::join` accepts both absolute and relative inputs per WHATWG
-/// URL §4.4 —
-/// an absolute input replaces the base, a relative input composes.
-/// Returns `None` on parse failure; the caller translates that to a
-/// `DOMException("SyntaxError")`.  Shared with the `window.open` native
-/// (`super::window`), whose §7.2.2.1 step 4.1 parses against the same base.
-pub(super) fn resolve_url(ctx: &NativeContext<'_>, input: &str) -> Option<Url> {
-    ctx.vm.api_base_url().join(input).ok()
-}
-
-/// [`resolve_url`] plus the shared parse-failure translation: a `None`
-/// becomes a `DOMException("SyntaxError")` whose message names the failing
-/// operation (`context`, e.g. `"set 'href' on 'Location'"`).  Every
-/// URL-taking navigation native (`href=`/`assign`/`replace`, `window.open`)
-/// throws this same shape on an unparseable input.
+/// Encoding-parse `input` relative to the settings object (HTML §7.2.4, the `href`
+/// setter step 2). A failure throws a `DOMException("SyntaxError")` whose message names
+/// the failing operation (`context`, e.g. `"set 'href' on 'Location'"`).  Every
+/// URL-taking navigation native (`href=`/`assign`/`replace`, and `window.open`
+/// of `super::window_dialogs`, §7.2.2.1 step 4.1) throws this same shape on an
+/// unparseable input.
 pub(super) fn resolve_url_or_syntax_error(
     ctx: &NativeContext<'_>,
     input: &str,
     context: &str,
-) -> Result<Url, VmError> {
-    resolve_url(ctx, input).ok_or_else(|| {
+) -> Result<EncodingParsedUrl, VmError> {
+    ctx.vm.encoding_parse_url(input).map_err(|_| {
         VmError::dom_exception(
             ctx.vm.well_known.dom_exc_syntax_error,
             format!("Failed to {context}: invalid URL '{input}'."),
@@ -178,7 +169,7 @@ fn set_location(ctx: &mut NativeContext<'_>, new_url: &Url, nav_type: Navigation
         (dom.is_completely_loaded(host.document()), active)
     });
     let nav_type = location_navigation_type(nav_type, completely_loaded, active);
-    ctx.vm.navigation.enqueue_navigation(new_url, nav_type);
+    ctx.vm.request_navigation(new_url, nav_type);
 }
 
 fn native_location_set_href(
@@ -189,7 +180,7 @@ fn native_location_set_href(
     require_location_receiver(ctx, this, "href")?;
     let input = string_arg(ctx, args)?;
     let parsed = resolve_url_or_syntax_error(ctx, &input, "set 'href' on 'Location'")?;
-    set_location(ctx, &parsed, NavigationType::Push);
+    set_location(ctx, parsed.as_url(), NavigationType::Push);
     Ok(JsValue::Undefined)
 }
 
@@ -297,7 +288,7 @@ fn native_location_assign(
     require_location_receiver(ctx, this, "assign")?;
     let input = string_arg(ctx, args)?;
     let parsed = resolve_url_or_syntax_error(ctx, &input, "execute 'assign' on 'Location'")?;
-    set_location(ctx, &parsed, NavigationType::Push);
+    set_location(ctx, parsed.as_url(), NavigationType::Push);
     Ok(JsValue::Undefined)
 }
 
@@ -309,7 +300,7 @@ fn native_location_replace(
     require_location_receiver(ctx, this, "replace")?;
     let input = string_arg(ctx, args)?;
     let parsed = resolve_url_or_syntax_error(ctx, &input, "execute 'replace' on 'Location'")?;
-    set_location(ctx, &parsed, NavigationType::Replace);
+    set_location(ctx, parsed.as_url(), NavigationType::Replace);
     Ok(JsValue::Undefined)
 }
 
@@ -324,9 +315,7 @@ fn native_location_reload(
     // rebuilds even for a fragment-URL page (the drain maps `Reload` → no cursor
     // advance). Enqueue-only: the shell performs the actual reload.
     let url = ctx.vm.navigation.current_url.clone();
-    ctx.vm
-        .navigation
-        .enqueue_navigation(&url, NavigationType::Reload);
+    ctx.vm.request_navigation(&url, NavigationType::Reload);
     Ok(JsValue::Undefined)
 }
 

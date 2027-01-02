@@ -1797,11 +1797,13 @@ name = "elidex-ecs"
 version = "0.1.0"
 dependencies = [
  "elidex-plugin",
+ "encoding_rs",
  "hashbrown 0.17.2",
  "hecs",
  "indexmap",
  "linebender_resource_handle",
  "once_cell",
+ "smallvec",
  "url",
 ]
 
@@ -1820,6 +1822,7 @@ dependencies = [
  "elidex-dom-api",
  "elidex-ecs",
  "elidex-form-core",
+ "elidex-html-parser",
  "elidex-plugin",
  "elidex-script-element",
  "elidex-script-session",
@@ -1835,6 +1838,19 @@ dependencies = [
  "elidex-plugin",
  "regex",
  "tracing",
+ "url",
+]
+
+[[package]]
+name = "elidex-html-interaction"
+version = "0.1.0"
+dependencies = [
+ "elidex-dom-api",
+ "elidex-ecs",
+ "elidex-form",
+ "elidex-html-parser",
+ "elidex-plugin",
+ "elidex-script-session",
  "url",
 ]
 
@@ -2169,15 +2185,18 @@ dependencies = [
  "elidex-dom-compat",
  "elidex-ecs",
  "elidex-form",
+ "elidex-html-interaction",
  "elidex-html-parser",
  "elidex-indexeddb",
  "elidex-js",
  "elidex-layout",
+ "elidex-layout-block",
  "elidex-navigation",
  "elidex-net",
  "elidex-plugin",
  "elidex-render",
  "elidex-sandbox",
+ "elidex-script-element",
  "elidex-script-session",
  "elidex-shaping",
  "elidex-stack",

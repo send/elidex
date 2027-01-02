@@ -17,12 +17,20 @@
 //! `pub(super)`, which from here resolves to the `dom` module).
 
 mod admission;
+mod links;
+pub(crate) use links::{ShadowHost, TreeRelation};
 mod adoption;
 mod membership;
 pub(super) use membership::CheckedPrefix;
 mod mutation;
 pub use mutation::FragmentInsertion;
 mod navigation;
+pub(super) mod position;
+#[cfg(test)]
+thread_local! {
+    pub(super) static READ_LIMIT: std::cell::Cell<usize> = const { std::cell::Cell::new(usize::MAX) };
+    pub(super) static RELATION_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 pub use navigation::StructuralStop;
 #[cfg(test)]
 pub(super) use navigation::SIBLING_VISITS;
@@ -33,11 +41,17 @@ mod teardown;
 pub(super) use teardown::TeardownWindow;
 mod walkers;
 
-pub use walkers::TemplateContentsWalk;
+pub use walkers::{LightTreeStep, TemplateContentsWalk};
 
 use super::EcsDom;
-use crate::components::TreeRelation;
+
 use hecs::Entity;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum SiblingIndex {
+    Endpoints,
+    WalkOnly,
+}
 
 impl EcsDom {
     // ---- Internal helpers ----
@@ -60,7 +74,7 @@ impl EcsDom {
     pub(super) fn is_child_of(&self, child: Entity, parent: Entity) -> bool {
         self.world
             .get::<&TreeRelation>(child)
-            .is_ok_and(|rel| rel.parent == Some(parent))
+            .is_ok_and(|rel| rel.parent() == Some(parent))
     }
 
     /// Read a field from an entity's `TreeRelation` component.
@@ -68,6 +82,11 @@ impl EcsDom {
     where
         R: Default,
     {
+        #[cfg(test)]
+        {
+            RELATION_READS.set(RELATION_READS.get() + 1);
+            assert!(RELATION_READS.get() <= READ_LIMIT.get());
+        }
         self.world
             .get::<&TreeRelation>(entity)
             .ok()
@@ -79,23 +98,5 @@ impl EcsDom {
         if let Ok(mut rel) = self.world.get::<&mut TreeRelation>(entity) {
             rel.inclusive_descendants_version = version;
         }
-    }
-
-    /// Change physical links, invalidating every previously checked prefix.
-    pub(super) fn update_rel(&mut self, entity: Entity, f: impl FnOnce(&mut TreeRelation)) {
-        self.advance_link_revision();
-        if let Ok(mut rel) = self.world.get::<&mut TreeRelation>(entity) {
-            f(&mut rel);
-        }
-    }
-
-    /// Clear parent and sibling links on an entity, preserving its own
-    /// `first_child` / `last_child` (children stay with the node).
-    pub(super) fn clear_rel(&mut self, entity: Entity) {
-        self.update_rel(entity, |rel| {
-            rel.parent = None;
-            rel.prev_sibling = None;
-            rel.next_sibling = None;
-        });
     }
 }

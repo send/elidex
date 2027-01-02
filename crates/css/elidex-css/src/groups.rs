@@ -102,30 +102,20 @@ impl RuleTree {
         &self.groups[id.0]
     }
 
-    /// A leaf applies only when every enclosing condition matches.
-    #[must_use]
-    pub fn active(&self, mut parent: Option<GroupId>, env: &MediaEnvironment) -> bool {
-        while let Some(id) = parent {
-            let group = self.group(id);
-            let matches = match &group.condition {
-                Condition::Media(query) => evaluate(query, env),
-                Condition::Supports { matches, .. } => *matches,
-            };
-            if !matches {
-                return false;
-            }
+    fn ancestors(&self, mut parent: Option<GroupId>) -> impl Iterator<Item = &Group> {
+        std::iter::from_fn(move || {
+            let group = self.group(parent?);
             parent = group.parent;
-        }
-        true
+            Some(group)
+        })
     }
 
     /// The media types that the enclosing `@media` rules name, for measurement:
     /// `all`, `screen`, `print` or `other` (also any query with `not`).
     #[must_use]
-    pub fn media_named(&self, mut parent: Option<GroupId>) -> Vec<&'static str> {
+    pub fn media_named(&self, parent: Option<GroupId>) -> Vec<&'static str> {
         let mut named = Vec::new();
-        while let Some(id) = parent {
-            let group = self.group(id);
+        for group in self.ancestors(parent) {
             if let Condition::Media(list) = &group.condition {
                 named.extend(list.0.iter().map(|query| {
                     if matches!(query.qualifier, Some(Qualifier::Not)) {
@@ -139,20 +129,33 @@ impl RuleTree {
                     }
                 }));
             }
-            parent = group.parent;
         }
         named.sort_unstable();
         named.dedup();
         named
     }
 
-    pub(crate) fn depth(&self, mut parent: Option<GroupId>) -> usize {
-        let mut n = 0;
-        while let Some(id) = parent {
-            n += 1;
-            parent = self.group(id).parent;
-        }
-        n
+    /// A leaf applies only when every enclosing condition matches.
+    #[must_use]
+    pub fn active(&self, parent: Option<GroupId>, env: &MediaEnvironment) -> bool {
+        self.ancestors(parent).all(|group| match &group.condition {
+            Condition::Media(query) => evaluate(query, env),
+            Condition::Supports { matches, .. } => *matches,
+        })
+    }
+
+    /// CSS Conditional 3 §2 and CSS Paged Media 3 §7.1: every enclosing
+    /// media condition qualifies a nested page size declaration.
+    #[must_use]
+    pub fn depends_on_paper_size(&self, parent: Option<GroupId>) -> bool {
+        self.ancestors(parent).any(|group| match &group.condition {
+            Condition::Media(query) => query.depends_on_paper_size(),
+            Condition::Supports { .. } => false,
+        })
+    }
+
+    pub(crate) fn depth(&self, parent: Option<GroupId>) -> usize {
+        self.ancestors(parent).count()
     }
 }
 

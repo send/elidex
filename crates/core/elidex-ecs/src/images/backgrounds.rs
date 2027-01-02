@@ -1,5 +1,7 @@
 //! Reconcile the union of painted sites before dropping any old use.
-use super::{Arc, DocumentImages, EcsDom, Entity, HashMap, ImageAttempt, ImageData, Url};
+use super::{
+    Arc, DocumentImages, EcsDom, Entity, HashMap, ImageAttempt, ImageData, NewSource, Url,
+};
 use elidex_plugin::{
     background::{BackgroundImage, BackgroundLists},
     ComputedStyle,
@@ -13,7 +15,7 @@ enum Kind {
 }
 
 /// Persistent identity of a background slot across generated box replacements.
-/// Only background_origin reads it. Use the pseudo-element marker to identify generated boxes.
+/// The originating element stays the same when table fixup moves a pseudo-element.
 pub struct BackgroundOwner(Entity, Kind);
 
 impl BackgroundOwner {
@@ -65,6 +67,12 @@ struct Demand {
 
 type Key = (Entity, Slot);
 
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Visited {
+    Source(Entity, Kind),
+    Layer(Entity, Slot),
+}
+
 // The last verified layer is local to this read of the computed styles.
 // Both allocations stay alive, including while a generated box is replaced.
 struct Verified {
@@ -80,6 +88,35 @@ impl Verified {
 }
 
 impl EcsDom {
+    /// Mirror the marker and owner installed together by style generation.
+    ///
+    /// # Panics
+    /// Panics if the generated node no longer exists.
+    #[cfg(any(test, feature = "fixtures"))]
+    pub fn mark_pseudo_element(
+        &mut self,
+        node: Entity,
+        origin: Entity,
+        side: crate::PseudoElementMarker,
+    ) {
+        let owner = match side {
+            crate::PseudoElementMarker::Before => BackgroundOwner::before(origin),
+            crate::PseudoElementMarker::After => BackgroundOwner::after(origin),
+        };
+        self.edit_slot_topology_fixture(node, |world| {
+            world
+                .insert(node, (side, owner))
+                .expect("live pseudo-element");
+        });
+    }
+
+    /// The element recorded at generation, independent of the current box parent.
+    #[must_use]
+    pub fn pseudo_origin(&self, node: Entity) -> Option<Entity> {
+        let owner = self.world().get::<&BackgroundOwner>(node).ok()?;
+        Some(owner.0)
+    }
+
     fn background_origin(&self, source: Entity) -> (Entity, Kind) {
         self.world()
             .get::<&BackgroundOwner>(source)
@@ -122,6 +159,34 @@ impl EcsDom {
         document: Entity,
         sites: impl IntoIterator<Item = (Entity, usize)>,
     ) -> BackgroundChanges {
+        self.select_background_layers(document, sites, None)
+    }
+
+    /// Update the visited slots and all layers of each fully checked source.
+    /// Absence from that list does not mean the last consumer left.
+    #[must_use]
+    pub fn reconcile_visited_backgrounds(
+        &mut self,
+        document: Entity,
+        sites: impl IntoIterator<Item = (Entity, usize)>,
+        checked: &[Entity],
+    ) -> BackgroundChanges {
+        let visited = checked
+            .iter()
+            .map(|&source| {
+                let (origin, kind) = self.background_origin(source);
+                Visited::Source(origin, kind)
+            })
+            .collect();
+        self.select_background_layers(document, sites, Some(visited))
+    }
+
+    fn select_background_layers(
+        &mut self,
+        document: Entity,
+        sites: impl IntoIterator<Item = (Entity, usize)>,
+        mut visited: Option<super::HashSet<Visited>>,
+    ) -> BackgroundChanges {
         let sites = sites.into_iter();
         if sites.size_hint().1 == Some(0) && self.world().get::<&DocumentImages>(document).is_err()
         {
@@ -144,6 +209,9 @@ impl EcsDom {
                     || changed.contains(&(origin, slot))
                 {
                     continue;
+                }
+                if let Some(keys) = &mut visited {
+                    keys.insert(Visited::Layer(origin, slot));
                 }
                 let Some(style) = view.get(source) else {
                     continue;
@@ -215,7 +283,8 @@ impl EcsDom {
                 });
             }
         }
-        let mut changes = self.replace_backgrounds(document, demand, None, &visit);
+        let mut changes =
+            self.replace_backgrounds(document, demand, None, &visit, visited.as_ref());
         changes.repaint |= rebound;
         changes
     }
@@ -283,6 +352,7 @@ impl EcsDom {
         demand: Vec<Demand>,
         only: Option<(Entity, Kind)>,
         visit: &Arc<()>,
+        visited: Option<&super::HashSet<Visited>>,
     ) -> BackgroundChanges {
         let mut changes = BackgroundChanges::default();
         // Exact matches are already marked. Pair the others one-to-one
@@ -293,6 +363,10 @@ impl EcsDom {
             for (&slot, binding) in &layers.0 {
                 if binding.attempt.document != document
                     || Arc::ptr_eq(&binding.visit, visit)
+                    || visited.is_some_and(|keys| {
+                        !keys.contains(&Visited::Source(origin, slot.0))
+                            && !keys.contains(&Visited::Layer(origin, slot))
+                    })
                     || only.is_some_and(|key| key != (origin, slot.0))
                 {
                     continue;
@@ -335,7 +409,8 @@ impl EcsDom {
                 self.move_background(user, &attempt);
                 attempt
             } else {
-                let (binding, new) = self.bind_image(document, user, &url, None, &url);
+                let (binding, new) =
+                    self.bind_image(document, user, NewSource::Computed(&url), &url);
                 changes.repaint |= binding.dimensions.is_some();
                 if new {
                     changes.pending.push((binding.attempt.clone(), url.clone()));
@@ -416,6 +491,6 @@ impl EcsDom {
                 })
             })
             .collect();
-        self.replace_backgrounds(document, demand, Some((origin, kind)), &visit);
+        self.replace_backgrounds(document, demand, Some((origin, kind)), &visit, None);
     }
 }

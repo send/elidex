@@ -874,7 +874,7 @@ fn attr_held_after_owner_registration_gc() {
 }
 
 #[test]
-fn select_freezes_only_removed_registrations_in_optgroup() {
+fn removed_attributes_of_options_freeze_only_their_registrations() {
     let mut page = Page::new();
     page.setup(
         r"
@@ -886,13 +886,13 @@ fn select_freezes_only_removed_registrations_in_optgroup() {
         }
         var first=opt('a'), second=opt('b'), third=opt('c');
         var a=first.getAttributeNode('selected'), b=second.getAttributeNode('selected');
-        s.value='a';
+        second.removeAttribute('selected'); third.removeAttribute('selected');
         if(first.getAttributeNode('selected')!==a || b.value!=='b' || b.ownerElement!==null ||
            third.hasAttribute('selected')) throw Error();
     ",
     );
     assert_eq!(count_wrapper_kind(&page.vm, WrapperKind::Attr), 1);
-    page.setup("s.selectedIndex=0; if(a.ownerElement!==null || !first.hasAttribute('selected')) throw Error();");
+    page.setup("first.removeAttribute('selected'); if(a.ownerElement!==null || first.hasAttribute('selected')) throw Error();");
     assert_eq!(count_wrapper_kind(&page.vm, WrapperKind::Attr), 0);
     page.vm.unbind();
 }

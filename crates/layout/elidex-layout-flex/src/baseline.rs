@@ -1,5 +1,5 @@
 //! The baselines of the items of a line and of the container (CSS Flexbox 1 §§8.3, 8.5, 9.4). The
-//! functions take what the items answered and send no request.
+//! container asks only as far as the first item that answers.
 
 use elidex_layout_block::{baseline_compatible, LayoutOutcome};
 use elidex_plugin::{AlignItems, WritingMode};
@@ -171,24 +171,20 @@ fn top(placement: &ItemPlacement, ctx: &FlexContext) -> f32 {
     placement.position.y - ctx.content_origin.y + placement.margin.top.unwrap_or_default()
 }
 
-/// The first baseline of the container. `outcomes` has what each item answered at its place.
+/// CSS Flexbox 1 §8.5. Ask in source order only if the line has no shared baseline.
 pub(crate) fn container_baseline(
     items: &[FlexItem],
     placements: &[ItemPlacement],
-    outcomes: &[Option<LayoutOutcome>],
     lines: &LineGeometry,
     ctx: &FlexContext,
+    mut answer: impl FnMut(usize, f32) -> Option<f32>,
 ) -> Option<f32> {
     shared_baseline(lines, ctx).or_else(|| {
         let sources = sources(items, placements, lines, ctx);
-        let answered = |&index: &usize| {
-            debug_assert!(outcomes[index].is_some(), "a source was laid out");
-            answered_baseline(top(&placements[index], ctx), outcomes[index].as_ref()?)
-        };
         sources
             .order
-            .iter()
-            .find_map(answered)
+            .into_iter()
+            .find_map(|i| answer(i, top(&placements[i], ctx)))
             .or(sources.synthesized)
     })
 }

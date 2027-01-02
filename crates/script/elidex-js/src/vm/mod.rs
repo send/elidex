@@ -33,6 +33,8 @@ mod dispatch_objects;
 mod dynamic_import;
 mod error;
 #[cfg(feature = "engine")]
+pub(crate) mod event_dispatch_scope;
+#[cfg(feature = "engine")]
 mod event_state;
 mod exotic_define;
 pub mod frame;
@@ -56,6 +58,7 @@ mod interpreter_call;
 #[cfg(all(feature = "engine", feature = "compat-webapi"))]
 mod legacy;
 mod lifecycle;
+pub mod module;
 mod native_context;
 mod natives;
 mod natives_array;
@@ -90,16 +93,19 @@ mod ops_element;
 mod ops_property;
 pub mod pools;
 mod private_elements;
+mod property_lookup;
 mod regexp_compile;
 pub(crate) mod resource_limit;
 mod script_table;
 pub(crate) mod shape;
 mod shape_ops;
+mod stack;
 mod string_replace;
 #[cfg(feature = "engine")]
 pub mod sw_thread;
 mod temp_root;
 pub mod value;
+mod virtual_own;
 mod vm_api;
 #[cfg(feature = "engine")]
 mod vm_api_viewport;
@@ -240,6 +246,8 @@ pub(crate) struct VmInner {
     pub(crate) scripts: Vec<script_table::ScriptRecord>,
     /// The active script that was kept for the callback of the running job.
     pub(crate) job_script: Option<script_table::ScriptId>,
+    /// The module records and what loads them.
+    pub(crate) modules: module::Modules,
     pub(crate) upvalues: Vec<frame::Upvalue>,
     pub(crate) free_upvalues: Vec<u32>,
     /// Symbol table: indexed by `SymbolId`.
@@ -359,6 +367,17 @@ pub(crate) struct VmInner {
     /// so it adds no production field.
     #[cfg(test)]
     pub(crate) force_gc_before_next_alloc: bool,
+    /// How many reads by `ic_get_prop` have gone on to its cache paths, past
+    /// the question about virtual names.
+    #[cfg(test)]
+    pub(in crate::vm) ic_get_prop_cache_paths: usize,
+    /// Test mode: collect before every object allocation made while
+    /// `gc_enabled` is set, never use an object id again, whatever
+    /// `gc_enabled` says, and panic where the object table has no object at an
+    /// id that was expected to have one. Tests should give the same result whenever
+    /// the collector runs.
+    #[cfg(test)]
+    pub(crate) gc_every_allocation: bool,
     /// `globalThis.HTMLElement` constructable function `ObjectId`. Populated
     /// by `register_html_element_constructor` (D-17b §4.1) at globals init,
     /// `None` until registered. Read by `native_html_element_ctor`
@@ -1117,6 +1136,9 @@ pub(crate) struct VmInner {
     /// `HTMLPictureElement.prototype` (HTML §4.8.1).  Brand-only.
     #[cfg(feature = "engine")]
     pub(crate) html_picture_prototype: Option<ObjectId>,
+    /// `HTMLUnknownElement.prototype` (HTML §3.2.2).  Brand-only.
+    #[cfg(feature = "engine")]
+    pub(crate) html_unknown_element_prototype: Option<ObjectId>,
     /// `HTMLDataElement.prototype` (HTML §4.5.13).  Carries `value`
     /// (string reflect, attr `value`).
     #[cfg(feature = "engine")]
@@ -1445,17 +1467,6 @@ pub(crate) struct VmInner {
     /// or completion of the internal abort dispatch.
     #[cfg(feature = "engine")]
     pub(crate) pending_timeout_signals: HashMap<u32, ObjectId>,
-    /// In-flight dispatch flag side table — WHATWG DOM §2.7 dispatchEvent() step 1
-    /// rejects re-entrant `dispatchEvent()` on an event that is
-    /// already propagating.  Kept out-of-band so `ObjectKind::Event`
-    /// stays payload-free.  Membership is cleared at dispatch
-    /// completion (happy path or throw), so a later sequential
-    /// re-dispatch of the same instance succeeds.
-    ///
-    /// GC contract: sweep prunes entries whose key was collected,
-    /// matching [`Self::abort_signal_states`].
-    #[cfg(feature = "engine")]
-    pub(crate) dispatched_events: HashSet<ObjectId>,
     /// Listener home for non-Node `EventTarget`s (WHATWG DOM §2.7) —
     /// `AbortSignal` / `IDBRequest` / `IDBTransaction` / `IDBDatabase`,
     /// keyed by the target's own `ObjectId`.  The polymorphic sibling of
@@ -1938,6 +1949,10 @@ pub(crate) struct VmInner {
     /// `register_globals()`.
     #[cfg(feature = "engine")]
     pub(crate) blob_prototype: Option<ObjectId>,
+    /// `File.prototype`, which chains to `Blob.prototype`. `None` until
+    /// `register_file_global()` runs.
+    #[cfg(feature = "engine")]
+    pub(crate) file_prototype: Option<ObjectId>,
     /// Abstract `%TypedArray%.prototype` (ECMA-262 §23.2.3).  Shared
     /// parent of all 11 concrete subclass prototypes
     /// (`Uint8Array.prototype` et al., each of which chains here via
@@ -2119,12 +2134,11 @@ pub(crate) struct VmInner {
     pub(crate) form_data_prototype: Option<ObjectId>,
     /// Per-`FormData` entry list keyed by the instance's own
     /// `ObjectId` (WHATWG XHR §4 "entry list").  Each entry
-    /// carries a name + value (`String` or `Blob`-backed) +
-    /// optional filename.
+    /// carries a name and a value, a string or a `File`.
     ///
-    /// GC contract: the trace step marks every Blob `ObjectId`
-    /// referenced by [`host::form_data::FormDataValue::Blob`] so
-    /// Blobs appended to a FormData survive as long as the
+    /// GC contract: the trace step marks every `ObjectId`
+    /// referenced by [`host::form_data::FormDataValue::File`] so
+    /// files appended to a FormData survive as long as the
     /// FormData is reachable.  String entries hold only interned
     /// `StringId`s.  Sweep tail prunes entries whose key
     /// `ObjectId` was collected.
@@ -2574,7 +2588,7 @@ pub(crate) struct VmInner {
     /// Holds the request URL / origin / mode + redirect mode so
     /// the classifier doesn't depend on threading those values
     /// through the broker (which is intentionally CORS-blind).
-    /// Drained on settlement / abort / handle-swap reject —
+    /// Drained on settlement / abort / document teardown —
     /// same lifecycle as `pending_fetches`.
     #[cfg(feature = "engine")]
     pub(crate) pending_fetch_cors:

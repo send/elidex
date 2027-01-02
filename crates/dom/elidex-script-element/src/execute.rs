@@ -35,13 +35,11 @@ pub enum ScriptResult {
     PreparationError,
 }
 
-/// A classic script and the document for which it was prepared.
+/// An element's result, ready for execution.
 #[derive(Debug)]
-pub struct ResolvedScript {
-    pub document: Entity,
-    pub entity: Entity,
-    pub result: ScriptResult,
-    pub muted_errors: bool,
+pub struct ReadyScript {
+    result: ScriptResult,
+    muted_errors: bool,
 }
 
 /// HTML §8.1.4.1, classic script input at the host boundary.
@@ -56,19 +54,87 @@ pub trait ScriptHost {
     fn dom(&mut self) -> &mut EcsDom;
     fn run_classic(&mut self, script: ClassicScript<'_>);
     fn script_origin(&self) -> elidex_plugin::SecurityOrigin;
-    fn base_url(&self) -> url::Url;
+    /// What a script that is prepared now parses its URL in.
+    fn url_environment(&self) -> elidex_ecs::UrlEnvironment;
     fn fetch_script(&mut self, element: Entity, request: elidex_net::Request);
     fn queue_error(&mut self, element: Entity);
     fn fire(&mut self, element: Entity, event: &'static str);
 }
 
-impl ResolvedScript {
-    /// Execute the script element (HTML §4.12.1.1). Return true only when
-    /// the host evaluated a classic script, so the parser can settle its tasks.
-    pub fn execute(&self, host: &mut impl ScriptHost) -> bool {
-        let (document, entity) = (self.document, self.entity);
+/// Consume the element's result at most once, without borrowing the world
+/// across execution. Return true if the host evaluated a classic script.
+pub fn execute_ready(host: &mut impl ScriptHost, document: Entity, entity: Entity) -> bool {
+    let Ok(ready) = host.dom().world_mut().remove_one::<ReadyScript>(entity) else {
+        return false;
+    };
+    ready.execute(host, document, entity)
+}
+
+impl ReadyScript {
+    #[must_use]
+    pub fn result(&self) -> &ScriptResult {
+        &self.result
+    }
+
+    #[must_use]
+    pub fn muted_errors(&self) -> bool {
+        self.muted_errors
+    }
+
+    /// A result available without an outstanding host request.
+    #[must_use]
+    pub fn new(result: ScriptResult, muted_errors: bool) -> Self {
+        Self {
+            result,
+            muted_errors,
+        }
+    }
+
+    /// Associate the result with its element and record only the element
+    /// in the document's execution order (HTML §4.12.1.1, prepare 35–38).
+    pub fn store_parser_result(
+        self,
+        dom: &mut EcsDom,
+        parser: &mut elidex_ecs::ParserScripts,
+        entity: Entity,
+        schedule: crate::ScriptSchedule,
+    ) {
+        if self.result != ScriptResult::PreparationError
+            && schedule == crate::ScriptSchedule::AsSoonAsPossible
+        {
+            if dom.world_mut().insert_one(entity, self).is_ok() {
+                crate::ParserAsync::Fetched.store(dom, parser, entity);
+            }
+            return;
+        }
+        let list = if self.result != ScriptResult::PreparationError
+            && schedule == crate::ScriptSchedule::AfterParsing
+        {
+            &mut parser.deferred
+        } else {
+            &mut parser.ordinary
+        };
+        if dom.world_mut().insert_one(entity, self).is_ok() {
+            list.push(entity);
+        }
+    }
+
+    /// HTML §4.12.1.1, execute the script element, steps 1–8.
+    pub(crate) fn execute(
+        self,
+        host: &mut impl ScriptHost,
+        document: Entity,
+        entity: Entity,
+    ) -> bool {
         let dom = host.dom();
-        if dom.is_destroyed(document) {
+        if dom.is_destroyed(document)
+            || dom
+                .world()
+                .get::<&elidex_ecs::ScriptState>(entity)
+                .ok()
+                .and_then(|state| state.preparation_document)
+                != Some(document)
+        {
             return false;
         }
         match &self.result {
@@ -102,4 +168,19 @@ impl ResolvedScript {
         }
         false
     }
+}
+
+/// HTML §13.2.7 steps 9–10. The executing head stays in the list until
+/// execution returns. A later insertion cannot rescind a queued load.
+#[must_use]
+pub fn queue_load_if_ready(dom: &mut EcsDom, document: Entity) -> bool {
+    if dom.is_destroyed(document)
+        || dom
+            .world()
+            .get::<&ScriptLists>(document)
+            .is_ok_and(|lists| !lists.in_order.is_empty() || !lists.as_soon_as_possible.is_empty())
+    {
+        return false;
+    }
+    dom.advance_document_loading(document, elidex_ecs::DocumentLoading::LoadQueued)
 }

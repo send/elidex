@@ -372,10 +372,10 @@ pub(super) fn resolve_overflow(
     // CSS Overflow 3 §3.1. Only visible computes to auto opposite
     // a scrollable axis. Clip stays non-scrollable on that axis.
     let (ox, oy) = (style.overflow_x, style.overflow_y);
-    if ox == Overflow::Visible && oy.allows_programmatic_scroll() {
+    if ox == Overflow::Visible && oy.is_scroll_container() {
         style.overflow_x = Overflow::Auto;
     }
-    if oy == Overflow::Visible && ox.allows_programmatic_scroll() {
+    if oy == Overflow::Visible && ox.is_scroll_container() {
         style.overflow_y = Overflow::Auto;
     }
 }

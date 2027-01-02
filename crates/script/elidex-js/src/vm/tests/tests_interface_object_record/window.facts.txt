@@ -527,6 +527,8 @@ Document.prototype .adoptNode W-C function "adoptNode" absent
 Document.prototype .append W-C function "append" absent
 Document.prototype .baseURI aEC get "get baseURI" absent
 Document.prototype .body aEC get "get body" absent
+Document.prototype .characterSet aEC get "get characterSet" absent
+Document.prototype .charset aEC get "get charset" absent
 Document.prototype .childElementCount aEC get "get childElementCount" absent
 Document.prototype .children aEC get "get children" absent
 Document.prototype .compatMode aEC get "get compatMode" absent
@@ -555,6 +557,7 @@ Document.prototype .head aEC get "get head" absent
 Document.prototype .hidden aEC get "get hidden" absent
 Document.prototype .images aEC get "get images" absent
 Document.prototype .importNode WEC function "importNode" 1
+Document.prototype .inputEncoding aEC get "get inputEncoding" absent
 Document.prototype .lastElementChild aEC get "get lastElementChild" absent
 Document.prototype .links aEC get "get links" absent
 Document.prototype .onabort aEC get "get onabort" 0, set "set onabort" 1
@@ -1613,6 +1616,9 @@ HTMLTitleElement.prototype 2 class string absent
 HTMLUListElement.prototype 0 parent HTMLElement.prototype
 HTMLUListElement.prototype 1 length absent
 HTMLUListElement.prototype 2 class string absent
+HTMLUnknownElement.prototype 0 parent HTMLElement.prototype
+HTMLUnknownElement.prototype 1 length absent
+HTMLUnknownElement.prototype 2 class string absent
 HashChangeEvent .name --C string "HashChangeEvent"
 HashChangeEvent .prototype --- HashChangeEvent.prototype
 HashChangeEvent 0 parent Function.prototype
@@ -3381,6 +3387,7 @@ XMLHttpRequest.prototype .setRequestHeader WEC function "setRequestHeader" 2
 XMLHttpRequest.prototype .status aEC get "get status" 0
 XMLHttpRequest.prototype .statusText aEC get "get statusText" 0
 XMLHttpRequest.prototype .timeout aEC get "get timeout" 0, set "set timeout" 1
+XMLHttpRequest.prototype .upload aEC get "get upload" 0
 XMLHttpRequest.prototype .withCredentials aEC get "get withCredentials" 0, set "set withCredentials" 1
 XMLHttpRequest.prototype 0 parent XMLHttpRequestEventTarget.prototype
 XMLHttpRequest.prototype 1 length absent
@@ -3403,6 +3410,18 @@ XMLHttpRequestEventTarget.prototype .ontimeout aEC get "get ontimeout" 0, set "s
 XMLHttpRequestEventTarget.prototype 0 parent EventTarget.prototype
 XMLHttpRequestEventTarget.prototype 1 length absent
 XMLHttpRequestEventTarget.prototype 2 class string absent
+XMLHttpRequestUpload .length --C number 0
+XMLHttpRequestUpload .name --C string "XMLHttpRequestUpload"
+XMLHttpRequestUpload .prototype --- XMLHttpRequestUpload.prototype
+XMLHttpRequestUpload 0 parent XMLHttpRequestEventTarget
+XMLHttpRequestUpload 1 length 0
+XMLHttpRequestUpload 2 class string absent
+XMLHttpRequestUpload 3 shape IllegalConstructor
+XMLHttpRequestUpload.prototype .@@toStringTag --C string "XMLHttpRequestUpload"
+XMLHttpRequestUpload.prototype .constructor W-C XMLHttpRequestUpload
+XMLHttpRequestUpload.prototype 0 parent XMLHttpRequestEventTarget.prototype
+XMLHttpRequestUpload.prototype 1 length absent
+XMLHttpRequestUpload.prototype 2 class string "XMLHttpRequestUpload"
 XMLSerializer .name --C string "XMLSerializer"
 XMLSerializer .prototype --- XMLSerializer.prototype
 XMLSerializer 0 parent Function.prototype
@@ -3579,6 +3598,7 @@ globalThis .WheelEvent W-C WheelEvent
 globalThis .Worker W-C Worker
 globalThis .XMLHttpRequest W-C XMLHttpRequest
 globalThis .XMLHttpRequestEventTarget W-C XMLHttpRequestEventTarget
+globalThis .XMLHttpRequestUpload W-C XMLHttpRequestUpload
 globalThis .XMLSerializer W-C XMLSerializer
 globalThis .__a1LegacyAccessorProbe aEC get "get __a1LegacyAccessorProbe" absent
 globalThis .__a1LegacyHandlerProbe aEC get "get __a1LegacyHandlerProbe" 0, set "set __a1LegacyHandlerProbe" 1

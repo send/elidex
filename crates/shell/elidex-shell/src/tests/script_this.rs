@@ -25,7 +25,7 @@ fn inline_script_wrapper_over_top_level_this_defines_a_global() {
 // HTML §4.12.1.1, execute the script element, step 6 (classic).
 #[test]
 fn parser_script_current_element_is_scoped_to_execution() {
-    let result = build_pipeline_interactive(
+    let mut result = build_pipeline_interactive(
         r"<!doctype html><body><div id=out></div>
         <script id=first>
             const out = document.getElementById('out');
@@ -46,6 +46,7 @@ fn parser_script_current_element_is_scoped_to_execution() {
         </script>",
         "",
     );
+    let _ = result.pump_host_turn();
     let out = find_by_id(&result, "div", "out").unwrap();
     for (name, expected) in [
         ("self", "true"),

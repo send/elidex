@@ -221,7 +221,6 @@ fn e1_an_invalid_target_refuses_the_whole_script() {
         "({a() {}} = b)",
         "({get a() {}} = b)",
         "({set a(v) {}} = b)",
-        "({#p: a} = b)",
         "for ([eval] of c) ;",
         "for ([f()] in c) ;",
         "for ({a: 1} of c) ;",

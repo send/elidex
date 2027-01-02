@@ -31,7 +31,24 @@ fn strip_newlines(s: &DomString) -> Vec<u16> {
 /// observe. FormControlState retains the raw value and applies this projection
 /// when computing scalar API text or the displayed length of an edit.
 pub(crate) fn normalize_newlines(s: &str) -> String {
-    s.replace("\r\n", "\n").replace('\r', "\n")
+    if !s.contains('\r') {
+        return s.to_owned();
+    }
+    with_lf_newlines(s.chars()).collect()
+}
+
+/// The steps of [`normalize_newlines`] over characters or over code units.
+pub(crate) fn with_lf_newlines<T: Copy + PartialEq + From<u8>>(
+    text: impl Iterator<Item = T>,
+) -> impl Iterator<Item = T> {
+    let (cr, lf) = (T::from(b'\r'), T::from(b'\n'));
+    let mut after_cr = false;
+    text.filter_map(move |item| {
+        // The LF of a CRLF pair is already given for its CR.
+        let paired = after_cr && item == lf;
+        after_cr = item == cr;
+        (!paired).then_some(if after_cr { lf } else { item })
+    })
 }
 
 /// HTML "strip leading and trailing ASCII whitespace".
@@ -198,9 +215,8 @@ fn sanitize_color(value: &str) -> String {
 /// → `value`; it never touches `dirty_value`, and it is a **pure value
 /// transform**: it imposes no cursor-collapse / selection-direction POLICY
 /// (that is the value-mutation algorithm's job and differs per call site) and
-/// does not itself re-sync `char_count` or clamp the cursor / selection.  The
-/// "selection is within the value" invariant and the `char_count` re-sync are
-/// owned by [`FormControlState::settle_value`], the single establishment
+/// does not itself clamp the cursor / selection.  The "selection is within the
+/// value" invariant is owned by [`FormControlState::settle_value`], the single establishment
 /// primitive every caller routes through.
 pub(crate) fn sanitize_value(state: &mut FormControlState) {
     let sanitized: Option<String> = match state.kind {

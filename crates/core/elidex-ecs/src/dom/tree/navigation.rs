@@ -2,10 +2,14 @@
 //! element-filtered and shadow-exposed navigation, tag helpers, and the
 //! children iterators.
 
+use super::position::Position;
+use crate::dom::tree::SiblingIndex;
 use std::collections::HashSet;
 
 use super::super::{ChildrenIter, ChildrenIterRev, EcsDom};
-use crate::components::{ShadowRoot, TagType, TreeRelation};
+#[cfg(any(test, feature = "fixtures"))]
+use crate::components::TagType;
+use crate::components::{ShadowRoot, TreeRelation};
 use hecs::Entity;
 
 #[cfg(any(test, feature = "fixtures"))]
@@ -91,15 +95,25 @@ impl EcsDom {
         &self,
         owner: Entity,
         parent: Entity,
+        admit: impl FnMut(Entity),
+    ) -> Result<(), PrefixFailure> {
+        self.check_list::<false>(owner, parent, admit)
+    }
+
+    fn check_list<const RECOVERY: bool>(
+        &self,
+        owner: Entity,
+        parent: Entity,
         mut admit: impl FnMut(Entity),
     ) -> Result<(), PrefixFailure> {
         use StructuralStop::{InconsistentLink, MissingRelation};
         let (mut next, last) = self
-            .read_rel(parent, |r| Some((r.first_child, r.last_child)))
+            .read_rel(parent, |r| Some((r.first_child(), r.last_child())))
             .ok_or(MissingRelation(parent))?;
         let mut previous = None;
-        let mut admitted = 0;
         #[cfg(debug_assertions)]
+        let mut bookmark = self.bookmark(parent);
+        let mut admitted = 0;
         let (mut exposed, mut elements) = (0, 0);
         while let Some(child) = next {
             #[cfg(any(test, feature = "fixtures"))]
@@ -108,13 +122,21 @@ impl EcsDom {
                 return Err(InconsistentLink(child).into());
             }
             let (actual_parent, predecessor, successor) = self
-                .read_rel(child, |r| Some((r.parent, r.prev_sibling, r.next_sibling)))
+                .read_rel(child, |r| {
+                    Some((r.parent(), r.prev_sibling(), r.next_sibling()))
+                })
                 .ok_or(MissingRelation(child))?;
             if actual_parent != Some(parent) || predecessor != previous {
                 return Err(PrefixFailure::Backlink { child, admitted });
             }
-            #[cfg(debug_assertions)]
-            {
+            if RECOVERY || cfg!(debug_assertions) {
+                #[cfg(debug_assertions)]
+                if let Some((node, index)) = bookmark {
+                    if node == child {
+                        debug_assert_eq!(exposed, index);
+                        bookmark = None;
+                    }
+                }
                 exposed += usize::from(!self.is_shadow_root(child));
                 elements += usize::from(self.is_element(child));
             }
@@ -127,11 +149,59 @@ impl EcsDom {
             return Err(InconsistentLink(last.unwrap_or(parent)).into());
         }
         #[cfg(debug_assertions)]
-        {
+        debug_assert!(bookmark.is_none());
+        if RECOVERY {
+            if self.exposed_child_count(parent) != exposed
+                || self.child_element_count(parent) != elements
+            {
+                return Err(InconsistentLink(parent).into());
+            }
+        } else if self.sibling_index == SiblingIndex::Endpoints {
             debug_assert_eq!(self.exposed_child_count(parent), exposed);
             debug_assert_eq!(self.child_element_count(parent), elements);
         }
         Ok(())
+    }
+
+    // Projection recovery may succeed without inspecting a single light
+    // child. Only a complete check in both directions restores trust.
+    pub(in crate::dom) fn sibling_lists_valid(&self) -> bool {
+        let mut reached = HashSet::new();
+        for (parent, _) in &mut self.world.query::<(Entity, &TreeRelation)>() {
+            let mut unique = true;
+            if self
+                .check_list::<true>(parent, parent, |child| {
+                    unique &= reached.insert(child);
+                })
+                .is_err()
+                || !unique
+            {
+                return false;
+            }
+        }
+        for (node, rel) in &mut self.world.query::<(Entity, &TreeRelation)>() {
+            if rel.parent().is_some() != reached.contains(&node)
+                || (rel.parent().is_none()
+                    && (rel.prev_sibling().is_some() || rel.next_sibling().is_some()))
+            {
+                return false;
+            }
+        }
+        for (host, link) in &mut self
+            .world
+            .query::<(Entity, &crate::components::ShadowHost)>()
+        {
+            if !self.reciprocal_shadow_links(host, link.shadow_root())
+                || self.get_parent(link.shadow_root()) != Some(host)
+                || !reached.contains(&link.shadow_root())
+            {
+                return false;
+            }
+        }
+        self.world
+            .query::<(Entity, &ShadowRoot)>()
+            .iter()
+            .all(|(root, link)| self.reciprocal_shadow_links(link.host, root))
     }
 
     // ---- Tree navigation ----
@@ -140,7 +210,7 @@ impl EcsDom {
     /// roots, as for [`Self::children`]. A missing node has none.
     #[must_use]
     pub fn exposed_child_count(&self, parent: Entity) -> usize {
-        self.read_rel(parent, |rel| rel.exposed_child_count as usize)
+        self.read_rel(parent, crate::components::TreeRelation::exposed_count)
     }
 
     /// DOM §4.2.6, #dom-parentnode-childelementcount. A missing parent has no children.
@@ -174,55 +244,132 @@ impl EcsDom {
     /// Returns the parent of `entity`, or `None` if it has no parent or does not exist.
     #[must_use]
     pub fn get_parent(&self, entity: Entity) -> Option<Entity> {
-        self.read_rel(entity, |rel| rel.parent)
+        self.read_rel(entity, TreeRelation::parent)
     }
 
     /// Returns the first child of `entity`, or `None` if it has no children or does not exist.
     #[must_use]
     pub fn get_first_child(&self, entity: Entity) -> Option<Entity> {
-        self.read_rel(entity, |rel| rel.first_child)
+        self.read_rel(entity, TreeRelation::first_child)
     }
 
     /// Returns the last child of `entity`, or `None` if it has no children or does not exist.
     #[must_use]
     pub fn get_last_child(&self, entity: Entity) -> Option<Entity> {
-        self.read_rel(entity, |rel| rel.last_child)
+        self.read_rel(entity, TreeRelation::last_child)
     }
 
     /// Returns the next sibling of `entity`, or `None` if it is the last sibling or does not exist.
     #[must_use]
+    #[inline]
     pub fn get_next_sibling(&self, entity: Entity) -> Option<Entity> {
-        self.read_rel(entity, |rel| rel.next_sibling)
+        self.read_rel(entity, TreeRelation::next_sibling)
     }
 
     /// Returns the previous sibling of `entity`, or `None` if it is the first sibling or does not exist.
     #[must_use]
+    #[inline]
     pub fn get_prev_sibling(&self, entity: Entity) -> Option<Entity> {
         #[cfg(test)]
         SIBLING_VISITS.with(|n| n.set(n.get() + 1));
-        self.read_rel(entity, |rel| rel.prev_sibling)
+        self.read_rel(entity, TreeRelation::prev_sibling)
     }
 
     /// Returns the **exposed** (light-tree) index of `entity` in its
     /// parent's child list, or `None` if `entity` has no parent OR the
     /// predecessor chain is cyclic. Only the root named by the parent's
-    /// `ShadowHost` is hidden. During attachment the root is appended last,
-    /// so it cannot precede another child before that link is installed.
+    /// `ShadowHost` is hidden. Without reentry, the root stays last
+    /// between its physical attachment and registration on the host.
     #[must_use]
     pub fn index_in_parent(&self, entity: Entity) -> Option<usize> {
-        let parent = self.get_parent(entity)?;
+        self.position::<false>(entity).map(|p| p.index)
+    }
+
+    pub(super) fn measured_position(&self, entity: Entity) -> Option<Position> {
+        self.position::<true>(entity)
+    }
+
+    fn position<const EDIT: bool>(&self, entity: Entity) -> Option<Position> {
+        // Count actual relation reads, including validation, instead of
+        // charging get_prev_sibling again for the same reads.
+        #[cfg(test)]
+        let before = (super::RELATION_READS.get(), SIBLING_VISITS.get());
+        let index = self.exposed_index::<EDIT>(entity);
+        #[cfg(test)]
+        SIBLING_VISITS.set(before.1 + (super::RELATION_READS.get() - before.0));
+        index
+    }
+
+    fn exposed_index<const EDIT: bool>(&self, entity: Entity) -> Option<Position> {
+        let (parent, prev, next) =
+            self.read_rel(entity, |r| (r.parent(), r.prev_sibling(), r.next_sibling()));
+        let parent = parent?;
+        let Some(prev) = prev else {
+            return Some(Position::known(0));
+        };
         let shadow_root = self.get_shadow_root(parent);
-        let mut index = 0usize;
-        let mut current = self.get_prev_sibling(entity);
         let mut remaining = self.world.len();
+        let mut current = Some(prev);
+        if current == shadow_root {
+            remaining = remaining.checked_sub(1)?;
+            current = self.get_prev_sibling(prev);
+            if current.is_none() {
+                return Some(Position::known(0));
+            }
+        }
+        // DOM §1.1: only a light tail can use the exposed count here.
+        if self.positions_trusted()
+            && (next.is_none() || next == shadow_root)
+            && !self.is_shadow_root(entity)
+        {
+            let count = self.exposed_child_count(parent);
+            // Two ends + four gap reads cost six after the count; walk up to six predecessors.
+            if count > 7 && self.verified_tail(parent, entity, prev, next) {
+                return Some(Position::known(count - 1));
+            }
+        }
+        let bookmark = if EDIT && next.is_some() && next != shadow_root {
+            self.bookmark(parent)
+        } else {
+            None
+        };
+        if let Some((node, index)) = bookmark {
+            if node == entity {
+                return Some(Position::known(index));
+            }
+        }
+        let mut index = 0usize;
+        let mut walked = 0;
         while let Some(prev) = current {
+            walked += 1;
             remaining = remaining.checked_sub(1)?;
             if Some(prev) != shadow_root {
                 index += 1;
+                if let Some((node, base)) = bookmark {
+                    if node == prev {
+                        return Some(Position {
+                            index: base + index,
+                            walked,
+                        });
+                    }
+                }
             }
             current = self.get_prev_sibling(prev);
         }
-        Some(index)
+        Some(Position { index, walked })
+    }
+
+    fn verified_tail(
+        &self,
+        parent: Entity,
+        entity: Entity,
+        prev: Entity,
+        next: Option<Entity>,
+    ) -> bool {
+        self.first_exposed_child(parent) != Some(entity)
+            && self.last_exposed_child(parent) == Some(entity)
+            && self.verified_gap(parent, Some(prev), Some(entity))
+            && self.verified_gap(parent, Some(entity), next)
     }
 
     /// Returns `true` if `entity` carries a [`ShadowRoot`] component.
@@ -274,6 +421,7 @@ impl EcsDom {
 
     /// Return the next sibling of `entity` that is an element.
     #[must_use]
+    #[inline]
     pub fn next_element_sibling(&self, entity: Entity) -> Option<Entity> {
         let mut current = self.get_next_sibling(entity);
         while let Some(sib) = current {
@@ -287,6 +435,7 @@ impl EcsDom {
 
     /// Return the previous sibling of `entity` that is an element.
     #[must_use]
+    #[inline]
     pub fn prev_element_sibling(&self, entity: Entity) -> Option<Entity> {
         let mut current = self.get_prev_sibling(entity);
         while let Some(sib) = current {
@@ -329,71 +478,11 @@ impl EcsDom {
         None
     }
 
-    /// Return the first direct child of `parent` whose tag name
-    /// matches `tag` (ASCII case-insensitive).  Non-element children
-    /// are skipped.
+    /// First direct HTML child with this exact local name.
     #[must_use]
     pub fn first_child_with_tag(&self, parent: Entity, tag: &str) -> Option<Entity> {
-        for child in self.children_iter(parent) {
-            if let Ok(tag_comp) = self.world.get::<&TagType>(child) {
-                if tag_comp.0.eq_ignore_ascii_case(tag) {
-                    return Some(child);
-                }
-            }
-        }
-        None
-    }
-
-    /// Check if the entity's tag matches `tag`.
-    ///
-    /// Returns `false` for text nodes and entities without a `TagType` component.
-    #[must_use]
-    pub fn has_tag(&self, entity: Entity, tag: &str) -> bool {
-        self.world.get::<&TagType>(entity).is_ok_and(|t| t.0 == tag)
-    }
-
-    /// Returns the tag name of an entity.
-    ///
-    /// Returns `None` for non-element entities (text / comment /
-    /// document / window — anything without a `TagType` component)
-    /// AND for any `World::get::<&TagType>` failure (entity
-    /// destroyed, hecs borrow conflict).  Callers cannot
-    /// distinguish these from a genuinely tagless entity.
-    ///
-    /// Allocates a fresh `String` for the present-value arm;
-    /// prefer [`Self::with_tag_name`] for borrow-only consumers
-    /// (equality comparisons, case-insensitive matching,
-    /// intern-on-Some) — that path keeps the value as
-    /// `Option<&str>` and skips the per-call `String` allocation.
-    #[must_use]
-    pub fn get_tag_name(&self, entity: Entity) -> Option<String> {
-        self.with_tag_name(entity, |t| t.map(String::from))
-    }
-
-    /// Borrow the tag name of `entity` and project through `f`.
-    ///
-    /// `f` is called with `Some(tag)` for elements carrying a
-    /// `TagType` component, and `None` for every other case —
-    /// non-element nodes (text / comment / document / window) AND
-    /// any `World::get::<&TagType>` failure (entity destroyed,
-    /// borrow conflict).  Callers cannot distinguish these cases
-    /// from `None`.  Zero-allocation sibling of
-    /// [`Self::get_tag_name`].
-    ///
-    /// The closure parameter is `for<'b> FnOnce(Option<&'b str>) -> R`
-    /// so the borrowed `&str` cannot escape `f`'s scope: `hecs::World`
-    /// supports interior-mutable borrows via `&World`, so leaking the
-    /// `&str` past the internal `Ref<'_, TagType>` guard could allow a
-    /// later `&mut TagType` borrow to alias it.
-    pub fn with_tag_name<R>(
-        &self,
-        entity: Entity,
-        f: impl for<'b> FnOnce(Option<&'b str>) -> R,
-    ) -> R {
-        match self.world.get::<&TagType>(entity) {
-            Ok(tag) => f(Some(&tag.0)),
-            Err(_) => f(None),
-        }
+        self.children_iter(parent)
+            .find(|&child| self.matches_element_name(child, crate::ElementNameQuery::Html(tag)))
     }
 
     /// Collect every direct tree child in order (WHATWG DOM §1.1 Trees).
@@ -403,7 +492,7 @@ impl EcsDom {
     #[must_use]
     pub fn children(&self, parent: Entity) -> Vec<Entity> {
         let mut result = Vec::new();
-        let mut current = self.read_rel(parent, |rel| rel.first_child);
+        let mut current = self.read_rel(parent, TreeRelation::first_child);
         // Termination: `mark` moves to the current child at each power of two
         // steps, so once a gap is longer than a malformed sibling cycle the walk
         // comes back to `mark`. A well-formed list needs no set.
@@ -422,7 +511,7 @@ impl EcsDom {
             if self.world.get::<&ShadowRoot>(entity).is_err() {
                 result.push(entity);
             }
-            current = self.read_rel(entity, |rel| rel.next_sibling);
+            current = self.read_rel(entity, TreeRelation::next_sibling);
         }
         result
     }
@@ -432,7 +521,7 @@ impl EcsDom {
     /// elidex limits the walk to `world.len()` physical links.
     #[must_use]
     pub fn children_iter(&self, parent: Entity) -> ChildrenIter<'_> {
-        let next = self.read_rel(parent, |rel| rel.first_child);
+        let next = self.read_rel(parent, TreeRelation::first_child);
         ChildrenIter {
             dom: self,
             next,
@@ -445,7 +534,7 @@ impl EcsDom {
     /// chains elidex limits the walk to `world.len()` physical links.
     #[must_use]
     pub fn children_iter_rev(&self, parent: Entity) -> ChildrenIterRev<'_> {
-        let next = self.read_rel(parent, |rel| rel.last_child);
+        let next = self.read_rel(parent, TreeRelation::last_child);
         ChildrenIterRev {
             dom: self,
             next,
@@ -466,7 +555,9 @@ impl EcsDom {
         self.world
             .query::<(Entity, &TagType)>()
             .iter()
-            .filter(|(_, t)| t.0 == tag)
+            .filter(|(entity, _)| {
+                self.matches_element_name(*entity, crate::ElementNameQuery::Local(tag))
+            })
             .map(|(entity, _)| entity)
             .collect()
     }

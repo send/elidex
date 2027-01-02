@@ -21,6 +21,7 @@ pub use consumer::{
     CustomElementReactionConsumer,
 };
 pub use created_element::{derive_created_element_components, CreatedElementComponents};
+pub use elidex_ecs::is_valid_custom_element_name;
 pub use entity_spawn::spawn_custom_element_entity;
 pub use reaction::{
     discard_reactions, enqueue_reaction, take_next_reaction, CustomElementReaction, ElementQueues,
@@ -34,7 +35,7 @@ pub use upgrade::{
     begin_upgrade, finalize_failure, finalize_success, prepare_upgrade,
     sync_autonomous_definition_matches, UpgradeResolution,
 };
-pub use validation::is_valid_custom_element_name;
+pub use validation::is_accepted_custom_element_name;
 
 #[cfg(test)]
 mod tests;

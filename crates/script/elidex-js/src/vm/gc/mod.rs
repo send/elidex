@@ -1,7 +1,7 @@
 //! Tracing mark-and-sweep garbage collector for the elidex-js VM.
 //!
-//! Collects unreachable [`Object`](super::value::Object)s and [`Upvalue`]s.  Strings, symbols,
-//! shapes, and compiled functions are permanent and not collected.
+//! Collects unreachable [`Object`](super::value::Object)s, [`Upvalue`]s and module records.
+//! Strings, symbols, shapes, and compiled functions are permanent and not collected.
 //!
 //! ## Design
 //!
@@ -22,6 +22,7 @@
 //! - [`mod@roots`] — root-set walker (`GcRoots` snapshot + `mark_roots`).
 //! - `keepalive` — the keepalive-predicate seam: marks each non-Node
 //!   `EventTarget` whose spec keepalive rule holds (engine-only).
+//! - `modules` — which module records are kept (`ModuleMarker`).
 //! - [`mod@trace`] — work-list closure walker (`trace_work_list`).
 //! - [`mod@sweep`] — post-mark slot reclamation + IC invalidation.
 //! - `prune` — post-sweep side-store prune (phase 4, `VmInner::prune_side_stores`;
@@ -44,6 +45,7 @@ mod collect;
 mod cssom;
 #[cfg(feature = "engine")]
 mod keepalive;
+mod modules;
 #[cfg(feature = "engine")]
 mod prune;
 mod roots;
@@ -59,6 +61,7 @@ mod tests_root_coverage;
 use super::coroutine_types::{FrameCompletion, ReactionOwner, ReactionTarget};
 use super::frame::{CallFrame, FrameKind, HandlerEntry, ThisEnvEdge, Upvalue, UpvalueState};
 use super::value::{CallMode, FuncId, JsValue, ObjectId, UpvalueId};
+use modules::ModuleMarker;
 
 // ---------------------------------------------------------------------------
 // Bit-vector helpers
@@ -176,11 +179,12 @@ pub(super) fn mark_upvalue(
 /// are matched without a wildcard, and every untraced field has its type
 /// pinned (`let _: &T = field;`), so adding, removing or retyping a field
 /// fails to compile here until it is classified.
-pub(super) fn mark_frame(
+fn mark_frame(
     frame: &CallFrame,
     upvalues: &[Upvalue],
     uv_marks: &mut [u64],
     obj_marks: &mut [u64],
+    modules: &mut ModuleMarker<'_>,
     work: &mut Vec<u32>,
 ) {
     let CallFrame {
@@ -196,6 +200,7 @@ pub(super) fn mark_frame(
         exception_handlers,
         kind,
         func_id,
+        module,
         ip,
         base,
         tdz_bits,
@@ -214,6 +219,9 @@ pub(super) fn mark_frame(
     let _: &FrameKind = kind;
     match kind {
         FrameKind::Eval | FrameKind::Function => {}
+    }
+    if let Some(module) = module {
+        modules.mark(*module);
     }
     for entry in exception_handlers {
         match entry {

@@ -140,6 +140,7 @@ HTMLTextAreaElement.prototype: name placeholder wrap dirName autocomplete disabl
 HTMLTimeElement.prototype: dateTime
 HTMLTitleElement.prototype: text
 HTMLUListElement.prototype:
+HTMLUnknownElement.prototype:
 HashChangeEvent.prototype: oldURL newURL constructor
 HashChangeEvent: name prototype
 Headers.prototype: append set delete get has getSetCookie forEach keys values entries constructor @@iterator

@@ -19,16 +19,22 @@ mod attribute;
 mod attribute_reconcile;
 mod children_version;
 mod classify;
+mod dispatcher_slot;
 mod dispatcher_take;
-mod document_loading;
+pub(crate) mod document_loading;
 mod document_unloading;
 pub(crate) mod equality;
 mod error_document;
 mod geometry;
 mod global_root;
+mod id_index;
 mod iframe_connection;
+mod inline_pieces;
+pub use inline_pieces::{ColumnBoxOwners, InlineBoxPieces, InlinePieces};
 mod layout_output;
 mod mutation_event;
+#[cfg(any(test, feature = "fixtures"))]
+mod mutation_recorder;
 mod node_document;
 mod selector_state;
 pub mod shadow;
@@ -39,11 +45,12 @@ pub use tree::StructuralStop;
 mod template_owner;
 mod text_data;
 mod tree;
+pub(crate) use tree::{ShadowHost, TreeRelation};
 mod tree_clone;
 mod world_binding;
 
 pub use attribute::AttributeWrite;
-pub use classify::ElementNameQuery;
+pub use classify::{ElementNameCounts, ElementNameQuery, ExpandedNameRef, NameUnits, NamespaceRef};
 pub use dispatcher_take::DispatcherTake;
 pub use geometry::{FragmentView, ScreenGeometry};
 pub use global_root::TRANSIENT_ACTIVATION_DURATION;
@@ -51,14 +58,18 @@ pub use layout_output::{layout_output_types, LayoutOutput, Placement, SweepCount
 pub use mutation_event::{
     AdoptedContents, CloneScope, CreationCause, MutationDispatcher, MutationEvent,
 };
+#[cfg(any(test, feature = "fixtures"))]
+pub use mutation_recorder::RecordedMutation;
 pub use node_document::NewNodeOwner;
 pub use style_output::{SinceLayout, StyleOutput};
-pub use tree::{FragmentInsertion, TemplateContentsWalk};
+pub use tree::{FragmentInsertion, LightTreeStep, TemplateContentsWalk};
 pub use world_binding::WorldBinding;
+
+use dispatcher_slot::DispatcherSlot;
 
 use crate::components::{
     AssociatedDocument, Attributes, CommentData, DocTypeData, DocumentBaseUrl, Namespace, NodeKind,
-    ShadowRoot, TagType, TextContent, TreeRelation,
+    ShadowRoot, TagType, TextContent,
 };
 use hecs::{Entity, World};
 #[cfg(test)]
@@ -72,21 +83,6 @@ pub const MAX_ANCESTOR_DEPTH: usize = 10_000;
 /// Marks the Document that is rendered. [`EcsDom::create_document_root`] is its only
 /// writer, so at most one entity has it. A clone does not copy it.
 struct DocumentRoot;
-
-/// The mutation-dispatcher slot. `Taken` is a dispatcher held by an open
-/// [`DispatcherTake`] window (despawn / throwaway parse), which puts it back.
-/// `Absent` is "never installed", "cleared at
-/// unbind", or the slot during a dispatch (`dispatch_depth > 0` says which).
-enum DispatcherSlot {
-    Absent,
-    Installed(Box<dyn MutationDispatcher + Send + Sync>),
-    /// A take window is open. `pending`: the roots of the `FragmentParse` creation
-    /// events fired inside it, in fire order. The close of the guard that took the
-    /// dispatcher dispatches them (T3-pre memo §4.4).
-    Taken {
-        pending: Vec<Entity>,
-    },
-}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ProjectionChange {
@@ -111,6 +107,11 @@ struct TreeVersions {
 /// describing its type, attributes, tree relationships, and content.
 ///
 /// See the module-level documentation for tree invariant guarantees.
+///
+/// Element tags are private to the storage layer.
+/// ```compile_fail
+/// use elidex_ecs::TagType;
+/// ```
 pub struct EcsDom {
     #[cfg(any(test, feature = "fixtures"))]
     after_physical_unlink: Option<UnlinkObservation>,
@@ -119,10 +120,14 @@ pub struct EcsDom {
     /// The entity that carries this World's identity (see `world_binding`).
     world_identity: Entity,
     link_revision: u64,
+    last_slot_snapshot: u64,
     /// DOM §4.2.2.5: one ordered set of signal slots for the agent.
     signal_slots: indexmap::IndexSet<Entity>,
     #[cfg(any(test, feature = "fixtures"))]
     slot_change_trace: Option<Vec<Entity>>,
+    /// The list of [`Self::record_mutations`]; `None` until it is called.
+    #[cfg(any(test, feature = "fixtures"))]
+    mutation_recorder: Option<Vec<RecordedMutation>>,
     /// Optional mutation event dispatcher.  Fires synchronously from
     /// `append_child` / `insert_before` / `remove_child` /
     /// `replace_child` / `destroy_entity` / `set_text_data` /
@@ -134,7 +139,7 @@ pub struct EcsDom {
     dispatcher: DispatcherSlot,
     /// Re-entry detection counter — incremented at the start of every
     /// [`Self::dispatch_event`] invocation, decremented in
-    /// [`RestoreDispatcher::drop`].  Used by [`Self::dispatch_event`]
+    /// `dispatcher_slot::RestoreDispatcher::drop`.  Used by [`Self::dispatch_event`]
     /// to fire a `debug_assert!` when a mutation primitive is called
     /// recursively from within a consumer's `dispatch` body (violates
     /// the re-entry contract on [`MutationDispatcher::dispatch`]).
@@ -151,7 +156,10 @@ pub struct EcsDom {
     last_sweep: SweepCounts,
     versions: TreeVersions,
     last_dispatch_edit: u64,
+    built_id_roots: std::sync::atomic::AtomicUsize,
     projection_recovery_pending: bool,
+    /// A broken physical chain can invalidate even a healthy tail's index.
+    sibling_index: tree::SiblingIndex,
     /// When set, [`rev_version`](Self::rev_version) marks its target with
     /// `DeferredTeardownVersion` instead of walking the ancestors. Scoped on by
     /// `TeardownWindow` so the per-node version bump (O(depth)) does not turn a
@@ -185,47 +193,6 @@ pub type DespawnCapture = Box<dyn FnOnce(&EcsDom)>;
 #[cfg(any(test, feature = "fixtures"))]
 type UnlinkObservation = Box<dyn FnOnce(&EcsDom, Entity) + Send + Sync>;
 
-/// Panic-safe Drop guard for [`EcsDom::dispatch_event`]: restores the
-/// taken-out dispatcher back into `dom.dispatcher` AND decrements the
-/// re-entry depth counter on scope exit, even if the dispatch callback
-/// panics.
-///
-/// The guard owns the `&mut EcsDom` borrow (no raw pointers).  The call
-/// site borrows the guard's two fields separately: the callback is lent
-/// the whole `&mut EcsDom` through `dom` while the taken-out dispatcher
-/// stays in `pending`, and `Drop` writes back through the same borrow
-/// afterwards.  Unwinding drops the guard, so the slot and the counter
-/// are restored on the panic path as well.  The callback can reach
-/// `dispatcher` / `dispatch_depth` itself.  `Drop` always restores the
-/// slot and the counter first, then reports: a dispatcher *installed* from
-/// inside a dispatch (the slot is `Installed` at drop) is displaced by the
-/// restore and trips the debug assertion, after the state is already
-/// consistent.  A dispatcher *cleared* or taken from inside a dispatch
-/// cannot be told apart (the slot is `Absent` either way), so the restore
-/// silently puts the old one back.
-struct RestoreDispatcher<'a> {
-    dom: &'a mut EcsDom,
-    pending: Option<Box<dyn MutationDispatcher + Send + Sync>>,
-}
-
-impl Drop for RestoreDispatcher<'_> {
-    fn drop(&mut self) {
-        let displaced = std::mem::replace(
-            &mut self.dom.dispatcher,
-            match self.pending.take() {
-                Some(d) => DispatcherSlot::Installed(d),
-                None => DispatcherSlot::Absent,
-            },
-        );
-        self.dom.dispatch_depth = self.dom.dispatch_depth.saturating_sub(1);
-        debug_assert!(
-            !matches!(displaced, DispatcherSlot::Installed(_)) || std::thread::panicking(),
-            "a dispatcher was installed inside MutationDispatcher::dispatch; \
-             the take-and-restore overwrote it"
-        );
-    }
-}
-
 impl EcsDom {
     /// Create a new, empty DOM.
     pub fn new() -> Self {
@@ -237,9 +204,12 @@ impl EcsDom {
             world,
             world_identity,
             link_revision: 0,
+            last_slot_snapshot: 0,
             signal_slots: indexmap::IndexSet::new(),
             #[cfg(any(test, feature = "fixtures"))]
             slot_change_trace: None,
+            #[cfg(any(test, feature = "fixtures"))]
+            mutation_recorder: None,
             dispatcher: DispatcherSlot::Absent,
             prepare_despawn: None,
             dispatch_depth: 0,
@@ -249,7 +219,9 @@ impl EcsDom {
             last_sweep: SweepCounts::default(),
             versions: TreeVersions::default(),
             last_dispatch_edit: 0,
+            built_id_roots: std::sync::atomic::AtomicUsize::new(0),
             projection_recovery_pending: false,
+            sibling_index: tree::SiblingIndex::Endpoints,
             version_propagation_suppressed: false,
             focus_clear_suppressed: false,
             #[cfg(any(test, feature = "fixtures"))]
@@ -272,85 +244,6 @@ impl EcsDom {
     /// (layout populates box fragments here).
     pub fn fragment_tree_mut(&mut self) -> &mut crate::FragmentTree {
         &mut self.fragment_tree
-    }
-
-    // ---- Mutation event dispatcher ----
-
-    /// Install the (single) mutation event dispatcher.  Returns the
-    /// previously-installed dispatcher (if any) for replace-then-
-    /// retrieve patterns.  Installing inside an open [`DispatcherTake`]
-    /// window asserts in debug builds: the window's restore would displace
-    /// the new dispatcher.
-    /// Production caller: `Vm::bind` installs a `ConsumerDispatcher`
-    /// composing the mutation consumers.
-    pub fn set_mutation_dispatcher(
-        &mut self,
-        dispatcher: Box<dyn MutationDispatcher + Send + Sync>,
-    ) -> Option<Box<dyn MutationDispatcher + Send + Sync>> {
-        debug_assert!(
-            !matches!(self.dispatcher, DispatcherSlot::Taken { .. }),
-            "set_mutation_dispatcher inside an open DispatcherTake window: \
-             the window's restore would displace the new dispatcher"
-        );
-        match std::mem::replace(&mut self.dispatcher, DispatcherSlot::Installed(dispatcher)) {
-            DispatcherSlot::Installed(previous) => Some(previous),
-            DispatcherSlot::Absent | DispatcherSlot::Taken { .. } => None,
-        }
-    }
-
-    /// Drop the installed dispatcher, if any.  Unbind is legitimate at any
-    /// time, so this also empties a `Taken` slot and discards its queued creation
-    /// events; the open [`DispatcherTake`] window still puts its dispatcher back
-    /// when it ends.
-    pub fn clear_mutation_dispatcher(&mut self) {
-        self.dispatcher = DispatcherSlot::Absent;
-    }
-
-    /// Dispatch one [`MutationEvent`] to the installed dispatcher (if
-    /// any), using a take-and-restore borrow pattern so the dispatch
-    /// callback can receive `&mut EcsDom`.  Panic-safe via the inline
-    /// [`RestoreDispatcher`] `Drop` guard — both the dispatcher slot
-    /// AND the re-entry depth counter are restored even if the
-    /// callback unwinds.
-    ///
-    /// **Re-entry contract**: the dispatcher's `dispatch` impl MUST NOT
-    /// invoke mutation primitives on the same `EcsDom`.  A
-    /// `debug_assert!` on the `dispatch_depth` counter fires in debug
-    /// builds when this is violated; release builds silently no-op
-    /// (nested dispatch sees an empty dispatcher slot and skips).
-    fn dispatch_event(&mut self, event: &MutationEvent<'_>) {
-        if self.versions.tracks_children {
-            self.record_text_change(event);
-        }
-        debug_assert_eq!(
-            self.dispatch_depth, 0,
-            "EcsDom mutation primitive called from inside \
-             MutationDispatcher::dispatch — violates re-entry contract \
-             (see `MutationDispatcher::dispatch` docstring).  Queue the \
-             work via per-consumer deferred state instead."
-        );
-        let dispatcher = match std::mem::replace(&mut self.dispatcher, DispatcherSlot::Absent) {
-            DispatcherSlot::Installed(d) => d,
-            // Absent / Taken: no dispatcher; the slot is left as it is.
-            other => {
-                self.dispatcher = other;
-                return;
-            }
-        };
-        self.dispatch_depth = self.dispatch_depth.saturating_add(1);
-        let mut guard = RestoreDispatcher {
-            dom: self,
-            pending: Some(dispatcher),
-        };
-        // Disjoint borrows of the guard's two fields: the callback gets the
-        // dom, the guard keeps the dispatcher to restore.
-        if let Some(d) = guard.pending.as_mut() {
-            let before = guard.dom.versions.descendants;
-            d.dispatch(event, guard.dom);
-            if before != guard.dom.versions.descendants {
-                guard.dom.last_dispatch_edit = guard.dom.versions.descendants;
-            }
-        }
     }
 
     /// Fire [`MutationEvent::SplitText`] from a caller in another crate.
@@ -466,6 +359,22 @@ impl EcsDom {
         &mut self.world
     }
 
+    /// Construct a malformed entity without a node kind for validation tests.
+    #[cfg(any(test, feature = "fixtures"))]
+    pub fn create_kindless_tag_fixture(&mut self) -> Entity {
+        self.world.spawn((TagType("div".into()),))
+    }
+
+    /// Construct a malformed element without a tree relation for Range tests.
+    #[cfg(any(test, feature = "fixtures"))]
+    pub fn create_unlinked_element_fixture(&mut self) -> Entity {
+        self.world.spawn((
+            NodeKind::Element,
+            TagType("p".into()),
+            Attributes::default(),
+        ))
+    }
+
     /// Create an ownerless element node with the given tag and attributes.
     ///
     /// Test fixture: an ownerless node, which production code cannot create
@@ -547,7 +456,7 @@ impl EcsDom {
         entity
     }
 
-    /// Spawn a bare `Document` node ([`NodeKind::Document`]) **without**
+    /// Spawn a detached HTML `Document` node ([`NodeKind::Document`]) **without**
     /// making it the document root.
     ///
     /// For transient / throwaway documents that must not clobber the
@@ -562,12 +471,26 @@ impl EcsDom {
     /// *document base URL* steps 1–3 → *fallback base URL* steps 1–2 (its URL
     /// is DOM §4.5's default "about:blank", its about base URL is null).
     pub fn create_document_node(&mut self) -> Entity {
-        self.spawn_with_link_revision((
-            TreeRelation::default(),
+        self.create_document_with_type(crate::DocumentKind::Html, "text/html")
+    }
+
+    /// Create a detached Document with both DOM §4.5 facts supplied by its creator.
+    pub fn create_document_with_type(
+        &mut self,
+        kind: crate::DocumentKind,
+        content_type: &str,
+    ) -> Entity {
+        self.spawn_with_link_revision(
             NodeKind::Document,
-            DocumentVisibility::default(),
-            DocumentBaseUrl(crate::about_blank_url()),
-        ))
+            (
+                kind,
+                crate::DocumentContentType(content_type.into()),
+                TreeRelation::default(),
+                NodeKind::Document,
+                DocumentVisibility::default(),
+                DocumentBaseUrl(crate::about_blank_url()),
+            ),
+        )
     }
 
     /// Read the Document's delivered visibility (HTML §6.2).
@@ -758,21 +681,25 @@ impl EcsDom {
         self.screen_geometry().map(|_| self.layout_pass)
     }
 
-    fn advance_descendants_version(&mut self, entity: Entity, change: ProjectionChange) {
+    fn advance_descendants_version(
+        &mut self,
+        entity: Entity,
+        change: ProjectionChange,
+    ) -> Option<Entity> {
         if change == ProjectionChange::VerifiedPseudoEdit {
             self.versions.generated = self.versions.generated.wrapping_add(1);
         } else {
             self.versions.authored = self.versions.authored.saturating_add(1);
         }
         if self.projection_recovery_pending && change != ProjectionChange::Unchanged {
-            self.invalidate_world_projections();
-            return;
+            self.invalidate_recovery_reads();
+            return None;
         }
         // Suppressed during a complete-subtree teardown (`despawn_subtree`),
         // where most targets will disappear before their ancestors need a bump.
         if self.version_propagation_suppressed {
             self.defer_teardown_version(entity);
-            return;
+            return None;
         }
         self.versions.descendants = self.versions.descendants.wrapping_add(1);
         let new_version = self.versions.descendants;
@@ -781,26 +708,39 @@ impl EcsDom {
         // When the parent chain ends at a ShadowRoot (no parent), jump to the
         // shadow host and continue propagating, so that LiveCollections rooted
         // at the host see the version change.
+        let mut boundary = None;
+        let indexing = *self.built_id_roots.get_mut() != 0;
         let mut current = Some(entity);
         while let Some(e) = current {
+            #[cfg(test)]
+            id_index::VERSION_VISITS.with(|n| n.set(n.get() + 1));
             let Ok(rel) = self.world.get::<&TreeRelation>(e) else {
                 break;
             };
             if rel.inclusive_descendants_version == new_version {
                 break;
             }
-            let parent = rel.parent;
+            let parent = rel.parent();
             drop(rel);
-            if change == ProjectionChange::Invalidate {
-                if let Some(root) = self.get_shadow_root(e) {
+            // A physical shadow root bounds ID lookup even if attachment
+            // unwound before the host registered its projection.
+            if indexing && boundary.is_none() && self.is_shadow_root(e) {
+                boundary = Some(e);
+            }
+            if let Some(root) = self.get_shadow_root(e) {
+                if change == ProjectionChange::Invalidate {
                     self.mark_projection_dirty(root);
+                } else {
+                    self.restamp_slot_projection(
+                        e,
+                        root,
+                        new_version,
+                        change == ProjectionChange::VerifiedPseudoEdit,
+                    );
                 }
-            } else {
-                self.restamp_slot_projection(
-                    e,
-                    new_version,
-                    change == ProjectionChange::VerifiedPseudoEdit,
-                );
+            }
+            if parent.is_none() {
+                boundary.get_or_insert(e);
             }
             self.set_descendant_version(e, new_version);
             current = if parent.is_some() {
@@ -810,6 +750,7 @@ impl EcsDom {
                 self.world.get::<&ShadowRoot>(e).ok().map(|sr| sr.host)
             };
         }
+        boundary
     }
 
     /// Returns the `inclusive_descendants_version` for an entity.
@@ -914,7 +855,7 @@ impl Iterator for ChildrenIter<'_> {
                 return None;
             }
             self.remaining -= 1;
-            self.next = self.dom.read_rel(entity, |rel| rel.next_sibling);
+            self.next = self.dom.read_rel(entity, TreeRelation::next_sibling);
             // M1: Skip ShadowRoot entities -- not exposed as children.
             if self.dom.world.get::<&ShadowRoot>(entity).is_err() {
                 return Some(entity);
@@ -948,7 +889,7 @@ impl Iterator for ChildrenIterRev<'_> {
                 return None;
             }
             self.remaining -= 1;
-            self.next = self.dom.read_rel(entity, |rel| rel.prev_sibling);
+            self.next = self.dom.read_rel(entity, TreeRelation::prev_sibling);
             if self.dom.world.get::<&ShadowRoot>(entity).is_err() {
                 return Some(entity);
             }

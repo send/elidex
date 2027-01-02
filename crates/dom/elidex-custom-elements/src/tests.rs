@@ -94,12 +94,23 @@ fn collect_upgrade_candidates_is_document_scoped_and_tree_ordered() {
     assert!(dom.append_child(wrapper, null_reg));
     assert!(dom.append_child(wrapper, is_span));
     assert!(dom.append_child(wrapper, builtin));
+    let foreign = dom.create_element_ns(
+        "my-el",
+        elidex_ecs::Namespace::Svg,
+        elidex_ecs::Attributes::default(),
+        elidex_ecs::NewNodeOwner::ownerless_fixture(),
+    );
+    let upper = dom.create_element_ownerless_fixture("MY-EL", elidex_ecs::Attributes::default());
+    assert!(dom.append_child(wrapper, foreign));
+    assert!(dom.append_child(wrapper, upper));
 
     {
         let world = dom.world_mut();
         let mut insert =
             |entity, state: CustomElementState| world.insert_one(entity, state).unwrap();
         insert(e_first, CustomElementState::undefined("my-el"));
+        insert(foreign, CustomElementState::undefined("my-el"));
+        insert(upper, CustomElementState::undefined("my-el"));
         insert(other, CustomElementState::undefined("other-el"));
         insert(e_second, CustomElementState::undefined("my-el"));
         insert(upgraded, CustomElementState::custom("my-el"));
@@ -269,7 +280,7 @@ fn spawn_custom_element_entity_attaches_all_components() {
     // re-exported).
     assert_eq!(dom.node_kind(e), Some(elidex_ecs::NodeKind::Element));
     let world = dom.world();
-    assert_eq!(world.get::<&elidex_ecs::TagType>(e).unwrap().0, "my-el");
+    assert!(dom.matches_element_name(e, elidex_ecs::ElementNameQuery::Html("my-el")));
     assert!(world.get::<&elidex_ecs::Attributes>(e).is_ok());
 
     // CE shape.
