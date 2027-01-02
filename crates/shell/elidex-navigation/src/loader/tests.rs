@@ -460,3 +460,20 @@ fn a_link_in_an_svg_names_no_manifest() {
     let found = extract_manifest_url(&parsed.dom, parsed.document, &environment);
     assert_eq!(found, environment.base().join("/b").ok());
 }
+
+#[test]
+fn local_request_limit_precedes_document_resource_decode() {
+    let process = elidex_net::broker::spawn_network_process(elidex_net::NetClient::new());
+    let (_root, main) = process.create_root();
+    let request = || elidex_net::make_get_request("data:text/plain,ok".parse().unwrap());
+    let full = main.test_hold_tree_metadata();
+    let calls = elidex_net::data_url::test_decode_calls;
+    let before = calls();
+    assert!(fetch_url(request(), &main).is_err());
+    assert_eq!(calls(), before);
+    drop(full);
+    assert_eq!(&fetch_url(request(), &main).unwrap().0.body[..], b"ok");
+    assert_eq!(calls(), before + 1);
+    assert_eq!(main.test_request_usage(), (0, 0, 0));
+    process.shutdown();
+}

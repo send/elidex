@@ -525,3 +525,69 @@ fn retirement_after_the_ordered_head_is_destroyed_discards_the_buffered_answer()
         check_waiting(vm, 0);
     });
 }
+
+#[test]
+fn local_request_limit_delivers_script_errors_and_releases_results() {
+    let broker = elidex_net::broker::spawn_network_process(elidex_net::NetClient::default());
+    let (_root, main) = broker.create_root();
+    let handle = Rc::new(main);
+    with_page(|vm| {
+        vm.install_network_handle(handle.clone());
+        let source = TWO.replace("https://example.test/", "data:text/javascript,//");
+        let full = handle.test_hold_tree_metadata();
+        let calls = elidex_net::data_url::test_decode_calls;
+        let before = calls();
+        vm.eval(&source).unwrap();
+        check_waiting(vm, 2);
+        assert_eq!(calls(), before);
+        drop(full);
+        vm.tick_network();
+        check_waiting(vm, 0);
+        assert_eq!(eval_str_on(vm, "log"), "a!b!");
+        vm.eval(&source).unwrap();
+        check_waiting(vm, 2);
+        assert_eq!(handle.test_request_usage(), (0, 0, 0));
+        assert_eq!(calls(), before + 2);
+        vm.tick_network();
+        check_waiting(vm, 0);
+        assert_eq!(eval_str_on(vm, "log"), "AB");
+    });
+    broker.shutdown();
+}
+
+#[test]
+fn local_request_limit_document_end_discards_unread_data() {
+    with_page(|vm| {
+        let handle = mock();
+        vm.install_network_handle(handle.clone());
+        vm.eval(&TWO.replace("https://example.test/", "data:text/javascript,//"))
+            .unwrap();
+        check_waiting(vm, 2);
+        assert!(handle.test_has_fetch_rows());
+        vm.release_document_state();
+        assert!(!handle.test_has_fetch_rows());
+        check_waiting(vm, 0);
+        vm.tick_network();
+        assert_eq!(eval_str_on(vm, "log"), "");
+    });
+}
+
+#[test]
+fn local_request_limit_document_end_discards_ordered_result() {
+    with_page(|vm| {
+        let (_handle, _first) = answer_second_first(vm);
+        {
+            let dom = vm.inner.host_data.as_deref_mut().unwrap().dom();
+            assert_eq!(
+                dom.world()
+                    .query::<&elidex_script_element::ReadyScript>()
+                    .iter()
+                    .count(),
+                1
+            );
+        }
+        vm.release_document_state();
+        check_waiting(vm, 0);
+        assert_eq!(eval_str_on(vm, "log"), "");
+    });
+}
