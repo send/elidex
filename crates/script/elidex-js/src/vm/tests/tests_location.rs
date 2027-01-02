@@ -9,7 +9,9 @@
 
 use elidex_script_session::{NavigationRequest, NavigationType};
 
-use super::super::test_helpers::{bind_vm, with_bound_vm};
+use super::super::test_helpers::{
+    bind_vm, take_navigation, take_requests, with_bound_vm, with_loaded_document_at,
+};
 use super::super::value::JsValue;
 use super::super::Vm;
 
@@ -28,13 +30,9 @@ fn set_base(vm: &mut Vm, url: &str) {
         .set_current_url(Some(url::Url::parse(url).unwrap()));
 }
 
-/// Drain the navigation request the last setter enqueued.
+/// Take the navigation request of the last setter.
 fn take_nav(vm: &mut Vm) -> NavigationRequest {
-    vm.inner
-        .navigation
-        .pending_navigation
-        .take()
-        .expect("a navigation request was enqueued")
+    take_navigation(vm).expect("a navigation was requested")
 }
 
 #[test]
@@ -51,33 +49,31 @@ fn location_href_defaults_to_about_blank() {
 
 #[test]
 fn location_href_setter_enqueues_and_leaves_url_unchanged() {
-    let mut vm = Vm::new();
-    set_base(&mut vm, "https://example.com/");
-    // The setter enqueues but does NOT commit — a same-script read returns the
-    // OLD URL (spec-correct async navigation, matching browsers).
-    vm.eval("location.href = 'https://other.com/a?x=1#y';")
-        .unwrap();
-    assert_eq!(
-        eval_string(&mut vm, "location.href;"),
-        "https://example.com/"
-    );
-    let nav = take_nav(&mut vm);
-    assert_eq!(nav.url, "https://other.com/a?x=1#y");
-    assert_eq!(nav.nav_type, NavigationType::Push);
+    with_loaded_document_at("https://example.com/", |vm| {
+        // The setter enqueues but does NOT commit — a same-script read returns the
+        // OLD URL (spec-correct async navigation, matching browsers).
+        vm.eval("location.href = 'https://other.com/a?x=1#y';")
+            .unwrap();
+        assert_eq!(eval_string(vm, "location.href;"), "https://example.com/");
+        let nav = take_nav(vm);
+        assert_eq!(nav.url, "https://other.com/a?x=1#y");
+        assert_eq!(nav.nav_type, NavigationType::Push);
+    });
 }
 
 /// The request keeps the URL that the document has when the script asks (HTML §7.4.2.2
 /// *navigate* step 14).
 #[test]
 fn a_request_keeps_the_url_of_the_document() {
-    let mut vm = Vm::new();
-    for request in ["location.assign('/b')", "open('/b', '_self')"] {
-        set_base(&mut vm, "https://example.com/a#x");
-        vm.eval(&format!("{request}; history.replaceState(1, '', '/b')"))
-            .unwrap();
-        let nav = take_nav(&mut vm);
-        assert_eq!(nav.document_url.as_str(), "https://example.com/a#x");
-    }
+    with_loaded_document_at("about:blank", |vm| {
+        for request in ["location.assign('/b')", "open('/b', '_self')"] {
+            set_base(vm, "https://example.com/a#x");
+            vm.eval(&format!("{request}; history.replaceState(1, '', '/b')"))
+                .unwrap();
+            let nav = take_nav(vm);
+            assert_eq!(nav.document_url.as_str(), "https://example.com/a#x");
+        }
+    });
 }
 
 #[test]
@@ -150,38 +146,40 @@ fn location_to_string_matches_href() {
 
 #[test]
 fn location_assign_enqueues_navigation() {
-    let mut vm = Vm::new();
-    vm.eval("location.assign('https://a/')").unwrap();
-    let nav = take_nav(&mut vm);
-    assert_eq!(nav.url, "https://a/");
-    assert_eq!(nav.nav_type, NavigationType::Push);
+    with_loaded_document_at("about:blank", |vm| {
+        vm.eval("location.assign('https://a/')").unwrap();
+        let nav = take_nav(vm);
+        assert_eq!(nav.url, "https://a/");
+        assert_eq!(nav.nav_type, NavigationType::Push);
+    });
 }
 
 #[test]
 fn location_replace_enqueues_replace_navigation() {
-    let mut vm = Vm::new();
-    vm.eval("location.replace('https://a/')").unwrap();
-    let nav = take_nav(&mut vm);
-    assert_eq!(nav.url, "https://a/");
-    assert_eq!(nav.nav_type, NavigationType::Replace);
-    // Enqueue-only: `current_url` unchanged.
-    assert_eq!(eval_string(&mut vm, "location.href;"), "about:blank");
+    with_loaded_document_at("about:blank", |vm| {
+        vm.eval("location.replace('https://a/')").unwrap();
+        let nav = take_nav(vm);
+        assert_eq!(nav.url, "https://a/");
+        assert_eq!(nav.nav_type, NavigationType::Replace);
+        // Enqueue-only: `current_url` unchanged.
+        assert_eq!(eval_string(vm, "location.href;"), "about:blank");
+    });
 }
 
 #[test]
 fn location_reload_enqueues_reload_to_current_url() {
-    let mut vm = Vm::new();
-    set_base(&mut vm, "https://example.com/page");
-    vm.eval("location.reload();").unwrap();
-    let nav = take_nav(&mut vm);
-    assert_eq!(nav.url, "https://example.com/page");
-    // `reload()` is `NavigationType::Reload` (a distinct algorithm, §7.4.3), not
-    // `Replace` — the two-bool `replace` could not distinguish them.
-    assert_eq!(nav.nav_type, NavigationType::Reload);
-    assert_eq!(
-        eval_string(&mut vm, "location.href;"),
-        "https://example.com/page"
-    );
+    with_loaded_document_at("https://example.com/page", |vm| {
+        vm.eval("location.reload();").unwrap();
+        let nav = take_nav(vm);
+        assert_eq!(nav.url, "https://example.com/page");
+        // `reload()` is `NavigationType::Reload` (a distinct algorithm, §7.4.3), not
+        // `Replace` — the two-bool `replace` could not distinguish them.
+        assert_eq!(nav.nav_type, NavigationType::Reload);
+        assert_eq!(
+            eval_string(vm, "location.href;"),
+            "https://example.com/page"
+        );
+    });
 }
 
 // ---------------------------------------------------------------------------
@@ -191,65 +189,69 @@ fn location_reload_enqueues_reload_to_current_url() {
 
 #[test]
 fn location_href_setter_canonicalises_host_case() {
-    // WHATWG URL §4.4: host is lowercased at parse time.
-    let mut vm = Vm::new();
-    vm.eval("location.href = 'http://HOST.EXAMPLE/a';").unwrap();
-    assert_eq!(take_nav(&mut vm).url, "http://host.example/a");
+    with_loaded_document_at("about:blank", |vm| {
+        // WHATWG URL §4.4: host is lowercased at parse time.
+        vm.eval("location.href = 'http://HOST.EXAMPLE/a';").unwrap();
+        assert_eq!(take_nav(vm).url, "http://host.example/a");
+    });
 }
 
 #[test]
 fn location_href_setter_strips_default_port() {
-    let mut vm = Vm::new();
-    vm.eval("location.href = 'http://host:80/a';").unwrap();
-    assert_eq!(take_nav(&mut vm).url, "http://host/a");
+    with_loaded_document_at("about:blank", |vm| {
+        vm.eval("location.href = 'http://host:80/a';").unwrap();
+        assert_eq!(take_nav(vm).url, "http://host/a");
+    });
 }
 
 #[test]
 fn location_href_setter_resolves_relative_against_base() {
-    // `location.href = 'bar'` against `https://site/foo/` resolves to
-    // `https://site/foo/bar` via `Url::join` (WHATWG URL §4.4) before enqueue.
-    let mut vm = Vm::new();
-    set_base(&mut vm, "https://site/foo/");
-    vm.eval("location.href = 'bar';").unwrap();
-    assert_eq!(take_nav(&mut vm).url, "https://site/foo/bar");
+    with_loaded_document_at("https://site/foo/", |vm| {
+        // `location.href = 'bar'` against `https://site/foo/` resolves to
+        // `https://site/foo/bar` via `Url::join` (WHATWG URL §4.4) before enqueue.
+        vm.eval("location.href = 'bar';").unwrap();
+        assert_eq!(take_nav(vm).url, "https://site/foo/bar");
+    });
 }
 
 #[test]
 fn location_href_setter_throws_dom_exception_on_invalid_url() {
-    // Unresolvable relative URL on `about:blank` base → SyntaxError DOMException
-    // (the setter parses synchronously, before any enqueue).
-    let mut vm = Vm::new();
-    let check = vm
-        .eval(
-            "var thrown = null;\
-             try { location.href = '\\u0000'; } \
-             catch (e) { thrown = e; }\
-             thrown && thrown.name === 'SyntaxError' \
-             && thrown instanceof DOMException;",
-        )
-        .unwrap();
-    assert!(matches!(check, JsValue::Boolean(true)));
-    // Nothing enqueued on the throw path.
-    assert!(vm.inner.navigation.pending_navigation.is_none());
+    with_loaded_document_at("about:blank", |vm| {
+        // Unresolvable relative URL on `about:blank` base → SyntaxError DOMException
+        // (the setter parses synchronously, before any enqueue).
+        let check = vm
+            .eval(
+                "var thrown = null;\
+                 try { location.href = '\\u0000'; } \
+                 catch (e) { thrown = e; }\
+                 thrown && thrown.name === 'SyntaxError' \
+                 && thrown instanceof DOMException;",
+            )
+            .unwrap();
+        assert!(matches!(check, JsValue::Boolean(true)));
+        // Nothing enqueued on the throw path.
+        assert!(take_requests(vm).is_empty());
+    });
 }
 
 #[test]
 fn location_assign_throws_dom_exception_on_invalid_url() {
-    // `assign` shares the synchronous parse + SyntaxError path with `href=`, but
-    // is a distinct native fn with its own error message — assert it throws and
-    // enqueues nothing (the throw aborts before the enqueue).
-    let mut vm = Vm::new();
-    let check = vm
-        .eval(
-            "var thrown = null;\
-             try { location.assign('\\u0000'); } \
-             catch (e) { thrown = e; }\
-             thrown && thrown.name === 'SyntaxError' \
-             && thrown instanceof DOMException;",
-        )
-        .unwrap();
-    assert!(matches!(check, JsValue::Boolean(true)));
-    assert!(vm.inner.navigation.pending_navigation.is_none());
+    with_loaded_document_at("about:blank", |vm| {
+        // `assign` shares the synchronous parse + SyntaxError path with `href=`, but
+        // is a distinct native fn with its own error message — assert it throws and
+        // enqueues nothing (the throw aborts before the enqueue).
+        let check = vm
+            .eval(
+                "var thrown = null;\
+                 try { location.assign('\\u0000'); } \
+                 catch (e) { thrown = e; }\
+                 thrown && thrown.name === 'SyntaxError' \
+                 && thrown instanceof DOMException;",
+            )
+            .unwrap();
+        assert!(matches!(check, JsValue::Boolean(true)));
+        assert!(take_requests(vm).is_empty());
+    });
 }
 
 /// The type of the navigation `script` requests in a bound document.

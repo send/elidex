@@ -260,7 +260,12 @@ fn svg_link_by_xlink_href_matches_link() {
         resolve_styles(&mut dom, &[], Size::new(1920.0, 1080.0));
 
         let link_color = CssColor::new(0, 0, 238, 255);
-        assert_eq!(get_style(&dom, a).color == link_color, svg);
+        // HTML defaults are scoped to HTML. Only the author rule below
+        // can match the SVG link (Selectors 4 §5.3).
+        assert_ne!(get_style(&dom, a).color, link_color);
+        let sheet = parse_stylesheet("a:link { color: red }", Origin::Author);
+        resolve_styles(&mut dom, &[&sheet], Size::new(1920.0, 1080.0));
+        assert_eq!(get_style(&dom, a).color == CssColor::RED, svg);
     }
 }
 

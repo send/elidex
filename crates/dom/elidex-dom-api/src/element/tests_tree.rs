@@ -732,7 +732,7 @@ fn replace_child_self_replace_orphan_throws_not_found() {
 }
 
 #[test]
-fn public_replace_child_publishes_the_outgoing_open_roots_version_before_link() {
+fn only_physical_replacement_publishes_the_outgoing_open_roots_version() {
     use std::sync::{
         atomic::{AtomicBool, Ordering},
         Arc,
@@ -768,9 +768,20 @@ fn public_replace_child_publishes_the_outgoing_open_roots_version_before_link() 
             (root, ComponentKind::DocumentFragment),
         ]
         .map(|(node, kind)| JsValue::ObjectRef(session.get_or_create_wrapper(node, kind).to_raw()));
-        ReplaceChild
-            .invoke(host, &args, &mut session, &mut dom)
-            .unwrap();
+        assert_eq!(
+            ReplaceChild
+                .invoke(host, &args, &mut session, &mut dom)
+                .unwrap_err()
+                .kind,
+            DomApiErrorKind::NotFoundError
+        );
+        assert!(!observed.load(Ordering::Relaxed));
+        assert_eq!(dom.inclusive_descendants_version(root), before);
+        assert_eq!(dom.flat_tree_parent(child), Some(host));
+        assert_eq!(dom.get_parent(fresh), None);
+
+        // The ECS can still unlink an internal edge during physical teardown.
+        assert!(dom.replace_child(host, fresh, root));
         assert!(observed.load(Ordering::Relaxed));
         assert!(dom.inclusive_descendants_version(root) > before);
         assert_eq!(dom.flat_tree_parent(child), None);
@@ -867,4 +878,78 @@ fn has_attributes_without_an_attribute_component() {
             .unwrap(),
         JsValue::Bool(false)
     );
+}
+
+#[test]
+fn shadow_root_rejected_before_mutating_either_tree() {
+    for mode in [
+        elidex_ecs::ShadowRootMode::Open,
+        elidex_ecs::ShadowRootMode::Closed,
+    ] {
+        let (mut dom, host, child, mut session) = setup();
+        let root = dom.attach_shadow(host, mode).unwrap();
+        let slot = dom.create_element_ownerless_fixture("slot", Attributes::default());
+        assert!(dom.append_child(root, slot));
+        assert!(dom.append_child(host, child));
+        let frag = dom.create_document_fragment_ownerless_fixture();
+        let fresh = dom.create_element_ownerless_fixture("i", Attributes::default());
+        let [sr, fragment, element, parent] = [
+            (root, ComponentKind::DocumentFragment),
+            (frag, ComponentKind::DocumentFragment),
+            (fresh, ComponentKind::Element),
+            (host, ComponentKind::Element),
+        ]
+        .map(|(node, kind)| JsValue::ObjectRef(session.get_or_create_wrapper(node, kind).to_raw()));
+        for filled in [false, true] {
+            if filled {
+                assert!(dom.append_child(frag, fresh));
+            }
+            let version = dom.authored_revision();
+            let ((), changes) = dom.with_slot_changes(|tree| {
+                let mut invoke = |handler: &dyn DomApiHandler, args: &[JsValue]| {
+                    handler
+                        .invoke(host, args, &mut session, tree)
+                        .unwrap_err()
+                        .kind
+                };
+                assert_eq!(
+                    invoke(&RemoveChild, std::slice::from_ref(&sr)),
+                    DomApiErrorKind::NotFoundError
+                );
+                for handler in [&InsertBefore as &dyn DomApiHandler, &ReplaceChild] {
+                    for new in [&element, &fragment] {
+                        assert_eq!(
+                            invoke(handler, &[new.clone(), sr.clone()]),
+                            DomApiErrorKind::NotFoundError
+                        );
+                    }
+                    assert_eq!(
+                        invoke(handler, &[parent.clone(), sr.clone()]),
+                        DomApiErrorKind::HierarchyRequestError
+                    );
+                }
+            });
+            assert!(changes.is_empty());
+            assert!(session.take_notify_records().is_empty());
+            assert_eq!(dom.authored_revision(), version);
+            assert_eq!(dom.get_parent(fresh), filled.then_some(frag));
+            assert_eq!(dom.get_parent(root), Some(host));
+            assert_eq!(dom.get_shadow_root(host), Some(root));
+            assert_eq!(dom.children(host), vec![child]);
+            assert_eq!(dom.assigned_nodes(slot, false), vec![child]);
+            assert_eq!(dom.historical_assigned_slot(child), Some(slot));
+        }
+        RemoveChild
+            .invoke(
+                root,
+                &[JsValue::ObjectRef(
+                    session
+                        .get_or_create_wrapper(slot, ComponentKind::Element)
+                        .to_raw(),
+                )],
+                &mut session,
+                &mut dom,
+            )
+            .unwrap();
+    }
 }

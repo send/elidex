@@ -165,7 +165,6 @@ pub const ANIMATABLE_PROPERTIES: &[&str] = &[
     "border-bottom-width",
     "border-left-width",
     // Border radius
-    "border-radius",
     "border-top-left-radius",
     "border-top-right-radius",
     "border-bottom-right-radius",

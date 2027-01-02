@@ -170,21 +170,21 @@ impl VmInner {
         match kind {
             super::super::host_data::PrototypeKind::Element => {
                 let host = self.host_data.as_deref().expect("bound element");
-                match host.dom_shared().namespace_of(entity) {
-                    elidex_ecs::Namespace::Html => self.html_interface_prototype(entity),
-                    elidex_ecs::Namespace::MathMl => self.mathml_element_prototype,
-                    elidex_ecs::Namespace::Svg => {
-                        host.dom_shared().with_tag_name(entity, |tag| match tag {
-                            Some("svg") => self.svg_svg_prototype,
-                            Some("a") => self.svg_a_prototype,
-                            Some("style") => self.svg_style_prototype,
-                            Some("script") => self.svg_script_prototype,
+                host.dom_shared()
+                    .classify_known_element(entity, |ns, tag| match ns {
+                        elidex_ecs::Namespace::Html => self.html_interface_prototype(tag),
+                        elidex_ecs::Namespace::MathMl => self.mathml_element_prototype,
+                        elidex_ecs::Namespace::Svg => match tag {
+                            "svg" => self.svg_svg_prototype,
+                            "a" => self.svg_a_prototype,
+                            "style" => self.svg_style_prototype,
+                            "script" => self.svg_script_prototype,
                             _ => self.svg_element_prototype,
-                        })
-                    }
-                }
-                .or(self.element_prototype)
-                .expect("element prototype registered")
+                        },
+                    })
+                    .flatten()
+                    .or(self.element_prototype)
+                    .expect("element prototype registered")
             }
             super::super::host_data::PrototypeKind::Text => {
                 // Text wrappers chain `Text.prototype →
@@ -247,16 +247,9 @@ impl VmInner {
     /// interface of its local name (HTML §3.2.2).  An interface for which the
     /// VM has no prototype has `HTMLElement.prototype`, by name, so that it is
     /// never taken for an unknown element.
-    fn html_interface_prototype(&self, entity: elidex_ecs::Entity) -> Option<ObjectId> {
+    fn html_interface_prototype(&self, tag: &str) -> Option<ObjectId> {
         use elidex_dom_api::HtmlElementInterface as I;
-
-        let host = self.host_data.as_deref().expect("bound element");
-        let interface = host
-            .dom_shared()
-            .with_tag_name(entity, |tag| {
-                tag.map(elidex_dom_api::html_element_interface)
-            })
-            .unwrap_or(I::Element);
+        let interface = elidex_dom_api::html_element_interface(tag);
         match interface {
             I::Element
             | I::Audio
@@ -336,22 +329,15 @@ impl VmInner {
 
 /// D-T11. The body receiver checks the same namespace and local name
 /// as wrapper allocation (HTML §3.2.2 and §4.3.1).
-///
-/// The tag test comes first: it is false for an unbound host, and `dom_shared`
-/// asserts a bound one.
-///
-/// **Deviation:** step 4 matches the local name exactly, and
-/// `HostData::tag_matches_ascii_case` compares ASCII-case-insensitively, so an
-/// HTML-namespace element whose local name is `BODY` would pass. No production
-/// path creates one yet; it becomes creatable with `createElementNS`
-/// (`#11-vm-create-element-ns-missing`); the case issue is recorded under
-/// `#11-html-element-type-tests-without-namespace`.
 #[cfg(feature = "engine")]
 pub(super) fn is_html_body_element(
     host: &super::super::host_data::HostData,
     entity: elidex_ecs::Entity,
 ) -> bool {
-    host.tag_matches_ascii_case(entity, "body") && host.dom_shared().is_html_namespace(entity)
+    host.is_bound()
+        && host
+            .dom_shared()
+            .matches_element_name(entity, elidex_ecs::ElementNameQuery::Html("body"))
 }
 
 /// Whether `entity` is an `SVGSVGElement`: the namespace and local name that
@@ -362,6 +348,5 @@ pub(super) fn is_svg_svg_element(
     entity: elidex_ecs::Entity,
 ) -> bool {
     let dom = host.dom_shared();
-    dom.namespace_of(entity) == elidex_ecs::Namespace::Svg
-        && dom.with_tag_name(entity, |tag| tag == Some("svg"))
+    dom.matches_element_name(entity, elidex_ecs::ElementNameQuery::Svg("svg"))
 }

@@ -3,7 +3,7 @@
 use elidex_ecs::{EcsDom, Entity};
 use elidex_plugin::{BoxSizing, ComputedStyle, Dimension, Display};
 
-use crate::IntrinsicSizes;
+use super::ContentSizes;
 use crate::{get_style, resolve_margins, resolve_padding, sanitize, sanitize_border};
 
 /// A preferred or maximum size as the contribution reads it.
@@ -48,12 +48,8 @@ impl OwnSizing {
     /// The box rule: content sizes in, outer contribution out (CSS Sizing 3 §5.2, §5.2.1).
     /// `content` runs only when the result depends on it (not when the preferred size is a
     /// length, except for a table).
-    pub fn contribution(&self, content: impl FnOnce() -> IntrinsicSizes) -> IntrinsicSizes {
-        let border_box = self.border_box(content);
-        IntrinsicSizes {
-            min_content: border_box.min_content + self.margins,
-            max_content: border_box.max_content + self.margins,
-        }
+    pub fn contribution(&self, content: impl FnOnce() -> ContentSizes) -> ContentSizes {
+        self.border_box(content).plus(self.margins)
     }
 
     /// The box rule without the margins: the border-box form of the contribution.
@@ -63,8 +59,10 @@ impl OwnSizing {
     /// cyclic part of the preferred and maximum sizes against zero, then apply the other
     /// axis's minimum through the ratio (rule 3); then the minimum, which wins over the
     /// maximum (CSS 2 §10.4). The two sizes go through these steps apart, the max-content is
-    /// floored by the min-content, and padding and border are added.
-    pub fn border_box(&self, content: impl FnOnce() -> IntrinsicSizes) -> IntrinsicSizes {
+    /// floored by the min-content, and padding and border are added. Without a min-content, which
+    /// is never larger than the max-content (`Wanted`), the floor is what the box
+    /// itself gives; a table reads it, so its asker asks for both.
+    pub fn border_box(&self, content: impl FnOnce() -> ContentSizes) -> ContentSizes {
         if !self.table {
             return self.limited(content);
         }
@@ -72,49 +70,43 @@ impl OwnSizing {
         // min-width, CAPMIN, and GRIDMIN."
         let content = content();
         let mut own = *self;
-        own.min = own.min.max(content.min_content);
+        own.min = own.min.max(content.both().min_content);
         own.limited(|| content)
     }
 
     /// [`Self::border_box`] of a box that is no table.
-    fn limited(&self, content: impl FnOnce() -> IntrinsicSizes) -> IntrinsicSizes {
+    fn limited(&self, content: impl FnOnce() -> ContentSizes) -> ContentSizes {
         let (mut min, mut max, mut compressed) = match self.preferred {
-            Stated::Length(size) => (size, size, false),
+            Stated::Length(size) => (Some(size), size, false),
             Stated::Auto => {
                 let c = content();
-                (c.min_content, c.max_content, false)
+                (c.min, c.max, false)
             }
             Stated::Cyclic(fixed) => {
                 let c = content();
                 if self.compressible {
-                    (fixed, c.max_content, true)
+                    (Some(fixed), c.max, true)
                 } else {
-                    (c.min_content, c.max_content, false)
+                    (c.min, c.max, false)
                 }
             }
         };
         match self.max {
             Stated::Length(limit) => {
-                min = min.min(limit);
+                min = min.map(|min| min.min(limit));
                 max = max.min(limit);
             }
             Stated::Cyclic(limit) if self.compressible => {
-                min = min.min(limit);
+                min = min.map(|min| min.min(limit));
                 compressed = true;
             }
             Stated::Cyclic(_) | Stated::Auto => {}
         }
-        if compressed {
-            if let Some(transferred) = self.transferred_min {
-                min = min.max(transferred);
-            }
-        }
-        min = min.max(self.min);
-        max = max.max(self.min).max(min);
-        IntrinsicSizes {
-            min_content: min + self.edges,
-            max_content: max + self.edges,
-        }
+        let transferred = self.transferred_min.filter(|_| compressed);
+        let floor = transferred.map_or(self.min, |transferred| transferred.max(self.min));
+        min = min.map(|min| min.max(floor));
+        max = max.max(min.unwrap_or(floor));
+        ContentSizes { min, max }.plus(self.edges)
     }
 }
 
@@ -238,5 +230,43 @@ pub(super) fn own_sizing_of(
         transferred_min,
         edges,
         margins,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The box rule gives the same max-content without a min-content (`Wanted`).
+    #[test]
+    fn the_max_content_does_not_need_the_min_content() {
+        let stated = [Stated::Auto, Stated::Length(30.0), Stated::Cyclic(30.0)];
+        for preferred in stated {
+            for max in stated {
+                for min in [0.0, 70.0] {
+                    for (compressible, transferred_min) in
+                        [(false, None), (true, None), (true, Some(90.0))]
+                    {
+                        let own = OwnSizing {
+                            preferred,
+                            min,
+                            max,
+                            replaced: false,
+                            compressible,
+                            table: false,
+                            transferred_min,
+                            edges: 3.0,
+                            margins: -5.0,
+                        };
+                        for (min, max) in [(0.0, 20.0), (50.0, 50.0), (20.0, 100.0)] {
+                            let sizes = |min| ContentSizes { min, max };
+                            let both = own.contribution(|| sizes(Some(min))).max;
+                            let alone = own.contribution(|| sizes(None)).max;
+                            assert!((both - alone).abs() < 0.001, "{own:?} {min} {max}");
+                        }
+                    }
+                }
+            }
+        }
     }
 }

@@ -27,7 +27,7 @@
 #![cfg(feature = "engine")]
 
 use elidex_dom_api::element::numeric_reflect::parse_double_or_default;
-use elidex_ecs::{Attributes, Entity, NodeKind};
+use elidex_ecs::{Attributes, Entity};
 
 use super::super::shape;
 use super::super::value::{JsValue, NativeContext, VmError};
@@ -72,19 +72,7 @@ fn require_progress_receiver(
     this: JsValue,
     method: &str,
 ) -> Result<Option<Entity>, VmError> {
-    let Some(entity) =
-        super::event_target::require_receiver(ctx, this, "HTMLProgressElement", method, |k| {
-            k == NodeKind::Element
-        })?
-    else {
-        return Ok(None);
-    };
-    if !ctx.host().tag_matches_ascii_case(entity, "progress") {
-        return Err(VmError::type_error(format!(
-            "Failed to execute '{method}' on 'HTMLProgressElement': Illegal invocation"
-        )));
-    }
-    Ok(Some(entity))
+    super::event_target::require_html_receiver(ctx, this, "HTMLProgressElement", method, "progress")
 }
 
 /// Read a content attribute (raw, pre-parse) for the receiver.  Returns

@@ -314,7 +314,7 @@ fn multicol_midbreak_atomic_place_recovers_from_a_probe() {
     let first = box_origin(&dom, ib);
     // A throwaway probe (an ancestor/intrinsic pass) disturbs the LayoutBox...
     let mut probe = make_input(&font_db);
-    probe.is_probe = true;
+    probe.probe = elidex_layout_block::Probe::Layout;
     layout_multicol(&mut dom, container, &probe, BLOCK_ONLY);
     // ...then the next definitive pass restores it exactly (idempotent reposition).
     layout_multicol(&mut dom, container, &input, BLOCK_ONLY);

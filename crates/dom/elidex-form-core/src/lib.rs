@@ -5,7 +5,8 @@
 //! crate), plus the pure derivation closure that reads that state:
 //! constraint validation ([`validate_control`] / [`ValidityState`]), the
 //! label association ([`find_label_target`]), the fieldset disabled-ancestry predicate ([`is_fieldset_disabled`]), the
-//! form owner ([`resolve_form_owner`]) and the radio button group
+//! form owner ([`resolve_form_owner`]), the controls that a form owns
+//! ([`form_owned_controls`]) and the radio button group
 //! ([`find_radio_group_scoped`]), value
 //! sanitization, the step-grid + datetime primitives, the `value` IDL
 //! value-mode cluster ([`ValueMode`] / [`ValueSetAction`]), and the
@@ -21,27 +22,37 @@
 //! so `elidex_form::X` keeps resolving for downstream crates.
 
 mod button;
+mod checkedness;
 mod clipboard;
 mod datetime;
 mod fieldset;
 mod form_owner;
 mod input;
 mod label;
+mod option_text;
+mod placement;
 mod pseudo_class;
 mod radio_group;
 mod reflect;
 mod sanitize;
 mod select;
+mod selectedness;
 mod selection;
+mod text_length;
 mod text_value;
 pub mod util;
 mod validation;
 mod value_mode;
 
-pub use button::{button_type_keyword, is_submit_button};
+pub use button::{button_type_keyword, is_image_button, is_submit_button};
+pub use checkedness::{
+    checked_attribute_changed, click_dirties_checkedness, reset_checkedness, set_dirty_checkedness,
+    set_indeterminateness, toggle_checkbox, uncheck_other_members, undo_checkbox_toggle,
+    write_checkedness, ReplacedCheckState,
+};
 pub use clipboard::{clipboard_copy, clipboard_cut, clipboard_paste};
 pub use fieldset::{first_legend_child, is_effectively_disabled, is_fieldset_disabled};
-pub use form_owner::{legend_form_owner, resolve_form_owner};
+pub use form_owner::{form_owned_controls, is_resettable, legend_form_owner, resolve_form_owner};
 pub use input::{
     apply_step, form_control_key_input_action, has_datalist_ancestor, resolve_input_list,
     sanitize_for_type_change, KeyAction, StepError,
@@ -50,6 +61,10 @@ pub use label::{
     ensure_label_index, find_label_target, is_label, is_labelable_element, label_form_owner,
     labels_for_control, resolve_label_for,
 };
+pub use option_text::{
+    option_text, option_value_string, refresh_option_label, with_option_label, OptionLabel,
+};
+pub use placement::{AwaitsPlacement, CreationFlags};
 pub use pseudo_class::{is_checked, is_indeterminate};
 pub use radio_group::{checked_radio_group_members, find_radio_group_scoped};
 pub use reflect::{
@@ -57,10 +72,18 @@ pub use reflect::{
     reflected_nonnegative, MAX_PATTERN_LENGTH,
 };
 pub use select::{
-    display_size, list_of_options, select_uses_implicit_default, OptionStep, OptionWalk,
+    display_size, find_option_select, list_of_options, options_of, OptionStep, OptionWalk,
+};
+pub use selectedness::{
+    choose_option, is_selected, reset_select, select_entries, select_is_missing, selected_option,
+    selectedness_attribute_changed, selection_version, set_option_selected, set_select_value,
+    set_selected_index, settle_created_selects, update_nearest_selects,
 };
 pub use selection::{delete_selection, extend_selection, select_all, SetRangeTextError};
-pub use validation::{is_constraint_validation_candidate, validate_control, ValidityState};
+pub use validation::{
+    is_constraint_validation_candidate, set_custom_validity, validate_control,
+    validate_group_member, validation_message, validity, ValidityState,
+};
 pub use value_mode::{ValueMode, ValueSetAction};
 
 // `compile_pattern_regex` is crate-internal (callers: `update_pattern` /
@@ -219,10 +242,8 @@ impl FormControlKind {
         )
     }
 
-    /// Filter shared by entry construction and constraint validation.
-    /// HTML §4.10.2 includes button and input elements in the submittable
-    /// category. Excluding all button kinds here also drops submit buttons
-    /// from validation (#11-constraint-validation-candidate-coverage).
+    /// Whether a control of this kind is a submittable element (HTML §4.10.2),
+    /// buttons included. Entry construction and constraint validation start from it.
     #[must_use]
     pub fn is_submittable(self) -> bool {
         matches!(
@@ -247,6 +268,9 @@ impl FormControlKind {
                 | Self::Month
                 | Self::File
                 | Self::Hidden
+                | Self::SubmitButton
+                | Self::ResetButton
+                | Self::Button
         )
     }
 
@@ -261,25 +285,23 @@ impl FormControlKind {
         }
     }
 
-    /// Map a `type` content-attribute value to a [`FormControlKind`]
-    /// for the given tag.  Returns `None` for tags whose `type`
-    /// attribute does not select a kind (e.g. `textarea` / `select`).
-    /// HTML §4.10.5 defaults missing and invalid input types to Text. The input
-    /// branch delegates to [`Self::from_type_str`], including its keyword mapping
-    /// defect (`#11-input-type-keyword-state-mapping`). In HTML §4.10.6,
-    /// a button defaults to Auto: it submits only without command or commandfor
-    /// and with a parent other than select (including no parent). This classifier
-    /// maps Auto to SubmitButton for display. Use [`is_submit_button`] for submission.
+    /// The kind of an `input` with this `type` attribute.
+    /// HTML §4.10.5 defaults missing and invalid types to Text. [`Self::from_type_str`]
+    /// maps the keywords, with the defect of `#11-input-type-keyword-state-mapping`.
     #[must_use]
-    pub fn from_tag_and_type_attr(tag: &str, raw_value: Option<&str>) -> Option<Self> {
-        match tag {
-            "input" => {
-                let v = raw_value.unwrap_or("text").to_ascii_lowercase();
-                Some(Self::from_type_str(&v))
-            }
-            "button" => Some(button::control_kind(raw_value)),
-            _ => None,
-        }
+    pub fn of_input(type_attribute: Option<&str>) -> Self {
+        type_attribute.map_or(Self::TextInput, |keyword| {
+            Self::from_type_str(&keyword.to_ascii_lowercase())
+        })
+    }
+
+    /// The kind of a `button` with this `type` attribute.
+    /// HTML §4.10.6 defaults to Auto: it submits only without command or commandfor
+    /// and with a parent other than select (including no parent). This maps Auto to
+    /// `SubmitButton` for display. Use [`is_submit_button`] for submission.
+    #[must_use]
+    pub fn of_button(type_attribute: Option<&str>) -> Self {
+        button::control_kind(type_attribute)
     }
 
     /// Parse an input type string to a `FormControlKind`.
@@ -350,25 +372,6 @@ impl FormControlKind {
     }
 }
 
-/// An option within a `<select>` element.
-#[derive(Clone, Debug)]
-pub struct SelectOption {
-    /// The option element represented by this entry in the select state.
-    pub entity: elidex_ecs::Entity,
-    /// Display label, including image alternatives on fallback (HTML §15.5.16).
-    pub text: String,
-    /// The value attribute or HTML-aware text without image alternatives (§4.10.10).
-    pub value: elidex_plugin::DomString,
-    /// Disabledness at initialization, including the parent optgroup's
-    /// disabled attribute (HTML §4.10.10).
-    pub disabled: bool,
-    /// Snapshot of the optgroup's label attribute, if present. This can
-    /// differ from the group name when a legend comes first (HTML §4.10.9).
-    pub group: Option<String>,
-    /// Whether this option is currently selected (for `<select multiple>`).
-    pub selected: bool,
-}
-
 /// Selection direction for text selection (HTML spec §4.10.20).
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum SelectionDirection {
@@ -429,10 +432,6 @@ pub struct FormControlState {
     pub maxlength: Option<usize>,
     /// Pattern constraint (`pattern` attribute, regex string).
     pub pattern: Option<String>,
-    /// The `form` attribute value (associates control with a form by ID).
-    pub form_owner: Option<DomString>,
-    /// Whether the control has the `autofocus` attribute.
-    pub autofocus: bool,
     /// Horizontal scroll offset for text controls (pixels).
     pub scroll_offset_x: f32,
     /// Whether multiple selection is allowed (`<select multiple>`).
@@ -449,14 +448,8 @@ pub struct FormControlState {
     pub(crate) selection_direction: SelectionDirection,
     /// Composition text from IME (if active).
     pub composition_text: Option<String>,
-    /// Selected index for `<select>` controls (-1 = no selection).
-    pub selected_index: i32,
-    /// Options list for `<select>` controls.
-    pub options: Vec<SelectOption>,
     /// Whether the dropdown is open (for `<select>` controls).
     pub dropdown_open: bool,
-    /// Cached character count (O(1)).  Kept in sync with `value` by editing methods.
-    pub(crate) char_count: usize,
     /// Minimum value constraint (`min` attribute, for number/range/date types).
     pub min: Option<String>,
     /// Maximum value constraint (`max` attribute, for number/range/date types).
@@ -469,11 +462,6 @@ pub struct FormControlState {
     /// - `Some(None)` — pattern set but regex compilation failed (invalid or too long).
     /// - `Some(Some(re))` — valid compiled regex.
     pub cached_pattern_regex: Option<Option<Arc<regex::Regex>>>,
-    /// Custom validity message set via `setCustomValidity(message)`
-    /// (HTML §4.10.21.3).  `None` means no custom error;
-    /// `Some(empty)` is also "no custom error" per spec — both
-    /// trigger `customError = false`.
-    pub custom_validity_message: Option<String>,
     /// IDL-only `indeterminate` bit for `<input type=checkbox>`
     /// (HTML §4.10.5, `#dom-input-indeterminate`), independent of `checked`.
     /// HTML §4.16.3 matches an indeterminate checkbox without `switch`.
@@ -513,8 +501,6 @@ impl Default for FormControlState {
             minlength: None,
             maxlength: None,
             pattern: None,
-            form_owner: None,
-            autofocus: false,
             scroll_offset_x: 0.0,
             multiple: false,
             size: 0,
@@ -523,26 +509,17 @@ impl Default for FormControlState {
             selection_end: 0,
             selection_direction: SelectionDirection::None,
             composition_text: None,
-            selected_index: -1,
-            options: Vec::new(),
             dropdown_open: false,
-            char_count: 0,
             min: None,
             max: None,
             step: None,
             cached_pattern_regex: None,
-            custom_validity_message: None,
             indeterminate: false,
         }
     }
 }
 
 impl FormControlState {
-    /// Update the cached `char_count` from the current value.
-    pub fn update_char_count(&mut self) {
-        self.char_count = self.value().chars().count();
-    }
-
     /// Update the `pattern` attribute and rebuild the cached regex.
     ///
     /// Pass `None` to remove the pattern constraint.
@@ -568,12 +545,6 @@ impl FormControlState {
     }
 
     // ---- Read accessors (public API for external crates) ----
-
-    /// Returns the cached character count.
-    #[must_use]
-    pub fn char_count(&self) -> usize {
-        self.char_count
-    }
 
     /// Returns whether the value has been modified by the user.
     #[must_use]
@@ -608,8 +579,7 @@ impl FormControlState {
     // ---- High-level editing methods ----
 
     /// Settle a freshly-established `self.value`: run the §4.10.5.1.x
-    /// per-type value sanitization, re-sync the cached `char_count`, and
-    /// CLAMP the text-entry cursor / selection into the (possibly
+    /// per-type value sanitization, and CLAMP the text-entry cursor / selection into the (possibly
     /// shorter) value so the "selection is within the value" invariant
     /// holds by construction.
     ///
@@ -638,7 +608,6 @@ impl FormControlState {
         let edited = self.user_edited.then(|| self.value.clone());
         sanitize::sanitize_value(self);
         self.user_edited = edited.is_some_and(|value| value == self.value);
-        self.update_char_count();
         self.cursor_pos = util::snap_to_char_boundary(&self.value(), self.cursor_pos);
         self.selection_start = util::snap_to_char_boundary(&self.value(), self.selection_start);
         self.selection_end = util::snap_to_char_boundary(&self.value(), self.selection_end);
@@ -748,7 +717,6 @@ impl FormControlState {
         self.value = content;
         self.dirty_value = false;
         self.user_edited = false;
-        self.update_char_count();
     }
 
     /// HTML §4.10.5 type-change **step 3** (previous mode ≠ filename, new
@@ -757,7 +725,6 @@ impl FormControlState {
     pub fn clear_value_for_type_change(&mut self) {
         self.user_edited = false;
         self.value = elidex_plugin::DomString::default();
-        self.update_char_count();
     }
 
     /// HTML §4.10.5.4 filename-mode `value` setter, empty-string branch
@@ -768,7 +735,6 @@ impl FormControlState {
     /// leave that value observable to form submission (§4.10.22.4).
     pub fn clear_file_value(&mut self) {
         self.value = elidex_plugin::DomString::default();
-        self.update_char_count();
     }
 
     /// Insert text at the current cursor position.
@@ -776,7 +742,6 @@ impl FormControlState {
         let pos = self.safe_cursor_pos();
         self.edit_value(pos..pos, &text.into());
         self.set_cursor(pos + text.len());
-        self.update_char_count();
     }
 
     /// Delete the character before the cursor (Backspace). Returns `true` if deleted.
@@ -786,7 +751,6 @@ impl FormControlState {
             let prev = util::prev_char_boundary(&self.value(), pos);
             self.edit_value(prev..pos, &elidex_plugin::DomString::default());
             self.set_cursor(prev);
-            self.update_char_count();
             true
         } else {
             false
@@ -800,7 +764,6 @@ impl FormControlState {
             let next = util::next_char_boundary(&self.value(), pos);
             self.edit_value(pos..next, &elidex_plugin::DomString::default());
             self.set_cursor(pos);
-            self.update_char_count();
             true
         } else {
             false
@@ -833,7 +796,6 @@ impl FormControlState {
         self.edit_value(start..end, text);
         let cursor = start + insert.len();
         self.set_cursor(cursor);
-        self.update_char_count();
     }
 
     /// Create a `FormControlState` from an element's tag name and attributes.
@@ -841,36 +803,43 @@ impl FormControlState {
     /// Returns `None` if the element is not a recognized form control.
     #[must_use]
     pub fn from_element(tag: &str, attrs: &Attributes) -> Option<Self> {
-        match tag {
-            "input" => Some(Self::from_input_element(attrs)),
-            "button" => Some(Self::from_button_element(attrs)),
-            "textarea" => Some(Self::from_textarea_element(attrs)),
-            "select" => Some(Self::from_select_element(attrs)),
-            "output" => Some(Self {
+        let state = match tag {
+            "input" => Self::from_input_element(attrs),
+            "button" => Self::from_button_element(attrs),
+            "textarea" => Self::from_textarea_element(attrs),
+            "select" => Self::from_select_element(attrs),
+            "output" => Self {
                 kind: FormControlKind::Output,
                 name: attrs.get("name").cloned().unwrap_or_default(),
                 ..Self::default()
-            }),
-            "meter" => Some(Self {
+            },
+            "meter" => Self {
                 kind: FormControlKind::Meter,
                 ..Self::default()
-            }),
-            "progress" => Some(Self {
+            },
+            "progress" => Self {
                 kind: FormControlKind::Progress,
                 ..Self::default()
-            }),
-            _ => None,
-        }
+            },
+            _ => return None,
+        };
+        let CreationFlags {
+            disabled,
+            readonly,
+            required,
+        } = CreationFlags::of_element(tag, attrs);
+        Some(Self {
+            disabled,
+            readonly,
+            required,
+            ..state
+        })
     }
 
     /// Parse `<input>` element attributes into form control state.
     fn from_input_element(attrs: &Attributes) -> Self {
         // HTML §2.3.3 matches enumerated attribute keywords ASCII case-insensitively.
-        let kind = FormControlKind::from_tag_and_type_attr(
-            "input",
-            attrs.get("type").and_then(DomString::as_scalar),
-        )
-        .unwrap_or(FormControlKind::TextInput);
+        let kind = FormControlKind::of_input(attrs.get("type").and_then(DomString::as_scalar));
         let value = attrs.get("value").cloned().unwrap_or_default();
         let checked = attrs.contains("checked");
         // The regex backend accepts scalar text. Keep this projection local
@@ -887,20 +856,15 @@ impl FormControlState {
             checked,
             default_checked: checked,
             size: input_visible_size(integer_input(attrs, "size").as_deref()),
-            disabled: attrs.contains("disabled"),
-            readonly: attrs.contains("readonly"),
             placeholder: attrs
                 .get("placeholder")
                 .map(|v| v.to_scalar().into_owned())
                 .unwrap_or_default(),
             name: attrs.get("name").cloned().unwrap_or_default(),
-            required: attrs.contains("required"),
             minlength: parse_nonnegative_integer(integer_input(attrs, "minlength").as_deref()),
             maxlength: parse_nonnegative_integer(integer_input(attrs, "maxlength").as_deref()),
             cached_pattern_regex: pattern.as_deref().map(compile_pattern_regex),
             pattern,
-            form_owner: attrs.get("form").cloned(),
-            autofocus: attrs.contains("autofocus"),
             autocomplete: attrs
                 .get("autocomplete")
                 .map(|v| v.to_scalar().into_owned())
@@ -933,19 +897,11 @@ impl FormControlState {
     /// HTML §4.10.22.4 skips disabled buttons, buttons other than the submitter,
     /// and buttons with an absent or empty name when constructing the entry list.
     fn from_button_element(attrs: &Attributes) -> Self {
-        let disabled = attrs.contains("disabled");
-        let kind = FormControlKind::from_tag_and_type_attr(
-            "button",
-            attrs.get("type").and_then(DomString::as_scalar),
-        )
-        .unwrap_or(FormControlKind::SubmitButton);
+        let kind = FormControlKind::of_button(attrs.get("type").and_then(DomString::as_scalar));
         Self {
             kind,
             value: attrs.get("value").cloned().unwrap_or_default(),
-            disabled,
             name: attrs.get("name").cloned().unwrap_or_default(),
-            form_owner: attrs.get("form").cloned(),
-            autofocus: attrs.contains("autofocus"),
             ..Self::default()
         }
     }
@@ -954,8 +910,6 @@ impl FormControlState {
     fn from_textarea_element(attrs: &Attributes) -> Self {
         Self {
             kind: FormControlKind::TextArea,
-            disabled: attrs.contains("disabled"),
-            readonly: attrs.contains("readonly"),
             placeholder: attrs
                 .get("placeholder")
                 .map(|v| v.to_scalar().into_owned())
@@ -963,7 +917,6 @@ impl FormControlState {
             rows: parse_positive_with_fallback(integer_input(attrs, "rows").as_deref(), 2),
             cols: parse_positive_with_fallback(integer_input(attrs, "cols").as_deref(), 20),
             name: attrs.get("name").cloned().unwrap_or_default(),
-            required: attrs.contains("required"),
             minlength: parse_nonnegative_integer(integer_input(attrs, "minlength").as_deref()),
             maxlength: parse_nonnegative_integer(integer_input(attrs, "maxlength").as_deref()),
             ..Self::default()
@@ -974,9 +927,7 @@ impl FormControlState {
     fn from_select_element(attrs: &Attributes) -> Self {
         Self {
             kind: FormControlKind::Select,
-            disabled: attrs.contains("disabled"),
             name: attrs.get("name").cloned().unwrap_or_default(),
-            required: attrs.contains("required"),
             multiple: attrs.contains("multiple"),
             ..Self::default()
         }

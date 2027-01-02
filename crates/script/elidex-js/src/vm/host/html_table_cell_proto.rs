@@ -31,7 +31,7 @@ use elidex_dom_api::element::enumerated_reflect::{
 };
 use elidex_dom_api::element::numeric_reflect::parse_long_or_default;
 use elidex_dom_api::element::table_mutation;
-use elidex_ecs::{Entity, NodeKind};
+use elidex_ecs::Entity;
 
 use super::super::shape;
 use super::super::value::{JsValue, NativeContext, VmError};
@@ -79,20 +79,13 @@ fn require_cell_receiver(
     this: JsValue,
     method: &str,
 ) -> Result<Option<Entity>, VmError> {
-    let Some(entity) =
-        super::event_target::require_receiver(ctx, this, "HTMLTableCellElement", method, |k| {
-            k == NodeKind::Element
-        })?
-    else {
-        return Ok(None);
-    };
-    let host = ctx.host();
-    if !host.tag_matches_ascii_case(entity, "td") && !host.tag_matches_ascii_case(entity, "th") {
-        return Err(VmError::type_error(format!(
-            "Failed to execute '{method}' on 'HTMLTableCellElement': Illegal invocation"
-        )));
-    }
-    Ok(Some(entity))
+    super::event_target::require_html_receiver_one_of(
+        ctx,
+        this,
+        "HTMLTableCellElement",
+        method,
+        &["td", "th"],
+    )
 }
 
 // -- cellIndex (read-only) -------------------------------------------------

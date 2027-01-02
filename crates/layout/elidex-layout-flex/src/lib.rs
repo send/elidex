@@ -370,7 +370,7 @@ pub fn layout_flex(
 
     // A probe without an assigned height also asks for the content's size under a stated height.
     let needs_content_height =
-        !horizontal && (used_height.is_none() || (input.is_probe && height.used.is_none()));
+        !horizontal && (used_height.is_none() || (input.probe.is_probe() && height.used.is_none()));
 
     // --- Early return for empty containers ---
     let children = elidex_layout_block::items::layout_children(dom, entity, input.placement());
@@ -482,10 +482,34 @@ pub fn layout_flex(
     // Stretch items using effective line sizes (includes align-content stretch extra).
     algo::stretch_items(&mut items, &lines.line_ranges, &lines.line_cross_sizes);
     let placements = algo::item_placements(&items, lines, &ctx);
-    let outcomes = algo::place_items(dom, &items, &placements, &ctx, &env);
-    if !collapsed.is_empty() {
-        rounds::place_collapsed(dom, &mut collapsed, &round, &ctx, &env);
-    }
+    // A probe owes the container's baseline, but no descendant positions.
+    // Collapsed items supply struts only and cannot be baseline sources.
+    let skip_placement = env.probe.is_probe();
+    #[cfg(test)]
+    let skip_placement = skip_placement && !tests::probe::PLACE_ALL.get();
+    let mut first_baseline = if skip_placement {
+        baseline::container_baseline(&items, &placements, lines, &ctx, |i, top| {
+            debug_assert!(items[i].asked_main.is_none());
+            let outcome = algo::layout_at_position(
+                dom,
+                &items[i],
+                &placements[i],
+                &ctx,
+                &env,
+                #[cfg(test)]
+                tests::probe::Purpose::Source,
+            );
+            baseline::answered_baseline(top, &outcome)
+        })
+    } else {
+        let outcomes = algo::place_items(dom, &items, &placements, &ctx, &env);
+        if !collapsed.is_empty() {
+            rounds::place_collapsed(dom, &mut collapsed, &round, &ctx, &env);
+        }
+        baseline::container_baseline(&items, &placements, lines, &ctx, |i, top| {
+            baseline::answered_baseline(top, &outcomes[i])
+        })
+    };
 
     // --- Fragmentation (CSS Flexbox L1 §12) ---
     // If inside a fragmentainer, check whether flex lines overflow the available
@@ -522,8 +546,6 @@ pub fn layout_flex(
         content_height
     };
 
-    let mut first_baseline =
-        baseline::container_baseline(&items, &placements, &outcomes, lines, &ctx);
     if style.overflow_x.is_scroll_container() || style.overflow_y.is_scroll_container() {
         // CSS Align 3 §9.1: that of a scroll container is not outside its border edges.
         first_baseline = first_baseline.map(|baseline| {
@@ -553,7 +575,7 @@ pub fn layout_flex(
     // when it is itself positioned (or is the root).
     // CSS Transforms L1 §2: transform establishes CB for all descendants.
     let is_root = dom.get_parent(entity).is_none();
-    let is_cb = !input.is_probe
+    let is_cb = !input.probe.is_probe()
         && (is_root
             || elidex_layout_block::helpers::BoxTree::owns_positioned_descendants(
                 dom, entity, &style,

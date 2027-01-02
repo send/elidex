@@ -168,12 +168,14 @@ pub(crate) fn start_error(e: io::Error) -> crate::NetError {
 }
 
 pub(crate) mod budget;
+pub(crate) mod starts;
 
 /// The last owner wakes the broker even when a connection attempt or a
 /// resolver outlives its parent. Established drivers never inherit this.
 pub(crate) struct Reservation {
     pub(crate) count: Option<budget::Count<'static>>,
-    pub(crate) released: crossbeam_channel::Sender<u64>,
+    pub(crate) permit: Option<starts::Permit>,
+    pub(crate) released: crossbeam_channel::Sender<(u64, starts::Class)>,
     #[cfg(test)]
     pub(crate) probe: Option<crossbeam_channel::Sender<Probe>>,
 }
@@ -192,7 +194,10 @@ impl Drop for Reservation {
         let count = self.count.take().expect("live reservation");
         let id = count.client();
         drop(count);
-        let _ = self.released.send(id);
+        let permit = self.permit.take().expect("live start");
+        let class = permit.class();
+        drop(permit);
+        let _ = self.released.send((id, class));
     }
 }
 

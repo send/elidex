@@ -674,15 +674,6 @@ pub(super) fn dispatch_selectionchange(vm: &mut VmInner, document_entity: elidex
         interface,
         crate::vm::event_state::EventData::None,
     );
-    let mut g = vm.push_temp_root(JsValue::Object(event_id));
-    g.dispatched_events.insert(event_id);
-    {
-        let mut ctx = NativeContext::new_call(&mut g);
-        let _ = super::event_target_dispatch::dispatch_script_event(
-            &mut ctx,
-            event_id,
-            document_entity,
-        );
-    }
-    g.dispatched_events.remove(&event_id);
+    let ctx = &mut NativeContext::new_call(vm);
+    let _ = super::event_target_dispatch::dispatch_script_event(ctx, event_id, document_entity);
 }

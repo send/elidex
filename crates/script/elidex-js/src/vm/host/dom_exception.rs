@@ -340,7 +340,7 @@ impl VmInner {
     /// pre-interned (it varies per call site — each `VmError`
     /// message string).
     pub(crate) fn build_dom_exception(&mut self, name: StringId, message: &str) -> JsValue {
-        let message = self.strings.intern(message);
+        let message = self.error_message(message);
         JsValue::Object(self.alloc_dom_exception(name, message))
     }
 

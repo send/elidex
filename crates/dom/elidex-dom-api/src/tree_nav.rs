@@ -3,7 +3,7 @@
 //! plus node info accessors (tagName, nodeName, nodeType, nodeValue,
 //! childElementCount, hasChildNodes).
 
-use elidex_ecs::{CommentData, DocTypeData, EcsDom, Entity, NodeKind, TagType, TextContent};
+use elidex_ecs::{CommentData, DocTypeData, EcsDom, Entity, NodeKind, TextContent};
 use elidex_plugin::JsValue;
 use elidex_script_session::{ComponentKind, DomApiError, DomApiHandler, SessionCore};
 
@@ -312,11 +312,9 @@ impl DomApiHandler for GetTagName {
         _session: &mut SessionCore,
         dom: &mut EcsDom,
     ) -> Result<JsValue, DomApiError> {
-        if let Ok(tag) = dom.world().get::<&TagType>(this) {
-            Ok(JsValue::String(tag.0.to_ascii_uppercase().into()))
-        } else {
-            Ok(JsValue::Null)
-        }
+        Ok(dom
+            .element_node_name(this)
+            .map_or(JsValue::Null, JsValue::String))
     }
 }
 
@@ -342,11 +340,9 @@ impl DomApiHandler for GetNodeName {
         let kind = dom.node_kind(this);
         let name = match kind {
             Some(NodeKind::Element) => {
-                if let Ok(tag) = dom.world().get::<&TagType>(this) {
-                    tag.0.to_ascii_uppercase()
-                } else {
-                    String::new()
-                }
+                return Ok(JsValue::String(
+                    dom.element_node_name(this).unwrap_or_default(),
+                ))
             }
             Some(NodeKind::Text) => "#text".to_string(),
             Some(NodeKind::Document) => "#document".to_string(),

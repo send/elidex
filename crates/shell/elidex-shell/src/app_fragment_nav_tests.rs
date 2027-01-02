@@ -15,9 +15,11 @@
 use elidex_script_session::NavigationType;
 
 use super::test_support::{
-    app_at, base, current_url, cursor_over_content, history_len, pipeline_url, url,
+    app_at, base, current_url, cursor_over_content, eval_request, finish_loading, history_len,
+    pipeline_url, requests_wait, serve_page, url,
 };
 use super::App;
+use crate::net_test_support::sent_requests;
 
 fn scroll_y(app: &App) -> f32 {
     app.interactive.as_ref().unwrap().pipeline.scroll_offset().y
@@ -55,25 +57,42 @@ fn app_navigation_to_the_same_url_replaces_the_entry() {
 /// The history handling is decided when the script asks.
 #[test]
 fn app_later_replace_state_does_not_change_the_history_handling() {
-    for (script, len) in [
+    const B: &str = "https://example.com/b";
+    const X: &str = "https://example.com/#x";
+    for (script, target, len) in [
         (
             "location.assign('/b'); history.replaceState(1, '', '/b')",
+            B,
             2,
         ),
         (
             "history.replaceState(1, '', '/b'); location.assign('/b')",
+            B,
             1,
         ),
-        ("location.assign('#x')", 2),
+        ("location.assign('#x')", X, 2),
         (
             "location.assign('#x'); history.replaceState(1, '', '#x')",
+            X,
             1,
         ),
     ] {
         let mut app = app_at("<p>doc</p>", base());
-        let runtime = &mut app.interactive.as_mut().unwrap().pipeline.runtime;
-        let _ = runtime.vm().eval(script);
+        finish_loading(&mut app);
+        serve_page(&mut app, &url(B), "<p>b</p>");
+        let network = std::rc::Rc::clone(&app.inline_state().pipeline.network_handle);
+        eval_request(&mut app, script);
         app.process_pending_navigation();
+        assert!(!requests_wait(&app), "{script}");
+        assert_eq!(pipeline_url(&app).as_deref(), Some(target), "{script}");
+        let sent = sent_requests(&network);
+        // A navigation to a fragment loads nothing.
+        let expected: &[&str] = if target == B {
+            &["GET https://example.com/b"]
+        } else {
+            &[]
+        };
+        assert_eq!(sent, expected, "{script}");
         assert_eq!(history_len(&app), len, "{script}");
     }
 }
@@ -83,20 +102,22 @@ fn app_later_replace_state_does_not_change_the_history_handling() {
 /// path (without it, `Reload` would fragment-skip-push → `len == 2`).
 #[test]
 fn app_js_reload_of_fragment_url_no_history_growth() {
-    let mut app = app_at("<p>doc</p>", url("https://example.com/a#x"));
+    let page = url("https://example.com/a#x");
+    let mut app = app_at("<p>doc</p>", page.clone());
+    finish_loading(&mut app);
     assert_eq!(history_len(&app), 1);
+    serve_page(&mut app, &page, "<p>again</p>");
+    let network = std::rc::Rc::clone(&app.inline_state().pipeline.network_handle);
 
     // location.reload() → a Reload navigation to the current URL.
-    let _ = app
-        .interactive
-        .as_mut()
-        .unwrap()
-        .pipeline
-        .runtime
-        .vm()
-        .eval("location.reload();");
+    eval_request(&mut app, "location.reload();");
     app.process_pending_navigation();
 
+    assert_eq!(
+        sent_requests(&network),
+        ["GET https://example.com/a#x"],
+        "the page is loaded again"
+    );
     assert_eq!(
         history_len(&app),
         1,

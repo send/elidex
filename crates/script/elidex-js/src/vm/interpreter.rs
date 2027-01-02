@@ -2,7 +2,8 @@
 //!
 //! The main dispatch loop lives in `dispatch.rs`; this module provides the
 //! entry points (`eval`, `run_script`, `call`, `call_construct_native`,
-//! `with_call_mode`, and `run_function` for the initial `Eval` frame) and the
+//! `with_call_mode`, `run_function` for the initial `Eval` frame and
+//! `run_module_function` for the code of a module) and the
 //! shared stack helpers.  Call dispatch and frame entry (`call_dispatch`,
 //! `call_internal`, `push_js_call_frame`) live in `interpreter_call.rs`.
 
@@ -389,6 +390,22 @@ impl VmInner {
                 None,
             )
         })
+    }
+
+    /// Run a function that a module compiles to.  Its `this` is `undefined`
+    /// (ECMA-262 §9.1.1.5.4), and it has no completion value.
+    pub(super) fn run_module_function(&mut self, func_id: FuncId) -> Result<(), VmError> {
+        self.with_call_mode(super::value::CallMode::Call, |vm, _mode| {
+            vm.call_internal(
+                func_id,
+                super::frame::FrameThisEnv::bound(JsValue::Undefined),
+                &[],
+                Arc::from([]),
+                FrameKind::Function,
+                None,
+            )
+        })
+        .map(|_| ())
     }
 }
 

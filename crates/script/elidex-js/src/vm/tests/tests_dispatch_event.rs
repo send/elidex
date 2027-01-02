@@ -280,8 +280,7 @@ fn reentrant_dispatch_throws_invalid_state_error() {
 
 #[test]
 fn sequential_dispatch_of_same_event_succeeds() {
-    // `dispatched_events` is in-flight only — a completed dispatch
-    // clears membership (DOM dispatch step 10 unsets the dispatch flag).
+    // DOM dispatch step 10 unsets the dispatch flag.
     let out = eval_tree_number(
         "var evt = new Event('c');\
          var n = 0;\
@@ -421,57 +420,43 @@ fn multiple_listeners_fire_in_registration_order() {
 // VM-state hygiene
 // ---------------------------------------------------------------------------
 
-#[test]
-fn dispatched_events_membership_is_cleared_after_dispatch() {
-    // Internal invariant: the `dispatched_events` set must be empty
-    // once a successful dispatch completes (else sequential dispatch
-    // would throw — covered functionally above, but this asserts
-    // the lower-level state directly for regression-defence against
-    // accidental leaks in the cleanup path).
+/// Runs `script` over the simple tree; the event that it leaves in `sent` is no
+/// longer under dispatch and the value stack has its earlier length.
+fn assert_dispatch_ended(script: &str) {
     let mut vm = Vm::new();
     let mut session = SessionCore::new();
     let mut dom = EcsDom::new();
     build_simple_tree(&mut vm, &mut session, &mut dom);
-
-    vm.eval(
-        "el.addEventListener('c', function () {});\
-         el.dispatchEvent(new Event('c'));",
-    )
-    .unwrap();
-
-    assert!(
-        vm.inner.dispatched_events.is_empty(),
-        "dispatched_events leaked after successful dispatch: {:?}",
-        vm.inner.dispatched_events
-    );
+    let depth = vm.inner.stack.len();
+    vm.eval(script).unwrap();
+    let Some(JsValue::Object(sent)) = vm.get_global("sent") else {
+        panic!("the script sets `sent`")
+    };
+    assert!(!vm.inner.is_event_dispatching(sent));
+    assert_eq!(vm.inner.stack.len(), depth);
+    vm.inner.collect_garbage();
+    assert!(!vm.inner.is_event_dispatching(sent));
     vm.unbind();
 }
 
 #[test]
-fn dispatched_events_cleared_after_invalid_state_throw() {
-    // The outer dispatchEvent completes normally — the InvalidStateError
-    // is raised by the re-entrant inner call which is caught by the
-    // user's try/catch.  Both the outer and inner tracking must be
-    // cleared on completion.
-    let mut vm = Vm::new();
-    let mut session = SessionCore::new();
-    let mut dom = EcsDom::new();
-    build_simple_tree(&mut vm, &mut session, &mut dom);
+fn the_flag_and_the_root_end_with_the_dispatch() {
+    assert_dispatch_ended(
+        "globalThis.sent = new Event('c');\
+         el.addEventListener('c', function () {});\
+         el.dispatchEvent(sent);",
+    );
+}
 
-    vm.eval(
-        "el.addEventListener('c', function (e) {\
+#[test]
+fn the_flag_and_the_root_end_after_a_refused_dispatch_in_a_listener() {
+    assert_dispatch_ended(
+        "globalThis.sent = new Event('c');\
+         el.addEventListener('c', function (e) {\
              try { el.dispatchEvent(e); } catch (_) {}\
          });\
-         el.dispatchEvent(new Event('c'));",
-    )
-    .unwrap();
-
-    assert!(
-        vm.inner.dispatched_events.is_empty(),
-        "leaked ids after re-entrant throw: {:?}",
-        vm.inner.dispatched_events
+         el.dispatchEvent(sent);",
     );
-    vm.unbind();
 }
 
 // ---------------------------------------------------------------------------
@@ -489,34 +474,6 @@ fn dispatch_on_non_host_object_silently_returns_true() {
          f.call({}, new Event('c'));",
     );
     assert!(out);
-}
-
-// ---------------------------------------------------------------------------
-// GC sweep pruning (S3 pattern) — dispatched_events must not hold
-// stale ids after GC reclaims a dispatched event object.
-// ---------------------------------------------------------------------------
-
-#[test]
-fn dispatched_events_pruned_after_gc() {
-    // Run a dispatch, force a GC, assert the set remains empty.
-    // Functions as regression coverage for the `bit_get` prune
-    // added in `gc.rs` sweep tail.
-    let mut vm = Vm::new();
-    let mut session = SessionCore::new();
-    let mut dom = EcsDom::new();
-    build_simple_tree(&mut vm, &mut session, &mut dom);
-    vm.eval(
-        "el.addEventListener('c', function () {});\
-         el.dispatchEvent(new Event('c'));",
-    )
-    .unwrap();
-    // Directly invoke GC to exercise the sweep pass on the now-
-    // empty set.  With entries present this would trip the retain
-    // guard; with none present it's a cheap noop — both are
-    // desired post-conditions.
-    vm.inner.collect_garbage();
-    assert!(vm.inner.dispatched_events.is_empty());
-    vm.unbind();
 }
 
 // ---------------------------------------------------------------------------

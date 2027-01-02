@@ -247,11 +247,109 @@ fn element_name_queries_separate_html_expanded_and_local_matches() {
     assert!(!dom.matches_element_name(upper, Html("base")));
 
     let text = dom.create_text_ownerless_fixture("a");
-    // Give the non-element a matching tag so only the node kind rules it out.
-    dom.world_mut()
-        .insert_one(text, crate::TagType("a".into()))
-        .unwrap();
     for query in [Html("a"), Expanded(Some(&html), &local), Local("a")] {
         assert!(!dom.matches_element_name(text, query));
     }
+}
+
+#[test]
+fn base_and_template_require_exact_html_names() {
+    let mut dom = EcsDom::new();
+    for (ns, base, template, expected) in [
+        (Namespace::Html, "base", "template", true),
+        (Namespace::Html, "BASE", "TEMPLATE", false),
+        (Namespace::Svg, "base", "template", false),
+        (Namespace::MathMl, "base", "template", false),
+    ] {
+        let mut create =
+            |tag: &str| dom.create_element_ns(tag, ns, Attributes::default(), NewNodeOwner::NONE);
+        let base = create(base);
+        let template = create(template);
+        assert_eq!(dom.namespace_of(base).uri(), ns.uri());
+        assert_eq!(dom.namespace_of(template).uri(), ns.uri());
+        assert_eq!(dom.is_base_element(base), expected);
+        assert_eq!(dom.is_template_element(template), expected);
+    }
+}
+
+#[test]
+fn element_equality_includes_namespace_and_exact_local_name() {
+    let mut dom = EcsDom::new();
+    let [html, other, upper, svg] = [
+        (Namespace::Html, "slot"),
+        (Namespace::Html, "slot"),
+        (Namespace::Html, "SLOT"),
+        (Namespace::Svg, "slot"),
+    ]
+    .map(|(ns, name)| {
+        dom.create_element_ns(
+            name,
+            ns,
+            Attributes::default(),
+            crate::NewNodeOwner::ownerless_fixture(),
+        )
+    });
+    assert!(dom.nodes_equal(html, other));
+    assert!(dom.is_slot_element(html));
+    for node in [upper, svg] {
+        assert!(!dom.same_expanded_name(html, node));
+        assert!(!dom.nodes_equal(html, node));
+        assert!(!dom.is_slot_element(node));
+    }
+}
+
+#[test]
+fn an_html_name_is_found_among_the_names_given() {
+    let mut dom = EcsDom::new();
+    let names = ["input", "button"];
+    let mut found = |local: &str, namespace| {
+        let node =
+            dom.create_element_ns(local, namespace, Attributes::default(), NewNodeOwner::NONE);
+        dom.html_name_among(node, &names)
+    };
+    assert_eq!(found("button", Namespace::Html), Some("button"));
+    assert_eq!(found("input", Namespace::Html), Some("input"));
+    for (local, namespace) in [
+        ("select", Namespace::Html),
+        ("BUTTON", Namespace::Html),
+        ("button", Namespace::Svg),
+        ("input", Namespace::MathMl),
+    ] {
+        assert_eq!(found(local, namespace), None, "{local}");
+    }
+    let text = dom.create_text_ownerless_fixture("input");
+    assert_eq!(dom.html_name_among(text, &names), None);
+}
+
+#[test]
+fn only_elements_receive_tags_at_creation_and_clone() {
+    let mut dom = EcsDom::new();
+    let element = elem(&mut dom, "a");
+    let text = dom.create_text_ownerless_fixture("a");
+    let nodes = [
+        element,
+        text,
+        dom.create_comment_ownerless_fixture("a"),
+        dom.create_document_fragment_ownerless_fixture(),
+        dom.create_document_node(),
+        dom.create_document_type("html", "", "", NewNodeOwner::NONE),
+    ];
+    for node in nodes {
+        let owner = dom.node_document_for_new_nodes(node);
+        let copy = dom.clone_node_shallow(node, owner).unwrap();
+        for id in [node, copy] {
+            assert_eq!(
+                dom.world().get::<&crate::TagType>(id).is_ok(),
+                node == element
+            );
+        }
+    }
+    // A malformed source must not spread an element payload to a text clone.
+    dom.world_mut()
+        .insert_one(text, crate::TagType("a".into()))
+        .unwrap();
+    let owner = dom.node_document_for_new_nodes(text);
+    let copy = dom.clone_node_shallow(text, owner).unwrap();
+    assert_eq!(dom.node_kind(copy), Some(NodeKind::Text));
+    assert!(dom.world().get::<&crate::TagType>(copy).is_err());
 }

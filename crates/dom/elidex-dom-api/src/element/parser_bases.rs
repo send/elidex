@@ -1,8 +1,8 @@
-//! The base URL of an element that the parser made.
+//! The environment in which a URL of an element that the parser made is parsed.
 
 use std::sync::Arc;
 
-use elidex_ecs::{AboutBaseUrl, CreatedBeforeBase, EcsDom, Entity};
+use elidex_ecs::{AboutBaseUrl, CreatedBeforeBase, EcsDom, Entity, UrlEnvironment};
 use url::Url;
 
 use super::document_base::api_base_url;
@@ -14,11 +14,12 @@ use super::document_base::api_base_url;
 /// §4.12.1.1). An image is resolved in a microtask (§4.8.4.3.5, steps 8 and 14), and the
 /// time of its element is what this loader takes for it too. For an element with
 /// [`CreatedBeforeBase`] the `<base>` of the document did not exist then, so it takes the
-/// fallback base URL (§2.4.3). Every other one takes the API base URL.
+/// fallback base URL (§2.4.3). Every other one takes the API base URL. The encoding of
+/// the document is the same for all of them.
 pub struct ParserBases {
-    fallback: Arc<Url>,
+    fallback: Arc<UrlEnvironment>,
     /// `None` where it is the fallback.
-    api: Option<Arc<Url>>,
+    api: Option<Arc<UrlEnvironment>>,
 }
 
 impl ParserBases {
@@ -29,15 +30,17 @@ impl ParserBases {
         let about_base_url = dom.world().get::<&AboutBaseUrl>(document).ok();
         let fallback = about_base_url.map_or_else(|| document_url.clone(), |url| url.0.clone());
         let api = api_base_url(dom, document, document_url);
+        let encoding = dom.document_encoding(document);
+        let environment = |base| Arc::new(UrlEnvironment::new(base, encoding));
         Self {
-            api: (api != fallback).then(|| Arc::new(api)),
-            fallback: Arc::new(fallback),
+            api: (api != fallback).then(|| environment(api)),
+            fallback: environment(fallback),
         }
     }
 
-    /// The base URL of `element`.
+    /// The environment of `element`.
     #[must_use]
-    pub fn for_element(&self, dom: &EcsDom, element: Entity) -> &Arc<Url> {
+    pub fn for_element(&self, dom: &EcsDom, element: Entity) -> &Arc<UrlEnvironment> {
         match &self.api {
             Some(api) if dom.world().get::<&CreatedBeforeBase>(element).is_err() => api,
             _ => &self.fallback,
@@ -81,9 +84,9 @@ mod tests {
         let (doc, [before, after]) = document(&mut dom);
         finish_parsed_document(&mut dom, doc, None, &page);
         let bases = ParserBases::new(&dom, doc, &page);
-        assert_eq!(**bases.for_element(&dom, before), page);
+        assert_eq!(*bases.for_element(&dom, before).base(), page);
         let after = bases.for_element(&dom, after);
-        assert_eq!(after.as_str(), "https://page.example/dir/b/");
+        assert_eq!(after.base().as_str(), "https://page.example/dir/b/");
     }
 
     #[test]
@@ -94,9 +97,9 @@ mod tests {
         let srcdoc = url("about:srcdoc");
         finish_parsed_document(&mut dom, doc, Some(creator.clone()), &srcdoc);
         let bases = ParserBases::new(&dom, doc, &srcdoc);
-        assert_eq!(**bases.for_element(&dom, before), creator);
+        assert_eq!(*bases.for_element(&dom, before).base(), creator);
         let after = bases.for_element(&dom, after);
-        assert_eq!(after.as_str(), "https://creator.example/x/b/");
+        assert_eq!(after.base().as_str(), "https://creator.example/x/b/");
     }
 
     #[test]
@@ -108,6 +111,6 @@ mod tests {
         finish_parsed_document(&mut dom, doc, None, &page);
         let bases = ParserBases::new(&dom, doc, &page);
         assert!(bases.api.is_none());
-        assert_eq!(**bases.for_element(&dom, html), page);
+        assert_eq!(*bases.for_element(&dom, html).base(), page);
     }
 }

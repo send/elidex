@@ -33,7 +33,7 @@ fn observe(
     CALLS.with_borrow_mut(|calls| {
         calls.push(Call {
             entity,
-            probe: input.is_probe,
+            probe: input.probe.is_probe(),
             returned_origin: result.layout_box.content.origin,
             generation: result.layout_box.layout_generation,
             assigned: input.assigned,
@@ -68,7 +68,7 @@ fn run_at_generation(dom: &mut EcsDom, parent: Entity, width: f32, generation: u
         break_token: None,
         subgrid: None,
         layout_generation: generation,
-        is_probe: false,
+        probe: elidex_layout_block::Probe::No,
     };
     elidex_layout_flex::layout_flex(
         dom,
@@ -390,7 +390,7 @@ fn empty_and_depth_limited_boxes_keep_assigned_zero_and_signed_edges() {
                 break_token: None,
                 subgrid: None,
                 layout_generation: 3,
-                is_probe: false,
+                probe: elidex_layout_block::Probe::No,
             };
             let result = dispatch_layout_child(&mut dom, item, &input);
             assert_eq!(result.layout_box.content.size, Size::new(0.0, 20.0));
@@ -740,7 +740,7 @@ fn empty_vertical_table_direct_receiver_clamps_only_the_missing_axis() {
             break_token: None,
             subgrid: None,
             layout_generation: 0,
-            is_probe: false,
+            probe: elidex_layout_block::Probe::No,
         };
         let result = elidex_layout_table::layout_table(&mut dom, table, &input, DISPATCH);
         assert_eq!(result.layout_box.content.size, Size::new(expected, 80.0));

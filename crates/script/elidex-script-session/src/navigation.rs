@@ -51,7 +51,7 @@ pub enum NavigationType {
 
 /// A pending navigation request from `location.assign()` / `location.href = …`
 /// / `location.replace()` / `location.reload()` (WHATWG HTML §7.4.2.2
-/// "Beginning navigation"). The shell runs the navigate algorithm and commits
+/// "Beginning navigation"), or from a form. The shell runs the navigate algorithm and commits
 /// the new URL back into the engine after the load.
 #[derive(Clone, Debug)]
 pub struct NavigationRequest {

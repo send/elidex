@@ -282,12 +282,12 @@ fn textarea_rows_run_the_frame() {
 fn a_control_kind_of_equal_size_runs_the_frame() {
     let p = build_pipeline_interactive("<body><input id=x value=ab>", "");
     let _ = component_edit("kind", p, |p, x| {
-        let world = p.dom.world_mut();
-        let mut control = world.get::<&mut FormControlState>(x).unwrap();
+        let mut control = p.dom.world().get::<&mut FormControlState>(x).unwrap();
         assert_eq!(control.kind, FormControlKind::TextInput, "control");
-        let size = elidex_form::form_intrinsic_size(&control);
+        let size = elidex_form::form_intrinsic_size(&p.dom, x, &control);
         control.kind = FormControlKind::Password;
-        assert_eq!(elidex_form::form_intrinsic_size(&control), size, "control");
+        let after = elidex_form::form_intrinsic_size(&p.dom, x, &control);
+        assert_eq!(after, size, "control");
     });
 }
 

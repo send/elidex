@@ -173,8 +173,8 @@ fn check_partial(extract: bool, mirror: bool) {
         let frag = range.extract_contents(&mut dom, &mut Vec::new()).unwrap();
         let children = dom.children(frag);
         assert_eq!(children.len(), 2);
-        assert!(dom.has_tag(children[0], "p"));
-        assert!(dom.has_tag(children[1], "span"));
+        assert!(dom.matches_element_name(children[0], elidex_ecs::ElementNameQuery::Html("p")));
+        assert!(dom.matches_element_name(children[1], elidex_ecs::ElementNameQuery::Html("span")));
         assert_ne!(children[0], first);
         assert_ne!(children[1], second);
         assert_eq!(dom.children(children[usize::from(!mirror)]), [removed]);
@@ -612,11 +612,7 @@ fn document_checks_precede_insert_even_after_ten_thousand_comments() {
 fn missing_destination_relation_rejects_before_source_removal() {
     let mut dom = EcsDom::new();
     // The ownerless element fixture's components except the private TreeRelation.
-    let destination = dom.world_mut().spawn((
-        NodeKind::Element,
-        elidex_ecs::TagType("p".into()),
-        Attributes::default(),
-    ));
+    let destination = dom.create_unlinked_element_fixture();
     let source = dom.create_element_ownerless_fixture("div", Attributes::default());
     let child = element(&mut dom, source, "x");
     let (mut registry, bridge) = LiveRangeRegistry::new_pair();

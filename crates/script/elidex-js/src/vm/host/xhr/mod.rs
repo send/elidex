@@ -27,6 +27,8 @@ pub(crate) use delivery::{Route, Task};
 pub(crate) struct Registry {
     pub(in crate::vm) upload_prototype: Option<ObjectId>,
     #[cfg(test)]
+    pub(crate) document_limit: Option<usize>,
+    #[cfg(test)]
     pub(crate) done_first: bool,
     #[cfg(test)]
     pub(crate) reader_failure: bool,

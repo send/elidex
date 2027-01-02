@@ -32,12 +32,12 @@ fn nested_partial_ancestors() {
     let fragment = live.extract_contents(&mut dom, &mut Vec::new()).unwrap();
     let nodes = dom.children(fragment);
     assert_eq!(nodes.len(), 3);
-    assert!(dom.has_tag(nodes[0], "b"));
+    assert!(dom.matches_element_name(nodes[0], elidex_ecs::ElementNameQuery::Html("b")));
     let inner = dom.get_first_child(nodes[0]).unwrap();
-    assert!(dom.has_tag(inner, "i"));
+    assert!(dom.matches_element_name(inner, elidex_ecs::ElementNameQuery::Html("i")));
     assert_eq!(dom.child_text_content(inner), "b");
     assert_eq!(nodes[1], middle);
-    assert!(dom.has_tag(nodes[2], "em"));
+    assert!(dom.matches_element_name(nodes[2], elidex_ecs::ElementNameQuery::Html("em")));
     assert_eq!(dom.child_text_content(nodes[2]), "c");
     assert_eq!(dom.children(parent), [bold, emphasis]);
     assert_eq!(dom.child_text_content(italic), "a");
@@ -312,7 +312,7 @@ fn contents_order(extract: bool) {
     assert_eq!(outer.len(), 2);
     let wrapper = outer[0];
     assert_ne!(wrapper, bold);
-    assert!(dom.has_tag(wrapper, "b"));
+    assert!(dom.matches_element_name(wrapper, elidex_ecs::ElementNameQuery::Html("b")));
     let inner = dom.children(wrapper);
     assert_eq!(inner.len(), 3);
     assert_eq!(dom.child_text_content(wrapper), "ce");
@@ -495,12 +495,12 @@ fn right_prefix_precedes_empty_partial_child() {
         let [prefix, terminal]: [Entity; 2] = dom.children(last).try_into().unwrap();
         let [child]: [Entity; 1] = dom.children(first).try_into().unwrap();
         for (copy, source, tag) in [(first, left, "a"), (last, right, "b"), (terminal, end, "c")] {
-            assert!(dom.has_tag(copy, tag));
+            assert!(dom.matches_element_name(copy, elidex_ecs::ElementNameQuery::Html(tag)));
             assert_ne!(copy, source);
         }
         assert!(dom.children(terminal).is_empty());
         for (node, source, tag) in [(child, x, "x"), (center, middle, "m"), (prefix, y, "y")] {
-            assert!(dom.has_tag(node, tag));
+            assert!(dom.matches_element_name(node, elidex_ecs::ElementNameQuery::Html(tag)));
             assert_eq!(node == source, extract);
         }
     }

@@ -1,7 +1,6 @@
 //! ECMA-262 §§7.4.4, 14.7.5.7, 7.4.15 and 27.1.5.4.
 //! Compare the trace only after the async function has settled.
-use super::eval_global_string;
-use crate::bytecode::opcode::Op;
+use super::{assert_eval_bool, eval_global_string, evaluate_module};
 
 fn check(body: &str, expected: &str) {
     let source = format!(
@@ -201,27 +200,14 @@ fn missing_return_skips_await_but_undefined_result_does_not() {
 #[test]
 fn unsupported_module_await_fails_before_evaluation() {
     for statement in ["await side()", "for await (const x of side()) {}"] {
-        let source=format!("globalThis.called=false; function side(){{globalThis.called=true;return []}} try{{ {statement} }}catch(e){{globalThis.error=e instanceof TypeError}}");
-        let module = crate::compiler::compile_module(&source).unwrap();
-        assert!(module.declarations.has_top_level_await, "{statement}");
-        let code = &module.body.bytecode;
-        let mut ops = Vec::new();
-        let mut pc = 0;
-        while pc < code.len() {
-            let op = Op::from_byte(code[pc]).unwrap();
-            ops.push(op);
-            pc += 1 + op.operand_size();
-        }
-        let throw = ops
-            .iter()
-            .position(|&op| op == Op::ThrowTypeError)
-            .expect("a TypeError");
-        assert!(
-            !ops[..throw]
-                .iter()
-                .any(|op| format!("{op:?}").starts_with("Call")),
-            "{statement}: {ops:?}"
-        );
+        let mut vm = super::Vm::new();
+        vm.eval("var called = false; function side() { called = true; return [] }")
+            .unwrap();
+        let source = format!("side(); try {{ {statement} }} catch {{}}");
+        let reason = evaluate_module(&mut vm, &source).unwrap_err();
+        vm.set_global("reason", reason);
+        assert_eval_bool(&mut vm, "reason instanceof TypeError", true);
+        assert_eval_bool(&mut vm, "called", false);
     }
 }
 

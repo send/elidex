@@ -64,11 +64,16 @@ impl<'a> TeardownWindow<'a> {
     /// set is frozen, so the link mutations do not affect the order.
     /// `destroy_entity` skips its own admission check while the version flag is on,
     /// so the caller must have admitted the whole set.
-    pub(in crate::dom) fn reclaim(&mut self, nodes: Vec<(Entity, Option<Entity>)>) {
+    fn reclaim(&mut self, nodes: Vec<super::admission::ReclaimNode>) {
         let dom = self.dom();
-        for (entity, parent_tree) in nodes.into_iter().rev() {
+        for super::admission::ReclaimNode {
+            entity,
+            parent_tree,
+            id_root,
+        } in nodes.into_iter().rev()
+        {
             dom.invalidate_teardown_parent(dom.get_parent(entity), parent_tree);
-            let _ = dom.destroy_entity(entity);
+            let _ = dom.destroy_in_tree(entity, Some(id_root));
         }
     }
 
@@ -142,6 +147,10 @@ impl EcsDom {
     /// Returns `false` if the entity does not exist.
     #[must_use = "returns false if the entity does not exist"]
     pub fn destroy_entity(&mut self, entity: Entity) -> bool {
+        self.destroy_in_tree(entity, None)
+    }
+
+    fn destroy_in_tree(&mut self, entity: Entity, teardown_root: Option<Entity>) -> bool {
         if !self.contains(entity) {
             return false;
         }
@@ -159,7 +168,7 @@ impl EcsDom {
             .world
             .get::<&crate::components::ShadowHost>(entity)
             .ok()
-            .map(|sh| sh.shadow_root);
+            .map(|sh| sh.shadow_root());
         // Publishing needs a physical attachment. A surviving reciprocal pointer
         // must also be retired when the physical edge was unlinked earlier.
         let shadow_pairs = || {
@@ -191,7 +200,7 @@ impl EcsDom {
         self.retire_root_projection(entity);
         self.invalidate_projection_source(entity);
         self.update_iframe_connections(entity, false);
-        self.detach(entity);
+        self.detach_from_tree(entity, None, teardown_root);
         if let Some(parent) = parent {
             self.slot_children_changed(parent, entity);
         }
@@ -213,6 +222,8 @@ impl EcsDom {
         // `(parent, removed_index)` collapse required by DOM §4.2.3
         // "remove" step 3 → live range pre-remove steps (DOM §5.6 Interface
         // Range), steps 4–5 (Copilot PR186 R2 #3).
+        #[cfg(any(test, feature = "fixtures"))]
+        self.record_unsent_removal(entity, parent);
         let defer_focus_clear = if let (Some(p), Some((idx, was_connected))) = (parent, fire) {
             self.fire_after_remove(entity, p, idx, was_connected);
             false
@@ -249,11 +260,12 @@ impl EcsDom {
         for (host, root) in shadow_pairs() {
             if self.reciprocal_shadow_links(host, root) {
                 if root == entity {
-                    let _ = self.world.remove_one::<crate::components::ShadowHost>(host);
+                    let _ = self.set_shadow_link(host, None);
                     self.rev_version(host);
                 } else {
                     self.invalidate_slot_routes(root);
                     self.retire_root_projection(root);
+                    self.forget_named_slots(root);
                     let _ = self.world.remove_one::<ShadowRoot>(root);
                     self.rev_version(root);
                 }
@@ -267,7 +279,7 @@ impl EcsDom {
         }
         self.despawn_with_link_revision(entity);
         if self.projection_recovery_pending {
-            self.invalidate_world_projections();
+            self.invalidate_recovery_reads();
         }
 
         // Deferred §2.1.4 focused-area reset (no-dispatcher / parentless-root
@@ -284,32 +296,6 @@ impl EcsDom {
         }
 
         true
-    }
-
-    fn orphan_children_before_despawn(&mut self, entity: Entity) {
-        self.invalidate_slot_routes(entity);
-        self.invalidate_projection_source(entity);
-        let first_child = self.read_rel(entity, |rel| rel.first_child);
-        let mut child = first_child;
-        while let Some(c) = child {
-            let next = self.get_next_sibling(c);
-            self.invalidate_slot_routes(c);
-            self.invalidate_projection_source(c);
-            self.clear_rel(c);
-            child = next;
-        }
-
-        if first_child.is_some() {
-            // A despawn callback can read both a new list and a saved snapshot.
-            self.update_rel(entity, |rel| {
-                rel.first_child = None;
-                rel.last_child = None;
-                rel.exposed_child_count = 0;
-                rel.child_element_count = 0;
-                rel.update_element_ends(None);
-            });
-            self.rev_version(entity);
-        }
     }
 
     /// Despawn `root` and its entire subtree (shadow-including), returning

@@ -221,3 +221,34 @@ fn legacy_target_override_applies_only_to_the_window_of_the_active_document() {
     // No active document.
     assert_eq!(items(a.window, None), [(a.window, a.window, true)]);
 }
+
+#[test]
+fn ua_related_other_document_retargets_without_changing_the_window() {
+    let (mut dom, active, _, _, target) = tree();
+    let other = dom.create_document_node();
+    let host = elem(&mut dom, "div");
+    assert!(dom.append_child(other, host));
+    let root = dom.attach_shadow(host, ShadowRootMode::Closed).unwrap();
+    let child = elem(&mut dom, "span");
+    assert!(dom.append_child(root, child));
+    let mut event = DispatchEvent::new_composed("mouseover", target);
+    event.payload = EventPayload::Mouse(elidex_plugin::MouseEventInit::default());
+    for related in [Some(host), Some(child), None] {
+        event.related_target = related;
+        let path = build_propagation_path(&dom, &event, Some(active), event.related_endpoint());
+        assert_eq!(path[0].invocation, active.window);
+        assert!(path
+            .iter()
+            .all(|item| item.related_target == related.map(|_| RelatedEndpoint::Node(host))));
+    }
+    event.target = host;
+    event.related_target = Some(child);
+    assert!(
+        build_propagation_path(&dom, &event, Some(active), event.related_endpoint()).is_empty()
+    );
+    event.related_target = Some(host);
+    assert_eq!(
+        build_propagation_path(&dom, &event, Some(active), event.related_endpoint())[0].invocation,
+        other
+    );
+}

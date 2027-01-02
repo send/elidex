@@ -133,7 +133,7 @@ pub(crate) fn try_set(
     if !vm.is_bound() {
         return Some(Ok(()));
     }
-    let mark = vm.native_mark();
+    let mark = vm.enter_element_queue();
     let result = invoke_dom_api(
         &mut NativeContext::new_call(vm),
         "dataset.set",
@@ -159,7 +159,7 @@ pub(crate) fn try_delete(
         Ok(_) => return None,
         Err(e) => return Some(Err(e)),
     };
-    let mark = vm.native_mark();
+    let mark = vm.enter_element_queue();
     let name = elidex_dom_api::element::camel_to_data_attr(&vm.strings.dom_string(key_sid));
     let qname = vm.strings.intern_dom(&name);
     let mut ctx = NativeContext::new_call(vm);

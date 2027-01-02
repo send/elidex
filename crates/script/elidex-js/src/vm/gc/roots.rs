@@ -13,7 +13,6 @@ use std::collections::HashMap;
 
 use super::super::frame::{CallFrame, Upvalue};
 use super::super::global_env::GlobalDeclarativeRecord;
-use super::super::module::Modules;
 use super::super::natives_promise::Microtask;
 use super::super::value::{JsValue, Object, ObjectId};
 #[cfg(feature = "engine")]
@@ -36,9 +35,7 @@ pub(super) struct GcRoots<'a> {
     /// moved the storage to this dedicated stack.
     pub(super) saved_completion_stack: &'a [JsValue],
     pub(super) current_exception: JsValue,
-    /// The module records, which have marks of their own.
-    pub(super) modules: &'a Modules,
-    pub(super) proto_roots: [Option<ObjectId>; 247],
+    pub(super) proto_roots: [Option<ObjectId>; 248],
     pub(super) regexp_protocols: &'a [Option<ObjectId>],
     pub(super) regexp_flag_getters: &'a [Option<ObjectId>],
     /// The error prototypes, addressed by `super::super::value::ErrorClass`.
@@ -251,34 +248,6 @@ pub(super) struct GcRoots<'a> {
     #[cfg(feature = "engine")]
     pub(super) idb_request_states:
         &'a HashMap<ObjectId, super::super::host::indexeddb::IdbRequestState>,
-    /// `dispatched_events` — Event `ObjectId`s whose dispatch is
-    /// currently in flight.  Rooting these keeps freshly-allocated
-    /// synthetic events (e.g. `dispatch_simple_event` for `reset` /
-    /// `invalid`) reachable across any GC triggered by transitive
-    /// allocations inside `dispatch_script_event` (composedPath
-    /// wrapper alloc, listener-fired user-code wrappers, etc.) —
-    /// `dispatch_script_event` cannot push the event onto the JS
-    /// stack until after it has set up the dispatch plan, leaving
-    /// a window where a sweep-prune-only design would collect the
-    /// event mid-setup.
-    ///
-    /// **Panic-leak caveat** — earlier comments (R22/R24) framed the
-    /// `gc/prune.rs` sweep tail (`dispatched_events.retain(|id|
-    /// bit_get(marks, id.0))`) as defensive cleanup if a Rust panic
-    /// skipped the matching `.remove`.  That's not actually
-    /// achievable now: rooting the entry here means the underlying
-    /// `Event` object IS marked, so its mark bit IS set, so the
-    /// `retain` call keeps the leaked id forever.  In practice the
-    /// leak is unreachable on the listener-exception path. The walker records
-    /// whether a listener threw, discards the exception, and continues without
-    /// unwinding. DOM §2.9 inner invoke step 2.13.1 also requires reporting the
-    /// exception to the callback's associated global (#11-html-report-an-exception). A real
-    /// panic-safe shape would need either `unsafe` (`*mut VmInner`
-    /// in a Drop guard) or a `RefCell<HashSet>` refactor; both are
-    /// out of scope for this PR (`-D unsafe-code` workspace + the
-    /// dispatch borrow-graph make in-place RAII non-trivial).
-    #[cfg(feature = "engine")]
-    pub(super) dispatched_events: &'a std::collections::HashSet<ObjectId>,
     // The DOM §3.2 dependent-signal sets (`AbortSignalState::links`) are
     // weak by spec — no GC roots live there.  The sweep tail prunes dead
     // `ObjectId`s from them (see `mark_roots` step (k) for the rationale).
@@ -290,7 +259,7 @@ pub(super) fn mark_roots(
     roots: &GcRoots<'_>,
     obj_marks: &mut [u64],
     uv_marks: &mut [u64],
-    module_marks: &mut [u64],
+    modules: &mut ModuleMarker<'_>,
     work: &mut Vec<u32>,
 ) {
     // (a) Stack values
@@ -300,7 +269,7 @@ pub(super) fn mark_roots(
 
     // (b) Call frame roots
     for frame in roots.frames {
-        mark_frame(frame, roots.upvalues, uv_marks, obj_marks, work);
+        mark_frame(frame, roots.upvalues, uv_marks, obj_marks, modules, work);
     }
 
     // (c) Completion and exception
@@ -634,21 +603,9 @@ pub(super) fn mark_roots(
         }
     }
 
-    // (j.4) In-flight dispatched events.  Any allocation triggered
-    // mid-dispatch (`composedPath` Array, target wrappers,
-    // listener-fired user code) could otherwise collect the event
-    // before its own slots are read by `dispatch_script_event`'s
-    // setup phase.
-    #[cfg(feature = "engine")]
-    for &event_id in roots.dispatched_events {
-        mark_object(event_id, obj_marks, work);
-    }
-
     // (k) DOM §3.2: both sets are weak. Only a live source can retain
     // a §3.2.1 candidate (gc/keepalive.rs and gc/trace/host.rs).
 
-    // (l) Module records, and what they lead to.
-    let mut modules = ModuleMarker::new(roots.modules, module_marks);
+    // (l) Module records.  `trace_work_list` follows what they lead to.
     modules.mark_roots(obj_marks, work);
-    modules.trace();
 }

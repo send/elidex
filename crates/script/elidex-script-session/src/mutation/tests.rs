@@ -401,10 +401,7 @@ fn apply_set_attribute_records_old_value() {
 fn apply_remove_attribute() {
     let mut dom = EcsDom::new();
     let e = elem(&mut dom, "div");
-    {
-        let mut attrs = dom.world_mut().get::<&mut Attributes>(e).unwrap();
-        attrs.set("id", "test");
-    }
+    let _ = dom.set_attribute(e, "id", "test");
 
     let m = Mutation::RemoveAttribute {
         entity: e,

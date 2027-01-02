@@ -1,6 +1,6 @@
 //! Label association for form controls.
 
-use elidex_ecs::{Attributes, EcsDom, ElementNameQuery, Entity};
+use elidex_ecs::{Attributes, EcsDom, ElementNameQuery, Entity, LightTreeStep};
 
 use crate::FormControlState;
 
@@ -13,16 +13,13 @@ pub use index::{ensure_label_index, labels_for_control};
 /// (`#11-element-internals`).
 #[must_use]
 pub fn is_labelable_element(dom: &EcsDom, entity: Entity) -> bool {
-    if !dom.is_html_namespace(entity) {
-        return false;
-    }
-    let by_name = dom.with_tag_name(entity, |tag| match tag {
-        Some("button" | "meter" | "output" | "progress" | "select" | "textarea") => Some(true),
-        Some("input") => None,
-        _ => Some(false),
-    });
-    if let Some(labelable) = by_name {
-        return labelable;
+    let names = [
+        "input", "button", "meter", "output", "progress", "select", "textarea",
+    ];
+    match dom.html_name_among(entity, &names) {
+        None => return false,
+        Some("input") => {}
+        Some(_) => return true,
     }
     // `<input type=hidden>` is explicitly NOT labelable.  Prefer
     // `FormControlState.kind` (already ASCII-lowered at attach
@@ -54,40 +51,15 @@ pub fn resolve_label_for(dom: &EcsDom, label_entity: Entity) -> Option<Entity> {
 
 fn first_with_id(dom: &EcsDom, label: Entity, id: &elidex_plugin::DomString) -> Option<Entity> {
     let root = dom.find_tree_root(label);
-    first_matching(dom, root, |node| {
-        dom.world()
-            .get::<&Attributes>(node)
-            .is_ok_and(|attrs| attrs.get("id") == Some(id))
-    })
-}
-
-// Follow light-tree links in both directions so even a wide parent
-// needs no child buffer. Each node is entered and left exactly once.
-// Bound the walk by the world size in case of corrupt links.
-fn tree_steps(dom: &EcsDom, root: Entity) -> impl Iterator<Item = (Entity, bool)> + '_ {
-    let mut step = Some((root, false));
-    let mut remaining = u64::from(dom.world().len()) * 2;
-    std::iter::from_fn(move || {
-        let (node, leaving) = step?;
-        remaining = remaining.checked_sub(1)?;
-        step = if !leaving {
-            Some(
-                dom.first_exposed_child(node)
-                    .map_or((node, true), |child| (child, false)),
-            )
-        } else if node == root {
-            None
-        } else if let Some(next) = dom.next_exposed_sibling(node) {
-            Some((next, false))
-        } else {
-            dom.get_parent(node).map(|parent| (parent, true))
-        };
-        Some((node, leaving))
-    })
-}
-
-fn first_matching(dom: &EcsDom, root: Entity, matches: impl Fn(Entity) -> bool) -> Option<Entity> {
-    tree_steps(dom, root).find_map(|(node, leaving)| (!leaving && matches(node)).then_some(node))
+    // HTML §4.10.4 includes the root itself, unlike DOM §4.2.4.
+    if dom
+        .world()
+        .get::<&Attributes>(root)
+        .is_ok_and(|attrs| attrs.get("id") == Some(id))
+    {
+        return Some(root);
+    }
+    dom.find_by_id(root, id)
 }
 
 fn explicit_target(
@@ -110,9 +82,12 @@ pub fn find_label_target(dom: &EcsDom, label: Entity) -> Option<Entity> {
         label,
         |id| first_with_id(dom, label, id),
         || {
-            first_matching(dom, label, |node| {
-                node != label && is_labelable_element(dom, node)
-            })
+            dom.light_tree_steps(label)
+                .skip(1)
+                .find_map(|step| match step {
+                    LightTreeStep::Enter(node) if is_labelable_element(dom, node) => Some(node),
+                    _ => None,
+                })
         },
     )
 }
@@ -381,14 +356,14 @@ mod tests {
     }
 
     #[test]
-    fn is_labelable_element_accepts_button_select_textarea() {
+    fn is_labelable_element_accepts_the_other_labelable_tags() {
         let mut dom = EcsDom::new();
-        let button = dom.create_element_ownerless_fixture("button", Attributes::default());
-        let select = dom.create_element_ownerless_fixture("select", Attributes::default());
-        let textarea = dom.create_element_ownerless_fixture("textarea", Attributes::default());
-        assert!(is_labelable_element(&dom, button));
-        assert!(is_labelable_element(&dom, select));
-        assert!(is_labelable_element(&dom, textarea));
+        for tag in [
+            "button", "meter", "output", "progress", "select", "textarea",
+        ] {
+            let element = dom.create_element_ownerless_fixture(tag, Attributes::default());
+            assert!(is_labelable_element(&dom, element), "{tag}");
+        }
     }
 
     #[test]

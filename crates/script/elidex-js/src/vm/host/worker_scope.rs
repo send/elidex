@@ -354,10 +354,8 @@ impl VmInner {
         );
 
         g.set_dispatch_target(event_id, Some(target_wrapper));
-        g.dispatched_events.insert(event_id);
         let mut ctx = NativeContext::new_call(&mut g);
         let _ = dispatch_script_event(&mut ctx, event_id, target_entity);
-        g.dispatched_events.remove(&event_id);
     }
 }
 

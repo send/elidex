@@ -899,7 +899,7 @@ fn a_text_input_reports_its_natural_height_beside_its_stated_height() {
     dom.world_mut().insert(node, (style, state)).unwrap();
     let fonts = FontDatabase::new();
     let mut input = base_input(&fonts);
-    input.is_probe = true;
+    input.probe = crate::Probe::Layout;
     let result = crate::layout_block_only(&mut dom, node, &input);
     assert_eq!(result.layout_box.content.size.height, 100.);
     assert_eq!(result.natural_block_size, Some(21.));

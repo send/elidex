@@ -38,6 +38,24 @@ fn test_font_family_strings() -> Vec<String> {
         .collect()
 }
 
+/// The baseline of a horizontal run in a flow made by hand: the ascent of
+/// [`TEST_FONT_FAMILIES`] at the default size. 0 without a font; then no text is painted.
+fn run_ascent() -> f32 {
+    static ASCENT: std::sync::LazyLock<f32> = std::sync::LazyLock::new(|| {
+        let params = elidex_text::TextMeasureParams {
+            families: TEST_FONT_FAMILIES,
+            font_size: elidex_plugin::ComputedStyle::default().font_size,
+            weight: 400,
+            style: fontdb::Style::Normal,
+            letter_spacing: 0.0,
+            word_spacing: 0.0,
+        };
+        elidex_text::measure_text(&elidex_text::FontDatabase::new(), &params, "")
+            .map_or(0.0, |metrics| metrics.ascent)
+    });
+    *ASCENT
+}
+
 /// Common test setup: creates a DOM with a root, one block element with a
 /// [`ComputedStyle`] and [`LayoutBox`], and returns `(dom, element)`.
 ///

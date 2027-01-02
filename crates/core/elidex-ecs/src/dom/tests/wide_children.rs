@@ -54,10 +54,10 @@ fn shadow_lists(
     let sr = dom.attach_shadow(host, ShadowRootMode::Open).unwrap();
     // Build both lists before enabling slot assignment. Recomputing a
     // projection for every insertion would make this fixture quadratic.
-    let root = dom.world.remove_one::<ShadowRoot>(sr).unwrap();
+    let root = dom.topology_fixture(|world| world.remove_one::<ShadowRoot>(sr).unwrap());
     let shadow = populate(dom, sr, width);
     let light = populate(dom, host, width - 2);
-    dom.world.insert_one(sr, root).unwrap();
+    dom.topology_fixture(|world| world.insert_one(sr, root).unwrap());
     (sr, light, shadow)
 }
 
@@ -112,6 +112,14 @@ fn c2_shadow_first_and_last() {
     let b = elem(&mut dom, "div");
     let other = populate(&mut dom, b, WIDE - 2);
     let (sr, light, shadow) = shadow_lists(&mut dom, a, WIDE);
+    assert_eq!(
+        super::id_lookup::checked_first(&dom, sr, "first"),
+        Some(shadow[0])
+    );
+    assert_eq!(
+        super::id_lookup::checked_first(&dom, a, "first"),
+        Some(light[0])
+    );
     let last = dom.attach_shadow(b, ShadowRootMode::Open).unwrap();
     assert_eq!(dom.get_first_child(a), Some(sr));
     assert_eq!(dom.get_last_child(b), Some(last));
@@ -132,14 +140,18 @@ fn c3_corrupt_sibling_cycles_stop_within_world_size() {
     let mut dom = EcsDom::new();
     let p = elem(&mut dom, "div");
     let c = populate(&mut dom, p, 3);
-    dom.world
-        .get::<&mut TreeRelation>(c[2])
-        .unwrap()
-        .next_sibling = Some(c[0]);
-    dom.world
-        .get::<&mut TreeRelation>(c[0])
-        .unwrap()
-        .prev_sibling = Some(c[2]);
+    dom.topology_fixture(|world| {
+        world
+            .get::<&mut TreeRelation>(c[2])
+            .unwrap()
+            .set_fixture_next_sibling(Some(c[0]));
+    });
+    dom.topology_fixture(|world| {
+        world
+            .get::<&mut TreeRelation>(c[0])
+            .unwrap()
+            .set_fixture_prev_sibling(Some(c[2]));
+    });
     let n = dom.world.len() as usize;
     // Bound the test even if a mutant drops the termination check.
     let forward = dom.children_iter(p).take(n + 1).count();

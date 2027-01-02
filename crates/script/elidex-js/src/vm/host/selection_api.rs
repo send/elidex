@@ -25,11 +25,11 @@
 //! For `<textarea>`, §4.10.20's "relevant value" is the **API value**
 //! (CR / CRLF normalized to LF).  `FormControlState` normalizes textarea
 //! newlines at every value-*establishment* site (the IDL `value` setter,
-//! parser child-text init, form reset) and for `setRangeText` (via
-//! `replace_selection`), so for those `state.value()` *is* the API value and
-//! these offsets are spec-correct with no extra work here.  Newline folding
-//! on the *interactive* edit paths (paste / IME) — and the coupled maxlength /
-//! `InputEvent` handling those entail — is the follow-up
+//! parser child-text init, form reset), for `setRangeText` (via
+//! `replace_selection`) and for the text of a user edit (via
+//! `insert_user_text`), so `state.value()` *is* the API value and these
+//! offsets are spec-correct with no extra work here.  The `data` of the
+//! `InputEvent` of a paste or an IME commit is the follow-up
 //! `#11-textarea-edit-path-newline-normalization`.
 //!
 //! ## Layering

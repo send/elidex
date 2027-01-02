@@ -371,7 +371,8 @@ enum Resolution { Binding { module: ModuleId, slot: u16 }, Namespace(ModuleId), 
 One name has one slot (S2 of the M1a plan), so equal slots of one module mean equal binding names, and step 9.e.iii is
 `==`.
 
-`resolve_export(module, name) -> Resolution` is a loop. Its stack has one frame for each module whose stars are being
+`resolve_export(module, name) -> Result<Resolution, VmError>` is a loop. Its error is the internal one for a request
+whose module is not loaded, which a linked graph does not have. Its stack has one frame for each module whose stars are being
 tried: `{ module, next_star, found }`. The name is the same in one frame and the frames below it only until an indirect
 export renames it, so a frame has its name too.
 
@@ -427,7 +428,8 @@ line starts: nothing in the VM reads those of a script either. `script_of_functi
 With that, `active_script`, `script_of`, `job_script_for` and `intern_source_text` serve modules unchanged, and
 `has_muted_errors` is false for a module. The doc of `ScriptId` says "a classic script or a module". The id in
 the row has two readers, both in a `debug_assert`: `script_of_function` compares it with the `module` of the function it was
-asked about, and `execute_module` finds the row by the record's `script` and compares it with the record (R9).
+asked about, and `execute_module` asks it for the row of the body and compares that with the record's `script`, and the
+`module` of the body with the record (R9).
 M3 reads it for the referrer.
 
 A source that does not parse gets no row. Its error is an object and carries no script, and no code can ever name the
@@ -446,12 +448,19 @@ which has nothing to root. An arrow at the top reads `this` through the `FrameTh
 | `GetModuleVar` | `get_value`; no value: ReferenceError | the target's environment is not there: ReferenceError (3.c); otherwise `get_value` of the target slot |
 | `SetModuleVar` | `set_mutable`: ReferenceError without a value, TypeError if immutable | TypeError. The binding is initialised (§9.1.1.5.5 step 3), so step 5.b of §9.1.1.1.5 applies and step 3 does not |
 | `InitModuleVar` | `initialize` | cannot be; `debug_assert` and an internal error |
+| `IncModuleVar`, `DecModuleVar` (NEW) | a writable Number: `step_number` (NEW) of the binding, with one lookup; otherwise the read of `GetModuleVar`, `update_numeric`, the write of `SetModuleVar` | the second way: the target is read and converted, then a TypeError |
 
-`GetModuleVar` pushes the value; the other two leave it on the stack, as the comments of the ops say. The errors are
-made by `binding_refused` of `vm/global_env.rs`, which becomes `pub(super)`, with the name of the slot in the running
-module. The arms of `GetModuleVar` and `SetModuleVar` hand a refusal to `throw_error(e, entry_frame_depth)`, as those of
-`GetGlobal` and `SetGlobal` do, so a `try` of the module catches it (E3). A frame without a module answers with
-today's internal error: the instruction was made by hand.
+`IncModuleVar` and `DecModuleVar` (u16 position, u8 prefix flag; numbers 165 and 166) are the update as one instruction,
+as a local, a global name, a property, an element and a private member have it. §5 needs them: the update as six
+instructions takes 1.34 of the time in a script. An upvalue gets none, since no measured limit asks for it.
+`DeclarativeBinding::step_number` is the short way of `ic_update_global` for a top-level `let`, moved to the type that
+both have; ToNumeric of a Number runs no script (§7.1.3), so one lookup serves the read and the write.
+
+`GetModuleVar` pushes the value, and the two updates push the old or the new one; the other two leave it on the stack,
+as the comments of the ops say. The errors are made by `binding_refused` of `vm/global_env.rs`, which becomes
+`pub(super)`, with the name of the slot in the running module. The arms of `GetModuleVar` and `SetModuleVar` hand a
+refusal to `throw_error(e, entry_frame_depth)`, as those of `GetGlobal` and `SetGlobal` do, so a `try` of the module
+catches it (E3). A frame without a module answers with today's internal error: the instruction was made by hand.
 
 **The cost of a read**: the frame's module, the row of the table, the environment, the slot, two tests. §5 has the
 limits.
@@ -471,7 +480,7 @@ the record from the function object (§4.9). So the environment is there for as 
 - No request left: with a top-level `await`, the refusal; otherwise `execute_module`, which is
   `run_module_function(body)`. Then step 16: pop the component, each `Done` with this module as cycle root.
 - An error of the walk is a value with its script. A `VmError` from a body is turned into them once: `or_script` with
-  the record's row, `record_script`, `vm_error_to_thrown`. Each member of the component stack becomes `Failed` with a
+  the record's row, then `vm_error_to_thrown`. Each member of the component stack becomes `Failed` with a
   copy (9.a), before anything can allocate. Then the promise is rejected through `reject_with_error`, so that the
   rejection has the script of the first throw.
 - Without an error the promise is fulfilled with `undefined`.
@@ -540,7 +549,8 @@ holds, and looks again.
   `mark_frame` gets the marker as an argument and marks `frame.module`; it destructures `CallFrame` without `..`, so the
   new field cannot be forgotten. The arm for `ObjectKind::Function` calls `mark_function`.
 - After the trace, a record without its bit becomes `None` in the table.
-- `gc/collect.rs` gets the field of `GcRoots`, the argument and the call of the sweep. `gc/tests_root_coverage.rs`
+- `gc/collect.rs` makes the marker from the records, the compiled functions and the mark bits, hands it to the root scan
+  and to the trace, and calls the sweep. The marker is an argument there and no field of `GcRoots`. `gc/tests_root_coverage.rs`
   checks that the mark phase names the field `modules` of `VmInner`; the entry is not in `UNTRACED`.
 
 **Where a collection can start**, and what holds the graph then:
@@ -623,6 +633,7 @@ was parsed before, one of "now", "later" and "refuse" for each specifier, and a 
 | E7 [T15] | `this` at the top; in an arrow; in an arrow made at the top and called later | `undefined` three times | §9.1.1.5.4 |
 | E8 | a function of `a` that is passed to `b` and called there, both with a `let x` at position 0; a generator and an async function of `a`, resumed from `b` | each reads the `x` of `a` | R9 |
 | E9 | `f.toString()` of a declaration and of a class; an error thrown by a function of a module; one by its body | the source text; the script of the error is the module's row | §9.4.1; U §4.2 |
+| E10 | `++` and `--` of a slot, prefix and postfix: a Number; a BigInt; an object whose `valueOf` writes the same variable; a `const` with an object and with a Number; a `const` whose `valueOf` throws; before the declaration; an import | the old or the new value; the write is the step from the value that was read; TypeError after `valueOf`; the thrown value; ReferenceError; TypeError after `valueOf` | §13.4.2.1–§13.4.5.1 |
 | K1 | `import { q } from "a"` with no such export; `export { q } from "a"` | SyntaxError from Link; nothing ran; all of the component is `Unlinked` | 7.c.iii; 1.c; Link 4.a |
 | K2 | Link again after K1 | another SyntaxError object | U §4.10 |
 | K3 | the failing module has a dependency outside its component | that one is `Linked` | InnerModuleLinking 13 |
@@ -711,7 +722,8 @@ B1 and B2 stand against recursion in a walk or in the marker.
 | `vm/dispatch.rs`, `vm/global_env.rs`, `bytecode/opcode.rs` | 14, 10, 4 |
 | `bytecode/compiled.rs`, `bytecode/module.rs`, `compiler/module.rs`, the other literals of `CompiledFunction` | 6, 4, 4, 3 |
 | `vm/gc/modules.rs`, `gc/mod.rs`, `gc/roots.rs`, `gc/collect.rs`, `gc/trace.rs` | 40, 6, 3, 3, 4 |
-| **Sum without tests**, without the moved lines | **950** |
+| `IncModuleVar`, `DecModuleVar`, added after the measurement: `vm/module/environment.rs`, `vm/dispatch.rs`, `bytecode/opcode.rs` | 45, 3, 8 |
+| **Sum without tests**, without the moved lines | **1,006** |
 | Tests: 720 new, 60 changed | 780 |
 
 Together 1,610; U estimated 1,450. A PR that grows past its sum by a fifth stops and is reported. `graph.rs` ends at
@@ -722,7 +734,7 @@ about 550 lines.
 | File | Lines | Decision |
 |---|---|---|
 | `vm/gc/trace.rs` | 1,000 | split first, in a small PR of its own between M1b-1 and M1b-2 (`CLAUDE.md`: a split is not bundled with a feature): the bodies of the arms `Function`, `ThisEnvironment` and `Generator` go to `vm/gc/trace/code.rs`, as those of the host kinds are in `trace/host.rs`. The seam is real: these three are the kinds that hold code or a frame. The match and its exhaustiveness stay |
-| `vm/dispatch.rs` | 1,054 | no split: a flat case table (U §8). One arm becomes three |
+| `vm/dispatch.rs` | 1,054 | no split: a flat case table (U §8). One arm becomes four, and the bodies are functions in `environment.rs`: in the loop they make every other instruction slower |
 | `vm/gc/collect.rs` | 1,609 | no split: a root entry, an argument, a call (U §8) |
 | `vm/mod.rs` | 2,765 | no split: one field and one `mod` line; `#11-vm-inner-substruct-decomposition` owns it |
 | `vm/init.rs` | 980 | one line; stays below |

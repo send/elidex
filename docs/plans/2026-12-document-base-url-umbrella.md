@@ -133,7 +133,7 @@ The strings come from the page in every row marked "yes". They reach the same UR
 | what a Document hands to a frame it makes | *navigate* 6.4 | the same function on the creator's Document | — |
 | the frozen base URL: its time and *Is base allowed for Document?* | §4.2.3 | the first `base` of the parse: right after the parse; every other: at the bind | c1 (time), e-min and e (check) |
 | a dedicated worker; a service worker | §10.2.6.2; Service Workers, *Setup ServiceWorkerGlobalScope* | not through the function: `current_url`; `script_url` for `importScripts`; no base for `WebSocket` | g |
-| the encoding of the parse | §2.4.2 | UTF-8 | f |
+| the encoding of the parse | §2.4.2 | UTF-8. PR f has landed: the Document's `DocumentEncoding`, or UTF-8 without one, in one value with the base (`UrlEnvironment`) | f |
 
 ## §5. The PRs
 
@@ -147,7 +147,7 @@ The strings come from the page in every row marked "yes". They reach the same UR
 | **e-min** | *Is base allowed for Document?* at the freeze, for the `base-uri` directive alone: the document's CSP list in F19's home (`DocumentCspList`), written from the response's headers, from the `<meta http-equiv>` elements of the parse, and as a copy for a local document: `about:srcdoc` from its parent, another one from its initiator, each at its own time. Plan: `docs/plans/2026-12-base-uri-at-the-freeze.md` | c1 | what stays for e |
 | **d** | the shell's and the loader's readers on the function, each at its step's time; the requests taken from the VM are parsed without a base. An element of the parse takes the document's URL if the parser created it before the first `base` with `href`, else the base. Images that are fetched together, and a failure that they share, are known by the resolved URL, not by the base. Plan: `docs/plans/2026-12-base-element-readers.md` | c1, e-min | which reader takes a snapshot and which reads live; the differences that stay until scripts run during the parse (`#11-parser-blocking-script-execution`) |
 | **e** | the rest of *Is base allowed for Document?*: the document's CSP list with its other writers, and the report | e-min | the list of a document that takes its global object's |
-| **f** | the document's encoding in *encoding-parse a URL* | c1, d | the home of the encoding (no component holds it today); which readers are *encoding-parse* and which *parse* |
+| **f** | the document's encoding in *encoding-parse a URL*. Plan: `docs/plans/2026-12-document-encoding-in-url-parses.md` | c1, d | landed: the encoding is `DocumentEncoding` on the Document, and §1 of the plan lists which readers *encoding-parse* and which *parse* |
 | **g** | the worker's and the service worker's readers on the function, `importScripts` and `WebSocket` included | a, w | how the function is reached where no Document exists, with `script_url` as the only representation |
 | **h** | outside the gate: item 18's (b) the service worker's `WorkerLocation` and (c) its origin source; the comments that still name the two closed slots | g | how the origin source is read once it is apart from the URL |
 
@@ -164,7 +164,7 @@ IBP-classify waits for the last of w, c1, c2, e-min, d, e, f and g.
 | (iii) the document URL and the about base URL | a (about base URL), b (`about:srcdoc`), c2 (the document's URL as fallback) |
 | (iii) the frozen base URL with its §4.2.3 write time | c1 (the first `base` of the parse), c2 (the others) |
 | (iii) *Is base allowed for Document?* with the `<meta>` writer | e-min (`base-uri` at the freeze), e |
-| (iii) the document encoding | f |
+| (iii) the document encoding | f: landed |
 | In scope, outside the gate | item 18's (a): `#11-worker-url-ignores-script-redirect`; (b) and (c): h; the comment re-points; of PR b, the referrer source and the secure-context flag (other reads of `current_url`, item 19) |
 
 ## §7. Other programs

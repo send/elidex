@@ -24,11 +24,11 @@ pub(crate) fn in_frameset(tb: &mut TreeBuilder, token: &Token) -> Result<Flow, S
         }
         Token::EndTag(tag) if tag.name == "frameset" => {
             // The root html element as current node is the fragment case.
-            if tb.current_node_has_tag("html") {
+            if tb.current_node_is_html("html") {
                 return Err(parse_error("unexpected-end-frameset-at-root"));
             }
             tb.pop();
-            if !tb.current_node_has_tag("frameset") {
+            if !tb.current_node_is_html("frameset") {
                 tb.state.mode = InsertionMode::AfterFrameset;
             }
             Ok(Flow::Next)
@@ -41,7 +41,7 @@ pub(crate) fn in_frameset(tb: &mut TreeBuilder, token: &Token) -> Result<Flow, S
         Token::EndOfFile => {
             // The current node can only be the root html element in the
             // fragment case; otherwise a frameset is left open.
-            if !tb.current_node_has_tag("html") {
+            if !tb.current_node_is_html("html") {
                 return Err(parse_error("eof-in-frameset"));
             }
             Ok(Flow::Stop)

@@ -13,12 +13,13 @@ use elidex_css::media::{ColorScheme, ReducedMotion};
 use elidex_ecs::Entity;
 use elidex_script_session::{
     DispatchEvent, EvalResult, HistoryAction, HistoryStepEvents, HostDriver,
-    IdbVersionChangeRequest, ListenerId, MutationRecord, NavigationRequest, ScriptContext,
-    ScriptEngine, ScriptFailure, StorageChange, WindowOpenIntent,
+    IdbVersionChangeRequest, ListenerId, MutationRecord, ScriptContext, ScriptEngine,
+    ScriptFailure, StorageChange,
 };
 
+use crate::vm::event_dispatch_scope::DispatchMark;
 use crate::vm::host_data::HostData;
-use crate::vm::value::{JsValue, ObjectId};
+use crate::vm::value::JsValue;
 use crate::vm::Vm;
 use elidex_script_session::event_dispatch::FinalTargets;
 
@@ -33,9 +34,10 @@ use elidex_script_session::event_dispatch::FinalTargets;
 /// [`vm`](Self::vm) is observed too.
 pub struct ElidexJsEngine {
     vm: Vm,
-    // One lazy slot per nested shell dispatch. The VM's dispatched_events
-    // set roots the object and rejects recursive dispatch of that Event.
-    dispatches: Vec<Option<ObjectId>>,
+    // One frame per nested shell dispatch: the length of the value stack at its
+    // start, and the mark of its event object once a listener has needed one.
+    // Only the `Drop` of `with_event_dispatch` takes a mark out.
+    dispatches: Vec<(usize, Option<DispatchMark>)>,
 }
 
 impl ElidexJsEngine {
@@ -323,25 +325,29 @@ impl ScriptEngine for ElidexJsEngine {
         }))
     }
 
-    fn with_event_dispatch(&mut self, targets: FinalTargets, invoke: impl FnOnce(&mut Self)) {
-        struct Frame<'a>(&'a mut ElidexJsEngine, FinalTargets);
+    fn with_event_dispatch<R>(&mut self, invoke: impl FnOnce(&mut Self) -> R) -> R {
+        struct Frame<'a>(&'a mut ElidexJsEngine);
         impl Drop for Frame<'_> {
             fn drop(&mut self) {
-                if let Some(Some(id)) = self.0.dispatches.pop() {
-                    let vm = &mut self.0.vm.inner;
-                    vm.finish_node_dispatch(id, Some(self.1));
-                    vm.dispatched_events.remove(&id);
+                if let Some((_, Some(mark))) = self.0.dispatches.pop() {
+                    self.0.vm.inner.leave_event_dispatch(&mark);
                 }
             }
         }
-        self.dispatches.push(None);
-        let frame = Frame(self, targets);
-        invoke(frame.0);
+        self.dispatches.push((self.vm.inner.stack.len(), None));
+        let frame = Frame(self);
+        invoke(frame.0)
+    }
+
+    fn finish_event_dispatch(&mut self, targets: Option<FinalTargets>) {
+        if let Some((_, Some(mark))) = self.dispatches.last() {
+            self.vm.inner.finish_node_dispatch(mark.event, targets);
+        }
     }
 
     fn finish_event_listener(&mut self, event: &mut DispatchEvent) {
-        if let Some(&Some(id)) = self.dispatches.last() {
-            self.vm.inner.leave_ua_listener(id, event);
+        if let Some((_, Some(mark))) = self.dispatches.last() {
+            self.vm.inner.leave_ua_listener(mark.event, event);
         }
     }
 
@@ -406,7 +412,8 @@ impl ScriptEngine for ElidexJsEngine {
 
         // Only materialize the Event once a callable has resolved. A direct
         // call outside a dispatch frame needs just the temporary root below.
-        let event_obj_id = if let Some(&Some(id)) = self.dispatches.last() {
+        let event_obj_id = if let Some((_, Some(mark))) = self.dispatches.last() {
+            let id = mark.event;
             self.vm
                 .inner
                 .update_ua_event(id, event, target_wrapper, current_wrapper, passive);
@@ -416,9 +423,9 @@ impl ScriptEngine for ElidexJsEngine {
                 self.vm
                     .inner
                     .create_event_object(event, target_wrapper, current_wrapper, passive);
-            if let Some(slot) = self.dispatches.last_mut() {
-                self.vm.inner.dispatched_events.insert(id);
-                *slot = Some(id);
+            if let Some((stack_len, mark)) = self.dispatches.last_mut() {
+                assert_eq!(self.vm.inner.stack.len(), *stack_len, "unbalanced");
+                *mark = Some(self.vm.inner.enter_event_dispatch(id));
             }
             id
         };
@@ -696,29 +703,12 @@ impl HostDriver for ElidexJsEngine {
         Some(self.vm.inner.navigation.current_url.clone())
     }
 
-    fn take_pending_navigation(&mut self) -> Option<NavigationRequest> {
-        self.vm.inner.navigation.pending_navigation.take()
-    }
-
     fn take_pending_history(&mut self) -> Vec<HistoryAction> {
         std::mem::take(&mut self.vm.inner.navigation.pending_history).into()
     }
 
-    fn take_pending_window_opens(&mut self) -> Vec<WindowOpenIntent> {
-        std::mem::take(&mut self.vm.inner.navigation.pending_window_open).into()
-    }
-
-    fn has_pending_session_history_work(&self) -> bool {
-        // Peek exactly the three channels the three drains above consume, and
-        // only those — the trait's predicate invariant (predicate set ≡ the
-        // drain loop's Phase-1 consumed set). Adding a channel to this
-        // expression without a Phase-1 drain behind it makes a turn-completion
-        // loop spin to its round cap; dropping one lets the loop exit
-        // "quiescent" with residue still staged.
-        let nav = &self.vm.inner.navigation;
-        !nav.pending_history.is_empty()
-            || nav.pending_navigation.is_some()
-            || !nav.pending_window_open.is_empty()
+    fn has_pending_history(&self) -> bool {
+        !self.vm.inner.navigation.pending_history.is_empty()
     }
 
     fn set_session_history(&mut self, index: usize, length: usize) {

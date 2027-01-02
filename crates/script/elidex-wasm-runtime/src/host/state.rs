@@ -152,16 +152,18 @@ impl HostState {
         }
     }
 
-    /// Match while the ancestry of this operation is still current.
+    /// A handler can partially mutate and then fail. Match the previous
+    /// replacement only when a real record follows, using its pre-import
+    /// path. Built-in imports cannot run JS or change observer registrations.
     #[allow(unsafe_code)]
-    pub(crate) fn match_effects(&mut self) {
+    pub(crate) fn match_effects(&mut self, mut previous_path: Option<Vec<Entity>>) {
         if let Some(mut effects) = self.effects {
             self.with(|session, dom| {
                 // SAFETY: UnbindGuard borrows the sink exclusively alongside
                 // session and dom, and clears its pointer on every exit.
                 let sink = unsafe { effects.as_mut() };
-                for record in &session.take_notify_records() {
-                    sink.match_record(dom, record);
+                for record in session.take_notify_records() {
+                    session.commit_record(dom, sink, record, previous_path.take());
                 }
             });
         }

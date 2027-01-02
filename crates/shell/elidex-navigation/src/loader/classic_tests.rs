@@ -35,24 +35,41 @@ fn classic_script_decode_uses_response_element_then_document_encoding() {
     }
 }
 
+/// The options of a script without further attributes, prepared in `environment`.
+fn options_in(environment: &Arc<UrlEnvironment>) -> ScriptOptions {
+    let parsed = elidex_html_parser::parse_html(
+        elidex_html_parser::ParseDocumentOptions::PAGE,
+        "<script src=s></script>",
+    );
+    let mut dom = parsed.dom;
+    let active = ActiveDocument {
+        document: parsed.document,
+        environment: Arc::clone(environment),
+    };
+    let flags = SandboxingFlagSet::unsandboxed();
+    let script =
+        elidex_script_element::prepare(&mut dom, parsed.scripts[0], Some(active), flags).unwrap();
+    match script.source {
+        ScriptSource::External(_, options) => *options,
+        ScriptSource::Inline(_) => panic!("the script has a src"),
+    }
+}
+
 #[test]
 fn classic_script_response_filters_preserve_permissive_and_data_cases() {
     let url = url::Url::parse("https://example.test/").unwrap();
     let handle = NetworkHandle::disconnected();
     let origin = SecurityOrigin::from_url(&url);
+    let environment = tests::utf_8(url.as_str());
+    let options = options_in(&environment);
     let fetch = |src| {
-        resolve_and_fetch_text(
-            &url,
-            src,
-            &handle,
-            TextDestination::Script(&ScriptOptions::default(), &origin),
-        )
+        let destination = TextDestination::Script(&options, &origin);
+        resolve_and_fetch_text(src, &handle, destination)
     };
     let style = resolve_and_fetch_text(
-        &url,
         "data:text/css;charset=windows-1252,%E9",
         &handle,
-        TextDestination::Style(CrossOrigin::Missing, &origin),
+        TextDestination::Style(&environment, CrossOrigin::Missing, &origin),
     )
     .unwrap();
     assert_eq!(style.text, "�");
@@ -86,7 +103,7 @@ fn classic_script_response_filters_preserve_permissive_and_data_cases() {
                 .push(("X-Content-Type-Options".into(), "NoSnIfF, other".into()));
         }
         assert_eq!(
-            ScriptOptions::default().decode(&response).is_some(),
+            script_text(options.encoding, &response).is_some(),
             allowed,
             "{status} {mime} {nosniff}"
         );

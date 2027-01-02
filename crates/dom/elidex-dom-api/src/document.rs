@@ -2,7 +2,7 @@
 //! adoptNode.
 
 use elidex_css::{parse_selector_from_str, Selector};
-use elidex_ecs::{Attributes, EcsDom, Entity, NodeKind, TagType};
+use elidex_ecs::{Attributes, EcsDom, Entity, NodeKind};
 use elidex_plugin::JsValue;
 use elidex_script_session::{
     apply_adopt_node_checked, ComponentKind, DomApiError, DomApiErrorKind, DomApiHandler,
@@ -40,9 +40,7 @@ impl DomApiHandler for QuerySelector {
         reject_shadow_pseudos(&selectors)?;
         let mut matched = None;
         dom.traverse_descendants(this, |entity| {
-            if dom.world().get::<&TagType>(entity).is_ok()
-                && selectors.iter().any(|sel| sel.matches(entity, dom))
-            {
+            if dom.is_element(entity) && selectors.iter().any(|sel| sel.matches(entity, dom)) {
                 matched = Some(entity);
                 false
             } else {
@@ -80,9 +78,7 @@ pub fn query_selector_all(
     reject_shadow_pseudos(&selectors)?;
     let mut result = Vec::new();
     dom.traverse_descendants(root, |entity| {
-        if dom.world().get::<&TagType>(entity).is_ok()
-            && selectors.iter().any(|sel| sel.matches(entity, dom))
-        {
+        if dom.is_element(entity) && selectors.iter().any(|sel| sel.matches(entity, dom)) {
             result.push(entity);
         }
         true

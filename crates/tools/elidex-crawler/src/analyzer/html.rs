@@ -111,9 +111,10 @@ fn walk_tree(root: &Handle, features: &mut HtmlFeatures, root_in_script: bool) {
         match &handle.data {
             NodeData::Element { name, attrs, .. } => {
                 let tag = name.local.as_str();
+                let html = name.ns == html5ever::ns!(html);
 
                 // Check for deprecated tags.
-                if DEPRECATED_TAGS.contains(&tag) {
+                if html && DEPRECATED_TAGS.contains(&tag) {
                     *features.deprecated_tags.entry(tag.to_string()).or_default() += 1;
                 }
 
@@ -121,7 +122,10 @@ fn walk_tree(root: &Handle, features: &mut HtmlFeatures, root_in_script: bool) {
                 let attrs = attrs.borrow();
                 for attr in attrs.iter() {
                     let attr_name = attr.name.local.as_str();
-                    if DEPRECATED_ATTRS.contains(&attr_name) {
+                    if html
+                        && attr.name.ns == html5ever::ns!()
+                        && DEPRECATED_ATTRS.contains(&attr_name)
+                    {
                         *features
                             .deprecated_attrs
                             .entry(attr_name.to_string())
@@ -130,7 +134,7 @@ fn walk_tree(root: &Handle, features: &mut HtmlFeatures, root_in_script: bool) {
                 }
 
                 // Track whether we're inside a <script> element.
-                child_in_script = tag == "script";
+                child_in_script = tag == "script" && (html || name.ns == html5ever::ns!(svg));
             }
             NodeData::Text { contents } if in_script => {
                 let text = contents.borrow();
@@ -151,6 +155,20 @@ fn walk_tree(root: &Handle, features: &mut HtmlFeatures, root_in_script: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn foreign_elements_are_not_html_features() {
+        let (features, _) =
+            analyze("<svg><font/><g align='left'/><script>document.write(1)</script></svg>");
+        assert!(features.deprecated_tags.is_empty());
+        assert!(features.deprecated_attrs.is_empty());
+        assert!(features.uses_document_write);
+        assert!(
+            !analyze("<math><script>document.write(2)</script></math>")
+                .0
+                .uses_document_write
+        );
+    }
 
     #[test]
     fn detect_deprecated_tags() {

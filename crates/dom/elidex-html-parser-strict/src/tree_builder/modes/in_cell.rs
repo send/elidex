@@ -14,7 +14,7 @@ pub(crate) fn in_cell(tb: &mut TreeBuilder, token: &Token) -> Result<Flow, Stric
                 return Err(parse_error("unexpected-end-cell"));
             }
             tb.generate_implied_end_tags();
-            if !tb.current_node_has_tag(name) {
+            if !tb.current_node_is_html(name) {
                 return Err(parse_error("misnested-end-cell"));
             }
             tb.pop_until_tag(name);
@@ -63,7 +63,7 @@ pub(crate) fn in_cell(tb: &mut TreeBuilder, token: &Token) -> Result<Flow, Stric
 /// "in row".
 fn close_cell(tb: &mut TreeBuilder) -> Result<(), StrictParseError> {
     tb.generate_implied_end_tags();
-    if !tb.current_node_has_any_tag(&["td", "th"]) {
+    if !tb.current_node_is_any_html(&["td", "th"]) {
         return Err(parse_error("misnested-cell"));
     }
     tb.pop_until_any(&["td", "th"]);

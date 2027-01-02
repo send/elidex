@@ -527,6 +527,8 @@ Document.prototype .adoptNode W-C function "adoptNode" absent
 Document.prototype .append W-C function "append" absent
 Document.prototype .baseURI aEC get "get baseURI" absent
 Document.prototype .body aEC get "get body" absent
+Document.prototype .characterSet aEC get "get characterSet" absent
+Document.prototype .charset aEC get "get charset" absent
 Document.prototype .childElementCount aEC get "get childElementCount" absent
 Document.prototype .children aEC get "get children" absent
 Document.prototype .compatMode aEC get "get compatMode" absent
@@ -555,6 +557,7 @@ Document.prototype .head aEC get "get head" absent
 Document.prototype .hidden aEC get "get hidden" absent
 Document.prototype .images aEC get "get images" absent
 Document.prototype .importNode WEC function "importNode" 1
+Document.prototype .inputEncoding aEC get "get inputEncoding" absent
 Document.prototype .lastElementChild aEC get "get lastElementChild" absent
 Document.prototype .links aEC get "get links" absent
 Document.prototype .onabort aEC get "get onabort" 0, set "set onabort" 1

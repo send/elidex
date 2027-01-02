@@ -61,6 +61,19 @@ pub fn is_submit_button(dom: &EcsDom, entity: Entity) -> bool {
     }
 }
 
+/// Whether `entity` is an input in the Image Button state (HTML §4.10.5.1.19), by its
+/// `type` attribute. Its [`FormControlKind`] is that of a text control until
+/// `#11-input-image-state`.
+#[must_use]
+pub fn is_image_button(dom: &EcsDom, entity: Entity) -> bool {
+    dom.matches_element_name(entity, ElementNameQuery::Html("input"))
+        && dom.with_attribute(entity, "type", |value| {
+            value
+                .and_then(DomString::as_scalar)
+                .is_some_and(|value| value.eq_ignore_ascii_case("image"))
+        })
+}
+
 /// HTML §4.10.6 HTMLButtonElement.type getter steps 1–5.
 #[must_use]
 pub fn button_type_keyword(dom: &EcsDom, button: Entity) -> &'static str {

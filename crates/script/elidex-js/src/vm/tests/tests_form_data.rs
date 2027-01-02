@@ -3,6 +3,7 @@
 
 #![cfg(feature = "engine")]
 
+use super::super::host::form_data::FormDataValue;
 use super::super::value::JsValue;
 use super::super::Vm;
 
@@ -82,13 +83,185 @@ fn append_coerces_value_to_string() {
 }
 
 #[test]
-fn append_blob_returns_blob() {
+fn a_blob_becomes_a_file_with_the_same_bytes_and_type() {
     let mut vm = Vm::new();
-    assert!(eval_bool(
-        &mut vm,
-        "let f = new FormData(); let b = new Blob(['hello']); \
-         f.append('file', b); f.get('file') === b;"
-    ));
+    assert_eq!(
+        eval_string(
+            &mut vm,
+            "let f = new FormData(); let b = new Blob(['hello'], {type: 'text/plain'}); \
+             let all = []; \
+             for (const method of ['append', 'set']) { \
+                 f[method]('plain', b); f[method]('named', b, 'n.txt'); \
+                 f[method]('undefined', b, undefined); \
+                 for (const name of ['plain', 'named', 'undefined']) { \
+                     const file = f.get(name); \
+                     all.push([file instanceof File, file !== b, file.name, file.type, \
+                               file.size].join()); \
+                     f.delete(name); } } \
+             all.join('|');"
+        ),
+        [
+            "true,true,blob,text/plain,5",
+            "true,true,n.txt,text/plain,5",
+            "true,true,blob,text/plain,5"
+        ]
+        .repeat(2)
+        .join("|")
+    );
+}
+
+/// A file stays the same object, unless a filename is given.
+#[test]
+fn a_file_stays_a_file() {
+    let mut vm = Vm::new();
+    assert_eq!(
+        eval_string(
+            &mut vm,
+            "let f = new FormData(); \
+             let file = new File(['abc'], 'a.txt', {type: 'text/plain', lastModified: 7}); \
+             let of = file => [file.name, file.type, file.size, file.lastModified].join(); \
+             f.append('a', file); f.append('a', file, 'b.txt'); f.set('s', file); \
+             let [same, renamed] = f.getAll('a'); \
+             [same === file, f.get('s') === file, renamed === file, \
+              renamed instanceof File, of(renamed), of(file)].join('|');"
+        ),
+        "true|true|false|true|b.txt,text/plain,3,7|a.txt,text/plain,3,7"
+    );
+}
+
+/// Web IDL §3.6: three arguments select the overload that takes a `Blob`, two the one
+/// that fits the value. The name is converted before the value is refused.
+#[test]
+fn a_filename_needs_a_blob() {
+    let mut vm = Vm::new();
+    assert_eq!(
+        eval_string(
+            &mut vm,
+            "let f = new FormData(); let log = []; \
+             let name = {toString() { log.push('name'); return 'n'; }}; \
+             for (const method of ['append', 'set']) { \
+                 for (const last of ['x', undefined]) { \
+                     for (const value of ['v', {}, null]) { \
+                         try { f[method](name, value, last); log.push('none'); } \
+                         catch (e) { log.push(e.name); } } } } \
+             f.append('n', {}); [log.join(), f.getAll('n').join()].join('|');"
+        ),
+        format!("{}|[object Object]", ["name,TypeError"; 12].join(","))
+    );
+}
+
+/// The entry holds a file that nothing else refers to.
+#[test]
+fn a_file_lives_as_long_as_its_form_data() {
+    let mut vm = Vm::new();
+    vm.eval(
+        "globalThis.f = new FormData(); f.append('b', new Blob(['hello']), 'n'); \
+         f.append('f', new File(['abc'], 'a.txt'));",
+    )
+    .unwrap();
+    vm.inner.collect_garbage();
+    vm.eval("for (let i = 0; i < 50; i++) { globalThis.junk = {i}; }")
+        .unwrap();
+    assert_eq!(
+        eval_string(
+            &mut vm,
+            "['b', 'f'].map(n => f.get(n)).map(v => v.name + v.size).join();"
+        ),
+        "n5,a.txt3"
+    );
+}
+
+/// The `File` of an entry is one object on every read, and it is collected when the
+/// entries are.
+#[test]
+fn the_file_of_an_entry_is_one_object_until_the_form_data_goes() {
+    let mut vm = Vm::new();
+    assert_eq!(
+        eval_string(
+            &mut vm,
+            "globalThis.f = new FormData(); f.append('x', new Blob(['a'])); \
+             globalThis.x = f.get('x'); \
+             [f.get('x'), f.getAll('x')[0], [...f.values()][0]].map(v => v === x).join();"
+        ),
+        "true,true,true"
+    );
+    let JsValue::Object(id) = vm.get_global("x").unwrap() else {
+        panic!("not an object");
+    };
+    vm.eval("globalThis.x = null;").unwrap();
+    vm.inner.collect_garbage();
+    let held = |vm: &Vm| {
+        [
+            vm.inner.file_data.contains_key(&id),
+            vm.inner.blob_data.contains_key(&id),
+        ]
+    };
+    assert_eq!(held(&vm), [true, true]);
+    vm.eval("globalThis.f = null;").unwrap();
+    vm.inner.collect_garbage();
+    assert_eq!(held(&vm), [false, false]);
+}
+
+/// The `File` made from a `Blob` can be cloned (File API §4).
+#[test]
+fn the_file_of_an_entry_can_be_cloned() {
+    let mut vm = Vm::new();
+    assert_eq!(
+        eval_string(
+            &mut vm,
+            "let f = new FormData(); f.append('x', new Blob(['a'], {type: 'text/plain'})); \
+             let file = f.get('x'), copy = structuredClone(file); \
+             [copy !== file, copy instanceof File, copy.size, copy.type, copy.name, \
+              copy.lastModified === file.lastModified].join();"
+        ),
+        "true,true,1,text/plain,blob,true"
+    );
+}
+
+#[test]
+fn a_file_has_its_name_and_type_in_a_multipart_body() {
+    let body = eval_global_string(
+        "globalThis.s = ''; let f = new FormData(); \
+         f.append('up', new File(['abc'], 'a.txt', {type: 'text/plain'})); \
+         new Response(f).text().then(t => { globalThis.s = t; });",
+        "s",
+    );
+    assert!(
+        body.contains(
+            "Content-Disposition: form-data; name=\"up\"; filename=\"a.txt\"\r\n\
+             Content-Type: text/plain\r\n\r\nabc\r\n"
+        ),
+        "{body:?}"
+    );
+}
+
+/// HTML §4.10.22.8: the name of an entry and a string value have CRLF newlines. The name
+/// and the bytes of a file keep their own, and a header has its newlines escaped.
+#[test]
+fn a_multipart_body_has_crlf_newlines() {
+    let body = eval_global_string(
+        r#"globalThis.s = ''; let f = new FormData();
+          f.append('a\nb', 'c\rd\r\ne\nf');
+          f.append('g\r"', new File(['h\ni'], 'j\nk\r"l'));
+          new Response(f).text().then(t => { globalThis.s = t; });"#,
+        "s",
+    );
+    for part in [
+        "name=\"a%0D%0Ab\"\r\n\r\nc\r\nd\r\ne\r\nf\r\n--",
+        "name=\"g%0D%0A%22\"; filename=\"j%0Ak%0D%22l\"\r\n",
+        "\r\n\r\nh\ni\r\n--",
+    ] {
+        assert!(body.contains(part), "{part:?} in {body:?}");
+    }
+    assert_eq!(
+        eval_global_string(
+            "globalThis.s = ''; let f = new FormData(); f.append('a\\nb', 'c\\nd'); \
+            s = JSON.stringify([...f][0]);",
+            "s"
+        ),
+        r#"["a\nb","c\nd"]"#,
+        "the entry itself is not changed"
+    );
 }
 
 #[test]
@@ -598,6 +771,12 @@ fn form_data_usv_filename_before_encoding() {
     let entries = &vm.inner.form_data_states[&id];
     assert_eq!(entries.len(), 2);
     for entry in entries {
-        assert_eq!(vm.inner.strings.get(entry.filename.unwrap()), &[0xfffd]);
+        let FormDataValue::File(file) = entry.value else {
+            panic!("expected a file")
+        };
+        assert_eq!(
+            vm.inner.strings.get(vm.inner.file_data[&file].name),
+            &[0xfffd]
+        );
     }
 }

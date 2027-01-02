@@ -425,7 +425,7 @@ fn range_extract_contents_cross_container() {
         crate::char_data::get_char_data(children[0], &dom).unwrap(),
         "lo"
     );
-    assert!(dom.has_tag(children[1], "span"));
+    assert!(dom.matches_element_name(children[1], elidex_ecs::ElementNameQuery::Html("span")));
     assert_eq!(dom.child_text_content(children[1]), " Wo");
 }
 
@@ -649,7 +649,9 @@ fn extract_over_partial_host(shape: LightShape) {
     assert_eq!(children.len(), 1);
     let wrapper = children[0];
     assert_ne!(wrapper, t.host);
-    assert!(t.dom.has_tag(wrapper, "div"));
+    assert!(t
+        .dom
+        .matches_element_name(wrapper, elidex_ecs::ElementNameQuery::Html("div")));
     assert_eq!(t.dom.get_shadow_root(wrapper), None);
     assert_eq!(
         t.dom.children(wrapper),

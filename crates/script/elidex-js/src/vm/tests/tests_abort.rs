@@ -851,7 +851,7 @@ mod bound_listener_pruning {
 
 #[test]
 fn dispatch_event_reentrant_throws_invalid_state() {
-    // §2.9 step 1 dispatch flag (shared `dispatched_events`): a re-entrant
+    // §2.9 step 1 dispatch flag (a field of the event): a re-entrant
     // `dispatchEvent` of an event already in flight throws InvalidStateError,
     // now that AbortSignal routes through the shared `EventTarget.dispatchEvent`.
     let mut vm = new_vm();

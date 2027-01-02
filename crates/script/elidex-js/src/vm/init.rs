@@ -306,6 +306,10 @@ impl Vm {
                 gc_enabled: false,
                 #[cfg(test)]
                 force_gc_before_next_alloc: false,
+                #[cfg(test)]
+                ic_get_prop_cache_paths: 0,
+                #[cfg(test)]
+                gc_every_allocation: false,
                 html_element_constructor: None,
                 object_constructor: None,
                 active_bound_key: None,
@@ -749,6 +753,8 @@ impl Vm {
                 #[cfg(feature = "engine")]
                 blob_prototype: None,
                 #[cfg(feature = "engine")]
+                file_prototype: None,
+                #[cfg(feature = "engine")]
                 blob_data: HashMap::new(),
                 #[cfg(feature = "engine")]
                 file_list_prototype: None,
@@ -930,8 +936,6 @@ impl Vm {
                 #[cfg(feature = "engine")]
                 pending_timeout_signals: HashMap::new(),
                 #[cfg(feature = "engine")]
-                dispatched_events: HashSet::new(),
-                #[cfg(feature = "engine")]
                 vm_event_listeners: HashMap::new(),
                 generator_yielded: None,
                 current_microtask: None,
@@ -978,6 +982,10 @@ impl Vm {
         vm.inner.register_globals();
         vm.inner.shape_transition_limit = Some(shape::TRANSITION_LIMIT);
         vm.inner.gc_enabled = true;
+        #[cfg(test)]
+        {
+            vm.inner.gc_every_allocation = super::inner::gc_every_allocation_by_default();
+        }
         vm
     }
 }

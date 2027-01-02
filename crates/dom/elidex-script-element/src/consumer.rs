@@ -16,7 +16,7 @@ pub fn is_async(dom: &EcsDom, script: Entity) -> bool {
 }
 
 fn html_script(dom: &EcsDom, node: Entity) -> bool {
-    dom.has_tag(node, "script") && dom.is_html_namespace(node)
+    dom.matches_element_name(node, elidex_ecs::ElementNameQuery::Html("script"))
 }
 
 /// DOM §4.9, append an attribute, step 4, also applies when cloning
@@ -190,12 +190,16 @@ fn prepare_inserted(
     if dom.is_destroyed(document) || !dom.is_connected(entity) {
         return;
     }
-    let Some(script) = crate::prepare(dom, entity, Some(document), flags) else {
+    let active = crate::ActiveDocument {
+        document,
+        environment: Arc::new(host.url_environment()),
+    };
+    let Some(script) = crate::prepare(host.dom(), entity, Some(active), flags) else {
         return;
     };
     match script.source {
         crate::ScriptSource::External(src, options) => {
-            crate::external::start(host, document, entity, &src, options, script.schedule);
+            crate::external::start(host, document, entity, &src, &options, script.schedule);
         }
         crate::ScriptSource::Inline(text) => {
             crate::ReadyScript::new(crate::ScriptResult::Inline(text), false)

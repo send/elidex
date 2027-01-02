@@ -172,7 +172,7 @@ fn text_wrapping_increases_height() {
         scroll_limits: crate::ScrollLimits::default(),
         viewport: None,
         layout_generation: 0,
-        is_probe: false,
+        probe: crate::Probe::No,
         no_probe: crate::NoProbe::Off,
         in_cell_question: false,
         measures_cell: false,

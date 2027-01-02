@@ -22,12 +22,10 @@
 
 use std::fmt::Write as _;
 
-use elidex_ecs::{
-    Attributes, EcsDom, Entity, ListItemMarker, PseudoElementMarker, TagType, TextContent,
-};
+use elidex_ecs::{Attributes, EcsDom, Entity, ListItemMarker, PseudoElementMarker, TextContent};
 use elidex_plugin::{ComputedStyle, ContentItem, ContentValue, Display, ListStyleType};
 
-use crate::counter::{apply_implicit_list_counters_from_dom, CounterState};
+use crate::counter::{apply_list_tag, CounterState};
 
 /// Resolve CSS counters + generated content (pseudo `content`, list-item
 /// markers) in document order, writing the results to ECS components.
@@ -141,10 +139,7 @@ fn enter(dom: &mut EcsDom, entity: Entity, state: &mut CounterState) -> Option<S
     // CSS Lists 3 §4.3 (Nested Counters and Scope): each box opens a scope.
     state.push_scope();
 
-    let is_list_tag = dom
-        .world()
-        .get::<&TagType>(entity)
-        .is_ok_and(|t| matches!(t.0.as_str(), "ol" | "ul" | "li"));
+    let list_tag = dom.html_name_among(entity, &["ol", "ul", "li"]);
 
     // The order below is the code's (`CounterState::process_element`): counter-reset
     // (incl. reversed) → set → increment. CSS Lists 3 §4 orders it reset → increment
@@ -153,15 +148,17 @@ fn enter(dom: &mut EcsDom, entity: Entity, state: &mut CounterState) -> Option<S
     // counter-* property or an implicit list counter (ol/ul/li). For everything else
     // the empty counter vecs make `process_element` a no-op, so the clone is skipped.
     // After `resolve_styles` the walk has already baked the implicit counters, so
-    // `apply_implicit_list_counters_from_dom` changes nothing there (its `already_has`
+    // `apply_list_tag` changes nothing there (its `already_has`
     // guard; slot `#11-list-counter-baking-ua-rule-and-hints`); it changes the style
     // only for callers that attach `ComputedStyle` themselves, such as this module's
     // fixtures. No fragmentation continuation pre-layout (paged continuation, which
     // suppresses re-increment, is handled by render's per-fragment walk).
-    if is_list_tag || has_counter_props {
+    if list_tag.is_some() || has_counter_props {
         if let Ok(s) = dom.world().get::<&ComputedStyle>(entity) {
             let mut style = (*s).clone();
-            apply_implicit_list_counters_from_dom(dom, entity, &mut style);
+            if let Some(tag) = list_tag {
+                apply_list_tag(dom, entity, &mut style, tag);
+            }
             state.process_element(&style, false);
         }
     }

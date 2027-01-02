@@ -52,9 +52,13 @@ fn baseline_of(
         layout_with_answer,
         elidex_layout_block::intrinsic::compute_block_intrinsic,
     );
-    let [probe, placed] = [true, false].map(|is_probe| {
+    let [probe, placed] = [
+        elidex_layout_block::Probe::Layout,
+        elidex_layout_block::Probe::No,
+    ]
+    .map(|mark| {
         let input = LayoutInput {
-            is_probe,
+            probe: mark,
             ..flex_input(width, None, Point::new(3., 7.), &fonts, 0)
         };
         layout_flex(&mut dom, c, &input, dispatch)

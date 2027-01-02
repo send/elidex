@@ -457,7 +457,7 @@ fn fragments(page: &mut Page, table: Entity, widths: &[f32]) -> Vec<f32> {
         scroll_limits: elidex_layout_block::ScrollLimits::default(),
         viewport: None,
         layout_generation: 0,
-        is_probe: false,
+        probe: elidex_layout_block::Probe::No,
         no_probe: elidex_layout_block::NoProbe::Off,
         in_cell_question: false,
         measures_cell: false,
@@ -470,7 +470,7 @@ fn fragments(page: &mut Page, table: Entity, widths: &[f32]) -> Vec<f32> {
         let width = widths[number.min(widths.len()) - 1];
         let basis = elidex_layout_block::PercentageBasis::horizontal(CssSize::width_only(width));
         let input = elidex_layout_block::LayoutInput {
-            is_probe: false,
+            probe: elidex_layout_block::Probe::No,
             fragmentainer: Some(&page_of_70),
             break_token: token,
             ..elidex_layout_block::LayoutInput::probe(&env, basis, width)

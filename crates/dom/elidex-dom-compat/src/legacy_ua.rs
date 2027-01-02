@@ -12,7 +12,7 @@
 
 use std::sync::OnceLock;
 
-use elidex_css::{parse_stylesheet_with_registry, Origin, Stylesheet};
+use elidex_css::{parse_html_ua_stylesheet, Stylesheet};
 
 /// CSS source for obsolete-element rendering (WHATWG HTML §16.2 non-conforming
 /// features).
@@ -36,10 +36,28 @@ center { display: block; text-align: center; }
 pub fn legacy_ua_stylesheet() -> &'static Stylesheet {
     static LEGACY_UA: OnceLock<Stylesheet> = OnceLock::new();
     LEGACY_UA.get_or_init(|| {
-        parse_stylesheet_with_registry(
-            LEGACY_UA_CSS,
-            Origin::UserAgent,
-            &elidex_plugin::CssPropertyRegistry::new(),
-        )
+        parse_html_ua_stylesheet(LEGACY_UA_CSS, &elidex_plugin::CssPropertyRegistry::new())
     })
+}
+
+#[test]
+fn obsolete_defaults_only_match_html_elements() {
+    use elidex_ecs::{Attributes, EcsDom, Namespace, NewNodeOwner};
+    let mut dom = EcsDom::new();
+    for tag in ["center", "big", "strike"] {
+        for ns in [Namespace::Html, Namespace::Svg, Namespace::MathMl] {
+            let e = dom.create_element_ns(
+                tag,
+                ns,
+                Attributes::default(),
+                NewNodeOwner::ownerless_fixture(),
+            );
+            let matched = legacy_ua_stylesheet()
+                .rules()
+                .iter()
+                .flat_map(|r| &r.selectors)
+                .any(|s| s.matches(e, &dom));
+            assert_eq!(matched, ns == Namespace::Html);
+        }
+    }
 }

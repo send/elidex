@@ -556,3 +556,19 @@ fn a_reused_slot_index_does_not_receive_the_event() {
     assert!(!has_listener_on_path(&dom, &event, None));
     assert_eq!(invocation_targets(&dom, &event, None), [outer, light]);
 }
+
+#[test]
+fn ua_related_focus_probe_stops_at_the_shared_host() {
+    let (mut dom, outer, _, root, a) = setup_shadow_dom(elidex_ecs::ShadowRootMode::Closed);
+    let b = elem(&mut dom, "button");
+    assert!(dom.append_child(root, b));
+    add_listener(&mut dom, outer, "focusout", true);
+    let mut event = DispatchEvent::new_composed("focusout", a);
+    event.payload = EventPayload::Focus;
+    event.related_target = Some(b);
+    assert!(!has_listener_on_path(&dom, &event, None));
+    add_listener(&mut dom, b, "focusout", false);
+    assert!(!has_listener_on_path(&dom, &event, None));
+    add_listener(&mut dom, root, "focusout", true);
+    assert!(has_listener_on_path(&dom, &event, None));
+}

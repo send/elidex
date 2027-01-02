@@ -877,7 +877,7 @@ fn a_box_broken_over_two_pages_is_centred_on_both() {
             viewport: None,
             scroll_limits: elidex_layout_block::ScrollLimits::default(),
             layout_generation: 0,
-            is_probe: false,
+            probe: elidex_layout_block::Probe::No,
             no_probe: elidex_layout_block::NoProbe::Off,
             in_cell_question: false,
             measures_cell: false,
@@ -885,7 +885,7 @@ fn a_box_broken_over_two_pages_is_centred_on_both() {
         let basis = PercentageBasis::horizontal(CssSize::width_only(CONTAINER));
         let input = LayoutInput {
             depth: 0,
-            is_probe: false,
+            probe: elidex_layout_block::Probe::No,
             ..LayoutInput::probe(&env, basis, CONTAINER)
         };
         let page = FragmentainerContext {

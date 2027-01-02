@@ -37,10 +37,23 @@ impl Page {
     }
 
     pub(super) fn add(&mut self, parent: Entity, css: &str) -> Entity {
+        self.add_tag("div", parent, css)
+    }
+
+    /// A `<button>`, with the state that sizes it.
+    pub(super) fn add_button(&mut self, parent: Entity, css: &str) -> Entity {
+        let button = self.add_tag("button", parent, css);
+        let state = elidex_form::FormControlState::from_element("button", &Attributes::default());
+        let world = self.dom.world_mut();
+        world.insert_one(button, state.unwrap()).unwrap();
+        button
+    }
+
+    fn add_tag(&mut self, tag: &str, parent: Entity, css: &str) -> Entity {
         self.count += 1;
         let mut attributes = Attributes::default();
         attributes.set("class", format!("e{}", self.count));
-        let node = self.dom.create_element_ownerless_fixture("div", attributes);
+        let node = self.dom.create_element_ownerless_fixture(tag, attributes);
         assert!(self.dom.append_child(parent, node));
         write!(self.rules, ".e{}{{{css}}}", self.count).unwrap();
         node
@@ -664,7 +677,7 @@ fn columns_sized_by_their_items() {
     let mut differences = Differences::default();
     for (css, count) in [
         ("float:left", 2),
-        ("position:absolute", 4),
+        ("position:absolute", 3),
         ("display:inline-flex", 2),
     ] {
         let mut page = Page::new();

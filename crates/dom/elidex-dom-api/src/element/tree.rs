@@ -9,7 +9,9 @@ use elidex_script_session::{
     DomApiHandler, JsObjectRef, MutationRecord, SessionCore,
 };
 
-use crate::child_node::{ensure_pre_insertion_validity, ensure_replace_validity};
+use crate::child_node::{
+    ensure_pre_insertion_validity, ensure_pre_remove_validity, ensure_replace_validity,
+};
 use crate::util::{not_found_error, require_object_ref_arg, require_string_arg};
 
 // ---------------------------------------------------------------------------
@@ -151,11 +153,10 @@ impl DomApiHandler for RemoveChild {
             .identity_map()
             .get(JsObjectRef::from_raw(child_ref))
             .ok_or_else(|| not_found_error("child not found"))?;
-        let record = apply_remove_child(dom, this, child_entity);
-        crate::child_node::validate_pre_remove(record.is_some())?;
-        if let Some(record) = record {
-            session.push_notify_record(record);
-        }
+        ensure_pre_remove_validity(this, child_entity, dom)?;
+        let record = apply_remove_child(dom, this, child_entity)
+            .ok_or_else(|| not_found_error("child is not a child of this element"))?;
+        session.push_notify_record(record);
         Ok(JsValue::ObjectRef(child_ref))
     }
 }

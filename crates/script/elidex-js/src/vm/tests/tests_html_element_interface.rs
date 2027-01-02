@@ -71,7 +71,8 @@ fn run_created(script: &str) -> String {
 
 /// The value of `script` on the parsed [`MARKUP`], with its elements.
 fn run_parsed(script: &str) -> String {
-    let mut parsed = elidex_html_parser::parse_html(MARKUP);
+    let mut parsed =
+        elidex_html_parser::parse_html(elidex_html_parser::ParseDocumentOptions::PAGE, MARKUP);
     let mut vm = Vm::new();
     let mut session = SessionCore::new();
     #[allow(unsafe_code)]

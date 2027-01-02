@@ -6,14 +6,15 @@
 //! pipeline, so it **cannot** navigate itself — navigation replaces the whole
 //! pipeline, which the shell owns. The session history of record is therefore
 //! the shell's `NavigationController`; the VM keeps only a **current-document
-//! view** ([`NavigationState`]) plus the **pending intent** buffers the shell
-//! drains after a script turn (S1c boa→VM cutover, the back-channel slice).
+//! view** ([`NavigationState`]) plus the queue of history actions that the shell
+//! drains after a script turn. What the document asks of the owner of its navigable
+//! is on the Document entity ([`elidex_script_session::OutboundRequests`]).
 //!
 //! - `location.assign`/`href=`/`replace`/`reload` and `history.back`/`forward`/
 //!   `go` are *enqueue-only* (WHATWG HTML §7.4.2.2 "Beginning navigation" /
 //!   §7.4.6 "Applying the history step" — async loads the shell performs): they
-//!   set [`NavigationState::pending_navigation`] / `pending_history` and do NOT
-//!   mutate `current_url` (it commits when the shell calls `set_current_url`
+//!   append an [`OutboundRequest`] / a [`NavigationState::pending_history`] action and
+//!   do NOT mutate `current_url` (it commits when the shell calls `set_current_url`
 //!   after the load — so `location.href = "/x"; location.href` reads the OLD URL,
 //!   matching browsers).
 //! - `history.pushState`/`replaceState` (HTML §7.2.5 "shared history push/replace
@@ -22,7 +23,7 @@
 //!   bumps `history_length`) AND enqueues a `HistoryAction::PushState/ReplaceState`
 //!   for the shell to persist.  Each one independently mutates the joint session
 //!   history, so the enqueue buffer is a **FIFO queue** (two same-turn pushStates
-//!   must both reach the shell), unlike the last-wins async `pending_navigation`.
+//!   must both reach the shell), unlike a navigation, where the last wins.
 //! - `history.length` / `history.state` read `history_length` (shell-pushed, plus
 //!   the synchronous `pushState` bump the shell reconciles) / `current_state` (set
 //!   by `pushState`/`replaceState`; a traversal leaves it untouched — async, the
@@ -32,7 +33,10 @@
 
 use std::collections::VecDeque;
 
-use elidex_script_session::{HistoryAction, NavigationRequest, NavigationType, WindowOpenIntent};
+use elidex_ecs::{DocumentEncoding, EncodingParsedUrl, UrlEnvironment};
+use elidex_script_session::{
+    append_request, HistoryAction, NavigationRequest, NavigationType, OutboundRequest,
+};
 use url::Url;
 
 use super::super::value::JsValue;
@@ -62,20 +66,6 @@ const MAX_PENDING_HISTORY_ACTIONS: usize = 1024;
 /// so a drift between the two constants only perturbs the within-turn estimate.
 const SESSION_HISTORY_CAP: usize = 50;
 
-/// Upper bound on the per-turn `window.open` back-channel queue
-/// ([`NavigationState::pending_window_open`]) — the popup-spam clamp.
-/// Unlike [`MAX_PENDING_HISTORY_ACTIONS`] (which evicts the OLDEST so the
-/// queue's tail keeps matching the synchronously-updated `current_url`),
-/// overflow here drops the **new** entry: each queued item is an independent
-/// "open a window" effect with no newest-wins state to preserve, so refusing
-/// further popups once a turn has buffered this many is the UA-conservative
-/// choice — a runaway `while (true) window.open(...)` loop stops adding work
-/// instead of silently rotating which popups survive.  This bounds the ONE
-/// unified queue (popups + named opens combined) — the total per-turn open
-/// work, not each kind separately — so a popup flood clamps the combined
-/// budget (a stricter, more correct cap than a per-kind bound would give).
-const MAX_PENDING_WINDOW_OPENS: usize = 1024;
-
 /// Per-`Vm` navigation state — the **current-document view** of the shell-owned
 /// session history (see the module docs). Not a session-history stack: the
 /// shell's `NavigationController` is the single source of truth.
@@ -83,11 +73,11 @@ const MAX_PENDING_WINDOW_OPENS: usize = 1024;
 /// These fields are a per-VM browsing-context interim. Under B1 they migrate to ECS
 /// components at each field's spec-correct grain, per the decision's grain rule (PR
 /// #434 §5 req 5; the per-field classification is the B1 plan-memo's, not asserted
-/// here). `pending_navigation` / `pending_history` are transient drain-once intent
-/// buffers; under B1 — where one `Vm` hosts several same-agent navigables — a
-/// `location` / `history` action targets the *incumbent* navigable, so these are
-/// **per-navigable** intents (a single VM-global buffer would let one frame/popup
-/// drain a sibling's intent), and their exact keying is part of that same B1 grain
+/// here). `pending_history` is a transient drain-once buffer of the history changes that
+/// the VM has made in its own view; under B1 — where one `Vm` hosts several same-agent
+/// navigables — a `history` action targets the *incumbent* navigable, so these are
+/// **per-navigable** actions (a single VM-global buffer would let one frame/popup
+/// drain a sibling's), and their exact keying is part of that same B1 grain
 /// classification, not asserted per-VM here.
 /// ⚠ SUPERSEDED 2026-06-30: this slot is FOLDED into the agent-scoped World
 /// decision (PR #434 §5 req 5 / §6.1).
@@ -127,19 +117,15 @@ pub(crate) struct NavigationState {
     /// history update steps (HTML §7.4.4) restore the value from the new entry
     /// synchronously. A queued traversal keeps the current value until commit.
     pub(crate) current_state: JsValue,
-    /// A pending navigation from `location.assign`/`href=`/`replace`/`reload`
-    /// (WHATWG HTML §7.4.2.2), drained once per script turn by the shell's
-    /// `take_pending_navigation`.  Single-slot last-wins (matches boa).
-    pub(crate) pending_navigation: Option<NavigationRequest>,
     /// Pending history actions from `history.back`/`forward`/`go`/`pushState`/
     /// `replaceState` (WHATWG HTML §7.2.5), drained once per script turn by the
     /// shell's `take_pending_history`.  A **FIFO queue**, not a single slot:
     /// `pushState`/`replaceState` are *synchronous* and each independently
     /// mutates the joint session history (§7.4.4), so two in one turn
     /// (`pushState('/a'); pushState('/b')`) must both reach the shell in order —
-    /// a last-wins slot would silently drop `/a`'s entry.  (Contrast
-    /// `pending_navigation`, single-slot last-wins: navigations are async and
-    /// supersede one another.)  Bounded at [`MAX_PENDING_HISTORY_ACTIONS`] so a
+    /// a last-wins slot would silently drop `/a`'s entry.  (Contrast a navigation,
+    /// an [`OutboundRequest::Script`]: a later one supersedes it.)
+    /// Bounded at [`MAX_PENDING_HISTORY_ACTIONS`] so a
     /// runaway `pushState` loop cannot grow memory unbounded before the shell
     /// drains — but at the bound it evicts the oldest **`PushState`/`ReplaceState`**
     /// (which the shell's session-history cap would drop anyway), **never a
@@ -147,25 +133,6 @@ pub(crate) struct NavigationState {
     /// lose the traversal and reorder the operation sequence the shell replays
     /// (see [`Self::enqueue_history`]).
     pub(crate) pending_history: VecDeque<HistoryAction>,
-    /// `window.open` tab-creation / named-navigation intents (WHATWG HTML
-    /// §7.2.2.1), drained per turn by the shell's `take_pending_window_opens`.
-    /// A **single ordered FIFO** like [`Self::pending_history`] carrying BOTH
-    /// popup (`_blank`) and named opens interleaved in **call order**: both
-    /// become user-visible browser actions (a new tab, or a named-MISS
-    /// promotion), so two separate queues would let a later `_blank` surface
-    /// before an earlier named MISS and reverse the order the page issued
-    /// them — the shell depends on tab-creation order matching call order.
-    /// The enqueue is popup-gated at the `window.open` native (a
-    /// sandbox-blocked popup never enters the queue — security by structure),
-    /// and the queue is a transient per-browsing-context *event queue* of work
-    /// items, not a per-entity fact (the `pending_history` shape), so it stays
-    /// VM-side under B1 unchanged.  Bounded at [`MAX_PENDING_WINDOW_OPENS`]
-    /// (overflow drops the NEW entry — see the const). A
-    /// [`WindowOpenIntent::NamedFrame`] entry carries the call-time §7.3.1.7
-    /// step-3 sandboxing-flag-set snapshot (`aux_nav_allowed`) the shell's
-    /// named-MISS → new-tab promotion consults instead of re-reading live
-    /// flags.
-    pub(crate) pending_window_open: VecDeque<WindowOpenIntent>,
     /// URL of the previous Document, used to back `document.referrer` (WHATWG
     /// HTML §3.1.4 "Resource metadata management").  `None` when no previous
     /// Document is recorded — the spec maps this to the empty string at the JS
@@ -192,9 +159,7 @@ impl NavigationState {
             history_length: 1,
             current_index: 0,
             current_state: JsValue::Null,
-            pending_navigation: None,
             pending_history: VecDeque::new(),
-            pending_window_open: VecDeque::new(),
             referrer: None,
         }
     }
@@ -205,19 +170,6 @@ impl NavigationState {
     /// active document" maps to the initial `about:blank`).
     pub(crate) fn set_current_url(&mut self, url: Option<Url>) {
         self.current_url = url.unwrap_or_else(parse_about_blank);
-    }
-
-    /// Enqueue a navigation intent for the shell (last-wins single slot, matching
-    /// boa).  The enqueue-only `location` setters route through here so they
-    /// never mutate `current_url` in place (the navigation commits when the shell
-    /// loads the document and calls `set_current_url`). The request keeps the URL that
-    /// the document has now.
-    pub(crate) fn enqueue_navigation(&mut self, url: &Url, nav_type: NavigationType) {
-        self.pending_navigation = Some(NavigationRequest {
-            url: url.to_string(),
-            document_url: self.current_url.clone(),
-            nav_type,
-        });
     }
 
     /// Enqueue a history action for the shell, appending to the FIFO queue (so a
@@ -255,21 +207,6 @@ impl NavigationState {
         self.pending_history.push_back(action);
     }
 
-    /// Enqueue a `window.open` intent for the shell on the single ordered
-    /// FIFO (see [`Self::pending_window_open`]) — popup and named opens share
-    /// one queue so their call order is preserved.  The caller (the
-    /// `window.open` native) has already run the sandbox gate: a
-    /// [`WindowOpenIntent::Popup`] only reaches here on a gate-passed
-    /// [`elidex_script_session::WindowOpenDisposition::OpenTab`] (a blocked
-    /// popup never enqueues).  At [`MAX_PENDING_WINDOW_OPENS`] the NEW intent
-    /// is dropped (refuse further opens — the spam clamp; see the const).
-    pub(crate) fn enqueue_window_open(&mut self, intent: WindowOpenIntent) {
-        if self.pending_window_open.len() >= MAX_PENDING_WINDOW_OPENS {
-            return;
-        }
-        self.pending_window_open.push_back(intent);
-    }
-
     /// Advance the current-document view for a synchronous `pushState` append
     /// (the "URL and history update steps", §7.4.4): move to the newly-appended
     /// entry (`current_index += 1`) and recompute `history_length = index + 1`
@@ -288,6 +225,30 @@ impl NavigationState {
 }
 
 impl super::super::VmInner {
+    /// Ask the owner of the navigable for a navigation of this document. The request keeps
+    /// the URL that the document has now, and `current_url` stays as it is: the owner
+    /// commits the new one.
+    pub(super) fn request_navigation(&mut self, url: &Url, nav_type: NavigationType) {
+        self.append_request(OutboundRequest::Script(NavigationRequest {
+            url: url.to_string(),
+            document_url: self.navigation.current_url.clone(),
+            nav_type,
+        }));
+    }
+
+    /// Append `request` to the requests of the bound Document. Each native that writes one
+    /// does it here.
+    ///
+    /// VM-defined: without a bound host nothing is written, because the document that
+    /// would own the request is not there.
+    pub(super) fn append_request(&mut self, request: OutboundRequest) {
+        let host = self.host_data.as_deref_mut();
+        if let Some(host) = host.filter(|host| host.is_bound()) {
+            let document = host.document();
+            append_request(host.dom(), document, request);
+        }
+    }
+
     /// The document's security origin (WHATWG HTML §7.1.1) — the canonical
     /// value every *settings-object-origin* surface serializes.
     ///
@@ -368,16 +329,46 @@ impl super::super::VmInner {
             return script_url.clone();
         }
         let document_url = &self.navigation.current_url;
-        let bound = self.host_data.as_deref().and_then(|hd| {
-            hd.document_entity_opt()
-                .map(|document| (hd.dom_shared(), document))
-        });
-        match (&self.global_scope_kind, bound) {
-            (super::super::GlobalScopeKind::Window, Some((dom, document))) => {
-                elidex_dom_api::api_base_url(dom, document, document_url)
-            }
-            _ => document_url.clone(),
+        match self.window_document() {
+            Some((dom, document)) => elidex_dom_api::api_base_url(dom, document, document_url),
+            None => document_url.clone(),
         }
+    }
+
+    /// The bound Document of this realm, where its global object is a Window.
+    fn window_document(&self) -> Option<(&elidex_ecs::EcsDom, elidex_ecs::Entity)> {
+        if !matches!(
+            self.global_scope_kind,
+            super::super::GlobalScopeKind::Window
+        ) {
+            return None;
+        }
+        let host_data = self.host_data.as_deref()?;
+        let document = host_data.document_entity_opt()?;
+        Some((host_data.dom_shared(), document))
+    }
+
+    /// What *encoding-parse a URL* (HTML §2.4.2) takes from this realm's settings object:
+    /// the API base URL, and the encoding of the bound Document in a Window. Any other
+    /// realm has UTF-8 (steps 1 and 3).
+    pub(crate) fn url_environment(&self) -> UrlEnvironment {
+        match self.window_document() {
+            Some((dom, document)) => {
+                elidex_dom_api::url_environment(dom, document, &self.navigation.current_url)
+            }
+            None => UrlEnvironment::new(self.api_base_url(), DocumentEncoding::default()),
+        }
+    }
+
+    /// *Encoding-parse* `input` relative to this realm's settings object (HTML §2.4.2).
+    ///
+    /// An API that only *parses* its URL, such as `fetch()`, takes
+    /// [`api_base_url`](Self::api_base_url) instead.
+    pub(crate) fn encoding_parse_url(
+        &self,
+        input: &str,
+    ) -> Result<EncodingParsedUrl, url::ParseError> {
+        self.url_environment().parse(input)
     }
 
     /// Whether the environment of this realm's Window is a secure context, as

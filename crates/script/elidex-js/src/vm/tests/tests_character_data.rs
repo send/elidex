@@ -442,10 +442,7 @@ fn text_split_text_records_follow_reentrant_conversion() {
 fn text_interface_whole_text_and_character_data() {
     let (mut vm, mut session, mut dom, doc) = setup();
     let cdata = dom.create_text_with_owner("B", dom.node_document_for_new_nodes(doc));
-    let pi = dom.create_document_fragment_ownerless_fixture();
-    dom.world_mut()
-        .insert_one(pi, elidex_ecs::NodeKind::ProcessingInstruction)
-        .unwrap();
+    let pi = crate::vm::test_helpers::processing_instruction_without_data(&mut dom);
     dom.world_mut()
         .insert_one(cdata, elidex_ecs::NodeKind::CdataSection)
         .unwrap();

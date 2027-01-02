@@ -56,7 +56,7 @@ fn pending_records_keep_mutation_observer_alive_across_despawn_and_still_deliver
     // Queue a record WITHOUT delivering (the notify microtask is NOT run) — this
     // enqueues into the observer's `records` queue and joins the `pending` set.
     vm.inner
-        .queue_mutation_record(&child_list_added(target, added));
+        .queue_mutation_record(child_list_added(target, added));
 
     // Despawn the sole observed entity → its `MutationObservedBy` vanishes, so
     // observation membership drops to zero. The ONLY remaining anchor is the
@@ -130,7 +130,7 @@ fn drained_pending_observer_with_no_observation_is_collected() {
     // Queue a record, then drain it via takeRecords() (empties `records`, leaves
     // `pending`). Then despawn the target and drop the JS ref.
     vm.inner
-        .queue_mutation_record(&child_list_added(target, added));
+        .queue_mutation_record(child_list_added(target, added));
     vm.eval("mo.takeRecords(); globalThis.mo = null;").unwrap();
     {
         let dom = vm.host_data().unwrap().dom();

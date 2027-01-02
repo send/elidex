@@ -3,7 +3,7 @@
 use elidex_ecs::{EcsDom, Entity};
 use elidex_plugin::EventPhase;
 
-use super::{DispatchEvent, EventPathItem, ListenerPlanEntry};
+use super::{DispatchEvent, EventPathItem, FinalTargets, ListenerPlanEntry, NodeDispatchDriver};
 use crate::engine::{ScriptContext, ScriptEngine};
 use crate::{EventListeners, ListenerId, ScriptFailure};
 
@@ -16,8 +16,9 @@ pub trait ListenerDriver {
 
     /// Read the live stopImmediatePropagation flag.
     fn immediate_stopped(&self) -> bool;
-    /// Remove the registration, keeping its callback alive.
-    fn remove_once(&mut self, target: Self::Target, id: ListenerId);
+    /// Remove the registration, keeping its callback alive. `false` if it was
+    /// not there; whoever removed it has pruned it.
+    fn remove_once(&mut self, target: Self::Target, id: ListenerId) -> bool;
     /// A removed listener yields None. Failures have already been reported.
     ///
     /// # Errors
@@ -93,8 +94,9 @@ pub fn run_phases<T: Copy, D: PhaseDriver<T>>(driver: &mut D, path: &[T], bubble
                 break;
             }
             // Inner invoke 2.5: nested dispatch must miss this registration.
-            if entry.once {
-                driver.remove_once(target, entry.id);
+            // One that is no longer there has its removed field true (step 2).
+            if entry.once && !driver.remove_once(target, entry.id) {
+                continue;
             }
             let callable = match driver.resolve(target, entry) {
                 Ok(Some(callable)) => callable,
@@ -118,13 +120,30 @@ pub fn run_phases<T: Copy, D: PhaseDriver<T>>(driver: &mut D, path: &[T], bubble
     threw
 }
 
-pub(super) struct ShellDriver<'a, 'ctx> {
-    pub engine: &'a mut dyn ScriptEngine,
+pub(super) struct ShellDriver<'a, 'ctx, E> {
+    pub engine: &'a mut E,
     pub event: &'a mut DispatchEvent,
     pub ctx: &'a mut ScriptContext<'ctx>,
 }
 
-impl PhaseDriver<EventPathItem> for ShellDriver<'_, '_> {
+impl<E: ScriptEngine> NodeDispatchDriver for ShellDriver<'_, '_, E> {
+    /// The single derivation chain (`#11-bound-safe-dispatch-dom-aliasing`): a bound
+    /// engine holds a raw `*mut EcsDom`, which a new reborrow of `ctx.dom` would
+    /// invalidate under Stacked Borrows. So `ctx.dom` is for an unbound engine only.
+    fn dom_and_event(&mut self) -> (&mut EcsDom, &mut DispatchEvent) {
+        let dom = match self.engine.bound_dom_mut() {
+            Some(dom) => dom,
+            None => &mut *self.ctx.dom,
+        };
+        (dom, &mut *self.event)
+    }
+
+    fn finish(&mut self, targets: Option<FinalTargets>) {
+        self.engine.finish_event_dispatch(targets);
+    }
+}
+
+impl<E: ScriptEngine> PhaseDriver<EventPathItem> for ShellDriver<'_, '_, E> {
     fn halted(&self) -> bool {
         self.event.flags.propagation_stopped || self.immediate_stopped()
     }
@@ -134,14 +153,11 @@ impl PhaseDriver<EventPathItem> for ShellDriver<'_, '_> {
     }
 
     fn snapshot(&mut self, item: EventPathItem, capture: bool) -> Vec<ListenerPlanEntry> {
-        let dom = match self.engine.bound_dom_mut() {
-            Some(d) => d,
-            None => &mut *self.ctx.dom,
-        };
+        let (dom, event) = self.dom_and_event();
         dom.world()
             .get::<&EventListeners>(item.invocation)
             .ok()
-            .map(|list| list.snapshot_listeners(&self.event.event_type, capture))
+            .map(|list| list.snapshot_listeners(&event.event_type, capture))
             .unwrap_or_default()
     }
 
@@ -152,7 +168,7 @@ impl PhaseDriver<EventPathItem> for ShellDriver<'_, '_> {
     }
 }
 
-impl ListenerDriver for ShellDriver<'_, '_> {
+impl<E: ScriptEngine> ListenerDriver for ShellDriver<'_, '_, E> {
     type Target = Entity;
     type Callable = ();
 
@@ -160,15 +176,11 @@ impl ListenerDriver for ShellDriver<'_, '_> {
         self.event.flags.immediate_propagation_stopped
     }
 
-    fn remove_once(&mut self, target: Entity, id: ListenerId) {
-        // Bound dispatch must never reborrow ctx.dom while the VM owns it.
-        let dom: &mut EcsDom = match self.engine.bound_dom_mut() {
-            Some(d) => d,
-            None => self.ctx.dom,
-        };
-        if let Ok(mut listeners) = dom.world_mut().get::<&mut EventListeners>(target) {
-            listeners.remove(id);
-        }
+    fn remove_once(&mut self, target: Entity, id: ListenerId) -> bool {
+        let (dom, _) = self.dom_and_event();
+        dom.world_mut()
+            .get::<&mut EventListeners>(target)
+            .is_ok_and(|mut listeners| listeners.remove(id))
     }
 
     fn resolve(&mut self, _: Entity, _: &ListenerPlanEntry) -> Result<Option<()>, ScriptFailure> {

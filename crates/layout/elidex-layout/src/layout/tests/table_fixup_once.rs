@@ -252,7 +252,7 @@ fn measure_without_a_walk_wraps_loose_cells() {
         scroll_limits: elidex_layout_block::ScrollLimits::default(),
         viewport: None,
         layout_generation: 0,
-        is_probe: false,
+        probe: elidex_layout_block::Probe::No,
         no_probe: elidex_layout_block::NoProbe::Off,
         in_cell_question: false,
         measures_cell: false,

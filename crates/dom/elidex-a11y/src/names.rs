@@ -7,7 +7,7 @@
 //! Priority: `aria-labelledby` (id reference) → `aria-label` → `alt` (img) → text content → `title`
 
 use elidex_ecs::Entity;
-use elidex_ecs::{Attributes, EcsDom, TagType, TextContent};
+use elidex_ecs::{Attributes, EcsDom, TextContent};
 
 /// Maximum recursion depth for text content collection.
 const MAX_TEXT_DEPTH: usize = 10_000;
@@ -19,9 +19,6 @@ pub(crate) fn compute_accessible_name(dom: &EcsDom, entity: Entity) -> Option<St
     let world = dom.world();
 
     let attrs = world.get::<&Attributes>(entity).ok();
-    let tag_component = world.get::<&TagType>(entity).ok();
-    let tag = tag_component.as_ref().map_or("", |t| t.0.as_str());
-
     // 1. aria-labelledby — resolve referenced element's text content (ACCNAME §4.3.2 step 2B).
     if let Some(labelledby) = attrs.as_ref().and_then(|a| a.get("aria-labelledby")) {
         if let Some(n) = resolve_labelledby(dom, labelledby) {
@@ -39,7 +36,9 @@ pub(crate) fn compute_accessible_name(dom: &EcsDom, entity: Entity) -> Option<St
     }
 
     // 3. alt attribute (for img/area elements only, per ACCNAME spec).
-    if matches!(tag, "img" | "area") {
+    if dom.matches_element_name(entity, elidex_ecs::ElementNameQuery::Html("img"))
+        || dom.matches_element_name(entity, elidex_ecs::ElementNameQuery::Html("area"))
+    {
         if let Some(alt) = attrs.as_ref().and_then(|a| a.get("alt")) {
             return Some(alt.to_scalar().into_owned());
         }

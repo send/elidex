@@ -4,7 +4,7 @@
 
 use elidex_ecs::{EcsDom, Entity};
 
-use super::{empty_record, MutationKind, MutationRecord};
+use super::{child_record, replacement_record, MutationRecord};
 
 /// The move source-removal context for a node passed to a childList op: its old
 /// parent + exposed siblings, captured **before** the relink (which destroys
@@ -49,7 +49,7 @@ fn source_removal_record_from(
         previous_sibling,
         next_sibling,
         parent_was_connected,
-        ..empty_record(MutationKind::ChildList, old_parent)
+        ..child_record(old_parent)
     }
 }
 
@@ -88,7 +88,7 @@ pub fn convert_arg_source_records(dom: &EcsDom, node: Entity) -> Vec<MutationRec
         }
         return vec![MutationRecord {
             removed_nodes: children,
-            ..empty_record(MutationKind::ChildList, node)
+            ..child_record(node)
         }];
     }
     source_removal_record(dom, node).into_iter().collect()
@@ -116,7 +116,7 @@ fn expand_fragment(
     } else {
         vec![MutationRecord {
             removed_nodes: batch.removed,
-            ..empty_record(MutationKind::ChildList, fragment)
+            ..child_record(fragment)
         }]
     };
     (batch.complete, records, batch.inserted)
@@ -207,7 +207,7 @@ pub fn apply_insertion(
             previous_sibling,
             next_sibling: reference,
             parent_was_connected,
-            ..empty_record(MutationKind::ChildList, parent)
+            ..child_record(parent)
         });
     }
     (complete, records)
@@ -237,7 +237,7 @@ pub fn apply_remove_child(
         previous_sibling: prev_sibling,
         next_sibling,
         parent_was_connected,
-        ..empty_record(MutationKind::ChildList, parent)
+        ..child_record(parent)
     })
 }
 
@@ -382,7 +382,7 @@ pub fn apply_replace_child_checked(
             previous_sibling,
             next_sibling: reference_child,
             parent_was_connected,
-            ..empty_record(MutationKind::ChildList, parent)
+            ..replacement_record(parent)
         };
         let (complete, mut records, nodes) = frag_and_nodes;
         records.push(coalesced(nodes));
@@ -429,7 +429,7 @@ pub fn apply_replace_child_checked(
             previous_sibling: coalesced_prev,
             next_sibling: coalesced_next,
             parent_was_connected,
-            ..empty_record(MutationKind::ChildList, parent)
+            ..replacement_record(parent)
         });
     }
     (inserted, records)
@@ -543,7 +543,7 @@ pub fn apply_replace_all_checked(
             added_nodes,
             removed_nodes,
             parent_was_connected,
-            ..empty_record(MutationKind::ChildList, parent)
+            ..replacement_record(parent)
         });
     }
     (complete, records)

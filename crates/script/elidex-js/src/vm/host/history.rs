@@ -186,8 +186,8 @@ fn state_mutate(
     // is NOT parsed, unlike `location.href = ""`.  Otherwise parse the (already
     // coerced) string against the API base URL and run the gate.
     let new_url = if let Some(input) = url_string.filter(|s| !s.is_empty()) {
-        // §7.2.5 step 5.1: parse `url` against the API base URL.
-        let Ok(parsed) = ctx.vm.api_base_url().join(&input) else {
+        // §7.2.5 step 5.1: encoding-parse `url` relative to the settings object.
+        let Ok(parsed) = ctx.vm.encoding_parse_url(&input) else {
             // §7.2.5 step 5.2: "If newURL is failure, throw a SecurityError" —
             // pushState/replaceState report **SecurityError** (not SyntaxError)
             // on a URL that fails to parse, unlike the `location.href =` setter
@@ -200,6 +200,7 @@ fn state_mutate(
                 ),
             ));
         };
+        let parsed = parsed.into_url();
         // §7.2.5 step 5.3: "If document cannot have its URL rewritten to
         // newURL, throw a SecurityError".  This is the document-URL-rewrite
         // check ([`can_have_url_rewritten`]), NOT an origin comparison: they

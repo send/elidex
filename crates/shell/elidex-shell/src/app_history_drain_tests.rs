@@ -6,8 +6,7 @@
 //! `content_history_phase_sep_tests` run against the content shell, carved along
 //! the same boundary the content leg uses (touch-time 1000-line split). This module
 //! keeps the **core same-turn drain**: the Resolution-A nav-vs-traversal
-//! supersede-and-discard (with the removal of the retired hand-rolled
-//! `process_pending_navigation` supersede `return`), and cursor atomicity —
+//! supersede-and-discard, and cursor atomicity —
 //! peek-then-commit, the paths without a document, and the `apply_traversal_delta` outcome
 //! contract. The sibling `app_history_phase_sep_tests` owns the rest of how a turn
 //! partitions — I1 ordering, the Resolution-E peek-classify, Resolution-B
@@ -37,19 +36,20 @@ use elidex_navigation::{DrainHost, TraversalDelta};
 
 use super::drain_host::apply_traversal_delta;
 use super::test_support::{
-    app_at, base, current_url, entry_url, eval, history_len, is_error_document, pipeline_url,
-    seed_back_target_without_document, seed_cross_document_pair, seed_same_document_pair,
+    app_at, base, current_url, entry_url, eval, eval_request, finish_loading, history_len,
+    is_error_document, pipeline_url, requests_wait, seed_back_target_without_document,
+    seed_cross_document_pair, seed_same_document_pair, serve_page, url,
 };
+use crate::net_test_support::sent_requests;
 
 // ---------------------------------------------------------------------------
-// Nav-vs-traversal supersede (Resolution A) + the removal of the retired
-// hand-rolled `process_pending_navigation` traversal-supersede `return`
+// Nav-vs-traversal supersede (Resolution A)
 // ---------------------------------------------------------------------------
 
 /// Resolution A: a same-turn `history.back(); location.assign(...)` lands on the
 /// **back target**, the navigation drain-and-DISCARDED. The reverse cross-channel
-/// order lands the same way: the VM stages traversals and `location.*` on two
-/// separate channels, so their relative issue order is not observable to the drain.
+/// order lands the same way: a traversal waits in the VM's history actions and a
+/// `location.*` on the Document, so their relative issue order is not observable to the drain.
 /// Under HTML, the queue order below determines which entry the traversal reaches.
 ///
 /// ⚠ elidex **loses an entry the spec keeps — in BOTH
@@ -76,9 +76,9 @@ use super::test_support::{
 /// not merely the cross-channel *ordering* (order 2's landing) but a **dropped
 /// fragment entry in order 1 as well**, where the ordering question does not even
 /// arise. Root: Phase 1c drain-and-DISCARDs the navigation outright, so `#b` never
-/// runs and never appends. That is upstream of the queue-tagging work — the VM
-/// destroys the cross-channel order at *staging* (`vm/host/navigation.rs` single-slot
-/// `pending_navigation` vs the `pending_history` FIFO), so recovering it additionally
+/// runs and never appends. That is upstream of the queue-tagging work — the
+/// cross-channel order is gone at *staging* (the `OutboundRequests` of the Document vs
+/// the VM's `pending_history` FIFO), so recovering it additionally
 /// requires reopening Q-VM-MODEL (Slice-A memo §2). Fenced with that prerequisite
 /// named at `#11-nav-supersede-window-vs-ongoing-navigation`.
 ///
@@ -94,14 +94,9 @@ use super::test_support::{
 /// strict superset of the spec's window (under today's synchronous, non-yielding
 /// apply); this test pins that behavior (unchanged), not a step-20 derivation of it.
 ///
-/// **FLIP of the retired hand-rolled
-/// `app/navigation.rs::process_pending_navigation` traversal-supersede `return`.**
-/// That drain applied the traversal INSIDE the history-FIFO loop and returned
-/// immediately, so `take_pending_navigation()` never ran and the `location.*` request
-/// stayed **stranded** on the runtime — re-firing a turn late (a spurious deferred
-/// navigation). Phase-1c now drains the slot and drops the request, so a second drain
-/// finds nothing: the fragment target is never navigated to, on this turn or any
-/// later one.
+/// Phase 1c takes the request and drops it, so it does not wait on the document for a
+/// later turn: a second drain finds nothing, and the fragment target is never navigated
+/// to, on this turn or any later one.
 #[test]
 fn app_nav_vs_traversal_supersede_discards_and_does_not_strand() {
     for script in [
@@ -112,9 +107,10 @@ fn app_nav_vs_traversal_supersede_discards_and_does_not_strand() {
         let mut app = app_at("<p>doc</p>", base());
         seed_same_document_pair(&mut app); // [base, /a], cursor on /a
 
-        eval(&mut app, script);
+        eval_request(&mut app, script);
         let outcome = app.process_pending_navigation();
 
+        assert!(!requests_wait(&app), "{script}: the request was taken");
         assert!(
             outcome.suppress_default,
             "{script}: the in-range back() supersedes → the caller's default is suppressed"
@@ -130,8 +126,8 @@ fn app_nav_vs_traversal_supersede_discards_and_does_not_strand() {
             "{script}: no #b entry — the navigation was discarded, not applied"
         );
 
-        // The discarded slot was DRAINED, not skipped: a later turn must not
-        // resurrect it (the retired supersede `return` left it staged to fire late).
+        // The discarded request was DRAINED, not skipped: a later turn must not
+        // resurrect it.
         let later = app.process_pending_navigation();
         assert!(
             !later.own_context_action,
@@ -218,9 +214,10 @@ fn app_full_fifo_survives_an_applied_traversal_mid_stream() {
 #[test]
 fn app_a_traversal_without_a_document_reinstates_the_superseded_navigation() {
     let mut app = app_at("<p>doc</p>", base());
+    finish_loading(&mut app);
     seed_back_target_without_document(&mut app);
 
-    eval(&mut app, "history.back(); location.assign('#b');");
+    eval_request(&mut app, "history.back(); location.assign('#b');");
     let outcome = app.process_pending_navigation();
 
     assert_eq!(
@@ -245,8 +242,8 @@ fn app_a_traversal_without_a_document_reinstates_the_superseded_navigation() {
         "the reinstated navigation is an own-context effect"
     );
 
-    // Reinstated IN-TURN, never a turn late: Phase 1c drained the VM slot and the
-    // request was held on the host, so a later drain finds nothing to re-fire.
+    // Reinstated IN-TURN, never a turn late: Phase 1c took the request of the document
+    // and the host held it, so a later drain finds nothing to re-fire.
     let later = app.process_pending_navigation();
     assert!(
         !later.own_context_action,
@@ -330,19 +327,46 @@ fn app_a_traversal_without_a_document_does_not_cancel_trailing_sync_update() {
 }
 
 /// A barrier traversal whose load FAILED moved the cursor to an error document, so it
-/// cancels what the old document staged behind it: a sync update and a navigation.
+/// cancels what the old document staged behind it: a sync update and a navigation. Each of
+/// the two adds its entry when no traversal is before it.
 #[test]
 fn app_a_failed_traversal_cancels_what_is_staged_behind_it() {
-    for staged in [
-        "history.pushState(null, '', '/kept')",
-        "location.assign('#b')",
-    ] {
+    let after_a = || {
         let mut app = app_at("<p>doc</p>", base());
-        seed_cross_document_pair(&mut app); // [base, /a] as two documents → back() rebuilds + fails
+        finish_loading(&mut app);
+        // [base, /a] as two documents. A back() rebuilds, and the network has no answer.
+        seed_cross_document_pair(&mut app);
+        serve_page(&mut app, &url("https://example.com/unused"), "");
+        app
+    };
+    for (staged, entry) in [
+        (
+            "history.pushState(null, '', '/kept')",
+            "https://example.com/kept",
+        ),
+        ("location.assign('#b')", "https://example.com/a#b"),
+    ] {
+        let mut app = after_a();
+        eval(&mut app, staged);
+        let _ = app.process_pending_navigation();
+        assert_eq!(entry_url(&app, 2).as_deref(), Some(entry));
 
-        eval(&mut app, &format!("history.back(); {staged};"));
+        let mut app = after_a();
+        let network = std::rc::Rc::clone(&app.inline_state().pipeline.network_handle);
+        let script = format!("history.back(); {staged};");
+        if staged.starts_with("location") {
+            eval_request(&mut app, &script);
+        } else {
+            eval(&mut app, &script);
+        }
         let _ = app.process_pending_navigation();
 
+        assert_eq!(
+            sent_requests(&network),
+            ["GET https://example.com/"],
+            "{staged}: the back() loads its target, and nothing else loads"
+        );
+        assert!(!requests_wait(&app), "{staged}");
         assert!(is_error_document(&app), "{staged}");
         assert_eq!(
             current_url(&app).as_deref(),

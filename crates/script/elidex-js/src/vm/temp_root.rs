@@ -120,28 +120,42 @@ impl std::ops::DerefMut for VmTempRoot<'_> {
 #[cfg(feature = "engine")]
 impl Drop for VmTempRoot<'_> {
     fn drop(&mut self) {
+        self.vm
+            .release_temp_root(self.saved_len, self.saved_frames, self.expected);
+    }
+}
+
+#[cfg(feature = "engine")]
+impl VmInner {
+    /// The release of a single-value root: `VmTempRoot` and an event under dispatch.
+    pub(super) fn release_temp_root(
+        &mut self,
+        saved_len: usize,
+        saved_frames: usize,
+        expected: JsValue,
+    ) {
         if std::thread::panicking() {
             // Avoid double-panic; just restore.  An assertion failure
             // here while unwinding would abort the process and lose the
             // original panic's diagnostic.
-            self.vm.unwind_to(self.saved_frames, self.saved_len);
+            self.unwind_to(saved_frames, saved_len);
             return;
         }
-        let stack = &mut self.vm.stack;
+        let stack = &mut self.stack;
         assert_eq!(
             stack.len(),
-            self.saved_len + 1,
+            saved_len + 1,
             "VmTempRoot: rooted region left the VM stack at {} entries, \
              expected {} — GC root corruption hazard",
             stack.len(),
-            self.saved_len + 1,
+            saved_len + 1,
         );
         assert!(
-            same_value(stack[self.saved_len], self.expected),
+            same_value(stack[saved_len], expected),
             "VmTempRoot: stack[saved_len] no longer holds the rooted value \
              — rooted region pop'd and re-push'd the slot"
         );
-        stack.truncate(self.saved_len);
+        stack.truncate(saved_len);
     }
 }
 
