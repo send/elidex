@@ -278,7 +278,7 @@ writes; see plan §2 for what it does and does not bound.
 | table tracks and cells | `elidex-layout-table/src/tracks.rs` (construction + `EcsDom::put_output` / `take_output`), `src/cell_box.rs` (extends the box a cell was given) | producer |
 | in-layout derived-value helper (LOCAL box) | `table/helpers.rs` `layout_caption` (the margin box of the caption), `table/lib.rs` `cell_baseline` and `cell_edges`, `table/cell_box.rs` `block_extent` and `block_edges` (local cell returned by child layout, before row fill) | producer |
 | construction + **`EcsDom::put_output`** (one per algorithm) | `block/mod.rs:624`, `block/lib.rs:363`, `block/children/helpers.rs:355` (display:contents/anon — axis 3), `inline/pack/boxes.rs:88`, `positioned/layout.rs:515,523`, `flex/lib.rs:491,504`, `grid/lib.rs:619`, `multicol/lib.rs:329`, `table/lib.rs:331,394,714,741,785`, `layout/mod.rs::publish_relative_offset` (normal-flow box parameter and relative publication) | producer |
-| struct field / result holder | `block/lib.rs:57` `pub layout_box: LayoutBox`, `layout/mod.rs:189` `PageFragment.layout_box`, `table/lib.rs:493` `Vec<LayoutBox>` | producer |
+| struct field / result holder | `block/lib.rs:57` `pub layout_box: LayoutBox`, `layout/mod.rs:189` `PageFragment.layout_box`, `table/lib.rs:493` `Vec<LayoutBox>`, `block/children/helpers.rs` `MeasuredFloat.layout_box` (a float between its layout and its place) | producer |
 | table finalization (local box published via `EcsDom::put_output`, padding box used for positioned children) | `table/lib.rs:406` `finish_table` | producer |
 | producer field-read | `multicol/lib.rs:269` `outcome.layout_box.margin_box()` | producer |
 

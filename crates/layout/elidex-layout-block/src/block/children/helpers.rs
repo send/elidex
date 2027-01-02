@@ -231,16 +231,8 @@ fn run_max_content(
     .max
 }
 
-/// Layout a floated child and place it via the float context.
-///
-/// Writing-mode-aware: `float: left` = inline-start, `float: right` = inline-end
-/// (CSS Writing Modes Level 3 §3.3). `FloatContext` operates in abstract
-/// inline/block space; this function converts to physical coordinates
-/// for the final `LayoutBox`.
-///
-/// Floated elements use shrink-to-fit inline-size: they do not expand to
-/// fill the containing block (CSS 2.1 §10.3.5).
-#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+/// Lay out a floated child and place it: [`measure_float`], then [`put_float`].
+#[allow(clippy::too_many_arguments)]
 pub(super) fn layout_float(
     dom: &mut EcsDom,
     child: Entity,
@@ -251,6 +243,40 @@ pub(super) fn layout_float(
     cursor_block: f32,
     dispatch: crate::FormattingDispatch,
 ) {
+    let float = measure_float(dom, child, input, wm, dispatch);
+    put_float(
+        dom,
+        child,
+        float_side,
+        &float,
+        floats,
+        input,
+        wm,
+        cursor_block,
+    );
+}
+
+/// A float that is laid out and has no place yet.
+pub(super) struct MeasuredFloat {
+    /// The box as its layout left it, with the edges its container resolved.
+    layout_box: LayoutBox,
+    /// The size of its margin box on the axes of its container.
+    inline: f32,
+    block: f32,
+}
+
+/// Lay out a float. Where it goes has no part in this: [`put_float`] moves it there.
+///
+/// Floated elements use shrink-to-fit inline-size: they do not expand to
+/// fill the containing block (CSS 2.1 §10.3.5).
+#[allow(clippy::too_many_lines)]
+pub(super) fn measure_float(
+    dom: &mut EcsDom,
+    child: Entity,
+    input: &LayoutInput<'_>,
+    wm: WritingModeContext,
+    dispatch: crate::FormattingDispatch,
+) -> MeasuredFloat {
     let child_style = crate::get_style(dom, child);
     let is_horizontal = wm.is_horizontal();
 
@@ -378,51 +404,86 @@ pub(super) fn layout_float(
         (content_height, content_width)
     };
 
-    // Margin box dimensions in inline/block space for float placement.
-    let margin_box_inline = content_inline + i_pb + margin_inline_start + margin_inline_end;
-    let margin_box_block = content_block + b_pb + margin_block_start + margin_block_end;
+    MeasuredFloat {
+        layout_box: LayoutBox {
+            padding,
+            border,
+            margin: EdgeSizes::new(margin_top, margin_right, margin_bottom, margin_left),
+            layout_generation: input.layout_generation,
+            ..child_box
+        },
+        inline: content_inline + i_pb + margin_inline_start + margin_inline_end,
+        block: content_block + b_pb + margin_block_start + margin_block_end,
+    }
+}
 
-    // Place the float among the others (operates in inline/block space).
+/// Place a measured float among the others, at or below `cursor_block`, and move its box and what
+/// is in it there.
+///
+/// Writing-mode-aware: `float: left` = inline-start, `float: right` = inline-end
+/// (CSS Writing Modes Level 3 §3.3). `FloatContext` operates in abstract
+/// inline/block space; this function converts to physical coordinates
+/// for the final `LayoutBox`.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn put_float(
+    dom: &mut EcsDom,
+    child: Entity,
+    float_side: Float,
+    float: &MeasuredFloat,
+    floats: FloatFrame<'_>,
+    input: &LayoutInput<'_>,
+    wm: WritingModeContext,
+    cursor_block: f32,
+) {
     let float_pos = floats.place(
         float_side,
-        margin_box_inline,
-        margin_box_block,
+        float.inline,
+        float.block,
         cursor_block,
         used_inline_size(input, wm),
     );
-    let (float_inline, float_block) = (float_pos.x, float_pos.y);
 
     // Convert float position from inline/block to physical coordinates.
     // Both are relative to the start edges of the containing block's content.
+    let LayoutBox {
+        content,
+        padding,
+        border,
+        margin,
+        ..
+    } = float.layout_box;
     let l_padding = elidex_plugin::LogicalEdges::from_physical(padding, wm);
     let l_border = elidex_plugin::LogicalEdges::from_physical(border, wm);
+    let (margin_inline_start, margin_block_start) = if wm.is_horizontal() {
+        (margin.left, margin.top)
+    } else if wm.is_block_reversed() {
+        (margin.top, margin.right)
+    } else {
+        (margin.top, margin.left)
+    };
 
     let final_inline =
-        float_inline + margin_inline_start + l_border.inline_start + l_padding.inline_start;
+        float_pos.x + margin_inline_start + l_border.inline_start + l_padding.inline_start;
     let final_block =
-        float_block + margin_block_start + l_border.block_start + l_padding.block_start;
+        float_pos.y + margin_block_start + l_border.block_start + l_padding.block_start;
 
     // Convert to physical. In vertical modes, the inline position maps to Y, block to X.
     let final_origin = input.offset
-        + if is_horizontal {
+        + if wm.is_horizontal() {
             elidex_plugin::Vector::new(final_inline, final_block)
         } else {
             elidex_plugin::Vector::new(final_block, final_inline)
         };
 
-    // Overwrite the LayoutBox that `dispatch.layout` wrote at a temporary position.
+    // Overwrite the LayoutBox that the float's layout wrote at a temporary position.
     let lb = LayoutBox {
-        content: elidex_plugin::Rect::from_origin_size(final_origin, child_box.content.size),
-        padding,
-        border,
-        margin: EdgeSizes::new(margin_top, margin_right, margin_bottom, margin_left),
-        first_baseline: child_box.first_baseline,
-        layout_generation: input.layout_generation,
+        content: elidex_plugin::Rect::from_origin_size(final_origin, content.size),
+        ..float.layout_box
     };
     dom.put_output(child, lb, input.placement());
 
     // Reposition descendants relative to the new origin.
-    let delta = final_origin - child_box.content.origin;
+    let delta = final_origin - content.origin;
     if delta.x.abs() > f32::EPSILON || delta.y.abs() > f32::EPSILON {
         let grandchildren = dom.composed_children(child);
         shift_descendants(dom, &grandchildren, delta, input.probe.is_probe());

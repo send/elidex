@@ -95,6 +95,9 @@ pending-migration:C-3b	crates/dom/elidex-dom-api/src/element/layout_query.rs	.ge
 import	crates/dom/elidex-dom-api/src/element/layout_query.rs	use elidex_plugin::BoxModel;
 import	crates/dom/elidex-dom-api/src/element/layout_query.rs	use elidex_plugin::{ComputedStyle, JsValue, LayoutBox, Position};
 import	crates/dom/elidex-dom-api/src/element/layout_query/rects.rs	use elidex_plugin::{BoxModel, InlineClientRects, JsValue, Point, Rect};
+producer	crates/layout/elidex-layout-block/src/block/children/helpers.rs	layout_box: LayoutBox {
+producer	crates/layout/elidex-layout-block/src/block/children/helpers.rs	layout_box: LayoutBox,
+producer	crates/layout/elidex-layout-block/src/block/children/helpers.rs	let LayoutBox {
 producer	crates/layout/elidex-layout-block/src/block/children/helpers.rs	let lb = LayoutBox {
 import	crates/layout/elidex-layout-block/src/block/children/helpers.rs	use elidex_plugin::{BoxSizing, Display, EdgeSizes, Float, LayoutBox, Point, WritingModeContext};
 producer	crates/layout/elidex-layout-block/src/block/children/shift.rs	if let Some(mut lb) = dom.output_mut::<LayoutBox>(child, placement) {

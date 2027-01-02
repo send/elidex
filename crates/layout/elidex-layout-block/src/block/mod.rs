@@ -315,10 +315,12 @@ pub fn layout_block_inner(
         }
     };
     let replaced_block = replaced.map(block_extent);
-    // HTML §15.5.3: a button establishes a new formatting context for its contents.
-    let is_bfc = matches!(input.item_context, crate::ItemContext::Independent)
-        || establishes_bfc(&style, input.basis.flow.writing_mode)
-        || lays_out_children;
+    let is_bfc = is_flow_root(
+        &style,
+        input.basis.flow.writing_mode,
+        input.item_context,
+        lays_out_children,
+    );
     let content_frame = input.float_ctx.map(|floats| {
         // From the physical start, the side `content_x` and `content_y` are
         // measured from, also in vertical-rl.
@@ -689,6 +691,20 @@ pub fn layout_block_inner(
         propagated_break_before,
         propagated_break_after,
     }
+}
+
+/// Whether the box is a flow root: by its own style ([`establishes_bfc`]), because the formatter
+/// that lays it out makes it independent, or as a `<button>`, the only box sized as a replaced one
+/// that `lays_out_children`: it establishes a new formatting context for them (HTML §15.5.3).
+fn is_flow_root(
+    style: &elidex_plugin::ComputedStyle,
+    parent_mode: elidex_plugin::WritingMode,
+    item_context: crate::ItemContext,
+    lays_out_children: bool,
+) -> bool {
+    matches!(item_context, crate::ItemContext::Independent)
+        || establishes_bfc(style, parent_mode)
+        || lays_out_children
 }
 
 /// CSS 2.1 §9.4.1: Does this element establish a new block formatting context?
