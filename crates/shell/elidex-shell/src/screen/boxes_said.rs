@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use elidex_css::{Selector, SelectorComponent, Stylesheet};
 use elidex_css_anim::engine::{ActiveAnimations, AnimationEngine};
-use elidex_ecs::{EcsDom, Entity, LinkStylesheet, PseudoElementMarker, TagType, TextContent};
+use elidex_ecs::{EcsDom, Entity, LinkStylesheet, PseudoElementMarker, TextContent};
 use elidex_plugin::{ComputedStyle, CssColor, Display, LayoutBox, Overflow, Position, Rect};
 
 use elidex_style::sheets::OwnerSheet;
@@ -34,7 +34,7 @@ pub(super) fn say(dom: &mut EcsDom, screen: &Screen) {
         return;
     }
     let begun = Instant::now();
-    let elements = dom.world().query::<&TagType>().iter().count();
+    let elements = dom.elements();
     {
         let mut said = SAID.lock().unwrap_or_else(PoisonError::into_inner);
         if !due(elements, *said, Instant::now()) {

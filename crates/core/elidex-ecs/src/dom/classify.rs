@@ -223,6 +223,19 @@ impl EcsDom {
         self.with_expanded_name(node, node_name)
     }
 
+    /// The name to print for an element. For measurement.
+    #[must_use]
+    pub fn get_tag_name(&self, entity: Entity) -> Option<String> {
+        let name = self.element_node_name(entity)?;
+        Some(name.to_scalar().to_ascii_lowercase())
+    }
+
+    /// The number of elements. For measurement.
+    #[must_use]
+    pub fn elements(&self) -> usize {
+        self.world.query::<&crate::TagType>().iter().count()
+    }
+
     /// Compare element types by expanded name (Selectors 4 §13.4).
     #[must_use]
     pub fn same_expanded_name(&self, a: Entity, b: Entity) -> bool {

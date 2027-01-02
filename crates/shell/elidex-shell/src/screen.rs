@@ -396,7 +396,7 @@ impl Screen {
                 .iter()
                 .map(|sheet| sheet.rules().len())
                 .sum::<usize>(),
-            dom.world().query::<&elidex_ecs::TagType>().iter().count(),
+            dom.elements(),
             dom.world().query::<&elidex_ecs::NodeKind>().iter().count(),
         ));
         crate::animation::sync_animation_sheets(animations, &sheets, &self.media);
