@@ -4,11 +4,12 @@
 //! Strings are held as UTF-16 units. A name is in [`ModuleDeclarations::names`]
 //! once, and every entry that needs one holds its [`NameId`].
 
+use std::sync::Arc;
+
 use super::compiled::CompiledFunction;
 
 /// A compiled module, from which `Vm::parse_module` makes a module record. The
-/// record takes the requests; nothing runs the two functions, which do not leave
-/// the crate.
+/// two functions do not leave the crate.
 #[derive(Debug)]
 pub struct CompiledModule {
     /// What the module evaluates.
@@ -16,6 +17,7 @@ pub struct CompiledModule {
     /// Creates the function objects of the top-level function declarations
     /// and stores each in its slot.
     pub(crate) instantiation: CompiledFunction,
+    pub(crate) source: Arc<str>,
     pub declarations: ModuleDeclarations,
 }
 

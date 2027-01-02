@@ -181,7 +181,7 @@ impl VmInner {
             EventPayload::HashChange(_) => EventInterface::HashChange,
             EventPayload::Mouse(_) => EventInterface::Mouse,
             EventPayload::Keyboard(_) => EventInterface::Keyboard,
-            EventPayload::Focus(_) => EventInterface::Focus,
+            EventPayload::Focus => EventInterface::Focus,
             EventPayload::Wheel(_) => EventInterface::Wheel,
             EventPayload::Input(_) => EventInterface::Input,
             EventPayload::Clipboard(_) => EventInterface::Clipboard,
@@ -208,8 +208,10 @@ impl VmInner {
         };
         g.seed_dispatch_payload(&event.payload, &mut state);
         state.data.visit_values(|value| g.stack.push(value));
-        if let Some(related) = state.related.object() {
-            g.stack.push(JsValue::Object(related));
+        if let Some(node) = event.related_target {
+            let wrapper = g.create_element_wrapper(node);
+            g.stack.push(JsValue::Object(wrapper));
+            state.related = RelatedTarget::Node(node, wrapper);
         }
         let kind = event_kind(state, type_sid, init, event.flags, passive);
         let id = g.publish_event(prototype, kind);
@@ -227,7 +229,7 @@ impl VmInner {
             EventPayload::Mouse(_)
                 | EventPayload::Wheel(_)
                 | EventPayload::Keyboard(_)
-                | EventPayload::Focus(_)
+                | EventPayload::Focus
                 | EventPayload::Input(_)
                 | EventPayload::Composition(_)
         ) {
@@ -275,12 +277,6 @@ impl VmInner {
                     base: elidex_plugin::MouseEventInit::default(),
                     extra: MouseExtra::Wheel(data.clone()),
                 }));
-            }
-            EventPayload::Focus(data) => {
-                if let Some(node) = data.related_target.and_then(elidex_ecs::Entity::from_bits) {
-                    let wrapper = self.create_element_wrapper(node);
-                    state.related = RelatedTarget::Node(node, wrapper);
-                }
             }
             _ => state.data = self.non_ui_event_data(payload),
         }

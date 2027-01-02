@@ -2,8 +2,8 @@
 
 use elidex_ecs::{EcsDom, Entity};
 
-use crate::checkedness::uncheck_other_members;
-use crate::{find_radio_group_scoped, set_dirty_checkedness, FormControlKind, FormControlState};
+use crate::{find_radio_group_scoped, FormControlKind, FormControlState};
+use elidex_form_core::{set_dirty_checkedness, uncheck_other_members};
 
 /// Check an enabled radio button, which unchecks all others of its group.
 ///
@@ -204,9 +204,8 @@ mod tests {
     }
 
     /// A bare `<input type=radio name=g>` state with the given checkedness.
-    /// (`FormControlState`'s value-model fields — cursor / selection /
-    /// char_count — are `elidex-form-core`-private, so this builds from
-    /// `default()` rather than a `..FormControlState::default()` update.)
+    /// (`FormControlState`'s value-model fields — cursor and
+    /// selection — are `elidex-form-core`-private, so this builds from `default()` rather than a `..FormControlState::default()` update.)
     #[test]
     fn radios_in_different_forms_independent() {
         let mut dom = EcsDom::new();

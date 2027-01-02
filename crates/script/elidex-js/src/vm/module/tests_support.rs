@@ -5,12 +5,12 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use super::super::coroutine_types::PromiseStatus;
-use super::super::value::{JsValue, ObjectId, ObjectKind};
+use super::super::value::{JsValue, ObjectId, ObjectKind, VmError};
 use super::super::Vm;
-use super::graph::ModuleStatus;
+use super::graph::{Evaluated, EvaluationError, ModuleStatus};
 use super::{
-    LoadAnswer, LoadErrorKind, LoadFailure, LoadState, LoadToken, ModuleId, ModuleLoader,
-    ModuleRecord, ParsedModule, Referrer,
+    ImportMetaProperty, LoadAnswer, LoadErrorKind, LoadFailure, LoadState, LoadToken, ModuleId,
+    ModuleLoader, ModuleRecord, ParsedModule, Referrer,
 };
 use crate::bytecode::module::ModuleRequest;
 
@@ -45,9 +45,17 @@ pub(super) struct Call {
 struct TestLoader {
     modes: RefCell<HashMap<String, Mode>>,
     calls: RefCell<Vec<Call>>,
+    /// What [`ModuleLoader::import_meta_properties`] names for a module.
+    meta: RefCell<HashMap<ModuleId, Vec<ImportMetaProperty>>>,
+    meta_calls: RefCell<Vec<ModuleId>>,
 }
 
 impl ModuleLoader for TestLoader {
+    fn import_meta_properties(&self, module: ModuleId) -> Vec<ImportMetaProperty> {
+        self.meta_calls.borrow_mut().push(module);
+        self.meta.borrow().get(&module).cloned().unwrap_or_default()
+    }
+
     fn load_imported_module(
         &self,
         referrer: Referrer,
@@ -102,11 +110,50 @@ impl Graph {
         graph
     }
 
+    /// The graph of `root`, linked.
+    #[track_caller]
+    pub(super) fn linked<N: AsRef<str>, S: AsRef<str>>(sources: &[(N, S)], root: &str) -> Self {
+        let mut graph = Self::new(sources);
+        graph.load(root);
+        graph.link(root).unwrap();
+        graph
+    }
+
+    /// The graph of `root`, linked, in a VM with a global function `log`, which
+    /// [`Self::logged`] reads.
+    #[track_caller]
+    pub(super) fn ready<N: AsRef<str>, S: AsRef<str>>(sources: &[(N, S)], root: &str) -> Self {
+        let mut graph = Self::linked(sources, root);
+        let log = "var out = []; function log(value) { out.push(String(value)) }";
+        graph.vm.eval(log).unwrap();
+        graph
+    }
+
+    /// [`Self::ready`], and evaluated without an error.
+    #[track_caller]
+    pub(super) fn evaluated<N: AsRef<str>, S: AsRef<str>>(sources: &[(N, S)], root: &str) -> Self {
+        let mut graph = Self::ready(sources, root);
+        let promise = graph.evaluate(root);
+        graph.assert_fulfilled(promise);
+        graph
+    }
+
     pub(super) fn parse(&mut self, name: &str, source: &str) {
         let module = self.vm.parse_module(source).expect("a module that parses");
         self.set(name, Mode::Now(module.id()));
         self.ids.insert(name.to_owned(), module.id());
         self.owned.insert(name.to_owned(), module);
+    }
+
+    /// The properties that the loader names for the `import.meta` of a module.
+    pub(super) fn set_meta(&self, name: &str, properties: Vec<ImportMetaProperty>) {
+        let module = self.id(name);
+        self.loader.meta.borrow_mut().insert(module, properties);
+    }
+
+    /// The modules whose `import.meta` properties the loader was asked for.
+    pub(super) fn meta_calls(&self) -> Vec<ModuleId> {
+        self.loader.meta_calls.borrow().clone()
     }
 
     pub(super) fn set(&self, name: &str, mode: Mode) {
@@ -130,6 +177,59 @@ impl Graph {
             .load_requested_modules(self.id(name), Some(LoadState(7)));
         self.vm.inner.stack.push(JsValue::Object(promise));
         promise
+    }
+
+    pub(super) fn link(&mut self, name: &str) -> Result<(), VmError> {
+        self.vm.link_module(self.id(name))
+    }
+
+    /// The promise is kept by the record that Evaluate gives it to.
+    pub(super) fn evaluate(&mut self, name: &str) -> ObjectId {
+        self.vm.evaluate_module(self.id(name))
+    }
+
+    /// What the function `log` was given, with commas between.  Runs the queued jobs
+    /// after it has read.
+    pub(super) fn logged(&mut self) -> String {
+        let JsValue::String(text) = self.vm.eval("out.join()").unwrap() else {
+            panic!("not a string")
+        };
+        self.vm.get_string(text)
+    }
+
+    /// The error that the record of a module keeps.
+    #[track_caller]
+    pub(super) fn kept_error(&self, name: &str) -> EvaluationError {
+        let status = self.status(name);
+        let ModuleStatus::Evaluated(Evaluated::Failed(error)) = status else {
+            panic!("{name} has not failed: {status:?}")
+        };
+        error
+    }
+
+    /// The value of the top-level name `binding` of a module.
+    pub(super) fn read(&self, name: &str, binding: &str) -> Result<JsValue, VmError> {
+        let record = self.record(name).unwrap();
+        let strings = &self.vm.inner.strings;
+        let position = record
+            .slots
+            .iter()
+            .position(|slot| strings.get_utf8(record.names[slot.name as usize]) == binding)
+            .expect("a top-level name");
+        let module = self.id(name);
+        self.vm.inner.get_module_var(module, position as u16)
+    }
+
+    /// Call the top-level function `function` of a module.
+    #[track_caller]
+    pub(super) fn call(&mut self, name: &str, function: &str, args: &[JsValue]) -> JsValue {
+        let JsValue::Object(function) = self.read(name, function).unwrap() else {
+            panic!("{function} is not a function")
+        };
+        self.vm
+            .inner
+            .call(function, JsValue::Undefined, args)
+            .unwrap()
     }
 
     pub(super) fn calls(&self) -> Vec<Call> {
@@ -179,7 +279,7 @@ impl Graph {
     }
 
     /// `None` if the record of the module has been collected.
-    fn record(&self, name: &str) -> Option<&ModuleRecord> {
+    pub(super) fn record(&self, name: &str) -> Option<&ModuleRecord> {
         self.vm.inner.modules.records[self.id(name).0 as usize].as_deref()
     }
 

@@ -203,8 +203,8 @@ mod engine_feature {
         /// `localStorage` broadcasts / IndexedDB versionchange requests /
         /// `window.focus()` flag):
         /// transient FIFO intents the shell drains per turn via the
-        /// `HostDriver` drain group (the `pending_history` /
-        /// `pending_window_open` event-queue standing; B1-neutral).  Carved
+        /// `HostDriver` drain group (the `pending_history` event-queue
+        /// standing; B1-neutral).  Carved
         /// into the `effect_queues` submodule; enqueue/take methods stay on
         /// `HostData`.  NOT cleared on `Vm::unbind`: like the navigation
         /// back-channel, the shell drains these after the batch bracket

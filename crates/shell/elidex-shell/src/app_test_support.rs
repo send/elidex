@@ -33,6 +33,7 @@
 use elidex_script_session::HostDriver;
 
 use super::App;
+use crate::content::test_support as content_support;
 
 /// The top-level document URL every app-mode test builds against.
 pub(super) fn base() -> url::Url {
@@ -287,22 +288,28 @@ pub(super) fn popstate_fires(app: &App) -> usize {
         .unwrap_or(0)
 }
 
-/// Run `script` in the page's VM, **failing loudly on a thrown script**. Discarding
-/// the `Result` (the earlier shape) made "the intent was staged" and "the script
-/// threw before staging anything" indistinguishable — every caller's assertion about
-/// a *drained* intent silently degrades into an assertion about an empty drain.
+/// Run `script` in the page, asserting that it completed: a script that threw could have
+/// left the work out that the caller expects to be drained.
 pub(super) fn eval(app: &mut App, script: &str) {
-    if let Err(e) = app
-        .interactive
-        .as_mut()
-        .unwrap()
-        .pipeline
-        .runtime
-        .vm()
-        .eval(script)
-    {
-        panic!("test script threw, so nothing was staged: {script}\n  {e:?}");
-    }
+    content_support::eval(&mut app.inline_state_mut().pipeline, script);
+}
+
+/// [`eval`] of a script that asks for a navigation or a window. What it asked waits on
+/// the document.
+pub(super) fn eval_request(app: &mut App, script: &str) {
+    content_support::eval_request(&mut app.inline_state_mut().pipeline, script);
+}
+
+/// Whether a request of script waits on the document. This asks the DOM, and
+/// [`staged_session_history_work`] asks the question of the drain loop.
+pub(super) fn requests_wait(app: &App) -> bool {
+    content_support::requests_wait(&app.inline_state().pipeline)
+}
+
+/// Run the load of the document to its end, without a drain. A navigation by script pushes
+/// an entry from then on.
+pub(super) fn finish_loading(app: &mut App) {
+    content_support::finish_loading(&mut app.inline_state_mut().pipeline);
 }
 
 /// The history CURSOR's entry URL — the drain-specific complement of

@@ -12,9 +12,7 @@
 //! The consumer's arms (`event_handler_consumer.rs`) and the VM's IDL setters
 //! call into here.
 
-use elidex_ecs::{
-    Attributes, CreationCause, EcsDom, Entity, Namespace, TagType, TemplateContentsWalk,
-};
+use elidex_ecs::{Attributes, CreationCause, EcsDom, Entity, Namespace, TemplateContentsWalk};
 use elidex_plugin::SpecLevelPolicy;
 
 use crate::event_handler_consumer::{
@@ -419,11 +417,9 @@ pub(crate) fn is_window_delegating_pair(dom: &EcsDom, element: Entity, name: &st
 /// namespace, its tag compared ASCII-case-insensitively: step 1 of *determine
 /// the target of an event handler* (WHATWG HTML §8.1.8.1 Event handlers).
 fn is_body_or_frameset(dom: &EcsDom, element: Entity) -> bool {
-    dom.is_html_namespace(element)
-        && dom
-            .world()
-            .get::<&TagType>(element)
-            .is_ok_and(|t| t.0.eq_ignore_ascii_case("body") || t.0.eq_ignore_ascii_case("frameset"))
+    ["body", "frameset"]
+        .iter()
+        .any(|name| dom.matches_element_name(element, elidex_ecs::ElementNameQuery::Html(name)))
 }
 
 /// Ensure an event-handler listener exists for `(entity, event_type)` and

@@ -409,6 +409,54 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     #[test]
+    fn service_worker_registration_issues_an_independent_fetch_tree() {
+        let mut app = super::super::tab_close_tests::threaded_app();
+        let process = elidex_net::broker::spawn_network_process(elidex_net::NetClient::default());
+        let (root, tab) = process.create_root();
+        let fence = process.create_renderer_handle();
+        app.network_process = Some(process);
+        let (browser, content) = channel_pair();
+        app.tab_manager.as_mut().unwrap().create_tab(
+            browser,
+            std::thread::spawn(|| {}),
+            crate::chrome::ChromeState::new(None),
+            String::new(),
+            root,
+        );
+        let (capture, received) = crossbeam_channel::bounded(1);
+        app.sw_coordinator.capture_network =
+            Some(Box::new(move |handle| capture.send(handle).unwrap()));
+        let scope = url::Url::parse("https://example.org/").unwrap();
+        content
+            .send(ContentToBrowser::SwRegister {
+                script_url: scope.join("worker.js").unwrap(),
+                page_url: scope.join("index.html").unwrap(),
+                origin: scope.origin().ascii_serialization(),
+                scope,
+                update_via_cache: elidex_api_sw::UpdateViaCache::default(),
+            })
+            .unwrap();
+        app.drain_content_messages();
+        let worker = received.try_recv().unwrap();
+        let tab_slots = tab.test_hold_tree();
+        let worker_slots = worker.test_hold_tree();
+        let request = || elidex_net::make_get_request("data:text/plain,ok".parse().unwrap());
+        let first = worker.fetch_async(request());
+        let second = tab.fetch_async(request());
+        // The third renderer shares the ingress FIFO. Its response proves
+        // both earlier requests have reached the broker.
+        fence.test_fetch_reply(fence.fetch_async(request()));
+        assert_eq!((worker_slots(), tab_slots()), (1, 1));
+        assert!(!worker.has_events() && !tab.has_events());
+        drop(tab_slots);
+        tab.test_fetch_reply(second);
+        assert_eq!(worker_slots(), 1);
+        assert!(!worker.has_events());
+        drop(worker_slots);
+        worker.test_fetch_reply(first);
+    }
+
+    #[test]
     fn coordination_wakes_a_quiet_browser_without_requesting_frames() {
         use ContentToBrowser as Msg;
         let mut app = app_at("<p>idle</p>", base());

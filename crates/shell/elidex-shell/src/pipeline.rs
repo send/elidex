@@ -13,7 +13,7 @@ use elidex_js::ElidexJsEngine;
 use elidex_style::sheets::OwnerSheet;
 
 use elidex_navigation::prepare_inline_scripts;
-use elidex_script_session::{HostDriver, ScriptContext, SessionCore};
+use elidex_script_session::{has_outbound_requests, HostDriver, ScriptContext, SessionCore};
 use elidex_text::FontDatabase;
 
 use elidex_plugin::ViewportOverflow;
@@ -335,13 +335,27 @@ impl PipelineResult {
     /// The API base URL of this document's Window (HTML §7.2.2.6), which is
     /// also what it hands to a frame it makes.
     pub(crate) fn api_base_url(&self) -> url::Url {
-        // The VM's URL: a script's `pushState` changes it at once, the shell's
-        // copy only when the history work is drained.
-        let document_url = self
-            .runtime
+        elidex_dom_api::api_base_url(&self.dom, self.document, &self.document_url())
+    }
+
+    /// What a URL of this document is encoding-parsed in (HTML §2.4.2).
+    pub(crate) fn url_environment(&self) -> elidex_ecs::UrlEnvironment {
+        elidex_dom_api::url_environment(&self.dom, self.document, &self.document_url())
+    }
+
+    /// Whether script left something for the navigation phase of the turn: a history
+    /// action, or a request of the document. These are what `drain_same_turn` takes in its
+    /// first phase, no more and no less, so a loop that drains until this is false ends.
+    pub(crate) fn has_staged_navigation_work(&self) -> bool {
+        self.runtime.has_pending_history() || has_outbound_requests(&self.dom, self.document)
+    }
+
+    /// The VM's URL: a script's `pushState` changes it at once, the shell's
+    /// copy only when the history work is drained.
+    pub(crate) fn document_url(&self) -> url::Url {
+        self.runtime
             .current_url()
-            .unwrap_or_else(elidex_ecs::about_blank_url);
-        elidex_dom_api::api_base_url(&self.dom, self.document, &document_url)
+            .unwrap_or_else(elidex_ecs::about_blank_url)
     }
 
     #[cfg(test)]
@@ -505,7 +519,10 @@ pub(crate) fn build_pipeline_interactive(html: &str, css: &str) -> PipelineResul
     let activation = crate::DocumentActivation::new(true);
     let (generation, network_handle) = crate::DocumentInput::offline().into_parts();
     let html = html_with_author_style(html, css);
-    let parse_result = parse_progressive_str(html.as_ref());
+    let parse_result = parse_progressive_str(
+        elidex_html_parser::ParseDocumentOptions::PAGE,
+        html.as_ref(),
+    );
     for err in &parse_result.errors {
         eprintln!("HTML parse warning: {err}");
     }
@@ -621,7 +638,10 @@ pub(crate) fn build_pipeline_interactive_with_network(
     };
     let (generation, network_handle) = input.into_parts();
     let html = html_with_author_style(html, css);
-    let parse_result = parse_progressive_str(html.as_ref());
+    let parse_result = parse_progressive_str(
+        elidex_html_parser::ParseDocumentOptions::PAGE,
+        html.as_ref(),
+    );
     for err in &parse_result.errors {
         eprintln!("HTML parse warning: {err}");
     }
@@ -725,7 +745,18 @@ pub(crate) fn build_pipeline_interactive_shared(
     mut pre_eval_state: Option<PreEvalFrameState>,
 ) -> PipelineResult {
     let (generation, network_handle) = input.into_parts();
-    let parse_result = parse_progressive_str(html);
+    // HTML §13.2.6.4.4 and §13.2.6.4.7 need the frame's scripting
+    // setting before the first noscript token is processed.
+    let flags = pre_eval_state
+        .as_ref()
+        .map_or(SandboxingFlagSet::unsandboxed(), |s| s.sandbox_flags);
+    let parse_result = parse_progressive_str(
+        elidex_html_parser::ParseDocumentOptions {
+            scripting_enabled: elidex_plugin::sandbox::scripting_enabled(flags),
+            allow_declarative_shadow: true,
+        },
+        html,
+    );
     for err in &parse_result.errors {
         eprintln!("HTML parse warning: {err}");
     }
@@ -744,9 +775,7 @@ pub(crate) fn build_pipeline_interactive_shared(
         &mut dom,
         document,
         &parse_result.scripts,
-        pre_eval_state
-            .as_ref()
-            .map_or(SandboxingFlagSet::unsandboxed(), |s| s.sandbox_flags),
+        flags,
         &document_url,
     );
 

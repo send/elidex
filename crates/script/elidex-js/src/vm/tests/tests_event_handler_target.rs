@@ -868,3 +868,58 @@ fn t47_bind_contents_handler_runs_when_adopted() {
     );
     assert_eq!(got, ["true,true,true,true"; 2], "T-47: [strict, tolerant]");
 }
+
+#[test]
+fn dom_parser_processes_the_html_elements_handler_only_on_the_accepted_tree() {
+    for tail in ["", "</bad>"] {
+        let got = cell(&format!(
+            r#"
+            var parsed = new DOMParser().parseFromString(
+                '<!DOCTYPE html><html lang="ja" onclick="window.hit = 1"><head></head><body></body></html>{tail}',
+                'text/html');
+            var html = parsed.documentElement;
+            r.push(html.getAttribute('lang') === 'ja', html.onclick === null);
+            document.body.append(html);
+            html.dispatchEvent(new Event('click'));
+            r.push(window.hit === 1);
+        "#
+        ));
+        assert_eq!(got, "true,true,true");
+    }
+}
+
+#[test]
+fn full_document_parse_preserves_the_bound_page_and_its_selection() {
+    for tail in ["", "</bad>"] {
+        let got = cell(&format!(
+            r#"
+            var target = document.createElement('p');
+            target.id = 'same';
+            target.textContent = 'hello';
+            document.body.append(target);
+            var range = document.createRange();
+            range.setStart(target.firstChild, 1);
+            range.setEnd(target.firstChild, 3);
+            getSelection().addRange(range);
+            var page = document.documentElement;
+            var base = document.baseURI;
+            var url = document.URL;
+            var encoding = document.characterSet;
+            var observer = new MutationObserver(function() {{}});
+            observer.observe(document, {{childList:true, attributes:true, subtree:true}});
+            var parsed = new DOMParser().parseFromString(
+                '<!DOCTYPE html><html lang="ja"><head><base href="https://example.test/"><link rel="stylesheet" href="test.css"></head>' +
+                '<body><noscript><b id="same">x</b></noscript><input value="v"><img src="i"><iframe src="f"></iframe>' +
+                '<script src="s"></script><script>window.ran = 1</script></body></html>{tail}', 'text/html');
+            r.push(parsed.doctype.nodeType === 10, parsed.documentElement.getAttribute('lang') === 'ja',
+                parsed.getElementById('same').parentNode.tagName === 'NOSCRIPT',
+                parsed.querySelector('input').value === 'v', parsed.baseURI === 'https://example.test/',
+                window.ran === undefined, parsed.readyState === 'interactive',
+                document.documentElement === page, document.getElementById('same') === target,
+                document.baseURI === base, document.URL === url, document.characterSet === encoding,
+                getSelection().toString() === 'el', observer.takeRecords().length === 0);
+        "#
+        ));
+        assert_eq!(got, ["true"; 14].join(","));
+    }
+}

@@ -33,16 +33,25 @@ impl VmInner {
         &mut self,
         received: Option<FrameCompletion>,
     ) -> Result<JsValue, VmError> {
-        self.run_loop(received).map_err(|mut error| {
-            self.record_script(&mut error);
-            error
-        })
+        let entry_frame_depth = self.frames.len() - 1;
+        self.run_loop(received, entry_frame_depth)
+            .map_err(|mut error| {
+                self.record_script(&mut error);
+                error
+            })
     }
 
+    /// `entry_frame_depth` is the index of the frame this run began with. It is
+    /// an argument of a function that is not inlined, because only the paths of
+    /// an exception read it: computed in here, it took a register in every
+    /// instruction's path.
     #[allow(clippy::too_many_lines)] // single dispatch loop
-    fn run_loop(&mut self, mut received: Option<FrameCompletion>) -> Result<JsValue, VmError> {
-        let entry_frame_depth = self.frames.len() - 1;
-
+    #[inline(never)]
+    fn run_loop(
+        &mut self,
+        mut received: Option<FrameCompletion>,
+        entry_frame_depth: usize,
+    ) -> Result<JsValue, VmError> {
         loop {
             let frame_idx = self.frames.len() - 1;
             let func_id = self.frames[frame_idx].func_id;
@@ -999,14 +1008,17 @@ impl VmInner {
                 Op::NewTarget => {
                     self.op_new_target();
                 }
-                Op::ImportMeta => {
-                    self.stack.push(JsValue::Undefined);
-                }
+                // Body in `module/import_meta.rs`.
+                Op::ImportMeta => self.op_import_meta(entry_frame_depth)?,
                 Op::DynamicImport => {
                     super::dynamic_import::evaluate_import_call(self);
                 }
-                Op::GetModuleVar | Op::SetModuleVar | Op::InitModuleVar => {
-                    return Err(VmError::internal("no module environment"));
+                // Bodies in `module/environment.rs`.
+                Op::GetModuleVar => self.op_get_module_var(entry_frame_depth)?,
+                Op::SetModuleVar => self.op_set_module_var(entry_frame_depth)?,
+                Op::InitModuleVar => self.op_init_module_var()?,
+                Op::IncModuleVar | Op::DecModuleVar => {
+                    self.op_update_module_var(op == Op::IncModuleVar, entry_frame_depth)?;
                 }
                 Op::Wide => {
                     return Err(VmError::internal("Wide prefix not yet supported"));

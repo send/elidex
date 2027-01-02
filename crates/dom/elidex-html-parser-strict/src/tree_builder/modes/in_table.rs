@@ -14,7 +14,7 @@ pub(crate) fn in_table(tb: &mut TreeBuilder, token: &Token) -> Result<Flow, Stri
         // Character tokens with a table-ish current node are gathered by the
         // "in table text" mode.
         Token::Character(_)
-            if tb.current_node_has_any_tag(&[
+            if tb.current_node_is_any_html(&[
                 "table", "tbody", "template", "tfoot", "thead", "tr",
             ]) =>
         {

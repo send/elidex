@@ -1,5 +1,6 @@
 //! CSSOM §6.4 and CSS Conditional 3 §7. Exercise actual script-visible lists.
-use super::{run_with_css, run_with_link};
+use super::links::run_with_link;
+use super::run_with_css;
 
 #[test]
 fn grouping_sheet_lists_and_media_survive_unbound_gc() {

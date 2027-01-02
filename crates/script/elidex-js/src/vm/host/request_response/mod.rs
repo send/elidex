@@ -91,6 +91,7 @@ mod response_statics;
 
 use url::Url;
 
+use super::super::pools::PoolFull;
 use super::super::shape::{self, PropertyAttrs};
 use super::super::value::{
     JsValue, NativeContext, Object, ObjectId, ObjectKind, PropertyKey, PropertyStorage,
@@ -575,8 +576,7 @@ pub(super) fn ensure_content_type(
     }
 }
 
-/// Fetch §5.5 statusText. The string pool signals exhaustion with
-/// the empty ID, which is also a legitimate empty status message.
+/// Fetch §5.5 statusText.
 pub(super) fn intern_status_text(vm: &mut VmInner, units: &[u16]) -> Result<StringId, VmError> {
     intern_response_string(
         vm,
@@ -590,12 +590,7 @@ pub(super) fn intern_response_string(
     units: &[u16],
     message: &'static str,
 ) -> Result<StringId, VmError> {
-    if units.is_empty() {
-        return Ok(vm.well_known.empty);
-    }
-    let id = vm.strings.intern_utf16(units);
-    if id == vm.well_known.empty {
-        return Err(VmError::range_error(message));
-    }
-    Ok(id)
+    vm.strings
+        .try_intern_utf16(units)
+        .map_err(|PoolFull| VmError::range_error(message))
 }

@@ -11,7 +11,7 @@
 
 use elidex_bidi::{first_strong_direction, ParagraphLevel};
 use elidex_css::Declaration;
-use elidex_ecs::{Attributes, EcsDom, Entity, TagType, TextContent};
+use elidex_ecs::{Attributes, EcsDom, Entity, TextContent};
 use elidex_plugin::{named_color, CssColor, CssValue, LengthUnit};
 
 /// CSS box sides, used for border and padding property generation.
@@ -42,14 +42,19 @@ const FONT_SIZE_KEYWORDS: [&str; 7] = [
 /// `Vec::new()` does not heap-allocate (capacity = 0), so the early returns
 /// for non-element or attribute-less entities are allocation-free.
 #[must_use]
-#[allow(clippy::too_many_lines)]
-// Per-tag dispatch already delegates to helper functions.
 pub fn get_presentational_hints(entity: Entity, dom: &EcsDom) -> Vec<Declaration> {
-    let Ok(tag_type) = dom.world().get::<&TagType>(entity) else {
-        return Vec::new();
-    };
-    let tag = tag_type.0.as_str();
+    dom.classify_known_element(entity, |ns, tag| {
+        if ns == elidex_ecs::Namespace::Html {
+            html_hints(entity, dom, tag)
+        } else {
+            Vec::new()
+        }
+    })
+    .unwrap_or_default()
+}
 
+#[allow(clippy::too_many_lines)]
+fn html_hints(entity: Entity, dom: &EcsDom, tag: &str) -> Vec<Declaration> {
     let Ok(attrs) = dom.world().get::<&Attributes>(entity) else {
         return Vec::new();
     };
@@ -650,10 +655,10 @@ fn get_cellpadding_hints(entity: Entity, dom: &EcsDom) -> Vec<Declaration> {
     let mut ancestor = dom.get_parent(entity);
     for _ in 0..4 {
         let Some(parent) = ancestor else { break };
-        let Ok(parent_tag) = dom.world().get::<&TagType>(parent) else {
+        if !dom.is_html_namespace(parent) {
             break;
-        };
-        if parent_tag.0.as_str() == "table" {
+        }
+        if dom.matches_element_name(parent, elidex_ecs::ElementNameQuery::Html("table")) {
             let Ok(parent_attrs) = dom.world().get::<&Attributes>(parent) else {
                 return Vec::new();
             };
@@ -681,6 +686,22 @@ fn get_cellpadding_hints(entity: Entity, dom: &EcsDom) -> Vec<Declaration> {
 mod tests {
     use super::*;
     use elidex_plugin::CssColor;
+
+    #[test]
+    fn image_width_hint_requires_an_html_image() {
+        let mut dom = EcsDom::new();
+        let mut attrs = Attributes::default();
+        attrs.set("width", "100");
+        let html = dom.create_element_ownerless_fixture("img", attrs.clone());
+        let svg = dom.create_element_ns(
+            "img",
+            elidex_ecs::Namespace::Svg,
+            attrs,
+            elidex_ecs::NewNodeOwner::ownerless_fixture(),
+        );
+        assert!(!get_presentational_hints(html, &dom).is_empty());
+        assert!(get_presentational_hints(svg, &dom).is_empty());
+    }
 
     // --- parse_html_color safety ---
 

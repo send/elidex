@@ -23,7 +23,7 @@ fn same_thread_initial_script_is_released_by_registration() {
         srcdoc: Some("<div id='x'></div><script>document.getElementById('x').setAttribute('ran','yes')</script>".into()),
         ..elidex_ecs::IframeData::default()
     };
-    let source = IframeSource::from_attributes(&data, &ctx.creator_base_url);
+    let source = IframeSource::from_attributes(&data, &state.pipeline.url_environment());
     let entry = load_iframe(source, &data, &ctx).expect("a document")().unwrap();
     let observed = |entry: &IframeEntry| {
         let IframeHandle::InProcess(child) = &entry.handle else {
@@ -86,7 +86,7 @@ fn a_child_document_has_its_own_global_properties() {
         ),
         ..elidex_ecs::IframeData::default()
     };
-    let source = IframeSource::from_attributes(&data, &ctx.creator_base_url);
+    let source = IframeSource::from_attributes(&data, &state.pipeline.url_environment());
     let entry = load_iframe(source, &data, &ctx).expect("a document")().unwrap();
     register_iframe_entry(
         &mut state,

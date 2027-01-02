@@ -53,9 +53,8 @@ fn seen(p: &PipelineResult) -> Seen {
     for entity in subtree(&p.dom, p.document) {
         let tag = p
             .dom
-            .world()
-            .get::<&elidex_ecs::TagType>(entity)
-            .map_or_else(|_| "#node".to_owned(), |tag| tag.0.clone());
+            .classify_known_element(entity, |_, name| name.to_owned())
+            .unwrap_or_else(|| "#node".to_owned());
         for f in geometry.box_fragments(entity) {
             let r = f.box_model.border_box();
             boxes.push(format!(
@@ -706,7 +705,11 @@ fn k4_print_and_screen_do_not_share_output() {
         "control: the screen paints the rule"
     );
     let sheets = p.print_sheets();
-    let mut unscreened = elidex_html_parser::parse_progressive_str(html).dom;
+    let mut unscreened = elidex_html_parser::parse_progressive_str(
+        elidex_html_parser::ParseDocumentOptions::PAGE,
+        html,
+    )
+    .dom;
     let (want, _) =
         build_paged_pipeline(&mut unscreened, &sheets, &p.font_db, device, p.engine_mode);
     let (printed, _) = build_paged_pipeline(&mut p.dom, &sheets, &p.font_db, device, p.engine_mode);

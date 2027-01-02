@@ -29,7 +29,7 @@ impl TreeBuilder<'_> {
     /// kinds resolve uniformly here via `ContentTarget::entity`.
     pub(super) fn appropriate_place(&self) -> Entity {
         let target = self.state.current_node().unwrap_or(self.document);
-        if self.dom.has_tag(target, "template") {
+        if self.dom.is_template_element(target) {
             if let Some(content) = self.state.template_content_targets.get(&target) {
                 return content.entity();
             }
@@ -273,7 +273,10 @@ impl TreeBuilder<'_> {
     /// popped from the stack").
     pub(super) fn pop_until_tag(&mut self, tag: &str) {
         while let Some(entity) = self.pop() {
-            if self.dom.has_tag(entity, tag) {
+            if self
+                .dom
+                .matches_element_name(entity, elidex_ecs::ElementNameQuery::Html(tag))
+            {
                 break;
             }
         }
@@ -283,7 +286,7 @@ impl TreeBuilder<'_> {
     /// `tags` has been popped.
     pub(super) fn pop_until_any(&mut self, tags: &[&str]) {
         while let Some(entity) = self.pop() {
-            if self.entity_has_any_tag(entity, tags) {
+            if self.entity_is_any_html(entity, tags) {
                 break;
             }
         }
@@ -298,10 +301,10 @@ impl TreeBuilder<'_> {
     /// Whether there is an element with tag name `tag` anywhere on the stack
     /// of open elements.
     pub(super) fn has_element_on_stack(&self, tag: &str) -> bool {
-        self.state
-            .open_elements
-            .iter()
-            .any(|&entity| self.dom.has_tag(entity, tag))
+        self.state.open_elements.iter().any(|&entity| {
+            self.dom
+                .matches_element_name(entity, elidex_ecs::ElementNameQuery::Html(tag))
+        })
     }
 
     /// Pop elements off the stack until the specific element `target` has been
@@ -325,10 +328,9 @@ impl TreeBuilder<'_> {
 
     /// Whether `entity` is in the "special" category (§13.2.4.2).
     pub(super) fn is_special(&self, entity: Entity) -> bool {
-        self.dom.with_tag_name(
-            entity,
-            |tag| matches!(tag, Some(name) if parse_state::is_special_tag(name)),
-        )
+        self.dom
+            .classify_known_element(entity, parse_state::is_special_tag)
+            .unwrap_or(false)
     }
 
     /// Pop the stack until the current node's tag is one of `boundary`
@@ -337,7 +339,7 @@ impl TreeBuilder<'_> {
     /// context-specific tags.
     fn clear_stack_to(&mut self, boundary: &[&str]) {
         while let Some(node) = self.state.current_node() {
-            if self.entity_has_any_tag(node, boundary) {
+            if self.entity_is_any_html(node, boundary) {
                 break;
             }
             self.pop();
@@ -362,29 +364,30 @@ impl TreeBuilder<'_> {
     // ----- tag-name inspection helpers -----
 
     /// Whether `entity` is an HTML element with tag name `tag`.
-    pub(super) fn entity_has_tag(&self, entity: Entity, tag: &str) -> bool {
-        self.dom.has_tag(entity, tag)
+    pub(super) fn entity_is_html(&self, entity: Entity, tag: &str) -> bool {
+        self.dom
+            .matches_element_name(entity, elidex_ecs::ElementNameQuery::Html(tag))
     }
 
     /// Whether `entity` is an HTML element whose tag name is one of `tags`.
-    pub(super) fn entity_has_any_tag(&self, entity: Entity, tags: &[&str]) -> bool {
-        self.dom
-            .with_tag_name(entity, |t| matches!(t, Some(name) if tags.contains(&name)))
+    pub(super) fn entity_is_any_html(&self, entity: Entity, tags: &[&str]) -> bool {
+        self.dom.html_name_among(entity, tags).is_some()
     }
 
     /// Whether the current node is an HTML element with tag name `tag`.
-    pub(super) fn current_node_has_tag(&self, tag: &str) -> bool {
-        self.state
-            .current_node()
-            .is_some_and(|entity| self.dom.has_tag(entity, tag))
+    pub(super) fn current_node_is_html(&self, tag: &str) -> bool {
+        self.state.current_node().is_some_and(|entity| {
+            self.dom
+                .matches_element_name(entity, elidex_ecs::ElementNameQuery::Html(tag))
+        })
     }
 
     /// Whether the current node is an HTML element whose tag name is one of
     /// `tags`.
-    pub(super) fn current_node_has_any_tag(&self, tags: &[&str]) -> bool {
+    pub(super) fn current_node_is_any_html(&self, tags: &[&str]) -> bool {
         self.state
             .current_node()
-            .is_some_and(|entity| self.entity_has_any_tag(entity, tags))
+            .is_some_and(|entity| self.entity_is_any_html(entity, tags))
     }
 
     // ----- scope predicates (§13.2.4.2) -----

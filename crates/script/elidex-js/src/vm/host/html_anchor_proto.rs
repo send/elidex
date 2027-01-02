@@ -14,7 +14,7 @@
 
 #![cfg(feature = "engine")]
 
-use elidex_ecs::{Entity, NodeKind};
+use super::html_hyperlink_mixin::{HtmlAnchor, LinkInterface};
 
 use super::super::shape;
 use super::super::value::{JsValue, NativeContext, Object, ObjectId, ObjectKind, PropertyStorage};
@@ -37,28 +37,28 @@ impl VmInner {
         });
         self.html_anchor_prototype = Some(proto_id);
 
-        self.install_anchor_members(proto_id);
-        super::html_hyperlink_mixin::install_html_url_string(self, proto_id);
+        self.install_anchor_members::<HtmlAnchor>(proto_id);
+        super::html_hyperlink_mixin::install_html_url_string::<HtmlAnchor>(self, proto_id);
         self.install_accessor_pair(
             proto_id,
             self.well_known.target,
-            anchor_get_target,
-            Some(anchor_set_target),
+            anchor_get_target::<HtmlAnchor>,
+            Some(anchor_set_target::<HtmlAnchor>),
             shape::PropertyAttrs::WEBIDL_RO_ACCESSOR,
         );
         self.install_html_anchor_text_accessor(proto_id);
     }
 
     // SVG2 SVGAElement shares HyperlinkElementUtils with HTML §4.6.5.
-    pub(super) fn install_anchor_members(&mut self, proto_id: ObjectId) {
-        super::html_hyperlink_mixin::install_hyperlink_url_accessors(self, proto_id);
-        self.install_rel(proto_id);
-        self.install_html_anchor_string_reflect(proto_id);
-        self.install_html_anchor_enumerated_reflect(proto_id);
-        self.install_html_anchor_rel_list(proto_id);
+    pub(super) fn install_anchor_members<I: LinkInterface>(&mut self, proto_id: ObjectId) {
+        super::html_hyperlink_mixin::install_hyperlink_url_accessors::<I>(self, proto_id);
+        self.install_rel::<I>(proto_id);
+        self.install_html_anchor_string_reflect::<I>(proto_id);
+        self.install_html_anchor_enumerated_reflect::<I>(proto_id);
+        self.install_html_anchor_rel_list::<I>(proto_id);
     }
 
-    fn install_html_anchor_string_reflect(&mut self, proto_id: ObjectId) {
+    fn install_html_anchor_string_reflect<I: LinkInterface>(&mut self, proto_id: ObjectId) {
         // (IDL property name, lowercase content attribute name).
         // HTML §4.5.1 #dom-a-ping reflects ping as USVString.
         let pairs: [(&'static str, &'static str); 4] = [
@@ -68,8 +68,8 @@ impl VmInner {
             ("type", "type"),
         ];
         for (idl_name, attr_name) in pairs {
-            let getter = anchor_string_reflect_getter_for(attr_name);
-            let setter = anchor_string_reflect_setter_for(attr_name);
+            let getter = anchor_string_reflect_getter_for::<I>(attr_name);
+            let setter = anchor_string_reflect_setter_for::<I>(attr_name);
             let sid = self.strings.intern(idl_name);
             self.install_accessor_pair(
                 proto_id,
@@ -81,14 +81,14 @@ impl VmInner {
         }
     }
 
-    fn install_html_anchor_enumerated_reflect(&mut self, proto_id: ObjectId) {
+    fn install_html_anchor_enumerated_reflect<I: LinkInterface>(&mut self, proto_id: ObjectId) {
         // `referrerPolicy` enumerated reflect (HTML §2.5.5).
         let sid = self.strings.intern("referrerPolicy");
         self.install_accessor_pair(
             proto_id,
             sid,
-            anchor_get_referrer_policy,
-            Some(anchor_set_referrer_policy),
+            anchor_get_referrer_policy::<I>,
+            Some(anchor_set_referrer_policy::<I>),
             shape::PropertyAttrs::WEBIDL_RO_ACCESSOR,
         );
     }
@@ -105,16 +105,14 @@ impl VmInner {
         );
     }
 
-    fn install_html_anchor_rel_list(&mut self, proto_id: ObjectId) {
+    fn install_html_anchor_rel_list<I: LinkInterface>(&mut self, proto_id: ObjectId) {
         // `relList` — DOMTokenList for `rel` attribute.
         let sid = self.strings.intern("relList");
         self.install_accessor_pair(
             proto_id,
             sid,
-            anchor_get_rel_list,
-            Some(|ctx, this, args| {
-                forward_tokens(ctx, this, args, "relList", require_anchor_receiver)
-            }),
+            anchor_get_rel_list::<I>,
+            Some(|ctx, this, args| forward_tokens(ctx, this, args, "relList", I::receiver)),
             shape::PropertyAttrs::WEBIDL_RO_ACCESSOR,
         );
     }
@@ -124,64 +122,39 @@ impl VmInner {
 // Brand check
 // ---------------------------------------------------------------------------
 
-/// Brand check for `<a>` receivers.  Used by all anchor-only
-/// accessors (text / referrerPolicy / relList / per-spec attrs).
-/// The shared HTMLHyperlinkElementUtils URL accessors accept either
-/// `<a>` or `<area>`; that broader brand check lives in
-/// [`super::html_hyperlink_mixin::require_hyperlink_receiver`].
-pub(super) fn require_anchor_receiver(
-    ctx: &mut NativeContext<'_>,
-    this: JsValue,
-    method: &str,
-) -> Result<Option<Entity>, super::super::value::VmError> {
-    let Some(entity) =
-        super::event_target::require_receiver(ctx, this, "HTMLAnchorElement", method, |k| {
-            k == NodeKind::Element
-        })?
-    else {
-        return Ok(None);
-    };
-    if !ctx.host().tag_matches_ascii_case(entity, "a") {
-        return Err(super::super::value::VmError::type_error(format!(
-            "Failed to execute '{method}' on 'HTMLAnchorElement': Illegal invocation"
-        )));
-    }
-    Ok(Some(entity))
-}
-
 // ---------------------------------------------------------------------------
 // String-reflect dispatch — one static fn per attr (NativeFn signature
 // requires fn pointer, not closure).
 // ---------------------------------------------------------------------------
 
-fn anchor_string_reflect_getter_for(attr: &'static str) -> NativeFn {
+fn anchor_string_reflect_getter_for<I: LinkInterface>(attr: &'static str) -> NativeFn {
     match attr {
-        "download" => anchor_get_download,
-        "ping" => anchor_get_ping,
-        "hreflang" => anchor_get_hreflang,
-        "type" => anchor_get_type_,
+        "download" => anchor_get_download::<I>,
+        "ping" => anchor_get_ping::<I>,
+        "hreflang" => anchor_get_hreflang::<I>,
+        "type" => anchor_get_type_::<I>,
         _ => unreachable!("anchor_string_reflect_getter_for: {attr}"),
     }
 }
 
-fn anchor_string_reflect_setter_for(attr: &'static str) -> NativeFn {
+fn anchor_string_reflect_setter_for<I: LinkInterface>(attr: &'static str) -> NativeFn {
     match attr {
-        "download" => anchor_set_download,
-        "ping" => anchor_set_ping,
-        "hreflang" => anchor_set_hreflang,
-        "type" => anchor_set_type_,
+        "download" => anchor_set_download::<I>,
+        "ping" => anchor_set_ping::<I>,
+        "hreflang" => anchor_set_hreflang::<I>,
+        "type" => anchor_set_type_::<I>,
         _ => unreachable!("anchor_string_reflect_setter_for: {attr}"),
     }
 }
 
 macro_rules! reflect_getter {
     ($name:ident, $attr:literal, $method:literal) => {
-        fn $name(
+        fn $name<I: LinkInterface>(
             ctx: &mut NativeContext<'_>,
             this: JsValue,
             _args: &[JsValue],
         ) -> Result<JsValue, super::super::value::VmError> {
-            let Some(entity) = require_anchor_receiver(ctx, this, $method)? else {
+            let Some(entity) = I::receiver(ctx, this, $method)? else {
                 return Ok(JsValue::String(ctx.vm.well_known.empty));
             };
             if ctx.host_if_bound().is_none() {
@@ -200,12 +173,12 @@ macro_rules! reflect_getter {
 
 macro_rules! reflect_setter {
     ($name:ident, $attr:literal, $method:literal) => {
-        fn $name(
+        fn $name<I: LinkInterface>(
             ctx: &mut NativeContext<'_>,
             this: JsValue,
             args: &[JsValue],
         ) -> Result<JsValue, super::super::value::VmError> {
-            let Some(entity) = require_anchor_receiver(ctx, this, $method)? else {
+            let Some(entity) = I::receiver(ctx, this, $method)? else {
                 return Ok(JsValue::Undefined);
             };
             let value_sid = coerce_first_arg_to_string_id(ctx, args)?;
@@ -228,7 +201,7 @@ reflect_setter!(anchor_set_target, "target", "target");
 reflect_getter!(anchor_get_download, "download", "download");
 reflect_setter!(anchor_set_download, "download", "download");
 super::element_attrs::usv_string_attr!(
-    require_anchor_receiver,
+    [I: LinkInterface], I::receiver,
     anchor_get_ping,
     anchor_set_ping,
     "ping",
@@ -243,12 +216,12 @@ reflect_setter!(anchor_set_type_, "type", "type");
 // Enumerated reflect — referrerPolicy
 // ---------------------------------------------------------------------------
 
-fn anchor_get_referrer_policy(
+fn anchor_get_referrer_policy<I: LinkInterface>(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
     _args: &[JsValue],
 ) -> Result<JsValue, super::super::value::VmError> {
-    let Some(entity) = require_anchor_receiver(ctx, this, "referrerPolicy")? else {
+    let Some(entity) = I::receiver(ctx, this, "referrerPolicy")? else {
         return Ok(JsValue::String(ctx.vm.well_known.empty));
     };
     if ctx.host_if_bound().is_none() {
@@ -257,12 +230,12 @@ fn anchor_get_referrer_policy(
     super::html_hyperlink_mixin::get_enumerated_reflect_referrer_policy(ctx, entity)
 }
 
-fn anchor_set_referrer_policy(
+fn anchor_set_referrer_policy<I: LinkInterface>(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
     args: &[JsValue],
 ) -> Result<JsValue, super::super::value::VmError> {
-    let Some(entity) = require_anchor_receiver(ctx, this, "referrerPolicy")? else {
+    let Some(entity) = I::receiver(ctx, this, "referrerPolicy")? else {
         return Ok(JsValue::Undefined);
     };
     let value_sid = coerce_first_arg_to_string_id(ctx, args)?;
@@ -287,7 +260,7 @@ fn anchor_get_text(
     this: JsValue,
     _args: &[JsValue],
 ) -> Result<JsValue, super::super::value::VmError> {
-    let Some(entity) = require_anchor_receiver(ctx, this, "text")? else {
+    let Some(entity) = HtmlAnchor::receiver(ctx, this, "text")? else {
         return Ok(JsValue::String(ctx.vm.well_known.empty));
     };
     if ctx.host_if_bound().is_none() {
@@ -301,7 +274,7 @@ fn anchor_set_text(
     this: JsValue,
     args: &[JsValue],
 ) -> Result<JsValue, super::super::value::VmError> {
-    let Some(entity) = require_anchor_receiver(ctx, this, "text")? else {
+    let Some(entity) = HtmlAnchor::receiver(ctx, this, "text")? else {
         return Ok(JsValue::Undefined);
     };
     let value_sid = coerce_first_arg_to_string_id(ctx, args)?;
@@ -320,12 +293,12 @@ fn anchor_set_text(
 // relList — DOMTokenList wrapper backed by `rel` attr
 // ---------------------------------------------------------------------------
 
-fn anchor_get_rel_list(
+fn anchor_get_rel_list<I: LinkInterface>(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
     _args: &[JsValue],
 ) -> Result<JsValue, super::super::value::VmError> {
-    let Some(entity) = require_anchor_receiver(ctx, this, "relList")? else {
+    let Some(entity) = I::receiver(ctx, this, "relList")? else {
         return Ok(JsValue::Null);
     };
     let id = ctx.vm.alloc_or_cached_rel_list(entity);

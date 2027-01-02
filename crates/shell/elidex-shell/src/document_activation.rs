@@ -8,6 +8,8 @@ pub(crate) struct DocumentActivation {
     pub defer_until_registered: bool,
 }
 
+use elidex_script_session::ScopedEntity;
+
 use crate::{PipelineResult, PreEvalFrameState};
 #[cfg(test)]
 use elidex_navigation::Embedding;
@@ -137,6 +139,16 @@ fn retain_source(source: Rc<NetworkHandle>) -> Rc<NetworkHandle> {
 impl PipelineResult {
     pub(crate) fn navigation_source(&self) -> &Rc<NetworkHandle> {
         self.retry_source.as_ref().unwrap_or(&self.network_handle)
+    }
+
+    /// The `entity` of this document, for use after a step that can replace it.
+    pub(crate) fn scoped(&self, entity: elidex_ecs::Entity) -> ScopedEntity {
+        ScopedEntity::new(entity, self.generation)
+    }
+
+    /// The entity of `scoped`, if it is one of this document.
+    pub(crate) fn resolve(&self, scoped: ScopedEntity) -> Option<elidex_ecs::Entity> {
+        scoped.resolve(self.generation)
     }
 }
 

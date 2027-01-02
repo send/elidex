@@ -35,11 +35,13 @@ pub fn principal_flow(dom: &EcsDom) -> WritingModeContext {
         return WritingModeContext::default();
     };
     let style = elidex_layout_block::get_style(dom, root);
-    if !style.contain_stacking && dom.is_html_namespace(root) && dom.has_tag(root, "html") {
+    if !style.contain_stacking
+        && dom.matches_element_name(root, elidex_ecs::ElementNameQuery::Html("html"))
+    {
         let body = std::iter::successors(dom.first_element_child(root), |&node| {
             dom.next_element_sibling(node)
         })
-        .filter(|&node| dom.is_html_namespace(node) && dom.has_tag(node, "body"))
+        .filter(|&node| dom.matches_element_name(node, elidex_ecs::ElementNameQuery::Html("body")))
         .map(|node| elidex_layout_block::get_style(dom, node))
         .find(|body| body.display != Display::None);
         if let Some(body) = body.filter(|body| !body.contain_stacking) {

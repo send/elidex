@@ -447,14 +447,18 @@ fn a_depth_stop_in_contents_before_inline_runs_prevents_caching() {
             }
             text(&mut dom, parent, "omitted");
             dom.screen_layout_pass(|_| ());
-            let stops = elidex_layout_block::limit::Stops::now();
-            assert_eq!(
-                rendered_text_items(&mut dom, child).unwrap(),
-                [Text("visible".into())]
-            );
-            assert!(stops.interrupted());
-            assert!(!stops.short_of_space());
-            assert!(dom.world().get::<&super::InlineText>(root).is_err());
+            let generation = dom.published_screen_generation().unwrap();
+            for _ in 0..2 {
+                let stops = elidex_layout_block::limit::Stops::now();
+                assert_eq!(
+                    rendered_text_items(&mut dom, child).unwrap(),
+                    [Text("visible".into())]
+                );
+                assert!(stops.interrupted());
+                assert!(!stops.short_of_space());
+                assert!(dom.world().get::<&super::InlineText>(root).is_err());
+                assert_eq!(dom.published_screen_generation(), Some(generation));
+            }
         })
         .unwrap()
         .join()

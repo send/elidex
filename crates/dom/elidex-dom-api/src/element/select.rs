@@ -33,7 +33,7 @@
 //! `require_option_or_optgroup` tag-guard here is the engine-independent half
 //! (sole protection for boa/wasm + defense-in-depth on the VM path).
 
-use elidex_ecs::{Attributes, EcsDom, Entity, TagType};
+use elidex_ecs::{Attributes, EcsDom, ElementNameQuery, Entity};
 use elidex_plugin::JsValue;
 use elidex_script_session::{
     apply_append_child, apply_insert_before, apply_insertion, apply_remove_child,
@@ -66,10 +66,9 @@ fn options_collection(select: Entity) -> LiveCollection {
 /// VM path, which additionally brand-checks the wrapper to distinguish a detached
 /// handle (marshalling the dom-api layer cannot perform).
 fn require_option_or_optgroup(dom: &EcsDom, element: Entity) -> Result<(), DomApiError> {
-    let is_member = dom
-        .world()
-        .get::<&TagType>(element)
-        .is_ok_and(|t| t.0.eq_ignore_ascii_case("option") || t.0.eq_ignore_ascii_case("optgroup"));
+    let is_member = ["option", "optgroup"]
+        .iter()
+        .any(|tag| dom.matches_element_name(element, ElementNameQuery::Html(tag)));
     if is_member {
         Ok(())
     } else {
@@ -305,12 +304,7 @@ impl DomApiHandler for OptionsSetIndex {
             .identity_map()
             .get(JsObjectRef::from_raw(handle))
             .ok_or_else(|| not_found_error("option not found"))?;
-        if !dom.is_html_namespace(element)
-            || !dom
-                .world()
-                .get::<&TagType>(element)
-                .is_ok_and(|t| t.0.eq_ignore_ascii_case("option"))
-        {
+        if !dom.matches_element_name(element, ElementNameQuery::Html("option")) {
             return Err(DomApiError::type_error("Expected an HTMLOptionElement"));
         }
         let mut opts = options_collection(select);

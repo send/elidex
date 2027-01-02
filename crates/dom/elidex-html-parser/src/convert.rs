@@ -13,25 +13,14 @@ use crate::element_init::attach_derived;
 use crate::recover::{Converted, Tree};
 use crate::Transport;
 
-pub(crate) fn convert_document(tree: Tree, mode: Transport) -> ParseResult {
+pub(crate) fn convert_document(
+    options: crate::ParseDocumentOptions,
+    tree: Tree,
+    mode: Transport,
+) -> ParseResult {
     let mut dom = EcsDom::new();
     let document = dom.create_document_root();
-    let mut converted = Converted::of_document(&tree);
-    convert_children(
-        &tree.rc_dom.document,
-        document,
-        &mut dom,
-        // A Document that a parser builds allows declarative shadow roots.
-        ParseFragmentOptions {
-            allow_declarative_shadow: true,
-            ..ParseFragmentOptions::default()
-        },
-        mode,
-        &mut converted,
-    );
-    converted.mark_before_base(&mut dom, document);
-    let mut scripts = ParsedScripts::of_document(document);
-    converted.report(&tree, &mut dom, &mut scripts);
+    let scripts = convert_into(options, &tree, mode, &mut dom, document);
     let errors = tree
         .rc_dom
         .errors
@@ -54,19 +43,33 @@ pub(crate) fn convert_document(tree: Tree, mode: Transport) -> ParseResult {
     }
 }
 
-/// Convert an `RcDom` handle's children into the ECS DOM under `parent`,
-/// attaching each child to `parent` (the real element node).
-///
-/// Used by whole-document conversion ([`convert_document`], parent = the
-/// element being filled) and, for **nested** fragment children, by
-/// [`convert_node`] (parent = the converted element). A `<template
-/// shadowrootmode>` child attaches a declarative shadow to `parent` when
-/// `opts.allow_declarative_shadow` is set and `parent` is a valid shadow host
-/// (§13.2.6.4.4: the template start tag's declarativeShadowHostElement and
-/// "Keep" branch) — for nested content `parent` is the real (non-topmost)
-/// host, so it attaches there. The fragment **top level** is handled
-/// separately by [`convert_fragment_top_level`], which never attempts an
-/// attach.
+pub(crate) fn convert_into(
+    options: crate::ParseDocumentOptions,
+    tree: &Tree,
+    mode: Transport,
+    dom: &mut EcsDom,
+    document: Entity,
+) -> ParsedScripts {
+    let mut converted = Converted::of_document(tree);
+    convert_children(
+        &tree.rc_dom.document,
+        document,
+        dom,
+        ParseFragmentOptions {
+            allow_declarative_shadow: options.allow_declarative_shadow,
+            ..ParseFragmentOptions::new(!options.scripting_enabled)
+        },
+        mode,
+        &mut converted,
+    );
+    converted.mark_before_base(dom, document);
+    let mut scripts = ParsedScripts::of_document(document);
+    converted.report(tree, dom, &mut scripts);
+    scripts
+}
+
+/// Convert children under their real parent, including declarative shadow
+/// templates when allowed (HTML §13.2.6.4.4).
 pub(crate) fn convert_children(
     rc_handle: &Handle,
     parent: Entity,
@@ -75,20 +78,7 @@ pub(crate) fn convert_children(
     transport: Transport,
     converted: &mut Converted,
 ) {
-    let owner = dom.node_document_for_new_nodes(parent);
-    for child in &*rc_handle.children.borrow() {
-        if opts.allow_declarative_shadow
-            && try_attach_declarative_shadow(child, parent, dom, opts, transport, converted)
-        {
-            // Template was consumed as declarative shadow root markup;
-            // the host entity already received the new shadow tree.
-            continue;
-        }
-        if let Some(entity) = convert_node(child, owner, dom, opts, transport, converted) {
-            let ok = dom.append_child(parent, entity);
-            debug_assert!(ok, "append_child failed during RcDom conversion");
-        }
-    }
+    walk(rc_handle, parent, dom, opts, transport, converted, false);
 }
 
 /// Convert the **top-level** fragment children under the synthetic `<html>`
@@ -103,8 +93,7 @@ pub(crate) fn convert_children(
 /// branch inserts a regular template. So no top-level `<template
 /// shadowrootmode>` attaches anything: every child is converted and appended
 /// to `root`, and the context element is never touched. Nested templates
-/// recurse through [`convert_node`] → [`convert_children`], where the host is
-/// the real (non-topmost) parent element, so they attach there.
+/// have a real parent and can attach there.
 pub(crate) fn convert_fragment_top_level(
     rc_handle: &Handle,
     root: Entity,
@@ -113,71 +102,130 @@ pub(crate) fn convert_fragment_top_level(
     transport: Transport,
     converted: &mut Converted,
 ) {
-    let owner = dom.node_document_for_new_nodes(root);
-    for child in &*rc_handle.children.borrow() {
-        if let Some(entity) = convert_node(child, owner, dom, opts, transport, converted) {
-            let ok = dom.append_child(root, entity);
-            debug_assert!(ok, "append_child failed during RcDom conversion");
+    walk(rc_handle, root, dom, opts, transport, converted, true);
+}
+
+/// One cursor per open parent. A template's destination is its content
+/// fragment, while the node to append when that fragment is filled is the
+/// template itself. A shadow root is already attached to its host.
+struct Frame {
+    source: Handle,
+    parent: Entity,
+    owner: NewNodeOwner,
+    next: usize,
+    append: Option<Entity>,
+}
+
+impl Frame {
+    fn new(dom: &EcsDom, source: Handle, parent: Entity, append: Option<Entity>) -> Self {
+        Self {
+            source,
+            parent,
+            owner: dom.node_document_for_new_nodes(parent),
+            next: 0,
+            append,
         }
+    }
+
+    fn next_child(&mut self) -> Option<Handle> {
+        let child = self.source.children.borrow().get(self.next)?.clone();
+        self.next += 1;
+        Some(child)
     }
 }
 
-/// HTML §4.12.3 `<template shadowrootmode>` declarative shadow DOM hook.
-///
-/// When the parser encounters a `<template shadowrootmode="open|closed">`
-/// child of `parent`, attach a shadow root to `parent` and route the
-/// template's content into the new shadow tree. Returns `true` when the
-/// template was consumed (caller must skip the standard element-creation
-/// path); returns `false` when the child is not a declarative shadow
-/// template, when the attach was rejected (host tag not allowed, host
-/// already has a shadow root — silent fallback per spec), or when the
-/// `shadowrootmode` value is unrecognised.
-fn try_attach_declarative_shadow(
-    rc_handle: &Handle,
-    parent: Entity,
+fn walk(
+    source: &Handle,
+    root: Entity,
     dom: &mut EcsDom,
     opts: ParseFragmentOptions,
     transport: Transport,
     converted: &mut Converted,
-) -> bool {
-    let NodeData::Element {
-        name,
-        attrs,
-        template_contents,
-        ..
-    } = &rc_handle.data
-    else {
-        return false;
+    fragment: bool,
+) {
+    let mut stack = vec![Frame::new(dom, source.clone(), root, None)];
+    while let Some(frame) = stack.last_mut() {
+        let parent = frame.parent;
+        let Some(child) = frame.next_child() else {
+            let append = frame.append;
+            stack.pop();
+            if let (Some(node), Some(outer)) = (append, stack.last()) {
+                append_converted(dom, outer.parent, node);
+            }
+            continue;
+        };
+        // HTML §13.2.6.4.4: only the synthetic fragment root is excluded.
+        if opts.allow_declarative_shadow && !(fragment && parent == root) {
+            if let Some(shadow) = try_attach_declarative_shadow(&child, parent, dom) {
+                if let Some(contents) = template_source(&child) {
+                    stack.push(Frame::new(dom, contents, shadow, None));
+                }
+                continue;
+            }
+        }
+        let Some(entity) = convert_node(&child, frame.owner, dom, transport, converted) else {
+            continue;
+        };
+        // HTML §4.12.3. This includes templates whose shadow attachment
+        // was rejected. Foreign elements named template use ordinary children.
+        if is_html_template(&child) {
+            let owner = dom.node_document_for_new_nodes(entity);
+            let contents = dom.attach_template_contents(entity, owner);
+            if let Some(source) = template_source(&child) {
+                stack.push(Frame::new(dom, source, contents, Some(entity)));
+                continue;
+            }
+        } else if !child.children.borrow().is_empty() {
+            stack.push(Frame::new(dom, child, entity, Some(entity)));
+            continue;
+        }
+        append_converted(dom, parent, entity);
+    }
+}
+
+fn append_converted(dom: &mut EcsDom, parent: Entity, node: Entity) {
+    let ok = dom.append_child(parent, node);
+    debug_assert!(ok, "append_child failed during RcDom conversion");
+}
+
+// HTML §13.2.6.5: a foreign element named template is ordinary content.
+fn is_html_template(handle: &Handle) -> bool {
+    matches!(&handle.data, NodeData::Element { name, .. }
+        if name.ns == ns!(html) && name.local.as_str() == "template")
+}
+
+fn template_source(handle: &Handle) -> Option<Handle> {
+    match &handle.data {
+        NodeData::Element {
+            template_contents, ..
+        } => template_contents.borrow().clone(),
+        _ => None,
+    }
+}
+
+/// HTML §4.12.3. A rejected attachment leaves an ordinary template.
+fn try_attach_declarative_shadow(
+    rc_handle: &Handle,
+    parent: Entity,
+    dom: &mut EcsDom,
+) -> Option<Entity> {
+    let NodeData::Element { attrs, .. } = &rc_handle.data else {
+        return None;
     };
-    // HTML §13.2.6.5: a foreign element named template is ordinary content.
-    if name.ns != ns!(html) || name.local.as_str() != "template" {
-        return false;
+    if !is_html_template(rc_handle) {
+        return None;
     }
     let attrs = attrs.borrow();
-    let Some(init) = elidex_html_parser_strict::shadow_init_from_attrs(|key| {
+    let init = elidex_html_parser_strict::shadow_init_from_attrs(|key| {
         attrs
             .iter()
             .find(|a| a.name.ns == ns!() && a.name.local.as_str() == key)
             .map(|a| a.value.as_ref())
-    }) else {
-        return false;
-    };
+    })?;
     drop(attrs);
-    // Spec §4.12.3 silently leaves the template as a normal element when
-    // attach fails (e.g. parent tag not allowlisted, or parent already has
-    // a shadow root from an earlier declarative template). Returning false
-    // routes the caller into the standard element-creation path.
-    let Ok(shadow_root) = dom.attach_shadow_with_init(parent, init) else {
-        return false;
-    };
+    let shadow_root = dom.attach_shadow_with_init(parent, init).ok()?;
     dom.mark_shadow_declarative(shadow_root);
-    // The template's content lives in `template_contents` (a
-    // DocumentFragment-like handle), not its direct `children`, per
-    // html5ever's RcDom representation.
-    if let Some(contents) = template_contents.borrow().clone() {
-        convert_children(&contents, shadow_root, dom, opts, transport, converted);
-    }
-    true
+    Some(shadow_root)
 }
 
 /// Build the tag name and attribute set from an element handle.
@@ -227,7 +275,7 @@ fn build_element_data(
 
 /// Convert one `RcDom` node, created on behalf of its converted
 /// parent, which exists before it (the conversion is bottom-up: the caller
-/// links the returned node after the recursion). HTML §13.2.6.1
+/// links the node once its children are complete). HTML §13.2.6.1
 /// (`#creating-and-inserting-nodes`) *create an element for the token* step
 /// 6: the node document is targetParent's, and for an RcDom conversion the
 /// target parent is the converted parent (html5ever has already placed each
@@ -238,14 +286,11 @@ fn convert_node(
     handle: &Handle,
     owner: NewNodeOwner,
     dom: &mut EcsDom,
-    opts: ParseFragmentOptions,
     transport: Transport,
     converted: &mut Converted,
 ) -> Option<Entity> {
     match &handle.data {
-        NodeData::Element {
-            template_contents, ..
-        } => {
+        NodeData::Element { .. } => {
             let (tag, namespace, attributes) = build_element_data(handle, transport)?;
             // `create_element_ns` attaches a `Namespace` component only for
             // non-HTML namespaces (HTML stays component-free), so the foreign
@@ -255,7 +300,7 @@ fn convert_node(
             // is appended anywhere — so the tolerant backend's output always
             // carries `CustomElementState` / `IframeData` whether it feeds
             // whole-document conversion (`convert_document`) or the fragment
-            // path (`convert_children` under a synthetic root, e.g.
+            // path (`walk` under a synthetic root, e.g.
             // `innerHTML`). The fragment build is dispatch-suppressed and
             // returns DETACHED nodes, so deriving here guarantees the
             // components are present when the *caller* later places those nodes
@@ -268,30 +313,6 @@ fn convert_node(
             // crate's deps). All paths share the one `attach_derived` impl.
             attach_derived(dom, entity);
             converted.converted(dom, handle, entity);
-            // HTML §4.12.3: an HTML `<template>` holds its children in a
-            // detached content `DocumentFragment`, not as light children.
-            // html5ever stores those children in `template_contents` (its RcDom
-            // DocumentFragment-like handle), separate from `children` (empty for
-            // a template); recurse them into the content fragment built by the
-            // shared `attach_template_contents` helper (the same one the strict
-            // tier + createElement use — cross-tier One-issue-one-way). A
-            // declarative-shadow `<template>` was already consumed by
-            // `try_attach_declarative_shadow` in the caller, so reaching here
-            // means an ordinary template — including a declarative one whose
-            // attach was rejected, which becomes ordinary per §4.12.3 and whose
-            // stored `template_contents` is its template content, and every
-            // top-level `<template shadowrootmode>` from
-            // `convert_fragment_top_level`, which arrives with no attach attempt
-            // at all (hostIsRoot, §13.2.6.4.4).
-            if namespace == Namespace::Html && tag == "template" {
-                let contents_owner = dom.node_document_for_new_nodes(entity);
-                let fragment = dom.attach_template_contents(entity, contents_owner);
-                if let Some(contents) = template_contents.borrow().clone() {
-                    convert_children(&contents, fragment, dom, opts, transport, converted);
-                }
-            } else {
-                convert_children(handle, entity, dom, opts, transport, converted);
-            }
             Some(entity)
         }
         NodeData::Text { contents } => {
@@ -335,15 +356,19 @@ mod tests {
     use super::*;
     use crate::test_helpers::{child_text, find_tag};
     use crate::{parse_html, parse_strict};
-    use elidex_ecs::{InlineStyle, TagType};
+    use elidex_ecs::InlineStyle;
 
     /// Serialize a subtree (tag + sorted attrs + text, recursively) into a
     /// tier-independent string for the cross-tier parity AC.
     fn serialize_subtree(dom: &EcsDom, entity: Entity, out: &mut String) {
         use std::fmt::Write as _;
-        if let Ok(t) = dom.world().get::<&TagType>(entity) {
-            out.push('<');
-            out.push_str(&t.0);
+        if dom
+            .classify_known_element(entity, |_, local| {
+                out.push('<');
+                out.push_str(local);
+            })
+            .is_some()
+        {
             let mut attrs: Vec<(String, String)> = dom
                 .world()
                 .get::<&elidex_ecs::Attributes>(entity)
@@ -374,7 +399,7 @@ mod tests {
 
     #[test]
     fn basic_div_with_text() {
-        let result = parse_html("<div>Hello</div>");
+        let result = parse_html(crate::ParseDocumentOptions::PAGE, "<div>Hello</div>");
         let dom = &result.dom;
         let doc = result.document;
 
@@ -386,8 +411,56 @@ mod tests {
     }
 
     #[test]
+    fn conversion_preserves_nested_contents_and_following_siblings() {
+        const DEPTH: usize = 1024;
+        let nested = format!("{}end{}", "<div>".repeat(DEPTH), "</div>".repeat(DEPTH));
+        let result = parse_html(
+            crate::ParseDocumentOptions::PAGE,
+            &format!("<body>before<template><span>first</span>{nested}<i>last</i></template>after"),
+        );
+        let dom = &result.dom;
+        let body = find_tag(dom, result.document, "body").unwrap();
+        let children = dom.children(body);
+        assert_eq!(children.len(), 3);
+        assert_eq!(child_text(dom, body), "beforeafter");
+        let fragment = dom.template_contents_fragment(children[1]).unwrap();
+        let contents = dom.children(fragment);
+        assert_eq!(contents.len(), 3);
+        assert_eq!(child_text(dom, contents[0]), "first");
+        assert_eq!(child_text(dom, contents[2]), "last");
+        let mut node = contents[1];
+        for _ in 1..DEPTH {
+            let children = dom.children(node);
+            assert_eq!(children.len(), 1);
+            node = children[0];
+            assert!(dom.matches_element_name(node, elidex_ecs::ElementNameQuery::Html("div")));
+        }
+        assert_eq!(child_text(dom, node), "end");
+    }
+
+    #[test]
+    fn conversion_resumes_after_shadow_and_template_contents() {
+        let result = parse_html(crate::ParseDocumentOptions::PAGE,
+            "<div>before<template shadowrootmode=open><template>inner</template>tail</template>after</div>",
+        );
+        let dom = &result.dom;
+        let host = find_tag(dom, result.document, "div").unwrap();
+        assert_eq!(child_text(dom, host), "beforeafter");
+        let shadow = dom.get_shadow_root(host).unwrap();
+        let template = find_tag(dom, shadow, "template").unwrap();
+        assert_eq!(child_text(dom, shadow), "tail");
+        assert_eq!(
+            child_text(dom, dom.template_contents_fragment(template).unwrap()),
+            "inner"
+        );
+    }
+
+    #[test]
     fn nested_elements() {
-        let result = parse_html("<div><p><span>text</span></p></div>");
+        let result = parse_html(
+            crate::ParseDocumentOptions::PAGE,
+            "<div><p><span>text</span></p></div>",
+        );
         let dom = &result.dom;
         let doc = result.document;
 
@@ -401,7 +474,10 @@ mod tests {
 
     #[test]
     fn attributes_preserved() {
-        let result = parse_html(r#"<a href="https://example.com" class="link">text</a>"#);
+        let result = parse_html(
+            crate::ParseDocumentOptions::PAGE,
+            r#"<a href="https://example.com" class="link">text</a>"#,
+        );
         let dom = &result.dom;
         let doc = result.document;
 
@@ -413,7 +489,10 @@ mod tests {
 
     #[test]
     fn inline_style_parsed() {
-        let result = parse_html(r#"<div style="color: red; margin: 10px"></div>"#);
+        let result = parse_html(
+            crate::ParseDocumentOptions::PAGE,
+            r#"<div style="color: red; margin: 10px"></div>"#,
+        );
         let dom = &result.dom;
         let doc = result.document;
 
@@ -433,7 +512,7 @@ mod tests {
     #[test]
     fn implicit_elements_created() {
         // html5ever auto-generates html/head/body
-        let result = parse_html("<p>Hello</p>");
+        let result = parse_html(crate::ParseDocumentOptions::PAGE, "<p>Hello</p>");
         let dom = &result.dom;
         let doc = result.document;
 
@@ -448,7 +527,7 @@ mod tests {
 
     #[test]
     fn text_only_document() {
-        let result = parse_html("Hello World");
+        let result = parse_html(crate::ParseDocumentOptions::PAGE, "Hello World");
         let dom = &result.dom;
         let doc = result.document;
 
@@ -460,7 +539,10 @@ mod tests {
     #[test]
     fn img_no_parser_presentational_hints() {
         // Presentational hints are now handled by elidex-dom-compat, not the parser.
-        let result = parse_html(r#"<img width="100" height="50">"#);
+        let result = parse_html(
+            crate::ParseDocumentOptions::PAGE,
+            r#"<img width="100" height="50">"#,
+        );
         let dom = &result.dom;
         let doc = result.document;
 
@@ -475,7 +557,7 @@ mod tests {
 
     #[test]
     fn empty_document() {
-        let result = parse_html("");
+        let result = parse_html(crate::ParseDocumentOptions::PAGE, "");
         let dom = &result.dom;
         let doc = result.document;
 
@@ -487,13 +569,16 @@ mod tests {
 
     #[test]
     fn parse_errors_collected() {
-        let result = parse_html("<div><span></div>");
+        let result = parse_html(crate::ParseDocumentOptions::PAGE, "<div><span></div>");
         assert!(!result.errors.is_empty());
     }
 
     #[test]
     fn multiple_children() {
-        let result = parse_html("<div><p>A</p><p>B</p><p>C</p></div>");
+        let result = parse_html(
+            crate::ParseDocumentOptions::PAGE,
+            "<div><p>A</p><p>B</p><p>C</p></div>",
+        );
         let dom = &result.dom;
         let doc = result.document;
 
@@ -502,8 +587,7 @@ mod tests {
         // All 3 children should be <p> elements
         assert_eq!(children.len(), 3);
         for child in &children {
-            let tag = dom.world().get::<&TagType>(*child).unwrap();
-            assert_eq!(tag.0, "p");
+            assert!(dom.matches_element_name(*child, elidex_ecs::ElementNameQuery::Html("p")));
         }
         assert_eq!(child_text(dom, children[0]), "A");
         assert_eq!(child_text(dom, children[1]), "B");
@@ -512,7 +596,10 @@ mod tests {
 
     #[test]
     fn comments_preserved() {
-        let result = parse_html("<div><!-- comment -->text</div>");
+        let result = parse_html(
+            crate::ParseDocumentOptions::PAGE,
+            "<div><!-- comment -->text</div>",
+        );
         let dom = &result.dom;
         let doc = result.document;
 
@@ -537,7 +624,10 @@ mod tests {
 
     #[test]
     fn doctype_preserved() {
-        let result = parse_html("<!DOCTYPE html><html><body>test</body></html>");
+        let result = parse_html(
+            crate::ParseDocumentOptions::PAGE,
+            "<!DOCTYPE html><html><body>test</body></html>",
+        );
         let dom = &result.dom;
         let doc = result.document;
 
@@ -556,7 +646,10 @@ mod tests {
 
     #[test]
     fn doctype_before_html() {
-        let result = parse_html("<!DOCTYPE html><html><body></body></html>");
+        let result = parse_html(
+            crate::ParseDocumentOptions::PAGE,
+            "<!DOCTYPE html><html><body></body></html>",
+        );
         let dom = &result.dom;
         let doc = result.document;
 
@@ -569,7 +662,10 @@ mod tests {
 
     #[test]
     fn style_attribute_also_in_attributes() {
-        let result = parse_html(r#"<div style="color: red"></div>"#);
+        let result = parse_html(
+            crate::ParseDocumentOptions::PAGE,
+            r#"<div style="color: red"></div>"#,
+        );
         let dom = &result.dom;
         let doc = result.document;
 
@@ -586,7 +682,10 @@ mod tests {
         // The inline style attribute is preserved verbatim; the cascade
         // reads it (presentational-hint override is handled by cascade
         // priority in elidex-dom-compat). No eager `InlineStyle`.
-        let result = parse_html(r#"<img width="100" style="width: 200px">"#);
+        let result = parse_html(
+            crate::ParseDocumentOptions::PAGE,
+            r#"<img width="100" style="width: 200px">"#,
+        );
         let dom = &result.dom;
         let doc = result.document;
 
@@ -603,7 +702,10 @@ mod tests {
     // templates).
     #[test]
     fn template_content_routed_to_fragment() {
-        let result = parse_html("<template><div>x</div></template>");
+        let result = parse_html(
+            crate::ParseDocumentOptions::PAGE,
+            "<template><div>x</div></template>",
+        );
         let dom = &result.dom;
         let doc = result.document;
 
@@ -621,7 +723,7 @@ mod tests {
         let frag_children = dom.children(fragment);
         assert_eq!(frag_children.len(), 1, "one child <div> in the fragment");
         let div = frag_children[0];
-        assert!(dom.has_tag(div, "div"));
+        assert!(dom.matches_element_name(div, elidex_ecs::ElementNameQuery::Html("div")));
         assert_eq!(child_text(dom, div), "x");
     }
 
@@ -629,7 +731,10 @@ mod tests {
     fn nested_template_content_routed_to_inner_fragment() {
         // A `<template>` inside another template's content gets its own
         // fragment; the deepest `<span>` lives two fragments down.
-        let result = parse_html("<template><template><span>y</span></template></template>");
+        let result = parse_html(
+            crate::ParseDocumentOptions::PAGE,
+            "<template><template><span>y</span></template></template>",
+        );
         let dom = &result.dom;
         let doc = result.document;
 
@@ -640,13 +745,16 @@ mod tests {
         let inner = dom.children(outer_frag);
         assert_eq!(inner.len(), 1);
         let inner = inner[0];
-        assert!(dom.has_tag(inner, "template"), "inner is a <template>");
+        assert!(
+            dom.matches_element_name(inner, elidex_ecs::ElementNameQuery::Html("template")),
+            "inner is a <template>"
+        );
         let inner_frag = dom
             .template_contents_fragment(inner)
             .expect("inner content fragment");
         let span = dom.children(inner_frag);
         assert_eq!(span.len(), 1);
-        assert!(dom.has_tag(span[0], "span"));
+        assert!(dom.matches_element_name(span[0], elidex_ecs::ElementNameQuery::Html("span")));
         assert_eq!(child_text(dom, span[0]), "y");
     }
 
@@ -661,8 +769,8 @@ mod tests {
         // same input drives both backends.
         let html = "<!DOCTYPE html><template><div class=\"a\" id=\"d\">x</div><p>y</p></template>";
 
-        let tolerant = parse_html(html);
-        let strict = parse_strict(html).expect("strict parse");
+        let tolerant = parse_html(crate::ParseDocumentOptions::PAGE, html);
+        let strict = parse_strict(crate::ParseDocumentOptions::PAGE, html).expect("strict parse");
 
         let frag_serialized = |result: &ParseResult| {
             let dom = &result.dom;
@@ -701,17 +809,7 @@ mod tests {
         );
         let mut dom = EcsDom::new();
         let host = dom.create_element_ownerless_fixture("div", Attributes::default());
-        assert!(!try_attach_declarative_shadow(
-            &template,
-            host,
-            &mut dom,
-            ParseFragmentOptions {
-                allow_declarative_shadow: true,
-                ..ParseFragmentOptions::default()
-            },
-            Transport::Scalar,
-            &mut Converted::default(),
-        ));
+        assert!(try_attach_declarative_shadow(&template, host, &mut dom).is_none());
         assert!(dom.get_shadow_root(host).is_none());
     }
 }

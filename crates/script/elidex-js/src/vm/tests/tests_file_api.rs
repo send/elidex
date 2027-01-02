@@ -368,6 +368,29 @@ fn last_modified_infinity_becomes_zero() {
     );
 }
 
+/// Web IDL §3.2.4.9 `ConvertToInt` steps 8 to 12, for a signed integer of 64 bits.
+#[test]
+fn last_modified_is_taken_modulo_two_to_the_64th() {
+    let mut vm = Vm::new();
+    for (given, expected) in [
+        ("2 ** 63 - 1024", "2 ** 63 - 1024"),
+        ("2 ** 63", "-(2 ** 63)"),
+        ("-(2 ** 63)", "-(2 ** 63)"),
+        ("-(2 ** 63) - 2048", "2 ** 63 - 2048"),
+        ("2 ** 64 - 2048", "-2048"),
+        ("2 ** 64", "0"),
+        ("2 ** 64 + 4096", "4096"),
+        ("-(2 ** 64)", "0"),
+        ("1e300", "0"),
+        ("-0.5", "0"),
+    ] {
+        let source = format!(
+            "Object.is(new File([], 'x', {{lastModified: {given}}}).lastModified, {expected})"
+        );
+        assert!(eval_bool(&mut vm, &source), "{given}");
+    }
+}
+
 #[test]
 fn last_modified_non_integer_truncated() {
     let mut vm = Vm::new();

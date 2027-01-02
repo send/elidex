@@ -5,6 +5,27 @@ use crate::broker::NetworkHandle;
 use std::time::Duration;
 
 impl NetworkHandle {
+    /// Hold this registration's ordinary slots and report waiting brokers.
+    pub fn test_hold_tree(&self) -> impl Fn() -> usize {
+        let work = self
+            .scope
+            .registry()
+            .client_work(self.client_id)
+            .expect("registered renderer");
+        super::Starts::hold_tree(work.tree)
+    }
+
+    /// Wait for one response on an otherwise idle renderer.
+    pub fn test_fetch_reply(&self, id: crate::broker::FetchId) {
+        let notice = self
+            .response_rx
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap();
+        assert!(
+            matches!(self.consume(notice), Some(super::NetworkToRenderer::FetchResponse(key,_)) if key == id)
+        );
+    }
+
     /// Advance the upgrade after construction, then observe the peer after teardown.
     pub fn test_close_peer() -> (Self, impl FnOnce() -> Box<dyn FnOnce() -> Option<u16>>) {
         let mut state = NetworkProcessState::with_runtime(1, crate::runtime::broker().unwrap());

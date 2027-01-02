@@ -20,7 +20,10 @@ fn state(dom: &EcsDom, script: Entity) -> ScriptState {
 /// `body` in a conforming document, parsed by both backends.
 fn both(body: &str) -> [ParseResult; 2] {
     let html = format!("<!DOCTYPE html><html><head></head><body>{body}</body></html>");
-    [parse_strict(&html).expect("conforming"), parse_html(&html)]
+    [
+        parse_strict(crate::ParseDocumentOptions::PAGE, &html).expect("conforming"),
+        parse_html(crate::ParseDocumentOptions::PAGE, &html),
+    ]
 }
 
 #[test]
@@ -59,6 +62,7 @@ fn order_is_the_markup_order_around_a_declarative_shadow_root() {
 fn foster_parenting_does_not_change_the_order() {
     // The div is moved to before the table.
     let parsed = parse_html(
+        crate::ParseDocumentOptions::PAGE,
         "<table><tr><td><script>a</script></td></tr><div><script>b</script></div></table>",
     );
     assert_eq!(texts(&parsed.dom, &parsed.scripts), ["a", "b"]);
@@ -66,7 +70,10 @@ fn foster_parenting_does_not_change_the_order() {
 
 #[test]
 fn script_cut_off_by_the_end_of_the_input_is_started() {
-    let parsed = parse_html("<script>a</script><script>b");
+    let parsed = parse_html(
+        crate::ParseDocumentOptions::PAGE,
+        "<script>a</script><script>b",
+    );
     assert_eq!(texts(&parsed.dom, &parsed.scripts), ["a"]);
     let cut_off = crate::test_helpers::find_tag(&parsed.dom, parsed.document, "head")
         .and_then(|head| parsed.dom.children(head).last().copied())
@@ -113,7 +120,7 @@ fn parse_script(strict: bool, div: Entity, dom: &mut EcsDom, opts: ParseFragment
 fn fragment_scripts_are_started() {
     for strict in [true, false] {
         let (mut dom, _, div) = context();
-        let script = parse_script(strict, div, &mut dom, ParseFragmentOptions::default());
+        let script = parse_script(strict, div, &mut dom, ParseFragmentOptions::new(false));
         assert_eq!(state(&dom, script), ScriptState::parsed_in_fragment());
     }
 }
@@ -122,7 +129,7 @@ fn fragment_scripts_are_started() {
 fn whole_document_fragment_marks_like_a_document() {
     let opts = ParseFragmentOptions {
         whole_document: true,
-        ..ParseFragmentOptions::default()
+        ..ParseFragmentOptions::new(false)
     };
     for strict in [true, false] {
         let (mut dom, document, div) = context();
@@ -151,7 +158,7 @@ fn svg_script_that_something_else_closes_is_not_listed() {
         "<svg><script>a<g></script></svg>",
         "<svg><script>a<p>x</p>",
     ] {
-        let parsed = parse_html(html);
+        let parsed = parse_html(crate::ParseDocumentOptions::PAGE, html);
         assert!(parsed.scripts.is_empty(), "{html}");
         let script = crate::test_helpers::find_tag(&parsed.dom, parsed.document, "script");
         let state = state(&parsed.dom, script.expect("in the tree"));
@@ -163,19 +170,26 @@ fn svg_script_that_something_else_closes_is_not_listed() {
 
 #[test]
 fn formatting_elements_do_not_hide_the_end_of_an_svg_script() {
-    let parsed = parse_html("<form><b><i><svg><script>a</script></svg></b><script>b</script>");
+    let parsed = parse_html(
+        crate::ParseDocumentOptions::PAGE,
+        "<form><b><i><svg><script>a</script></svg></b><script>b</script>",
+    );
     assert_eq!(texts(&parsed.dom, &parsed.scripts), ["a", "b"]);
 }
 
 #[test]
 fn self_closing_script_at_an_integration_point_is_an_html_script() {
-    let parsed = parse_html("<svg><title><script/>a</script></title></svg>");
+    let parsed = parse_html(
+        crate::ParseDocumentOptions::PAGE,
+        "<svg><title><script/>a</script></title></svg>",
+    );
     assert_eq!(texts(&parsed.dom, &parsed.scripts), ["a"]);
 }
 
 #[test]
 fn nested_tables_keep_the_order() {
     let parsed = parse_html(
+        crate::ParseDocumentOptions::PAGE,
         "<table><script>a</script><tr><td><table><div><script>b</script></div></table>\
          <script>c</script></td></tr></table><script>d</script>",
     );
@@ -213,16 +227,16 @@ fn both_backends_attach_declarative_shadow_roots_in_documents() {
 fn fallback_after_a_recorded_script_lists_each_script_once() {
     let body = "<script>a</script></b><script>b</script>";
     let html = format!("<!DOCTYPE html><html><head></head><body>{body}</body></html>");
-    assert!(parse_strict(&html).is_err());
-    let parsed = crate::parse_progressive_str(&html);
+    assert!(parse_strict(crate::ParseDocumentOptions::PAGE, &html).is_err());
+    let parsed = crate::parse_progressive_str(crate::ParseDocumentOptions::PAGE, &html);
     assert_eq!(parsed.tier, crate::ParseTier::Recovered);
     assert_eq!(texts(&parsed.dom, &parsed.scripts), ["a", "b"]);
     // None is left over from the first parse.
     assert_eq!(parsed.dom.query_by_tag("script").len(), 2);
 
     let (mut dom, _, div) = context();
-    assert!(parse_fragment_strict(body, div, &mut dom, ParseFragmentOptions::default()).is_err());
-    let nodes = parse_fragment_progressive(body, div, &mut dom, ParseFragmentOptions::default());
+    assert!(parse_fragment_strict(body, div, &mut dom, ParseFragmentOptions::new(false)).is_err());
+    let nodes = parse_fragment_progressive(body, div, &mut dom, ParseFragmentOptions::new(false));
     assert_eq!(nodes.len(), 2);
     assert_eq!(dom.query_by_tag("script").len(), 2);
     for node in nodes {
@@ -242,6 +256,9 @@ fn both_backends_keep_declarative_shadow_template_under_svg_host() {
         assert!(dom.get_shadow_root(host).is_none());
         let template = find_tag(dom, host, "template").expect("template");
         assert_eq!(dom.children(host), [template]);
+        let circle = find_tag(dom, template, "circle").expect("circle");
+        assert_eq!(dom.children(template), [circle]);
+        assert_eq!(dom.namespace_of(circle), elidex_ecs::Namespace::Svg);
     }
 }
 
@@ -265,5 +282,38 @@ fn both_backends_read_declarative_shadow_attributes() {
         assert_eq!(open.mode,ShadowRootMode::Open);
         assert_eq!(open.slot_assignment,SlotAssignmentMode::Named);
         assert!(!open.delegates_focus && !open.clonable && !open.serializable && !open.null_registry);
+    }
+}
+
+#[test]
+fn document_shadow_permission_is_independent_of_scripting_in_both_backends() {
+    use crate::test_helpers::find_tag;
+    let html = "<!DOCTYPE html><html><head></head><body><noscript><b>x</b></noscript>\
+        <div><template shadowrootmode=open><span>y</span></template></div></body></html>";
+    for scripting_enabled in [false, true] {
+        for allow_declarative_shadow in [false, true] {
+            let options = crate::ParseDocumentOptions {
+                scripting_enabled,
+                allow_declarative_shadow,
+            };
+            for parsed in [
+                parse_strict(options, html).unwrap(),
+                parse_html(options, html),
+            ] {
+                let dom = &parsed.dom;
+                let noscript = find_tag(dom, parsed.document, "noscript").unwrap();
+                assert_eq!(find_tag(dom, noscript, "b").is_some(), !scripting_enabled);
+                let host = find_tag(dom, parsed.document, "div").unwrap();
+                let root = if allow_declarative_shadow {
+                    assert!(dom.children(host).is_empty());
+                    dom.get_shadow_root(host).unwrap()
+                } else {
+                    assert!(dom.get_shadow_root(host).is_none());
+                    let template = find_tag(dom, host, "template").unwrap();
+                    dom.template_contents_fragment(template).unwrap()
+                };
+                assert!(find_tag(dom, root, "span").is_some());
+            }
+        }
     }
 }

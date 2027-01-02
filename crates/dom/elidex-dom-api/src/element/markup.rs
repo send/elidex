@@ -1,19 +1,15 @@
-//! DOM parsing and serialization handlers: innerHTML (getter and setter),
-//! insertAdjacentHTML, and the HTML fragment serializer behind innerHTML,
-//! outerHTML, getHTML and XMLSerializer.
+//! Serialization for innerHTML, outerHTML, getHTML and XMLSerializer.
 //!
 //! WHATWG HTML §8.5.4 HTML serialization methods
 //! §8.5.5 The innerHTML property
 //! §8.5.6 The outerHTML property
-//! §8.5.7 The insertAdjacentHTML() method
 //! §8.5.9 The XMLSerializer interface
 //! §13.3 Serializing HTML fragments
 
-use elidex_ecs::{Attributes, EcsDom, Entity, TagType, TextContent};
-use elidex_plugin::{DomString, JsValue};
-use elidex_script_session::{
-    apply_insert_adjacent_html, DomApiError, DomApiHandler, Mutation, SessionCore,
-};
+use crate::serialization_sink::Sink;
+use elidex_ecs::{Attributes, EcsDom, Entity, TextContent};
+use elidex_plugin::DomString;
+use elidex_script_session::ScriptingContext;
 
 // ---------------------------------------------------------------------------
 // innerHTML getter
@@ -30,13 +26,6 @@ const RAW_TEXT_ELEMENTS: &[&str] = &[
     "plaintext",
 ];
 
-/// HTML §13.3 step 5.2 (Text), restricted to HTML elements by §2.1.3
-/// XML compatibility. Always escape noscript until the node's scripting
-/// predicate is available (#11-scripting-disabled-predicate-no-document).
-fn text_children_literal(dom: &EcsDom, parent: Entity, name: &str) -> bool {
-    RAW_TEXT_ELEMENTS.contains(&name) && dom.is_html_namespace(parent)
-}
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum EscapingMode {
     Text,
@@ -45,115 +34,50 @@ enum EscapingMode {
 
 /// HTML §13.3 "Escaping a string", steps 1–5. Process only input units
 /// so the ampersands introduced by each replacement stay untouched.
-fn push_escaped_string(out: &mut Vec<u16>, units: impl Iterator<Item = u16>, mode: EscapingMode) {
+fn push_escaped_string<S: Sink>(
+    out: &mut S,
+    units: impl Iterator<Item = u16>,
+    mode: EscapingMode,
+) -> Result<(), S::Error> {
     for unit in units {
         match unit {
-            0x26 => out.extend("&amp;".encode_utf16()),
-            0xa0 => out.extend("&nbsp;".encode_utf16()),
-            0x3c => out.extend("&lt;".encode_utf16()),
-            0x3e => out.extend("&gt;".encode_utf16()),
-            0x22 if mode == EscapingMode::Attribute => out.extend("&quot;".encode_utf16()),
-            _ => out.push(unit),
+            0x26 => out.units("&amp;".encode_utf16())?,
+            0xa0 => out.units("&nbsp;".encode_utf16())?,
+            0x3c => out.units("&lt;".encode_utf16())?,
+            0x3e => out.units("&gt;".encode_utf16())?,
+            0x22 if mode == EscapingMode::Attribute => out.units("&quot;".encode_utf16())?,
+            _ => out.write(unit)?,
         }
     }
+    Ok(())
 }
 
-/// `element.innerHTML` setter — replaces children with parsed HTML.
-///
-/// Records a `Mutation::SetInnerHtml` which is applied during
-/// `session.flush()` so that any caller flushing through the session
-/// (notably the boa runtime) keeps surfacing innerHTML changes as
-/// `MutationRecord`s through the flush return value — required for
-/// MutationObserver delivery and custom-element-reaction enqueueing
-/// on that path. The VM-direct path in `vm/host/dom_inner_html.rs`
-/// bypasses this handler and applies the algorithm synchronously
-/// (calling [`elidex_script_session::apply_set_inner_html`]) before invoking
-/// `Vm::deliver_mutation_records` itself, so the two paths share one
-/// engine-indep algorithm without colliding on observer delivery.
-pub struct SetInnerHtml;
-
-impl DomApiHandler for SetInnerHtml {
-    fn method_name(&self) -> &str {
-        "innerHTML.set"
-    }
-
-    fn invoke(
-        &self,
-        this: Entity,
-        args: &[JsValue],
-        session: &mut SessionCore,
-        _dom: &mut EcsDom,
-    ) -> Result<JsValue, DomApiError> {
-        let html = match args.first() {
-            Some(JsValue::String(s)) => s.clone(),
-            _ => DomString::default(),
-        };
-        session.record_mutation(Mutation::SetInnerHtml { entity: this, html });
-        Ok(JsValue::Undefined)
-    }
+/// HTML §8.5.5. Serialize children without shadow roots.
+pub fn serialize_inner_html(
+    entity: Entity,
+    dom: &EcsDom,
+    scripting: ScriptingContext,
+) -> DomString {
+    serialize_inner_html_with_options(entity, dom, &SerializeOptions::new(scripting))
 }
 
-/// `element.insertAdjacentHTML(position, text)` — parses HTML and inserts at position.
-///
-/// Apply synchronously and queue the resulting child-list record.
-pub struct InsertAdjacentHtml;
-
-impl DomApiHandler for InsertAdjacentHtml {
-    fn method_name(&self) -> &str {
-        "insertAdjacentHTML"
-    }
-
-    fn invoke(
-        &self,
-        this: Entity,
-        args: &[JsValue],
-        session: &mut SessionCore,
-        dom: &mut EcsDom,
-    ) -> Result<JsValue, DomApiError> {
-        let position = crate::util::require_string_arg(args, 0)?;
-        let html = crate::util::require_dom_string_arg(args, 1)?;
-        if let Some(record) = apply_insert_adjacent_html(dom, this, &position, &html)? {
-            session.push_notify_record(record);
-        }
-        Ok(JsValue::Undefined)
-    }
+/// HTML §8.5.6. Serialize the element and descendants without shadow roots.
+pub fn serialize_outer_html(
+    entity: Entity,
+    dom: &EcsDom,
+    scripting: ScriptingContext,
+) -> DomString {
+    serialize_outer_html_with_options(entity, dom, &SerializeOptions::new(scripting))
 }
 
-/// `element.innerHTML` getter — serializes children to HTML.
-pub struct GetInnerHtml;
-
-impl DomApiHandler for GetInnerHtml {
-    fn method_name(&self) -> &str {
-        "innerHTML.get"
-    }
-
-    fn invoke(
-        &self,
-        this: Entity,
-        _args: &[JsValue],
-        _session: &mut SessionCore,
-        dom: &mut EcsDom,
-    ) -> Result<JsValue, DomApiError> {
-        let html = serialize_inner_html(this, dom);
-        Ok(JsValue::String(html))
-    }
-}
-
-/// Serialize children of an entity to HTML using the default options
-/// (matches plain `innerHTML` / `outerHTML` getter behaviour — shadow
-/// roots are skipped to preserve encapsulation per WHATWG DOM §4.8).
-pub fn serialize_inner_html(entity: Entity, dom: &EcsDom) -> DomString {
-    serialize_inner_html_with_options(entity, dom, &SerializeOptions::default())
-}
-
-/// Serialize `entity` itself plus its descendants — opening tag with
-/// attributes, serialized children, closing tag. Shadow
-/// roots remain skipped per default `SerializeOptions`; for `getHTML`
-/// callers needing shadow visibility, the entity tag is serialized
-/// here and the inner content is routed through
-/// [`serialize_inner_html_with_options`] separately.
-pub fn serialize_outer_html(entity: Entity, dom: &EcsDom) -> DomString {
-    serialize_outer(entity, dom, &Walk::html(&SerializeOptions::default()))
+/// Serialize an element and its descendants with the caller's settings.
+#[must_use]
+pub fn serialize_outer_html_with_options(
+    entity: Entity,
+    dom: &EcsDom,
+    opts: &SerializeOptions,
+) -> DomString {
+    serialize_outer(entity, dom, &Walk::html(opts))
 }
 
 /// HTML §8.5.9 XMLSerializer uses the HTML tree walk with DOM Parsing
@@ -161,10 +85,14 @@ pub fn serialize_outer_html(entity: Entity, dom: &EcsDom) -> DomString {
 /// under HTML raw-text parents. Remaining XML serialization rules
 /// are tracked by `#11-domparser-xml-real-parsing`.
 #[must_use]
-pub fn serialize_node_to_string(entity: Entity, dom: &EcsDom) -> DomString {
+pub fn serialize_node_to_string(
+    entity: Entity,
+    dom: &EcsDom,
+    scripting: ScriptingContext,
+) -> DomString {
     use elidex_ecs::NodeKind;
     let walk = Walk {
-        opts: &SerializeOptions::default(),
+        opts: &SerializeOptions::new(scripting),
         escaping: CharacterEscaping::XmlSerialization,
     };
     match dom.node_kind(entity) {
@@ -189,6 +117,21 @@ struct Walk<'a> {
 }
 
 impl<'a> Walk<'a> {
+    /// HTML §13.3 step 5.2 (Text), HTML elements only (§2.1.3).
+    fn text_children_literal(
+        &self,
+        dom: &EcsDom,
+        parent: Entity,
+        element: elidex_ecs::ExpandedNameRef<'_>,
+    ) -> bool {
+        let Some(name) = element.html_local() else {
+            return false;
+        };
+        matches!(self.escaping, CharacterEscaping::HtmlFragment)
+            && (RAW_TEXT_ELEMENTS.contains(&name)
+                || (name == "noscript" && !self.opts.scripting.disabled_for(dom, parent)))
+    }
+
     fn html(opts: &'a SerializeOptions) -> Self {
         Self {
             opts,
@@ -197,38 +140,52 @@ impl<'a> Walk<'a> {
     }
 
     /// HTML §13.3 "serializes as void", steps 1 and 5 (Element).
-    fn serializes_as_void(&self, dom: &EcsDom, entity: Entity, name: &str) -> bool {
+    fn serializes_as_void(&self, element: elidex_ecs::ExpandedNameRef<'_>) -> bool {
+        let Some(name) = element.local.as_scalar() else {
+            return false;
+        };
         let void = VOID_ELEMENTS.contains(&name);
         if matches!(self.escaping, CharacterEscaping::HtmlFragment) {
             (void || matches!(name, "basefont" | "bgsound" | "frame" | "keygen" | "param"))
-                && dom.is_html_namespace(entity)
+                && element.html_local().is_some()
         } else {
             // Retain XMLSerializer's existing element syntax until #11-domparser-xml-real-parsing.
             void || name == "param"
         }
     }
 
-    fn push_text_data(&self, text: &DomString, in_raw_text: bool, html: &mut Vec<u16>) {
+    fn push_text_data<S: Sink>(
+        &self,
+        text: &DomString,
+        in_raw_text: bool,
+        html: &mut S,
+    ) -> Result<(), S::Error> {
         match self.escaping {
-            CharacterEscaping::HtmlFragment if in_raw_text => html.extend(text.units()),
+            CharacterEscaping::HtmlFragment if in_raw_text => html.units(text.units())?,
             CharacterEscaping::HtmlFragment => {
-                push_escaped_string(html, text.units(), EscapingMode::Text);
+                push_escaped_string(html, text.units(), EscapingMode::Text)?;
             }
             CharacterEscaping::XmlSerialization => {
-                crate::xml_serialization::push_xml_text(html, text.units());
+                crate::xml_serialization::push_xml_text(html, text.units())?;
             }
         }
+        Ok(())
     }
 
-    fn push_attribute_value(&self, html: &mut Vec<u16>, units: impl Iterator<Item = u16>) {
+    fn push_attribute_value<S: Sink>(
+        &self,
+        html: &mut S,
+        units: impl Iterator<Item = u16>,
+    ) -> Result<(), S::Error> {
         match self.escaping {
             CharacterEscaping::HtmlFragment => {
-                push_escaped_string(html, units, EscapingMode::Attribute);
+                push_escaped_string(html, units, EscapingMode::Attribute)?;
             }
             CharacterEscaping::XmlSerialization => {
-                crate::xml_serialization::push_xml_attribute_value(html, units);
+                crate::xml_serialization::push_xml_attribute_value(html, units)?;
             }
         }
+        Ok(())
     }
 }
 
@@ -246,8 +203,10 @@ fn serialize_outer(entity: Entity, dom: &EcsDom, walk: &Walk<'_>) -> DomString {
 ///   ALWAYS be emitted regardless of their `serializable` flag or mode
 ///   ("closed" included) — matches the spec's "regardless of whether or
 ///   not they are marked as serializable" clause.
-#[derive(Default, Clone, Debug)]
+#[derive(Clone, Debug)]
 pub struct SerializeOptions {
+    /// Settings for HTML §13.3 noscript Text parents.
+    pub scripting: ScriptingContext,
     /// When true, serialize each visited shadow root whose `serializable`
     /// flag is set as a declarative `<template shadowrootmode>` child of
     /// its host (HTML §13.3 Serializing HTML fragments, with shadow roots).
@@ -259,9 +218,19 @@ pub struct SerializeOptions {
     pub explicit_shadow_roots: std::collections::HashSet<Entity>,
 }
 
-/// Serialize children of `entity` to HTML, honouring `opts` for shadow
-/// root visibility. Equivalent to [`serialize_inner_html`] when `opts`
-/// is the default.
+impl SerializeOptions {
+    /// Exclude shadow roots unless explicitly requested.
+    #[must_use]
+    pub fn new(scripting: ScriptingContext) -> Self {
+        Self {
+            scripting,
+            serializable_shadow_roots: false,
+            explicit_shadow_roots: std::collections::HashSet::new(),
+        }
+    }
+}
+
+/// Serialize children with the caller's shadow root selection.
 ///
 /// Per HTML §13.3 Serializing HTML fragments, with shadow roots, when
 /// `entity` is itself a shadow host whose shadow root should be
@@ -302,8 +271,10 @@ enum Action {
 }
 
 #[derive(Default)]
-struct Output {
-    html: Vec<u16>,
+struct Output<S = Vec<u16>> {
+    html: S,
+    #[cfg(test)]
+    visited: usize,
     #[cfg(test)]
     peak: usize,
 }
@@ -312,19 +283,50 @@ struct Output {
 /// contents, enter through the same loop. Only open ancestors retain work.
 fn serialize(entry: Entry, dom: &EcsDom, walk: &Walk<'_>) -> Output {
     let mut out = Output::default();
+    let Ok(()) = walk_into(entry, dom, walk, &mut out);
+    out
+}
+
+/// HTML §13.3. Return None if the UTF-8 serialization exceeds the byte limit.
+pub fn serialize_html_utf8(
+    entity: Entity,
+    dom: &EcsDom,
+    opts: &SerializeOptions,
+    limit: usize,
+) -> Option<Vec<u8>> {
+    let mut out = Output {
+        html: crate::serialization_sink::Utf8::new(limit),
+        #[cfg(test)]
+        peak: 0,
+        #[cfg(test)]
+        visited: 0,
+    };
+    walk_into(Entry::Contents(entity), dom, &Walk::html(opts), &mut out).ok()?;
+    out.html.finish()
+}
+
+fn walk_into<S: Sink>(
+    entry: Entry,
+    dom: &EcsDom,
+    walk: &Walk<'_>,
+    out: &mut Output<S>,
+) -> Result<(), S::Error> {
     let mut pending = Vec::new();
     match entry {
-        Entry::Node(node) => emit_node(node, dom, &mut out.html, false, walk, &mut pending),
+        Entry::Node(node) => emit_node(node, dom, &mut out.html, false, walk, &mut pending)?,
         Entry::Contents(node) => {
-            let tag = dom.world().get::<&TagType>(node).ok();
-            if tag
-                .as_ref()
-                .is_some_and(|tag| walk.serializes_as_void(dom, node, &tag.0))
-            {
-                return out;
+            let (void, literal) = dom
+                .with_expanded_name(node, |element| {
+                    (
+                        walk.serializes_as_void(element),
+                        walk.text_children_literal(dom, node, element),
+                    )
+                })
+                .unwrap_or_default();
+            if void {
+                return Ok(());
             }
-            let literal = tag.is_some_and(|tag| text_children_literal(dom, node, &tag.0));
-            schedule_contents(node, dom, &mut out.html, literal, walk.opts, &mut pending);
+            schedule_contents(node, dom, &mut out.html, literal, walk.opts, &mut pending)?;
         }
     }
     while let Some(action) = pending.pop() {
@@ -340,19 +342,24 @@ fn serialize(entry: Entry, dom: &EcsDom, walk: &Walk<'_>) -> Output {
                         literal,
                     });
                 }
-                emit_node(next, dom, &mut out.html, literal, walk, &mut pending);
+                #[cfg(test)]
+                {
+                    out.visited += 1;
+                }
+                emit_node(next, dom, &mut out.html, literal, walk, &mut pending)?;
             }
             Action::EndElement(node) => {
-                if let Ok(tag) = dom.world().get::<&TagType>(node) {
-                    out.html.extend("</".encode_utf16());
-                    out.html.extend(tag.0.encode_utf16());
-                    out.html.push(u16::from(b'>'));
-                }
+                dom.with_expanded_name(node, |element| {
+                    out.html.units("</".encode_utf16())?;
+                    out.html.name(element.local)?;
+                    out.html.write(u16::from(b'>'))
+                })
+                .transpose()?;
             }
-            Action::EndTemplate => out.html.extend("</template>".encode_utf16()),
+            Action::EndTemplate => out.html.units("</template>".encode_utf16())?,
         }
     }
-    out
+    Ok(())
 }
 
 fn schedule_children(parent: Entity, dom: &EcsDom, literal: bool, pending: &mut Vec<Action>) {
@@ -411,14 +418,14 @@ fn shadow_root_should_emit(
 
 /// HTML §13.3 steps 3–5. Save light content first so any selected shadow
 /// template, including its closing tag, is emitted before the light tree.
-fn schedule_contents(
+fn schedule_contents<S: Sink>(
     entity: Entity,
     dom: &EcsDom,
-    html: &mut Vec<u16>,
+    html: &mut S,
     literal: bool,
     opts: &SerializeOptions,
     pending: &mut Vec<Action>,
-) {
+) -> Result<(), S::Error> {
     schedule_children(
         serialization_children_root(entity, dom),
         dom,
@@ -427,37 +434,41 @@ fn schedule_contents(
     );
     // Neither branch of step 4.2 can select a root with the default options.
     if !opts.serializable_shadow_roots && opts.explicit_shadow_roots.is_empty() {
-        return;
+        return Ok(());
     }
     let Some(sr) = dom.get_shadow_root(entity) else {
-        return;
+        return Ok(());
     };
     let Ok(sr_component) = dom.world().get::<&elidex_ecs::ShadowRoot>(sr) else {
-        return;
+        return Ok(());
     };
     if !shadow_root_should_emit(sr, &sr_component, opts) {
-        return;
+        return Ok(());
     }
-    emit_shadow_start(&sr_component, html);
+    emit_shadow_start(&sr_component, html)?;
     pending.push(Action::EndTemplate);
     schedule_children(sr, dom, false, pending);
+    Ok(())
 }
 
-fn emit_shadow_start(sr_component: &elidex_ecs::ShadowRoot, html: &mut Vec<u16>) {
-    html.extend("<template shadowrootmode=\"".encode_utf16());
-    html.extend(
+fn emit_shadow_start<S: Sink>(
+    sr_component: &elidex_ecs::ShadowRoot,
+    html: &mut S,
+) -> Result<(), S::Error> {
+    html.units("<template shadowrootmode=\"".encode_utf16())?;
+    html.units(
         (match sr_component.mode {
             elidex_ecs::ShadowRootMode::Open => "open",
             elidex_ecs::ShadowRootMode::Closed => "closed",
         })
         .encode_utf16(),
-    );
-    html.push(u16::from(b'"'));
+    )?;
+    html.write(u16::from(b'"'))?;
     if sr_component.delegates_focus {
-        html.extend(" shadowrootdelegatesfocus=\"\"".encode_utf16());
+        html.units(" shadowrootdelegatesfocus=\"\"".encode_utf16())?;
     }
     if sr_component.serializable {
-        html.extend(" shadowrootserializable=\"\"".encode_utf16());
+        html.units(" shadowrootserializable=\"\"".encode_utf16())?;
     }
     // `shadowrootslotassignment` is an enumerated declarative attribute
     // (manual / named) that the parser hook honours; omit for the
@@ -466,28 +477,29 @@ fn emit_shadow_start(sr_component: &elidex_ecs::ShadowRoot, html: &mut Vec<u16>)
         sr_component.slot_assignment,
         elidex_ecs::SlotAssignmentMode::Manual
     ) {
-        html.extend(" shadowrootslotassignment=\"manual\"".encode_utf16());
+        html.units(" shadowrootslotassignment=\"manual\"".encode_utf16())?;
     }
     if sr_component.clonable {
-        html.extend(" shadowrootclonable=\"\"".encode_utf16());
+        html.units(" shadowrootclonable=\"\"".encode_utf16())?;
     }
     // HTML §13.3 steps 4.2.8–9: #11-shadow-scoped-custom-element-registry.
-    html.push(u16::from(b'>'));
+    html.write(u16::from(b'>'))?;
+    Ok(())
 }
 
 /// HTML §13.3 step 5. Emit this node's prefix and leave its continuation
 /// on the driver's stack. A void element contributes only its start tag.
-fn emit_node(
+fn emit_node<S: Sink>(
     entity: Entity,
     dom: &EcsDom,
-    html: &mut Vec<u16>,
+    html: &mut S,
     in_raw_text: bool,
     walk: &Walk<'_>,
     pending: &mut Vec<Action>,
-) {
+) -> Result<(), S::Error> {
     if let Ok(tc) = dom.world().get::<&TextContent>(entity) {
-        walk.push_text_data(&tc.0, in_raw_text, html);
-        return;
+        walk.push_text_data(&tc.0, in_raw_text, html)?;
+        return Ok(());
     }
     // HTML §13.3: a Comment node serializes as `<!--` + data + `-->`
     // (the data is emitted verbatim — the algorithm does no escaping).
@@ -495,24 +507,24 @@ fn emit_node(
     // `TextContent`/`TagType`) would fall through to the child loop and
     // vanish from inner/outer serialization.
     if let Ok(comment) = dom.world().get::<&elidex_ecs::CommentData>(entity) {
-        html.extend("<!--".encode_utf16());
-        html.extend(comment.0.units());
-        html.extend("-->".encode_utf16());
-        return;
+        html.units("<!--".encode_utf16())?;
+        html.units(comment.0.units())?;
+        html.units("-->".encode_utf16())?;
+        return Ok(());
     }
     // HTML §13.3 DocumentType: `<!DOCTYPE ` + name + `>`. This is the COMPLETE
     // §13.3 output — the HTML fragment-serialization algorithm emits ONLY the
     // name (public/system identifiers are never serialized by §13.3; emitting
     // them is XML serialization, deferred to `#11-domparser-xml-real-parsing`).
     if let Ok(doctype) = dom.world().get::<&elidex_ecs::DocTypeData>(entity) {
-        html.extend("<!DOCTYPE ".encode_utf16());
-        html.extend(doctype.name.encode_utf16());
-        html.push(u16::from(b'>'));
-        return;
+        html.units("<!DOCTYPE ".encode_utf16())?;
+        html.units(doctype.name.encode_utf16())?;
+        html.write(u16::from(b'>'))?;
+        return Ok(());
     }
-    if let Ok(tag) = dom.world().get::<&TagType>(entity) {
-        html.push(u16::from(b'<'));
-        html.extend(tag.0.encode_utf16());
+    if let Some(result) = dom.with_expanded_name(entity, |element| {
+        html.write(u16::from(b'<'))?;
+        html.name(element.local)?;
         // HTML §13.3 "Serializing HTML fragments": if the node's *is
         // value* is non-null and the element has no `is` attribute in
         // its attribute list, append ` is="..."` (the spec places this
@@ -531,9 +543,9 @@ fn emit_node(
         {
             if let Some(is_value) = ce.is_value() {
                 if !dom.has_attribute(entity, "is") {
-                    html.extend(" is=\"".encode_utf16());
-                    walk.push_attribute_value(html, is_value.units());
-                    html.push(u16::from(b'"'));
+                    html.units(" is=\"".encode_utf16())?;
+                    walk.push_attribute_value(html, is_value.units())?;
+                    html.write(u16::from(b'"'))?;
                 }
             }
         }
@@ -544,23 +556,25 @@ fn emit_node(
                 if !is_safe_attr_name(name) {
                     continue;
                 }
-                html.push(u16::from(b' '));
-                html.extend(name.units());
-                html.extend("=\"".encode_utf16());
-                walk.push_attribute_value(html, value.units());
-                html.push(u16::from(b'"'));
+                html.write(u16::from(b' '))?;
+                html.units(name.units())?;
+                html.units("=\"".encode_utf16())?;
+                walk.push_attribute_value(html, value.units())?;
+                html.write(u16::from(b'"'))?;
             }
         }
-        html.push(u16::from(b'>'));
-        if walk.serializes_as_void(dom, entity, &tag.0) {
-            return;
+        html.write(u16::from(b'>'))?;
+        if walk.serializes_as_void(element) {
+            return Ok(());
         }
-        let literal = text_children_literal(dom, entity, &tag.0);
+        let literal = walk.text_children_literal(dom, entity, element);
         pending.push(Action::EndElement(entity));
-        schedule_contents(entity, dom, html, literal, walk.opts, pending);
-        return;
+        schedule_contents(entity, dom, html, literal, walk.opts, pending)
+    }) {
+        return result;
     }
     schedule_children(entity, dom, false, pending);
+    Ok(())
 }
 
 #[cfg(test)]

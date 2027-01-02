@@ -6,7 +6,7 @@
 //! predicates that the generic DOM layer would not know about.
 
 use super::AnPlusB;
-use elidex_ecs::{EcsDom, Entity, TagType};
+use elidex_ecs::{EcsDom, Entity, NodeKind};
 
 /// Return the previous sibling that is an element (has `TagType`).
 ///
@@ -18,17 +18,10 @@ pub(super) fn prev_element_sibling(dom: &EcsDom, entity: Entity) -> Option<Entit
     dom.prev_element_sibling(entity)
 }
 
-/// Check if the entity is the root element (`<html>`).
-///
-/// The root element is the `<html>` tag whose parent is the document root
-/// (an entity without a `TagType` component).
+/// Selectors 4 §13.1. The document element can belong to any namespace.
 pub(super) fn is_root_element(entity: Entity, dom: &EcsDom) -> bool {
-    dom.world()
-        .get::<&TagType>(entity)
-        .is_ok_and(|t| t.0 == "html")
-        && dom
-            .get_parent(entity)
-            .is_some_and(|p| dom.world().get::<&TagType>(p).is_err())
+    dom.is_element(entity)
+        && dom.get_parent(entity).and_then(|p| dom.node_kind(p)) == Some(NodeKind::Document)
 }
 
 pub(super) fn is_type_endpoint(
@@ -48,20 +41,16 @@ pub(super) fn matches_type_position(
     step: impl FnMut(&EcsDom, Entity) -> Option<Entity>,
     formula: AnPlusB,
 ) -> bool {
-    if !dom.is_element(entity) {
-        return false;
-    }
-    dom.with_tag_name(entity, |name| {
-        let Some(name) = name else { return false };
-        let namespace = dom.namespace_of(entity);
+    dom.with_expanded_name(entity, |subject| {
         matches_position(
             dom,
             entity,
             step,
-            |sibling| dom.namespace_of(sibling) == namespace && dom.has_tag(sibling, name),
+            |sibling| subject.matches_element_sibling(dom, sibling),
             formula,
         )
     })
+    .unwrap_or(false)
 }
 
 // The subject is already a member. Stop at the first peer for endpoints.

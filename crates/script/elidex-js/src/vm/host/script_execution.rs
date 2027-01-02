@@ -29,8 +29,8 @@ impl ScriptHost for VmInner {
         self.document_origin()
     }
 
-    fn base_url(&self) -> url::Url {
-        self.api_base_url()
+    fn url_environment(&self) -> elidex_ecs::UrlEnvironment {
+        self.url_environment()
     }
 
     fn fetch_script(&mut self, element: Entity, request: elidex_net::Request) {

@@ -234,8 +234,7 @@ impl<C: InlineControl> BoxTree<C> {
         } else if dom.world().get::<&PseudoElementMarker>(child).is_ok() {
             InlineChild::Generated
         } else if style.display == Display::Inline
-            && dom.has_tag(child, "br")
-            && dom.is_html_namespace(child)
+            && dom.matches_element_name(child, crate::ElementNameQuery::Html("br"))
         {
             InlineChild::Break
         } else {

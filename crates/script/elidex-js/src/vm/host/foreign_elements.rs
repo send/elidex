@@ -4,6 +4,7 @@
 use super::super::shape::PropertyAttrs;
 use super::super::value::{JsValue, NativeContext, ObjectId, VmError};
 use super::super::VmInner;
+use super::html_hyperlink_mixin::{LinkInterface, SvgAnchor};
 use super::{element_attrs, html_element_proto};
 
 impl VmInner {
@@ -27,11 +28,11 @@ impl VmInner {
 
         let anchor = self.foreign_element_interface("SVGAElement", graphics);
         self.svg_a_prototype = Some(anchor);
-        self.install_anchor_members(anchor);
+        self.install_anchor_members::<SvgAnchor>(anchor);
 
         let style = self.foreign_element_interface("SVGStyleElement", svg);
         self.svg_style_prototype = Some(style);
-        self.install_style_members(style);
+        self.install_style_members::<true>(style);
         self.install_accessor_pair(
             style,
             self.well_known.title,
@@ -53,43 +54,31 @@ impl VmInner {
     }
 
     // HTML §4.6.5 and SVG 2 SVGAElement: rel reflects the content attribute.
-    pub(super) fn install_rel(&mut self, prototype: ObjectId) {
+    pub(super) fn install_rel<I: LinkInterface>(&mut self, prototype: ObjectId) {
         self.install_accessor_pair(
             prototype,
             self.well_known.rel,
-            get_rel,
-            Some(set_rel),
+            get_rel::<I>,
+            Some(set_rel::<I>),
             PropertyAttrs::WEBIDL_RO_ACCESSOR,
         );
     }
 }
 
-fn require_rel(ctx: &mut NativeContext<'_>, this: JsValue) -> Result<(), VmError> {
-    let node = super::event_target::require_receiver(ctx, this, "Element", "rel", |kind| {
-        kind == elidex_ecs::NodeKind::Element
-    })?;
-    if node.is_some_and(|entity| {
-        let host = ctx.host();
-        host.tag_matches_ascii_case(entity, "a")
-            || host.tag_matches_ascii_case(entity, "area")
-            || host.tag_matches_ascii_case(entity, "link")
-    }) {
-        Ok(())
-    } else {
-        Err(VmError::type_error("Illegal invocation"))
-    }
-}
-
-fn get_rel(ctx: &mut NativeContext<'_>, this: JsValue, _: &[JsValue]) -> Result<JsValue, VmError> {
-    require_rel(ctx, this)?;
+fn get_rel<I: LinkInterface>(
+    ctx: &mut NativeContext<'_>,
+    this: JsValue,
+    _: &[JsValue],
+) -> Result<JsValue, VmError> {
+    I::receiver(ctx, this, "rel")?.ok_or_else(|| VmError::type_error("Illegal invocation"))?;
     element_attrs::reflected_string_get(ctx, this, "rel")
 }
 
-fn set_rel(
+fn set_rel<I: LinkInterface>(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    require_rel(ctx, this)?;
+    I::receiver(ctx, this, "rel")?.ok_or_else(|| VmError::type_error("Illegal invocation"))?;
     element_attrs::reflected_string_set(ctx, this, args, "rel")
 }
