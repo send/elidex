@@ -326,6 +326,14 @@ pub mod trace {
         CALLS.take().unwrap_or_default()
     }
 
+    /// Run `run` without recording its calls.
+    pub fn paused<T>(run: impl FnOnce() -> T) -> T {
+        let calls = CALLS.take();
+        let result = run();
+        CALLS.set(calls);
+        result
+    }
+
     /// Record that layout read a table, its row groups and its rows without running fixup.
     pub(crate) fn record_read(table: Entity, row_groups: &[Entity], rows: &[crate::RowInfo]) {
         let rows = rows.iter().map(|row| row.entity);

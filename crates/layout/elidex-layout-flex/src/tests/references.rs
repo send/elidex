@@ -31,7 +31,7 @@ fn run(owner: ComputedStyle, item: &ComputedStyle) -> LayoutBox {
                 let style = elidex_layout_block::get_style(dom, e);
                 let out = layout_block_only(dom, e, input);
                 assert_eq!(elidex_layout_block::get_style(dom, e), style);
-                if input.is_probe {
+                if input.probe.is_probe() {
                     PROBES.with_borrow_mut(|p| p.push(input.containing.width));
                     if input.containing.width == 1e6 {
                         assert_eq!(input.basis.size.width, Some(100.));

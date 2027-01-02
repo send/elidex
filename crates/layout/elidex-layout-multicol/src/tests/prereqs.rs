@@ -4,7 +4,7 @@
 //! - **P1** probe-write suppression: an ANCESTOR multicol's balanced probe must
 //!   not leave garbage fragments in the store (the F1 "definitive-pass-only"
 //!   structure protects a multicol's OWN probes but not an ancestor's;
-//!   `LayoutInput.is_probe` closes it).
+//!   `LayoutInput.probe` closes it).
 //! - **P2** fragment-tree ancestor-shift: a subtree shift (`shift_descendants`)
 //!   moves a standalone box fragment too — else it would paint at its pre-shift
 //!   position once consumed.
@@ -79,7 +79,7 @@ fn add_multicol(dom: &mut EcsDom, parent: Entity, count: u32, height: f32) -> En
 fn p1_nested_multicol_in_balanced_probe_leaves_no_store_garbage() {
     // OUTER multicol balances (auto block-size → binary-search probes). Its child
     // is an INNER multicol whose spanning div breaks across the inner's two
-    // columns. Each outer probe re-lays the inner. The inner inherits `is_probe` then and
+    // columns. Each outer probe re-lays the inner. The inner inherits `probe` then and
     // does not call `commit_columns`, so it writes its fragments ONLY on the outer's
     // definitive pass — exactly 2. (The store analogue of F1, but for an ANCESTOR's probes.)
     let mut dom = EcsDom::new();
@@ -118,8 +118,8 @@ fn p1_nested_multicol_in_balanced_probe_leaves_no_store_garbage() {
 }
 
 #[test]
-fn p1_plain_multicol_unaffected_by_is_probe() {
-    // A non-nested multicol's definitive pass still writes (is_probe=false) — P1 is
+fn p1_plain_multicol_unaffected_by_probe() {
+    // A non-nested multicol's definitive pass still writes (probe=No) — P1 is
     // a no-op for the common case. (Guards against the suppression over-firing.)
     let mut dom = EcsDom::new();
     let container = elem(&mut dom, "div");
@@ -148,11 +148,11 @@ fn p1_plain_multicol_unaffected_by_is_probe() {
 fn p1_abspos_multicol_under_ancestor_probe_leaves_no_store_garbage() {
     // The OTHER ancestor-probe path (not column-content nesting): an
     // absolutely-positioned multicol reached via `layout_positioned_children`,
-    // whose `pos_env` inherits `is_probe`. An OUTER balanced multicol probes; its
+    // whose `pos_env` inherits `probe`. An OUTER balanced multicol probes; its
     // in-flow child establishes a containing block (`position: relative`) holding
     // an ABSPOS multicol whose spanning div breaks across its two columns. During
     // each outer probe the abspos multicol is laid via the positioned path — its
-    // definitive-child input must inherit `env.is_probe` (NOT hardcode false), else
+    // definitive-child input must inherit `env.probe` (NOT hardcode false), else
     // it writes box fragments on every probe pass. Asserts exactly the 2 definitive
     // fragments.
     let mut dom = EcsDom::new();

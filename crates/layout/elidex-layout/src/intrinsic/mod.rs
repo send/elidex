@@ -3,9 +3,9 @@
 use elidex_ecs::EcsDom;
 use elidex_layout_block::formatting::{formatting_context, FormattingContext};
 use elidex_layout_block::intrinsic::{
-    compute_block_intrinsic, compute_flex_intrinsic, ContentQuestion,
+    compute_block_intrinsic, compute_flex_intrinsic, ContentQuestion, ContentSizes,
 };
-use elidex_layout_block::{IntrinsicSizes, LayoutEnv};
+use elidex_layout_block::LayoutEnv;
 use elidex_layout_grid::compute_grid_intrinsic;
 use elidex_layout_multicol::compute_multicol_intrinsic;
 use elidex_layout_table::compute_table_intrinsic;
@@ -18,12 +18,13 @@ thread_local! {
 }
 
 /// The content sizes of a box by its formatting context: the measure half of
-/// [`DISPATCH`](crate::formatting::DISPATCH).
+/// [`DISPATCH`](crate::formatting::DISPATCH). Every measure but that of a block container answers
+/// with both sizes, whatever is asked.
 pub(crate) fn content_sizes_by_context(
     dom: &mut EcsDom,
     question: &ContentQuestion<'_>,
     env: &LayoutEnv<'_>,
-) -> IntrinsicSizes {
+) -> ContentSizes {
     #[cfg(test)]
     TRACK_MEASURES.with(|cell| {
         let (tracked, count) = cell.get();
@@ -33,10 +34,10 @@ pub(crate) fn content_sizes_by_context(
     });
     // `false`: `content_sizes_of` answers for a replaced box and does not come here.
     match formatting_context(question.style(), false) {
-        FormattingContext::Flex => compute_flex_intrinsic(dom, question, env),
-        FormattingContext::Grid => compute_grid_intrinsic(dom, question, env),
-        FormattingContext::Table => compute_table_intrinsic(dom, question, env),
-        FormattingContext::Multicol => compute_multicol_intrinsic(dom, question, env),
+        FormattingContext::Flex => compute_flex_intrinsic(dom, question, env).into(),
+        FormattingContext::Grid => compute_grid_intrinsic(dom, question, env).into(),
+        FormattingContext::Table => compute_table_intrinsic(dom, question, env).into(),
+        FormattingContext::Multicol => compute_multicol_intrinsic(dom, question, env).into(),
         // Layout makes no box. Nothing asks this: child lists hold the element's children in
         // its place, and the fit asks for inline-level displays only.
         FormattingContext::Contents | FormattingContext::Block => {
@@ -51,6 +52,7 @@ mod tests {
     use crate::formatting::DISPATCH;
     use elidex_ecs::{Attributes, Entity};
     use elidex_layout_block::intrinsic::{compute_intrinsic_sizes, shrink_to_fit_width};
+    use elidex_layout_block::IntrinsicSizes;
     use elidex_plugin::{ComputedStyle, Dimension, FlexDirection, FlexWrap};
     use elidex_plugin::{Display, WritingMode};
     use elidex_text::FontDatabase;
@@ -63,7 +65,7 @@ mod tests {
             scroll_limits: elidex_layout_block::ScrollLimits::default(),
             viewport: None,
             layout_generation: 0,
-            is_probe: false,
+            probe: elidex_layout_block::Probe::No,
             no_probe: elidex_layout_block::NoProbe::Off,
             in_cell_question: false,
             measures_cell: false,

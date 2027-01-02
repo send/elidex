@@ -868,7 +868,7 @@ fn cell_padding_uses_the_wrapper_in_both_passes() {
             FormattingDispatch::new(
                 |dom, cell, input| {
                     if input.basis.inline().is_none() {
-                        assert!(input.is_probe);
+                        assert!(input.probe.is_probe());
                         return layout_block_only(dom, cell, input);
                     }
                     assert_eq!(input.basis.inline(), Some(200.));
@@ -877,7 +877,7 @@ fn cell_padding_uses_the_wrapper_in_both_passes() {
                     assert_eq!(out.layout_box.padding.left, 20.);
                     assert_eq!(out.layout_box.content.size.width, 76.);
                     let mut visits = VISITS.get();
-                    visits[usize::from(input.is_probe)] += 1;
+                    visits[usize::from(input.probe.is_probe())] += 1;
                     VISITS.set(visits);
                     out
                 },

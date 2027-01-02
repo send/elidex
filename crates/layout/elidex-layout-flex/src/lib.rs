@@ -370,7 +370,7 @@ pub fn layout_flex(
 
     // A probe without an assigned height also asks for the content's size under a stated height.
     let needs_content_height =
-        !horizontal && (used_height.is_none() || (input.is_probe && height.used.is_none()));
+        !horizontal && (used_height.is_none() || (input.probe.is_probe() && height.used.is_none()));
 
     // --- Early return for empty containers ---
     let children = elidex_layout_block::items::layout_children(dom, entity, input.placement());
@@ -553,7 +553,7 @@ pub fn layout_flex(
     // when it is itself positioned (or is the root).
     // CSS Transforms L1 §2: transform establishes CB for all descendants.
     let is_root = dom.get_parent(entity).is_none();
-    let is_cb = !input.is_probe
+    let is_cb = !input.probe.is_probe()
         && (is_root
             || elidex_layout_block::helpers::BoxTree::owns_positioned_descendants(
                 dom, entity, &style,

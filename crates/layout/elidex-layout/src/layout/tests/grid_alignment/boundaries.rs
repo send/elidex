@@ -12,7 +12,7 @@ fn record_area_probe(
     input: &LayoutInput<'_>,
 ) -> elidex_layout_block::LayoutOutcome {
     let result = dispatch_layout_child(dom, entity, input);
-    if input.is_probe
+    if input.probe.is_probe()
         && matches!(
             input.item_context,
             elidex_layout_block::ItemContext::GridArea(_)
@@ -88,7 +88,7 @@ pub(super) fn layout_authored(dom: &mut EcsDom, root: Entity, viewport: Size, pa
             viewport: Some(viewport),
             scroll_limits: elidex_layout_block::ScrollLimits::default(),
             layout_generation: 0,
-            is_probe: false,
+            probe: elidex_layout_block::Probe::No,
             no_probe: elidex_layout_block::NoProbe::Off,
             in_cell_question: false,
             measures_cell: false,
@@ -96,7 +96,7 @@ pub(super) fn layout_authored(dom: &mut EcsDom, root: Entity, viewport: Size, pa
         let input = LayoutInput {
             depth: 0,
             containing: CssSize::definite(500., 500.),
-            is_probe: false,
+            probe: elidex_layout_block::Probe::No,
             ..LayoutInput::probe(
                 &env,
                 elidex_layout_block::PercentageBasis::horizontal(CssSize::width_only(500.)),
@@ -476,7 +476,7 @@ fn vertical_grid_percentage_references_survive_inline_sizing() {
         viewport: Some(Size::new(300., 500.)),
         scroll_limits: elidex_layout_block::ScrollLimits::default(),
         layout_generation: 0,
-        is_probe: false,
+        probe: elidex_layout_block::Probe::No,
         no_probe: elidex_layout_block::NoProbe::Off,
         in_cell_question: false,
         measures_cell: false,
@@ -490,7 +490,7 @@ fn vertical_grid_percentage_references_survive_inline_sizing() {
             containing: CssSize::definite(300., 500.),
             fragmentainer: paged.then_some(&page),
             depth: 0,
-            is_probe: false,
+            probe: elidex_layout_block::Probe::No,
             ..LayoutInput::probe(
                 &env,
                 elidex_layout_block::PercentageBasis::horizontal(CssSize::definite(300., 500.)),

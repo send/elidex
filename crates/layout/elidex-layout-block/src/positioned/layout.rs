@@ -708,10 +708,10 @@ pub fn layout_absolutely_positioned(
         layout_generation: env.layout_generation,
         // Inherit the ancestor-probe flag (P1): `layout_positioned_children` is
         // reached during an ancestor's probe too (its `pos_env` carries
-        // `input.is_probe`), so an abspos multicol laid here while an ancestor is
+        // `input.probe`), so an abspos multicol laid here while an ancestor is
         // probing must still suppress its fragment-tree store write. `false` only
-        // in real (definitive) layout, where `env.is_probe` is already false.
-        is_probe: env.is_probe,
+        // in real (definitive) layout, where `env.probe` is already `No`.
+        probe: env.probe,
     };
     let child_lb = env.dispatch.layout(dom, entity, &child_input).layout_box;
 
@@ -730,6 +730,6 @@ pub fn layout_absolutely_positioned(
     let delta = content_origin - child_lb.content.origin;
     if delta.x.abs() > f32::EPSILON || delta.y.abs() > f32::EPSILON {
         let grandchildren = dom.composed_children(entity);
-        crate::block::children::shift_descendants(dom, &grandchildren, delta, env.is_probe);
+        crate::block::children::shift_descendants(dom, &grandchildren, delta, env.probe.is_probe());
     }
 }

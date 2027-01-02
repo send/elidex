@@ -113,7 +113,7 @@ fn an_item_is_measured_once_for_the_main_size() {
     let dispatch = elidex_layout_block::FormattingDispatch::new(
         |dom, entity, input| {
             let assigned = input.assigned.content;
-            if input.is_probe && assigned.width.is_none() && assigned.height.is_none() {
+            if input.probe.is_probe() && assigned.width.is_none() && assigned.height.is_none() {
                 MEASURED.set(MEASURED.get() + 1);
             }
             layout_block_only(dom, entity, input)

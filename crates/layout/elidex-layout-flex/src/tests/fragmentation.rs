@@ -40,7 +40,7 @@ pub(super) fn do_layout_flex_fragmented(
         break_token: break_token.as_ref(),
         subgrid: None,
         layout_generation: 0,
-        is_probe: false,
+        probe: elidex_layout_block::Probe::No,
     };
     layout_flex(dom, entity, &input, dispatch)
 }

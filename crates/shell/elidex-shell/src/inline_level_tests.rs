@@ -455,10 +455,7 @@ fn direct_text_link_size_and_hit_area() {
         assert!(width > 0.);
         assert_near(width, *unpadded.get_or_insert(width));
         let padded = measure(4.);
-        // The float width still uses max_content_width (intrinsic plan §8).
-        if display.starts_with("inline") {
-            assert_near(padded - width, 8.);
-        }
+        assert_near(padded - width, 8.);
     }
 }
 
@@ -879,7 +876,7 @@ fn the_first_retained_link_line_changes_after_a_script_edit() {
 #[test]
 fn same_pass_link_reflows_from_split_to_whole_and_back() {
     use elidex_layout::{dispatch_layout_child, hit_test, principal_flow, LayoutInput};
-    use elidex_layout_block::{ItemContext, PercentageBasis, ScrollLimits, UsedAssignment};
+    use elidex_layout_block::{ItemContext, PercentageBasis, Probe, ScrollLimits, UsedAssignment};
     use elidex_plugin::{ComputedStyle, CssSize, Dimension, JsValue};
     use elidex_script_session::{DomApiHandler, SessionCore};
 
@@ -909,7 +906,7 @@ fn same_pass_link_reflows_from_split_to_whole_and_back() {
         break_token: None,
         subgrid: None,
         layout_generation: 0,
-        is_probe: false,
+        probe: Probe::No,
     };
     for split in [false, true] {
         p.dom.screen_layout_pass(|dom| {

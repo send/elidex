@@ -95,7 +95,7 @@ fn table_entry_stops_before_laying_out_a_cell() {
         break_token: None,
         subgrid: None,
         layout_generation: 0,
-        is_probe: false,
+        probe: elidex_layout_block::Probe::No,
     };
 
     p.dom.begin_layout_pass();
